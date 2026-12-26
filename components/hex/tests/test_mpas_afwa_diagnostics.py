@@ -48,7 +48,10 @@ def _resolve(extra=None, physics=()):
     return resolve_namelist(_namelist(extra, physics), default_backend="hex-cuda")
 
 
-ALL = {f"config_afwa_{s}_opt": ".true." for s in ("diag", "therm", "ptype", "vil", "radar", "vis", "buoy", "severe")}
+ALL = {f"config_afwa_{s}_opt": ".true." for s in ("diag", "therm", "ptype", "vil", "radar", "vis", "buoy", "severe", "turb")}
+#: the packages whose every word is the WRF route's on the same columns (turbulence's deformation is the mesh's:
+#: its own tests are at the end)
+SELECTORS = tuple(s for s in afwa.SELECTORS if s != "afwa_turb_opt")
 
 
 def test_options_default_off_and_resolve():
@@ -100,6 +103,30 @@ def test_the_qng_gate_opt_in_is_off_by_default_and_recorded_only_when_on():
     assert on.afwa_diagnostics.severe_ignore_qng_gate is True
     assert on.receipt()["afwa_diagnostics"]["severe_ignore_qng_gate"] is True
     assert afwa.QNG_GATE_OPTION not in on.options
+
+
+def test_the_cloud_top_correction_follows_the_physics_mode_and_skip():
+    """FQ18: correct mode (the door's default) types ptype's cloud top on the evident intent unless the skip list
+    names FQ18; exact mode, and a run without ptype, keep WRF's reading and their receipts word for word."""
+    from woof.hex.mpasphys.driver_v842 import CORRECTIONS_V842
+    text = _namelist({"config_afwa_ptype_opt": ".true."})
+    exact = resolve_namelist(text, default_backend="hex-cuda", physics_mode="exact")
+    assert exact.afwa_diagnostics.ptype_cloud_top_intent is False
+    assert exact.receipt()["afwa_diagnostics"] == dict(options=["afwa_diag_opt", "afwa_ptype_opt"],
+                                                      ptype_ccn_tmp=264.15, ptype_tot_melt=50.0)
+    assert _resolve({"config_afwa_ptype_opt": ".true."}).receipt() == exact.receipt()
+    correct = resolve_namelist(text, default_backend="hex-cuda", physics_mode="correct")
+    assert correct.afwa_diagnostics.ptype_cloud_top_intent is True
+    assert correct.receipt()["afwa_diagnostics"]["correct_mode"] == ["FQ18"]
+    skipped = resolve_namelist(text, default_backend="hex-cuda", physics_mode="correct", correct_skip=("FQ18",))
+    assert skipped.afwa_diagnostics.ptype_cloud_top_intent is False
+    assert "correct_mode" not in skipped.receipt()["afwa_diagnostics"]
+    therm = resolve_namelist(_namelist({"config_afwa_therm_opt": ".true."}), default_backend="hex-cuda",
+                             physics_mode="correct")
+    assert therm.afwa_diagnostics.ptype_cloud_top_intent is False
+    assert "correct_mode" not in therm.receipt()["afwa_diagnostics"]
+    assert CORRECTIONS_V842["FQ18"]["hex_route"]["route"] == "diagnostics" and afwa.CLOUD_TOP_FINDING == "FQ18"
+    assert afwa.AfwaConfig().ptype_cloud_top_intent is False
 
 
 @pytest.mark.parametrize("scheme", ["mp_kessler", "off"])
@@ -162,6 +189,9 @@ def test_pools_and_streams_only_with_the_options(tmp_path):
     assert [r for r in on.fields if r["name"] not in afwa.NAMES] == list(off.fields)
     assert set(afwa.SELECTORS) <= on.packages and not set(afwa.SELECTORS) & off.packages
     for name in afwa.NAMES:
+        if name == "afwa_turb":
+            assert rows(on)[name]["dimensions"] == ["nAfwaTurbLayers", "nCells"] and rows(on)[name]["shape"] == [7, 11]
+            continue
         assert rows(on)[name]["dimensions"] == ["nCells"] and rows(on)[name]["shape"] == [11]
     streams = {}
     for label, layout in (("off", off), ("on", on)):
@@ -306,7 +336,7 @@ def cp():
     return pytest.importorskip("cupy")
 
 
-def _module(cp, options=afwa.SELECTORS, seed=11, scalars=("qv", "qc", "qi", "qr", "qs", "qg"), **config):
+def _module(cp, options=SELECTORS, seed=11, scalars=("qv", "qc", "qi", "qr", "qs", "qg"), **config):
     mass, surface = columns(seed)
     w, uh = MAKE.severe_columns()
     owner = _owner(cp, mass, surface, scalars, w=w)
@@ -321,7 +351,7 @@ def _module(cp, options=afwa.SELECTORS, seed=11, scalars=("qv", "qc", "qi", "qr"
 # the WRF route's own afwa_diagnostics.update on the same columns, as a structured (nz, 1, nc) grid
 # ---------------------------------------------------------------------------
 def _wrf_route(cp, mass, surface, options, ccn=264.15, melt=50.0, mp_physics=8, steps=((0.0, 12.0),), number=None,
-               progn=0):
+               progn=0, intent=False):
     """The WRF route on the columns; ``steps`` are (elapsed_seconds, output_interval_s) per update (the route derives
     its history reset and output step from them), the scratch after the last is returned."""
     from woof.core import afwa_diagnostics as wrf
@@ -331,7 +361,7 @@ def _wrf_route(cp, mass, surface, options, ccn=264.15, melt=50.0, mp_physics=8, 
     cfg = SimpleNamespace(
         nz=nl, ny=1, nx=nc, mp_physics=mp_physics, moist=True, dt=12.0, output_interval_s=3600.0, afwa_bad_data_check=0,
         afwa_diag_opt=1, afwa_icing_opt=int(afwa.ICING_SELECTOR in options), progn=progn,
-        afwa_ptype_ccn_tmp=ccn, afwa_ptype_tot_melt=melt, afwa_ptype_cloud_top_intent=False,
+        afwa_ptype_ccn_tmp=ccn, afwa_ptype_tot_melt=melt, afwa_ptype_cloud_top_intent=intent,
         specified=False, nested=False, open_x=False, open_y=False,
         **{s: int(s in options) for s in afwa.SELECTORS if s != "afwa_diag_opt"})
     scratch = {name: cp.zeros(shape, dtype=cp.float32) for name, shape in wrf.scratch_shapes(cfg).items()}
@@ -368,7 +398,7 @@ def _wrf_route(cp, mass, surface, options, ccn=264.15, melt=50.0, mp_physics=8, 
     return every[-1] if len(steps) == 1 else every
 
 
-@pytest.mark.parametrize("options", [afwa.SELECTORS, ("afwa_diag_opt", "afwa_ptype_opt"), ("afwa_diag_opt", "afwa_buoy_opt",
+@pytest.mark.parametrize("options", [SELECTORS, ("afwa_diag_opt", "afwa_ptype_opt"), ("afwa_diag_opt", "afwa_buoy_opt",
                                                                                           "afwa_therm_opt")])
 @pytest.mark.gpu
 def test_every_field_equals_the_wrf_routes_kernels_on_the_same_columns(cp, options):
@@ -470,10 +500,12 @@ DEFAULT_RTOL = 1e-4
 #: THE FINDING.  WRF's precip_type_diagnostics writes ``IF (rh .gt. 80 .and. saturation .eqv. .false.)``, which Fortran
 #: parses as ``(rh .gt. 80 .and. saturation) .eqv. .false.`` (.eqv. binds weakest): the cloud top is re-assigned at every
 #: level that is not (saturated and RH > 80).  woof/core/kernels/afwa_diagnostics.cu afwa_ptype takes that literal reading
-#: here (cloud_top_intent = 0, exact mode; the WRF route's correct-mode key afwa_ptype_cloud_top_intent, FQ18, selects the
-#: intent ``rh > 80 && !saturation`` there only), so every column of the oracle agrees.  With the intent, column 15
+#: here in exact mode (cloud_top_intent = 0; correct mode's FQ18, the WRF route's afwa_ptype_cloud_top_intent, selects
+#: the intent ``rh > 80 && !saturation`` on both routes), so every column of the oracle agrees.  With the intent, column 15
 #: differs: it has a moist layer below another moist layer with a dry gap between them.
 PTYPE_DIVERGES_AT = ()
+#: the oracle columns where correct mode's evident intent (FQ18) types differently from WRF's reading
+CLOUD_TOP_INTENT_DIVERGES_AT = (15,)
 
 
 def _columns_from_file():
@@ -503,7 +535,7 @@ def test_fields_equal_wrf_fortran_on_the_same_columns(cp):
     np.testing.assert_allclose(regenerated["T"], mass["T"], rtol=1e-5)
     oracle = np.fromfile(ORACLE / "oracle.bin", "<f4").reshape(len(ORACLE_FIELDS), nc)
     owner = _owner(cp, mass, surface)
-    module = afwa.AfwaModule(owner, afwa.AfwaConfig(afwa.SELECTORS, ptype_ccn_tmp=ccn, ptype_tot_melt=melt))
+    module = afwa.AfwaModule(owner, afwa.AfwaConfig(SELECTORS, ptype_ccn_tmp=ccn, ptype_tot_melt=melt))
     module.setup(_Utils(afwa.NAMES))
     module.begin(1, owner.start + dt.timedelta(seconds=12))
     module.update()
@@ -535,7 +567,7 @@ def test_the_precip_type_divergence_from_wrf_fortran_is_pinned(cp):
     nc, nl, ccn, melt, mass, surface = _columns_from_file()
     oracle = np.fromfile(ORACLE / "oracle.bin", "<f4").reshape(len(ORACLE_FIELDS), nc)
     owner = _owner(cp, mass, surface)
-    module = afwa.AfwaModule(owner, afwa.AfwaConfig(afwa.SELECTORS, ptype_ccn_tmp=ccn, ptype_tot_melt=melt))
+    module = afwa.AfwaModule(owner, afwa.AfwaConfig(SELECTORS, ptype_ccn_tmp=ccn, ptype_tot_melt=melt))
     module.setup(_Utils(afwa.NAMES))
     module.begin(1, owner.start + dt.timedelta(seconds=12))
     module.update()
@@ -546,12 +578,40 @@ def test_the_precip_type_divergence_from_wrf_fortran_is_pinned(cp):
     assert differ == set(PTYPE_DIVERGES_AT)
 
 
+@pytest.mark.gpu
+def test_the_cloud_top_correction_equals_the_wrf_routes_corrected_kernel(cp):
+    """Correct mode (FQ18): every ptype word equals the WRF route's afwa_ptype_cloud_top_intent on the same columns,
+    and against the Fortran it differs on exactly the column with a dry gap between two moist layers."""
+    options = ("afwa_diag_opt", "afwa_ptype_opt")
+    module, owner, utils, mass, surface = _module(cp, options, ptype_cloud_top_intent=True)
+    expected = _wrf_route(cp, mass, surface, options, intent=True)
+    module.begin(1, owner.start + dt.timedelta(seconds=12))
+    module.update()
+    module.compute()
+    for name in afwa.PTYPE_NAMES:
+        got = cp.asnumpy(owner.buffers["diag", name])[:NC]
+        np.testing.assert_array_equal(got.view(np.uint32), expected[name].view(np.uint32), err_msg=name)
+    nc, nl, ccn, melt, mass, surface = _columns_from_file()
+    oracle = np.fromfile(ORACLE / "oracle.bin", "<f4").reshape(len(ORACLE_FIELDS), nc)
+    owner = _owner(cp, mass, surface)
+    module = afwa.AfwaModule(owner, afwa.AfwaConfig(SELECTORS, ptype_ccn_tmp=ccn, ptype_tot_melt=melt,
+                                                    ptype_cloud_top_intent=True))
+    module.setup(_Utils(afwa.NAMES))
+    module.begin(1, owner.start + dt.timedelta(seconds=12))
+    module.update()
+    differ = set()
+    for name in afwa.PTYPE_NAMES:
+        got, want = cp.asnumpy(module.w[name])[:nc], oracle[ORACLE_FIELDS.index(name)]
+        differ |= {int(i) for i in np.where(~np.isclose(got, want, rtol=1e-4, atol=0.0))[0]}
+    assert differ == set(CLOUD_TOP_INTENT_DIVERGES_AT)
+
+
 # ---------------------------------------------------------------------------
 # the per-step fold, the due frame, checkpoint, refusals, the provider
 # ---------------------------------------------------------------------------
 @pytest.mark.gpu
 def test_ptype_accumulates_every_step_and_the_t0_frame_computes_the_instantaneous_packages(cp):
-    module, owner, utils, mass, surface = _module(cp, afwa.SELECTORS)
+    module, owner, utils, mass, surface = _module(cp, SELECTORS)
     module.begin(0, owner.start)
     module.update()                                    # no step has run: nothing is folded
     module.compute()                                   # but the t = 0 frame has its instantaneous words
@@ -570,7 +630,7 @@ def test_ptype_accumulates_every_step_and_the_t0_frame_computes_the_instantaneou
 
 
 #: every package but severe (whose state the severe tests check)
-NO_SEVERE = tuple(s for s in afwa.SELECTORS if s != "afwa_severe_opt")
+NO_SEVERE = tuple(s for s in SELECTORS if s != "afwa_severe_opt")
 
 
 @pytest.mark.gpu
@@ -608,13 +668,13 @@ def test_radar_vil_and_vis_need_the_hydrometeors_wrf_reads(cp):
 
 @pytest.mark.gpu
 def test_only_due_carried_fields_are_published(cp):
-    module, owner, utils, mass, surface = _module(cp, afwa.SELECTORS)
+    module, owner, utils, mass, surface = _module(cp, SELECTORS)
     utils.written = {"afwa_cape", "afwa_mslp"}
     module.begin(1, owner.start + dt.timedelta(seconds=12))
     module.update()
     module.compute()
     assert set(name for (pool, name) in owner.buffers) == {"afwa_cape", "afwa_mslp"}
-    idle, o2, u2, _, _ = _module(cp, afwa.SELECTORS)
+    idle, o2, u2, _, _ = _module(cp, SELECTORS)
     u2.written = set()
     idle.compute()
     assert not o2.buffers
@@ -850,3 +910,124 @@ def test_the_first_step_buoyancy_is_wrfs_first_step_not_a_continuations(offset, 
     assert module._first is first
     module.begin(2, None)
     assert module._first is False
+
+
+# ---------------------------------------------------------------------------
+# turbulence: WRF 4.8.1 turbulence_diagnostics on the mesh columns, with the WOOF mesh deformation
+# ---------------------------------------------------------------------------
+TURB = ("afwa_diag_opt", "afwa_turb_opt")
+
+
+def test_the_turbulence_fields_ride_the_registry_and_streams_only_with_the_option(tmp_path):
+    from woof.hex.mpasphys.forecast_v842 import read_streams, write_default_streams
+    base, on = _layout({"config_afwa_diag_opt": ".true."}), _layout({"config_afwa_turb_opt": ".true."})
+    rows = lambda layout: {r["name"]: r for r in layout.fields if r["pool"] == "diag"}
+    assert not set(afwa.TURB_NAMES) & set(rows(base)) and "nAfwaTurbLayers" not in base.dimensions
+    assert set(afwa.TURB_NAMES) <= set(rows(on)) and on.dimensions["nAfwaTurbLayers"] == 7
+    assert afwa.TURB_NAMES == ("afwa_turb", "afwa_llturb", "afwa_llturblgt", "afwa_llturbmdt", "afwa_llturbsvr")
+    assert [r for r in on.fields if r["name"] not in afwa.TURB_NAMES] == list(base.fields)
+    write_default_streams(on, tmp_path / "streams")
+    assert set(afwa.TURB_NAMES) <= set({s.name: s for s in read_streams(tmp_path / "streams", on)}["diagnostics"].fields)
+    assert _resolve({"config_afwa_turb_opt": ".true."}).afwa_diagnostics.options == TURB
+
+
+def _ring_edges(cp, owner, nc=NC, spacing=3000.0):
+    """The ring's edges: edge e joins cells e and e + 1 (one-based e + 1 and e + 2), its normal east."""
+    index = np.arange(nc)
+    on_edge = np.stack([index + 1, (index + 1) % nc + 1]).astype(np.int32)
+    on_cell = np.zeros((2, nc + 1), np.int32)
+    on_cell[0, :nc], on_cell[1, :nc] = (index - 1) % nc + 1, index + 1
+    owner.fields["mesh", "edgesOnCell"] = cp.asarray(on_cell)
+    owner.fields["mesh", "cellsOnEdge"] = cp.asarray(on_edge)
+    owner.fields["mesh", "angleEdge"] = cp.zeros(nc, dtype=cp.float64)
+    owner.fields["mesh", "dvEdge"] = cp.full(nc, spacing, dtype=cp.float64)
+    owner.fields["mesh", "areaCell"] = cp.full(nc + 1, spacing * spacing, dtype=cp.float64)
+    buffer = owner.buffer
+    owner.buffer = lambda pool, name: owner.buffers.setdefault(
+        (pool, name), cp.zeros((7, nc + 1), dtype=cp.float32)) if name == "afwa_turb" else buffer(pool, name)
+
+
+@pytest.mark.gpu
+def test_turbulence_is_the_wrf_kernel_on_the_mesh_deformation(cp):
+    from woof.core.kernels import get_kernel
+    mass, surface = columns(11)
+    owner = _owner(cp, mass, surface)
+    _ring_edges(cp, owner)
+    module = afwa.AfwaModule(owner, afwa.AfwaConfig(TURB))
+    module.setup(_Utils(afwa.TURB_NAMES))
+    module.compute()
+    # on the ring the deformation is the centred difference: d11 = 2 du/dx = (u[c+1] - u[c-1]) / dx, d22 = 0,
+    # d12 = dv/dx
+    u, v = mass["u"].astype(np.float32), mass["v"].astype(np.float32)
+    tensors = [cp.zeros((NL, NC), dtype=cp.float32) for _ in range(3)]
+    i32 = np.int32
+    cells, edges = module.neighbours()
+    get_kernel("afwa_turbulence", "afwa_turb_mesh_deformation")(
+        ((NC + 127) // 128,), (128,),
+        (cp.asarray(u), cp.asarray(v), cells, cp.ascontiguousarray(owner.fields["mesh", "edgesOnCell"][:, :NC]),
+         edges, owner.fields["mesh", "cellsOnEdge"], cp.zeros(NC, dtype=cp.float32),
+         cp.full(NC, 3000.0, dtype=cp.float32), cp.full(NC, 9.0e6, dtype=cp.float32), *tensors,
+         i32(NL), i32(NC), i32(NC), i32(NC), i32(2)))
+    d11, d22, d12 = (cp.asnumpy(t) for t in tensors)
+    east, west = np.roll(u, -1, axis=1), np.roll(u, 1, axis=1)
+    np.testing.assert_allclose(d11, (east - west) / np.float32(3000.0), rtol=2e-6, atol=1e-9)
+    np.testing.assert_allclose(d12, (np.roll(v, -1, axis=1) - np.roll(v, 1, axis=1)) / np.float32(6000.0),
+                               rtol=2e-6, atol=1e-9)
+    assert not d22.any()
+    col = module._columns()
+    words = [cp.zeros((7, NC), dtype=cp.float32), *(cp.zeros(NC, dtype=cp.float32) for _ in range(4))]
+    get_kernel("afwa_turbulence", "afwa_turbulence")(
+        ((NC + 127) // 128,), (128,),
+        (cp.asarray(u), cp.asarray(v), col["t"], col["p"], col["z"], col["ht"], *tensors, *words,
+         i32(1), i32(NL), i32(NC)))
+    for name, want in zip(afwa.TURB_NAMES, words):
+        got = cp.asnumpy(owner.buffers["diag", name])[..., :NC]
+        assert np.array_equal(got.view(np.uint32), cp.asnumpy(want).view(np.uint32)), name
+    assert cp.asnumpy(owner.buffers["diag", "afwa_turb"]).any()
+
+
+@pytest.mark.gpu
+def test_the_low_level_index_is_the_wrf_routes_on_the_same_columns(cp):
+    """The low-level index reads no deformation, so it is the WRF route's word for word."""
+    mass, surface = columns(11)
+    owner = _owner(cp, mass, surface)
+    _ring_edges(cp, owner)
+    module = afwa.AfwaModule(owner, afwa.AfwaConfig(TURB))
+    module.setup(_Utils(afwa.TURB_NAMES))
+    module.compute()
+    from woof.core import afwa_diagnostics as wrf
+    f = np.float32
+    nl, nc = NL, NC
+    cfg = SimpleNamespace(nz=nl, ny=1, nx=nc, mp_physics=8, moist=True, dt=12.0, output_interval_s=3600.0,
+                          afwa_bad_data_check=0, afwa_diag_opt=1, afwa_turb_opt=1, diff_opt=0,
+                          **{s: 0 for s in wrf.PACKAGES if s not in TURB})
+    scratch = {name: cp.zeros(shape, dtype=cp.float32) for name, shape in wrf.scratch_shapes(cfg).items()}
+    g = lambda a, shape: cp.asarray(np.ascontiguousarray(a.reshape(shape)))
+    cube, plane = (lambda a: g(a, (nl, 1, nc))), (lambda a: g(a, (1, nc)))
+    zgrid = mass["zgrid"]
+    state = SimpleNamespace(
+        elapsed_seconds=3588.0, domain_start_offset=0.0, qv=cube(mass["qv"]), p=cube(mass["p"]),
+        alt=cube(f(1) / (mass["rho_zz"] * mass["zz"])), php=g(np.zeros((nl + 1, nc), f), (nl + 1, 1, nc)),
+        phb=g((zgrid * f(9.81)).astype(f), (nl + 1, 1, nc)), ht=plane(zgrid[0]),
+        physics=SimpleNamespace(fields=dict(psfc=plane(surface["surface_pressure"]), t2=plane(surface["t2m"]),
+                                            q2=plane(surface["q2"]), u10=plane(surface["u10"]),
+                                            v10=plane(surface["v10"]))),
+        existing_scratch=lambda name: scratch[name])
+    wrf.capture_atmosphere(state, cfg, dict(temperature=cube(mass["T"]), z_interface=g(zgrid, (nl + 1, 1, nc)),
+                                            u=cube(mass["u"]), v=cube(mass["v"])))
+    wrf.prepare_microphysics(state, cfg)
+    wrf.update(state, cfg)
+    for name in afwa.TURB_NAMES[1:]:
+        got = cp.asnumpy(owner.buffers["diag", name])[:NC]
+        want = cp.asnumpy(scratch[name]).reshape(-1)
+        assert np.array_equal(got.view(np.uint32), want.view(np.uint32)), name
+    assert (cp.asnumpy(scratch["afwa_llturb"]) > 0).any()
+
+
+@pytest.mark.gpu
+def test_turbulence_is_refused_on_a_multi_rank_mesh(cp):
+    mass, surface = columns()
+    owner = _owner(cp, mass, surface)
+    owner.halo = object()
+    with pytest.raises(ValueError, match="turb_opt is not available on a multi-rank"):
+        afwa.AfwaModule(owner, afwa.AfwaConfig(TURB)).setup(_Utils(afwa.NAMES))

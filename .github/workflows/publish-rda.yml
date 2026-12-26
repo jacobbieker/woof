@@ -64,7 +64,7 @@ jobs:
           done
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir .
           # exactly these files and nothing else go to PyPI
-          [ "$(ls dist | wc -l)" = "${#files[@]}" ] || { ls -l dist; echo "unexpected file count"; exit 1; }
+          [ "$(find dist -mindepth 1 | wc -l)" = "${#files[@]}" ] || { ls -l dist; echo "unexpected file count"; exit 1; }
           for f in "${files[@]}"; do
             want=$(awk -v n="$f" '{p=$2; sub(/^\*/, "", p); sub(/^.*\//, "", p); if (p == n) print $1}' SHA256SUMS)
             have=$(sha256sum "dist/$f" | cut -d' ' -f1)

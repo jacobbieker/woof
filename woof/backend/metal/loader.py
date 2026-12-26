@@ -703,7 +703,10 @@ def translate_unit(name: str, source: str, *, options=(), name_expressions=()) -
     """The MSL ``load_unit`` would compile, without touching a Metal device."""
     from woof import numerics
     from woof.backend.translate import gfk_fast_enabled, option_defines, option_include_dirs, option_pre_includes
+    from woof.backend.metal import workarounds
     effective = numerics.effective_options(tuple(options or ()))
+    # Metal compiler faults: the same arithmetic, spelled so Metal builds it (woof/backend/metal/workarounds.py)
+    source = workarounds.apply(source)
     # NVRTC's pre-included headers (woof.ad's gfs_v17 after-microphysics twin: glibc_flt64.cuh) open the unit
     source = "".join(f'#include "{h}"\n' for h in option_pre_includes(effective)) + source
     with _TRANSLATE_LOCK:

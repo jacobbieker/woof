@@ -7,6 +7,134 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- The hex RRFS fork route applies, in correct mode (the default), the MPAS suite route's findings where the fork
+  runs the same scheme text: FQ2 (YSU), FQ3 and FQ10 (MYNN surface layer), FQ4, FQ8 and FQ9 (Noah), FQ5 and FQ26
+  (Thompson) on the 1d6e370e row, and FQ3, FQ10 and FQ6 (RRTMG longwave) on both rows. Default RRFS results change
+  (FQ6 runs in every RRFS suite, hrrrv5 included); exact mode is unchanged. Skip one with `--physics-correct-skip`.
+- WRF-Chem `dust_opt = 4` (opt-in): the University of Cologne dust scheme (Shao 2001, 2004 and 2011 through
+  `dust_schme`, default 2), from WRF v4.8.1's public-domain `module_uoc_dust.F`, `module_qf03.F` and
+  `module_soilpsd.F`, word for word against a WRF v4.8.1 oracle (24 cases: every soil texture, three schemes, four
+  land-scheme air-dry tables, two steps). WRF route and hex `wrf_chem`, CUDA, Metal and CPU. Reads the run's
+  SOILCTOP (written at preparation for every dust run), EROD and the land scheme's DRYSMC; writes EDUST1-5,
+  UST_T, ROUGH_COR and SMOIS_COR. No default changes.
+- New correction `thompson_warm_rime_to_rain` (correct-mode FQ26, default on; off in exact mode). At or above 0 C
+  Thompson's snow and graupel collect cloud water that stays liquid, but WRF books it as snow and graupel with no
+  freezing heat and then melts it, cooling the melting layer by Lf times the collected mass. WRF's own branch for
+  `dt > 120 s` sends that water to rain; correct mode now does so at every `dt` (`mp_physics = 8`, `28`, `38`; the
+  hail-aware scheme's rime volume goes with the mass). Default results change for Thompson runs with `dt <= 120 s`
+  where snow or graupel meet cloud water above 0 C. Exact mode stays WRF's, word for word.
+- WRF-Chem GOCART sulfur: opt-in source `wrf-gocart-bg` reads WRF-Chem's own background oxidant file for
+  `backg_oh`, `backg_h2o2` and `backg_no3` on the regional route, in place of `cams-oxidants`. The file is either
+  prep_chem_sources' `-gocartBG.bin`, carried onto the run's levels as `chem/convert_emiss.F` does (word for word
+  with WRF v4.8.1), or convert_emiss's `wrfchemi_gocart_bg_d01`. The user supplies the file; WOOF does not ship or
+  fetch it. It is filled once at the start and held, as real.exe holds it. Hex refuses the source by name.
+  `cams-oxidants` stays the default, so no default result changes.
+- Hex AFWA diagnostics (MPAS v8.4.2 suite route): correction FQ18 (correct mode, the default). Precipitation
+  type now takes the cloud top at the first level from the top above 80 % RH that is not already in the saturated
+  layer, as the WRF route's `afwa_ptype_cloud_top_intent` does; WRF's `.and.`/`.eqv.` precedence re-takes it at
+  every level that is not a saturated continuation. Exact mode and `--physics-correct-skip FQ18` keep WRF's words.
+  Only runs with `config_afwa_ptype_opt` change; the receipt's `afwa_diagnostics` names `correct_mode: ["FQ18"]`.
+- AFWA precipitation type, correct mode (FQ18, both routes): a cold precipitating column with no level above 80 % RH
+  has no cloud top under the corrected reading; it now keeps WRF's literal cloud top. Before, its rain, snow, ice,
+  freezing-rain and snowfall accumulators turned NaN for the rest of the run. Exact mode is unchanged.
+- Hex RRFS fork dycore: correction FQ30 (correct mode, the default). Under `config_horiz_mixing = '2d_fixed'`,
+  u and w are now mixed at `config_h_mom_eddy_visc2`, which MPAS reads and never uses: it mixes momentum at
+  `config_h_theta_eddy_visc2`. Exact mode and `--physics-correct-skip FQ30` keep MPAS's words. Default runs
+  (`2d_smagorinsky`, both values 0) do not change.
+- `woof.hex.flood.crest` kinematic routing, correct mode (the default): new correction CREST-C4 solves each
+  cell's kinematic-wave equation to convergence. EF5 stops at an absolute residual of 0.01 (m or m2) after at
+  most 10 iterations, so runoff under about 1 cm per step was either routed as no flow and lost (5 or 50 mm/h on
+  5-minute steps) or passed straight through with no storage (0.5 mm/h). Correct-mode kinematic discharge changes; exact mode is EF5's words as before. Opt-in scheme, so no
+  default forecast changes.
+- SFIRE: a fire-nest sizing check before the first fire step. It bounds how far the fire can spread by the end of
+  the forecast (WRF's `fire_ros` head-fire rate on the fuel map at the wind bound and the steepest slope, times the
+  time from ignition) and, when that reaches the `fire_boundary_guard` band, names the nest size the fire needs.
+  New keys `fire_nest_check` (`"warn"` by default, `"refuse"`, `"off"`) and `fire_nest_check_wind` (m/s; 0 reads
+  the starting wind). Before, such a run died mid-run with `FireBoundaryReached`. It reads only: no run's words
+  change.
+- New opt-in `woof.hex.flood.hand`: HAND on the D8 network and HAND inundation depth on the device (CUDA and
+  Metal), by EF5's power law (EF5 d71621b9) or FIM's rating curves (NOAA-OWP/inundation-mapping afce9e4e).
+  Word-exact against both in exact mode. Corrections HAND-C1 to HAND-C3 are on in correct mode, the default. No
+  default change.
+- New opt-in `woof.hex.flood.crest`: EF5's CREST water balance with kinematic-wave and linear-reservoir routing
+  on the device (CUDA and Metal), on the shared D8 network `woof.hex.flood.d8`. Word-exact against EF5 d71621b9 in
+  exact mode. Corrections CREST-C1 to CREST-C3 are on in correct mode, the default. No default change.
+- Hex fire patch: the opt-in, non-WRF crown fire (`fire_crown`, `fire_crown_cbh`) now runs on the patch's fire
+  grid (`[fire]` of `woof hex forecast --fire-patch FIRE.toml`). Its canopy fluxes reach the cells above it
+  through WRF's crown release; it is carried in checkpoints, labelled non-WRF in `fire-patch-receipt.json` and
+  `fire-patch.nc`, and refused in exact mode. It used to be accepted and ignored. No default change.
+
+- Hex MPAS suite route: WRF-Solar MAD-WRF's cloud tracers (`config_madwrf_opt = 2`) now run on a limited-area
+  mesh. The tracer rows take WRF's rule for a tracer without boundary data, `flow_dep_bdy` in the specified rings
+  after each RK scalar update (outflow copies the first cell inside, inflow is 0), and the nudge skips the
+  specified rings as WRF's skips its specified zone. Global runs are unchanged word for word; before, a
+  limited-area run was refused.
+- WRF-Chem `chem_conv_tr = 1` (WRF's default) under Grell-Devenyi (93) or Grell 3D (5, `cu_diag = 1`) now runs
+  WRF-Chem's subgrid convective transport of the chem species (`grelldrvct`, `module_ctrans_grell.F`, with
+  `conv_tr_wetscav` 0 or 1, closed on convtrans_prep's averaged rain `raincv_b`) on `radm2`, `radm2sorg`,
+  `gocart_simple` and `dust`, on the WRF route and the hex `wrf_chem` block, on CUDA and Metal. Word for word against
+  WRF v4.8.1 compiled unmodified. It was refused before. Refused by name: every other cumulus scheme (WRF 4.8.1 stops
+  that run: `chem_conv_tr=1 requires cu_diag=1`; GF and KF-CuP move chem in their own unported code),
+  `conv_tr_aqchem = 1` on `radm2sorg` (AQCHEM in the updrafts), `ishallow = 1`, and sets with no WRF package. New `[shared]` keys `conv_tr_wetscav`
+  and `conv_tr_aqchem` (WRF defaults 1).
+- WRF-Chem `chem_conv_tr = 1` (WRF's default) with `cu_physics = 0` on `radm2`, `radm2sorg`, `gocart_simple` and `dust` is
+  now refused by name, on the WRF route and the hex `wrf_chem` block. WRF 4.8.1 stops that run (`chem_conv_tr=1 requires
+  cu_diag=1`, chemics_init.F:406); woof accepted it and the transport silently did nothing. Set `chem_conv_tr = 0`.
+- Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`), **exact mode now gives gfortran's words where
+  the port's runoff was NaN.** WRF's routine, built with gfortran, ends with `MIN(RUNSRF, QINSUR)`, an x86 `minss` that
+  returns QINSUR for a NaN runoff (all inflow runs off), and its `**` is glibc's `powf`, which raises a negative base to
+  an integral power (`BB + 1 = 2` at `BBVIC = 1.0`) rather than giving a NaN. The port now does both (each MIN and MAX
+  in the routine takes the operand order of the gfortran build's assembly). On 600,000 constructed columns exact mode
+  differs from gfortran in 0 of 1.8 million words; it differed in the 102,867 columns whose runoff it gave as NaN, and
+  only those change. No other option's words change.
+- New correction `noahmp_dvic_i0_moisture_floor` (correct-mode FQ31, default on; off in exact mode). A soil substep can
+  leave Noah-MP's top-layer moisture negative in a very dry column under light rain, and dynamic VIC's infiltration
+  capacity `I_0` then raises a negative base to a fractional power (a NaN). The moisture `I_0` is computed from is
+  floored at 0, the floor the routine itself sets after infiltrating. **This changes `opt_run = 8` results** in such
+  columns (exact mode runs off all their inflow, as gfortran; with FQ31 78 % of it on average). The Noah-MP v5.0
+  opt-in package gets the same correction as RP12. `--physics-correct-skip FQ31` (WRF route) or `RP12` (v5.0) turns it
+  off.
+- New corrections `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor` (correct-mode FQ28 and FQ29,
+  default on; off in exact mode). Noah-MP's dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) handed an
+  unassigned depth to its first saturation-excess call wherever the inflow exceeds the point infiltration capacity
+  (the port kept a NaN there, which always took the routine's third iteration), and that iteration raised a negative
+  infiltration-curve base to a power, which gave the column a NaN surface runoff. FQ28 starts the depth at
+  `MIN(I_MAX - I_0, DP)`, the value the routine's sibling branch sets; FQ29 floors the base at 0, the routine's own
+  other branch. These are the corrections the Noah-MP v5.0 opt-in package makes (its OB6 and RP11). **This changes
+  `opt_run = 8` results** (no other option compiles or runs different words): on 600,000 constructed heavy-inflow
+  columns the routine gave a NaN runoff in 26% of them, and none with both corrections. Exact mode keeps the port's
+  words; `--physics-correct-skip FQ28,FQ29` turns them off.
+- New correction `bioemi_ket_added_once` (correct-mode FQ23, default on; off in exact mode). WRF-Chem's
+  `add_biogenics` (`bio_emiss_opt = 1`) adds RADM2's biogenic ketone (`ket`) flux twice: in its common block and
+  again in its CRIMECH-only block, whose guard RADM2 also passes. It is now added once. `bio_emiss_opt = 1` results
+  change in `ket` only, by exactly one add of its biogenic flux per step. Exact mode keeps WRF's double add, word
+  for word against WRF v4.8.1.
+- WRF-Chem Wesely gas dry deposition now takes its season from the day WRF hands it: the clock's current day
+  of year counted from 0 (`ijulian`), advancing through the run and the same after a restart. woof read the
+  run's start day counted from 1 and held it all run. **This changes chem results** wherever the two disagree on
+  the season (winter is day < 90 or > 270): runs that cross 1 April or 29 September (31 March and 28 September
+  in leap years) at 00Z, and runs that start on the day before either (31 March or 28 September, a day earlier in
+  leap years). Word for word against WRF v4.8.1's
+  clock (`external/esmf_time_f90`) and `module_dep_simple.F`, step by step over six cases.
+
+- WRF-Hydro opt-in: streamflow nudging with temporal and bias persistence (`temporalPersistence`, WRF-Hydro's
+  default, and `persistBias` with `maxAgePairsBiasPersist`, `minNumPairsBiasPersist`, `invDistTimeWeightBias`,
+  `biasWindowBeforeT0`, `noConstInterfBias`), as WRF-Hydro's nudging build runs them: each gauge keeps its last
+  `nLastObs` observations with the modelled flow, and a gauge's reach with no observation in reach takes the decaying
+  persisted nudge. The `nudgingLastObs` file is read at the start and written beside each HYDRO_RST file; woof
+  checkpoints carry the window. Graded bitwise against WRF 4.8.1's `hydro/` built with nudging (four coupled
+  variants and a restart case). Before this `temporalPersistence = .true.` was refused.
+- WRF-Hydro opt-in (WRF 4.8.1 tree): a named `diversions_file` is read as HYDRO_ini reads it, and `UDMP_OPT = 1`
+  Muskingum-Cunge reaches divert their upstream inflow as drive_CHANNEL_RSL does. As in WRF, the second and later
+  diversions' gauge names are read from the first's (netCDF-Fortran applies `start=(/i/)` to the string), and a name
+  read past the string length turns all diversions off; woof warns. Graded bitwise against WRF 4.8.1's `hydro/`.
+  Before this a named `diversions_file` was refused.
+- SFIRE crown fire, opt-in and non-WRF: `fire_crown = 1` ignites a fire-grid node's canopy when the surface
+  fire-line intensity exceeds Van Wagner's (1977) critical intensity (canopy base height from
+  `CANOPY_BASE_HEIGHT` or `fire_crown_cbh`, foliar moisture `fuelmc_c`). `fire_crown = 2` ignites it when the
+  surface heat flux exceeds `hfgl`. The canopy then burns WRF's canopy fuel (`fci_d` at `fcbr = fci_d / fct`)
+  and fills CANHFX/CANQFX, which WRF leaves zero, with heat `cmbcnst` per kg and water `fuelmc_c + 0.56` per
+  kg. New history fields `FIRE_CROWN_TIGN` and `FIRE_CROWN_FUEL`. Exact mode refuses it. No default change.
 - WRF-Chem namelists and chem configs: `biomass_burn_opt != 0` on `gocart_simple`, `radm2` or `radm2sorg`, and
   `seas_opt = 2` on `radm2sorg`, are now refused by name. They used to import and run with no fire and no sea salt,
   where WRF would emit both (`add_emis_burn`, and SORGAM's `sorgam_seasalt_emiss`). Fire smoke runs on the `smoke`
@@ -279,6 +407,13 @@ releases and is kept as upstream wrote it.
   where layers are thin around the start of the downdraft: in 2 to 4 of 72 test columns with 80 layers below
   1.3 to 2 km, and from 400 evenly spaced levels. WRF's own formula overflows in these columns, and it still
   returns NaN in some of them at 400 levels or more. No other column changes.
+- Fix: the RRFS physics' Grell-Freitas cumulus on hex meshes (suite `hrrrv5` with
+  `config_convection_scheme = cu_grell_freitas_li`) could return NaN on thin layers in columns the native MPAS driver
+  finishes, the same fault as the WRF-route fix above. In 72 real columns it happened in 2 with 95 levels, 80 of them
+  in the lowest 1.3 km, and in 2 at 400 even levels. At 49 and 256 even levels no word changed. The scheme now matches
+  the native driver word for word in these columns, NaN included. Two diagnostics (in-cloud fraction and
+  reflectivity) follow another math library and are checked only for being finite where the native ones are. The
+  scheme also runs on Metal now; before, its kernel did not compile there.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about

@@ -20,14 +20,20 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    # Catch-up: a run GitHub dropped from the group's single pending slot, or
+    # one stuck waiting for a runner, delays tags for every merge behind it.
+    # This run releases whatever is still unreleased; with none, it is a no-op.
+    - cron: "17 * * * *"
 
 permissions:
   contents: read
 
 concurrency:
   # One release at a time, so build numbers never collide.  GitHub keeps only
-  # the newest pending run of a group; the version step releases every merge
-  # since the last metal-v tag, so a dropped pending run loses nothing.
+  # the newest pending run of a group and shows each replaced one as
+  # "cancelled"; the version step releases every merge since the last metal-v
+  # tag, each on its own SHA (--target), so a dropped run loses no tag.
   group: release-metal
   cancel-in-progress: false
 
@@ -64,12 +70,13 @@ jobs:
           : > "$plan"
           previous="$(git tag --list 'metal-v*' --sort=-v:refname | head -n1 || true)"
           for sha in $(git rev-list --first-parent --reverse "$range"); do
-            if git log -1 --format=%B "$sha" | grep -qF '[skip release]'; then
+            msg="$(git log -1 --format=%B "$sha")"
+            if grep -qF '[skip release]' <<< "$msg"; then
               echo "skipping ${sha::12}: [skip release]"
               continue
             fi
             base="$(git show "$sha:pyproject.toml" | python3 -c 'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["project"]["version"])')"
-            if ! printf '%s' "$base" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+            if ! grep -Eq '^[0-9]+(\.[0-9]+)*$' <<< "$base"; then
               echo "::error::pyproject version '$base' at ${sha::12} is not a release number"
               exit 1
             fi
@@ -95,6 +102,10 @@ jobs:
         run: |
           set -euo pipefail
           while read -r sha version previous; do
+            if gh release view "metal-v${version}" >/dev/null 2>&1; then
+              echo "metal-v${version} already released; skipping"
+              continue
+            fi
             header="metal-woof ${version}: Recast WOOF built for Apple silicon (MLX/Metal), from ${sha::12} on main."
             header+=$'\n\n'"PyPI receives the newest metal-v tag once a day (publish-metal.yml), so this exact version may not be on PyPI: \`pip install metal-woof\` gives the latest published build; to run exactly this one, clone tag metal-v${version} and install from source."
             args=(--target "$sha" --title "metal-woof ${version}" --generate-notes --notes "$header")

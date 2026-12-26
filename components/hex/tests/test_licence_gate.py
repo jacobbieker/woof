@@ -130,6 +130,8 @@ def test_a_withheld_hex_cuda_port_is_refused_by_its_licence(monkeypatch):
     config = _config("mesoscale_reference", physics="config_lsm_scheme='sf_noahmp'\n",
                      backends="config_lsm_backend='hex-cuda'\n")
     monkeypatch.setattr(licence_gate, "port_present", lambda module: False)
+    # as every distribution: no optional package carries it (a source checkout's optional/noahmp_v5 does)
+    monkeypatch.setattr(licence_gate, "optional_port", lambda module, hold: None)
     with pytest.raises(licence_gate.LicenceRefusal) as refused:
         licence_gate.admit(config, _arguments("ucar-noahmp"), environ={})
     text = str(refused.value)
@@ -205,6 +207,8 @@ def test_noahmp_on_the_rrfs_stage_stays_gated_and_names_its_hold(monkeypatch):
     config = _config("hrrrv5", rrfs=True, physics="config_lsm_scheme='sf_noahmp'\n",
                      backends="config_lsm_backend='hex-cuda'\n")
     monkeypatch.setattr(licence_gate, "port_present", lambda module: False)
+    # as every distribution: no optional package carries it (a source checkout's optional/noahmp_v5 does)
+    monkeypatch.setattr(licence_gate, "optional_port", lambda module, hold: None)
     with pytest.raises(licence_gate.LicenceRefusal, match="hold ucar-noahmp-v5"):
         licence_gate.admit(config, _arguments("ucar-noahmp"), environ={})
 
@@ -373,6 +377,7 @@ def test_pinned_rrfs_noahmp_requires_the_named_ucar_opt_in(monkeypatch):
         "\n&hex_mpasphys\nconfig_lsm_backend='hex-cuda'\n/",
         table_key="mpasphys_rrfs_44c0849")
     monkeypatch.setattr(licence_gate, "port_present", lambda module: False)
+    monkeypatch.setattr(licence_gate, "optional_port", lambda module, hold: None)
     with pytest.raises(licence_gate.LicenceRefusal, match="public export withholds it for licence"):
         licence_gate.admit(config, _arguments("ucar-noahmp"), environ={})
     default = driver_rrfs.resolve_namelist(

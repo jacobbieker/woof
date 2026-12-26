@@ -878,7 +878,13 @@ def test_the_thompson_closure_variants_the_run_launches_are_warmed(mode):
         experiment, ("thompson", "thompson_aerosol_warm"))}
     on = mode == "correct"
     assert ("thompson[THOMPSON_RAIN_SNOW_CLOSURE=1]" in labels) is on
-    assert ("thompson_aerosol_warm[THOMPSON_RAIN_SNOW_CLOSURE=1]" in labels) is on
+    # FQ26: thompson.cu's warm network composes the warm-rime define, and the
+    # aerosol warm unit launches only that composed image.
+    assert ("thompson[THOMPSON_RAIN_SNOW_CLOSURE=1,THOMPSON_WARM_RIME_TO_RAIN=1]"
+            in labels) is on
+    assert ("thompson_aerosol_warm[THOMPSON_RAIN_SNOW_CLOSURE=1,THOMPSON_WARM_RIME_TO_RAIN=1]"
+            in labels) is on
+    assert "thompson_aerosol_warm[THOMPSON_RAIN_SNOW_CLOSURE=1]" not in labels
     # mp_physics = 8 never reads FQ7: no lamc tier
     assert not any("THOMPSON_LAMC_UPDATED_RC" in label for label in labels)
 
@@ -900,9 +906,11 @@ def test_the_thompson_lamc_variant_the_run_launches_is_warmed(mode):
     labels = {job[0] for job in kernel_prewarm._variant_jobs(
         experiment, ("thompson_aerosol_warm", "thompson_aerosol_cold"))}
     on = mode == "correct"
-    assert ("thompson_aerosol_warm[THOMPSON_RAIN_SNOW_CLOSURE=1,THOMPSON_LAMC_UPDATED_RC=1]"
-            in labels) is on
+    assert ("thompson_aerosol_warm[THOMPSON_RAIN_SNOW_CLOSURE=1,THOMPSON_LAMC_UPDATED_RC=1,"
+            "THOMPSON_WARM_RIME_TO_RAIN=1]" in labels) is on
     assert "thompson_aerosol_warm[THOMPSON_RAIN_SNOW_CLOSURE=1]" not in labels
+    assert ("thompson_aerosol_warm[THOMPSON_RAIN_SNOW_CLOSURE=1,THOMPSON_LAMC_UPDATED_RC=1]"
+            not in labels)
     # the cold unit takes the closure alone
     assert ("thompson_aerosol_cold[THOMPSON_RAIN_SNOW_CLOSURE=1]" in labels) is on
 
@@ -920,9 +928,13 @@ def test_the_hail_aware_thompson_warms_the_hail_images_the_run_launches(mode):
     for name, closure, lamc in (("thompson_aerosol_warm", on, on),
                                 ("thompson_aerosol_cold", on, False),
                                 ("thompson_aerosol_sed", False, False)):
+        # FQ26 rides on the warm unit only, as a fifth argument when on.
+        rime = lamc
         label = (name + "[THOMPSON_AA_HAIL=1" + ",THOMPSON_RAIN_SNOW_CLOSURE=1" * closure
-                 + ",THOMPSON_LAMC_UPDATED_RC=1" * lamc + "]")
-        assert got[label] == (_hail_module.__wrapped__, (name, closure, lamc)), label
+                 + ",THOMPSON_LAMC_UPDATED_RC=1" * lamc
+                 + ",THOMPSON_WARM_RIME_TO_RAIN=1" * rime + "]")
+        args = (name, closure, lamc) + (((), True) if rime else ())
+        assert got[label] == (_hail_module.__wrapped__, args), label
     assert not any("HAIL" not in label and "[" in label for label in got)
 
 
@@ -939,7 +951,8 @@ def test_the_thompson_fork_column_variants_the_run_launches_are_warmed(monkeypat
     on = mode == "correct"
     assert {(job[0], job[2]) for job in jobs} == (
         {("thompson_fork_unit", ("thompson_fork_unit", False, False)),
-         ("thompson_fork_unit[closure=1,lamc=1]", ("thompson_fork_unit", True, True))}
+         ("thompson_fork_unit[closure=1,lamc=1,rime=1]",
+          ("thompson_fork_unit", True, True, True))}
         if on else {("thompson_fork_unit", ("thompson_fork_unit", False, False))})
 
 

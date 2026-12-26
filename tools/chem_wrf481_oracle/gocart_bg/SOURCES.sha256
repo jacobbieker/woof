@@ -1,0 +1,3 @@
+# WRF v4.8.1 (tag commit e209f84a1a811424990a8f2f373a0b77c0d35f0d).
+60d83caa921ab6fc586d13e5a4361323deb35f6b7b0d4fe36e4a13c355ecb8e8  chem/convert_emiss.F
+5b80377fecdc18a5f0ad38d3b6c15cfc86ad5d76701adbbbb08a08698d0f7062  share/module_model_constants.F

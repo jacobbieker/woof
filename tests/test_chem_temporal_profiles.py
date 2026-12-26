@@ -265,7 +265,7 @@ def _cfg(**overrides):
     from woof.config import RunConfig
 
     values = dict(nx=12, ny=10, nz=6, dx=3000.0, dy=3000.0, ztop=12000.0,
-                  dt=18.0, run_seconds=60.0, bl_pbl_physics=1)
+                  dt=18.0, run_seconds=60.0, bl_pbl_physics=1, chem_conv_tr=0)
     values.update(overrides)
     return RunConfig(**values)
 

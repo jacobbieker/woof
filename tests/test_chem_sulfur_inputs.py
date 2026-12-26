@@ -26,7 +26,7 @@ def _door_cfg(sets, sources):
                      ztop=20000.0, dt=18.0, run_seconds=3600.0,
                      chem_sets=sets, chem_sources=sources,
                      bl_pbl_physics=1, sf_sfclay_physics=1,
-                     sf_surface_physics=2)
+                     sf_surface_physics=2, chem_conv_tr=0)
 
 
 @pytest.mark.parametrize("sets", ["gocart_lite", "gocart_simple"])

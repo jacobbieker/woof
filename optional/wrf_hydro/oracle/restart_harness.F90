@@ -18,8 +18,13 @@ program restart_oracle
   use module_rt_data, only: rt_domain
   use module_gw_gw2d_data, only: gw2d
   use config_base, only: nlst
+#ifdef WRF_HYDRO_NUDGING
+  use module_stream_nudging, only: obsStaticStr_SoA, temporalPersistence
+  use module_date_utils_nudging, only: geth_idts
+#endif
   implicit none
   type(domain) :: grid
+  integer :: nt, secs
   integer :: ix, jx, nsoil, ncycles, cyc, i, j, k, n, u, r, nl, first, last
   real :: hydro_dt
   integer :: bits, ierr
@@ -145,6 +150,31 @@ program restart_oracle
         call put(cyc, "z_gwsubbas", i - 1, rt_domain(1)%z_gwsubbas(i))
         call put(cyc, "qout_gwsubbas", i - 1, rt_domain(1)%qout_gwsubbas(i))
      end do
+#ifdef WRF_HYDRO_NUDGING
+     ! a WRF_HYDRO_NUDGING build: the reaches' last nudges and, with
+     ! temporalPersistence, each gauge's lastObs window (times as seconds after
+     ! 2000-01-01_00:00:00; 2147483647 for missingLastObsTime)
+     do i = 1, rt_domain(1)%nlinksl
+        call put(cyc, "nudge", i - 1, rt_domain(1)%nudge(i))
+     end do
+     if (temporalPersistence) then
+        nt = size(obsStaticStr_SoA%lastObsDischarge, 1)
+        do i = 1, size(obsStaticStr_SoA%usgsId)
+           do k = 1, nt
+              nl = (i - 1) * nt + k - 1
+              call put(cyc, "lastobs_q", nl, obsStaticStr_SoA%lastObsDischarge(k, i))
+              call put(cyc, "lastobs_mq", nl, obsStaticStr_SoA%lastObsModelDischarge(k, i))
+              call put(cyc, "lastobs_qc", nl, obsStaticStr_SoA%lastObsQuality(k, i))
+              if (obsStaticStr_SoA%lastObsTime(k, i) == '9999999999999999999') then
+                 secs = 2147483647
+              else
+                 call geth_idts(obsStaticStr_SoA%lastObsTime(k, i), '2000-01-01_00:00:00', secs)
+              end if
+              write(n, '(I0,",",A,",",I0,",",I0)') cyc, "lastobs_time", nl, secs
+           end do
+        end do
+     end if
+#endif
      call put(cyc, "dtct", 0, nlst(1)%dtct)
   end do
   close(n)

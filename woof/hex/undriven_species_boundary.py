@@ -225,13 +225,22 @@ def apply(xp, scalars, mass_flux, geometry: Mapping, rules: Sequence[SpeciesRule
 
 
 class UndrivenSpeciesBoundary:
-    """The resident form, bound to one regional runtime."""
+    """The resident form, bound to one regional runtime.
 
-    def __init__(self, runtime, rules: Sequence[SpeciesRule]):
+    ``rules`` are the ``--undriven-species-boundary wrf-flow-dependent`` species (``mode`` None when the flag is
+    not given and only appended rows take the rule).  :meth:`add_rows` binds the same rule to rows a lane appends
+    after the Registry scalars, which no boundary file can drive (MAD-WRF's tracers, madwrf_v842); they share the
+    stage's one outflow mask and are reported under their own label.
+    """
+
+    def __init__(self, runtime, rules: Sequence[SpeciesRule], *, mode: str | None = "wrf-flow-dependent"):
         import cupy as cp
 
         self.cp = cp
+        self.mode = mode
         self.rules = tuple(rules)
+        self.appended: dict[str, tuple[SpeciesRule, ...]] = {}
+        self._all_rules = self.rules
         mesh = runtime.atmosphere.mesh
         masks = runtime.masks_host
         host = boundary_geometry(
@@ -250,16 +259,40 @@ class UndrivenSpeciesBoundary:
         self.n_spec = int(host["spec"].size)
         self.applications = 0
 
+    def add_rows(self, label: str, rules: Sequence[SpeciesRule]) -> None:
+        """WRF's flow-dependent rule on appended rows (``label`` names their owner in the receipt)."""
+
+        taken = {int(r.index) for r in self._all_rules}
+        clash = sorted(int(r.index) for r in rules if int(r.index) in taken)
+        if clash:
+            raise ValueError(f"{label}: scalar rows {clash} already take a boundary rule")
+        self.appended[str(label)] = tuple(rules)
+        self._all_rules = self.rules + tuple(r for group in self.appended.values() for r in group)
+
     def apply(self, scalars, mass_flux) -> None:
         if mass_flux is None:
-            raise RuntimeError("--undriven-species-boundary wrf-flow-dependent needs the stage's mass flux; "
+            raise RuntimeError("WRF's flow-dependent specified zone needs the stage's mass flux; "
                                "this boundary call carries none")
-        apply(self.cp, scalars, mass_flux, self.geometry, self.rules)
+        apply(self.cp, scalars, mass_flux, self.geometry, self._all_rules)
         self.applications += 1
+
+    def rows_receipt(self, label: str) -> dict:
+        """The receipt of one appended owner's rows (:meth:`add_rows`)."""
+
+        return {
+            "law": "WRF 4.8.1 share/module_bc.F flow_dep_bdy (2335-2456), applied to every tracer after each RK "
+                   "scalar update under specified boundaries (dyn_em/solve_em.F 2884-2938)",
+            "rows": [{"name": r.name, "index": r.index, "rule": r.rule, "inflow": r.inflow}
+                     for r in self.appended.get(str(label), ())],
+            "specified_cells": self.n_spec,
+            "cells_without_outer_edge": int((self.counts == 0).sum()),
+            "inner_cell": "nearestRelaxationCell (mpas_atm_boundaries.F:702-751)",
+            "applications": self.applications,
+        }
 
     def receipt(self) -> dict:
         return {
-            "mode": "wrf-flow-dependent",
+            "mode": self.mode or DEFAULT_MODE,
             "law": "WRF 4.7.1 share/module_bc.F flow_dep_bdy (2335-2456), flow_dep_bdy_qnn (2460-2583), "
                    "flow_dep_bdy_fixed_inflow (2586-2689); dyn_em/solve_em.F 2341-2353, 2888-2946",
             "species": [{"name": r.name, "index": r.index, "rule": r.rule,
@@ -273,6 +306,28 @@ class UndrivenSpeciesBoundary:
             "inner_cell": "nearestRelaxationCell (mpas_atm_boundaries.F:702-751)",
             "applications": self.applications,
         }
+
+
+def attach_rows_v842(dycore, label: str, rules: Sequence[SpeciesRule]) -> dict:
+    """WRF's flow-dependent rule on rows appended after the suite's Registry scalars, on the MPAS suite route's
+    one-card regional runtime; the ``--undriven-species-boundary`` species (if the flag is given) keep theirs.
+
+    WRF drives no lateral boundary for a tracer without boundary data: under ``specified`` boundaries every tracer
+    takes ``flow_dep_bdy`` after each RK scalar update (WRF 4.8.1 dyn_em/solve_em.F 2884-2938, a build without
+    WRF-Chem; real.exe writes no tracer boundary).  Bind after :func:`attach_v842`.
+    """
+
+    runtime = getattr(dycore, "regional_v841", None)
+    if runtime is None:
+        raise ValueError(f"{label}: the flow-dependent specified zone is a regional mesh's; this mesh is global")
+    if getattr(getattr(runtime.padded, "base", runtime.padded), "partition_layout_v841", None) is not None:
+        raise ValueError(f"{label}: the flow-dependent specified zone needs the whole specified zone on one card: "
+                         "a rank's specified cell may read an inner cell another rank owns")
+    boundary = getattr(runtime, "undriven_species_boundary", None)
+    if boundary is None:
+        boundary = runtime.undriven_species_boundary = UndrivenSpeciesBoundary(runtime, (), mode=None)
+    boundary.add_rows(label, rules)
+    return boundary.rows_receipt(label)
 
 
 def _physics_value(host: Mapping, key: str, default: float) -> float:
@@ -401,5 +456,5 @@ def attach_v842(dycore, names: Sequence[str], mode: str | None):
 
 
 __all__ = ["CCN_INFLOW", "DEFAULT_MODE", "FIXED_INFLOW", "MODES", "SpeciesRule", "UndrivenSpeciesBoundary",
-           "ZERO_INFLOW", "apply", "attach", "attach_v842", "boundary_geometry", "ccn_inflow", "lbc_driven_prefix",
+           "ZERO_INFLOW", "apply", "attach", "attach_rows_v842", "attach_v842", "boundary_geometry", "ccn_inflow", "lbc_driven_prefix",
            "outflow_mask", "species_rules", "suite_species_rules", "SUITE_MICROPHYSICS"]

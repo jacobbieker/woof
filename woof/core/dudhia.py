@@ -525,7 +525,8 @@ class DudhiaShortwaveRadiation:
         self.update_count += 1
         return RadiationResult(
             rthratenlw=cp.zeros_like(heating), rthratensw=heating,
-            swdown=swdown, glw=fields["glw"], gsw=gsw, coszen=mu32)
+            swdown=swdown, glw=fields["glw"], gsw=gsw, coszen=mu32,
+            solcon=float(solcon))
 
     def __call__(self, *, atmosphere, fields, state, cfg):
         import cupy as cp
@@ -631,7 +632,8 @@ class DudhiaShortwaveRadiation:
             rthratenlw=cp.zeros_like(heating), rthratensw=heating,
             swdown=swdown.reshape(ny, nx), glw=fields["glw"],
             gsw=gsw.reshape(ny, nx),
-            coszen=cp.asarray(mu, dtype=cp.float32).reshape(ny, nx))
+            coszen=cp.asarray(mu, dtype=cp.float32).reshape(ny, nx),
+            solcon=float(solcon))
         self.update_count += 1
         return result
 
