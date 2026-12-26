@@ -1,7 +1,7 @@
 """No forecast path imports woof.da.var (docs/dev/WRFDA-3DVAR-PLAN.md section 4.11).
 
-3D-Var is a separate door: only ``woof/da/var`` itself and the ``woof var``
-command module may import it.  A static scan of every module under ``woof/``
+3D-Var is a separate door: only ``woof/da/var`` itself, its hex-mesh counterpart
+``woof/hex/var`` and the ``woof var`` command module may import it.  A static scan of every module under ``woof/``
 holds that, so a default forecast cannot load the package, launch its
 kernels or change a word because of it.
 """
@@ -12,7 +12,8 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "woof"
-ALLOWED_PREFIXES = (ROOT / "da" / "var",)
+# woof/hex/var is the same door on hex meshes: the mesh pieces between the solver and a hex state.
+ALLOWED_PREFIXES = (ROOT / "da" / "var", ROOT / "hex" / "var")
 ALLOWED_FILES = {ROOT / "var_cli.py"}
 
 

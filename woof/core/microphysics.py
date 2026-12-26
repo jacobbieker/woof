@@ -813,7 +813,7 @@ def _apply_thompson_default(
         micro_columns)
     # RunConfig.thompson_rain_snow_closure (FQ5): both source networks
     # compile with the rain-snow closure define.
-    from woof.core.thompson import rain_snow_closure_due
+    from woof.core.thompson import rain_snow_closure_due, warm_rime_to_rain_due
     rain_snow_closure = rain_snow_closure_due(cfg)
     launch_frozen_vapor_network_from_owner(
         state.qi, state.ni, state.qs, state.qg, state.qr, state.nr,
@@ -825,7 +825,10 @@ def _apply_thompson_default(
         state.qc, state.qr, state.nr, state.qs, state.qg,
         graupel_number_shadow, graupel_melt_marker, snow_melt_marker,
         temperature, state.p, state.qv,
-        table_owner, dt, rain_snow_closure=rain_snow_closure)
+        table_owner, dt, rain_snow_closure=rain_snow_closure,
+        # RunConfig.thompson_warm_rime_to_rain (FQ26): the warm network
+        # takes WRF's dt > 120 s riming branch at every dt.
+        warm_rime_to_rain=warm_rime_to_rain_due(cfg))
     # WRF's rain velocity pass refreshes RHOF for every level only when the
     # post-source column contains rain.  RAINNCV is not populated until the
     # later ice fallout launch, so it safely carries this held column mask.
@@ -1032,7 +1035,8 @@ def _column_words(row: ColumnSchemeRow, which: str):
 
 
 def column_scheme_kernel(row: ColumnSchemeRow, func: str, nz: int,
-                         conservative_surface: bool = False):
+                         conservative_surface: bool = False,
+                         measure_fallout: bool = False):
     """``func`` from the row's unit, compiled at its level tier for ``nz``.
 
     ``conservative_surface`` is correct-mode finding WB5 (the row's
@@ -1051,6 +1055,9 @@ def column_scheme_kernel(row: ColumnSchemeRow, func: str, nz: int,
         if not row.conservative_surface_define:
             raise ValueError(f"{row.label} has no conservative surface arm")
         defines = defines + ((row.conservative_surface_define, 1),)
+    if measure_fallout:                          # woof.core.partial_nest_fall
+        from woof.core.kernels import BAND_FALL_DEFINE
+        defines = defines + ((BAND_FALL_DEFINE, 1),)
     return get_kernel_unflushed(row.unit, func, defines)
 
 
@@ -1067,12 +1074,13 @@ def _check_column_fields(label, fields: dict, shape) -> None:
 
 def launch_column_scheme(row: ColumnSchemeRow, theta, species, den, p, pii,
                          dz, surface, effc, effi, effs, dt: float, *,
-                         conservative_surface: bool = False) -> None:
+                         conservative_surface: bool = False, fallout=None) -> None:
     """One call of a table-row scheme over contiguous FP32 ``(nz,ny,nx)``.
 
     ``species`` and ``surface`` are sequences in the row's order.
     ``conservative_surface``: correct-mode finding WB5 (see
-    :func:`column_scheme_kernel`).
+    :func:`column_scheme_kernel`).  ``fallout``:
+    :func:`woof.core.partial_nest_fall.inline_arrays`.
     """
     if not isinstance(conservative_surface, bool):
         raise TypeError("conservative_surface must be a bool, got "
@@ -1093,12 +1101,12 @@ def launch_column_scheme(row: ColumnSchemeRow, theta, species, den, p, pii,
     _check_column_fields(row.label, dict(zip(row.surface, surface)), (ny, nx))
     ncol = ny * nx
     kernel = column_scheme_kernel(row, row.column_entry, nz,
-                                  conservative_surface)
+                                  conservative_surface, fallout is not None)
     from woof.core.column_workspace import launch_columns
     launch_columns(kernel, row.unit, nz, ncol,
            (theta, *species, den, p, pii, dz, *surface, effc, effi, effs,
             _column_words(row, "init"), DTYPE(dt),
-            np.int32(nz), np.int32(ny), np.int32(nx)), block=_TPB)
+            np.int32(nz), np.int32(ny), np.int32(nx), *(fallout or ())), block=_TPB)
 
 
 def launch_column_refl(row: ColumnSchemeRow, refl_species, t, p, refl) -> None:
@@ -1141,12 +1149,15 @@ def _apply_column_scheme(state: DomainState, cfg: RunConfig, dt: float,
     z8w[...] = (phb + state.php) / DTYPE(c.G)
     dz[...] = z8w[1:] - z8w[:-1]
     surface = [state.scratch((ny, nx), name) for name in row.surface]
+    from woof.core import partial_nest_fall
     save_pre_mp_theta(state)
     launch_column_scheme(
         row, theta, [getattr(state, n) for n in row.species], rho, state.p,
         pii, dz, surface, state.effc, state.effi, state.effs, dt,
         conservative_surface=bool(row.conservative_surface_key) and bool(
-            getattr(cfg, row.conservative_surface_key, False)))
+            getattr(cfg, row.conservative_surface_key, False)),
+        fallout=partial_nest_fall.inline_arrays(state))
+    partial_nest_fall.after_inline(state)
     if refl_10cm_due:
         from woof.core.refl import stash_refl_10cm
         refl_t = state.scratch((nz, ny, nx), "refl_t")

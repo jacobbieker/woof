@@ -62,7 +62,12 @@ def sphere_mesh(level=LEVEL, zoom=1.0, radius=RADIUS):
 def build(*, level=LEVEL, radius=RADIUS, nz=NZ, ztop=ZTOP, dt=DT, sub_steps=SUB_STEPS,
           patch=True, kernel_cache=None, **fire):
     """``(mesh, driver, receipt)``: the hex case, with the fire patch attached unless ``patch`` is
-    False (``receipt`` is then None).  Scalar row 0 carries the water (zero at the start)."""
+    False (``receipt`` is then None).  Scalar row 0 carries the water (zero at the start); with
+    ``fire_smoke = True`` a second row, 1, carries the smoke (zero at the start).
+
+    The transport is MPAS's monotonic one (``config_monotonic = true``, its default): the rows take the
+    fire's water and smoke, and with the unlimited scheme the post-transport negative clamp would add back
+    every undershoot beside the plume (a row's mass then grows, +45 % qv and +60 % smoke after 150 s)."""
     from woof.hex import fire_patch
     from woof.verify.cases import hex_obstacles
 
@@ -70,12 +75,19 @@ def build(*, level=LEVEL, radius=RADIUS, nz=NZ, ztop=ZTOP, dt=DT, sub_steps=SUB_
     hex_obstacles.sphere_mesh = sphere_mesh
     try:
         mesh, driver, _ = hex_obstacles.build(level, nz=nz, ztop=ztop, dt=dt, sub_steps=sub_steps,
-                                              radius=radius, kernel_cache=kernel_cache)
+                                              radius=radius, kernel_cache=kernel_cache,
+                                              n_scalars=2 if fire.get("fire_smoke") else 1, monotonic=True)
     finally:
         hex_obstacles.sphere_mesh = original
     receipt = None
     if patch:
-        receipt = fire_patch.attach(driver, mesh, settings(**fire), qv_index=0)
+        receipt = fire_patch.attach(driver, mesh, settings(**fire), qv_index=0,
+                                    smoke_index=1 if fire.get("fire_smoke") else None)
+    if fire.get("fire_smoke"):
+        # The dycore-only lane counts every carried row as water loading the air (MPAS's physics-off moist
+        # group); the smoke row is a passive tracer, as the suite route's chemistry rows are: row 0 alone loads.
+        step = driver._step_device_v841
+        driver._step_device_v841 = functools.partial(step, physics_mass_loading_count=1)
     return mesh, driver, receipt
 
 

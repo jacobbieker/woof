@@ -31,7 +31,6 @@ def test_chem_sets_by_name(tmp_path):
 @pytest.mark.parametrize("block,match", [
     ({"chem_opt": 300}, "chem.sulfur"),
     ({"chem_sets": "smoke", "fire_emission_mode": 3}, "must be a string"),
-    ({"chem_sets": "sfire_smoke"}, "fire grid"),
     ({"chem_opt": 7}, "PNNL"),
     ({"chem_opt": 401, "biomass_burn_opt": True}, "integer"),
     ({"chem_opt": 401, "emiss_opt": 1}, "set 'dust' answers none"),
@@ -44,6 +43,15 @@ def test_unported_and_malformed_refused_by_name(tmp_path, block, match):
     # (fire smoke with plume rise is carried: tests/test_hex_chem_wrf_gpu.py, the smoke case)
     with pytest.raises(ValueError, match=match):
         load_config(config(tmp_path, block))
+
+
+@pytest.mark.parametrize("name", ["sfire_smoke", "sfire_smoke_mixed"])
+def test_sfire_smoke_is_the_fire_patchs_row(tmp_path, name):
+    # The config loads (the MPAS suite route runs it beside --fire-patch [fire] fire_smoke = true); the WOOF-physics
+    # route, which carries no fire patch, refuses it by name.
+    load_config(config(tmp_path, {"chem_sets": name}))
+    with pytest.raises(ValueError, match="takes its source from the fire patch"):
+        configure(config(tmp_path, {"chem_sets": name}))
 
 
 def test_radm2_is_carried_not_refused(tmp_path):

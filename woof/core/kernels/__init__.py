@@ -50,6 +50,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "shcu_nscv": ("glibc_flt32.cuh",),
     "tc_mixing": ("glibc_flt32.cuh", "smag2d.cu"),
     "km5": ("glibc_flt32.cuh", "km5_math.cuh"),
+    "km5_hex": ("glibc_flt32.cuh", "km5_math.cuh", "km5.cu"),
     "km5_geometry": ("glibc_flt32.cuh", "smag2d.cu"),
     "sfs_output": ("glibc_flt32.cuh", "smag2d.cu"),
 
@@ -83,6 +84,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "afwa_buoyancy": ("glibc_flt32.cuh",),
     "afwa_severe": ("glibc_flt32.cuh",),
     "afwa_diagnostics": ("glibc_flt32.cuh", "log10_flt32.cuh"),
+    "afwa_turbulence": ("glibc_trig_flt32.cuh",),
     "nwp_windows": ("glibc_flt32.cuh",),
     "native_surface_diagnostics": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh"),
     "nwp_hail": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh", "glibc_flt64.cuh", "nwp_hail_bins.cuh"),
@@ -171,6 +173,10 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "thompson_cold_start": ("glibc_flt32.cuh", "portable_libm64.cuh"),
     "chem_prep": ("glibc_flt32.cuh",),
     "chem_dust": ("glibc_flt32.cuh",),
+    # University of Cologne dust (dust_opt = 4), graded word for word against
+    # the WRF v4.8.1 oracle (tests/test_chem_uoc_dust_wrf481_parity.py):
+    # glibc's binary64 exp/log/pow and float32 powf.
+    "chem_dust_uoc": ("glibc_flt32.cuh", "glibc_flt64.cuh"),
     "chem_seasalt": ("glibc_flt32.cuh",),
     "chem_rrtmgp_aerosol": ("glibc_flt32.cuh",),
     "chem_sulfur": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh"),
@@ -260,6 +266,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # and glibc's float forms are what the gfortran column oracle ran.
     "chem_drydep_wesely": ("glibc_flt32.cuh",),
     "chem_bioemi": ("glibc_flt32.cuh",),
+    "chem_ctrans_grell": ("glibc_flt32.cuh",),
     # New Tiedtke: scale_fac reads log(dxref/dx), and glibc's logf is not
     # CUDA's.  Prep stage only so far; cumastrn will add exp and pow.
     "ntiedtke": ("glibc_flt32.cuh",),
@@ -1100,7 +1107,9 @@ _NO_FMAD_MODULES = frozenset({"gfs_photochem", "deng", "thompson_collision", "so
                               "milbrandt2", "milbrandt2_zet", "wdm6",
                               "wdm6_refl", "wsm3", "wsm6r", "noah", "pxlsm", "mskf", "mskf_aerosol_replay", "cumulus_feedback", "cumulus_aerosol",
                               # the words of uncontracted array arithmetic (woof.core.refl)
-                              "morrison_refl_dry"})
+                              "morrison_refl_dry",
+                              # WRF 4.8.1 AFWA turbulence (tools/afwa_turb_wrf481_oracle), as gfortran -O0
+                              "afwa_turbulence"})
 
 
 #: Modules whose strict-replay (``GPUWM_WRF_EXACT``) build, and only that
@@ -1155,7 +1164,7 @@ _NO_FTZ_MODULES = frozenset({"deng", "grims", "shcu_nscv", "wind_mav", "wind_leg
                              "aer_opt2", "oml", "kf_old", "clwrf", "fogdes",
                              "farms_wrf471", "cldfra3_wrf471", "solar_diag",
                              "theta_m", "theta_m_cumulus", "wrfsolar_eps",
-                             "sms3dtke"}) | _SOLAR_NO_FTZ_MODULES
+                             "sms3dtke", "afwa_turbulence"}) | _SOLAR_NO_FTZ_MODULES
 
 # The exact chain's strict intake contracts (GPUWM_WRF_EXACT=1): these units
 # also compile without contraction in a strict process.  A default process
@@ -1187,7 +1196,7 @@ _PORT_IEEE_DIVISION_MODULES = _GFDLETA_MODULES | frozenset({
     'pxsfclay', 'ssib', 'trajectory', 'tslist', 'wrf_stock_aer3',
     # New port quotients retain IEEE division through direct NVRTC.
     'gfs_photochem',
-    'afwa_diagnostics', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs',
+    'afwa_diagnostics', 'afwa_turbulence', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs',
 })
 
 
@@ -1200,7 +1209,7 @@ def module_options(name: str) -> tuple[str, ...]:
                 else ("-std=c++17", "--fmad=true", "--ftz=false"))
     if name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags", "noah_seaice_options", "noah_fractional", "sfclay_dx2d",
                 "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss",
-                "chem_bioemi"):
+                "chem_bioemi", "chem_ctrans_grell"):
         return ("-std=c++17", "--fmad=false", "--ftz=false")
     if name == "eeps":
         from woof.wrf_exact import ENABLED
@@ -1316,7 +1325,7 @@ def module_options(name: str) -> tuple[str, ...]:
             else ("-std=c++17",))
 
 
-_DIFFUSION_MODULES = frozenset(("smag2d", "sfs_output", "km5", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam",
+_DIFFUSION_MODULES = frozenset(("smag2d", "sfs_output", "km5", "km5_hex", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam",
                                 "smag2d_theta_m",
                                 "smag2d_uv_faces", "smag2d_tke_faces", "smag2d_wfaces",
                                 "smag2d_vd_s_multi"))
@@ -1730,7 +1739,7 @@ def load_module(name: str):
     options = module_options(name)
     if name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags", "noah_seaice_options", "noah_fractional", "sfclay_dx2d",
                 "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss",
-                "chem_bioemi"):
+                "chem_bioemi", "chem_ctrans_grell"):
         return _load_module_preserving_subnormals(name, src, options)
 
     if name in ("camzm", "cammgmp", "uwshcu"):
@@ -1805,8 +1814,9 @@ def load_module_int_defines(
         return compile_noftz_module(name, src, f"{MODULE_KEY_ROOT}:{name}[{tier}]")
     if name in _DIFFUSION_MODULES:
         return _load_diffusion_module(name, normalized)
-    if name == "chem_ftuv":
-        # solar_ssi_opt's GPUWM_FTUV_ETF tier: the default module's options and
+    if name in ("chem_ftuv", "chem_bioemi"):
+        # solar_ssi_opt's GPUWM_FTUV_ETF tier and the biogenics'
+        # BIOEMI_KET_ONCE (finding FQ23): the default module's options and
         # direct NVRTC route (no FMA contraction, subnormals kept).
         tier = ",".join(f"{key}={value}" for key, value in normalized)
         return _load_module_preserving_subnormals(
@@ -2025,9 +2035,10 @@ def module_source_int_defines(
                 + _unit_text(name, kernel_dir, fast_libm=use_fast_libm))
     source = (_preamble(kernel_dir)
               + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
-              + prefix + "\n" + vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
+              + prefix + "\n" + wsm6_open_top_text(name, wsm6_fall_text(name, vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
                   acoustic_deep_text(name, _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines),
-                  defines), defines), defines))
+                  defines), defines), defines), defines), defines))
+    source = band_text(name, source, defines)
     from woof.core.kernel_shape import specialize_source
     source = specialize_source(name, source, tuple(defines))
     given = dict(defines)
@@ -2199,6 +2210,284 @@ def vinterp_ground_floor_text(name: str, text: str, defines) -> str:
             raise ValueError(
                 f"{VINTERP_GROUND_FLOOR_DEFINE}: expected {count} of {old!r} in "
                 f"kernel unit {name!r}, found {found}")
+        text = text.replace(old, new)
+    return text
+
+
+#: The integer define of WSM6's fallout-measuring tier: the unit also writes,
+#: per column, what each species loses by falling out of the levels at and
+#: above ``fall_level[col]`` (woof.core.partial_nest_fall).  wsm6.cu on disk,
+#: and so every module compiled without the define, is unchanged.
+WSM6_FALL_DEFINE = "WSM6_FALL_LEVEL"
+
+#: The tier's edits of wsm6.cu: (text, replacement, count, count in the fast
+#: unit, which has a second entry).  No statement of the scheme changes.
+WSM6_FALL_EDITS = (
+    ("    float *wsb, int ws)\n{\n    float c[WSM6_NCOEF];\n",
+     "    float *wsb, int ws, const int *fall_level, const float *fall_mass,\n"
+     "    float *fallout)\n{\n    float c[WSM6_NCOEF];\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell_r = 0.0f, fell_s = 0.0f, fell_g = 0.0f, fell_i = 0.0f;\n", 1, 1),
+    ("            qrl[k] = wmax(rq1[k] / denk, 0.0f);\n"
+     "            qsl[k] = wmax(rq2[k] / denk, 0.0f);\n"
+     "            qgl[k] = wmax(rq3[k] / denk, 0.0f);\n",
+     "            const float qr0 = qrl[k], qs0 = qsl[k], qg0 = qgl[k];\n"
+     "            qrl[k] = wmax(rq1[k] / denk, 0.0f);\n"
+     "            qsl[k] = wmax(rq2[k] / denk, 0.0f);\n"
+     "            qgl[k] = wmax(rq3[k] / denk, 0.0f);\n"
+     "            if (k >= kfall) {\n"
+     "                fell_r += fall_mass[k] * (qr0 - qrl[k]);\n"
+     "                fell_s += fall_mass[k] * (qs0 - qsl[k]);\n"
+     "                fell_g += fall_mass[k] * (qg0 - qgl[k]);\n"
+     "            }\n", 1, 1),
+    ("        for (int k = 0; k < nz; ++k)\n"
+     "            qil[k] = wmax(rq1[k] / denc[k * stride], 0.0f);\n",
+     "        for (int k = 0; k < nz; ++k) {\n"
+     "            const float qi0 = qil[k];\n"
+     "            qil[k] = wmax(rq1[k] / denc[k * stride], 0.0f);\n"
+     "            if (k >= kfall) fell_i += fall_mass[k] * (qi0 - qil[k]);\n"
+     "        }\n"
+     "        fallout[col] = fell_r;\n"
+     "        fallout[col + stride] = fell_s;\n"
+     "        fallout[col + 2 * stride] = fell_g;\n"
+     "        fallout[col + 3 * stride] = fell_i;\n", 1, 1),
+    ("    float *ws, int col0)\n",
+     "    float *ws, int col0, const int *fall_level, const float *fall_mass,\n"
+     "    float *fallout)\n", 1, 1),
+    ("int nz, int ny, int nx, float *ws, int col0)\n",
+     "int nz, int ny, int nx, float *ws, int col0,\n"
+     "    const int *fall_level, const float *fall_mass, float *fallout)\n", 0, 1),
+    ("wsb, (int)blockDim.x);\n",
+     "wsb, (int)blockDim.x, fall_level, fall_mass, fallout);\n", 1, 2),
+)
+
+
+#: The integer define of the tier a WSM6 band runs.  WRF's nislfv_rain_plm
+#: looks for the arrival cell above each level among za(1:km) and finds none
+#: for the top two levels when water falls there, so that water is deleted.
+#: The tier also looks at za(km+1) and the empty cell above it, which the
+#: routine sets up (dza, qa, qmi and qpi at km+1).
+WSM6_OPEN_TOP_DEFINE = "WSM6_OPEN_TOP"
+WSM6_OPEN_TOP_EDIT = (
+    "            for (int kk = kt; kk < km; ++kk)\n"
+    "                if (zi[k + 1] <= za[kk]) { kt = kk; break; }\n"
+    "            kt = kt - 1;\n",
+    "            int kn = km + 1;\n"
+    "            for (int kk = kt; kk <= km; ++kk)\n"
+    "                if (zi[k + 1] <= za[kk]) { kn = kk; break; }\n"
+    "            kt = kn - 1;\n")
+
+
+#: Two tiers of the WDM units, as WSM6's: what each species loses by falling
+#: out of the levels at and above ``fall_level[col]``, and a remap that keeps
+#: what falls in a band's top two levels.  WSM3, WSM5 and WSM7 have the first;
+#: their remaps keep that water.
+BAND_FALL_DEFINE = "BAND_FALL_LEVEL"
+BAND_OPEN_TOP_DEFINE = "BAND_OPEN_TOP"
+
+#: ``band_fall_sum``: the column's mass-weighted sum above the level, taken off
+#: ``fell`` before a fallout pass and added after it with the sign turned.
+#: Rain number falls without the 1/rho its mass has, so what adds up is dz:
+#: it is weighted at the density of the level it falls out of.
+_BAND_FALL_SUM = (
+    "template <class Q, class DEN>\n"
+    "__device__ __forceinline__ float band_fall_sum(\n"
+    "    Q q, DEN den, const float *mass, int kfall, int nz, bool number)\n"
+    "{\n"
+    "    float sum = 0.0f;\n"
+    "    for (int k = kfall; k < nz; ++k)\n"
+    "        sum += mass[k] * q[k] * (number ? den[kfall] / den[k] : 1.0f);\n"
+    "    return sum;\n"
+    "}\n\n")
+_BAND_FALL_ARGS = "const int *fall_level, const float *fall_mass, float *fallout"
+
+
+def _band_fall(sign: str, *species: tuple[int, str]) -> str:
+    return "".join(
+        f"        fell[{n}] {sign}= band_fall_sum({q}, den, fall_mass, kfall, nz, "
+        f"{'true' if q == 'nr' else 'false'});\n" for n, q in species)
+
+
+def _wsm_fall_edits(unit, rain, *ice):
+    """WSM3, WSM5 and WSM7: ``rain`` falls in one pass and ``ice`` after it."""
+    n = len(rain) + len(ice)
+    last = tuple(enumerate(ice, len(rain)))
+    rain = tuple(enumerate(rain))
+    first = "delqrs" if unit == "wsm3" else "delqrs1, delqrs2"
+    first += ", delqrs3, delqrs4, unused" if unit == "wsm7" else ""
+
+    def add(sign, species):
+        return _band_fall(sign, *species).replace(", den,", ", denc,")
+    end = "        const float fallc = (delqi / dz0) / dtcld;\n"
+    call = "stride, col);\n"
+    return (
+        (f"__device__ void {unit}_column_impl(\n",
+         _BAND_FALL_SUM + f"__device__ void {unit}_column_impl(\n"),
+        ("    const float *__restrict__ coef, float delt, int nz, int stride, int col)\n{\n",
+         "    const float *__restrict__ coef, float delt, int nz, int stride, int col,\n"
+         f"    {_BAND_FALL_ARGS})\n{{\n    const int kfall = fall_level[col];\n"
+         f"    float fell[{n}] = {{{', '.join(['0.0f'] * n)}}};\n"),
+        (f"        float {first};\n", add("+", rain) + f"        float {first};\n"),
+        ("        const float dz0 = dzc[0];\n",
+         add("-", rain) + "        const float dz0 = dzc[0];\n"),
+        ("        float delqi;\n", add("+", last) + "        float delqi;\n"),
+        (end, add("-", last) + end
+         + f"        for (int n = 0; n < {n}; ++n) fallout[col + n * stride] = fell[n];\n"),
+        ("    const float *__restrict__ coef, float delt, int nz, int ny, int nx)\n",
+         "    const float *__restrict__ coef, float delt, int nz, int ny, int nx,\n"
+         f"    {_BAND_FALL_ARGS})\n"),
+        (call, call[:-3] + ", fall_level, fall_mass, fallout);\n"),
+    )
+
+
+#: ``unit -> (text, replacement)``: each text stands once in the unit.
+BAND_FALL_EDITS = {"wdm6": (
+    ("__device__ unsigned int wdm6_column_impl(\n    float *theta, float *qv_g, float *qc_g,"
+     " float *qi_g, float *qr_g,\n    float *qs_g, float *qg_g, float *nn_g, float *nc_g,"
+     " float *nr_g,\n",
+     _BAND_FALL_SUM
+     + "__device__ unsigned int wdm6_column_impl(\n    float *theta, float *qv_g, float *qc_g,"
+     " float *qi_g, float *qr_g,\n    float *qs_g, float *qg_g, float *nn_g, float *nc_g,"
+     " float *nr_g,\n"),
+    ("    const Wdm6Ws &ws)\n{\n    if (!isfinite(delt)",
+     f"    const Wdm6Ws &ws, {_BAND_FALL_ARGS})\n{{\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};\n"
+     "    if (!isfinite(delt)"),
+    ("        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n",
+     _band_fall("+", (0, "qr"), (4, "nr"))
+     + "        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n"),
+    ("        float ps_sfc_mass, pg_sfc_mass;\n",
+     _band_fall("-", (0, "qr"), (4, "nr")) + _band_fall("+", (1, "qs"), (2, "qg"))
+     + "        float ps_sfc_mass, pg_sfc_mass;\n"),
+    ("        float fall2_sfc = ps_sfc_mass / delz[0] / dtcld;   // :881-884\n",
+     _band_fall("-", (1, "qs"), (2, "qg"))
+     + "        float fall2_sfc = ps_sfc_mass / delz[0] / dtcld;   // :881-884\n"),
+    ("            float pi_ice = wdm6_sediment_ice(",
+     _band_fall("+", (3, "qi")) + "            float pi_ice = wdm6_sediment_ice("),
+    ("            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n",
+     _band_fall("-", (3, "qi"))
+     + "        for (int n = 0; n < 5; ++n) fallout[col + n * stride] = fell[n];\n"
+     + "            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n"),
+    ("    unsigned int *count_status, float *ws, int wskp, int col0)\n",
+     "    unsigned int *count_status, float *ws, int wskp, int col0,\n"
+     f"    {_BAND_FALL_ARGS})\n"),
+    ("                     delt, hail_opt, nz, stride, col, lane);\n",
+     "                     delt, hail_opt, nz, stride, col, lane,\n"
+     "                     fall_level, fall_mass, fallout);\n"),
+), "wdm5": (
+    ("__device__ unsigned int wdm5_column_impl(\n",
+     _BAND_FALL_SUM + "__device__ unsigned int wdm5_column_impl(\n"),
+    ("    float delt, int nz, int stride, int col)\n{\n    if (!isfinite(delt)",
+     f"    float delt, int nz, int stride, int col, {_BAND_FALL_ARGS})\n{{\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell[4] = {0.0f, 0.0f, 0.0f, 0.0f};\n"
+     "    if (!isfinite(delt)"),
+    ("        float fall_r = 0.0f;                           // fall(i,1,1)\n",
+     _band_fall("+", (0, "qr"), (3, "nr"))
+     + "        float fall_r = 0.0f;                           // fall(i,1,1)\n"),
+    ("        float delqrs2 = wdm5_sediment_snow<WDM5_KMAX>(\n",
+     _band_fall("-", (0, "qr"), (3, "nr")) + _band_fall("+", (1, "qs"))
+     + "        float delqrs2 = wdm5_sediment_snow<WDM5_KMAX>(\n"),
+    ("        float fall_s = delqrs2 / delz[0] / dtcld;     // :781\n",
+     _band_fall("-", (1, "qs"))
+     + "        float fall_s = delqrs2 / delz[0] / dtcld;     // :781\n"),
+    ("        float delqi = wdm_sediment_ice<WDM5_KMAX>(",
+     _band_fall("+", (2, "qi")) + "        float delqi = wdm_sediment_ice<WDM5_KMAX>("),
+    ("        float fall_c = delqi / delz[0] / dtcld;       // :865\n",
+     _band_fall("-", (2, "qi"))
+     + "        for (int n = 0; n < 4; ++n) fallout[col + n * stride] = fell[n];\n"
+     + "        float fall_c = delqi / delz[0] / dtcld;       // :865\n"),
+    ("    float delt, int nz, int ny, int nx, unsigned int *count_status)\n",
+     "    float delt, int nz, int ny, int nx, unsigned int *count_status,\n"
+     f"    {_BAND_FALL_ARGS})\n"),
+    ("        delt, nz, stride, col);\n",
+     "        delt, nz, stride, col, fall_level, fall_mass, fallout);\n"),
+), "wdm7": (
+    ("__device__ unsigned int wdm6_column_impl(\n",
+     _BAND_FALL_SUM + "__device__ unsigned int wdm6_column_impl(\n"),
+    ("    float delt, int hail_opt, int nz, int stride, int col)\n{\n",
+     "    float delt, int hail_opt, int nz, int stride, int col,\n"
+     f"    {_BAND_FALL_ARGS})\n{{\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell[6] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};\n"),
+    ("        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n",
+     _band_fall("+", (0, "qr"), (5, "nr"))
+     + "        float fall_r_sfc = 0.0f;                   // fall(i,kts,1)\n"),
+    ("        float ps_sfc_mass, pg_sfc_mass;\n",
+     _band_fall("-", (0, "qr"), (5, "nr"))
+     + _band_fall("+", (1, "qs"), (2, "qg"), (3, "qh"))
+     + "        float ps_sfc_mass, pg_sfc_mass;\n"),
+    ("                        / delz[0] / dtcld;                  // wdm7:897\n",
+     "                        / delz[0] / dtcld;                  // wdm7:897\n"
+     + _band_fall("-", (1, "qs"), (2, "qg"), (3, "qh"))),
+    ("            float pi_ice = wdm6_sediment_ice(",
+     _band_fall("+", (4, "qi")) + "            float pi_ice = wdm6_sediment_ice("),
+    ("            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n",
+     _band_fall("-", (4, "qi"))
+     + "        for (int n = 0; n < 6; ++n) fallout[col + n * stride] = fell[n];\n"
+     + "            float fallc_sfc = pi_ice / delz[0] / dtcld;    // :981-983\n"),
+    ("    float delt, int nz, int ny, int nx, unsigned int *count_status)\n",
+     "    float delt, int nz, int ny, int nx, unsigned int *count_status,\n"
+     f"    {_BAND_FALL_ARGS})\n"),
+    ("                     effc, effi, effs, delt, 0, nz, stride, col);\n",
+     "                     effc, effi, effs, delt, 0, nz, stride, col,\n"
+     "                     fall_level, fall_mass, fallout);\n"),
+), "wsm3": _wsm_fall_edits("wsm3", ("qrs",), "qci"),
+    "wsm5": _wsm_fall_edits("wsm5", ("qrl", "qsl"), "qil"),
+    "wsm7": _wsm_fall_edits("wsm7", ("qrl", "qsl", "qgl", "qhl"), "qil"),
+}
+BAND_OPEN_TOP_EDIT = (
+    "        for (int kk = kt; kk < nz; ++kk) {\n"
+    "            if (zi[k + 1] <= za[kk]) { kt = kk; break; }\n"
+    "        }\n",
+    "        int kn = nz + 1;\n"
+    "        for (int kk = kt; kk <= nz; ++kk) {\n"
+    "            if (zi[k + 1] <= za[kk]) { kn = kk; break; }\n"
+    "        }\n"
+    "        kt = kn;\n")
+
+
+def band_text(name: str, text: str, defines) -> str:
+    """``text`` with the WDM tiers that ``defines`` asks for, else unchanged."""
+    asked = {str(key) for key, _ in defines} & {BAND_FALL_DEFINE, BAND_OPEN_TOP_DEFINE}
+    if not asked:
+        return text
+    if name not in BAND_FALL_EDITS:
+        raise ValueError(f"{sorted(asked)}: not a tier of kernel unit {name!r}")
+    edits = (BAND_FALL_EDITS[name] if BAND_FALL_DEFINE in asked else ()) + (
+        (BAND_OPEN_TOP_EDIT,) if BAND_OPEN_TOP_DEFINE in asked else ())
+    for old, new in edits:
+        if text.count(old) != 1:
+            raise ValueError(f"{sorted(asked)}: expected one {old!r} in kernel unit "
+                             f"{name!r}, found {text.count(old)}")
+        text = text.replace(old, new)
+    return text
+
+
+def wsm6_open_top_text(name: str, text: str, defines) -> str:
+    """``text`` with a remap that keeps the water in its top two levels when
+    ``defines`` asks for the tier, else ``text`` unchanged."""
+    if WSM6_OPEN_TOP_DEFINE not in {str(key) for key, _ in defines}:
+        return text
+    old, new = WSM6_OPEN_TOP_EDIT
+    if name != "wsm6" or text.count(old) != 1:
+        raise ValueError(f"{WSM6_OPEN_TOP_DEFINE}: kernel unit {name!r} has no such remap")
+    return text.replace(old, new)
+
+
+def wsm6_fall_text(name: str, text: str, defines, *, fast: bool = False) -> str:
+    """``text`` with its fallout measured when ``defines`` asks for the tier,
+    else ``text`` unchanged."""
+    if WSM6_FALL_DEFINE not in {str(key) for key, _ in defines}:
+        return text
+    if name != "wsm6":
+        raise ValueError(f"{WSM6_FALL_DEFINE}: kernel unit {name!r} measures no fallout")
+    for old, new, plain, in_fast in WSM6_FALL_EDITS:
+        found, count = text.count(old), in_fast if fast else plain
+        if found != count:
+            raise ValueError(f"{WSM6_FALL_DEFINE}: expected {count} of {old!r} in kernel "
+                             f"unit {name!r}, found {found}")
         text = text.replace(old, new)
     return text
 

@@ -50,7 +50,9 @@ import numpy as np
 import cupy as cp
 
 from woof.config import RunConfig
-from woof.core.kernels import get_kernel, get_kernel_int_defines
+from woof.core import partial_nest_fall
+from woof.core.kernels import (BAND_FALL_DEFINE, BAND_OPEN_TOP_DEFINE, get_kernel,
+                               get_kernel_int_defines)
 from woof.core.state import DTYPE, DomainState
 from woof.core.wsm_family import (check_surface, check_volume, finish_fields,
                                     precipitation_surface)
@@ -98,13 +100,16 @@ def launch_wdm6(theta, qv, qc, qr, qi, qs, qg, nn, nc, nr,
                 rainnc, rainncv, snownc, snowncv,
                 graupelnc, graupelncv, sr, dt: float, *,
                 effc, effi, effs, hail_opt: int = 0, count_status=None,
-                conservative_surface: bool = False) -> None:
+                conservative_surface: bool = False, fallout=None,
+                open_top: bool = False) -> None:
     """Launch one WDM6 call over contiguous FP32 ``(nz,ny,nx)`` fields.
 
     ``conservative_surface`` is correct-mode finding WB5
     (``RunConfig.wdm6_conservative_surface``): its own unit compiled with
     ``WDM6_PLM_SURFACE``.  False compiles exactly the unit this function
     compiled before the key existed (the matched WRF arithmetic).
+    ``fallout`` and ``open_top`` as :func:`woof.core.wsm6.launch_wsm6`'s, the
+    sums for rain, snow, graupel, cloud ice and rain number.
     """
     if not isinstance(conservative_surface, bool):
         raise TypeError("conservative_surface must be a bool, got "
@@ -148,7 +153,9 @@ def launch_wdm6(theta, qv, qc, qr, qi, qs, qg, nn, nc, nr,
     # ceiling raised.
     limit = wdm6_tile_limit(nz)
     defines = ((("WDM6_KMAX", WDM6_MAX_LEVELS),) if limit else ()) + (
-        (("WDM6_PLM_SURFACE", 1),) if conservative_surface else ())
+        (("WDM6_PLM_SURFACE", 1),) if conservative_surface else ()) + (
+        ((BAND_FALL_DEFINE, 1),) if fallout is not None else ()) + (
+        ((BAND_OPEN_TOP_DEFINE, 1),) if open_top else ())
     kernel = (get_kernel_int_defines("wdm6", "wdm6_column", defines)
               if defines else get_kernel("wdm6", "wdm6_column"))
     # The column arrays live in a global workspace sized to the columns in
@@ -169,7 +176,8 @@ def launch_wdm6(theta, qv, qc, qr, qi, qs, qg, nn, nc, nr,
                  rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
                  effc, effi, effs, device_dt, np.int32(hail_opt),
                  np.int32(nz), np.int32(ny), np.int32(nx), count_status,
-                 ws, np.int32(wskp), np.int32(col0)))
+                 ws, np.int32(wskp), np.int32(col0),
+                 *(() if fallout is None else fallout)))
     finally:
         del ws
     from woof.core import health_ledger
@@ -234,7 +242,10 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
         effi=state.effi, effs=state.effs, hail_opt=cfg.wdm6_hail_opt,
         count_status=state.scratch((1,), 'wdm6_count_status', dtype=cp.uint32),
         conservative_surface=bool(
-            getattr(cfg, "wdm6_conservative_surface", False)))
+            getattr(cfg, "wdm6_conservative_surface", False)),
+        fallout=partial_nest_fall.inline_arrays(state),
+        open_top=getattr(state, partial_nest_fall.OPEN_TOP_ATTR, False))
+    partial_nest_fall.after_inline(state)
     return finish_fields(state, cfg, theta, pii, dt, surface,
                          refl_10cm_due=refl_10cm_due)
 
@@ -258,7 +269,8 @@ def launch_wdm7(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
                 graupelnc, graupelncv, hailnc, hailncv, sr, dt: float, *,
                 effc, effi, effs, count_status=None, positive_rain_transport=False,
                 version: str = "wrf_481",
-                conserving_rain_fall: bool = False) -> None:
+                conserving_rain_fall: bool = False,
+                fallout=None, open_top: bool = False) -> None:
     """Launch the separate stock WRF WDM7 unit, including its hail category.
 
     ``version`` is ``wdm7_version`` (woof.mp_generations): ``"wrf_481"``
@@ -278,7 +290,8 @@ def launch_wdm7(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
             effi=effi, effs=effs, hail_opt=0, count_status=count_status,
             positive_rain_transport=positive_rain_transport,
             wdm7_wrf481=version == "wrf_481",
-            wdm7_conserving=conserving_rain_fall and version == "wrf_481")
+            wdm7_conserving=conserving_rain_fall and version == "wrf_481",
+            fallout=fallout, open_top=open_top)
 
 
 def _launch(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
@@ -287,7 +300,7 @@ def _launch(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
             graupelnc, graupelncv, hailnc, hailncv, sr, dt: float, *,
             effc, effi, effs, hail_opt: int, count_status,
             positive_rain_transport=False, wdm7_wrf481=False,
-            wdm7_conserving=False) -> None:
+            wdm7_conserving=False, fallout=None, open_top=False) -> None:
     hail = qh is not None
     scheme = "WDM7" if hail else "WDM6"
     if hail and (hailnc is None or hailncv is None):
@@ -352,14 +365,16 @@ def _launch(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
             tier + (("WDM_HAIL", 1),)
             + ((("WDM7_POSITIVE_RAIN_TRANSPORT", 1),) if positive_rain_transport else ())
             + ((("WDM7_WRF481", 1),) if wdm7_wrf481 else ())
-            + ((("WDM7_CONSERVING_RAIN_FALL", 1),) if wdm7_conserving else ()))
+            + ((("WDM7_CONSERVING_RAIN_FALL", 1),) if wdm7_conserving else ())
+            + _band_tiers(fallout, open_top))
         column_workspace.launch_columns(
             kernel, "wdm7", nz, ncol,
             (theta, qv, qc, qi, qr, qs, qg, qh, nn, nc, nr,
              rho, pressure, pii, dz, xland,
              rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv,
              hailnc, hailncv, sr, effc, effi, effs, device_dt,
-             np.int32(nz), np.int32(ny), np.int32(nx), count_status))
+             np.int32(nz), np.int32(ny), np.int32(nx), count_status,
+             *(() if fallout is None else fallout)))
     else:
         kernel = (get_kernel("wdm6", "wdm6_column")
                   if capacity == _SHALLOW_KMAX else
@@ -382,10 +397,17 @@ def _launch(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
         describe(flags)
 
 
+def _band_tiers(fallout, open_top) -> tuple:
+    """A partial-depth band's defines (:mod:`woof.core.partial_nest_fall`)."""
+    return ((((BAND_FALL_DEFINE, 1),) if fallout is not None else ())
+            + (((BAND_OPEN_TOP_DEFINE, 1),) if open_top else ()))
+
+
 def launch_wdm5(theta, qv, qc, qr, qi, qs, nn, nc, nr,
                 rho, pii, pressure, dz,
                 rainnc, rainncv, snownc, snowncv, sr, dt: float, *,
-                effc, effi, effs, count_status=None) -> None:
+                effc, effi, effs, count_status=None,
+                fallout=None, open_top: bool = False) -> None:
     """Launch one WDM5 call over contiguous FP32 ``(nz,ny,nx)`` fields.
 
     WRF's ``wdm5`` (module_mp_wdm5.F:74-339) without its radar diagnostic,
@@ -432,20 +454,22 @@ def launch_wdm5(theta, qv, qc, qr, qi, qs, nn, nc, nr,
         raise ValueError('WDM5 count status must be one uint32 word')
     count_status.fill(cp.uint32(0))
     from woof.core import column_workspace
+    band = _band_tiers(fallout, open_top)
     kernel = (get_kernel("wdm5", "wdm5_column")
-              if capacity == WDM5_SHALLOW_KMAX else
+              if capacity == WDM5_SHALLOW_KMAX and not band else
               get_kernel_int_defines(
                   "wdm5", "wdm5_column",
-                  column_workspace.unit_defines("wdm5", nz)
-                  if column_workspace.uses_workspace(nz)
-                  else (("WDM5_KMAX", capacity),)))
+                  (column_workspace.unit_defines("wdm5", nz)
+                   if column_workspace.uses_workspace(nz)
+                   else (("WDM5_KMAX", capacity),)) + band))
     column_workspace.launch_columns(
         kernel, "wdm5", nz, ncol,
         (theta, qv, qc, qi, qr, qs, nn, nc, nr,
          rho, pressure, pii, dz,
          rainnc, rainncv, snownc, snowncv, sr,
          effc, effi, effs, device_dt,
-         np.int32(nz), np.int32(ny), np.int32(nx), count_status))
+         np.int32(nz), np.int32(ny), np.int32(nx), count_status,
+         *(() if fallout is None else fallout)))
     from woof.core import health_ledger
 
     def describe(flags):
@@ -505,6 +529,8 @@ def _apply_family(state: DomainState, cfg: RunConfig, dt: float, *,
 
     from woof.core.microphysics import save_pre_mp_theta
     save_pre_mp_theta(state)
+    band = dict(fallout=partial_nest_fall.inline_arrays(state),
+                open_top=getattr(state, partial_nest_fall.OPEN_TOP_ATTR, False))
     if scheme.hail:
         from woof.quirk_corrections import run_reads
         from woof.mp_generations import selected
@@ -518,7 +544,8 @@ def _apply_family(state: DomainState, cfg: RunConfig, dt: float, *,
             count_status=state.scratch((1,), 'wdm6_count_status', dtype=cp.uint32),
             positive_rain_transport=True,
             version=selected(cfg, "wdm7_version"),
-            conserving_rain_fall=run_reads(cfg, "wdm7_rain_fall_conserves_water"))
+            conserving_rain_fall=run_reads(cfg, "wdm7_rain_fall_conserves_water"),
+            **band)
     elif scheme.graupel:
         launch_wdm6(
             theta, state.qv, state.qc, state.qr, state.qi, state.qs, state.qg,
@@ -535,7 +562,8 @@ def _apply_family(state: DomainState, cfg: RunConfig, dt: float, *,
             rainnc, rainncv, snownc, snowncv, sr, dt, effc=state.effc,
             effi=state.effi, effs=state.effs,
             count_status=state.scratch((1,), 'wdm5_count_status',
-                                       dtype=cp.uint32))
+                                       dtype=cp.uint32), **band)
+    partial_nest_fall.after_inline(state)
     surface_fields = dict(rainnc=rainnc, rainncv=rainncv, sr=sr,
                           snownc=snownc, snowncv=snowncv)
     if scheme.graupel:

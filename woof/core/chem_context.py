@@ -74,7 +74,8 @@ MONO_IMPLICIT_SLOT = "chem_mono_wwi"
 #: WRF-Chem's per-step order, as process keys (``chem/chem_driver.F``):
 #: emissions with plume rise (:818), optics on radiation steps (:926),
 #: photolysis (:964), deposition velocities then vertical mixing with
-#: deposition as its lower boundary (:1049), settling, the gas mechanism
+#: deposition as its lower boundary (:1049), settling, the subgrid
+#: convective transport (chem_conv_tr, grelldrvct :1149), the gas mechanism
 #: (GOCART sulfur or RADM2, :1242), the aerosol driver (GOCART aging or
 #: MADE/SORGAM, :1577), large-scale wet removal (:1620/:1689), then the
 #: Thompson coupling (an ArWen addition, DESIGN 6.7).
@@ -88,6 +89,7 @@ CHEM_STEP_ORDER = (
     "drydep.wesely", "drydep.gocart", "drydep.sorgam",
     "mixing.vertmx",
     "settling.gocart",
+    "convection.grell",
     "chem.sulfur", "chem.radm2",
     "aging.gocart", "aerosol.sorgam",
     "wetdep.ls",
@@ -226,6 +228,41 @@ class ChemClock:
     curr_secs: float
     ktau: int
     dt: float
+
+
+def wrf_ijulian(ctx) -> int:
+    """WRF chem_driver's ``ijulian = ifix(grid%julian)`` (chem/chem_driver.F:349)
+    for the step being closed.
+
+    ``grid%julian = REAL(dayOfYear_r8) - 1.0`` (frame/module_domain.F:2159-2165)
+    is the clock's CURRENT fractional day of year, 0 at 0Z on 1 January, set
+    by setup_timekeeping (share/set_timekeeping.F:598) and again after every
+    clock advance (frame/module_domain.F:2421).  chem_driver runs before the
+    step's advance, so it reads the step's start: the run's start plus
+    ``curr_secs``.  WRF hands this one day to the biogenic emissions
+    (:825) and to dry deposition (:1052); it is a time of the clock, not of
+    the run, so a restart (whose clock starts at the restart time with the
+    same simulation start) reads the same day as the straight run.
+    """
+    from datetime import datetime, timedelta
+
+    import numpy as np
+
+    clock = ctx.clock
+    state = getattr(ctx, "state", None)
+    start = (getattr(getattr(ctx, "cfg", None), "start_time", None)
+             or getattr(getattr(state, "chem", None), "start_time", None)
+             or getattr(state, "start_time", None))
+    if isinstance(start, datetime):
+        now = start + timedelta(seconds=float(clock.curr_secs))
+        seconds = (now.hour * 3600 + now.minute * 60 + now.second
+                   + now.microsecond / 1e6)
+        day = now.timetuple().tm_yday + seconds / 86400.0
+    else:
+        day = (int(clock.julday)
+               + (float(clock.gmt) * 3600.0 + float(clock.curr_secs)) / 86400.0)
+    julian = np.float32(np.float32(day) - np.float32(1.0))
+    return int(julian)
 
 
 class ChemContext:

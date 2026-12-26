@@ -111,6 +111,8 @@ extern "C" __global__ void afwa_ptype(
  // precipitating column lies above the ground. Preserve that undefined
  // result explicitly.
  float cloudtop=nanf("");
+ // Correct mode (cloud_top_intent = 1) only: the intent reading's own top.
+ float intent_top_t=nanf("");int intent_top=nz-1;bool intent_saturation=false;
  if(mod>275.15f)type=1;
  else {
   for(int k=nz-1;k>=0;--k){size_t x=(size_t)k*n+c;
@@ -120,15 +122,22 @@ extern "C" __global__ void afwa_ptype(
     // Fortran binds .and. before .eqv., so WRF tests (rh>80 .and. sat)
     // .eqv. .false. and moves the cloud top down at every level that is not
     // a saturated continuation (cloud_top_intent = 0, the exact mode).
+    if(!(rh>80.0f&&saturation)){cloudtop=t[x];top=k;saturation=true;type=2;}
+    if(rh<=70.0f&&saturation)saturation=false;
     // cloud_top_intent = 1 (correct mode, RunConfig
     // afwa_ptype_cloud_top_intent, finding FQ18) keeps the evident intent,
     // rh>80 && !saturation: the cloud top is the first level from the top
     // above 80% RH, taken again only after a level at or below 70% has ended
     // that moist layer.
-    if(cloud_top_intent?(rh>80.0f&&!saturation):!(rh>80.0f&&saturation)){cloudtop=t[x];top=k;saturation=true;type=2;}
-    if(rh<=70.0f&&saturation)saturation=false;
+    if(cloud_top_intent){
+     if(rh>80.0f&&!intent_saturation){intent_top_t=t[x];intent_top=k;intent_saturation=true;}
+     if(rh<=70.0f&&intent_saturation)intent_saturation=false;
+    }
    }
   }
+  // FQ18: a column with no level above 80% RH has no intent cloud top; it
+  // keeps WRF's literal one (above) rather than an undefined top.
+  if(cloud_top_intent&&!isnan(intent_top_t)){cloudtop=intent_top_t;top=intent_top;}
   if(isnan(cloudtop)){rain[c]=snow[c]=ice[c]=frz[c]=snowfall[c]=cloudtop;return;}
   if(cloudtop<=ccn&&maxtmp<=273.15f)type=2;
   for(int k=top;k>=0;--k){size_t x=(size_t)k*n+c;

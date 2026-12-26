@@ -221,8 +221,21 @@ def nudged_cell_mask(mesh, padded_cells: int) -> np.ndarray:
 
 
 # ----------------------------------------------------------------------------
-# analyses (hex init-format frames on this mesh, e.g. from woof.hex.analysis_remap)
+# analyses (hex init-format frames on this mesh, e.g. from woof.hex.analysis_remap, or a regional boundary
+# series' frames, whose lbc_theta / lbc_qv / lbc_u cover every cell and edge of the mesh, as WRF's wrffdda
+# comes from the same met_em as wrfbdy)
 # ----------------------------------------------------------------------------
+
+#: The boundary-series spelling of each analysis field (MPAS init_atmosphere case 9: dry theta, the vapour mixing
+#: ratio and the edge-normal wind on the whole mesh).
+BOUNDARY_NAMES = {"theta": "lbc_theta", "qv": "lbc_qv", "u": "lbc_u"}
+
+
+def _field_name(variables, name: str) -> str | None:
+    if name in variables:
+        return name
+    other = BOUNDARY_NAMES.get(name)
+    return other if other is not None and other in variables else None
 
 @dataclass(frozen=True)
 class AnalysisFrame:
@@ -247,11 +260,11 @@ def analysis_frames(paths: Sequence[str | Path], *, start_time: str) -> list[Ana
     for raw in paths:
         path = Path(raw).expanduser().resolve(strict=True)
         with Dataset(path) as d:
-            missing = [name for name in ("xtime", "theta", "qv", "u") if name not in d.variables]
+            missing = [name for name in ("xtime", "theta", "qv", "u") if _field_name(d.variables, name) is None]
             if missing:
                 raise HexNudgingRefusal("HEX_NUDGING_ANALYSIS_FIELDS",
                                         f"{path} lacks {missing}; analyses are hex init-format frames "
-                                        "(woof.hex.analysis_remap writes them)")
+                                        "(woof.hex.analysis_remap writes them) or regional boundary-series frames")
             valid = _xtime(d)
         offset = (datetime.strptime(valid, "%Y-%m-%d_%H:%M:%S") - start).total_seconds()
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -300,7 +313,7 @@ def read_analysis(frame: AnalysisFrame, *, n_cells: int, n_edges: int, n_levels:
     with Dataset(frame.path) as d:
         for name, entity, count in (("theta", "nCells", n_cells), ("qv", "nCells", n_cells),
                                     ("u", "nEdges", n_edges)):
-            variable = d[name]
+            variable = d[_field_name(d.variables, name) or name]
             dims = [dim for dim in variable.dimensions if dim != "Time"]
             index = tuple(0 if dim == "Time" else slice(None) for dim in variable.dimensions)
             value = np.asarray(variable[index], dtype=np.float32)

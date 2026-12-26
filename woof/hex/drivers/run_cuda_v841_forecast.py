@@ -789,6 +789,7 @@ def _suite_host(
     bound, surface_receipt = _surface_inputs.bind(
         suite.get("physics"), surface_statics,
         latitude_rad=lat_rad, longitude_rad=lon_rad, static_path=static_path,
+        correct=values.get("physics_mode", "exact") != "exact",
         # The run's own cells, for an input the contract derives from them
         # (the slab's THC): the init's categories, as the seam receives them.
         context=None if n_real is None else {
@@ -4173,6 +4174,9 @@ def execute_forecast(
             ),
         )
     join_prepared_fingerprint(host)
+    # --dfi-opt N on this route (woof.hex.dfi): the leg this run is, or None (every run without the filter).
+    from woof.hex.dfi import column_leg
+    dfi_leg = column_leg()
     # WRF's lightning on this route (woof.hex.arwen_lightning, opt-in): the layouts it is not wired to are refused
     # by name before a card is taken; off, nothing here runs.
     from woof.hex import arwen_lightning as arwen_lightning_module
@@ -4201,6 +4205,8 @@ def execute_forecast(
                                       "the active class executor owns a different history path")
         from woof.hex.wrf_hydro_hex import refuse_unwired
         refuse_unwired("active full-step local time stepping (the class executor)")
+        from woof.hex.flood_hex import refuse_unwired as refuse_flood_routing
+        refuse_flood_routing("active full-step local time stepping (the class executor)")
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(host, "active full-step local time stepping (the class executor)")
         arwen_lightning_module.refuse_unwired(host, "active full-step local time stepping (the class executor)")
@@ -4375,6 +4381,13 @@ def execute_forecast(
                     "cells_changed": int(cells.sum()), "cells": int(cells.size),
                     "edges_changed": int(edges.sum()), "edges": int(edges.size), "species_compared": list(names)}
             restart_receipt["da_cycling"] = da_receipt
+        if dfi_leg is not None and dfi_leg.insert is not None:
+            # The DFL forecast leg (woof.hex.dfi): the filtered state at the window midpoint replaces the
+            # checkpoint's dycore state; the physics, land and clocks resume from the checkpoint.
+            from woof.hex.dfi import column_resume
+            state, saved = column_resume(dfi_leg, state, saved, checkpoint_path=cycling["restart_from"],
+                                         names=host["scalar_names"])
+            restart_receipt["dfi_insert"] = dfi_leg.insert.receipt()
         restart_kwargs = {
             "state": state,
             "saved_diagnostics": saved,
@@ -4410,12 +4423,21 @@ def execute_forecast(
         adaptive_restart = None
         obs_nudging_carried = None
         obstacles_carried = None
+        if dfi_leg is not None and dfi_leg.insert is not None:
+            # DDFI/TDFI (woof.hex.dfi): the backward leg's state starts the filter leg, the filtered state the forecast.
+            from woof.hex.dfi import column_fresh_start
+            dfi_state, dfi_saved = column_fresh_start(dfi_leg, host["prepared"], names=host["scalar_names"])
+            restart_kwargs = {"state": dfi_state, "saved_diagnostics": dfi_saved}
     time_ledger.emit("prep.device_upload", "begin")
     # gfs_v17 on a limited-area mesh: the host's garbage column reads the donor's start (woof.hex.gfs_v17_start).
     from woof.hex.gfs_v17_start import register_one_card_limited_area
     _gfs_cells = register_one_card_limited_area(host)
     if _gfs_cells is not None:
         print(json.dumps({"gfs_v17_limited_area_start": _gfs_cells}), flush=True)
+    if dfi_leg is not None and dfi_leg.backward is not None:
+        # The DDFI/TDFI backward leg (woof.hex.dfi): the dycore alone on the reversed analysis, as WRF's
+        # dfi_bck_init turns physics off; no physics stack, no frames.
+        return dfi_leg.backward.run_column(host=host, cache=cache, dt=float(DT_SECONDS), steps=int(schedule["steps"]))
     stack = proof._construct_device_stack(
         host=host,
         cache=cache,
@@ -4484,6 +4506,12 @@ def execute_forecast(
                                  start_time=datetime.strptime(str(schedule["start_time"]), "%Y-%m-%d_%H:%M:%S"))
     if wrf_hydro is not None:
         print(json.dumps({"wrf_hydro": wrf_hydro.remap.receipt}, default=str), flush=True)
+    # --flood-routing (woof.flood_route): the opt-in flood and river routing of the land surface's runoff on its
+    # own grid (woof.hex.flood_hex); returns at once unless the launch asked for it.
+    from woof.hex.flood_hex import attach_host as attach_flood_routing
+    flood_routing = attach_flood_routing(stack["backend"], host, cycling=cycling,
+                                         start_time=datetime.strptime(str(schedule["start_time"]),
+                                                                      "%Y-%m-%d_%H:%M:%S"))
     if host.get("wind_farms") not in (None, "", "off"):
         from woof.hex.wind_farm import attach_arwen
         attach_arwen(stack["backend"], host, stack["driver"], output_root=output_root)
@@ -4558,6 +4586,8 @@ def execute_forecast(
     if lts_attachment is not None:
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(host, "local time stepping")
+        from woof.hex.flood_hex import refuse_unwired as refuse_flood_routing
+        refuse_flood_routing("local time stepping")
         arwen_lightning_module.refuse_unwired(host, "local time stepping")
     # The opt-in LES closure is attached inside the device stack
     # (proof._construct_device_stack), so every stack that carries an LES
@@ -4655,7 +4685,7 @@ def execute_forecast(
             start_step=start_step, restart=adaptive_restart, radar_minutes=radar.minutes,
             attachments={"local time stepping": lts_attachment, "the full-step LTS shadow": fullstep_shadow,
                          "the LES closure": les_attachment, "the large-step recovery": recovery_attachment,
-                         "WRF-Hydro": wrf_hydro})
+                         "WRF-Hydro": wrf_hydro, "the flood routing": flood_routing})
 
     def model_seconds(step: int) -> float:
         return step * DT_SECONDS if adaptive_run is None else adaptive_run.seconds_at(step)
@@ -4700,6 +4730,13 @@ def execute_forecast(
         balance_view = _Namespace(classes=[_Namespace(driver=stack["driver"], n_owned_cells=int(N_CELLS),
                                                       tables=_Namespace(rate=1))])
         balance.sample(balance_view, float(start_step) * float(DT_SECONDS), cp)
+    dfi_filter = None if dfi_leg is None else dfi_leg.filter
+    if dfi_filter is not None:
+        # A filter leg (woof.hex.dfi): WRF's weights over every committed state, the start included.
+        if start_step != 0:
+            raise ValueError("a digital-filter leg starts fresh, not from a checkpoint")
+        dfi_filter.bind(dt=float(DT_SECONDS), steps=int(schedule["steps"]), cp=stack["driver"].cp, adaptive=adaptive)
+        dfi_filter.sample(0, stack["driver"].atmosphere)
     # The external-tendency table (woof.hex.ad.external_tendency), when one is given, is uploaded here, before the
     # step loop, so a recording holds it in boundary 0. Unset: nothing happens.
     from woof.hex.ad import external_tendency as _external_tendency
@@ -5403,6 +5440,8 @@ def execute_forecast(
             current_gf["value"] = gf_dynamics_tendencies
             if balance is not None:
                 balance.sample(balance_view, float(step) * float(DT_SECONDS), cp)
+            if dfi_filter is not None:
+                dfi_filter.sample(step, stack["driver"].atmosphere)
             current_gf["radii"] = getattr(result.committed, "effective_radii", None)
             backend_receipt = dict(result.backend_receipt)
             surface_execution = proof.require_arwen_v2_surface_execution(
@@ -5497,6 +5536,9 @@ def execute_forecast(
     if held_f000:
         finish_capture(0, held_f000.pop(), cycling_done=True)
     loop_seconds = time.perf_counter() - loop_started
+    if dfi_filter is not None and refusal is None:
+        # The filter leg's end: the normalised sums and their rebuilt saved diagnostics (dfi-filtered.pkl).
+        dfi_filter.finish(stack["driver"], mesh=host["prepared"].mesh, scalar_names=host["scalar_names"])
     if lightning is not None:
         lightning.write_receipt(output_root / "lightning-receipt.json")
     if nest_trigger is not None:
@@ -5652,6 +5694,9 @@ def execute_forecast(
     recovery_block = (
         None if recovery_attachment is None else recovery_attachment.summary()
     )
+    if flood_routing is not None:
+        from woof.hex.flood_hex import finish as finish_flood_routing
+        finish_flood_routing(flood_routing)
     # Completion boundary only: TC CUDA events must never be harvested in
     # the per-step physics receipt, which would introduce synchronization.
     from woof.hex.tc_flux import final_receipt as tc_final_receipt
@@ -5662,6 +5707,7 @@ def execute_forecast(
     if _ocn_f is not None and hasattr(_ocn_f, "log_final_books"):
         _ocn_f.log_final_books()
     returned = {
+        **({} if dfi_filter is None else {"dfi_filter": dfi_filter.receipt()}),
         **({"tc_climate": tc_receipt} if tc_receipt is not None else {}),
         **({"tc_flux": tc_flux_receipt} if tc_flux_receipt is not None else {}),
         **({} if les_block is None else {"les": les_block}),
@@ -5856,6 +5902,7 @@ def execute_forecast(
         "snapshot_files": snapshot_files,
         **({} if windfarm_power is None else {"windfarm_files": windfarm_files}),
         **({} if solar_sites is None else {"solar_files": dict(solar_sites.files)}),
+        **({} if flood_routing is None else {"flood_routing": flood_routing.receipt()}),
         "refusal": refusal,
         "steps_requested": int(schedule["steps"]),
         "steps_executed": executed_steps,
