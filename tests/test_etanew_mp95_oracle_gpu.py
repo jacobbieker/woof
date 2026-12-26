@@ -124,9 +124,9 @@ def test_default_arithmetic_is_inside_the_stated_tolerance(tmp_path):
 
 @requires_gpu
 def test_a_wrong_constant_leaves_the_tolerance_in_default_arithmetic(tmp_path):
-    """The excuse does not hide an error: RHO0 off by 5% is caught."""
+    """The excuse does not hide an error: RHO0 off by 5% is caught in the level values, the only ones that can be excused."""
     over, _ = _outside_tolerance(tmp_path, "--plant", "#define ETA_RHO0 1.194f=#define ETA_RHO0 1.254f")
-    assert over
+    assert any(row[0] == "levels.csv" for row in over), over[:5]
 
 
 @requires_gpu
