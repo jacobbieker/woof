@@ -1,0 +1,56 @@
+{
+  "schema": "gpuwm.chem.source.v1",
+  "name": "wrf-gocart-bg",
+  "kind": "oxidant",
+  "description": "WRF-Chem's own GOCART background oxidants: the one month of OH, H2O2 and NO3 monthly means prep_chem_sources puts on the WRF grid (<prefix>-gocartBG.bin, linked as wrf_gocart_backg) or the wrfchemi_gocart_bg_d01 convert_emiss.exe writes from it. Opt-in alternative to cams-oxidants for backg_oh, backg_h2o2 and backg_no3 on the WRF route (chem_sources = \"wrf-gocart-bg\" in place of cams-oxidants); the user puts the one file in <chem source cache>/wrf-gocart-bg/.",
+  "route": null,
+  "credential": null,
+  "format": "wrf_gocart_bg",
+  "grid": {
+    "kind": "wrf_mass_grid",
+    "directory": "wrf-gocart-bg",
+    "files": [
+      "wrf_gocart_backg",
+      "*-gocartBG.bin",
+      "wrfchemi_gocart_bg_d01"
+    ],
+    "staggered_extent": true,
+    "levels": 55,
+    "level_variable": "lev (sigma; convert_emiss puts level k at lev(k) * 1023 hPa)"
+  },
+  "vertical": {
+    "kind": "sigma_times_1023_hpa",
+    "vertical_remap": "convert_emiss",
+    "vertical_axis": "log10_pressure",
+    "vertical_target": "convert_emiss idealised base-state pressure znu*(p_surf - p_top) + p_top, p_surf = p00*exp(-t00/a + sqrt((t00/a)**2 - 2 g ht/(a r_d))), t00 = 290 K, a = 50 K",
+    "extrapolation": "linear from GOCART levels 1 and 2 below level 1; refused above level 54 (convert_emiss reuses a stale bracket there)",
+    "remap_note": "chem/convert_emiss.F:497-602 (WRF v4.8.1), word for word in float32 with glibc 2.39's log10f, expf and powf (tests/data/oracles/chem/gocart_bg). A wrfchemi_gocart_bg_d01 file is already on the WRF levels and is copied as real.exe copies it, after its shape is checked against the run's grid."
+  },
+  "variables": {
+    "OH": {
+      "record": 5,
+      "netcdf_variable": "BACKG_OH",
+      "units": "mol mol-1"
+    },
+    "H2O2": {
+      "record": 4,
+      "netcdf_variable": "BACKG_H2O2",
+      "units": "mol mol-1"
+    },
+    "NO3": {
+      "record": 6,
+      "netcdf_variable": "BACKG_NO3",
+      "units": "mol mol-1"
+    }
+  },
+  "time": {
+    "cadence_s": 2592000,
+    "latency_s": 0,
+    "persistence": "one_month_held_for_the_run",
+    "interpolation": "hold"
+  },
+  "remap": "convert_emiss",
+  "licence": "User-supplied; not redistributed or fetched by WOOF. prep_chem_sources (PREP-CHEM-SRC, CPTEC/INPE; Freitas et al. 2011, Geosci. Model Dev. 4, 419-433) and the global_emissions gocart_bg monthly fields it reads state no licence (checked 2026-12-26 in PREP-CHEM-SRC 1.8.3's README and sources); the user obtains them from NOAA GSL's WRF-Chem emission tools under that distribution's terms.",
+  "attribution": "GOCART background OH, H2O2 and NO3 monthly means as distributed with WRF-Chem's prep_chem_sources (gocart_bg/gmi_2006<MM>.nc), processed by PREP-CHEM-SRC (Freitas et al. 2011) and convert_emiss.exe (WRF-Chem).",
+  "provenance": "Read path: WRF v4.8.1 chem/convert_emiss.F:378-460 (records DMS, EROD(3), lev(55), H2O2, OH, NO3 on ids:ide x jds:jde; WRF's gfortran build reads them big-endian, arch/configure.defaults:78) and :497-602 (log10-pressure interpolation onto the WRF levels); main/real_em.F:542-546 and :572-576 read wrfchemi_gocart_bg once into wrfinput when chem_opt = 300, dust_opt = 1 or dmsemis_opt = 1; Registry/registry.chem:688-690 (i08r, volume mixing ratio). Writer: PREP-CHEM-SRC 1.8.3 src/gocart_background.f90 (one month, gmi_2006<MM>.nc, 288 x 181 x 55, no time interpolation) and src/wrf_fim_utils.f90 (use_gocart_bg = 1, -gocartBG.bin). WRF-Chem's documentation describes these fields as GEOS-Chem monthly means; the files prep_chem_sources opens are named for GMI 2006. Units are passed through: module_gocart_chem.F:110-122 reads them as v/v."
+}
