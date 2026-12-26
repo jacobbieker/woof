@@ -1921,6 +1921,10 @@ class RunConfig:
     #: (conv_tr_aqchem = 1 on a SORGAM set) is refused.
     conv_tr_wetscav: int = _config_field(default=1, kw_only=True)
     conv_tr_aqchem: int = _config_field(default=1, kw_only=True)
+    #: WRF ``&chem dust_schme`` (registry.chem:3860, default 2): the
+    #: University of Cologne dust scheme's emission model under
+    #: dust_opt = 4: 1 Shao (2001), 2 Shao (2004), 3 Shao (2011).
+    dust_schme: int = _config_field(default=2, kw_only=True)
     # The WRF v4.7.1 fire (SFIRE) namelist, appended keyword-only so the
     # positional API and the order of every field above are unchanged.
     # Names, types and defaults are woof.sfire_config.FireRunFields'
@@ -7278,7 +7282,7 @@ CHEM_RUN_FIELDS = (
     "aerosol_mp_coupling", "simple_dir_fdb", "enh_vermix", "flam_part",
     "aer_drydep_opt", "photdt", "so2so4_qc_threshold",
     "inventory_temporal_profiles", "fire_diurnal_profile", "bio_emiss_opt",
-    "bioemdt", "conv_tr_wetscav", "conv_tr_aqchem")
+    "bioemdt", "conv_tr_wetscav", "conv_tr_aqchem", "dust_schme")
 
 #: Every RunConfig field of the fire (SFIRE) block, in declaration order,
 #: appended keyword-only after CHEM_RUN_FIELDS: inert while ``ifire`` is 0
@@ -9255,6 +9259,7 @@ def validate_chem_config(cfg) -> None:
             f"time, or the constant annual mean), got {profiles!r}.")
     for name in ("chem_adv_opt", "kemit", "biomass_burn_opt",
                  "plumerisefire_frq", "dust_opt", "seas_opt", "dmsemis_opt",
+                 "dust_schme",
                  "wetscav_onoff", "chem_conv_tr", "vertmix_onoff",
                  "aer_ra_feedback", "aer_op_opt", "simple_dir_fdb",
                  "aer_drydep_opt", "bio_emiss_opt"):
@@ -9290,11 +9295,22 @@ def validate_chem_config(cfg) -> None:
             "gas-phase and cloud-chemistry mechanism, which this program does "
             "not carry by design; wetscav_onoff < 0 selects the large-scale "
             "washout (wetdep_ls).")
-    if cfg.dust_opt not in (0, 1, 3):
+    if cfg.dust_opt not in (0, 1, 3, 4):
         raise ConfigurationRefused(
-            f"dust_opt={cfg.dust_opt}: only 1 (GOCART) and 3 (AFWA) are "
-            "transcribed; 4 (University of Cologne) and the others are not, "
+            f"dust_opt={cfg.dust_opt}: only 1 (GOCART), 3 (AFWA) and 4 "
+            "(University of Cologne) are transcribed; the others are not, "
             "so no dust would be emitted under the name of a scheme.")
+    if cfg.dust_opt == 4 and cfg.dust_schme not in (1, 2, 3):
+        raise ConfigurationRefused(
+            f"dust_schme={cfg.dust_schme}: the University of Cologne scheme "
+            "carries 1 (Shao 2001), 2 (Shao 2004) and 3 (Shao 2011); WRF "
+            "quietly runs 2 for any other value.")
+    if cfg.dust_opt == 4:
+        from woof.core.chem_dust import uoc_air_dry_moisture
+        try:
+            uoc_air_dry_moisture(int(getattr(cfg, "sf_surface_physics", 0)))
+        except ValueError as error:
+            raise ConfigurationRefused(str(error) + ".") from None
     bioemdt = getattr(cfg, "bioemdt", 0.0)
     if isinstance(bioemdt, bool) or not isinstance(bioemdt, (int, float)) \
             or not math.isfinite(bioemdt):
