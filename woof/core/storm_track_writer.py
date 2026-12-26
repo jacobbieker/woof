@@ -458,6 +458,7 @@ def missing_tc_bridge() -> str | None:
     The surface block (central pressure, peak wind, field fix) is computed
     by :func:`woof.tc.field_products.diagnose`, which loads that library.
     Never raises: the answer only decides whether to warn.
+    From jacobbieker/woof#479.
     """
     try:
         from woof.tc.mapped_vortex import library_path
@@ -855,7 +856,8 @@ class TrackWriter:
         #: Why the surface block cannot be computed on this host, or None.
         #: Its rows read the TC bridge library, and without it every row is
         #: skipped; the closing receipt counts the skips, but a run that
-        #: writes only a header for 24 hours should say so when it starts.
+        #: writes only a header for 24 hours should say so when it starts
+        #: (jacobbieker/woof#479).
         self.bridge_missing = None
         if self.surface and not self.position_only:
             self.bridge_missing = missing_tc_bridge()

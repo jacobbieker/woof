@@ -137,7 +137,7 @@ __device__ __forceinline__ int eos_reference_level(int k, int kDisplaced, int ty
 extern "C" __global__ void ocn_eos_jm_density_v842(
     rk *density, rk *thermalExpansionCoeff, rk *salineContractionCoeff, const rk *tracers,
     const rk *tracersSurfaceValue, const rk *pRefEOS, const int *maxLevelCell, int nCells, int nVertLevels,
-    int nTracers, int indexT, int indexS, int kDisplaced, int type, int withAlpha, int withBeta)
+    int nTracers, int indexT, int indexS, int kDisplaced, int type, int withAlpha, int withBeta, int quotient)
 {
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= nCells * nVertLevels) return;
@@ -170,7 +170,9 @@ extern "C" __global__ void ocn_eos_jm_density_v842(
                           M(SQ, A(WORK3, WORK4)));
     const rk DENOMK = D(C(1.0), S(BULK_MOD, p));
     const rk rho = M(M(A(unt0, RHO_S), BULK_MOD), DENOMK);
-    density[i] = rho;
+    // E3SM v3.2.0's density-only routine (quotient) divides by bulkMod - p
+    // where the routine with the coefficients multiplies by its inverse
+    density[i] = quotient ? D(M(A(unt0, RHO_S), BULK_MOD), S(BULK_MOD, p)) : rho;
     if (withAlpha) {
         const rk DRDT0 = A(A(A(unt1, M(M(C(2.0), unt2), TQ)),
                              M(A(A(M(C(3.0), unt3), M(M(C(4.0), unt4), TQ)), M(M(C(5.0), unt5), T2)), T2)),

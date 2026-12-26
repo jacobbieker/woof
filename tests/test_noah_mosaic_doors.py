@@ -177,12 +177,47 @@ def test_helper_passes_final_fields_and_processes_raw_only(monkeypatch, processe
     assert driver.noah_mosaic.xice_threshold == 0.5
 
 
-def test_domain_cli_writes_mosaic_to_every_grid(tmp_path):
+def test_domain_cli_writes_mosaic_to_every_grid(tmp_path, capsys):
     from test_domain_wizard import _run_wizard
     from woof.experiment import load_experiment
+    from woof.physics_menu import default_profile_for
+    # A 12-3 ladder's finest grid is below the 4 km storm-scale line, so a
+    # plain draft takes the RUC suite, which has no tiles: refused before
+    # anything is written, with the Noah suite named.
+    noah = default_profile_for("era5")
     rc, path = _run_wizard(tmp_path, "--sf-surface-mosaic", "1", "--mosaic-cat", "5", point="40,10", card="24gb")
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "this grid's default suite" in err and f"--physics-profile {noah}" in err, err
+    assert not path.exists()
+    rc, path = _run_wizard(tmp_path, "--sf-surface-mosaic", "1", "--mosaic-cat", "5",
+                           "--physics-profile", noah, point="40,10", card="24gb")
     assert rc == 0
     assert all((dc.run.sf_surface_mosaic, dc.run.mosaic_cat) == (1, 5)
+               for dc in load_experiment(path).domains)
+
+
+def test_domain_cli_names_the_noah_suite_when_tiles_meet_another_land_surface(tmp_path, capsys):
+    """Noah tiles over a RUC suite are refused before anything is written,
+    with the Noah suite that carries them named (the loader's own refusal
+    named a switch, not a --physics-profile a reader can type)."""
+    from test_domain_wizard import _run_wizard
+    from woof.hrrr_route_inputs import ROUTE_DEFAULT_PHYSICS_PROFILE
+    from woof.physics_menu import default_profile_for
+    noah = default_profile_for("era5")
+    rc, path = _run_wizard(tmp_path, "--sf-surface-mosaic", "1", "--mosaic-cat", "5",
+                           "--physics-profile", ROUTE_DEFAULT_PHYSICS_PROFILE,
+                           point="40,10", card="24gb")
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "sf_surface_physics 3" in err and f"--physics-profile {noah}" in err, err
+    assert not path.exists()
+    # The suite named is the one that carries them.
+    rc, path = _run_wizard(tmp_path, "--sf-surface-mosaic", "1", "--mosaic-cat", "5",
+                           "--physics-profile", noah, point="40,10", card="24gb")
+    assert rc == 0
+    from woof.experiment import load_experiment
+    assert all((dc.run.sf_surface_physics, dc.run.sf_surface_mosaic) == (2, 1)
                for dc in load_experiment(path).domains)
 
 
@@ -307,9 +342,10 @@ def test_registry_row_and_plan_pairing_for_the_canopy_rule():
 
 # ---------------------------------------------------------------------------
 # What Noah mosaic cannot run is refused by name before anything is prepared:
-# a nest whose physics a move or a spawn rebuilds, and a streamed domain.
-# Both rebuild a physics driver without a door, and only the doors build the
-# land-use tiles (woof/core/noah_mosaic_door.py).
+# a nest whose physics a move or a spawn rebuilds without a door, and only
+# the doors build the land-use tiles from LANDUSEF (woof/core/
+# noah_mosaic_door.py).  Streamed and ranked domains run it: their buffers
+# take the door's builder (tests/test_mosaic_tofd_streamed_roads.py).
 # ---------------------------------------------------------------------------
 
 _RELOCATION_TABLES = """
@@ -374,34 +410,18 @@ def test_the_toml_door_refuses_a_moving_mosaic_nest(tmp_path):
     assert moving.relocation.enabled and int(moving.relocation.grid_id) == 2
 
 
-def test_a_streamed_domain_refuses_mosaic_by_name():
-    from woof.core.streaming import StreamingRefused, attach
-    cfg = SimpleNamespace(grid_id=3, slope_rad=0, sf_surface_mosaic=1)
-    with pytest.raises(StreamingRefused,
-                       match=r"grid_id = 3 sets sf_surface_mosaic = 1.*cannot "
-                             r"run streamed.*mode = 'off'.*sf_surface_mosaic = 0"):
-        attach(None, cfg, SimpleNamespace(stream=True), tile_state_factory=None)
-    # Mosaic off reaches attach's own checks, past this refusal.
-    off = SimpleNamespace(grid_id=3, slope_rad=0, sf_surface_mosaic=0)
-    with pytest.raises(StreamingRefused, match="does not stream"):
-        attach(None, off, SimpleNamespace(stream=False), tile_state_factory=None)
-
-
 # ---------------------------------------------------------------------------
-# The offline child (woof downscale) builds its child's land surface from a
-# child-grid surface file or the parent's history, with no door that builds
-# the tiles: a mosaic child used to be accepted, interpolate the parent, and
-# stop on its first land-surface step.  Refused at the review and at the run.
-# ---------------------------------------------------------------------------
+# A parent-derived child without either source of land fractions must
+# fail before the interpolation starts.
 
 
-def test_the_offline_child_names_why_it_cannot_run_mosaic():
+def test_parent_terrain_needs_fractions_for_mosaic():
     from woof.offline_child import child_mosaic_refusal
-    words = child_mosaic_refusal(SimpleNamespace(sf_surface_mosaic=1))
-    assert "sf_surface_mosaic = 1 (Noah mosaic)" in words
+    cfg = SimpleNamespace(sf_surface_mosaic=1)
+    assert child_mosaic_refusal(cfg, own_geography=True) is None
+    words = child_mosaic_refusal(cfg, own_geography=False)
+    assert "no LANDUSEF" in words and "--parent-restart" in words
     assert "--child-config with sf_surface_mosaic = 0" in words
-    assert child_mosaic_refusal(SimpleNamespace(sf_surface_mosaic=0)) is None
-    assert child_mosaic_refusal(SimpleNamespace()) is None
 
 
 # The runner door imports cupy before it resolves the child config
@@ -409,7 +429,7 @@ def test_the_offline_child_names_why_it_cannot_run_mosaic():
 # first and never reaches the mosaic check.  That door's order is checked
 # wherever cupy imports; the review door needs no cupy and always runs.
 @pytest.mark.parametrize("door", ["review", pytest.param("run", marks=requires_cupy)])
-def test_a_mosaic_child_is_refused_before_the_parent_is_interpolated(
+def test_missing_parent_fractions_refused_before_interpolation(
         tmp_path, capsys, monkeypatch, door):
     """The deck's fitting --point child, its derived config given mosaic:
     the review (and the runner door, which no review stands in front of)
@@ -442,4 +462,4 @@ def test_a_mosaic_child_is_refused_before_the_parent_is_interpolated(
     rc = cli_main(_fitting_point_args(tmp_path))
     err = capsys.readouterr().err
     assert rc == 2 and started == []
-    assert "sf_surface_mosaic = 1 (Noah mosaic)" in err, err[-2000:]
+    assert "no LANDUSEF" in err and "--parent-terrain" in err, err[-2000:]

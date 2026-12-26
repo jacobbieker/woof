@@ -182,6 +182,18 @@ pub fn draw_line_aa_width(
     draw_line_aa_kernel(img, x0, y0, x1, y1, color, width.max(1), None);
 }
 
+/// [`draw_line_aa_width`] kept inside `clip` (left, top, right, bottom; all four drawn).
+pub fn draw_line_aa_width_in(
+    img: &mut RgbaImage,
+    a: (f64, f64),
+    b: (f64, f64),
+    color: Rgba,
+    width: u32,
+    clip: (i32, i32, i32, i32),
+) {
+    draw_line_aa_kernel(img, a.0, a.1, b.0, b.1, color, width.max(1), Some(clip));
+}
+
 pub fn draw_plus_marker_aa(
     img: &mut RgbaImage,
     cx: f64,
@@ -211,6 +223,59 @@ pub fn draw_cross_marker_aa(
     let r = radius / 2.0_f64.sqrt();
     draw_line_aa_width(img, cx - r, cy - r, cx + r, cy + r, color, width);
     draw_line_aa_width(img, cx - r, cy + r, cx + r, cy - r, color, width);
+}
+
+/// The corners of a closed marker of `radius` about `(cx, cy)` (pixel
+/// coordinates, y down): a triangle points up, a diamond stands on a corner,
+/// a square sits flat, a star has five points.  Empty for a shape that is
+/// not a polygon (circle, plus, cross).
+pub fn marker_corners(
+    shape: crate::request::ProjectedMarkerShape,
+    cx: f64,
+    cy: f64,
+    radius: f64,
+) -> Vec<(f64, f64)> {
+    use crate::request::ProjectedMarkerShape as Shape;
+    let ring = |count: usize, first_deg: f64, inner: Option<f64>| -> Vec<(f64, f64)> {
+        let steps = if inner.is_some() { count * 2 } else { count };
+        (0..steps)
+            .map(|index| {
+                let angle = (first_deg + 360.0 * index as f64 / steps as f64).to_radians();
+                let r = match inner {
+                    Some(inner) if index % 2 == 1 => radius * inner,
+                    _ => radius,
+                };
+                (cx + r * angle.cos(), cy + r * angle.sin())
+            })
+            .collect()
+    };
+    match shape {
+        Shape::Triangle => ring(3, -90.0, None),
+        Shape::TriangleDown => ring(3, 90.0, None),
+        Shape::Square => ring(4, 45.0, None),
+        Shape::Diamond => ring(4, -90.0, None),
+        Shape::Star => ring(5, -90.0, Some(0.45)),
+        Shape::Circle | Shape::Plus | Shape::Cross => Vec::new(),
+    }
+}
+
+/// A closed marker: filled first when `fill` is given, then outlined.
+pub fn draw_polygon_marker_aa(
+    img: &mut RgbaImage,
+    corners: &[(f64, f64)],
+    color: Rgba,
+    width: u32,
+    fill: Option<Rgba>,
+) {
+    if corners.len() < 3 || corners.iter().any(|(x, y)| !x.is_finite() || !y.is_finite()) {
+        return;
+    }
+    if let Some(fill) = fill {
+        fill_polygon(img, &[corners.to_vec()], fill, None);
+    }
+    let mut closed = corners.to_vec();
+    closed.push(corners[0]);
+    draw_polyline_aa(img, &closed, color, width);
 }
 
 pub fn draw_polyline_aa(img: &mut RgbaImage, points: &[(f64, f64)], color: Rgba, width: u32) {
@@ -248,7 +313,7 @@ pub fn draw_polyline_aa_clipped(
 
 /// Fill a polygon (optionally with holes) using an even-odd scanline rule.
 ///
-/// `rings` is a list of closed rings in pixel coordinates: the first ring is
+/// `rings` is a list of closed rings in pixel coordinates — the first ring is
 /// the outer boundary, any additional rings punch holes out of it. Rings are
 /// auto-closed (the last vertex does not need to repeat the first).
 ///
@@ -411,6 +476,27 @@ pub fn draw_wind_barb(
     shaft_len: f64,
     width: u32,
 ) {
+    draw_wind_barb_sided(img, x_tip, y_tip, u, v, color, shaft_len, width, false);
+}
+
+/// A wind barb with its feathers on the side a chart of that hemisphere has them: the counterclockwise perpendicular of
+/// the shaft north of the equator (toward low pressure there), the clockwise one south of it, as the southern weather
+/// services and matplotlib's `flip_barb` draw them.
+///
+/// THE BREAKAGE THIS PREVENTS (gpuwm-hex 0.6.2, 22 Nov 2026; here, 19 Dec 2026): every barb south of the equator had its
+/// feathers on the northern side, so a forecaster in Perth or Porto Alegre read every chart as wrong.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_wind_barb_sided(
+    img: &mut RgbaImage,
+    x_tip: f64,
+    y_tip: f64,
+    u: f64,
+    v: f64,
+    color: Rgba,
+    shaft_len: f64,
+    width: u32,
+    southern: bool,
+) {
     if !u.is_finite() || !v.is_finite() {
         return;
     }
@@ -426,8 +512,9 @@ pub fn draw_wind_barb(
     let tail_dy = v / speed;
     // Matplotlib's default barb side lands on the counterclockwise
     // perpendicular in screen space for the tip-anchored shaft.
-    let perp_dx = -tail_dy;
-    let perp_dy = tail_dx;
+    let side = if southern { -1.0 } else { 1.0 };
+    let perp_dx = -tail_dy * side;
+    let perp_dy = tail_dx * side;
 
     let tail_x = x_tip + tail_dx * shaft_len;
     let tail_y = y_tip + tail_dy * shaft_len;
@@ -564,6 +651,33 @@ mod tests {
         }
 
         assert!(blended_neighbor_found);
+    }
+
+    /// A westerly's feathers point north (screen up) north of the equator and south (screen down) south of it.
+    #[test]
+    fn a_westerly_barb_has_its_feathers_on_the_other_side_south_of_the_equator() {
+        let dark_rows = |southern: bool| {
+            let mut img = RgbaImage::from_pixel(64, 64, image::Rgba([255, 255, 255, 255]));
+            // 25 kt from 270: tip right of the centre, shaft to the west, two full barbs and a half
+            draw_wind_barb_sided(&mut img, 40.0, 32.0, 25.0, 0.0, Rgba::BLACK, 24.0, 1, southern);
+            let (mut above, mut below) = (0usize, 0usize);
+            for (_, y, pixel) in img.enumerate_pixels() {
+                if pixel.0[0] < 128 {
+                    if y < 30 { above += 1 } else if y > 34 { below += 1 }
+                }
+            }
+            (above, below)
+        };
+        let (north_above, north_below) = dark_rows(false);
+        assert!(north_above > 10 && north_below == 0, "northern: {north_above} above, {north_below} below");
+        let (south_above, south_below) = dark_rows(true);
+        assert!(south_below > 10 && south_above == 0, "southern: {south_above} above, {south_below} below");
+        // The northern side is the barb every map had before.
+        let mut old = RgbaImage::from_pixel(64, 64, image::Rgba([255, 255, 255, 255]));
+        let mut new = old.clone();
+        draw_wind_barb(&mut old, 40.0, 32.0, 25.0, 0.0, Rgba::BLACK, 24.0, 1);
+        draw_wind_barb_sided(&mut new, 40.0, 32.0, 25.0, 0.0, Rgba::BLACK, 24.0, 1, false);
+        assert_eq!(old, new);
     }
 
     #[test]

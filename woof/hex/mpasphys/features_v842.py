@@ -17,11 +17,22 @@ def background_due(arguments, step, steps, dt):
     return step == steps or (interval is not None and (step * dt) % (float(interval) * 60) == 0)
 
 
+def splits_mesh(execution) -> bool:
+    """Whether ``execution`` divides the run: same-host or MPI ranks, or rate classes.
+
+    Every one-card run that checkpoints, resumes or cycles an analysis carries a CyclingExecution (``single_card``),
+    which divides nothing.  THE BREAKAGE THIS PREVENTS: options that refused any execution object refused
+    ``--checkpoint-hours`` and ``--restart-from`` on one card, calling them a rank split."""
+    return execution is not None and not getattr(execution, 'single_card', False)
+
+
 class CyclingExecution:
     """The serial runtime extension, with no halo or rank receipt changes."""
 
     #: One card, no dycore of its own: the runtime builds the plain (or regional) dycore for it (runtime_v842).
     single_card = True
+    # This extension reads output state only when publication_required is true.
+    history_writer_checks = True
 
     def __init__(self, arguments, layout, inputs):
         self.arguments, self.layout, self.inputs = arguments, layout, inputs
@@ -152,9 +163,9 @@ class MpiCycling(CyclingExecution):
 def run_native_dynamics(arguments, config, layout, payload, streams, library,
                         start, stop, dt, steps, out, *, moving=None):
     """Dispatch only requested native features; ordinary native calls are unchanged."""
-    from .lts_v842 import lts_requested, moving_admitted
+    from .lts_v842 import lts_requested, moving_admitted, moving_on_blocks
     if (library is None and lts_requested(arguments) and moving_admitted(moving)
-            and not (moving is not None and getattr(arguments, 'samehost_devices', None))):
+            and (not getattr(arguments, 'samehost_devices', None) or moving_on_blocks(moving))):
         # --fullstep-local-timestep --fullstep-lts-mode active: every rate class at its own step, each with the
         # MPAS suite as its physics (woof.hex.mpasphys.lts_v842).  A moving segment carries the controller's own
         # LTS flags (moving_run.segment_command) and runs on the classes with the move hooks at macro boundaries,

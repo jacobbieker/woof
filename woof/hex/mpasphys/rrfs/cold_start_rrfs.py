@@ -35,6 +35,7 @@ import time
 from importlib import resources
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+from ...netcdf_lock import NETCDF
 
 PRODUCERS_PATH = "data/profiles/init-producers.v1.json"
 SCHEMA = "gpuwm-hex.init-producers/v1"
@@ -110,6 +111,72 @@ def add_boundary_recipe_argument(parser: Any) -> None:
     parser.add_argument("--boundary-recipe", choices=("default", *load_producers()["boundary_recipes"]),
                         default=None, help="boundary hydrometeors by parent model (default: the producer's "
                         "existing recipe); noaa follows exrrfs_lbc.sh and can produce edge echoes with GFS")
+
+
+#: ``--aerosol-inputs``: where the producer's smoke and dust come from (rw-mpas ``scalars::AerosolInputs``).
+AEROSOL_INPUTS = ("rrfs-a", "gefs-aerosols")
+
+
+def add_aerosol_inputs_argument(parser: Any) -> None:
+    parser.add_argument("--aerosol-inputs", choices=AEROSOL_INPUTS, default=None,
+                        help="opt-in: gefs-aerosols makes the init and boundary smoke and dust from GEFS-Aerosols "
+                        "fields (SULPH, OMHO, OMHI, BCHO, BCHI, DUST1-DUST5, kg/kg on the met levels) as "
+                        "ufs-community/MPAS-Model 85a3243e (pull request 320) does; an intermediate without them "
+                        "gets WOOF's own conversion of NOAA's GEFS-Aerosols output (fetched; not the fork's recipe, "
+                        "which it lacks); default: the producer's own (no smoke or dust)")
+
+
+def aerosol_inputs(row: Mapping[str, Any], choice: str | None) -> tuple[Mapping[str, Any], dict[str, Any]]:
+    """The producer row with ``--aerosol-inputs`` applied, and its receipt record.
+
+    ``gefs-aerosols`` turns the producer's smoke and dust on (case 7 and case 9) and reads them as pull request 320
+    does: fine smoke = SMKF + SULPH + OMHO + OMHI + BCHO + BCHI, fine dust = DUST1 + 0.286 DUST2, coarse dust =
+    0.714 DUST2 + DUST3 + DUST4 + DUST5. The worker refuses an intermediate without DUST1..DUST5 (the fork would
+    set the dust to zero there). No choice, or ``rrfs-a``, leaves the row as it is.
+    """
+    if choice in (None, "rrfs-a"):
+        return row, {"name": choice or "default"}
+    if choice not in AEROSOL_INPUTS:
+        raise RrfsInitError(f"--aerosol-inputs takes {' or '.join(AEROSOL_INPUTS)}, not {choice!r}")
+    case7 = dict(row["case7"], smoke=True, dust=True, aerosol_inputs=choice)
+    return dict(row, case7=case7), {"name": choice, "source": "ufs-community/MPAS-Model 85a3243e "
+                                    "mpas_init_atm_cases.F:7519-7600,9026-9176 (pull request 320)"}
+
+
+def require_aerosol_producer(choice: str | None, producer: Any) -> None:
+    """``--aerosol-inputs gefs-aerosols`` reaches only a producer's case 7 and case 9; anywhere else it would be
+    accepted and do nothing."""
+    if choice == "gefs-aerosols" and producer is None:
+        raise RrfsInitError("--aerosol-inputs gefs-aerosols needs an init producer (an RRFS suite such as hrrrv5): "
+                            "only the producer's case 7 and case 9 read the GEFS-Aerosols smoke and dust. Select a "
+                            "suite with an init producer, or drop the option")
+
+
+def gefs_aerosol_source(record: Mapping[str, Any], *, mesh: Path, times: Sequence[str], work: Path) -> Any:
+    """WOOF's GEFS-Aerosols conversion for a series (woof.hex.gefs_aerosols), or None without the opt-in."""
+    if record.get("name") != "gefs-aerosols":
+        return None
+    import sys
+    from ...gefs_aerosols import GefsAerosolSource
+
+    from ...gefs_aerosols import receipt_cycle
+
+    # A boundary series on an init made with the opt-in keeps that init's cycle where it can (its receipt).
+    pinned = receipt_cycle(Path(str(mesh) + ".provenance.json"))
+    return GefsAerosolSource(mesh=Path(mesh), times=list(times), work=Path(work), pinned_cycle=pinned,
+                             progress=lambda line: print(line, file=sys.stderr, flush=True))
+
+
+def attach_gefs_aerosols(source: Any, when: str, met: Path) -> Path:
+    """``met``, or its copy with WOOF's GEFS-Aerosols fields appended when the opt-in is on."""
+    if source is None:
+        return met
+    from ...gefs_aerosols import GefsAerosolsError
+
+    try:
+        return source.attach(when, met)
+    except (GefsAerosolsError, OSError, ValueError, KeyError, RuntimeError) as error:
+        raise RrfsInitError(f"--aerosol-inputs gefs-aerosols: {error}") from error
 
 
 def require_boundary_producer(choice: str | None, producer: Any) -> None:
@@ -223,7 +290,7 @@ def specified_levels_text(row: Mapping[str, Any]) -> str:
 def static_missing_fields(static: Path, row: Mapping[str, Any]) -> list[str]:
     from netCDF4 import Dataset
 
-    with Dataset(static) as dataset:
+    with NETCDF, Dataset(static) as dataset:
         present = set(dataset.variables)
         soil_cats = len(dataset.dimensions["nSoilCat"]) if "nSoilCat" in dataset.dimensions else None
     missing = [name for name in row["static"]["fields_read_by_the_suite"] if name not in present]
@@ -237,7 +304,7 @@ def mesh_is_regional(path: Path) -> bool:
 
     from netCDF4 import Dataset
 
-    with Dataset(path) as dataset:
+    with NETCDF, Dataset(path) as dataset:
         if "bdyMaskCell" not in dataset.variables:
             return False
         return bool(dataset.variables["bdyMaskCell"][:].max() > 0)
@@ -287,12 +354,80 @@ def refuse_missing_static_geog(row: Mapping[str, Any], geog: Path, deep_soil: st
             "fetch-geog's default set, which builds it from ERA5) or point --geog at a root that has them")
 
 
+def default_static_geog() -> Path | None:
+    """The WPS geography root a stock install reads (woof's fetch-geog ladder), or None when there is none."""
+    from ...mesh_point import PointPlanRefusal, resolve_geog
+
+    try:
+        return resolve_geog(None).expanduser().absolute()
+    except PointPlanRefusal:
+        return None
+
+
+def stage_missing_static_geog(row: Mapping[str, Any], geog: Path, deep_soil: str | None = None, *,
+                              progress=None, fetch=None) -> list[str]:
+    """Fetch the fork-static datasets ``geog`` lacks from their pinned public sources, into ``geog``.
+
+    Returns the datasets staged (empty when the root already holds them all). Each comes from the source woof's
+    geography table declares for it (woof.geog_assets: the project mirror where it carries the dataset, the
+    original NCAR WPS server where it does not, as for the MODIS 15 s land use), is checked against its pinned size
+    and sha256, and is recorded in the root's geog-fetch-manifest.json. Nothing is uploaded anywhere. A dataset the
+    table has no pin for is left for ``refuse_missing_static_geog`` to name.
+
+    THE BREAKAGE THIS PREVENTS (render-anywhere item 2, hex 0.6.2, all five places, 22 Nov 2026): every hrrrv5 start
+    on a stock install stopped at its init with "the WPS geography ... lacks modis_landuse_20class_15s, which the
+    fork static reads". fetch-geog's default set leaves the 15 s land use out and the mirror does not carry it, so
+    every case agent fetched it from NCAR by hand. The init now fetches it itself, once per root.
+    """
+    geog = Path(geog)
+    missing = [name for name in static_geog_datasets(row, deep_soil).values() if not (geog / name).is_dir()]
+    if not missing:
+        return []
+    try:
+        from woof import geog_assets
+    except ImportError:
+        return []   # no woof here: the refusal names what to stage
+    wanted: list[str] = []
+    for name in missing:
+        dataset = name.split("/")[0]   # soilgrids/soilcomp is staged as the soilgrids archive
+        try:
+            geog_assets.archive_for(dataset)
+        except ValueError:
+            continue
+        if dataset not in wanted:
+            wanted.append(dataset)
+    if not wanted:
+        return []
+    import sys
+
+    def say(line: str) -> None:
+        print(line, file=sys.stderr, flush=True)
+
+    say = progress or say
+    size = sum(geog_assets.archive_for(name).archive_bytes for name in wanted)
+    say(f"init: the WPS geography at {geog} lacks {', '.join(wanted)}, which the fork static reads; fetching "
+        f"{size / 1e6:,.0f} MB from the pinned public source (size and sha256 checked) into that root")
+    try:
+        (fetch or geog_assets.fetch_geog)(root=geog, datasets=tuple(wanted), source="hf", progress=say)
+    except (geog_assets.GeogFetchError, OSError, ValueError) as error:
+        raise RrfsInitError(
+            f"fetching {', '.join(wanted)} into {geog} failed ({error}); the fork static reads it. Rerun (a partial "
+            f"download resumes), stage it with `woof fetch-geog --root {geog} --datasets {','.join(wanted)}`, or "
+            "point --geog at a root that has it") from error
+    return wanted
+
+
 def static_job(row: Mapping[str, Any], *, grid: Path, geog: Path, out: Path, valid_time: str,
                tile_workers: int | None = None, deep_soil: str | None = None,
                supersample_30s: int = 1) -> dict[str, Any]:
     recipe = row["static"]
     datasets = static_geog_datasets(row, deep_soil)
+    stage_missing_static_geog(row, geog, deep_soil)
     refuse_missing_static_geog(row, geog, deep_soil)
+    # MODIS land-use pixels are half the width of the 30-second terrain pixels.
+    # The 250 m regional mesh needs four samples per side to give every cell a
+    # land-use fraction. Keep the producer's factor on meshes that need no more.
+    supersample_landuse = max(int(recipe["supersample_landuse"]), (supersample_30s + 1) // 2)
     return {"stage": "static", "config": {
         "nvegopt": recipe["nvegopt"], "gwd_topo_shift": recipe["gwd_topo_shift"],
         "gwd_cell_scaling": recipe["gwd_cell_scaling"], "grid_path": str(grid), "out_path": str(out),
@@ -300,12 +435,184 @@ def static_job(row: Mapping[str, Any], *, grid: Path, geog: Path, out: Path, val
         "stages": {"vegetation_ncep": False, "albedo_ncep": False, "snow_ncep": False,
                    "noahmp": recipe["noahmp"], "gwd": recipe["gwd"],
                    "landuse_label": recipe["landuse_label"], "native_init": True},
-        "supersample": recipe["supersample"], "supersample_landuse": recipe["supersample_landuse"],
+        "supersample": recipe["supersample"], "supersample_landuse": supersample_landuse,
         "supersample_30s": max(int(recipe["supersample_30s"]), supersample_30s), "host_memory_limit_bytes": None,
         "tile_workers": tile_workers, "receipt_path": str(out.with_name(out.name + ".build.json")),
         "provenance": f"woof hex init, RRFS producer {row['source_pin'][:8]} static",
         "valid_time": valid_time, "nominal_dx_m": None, "clobber": True,
         "coordinates": recipe["coordinates"]}}
+
+
+# ---------------------------------------------------------------------------
+# The fork static in the preparation store (woof.hex.prep_store, kind "fork_static")
+# ---------------------------------------------------------------------------
+#: THE BREAKAGE THIS PREVENTS (site release, 10 Dec 2026, R4 a trial run, hex-zoom-default with hrrrv5
+#: on 16 vCPU): click to first map 305.0 s against 300. Every hrrrv5 init built the fork static from the geography
+#: (13 datasets, 48.7 s and 670 CPU s on 16 cores) although it depends on the grid, the geography and the recipe alone
+#: (and on the valid time only through ``xtime`` and the Time units). A store that holds it (the image's hex library, staged by the bake
+#: with ``stage-fork-static``) serves it instead, byte for byte the file the worker would write.
+FORK_STATIC_KIND = "fork_static"
+#: Job values that name where this run's files are, or its time, and never change the other bytes.
+_FORK_STATIC_UNKEYED = ("grid_path", "out_path", "receipt_path", "valid_time")
+
+
+def _dataset_fingerprint(where: Path) -> dict[str, Any]:
+    """Every file's name and size under one geography dataset, and its ``index`` digest (prep_store's form)."""
+    import hashlib
+    import os
+
+    where = Path(where)
+    listing = []
+    for dirpath, dirnames, filenames in os.walk(where):
+        dirnames.sort()
+        for name in sorted(filenames):
+            path = Path(dirpath) / name
+            listing.append([str(path.relative_to(where)).replace(os.sep, "/"), path.stat().st_size])
+    index = where / "index"
+    return {"files": hashlib.sha256(json.dumps(listing, separators=(",", ":")).encode()).hexdigest(),
+            "n_files": len(listing),
+            "index_sha256": _sha256(index) if index.is_file() else None}
+
+
+def fork_static_request(job: Mapping[str, Any], worker: Path, producer_key: str, row: Mapping[str, Any],
+                        registry: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """The store key of a fork static job: the worker, the producer and its pin, the job's recipe values, the grid's
+    SHA-256 and each geography dataset's listing and index (never the paths, never the valid time)."""
+    from ...prep_store import KEY_SCHEMA, engine_identity, key_of
+
+    config = {k: v for k, v in job["config"].items() if k not in _FORK_STATIC_UNKEYED and k != "geog"}
+    material = {"schema": KEY_SCHEMA, "kind": FORK_STATIC_KIND,
+                "worker": engine_identity(worker, registry)["class"], "abi": row["worker"]["abi"],
+                "producer": producer_key, "source_pin": row["source_pin"], "stage": job["stage"],
+                "config": config, "grid_sha256": _sha256(Path(job["config"]["grid_path"])),
+                "geog": {name: _dataset_fingerprint(Path(path)) for name, path in sorted(job["config"]["geog"].items())}}
+    return key_of(material), material
+
+
+def _classic_layout(path: Path) -> tuple[dict[str, tuple[int, int]], list[tuple[int, bytes]]]:
+    """A classic NetCDF file's variables (name -> (offset of the first record's bytes, bytes per record)) and its
+    text attributes ((offset of the value, value)), global and per variable, read from the header by hand."""
+    with open(path, "rb") as stream:
+        head = stream.read(1 << 20)
+    if head[:3] != b"CDF" or head[3] not in (1, 2, 5):
+        raise RrfsInitError(f"{path} is not a classic NetCDF file")
+    version = head[3]
+    wide = 8 if version == 5 else 4
+    at = 4 + wide  # magic, numrecs
+    sizes = {1: 1, 2: 1, 3: 2, 4: 4, 5: 4, 6: 8, 7: 1, 8: 2, 9: 4, 10: 8, 11: 8}
+    texts: list[tuple[int, bytes]] = []
+
+    def number(size: int) -> int:
+        nonlocal at
+        value = int.from_bytes(head[at:at + size], "big")
+        at += size
+        return value
+
+    def name() -> str:
+        nonlocal at
+        n = number(wide)
+        value = head[at:at + n].decode()
+        at += (n + 3) // 4 * 4
+        return value
+
+    def attributes() -> None:
+        nonlocal at
+        number(4)
+        for _ in range(number(wide)):
+            name()
+            kind = number(4)
+            n = number(wide)
+            if kind == 2:
+                texts.append((at, bytes(head[at:at + n])))
+            at += (n * sizes[kind] + 3) // 4 * 4
+
+    number(4)
+    dims = []
+    for _ in range(number(wide)):
+        dims.append((name(), number(wide)))
+    attributes()
+    number(4)
+    variables: dict[str, tuple[int, int]] = {}
+    for _ in range(number(wide)):
+        var = name()
+        dimids = [number(wide) for _ in range(number(wide))]
+        attributes()
+        kind = number(4)
+        number(wide)  # vsize
+        begin = number(8 if version in (2, 5) else 4)
+        size = sizes[kind]
+        for d in dimids:
+            size *= dims[d][1] or 1  # the record dimension counts one record
+        variables[var] = (begin, size)
+    return variables, texts
+
+
+def restamp_xtime(path: Path, stamped: str, valid_time: str) -> None:
+    """Write ``valid_time`` over the time the store's file was built with, in place, at its own bytes.
+
+    The fork static depends on the valid time through ``xtime`` and the Time coordinate's units ("seconds since
+    YYYY-MM-DD hh:mm:ss") alone: a build at 2000-01-01_00:00:00 and one at 2026-12-08_00:00:00 differ there and
+    nowhere else. So the result is the file a build at ``valid_time`` writes. Refused, never guessed, when the bytes
+    there are not ``stamped``."""
+    old, new = stamped.encode(), valid_time.encode()
+    if len(old) != len(new) or len(new) != 19:
+        raise RrfsInitError(f"valid time {valid_time!r} is not the stored form of {stamped!r}")
+    variables, texts = _classic_layout(Path(path))
+    if "xtime" not in variables:
+        raise RrfsInitError(f"{path} has no xtime")
+    begin, size = variables["xtime"]
+    spaced_old, spaced_new = old.replace(b"_", b" "), new.replace(b"_", b" ")
+    with open(path, "r+b") as stream:
+        stream.seek(begin)
+        if size < len(old) or stream.read(len(old)) != old:
+            raise RrfsInitError(f"{path}: xtime at byte {begin} is not the stored {stamped!r}")
+        stream.seek(begin)
+        stream.write(new)
+        for offset, value in texts:
+            if spaced_old in value or old in value:
+                stream.seek(offset)
+                stream.write(value.replace(spaced_old, spaced_new).replace(old, new))
+
+
+def fetch_fork_static(job: Mapping[str, Any], worker: Path, producer_key: str,
+                      row: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The fork static from a configured store, restamped to the job's valid time, as a producer receipt; else None."""
+    from ...prep_store import configured_stores, engine_registry, fetch_entry
+
+    stores = configured_stores()
+    if not stores:
+        return None
+    started = time.monotonic()
+    key, _ = fork_static_request(job, worker, producer_key, row, engine_registry(stores))
+    out = Path(job["config"]["out_path"])
+    hit = fetch_entry(FORK_STATIC_KIND, key, {"static.nc": out}, stores)
+    if hit is None:
+        return None
+    built = hit["entry"].get("built", {})
+    try:
+        restamp_xtime(out, built["valid_time"], job["config"]["valid_time"])
+    except (KeyError, RrfsInitError) as error:
+        out.unlink(missing_ok=True)
+        print(f"init: the stored fork static {key[:12]} was not used ({error}); building it", flush=True)
+        return None
+    return {"stage": "static", "seconds": round(time.monotonic() - started, 3), "log": None,
+            "result": built.get("result"),
+            "store": {"kind": FORK_STATIC_KIND, "key": key, "from": hit["store"], "bytes": hit["bytes"],
+                      "restamped_from": built["valid_time"]}}
+
+
+def stage_fork_static(job: Mapping[str, Any], worker: Path, producer_key: str, row: Mapping[str, Any],
+                      receipt: Mapping[str, Any]) -> Path | None:
+    """Place a fork static the worker just built into the outbox (WOOF_HEX_PREP_STORE_OUTBOX), when one is set."""
+    from ...prep_store import engine_identity, engine_registry, outbox, stage_entry
+
+    if outbox() is None:
+        return None
+    registry = engine_registry()
+    key, material = fork_static_request(job, worker, producer_key, row, registry)
+    return stage_entry(FORK_STATIC_KIND, key, material, {"static.nc": Path(job["config"]["out_path"])},
+                       built={"seconds": receipt.get("seconds"), "valid_time": job["config"]["valid_time"],
+                              "result": receipt.get("result"), "engine": engine_identity(worker, registry)})
 
 
 def _vertical(row: Mapping[str, Any], *, regional: bool, boundary_met: Path) -> dict[str, Any]:
@@ -329,13 +636,44 @@ def _vertical(row: Mapping[str, Any], *, regional: bool, boundary_met: Path) -> 
     return result
 
 
+#: The producer's init findings, applied in correct mode only (woof.hex.mpasphys.driver_v842.CORRECTIONS_V842).
+INIT_FINDINGS: tuple[str, ...] = ("IN7", "IN8")
+#: The producer's boundary findings, applied in correct mode only.
+LBC_FINDINGS: tuple[str, ...] = ("IN8",)
+
+
+def init_physics_mode(mode: str | None) -> str:
+    """The init's ``physics_mode``: the run's, else the default of every shipped entry point (correct)."""
+    from ...correct_mode import DEFAULT_PHYSICS_MODE, PHYSICS_MODES
+    mode = mode or DEFAULT_PHYSICS_MODE
+    if mode not in PHYSICS_MODES:
+        raise RrfsInitError(f"--physics-mode takes {' or '.join(PHYSICS_MODES)}, not {mode!r}")
+    return mode
+
+
 def case7_jobs(row: Mapping[str, Any], *, static: Path, met: Path, start_time: str, nfglevels: int,
                nfgsoillevels: int, artifact: Path, out: Path, levels_file: Path, aerosols: Path,
                regional: bool = False, sfc_met: Path | None = None, seaice_met: Path | None = None,
-               version: str = "") -> list[dict[str, Any]]:
-    """``prepare`` then ``case7``, exactly as the fork's hrrrv5 init_atmosphere namelist sets them."""
+               version: str = "", physics_mode: str | None = None) -> list[dict[str, Any]]:
+    """``prepare`` then ``case7``, exactly as the fork's hrrrv5 init_atmosphere namelist sets them.
+
+    ``physics_mode`` (default correct, woof.hex.correct_mode): correct applies the producer's init findings
+    (:data:`INIT_FINDINGS`); exact runs the fork's case 7 word for word."""
 
     decl = declarations(row, start_time, "prepare")
+    c = row["case7"]
+    if c.get("aerosol_inputs") == "gefs-aerosols":
+        # The fork's init stream carries smoke_fine and the dust pair only with its smoke and dust packages on; the
+        # declarations were recorded with them off, so the start the opt-in makes them for would drop them (the
+        # worker writes a scalar only where the carrier declares it). They are declared as the boundary carrier
+        # (``artifact``) declares them. THE BREAKAGE IT PREVENTS: --aerosol-inputs gefs-aerosols filled the case-7
+        # columns and wrote an init with no smoke or dust, so the forecast started from zero.
+        wanted = [name for name, on in (("smoke_fine", c["smoke"]), ("dust_fine", c["dust"]),
+                                        ("dust_coarse", c["dust"])) if on]
+        present = {item["name"] for item in decl["variables"]}
+        extra = [item for item in declarations(row, start_time, "artifact")["variables"]
+                 if item["name"] in wanted and item["name"] not in present]
+        decl = dict(decl, variables=[*decl["variables"], *extra])
     prepare = {"stage": "prepare", "config": {
         "static_path": str(static), "output_path": str(artifact),
         "soil_levels": row["soil"]["n_soil_layers"], "met_interp": True,
@@ -345,7 +683,6 @@ def case7_jobs(row: Mapping[str, Any], *, static: Path, met: Path, start_time: s
         prepare["config"]["omit_fields"] = decl["omit_fields"]
     if not regional:
         prepare["config"]["specified_levels_path"] = str(levels_file)
-    c = row["case7"]
     case7 = {"stage": "case7", "config": {
         "tempo_rap": c["tempo_rap"], "smoke": c["smoke"], "dust": c["dust"],
         "n_soil_layers": row["soil"]["n_soil_layers"], "nvegopt": c["nvegopt"],
@@ -359,7 +696,7 @@ def case7_jobs(row: Mapping[str, Any], *, static: Path, met: Path, start_time: s
         "coef_3rd_order": c["coef_3rd_order"], "virtual_factor": c["virtual_factor"],
         "deep_moisture": c["deep_moisture"], "landuse_table": c["landuse_table"],
         "frac_seaice": c["frac_seaice"], "tsk_seaice_threshold": c["tsk_seaice_threshold"],
-        "oned_underflow": c["oned_underflow"],
+        "oned_underflow": c["oned_underflow"], "physics_mode": init_physics_mode(physics_mode),
         "provenance": f"woof hex init, RRFS producer {row['source_pin'][:8]}",
         "lineage": {**row["lineage"], "version": version or "unknown",
                     "git_version": f"gpuwm-hex-{version}" if version else "woof hex"}}}
@@ -367,12 +704,17 @@ def case7_jobs(row: Mapping[str, Any], *, static: Path, met: Path, start_time: s
         case7["config"]["seaice_cleanup"] = c["seaice_cleanup"]
     if "absent_numbers" in c:
         case7["config"]["absent_numbers"] = c["absent_numbers"]
+    if "aerosol_inputs" in c:
+        case7["config"]["aerosol_inputs"] = c["aerosol_inputs"]
     return [prepare, case7]
 
 
 def case9_jobs(row: Mapping[str, Any], *, init: Path, start_time: str, intervals: Sequence[tuple[str, Path]],
-               nfglevels: int, out_dir: Path, carrier: Path, aerosols: Path) -> list[dict[str, Any]]:
-    """The grid carrier (from the case-7 init) and one ``case9`` job over every boundary time."""
+               nfglevels: int, out_dir: Path, carrier: Path, aerosols: Path,
+               physics_mode: str | None = None) -> list[dict[str, Any]]:
+    """The grid carrier (from the case-7 init) and one ``case9`` job over every boundary time.
+
+    ``physics_mode`` (default correct) as :func:`case7_jobs` takes it: the boundaries are built the way the init is."""
 
     decl = declarations(row, start_time, "artifact")
     artifact = {"stage": "artifact", "config": {
@@ -389,17 +731,54 @@ def case9_jobs(row: Mapping[str, Any], *, init: Path, start_time: str, intervals
         "n_fg_levels": int(nfglevels), "extrap_airtemp": c["extrap_airtemp"],
         "use_spechumd": c["use_spechumd"], "theta_adv_order": c["theta_adv_order"],
         "coef_3rd_order": c["coef_3rd_order"], "fg_interval_seconds": lbc["fg_interval_seconds"],
-        "oned_underflow": c["oned_underflow"], "attr_overrides": {},
+        "oned_underflow": c["oned_underflow"], "attr_overrides": {}, "physics_mode": init_physics_mode(physics_mode),
         "provenance": f"woof hex init, RRFS producer {row['source_pin'][:8]} boundaries"}}
     # Omission is the worker's established true default; only an explicit recipe overrides it.
     if "aerosol_climatology" in lbc:
         case9["config"]["aerosol_climatology"] = lbc["aerosol_climatology"]
+    if "aerosol_inputs" in c:
+        case9["config"]["aerosol_inputs"] = c["aerosol_inputs"]
     return [artifact, case9]
+
+
+def _four_layer_soil(row: Mapping[str, Any], met: Path, case7_met: Path, levels: int, work: Path, *,
+                     named: str | None = None, remap: str = "auto"):
+    """(the MET case 7 reads, its soil level count, what to do to the init after case 7) for RUC's nine levels.
+
+    Four layers take the step in ``ruc_soil`` unless the start program's own arithmetic is named; nine levels and
+    every other land model's layers pass as they are. The last item returns the receipt of what ran."""
+    from ...cycle.soil_wetness import source_soil_model
+    from ...init_door import first_guess_soil
+    from ...ruc_soil import build_levels, carry_layers, step_choice
+
+    if row["soil"].get("recipe") != "fork-ruc9":
+        return case7_met, levels, None
+    record = {"schema": "hex.source-soil/v1", "source_soil_model": "ruc", "target_soil_model": "ruc", "land_surface": "ruc"}
+    if levels != 4:
+        return case7_met, levels, lambda init: {**record, "moisture": "as published: the source's nine levels are RUC's"}
+    fields, spacing = first_guess_soil(met)
+    model, published = source_soil_model(fields)
+    record.update(source_soil_model=model, source_layers_cm=[list(v) for v in published])
+    try:
+        step, chosen_by = step_choice(row, named)
+        if step == "1d6e370e":
+            return case7_met, levels, lambda init: {**record, "ruc_soil_step": step, "chosen_by": chosen_by,
+                                                    "moisture": "as published, then the start program's own step"}
+        layers = carry_layers(case7_met, work / "ruc-layers.met")
+    except ValueError as error:
+        raise RrfsInitError(f"RUC's soil levels: {error}") from error
+
+    def build(init: Path) -> dict[str, Any]:
+        (work / "ruc-layers.met").unlink()
+        return {**record, "ruc_soil_step": step, "chosen_by": chosen_by,
+                **build_levels(init, layers, source_model=model, spacing_deg=spacing, convert=remap != "off")}
+
+    return work / "ruc-layers.met", 9, build
 
 
 def init_on_template(*, suite: str, template: Path, met: Path, out: Path, start_time: str,
                      nfglevels: int, nfgsoillevels: int,
-                     condensate_balance: bool | None = None) -> dict[str, Any]:
+                     condensate_balance: bool | None = None, physics_mode: str | None = None) -> dict[str, Any]:
     """Case 7 on a cut of an existing producer init, retaining its vertical grid cell for cell.
 
     Preparing the cut again smooths its terrain with different neighbours and changes its vertical grid.
@@ -426,13 +805,17 @@ def init_on_template(*, suite: str, template: Path, met: Path, out: Path, start_
         raise RrfsInitError(f"soil handover: {error}") from error
     case7_met, soil_levels, soil_note = fork_soil_first_guess(row, Path(soil_met), int(soil_levels),
                                                               out.parent / "template-init-soil")
+    case7_met, soil_levels, build_soil = _four_layer_soil(row, met, case7_met, soil_levels,
+                                                          out.parent / "template-init-ruc-soil")
     jobs = case7_jobs(row, static=template, met=case7_met, start_time=start_time,
                      nfglevels=nfglevels, nfgsoillevels=soil_levels, artifact=template,
                      out=out, levels_file=out.parent / "unused-levels.txt", aerosols=aerosols,
-                     regional=True)[1:]
+                     regional=True, physics_mode=physics_mode)[1:]
     stages = run_jobs(worker, jobs, out.parent / "template-init-logs")
     shutil.rmtree(out.parent / "template-init-soil", ignore_errors=True)
     _refuse_cold_land_soil(out, row, soil_levels)
+    source_soil = build_soil(out) if build_soil else None
+    shutil.rmtree(out.parent / "template-init-ruc-soil", ignore_errors=True)
     balance_enabled, balance_by = balance_choice(
         None if condensate_balance is None else ("yes" if condensate_balance else "no"))
     try:
@@ -447,6 +830,8 @@ def init_on_template(*, suite: str, template: Path, met: Path, out: Path, start_
               "soil_handover": soil_handover, "condensate_balance": balance_receipt}
     if soil_note:
         result["first_guess_soil"] = soil_note
+    if source_soil:
+        result["source_soil"] = source_soil
     out.with_name(out.name + ".provenance.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 
@@ -477,8 +862,40 @@ def aerosol_selection(job: Mapping[str, Any], result: Any) -> dict[str, Any] | N
     return dict(record, selected="unknown", reason="worker audit does not establish the source")
 
 
-def run_jobs(worker: Path, jobs: Sequence[Mapping[str, Any]], logs: Path) -> list[dict[str, Any]]:
-    """Run each job through the worker (its stdin is the job); every stage is Rust on all cores."""
+#: A path the whole-mesh init publishes its prepared vertical template to (a hard link of the ``prepare`` stage's
+#: artifact) the moment that stage ends, before ``case7`` runs: a blended start cuts its inside template from it while
+#: the outside's case 7 is still running (woof.hex.blend_start, the zoom arm's start beside the outside).  Unset: nothing
+#: is published and the init runs as before.
+PREPARED_TEMPLATE_ENV = "WOOF_HEX_PREPARED_TEMPLATE"
+
+
+def publish_prepared(target: str | None, artifact: Path):
+    """``run_jobs``'s ``after`` hook: link ``artifact`` to ``target`` once the ``prepare`` stage has written it, then
+    write ``target.ready``; None when no target is named."""
+
+    if not target:
+        return None
+
+    def after(job: Mapping[str, Any]) -> None:
+        if job.get("stage") != "prepare" or not artifact.is_file():
+            return
+        destination = Path(target)
+        partial = destination.with_name(destination.name + ".linking")
+        partial.unlink(missing_ok=True)
+        try:
+            import os
+            os.link(artifact, partial)
+        except OSError:
+            shutil.copyfile(artifact, partial)
+        partial.replace(destination)
+        destination.with_name(destination.name + ".ready").write_text(str(artifact) + "\n", encoding="utf-8")
+
+    return after
+
+
+def run_jobs(worker: Path, jobs: Sequence[Mapping[str, Any]], logs: Path, after=None) -> list[dict[str, Any]]:
+    """Run each job through the worker (its stdin is the job); every stage is Rust on all cores.  ``after(job)`` runs
+    once each job has ended well (publish_prepared)."""
 
     receipts = []
     logs.mkdir(parents=True, exist_ok=True)
@@ -501,6 +918,8 @@ def run_jobs(worker: Path, jobs: Sequence[Mapping[str, Any]], logs: Path) -> lis
         if selection is not None:
             receipt["aerosol_selection"] = selection
         receipts.append(receipt)
+        if after is not None:
+            after(job)
     return receipts
 
 
@@ -627,6 +1046,31 @@ RECIPE_SWITCHES = (
 )
 
 
+def without_recipe_switches(argv: Sequence[Any]) -> list[str]:
+    """``argv`` with the recipe switches (and their values) taken out, for an init whose producer runs its own recipe.
+
+    THE BREAKAGE THIS PREVENTS (render-anywhere item 42, all five places, 22 Nov 2026): init-source handed every init
+    the v8.4.2 run switches from its own table, so every hrrrv5 start told the user "these switches are NOT used:
+    --extrap-airtemp constant ...; --use-spechumd no ...; --landuse-table ...; --tsk-seaice-threshold 100.0 ...
+    Drop them", naming words nobody had typed. A door now hands a producer suite's init none of them, so the note
+    names only switches a caller set."""
+    flags = {flag for flag, *_ in RECIPE_SWITCHES}
+    out: list[str] = []
+    words = [str(word) for word in argv]
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if word in flags:
+            index += 2
+            continue
+        if word.split("=", 1)[0] in flags:
+            index += 1
+            continue
+        out.append(word)
+        index += 1
+    return out
+
+
 def recipe_switches_given(arguments: Any, row: Mapping[str, Any]) -> dict[str, Any]:
     """Each recipe switch the caller gave, checked against the producer row. The row's value always runs; a switch
     with another value is not used, and the init says so once (stderr) and records it in its provenance.
@@ -671,9 +1115,13 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
     from ... import __version__
 
     key, row = producer
+    row, aerosol_record = aerosol_inputs(row, getattr(arguments, "aerosol_inputs", None))
     started = time.monotonic()
-    for flag, value in (("--met", arguments.met), ("--static", arguments.static), ("--out", arguments.out),
-                        ("--start-time", arguments.start_time), ("--nfglevels", arguments.nfglevels)):
+    # A grid with no static is a static that lacks every field the suite reads: the fork static is built from the
+    # grid and the geography (render-anywhere item 6: `--grid --geog` with no --static was refused).
+    for flag, value in (("--met", arguments.met), ("--static", arguments.static or arguments.grid),
+                        ("--out", arguments.out), ("--start-time", arguments.start_time),
+                        ("--nfglevels", arguments.nfglevels)):
         if value is None:
             raise RrfsInitError(f"{flag} was not given; the RRFS producer cannot infer it")
     if getattr(arguments, "land_surface", None) not in (None, row["soil"]["land_surface"]):
@@ -687,8 +1135,9 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
     from ...init_door import resolve_met_source
 
     met = resolve_met_source(Path(arguments.met).expanduser()).resolve()
-    static = Path(arguments.static).expanduser().absolute()
+    static = Path(arguments.static or arguments.grid).expanduser().absolute()
     grid = Path(arguments.grid).expanduser().absolute() if arguments.grid else None
+    mesh_file = grid or static
     from ...hrrr_intermediate import uncovered_cells_refusal
 
     uncovered = uncovered_cells_refusal(met, grid or static)
@@ -699,16 +1148,28 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
     if work.exists():
         shutil.rmtree(work)
     work.mkdir()
+    aerosol_source = gefs_aerosol_source(
+        aerosol_record, mesh=mesh_file, work=work / "gefs-aerosols",
+        times=[arguments.start_time, *(str(spec).partition("=")[0] for spec in getattr(arguments, "lbc_met", None) or [])])
     worker = resolve_worker(row, getattr(arguments, "rrfs_worker", None))
     jobs: list[dict[str, Any]] = []
+    stored_static = fork = None
     missing = static_missing_fields(static, row)
+    if missing and geog is None and grid is not None:
+        # The geography the mesh's own static was built from (woof's fetch-geog ladder): a stock install has one,
+        # and the datasets the fork static adds are fetched into it (stage_missing_static_geog, item 2).
+        geog = default_static_geog()
     if missing:
         if geog is None or grid is None:
             raise RrfsInitError(
                 f"{static} lacks {', '.join(missing)}, which --physics-suite {arguments.physics_suite} reads "
                 "(RUC: landusef/soilf, driver_lsm.F:471-514; the surface update: lai12m, update_surface.F:101-140). "
-                "Pass --grid and --geog (a WPS geography root with MODIS 15 s land use, BNU soils and MODIS LAI) "
-                "and the init builds the fork static first, or pass a static the fork's init_atmosphere made")
+                # render-anywhere item 6 (hex 0.6.2, 22 Nov 2026): this said "Pass --grid and --geog", and doing
+                # just that (no --static) was refused with "--static is required to build the init".
+                f"Keep --grid {grid if grid is not None else 'GRID'} and --static {static}, and add --geog ROOT "
+                "(a WPS geography root with MODIS 15 s land use, modis_landuse_20class_15s, BNU soils and MODIS LAI: "
+                "`woof fetch-geog --root ROOT --datasets modis_landuse_20class_15s --source ncar` adds the land use); "
+                "the init then builds the fork static first. Or pass a static the fork's init_atmosphere made")
         rrfs_static = out.with_name(out.name + ".rrfs-static.nc")
         choice, chosen = deep_soil_choice(row, getattr(arguments, "deep_soil_temperature", None))
         if chosen.get("licence_hold"):
@@ -716,14 +1177,18 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
             print(f"init: deep-soil temperature {chosen['dataset']} selected by name: {chosen['licence_hold']}",
                   file=sys.stderr)
         deep_soil = {"choice": choice, "built_here": True, **chosen}
-        # THE BREAKAGE THIS PREVENTS (hrrrv5 937.5 m region, WOOF run_c117e774c73a40c7, 2026-10-31): a cell narrower than
+        # THE BREAKAGE THIS PREVENTS (hrrrv5 937.5 m region, a recorded run, 2026-10-31): a cell narrower than
         # a 30-arc-second pixel owns no sample at the recipe's factor 1, so its terrain is 0/0. 1,134 of 14,875 cells came
         # out NaN, terrain smoothing spread it, and the init refused 4,367 land cells as "soil temperature of 0 K". The
         # hex static takes the same factor from the same helper; a mesh with no such cell keeps the recipe's bytes.
         from ...mesh_point import thirty_second_supersample
 
-        jobs.append(static_job(row, grid=grid, geog=geog, out=rrfs_static, valid_time=arguments.start_time,
-                               deep_soil=choice, supersample_30s=thirty_second_supersample(grid)))
+        fork = static_job(row, grid=grid, geog=geog, out=rrfs_static, valid_time=arguments.start_time,
+                          deep_soil=choice, supersample_30s=thirty_second_supersample(grid))
+        # The preparation store's copy of this exact job, when one is configured and holds it (FORK_STATIC_KIND).
+        stored_static = fetch_fork_static(fork, worker, key, row)
+        if stored_static is None:
+            jobs.append(fork)
         static = rrfs_static
     else:
         deep_soil = {"built_here": False,
@@ -746,15 +1211,27 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
     soil_handover["normalized_met_sha256"] = _sha256(soil_met)
     case7_met, soil_levels, soil_note = fork_soil_first_guess(row, Path(soil_met), int(soil_levels),
                                                               work / "first-guess-soil")
+    case7_met, soil_levels, build_soil = _four_layer_soil(
+        row, met, case7_met, soil_levels, work, named=getattr(arguments, "ruc_soil_step", None),
+        remap=getattr(arguments, "soil_remap", None) or "auto")
+    case7_met = attach_gefs_aerosols(aerosol_source, arguments.start_time, Path(case7_met))
     jobs += case7_jobs(row, static=static, met=case7_met, start_time=arguments.start_time,
                        nfglevels=arguments.nfglevels, nfgsoillevels=soil_levels,
                        artifact=work / "artifact.nc", out=out, levels_file=levels, aerosols=aerosols,
                        regional=regional, sfc_met=getattr(arguments, "sfc_met", None),
-                       seaice_met=getattr(arguments, "seaice_met", None), version=__version__)
-    receipts = run_jobs(worker, jobs, work / "logs")
+                       seaice_met=getattr(arguments, "seaice_met", None), version=__version__,
+                       physics_mode=getattr(arguments, "physics_mode", None))
+    import os
+    receipts = run_jobs(worker, jobs, work / "logs",
+                        after=publish_prepared(os.environ.get(PREPARED_TEMPLATE_ENV), work / "artifact.nc"))
+    if fork is not None and stored_static is None:
+        stage_fork_static(fork, worker, key, row, receipts[0])
+    if stored_static is not None:
+        receipts.insert(0, stored_static)
     # The re-layered copy is rebuilt from the source's intermediate on every run.
     shutil.rmtree(work / "first-guess-soil", ignore_errors=True)
     _refuse_cold_land_soil(out, row, soil_levels)
+    source_soil = build_soil(out) if build_soil else None
     from ...init_balance import balance_choice, complete_init
     balance_enabled, balance_by = balance_choice(getattr(arguments, "condensate_balance", None))
     try:
@@ -774,13 +1251,15 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
                 raise RrfsInitError(f"--lbc-met {spec!r} is not TIME=MET_PATH")
             intervals.append((when, resolve_met_source(Path(path).expanduser()).resolve()))
         row, boundary_record = boundary_recipe(row, getattr(arguments, "boundary_recipe", None), intervals)
+        intervals = [(when, attach_gefs_aerosols(aerosol_source, when, path)) for when, path in intervals]
         lbc_dir = Path(arguments.lbc_dir).expanduser().absolute() if getattr(arguments, "lbc_dir", None) \
             else out.parent
         lbc_dir.mkdir(parents=True, exist_ok=True)
         receipts += run_boundary_jobs(worker, case9_jobs(row, init=out, start_time=arguments.start_time,
                                                 intervals=intervals, nfglevels=arguments.nfglevels,
                                                 out_dir=lbc_dir, carrier=work / "carrier.nc",
-                                                aerosols=aerosols), work / "logs-lbc",
+                                                aerosols=aerosols,
+                                                physics_mode=getattr(arguments, "physics_mode", None)), work / "logs-lbc",
                                                 wait_for_all=getattr(arguments,"wait_for_all_boundaries",False))
         lbc_files = sorted(str(p) for p in lbc_dir.glob("lbc.*.nc") if p.with_name(p.name+".ready.json").exists()) \
             if any(r.get("result",{}).get("background_pid") for r in receipts) else sorted(str(p) for p in lbc_dir.glob("lbc.*.nc"))
@@ -791,6 +1270,8 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
         "tool": "woof hex init",
         "door_version": __version__,
         "physics_suite": arguments.physics_suite,
+        "physics_mode": (mode := init_physics_mode(getattr(arguments, "physics_mode", None))),
+        "corrections": list(INIT_FINDINGS) if mode == "correct" else [],
         "producer": {"key": key, "source_pin": row["source_pin"], "worker": str(worker),
                      "worker_sha256": _sha256(worker), "abi": row["worker"]["abi"]},
         "recipe": {name: row[name] for name in ("soil", "vertical", "case7", "aerosols", "hydrometeors", "lbc")},
@@ -801,11 +1282,14 @@ def run_rrfs_init(arguments: Any, producer: tuple[str, Mapping[str, Any]]) -> in
         "deep_soil_temperature": deep_soil,
         "soil_handover": soil_handover,
         **({"first_guess_soil": soil_note} if soil_note else {}),
+        **({"source_soil": source_soil} if source_soil else {}),
         "stages": receipts,
         "condensate_balance": balance_receipt,
         "output": {"path": str(out), "bytes": out.stat().st_size, "sha256": _sha256(out)},
         "lbc": lbc_files,
         "boundary_recipe": boundary_record,
+        **({"aerosol_inputs": {**aerosol_record, **({"conversion": aerosol_source.receipt()} if aerosol_source else {})}}
+           if aerosol_record["name"] != "default" else {}),
         "ugwp_oro": oro,
         "seconds": round(time.monotonic() - started, 3),
     }
@@ -832,7 +1316,7 @@ def _refuse_cold_land_soil(out: Path, row: Mapping[str, Any], nfgsoillevels: int
     import numpy as np
 
     try:
-        with Dataset(out) as dataset:
+        with NETCDF, Dataset(out) as dataset:
             if "tslb" not in dataset.variables or "landmask" not in dataset.variables:
                 return
             soil = np.asarray(dataset.variables["tslb"][0], dtype=np.float64)
@@ -1017,7 +1501,8 @@ def fork_soil_first_guess(row: Mapping[str, Any], met: Path, nfgsoillevels: int,
 def run_rrfs_lbc(producer: tuple[str, Mapping[str, Any]], *, init: Path, intervals: Sequence[tuple[str, Path]],
                  nfglevels: int, out_dir: Path, worker: str | Path | None = None,
                  wif_climatology: Path | None = None, recipe: str | None = None,
-                 wait_for_all: bool = False) -> dict[str, Any]:
+                 wait_for_all: bool = False, physics_mode: str | None = None,
+                 aerosol: str | None = None) -> dict[str, Any]:
     """The producer's case-9 boundaries alone, on a carrier made from its own case-7 init.
 
     ``intervals`` are ``(YYYY-MM-DD_HH:MM:SS, WPS intermediate)`` from the start time through the stop
@@ -1040,6 +1525,7 @@ def run_rrfs_lbc(producer: tuple[str, Mapping[str, Any]], *, init: Path, interva
     spacing = int((moments[1] - moments[0]).total_seconds())
     row = dict(row, lbc=dict(row["lbc"], fg_interval_seconds=spacing))
     row, boundary_record = boundary_recipe(row, recipe, intervals)
+    row, aerosol_record = aerosol_inputs(row, aerosol)
     out_dir = Path(out_dir).expanduser().absolute()
     out_dir.mkdir(parents=True, exist_ok=True)
     work = out_dir / ".rrfs-lbc-work"
@@ -1047,11 +1533,17 @@ def run_rrfs_lbc(producer: tuple[str, Mapping[str, Any]], *, init: Path, interva
         shutil.rmtree(work)
     work.mkdir()
     started = time.monotonic()
+    aerosol_source = gefs_aerosol_source(aerosol_record, mesh=Path(init), times=[when for when, _ in intervals],
+                                         work=work / "gefs-aerosols")
+    intervals = [(when, attach_gefs_aerosols(aerosol_source, when, path)) for when, path in intervals]
+    if aerosol_source is not None:
+        aerosol_record = {**aerosol_record, "conversion": aerosol_source.receipt()}
     resolved = resolve_worker(row, worker)
     aerosols = resolve_aerosol_table(wif_climatology)
     receipts = run_boundary_jobs(resolved, case9_jobs(row, init=Path(init), start_time=intervals[0][0],
                                              intervals=list(intervals), nfglevels=int(nfglevels),
-                                             out_dir=out_dir, carrier=work / "carrier.nc", aerosols=aerosols),
+                                             out_dir=out_dir, carrier=work / "carrier.nc", aerosols=aerosols,
+                                             physics_mode=physics_mode),
                         work / "logs",wait_for_all=wait_for_all)
     (work / "carrier.nc").unlink(missing_ok=True)
     background=any(r.get("result",{}).get("background_pid") for r in receipts)
@@ -1062,6 +1554,7 @@ def run_rrfs_lbc(producer: tuple[str, Mapping[str, Any]], *, init: Path, interva
     return {"producer": {"key": key, "source_pin": row["source_pin"], "worker": str(resolved),
                          "worker_sha256": _sha256(resolved), "abi": row["worker"]["abi"]},
             "boundary_recipe": boundary_record,
+            **({"aerosol_inputs": aerosol_record} if aerosol_record["name"] != "default" else {}),
             "fg_interval_seconds": spacing, "stages": receipts, "seconds": round(time.monotonic() - started, 3),
             "files": [str(path) for path in files]}
 
@@ -1100,3 +1593,49 @@ def select_initial_state_stream(configs: Mapping[str, Any]) -> str:
     configs = {key.casefold(): value for key, value in configs.items()}
     return RestartControl(bool(configs.get("config_do_restart")),
                           bool(configs.get("config_do_dacycling"))).initial_stream
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """``python -m woof.hex.mpasphys.rrfs.cold_start_rrfs stage-fork-static``: build a mesh's fork static and stage it.
+
+    For a library bake: with WOOF_HEX_PREP_STORE_OUTBOX set, the file goes into the store under the key an init on
+    the same grid and geography computes, so that init fetches it (fetch_fork_static) instead of building it."""
+    import argparse
+    import tempfile
+
+    from ...prep_store import outbox
+
+    parser = argparse.ArgumentParser(prog="python -m woof.hex.mpasphys.rrfs.cold_start_rrfs")
+    sub = parser.add_subparsers(dest="command", required=True)
+    stage = sub.add_parser("stage-fork-static", help="build one grid's fork static and stage it in the outbox")
+    stage.add_argument("--suite", required=True)
+    stage.add_argument("--grid", type=Path, required=True)
+    stage.add_argument("--geog", type=Path, required=True)
+    stage.add_argument("--valid-time", default="2000-01-01_00:00:00",
+                       help="xtime of the staged file; a fetch restamps it to the init's own time")
+    stage.add_argument("--deep-soil-temperature", default=None)
+    stage.add_argument("--physics-pin-set", default=None)
+    args = parser.parse_args(argv)
+    if outbox() is None:
+        parser.error("set WOOF_HEX_PREP_STORE_OUTBOX: the fork static is built to be staged")
+    found = producer_for_suite(args.suite, pin_set=args.physics_pin_set)
+    if found is None:
+        parser.error(f"--suite {args.suite} has no init producer, so no fork static")
+    key, row = found
+    from ...mesh_point import thirty_second_supersample
+
+    grid, geog = args.grid.expanduser().absolute(), args.geog.expanduser().absolute()
+    worker = resolve_worker(row)
+    with tempfile.TemporaryDirectory(prefix="fork-static-", dir=grid.parent) as tmp:
+        out = Path(tmp) / "init.nc.rrfs-static.nc"
+        choice, _ = deep_soil_choice(row, args.deep_soil_temperature)
+        job = static_job(row, grid=grid, geog=geog, out=out, valid_time=args.valid_time, deep_soil=choice,
+                         supersample_30s=thirty_second_supersample(grid))
+        receipt = run_jobs(worker, [job], Path(tmp) / "logs")[0]
+        where = stage_fork_static(job, worker, key, row, receipt)
+    print(json.dumps({"staged": str(where), "seconds": receipt["seconds"]}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -44,3 +44,8 @@ pinned: 59 glibc 2.39 words: 0 mismatches
 # gpu, Metal (Apple M3 Max, soft binary64): pixi run -e mlx python ... grade_trig.py gpu --count 268435456 --functions asin (mac)
 gpu asin: 268435456 arguments; device vs host transcription: 0 mismatches; no glibc on this host
 pinned: 59 glibc 2.39 words: 0 mismatches
+
+# atan2 (grade_atan2.py; e_atan2.c of glibc 2.39)
+cpu: 67108864 pairs; transcription vs glibc 2.44: 0 mismatches (pb)
+gpu, CUDA (RTX 3070 Laptop, NVRTC): 16777216 pairs; device vs host transcription: 0 mismatches; pinned: 13 glibc 2.39 words: 0 mismatches (aero)
+gpu, Metal (Apple M3 Max, soft binary64): 4194304 pairs; device vs host transcription: 0 mismatches; pinned: 13 glibc 2.39 words: 0 mismatches (mac)

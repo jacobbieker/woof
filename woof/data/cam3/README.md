@@ -71,6 +71,12 @@ and longwave heating change 1.561e-5 K/s from the earlier binary64 fast
 path. See `docs/cam3-fast-proof.json` for costs, limits and evidence paths.
 The separate CAM5 cloud and aerosol options are not part of this package.
 
+The same library exports `rw_mpas_cam_tables_*` (ABI 1) for hex's MPAS
+v8.4.2 CAM port (`woof/hex/mpasphys/cam_tables_v842.py`). MPAS-Data
+c57dbc7 `CAM_ABS_DATA.DBL`, `CAM_AEROPT_DATA.DBL` and `OZONE_PLEV.TBL`,
+`OZONE_LAT.TBL`, `OZONE_DAT.TBL` have the same SHA-256 as the WRF files
+above, so the same pins and notice apply.
+
 The exact locked Rust dependency notices ship in `RUST-NOTICES.txt`. Their
 source licenses are MIT, Apache-2.0, Unlicense, or Unicode-3.0; none restrict
 commercial use. `tools/cam_tables/Cargo.lock` pins their versions.

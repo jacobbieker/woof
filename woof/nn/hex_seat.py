@@ -586,7 +586,8 @@ def _host(array) -> np.ndarray:
 
 def refuse_unsupported(*, execution=None, moving=None, physics_map=None) -> None:
     """The runs the seat cannot attach to, refused by name."""
-    if execution is not None:
+    from woof.hex.mpasphys.features_v842 import splits_mesh
+    if splits_mesh(execution):
         raise NotImplementedError(
             "--nn on a same-host partition or an LTS execution: the hex seat runs on one card's whole mesh "
             "(one process, one step clock); run it on one card without --fullstep-local-timestep")
@@ -643,6 +644,13 @@ def attach(coupling, *, config, mesh, n_cells: int, vertical, dt: float, executi
         settings = read_settings(path)
     refuse_unsupported(execution=execution, moving=moving, physics_map=physics_map)
     session = coupling.session
+    if settings.mode == "substitute" or settings.tap_target == "call":
+        # The model stands in for the radiation slots' engine calls, or they are recorded (woof.nn.substitute).
+        from woof.nn.substitute import attach_hex, identity as substitute_identity
+        if resumed and settings.mode == "substitute":
+            check_carried(substitute_identity(settings), carried)
+        return attach_hex(coupling, config=config, settings=settings,
+                          n_levels=int(coupling.dycore.atmosphere.state.rho.shape[0]))
     bdy = mesh.arrays.get("bdyMaskCell") if hasattr(mesh, "arrays") else None
     if bdy is not None and not np.any(np.asarray(bdy)[:int(n_cells)] > 0):
         bdy = None

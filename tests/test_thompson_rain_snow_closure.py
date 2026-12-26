@@ -45,7 +45,7 @@ UNITS = {
     "thompson.cu": (3, "cad801b72ab59d54c28e7903b125cbced4d8ae7211e1ff28427ffaee0dcd9b43"),
     "thompson_aerosol_cold.cu": (2, "ac6af93c55763d6fc1b42697ad5b93be447547e931a2010e6ba2ba4ed90d4743"),
     "thompson_aerosol_warm.cu": (2, "c3e55b92419e88dbeccb77fdceac77f5e0db5497e8bcc4b381c06de0812efe16"),
-    "thompson_classic.cu": (1, "efc122d5dcdc19763584ed856dc7800b20621fd1b7dd80defefe82583b6152bd"),
+    "thompson_classic.cu": (1, "9325e28eea7dee4041f4630f458e635907a1c75a59da6c1204c90dbf922d99f8"),
     "thompson_fork.cu": (1, "c7313ce62d863bdeb9478b7a503c8faffae6d17c8a20cbb1b6d458c216e4c947"),
     "thompson_column_generated.cuh": (1, "f07dd881fbec30952ba3d17b16012693e4ea689f50dcefde350c0222473fb552"),
 }

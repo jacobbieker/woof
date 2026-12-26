@@ -26,6 +26,13 @@ Two deliberate departures, both documented in the plan:
   WRFDA's (``jp_form="wrfda"``: ``z_i = v_i sum_j vtox_ij / sqrt(bgerr_i)``)
   and its gradient is the exact one, so the Taylor test holds;
   ``jp_form="matrix"`` is the textbook ``0.5 |B^-1/2 vtox v|^2``.
+  ``jp_form="wrfda_exact"`` keeps WRFDA's own ``grad_jp``
+  (``da_calculate_gradj.inc:169-185``: ``z_i`` itself, one factor
+  ``sum_j vtox_ij / sqrt(bgerr_i)`` short of ``Jp``'s gradient) and its
+  update (``da_varbc_update``: ``param_i += v_i sum_j vtox_ij``, not the
+  ``vtox v`` that ``da_varbc_tl`` applies), so the minimisation and
+  ``VARBC.out`` follow compiled WRFDA's (the 4D.6.A2 gate); its gradient
+  fails the Taylor test.  Both are unchanged in WRFDA 4.8.1.
 - ``vtox`` comes from a fixed-order cyclic Jacobi in binary64 using only
   ``+ - * / sqrt``, not LAPACK's ``dsyev``, so it is the same word on every
   machine (the digest gates need that).
@@ -80,6 +87,9 @@ VARBC_IDS = {
     "abi_g16": (4, 16, 44), "abi_g17": (4, 17, 44), "abi_g18": (4, 18, 44), "abi_g19": (4, 19, 44),
     "ahi_himawari8": (31, 8, 56), "ahi_himawari9": (31, 9, 56),
     "seviri_m08": (12, 1, 21), "seviri_m09": (12, 2, 21), "seviri_m10": (12, 3, 21), "seviri_m11": (12, 4, 21),
+    # MTG-I1 FCI: RTTOV platform 32 (MTG), satellite 1, sensor 61 (FCI; NWP SAF "platforms supported");
+    # WRFDA has no FCI entry.  Chanl_nb is FCI's own channel number (RTTOV's FCI files carry all 16).
+    "fci_mtg-i1": (32, 1, 61),
     "amsua_n15": (1, 15, 3), "amsua_n18": (1, 18, 3), "amsua_n19": (1, 19, 3),
     "amsua_metop-a": (10, 2, 3), "amsua_metop-b": (10, 1, 3), "amsua_metop-c": (10, 3, 3),
     "mhs_n19": (1, 19, 15), "mhs_metop-a": (10, 2, 15), "mhs_metop-b": (10, 1, 15), "mhs_metop-c": (10, 3, 15),
@@ -333,7 +343,8 @@ class VarBCSettings:
     varbc_factor: float = 1.0
     varbc_nbgerr: int = 5000
     varbc_nobsmin: int = 10
-    #: ``"wrfda"`` (WRFDA's Jp, exact gradient) or ``"matrix"`` (see the module notes).
+    #: ``"wrfda"`` (WRFDA's Jp, exact gradient), ``"wrfda_exact"`` (WRFDA's Jp and its
+    #: ``grad_jp`` as WRFDA has it) or ``"matrix"`` (see the module notes).
     jp_form: str = "wrfda"
 
 
@@ -349,8 +360,8 @@ class VarBC:
     def __init__(self, instruments: Mapping, settings: VarBCSettings | None = None):
         self.instruments = dict(instruments)
         self.settings = settings or VarBCSettings()
-        if self.settings.jp_form not in ("wrfda", "matrix"):
-            raise ValueError(f"jp_form must be 'wrfda' or 'matrix', not {self.settings.jp_form!r}")
+        if self.settings.jp_form not in ("wrfda", "wrfda_exact", "matrix"):
+            raise ValueError(f"jp_form must be 'wrfda', 'wrfda_exact' or 'matrix', not {self.settings.jp_form!r}")
         self._pred = {}
 
     @classmethod
@@ -364,24 +375,44 @@ class VarBC:
 
     def bias(self, batch, columns=None) -> np.ndarray:
         """Predictors, cold start and ``da_varbc_direct``'s bias ``(n, nchan)`` for one batch (zero when not VarBC)."""
-        inst = self.instruments.get(batch.sensor)
-        out = np.zeros(batch.obs.shape)
-        if inst is None:
-            return out
-        pred = predictors(batch, inst.npredmax)
-        self._coldstart(inst, batch, pred)
-        pred = self._normalise(inst, pred)
-        self._pred[id(batch)] = pred
-        for c, ch in enumerate(batch.channels.tolist()):
-            bc = inst.channel(varbc_channel(batch.sensor, ch))
-            if bc is None or bc.npred <= 0:
+        return self.bias_all([batch])[0]
+
+    def bias_all(self, batches) -> list:
+        """:meth:`bias` for several batches at once: a sensor's cold start (the
+        O-B mode, the predictors' mean and spread) is over all of its batches
+        together, as ``da_varbc_coldstart`` is over all of an instrument's
+        pixels, every FGAT/4D-Var slot included (``da_get_innov_vector.inc:206-212``).
+        The predictors stay each batch's own (``da_varbc_pred`` per slot)."""
+        batches = list(batches)
+        out = [np.zeros(b.obs.shape) for b in batches]
+        for sensor in dict.fromkeys(b.sensor for b in batches):
+            inst = self.instruments.get(sensor)
+            if inst is None:
                 continue
-            ip = bc.ipred
-            for k in range(batch.n):
-                acc = 0.0
-                for i in range(bc.npred):
-                    acc = acc + bc.param[i] * pred[k, ip[i]]
-                out[k, c] = acc
+            ks = [k for k, b in enumerate(batches) if b.sensor == sensor]
+            chans = batches[ks[0]].channels
+            for k in ks[1:]:
+                if not np.array_equal(batches[k].channels, chans):
+                    raise ValueError(f"{sensor}: batches with different channels ({chans.tolist()} and "
+                                     f"{batches[k].channels.tolist()}); VarBC needs one channel set per sensor")
+            preds = [predictors(batches[k], inst.npredmax) for k in ks]
+            joint = batches[ks[0]] if len(ks) == 1 else _Joint(
+                sensor, chans, np.concatenate([batches[k].inv for k in ks], axis=0))
+            self._coldstart(inst, joint, preds[0] if len(ks) == 1 else np.concatenate(preds, axis=0))
+            for k, pred in zip(ks, preds):
+                b = batches[k]
+                pred = self._normalise(inst, pred)
+                self._pred[id(b)] = pred
+                for c, ch in enumerate(b.channels.tolist()):
+                    bc = inst.channel(varbc_channel(b.sensor, ch))
+                    if bc is None or bc.npred <= 0:
+                        continue
+                    ip = bc.ipred
+                    for i_ in range(b.n):
+                        acc = 0.0
+                        for i in range(bc.npred):
+                            acc = acc + bc.param[i] * pred[i_, ip[i]]
+                        out[k][i_, c] = acc
         return out
 
     def _coldstart(self, inst: InstrumentBC, batch, pred) -> None:
@@ -425,10 +456,22 @@ class VarBC:
 
     # -------------------------------------------------------------- preconditioning
 
-    def attach(self, term: RadianceTerm) -> RadianceTerm:
-        """``da_varbc_precond`` over the term's QC'd batches, then give the term its control block."""
+    def attach(self, term: RadianceTerm, precondition: bool = True) -> RadianceTerm:
+        """``da_varbc_precond`` over the term's QC'd batches, then give the term its control block.
+
+        One block per sensor and channel: a sensor's batches (several
+        scenes, or the FGAT/4D-Var slots) share its coefficients, and the
+        Hessian sums over all of their pixels in batch order (WRFDA's
+        ``n = 1 .. num_rad``, slot by slot).
+
+        ``precondition=False`` gives the term its block with the coefficients'
+        ``nobs``, ``vtox`` and ``bgerr`` as an earlier :meth:`attach` left them:
+        WRFDA preconditions in the first outer loop only
+        (``da_get_innov_vector.inc:224``, ``it == 1``), and later loops' TL,
+        Jp and ``da_varbc_update`` use loop 1's ``vtox``."""
         s = self.settings
         layout = []
+        index = {}
         off = 0
         for kb, b in enumerate(term.batches):
             inst = self.instruments.get(b.sensor)
@@ -439,54 +482,72 @@ class VarBC:
                 bc = inst.channel(varbc_channel(b.sensor, ch))
                 if bc is None or bc.npred <= 0:
                     continue
-                ip, npred = bc.ipred, bc.npred
-                good = np.flatnonzero(b.qc[:, c] > QC_VARBC_BAD)
-                bc.nobs = int(good.size)
-                bc.vtox = np.eye(npred)
-                bc.bgerr = np.zeros(npred)
-                if bc.nobs > 0:
-                    err2 = b.error[good, c] ** 2
-                    h = np.zeros((npred, npred))
-                    for i in range(npred):
-                        for j in range(i, npred):
-                            h[i, j] = _serial_sum(pred[good, ip[i]] * pred[good, ip[j]] / err2)
-                            h[j, i] = h[i, j]
-                        if inst.nbgerr[ip[i]] <= 0:
-                            continue
-                        bc.bgerr[i] = _serial_sum(err2 / s.varbc_nbgerr) / bc.nobs
-                        if bc.bgerr[i] > 0:
-                            h[i, i] = h[i, i] + 1.0 / bc.bgerr[i]
-                    h = h / s.varbc_factor ** 2
-                    if npred == 1:
-                        bc.vtox = np.array([[1.0 / math.sqrt(h[0, 0])]])
+                key = (b.sensor, varbc_channel(b.sensor, ch))
+                if key not in index:
+                    index[key] = len(layout)
+                    layout.append({"bc": bc, "members": [], "offset": off})
+                    off += bc.npred
+                layout[index[key]]["members"].append((kb, c, pred[:, bc.ipred]))
+        for entry in layout if precondition else ():
+            bc = entry["bc"]
+            ip, npred = bc.ipred, bc.npred
+            goods = [np.flatnonzero(term.batches[kb].qc[:, c] > QC_VARBC_BAD) for kb, c, _ in entry["members"]]
+            pg = np.concatenate([p[g] for (_, _, p), g in zip(entry["members"], goods)], axis=0)
+            err2 = np.concatenate([term.batches[kb].error[g, c] for (kb, c, _), g in
+                                   zip(entry["members"], goods)]) ** 2
+            bc.nobs = int(err2.size)
+            bc.vtox = np.eye(npred)
+            bc.bgerr = np.zeros(npred)
+            if bc.nobs > 0:
+                inst = self.instruments[term.batches[entry["members"][0][0]].sensor]
+                h = np.zeros((npred, npred))
+                for i in range(npred):
+                    for j in range(i, npred):
+                        h[i, j] = _serial_sum(pg[:, i] * pg[:, j] / err2)
+                        h[j, i] = h[i, j]
+                    if inst.nbgerr[ip[i]] <= 0:
+                        continue
+                    bc.bgerr[i] = _serial_sum(err2 / s.varbc_nbgerr) / bc.nobs
+                    if bc.bgerr[i] > 0:
+                        h[i, i] = h[i, i] + 1.0 / bc.bgerr[i]
+                h = h / s.varbc_factor ** 2
+                if npred == 1:
+                    bc.vtox = np.array([[1.0 / math.sqrt(h[0, 0])]])
+                else:
+                    lam, e = jacobi_eigh(h)
+                    if np.any(lam <= 0):
+                        bc.vtox = np.zeros((npred, npred))
+                        for i in range(npred):
+                            if h[i, i] > 0:
+                                bc.vtox[i, i] = 1.0 / math.sqrt(h[i, i])
                     else:
-                        lam, e = jacobi_eigh(h)
-                        if np.any(lam <= 0):
-                            bc.vtox = np.zeros((npred, npred))
-                            for i in range(npred):
-                                if h[i, i] > 0:
-                                    bc.vtox[i, i] = 1.0 / math.sqrt(h[i, i])
-                        else:
-                            r = np.sqrt(1.0 / lam)
-                            for i in range(npred):
-                                for j in range(i, npred):
-                                    bc.vtox[i, j] = _serial_sum(e[i, :] * r * e[j, :])
-                                    bc.vtox[j, i] = bc.vtox[i, j]
-                layout.append({"batch": kb, "channel": c, "bc": bc, "pred": pred[:, ip], "offset": off})
-                off += npred
+                        r = np.sqrt(1.0 / lam)
+                        for i in range(npred):
+                            for j in range(i, npred):
+                                bc.vtox[i, j] = _serial_sum(e[i, :] * r * e[j, :])
+                                bc.vtox[j, i] = bc.vtox[i, j]
+        if not precondition:
+            cold = [f"{b.sensor} channel {e['bc'].channel}" for e in layout
+                    for b in [term.batches[e["members"][0][0]]] if getattr(e["bc"], "vtox", None) is None]
+            if cold:
+                raise ValueError(f"attach(precondition=False) before any preconditioning: {cold[:3]}")
         term.varbc = _Control(layout, off, s.jp_form, [(b.qc > QC_VARBC_BAD) for b in term.batches],
                               term.offsets)
         return term
 
     def update(self, term: RadianceTerm, v) -> None:
-        """``da_varbc_update``: ``param += vtox v`` for the block ``v``; cold predictors with enough data become warm."""
+        """``da_varbc_update``: ``param += vtox v`` for the block ``v`` (WRFDA's own update with
+    ``jp_form="wrfda_exact"``); cold predictors with enough data become warm."""
         v = np.asarray(v, dtype=np.float64)
         for entry in term.varbc.layout:
             bc = entry["bc"]
             if bc.nobs >= self.settings.varbc_nobsmin:
                 bc.pred_use = np.where(bc.pred_use == 0, 1, bc.pred_use)
             seg = v[entry["offset"]: entry["offset"] + bc.npred]
-            delta = np.array([_serial_sum(seg * bc.vtox[i, :]) for i in range(bc.npred)])
+            if self.settings.jp_form == "wrfda_exact":   # da_varbc_update.inc: SUM(cv(id) * vtox(i,1:npred))
+                delta = np.array([_serial_sum(seg[i] * bc.vtox[i, :]) for i in range(bc.npred)])
+            else:
+                delta = np.array([_serial_sum(seg * bc.vtox[i, :]) for i in range(bc.npred)])
             bc.param = bc.param + delta
 
     def write(self, path, sensors: Sequence[str] | None = None) -> None:
@@ -495,6 +556,15 @@ class VarBC:
 
 def _nint(x: float) -> int:
     return int(math.floor(x + 0.5)) if x >= 0 else -int(math.floor(-x + 0.5))
+
+
+@dataclass
+class _Joint:
+    """A sensor's batches seen together by the cold start (its ``sensor``, ``channels`` and ``inv``)."""
+
+    sensor: str
+    channels: np.ndarray
+    inv: np.ndarray
 
 
 class _Control:
@@ -517,23 +587,26 @@ class _Control:
         v = np.asarray(v, dtype=np.float64)
         for entry in self.layout:
             p = self._param(entry, v)
-            yb = y_batches[entry["batch"]]
-            c, pred = entry["channel"], entry["pred"]
-            good = self.good[entry["batch"]][:, c]
-            acc = np.zeros(pred.shape[0])
-            for i in range(p.size):
-                acc = acc + p[i] * pred[:, i]
-            yb[:, c] = np.where(good, yb[:, c] + acc.astype(yb.dtype), yb[:, c])
+            for kb, c, pred in entry["members"]:
+                yb = y_batches[kb]
+                good = self.good[kb][:, c]
+                acc = np.zeros(pred.shape[0])
+                for i in range(p.size):
+                    acc = acc + p[i] * pred[:, i]
+                yb[:, c] = np.where(good, yb[:, c] + acc.astype(yb.dtype), yb[:, c])
 
     def ad(self, y_batches) -> np.ndarray:
-        """``da_varbc_adj``: the block's adjoint, pixels summed in order."""
+        """``da_varbc_adj``: the block's adjoint, pixels summed in order (batch by batch)."""
         out = np.zeros(self.size)
         for entry in self.layout:
             bc = entry["bc"]
-            c, pred = entry["channel"], entry["pred"]
-            good = self.good[entry["batch"]][:, c]
-            yc = np.where(good, np.asarray(y_batches[entry["batch"]][:, c], dtype=np.float64), 0.0)
-            pa = np.array([_serial_sum(yc[good] * pred[good, i]) for i in range(bc.npred)])
+            yg, pg = [], []
+            for kb, c, pred in entry["members"]:
+                good = self.good[kb][:, c]
+                yg.append(np.asarray(y_batches[kb][:, c], dtype=np.float64)[good])
+                pg.append(pred[good])
+            yc, pr = np.concatenate(yg), np.concatenate(pg, axis=0)
+            pa = np.array([_serial_sum(yc * pr[:, i]) for i in range(bc.npred)])
             for i in range(bc.npred):
                 o = entry["offset"] + i
                 out[o] = out[o] + _serial_sum(pa * bc.vtox[i, :])
@@ -547,7 +620,7 @@ class _Control:
         for i in range(bc.npred):
             if bc.bgerr[i] > 0.0:
                 coef[i] = 1.0 / math.sqrt(bc.bgerr[i])
-        if self.jp_form == "wrfda":
+        if self.jp_form in ("wrfda", "wrfda_exact"):
             rows = np.array([_serial_sum(bc.vtox[i, :]) for i in range(bc.npred)])
             z = coef * seg * rows
             return z, coef * rows
@@ -570,7 +643,12 @@ class _Control:
             bc = entry["bc"]
             z, w = self._z(entry, v)
             o = entry["offset"]
-            if self.jp_form == "wrfda":
+            if self.jp_form == "wrfda_exact":   # da_calculate_gradj's grad_jp, in its order
+                seg = v[o:o + bc.npred]
+                for i in range(bc.npred):
+                    if bc.bgerr[i] > 0.0:
+                        g[o + i] = (1.0 / math.sqrt(bc.bgerr[i])) * _serial_sum(seg[i] * bc.vtox[i, :])
+            elif self.jp_form == "wrfda":
                 g[o:o + bc.npred] = w * z
             else:
                 wz = w * z

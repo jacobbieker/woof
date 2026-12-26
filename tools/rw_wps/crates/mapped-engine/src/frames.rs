@@ -17,7 +17,7 @@ use crate::derive::{
     complete_geopotential_height, completed_fields, derivation_dependencies, derivation_shape_operand,
     evaluate_derivation, CanonicalField, CanonicalFields, HYPSOMETRIC_OPERANDS,
 };
-use crate::model::{FieldSpec, Mapping, GRID_FAMILY_LAMBERT, GRID_FAMILY_ROTATED, PROJECTED_AXIS_UNIT_M};
+use crate::model::{FieldSpec, Mapping, GRID_FAMILY_LAMBERT, GRID_FAMILY_MERCATOR, GRID_FAMILY_POLAR, GRID_FAMILY_ROTATED, PROJECTED_AXIS_UNIT_M};
 use crate::refusal::{frame_invalid, mapping_invalid, Result};
 
 /// One completed field as a canonical field; `None` while an operand of
@@ -52,7 +52,7 @@ fn complete_field(
 /// `gpuwm.source_frame.SCHEMA`.
 pub const SOURCE_FRAME_SCHEMA: &str = "gpuwm-canonical-source-frame-v1";
 
-/// One materialized frame: `mapped_source.MappedSourceFrame`.
+/// One materialized frame — `mapped_source.MappedSourceFrame`.
 pub struct MappedSourceFrame {
     pub valid_time: NaiveDateTime,
     pub member: Option<String>,
@@ -148,6 +148,35 @@ pub fn plan_frames(
     plan_frames_within(mapping, source_cycles, false)
 }
 
+/// Refuse a mapping that declares `composition_bound` fields: it cannot
+/// materialize alone, whatever its inputs hold.
+///
+/// It reads the mapping only, so `run_decode` asks it before any input is
+/// inventoried.  Named breakage: on a host short of memory the inventory's
+/// staging budget refused first, so the engine answered `host_memory`
+/// (InitializationMemoryRefused) where the Python engine answers this
+/// format refusal (ValueError) for the same hrrr-prs inputs, and a caller
+/// catching one did not catch the other.
+pub fn refuse_composition_bound(mapping: &Mapping) -> Result<()> {
+    let mut unbound: Vec<String> = Vec::new();
+    for field in mapping.fields()? {
+        if field.provider() == Some("composition_bound") {
+            unbound.push(field.name.clone());
+        }
+    }
+    if unbound.is_empty() {
+        return Ok(());
+    }
+    unbound.sort();
+    let unbound = crate::refusal::python_list_repr(&unbound);
+    Err(frame_invalid(format!(
+        "fields {unbound} are composition_bound: this mapping cannot \
+         materialize alone, because those values live in another packaged \
+         source's decode; a cross-source composition must bind each of \
+         them to a contributing source"
+    )))
+}
+
 /// [`plan_frames`] for one lead batch of a window when `lead_batch` is
 /// set: a batch may hold one time, and its cadence is the window's, so
 /// the two lateral-boundary series rules (at least two times, one
@@ -165,25 +194,12 @@ pub fn plan_frames_within(
     // breakage: ICON-D2's six raw mass fractions were written beside the
     // mixing ratios rebased from them, 390 of 1,217 layers per valid time
     // and about 16 GB of the 50 GB a 48 h 1 km run stages, read by nothing.
+    refuse_composition_bound(mapping)?;
     let mut declared_names: Vec<String> = Vec::new();
-    let mut unbound: Vec<String> = Vec::new();
     for field in mapping.fields()? {
-        if field.provider() == Some("composition_bound") {
-            unbound.push(field.name.clone());
-        }
         if !field.dependency_only()? {
             declared_names.push(field.name.clone());
         }
-    }
-    if !unbound.is_empty() {
-        unbound.sort();
-        let unbound = crate::refusal::python_list_repr(&unbound);
-        return Err(frame_invalid(format!(
-            "fields {unbound} are composition_bound: this mapping cannot \
-             materialize alone, because those values live in another packaged \
-             source's decode; a cross-source composition must bind each of \
-             them to a contributing source"
-        )));
     }
     let keys: Vec<&(NaiveDateTime, Option<String>)> = source_cycles.keys().collect();
     if keys.is_empty() {
@@ -387,8 +403,16 @@ pub fn materialize_frame(
         if !progress {
             if !pending.is_empty() {
                 let stuck: Vec<String> = pending.iter().cloned().collect();
+                let files = crate::assemble::reference_files(
+                    collection
+                        .direct
+                        .iter()
+                        .filter(|((time, member_value, _), _)| *time == valid_time && member_value == member)
+                        .flat_map(|(_, direct)| direct.references.iter()),
+                );
                 return Err(frame_invalid(format!(
-                    "derived fields have missing dependencies or a cycle: {}",
+                    "derived fields have missing dependencies or a cycle: {}; \
+                     the fields read for that time came from {files}",
                     stuck.join(", ")
                 )));
             }
@@ -420,8 +444,16 @@ pub fn materialize_frame(
         .collect();
     if !missing.is_empty() {
         let missing = crate::refusal::python_list_repr(&missing);
+        let files = crate::assemble::reference_files(
+            collection
+                .direct
+                .iter()
+                .filter(|((time, member_value, _), _)| *time == valid_time && member_value == member)
+                .flat_map(|(_, direct)| direct.references.iter()),
+        );
         return Err(frame_invalid(format!(
-            "mapped frame at {valid_time} lacks required fields {missing}"
+            "mapped frame at {valid_time} lacks required fields {missing}; \
+             the fields read for that time came from {files}"
         )));
     }
     for field in &ordered {
@@ -651,7 +683,7 @@ fn frame_header(
             "level_count": collection.vertical_values.len(),
             "level_values": collection.vertical_values,
             // The resolved hybrid ladder (empty on every other vertical
-            // kind), the tuples both engines used to hard-code empty,
+            // kind) — the tuples both engines used to hard-code empty,
             // which validate_source_frame rightly refused.
             "a_coefficients": collection.hybrid_a,
             "b_coefficients": collection.hybrid_b,
@@ -731,13 +763,17 @@ pub fn source_grid(
     latitude: &[f64],
     longitude: &[f64],
 ) -> Value {
-    if declaration.family == GRID_FAMILY_LAMBERT {
+    if declaration.family == GRID_FAMILY_LAMBERT || declaration.family == GRID_FAMILY_POLAR
+        || declaration.family == GRID_FAMILY_MERCATOR {
         let parameters = declaration
             .parameters
             .as_ref()
-            .expect("lambert declarations carry parameters");
+            .expect("lambert, polar and mercator declarations carry parameters");
+        // A polar or Mercator grid states the same numbers under its own
+        // family name: latin1 = latin2 is its true latitude (and a Mercator
+        // grid's lov its orientation, 0).
         let mut grid = json!({
-            "projection": GRID_FAMILY_LAMBERT,
+            "projection": declaration.family,
             "nx": longitude.len(),
             "ny": latitude.len(),
             "earth_shape": format!("grib_shape_of_earth:{}", parameters.shape_of_earth),
@@ -868,13 +904,13 @@ const POLICY_CONTROLLED_FIELDS: [&str; 9] = [
 /// block, run on the header this engine just built.
 ///
 /// The Python engine validates the header at construction, so a frame it
-/// cannot initialize WRF from is refused THERE, before the next frame is
+/// cannot initialize WRF from is refused THERE — before the next frame is
 /// even reached.  Without this the engine ran on and refused a LATER
 /// frame for a different reason, which is not the same answer: on a real
 /// staged analysis whose f00 carries the 3-D state and whose f06 carries
 /// only surface records, Python refused f00 naming the absent surface
 /// fields and this engine refused f06 naming the absent 3-D fields.  Both
-/// refuse, so nothing wrong was ever produced, but a caller reading the
+/// refuse, so nothing wrong was ever produced — but a caller reading the
 /// message would be sent to the wrong end of the source.
 fn require_wrf_initial_state(header: &Value) -> Result<()> {
     let names: BTreeSet<&str> = header
@@ -1134,8 +1170,16 @@ impl<'a> FieldMaterializer<'a> {
             }
             if !progress {
                 if !pending.is_empty() {
+                    let files = crate::assemble::reference_files(
+                        collection
+                            .direct
+                            .iter()
+                            .filter(|((time, member_value, _), _)| *time == key.0 && *member_value == key.1)
+                            .flat_map(|(_, direct)| direct.references.iter()),
+                    );
                     return Err(frame_invalid(format!(
-                        "derived fields have missing dependencies or a cycle: {}",
+                        "derived fields have missing dependencies or a cycle: {}; \
+                         the fields read for that time came from {files}",
                         pending.iter().cloned().collect::<Vec<_>>().join(", "))));
                 }
                 // A completion whose operands this source does not carry:
@@ -1146,8 +1190,16 @@ impl<'a> FieldMaterializer<'a> {
         let missing: Vec<&String> = plan.required_names.iter()
             .filter(|name| !versions.contains_key(*name)).collect();
         if !missing.is_empty() {
+            let files = crate::assemble::reference_files(
+                collection
+                    .direct
+                    .iter()
+                    .filter(|((time, member_value, _), _)| *time == key.0 && *member_value == key.1)
+                    .flat_map(|(_, direct)| direct.references.iter()),
+            );
             return Err(frame_invalid(format!(
-                "mapped frame at {} lacks required fields {}", key.0,
+                "mapped frame at {} lacks required fields {}; the fields read for that time came from {files}",
+                key.0,
                 crate::refusal::python_list_repr(&missing))));
         }
         let output: Vec<usize> = plan.declared_names.iter()

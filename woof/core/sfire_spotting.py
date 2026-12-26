@@ -143,26 +143,18 @@ class SpottingState:
         import cupy as cp
         o=self.options
         ny,nx=self.coarse_shape
-        n=self.fine_shape[0]*self.fine_shape[1]
-        potential=self._field_allocator(self.fine_shape,cp.float32)
-        release=cp.empty((3,0),cp.float32)
-        prop=cp.empty((5,0),cp.float32)
-        selection=cp.zeros(2,cp.int32)
-        def select(capacity):
-            _launch("sfire_spotting_select",1,(self.data["fs_fire_rosdt"],fine["fgip"],potential,release,prop,
-            self.data["fs_gen_inst"],selection,*map(np.int32,(self.fine_shape[1],self.fine_shape[0],nx,ny,
-            self.sr_x,self.sr_y,o.fs_firebrand_gen_lim,o.fs_firebrand_gen_levels,capacity,fine["fgip"].strides[0]//4)),
-            *map(np.float32,(o.fs_firebrand_gen_maxhgt,o.fs_firebrand_gen_prop_diam,o.fs_firebrand_gen_prop_effd,
-                            o.fs_firebrand_gen_prop_temp,o.fs_firebrand_gen_prop_tvel,o.fs_firebrand_dens))))
         # Count first. Equal release potentials can exceed the requested
         # approximate rank, so a guessed limit would truncate native releases.
-        select(0)
-        points=int(selection[0].item())
+        selected=select_releases(self.data["fs_fire_rosdt"],fine["fgip"],o.fs_firebrand_gen_lim,
+            field_allocator=self._field_allocator)
+        points=selected.points
         if points:
             length=points*o.fs_firebrand_gen_levels
             release=self._field_allocator((3,length),cp.float32);release.fill(0)
             prop=self._field_allocator((5,length),cp.float32);prop.fill(0)
-            select(length)
+            selected.emit(release,prop,self.data["fs_gen_inst"],coarse_width=nx,sr_x=self.sr_x,sr_y=self.sr_y,
+                maxheight=o.fs_firebrand_gen_maxhgt,diam=o.fs_firebrand_gen_prop_diam,effd=o.fs_firebrand_gen_prop_effd,
+                temp=o.fs_firebrand_gen_prop_temp,tvel=o.fs_firebrand_gen_prop_tvel,density=o.fs_firebrand_dens)
             seed=(o.fs_firebrand_gen_levrand_seed+1)*step if o.fs_firebrand_gen_levrand else 0
             release,prop=release_heights(release,prop,points=points,levels=o.fs_firebrand_gen_levels,
                 seed=seed,land_height=o.fs_firebrand_land_hgt,field_allocator=self._field_allocator)
@@ -216,14 +208,11 @@ class SpottingState:
                 all_status,delta,*map(np.int32,(o.fs_array_maxsize,self.coarse_shape[1],self.coarse_shape[0],o.fs_firebrand_max_life_dt)),
                 np.float32(o.fs_firebrand_land_hgt)))
             _launch("sfire_spotting_add_counts",delta.size,(self.data["fs_count_landed_all"],self.data["fs_count_landed_hist"],delta,np.int32(delta.size)))
-            _launch("sfire_spotting_compact",1,(self.coordinates,self.properties,self.identifiers,self.control,np.int32(o.fs_array_maxsize)))
+            compact_particles(self.coordinates,self.properties,self.identifiers,self.control,work=all_status)
         if history_alarm and step>1:
             self.count_reset=True
-            _launch("sfire_spotting_history",1,(*[fine[key] for key in ("fire_area","fgip","fmc_g","nfuel_cat")],
-                *[self.data[key] for key in ("fs_fire_area","fs_fuel_spotting_risk","fs_count_landed_hist",
-                   "fs_landing_mask","fs_frac_landed","fs_spotting_lkhd")],
-                *map(np.int32,(self.coarse_shape[1],self.coarse_shape[0],self.sr_x,self.sr_y,o.fuel_crosswalk,
-                    *[fine[key].strides[0]//4 for key in ("fire_area","fgip","fmc_g","nfuel_cat")]))))
+            landing_history(fine,self.data,coarse_shape=self.coarse_shape,sr_x=self.sr_x,sr_y=self.sr_y,
+                fuel_crosswalk=o.fuel_crosswalk)
         self.step_count=step
 
     def advance_atmosphere(self,state,cfg,fire,*,dt=None,history_alarm=False):
@@ -401,11 +390,69 @@ def generate_particles(coordinates, prop, ident, release, release_prop, control,
     source = cp.zeros(nrel,cp.int32) if not imported else cp.ascontiguousarray(cp.asarray(release_source,dtype=cp.int32))
     if life.shape!=(nrel,) or source.shape!=(nrel,):
         raise ValueError("imported firebrand records must align with release positions")
-    _launch("sfire_spotting_generate",1,(coords,prop,ident,release,release_prop,life,source,control,
+    # sfire_spotting_generate's words in parallel kernels (that one-thread kernel is
+    # their reference): count, check, write, consume, finish
+    work = cp.zeros(3,cp.int32)
+    work[2:] = 2147483647
+    dims = tuple(map(np.int32,(capacity,nrel)))
+    _launch("sfire_spotting_generate_count",max(capacity,nrel,1),(ident,release,work,*dims))
+    _launch("sfire_spotting_generate_check",max(nrel,1),(ident,release,work,*dims))
+    _launch("sfire_spotting_generate_write",max(nrel,1),(coords,prop,ident,release,release_prop,life,source,control,work,
         *map(np.int32,(capacity,nrel,imported,source_prefix))))
-    if int(control[2].item()):
-        raise ValueError("firebrand insertion requires contiguous active particles and valid positive release positions")
+    _launch("sfire_spotting_generate_consume",max(3*nrel,1),(release,work,*dims))
+    _launch("sfire_spotting_generate_finish",1,(control,work,np.int32(capacity)))
+    # read now (describe=None), as the serial insert did: a deferred refusal would let
+    # the step compact a partly written particle state before the drain raised
+    from woof.core.health_ledger import read_status
+    if read_status(control[2:],site="sfire-spotting-insert",describe=None):
+        _insert_refused(1)
     return coords,prop,ident,release,control
+
+
+def _insert_refused(flags):
+    raise ValueError("firebrand insertion requires contiguous active particles and valid positive release positions")
+
+
+def compact_particles(coordinates,prop,ident,control,*,work):
+    """Pack live particles to the front in place and zero the rest.
+
+    ``sfire_spotting_compact``'s words in parallel kernels (that one-thread
+    kernel is their reference). ``work`` is a scratch int32 per slot.
+    """
+    import cupy as cp
+    capacity=ident.shape[1]
+    chunks=cp.empty((capacity+SELECT_CHUNK-1)//SELECT_CHUNK,cp.int32)
+    real=cp.empty((8,capacity),cp.float32)
+    integer=cp.empty((3,capacity),cp.int32)
+    n=np.int32(capacity)
+    _launch("sfire_spotting_compact_count",chunks.size,(ident,work,chunks,n))
+    _launch("sfire_spotting_compact_scan",1,(chunks,control,np.int32(chunks.size)))
+    _launch("sfire_spotting_compact_gather",capacity,(coordinates,prop,ident,work,chunks,real,integer,n))
+    _launch("sfire_spotting_compact_write",capacity,(coordinates,prop,ident,real,integer,control,n))
+
+
+def landing_history(fine,data,*,coarse_shape,sr_x,sr_y,fuel_crosswalk):
+    """Landing mask, fuel risk and spotting likelihood at a history alarm.
+
+    ``sfire_spotting_history``'s words in parallel kernels (that one-thread
+    kernel is their reference).
+    """
+    import cupy as cp
+    ny,nx=coarse_shape
+    area,risk,hist,mask,fraction,likelihood=(data[key] for key in ("fs_fire_area","fs_fuel_spotting_risk",
+        "fs_count_landed_hist","fs_landing_mask","fs_frac_landed","fs_spotting_lkhd"))
+    stride={key:np.int32(fine[key].strides[0]//4) for key in ("fire_area","fgip","fmc_g","nfuel_cat")}
+    status=cp.zeros(4,cp.int32)
+    n=area.size
+    shape=(np.int32(nx),np.int32(ny))
+    refine=(np.int32(sr_x),np.int32(sr_y))
+    _launch("sfire_spotting_history_area",n,(fine["fire_area"],area,hist,fraction,likelihood,status,
+        *shape,*refine,stride["fire_area"]))
+    _launch("sfire_spotting_history_mask",n,(area,hist,mask,status,*shape))
+    _launch("sfire_spotting_history_risk",n,(fine["fgip"],fine["fmc_g"],fine["nfuel_cat"],risk,hist,mask,status,
+        *shape,*refine,np.int32(fuel_crosswalk),stride["fgip"],stride["fmc_g"],stride["nfuel_cat"]))
+    _launch("sfire_spotting_history_likelihood",n,(risk,hist,mask,fraction,likelihood,status,*shape))
+    _launch("sfire_spotting_history_scale",n,(mask,likelihood,status,*shape))
 
 
 def approximate_order(values, order):
@@ -416,6 +463,74 @@ def approximate_order(values, order):
     out = cp.empty((),cp.float32)
     _launch("sfire_spotting_order",1,(values,out,np.int32(values.size),np.int32(order)))
     return out
+
+
+#: release cells per scan chunk: SFIRE_SELECT_CHUNK in kernels/sfire_spotting.cu
+SELECT_CHUNK=256
+
+
+class SelectedReleases:
+    """Device selection of firebrand release cells; ``emit`` writes them."""
+    def __init__(self,potential,scalars,values,chunks,selection,points):
+        self.potential,self.scalars,self.values=potential,scalars,values
+        self.chunks,self.selection,self.points=chunks,selection,points
+
+    def emit(self,release,prop,gen,*,coarse_width,sr_x,sr_y,maxheight,diam,effd,temp,tvel,density):
+        fy,fx=self.potential.shape
+        n=fx*fy
+        _launch("sfire_spotting_select_emit",self.chunks.size,(self.potential,self.values,self.chunks,release,prop,gen,
+            *map(np.int32,(n,fx,coarse_width,sr_x,sr_y,release.shape[1])),
+            *map(np.float32,(maxheight,diam,effd,temp,tvel,density))))
+
+
+def select_releases(burn,fgi,limit,*,field_allocator=None):
+    """Select the native release cells in parallel, with the serial words.
+
+    The source selection runs on one thread with an O(count x n) rank
+    search. Here the counts are integer atomics, the ranks come from a
+    device bitonic sort of the values above the first threshold, and the
+    order statistic's first/last picks are integer atomicMin/Max. Two
+    small reads per generation: the count above the first threshold
+    (sizes the sort) and the number of release points (sizes the output).
+    """
+    import cupy as cp
+    allocate=cp.empty if field_allocator is None else field_allocator
+    fy,fx=burn.shape
+    n=fx*fy
+    potential=allocate((fy,fx),cp.float32)
+    scalars=cp.zeros(16,cp.int32)
+    values=cp.zeros(8,cp.float32)
+    selection=cp.zeros(2,cp.int32)
+    chunks=cp.zeros(max(1,(n+SELECT_CHUNK-1)//SELECT_CHUNK),cp.int32)
+    _launch("sfire_spotting_select_potential",n,(burn,fgi,potential,scalars,
+        *map(np.int32,(n,fx,fgi.strides[0]//4))))
+    above=int(scalars[0].item())
+    if not above:
+        return SelectedReleases(potential,scalars,values,chunks,selection,0)
+    nkeys=1<<(above-1).bit_length()
+    keys=allocate((nkeys,),cp.float32)
+    _launch("sfire_spotting_select_keys",max(n,nkeys),(potential,keys,scalars,*map(np.int32,(n,above,nkeys))))
+    k=2
+    while k<=nkeys:
+        j=k>>1
+        while j>0:
+            _launch("sfire_spotting_bitonic",nkeys,(keys,*map(np.int32,(nkeys,j,k))))
+            j>>=1
+        k<<=1
+    limit=np.int32(limit)
+    def order(slot):
+        _launch("sfire_spotting_select_rank",n,(potential,keys,scalars,values,np.int32(n),np.int32(nkeys)))
+        _launch("sfire_spotting_select_last",n,(potential,keys,scalars,values,np.int32(n),np.int32(nkeys)))
+        _launch("sfire_spotting_select_pick",1,(potential,keys,scalars,values,np.int32(nkeys),np.int32(slot)))
+    _launch("sfire_spotting_select_low",1,(scalars,values,limit))
+    order(2)
+    _launch("sfire_spotting_select_count",n,(potential,scalars,values,np.int32(n)))
+    _launch("sfire_spotting_select_median",1,(scalars,values))
+    order(3)
+    _launch("sfire_spotting_select_threshold",1,(scalars,values,limit))
+    _launch("sfire_spotting_select_chunks",chunks.size,(potential,values,chunks,np.int32(n)))
+    _launch("sfire_spotting_select_scan",1,(chunks,scalars,selection,np.int32(chunks.size)))
+    return SelectedReleases(potential,scalars,values,chunks,selection,int(selection[0].item()))
 
 
 def neighbor_packets(coordinates,prop,ident,mask,neighbors,*,tile):

@@ -16,6 +16,11 @@ from contextvars import ContextVar
 #: that slab 0 did not; the manifest is not slab-invariant" (2.9.12, 2026-11-06):
 #: slab 0 (no ice) left the model off, the Arctic slabs turned it on.
 DOMAIN_OCEAN_ICE = ContextVar("seaice_domain_ocean_ice", default=False)
+#: A list while a prepared store is built with DOMAIN_OCEAN_ICE set from its
+#: pre-scan (woof.ingest.prepared_store.store_from_prepared_cache): each
+#: initialize() that finds ocean ice in its own columns appends True, so the
+#: build can tell a pre-scan that saw ice no slab holds.
+OCEAN_ICE_SEEN = ContextVar("seaice_ocean_ice_seen", default=None)
 
 STATE = ("ice_volume", "ice_snow_mass", "ice_skin", "ice_ocean_mask",
          "ice_rain", "ice_snowfall", "ice_growth", "ice_melt",
@@ -60,7 +65,48 @@ def _launch(name, fields, names, scalars=()):
     _module().get_function(name)(((n+127)//128,), (128,),
         (*arrays, *(np.float32(x) for x in scalars), np.int32(n)))
 
-def initialize(fields, cfg):
+#: The thickness prior of an ocean-ice start (user decision 2026-12-17): ``hemisphere`` starts ocean ice
+#: at woof.ingest.sea_ice_obs's hemisphere prior (1.0 m north, 0.5 m south; the rule the MPAS-Seaice
+#: start uses); ``constant`` starts it at ``seaice_initial_thickness`` (1.0 m).  Unset is ``auto``:
+#: ``hemisphere``, unless the run sets ``seaice_initial_thickness`` to a value other than 1.0 or runs in a strict WRF
+#: process (``GPUWM_WRF_EXACT=1``), where it is ``constant``.  ``WOOF_SEA_ICE_THICKNESS=constant``
+#: restores the old start.
+THICKNESS_ENV = "WOOF_SEA_ICE_THICKNESS"
+THICKNESS_CHOICES = ("auto", "constant", "hemisphere")
+#: ``seaice_initial_thickness``'s default, the value ``auto`` reads as "not named".
+THICKNESS_CONSTANT_DEFAULT_M = 1.0
+
+
+def thickness_prior_choice(cfg=None):
+    """``constant`` or ``hemisphere`` (``auto`` resolved against ``cfg`` and the process mode)."""
+    import os
+    value = os.environ.get(THICKNESS_ENV, "").strip().lower() or THICKNESS_CHOICES[0]
+    if value not in THICKNESS_CHOICES:
+        raise ValueError(f"{THICKNESS_ENV}={value!r} must be one of {', '.join(THICKNESS_CHOICES)}")
+    if value != "auto":
+        return value
+    from woof import correct_mode
+    if correct_mode.STRICT:
+        return "constant"
+    named = cfg is not None and float(getattr(cfg, "seaice_initial_thickness", THICKNESS_CONSTANT_DEFAULT_M)) \
+        != THICKNESS_CONSTANT_DEFAULT_M
+    return "constant" if named else "hemisphere"
+
+
+def thickness_prior_receipt():
+    """The run receipt's block when the variable is set explicitly to ``hemisphere``, else None.
+
+    The default (``auto``) is recorded by the start's own receipt, not the run receipt, so a default
+    run's receipt is unchanged."""
+    import os
+    if os.environ.get(THICKNESS_ENV, "").strip().lower() != "hemisphere":
+        return None
+    from woof.ingest.sea_ice_obs import NORTH_PRIOR_M, SOUTH_PRIOR_M
+    return {"choice": "hemisphere", "set_by": THICKNESS_ENV, "north_m": NORTH_PRIOR_M,
+            "south_m": SOUTH_PRIOR_M, "source": "woof.ingest.sea_ice_obs.thickness_ladder (prior rung)"}
+
+
+def initialize(fields, cfg, latitude=None):
     """Activate by default only on a domain containing ocean ice.
 
     All state is in the existing restart field dictionary. A checkpoint restore
@@ -76,10 +122,26 @@ def initialize(fields, cfg):
     if not cfg.seaice_prognostic or not cfg.sf_surface_physics:
         return
     mask = ((fields["xice"] > 0) & (fields["lakemask"] < .5))
-    if not bool(cp.any(mask)) and not DOMAIN_OCEAN_ICE.get():
+    has_ocean_ice = bool(cp.any(mask))
+    seen = OCEAN_ICE_SEEN.get()
+    if seen is not None and has_ocean_ice:
+        seen.append(True)
+    if not has_ocean_ice and not DOMAIN_OCEAN_ICE.get():
         return
     for key in STATE:
         fields[key] = cp.zeros_like(fields["tsk"])
+    choice = thickness_prior_choice(cfg)
+    import os
+    explicit = os.environ.get(THICKNESS_ENV, "").strip().lower() == "hemisphere"
+    if "ice_thickness" not in fields and choice == "hemisphere" and latitude is None and not explicit:
+        choice = "constant"  # the default prior needs the latitude; a start that has none keeps the constant
+    if "ice_thickness" not in fields and choice == "hemisphere":
+        if latitude is None:
+            raise ValueError(f"{THICKNESS_ENV}=hemisphere needs the domain's latitude, which this start did not pass")
+        from woof.ingest.sea_ice_obs import thickness_ladder
+        prior, _ = thickness_ladder(np.asarray(latitude.get() if hasattr(latitude, "get") else latitude,
+                                               dtype=np.float64).reshape(fields["tsk"].shape))
+        fields["ice_thickness"] = cp.asarray(prior, dtype=fields["tsk"].dtype)
     for key, prior in (("ice_thickness", cfg.seaice_initial_thickness),
                        ("ice_snow_depth", 0)):
         if key not in fields:
@@ -153,11 +215,125 @@ def capture_precipitation(driver, atmosphere):
     _launch("ice_precipitation", forcing,
         ("rainbl", "ice_pending", "ice_air", "ice_ratio", "ice_rain", "ice_snowfall"))
 
+#: ISWATER of each land-use dataset (WRF LANDUSE.TBL / VEGPARM.TBL), for the
+#: Noah land surface, whose parameters name the dataset but not the category.
+LANDUSE_ISWATER = {"USGS": 16, "USGS-RUC": 16, "MODIFIED_IGBP_MODIS_NOAH": 17,
+                   "MODI-RUC": 17, "NLCD40": 17}
+
+
+def class_identity(driver, cfg):
+    """``(xice_threshold, iswater)`` of the land surface that classifies XICE.
+
+    The threshold is the one the land surface's own classification uses, so a
+    column this model takes below it is the column that surface would
+    otherwise call land. ``None`` for a land surface with no ISICE land-ice
+    branch to misroute (slab, PX, SSiB): nothing reads the category there.
+    """
+    nmp = getattr(driver, "noahmp_params", None)
+    if nmp is not None:
+        return float(nmp.xice_threshold), int(nmp.land_use.iswater)
+    ruc = getattr(driver, "ruc_params", None)
+    if ruc is not None:
+        iswater = (ruc.iswater if ruc.iswater is not None
+                   else LANDUSE_ISWATER[ruc.vegetation.name])
+        return float(ruc.xice_threshold), int(iswater)
+    noah = getattr(driver, "noah_params", None)
+    if noah is not None and getattr(noah, "lutype", None) in LANDUSE_ISWATER:
+        return (0.02 if cfg.fractional_seaice else 0.5), LANDUSE_ISWATER[noah.lutype]
+    return None
+
+
+_CROSSING_2D = ("xland", "vegfra", "tmn", "snow", "snowc", "snowh",
+                "albedo", "albbck", "emiss", "embck")
+
+
+def convert_melt_crossings(driver, identity, before):
+    """WRF's class change for every column ice_step just melted across the threshold.
+
+    module_surface_driver.F:1761-1781 (WRF v4.6.1): a sea-ice point
+    (XLAND < 1.5) whose XICE falls below XICE_THRESHOLD turns into a water
+    point (XLAND 2, ISWATER, soil 14, no snow, water albedo and emissivity,
+    TMN and soil temperature from SST, saturated soil). WRF meets the
+    crossing only when its sea-ice analysis updates; this model moves XICE
+    every step, so the same rule runs after each step. Native never runs the
+    land-ice column on a former sea-ice point.
+
+    THE BREAKAGE THIS PREVENTS: the land surface classifies by XICE first, so
+    a melted column that kept its sea-ice categories (XLAND 1, ISICE) became
+    a glacier column and ran NOAHMP_GLACIER from a sea-ice column's state
+    (SH2O 1, no glacier snow) while this model went on writing the same
+    column's SNOW and SNOWH over the glacier's own snow layers; the column's
+    water balance failed (GlacierBalanceError code 4) and stopped the
+    forecast (global 30 km L127 tempo_edmf, step 428 of 720).
+
+    ``identity`` is :func:`class_identity`'s pair; ``before`` is XICE as
+    ice_step found it. One launch, no host read. A step with no crossing
+    writes nothing.
+    """
+    threshold, iswater = identity
+    f = driver.fields
+    shape = f["tsk"].shape
+    spare = None
+    planes = []
+    for key in _CROSSING_2D:
+        a = f.get(key)
+        if a is None and key in ("snowc", "albbck", "embck", "vegfra"):
+            if spare is None:
+                spare = _crossing_spare(driver, f["tsk"])
+            a = spare
+        if a.shape != shape or a.dtype != np.float32 or not a.flags.c_contiguous:
+            raise ValueError(f"sea ice crossing {key} requires contiguous float32 {shape}")
+        planes.append(a)
+    categories = []
+    for key in ("ivgtyp", "isltyp"):
+        a = f[key]
+        if a.shape != shape or a.dtype != np.int32 or not a.flags.c_contiguous:
+            raise ValueError(f"sea ice crossing {key} requires contiguous int32 {shape}")
+        categories.append(a)
+    soil = []
+    nsoil = int(f["tslb"].shape[0])
+    for key in ("tslb", "smois", "sh2o"):
+        a = f[key]
+        if (a.shape != (nsoil, *shape) or a.dtype != np.float32
+                or not a.flags.c_contiguous):
+            raise ValueError(f"sea ice crossing {key} requires contiguous float32 {(nsoil, *shape)}")
+        soil.append(a)
+    xland, vegfra, tmn, snow, snowc, snowh, albedo, albbck, emiss, embck = planes
+    n = f["tsk"].size
+    _module().get_function("ice_class_crossing")(((n+127)//128,), (128,),
+        (before, f["xice"], xland, *categories, vegfra, tmn, snow, snowc, snowh,
+         albedo, albbck, emiss, embck, *soil, f["sst"],
+         np.float32(threshold), np.int32(iswater), np.int32(nsoil), np.int32(n)))
+
+
+def _crossing_spare(driver, like):
+    """A write-only plane for a carrier this field dictionary does not hold."""
+    import cupy as cp
+    spare = getattr(driver, "_seaice_crossing_spare", None)
+    if spare is None or spare.shape != like.shape:
+        spare = cp.empty_like(like)
+        driver._seaice_crossing_spare = spare
+    return spare
+
+
+def _xice_before(driver, xice):
+    """XICE as ice_step finds it, in a buffer held by the driver (not a field)."""
+    import cupy as cp
+    held = getattr(driver, "_seaice_xice_before", None)
+    if held is None or held.shape != xice.shape:
+        held = cp.empty_like(xice)
+        driver._seaice_xice_before = held
+    held[...] = xice
+    return held
+
+
 def step(driver, atmosphere, cfg):
     """After the LSM and before its energy ledger and PBL consume fluxes."""
     f = driver.fields
     if "ice_volume" not in f:
         return
+    identity = class_identity(driver, cfg)
+    before = _xice_before(driver, f["xice"]) if identity is not None else None
     forcing = dict(f, ice_air=atmosphere["temperature"][0],
                    ice_qair=atmosphere["qv"][0])
     _launch("ice_step", forcing,
@@ -169,6 +345,8 @@ def step(driver, atmosphere, cfg):
          "hfx", "lh", "qfx", "qsfc", "albedo", "emiss", "snow", "snowh", "znt"),
         (driver.bldt_seconds, cfg.seaice_ocean_heat_flux,
          cfg.seaice_new_ice_thickness))
+    if identity is not None:
+        convert_melt_crossings(driver, identity, before)
 
 def history(fields):
     return {external: fields[key] for key, (external, _) in OUTPUT.items()

@@ -34,7 +34,6 @@ import numpy as np
 import pytest
 
 from conftest import requires_gpu
-from _woof_snapshot import left_out
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -68,7 +67,15 @@ SANCTIONED_BINDER_MODULES = (
     # recurrence) and binds every specified root's external mirror to it
     # through this binder, then binds the previous clocks back in its
     # finally -- the restart-restore shape, no new clock semantics.
+    # (Upstream 1.2.0 removed the first-generation local data assimilation;
+    # this fork keeps it, so the caller stays.)
     Path("da") / "spread_vts.py",
+    # Adjudicated (4D.6.A4, 2026-12-08): da/var/nlmodel4d.py, the 4D-Var
+    # nonlinear model (woof var --4dvar --nl-model forecast).  It builds one
+    # single-domain forecast the way the prepared single-domain runner does:
+    # the experiment's resolve_clock domain clock, bound once to the state's
+    # attached boundaries before the first step -- no new clock semantics.
+    Path("da") / "var" / "nlmodel4d.py",
 )
 
 
@@ -181,9 +188,9 @@ def test_binder_references_are_exactly_the_sanctioned_callers():
     else.  Retains the F20 review hardening (names, attributes, string
     literals, import aliases) as a positive inventory."""
     package_root = REPO_ROOT / "woof"
-    # A sanctioned caller this tree leaves out (tests/_woof_left_out.txt,
-    # e.g. woof/verify/cases/real74_n5s.py) cannot reference anything here;
-    # every caller that is present must still be exactly the inventory.
+    # Recast WOOF leaves the case modules out (tests/_woof_left_out.txt); an adjudicated caller the tree does not
+    # carry cannot reference the binder here, so it leaves the expected set by the rule that names it.
+    from _woof_snapshot import left_out
     expected = {package_root / rel for rel in SANCTIONED_BINDER_MODULES
                 if not left_out(f"woof/{rel.as_posix()}")}
     referencing = set()

@@ -160,7 +160,8 @@ import hashlib
 import json
 import math
 import os
-from woof.hex import card_queue
+from woof.hex import card_queue, other_build
+from woof.hex.checkpoint_io import checkpoint_time
 import re
 from pathlib import Path
 import sys
@@ -170,6 +171,7 @@ from types import MappingProxyType
 from typing import Any, Callable
 
 import numpy as np
+from woof.hex.netcdf_lock import NETCDF
 
 _SRC = Path(__file__).resolve().parents[2]
 if not any(isinstance(entry, str) and Path(entry or ".").resolve() == _SRC.resolve()
@@ -432,7 +434,15 @@ def verify_forecast_authorities(paths: Mapping[str, Path]) -> dict[str, Any]:
         raise ValueError("forecast authority roles are exactly grid, static, init")
     files: dict[str, Any] = {}
     for role in MESH_AUTHORITY_ROLES:
-        files[role] = proof._file_record(role, paths[role], proof.AUTHORITY_PINS[role])
+        # 0.7.3: the mesh files are recorded against the row's pin, not refused on it.  A grid or static rebuilt by
+        # the user's own init_atmosphere or a netCDF tool differs in bytes and runs; another mesh's file is refused
+        # at bind by the measured checks (cells, edges, topology, nominal dx).  The record says when they differ.
+        try:
+            files[role] = proof._file_record(role, paths[role], proof.AUTHORITY_PINS[role])
+        except RuntimeError as differs:
+            selected = proof._plain_absolute(paths[role], role)
+            files[role] = {"path": str(selected), "bytes": selected.stat().st_size,
+                           "sha256": proof.sha256_file(selected), "differs_from_row": str(differs)}
     init = proof._plain_absolute(paths["init"], "init")
     if not init.is_file():
         raise FileNotFoundError(f"missing init: {init}")
@@ -466,7 +476,7 @@ def relax_init_carrier_pins(init_path: Path) -> dict[str, Any]:
     from netCDF4 import Dataset
 
     record: dict[str, Any] = {}
-    with Dataset(init_path, "r") as dataset:
+    with NETCDF, Dataset(init_path, "r") as dataset:
         coefficients = proof._read_exact_variable(
             dataset,
             "coeffs_reconstruct",
@@ -652,7 +662,7 @@ def _init_mminlu(init_path) -> str | None:
         return None
     from netCDF4 import Dataset
 
-    with Dataset(init_path) as dataset:
+    with NETCDF, Dataset(init_path) as dataset:
         if "mminlu" in dataset.variables:
             raw = np.asarray(dataset.variables["mminlu"][:])
             text = (raw.tobytes() if raw.dtype.kind in "SU" or raw.dtype == np.uint8
@@ -763,6 +773,11 @@ def _suite_host(
         # Read by wind_farm_scheme = "fitch_wrf" alone (woof.hex.wind_farm); an adapter that
         # predates it is handed exactly the keywords it was handed before.
         extra["interior_column"] = interior_column
+    from woof.hex.cuda_suite_physics_v841 import reads_run_length
+    if reads_run_length(suite.get("physics")):
+        # solar_tsi_opt / solar_ssi_opt fetch and check the solar series for the
+        # whole forecast at construction (a run across Dec 31 reads both years).
+        extra["run_seconds"] = run_seconds
     # The per-cell inputs the selection's schemes read beyond the init's dozen
     # (woof.hex.surface_inputs): CLM lake's mask and bathymetry first.  A
     # selection that reads none binds nothing and its mapping is unchanged;
@@ -986,7 +1001,7 @@ def load_f000_start_humidity(init_path: Path) -> dict[str, Any]:
 
     from netCDF4 import Dataset
 
-    with Dataset(init_path, "r") as dataset:
+    with NETCDF, Dataset(init_path, "r") as dataset:
         if "q2" not in dataset.variables:
             return {
                 "carried": False,
@@ -1199,6 +1214,21 @@ def complete_f000_from_first_call(
     arrays = snapshot["arrays"]
     record = f000_first_call.complete_arwen_start_frame(
         arrays, first_call, receipt.get("f000_completed_surface_diagnostics"))
+    # The start's 2 m fields are the source's surface; f000 takes the model's own first diagnosis of the start
+    # state, as the MPAS suite route does (woof.hex.f000_first_call.two_metre_from_first_call, render-anywhere item 7).
+    if all(name in arrays for name in ("t2", "theta", "pressure", "surface_pressure")):
+        record["two_metre_from_first_call"] = f000_first_call.two_metre_from_first_call(
+            arrays, first_call, temperature="t2", humidity="q2" if "q2" in arrays else None, theta=arrays["theta"],
+            pressure=arrays["pressure"], surface_pressure=arrays["surface_pressure"], vapour=arrays.get("qv"))
+        how = ("the first call's own diagnosis of the start state"
+               if record["two_metre_from_first_call"]["applied"] else "held to the model terrain")
+        record.setdefault("fields", {})["t2"] = {"how": how}
+        if "q2" in arrays:
+            record["fields"]["q2"] = {"how": how}
+    else:
+        record["two_metre_from_first_call"] = {
+            "applied": False, "reason": "this frame carries no lowest-level theta and pressure",
+            "missing": [n for n in ("t2", "theta", "pressure", "surface_pressure") if n not in arrays]}
     rows = receipt.get("arrays")
     if isinstance(rows, dict):
         for name in record.get("fields", {}):
@@ -1513,6 +1543,13 @@ def _build_forecast_config(
             # to its parent, which is what the default-off gate measures.
             return V841LocalTimestepSmagorinskyGwdoConfig(**clocks, **lts_block)
         return V841MpasColumnPhysicsSmagorinskyGwdoConfig(**clocks)
+    if horiz_mixing == "2d_fixed":
+        # 0.7.3: MPAS's 2d_fixed with the Registry's coefficients (every eddy viscosity 0.0) is no horizontal mixing,
+        # which this route runs as the "off" arm, with one line.  Until 0.7.3 it was refused.  Non-zero fixed
+        # coefficients have no CUDA branch (the dycore refuses them by name: no saved fixed Euler branch).
+        print("woof hex: config_horiz_mixing='2d_fixed' with the Registry's zero eddy viscosities: no horizontal "
+              "mixing (the 'off' arm)", flush=True)
+        horiz_mixing = "off"
     if horiz_mixing == "off":
         # Explicit control arm: the pre-mixing configuration (the regime
         # native itself dies in on convective cases -- the 2026-08-17
@@ -1521,7 +1558,7 @@ def _build_forecast_config(
             return V841LocalTimestepGwdoConfig(**clocks, **lts_block)
         return V841MpasColumnPhysicsGwdoConfig(**clocks)
     raise ValueError(
-        f"horiz_mixing must be '2d_smagorinsky' or 'off', got {horiz_mixing!r}"
+        f"horiz_mixing must be '2d_smagorinsky', '2d_fixed' or 'off', got {horiz_mixing!r}"
     )
 
 
@@ -1542,17 +1579,7 @@ def select_initial_scalar_names(
     variables = _species_variables(variables)
     names = tuple(model_names)
     if names[:len(SOURCE_SCALAR_NAMES)] != tuple(SOURCE_SCALAR_NAMES):
-        # Refused by name: MAD-WRF (mp_physics=96) advects qc, qi and qs passively and
-        # its row has no rain slot in third place; Eta (95) is qv, qt; the hex scalar block, the init
-        # emitter and the LBC species carry rows that begin qv, qc, qr only.
-        raise ConfigurationRefusal(
-            "scalar_names", names,
-            "the model species row must begin with qv, qc and qr: the hex "
-            "scalar block, the init emitter and the lateral-boundary species "
-            "all key on that leading triple (MAD-WRF, mp_physics=96, passively "
-            "advects qc/qi/qs and starts from an init that carries none of them; "
-            "Eta, mp_physics=95, carries total condensate qt and no qc/qr)",
-            "a microphysics scheme whose species row begins qv, qc, qr")
+        return _select_initial_names_off_triple(variables, names)
     missing_source = [name for name in SOURCE_SCALAR_NAMES if name not in variables]
     if missing_source:
         raise ValueError(f"init is missing required source species {missing_source}")
@@ -1578,11 +1605,71 @@ def select_initial_scalar_names(
         return tuple(SOURCE_SCALAR_NAMES)
     missing = [name for name in names if name not in variables]
     if missing:
+        # THE BREAKAGE THIS PREVENTS (woof hex 0.7.6 tip, 9 Dec 2026): a GFS start carries qi qs qg and the Thompson
+        # numbers ni nr, and the morrison row appends ns and ng; every plain morrison global row
+        # (`woof hex global --row global-120km-morrison`) stopped at its first step with this refusal.  The refusal
+        # exists for carried condensate a cold start would drop; a row whose missing members are only trailing number
+        # species drops none: the carried prefix is kept as written and those numbers start at zero, which the
+        # two-moment scheme's size bounds take on its first call, as for any species the init leaves cold.
+        from woof.hex.species_row import NUMBER
+        classes = {d.name: d.species_class for d in row.species}
+        # The two-moment number concentrations; ns and ng (morrison) are appended outside the registered rows, so
+        # their names are read here as numbers too.
+        numbers = {name for name, kind in classes.items() if kind == NUMBER} | {"nc", "ni", "nr", "ns", "ng", "nh"}
+        prefix = tuple(name for name in names if name in variables)
+        if prefix == names[:len(prefix)] and all(name in numbers for name in names[len(prefix):]):
+            return prefix
         raise ValueError(
             f"init carries a partial model species row: present {carried}, "
             f"missing {missing}; a cold start would discard carried condensate"
         )
     return names
+
+
+def _select_initial_names_off_triple(
+    variables: Mapping[str, Any], names: tuple[str, ...],
+) -> tuple[str, ...]:
+    """The init species read for a row that does not begin qv, qc, qr.
+
+    MAD-WRF (mp_physics=96) is qv, qc, qi, qs: it has no rain slot.  Eta (mp_physics=95) is qv and the total
+    condensate qt: it has no qc or qr slot.  The init writes qv, qc and qr; the row reads the ones it has a slot
+    for (WRF's own packages for these schemes allocate no other), and they must be its leading run, as the
+    leading triple is for every other row.  Past them the rule is the leading-triple rows' own: an init that
+    carries none of the row's other species starts them all at zero (MAD-WRF's qi and qs from a qv/qc/qr init,
+    as WSM6's qi, qs and qg; Eta's qt, which WRF ARW starts at zero and rebuilds qc, qr and qs from on the first
+    call); an init that carries some of them is read as far as it carries them in order, and only trailing
+    numbers may start cold after that.  Any other gap is refused as a partial row.
+    """
+
+    lead = tuple(name for name in names if name in SOURCE_SCALAR_NAMES)
+    if not names or names[0] != "qv" or names[:len(lead)] != lead:
+        raise ConfigurationRefusal(
+            "scalar_names", names,
+            "the model species row must begin with qv, followed by whichever of qc and qr it carries: the init "
+            "species lead every hex scalar block",
+            "a microphysics scheme whose species row begins qv")
+    missing_source = [name for name in lead if name not in variables]
+    if missing_source:
+        raise ValueError(f"init is missing required source species {missing_source}")
+    # A PBL-owned advected scalar the init lacks starts from its scheme's own value, as for the leading-triple
+    # rows (prepare_initial_scalar_block seeds it); it does not make the row partial.
+    owned = _pbl_owned_initial_values()
+    if len(names) > len(lead) and names[-1] in owned and names[-1] not in variables:
+        return _select_initial_names_off_triple(variables, names[:-1])
+    rest = names[len(lead):]
+    carried = [name for name in rest if name in variables]
+    if not carried:
+        return lead
+    from woof.hex.species_row import NUMBER, species_row_for_names
+    row = species_row_for_names(names)
+    classes = {d.name: d.species_class for d in row.species}
+    numbers = {name for name, kind in classes.items() if kind == NUMBER} | {"nc", "ni", "nr", "ns", "ng", "nh"}
+    prefix = tuple(name for name in names if name in variables)
+    if prefix == names[:len(prefix)] and all(name in numbers for name in names[len(prefix):]):
+        return prefix
+    raise ValueError(
+        f"init carries a partial model species row: present {carried}, missing "
+        f"{[name for name in names if name not in variables]}; a cold start would discard carried condensate")
 
 
 def _pbl_owned_initial_values() -> dict[str, float]:
@@ -1592,6 +1679,40 @@ def _pbl_owned_initial_values() -> dict[str, float]:
 
     return {name: float(value) for rows in PBL_ADVECTED_SCALARS.values()
             for name, value in rows}
+
+
+def _augment_off_triple_cold_scalars(
+    state: Any, names: tuple[str, ...], source: tuple[str, ...],
+) -> dict[str, Any]:
+    """Append +0 FP32 planes after the init species of a row that does not begin qv, qc, qr.
+
+    The source planes were read from the init by name (:func:`select_initial_scalar_names` chose them and the
+    init reader read exactly those), so they are the row's own leading run: qv for Eta (mp_physics=95), qv and
+    qc for MAD-WRF (mp_physics=96).  The rest start at +0, as WRF cold-starts them.
+    """
+
+    if not source or source[0] != "qv" or names[:len(source)] != source:
+        raise ValueError(
+            f"initialized scalars {list(source)} must be a leading run of the row {list(names)} beginning qv")
+    planes = np.asarray(state.scalars)
+    if planes.dtype != np.dtype(np.float32) or planes.ndim != 3 or planes.shape[0] != len(source):
+        raise TypeError(f"source species {list(source)} must be FP32 planes, got {planes.dtype} {planes.shape}")
+    if not np.all(np.isfinite(planes)):
+        raise FloatingPointError(f"source species {list(source)} contain non-finite values")
+    cold_names = names[len(source):]
+    cold = np.zeros((len(cold_names), *planes.shape[1:]), dtype=np.float32)
+    state.scalars = np.ascontiguousarray(np.concatenate((planes, cold), axis=0), dtype=np.float32)
+    return {
+        "source_present": list(source),
+        "source_absent": list(cold_names),
+        "source_hashes": {name: proof.array_sha256(planes[index]) for index, name in enumerate(source)},
+        "cold_zero_plane_sha256": proof.array_sha256(cold[0]) if cold.size else None,
+        "cold_zero_planes_identical": True,
+        "cold_zero_uint32": 0,
+        "scalar_order": list(names),
+        "negative_qv": proof.negative_qv_fingerprint(planes[0]),
+        "negative_qv_preserved_until_candidate_pre_wsm6_clamp": True,
+    }
 
 
 def prepare_initial_scalar_block(
@@ -1618,7 +1739,10 @@ def prepare_initial_scalar_block(
         }
     if names == tuple(proof.SCALAR_NAMES):
         return proof.augment_exact_wsm6_scalars(state)
-    receipt = proof.augment_cold_scalars(state, names, source_names=source)
+    if source[:len(SOURCE_SCALAR_NAMES)] != tuple(SOURCE_SCALAR_NAMES):
+        receipt = _augment_off_triple_cold_scalars(state, names, source)
+    else:
+        receipt = proof.augment_cold_scalars(state, names, source_names=source)
     owned = _pbl_owned_initial_values()
     seeded = {name: owned[name] for name in names[len(source):]
               if owned.get(name, 0.0) != 0.0}
@@ -1668,7 +1792,7 @@ def select_lbc_scalar_names(
     supported = {**LBC_REQUIRED_VARIABLES, **LBC_OPTIONAL_SCALAR_VARIABLES}
     selected: tuple[str, ...] | None = None
     for path in paths:
-        with Dataset(path, "r") as dataset:
+        with NETCDF, Dataset(path, "r") as dataset:
             present = tuple(name for name in names if name in dataset.variables)
             if not present or present != names[:len(present)]:
                 raise ValueError(
@@ -1758,6 +1882,20 @@ def refusal_exception_details(error: BaseException) -> dict[str, Any]:
     }
 
 
+def init_start_text(dataset) -> str:
+    """The init's start time: its ``config_start_time`` attribute, else its first ``xtime``.
+
+    THE BREAKAGE THIS PREVENTS (woof hex 0.7.4 fold, 3 Dec 2026): an ``hrrrv5`` init that ``woof hex regional``
+    builds carries its time only in ``xtime``, so the WOOF-ArWen route's ``mynn_ruc_gsl_column`` row stopped at host
+    preparation with "init carries no config_start_time" on a door-built deck (1 km HRRR, 52,358 x 59).
+    """
+    text = str(getattr(dataset, "config_start_time", "")).strip()
+    if text or "xtime" not in dataset.variables:
+        return text
+    from netCDF4 import chartostring
+    return str(chartostring(np.asarray(dataset.variables["xtime"][0]))).strip()
+
+
 def build_forecast_constructor_values(
     *,
     init_path: Path,
@@ -1769,6 +1907,7 @@ def build_forecast_constructor_values(
     config: Any,
     n_soil_levels: int | None = None,
     suite_row: bool = False,
+    engine_validated: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, np.ndarray], dict[str, Any]]:
     from netCDF4 import Dataset
 
@@ -1779,7 +1918,7 @@ def build_forecast_constructor_values(
     soil_levels = int(N_SOIL_LEVELS if n_soil_levels is None else n_soil_levels)
 
     read = proof._read_exact_variable
-    with Dataset(init_path, "r") as dataset:
+    with NETCDF, Dataset(init_path, "r") as dataset:
         select_initial_scalar_names(
             dataset.variables, tuple(_row_for_scheme(config.config_microp_scheme).names())
         )
@@ -1850,7 +1989,7 @@ def build_forecast_constructor_values(
                 )
             soil[target] = np.ascontiguousarray(value[0].T, dtype=np.float32)
         nominal_min_dc = read(dataset, "nominalMinDc", dtype=np.float32, dimensions=())
-        start_text = str(getattr(dataset, "config_start_time", ""))
+        start_text = init_start_text(dataset)
 
     if not start_text:
         raise RuntimeError("init carries no config_start_time")
@@ -2069,9 +2208,11 @@ def build_forecast_constructor_values(
     # refuses mid-step.
     from woof.hex.vertical_spec import hex_column_level_refusal
 
-    # A column-suite or generic-seam row's schemes are also judged when the
-    # seam is sealed, by WOOF's resolved-physics vertical preflight over every
-    # registry component; a scheme hex keeps no row for is left to it.  THE
+    # A generic-seam row's schemes (``engine_validated``) are also judged when
+    # the seam is sealed, by WOOF's resolved-physics vertical preflight over
+    # every registry component; a scheme hex keeps no row for is left to it.
+    # A declared column-suite row need not run that preflight, so a scheme
+    # without a row is refused for it.  THE
     # BREAKAGE (hex option matrix, plan 1.3): every generic-seam PBL but YSU
     # and MYNN, and every microphysics but the four hex rows, stopped here
     # with "has no vertical-bound row for the hex column".
@@ -2083,7 +2224,7 @@ def build_forecast_constructor_values(
             str(config.config_microp_scheme).split("@", 1)[0]).engine_scheme,
         pbl=config.config_pbl_scheme,
         p_top_pa=float(p_top_pa),
-        engine_validated=bool(suite_row),
+        engine_validated=engine_validated,
     )
     if column_refusal is not None:
         raise ConfigurationRefusal(
@@ -2235,7 +2376,7 @@ def build_forecast_constructor_values(
         "meshDensity": np.asarray(proof._mesh_value(mesh, "meshDensity")),
         "nominalMinDc": np.asarray(NOMINAL_DX_M),
     }
-    with Dataset(init_path, "r") as dataset:
+    with NETCDF, Dataset(init_path, "r") as dataset:
         static_for_gwdo.update(proof._read_gwdo_statics(dataset))
     return values, receipt, static_for_gwdo, surface_classification
 
@@ -2348,9 +2489,20 @@ def prepare_forecast_host(
             f"string, or the receipt would name a selection the run did not "
             f"make"
         )
+    # Since 2026-12-15 the decision also reads the microphysics and whether the run is limited-area: the bind's
+    # must be this run's, or P3 could run a scheme its own rule switches off (convection_admission.require_same_inputs).
+    run_microphysics = None if physics is None else physics.selectors.get("config_microp_scheme")
+    run_limited_area = bool(lbc_paths)
+    if decision is not None:
+        try:
+            _convection.require_same_inputs(
+                decision, microphysics=run_microphysics, limited_area=run_limited_area)
+        except _convection.ConvectionAdmissionError as error:
+            raise ValueError(str(error)) from error
     if decision is None:
         decision = _convection.convection_decision(
-            nominal_dx_m=float(NOMINAL_DX_M), requested=convection
+            nominal_dx_m=float(NOMINAL_DX_M), requested=convection,
+            microphysics=run_microphysics, limited_area=run_limited_area,
         )
     convection_scheme = decision["scheme"]
     print(
@@ -2453,12 +2605,27 @@ def prepare_forecast_host(
 
         config = _replace(config, config_microp_scheme=scheme_alias)
     suite_adapter = _suite_adapter(backend_row)
+    # A generic-seam selection whose engine plan transports more than the microphysics selector's declared row
+    # (SA-TKE-EDMF's tke_edmf) runs on the row derived from that plan (``mp_tempo@900``), the one its column seam
+    # checks the scalar block against.  Every reader of the run's row (the scalar block, the dynamics' scalar order,
+    # the seam's construction) looks it up by the configuration's microphysics name, so the configuration and the
+    # selectors it records carry the derived row's name.  THE BREAKAGE: the block was sized from the declared row
+    # and the first step stopped with "the selection's species row 'mp_tempo@900' carries [...] not the scalar
+    # block [...]".  Every other selection's profile names its declared row, so nothing else changes.
+    _profile = getattr(physics, "column_profile", None) if physics is not None else None
+    _derived = _profile.get("microphysics") if hasattr(_profile, "get") else None
+    if not _derived or _derived == physics.selectors.get("config_microp_scheme"):
+        _derived = None
+    elif config.config_microp_scheme != _derived:
+        from dataclasses import replace as _replace_row
+        config = _replace_row(config, config_microp_scheme=_derived)
     if suite_adapter is not None:
         # The suite row's configuration records the MPAS selectors the run
         # EXECUTES (MYNN, RUC, the GSL drag), not the frozen lane's literals.
         mpas_selectors = (
             None if physics is None else {
-                key: value for key, value in physics.selectors.items()
+                key: (_derived if key == "config_microp_scheme" and _derived else value)
+                for key, value in physics.selectors.items()
                 if key != "config_convection_scheme"
             }
         )
@@ -2564,7 +2731,7 @@ def prepare_forecast_host(
         invariant_path=invariant_path,
     )
     from netCDF4 import Dataset
-    with Dataset(paths["init"], "r") as dataset:
+    with NETCDF, Dataset(paths["init"], "r") as dataset:
         source_scalar_names = select_initial_scalar_names(dataset.variables, scalar_names)
     state, reference, saved = _timed_preparation("prep.init_state", load_mpas_initial_state,
         paths["init"],
@@ -2584,6 +2751,14 @@ def prepare_forecast_host(
         state, source_names=source_scalar_names, model_names=scalar_names,
         negative_qv=relaxation["negative_qv"],
     )
+    # MAD-WRF (madwrf_opt=2): refused by name where the column route cannot run it, and its tracers start
+    # equal to the starting qc/qi/qs (real.exe's Init_madwrf_tracers; woof.hex.madwrf_column).
+    from woof.hex import madwrf_column
+    _engine = getattr(physics, "engine_physics", None)
+    for knob, value, reason, follow_up in madwrf_column.refusals(_engine, limited_area=is_regional):
+        raise ConfigurationRefusal(knob, value, reason, follow_up)
+    scalar_receipt.update(madwrf_column.initialize_tracers(
+        state, scalar_names, _engine, source_names=source_scalar_names))
     les_theta_initial = None
     if arwen_les.active(config):
         from woof.netcdf_bridge import open_dataset
@@ -2660,6 +2835,7 @@ def prepare_forecast_host(
         config=config,
         n_soil_levels=N_SOIL_LEVELS,
         suite_row=suite_adapter is not None,
+        engine_validated=suite_adapter is not None and bool(suite_adapter.row_physics(backend_row.name)),
     )
     if arwen_les.active(config):
         constructor_values["pbl_scheme"] = None
@@ -2842,6 +3018,7 @@ def prepare_forecast_host(
         "config": config,
         "les": None if les is None else dict(les),
         "surface_init_path": str(paths["init"]),
+        "grid_path": str(paths["grid"]),
         "regional": regional,
         "convection": decision,
         "pbl_cadence": pbl_decision,
@@ -2958,6 +3135,97 @@ def retired_physics_seam(backend: Any) -> dict[str, Any] | None:
             "MPAS state is the last committed step's"
         ),
     }
+
+
+_DRY_MASS_KERNELS: dict[Any, Any] = {}
+
+
+def _owned_dry_mass(atmosphere: Any, state: Any, solve: Any, cp: Any, *,
+                    receipt: dict | None = None) -> tuple[float | None, str | None]:
+    """The dry-air mass of the cells this gate checks (kg): the sum of rho * areaCell * dzw in float64.
+
+    The 16-card run of 26 Nov 2026 kept no dry-air mass in its receipts, so its conservation could not be read.
+    The column kernel uses one FP64 word per owned cell. A partition also publishes
+    the rounding residual so a reader can recover the whole-domain integral.
+    A missing vertical coordinate or mesh area is recorded on the health row.
+    """
+    try:
+        mesh, vertical = getattr(atmosphere, "mesh", None), getattr(atmosphere, "vertical", None)
+        area, rdzw, rho = getattr(mesh, "area_cell", None), getattr(vertical, "rdzw", None), state.rho
+        if area is None or rdzw is None or not hasattr(cp, "ReductionKernel"):
+            return None, "no mesh area or vertical spacing on this state"
+        cells = solve(rho)
+        cells = int(rho.shape[-1]) if cells is None else int(cells)
+        levels = int(rho.shape[0])
+        area_d, rdzw_d = cp.asarray(area), cp.asarray(rdzw)
+        if (rho.ndim == 2 and rho.flags.c_contiguous and area_d.ndim == 1 and area_d.flags.c_contiguous
+                and rdzw_d.ndim == 1 and rdzw_d.flags.c_contiguous and area_d.size >= cells
+                and rdzw_d.size >= levels and hasattr(cp, "ElementwiseKernel")):
+            # Sum each vertical column in a fixed order. Adding the
+            # rounded totals of ranks can change the final mass by an ulp.
+            key = ("columns", int(cp.cuda.Device().id))
+            columns = _DRY_MASS_KERNELS.get(key)
+            if columns is None:
+                columns = cp.ElementwiseKernel(
+                    "raw T rho, raw A area, raw R rdzw, int32 levels, int64 stride", "float64 col",
+                    "double s = 0.0;"
+                    " for (int k = 0; k < levels; ++k)"
+                    "  s += static_cast<double>(rho[(long long)k * stride + i]) * static_cast<double>(area[i])"
+                    "       / static_cast<double>(rdzw[k]);"
+                    " col = s;",
+                    "hex_owned_dry_mass_columns")
+                _DRY_MASS_KERNELS[key] = columns
+            col = cp.empty(cells, dtype=cp.float64)
+            columns(rho, area_d, rdzw_d, cp.int32(levels), cp.int64(rho.shape[1]), col)
+        elif rho.ndim == 2 and hasattr(cp, "asnumpy"):
+            # A strided view must follow the same vertical order, including
+            # when the contiguous rank's last bit was a rounding boundary.
+            col = cp.empty(cells, dtype=cp.float64)
+            col.fill(0.)
+            for level in range(levels):
+                col += rho[level, :cells].astype(cp.float64) * area_d[:cells] / rdzw_d[level]
+        else:
+            col = None
+        if col is not None:
+            from woof.hex.cuda_fullstep_lts_active import _mass_terms
+
+            words = _mass_terms(cp, col, residual=receipt is not None)
+            if receipt is not None and len(words) > 1:
+                receipt["dry_mass_residual_kg"] = words[1:]
+            return words[0], None
+        kernel = _DRY_MASS_KERNELS.get(int(cp.cuda.Device().id))
+        if kernel is None:
+            kernel = cp.ReductionKernel(
+                "T rho, A area, R rdzw", "float64 total",
+                "static_cast<double>(rho) * static_cast<double>(area) / static_cast<double>(rdzw)",
+                "a + b", "total = a", "0", "hex_owned_dry_mass")
+            _DRY_MASS_KERNELS[int(cp.cuda.Device().id)] = kernel
+        levels = int(rho.shape[0])
+        total = kernel(rho[:, :cells], cp.asarray(area)[None, :cells], cp.asarray(rdzw)[:levels, None])
+        return float(total), None
+    except Exception as error:   # a diagnostic never stops a forecast
+        return None, f"{type(error).__name__}: {error}"
+
+
+def dry_mass_summary(health: Sequence[Any]) -> dict[str, Any] | None:
+    """The run's dry-air mass from its health rows: per checked step the sum over ranks, and the drift."""
+    series = []
+    for row in health:
+        ranks = row if isinstance(row, (list, tuple)) else [row]
+        values = [rank.get("dry_mass_kg") for rank in ranks if isinstance(rank, Mapping)]
+        if not values or any(value is None for value in values):
+            continue
+        for rank in ranks:
+            if isinstance(rank, Mapping):
+                values.extend(rank.get("dry_mass_residual_kg", ()))
+        series.append({"step": ranks[0].get("step"), "dry_mass_kg": math.fsum(values)})
+    if not series:
+        return None
+    first = series[0]["dry_mass_kg"]
+    return {"scope": "owned cells of every rank, rho * areaCell * dzw, float64", "first": series[0],
+            "last": series[-1], "relative_drift": series[-1]["dry_mass_kg"] / first - 1.0 if first else None,
+            "max_relative_excursion": max(abs(row["dry_mass_kg"] / first - 1.0) for row in series) if first else None,
+            "steps": len(series)}
 
 
 def step_health_gate(
@@ -3110,8 +3378,14 @@ def step_health_gate(
         raise FloatingPointError(
             f"step {step} left a negative hydrometeor: {hydrometeor_min}"
         )
+    residual = {}
+    dry_mass, dry_mass_note = _owned_dry_mass(
+        atmosphere, state, _solve, cp, receipt=residual if owned_extents else None)
     return {
         "step": step,
+        "dry_mass_kg": dry_mass,
+        **residual,
+        **({} if dry_mass_note is None else {"dry_mass_note": dry_mass_note}),
         "rho_min": rho_min,
         "theta_m_min": theta_min,
         "theta_m_max": envelope["theta_m"][1],
@@ -3197,7 +3471,7 @@ def load_history_zgrid(init_path: Path) -> np.ndarray:
 
     from netCDF4 import Dataset
 
-    with Dataset(init_path, "r") as dataset:
+    with NETCDF, Dataset(init_path, "r") as dataset:
         if "zgrid" not in dataset.variables:
             raise ValueError(f"{init_path} carries no zgrid")
         variable = dataset.variables["zgrid"]
@@ -3291,23 +3565,43 @@ def cycling_options(
     checkpoint_steps: set[int] = set()
     for hours in getattr(args, "checkpoint_hours", ()) or ():
         step = float(hours) * 3600.0 / DT_SECONDS
-        if abs(step - round(step)) > 1e-9 or int(round(step)) not in schedule["capture_steps"]:
-            raise ValueError(
-                f"--checkpoint-hours {hours} is not a history frame of this run; "
-                "a checkpoint is written where a frame is captured so the "
-                "restart and the frame describe the same committed state"
-            )
+        if abs(step - round(step)) > 1e-9 or not 0 < round(step) <= schedule["steps"]:
+            raise ValueError(f"--checkpoint-hours {hours} must name a whole step within the run")
+        checkpoint_time(schedule, int(round(step)))
         checkpoint_steps.add(int(round(step)))
+    background_steps: set[int] | None = None
+    background_hours = tuple(getattr(args, "background_hours", ()) or ())
+    if background_hours:
+        background_steps = set()
+        for hours in background_hours:
+            step = float(hours) * 3600.0 / DT_SECONDS
+            if abs(step - round(step)) > 1e-9 or not 0 <= round(step) <= schedule["steps"]:
+                raise ValueError(f"--background-hours {hours} must name a whole step within the run")
+            # The background is written with a history frame (finish_cycling reads the frame's snapshot), so an
+            # hour between two frames would write nothing. THE BREAKAGE THIS PREVENTS: such an hour was accepted and
+            # the run ended with no background there (woof hex 0.7.12 tests, 18 Dec 2026).
+            if int(round(step)) not in schedule["capture_steps"]:
+                raise ValueError(
+                    f"--background-hours {hours} is not a history time: the background is written with a "
+                    f"history frame, every {schedule['history_every_minutes']:g} min from "
+                    f"{schedule['history_from_minutes']:g} min (--history-every-minutes, --history-from-minutes)")
+            background_steps.add(int(round(step)))
     restart = getattr(args, "restart_from", None)
-    if not (getattr(args, "jedi_background", False) or checkpoint_steps or restart):
+    if not (getattr(args, "jedi_background", False) or background_steps or checkpoint_steps or restart):
         return None
     return {
-        "jedi_background": bool(getattr(args, "jedi_background", False)),
+        "jedi_background": bool(getattr(args, "jedi_background", False) or background_steps),
+        # None: every history frame; a set: only those steps (--background-hours).
+        "background_steps": background_steps,
         "soil_levels": int(getattr(args, "jedi_soil_levels", 9)),
         "checkpoint_steps": checkpoint_steps,
         "restart_from": None if restart is None else Path(restart),
         "da_analysis": None if args.da_analysis is None else Path(args.da_analysis),
         "init_path": Path(init_path),
+        # Correct mode (the door default) inserts an analysis where it changed its background and keeps the carried
+        # words elsewhere (cycling_v842.recouple_analysis, the MPAS route's same rule); exact mode recouples every
+        # column, as MPAS-A's DA cycling does.
+        "insert_changed": str(getattr(args, "physics_mode", "exact")) != "exact",
     }
 
 
@@ -3327,7 +3621,7 @@ def download_forecast_checkpoint(
     dynamics_tendencies: Any,
     model_seconds: float | None = None,
 ) -> dict[str, Any]:
-    """The full hex restart state at a committed history boundary, on the host.
+    """The full hex restart state at a committed step boundary, on the host.
 
     ``model_seconds`` is the boundary's model time under the adaptive clock (woof.hex.adaptive_dt), where
     it is not ``step * DT_SECONDS``; ``None`` on every fixed-step run.
@@ -3347,8 +3641,10 @@ def download_forecast_checkpoint(
     backend = stack["backend"]
     cp = driver.cp
     cp.cuda.get_current_stream().synchronize()
-    if float(driver.atmosphere.state.time_seconds) != (step * DT_SECONDS if model_seconds is None
-                                                       else model_seconds):
+    from woof.hex.dt_admission import clock_at_step
+    # Fixed step: the summed clock to within the rounding of the sum (0.7.3); adaptive clock: the exact model time.
+    if (not clock_at_step(driver.atmosphere.state.time_seconds, step, DT_SECONDS) if model_seconds is None
+            else float(driver.atmosphere.state.time_seconds) != model_seconds):
         raise RuntimeError("checkpoint clock does not equal its step")
     device_state = driver.atmosphere.state.to_host()
     saved = driver.atmosphere.saved
@@ -3517,6 +3813,8 @@ def _physics_cadence_proof(
     step_receipts: Sequence[Mapping[str, Any]],
     executed_steps: int,
     pbl_scheme: str = "ysu",
+    *,
+    physics_order: str | None = None,
 ) -> dict[str, Any] | None:
     """Positive evidence the declared surface/PBL cadence is the one that ran.
 
@@ -3533,6 +3831,14 @@ def _physics_cadence_proof(
     (:func:`woof.hex.pbl_cadence.calls_in_steps`), and says whether they
     agree.  Radiation's count rides beside it because the receipt names
     every physics call rate the run used.
+
+    ``physics_order`` is the order the run's suite row hands the engine (:func:`woof.hex.physics_suites.suite_physics_order`).
+    Under ``gfs_v17_group`` the step calls GFS's own surface and boundary-layer schemes; the engine's ``sfclay``,
+    ``ysu`` and ``noah`` counters count its ordinary schemes and stay 0, so they are not compared: the seam's own
+    report against the declared cadence is the evidence, and the note says so.  An engine that counts the group's
+    calls (``gfs_group`` among the counters) is compared by that counter.  THE BREAKAGE THIS PREVENTS (woof hex 0.7.0,
+    1 Dec 2026): every gfs_v17 receipt read "the engine's own sfclay counter reads 0.  THEY DISAGREE" and
+    ``consistent`` false, on runs whose cadence was exactly the declared one.
     """
 
     if decision is None or executed_steps <= 0:
@@ -3560,6 +3866,9 @@ def _physics_cadence_proof(
     # The surface layer remains active when LES replaces YSU. Older seam
     # receipts carry only the YSU counter, so retain that fallback.
     counter = "sfclay" if "sfclay" in counts else "ysu"
+    gfs_group = physics_order == "gfs_v17_group"
+    if gfs_group:
+        counter = "gfs_group"
     engine_calls = None if counter not in counts else int(counts[counter])
     consistent = due == expected and (engine_calls in (None, expected))
     if not surface_enabled:
@@ -3590,6 +3899,10 @@ def _physics_cadence_proof(
             + (
                 "" if engine_calls is None
                 else f"; the engine's own {counter} counter reads {engine_calls}"
+            )
+            + (
+                "; the physics is GFS's group, whose surface and boundary-layer schemes the engine's sfclay "
+                "counter does not count (it is not compared)" if gfs_group and engine_calls is None else ""
             )
             + (".  They agree" if consistent else ".  THEY DISAGREE")
         ),
@@ -3742,7 +4055,7 @@ def _arm_nest_trigger(*, host: Mapping[str, Any], schedule: Mapping[str, Any], o
     ``updraft_helicity_max``: :mod:`woof.hex.nest_look_dycore`); until
     2026-10-29 it named ``refl10cm`` only, so a ``wmax``/``mucape``/``uh25``
     test was refused after its box was rented (owner canary
-    run_9948508bd7cfdee3).  The trigger carries them as ``dycore_sources``.
+    the recorded run).  The trigger carries them as ``dycore_sources``.
     """
 
     table_path = host.get("nest_triggers") or os.environ.get(NEST_TRIGGERS_ENV)
@@ -3832,7 +4145,41 @@ def execute_forecast(
         raise ValueError("history_product_max_pending must be positive")
     if required_product_ids and on_history_ready is None and history_product_session is None:
         raise ValueError("required products need a history consumer")
+    from woof.hex import turbo_controls as _tc_exec
+    _tc_exec.refuse_fast_parts_if_strict()
+    if (
+        _tc_exec.fwd_speed_enabled()
+        or _tc_exec.fast_dycore_enabled()
+        or _tc_exec.fast_io_enabled()
+        or _tc_exec.warm_parent_includes_enabled()
+    ):
+        _prep = host.get("prepared") if isinstance(host, Mapping) else None
+        _mesh = getattr(_prep, "mesh", None)
+        _vert = getattr(_prep, "vertical", None)
+        _n_cells = getattr(_mesh, "n_cells", None)
+        _n_levels = getattr(_vert, "n_vert_levels", None)
+        _phys = host.get("physics") if isinstance(host, Mapping) else None
+        _tc_exec.require_proven_fwd_speed_shape(
+            suite=getattr(_phys, "suite", None),
+            n_cells=None if _n_cells is None else int(_n_cells),
+            n_levels=None if _n_levels is None else int(_n_levels),
+            world_size=1,
+            is_regional=bool(getattr(_mesh, "is_regional", False)),
+            local_timestep=(local_timestep_classing_path is not None),
+            fullstep_local_timestep=bool(
+                fullstep_lts_options is not None
+                and fullstep_lts_options.get("fullstep_lts_mode") == "active"
+                and int(fullstep_lts_options.get("fullstep_lts_max_rate", 8)) != 1
+            ),
+        )
     join_prepared_fingerprint(host)
+    # --dfi-opt N on this route (woof.hex.dfi): the leg this run is, or None (every run without the filter).
+    from woof.hex.dfi import column_leg
+    dfi_leg = column_leg()
+    # WRF's lightning on this route (woof.hex.arwen_lightning, opt-in): the layouts it is not wired to are refused
+    # by name before a card is taken; off, nothing here runs.
+    from woof.hex import arwen_lightning as arwen_lightning_module
+    arwen_lightning_module.refuse_for_run(host, adaptive=adaptive, cycling=cycling)
     tc_frame_count = 0
     tc_allowance = 0
     if tc_climate is not None:
@@ -3842,9 +4189,11 @@ def execute_forecast(
         tc_frame_count = validate_schedule(Recipe.load(tc_climate), schedule, float(DT_SECONDS))
         tc_allowance = workspace_allowance(int(N_CELLS), int(N_LEVELS), tc_frame_count,
                                            Recipe.load(tc_climate))
-        if (cycling and cycling.get("restart_from")) or host["prepared"].mesh.is_regional:
-            raise ValueError("TC diagnostics currently require a global run starting at hour zero; "
-                             "tracker restart state is not implemented")
+        # 0.7.3: a regional cold start runs (the regional half named no breakage); a restart is still refused,
+        # because the tracker keeps no restart state.
+        if cycling and cycling.get("restart_from"):
+            raise ValueError("TC diagnostics need a run starting at hour zero: tracker restart state is not "
+                             "implemented")
         if fullstep_lts_options and fullstep_lts_options.get("fullstep_lts_mode") == "active":
             raise ValueError("TC diagnostics are not wired to the active class executor")
     if (fullstep_lts_options is not None
@@ -3855,8 +4204,11 @@ def execute_forecast(
                                       "the active class executor owns a different history path")
         from woof.hex.wrf_hydro_hex import refuse_unwired
         refuse_unwired("active full-step local time stepping (the class executor)")
+        from woof.hex.flood_hex import refuse_unwired as refuse_flood_routing
+        refuse_flood_routing("active full-step local time stepping (the class executor)")
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(host, "active full-step local time stepping (the class executor)")
+        arwen_lightning_module.refuse_unwired(host, "active full-step local time stepping (the class executor)")
         if nudging is not None:
             # The class executor is handed no nudging, so the forecast would run without the forcing it asked for;
             # the door refuses the same combination (HEX_NUDGING_LTS), this is the driver's own entry point.
@@ -3940,6 +4292,7 @@ def execute_forecast(
     cache = KernelCache(capability=capability, cache_dir=images)
     # RRFS v2 stage H6: a resumed run (plain restart or DA-cycling restart).
     stochastic_restart = None
+    gfs_history_restart = None
     start_step = 0
     restart_kwargs: dict[str, Any] = {}
     restart_receipt: dict[str, Any] | None = None
@@ -3960,12 +4313,12 @@ def execute_forecast(
                 f"{'fixed' if adaptive_restart is None else 'adaptive'}-step run and this run is "
                 f"{'fixed' if adaptive is None else 'adaptive'}-step; resume a run on its own clock")
         if adaptive is None:
-            if start_step not in schedule["capture_steps"] or start_step >= int(schedule["steps"]):
+            if not 0 <= start_step < int(schedule["steps"]):
                 raise ValueError(
-                    "the checkpoint step must be a history frame of this run and "
+                    "the checkpoint step must be within this run and "
                     "before its end; --start-time/--hours name the ORIGINAL run"
                 )
-            if schedule["valid_times"][start_step] != checkpoint["valid_time"]:
+            if checkpoint_time(schedule, start_step) != checkpoint["valid_time"]:
                 raise ValueError("checkpoint valid time differs from this schedule's")
         else:
             check_adaptive_restart_frame(checkpoint, schedule, row_dt=DT_SECONDS)
@@ -3982,6 +4335,7 @@ def execute_forecast(
             from woof.hex import jedi_contract
 
             prepared = host["prepared"]
+            carried_state, carried_saved = state, saved
             state, saved, da_receipt = jedi_contract.recouple_da_cycling(
                 Path(cycling["da_analysis"]),
                 init_path=Path(cycling["init_path"]),
@@ -3999,7 +4353,40 @@ def execute_forecast(
                 time_seconds=float(state.time_seconds),
                 work_dir=output_root,
             )
+            da_receipt["insert"] = {"rule": "every column recoupled (MPAS-A DA cycling)", "background": None}
+            background = checkpoint.get("da_background")
+            if background is not None and cycling.get("insert_changed"):
+                # THE BREAKAGE THIS FIXES (hillclimb edit restart proof, 18 Dec 2026, 60 km gfs_v17): an analysis
+                # equal to its background did not continue its own forecast on this route. Recoupling every column
+                # (rho_zz -> rho -> rho_zz, theta_m -> theta -> theta_m) moved the words of columns the analysis
+                # never touched, and six hours later the unchanged restart's MSLP differed from the straight run by
+                # up to 4.0 hPa. The MPAS route has kept the carried words since fix/hex-lam-da-v842.
+                from woof.hex.mpasphys.cycling_v842 import _changed_elements, _sha256, keep_unchanged
+                path = Path(background["path"])
+                if _sha256(path) != background["sha256"]:
+                    raise ValueError(f"the checkpoint names the background {path}, which changed since it was written")
+                names = tuple(host["scalar_names"])        # what recouple_da_cycling read from the analysis
+                record = jedi_contract.analysis_record_for_restart(
+                    Path(cycling["da_analysis"]), init_path=Path(cycling["init_path"]),
+                    expected_valid_time=str(checkpoint["valid_time"]), n_cells=int(N_CELLS), n_edges=int(N_EDGES))
+                after = jedi_contract.read_contract_fields(Path(cycling["da_analysis"]), jedi_contract.RECOUPLED_INPUTS,
+                                                           scalar_names=names, time_index=record)
+                before = jedi_contract.read_contract_fields(path, jedi_contract.RECOUPLED_INPUTS, scalar_names=names)
+                cells, edges = _changed_elements(after, before, names, prepared.mesh, int(N_CELLS), int(N_EDGES))
+                state, saved = keep_unchanged(carried_state, carried_saved, state, saved, cells, edges)
+                da_receipt["insert"] = {
+                    "rule": "analysis inserted where it changed its background; carried words elsewhere (correct mode)",
+                    "background": str(path), "background_sha256": background["sha256"],
+                    "cells_changed": int(cells.sum()), "cells": int(cells.size),
+                    "edges_changed": int(edges.sum()), "edges": int(edges.size), "species_compared": list(names)}
             restart_receipt["da_cycling"] = da_receipt
+        if dfi_leg is not None and dfi_leg.insert is not None:
+            # The DFL forecast leg (woof.hex.dfi): the filtered state at the window midpoint replaces the
+            # checkpoint's dycore state; the physics, land and clocks resume from the checkpoint.
+            from woof.hex.dfi import column_resume
+            state, saved = column_resume(dfi_leg, state, saved, checkpoint_path=cycling["restart_from"],
+                                         names=host["scalar_names"])
+            restart_receipt["dfi_insert"] = dfi_leg.insert.receipt()
         restart_kwargs = {
             "state": state,
             "saved_diagnostics": saved,
@@ -4025,13 +4412,31 @@ def execute_forecast(
         stochastic_restart = checkpoint.get("stochastic")
         obs_nudging_carried = checkpoint.get("obs_nudging")
         obstacles_carried = checkpoint.get("obstacles")
+        # the GFS-format stream's running averages, extremes and bucket starts (woof.hex.gfs_history)
+        from woof.hex.gfs_history import CHECKPOINT_KEY as _GFS_HISTORY_KEY
+        gfs_history_restart = checkpoint.get(_GFS_HISTORY_KEY)
+        uh_restart = checkpoint.get("uh_layers", {})
         del checkpoint
     else:
         restart_gf = None
         adaptive_restart = None
         obs_nudging_carried = None
         obstacles_carried = None
+        if dfi_leg is not None and dfi_leg.insert is not None:
+            # DDFI/TDFI (woof.hex.dfi): the backward leg's state starts the filter leg, the filtered state the forecast.
+            from woof.hex.dfi import column_fresh_start
+            dfi_state, dfi_saved = column_fresh_start(dfi_leg, host["prepared"], names=host["scalar_names"])
+            restart_kwargs = {"state": dfi_state, "saved_diagnostics": dfi_saved}
     time_ledger.emit("prep.device_upload", "begin")
+    # gfs_v17 on a limited-area mesh: the host's garbage column reads the donor's start (woof.hex.gfs_v17_start).
+    from woof.hex.gfs_v17_start import register_one_card_limited_area
+    _gfs_cells = register_one_card_limited_area(host)
+    if _gfs_cells is not None:
+        print(json.dumps({"gfs_v17_limited_area_start": _gfs_cells}), flush=True)
+    if dfi_leg is not None and dfi_leg.backward is not None:
+        # The DDFI/TDFI backward leg (woof.hex.dfi): the dycore alone on the reversed analysis, as WRF's
+        # dfi_bck_init turns physics off; no physics stack, no frames.
+        return dfi_leg.backward.run_column(host=host, cache=cache, dt=float(DT_SECONDS), steps=int(schedule["steps"]))
     stack = proof._construct_device_stack(
         host=host,
         cache=cache,
@@ -4047,6 +4452,17 @@ def execute_forecast(
         physics_rollback_snapshot=bool(stop_on_refusal),
         stochastic_restart=stochastic_restart,
     )
+    from woof.hex import turbo_controls as _tc_drv
+    if _tc_drv.fast_dycore_enabled():
+        from woof.hex.cuda_driver_fast_v841 import install_fast_driver_methods
+        from woof.hex.cuda_horizontal_fast_v841 import install_fast_horizontal_methods
+        install_fast_driver_methods(stack["driver"])
+        install_fast_horizontal_methods(stack["driver"].horizontal)
+    else:
+        # Scalar sub-steps past a vertical Courant number of 1 (woof.hex.scalar_substep; WOOF_HEX_SCALAR_SUBSTEP=0
+        # turns them off). The fast step plans them itself.
+        from woof.hex import scalar_substep as _ss_drv
+        _ss_drv.install(stack["driver"])
     tc_lake_receipt = stack.get('tc_lake_mask')
     if tc_lake_receipt is not None:
         print(json.dumps({"tc_lake_mask": tc_lake_receipt}), flush=True)
@@ -4089,6 +4505,12 @@ def execute_forecast(
                                  start_time=datetime.strptime(str(schedule["start_time"]), "%Y-%m-%d_%H:%M:%S"))
     if wrf_hydro is not None:
         print(json.dumps({"wrf_hydro": wrf_hydro.remap.receipt}, default=str), flush=True)
+    # --flood-routing (woof.flood_route): the opt-in flood and river routing of the land surface's runoff on its
+    # own grid (woof.hex.flood_hex); returns at once unless the launch asked for it.
+    from woof.hex.flood_hex import attach_host as attach_flood_routing
+    flood_routing = attach_flood_routing(stack["backend"], host, cycling=cycling,
+                                         start_time=datetime.strptime(str(schedule["start_time"]),
+                                                                      "%Y-%m-%d_%H:%M:%S"))
     if host.get("wind_farms") not in (None, "", "off"):
         from woof.hex.wind_farm import attach_arwen
         attach_arwen(stack["backend"], host, stack["driver"], output_root=output_root)
@@ -4163,6 +4585,9 @@ def execute_forecast(
     if lts_attachment is not None:
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(host, "local time stepping")
+        from woof.hex.flood_hex import refuse_unwired as refuse_flood_routing
+        refuse_flood_routing("local time stepping")
+        arwen_lightning_module.refuse_unwired(host, "local time stepping")
     # The opt-in LES closure is attached inside the device stack
     # (proof._construct_device_stack), so every stack that carries an LES
     # configuration carries the closure; None when config_les_model='none'.
@@ -4184,7 +4609,7 @@ def execute_forecast(
         from netCDF4 import Dataset
         if grid_path is None:
             raise ValueError("full-step shadow needs the source grid's global cell IDs")
-        with Dataset(grid_path) as dataset:
+        with NETCDF, Dataset(grid_path) as dataset:
             fullstep_ids = np.asarray(dataset["indexToCellID"][:], dtype=np.int64)
         fullstep_shadow = attach_fullstep_lts(stack["driver"], FullStepLtsConfig(**fullstep_lts_options), sink=fullstep_sink, global_cell_ids=fullstep_ids)
         if fullstep_shadow is not None:
@@ -4259,7 +4684,7 @@ def execute_forecast(
             start_step=start_step, restart=adaptive_restart, radar_minutes=radar.minutes,
             attachments={"local time stepping": lts_attachment, "the full-step LTS shadow": fullstep_shadow,
                          "the LES closure": les_attachment, "the large-step recovery": recovery_attachment,
-                         "WRF-Hydro": wrf_hydro})
+                         "WRF-Hydro": wrf_hydro, "the flood routing": flood_routing})
 
     def model_seconds(step: int) -> float:
         return step * DT_SECONDS if adaptive_run is None else adaptive_run.seconds_at(step)
@@ -4304,6 +4729,13 @@ def execute_forecast(
         balance_view = _Namespace(classes=[_Namespace(driver=stack["driver"], n_owned_cells=int(N_CELLS),
                                                       tables=_Namespace(rate=1))])
         balance.sample(balance_view, float(start_step) * float(DT_SECONDS), cp)
+    dfi_filter = None if dfi_leg is None else dfi_leg.filter
+    if dfi_filter is not None:
+        # A filter leg (woof.hex.dfi): WRF's weights over every committed state, the start included.
+        if start_step != 0:
+            raise ValueError("a digital-filter leg starts fresh, not from a checkpoint")
+        dfi_filter.bind(dt=float(DT_SECONDS), steps=int(schedule["steps"]), cp=stack["driver"].cp, adaptive=adaptive)
+        dfi_filter.sample(0, stack["driver"].atmosphere)
     # The external-tendency table (woof.hex.ad.external_tendency), when one is given, is uploaded here, before the
     # step loop, so a recording holds it in boundary 0. Unset: nothing happens.
     from woof.hex.ad import external_tendency as _external_tendency
@@ -4410,6 +4842,26 @@ def execute_forecast(
     uh_frames = {}
     from woof.hex import uh_layers as uh_layers_module
     uh_layers = uh_layers_module.for_arwen(cp, host["prepared"].mesh, n_cells=int(N_CELLS))
+    # WRF's lightning_option 1-3 (woof.hex.arwen_lightning): None unless --physics lightning_option asks for it.
+    lightning_frames = {}
+    lightning = arwen_lightning_module.for_arwen(cp, host, stack["backend"], n_cells=int(N_CELLS),
+                                                 dt=float(DT_SECONDS))
+    if start_step:
+        uh_layers_module.restore_words(uh_layers, uh_restart)
+    # The GFS v17 history stream (woof.hex.gfs_history): GFS's diag-table fields, units and time operations in a
+    # gfs-sfcf.<valid>.nc beside each history frame.  Off unless WOOF_HEX_GFS_HISTORY=1: None, nothing else runs.
+    from woof.hex import gfs_history as gfs_history_module
+    from woof.hex.physics_suites import suite_gfs_history as _suite_gfs_history
+    from woof.hex.physics_suites import suite_physics_order as _suite_physics_order
+    _suite_name = getattr(host.get("physics"), "suite", None)
+    gfs_stream = gfs_history_module.for_arwen(cp, n_cells=int(N_CELLS), suite_enabled=_suite_gfs_history(_suite_name))
+    gfs_frames = {}
+    gfs_receipts = {}
+    gfs_geometry = gfs_history_module.arwen_geometry(host["prepared"].mesh, stack["driver"], cp) if gfs_stream else None
+    # Its files are written by a writer process (gfs_history.GfsWriter) from the history frame's own host arrays; the
+    # capture worker only hands them over.  A run without the background capture writes them on that worker.
+    gfs_writer = (gfs_history_module.open_writer(gfs_stream, gfs_receipts, gfs_geometry, output_root)
+                  if async_capture else None)
     capture_finish_seconds = 0.0
     # F000's surface-layer diagnostics come from the first physics call
     # (woof.hex.f000_first_call): the frame is captured before step 1 and
@@ -4432,9 +4884,11 @@ def execute_forecast(
         if cycling is None:
             return
         backend_state = None
-        if cycling["jedi_background"] or step in cycling["checkpoint_steps"]:
+        wanted = cycling.get("background_steps")
+        background_here = cycling["jedi_background"] and (wanted is None or step in wanted)
+        if background_here or step in cycling["checkpoint_steps"]:
             backend_state = stack["backend"].restart_state()
-        if cycling["jedi_background"]:
+        if snapshot is not None and background_here:
             if "fields" not in init_fallback_cache:
                 init_fallback_cache["fields"] = _init_fallback_fields(
                     Path(cycling["init_path"])
@@ -4465,11 +4919,13 @@ def execute_forecast(
             else:
                 jedi_files[str(step)] = write_jedi_background(**background)
         if step in cycling["checkpoint_steps"]:
+            valid_time = checkpoint_time(schedule, step)
+            label = valid_time.replace(":", ".")
             payload = download_forecast_checkpoint(
                 stack,
                 step=step,
-                label=labels[step],
-                valid_time=schedule["valid_times"][step],
+                label=label,
+                valid_time=valid_time,
                 dynamics_tendencies=current_gf["value"],
                 **({} if adaptive_run is None else {"model_seconds": adaptive_run.seconds_at(step)}),
             )
@@ -4481,7 +4937,17 @@ def execute_forecast(
                 payload[IAU_WINDOW_KEY] = window_record(iau)
             if obs_forcing is not None:
                 payload["obs_nudging"] = obs_forcing.snapshot()
-            target = output_root / f"checkpoint.{labels[step]}.pkl"
+            if gfs_stream is not None:
+                # after this frame's take_frame and its resets, as the resumed run continues from them
+                payload[gfs_history_module.CHECKPOINT_KEY] = gfs_history_module.export_stream(gfs_stream)
+            if step not in capture_steps:
+                payload["uh_layers"] = uh_layers_module.checkpoint_words(uh_layers)
+            written = jedi_files.get(str(step))
+            if written is not None:
+                # The background file this run wrote at the checkpoint's instant: an analysis restart in correct
+                # mode inserts the analysis only where it differs from these words (cycling_v842.keep_unchanged).
+                payload["da_background"] = {"path": str(Path(written["path"]).resolve()), "sha256": written["sha256"]}
+            target = output_root / f"checkpoint.{label}.pkl"
             from woof.hex.checkpoint_io import write_checkpoint
             write_checkpoint(target, payload)
             checkpoint_files[str(step)] = {
@@ -4504,6 +4970,8 @@ def execute_forecast(
             snapshot['spacewx_fields'] = spacewx_frames.pop(step)
         if step in uh_frames:
             snapshot['arrays'].update(uh_frames.pop(step))
+        if step in lightning_frames:
+            snapshot['arrays'].update(lightning_frames.pop(step))
         time_ledger.emit("forecast.output.capture.finish", "begin", attrs={"step": step})
         if step == 0:
             if "f000_completed_surface_diagnostics" not in snapshot["receipt"]:
@@ -4548,9 +5016,22 @@ def execute_forecast(
             "zgrid": history_zgrid if frame["zgrid"] else None,
             "zgrid_sha256": history_zgrid_sha256 if frame["zgrid"] else None,
         }
+        # The GFS stream's frame, from the frame as the history writes it (f000 completed by the first call).
+        if step in gfs_frames:
+            gfs_rows = gfs_frames.pop(step)
+            gfs_rows = gfs_rows.result() if hasattr(gfs_rows, "result") else gfs_rows
+            if gfs_writer is not None and gfs_stream.error is None:
+                gfs_writer.submit(gfs_history_module.frame_job(gfs_stream, output_root, labels[step], step,
+                                                               float(DT_SECONDS), gfs_rows, snapshot["arrays"],
+                                                               gfs_geometry))
+            else:
+                gfs_history_module.finish_frame(gfs_stream, gfs_receipts, output_root, labels[step], step,
+                                                float(DT_SECONDS), gfs_rows, snapshot["arrays"], gfs_geometry)
         mark = time.perf_counter()
         destination = output_root / f"cuda-history.{labels[step]}.nc"
         snapshot["valid_time"] = schedule["valid_times"][step]
+        # The run's start rides with every frame (config_start_time), so a frame read alone is titled from its run.
+        snapshot["start_time"] = schedule["start_time"]
         if windfarm_power is not None:
             # The frame's own turbine values, from the arrays this frame
             # writes, and the window the capture closed.
@@ -4599,10 +5080,13 @@ def execute_forecast(
                 # refl10cm provenance attribute
                 {"arrays": snapshot["arrays"] if async_capture else history_writer.private_arrays(snapshot["arrays"]),
                  "receipt": {"step": step},
+                 **({"scalar_names": snapshot["scalar_names"]} if "scalar_names" in snapshot else {}),
+                 **({"species_scheme": snapshot["species_scheme"]} if "species_scheme" in snapshot else {}),
                  **({"wind_fields": snapshot["wind_fields"], "wind_metadata": snapshot["wind_metadata"]}
                     if "wind_fields" in snapshot else {}),
                  **({"spacewx_fields": snapshot["spacewx_fields"]} if "spacewx_fields" in snapshot else {}),
                  "valid_time": snapshot["valid_time"],
+                 "start_time": snapshot["start_time"],
                  **frame_options},
                 static,
                 defer_fallback=async_capture,
@@ -4621,7 +5105,9 @@ def execute_forecast(
             jedi_files[str(step)] = write_jedi_background(**held_background.pop())
         write_seconds += time.perf_counter() - mark
         del snapshot
-        gc.collect()
+        from woof.hex import turbo_controls as _tc_gc
+        if not _tc_gc.fast_io_enabled():
+            gc.collect()
         capture_finish_seconds += time.perf_counter() - finish_started
         time_ledger.emit("forecast.output.capture.finish", "end", attrs={"step": step})
 
@@ -4675,6 +5161,11 @@ def execute_forecast(
                 int(host["prepared"].mesh.n_cells))
         if uh_layers is not None:
             uh_frames[step] = uh_layers_module.arwen_history_arrays(uh_layers)
+        if lightning is not None:
+            lightning_frames[step] = lightning.history_arrays()
+        if gfs_stream is not None and gfs_stream.error is None:
+            # the rows formed on the card, their one copy queued on the producer stream (no sync here)
+            gfs_frames[step] = gfs_history_module.take_frame(gfs_stream, float(step) * float(DT_SECONDS))
         if async_capture:
             def complete():
                 time_ledger.emit("forecast.output.capture.materialize", "begin", attrs={"step": step})
@@ -4711,6 +5202,13 @@ def execute_forecast(
     )
     if uh_layers is not None and start_step == 0:
         uh_layers_module.update_from_driver(uh_layers, stack["driver"])
+    if gfs_stream is not None:
+        gfs_history_module.update_from_backend(gfs_stream, stack["backend"], t_seconds=float(start_step) * float(DT_SECONDS),
+                                               dt_seconds=float(DT_SECONDS), seed=True)
+        if start_step > 0:
+            # A resumed run continues the checkpointed stream's buckets instead of starting them again at the
+            # resume (a checkpoint written before the stream was carried keeps the seed, and says so).
+            gfs_history_module.restore_stream(gfs_stream, gfs_history_restart)
     if 0 in capture_steps:
         capture(0)
     if fingerprints is not None:
@@ -4848,6 +5346,9 @@ def execute_forecast(
             mark = time.perf_counter()
             replay_before = (0 if graph_controller is None else
                              graph_controller.stats["replayed_subcycles"])
+            from woof.hex.turbo_controls import set_step_context as _turbo_set_step
+            _turbo_set_step(step, is_history=(step in capture_steps or step == steps))
+            lightning_due = lightning is not None and lightning.due(step)
             try:
                 result = proof.execute_composite_step(
                     driver=stack["driver"],
@@ -4862,7 +5363,8 @@ def execute_forecast(
                     # computes refl10cm inside its own microphysics call.
                     refl_10cm_due=(step in capture_steps or radar.due(step) or
                                    (nest_trigger is not None and nest_trigger.due(step)
-                                    and "refl10cm" in nest_trigger.needed_sources())),
+                                    and "refl10cm" in nest_trigger.needed_sources()) or
+                                   (lightning_due and lightning.needs_reflectivity)),
                     **({} if iau_forcing is None and nudging_forcing is None and obs_forcing is None
                        else {"held_forcing": (
                         lambda held, start, length, **context: [
@@ -4937,6 +5439,8 @@ def execute_forecast(
             current_gf["value"] = gf_dynamics_tendencies
             if balance is not None:
                 balance.sample(balance_view, float(step) * float(DT_SECONDS), cp)
+            if dfi_filter is not None:
+                dfi_filter.sample(step, stack["driver"].atmosphere)
             current_gf["radii"] = getattr(result.committed, "effective_radii", None)
             backend_receipt = dict(result.backend_receipt)
             surface_execution = proof.require_arwen_v2_surface_execution(
@@ -4945,6 +5449,13 @@ def execute_forecast(
             receipt_writer.submit(step, elapsed, result, surface_execution)
             if uh_layers is not None:
                 uh_layers_module.update_from_driver(uh_layers, stack["driver"])
+            if lightning_due:
+                lightning.update(step, stack["driver"], refl=(stack["backend"].peek_history_refl10cm()
+                                                              if lightning.needs_reflectivity else None))
+            if gfs_stream is not None:
+                gfs_history_module.update_from_backend(gfs_stream, stack["backend"],
+                                                       t_seconds=float(step) * float(DT_SECONDS),
+                                                       dt_seconds=float(DT_SECONDS))
             if nest_trigger is not None:
                 if nest_trigger.due(step):
                     from woof.hex.nest_look_dycore import look_arrays
@@ -4959,12 +5470,16 @@ def execute_forecast(
                         # capture is handed this step's reflectivity.
                         stack["backend"].take_history_refl10cm()
                 nest_trigger.poll()
+            if lightning_due and lightning.needs_reflectivity and step not in capture_steps and not radar.due(step):
+                # Formed only for the lightning: clear it so no later capture is handed this step's reflectivity.
+                stack["backend"].take_history_refl10cm()
             pending_health = (step, current_health, stack["driver"].atmosphere)
             if step == 1 and first_call is not None:
                 hand_f000_first_call(stack["backend"])
             # A capture re-prepares live diagnostics and consumes refl10cm. Drain
             # at that boundary so no successor changes any output byte or gate.
-            output_due = (step in capture_steps or radar.due(step) or
+            seal = cycling is not None and step in cycling["checkpoint_steps"]
+            output_due = (seal or step in capture_steps or radar.due(step) or
                           (fingerprints is not None and step % fingerprint_every == 0))
             if (output_due or step == steps) and not read_pending_health():
                 break
@@ -4974,6 +5489,8 @@ def execute_forecast(
                 fingerprint_seconds += time.perf_counter() - mark
             if radar.due(step) and step not in capture_steps:
                 radar.capture(step, stack, host, proof, static)
+            if seal and step not in capture_steps:
+                finish_cycling(step, None)
             if step in capture_steps:
                 try:
                     capture(step)
@@ -5018,6 +5535,11 @@ def execute_forecast(
     if held_f000:
         finish_capture(0, held_f000.pop(), cycling_done=True)
     loop_seconds = time.perf_counter() - loop_started
+    if dfi_filter is not None and refusal is None:
+        # The filter leg's end: the normalised sums and their rebuilt saved diagnostics (dfi-filtered.pkl).
+        dfi_filter.finish(stack["driver"], mesh=host["prepared"].mesh, scalar_names=host["scalar_names"])
+    if lightning is not None:
+        lightning.write_receipt(output_root / "lightning-receipt.json")
     if nest_trigger is not None:
         nest_trigger.poll(final=True)
         (output_root / "nest-trigger-receipt.json").write_text(
@@ -5107,6 +5629,14 @@ def execute_forecast(
                 time_ledger.emit("forecast.output.wait", "end")
             write_wait_seconds = time.perf_counter() - mark
             history_receipt = history.receipt()
+        if gfs_writer is not None:
+            time_ledger.emit("forecast.output.gfs.wait", "begin")
+            try:
+                gfs_writer_receipt = gfs_writer.close()
+            finally:
+                time_ledger.emit("forecast.output.gfs.wait", "end")
+            if history_receipt is not None:
+                history_receipt["gfs_writer"] = gfs_writer_receipt
         product_ready_receipt = None
         if product_ready is not None:
             mark = time.perf_counter()
@@ -5163,12 +5693,20 @@ def execute_forecast(
     recovery_block = (
         None if recovery_attachment is None else recovery_attachment.summary()
     )
+    if flood_routing is not None:
+        from woof.hex.flood_hex import finish as finish_flood_routing
+        finish_flood_routing(flood_routing)
     # Completion boundary only: TC CUDA events must never be harvested in
     # the per-step physics receipt, which would introduce synchronization.
     from woof.hex.tc_flux import final_receipt as tc_final_receipt
     tc_flux_receipt = (tc_final_receipt(stack["backend"], steps=executed_steps - start_step)
                        if retired_physics is None else None)
+    _su_f = getattr(stack.get("backend"), "_surface_updates", None)
+    _ocn_f = getattr(_su_f, "ocean", None) if _su_f is not None else None
+    if _ocn_f is not None and hasattr(_ocn_f, "log_final_books"):
+        _ocn_f.log_final_books()
     returned = {
+        **({} if dfi_filter is None else {"dfi_filter": dfi_filter.receipt()}),
         **({"tc_climate": tc_receipt} if tc_receipt is not None else {}),
         **({"tc_flux": tc_flux_receipt} if tc_flux_receipt is not None else {}),
         **({} if les_block is None else {"les": les_block}),
@@ -5330,6 +5868,7 @@ def execute_forecast(
         },
         "physical_gates": physical_gates,
         "step_health": health,
+        "dry_mass": dry_mass_summary(health),
         "late_health_pipeline": {**rollback.receipt(), "default_on": True,
                                  "rollback_armed": bool(stop_on_refusal),
                                  "snapshot_seconds": snapshot_seconds,
@@ -5339,6 +5878,7 @@ def execute_forecast(
         "physics_cadence": _physics_cadence_proof(
             host.get("pbl_cadence"), step_receipts, executed_steps - start_step,
             (host.get("pbl") or {}).get("scheme", "ysu"),
+            physics_order=_suite_physics_order(getattr(host.get("physics"), "suite", None)),
         ),
         "physics_rollback": {
             "armed": bool(stop_on_refusal),
@@ -5361,6 +5901,7 @@ def execute_forecast(
         "snapshot_files": snapshot_files,
         **({} if windfarm_power is None else {"windfarm_files": windfarm_files}),
         **({} if solar_sites is None else {"solar_files": dict(solar_sites.files)}),
+        **({} if flood_routing is None else {"flood_routing": flood_routing.receipt()}),
         "refusal": refusal,
         "steps_requested": int(schedule["steps"]),
         "steps_executed": executed_steps,
@@ -5383,8 +5924,8 @@ def execute_forecast(
         ),
         "gf_deviation": {
             "mpas_dynamics_tendencies_computed": True,
-            "fa35_public_api_accepts_them": False,
-            "fa35_rthften_rqvften": "zero",
+            "column_seam_receives_them": True,
+            "rates": "the previous step's rthdynten and rqvdynten (woof.hex.moisture_forcing_v841)",
             "native_gf_parity_claim": False,
         },
         "full_physics_cuda_executed": True,
@@ -5527,7 +6068,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--horiz-mixing",
-        choices=("2d_smagorinsky", "off"),
+        choices=("2d_smagorinsky", "2d_fixed", "off"),
         default="2d_smagorinsky",
         help=(
             "horizontal mixing lane; the default is native's Registry "
@@ -5737,6 +6278,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--background-hours",
+        default=None,
+        metavar="H[,H...]",
+        help=(
+            "write the background state file only at these forecast hours (history frames), not at every frame. "
+            "One background is 1.1 GB at 60 km: a 72 h run that needs the state at one hour wrote 25 of them"
+        ),
+    )
+    parser.add_argument(
         "--jedi-soil-levels",
         type=int,
         default=9,
@@ -5751,12 +6301,16 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--checkpoint-hours",
         default="",
         help=(
-            "comma-separated forecast hours (each a history frame) at which "
+            "comma-separated forecast hours (between frames is experimental) at which "
             "to write checkpoint.<valid>.pkl: the full hex restart state "
             "(dycore state and saved diagnostics, physics backend payload, "
             "GF advective-forcing carrier) a --restart-from run resumes from"
         ),
     )
+    parser.add_argument(
+        "--restart-other-build", action=other_build.Allow,
+        help="go on from a column-route checkpoint that another woof build wrote (off by default; not in exact "
+             "mode); results may differ from an uninterrupted run")
     parser.add_argument(
         "--restart-from",
         type=Path,
@@ -5851,6 +6405,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="an analysis on this mesh (hex init format, e.g. from woof.hex.analysis_remap), one per "
              "gfdda_interval_m from the start; repeat in any order")
     parser.add_argument(
+        "--nudging-surface-analysis", type=Path, action="append", default=None, metavar="SFC",
+        help="surface analysis on this mesh for grid_sfdda = 1 (woof.hex.sfdda), MPAS suite route; repeat")
+    parser.add_argument(
         "--obs-nudging", type=Path, default=None, metavar="CONFIG",
         help="WRF observation nudging (obs_nudge_opt=1, woof.hex.obs_nudging): a TOML [fdda] (or [run]) table or a "
              "WRF namelist.input &fdda group; off by default")
@@ -5883,7 +6440,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         os.environ["WOOF_MCICA_SEED_MODE"] = args.mcica_seed_mode
     if args.obs_nudging_input is not None and args.obs_nudging is None:
         parser.error("--obs-nudging-input names the observation file of --obs-nudging; give the configuration too")
-    if (args.nudging is None) != (not args.nudging_analysis):
+    if (args.nudging is None) != (not (args.nudging_analysis or args.nudging_surface_analysis)):
         parser.error("--nudging and --nudging-analysis go together: a nudging configuration reads its "
                      "analyses, and an analysis without a configuration would never be read")
     has_increment = args.iau_analysis is not None or args.iau_increment is not None
@@ -5960,6 +6517,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         )
     except ValueError:
         parser.error("--checkpoint-hours must be comma-separated numbers")
+    try:
+        args.background_hours = tuple(
+            float(piece) for piece in str(args.background_hours or "").split(",") if piece.strip()
+        )
+    except ValueError:
+        parser.error("--background-hours must be comma-separated numbers")
     if args.da_analysis is not None and args.restart_from is None:
         parser.error(
             "--da-analysis is a DA-cycling RESTART: it replaces the dycore "
@@ -6178,8 +6741,23 @@ def _backend_builder(host: Mapping[str, Any], checkout: Path):
 
     from woof.hex.physics_backend_admission import DEFAULT_BACKEND, resolve_backend
 
+    from woof.hex import arwen_gfs_drag, arwen_ngw
+
     row = resolve_backend(str(host.get("physics_backend", DEFAULT_BACKEND)))
+    ngw = arwen_ngw.host_request(host)
+    gfs_drag = arwen_gfs_drag.host_request(host)
     if row.name == DEFAULT_BACKEND:
+        if gfs_drag.enabled:
+            raise ConfigurationRefusal(
+                arwen_gfs_drag.SCHEME_KEY, True,
+                f"the frozen backend row {DEFAULT_BACKEND} carries no GFS v17 drag binding",
+                "a WOOF-ArWen-route physics suite such as --physics-suite tempo_edmf")
+        if ngw.enabled:
+            # The frozen row's phase one composes hex's own YSU drag; the opt-in drag is wired on the suite rows.
+            raise ConfigurationRefusal(
+                arwen_ngw.SCHEME_KEY, True,
+                f"the frozen backend row {DEFAULT_BACKEND} carries no non-orographic drag binding",
+                "a WOOF-ArWen-route physics suite such as --physics-suite tempo_edmf")
         return None
 
     def build(*, physics_mesh: Any, **kwargs: Any):
@@ -6187,11 +6765,18 @@ def _backend_builder(host: Mapping[str, Any], checkout: Path):
         good = np.isfinite(area) & (area > 0.0)
         if not np.all(good):
             area = np.where(good, area, float(np.mean(area[good])))
-        return row.build_column_backend(
+        backend = row.build_column_backend(
             cell_area_m2=area,
             seam_options=dict(host.get("seam_options") or {}),
             **kwargs,
         )
+        if ngw.enabled:
+            receipt = arwen_ngw.attach(backend, host)
+            print(json.dumps({"ngw": receipt}), flush=True)
+        if gfs_drag.enabled:
+            receipt = arwen_gfs_drag.attach(backend, host, mesh_file=Path(host["grid_path"]), cell_area_m2=area)
+            print(json.dumps({"gfs_v17_drag": receipt}), flush=True)
+        return backend
 
     # A row that seals its own constructor (a suite row: its soil column and
     # drag statistics are not the frozen mapping's) hands the stack build
@@ -6407,7 +6992,7 @@ def stamp_timestep_evidence(path: Path, decision: Mapping[str, Any]) -> dict[str
 
     from netCDF4 import Dataset
 
-    with Dataset(str(path), "a") as dataset:
+    with NETCDF, Dataset(str(path), "a") as dataset:
         dataset.setncattr("timestep_evidence", str(decision["timestep_evidence"]))
         dataset.setncattr(
             "timestep_evidence_reason", str(decision["timestep_evidence_reason"])
@@ -6501,6 +7086,14 @@ def _main(args: argparse.Namespace, decision: Mapping[str, Any] | None) -> int:
         "static": Path(args.static).expanduser().absolute(),
         "init": Path(args.init).expanduser().absolute(),
     }
+    # gfs_v17 (physics_order "gfs_v17_group"): the start door's companion file beside the forecast init is the GFS
+    # host's start (woof.core.gfs_v17_host); no other suite has one, so nothing else sees this.
+    _gfs_v17_start = Path(str(paths["init"]) + ".gfs_v17.nc")
+    if _gfs_v17_start.exists():
+        from woof.core import gfs_v17_host as _gfs_v17_host
+        from woof.hex import turbo_controls as _tc_lift
+        _tc_lift.lift_engine_fwd_speed_shape_list()
+        _gfs_v17_host.register_start_file(_gfs_v17_start)
     # The learned correction (woof.hex.ad.learned_correction) is installed on the external-tendency slot only when
     # WOOF_HEX_LEARNED_CORRECTION names a checkpoint. Unset (the default): nothing is imported or installed.
     if os.environ.get("WOOF_HEX_LEARNED_CORRECTION"):
@@ -6609,6 +7202,7 @@ def _main(args: argparse.Namespace, decision: Mapping[str, Any] | None) -> int:
         except ValueError as error:
             raise ConfigurationRefusal("adaptive_timestep", args.adaptive_timestep, str(error),
                                        "--adaptive-timestep off") from None
+    host.setdefault("physics", physics)
     from woof.hex.stochastic import resolve_options
     if getattr(args, "wind_farms", None) is not None:
         host["wind_farms"] = args.wind_farms
@@ -6817,6 +7411,7 @@ def _main(args: argparse.Namespace, decision: Mapping[str, Any] | None) -> int:
         nudging=(None if args.nudging is None else {
             "config": Path(args.nudging).resolve(strict=True),
             "analyses": [Path(path).resolve(strict=True) for path in (args.nudging_analysis or ())],
+            "surface_analyses": [Path(path).resolve(strict=True) for path in (args.nudging_surface_analysis or ())],
             "start_time": host["start_time_text"]}),
         obs_nudging=obs_nudging,
         balance_series=bool(args.balance_series),
@@ -6844,6 +7439,8 @@ def _main(args: argparse.Namespace, decision: Mapping[str, Any] | None) -> int:
         ),
         "arwen_git": {"before": arwen_git_before, "after": arwen_git_after},
         "arwen_checkout_unchanged": True,
+        # Both builds and the differing files of every --restart-other-build resume in this state's past.
+        **({"restart_other_builds": other_build.history()} if other_build.history() else {}),
         # Which host-preparation results this run computed and which it was
         # served (woof.hex.prep_cache), with each call's key, so a reader can
         # tell a cold run from a warm one and find the stored arrays.

@@ -24,6 +24,11 @@ balanced, so the gravity wave is Skamarock & Klemp's perturbation at rest):
   through the whole depth, interface included.
 * ``bubble``: a 3 K warm bubble (6 km x 1.5 km at 2 km) in a neutral layer,
   rising through the interface.
+* ``humid_bubble``: the bubble in a humid layer (qv 10 g/kg at the ground,
+  2.5 km scale height, 4 g/kg more inside the bubble) on the MOIST dycore
+  (``config_moist_physics`` on all three runs, no column physics): the
+  bubble carries qv up through the interface and the coefficients are
+  moist on both sides of it.
 * ``moist_bubble``: refused on hex (see :data:`MOIST_REFUSAL`).
 
 Metrics, as D3/D4: the child against all-fine on its interior cells; the
@@ -70,6 +75,15 @@ class Case:
     sounding: object          # theta(z)
     thp: object               # theta'(x, y, z) on the planet (x, y, z) unit sphere * R
     seconds: float
+    #: The moist dycore's water vapour: ``qv_profile(z)`` the horizontally
+    #: uniform part the moist hydrostatic background is built on,
+    #: ``qv_anomaly(xyz, z)`` added to it.  ``None``: a dry case.
+    qv_profile: object = None
+    qv_anomaly: object = None
+
+    @property
+    def moist(self) -> bool:
+        return self.qv_profile is not None
 
 
 def _cases():
@@ -90,10 +104,18 @@ def _cases():
     def wave(xyz, z):
         return 0.5 * np.sin(np.pi * z / GEOMETRY["ztop"]) / (1.0 + (arc(xyz) / 5000.0) ** 2)
 
+    def humid(z):
+        return 0.010 * np.exp(-np.asarray(z) / 2500.0)
+
+    def humid_anomaly(xyz, z):
+        return 0.004 / 3.0 * bubble(xyz, z)
+
     return {
         "rest": Case("rest", stable, lambda xyz, z: 0.0 * z, 1800.0),
         "gravity_wave": Case("gravity_wave", stable, wave, 1200.0),
         "bubble": Case("bubble", neutral, bubble, 720.0),
+        "humid_bubble": Case("humid_bubble", neutral, bubble, 720.0,
+                             qv_profile=humid, qv_anomaly=humid_anomaly),
     }
 
 
@@ -219,7 +241,13 @@ class HostCase:
 def host_case(mesh, positions64, case: Case, *, regional: bool = False) -> HostCase:
     """The case on ``mesh``, full depth, flat terrain, hydrostatic in the
     discrete sense the dycore holds at rest (theta(z) at layer midpoints,
-    Exner integrated with MPAS's own layer-to-layer hydrostatic relation)."""
+    Exner integrated with MPAS's own layer-to-layer hydrostatic relation).
+
+    A moist case (``case.moist``): the sounding is theta_m, the background
+    Exner is integrated with the moist hydrostatic relation
+    ``dpi/dz = -g (1 + qv) / (cp theta_m)`` (MPAS's EOS ``p = rho_d Rd theta_m
+    pi`` under ``dp/dz = -g rho_d (1 + qv)``), and the dry reference state is
+    the dry sounding's, as the moist dycore's ``dpdz`` expects."""
     from woof.hex.driver import DryReferenceState, DrySavedDiagnostics, TerrainMetrics
     from woof.hex.dynamics_v841 import V841ReferenceWindProfiles
     from woof.hex.state import PrognosticState
@@ -249,8 +277,18 @@ def host_case(mesh, positions64, case: Case, *, regional: bool = False) -> HostC
     xyz = np.stack([positions64[k] for k in ("xCell", "yCell", "zCell")], axis=1)
     thp = case.thp(xyz[None, :, :], zmid)
     theta = theta_b + thp
-    # Hold pressure at the base value (the perturbation is in density).
-    rho_phys = p_b / (RD * theta * pi_b)
+    scalars = np.zeros((1, nz, nc))
+    pi_hold, p_hold = pi_b, p_b
+    if case.moist:
+        qf = case.qv_profile(zf)
+        moist_rate = G * (1.0 + qf) / (CP * th)
+        pim = 1.0 - np.concatenate([[0.0], np.cumsum(
+            0.5 * (moist_rate[1:] + moist_rate[:-1]) * np.diff(zf))])
+        pi_hold = np.interp(zmid, zf, pim)
+        p_hold = P0 * pi_hold ** (CP / RD)
+        scalars[0] = case.qv_profile(zmid) + case.qv_anomaly(xyz[None, :, :], zmid)
+    # Hold pressure at the background value (the perturbation is in density).
+    rho_phys = p_hold / (RD * theta * pi_hold)
     rho = rho_phys / zz
     rtheta = rho * theta
     exner = (zz * RD * rtheta / P0) ** (RD / CV)
@@ -258,7 +296,7 @@ def host_case(mesh, positions64, case: Case, *, regional: bool = False) -> HostC
     ref = DryReferenceState(rho_base=rho_base, rho_theta_base=rtheta_base,
                             pressure_base=p_b, exner_base=pi_b)
     state = PrognosticState(rho=rho, rho_theta=rtheta, rho_u=np.zeros((nz, ne)),
-                            rho_w=np.zeros((nz + 1, nc)), scalars=np.zeros((1, nz, nc)),
+                            rho_w=np.zeros((nz + 1, nc)), scalars=scalars,
                             time_seconds=0.0)
     saved = DrySavedDiagnostics(theta_m=theta, exner=exner, density_perturbation=rho - rho_base,
                                 rho_theta_perturbation=rtheta - rtheta_base,
@@ -295,11 +333,12 @@ def _spacing(mesh) -> float:
     return float(np.mean(np.asarray(mesh.arrays["dcEdge"], np.float64)))
 
 
-def global_driver(h: HostCase, dt: float, *, kernel_cache=None):
+def global_driver(h: HostCase, dt: float, *, kernel_cache=None, moist: bool = False):
     from woof.hex.cuda_backend import KernelCache
     from woof.hex.cuda_driver import CudaDryDycoreDriver
     return CudaDryDycoreDriver.from_host(
-        h.mesh, h.state, h.vertical, h.reference, dycore_config(dt, len_disp=_spacing(h.mesh)),
+        h.mesh, h.state, h.vertical, h.reference,
+        dycore_config(dt, len_disp=_spacing(h.mesh), config_moist_physics=moist),
         saved_diagnostics=h.saved, terrain_metrics=h.terrain,
         reference_wind_profiles=h.wind,
         kernel_cache=KernelCache() if kernel_cache is None else kernel_cache)
@@ -333,7 +372,8 @@ def build(case_name: str, *, band_overrides: dict | None = None):
                        relax_levels=g["relax_levels"])
     band_values.update(band_overrides or {})
     band = HexPartialNestBand(**band_values)
-    parent = global_driver(hp, g["parent_dt"])
+    moist = case.moist
+    parent = global_driver(hp, g["parent_dt"], moist=moist)
     child_dt = g["parent_dt"] / g["ratio"]
     edge_xyz = np.stack([cpos[n] for n in ("xEdge", "yEdge", "zEdge")], axis=1)
     cbuild = ChildBuild(
@@ -341,16 +381,17 @@ def build(case_name: str, *, band_overrides: dict | None = None):
         state=truncate(hc.state, nlev, k), vertical=truncate(hc.vertical, nlev, k),
         reference=truncate(hc.reference, nlev, k), saved=truncate(hc.saved, nlev, k),
         terrain=truncate(hc.terrain, nlev, k),
-        wind=truncate(hc.wind, nlev, k), config=dycore_config(child_dt, len_disp=_spacing(cmesh), config_apply_lbcs=True),
+        wind=truncate(hc.wind, nlev, k), config=dycore_config(child_dt, len_disp=_spacing(cmesh), config_apply_lbcs=True,
+                             config_moist_physics=moist),
         start_time=datetime(2000, 6, 21, 18, 0, 0))
     nest = PartialNestHex(parent, pmesh, _geometry(pmesh, ppos), cbuild, band)
 
     def parent_only():
-        return global_driver(host_case(pmesh, ppos, case), g["parent_dt"])
+        return global_driver(host_case(pmesh, ppos, case), g["parent_dt"], moist=moist)
 
     def allfine():
         fmesh, fpos = load_mesh(paths["fine"])
-        return global_driver(host_case(fmesh, fpos, case), child_dt), fmesh, fpos
+        return global_driver(host_case(fmesh, fpos, case), child_dt, moist=moist), fmesh, fpos
 
     aux = dict(child_mesh=cmesh, child_pos=cpos, parent_mesh=pmesh, parent_pos=ppos,
                fine_path=paths["fine"])
@@ -506,10 +547,13 @@ def run_case(case_name: str, *, seconds: float | None = None, band_overrides=Non
     fields_fine = {"w": _host(f.saved.vertical_velocity)[:k],
                    "theta_p": theta_perturbation(f)[:k],
                    "u": _host(f.saved.normal_velocity)[:k]}
+    if case.moist:
+        fields_child["qv"] = _host(c.state.scalars[0])[:k]
+        fields_fine["qv"] = _host(f.state.scalars[0])[:k]
     fields_parent = {"w": _host(pdriver.atmosphere.saved.vertical_velocity)[:k],
                      "theta_p": theta_perturbation(pdriver.atmosphere)[:k]}
     fine_vs, block_vs, parent_vs = {}, {}, {}
-    for name in ("w", "theta_p", "u"):
+    for name in fields_child:
         if name == "u":
             ch, fi = fields_child[name][:, edges_in], fields_fine[name][:, edge_map[edges_in]]
         else:
@@ -518,7 +562,7 @@ def run_case(case_name: str, *, seconds: float | None = None, band_overrides=Non
         if name in ("w", "theta_p"):
             out[f"child_vs_allfine_{name}_rmse_by_level"] = [
                 float(v) for v in np.sqrt(np.mean((ch - fi) ** 2, axis=1))]
-        if name == "u":
+        if name in ("u", "qv"):
             continue
         # Parent-cell means over the cells the child's interior covers
         # wholly: the child's, all-fine's (the same overlaps on the same

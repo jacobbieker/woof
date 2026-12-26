@@ -112,7 +112,7 @@ class FakeDycoreSources:
 
 
 def test_a_w_only_look_reads_the_dycore_and_never_asks_the_microphysics_for_reflectivity():
-    """run_9948508bd7cfdee3 (2026-10-29): 'wmax >= -1000' was refused after the box was rented."""
+    """the recorded run (2026-10-29): 'wmax >= -1000' was refused after the box was rented."""
     trigger = SourcesTrigger(["w"])
     look = look_mod.NestLook(trigger, np, owned_cells=5, dycore_sources=FakeDycoreSources())
     look.begin(2)
@@ -145,6 +145,10 @@ def test_arm_without_a_table_is_none_and_multi_rank_is_refused(monkeypatch, tmp_
     with pytest.raises(nest_triggers.NestTriggerRefusal, match="one card"):
         look_mod.arm(args, None, mesh=None, owned_cells=1, start="2025-05-19_12:00:00", steps=1, dt=90.0,
                      out=tmp_path, cp=np, ported_framework=True, multi_rank=True)
+    # a resumed run: the checkpoint holds no firings
+    with pytest.raises(nest_triggers.NestTriggerRefusal, match="cannot resume from a checkpoint"):
+        look_mod.arm(args, None, mesh=None, owned_cells=1, start="2025-05-19_12:00:00", steps=1, dt=90.0,
+                     out=tmp_path, cp=np, ported_framework=True, multi_rank=False, resumed=True)
 
 
 def test_start_record_is_one_writer_for_both_routes(tmp_path):

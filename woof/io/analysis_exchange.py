@@ -278,19 +278,23 @@ def _file_physics(metadata, *, bl_mynn_tkeadvect: bool, wif_input_opt: int):
 
     from woof.ingest.wrfinput import _integral_attribute
 
+    from woof.config import RunConfig
+
     attributes = metadata.global_attributes
     boundary_layer = _integral_attribute(attributes.get("BL_PBL_PHYSICS"))
+    # The trajectory axis is geometry too: the reader pins num_traj_stag to
+    # the run's num_traj, so it is taken from the file (the namelist
+    # default where the file has no such axis).
+    num_traj = metadata.dimensions.get(
+        "num_traj_stag", RunConfig.__dataclass_fields__["num_traj"].default)
     return SimpleNamespace(
         moist=True,
         mp_physics=int(metadata.mp_physics),
         sf_surface_physics=int(metadata.sf_surface_physics),
         bl_pbl_physics=boundary_layer,
-        # read_wrfinput pins the trajectory axis to cfg.num_traj; the file's
-        # own extent is the one it can agree with (RunConfig's default when
-        # the file carries no trajectory axis).
-        num_traj=int(metadata.dimensions.get("num_traj_stag", 1000)),
         bl_mynn_tkeadvect=bool(bl_mynn_tkeadvect),
-        wif_input_opt=int(wif_input_opt))
+        wif_input_opt=int(wif_input_opt),
+        num_traj=int(num_traj))
 
 
 def round_trip(path, target, *, bl_mynn_tkeadvect: bool = False,
@@ -321,7 +325,7 @@ def round_trip(path, target, *, bl_mynn_tkeadvect: bool = False,
         require_complete=False)
     receipt = write_back(restored, target)
     receipt["forecast_start_missing"] = missing_required_wrfinput(
-        restored.raw, cfg)
+        restored.raw, cfg, attrs=metadata.global_attributes)
     return receipt
 
 

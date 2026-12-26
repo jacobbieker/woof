@@ -89,7 +89,7 @@ def gwd_fields(gwd_opt: int, gwdo_version: str = "wrf_480"
                ) -> tuple[str, ...]:
     """Every static field ``gwd_opt`` reads under ``gwdo_version``."""
     names = tuple(GWD_FIELDS.get(int(gwd_opt), ()))
-    if int(gwd_opt) == 1 and gwdo_version == "wrf_480":
+    if int(gwd_opt) == 1 and gwdo_version != "wrf_471":
         names += GWDO_480_EXTRA_FIELDS
     return names
 
@@ -107,9 +107,10 @@ def elvmax_missing_note(missing) -> str:
     if "ELVMAX" not in missing:
         return ""
     return ("; ELVMAX (the maximum sub-grid terrain height) is read by WRF "
-            "v4.8.0's gwd_opt = 1 only, and without it that scheme turns "
-            "the drag off on every column (ELVMAX <= 50 m), so the run is "
-            "refused rather than run drag-free.  It comes from the static "
+            "v4.8.0's and v4.8.1's gwd_opt = 1 only: without it 4.8.0 turns "
+            "the drag off on every column (ELVMAX <= 50 m) and 4.8.1 sets "
+            "its blocking levels from zero heights, so the run is "
+            "refused.  It comes from the static "
             "ELVMAX producer, not a GEOGRID.TBL dataset; gwdo_version = "
             "'wrf_471' runs the WRF v4.7.1 scheme, which does not read it")
 
@@ -141,7 +142,7 @@ def with_terrain_drag_statics(selection, cfg):
                   if name not in GWDO_480_EXTRA_FIELDS)
     from .lake import with_lake_statics
     selected = selection.with_orographic(names) if names else selection
-    if int(getattr(cfg, "gwd_opt", 0) or 0) == 1 and gwdo_version_of(cfg) == "wrf_480":
+    if int(getattr(cfg, "gwd_opt", 0) or 0) == 1 and gwdo_version_of(cfg) != "wrf_471":
         from dataclasses import replace
         selected = replace(selected, gwdo_480=True)
     return with_lake_statics(selected, cfg)
@@ -276,12 +277,15 @@ def _refuse_missing(names, geog_root, tokens) -> None:
     if missing:
         listing = ", ".join(f"{name} ({path})"
                             for name, path in missing.items())
+        from woof.run_geography import command_for_paths
+        command = command_for_paths(geog_root, missing.values())
         raise FileNotFoundError(
             f"the WPS_GEOG tree at {geog_root} lacks the orographic "
-            f"dataset(s) the terrain-drag options read: {listing}.  They are "
-            "NCAR's WPS_GEOG downloads varsso_10m, orogwd_10m and "
-            "orogwd3_10m (www2.mmm.ucar.edu/wrf/users/download/"
-            "get_sources_wps_geog.html); unpack them under the GEOG root.")
+            f"dataset(s) the terrain-drag options read: {listing}.  "
+            + (f"Run: {command}" if command else
+               "They are NCAR's WPS_GEOG downloads varsso_10m, orogwd_10m and "
+               "orogwd3_10m (www2.mmm.ucar.edu/wrf/users/download/"
+               "get_sources_wps_geog.html); unpack them under the GEOG root."))
 
 
 def build_orographic_fields(grid, geog_root, names, *, landuse_path,

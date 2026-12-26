@@ -15,20 +15,21 @@ engine is and is not is in [GUIDE.md](GUIDE.md); every current limit is in [LIMI
 |---|---|---|
 | NVIDIA Blackwell, compute capability 12.0 (GeForce RTX 50 series, RTX PRO Blackwell) | run; the strict-numerics proofs were measured on this family | run. The 12 km example has run on a 32 GB RTX 5090; the 3 km and 120 km examples on a 96 GB RTX PRO 6000 Blackwell |
 | NVIDIA Ada (compute capability 8.9: RTX 40 series, L4, L40S, RTX 6000 Ada) and Ampere 8.6 (RTX 30 series, RTX A6000) | run; this release's numerical contract was measured again on 8.6 and 8.9 (README, *Requirements*) | stop before any download and say why. Run on a real RTX 4090: the command names the cards that run the row and exits 2 |
-| NVIDIA A100 (8.0), H100 and H200 (9.0), Turing (7.5) | run; the receipt says the card is not anchored | stop before any download and say why (checked with a stand-in for an H100, not on a real one) |
+| NVIDIA H100 and H200 (9.0) | run; the receipt says the card is not anchored | run on the 3 km storm box (`--row hrrrv5-q3.96.38278.n40.60w91.30`), experimental, from a plan recorded on such a card, with the 9.0 images (a separate pinned download the command fetches); proven on one 140 GB card (`adjoint-test`, `tangent` and `sensitivity` up to 15 steps, `param-grad` up to 2). A card with less memory than that run held (up to 141,818 MiB: an 80 GB H100) is refused before the window starts; every other row stops before any download and says why ([hrrrv5-reference.md](hrrrv5-reference.md), the Hopper row) |
+| NVIDIA A100 (8.0), Turing (7.5) | run; the receipt says the card is not anchored | stop before any download and say why |
 | AMD | experimental, opt-in (`--backend amd`) | not available |
 
-Why only one family runs the adjoint: the derivative images and the example recordings are compiled for compute
-capability 12.0. A recording replays only on the card family it was recorded on, and part of the kernel set carries
-code for that family alone. Building them for other families is planned work; nothing in this release has run an
-adjoint command on another family.
+Why Blackwell runs every row and Hopper one: the derivative images and the example recordings are compiled for
+compute capability 12.0, and a recording replays only on the card family it was recorded on. For 9.0 the release
+carries a second set of images for the 3 km storm box only (`ad-arch-sm90-images-v1.tar.gz`), run there from a plan
+recorded on that card; no other family has images.
 
 What else to bring:
 
 | example | card memory free | host memory | download (once) | first command |
 |---|---|---|---|---|
 | 12 km cut of the storm box (2,890 cells, 15 steps of 60 s) | 28,700 MiB | 47,104 MiB (the README command peaked at 41,190 to 44,109 MiB on 0.6.0's release builds and at 40,990 MiB on a pre-release build of 0.6.1; the 8-direction check at 46,681 MiB on a 0.6.0 build) | 1.20 GB (3.4 GB unpacked in the cache) | 320 to 645 s on 0.6.0's wheels, 418 to 708 s on builds of 0.6.1, 769 s on 0.6.2's with the host shared (5 to 13 minutes) |
-| 120 km global (40,962 cells, 3 steps of 720 s) | 73,156 MiB (80,000 MiB for the full-physics row) | 81,920 MiB (110,592 MiB for the full-physics row) | about 2.4 GB | 271.9 to 307 s for its 1-step `adjoint-test` (about 4.5 to 5 minutes) |
+| 120 km global (40,962 cells, 3 steps of 720 s) | 73,156 MiB (80,000 MiB for the full-physics row) | 110,592 MiB (the same for the full-physics row) | about 2.4 GB | 271.9 to 307 s for its 1-step `adjoint-test` (about 4.5 to 5 minutes) |
 | 3 km storm box (38,278 cells, 59 steps of 15 s) | 96,600 MiB | 258,057 MiB for a first `sensitivity` (it runs the answer check), 249,661 MiB later. `adjoint-test` on this row keeps every step boundary, so its need follows the host: at least 102,948 MiB available (on a smaller host than the runner's default suits, more of its store goes to the run folder), and it held 254,885 to 262,306 MiB on 512 GiB hosts, and 420,360 MiB on the run that read PASS at the row's five step sizes | about 2.7 GB | about 12 minutes for `sensitivity` |
 
 Each command checks, before it downloads the example, first what only you can change (the card's family and

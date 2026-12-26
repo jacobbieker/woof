@@ -18,8 +18,11 @@ STATE_PREFIX = "ocean_"
 
 def mode():
     value = os.environ.get(ENV, "prescribed")
-    if value not in ("prognostic", "prescribed", "pwp"):
-        raise ValueError(f"{ENV} must be prognostic, prescribed or pwp, got {value!r}")
+    if value == "mpas-ocean":
+        raise ValueError("--ocean-mode mpas-ocean runs on the MPAS physics route only (the hex atmosphere's OML "
+                         "slot); this route has no seat for it")
+    if value not in ("prognostic", "prescribed", "pwp", "coupled"):
+        raise ValueError(f"{ENV} must be prognostic, prescribed, pwp or coupled, got {value!r}")
     return value
 
 

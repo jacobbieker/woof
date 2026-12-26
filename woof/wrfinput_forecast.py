@@ -409,14 +409,50 @@ def wrfinput_urban_columns(run) -> dict[int, int] | None:
     return counts or None
 
 
+def admit_wrf_forecast(run, exp):
+    """The forecast stage's tile admission, asked before this door prepares.
+
+    real.exe's boundary file runs as water vapour alone; --edge-hold reads the
+    hydrometeor tables the file declares (:func:`read_wrfbdy`).
+    """
+    from woof.prepared_domain_tree_forecast import admit_tiles_before_preparing
+    species = ()
+    if getattr(run, 'edge_hold', None) is not None:
+        from woof import netcdf_bridge
+        from woof.boundary_fields import BOUNDARY_HYDROMETEOR_MASSES
+        from woof.ingest.wrfinput import _linear_export_fields, active_moisture_map
+        from woof.wrf_direct import WRFBDY_HYDROMETEOR_ATTRIBUTE as attribute
+        with netcdf_bridge.open_dataset(run.wrfbdy_path) as dataset:
+            statement = (dataset.getncattr(attribute)
+                         if attribute in dataset.ncattrs() else '')
+        carried = _linear_export_fields(statement, {
+            state: wrf for wrf, state in active_moisture_map(exp.root.run).items()})
+        species = tuple(name for name in BOUNDARY_HYDROMETEOR_MASSES if name in carried)
+    admit_tiles_before_preparing(
+        exp, door='wrfinput', initialization_type=WrfInitialization,
+        boundary_interval_seconds=run.coverage.forcing_interval_seconds,
+        forcing_intervals=len(run.coverage.times), boundary_species=species,
+        urban_columns=wrfinput_urban_columns(run))
+
+
 def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
-                    soil_source=None, boundary_pair_file=None) -> WrfTreeInputs:
+                    soil_source=None, boundary_pair_file=None,
+                    admit_forecast=None, snow_da=None, resume=None) -> WrfTreeInputs:
     """Validate the complete CPU handoff and bind the exact input bytes.
+
+    ``admit_forecast(run, exp)`` is the forecast door's own question about
+    memory, asked of the resolved experiment before anything is read.
 
     ``boundary_pair_file`` (the analysis door's IAU start) is the WRF-form state the boundary's
     first record is the coupling of, when it is not the run's wrfinput: the analysis the IAU
     window forces the background toward.  It is read, held to the first record by the same
-    pair check, and bound into the input hashes like every other input file."""
+    pair check, and bound into the input hashes like every other input file.
+
+    ``snow_da="oi"`` (``--snow-da``, off by default) analyses SYNOP snow depth onto each
+    domain's SNOW/SNOWH as read (:func:`woof.ingest.snow_depth_da.wrf_door`); the analysed
+    planes and their receipt are kept beside the import receipt and bound into it, and
+    ``resume`` (the ``--restart`` checkpoint) reuses the planes of the run that wrote it, found
+    above the checkpoint: a resume prepares into a new ``segment-NNN`` of the output."""
     import re
     import tomllib
     from woof.config import ConfigurationRefused, soil_layer_count
@@ -440,6 +476,8 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
     exp = build_experiment(tomllib.loads(config), source=str(run.namelist_input))
     if config_declares_follow_source(exp):
         raise ConfigurationRefused('moving nests require terrain and land-surface coverage for their future positions; this WRF directory contains only the initial footprints. Supply a prepared statics corridor through native preparation')
+    if admit_forecast is not None:
+        admit_forecast(run, exp)
     grids = tuple(grids_from_projection_config(exp))
     warm = getattr(run, 'restart_paths', None) is not None
     paths = {'adapter_code': Path(__file__).resolve(),
@@ -563,6 +601,31 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
             paths[key] = Path(source['path'])
             original_hashes[key] = source['sha256']
         restored_by_id[domain.grid_id] = restored
+    snow_da_receipt = snow_da_arrays = None
+    if snow_da == 'oi':
+        from woof.ingest import snow_depth_da
+        saved = Path(directory)/snow_depth_da.WRF_SAVED
+        if resume is not None:
+            saved = snow_depth_da.saved_above(resume) or saved
+        if not saved.is_file():
+            if resume is not None:
+                raise ValueError(f'--snow-da oi with --restart: the state comes from the checkpoint and no '
+                                 f'{snow_depth_da.WRF_SAVED} of the run that wrote {resume} is beside it, so an '
+                                 'analysis now would change nothing the run integrates')
+            saved = None
+        # Before land use and the land state are initialised, so both see the analysed snow.
+        planes, snow_da_receipt, snow_da_arrays = snow_depth_da.wrf_door(
+            {domain.grid_id: restored_by_id[domain.grid_id].raw for domain in exp.domains},
+            {domain.grid_id: run.restart_clock.valid_time if warm else domain.start_time or exp.start_time
+             for domain in exp.domains}, saved=saved)
+        for grid_id, changed in planes.items():
+            if changed:
+                restored = restored_by_id[grid_id]
+                restored_by_id[grid_id] = replace(restored, raw=MappingProxyType({**restored.raw, **changed}))
+        paths['snow_da_code'] = Path(snow_depth_da.__file__).resolve()
+        original_hashes['snow_da_code'] = _sha(paths['snow_da_code'])
+        original_hashes['snow_da'] = hashlib.sha256(
+            json.dumps(snow_da_receipt, sort_keys=True).encode('utf-8')).hexdigest()
     for domain in exp.domains:
         cfg = domain.run
         restored = restored_by_id[domain.grid_id]
@@ -610,11 +673,36 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
                                  'bottom_top': root_cfg.nz, 'bottom_top_stag': root_cfg.nz + 1,
                                  'soil_layers_stag': soil_layer_count(root_cfg)},
             **({} if soil_source is None else {'soil_source': soil_source}))
+    derived_numbers = set()
     boundaries = read_wrfbdy(run.wrfbdy_path, run_seconds=exp.run_seconds,
                             restored=bundles[0].restored,
+                            derived_numbers=derived_numbers,
                             forcing_interval_seconds=run.coverage.forcing_interval_seconds,
                             spec_bdy_width=exp.root.run.spec_bdy_width,
-                            cfg=exp.root.run, pair_restored=pair_restored)
+                            cfg=exp.root.run, pair_restored=pair_restored,
+                            use_linear_export=getattr(run, "edge_hold", None) is not None)
+    forcing_hours = tuple((t-exp.start_time).total_seconds()/3600
+                          for t in (*run.coverage.times, run.coverage.end))
+    cadence = int(run.coverage.forcing_interval_seconds)
+    advection = {}
+    if getattr(run, "edge_advect_minutes", None) is not None:
+        from woof.ingest.wrfinput import advect_wrf_boundaries
+        from woof.wrfinput_door import edge_advection_step
+        step = edge_advection_step(run.coverage, run.edge_advect_minutes)
+        restored = bundles[0].restored
+        attributes = restored.global_attributes
+        boundaries = advect_wrf_boundaries(
+            boundaries, restored.raw, dx=float(attributes["DX"]),
+            dy=float(attributes["DY"]), seconds=step)
+        forcing_hours = tuple(iv.start_seconds/3600 for iv in boundaries.intervals)
+        forcing_hours += (boundaries.intervals[-1].end_seconds/3600,)
+        advection["edge_advection"] = dict(
+            experimental=True, method="bidirectional_tangential_wind",
+            fields=["qv", "theta", "u", "v"], source_seconds=cadence,
+            interval_seconds=step)
+        print(f"Experimental WRF edge advection along each side for qv, theta, "
+              f"u and v every {step} s from {cadence} s records", flush=True)
+        cadence = step
     from woof.ingest.wrfinput_radar import prepare as prepare_radar_tendency
     radar_tendencies = prepare_radar_tendency(run, exp)
     for name, path in paths.items():
@@ -638,7 +726,7 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
     config_path = directory/'experiment.toml'
     write_document(config_path, config.encode('utf-8'), reused=reused)
     receipt_path = directory/'wrf-import.json'
-    receipt = {'schema':'gpuwm-wrf-input-import-v1', 'source_files':original_hashes,
+    receipt = {'schema':'gpuwm-wrf-input-import-v1', 'source_files':original_hashes, **advection,
                'initial_temperature': ('THM is the moist prognostic; T is dry history'
                    if int(getattr(exp.domains[0].run, 'use_theta_m', 0))
                    else 'T is dry perturbation potential temperature'),
@@ -669,6 +757,15 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
                   if radar_tendencies else {}),
                'namelist_translation':asdict(run.substitution_report),
                'namelist_translation_text':run.substitution_report.format()}
+    if getattr(run, "edge_hold", None) is not None:
+        from woof.ingest.lateral_bc import _HYDROMETEOR_RING_FIELDS
+        fields = sorted(_HYDROMETEOR_RING_FIELDS.intersection(boundaries.intervals[0].fields))
+        receipt["edge_hold"] = {"envelope_km": run.edge_hold, "fields": fields}
+        status = " ".join(fields) if fields else "inactive, no linear condensate supplied"
+        if derived_numbers:
+            receipt["edge_hold"]["experimental_morrison_numbers"] = sorted(derived_numbers)
+            status += ", experimental number closure for " + " ".join(sorted(derived_numbers))
+        print(f"WRF edge hold {run.edge_hold:g} km, {status}", flush=True)
     if warm:
         clock = run.restart_clock
         receipt['initial_temperature'] = (
@@ -692,14 +789,26 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
                 f'd{bundle.grid_id:02d}': dict(bundle.restored.warm_start.dispositions)
                 for bundle in bundles},
         }
+    if snow_da_receipt is not None:
+        receipt['snow_da'] = snow_da_receipt
+        kept = directory/snow_depth_da.WRF_SAVED
+        if not reused:
+            # A resume keeps the planes it reused, byte for byte, in its own preparation.
+            if saved is not None:
+                kept.write_bytes(saved.read_bytes())
+            else:
+                np.savez(kept, **snow_da_arrays)
+        paths['snow_da'] = kept
     write_document(receipt_path, json_bytes(receipt), reused=reused)
     paths.update(experiment_config=config_path, preparation_receipt=receipt_path)
     hashes = {name:_sha(path) for name,path in paths.items()}
     return WrfTreeInputs(directory, config_path, exp, grids, tuple(bundles),
-                         tuple((t-exp.start_time).total_seconds()/3600 for t in (*run.coverage.times, run.coverage.end)),
-                         int(run.coverage.forcing_interval_seconds),
+                         forcing_hours, cadence,
                          MappingProxyType({'handoff': 'WRF restart' if warm else 'WRF real.exe',
-                                           'forcing_origin':'not declared by input files'}),
+                                           'forcing_origin':'not declared by input files',
+                                           **advection,
+                                           **({'edge_hold': receipt['edge_hold']}
+                                              if 'edge_hold' in receipt else {})}),
                          resolve_execution_plan(exp), MappingProxyType(hashes),
                          MappingProxyType(paths), boundaries,
                          radar_tendencies=MappingProxyType(radar_tendencies),
@@ -825,7 +934,7 @@ def announce_render_readiness(door: str, *, announce: bool = True) -> str | None
 
 
 def door_render_plan(outdir, *, render_products=None, render_dir=None,
-                     init=None, can_draw=True) -> dict:
+                     init=None, can_draw=True, restart=None) -> dict:
     """The plan dict this run's pictures are drawn from, claimed once.
 
     The very dict :func:`woof.go_cli.render_command` and
@@ -849,6 +958,17 @@ def door_render_plan(outdir, *, render_products=None, render_dir=None,
     without the render engine draws nothing, and a stamped run folder
     per run that never receives a picture is a directory a reader opens
     for nothing.
+
+    ``restart`` is the checkpoint a resumed run continues, carried as the
+    staged chain's plan carries it (``runplan._chain_render_plan``): the
+    resumed run's maps take the colour scales the run held before it
+    (:func:`woof.colour_scales.run_hold`), and its first whole hour is
+    drawn with the frames saved before the checkpoint
+    (:mod:`woof.restart_render`).  THE BREAKAGE: this plan carried no
+    checkpoint, so ``woof run --restart`` drew into
+    ``segment-NNN/png/run-...`` with an empty ``colour-scales``, and its
+    2 m temperature fell back to the standard -60..120 F scale where the
+    run held 35..105 F (gpuwm 3.0.15 real-case run c3).
     """
 
     from woof import run_stamp
@@ -858,6 +978,8 @@ def door_render_plan(outdir, *, render_products=None, render_dir=None,
             else Path(render_dir))
     plan = {'run': outdir, 'wrfout_dir': outdir / 'wrfout',
             'render': root, 'render_products': render_products}
+    if restart is not None:
+        plan['restart'] = restart
     if not can_draw or str(render_products or '').strip().lower() == 'none':
         return plan
     plan['render'] = run_stamp.resolve(root, init=init, create=True,
@@ -882,7 +1004,8 @@ def arm_door_first_products(plan: dict, *, outdir, started):
 
     return prepared_single._route_owned_first_products(
         SimpleNamespace(render_products=plan['render_products'],
-                        render_dir=plan['render']),
+                        render_dir=plan['render'],
+                        restart=plan.get('restart')),
         outdir=Path(outdir), observer=None, started=started)
 
 
@@ -958,6 +1081,9 @@ def build_parser(*, prog=None):
     parser.add_argument('--rrtmg-variant', choices=('rrtmg_legacy','rte-rrtmgp'), default=None, help='preserve WRF RRTMG by default; choose rte-rrtmgp explicitly to change radiation')
     from woof.ingest.lake_state import add_lake_state_arguments
     add_lake_state_arguments(parser)
+    from woof.wrfinput_door import add_edge_advection_argument, add_edge_hold_argument
+    add_edge_hold_argument(parser)
+    add_edge_advection_argument(parser)
     parser.add_argument('--thompson-version', choices=('wrf_461','wrf_44'), default=None)
     parser.add_argument('--cu-gf-version', choices=('gfl_873b414','wrf_461'), default=None,
                         help="cu_physics=3: the previous pin GFDRV (default) or WRF v4.8.0 Grell-Freitas-Li")
@@ -994,13 +1120,23 @@ def build_parser(*, prog=None):
     add_progress_arguments(parser)
     parser.add_argument('--allow-shared-gpu', action='store_true',
                         help='proceed when another CUDA compute process holds the selected GPU. The requested configuration is retained')
+    # THE BREAKAGE IT PREVENTS: this module is a door of its own (a leg
+    # executor leg's argv, `python -m woof.wrfinput_forecast`), and without
+    # the flag a leg could not skip the priced envelope that `woof run
+    # --wrfinput --no-memory-gate` skips, so a briefly busy card refused it
+    # resident and the whole leg streamed through host memory.
+    parser.add_argument('--no-memory-gate', action='store_true', dest='no_memory_gate',
+                        help='run a case whose priced peak envelope exceeds this card\'s free memory '
+                             'anyway, as `woof run --no-memory-gate` does: the envelope is an upper '
+                             'bound and the card\'s own allocation then decides')
     parser.add_argument('--no-supervise', action='store_true',
                         help='integrate in this process without reserving an exclusive GPU')
     parser.add_argument('--benchmark', action='store_true',
                         help='time the forecast as a benchmark: no products, no post-run '
                              'verification, then a read, init, first step, steps and write summary')
-    from woof.da.analysis_door import add_analysis_arguments
+    from woof.da.analysis_door import add_analysis_arguments, add_snow_da_argument
     add_analysis_arguments(parser, worker=True)
+    add_snow_da_argument(parser)
     parser.add_argument('--_worker', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--_output-owner', help=argparse.SUPPRESS)
     return parser
@@ -1041,7 +1177,8 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
                      progress_options=None, relaunched=False, allow_shared_gpu=False,
                      output_owner=None, soil_source=None, ensemble_request=None,
                      restart_from=None, benchmark=False, analysis=None,
-                     checkpoint_at=None, lake_state=None, lake_state_path=None):
+                     checkpoint_at=None, lake_state=None, lake_state_path=None, edge_hold=None,
+                     edge_advect_minutes=None, snow_da=None):
     import os
     import subprocess
     import sys
@@ -1050,6 +1187,12 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
     # WRF-directory go/run launches share the same catalog admission as
     # configured go launches: an invalid name must fail before integration.
     admit_render_products(render_products)
+    if snow_da not in (None, 'off', 'oi'):
+        raise ValueError(f"--snow-da {snow_da!r} must be one of off, oi")
+    if snow_da != 'oi' and os.environ.get('WOOF_SNOW_DA', '').strip().lower() == 'oi' and not relaunched:
+        # That variable is the preparation routes' switch; said so the setting is not taken as applied.
+        print(f'{DOOR}: WOOF_SNOW_DA=oi does not reach this door; pass --snow-da oi to analyse the '
+              "input's snow.", file=sys.stderr)
     exclusive_gpu = supervised_launch(exclusive_gpu)
     from woof.stage_reuse import claim_run_output
     from woof.wrfinput_door import resolve_wrfinput_run
@@ -1085,7 +1228,8 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
         load_plan(analysis_plan)
     elif analysis is not None:
         from woof.da.analysis_door import resolve as resolve_analysis
-        if request is not None:
+        # One member filed as a pool (--member-pool: members 1, no recipe) is one forecast from one analysis.
+        if request is not None and (request.members != 1 or request.recipe is not None):
             raise ValueError('--analysis starts one forecast from one analysis; a member roster runs one '
                              'process per member, each with its own bundle (the cycle driver does)')
         resolved = resolve_analysis(analysis, directory=Path(directory), outdir=Path(outdir),
@@ -1116,6 +1260,9 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
                                cu_gf_version=cu_gf_version,
                                scheme_selectors=scheme_selectors,
                                lake_state=lake_state, lake_state_path=lake_state_path,
+                               **({} if edge_advect_minutes is None else
+                                  {"edge_advect_minutes": edge_advect_minutes}),
+                               **({} if edge_hold is None else {"edge_hold": edge_hold}),
                                **({} if thompson_version is None else {"thompson_version":thompson_version}))
     lake_state_note = getattr(run, 'lake_state_note', None)
     if lake_state_note is not None and not relaunched:
@@ -1165,6 +1312,10 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
                        '--_output-owner', output_claim.token]
             if rrtmg_variant is not None:
                 command += ['--rrtmg-variant', rrtmg_variant]
+            if edge_hold is not None:
+                command += ['--edge-hold', str(edge_hold)]
+            if edge_advect_minutes is not None:
+                command += ['--edge-advect-minutes', str(edge_advect_minutes)]
             if lake_state is not None:
                 command += ['--lake-state', lake_state]
             if lake_state_path is not None:
@@ -1205,10 +1356,17 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
                 command += ['--checkpoint-at', ','.join(checkpoint_instants)]
             if analysis_plan is not None:
                 command += ['--analysis-plan', str(analysis_plan)]
+            if snow_da == 'oi':
+                command += ['--snow-da', 'oi']
             command += ProgressOptions.worker_flags(progress_options)
             urban_columns = wrfinput_urban_columns(run)
             pricing = ({} if urban_columns is None else
                        {'urban_columns': urban_columns})
+            if edge_hold is not None:
+                # The worker will validate the producer's inventory. Reserve
+                # for all five possible masses and their scheme's moments.
+                from woof.boundary_fields import BOUNDARY_HYDROMETEOR_MASSES
+                pricing['source'] = BOUNDARY_HYDROMETEOR_MASSES
             # An explicit hidden-device mask is a process constraint. Do
             # not select/reserve a physical card or reveal it on relaunch.
             from contextlib import nullcontext
@@ -1263,7 +1421,9 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
         if marks is not None:
             marks.mark('prepare_start')
         inputs = prepare_wrf_run(run, worker_output/'input', run_seconds=run_seconds,
+                                 admit_forecast=admit_wrf_forecast,
                                  **({} if soil_source is None else {'soil_source': soil_source}),
+                                 **({} if snow_da != 'oi' else {'snow_da': snow_da, 'resume': restart}),
                                  **({} if plan_document is None or not plan_document.get('boundary_pair_file')
                                     else {'boundary_pair_file': plan_document['boundary_pair_file']}))
         if marks is not None:
@@ -1273,8 +1433,9 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
         plan = door_render_plan(worker_output, render_products=render_products,
                                 render_dir=None if render_dir is None else io_path(render_dir),
                                 init=inputs.experiment.start_time,
-                                can_draw=missing is None)
-        with production_run_scope(request, output_directory=worker_output):
+                                can_draw=missing is None,
+                                restart=None if restart is None else io_path(restart))
+        with production_run_scope(request, output_directory=worker_output, render_products=render_products):
             first_products = arm_door_first_products(plan, outdir=worker_output, started=started)
             try:
                 with checkpoint_schedule.selected(checkpoint_instants):
@@ -1335,31 +1496,41 @@ def main(argv=None, *, in_process=False, prog=None):
         request = request_for_inputs(
             override=None if args.ensemble_request is None else json.loads(args.ensemble_request),
             members=args.members, keep_member_files=args.keep_member_files)
-        return run_wrf_forecast(args.wrfinput, args.outdir, run_seconds=args.run_seconds,
-                               restart=args.restart, io_mode=args.io_mode,
-                               health_debug=args.health_debug,
-                               exclusive_gpu=not (args._worker or in_process or args.no_supervise),
-                               rrtmg_variant=args.rrtmg_variant,
-                               thompson_version=args.thompson_version,
-                               cu_gf_version=args.cu_gf_version,
-                               scheme_selectors=parse_scheme_selectors(args.scheme),
-                               urban_ucm_generation=args.urban_ucm_generation,
-                               urban_controls={key:getattr(args,key) for key in ("urban_treeoption","urban_ttscheme","urban_fvg","urban_table_dir") if getattr(args,key) is not None},
-                               render_products=args.render_products,
-                               render_dir=args.render_dir,
-                               progress_options=ProgressOptions.from_args(args),
-                               relaunched=args._worker,
-                               allow_shared_gpu=args.allow_shared_gpu,
-                               output_owner=args._output_owner, soil_source=args.soil_source,
-                               restart_from=args.restart_from, benchmark=args.benchmark,
-                               analysis=analysis_request(args),
-                               checkpoint_at=args.checkpoint_at,
-                               lake_state=args.lake_state, lake_state_path=args.lake_state_path,
-                               **({} if request is None else {"ensemble_request": request.receipt()}))
+        # The flags reach the resident admission in this process and in the
+        # worker it starts (woof.core.resident_admission), as from `woof run`.
+        from woof.core.resident_admission import memory_gate_override, shared_gpu_scope
+        with memory_gate_override(args.no_memory_gate), shared_gpu_scope(args.allow_shared_gpu):
+            return _run_from_args(args, request, in_process=in_process)
     except (ValueError, OSError) as error:
         import sys
         print(f'{DOOR}: {error}', file=sys.stderr)
         return 2
+
+
+def _run_from_args(args, request, *, in_process):
+    return run_wrf_forecast(args.wrfinput, args.outdir, run_seconds=args.run_seconds,
+                           restart=args.restart, io_mode=args.io_mode,
+                           health_debug=args.health_debug,
+                           exclusive_gpu=not (args._worker or in_process or args.no_supervise),
+                           rrtmg_variant=args.rrtmg_variant,
+                           thompson_version=args.thompson_version,
+                           cu_gf_version=args.cu_gf_version,
+                           scheme_selectors=parse_scheme_selectors(args.scheme),
+                           urban_ucm_generation=args.urban_ucm_generation,
+                           urban_controls={key:getattr(args,key) for key in ("urban_treeoption","urban_ttscheme","urban_fvg","urban_table_dir") if getattr(args,key) is not None},
+                           render_products=args.render_products,
+                           render_dir=args.render_dir,
+                           progress_options=ProgressOptions.from_args(args),
+                           relaunched=args._worker,
+                           allow_shared_gpu=args.allow_shared_gpu,
+                           output_owner=args._output_owner, soil_source=args.soil_source,
+                           restart_from=args.restart_from, benchmark=args.benchmark,
+                           analysis=analysis_request(args),
+                           checkpoint_at=args.checkpoint_at,
+                           lake_state=args.lake_state, lake_state_path=args.lake_state_path,
+                           edge_hold=args.edge_hold, snow_da=args.snow_da,
+                           edge_advect_minutes=args.edge_advect_minutes,
+                           **({} if request is None else {"ensemble_request": request.receipt()}))
 
 
 if __name__ == '__main__':

@@ -3871,7 +3871,9 @@ def np_rhs_ph_hadv(meta, cfg):
     otherwise, y rows 1/ny-2 2nd order (:1882-1906), rows 2/ny-3 4th
     order (:1819-1850), interior [3, ny-4]; x cols 1/nx-2 2nd order
     (:2023-2048), cols 2/nx-3 NOTHING (the 4th-order x pickups are gated
-    on open_xs/open_xe only, :1973/:1997, binding v4.6.1 quirk),
+    on open_xs/open_xe only, :1973/:1997, binding v4.6.1 quirk; with
+    RunConfig.rhs_ph_specified_x_fourth, correct-mode FQ17, they take y's
+    fourth-order pickup),
     interior [3, nx-4]; spec rows/cols themselves get nothing.
 
     ``meta`` is an :func:`s_meta` snapshot.  Returns the (nz+1, ny, nx)
@@ -3932,11 +3934,12 @@ def np_rhs_ph_hadv(meta, cfg):
         out[1:nz + 1] -= hy
         return out
 
-    if order != 5:
-        raise ValueError(f"h_sca_adv_order must be 2 or 5, got {order}")
+    # Orders 5 and 6 share WRF's <=6 rhs_ph branch (the same 6th-order stencil).
+    if order not in (5, 6):
+        raise ValueError(f"h_sca_adv_order must be 2, 5 or 6, got {order}")
     if getattr(cfg, "open_x", False) or getattr(cfg, "open_y", False):
         raise NotImplementedError(
-            "h_sca_adv_order=5 with radiative open boundaries is not "
+            "h_sca_adv_order=5/6 with radiative open boundaries is not "
             "wired (periodic and specified only)")
 
     csx = fcx + np.roll(fcx, -1, axis=2)
@@ -3960,6 +3963,12 @@ def np_rhs_ph_hadv(meta, cfg):
         hx[:, :, nx - 3:] = 0.0
         hx[:, :, 1] = h2x[:, :, 1]
         hx[:, :, nx - 2] = h2x[:, :, nx - 2]
+        if getattr(cfg, "rhs_ph_specified_x_fourth", False) is True:
+            # correct-mode FQ17: cols 2 / nx-3 take y's fourth-order pickup
+            d4x = cdiff(2, 8.0, -1.0, 0.0, 12.0)
+            for col in (2, nx - 3):
+                hx[:, :, col] = (hcoef[:, 0] * rdx * csx[:, :, col]
+                                 * d4x[:, :, col])
         d4y = cdiff(1, 8.0, -1.0, 0.0, 12.0)
         hy[:, :3, :] = 0.0
         hy[:, ny - 3:, :] = 0.0
@@ -4070,7 +4079,7 @@ def np_wrf_real_vert_interp(field, surface_value, source_pressure,
                             surface_pressure, target_pressure, *,
                             interp_in_logp=True, extrap="constant",
                             force_sfc_in_vinterp=1, zap_close_levels=500.0,
-                            vboundb=4):
+                            vboundb=4, ground_floor=False):
     """Float64 authority for WRF real's default vertical interpolation.
 
     Transcription of ``module_initialize_real.F:vert_interp`` (v4.6.1) with
@@ -4105,6 +4114,13 @@ def np_wrf_real_vert_interp(field, surface_value, source_pressure,
       Both start from the deepest column entry (a below-ground isobaric
       level when one is retained, otherwise the surface).
     * A target above the source top is fatal (:6495-6502).
+
+    ``ground_floor`` (RunConfig ``vinterp_ground_floor``, experimental, not
+    WRF): a target above the ground never takes the lower of the two
+    overlapping parabolas when that parabola reaches a level the source
+    placed below the ground; it takes the upper one alone, as WRF does
+    wherever the lower one does not fit.  Targets below the ground and the
+    linear band are unchanged.
 
     ``field``/``source_pressure`` are ``(nsource, ny, nx)`` bottom-up
     (strictly descending pressure) WITHOUT the surface; ``surface_value``/
@@ -4145,6 +4161,7 @@ def np_wrf_real_vert_interp(field, surface_value, source_pressure,
             m_above = int(above[0])
             ox: list[float] = []
             oy: list[float] = []
+            isfc = 0
             if m_above > 0:
                 # Surface sits inside the column: below-ground levels first.
                 ox = list(pd[:m_above])
@@ -4152,6 +4169,7 @@ def np_wrf_real_vert_interp(field, surface_value, source_pressure,
                 if ox[-1] - psfc < zap_close_levels:
                     ox.pop()
                     oy.pop()
+                isfc = len(ox)
                 ox.append(psfc)
                 oy.append(float(sfc_value[j, i]))
                 knext = m_above
@@ -4209,7 +4227,8 @@ def np_wrf_real_vert_interp(field, surface_value, source_pressure,
                         raise ValueError("target pressure lies above source top")
                 elif kt + 1 >= 1 + vboundb:
                     fits_upper = found + 2 <= count - 1
-                    fits_lower = found - 1 >= 0
+                    floor = isfc if (ground_floor and found >= isfc) else 0
+                    fits_lower = found - 1 >= floor
                     if fits_upper and fits_lower:
                         upper = _np_lagrange_interp(
                             x[found:found + 3], oy[found:found + 3], 2, xt)
@@ -4401,6 +4420,9 @@ def np_flow_dependent_boundary(field, u_flux, v_flux, spec_zone=1):
 def np_clock_scaled_diff6_factor(cfg):
     """Float64 mirror of dycore's model-clock sixth-order factor."""
     clock_dt = cfg.clock_dt if cfg.clock_dt > 0.0 else cfg.dt
+    if getattr(cfg, "diff_6th_rate_per_second", False) is True:
+        # FQ20: composed over WRF's step guideline, 6 s per km.
+        clock_dt = 6.0 * min(float(cfg.dx), float(cfg.dy)) / 1000.0
     factor = float(cfg.diff_6th_factor)
     if clock_dt == cfg.dt:
         return factor
@@ -8604,7 +8626,7 @@ def _np_refl_rayleigh_soak_wetgraupel(x_g, a_geo, b_geo, fmelt,
 
 
 def np_refl10cm_morrison_column(qv, qr, nr, qs, ns, qg, ng, t, p, *,
-                                morr_rimed_ice=1):
+                                morr_rimed_ice=1, melting=True):
     """Float64 one-column mirror of Morrison's radar reflectivity.
 
     ``refl10cm_hm`` (module_mp_morr_two_moment.F:4502-4675) with the
@@ -8618,6 +8640,9 @@ def np_refl10cm_morrison_column(qv, qr, nr, qs, ns, qg, ng, t, p, *,
     :func:`woof.core.refl.radar_init` (WRF computes them once at
     scheme init; the per-column math here is independent of the kernel).
     ``morr_rimed_ice`` selects the same hail/graupel CG used by the scheme.
+    ``melting=False`` omits the melting-particle term (rain plus dry snow
+    and dry graupel only), the float64 mirror of
+    ``launch_refl10cm_morrison(..., melting=False)``.
     """
     from woof.core.refl import (MELT_OUTSIDE_G, MELT_OUTSIDE_S, NRBINS,
                                  radar_init)
@@ -8716,7 +8741,7 @@ def np_refl10cm_morrison_column(qv, qr, nr, qs, ns, qg, ng, t, p, *,
     # :4622-4671 -- melting snow/graupel: 50-bin Simpson integration of
     # the soaked-particle backscatter, meltwater fraction from the mass
     # ratio against the k_0 reference level.
-    if melti and k_0 >= 1:
+    if melting and melti and k_0 >= 1:
         for k in range(k_0 - 1, -1, -1):
             if l_qs[k] and l_qs[k_0]:
                 fmelt_s = max(0.005, min(1.0 - rs[k] / rs[k_0], 0.99))

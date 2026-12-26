@@ -125,11 +125,11 @@ print(json.dumps({"schema": "gpuwm-rw-fetch-record-v1",
                         functools.partial(_run_through_python,
                                           rustwx_fetch._run))
     assert run(streams=3)["streams"] == "3"
-    # With no share named the bridge still gets a width: _run leases the
-    # default request (16) from the box-wide connection cap and hands the
-    # backbone exactly the grant, so it never opens sockets it was not given.
-    unnamed = run()["streams"]
-    assert unnamed is not None and 1 <= int(unnamed) <= 16
+    # With no share named the backbone still runs under a box-slot grant
+    # (5a44a57908, e4ed4f3130): the bridge's default request, 16, bounded
+    # by the box cap, so it never opens more than it was granted.
+    default = run()["streams"]
+    assert default is not None and 1 <= int(default) <= 16
     for bad in (0, -2, True):
         with pytest.raises(ValueError):
             run(streams=bad)
@@ -146,8 +146,8 @@ def _run_through_python(real, command, **kwargs):
     (1, 74, None, lambda budget: budget),
     (6, 1, None, lambda budget: budget),
     (64, 74, None, lambda budget: 1),
-    # NOMADS is read one stream per file whatever the budget
-    # (fetch_pool.chunk_streams_per_file): it paces multi-stream clients.
+    # NOMADS paces every request a node sends (woof.nomads_governor), so
+    # each of its files moves on one stream since 5a44a57908.
     (6, 74, "nomads.ncep.noaa.gov", lambda budget: 1),
 ])
 def test_the_stream_budget_is_split_over_the_files_in_flight(

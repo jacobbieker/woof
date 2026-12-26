@@ -38,14 +38,24 @@ PR1409_FIELDS = {'elvmax': {'type': 'real', 'dimensions': ['nCells'],
                             'attrs': {'units': 'm', 'long_name': 'elevation maximum over a grid cell'}, 'gates': []}}
 
 
+#: Registry fields WOOF's SMS-3DTKE (km_opt=5, woof.hex.sms3dtke_frame) also writes, with no PBL scheme: the
+#: ``sms_3dtke_pbl`` package (woof.hex.mpasphys.pool_v842) is active only in such a run.
+SMS3DTKE_FIELD_PACKAGES = {'kpbl': 'sms_3dtke_pbl'}
+
+
 def field_definition(name: str, *, physics: bool = True) -> dict:
     """MPAS src/tools/registry/gen_inc.c:40-58; Registry.xml:1356-4020."""
     if not physics and name not in _REGISTRY['dry_fields']:
         raise ValueError(f'{name}: field absent in a DO_PHYSICS=off build')
     try:
-        return _REGISTRY['fields'][name]
+        definition = _REGISTRY['fields'][name]
     except KeyError:
         pass
+    else:
+        extra = SMS3DTKE_FIELD_PACKAGES.get(name) if physics else None
+        if extra is None:
+            return definition
+        return {**definition, 'gates': [f'{gate};{extra}' for gate in definition['gates']]}
     if name in PR1409_FIELDS:
         return PR1409_FIELDS[name]
     # WOOF's own package-gated fields (rrtmg_spectral_output), never in the pinned Registry.
@@ -76,6 +86,12 @@ def field_definition(name: str, *, physics: bool = True) -> dict:
     from .mpasdiag import lightning_diag_v842 as lightning
     if physics and name in lightning.FIELDS:
         return lightning.field_definition(name)
+    from .mpasphys import solar_forcing_v842 as forcing
+    if physics and name in forcing.FIELDS:
+        return forcing.field_definition(name)
+    from .mpasphys import swint_v842 as swint
+    if physics and name in swint.STATE:
+        return swint.field_definition(name)
     from .mpasdiag import spacewx_diag_v842 as spacewx
     if physics and name in spacewx.FIELDS:
         return spacewx.field_definition(name)
@@ -449,7 +465,10 @@ def _all_packages() -> frozenset[str]:
     from .mpasdiag.lightning_diag_v842 import PACKAGES as LIGHTNING_PACKAGES
     from .mpasdiag.hailcast_diag_v842 import PACKAGE as HAILCAST_PACKAGE
     from .mpasdiag.spacewx_diag_v842 import PACKAGES as SPACEWX_PACKAGES
-    return frozenset(PACKAGES.values()) | {RADTRAN_PACKAGE, SOLAR_PACKAGE, NWP_PACKAGE, P_PACKAGE, Z_PACKAGE, PREC_PACKAGE, TEND_PACKAGE, *AFWA_PACKAGES, *REDUCTION_PACKAGES, *LIGHTNING_PACKAGES.values(), HAILCAST_PACKAGE, *SPACEWX_PACKAGES} | frozenset(p for f in _REGISTRY['fields'].values() for gate in f['gates']
+    from .mpasdiag.solar_sites_v842 import HISTORY_PACKAGE as SOLAR_HISTORY_PACKAGE
+    from .mpasphys.swint_v842 import PACKAGE as SWINT_PACKAGE
+    from .mpasphys.solar_forcing_v842 import PACKAGE as ALB_SOL_PACKAGE
+    return frozenset(PACKAGES.values()) | {RADTRAN_PACKAGE, SOLAR_PACKAGE, NWP_PACKAGE, P_PACKAGE, Z_PACKAGE, PREC_PACKAGE, TEND_PACKAGE, *AFWA_PACKAGES, *REDUCTION_PACKAGES, *LIGHTNING_PACKAGES.values(), HAILCAST_PACKAGE, *SPACEWX_PACKAGES, SOLAR_HISTORY_PACKAGE, SWINT_PACKAGE, ALB_SOL_PACKAGE} | frozenset(p for f in _REGISTRY['fields'].values() for gate in f['gates']
                      for p in gate.split(';')) | frozenset(
                      p for s in _REGISTRY['streams'].values()
                      for p in s['options'].get('packages','').split(';')) | {'no_invariant_stream'}

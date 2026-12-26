@@ -15,7 +15,9 @@ from woof.io import restart
 from woof.io.wrfout import PerDomainWrfoutWriters, wrfout_filename
 from woof.output_identity import completed_file_record
 from woof.progress_log import write_frame_marker
-from woof.stability_recovery import NestedHealthRecovery, reduced_clock_policy
+from woof.stability_recovery import (CLOCK_POLICY_FIELDS, RAISE_AFTER_S, RAISE_INTERVAL_S,
+                                      RAISE_STEPS, NestedHealthRecovery, raised_clock_policy,
+                                      reduced_clock_policy)
 from test_restart import _cfg, _sealed_tree_fixture
 
 
@@ -343,36 +345,32 @@ def test_retry_receipt_preserves_abandoned_force_observation(monkeypatch, tmp_pa
     assert abandoned["d02"]["process_force_count"] == 11
 
 
+
 def _step_gate_error(grid_id=2, step=4):
-    from woof.core.lagged_health import stability_error
-    error = stability_error({"nan": True, "cfl": 0.5}, grid_id=grid_id,
-                            step=step)
-    assert error is not None
-    return error
+    from woof.core.health import StepStabilityError
+    return StepStabilityError(
+        f"d{grid_id:02d} integration produced a non-finite state at model step {step}",
+        grid_id=grid_id, step=step, variable="u/w/theta'")
 
 
 def test_step_gate_failure_is_typed_and_keeps_its_message():
-    from woof.core.lagged_health import (StepStabilityError,
-                                         stability_error, stability_failure)
-    report = {"nan": True, "cfl": 0.5}
-    error = stability_error(report, grid_id=3, step=4)
+    """Brought from jacobbieker/woof#115 (Apache-2.0)."""
+    from woof.core.health import StepStabilityError
+    error = _step_gate_error(grid_id=3, step=4)
     # Still the RuntimeError every reader matched, with the same text.
     assert isinstance(error, RuntimeError)
     assert isinstance(error, StepStabilityError)
-    assert str(error) == stability_failure(report, grid_id=3, step=4)
+    assert str(error) == "d03 integration produced a non-finite state at model step 4"
     assert (error.grid_id, error.step, error.phase) == (3, 4, "step.d03")
     assert error.variable == "u/w/theta'"
-    courant = stability_error({"nan": False, "cfl": float("inf")},
-                              grid_id=1, step=9, note="late")
-    assert courant.variable == "vertical Courant number"
-    assert str(courant).endswith("(late)")
-    assert stability_error({"nan": False, "cfl": 0.9}, grid_id=1,
-                           step=1) is None
 
 
 def test_step_gate_failure_enters_recovery_and_retries(monkeypatch, tmp_path):
     """A blow-up trips the per-step gate before the full-state validator;
-    that failure must reach the recovery, not bypass it."""
+    that failure must reach the recovery, not bypass it.  THE BREAKAGE: the
+    gate raised a plain RuntimeError, the recovery caught only
+    HealthCheckError, and its receipt read attempts: [] and failures: [].
+    Brought from jacobbieker/woof#115 (Apache-2.0)."""
     model, exp, _ = _checkpoint(monkeypatch, tmp_path)
     recovery = NestedHealthRecovery(model=model, experiment=exp,
                                     output_directory=tmp_path)
@@ -397,12 +395,10 @@ def test_step_gate_failure_enters_recovery_and_retries(monkeypatch, tmp_path):
 
 
 def test_unrecoverable_step_gate_failure_says_why(monkeypatch, tmp_path):
-    """A moving tree with no checkpoint yet cannot be rolled back; the
-    receipt must name the failure and the refusal instead of an empty
-    ``attempts: []`` with no reason."""
+    """A moving tree cannot be rolled back; the receipt names the failure
+    and the refusal.  Brought from jacobbieker/woof#115 (Apache-2.0)."""
     model, exp, _ = _checkpoint(monkeypatch, tmp_path)
     exp = replace(exp, relocation=SimpleNamespace(enabled=True))
-    model._last_checkpoint = None
     recovery = NestedHealthRecovery(model=model, experiment=exp,
                                     output_directory=tmp_path)
     error = _step_gate_error(grid_id=3)
@@ -418,3 +414,153 @@ def test_unrecoverable_step_gate_failure_says_why(monkeypatch, tmp_path):
     assert receipt["attempts"] == []
     assert receipt["failures"][0]["domain"] == "d03"
     assert "moving" in receipt["refusal"]
+
+
+def test_the_step_gates_raise_the_typed_failure():
+    """Both per-step gates (the inline one and the deferred ledger one)
+    raise StepStabilityError, so the recovery sees them."""
+    import inspect
+    from woof.core import model as model_module, streaming
+    inline = inspect.getsource(model_module.execute_experiment)
+    assert inline.count("raise StepStabilityError(") == 2
+    assert "StepStabilityError(" in inspect.getsource(streaming.defer_step_health)
+
+
+def test_deferred_drain_failure_enters_recovery_and_retries(monkeypatch, tmp_path):
+    """On a default run the health ledger is on, and a blow-up is found at
+    its deferred drain, not at the per-step gate.  THE BREAKAGE: the drain
+    raised an untyped FloatingPointError, so a nested 12-3 km run that blew
+    up at a 600 s start ended with attempts: [] and failures: [] (3.0.5
+    front-door run).  The drain now raises the typed DeferredHealthError."""
+    from woof.core.health_ledger import DeferredHealthError
+    model, exp, _ = _checkpoint(monkeypatch, tmp_path)
+    recovery = NestedHealthRecovery(model=model, experiment=exp,
+                                    output_directory=tmp_path)
+    calls = []
+
+    def execute(active):
+        calls.append(active)
+        if len(calls) == 1:
+            model.root.clock.ticks = 3700
+            model.root.clock.elapsed_seconds = 3700
+            raise DeferredHealthError(
+                "microphysics RAINNC contains a non-finite value",
+                site="microphysics RAINNC")
+        return "replayed"
+
+    assert recovery.run(execute) == "replayed"
+    receipt = json.loads(recovery.receipt_path.read_text())
+    assert receipt["status"] == "RECOVERED"
+    assert len(receipt["attempts"]) == 1
+    assert receipt["failures"][0]["error_type"] == "DeferredHealthError"
+    assert receipt["failures"][0]["phase"] == "microphysics RAINNC"
+
+
+def test_the_deferred_drain_types_a_site_s_nonfinite_refusal():
+    """A site whose description raises a plain FloatingPointError reaches
+    the caller as DeferredHealthError with the same text."""
+    import numpy as np
+    from woof.core.health_ledger import DeferredHealthError, HealthLedger
+
+    def describe(_flags):
+        raise FloatingPointError("the GFS PBL returned non-finite u")
+
+    ledger = HealthLedger.__new__(HealthLedger)
+    ledger._index = {"gfs_pbl": 0}
+    with pytest.raises(DeferredHealthError) as observed:
+        ledger._raise_flags(np.array([1], dtype=np.uint32), {"gfs_pbl": describe})
+    assert isinstance(observed.value, FloatingPointError)
+    assert str(observed.value) == "the GFS PBL returned non-finite u"
+    assert observed.value.phase == "gfs_pbl"
+
+
+def _policy(run):
+    return tuple(getattr(run, name) for name in CLOCK_POLICY_FIELDS)
+
+
+def test_the_raise_returns_to_the_declared_clock_in_equal_parts():
+    declared = _cfg(use_adaptive_time_step=True, max_time_step=20, min_time_step=5,
+                    target_cfl=1.2, target_hcfl=.8)
+    reduced, _ = reduced_clock_policy(declared, failed_dt=Fraction(8), checkpoint_dt=Fraction(8))
+    run, caps = reduced, []
+    for step in range(1, RAISE_STEPS + 1):
+        run, change = raised_clock_policy(run, reduced=reduced, declared=declared, step=step)
+        caps.append((change["maximum_step_s"][1], change["minimum_step_s"][1], round(run.target_cfl, 6)))
+    assert caps == [(8., 4.25, .75), (12., 4.5, .9), (16., 4.75, 1.05), (20., 5., 1.2)]
+    assert _policy(run) == _policy(declared)
+
+
+def test_the_raise_ends_on_an_unset_cap_as_it_was_configured():
+    declared = _cfg(use_adaptive_time_step=True, max_time_step=-1, min_time_step=-1)
+    reduced, _ = reduced_clock_policy(declared, failed_dt=Fraction(2), checkpoint_dt=Fraction(2))
+    assert reduced.max_time_step != -1
+    run, _ = raised_clock_policy(reduced, reduced=reduced, declared=declared, step=RAISE_STEPS)
+    assert run.max_time_step == -1 and _policy(run) == _policy(declared)
+
+
+def _step_to(model, recovery, seconds, every=300):
+    """The executor's progress call after each root step, up to ``seconds``."""
+    callback = recovery.watching(None)
+    while model.root.clock.elapsed_seconds < seconds:
+        model.root.clock.elapsed_seconds += every
+        model.root.clock.ticks += every
+        callback(model_elapsed_seconds=model.root.clock.elapsed_seconds)
+
+
+def test_a_recovered_run_returns_to_its_clock_and_the_receipt_says_when(monkeypatch, tmp_path):
+    model, exp, _ = _checkpoint(monkeypatch, tmp_path)
+    recovery = NestedHealthRecovery(model=model, experiment=exp, output_directory=tmp_path)
+    calls, held = [], []
+
+    def execute(active):
+        calls.append(active)
+        if len(calls) == 1:
+            _step_to(model, recovery, 3900)
+            assert recovery.receipt["attempts"] == []
+            raise _health_error()
+        _step_to(model, recovery, 3900 + RAISE_AFTER_S - 300)
+        held.append(_policy(model.node(2).cfg.run))
+        _step_to(model, recovery, 9000)
+        return "done"
+
+    assert recovery.run(execute) == "done"
+    receipt = json.loads(recovery.receipt_path.read_text())
+    (attempt,) = receipt["attempts"]
+    assert held == [_policy(calls[1].domains[1].run)] and held[0] != _policy(exp.domains[1].run)
+    assert [row["model_seconds"] for row in attempt["clock_raises"]] == [
+        3900 + RAISE_AFTER_S + part * RAISE_INTERVAL_S for part in range(RAISE_STEPS)]
+    assert attempt["clock_raises"][-1]["clock_policy_changes"]["d02"]["maximum_step_s"][1] == 20.
+    for dc in recovery.experiment.domains:
+        declared = next(d for d in exp.domains if d.grid_id == dc.grid_id)
+        assert _policy(dc.run) == _policy(declared.run) == _policy(model.node(dc.grid_id).cfg.run)
+    assert model._declared_experiment is recovery.experiment
+    assert receipt["status"] == "RECOVERED"
+
+
+def test_a_failure_after_a_raise_keeps_the_shorter_clock_and_costs_no_retry(monkeypatch, tmp_path):
+    model, exp, _ = _checkpoint(monkeypatch, tmp_path)
+    recovery = NestedHealthRecovery(model=model, experiment=exp, output_directory=tmp_path)
+    caps = []
+
+    def execute(active):
+        caps.append(active.domains[0].run.max_time_step / (active.domains[0].run.max_time_step_den or 1))
+        if len(caps) == 1:
+            _step_to(model, recovery, 3900)
+        elif len(caps) == 2:
+            _step_to(model, recovery, 3900 + RAISE_AFTER_S + RAISE_INTERVAL_S)
+            assert recovery._raised == 2
+            for node in model.walk_parent_first():
+                node.clock.step_ticks = 9  # the raised step, past the 5 s the shorter clock allowed
+        else:
+            _step_to(model, recovery, 12000)
+            assert "clock_raises" not in recovery.receipt["attempts"][-1]
+        raise _health_error()
+
+    with pytest.raises(HealthCheckError):
+        recovery.run(execute)
+    # 20 s declared, 5 s after the first failure, 5 s again after the one on the raised step, then
+    # the second ordinary retry: the run gets the two it always had.
+    assert caps == [20, 5, 5, 2.5]
+    receipt = json.loads(recovery.receipt_path.read_text())
+    assert [bool(a.get("after_clock_raise")) for a in receipt["attempts"]] == [False, True, False]
+    assert receipt["status"] == "EXHAUSTED" and len(receipt["failures"]) == 4

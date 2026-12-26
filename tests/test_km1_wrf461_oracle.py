@@ -35,7 +35,29 @@ from conftest import requires_gpu
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests/data/wrf461_km1"
 TOOLS = ROOT / "tools/wrf_diffusion_oracle"
-sys.path.insert(0, str(TOOLS))
+_ORACLE_SIBLINGS = ("cases", "deformation_reference", "build_common", "km1_oracle")
+
+
+def _km1_oracle():
+    """tools/wrf_diffusion_oracle/km1_oracle with ITS sibling modules.  Its ``from cases import ...`` names a
+    module that five tool folders ship (nssl2, obstacle-heat, radar-tten, uvspec, this one): whichever a test
+    earlier in the same worker imported is in sys.modules under the bare name, so a bare import here took the
+    wrong ``cases`` whenever such a test ran first (xdist).  Import ours with the others set aside and put them
+    back, so neither side sees the other's module."""
+    cached = sys.modules.get("km1_oracle")
+    if cached is not None and Path(cached.__file__).parent == TOOLS:
+        return cached
+    saved = {n: sys.modules.pop(n) for n in _ORACLE_SIBLINGS if n in sys.modules}
+    sys.path.insert(0, str(TOOLS))
+    try:
+        import km1_oracle
+    finally:
+        sys.path.remove(str(TOOLS))
+        for n in _ORACLE_SIBLINGS:
+            if n != "km1_oracle":
+                sys.modules.pop(n, None)
+        sys.modules.update({n: m for n, m in saved.items() if n != "km1_oracle"})
+    return km1_oracle
 
 
 def _manifest():
@@ -43,7 +65,7 @@ def _manifest():
 
 
 def _arm(name):
-    import km1_oracle
+    km1_oracle = _km1_oracle()
     return next(a for a in km1_oracle.ARMS if a[0] == name)
 
 
@@ -76,14 +98,14 @@ def test_km1_fixtures_are_the_compiled_wrf_461_package():
         for key in ("file", "reference_file"):
             digest = case["sha256" if key == "file" else "reference_sha256"]
             assert hashlib.sha256((DATA / case[key]).read_bytes()).hexdigest() == digest, case[key]
-    import km1_oracle
+    km1_oracle = _km1_oracle()
     assert [list(a) for a in km1_oracle.ARMS] == manifest["arms"]
 
 
 def test_isotropic_constants_are_the_wrf_coefficient_words():
     """isotropic_km: xkmh=khdif, xkmv=kvdif, xkh*=k/prandtl in REAL(4)."""
     from woof.core.dycore import isotropic_km_constants
-    import km1_oracle
+    km1_oracle = _km1_oracle()
     manifest = _manifest()
     _arrays, _meta, reference = _case(manifest["cases"][0])
     for arm in km1_oracle.ARMS:
@@ -197,7 +219,7 @@ def _exact_diffusion_selected():
 @pytest.mark.parametrize("arm", ["pbl_off_k75", "pbl_off_meso", "pbl_on_horizontal",
                                  "pbl_off_surface_only", "pbl_off_odd_words"])
 def test_km1_package_is_every_compiled_wrf_461_word(arm):
-    import km1_oracle
+    km1_oracle = _km1_oracle()
     words = 0
     for entry in _manifest()["cases"]:
         arrays, meta, reference = _case(entry)
@@ -218,7 +240,7 @@ def test_open_boundary_ring_keeps_the_surface_fluxes():
     lowest-level ring lost its surface momentum, heat and moisture flux,
     which WRF writes there and advances.  Any arithmetic: the ring words
     were exactly zero before the fix and are WRF's nonzero words now."""
-    import km1_oracle
+    km1_oracle = _km1_oracle()
     entry = next(c for c in _manifest()["cases"] if c["name"] == "high_terrain")
     arrays, meta, reference = _case(entry)
     assert meta["bx"] and meta["by"]
@@ -231,3 +253,11 @@ def test_open_boundary_ring_keeps_the_surface_fluxes():
         assert (got[key][0][ring] != 0).all(), key
         if _exact_diffusion_selected():
             assert np.array_equal(got[key][0][ring].view(np.uint32), want[ring].view(np.uint32)), key
+
+
+@pytest.fixture(autouse=True)
+def _own_oracle_cases():
+    """This file's oracle imports read tools/wrf_diffusion_oracle/cases.py, whatever ran before (tests/_oracle_cases.py)."""
+    from pathlib import Path as _Path
+    from _oracle_cases import pin
+    pin(_Path(__file__).resolve().parents[1] / "tools/wrf_diffusion_oracle")

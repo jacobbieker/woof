@@ -1,0 +1,16 @@
+{
+  "schema": "woof-rda-config-lock/v1",
+  "configs": {
+    "4dvar_area_ifs_2026-12-13.yaml": "7323772c4f8df322c48321d17e46a8030f9fb83c0e4771ebfa89323833bebe3c",
+    "4dvar_area_ifs_2026-12-14.yaml": "180058bc134690112a1e459fdc5f3761b006cf4ccb40878b30d3e5d946931eb0",
+    "4dvar_area_radar_ifs_2026-12-15.yaml": "2cbc5fd10b8537ddbe003fb598ce29e8b1680341b566254d859956ccb58dfac1",
+    "4dvar_area_ro_radar_ifs_2026-12-15.yaml": "ddfb47538cc09e0ff8cef174eb6848ec8fe8d0933546011cb995134afef4e86b",
+    "4dvar_area_spherical_ifs_2026-12-13.yaml": "8be7b13eed2f0244bacb167c4d9f3aa8763ca187d96175f1ec011ecf26ed1486",
+    "4dvar_area_spherical_ifs_2026-12-14.yaml": "7f68c7f3a3b33267145eab60c1cfdc2e3ca5511d3a951a60c0213bb637a7182f",
+    "4dvar_area_spherical_radar_ifs_2026-12-15.yaml": "040c79d08c4ff5f8f9de0317d6877e5946afb8dd1c381a91354949490af5643f",
+    "4dvar_area_spherical_ro_radar_ifs_2026-12-15.yaml": "3327f36b9d5ca4a14ea77558d57642dc20f3893c9bf2bd52c9f43e2815d659a5",
+    "4dvar_europe_ifs_2026-12-13.yaml": "29792e27a32d7fa3e910250f3d6afae515cb7e797048873522b361525ad8e179",
+    "4dvar_southern_africa_ifs_2026-12-13.yaml": "1069e9fada8b9e260034224d8272b708bc410346e6aa71432984a01d6f8ca122",
+    "fast_nexrad_2026-12-15.yaml": "a15dff074b1509380eed0ebb2526ff1de0584fbbea78c3f97387bce89a71b3ce"
+  }
+}

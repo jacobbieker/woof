@@ -11,7 +11,7 @@ from .acoustic import (CW_ACTIVE, CW_STATE, MT_ACTIVE, MT_ALIAS, MT_STATE,
                        SF_ACTIVE,
                        SF_STATE, SI_ACTIVE, SI_STATE, UV_ACTIVE, W_ACTIVE,
                        W_STATE, CWGeometry, MTGeometry, SSGeometry, UVGeometry,
-                       WGeometry, cw_shapes, mt_shapes, ss_shapes, uv_shapes,
+                       WGeometry, cw_shapes, mt_active, mt_shapes, ss_shapes, uv_shapes,
                        w_shapes)
 from .stage import (AT_ACTIVE, AT_ALIAS, AT_PASSIVE, AT_STATE, PRP_ACTIVE,
                     PRP_ALIAS, PRP_PASSIVE, PRP_STATE, RSP_ACTIVE, RSP_ALIAS,
@@ -245,6 +245,9 @@ def mt_trajectory(geom: MTGeometry, seed: int, dtype=np.float64, *,
     nz = geom.nz
     eta = np.linspace(1.0, 0.0, nz + 1)
     dnw = np.diff(eta) * (1.0 + 0.2 * (rng.random(nz) - 0.5))
+    if geom.mu_relax == 1:   # drawn last: the other inputs keep their streams
+        out["rmu_relax"] = 1.0 * np.random.default_rng(seed + 7919).standard_normal(
+            shapes["rmu_relax"])
     out["dnw"] = dnw
     out["rdnw"] = 1.0 / dnw
     w = rng.random(nz + 1)
@@ -260,12 +263,12 @@ def mt_trajectory(geom: MTGeometry, seed: int, dtype=np.float64, *,
 
 
 def mt_perturbation(geom: MTGeometry, seed: int, dtype=np.float64) -> dict:
-    """Scaled perturbations of :data:`MT_STATE` and :data:`MT_ACTIVE`."""
+    """Scaled perturbations of :data:`MT_STATE` and :func:`mt_active`."""
     rng = np.random.default_rng(seed)
     shapes = mt_shapes(geom)
     return {n: np.ascontiguousarray(
-        _MT_SCALES[n][1] * rng.standard_normal(shapes[n]), dtype=dtype)
-        for n in MT_STATE + MT_ACTIVE}
+        _MT_SCALES.get(n, (0.0, 1.0))[1] * rng.standard_normal(shapes[n]), dtype=dtype)
+        for n in MT_STATE + mt_active(geom)}
 
 
 # small_step_init/_finish: u0..mup0 the stage-start state, u..mup the

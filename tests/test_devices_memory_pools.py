@@ -92,7 +92,10 @@ def test_rank_residents_use_the_tile_workspace_but_loader_does_not():
                 replace(exp.root, run=replace(cfg, nx=nx, ny=ny)),))
             tile = pf.estimate_experiment(local, vram_gib=96, tile_buffer=True)
             resident = pf.estimate_experiment(local, vram_gib=96)
-            assert rank["resident_bytes"] == tile.peak_envelope_bytes
+            # A rank holds no writer-side history snapshot: its frame goes through
+            # its own frame-snapshot buffers (devices_memory, 83ae7b97e1).
+            assert rank["resident_bytes"] == replace(
+                tile, history_snapshot_bytes=0).peak_envelope_bytes
             assert tile.peak_envelope_bytes < resident.peak_envelope_bytes
             delta = resident.resident_bytes - tile.resident_bytes
             expected = sum(prod(s) * 4 for s in pf.mynn_pbl_scratch_slots(
@@ -183,7 +186,11 @@ def test_thompson_tables_match_the_upload_contract_once_per_device(microphysics)
         two = pf.estimate_experiment(replace(exp, domains=(
             exp.root, replace(exp.root, grid_id=2))), vram_gib=32)
     assert one.physics_tables_bytes == two.physics_tables_bytes == expected
-    assert one.resident_bytes == one.domains[0].resident_bytes + expected
+    # A single MYNN domain also carries the transient-block terms
+    # (perf/308-hrrr-suite-memory), zero for every other configuration.
+    assert one.resident_bytes == (one.domains[0].resident_bytes + expected
+                                  + one.history_snapshot_bytes
+                                  - one.transient_block_credit_bytes)
 
 
 def test_legacy_shortwave_constants_survive_a_night_call():
@@ -235,7 +242,8 @@ def test_only_reachable_fallout_tiers_reserve_local_memory(microphysics, levels)
             # Strict mp=8 launches the column-arena classic unit. It has
             # no local fallout tiers; charging the replaced unit is incorrect.
             assert "thompson" not in frames
-            assert frames["thompson_classic"] == 0
+            # Priced at the cross-platform ceiling: 0 B on sm_120 / NVRTC 13.4, 64 B on sm_89 (565cff63cd).
+            assert frames["thompson_classic"] == pf.KERNEL_MAX_LOCAL_SIZE_BYTES["thompson_classic"]
         assert "thompson_aerosol_sed" not in frames
 
 
@@ -411,6 +419,22 @@ def test_small_rank_keeps_snapshot_overlap_capacity():
         capacity = frame_snapshot_budget(cfg)
         inventory_bytes = sum(prod(shape) * 4 for shape in inventory_shapes(cfg).values())
     assert 0 < inventory_bytes <= capacity
+
+
+def test_rank_carriers_keep_logical_tendencies_when_resident_backings_are_shared(monkeypatch):
+    from woof.core.devices_memory import inventory_shapes
+
+    cfg = _config(nx=80, ny=64)
+    logical = inventory_shapes(cfg)
+    resident = pf.physics_array_shapes(cfg)
+    for stack in ("pbl_tendencies", "cumulus_tendencies"):
+        for component in ("ru", "rtheta", "rqv", "rqc"):
+            del resident[f"{stack}/{component}"]
+    monkeypatch.setattr(pf, "physics_array_shapes", lambda _: resident)
+
+    assert inventory_shapes(cfg) == logical
+    assert logical["driver/pbl_tendencies/ru"] == (cfg.nz, cfg.ny, cfg.nx + 1)
+    assert logical["driver/radiation_tendencies/rv"] == (cfg.nz, cfg.ny + 1, cfg.nx)
 
 
 @pytest.mark.parametrize("surface", [2, 3])

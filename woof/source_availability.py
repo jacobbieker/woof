@@ -69,13 +69,16 @@ class ArchiveWindow:
             raise ValueError("An archive bound needs its transport and evidence.")
 
 
-def parse_cycle(value: str) -> datetime:
-    """Read an exact UTC hour without silently discarding minutes or offsets."""
+def parse_cycle(value: str, *, minutes: bool = False) -> datetime:
+    """Read an exact UTC hour without silently discarding minutes or offsets.
+
+    ``minutes``: the source makes its product at any minute (an Earth-2 analysis row), so a whole minute
+    is read as given."""
     try:
         result = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
     except ValueError as error:
         raise ValueError("Enter a UTC cycle as YYYY-MM-DDTHH, for example 2026-09-05T06.") from error
-    if "T" not in value or result.minute or result.second or result.microsecond:
+    if "T" not in value or (result.minute and not minutes) or result.second or result.microsecond:
         raise ValueError("Choose an exact UTC hour: YYYY-MM-DDTHH.")
     if result.tzinfo is not None:
         if result.utcoffset() != timedelta(0):
@@ -264,7 +267,17 @@ def availability(source: str, hours: float, *, now: datetime | None = None,
     from woof.domain_wizard import fetch_window
     cadence, last_hour = fetch_window(source, hours, 0, None if cadence is None else int(cadence))
     route = fetch_routes.table_route(source)
+    if cadence is None and route is not None and route.default_cadence:
+        # A download-only route the planner does not emit for (NARR, refused
+        # for preparation in 3.0.10) still fetches on its route's spacing: a
+        # 1-hour window from 3-hourly analyses downloads hours 0 and 3.
+        cadence, last_hour = fetch_window(source, hours, 0, int(route.default_cadence))
     ladder_step = None if route is None else (cadence or route.default_cadence)
+    # A closed archive answers for its own last whole day.  Asked about today
+    # it resolves no cycle, and every date of NAM 218 and of the two GEFS v11
+    # archives was refused as "none for this duration".
+    closed = None if route is None else fetch_routes.record_closed_at(route)
+    day = now if closed is None else min(now, (closed - timedelta(days=1)).replace(tzinfo=now.tzinfo))
     # The same back-off the acquisition resolver applies, from the same
     # function, so the date this calendar PUBLISHES as the boundary and the
     # date its Latest button resolves cannot be two different dates.
@@ -281,6 +294,8 @@ def availability(source: str, hours: float, *, now: datetime | None = None,
         # The page's calendar never passes it (see :func:`_as_posted`).
         walk_lead = min(last_hour, int(ladder_step or cadence or 1))
     newest = grid.newest(reference, walk_lead) if grid else None
+    if newest is not None and closed is not None:
+        newest = min(newest, grid.snap(closed.replace(tzinfo=newest.tzinfo) - timedelta(hours=1)))
     allowed_hours = []
     spaced_out = []
     if grid:
@@ -290,7 +305,7 @@ def availability(source: str, hours: float, *, now: datetime | None = None,
                 horizon = adapter.max_forecast_hour
             if not (analysis or horizon is None or last_hour <= horizon):
                 continue
-            if route is not None and not _leads_resolve(route, now.replace(hour=hour), last_hour, ladder_step):
+            if route is not None and not _leads_resolve(route, day.replace(hour=hour), last_hour, ladder_step):
                 # The fetch's own lead resolver, which asks no server, as the
                 # Latest resolver asks it: a cycle whose file ladder leaves an
                 # hour of this window out (files every 3 hours only part of
@@ -306,7 +321,7 @@ def availability(source: str, hours: float, *, now: datetime | None = None,
     spacing_limit = None
     if spaced_out and not allowed_hours:
         spacing_limit = next((length for length in range(last_hour - ladder_step, 0, -ladder_step)
-                              if any(_leads_resolve(route, now.replace(hour=hour), length, ladder_step)
+                              if any(_leads_resolve(route, day.replace(hour=hour), length, ladder_step)
                                      for hour in spaced_out)),
                              None)
     probeable = cycle_is_probeable(source)

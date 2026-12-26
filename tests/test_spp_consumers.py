@@ -234,7 +234,10 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # RE-PINNED 2026-11-14, default compiled program unchanged: the
             # opt-in GF_DEEP_EVAP_BOOKING define (0 by default) adds an
             # #if arm in cup_output_ens_3d. Previously 70411140.
-            "gf": "02fb1d6bf5047e1082e7df89964878261498fd74c66dd4c778db8293da31ec59",
+            # RE-PINNED at the 1.2.4 sync: upstream's gf.cu source plus the fork's
+            # opt-in GF_DEEP_EVAP_BOOKING arm (0 by default), default compiled
+            # program unchanged.  Previously 02fb1d6b.
+            "gf": "74ca178f6604bb1070f9aaecdb7cf989910026d92881b745dc72cba42e097660",
             # Accepted staging adds source-selected GSD41 entry points.
             # This pins the actual default compiler string and checks that
             # constructing an SPP specialization leaves that string intact.
@@ -265,7 +268,11 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # default PTX is byte-identical to 3.0.2: tools/kernel_ptx_identity/
             # receipts/mynn-boulac-down-sign-ml1-default.json). Previously
             # cf667898.
-            "mynn_pbl": 'ec6cc52fd9fd9456c8d0a0b16d00b6318b8381d4d9eb784bd96ca58976965455',
+            # RE-PINNED for 3.0.16: correct-mode MY2 is under MYNN_COLUMN_MASS only, off in the
+            # default string (the PTX receipt is named in test_mp8_frozen).  Was 1c66fd27.
+            # RE-PINNED for 3.0.18: correct-mode MY3 is under MYNN_FILL_HEAT_ONCE only, off in the
+            # default string (the PTX receipt is named in test_mp8_frozen).  Was fcd2342f.
+            "mynn_pbl": 'be6497c7a130b11789f9e13edcf089cc13d40eff485dd52241598011ab3f8337',
             # Match test_mp8_frozen's accepted staging source: selectable
             # GSL WRF 3.9 stability solver plus explicitly rounded ordinary
             # mynn_table interpolation. The SPP construction remains inert
@@ -279,7 +286,22 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # in the default string.  Previously a9abd502.
             # RE-PINNED by the quirk pass: the MYNN_SL_Q2_LAND_CAP block (FQ10),
             # off in the default string.  Previously 179711d7.
-            "mynn_surface": "1f61b4c1a35190151579e0599882f8021498e2bff645e8329fb969356742ae7b"}
+            # RE-PINNED by perf/mynn-psi-table: the psi tables are filled
+            # once per module and passed as psi_tab, same words; synchronized
+            # with test_mp8_frozen.  Previously 1f61b4c1.
+            # Re-pinned 2026-12-20 (upstream WOOF 1.2.10 merge): synchronized
+            # with test_mp8_frozen.FROZEN_MODULE_DIGESTS.  Previously 4675ce1b.
+            # RE-PINNED for 3.0.16: gsl_wrf39's give-up value is spelled through
+            # MYNN_ZOLRI_GIVEUP, the same value unless MYNN_ZOLRI_SOLVE is
+            # defined (a fast ArWen door); synchronized with
+            # test_mp8_frozen.FROZEN_MODULE_DIGESTS.  Previously a9abd502.
+            # With pbl3d_opt's anisotropic branch, compiled in only under MYNN_SFCLAY_ANISO.
+            # RE-PINNED at the 1.2.10 sync: that branch takes psi_tab;
+            # synchronized with test_mp8_frozen.  Previously 5025653f.
+            # RE-PINNED for physics_cell_dx: dx may be one value per column under
+            # PHYSICS_CELL_DX; without it the GPU instructions are the previous
+            # ones (sm_100, sm_120).  Previously 6cedc976.
+            "mynn_surface": "82cf4e59e1f43ef6517e5c519d543fd8c2fa90c402d30d091c218299562ca968"}
     for name, pin in pins.items():
         baseline = module_source(name)
         assert hashlib.sha256(baseline.encode()).hexdigest() == pin

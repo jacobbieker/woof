@@ -70,7 +70,7 @@ config previously surveyed.  ``mp_physics=28`` cannot be measured here --
 repository --
 but its ALLOCATION is 271.65 B/cell in the MYNN+Noah-MP stack, below mp18.
 
-FOUR THINGS THAT ARE NOT ARRAYS
+FIVE THINGS THAT ARE NOT ARRAYS
 -------------------------------
 1. ``state.elapsed_seconds`` decides every physics cadence.
    ``PhysicsDriver.compute`` (woof/core/physics.py:3399) computes
@@ -96,7 +96,12 @@ FOUR THINGS THAT ARE NOT ARRAYS
    step of its second frame).  :func:`carrier_scalars` carries the
    records with the clock; :func:`set_carrier_scalars` restores them
    through :func:`merge_carrier_records`.
-4. ``refl_10cm_due``, threaded into ``step()`` by the model's own caller.
+4. The step counter a microphysics adapter keeps on the state itself
+   (:data:`SCHEME_STEP_COUNTERS`): P3's ``p3_itimestep`` and the spectral
+   bin scheme's ``fast_sbm_itimestep``.  Both schemes do something on the
+   first step alone, and a buffer that served tile 1 of the first sweep
+   would call tile 2's first step its second.
+5. ``refl_10cm_due``, threaded into ``step()`` by the model's own caller.
    MEASURED trajectory-inert (four steps, True vs False, identical carrier
    digest ``492581bfa65bdd2b``) -- but it must still be uniform across
    tiles, and the stash raises ``REFL_10CM stash was not consumed before
@@ -409,8 +414,12 @@ def is_checkpointed(key: str) -> bool:
         return True
     from woof.io import restart
 
+    # The held reflectivity volume rides in every checkpoint the store holds
+    # it in (restart.HELD_OUTPUT_SCRATCH_SLOTS): the native NWP REFD_MAX
+    # window reads it on the first step after a frame.
     return (restart.classify_scratch_slot(rest) == "serialize"
-            or rest in restart.CHECKPOINTED_CARRIED_SCRATCH_SLOTS)
+            or rest in restart.CHECKPOINTED_CARRIED_SCRATCH_SLOTS
+            or rest in restart.HELD_OUTPUT_SCRATCH_SLOTS)
 
 
 def is_absent_tolerant(key: str) -> bool:
@@ -422,6 +431,13 @@ def is_absent_tolerant(key: str) -> bool:
     value, and a member the store has no slot for is not restored.
     """
     head, _, rest = key.partition("/")
+    if head == "scratch":
+        # A checkpoint written before the held reflectivity was carried has
+        # none; it resumes as it always did (restart.
+        # held_reflectivity_absence_note says when that changes a frame).
+        from woof.io import restart
+
+        return rest in restart.HELD_OUTPUT_SCRATCH_SLOTS
     if head != "diag":
         return False
     from woof.io import restart
@@ -536,6 +552,95 @@ def streaming_inventory(obj, names=None) -> dict[str, object]:
     return {key: source[key] for key in keys if source.get(key) is not None}
 
 
+def _scratch_slot(state, slot):
+    return getattr(state, "_scratch", {}).get(slot)
+
+
+def _carrier_reads(key):
+    """The reads restart's manifest builders make for one key, as callables.
+
+    The four homes in the module docstring, each read with the expression
+    ``woof/io/restart.py`` uses for that member family: ``state/<attr>``
+    and ``acoustic/<attr>`` (state_manifest), ``scratch/<slot>`` (the
+    scratch manifests), ``fields/<name>`` and ``driver/<tendencies>/<comp>``
+    (_driver_manifest), ``driver/<attr>``, ``diag/<attr>`` and
+    ``held/<attr>`` on the driver (``driver/pending_rainbl`` is the
+    underscored ``_pending_rainbl``), and ``cumulus/<attr>`` on the cumulus
+    callable.  Any other family yields nothing, so it is never located.
+    """
+    head, _, rest = key.partition("/")
+    if not rest:
+        return ()
+    parts = rest.split("/")
+    if len(parts) == 1:
+        name = parts[0]
+        if head in ("state", "acoustic"):
+            return (lambda s: getattr(s, name, None),)
+        if head == "scratch":
+            return (lambda s: _scratch_slot(s, name),)
+        if head == "fields":
+            return (lambda s: s.physics.fields.get(name),)
+        if head in ("driver", "diag", "held"):
+            hidden = "_" + name
+            return (lambda s: getattr(s.physics, name, None),
+                    lambda s: getattr(s.physics, hidden, None))
+        if head == "cumulus":
+            return (lambda s: getattr(s.physics.cumulus_callable, name, None),)
+    elif len(parts) == 2 and head == "driver":
+        group, component = parts
+        return (lambda s: getattr(getattr(s.physics, group, None), component, None),)
+    return ()
+
+
+def carrier_locators(state, inventory) -> tuple[dict, list]:
+    """``({key: read}, unlocated)`` for an inventory taken from ``state``.
+
+    ``read(state)`` returns the array that key names NOW, without the walk.
+    WHY: a split run refreshes every rank's inventory after each step,
+    because the driver re-binds some carriers every step (the six
+    ``driver/pbl_tendencies/*`` among them; see ``MultiGPUDomain.
+    refresh_arrays``).  The walk that does it, :func:`streaming_inventory`,
+    classifies every attribute and scratch slot again, which cost 1.5 to
+    4.0 ms per rank per step on the 3 km cases, on the stepping thread, while
+    a re-bind only ever replaces the array at the same place.
+
+    A key is located only when one of :func:`_carrier_reads` returns the
+    very object ``inventory`` holds for it.  A key no read reaches -- chem
+    transport fields, output-only diagnostics, anything from a manifest
+    family not listed there -- is returned in ``unlocated``, and the caller
+    keeps the walk for that state.
+    """
+    located, unlocated = {}, []
+    for key, value in inventory.items():
+        for read in _carrier_reads(key):
+            try:
+                found = read(state)
+            except (AttributeError, KeyError, TypeError):
+                continue
+            if found is value:
+                located[key] = read
+                break
+        else:
+            unlocated.append(key)
+    return located, unlocated
+
+
+#: Step counters a microphysics adapter keeps on the ``DomainState`` itself:
+#: WRF's ITIMESTEP as the scheme was last called, ``None`` before its first
+#: call.  ``woof/io/restart.py`` files them as clock-derived, because a
+#: resumed state has no counter and the adapter then starts from the model
+#: clock.  A tile buffer is not resumed, it is REUSED: it keeps the counter
+#: the previous tile left, so it needs the domain's before every tile.
+#:
+#: THE DEFECT.  P3's saturation adjustment at ``it <= 1``
+#: (module_mp_p3.F:3348) ran in the first tile each buffer served in the
+#: first step and in no other, so a ``[tiles]`` P3 run left the resident one
+#: at step 1.  On a 3 km Plains storm case 10 m wind differed by up to
+#: 4.5 m/s at 1 h.  The spectral bin scheme fills its bins from the
+#: analysis at the same step and lost that fill in the same tiles.
+SCHEME_STEP_COUNTERS: tuple[str, ...] = ("p3_itimestep", "fast_sbm_itimestep")
+
+
 def carrier_scalars(state) -> dict[str, object]:
     """The non-array carriers -- exactly restart's JSON header fields.
 
@@ -577,6 +682,9 @@ def carrier_scalars(state) -> dict[str, object]:
     for name in ("_nwp_itimestep", "_native_nwp_prepared"):
         if hasattr(state, name):
             out[name] = getattr(state, name)
+    for name in SCHEME_STEP_COUNTERS:
+        if getattr(state, name, None) is not None:
+            out[name] = int(getattr(state, name))
     driver = getattr(state, "physics", None)
     if driver is not None:
         from woof.core.radiation_composition import radiation_adapters
@@ -671,6 +779,11 @@ def set_carrier_scalars(state, values) -> None:
     restart.py's own legacy remedy, one off-cadence radiation call.
     """
     state.elapsed_seconds = float(values["elapsed_seconds"])
+    if "domain_start_offset" in values:
+        # When the DOMAIN started, imposed with its clock by the model loop:
+        # a buffer that counted its steps from the run's start took a late
+        # nest's first step for one in the middle of every physics cadence.
+        state.domain_start_offset = float(values["domain_start_offset"])
     if "wrf_mass_carriers_cold" in values:
         state._wrf_mass_carriers_cold = bool(values["wrf_mass_carriers_cold"])
     elif hasattr(state, "_wrf_mass_carriers_cold"):
@@ -690,6 +803,14 @@ def set_carrier_scalars(state, values) -> None:
     for name in ("_nwp_itimestep", "_native_nwp_prepared"):
         if name in values:
             setattr(state, name, values[name])
+    for name in SCHEME_STEP_COUNTERS:
+        # Absent means the domain has not called the scheme yet, or resumed
+        # without a counter: the adapter starts from the clock, so the one
+        # the buffer kept from its previous tile has to go.
+        if name in values:
+            setattr(state, name, int(values[name]))
+        elif getattr(state, name, None) is not None:
+            setattr(state, name, None)
     driver = getattr(state, "physics", None)
     if driver is not None and "wrf_rthraten_coupled" in values:
         driver._wrf_rthraten_coupled = bool(values["wrf_rthraten_coupled"])

@@ -791,15 +791,15 @@ def test_the_wizard_default_multi_domain_config_passes_its_own_front_door(
     # Every domain of the tree is recorded, not just the root: a child
     # selects its own cumulus and radiation cadence.
     assert sorted(receipt["domains"]) == ["1", "2"]
-    assert receipt["domains"]["1"]["selectors"]["cu_physics"] == 1
-    assert receipt["domains"]["2"]["selectors"]["cu_physics"] == 0
-    # 2026-08-06: the wizard's default is the certified Morrison profile
-    # (nocturnal-radiation directive); the unnamed governance path is
-    # unchanged and still records every domain.
-    assert (receipt["domains"]["1"]["components"]["microphysics"]
-            == "morrison-mp10")
-    assert receipt["domains"]["1"]["components"]["cumulus"] == "kain-fritsch"
-    assert receipt["domains"]["2"]["components"]["cumulus"] == "off"
+    # The default 12-3 draft's finest grid is finer than 4 km, so it takes
+    # the storm-scale suite (Thompson aerosol-aware, no cumulus) on every
+    # grid; through 3.0.10 it took Morrison with Kain-Fritsch on the root.
+    # The unnamed governance path still records every domain.
+    for grid in ("1", "2"):
+        assert receipt["domains"][grid]["selectors"]["cu_physics"] == 0
+        assert (receipt["domains"][grid]["components"]["microphysics"]
+                == "thompson-aerosol-mp28")
+        assert receipt["domains"][grid]["components"]["cumulus"] == "off"
 
 
 def test_the_shipped_two_domain_proof_config_still_passes_the_front_door():
@@ -1885,8 +1885,9 @@ def _single_domain_prepared(tmp_path, monkeypatch, profile, *, stock_wrf_export)
     return exp, arguments["output_root"], proof, exported
 
 
+#: Kessler (mp_physics = 1) left this list when b8ca61904f packaged its
+#: stock-WRF export contract; these two still have none.
 @pytest.mark.parametrize("profile", [
-    "kessler-mp1-ysu-mm5-noah-dudhia-v1",
     "milbrandt2mom-mp9-ysu-mm5-noah-ntiedtke-rrtmg-legacy-v1",
     "wdm6-mp16-ysu-mm5-noah-grell-freitas-rte-rrtmgp-v1",
 ])
@@ -1951,17 +1952,18 @@ def test_a_declined_export_is_not_attempted_on_a_single_domain(
 def _deep_tree_root(tmp_path):
     """A 92-character output name in a 125-character folder: 277 deep."""
     if len(str(tmp_path)) >= 124:
-        pytest.skip("temporary root already exceeds the 125-character parent")
+        pytest.skip("cannot fit a 125-character child path here, use a shorter --basetemp")
     parent = tmp_path / ("p" * (125 - len(str(tmp_path)) - 1))
     return parent, parent / ("gfs-tree-domain-z80-" + "x" * 72)
 
 
 def test_a_gfs_domain_tree_too_deep_for_windows_is_refused_before_decode(
-        tmp_path, monkeypatch):
+        path_budget_root, monkeypatch):
     """The GFS door publishes the same domain tree the HRRR stage does,
     and prepared it to the end under a root whose header the forecast
     could not open.  It is refused before the manifest verification
     hashes a GRIB, and so before the bridge decodes a field."""
+    tmp_path = path_budget_root
     from woof import fetch_guard, gfs_direct
     from test_gfs_initial_perturbation import (
         _config, _cpu_preparation, _inputs)

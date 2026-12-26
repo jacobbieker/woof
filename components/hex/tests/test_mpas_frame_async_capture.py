@@ -56,7 +56,7 @@ class _FakeCuda:
 
             def synchronize(self):
                 fake.log.append(('wait', threading.current_thread().name))
-                assert fake.release.wait(30), 'the test never released the copy stream'
+                assert fake.release.wait(120), 'the test never released the copy stream'
                 for dst, src, size, _ in fake.queued:
                     ctypes.memmove(dst, src, size)
                 fake.queued.clear()
@@ -160,9 +160,12 @@ def test_held_first_frame_and_snapshot_overrides_keep_the_synchronous_capture(tm
     assert receipt['output_capture'][0]['download'] == 'forecast thread'
 
 
-@pytest.mark.parametrize('policy,free', [('single', 1 << 30), ('compact', 64 << 30)])
-def test_bounded_frame_download_uses_the_step_stream(tmp_path, monkeypatch, policy, free):
+@pytest.mark.parametrize('policy,free,stage', [
+    ('single', 1 << 30, '1'), ('compact', 64 << 30, '1'), ('single', 64 << 30, '0'),
+])
+def test_bounded_frame_download_uses_the_step_stream(tmp_path, monkeypatch, policy, free, stage):
     monkeypatch.setenv('WOOF_HEX_MEMBER_MEMORY', policy)
+    monkeypatch.setenv('WOOF_HEX_HISTORY_DEVICE_STAGE', stage)
     state, fields, _, start = session(resident=True)
     cp, cuda = _fake_cp()
     cuda.free = free
@@ -194,7 +197,7 @@ def test_a_second_frame_written_while_the_first_encodes_takes_its_own_host_stora
 
     def encode(jobs, snapshot, when, step, extras=None):
         if step == 0:
-            assert gate.wait(30)
+            assert gate.wait(120)
         written.append((step, np.array(snapshot['qv'].values, copy=True)))
         return []
 

@@ -23,7 +23,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use rw_mpas::static_builder::{
-    build_static_reporting, build_terrain_reporting, StaticBuildConfig, StaticGeogPaths, DEFAULT_VALID_TIME,
+    build_static_patch, build_static_reporting, build_terrain_reporting, StaticBuildConfig, StaticGeogPaths,
+    StaticPatch, DEFAULT_VALID_TIME,
     NOMINAL_DX_CROSS_CHECK_RELATIVE,
 };
 use rw_mpas::staticfile;
@@ -158,7 +159,13 @@ fn usage() -> String {
          --gwd-only       write only the ten native GWD fields as an init overlay.\n\
          --terrain-only   write the exact terrain and operator overlay for the vertical\n\
         \x20                 authority; only the terrain archive is read, no runnable static\n\
-         --clobber        replace an existing --out\n\n\
+         --clobber        replace an existing --out\n\
+         --patch-from OLD.static.nc --patch-maps DIR\n\
+        \x20                 the static of a refined mesh epoch from the epoch it replaces:\n\
+        \x20                 DIR is rw_mpas_patch's output for --grid. Only cells whose\n\
+        \x20                 polygon changed are read from geography, the rest are OLD's\n\
+        \x20                 rows; the fields are a full build's words. Pass the options\n\
+        \x20                 and sampling factors OLD was built with. Native stream only.\n\n\
          GRADING\n\
          --compare A B    read two statics and report every field's agreement. Prints one line\n\
         \x20                 per field: name, count, exactly-equal, worst absolute, worst relative.\n\
@@ -215,6 +222,23 @@ fn value(argv: &[String], flag: &str) -> Option<String> {
         .position(|a| a == flag)
         .and_then(|i| argv.get(i + 1))
         .cloned()
+}
+
+/// The old static and the maps of a patch build. Half a pair, a flag without its value and a build that is not a
+/// whole static are refused: each would otherwise run a full build or a full overlay without saying so.
+fn patch_inputs(argv: &[String]) -> Result<Option<StaticPatch>, String> {
+    let given = |flag: &str| argv.iter().any(|a| a == flag);
+    if !given("--patch-from") && !given("--patch-maps") {
+        return Ok(None);
+    }
+    if let Some(only) = ["--gwd-only", "--terrain-only"].into_iter().find(|f| given(f)) {
+        return Err(format!("{only} writes an overlay of every cell; --patch-from builds a whole static"));
+    }
+    match (value(argv, "--patch-from"), value(argv, "--patch-maps")) {
+        (Some(old), Some(maps)) if !old.starts_with("--") && !maps.starts_with("--") =>
+            Ok(Some(StaticPatch { old_static: old.into(), maps: maps.into() })),
+        _ => Err("--patch-from OLD.static.nc and --patch-maps DIR go together, each with its value".into()),
+    }
 }
 
 /// The door: every invocation that names no other tool.
@@ -383,6 +407,10 @@ pub fn run(argv: Vec<std::ffi::OsString>) -> ExitCode {
             Err(e) => { eprintln!("{e}"); return ExitCode::from(2); }
         }
     } else { None };
+    let patch = match patch_inputs(&argv) {
+        Ok(p) => p,
+        Err(e) => { eprintln!("{e}"); return ExitCode::from(2); }
+    };
     if argv.iter().any(|a| a == "--gwd-only") {
         let Some(native) = native_gwd.as_ref() else {
             eprintln!("--gwd-only writes native GWD statistics; with --legacy-static or --no-gwd it also needs \
@@ -530,7 +558,12 @@ pub fn run(argv: Vec<std::ffi::OsString>) -> ExitCode {
         println!("FINISHED\t{:.2}", started.elapsed().as_secs_f64());
         return ExitCode::SUCCESS;
     }
-    let receipt = match build_static_reporting(&cfg, &|line| println!("{line}")) {
+    let say = |line: &str| println!("{line}");
+    let built = match &patch {
+        Some(p) => build_static_patch(&cfg, p, &say),
+        None => build_static_reporting(&cfg, &say),
+    };
+    let receipt = match built {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
@@ -558,4 +591,24 @@ pub fn run(argv: Vec<std::ffi::OsString>) -> ExitCode {
     }
     println!("FINISHED\t{:.2}", started.elapsed().as_secs_f64());
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod patch_flag_tests {
+    use super::patch_inputs;
+
+    #[test]
+    fn a_patch_flag_that_would_be_ignored_is_refused() {
+        let ask = |line: &str| patch_inputs(&line.split_whitespace().map(str::to_string).collect::<Vec<_>>());
+        assert!(ask("--grid g.nc --gwd-only").unwrap().is_none());
+        let patch = ask("--patch-from old.nc --patch-maps maps --clobber").unwrap().unwrap();
+        assert_eq!((patch.old_static.to_str(), patch.maps.to_str()), (Some("old.nc"), Some("maps")));
+        for line in ["--patch-from old.nc", "--patch-maps maps", "--patch-from", "--patch-from --patch-maps maps",
+                     "--patch-from old.nc --patch-maps"] {
+            assert!(ask(line).unwrap_err().contains("go together"), "{line}");
+        }
+        for only in ["--gwd-only", "--terrain-only"] {
+            assert!(ask(&format!("--patch-from old.nc --patch-maps maps {only}")).unwrap_err().starts_with(only));
+        }
+    }
 }

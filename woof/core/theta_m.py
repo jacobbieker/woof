@@ -383,8 +383,10 @@ def microphysics_window(state, cfg):
         _, lim, dt = captured
         _finish_theta_m(state, lim, dt)
     from woof.core.microphysics import _ring_guard_slices
-    slices = _ring_guard_slices(state, cfg)
-    if slices is not None:
+    from woof.core.nest_held import ATTR as held_attr
+    held = tuple(slc for _, slc, _ in getattr(state, held_attr, ()))
+    slices = tuple(_ring_guard_slices(state, cfg) or ()) + held
+    if slices:
         for slc in slices:
             state.thp[slc] = stash[slc]
             state.h_diabatic[slc] = 0.0

@@ -11,6 +11,7 @@ the artefact and the settings so a resume cannot splice two trajectories.
 
 from __future__ import annotations
 
+import dataclasses
 import copy
 from types import SimpleNamespace
 
@@ -328,10 +329,19 @@ def test_applying_on_the_device(tmp_path):
 
 def test_review_refusals_identity_and_fallback_faces(monkeypatch, tmp_path):
     from woof.nn import wrf_seat
+    from woof.nn import models
     from woof.nn.models import default_backend
 
     seat, state, held, *_ = _seat(monkeypatch, tmp_path, settings_over={"backend": "auto"})
-    assert seat.identity()["backend"] == default_backend() != "auto"
+    runner = default_backend()
+    runner = "cupy" if runner == "torch" and not models._torch_importable() else runner
+    assert seat.identity()["backend"] == runner != "auto"
+    with monkeypatch.context() as m:              # CUDA without PyTorch: the identity names the CuPy runner
+        m.setattr(models, "default_backend", lambda: "torch")
+        m.setattr(models, "_torch_importable", lambda: False)
+        assert seat.identity()["backend"] == "cupy"
+        host = dataclasses.replace(seat.settings, device="cpu")   # a non-CUDA device: auto runs on the host
+        assert host.identity()["backend"] == "numpy"
     # A face beside a fallback column takes the scheme's word alone.
     nz, ny, nx = seat.shape
     bad = np.zeros(ny * nx, dtype=bool)

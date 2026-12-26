@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlencode, unquote
 from urllib.request import urlopen
 import xml.etree.ElementTree as ET
+from woof.proc_identity import signal_group
 
 UTC = timezone.utc
 REGISTRY = Path(__file__).parent / "data/recipes/registry.v1.json"
@@ -567,14 +568,14 @@ def live_race(args, row, cycle, root, receipt):
         receipt["status"] = "interrupted"
         if process and process.poll() is None:
             if os.name == "posix":
-                os.killpg(process.pid, signal.SIGTERM)
+                signal_group(process.pid, signal.SIGTERM)
             else:
                 process.terminate()
             try:
                 process.wait(timeout=30)
             except subprocess.TimeoutExpired:
                 if os.name == "posix":
-                    os.killpg(process.pid, signal.SIGKILL)
+                    signal_group(process.pid, signal.SIGKILL)
                 else:
                     process.kill()
                 process.wait()

@@ -186,3 +186,98 @@ def test_a_table_with_no_coupling_rule_is_kept_as_the_boundarys_own(tmp_path, pa
         for suffix in SIDES:
             name = f"QKE_B{suffix}"
             assert np.array_equal(np.asarray(old[name][...]), np.asarray(new[name][...])), name
+
+
+def test_var4d_lbc_runs_the_first_tendency_to_the_end_of_window_analysis(tmp_path, pair):
+    """WRFDA's da_update_bc with var4d_lbc = .true.: the first record is the start analysis's coupling, its
+    tendency runs to the end-of-window analysis's coupling over the interval, every later record is the
+    original's word for word."""
+    _start, bdy = pair
+    analysis = write_wrf_state(tmp_path / "analysis.nc", theta_offset=0.75, qv_scale=1.02, mu_offset=40.0)
+    ana02 = write_wrf_state(tmp_path / "ana02.nc", valid="2022-06-14_00:00:00", theta_offset=-0.3,
+                            qv_scale=0.97, mu_offset=-15.0)
+    out = tmp_path / "wrfbdy.lbc"
+    receipt = wrfbdy_update.rebase_first_record(bdy, analysis, out, end=ana02)
+    assert receipt["end"] == str(ana02) and "var4d_lbc" in receipt["rule"]
+    _check_initial_boundary_pair(_restored(analysis), _tables(out), WIDTH)
+    # the second record, rebased onto ana02 alone, is ana02's coupling: what the tendency must reach
+    at_end = tmp_path / "at_end"
+    wrfbdy_update.rebase_first_record(write_wrfbdy(tmp_path / "bdy_end", ana02, width=WIDTH), ana02, at_end)
+    with netCDF4.Dataset(bdy) as old, netCDF4.Dataset(out) as new, netCDF4.Dataset(at_end) as ref:
+        for base in KEYS:
+            for suffix in SIDES:
+                b1 = np.asarray(new[f"{base}_B{suffix}"][0], np.float64)
+                bt1 = np.asarray(new[f"{base}_BT{suffix}"][0], np.float64)
+                np.testing.assert_allclose(b1 + 3600.0 * bt1, np.asarray(ref[f"{base}_B{suffix}"][0], np.float64),
+                                           rtol=2e-6, atol=1e-3, err_msg=f"{base}_B{suffix}")
+                for name in (f"{base}_B{suffix}", f"{base}_BT{suffix}"):
+                    assert np.array_equal(np.asarray(old[name][1]).view(np.uint32),
+                                          np.asarray(new[name][1]).view(np.uint32)), name
+    wrong = write_wrf_state(tmp_path / "wrong.nc", valid="2022-06-14_00:30:00")
+    with pytest.raises(wrfbdy_update.BoundaryUpdateRefused, match="must be the interval's end"):
+        wrfbdy_update.rebase_first_record(bdy, analysis, tmp_path / "x", end=wrong)
+
+
+def test_var4d_lbc_past_the_first_interval_moves_the_record_the_window_ends_in(tmp_path, pair):
+    """``end_record="any"`` (woof's own; WRFDA stops a window past one interval): the first record is rebased
+    as for any analysis, and the record that ends at the end-of-window analysis keeps its value and runs its
+    tendency there; an end on no record's end is refused, and the default still wants the first's."""
+    start, _bdy = pair
+    bdy = write_wrfbdy(tmp_path / "bdy3", start, width=WIDTH, records=3)
+    analysis = write_wrf_state(tmp_path / "analysis.nc", theta_offset=0.75, qv_scale=1.02, mu_offset=40.0)
+    ana02 = write_wrf_state(tmp_path / "ana02.nc", valid="2022-06-14_01:00:00", theta_offset=-0.3,
+                            qv_scale=0.97, mu_offset=-15.0)
+    with pytest.raises(wrfbdy_update.BoundaryUpdateRefused, match="must be the interval's end"):
+        wrfbdy_update.rebase_first_record(bdy, analysis, tmp_path / "x", end=ana02)
+    out, plain = tmp_path / "wrfbdy.lbc", tmp_path / "plain"
+    receipt = wrfbdy_update.rebase_first_record(bdy, analysis, out, end=ana02, end_record="any")
+    assert receipt["end_record"] == 1 and "no WRFDA counterpart" in receipt["rule"]
+    wrfbdy_update.rebase_first_record(bdy, analysis, plain)
+    at_end = tmp_path / "at_end"
+    wrfbdy_update.rebase_first_record(write_wrfbdy(tmp_path / "bdy_end", ana02, width=WIDTH), ana02, at_end)
+    with netCDF4.Dataset(plain) as ref, netCDF4.Dataset(out) as new, netCDF4.Dataset(at_end) as end:
+        for name in ref.variables:
+            for record in range(3):
+                if record == 1 and "_BT" in name and name.split("_")[0] in KEYS:
+                    continue
+                assert np.asarray(new[name][record]).tobytes() == np.asarray(ref[name][record]).tobytes(), name
+        for base in KEYS:
+            for suffix in SIDES:
+                b1 = np.asarray(new[f"{base}_B{suffix}"][1], np.float64)
+                bt1 = np.asarray(new[f"{base}_BT{suffix}"][1], np.float64)
+                np.testing.assert_allclose(b1 + 3600.0 * bt1, np.asarray(end[f"{base}_B{suffix}"][0], np.float64),
+                                           rtol=2e-6, atol=1e-3, err_msg=f"{base}_B{suffix}")
+    last = write_wrf_state(tmp_path / "last.nc", valid="2022-06-14_02:00:00")   # the last record, by its nextbdytime
+    assert wrfbdy_update.rebase_first_record(bdy, analysis, tmp_path / "z", end=last, end_record="any")["end_record"] == 2
+    wrfbdy_update.rebase_first_record(write_wrfbdy(tmp_path / "bdy_last", last, width=WIDTH), last, tmp_path / "at_last")
+    with netCDF4.Dataset(tmp_path / "z") as new, netCDF4.Dataset(tmp_path / "at_last") as end:
+        for base in KEYS:
+            for suffix in SIDES:
+                at = np.asarray(new[f"{base}_B{suffix}"][2], np.float64) + 3600.0 * np.asarray(
+                    new[f"{base}_BT{suffix}"][2], np.float64)
+                np.testing.assert_allclose(at, np.asarray(end[f"{base}_B{suffix}"][0], np.float64), rtol=2e-6,
+                                           atol=1e-3, err_msg=f"{base}_B{suffix}")
+    wrong = write_wrf_state(tmp_path / "wrong.nc", valid="2022-06-14_00:30:00")
+    with pytest.raises(wrfbdy_update.BoundaryUpdateRefused, match="no interval's end"):
+        wrfbdy_update.rebase_first_record(bdy, analysis, tmp_path / "x", end=wrong, end_record="any")
+
+
+def test_a_failed_second_record_leaves_no_boundary_file(tmp_path, pair, monkeypatch):
+    from woof.io import analysis_bundle
+
+    start, _bdy = pair
+    bdy = write_wrfbdy(tmp_path / "bdy3", start, width=WIDTH, records=3)
+    ana02 = write_wrf_state(tmp_path / "ana02.nc", valid="2022-06-14_01:00:00", mu_offset=-15.0)
+    copy = analysis_bundle._patched_copy
+
+    def fails_late(template, out, updates, *, record=0):
+        if record:
+            raise OSError("disk full")
+        copy(template, out, updates)
+
+    monkeypatch.setattr(analysis_bundle, "_patched_copy", fails_late)
+    out = tmp_path / "out" / "wrfbdy_d01"
+    out.parent.mkdir()
+    with pytest.raises(OSError, match="disk full"):
+        wrfbdy_update.rebase_first_record(bdy, start, out, end=ana02, end_record="any")
+    assert not list(out.parent.iterdir())

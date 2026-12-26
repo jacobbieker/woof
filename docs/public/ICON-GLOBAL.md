@@ -54,14 +54,15 @@ p/<FIELD>/lvt1/<type>/lv1/<level>/r/<YYYY-MM-DDTHH:MM>/s/PT<HHH>H00M.grib2
 The colon in the run is literal in the key. The level is DWD's own spelling
 of the first fixed surface: `lvt1/100` is isobaric in Pa (`85000`), `lvt1/106`
 is soil depth in metres (`0.005`; soil water by its layer top, `0.01`). HSURF,
-FR_LAND, CLAT and CLON are posted at `PT000H00M` only. The fetch writes
-each object under `--out` at its key below `p/`, with the run directory's
-colon dropped, because Windows file systems (NTFS, exFAT) refuse a colon in
-a file name; for example
-`data/icon/T/lvt1/100/lv1/85000/r/2026-10-11T0000/s/PT000H00M.grib2`. The
-normalization and the hex ICON door read that layout and the colon form
-(`r/2026-10-11T00:00/`) that fetches before this change wrote, and no two
-objects share a path.
+FR_LAND, CLAT and CLON are posted at `PT000H00M` only. Every key ends in
+`PT<HHH>H00M.grib2`, so the route (in the same form as `icon-eu` and
+`icon-d2`) names each object it writes under `--out` by its field, level and
+lead through the row's `local` template, with the ladder's own level key
+(hPa, and soil in millimetres) where the key has DWD's spelling
+(`remote_levels`); for example
+`data/icon/icon_global_icosahedral_pressure-level_2026101100_000_850_T.grib2`.
+The names carry no colon and no directory, and no two objects share one. The
+normalization, the hex ICON door and `woof prep` read those names.
 
 A run DWD still holds is fetched from DWD alone; an older run goes
 straight to the mirror (`--transport source-coop` asks the mirror for any
@@ -81,9 +82,9 @@ Pick another `--cycle` then. A run the mirror has not copied at all (it
 runs about a day and a half behind, so a run DWD dropped in the last few
 hours is usually not there yet) is refused as not held, and a run before
 2026-08-25 12 UTC that DWD no longer holds is refused before anything
-moves. Objects fetched from the legacy tree before this change still
-prepare: the normalization accepts both layouts. Only the mirror's `p/` tree
-is read; its yearly archives are not.
+moves. Only the mirror's `p/` tree is read; its yearly archives are not.
+The mirror rung (`serves_from`, `run_listing`) is this fork's layer on the
+route form; DWD's row alone is upstream's.
 
 DWD's legacy `/weather/nwp/icon/grib/` tree of bz2-wrapped objects, which
 this route read until 2026-10-11, stops after 30 November 2026 (DWD
@@ -179,8 +180,14 @@ covers every projected target-domain corner plus a one-degree halo.
 
 Interpolation is by inverse squared chord distance over four native cell
 centres. Surface fields blend only donors of the same land/water class. Land
-fraction is nearest-neighbour. Soil takes one nearest native column for every
-depth and is explicitly missing on water; the existing TERRA-to-target-soil
+fraction is nearest-neighbour. Each wind pair (U and V on every pressure
+level, U_10M and V_10M) is remapped as one Earth-relative vector: every
+donor's (u, v) is taken into three dimensions in its own cell's east/north
+frame, averaged with the same weights and the same land/water donors as a
+scalar on that level, and stated in the target point's east/north frame. Near
+a pole the donors' frames turn by up to 180 degrees across a few cells, so
+the two components are never averaged separately. Soil takes one nearest
+native column for every depth and is explicitly missing on water; the existing TERRA-to-target-soil
 contract does the depth and unit conversion. Sea ice is nearest-neighbour on
 water and exactly zero on land. A missing donor with positive weight is an
 error, never a silently dropped contribution. This is point interpolation,
@@ -191,10 +198,14 @@ the identification, local metadata and complete product section of the object
 it came from; only the horizontal grid and the packing change. Everything
 after that is the ordinary mapped route: no new dynamics and no new physics.
 
-The longitude branch may cross the dateline. The window is refused, by name
-and with the limit stated, if it would span 180 degrees or more, reach beyond
-88 degrees latitude, or exceed two million points. A domain is never quietly
-cropped to fit.
+The longitude branch may cross the dateline. A domain whose corner points
+come within the one-degree halo of a pole, or whose footprint and halo close
+the circle of longitude, takes one full circle of columns and rows up to the
+pole: near a pole a single cell spans tens of degrees of longitude, so the
+corners' arc is no bound there. The halo stops at the pole row. The window is
+refused, by name and with the limit stated, only if it would exceed two
+million points (the 12 km Yukon domain of 18 Dec 2026, 580 x 526 points
+reaching 89.7 N, takes 2,880 x 506). A domain is never quietly cropped to fit.
 
 ## What the stage seals
 
@@ -243,7 +254,10 @@ The resolver finds `tools/grib1_bridge/target/release/` and
 `WOOF_GDT101_REMAP` or `WOOF_MAPPED_ENGINE_BIN` to the executable.
 
 Each must carry its contract marker or it is named as a rebuild rather
-than used: `arwen.gdt101-regional-remap.v1` for the remapper, and for the
+than used: `arwen.gdt101-regional-remap.v1` for the remapper (and, for a
+document that declares wind pairs, its `apply-vector` mode: a remapper built
+before 3.0.18 is refused by name instead of averaging the winds as scalars),
+and for the
 engine a line naming both the frameset it writes and the Section-5
 template set it reads. The engine's marker names the template set because
 the intermediates are IEEE-packed (template 5.4): an engine built before
@@ -261,8 +275,9 @@ stock-WRF acceptance status is not claimed for it.
 
 What this route does not do in this release: model-level SLEVE/HHL ingestion
 (that is `icon-global-ml`, below), direct native-cell-to-target
-interpolation, ICON ensemble products, polar domains, or runs before the
-source.coop mirror's first (2026-08-25 12 UTC).
+interpolation, ICON ensemble products, or runs before the
+source.coop mirror's first (2026-08-25 12 UTC). Polar and high-latitude
+domains run (since 3.0.18).
 
 ## Model levels: `icon-global-ml`
 
@@ -292,9 +307,10 @@ DWD's v1 open-data tree, `https://opendata.dwd.de/weather/nwp/v1/m/icon/p/`:
 - one directory per field, level and run, for example
   `T/lvt1/150/lv1/90/r/2026-10-11T00:00/s/PT003H00M.grib2`.
 
-The fetch keeps that tree below `p/` as its local layout, because every
-object's file name is just its step, and writes the run directory without its
-colon (`r/2026-10-11T0000/`), as `icon-global` does. The hosts are the same
+The fetch names each object by the row's `local` template, as `icon-global`
+does (`icon_global_ml_icosahedral_model-level_2026101100_003_90_T.grib2`;
+HHL `..._time-invariant_2026101100_000_121_HHL.grib2`), because every key ends
+in its step. The hosts are the same
 two rungs as `icon-global`: DWD keeps about a day of runs, and an older run
 is read from the source.coop mirror of the same `p/` tree,
 `https://data.source.coop/bkr/icon/icon/p/`, which starts at the 2026-08-25
@@ -318,12 +334,11 @@ species start from zero, as on `icon-global`. The top full level is at about
 above any model top a configuration asks for.
 
 The GDT-101 normalization is the same stage as `icon-global`'s, from
-`rw-wps-icon-global-ml-grib2.normalization.json`. That document declares
-`objects.match = "path"`, so the object grammar reads the tree, with
-`level_match = "key"`: a level directory is the ladder key itself (model
-level `90`, HHL interface `121`, soil top `0.005`). Its `output_template`
-names each regional intermediate after its field, level and lead, because the
-raw file names collide.
+`rw-wps-icon-global-ml-grib2.normalization.json`. Its object grammar is
+ICON-D2's model-level one on the route's names: the level in the name is the
+ladder key (model level `90`, HHL interface `121`, soil in millimetres as on
+`icon-global`), and `output_rename` names each regional intermediate after
+its field, level and lead.
 
 ### Size
 

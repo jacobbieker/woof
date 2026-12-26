@@ -1988,7 +1988,13 @@ void kf_old_column(
         float* __restrict__ der_kf,
         float* __restrict__ timec_kf,
         float* __restrict__ ws,
-        const float dt, const float dx, const float cudt,
+        const float dt,
+#ifdef CUMULUS_CELL_DX
+        const float* __restrict__ dx_column,
+#else
+        const float dx,
+#endif
+        const float cudt,
         const int adapt_step_flag, const int stepcu,
         const int warm_rain, const int qi_flag, const int qs_flag,
         const int f_qr, const int kf_edrates,
@@ -2022,6 +2028,9 @@ void kf_old_column(
     kc.cice = 6133.0f;
     kc.dice = 0.61f;
 
+#ifdef CUMULUS_CELL_DX
+    const float dx = dx_column[col];
+#endif
     const float DXSQ = FMUL(dx, dx);
     const int NTST = stepcu;
     const float TST = (float)(NTST * 2);

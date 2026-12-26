@@ -100,7 +100,7 @@ def test_the_door_writes_a_cadence_the_gdas_preparation_takes(tmp_path):
 
     out = tmp_path / "coarse.toml"
     rc = cli_main([
-        "domain", "--point=35.5,-97.5", "--root-dx", "3", "--card", "5gb",
+        "domain", "--point=35.5,-97.5", "--root-dx", "3", "--card", "8gb",
         "--hours", "3", "--cadence", "3", "--source", "gdas",
         "--cycle", "2023-03-31T18", "--out", str(out)])
     assert rc == 0
@@ -349,15 +349,18 @@ def test_a_bare_gdas_fetch_takes_the_row_spacing():
 #: 86dfe06f0 (rrfs-ens, ecmwf-ens).  They had no 2.8.0 behaviour to keep,
 #: and are pinned so a further route is a decision rather than a skip.
 ROUTES_AFTER_280 = ("ecmwf-ens", "hrrr-native", "rap-native", "rrfs-ens",
-                    # the 0.1-degree ECMWF open data, the GEFSv12 reforecast
-                    # and GEFS v11 archive rows and the NOAA surface donors,
-                    # each added to the route table after 2.8.0
-                    "ecmwf-open-data-0p1", "gefs-reforecast",
-                    "gefs-reforecast-weekly", "gefs-reforecast-land",
-                    "gefs-v11", "gefs-v11-flat", "ncep-r1-seaice",
-                    # the two Canadian GEM regional rows, the GFS full
-                    # pressure product and the two HAFS rows, added after 2.8.0
-                    "gem-hrdps", "gem-rdps", "gfs-pressure", "hafs-a", "hafs-b")
+                    # Landed in 2.9.x and 3.0.x without being pinned here.
+                    "ecmwf-open-data-0p1", "gem-hrdps", "gem-rdps",
+                    "gfs-pressure", "hafs-a", "hafs-b", "gefs-v11",
+                    "gefs-v11-flat", "gefs-reforecast", "gefs-reforecast-weekly",
+                    "gefs-reforecast-land", "ncep-r1-seaice",
+                    # REFS on the Alaska, Hawaii and Puerto Rico domains.
+                    "rrfs-ens-ak", "rrfs-ens-hi", "rrfs-ens-pr",
+                    # 3.0.11: the retired NAM (forecasts and analyses), NARR,
+                    # HRRR Alaska and the public RRFS v1 retrospectives.
+                    "nam", "nam218", "narr", "hrrr-ak", "rrfs-public",
+                    # 3.0.16: RAP on its own 13 km rotated grid.
+                    "rap13", "rap-native-na")
 
 #: The per-route cadences lists 2.8.0 shipped, kept only to show that a
 #: window which names no cadence resolves exactly as it did then.

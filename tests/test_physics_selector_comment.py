@@ -13,18 +13,19 @@ FIXTURE = Path(__file__).parent / "fixtures/source_requests"
 MARKER = "! gpuwm-physics-selectors-v1: "
 
 
-def _unnamed_hrrr_text():
-    """The HRRR fixture as a stock WRF namelist.input.
+def _stock_text():
+    """The HRRR fixture as a stock WRF namelist.input accepts it.
 
-    Named hrrr_wrf.nl, its output_diagnostics = 1 is the NOAA fork's
-    diagnostics switch.  Unnamed, the importer reads stock WRF, where it is
-    CLWRF and WRF fatals without an auxhist3_interval; these tests are about
-    the selector comment, so the unnamed copy turns that switch off.
+    Under its own name the file is the HRRR fork's. Unnamed, it is stock WRF,
+    and stock WRF stops on output_diagnostics = 1 with no auxhist3_interval
+    (CLWRF; the importer refuses it the same way since 39c203139f). These
+    tests are about the selector comment, so CLWRF is left off.
     """
+    import re
     text = (FIXTURE / "hrrr_wrf.nl.c18c").read_text()
-    unnamed = re.sub(r"(?m)^(\s*output_diagnostics\s*=\s*)1\b", r"\g<1>0", text)
-    assert unnamed != text
-    return unnamed
+    stock, count = re.subn(r"(?m)^(\s*output_diagnostics\s*=\s*)1\s*,?\s*$", r"\g<1>0", text)
+    assert count == 1
+    return stock
 
 
 def test_omitted_metadata_preserves_exact_namelist_bytes():
@@ -36,7 +37,7 @@ def test_omitted_metadata_preserves_exact_namelist_bytes():
 @pytest.mark.parametrize("value", ("gsl_wrf39", "wrf_461"))
 def test_explicit_metadata_survives_an_unnamed_import(tmp_path, value):
     from woof.namelist_import import import_namelists, parse_namelist
-    text = _unnamed_hrrr_text()
+    text = _stock_text()
     carried = with_physics_selector_comment(text, {"mynn_sfclay_variant": value})
     assert with_physics_selector_comment(carried, {"mynn_sfclay_variant": value}) is carried
     original = tmp_path / "control.input"
@@ -89,7 +90,7 @@ def test_urban_water_balance_generation_survives_an_unnamed_import(tmp_path, val
     comment refused the key before it had a row, and the old rule could not
     ride a WRF route file."""
     from woof.namelist_import import import_namelists
-    text = _unnamed_hrrr_text()
+    text = _stock_text()
     carried = with_physics_selector_comment(text, {"urban_water_balance": value})
     assert read_physics_selector_comment(carried) == {"urban_water_balance": value}
     namelist = tmp_path / "namelist.input"

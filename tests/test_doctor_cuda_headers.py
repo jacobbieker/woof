@@ -152,7 +152,7 @@ def test_headers_missing_is_named_as_headers_and_never_as_a_wheel(
     if box_major is None:
         assert check.action.startswith("nvidia-smi")
     else:
-        assert check.action == f"pip install 'cupy-cuda{box_major}x[ctk]'"
+        assert check.action == doctor._cupy_ctk_install(box_major)
 
 
 @pytest.mark.parametrize("box_major", (12, 13))
@@ -335,7 +335,7 @@ def test_the_headers_remedy_leads_with_cupys_own_ctk_extra(monkeypatch,
                                                            box_major):
     """One line, matched to the box, and it is the FIRST command."""
     check = _check(monkeypatch, _HEADERS_MISSING, box_major=box_major)
-    install = f"pip install 'cupy-cuda{box_major}x[ctk]'"
+    install = doctor._cupy_ctk_install(box_major)
     assert install in check.remedy
     commands = [line.strip() for line in check.remedy.splitlines()
                 if line.strip() and not line.strip().startswith("#")]
@@ -357,7 +357,7 @@ def test_the_headers_remedy_does_not_echo_cupys_own_wrong_major(monkeypatch):
     name.  Doctor prints the major it read off the driver instead.
     """
     check = _check(monkeypatch, _HEADERS_KILL_EVERYTHING, box_major=13)
-    assert "pip install 'cupy-cuda13x[ctk]'" in check.remedy
+    assert doctor._cupy_ctk_install(13) in check.remedy
     assert "cupy-cuda12x" not in check.remedy
 
 
@@ -376,7 +376,7 @@ def test_a_headers_gap_that_kills_even_a_self_contained_kernel_is_headers(
     assert check.brief == "toolkit headers missing"
     assert "woof[gpu-" not in check.remedy
     assert "wheel rather than the toolkit headers" not in check.detail
-    assert check.action == "pip install 'cupy-cuda13x[ctk]'"
+    assert check.action == doctor._cupy_ctk_install(13)
 
 
 def test_the_check_is_in_the_default_estate(monkeypatch):
@@ -491,7 +491,7 @@ def test_the_field_case_gets_the_toolkit_and_not_the_gpuwm_extra(
     if box_major is None:
         assert check.action.startswith("nvidia-smi")
     else:
-        assert check.action == f"pip install 'cupy-cuda{box_major}x[ctk]'"
+        assert check.action == doctor._cupy_ctk_install(box_major)
     # The advice that could not work is gone from this branch entirely.
     assert "woof[gpu-" not in check.remedy
     assert "woof[gpu-" not in check.action
@@ -522,8 +522,8 @@ def test_the_driver_only_box_is_not_told_to_reinstall_the_wheel_it_has(
          "cublas": _CUPY14_HEADERS_MESSAGE})
     assert check.status == "missing" and check.blocking
     # The command that works, verbatim, and it is the one command.
-    assert check.action == "pip install 'cupy-cuda13x[ctk]'"
-    assert "pip install 'cupy-cuda13x[ctk]'" in check.remedy
+    assert check.action == doctor._cupy_ctk_install(13)
+    assert doctor._cupy_ctk_install(13) in check.remedy
     # The circle is broken: nothing here removes or reinstalls the wheel
     # that is already correct for this box.
     assert "pip uninstall" not in check.remedy
@@ -600,7 +600,9 @@ def test_the_cupy_import_remedy_is_shell_correct_on_both_platforms(
 # warn against it (the quickstart does), but no line that installs may name
 # one.
 
-_TOMBSTONE_NAMES = re.compile(r"nvidia-[a-z0-9-]+-cu1[23]")
+# NCCL is the exception: nvidia-nccl-cu12 and nvidia-nccl-cu13 are the live NCCL wheels (no unsuffixed
+# replacement exists), and [devices] hosts (3.0.15, experimental) tells a reader to install one.
+_TOMBSTONE_NAMES = re.compile(r"nvidia-(?!nccl-cu1[23]\b)[a-z0-9-]+-cu1[23]")
 
 
 def _repo_root():
@@ -676,3 +678,23 @@ def test_a_full_card_is_not_judged_as_missing_headers(monkeypatch):
     assert check.status == "info"
     assert not check.blocking
     assert "not judged" in check.detail
+
+
+def test_the_cuda13_remedy_pins_sit_inside_gpu_cu13_and_in_the_lock():
+    """The remedy's exact pins cannot go stale: each fits the [gpu-cu13] range and is locked."""
+    from packaging.requirements import Requirement
+
+    from test_doctor import _extras
+
+    root = pathlib.Path(__file__).parents[1]
+    pins = {}
+    for token in re.findall(r"'?([A-Za-z0-9_.\-]+(?:\[[a-z,]+\])?==[0-9.]+)'?", doctor._cupy_ctk_install(13)):
+        requirement = Requirement(token)
+        pins[requirement.name] = next(iter(requirement.specifier)).version
+    assert set(pins) == {"cuda-toolkit", "nvidia-cublas", "nvidia-cusolver", "nvidia-cuda-nvrtc"}, pins
+    declared = {Requirement(text).name: Requirement(text) for text in _extras()["gpu-cu13"]}
+    lock = (root / "pixi.lock").read_text(encoding="utf-8", errors="replace")
+    for name, version in pins.items():
+        assert declared[name].specifier.contains(version), f"{name}=={version} is outside [gpu-cu13]: {declared[name]}"
+        assert re.search(rf"name: {re.escape(name)}\n\s+version: {re.escape(version)}\n", lock), (
+            f"{name}=={version} is not a version pixi.lock holds")

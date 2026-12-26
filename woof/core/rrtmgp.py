@@ -31,6 +31,8 @@ companion distribution, which carries these tables since 2.5.0.
 """
 
 from __future__ import annotations
+from woof.core.ad_seams import seam as _ad_seam
+from woof.core.ad_seams import call as _ad_seam_call
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -80,7 +82,9 @@ from woof.core.mynn_radiation import (
     merge_mynn_bl_clouds,
     mynn_bl_cloud_active,
     mynn_bl_cloud_supplied,
+    preserve_resolved_cloud,
     wrf_itimestep,
+    phase_elapsed,
 )
 
 #: The k-distribution and cloud-optics NetCDFs and the trace-gas
@@ -100,11 +104,10 @@ def workspace_matches(workspace, *, nz: int, column_chunk, p_top) -> bool:
 
     The adapter's top is the state's FP32 scalar (``DomainState.p_top``)
     while the workspace holds the experiment's float64 one, so the tops
-    are compared in the state's own precision: a top FP32 cannot
-    represent (1312.2 Pa is 1312.199951171875 there) is the same top, not
-    drift on every radiation call.
+    are compared in the state's own precision: a top FP32 cannot represent
+    (1312.2 Pa is 1312.199951171875 there) is the same top, not drift on
+    every radiation call (jacobbieker/woof#106).
     """
-
     return (int(workspace.nz) == int(nz)
             and int(workspace.column_chunk) == column_chunk
             and DTYPE(workspace.p_top) == DTYPE(p_top))
@@ -305,6 +308,18 @@ def effective_radius_bands(scheme: str) -> dict[str, tuple[float, float]]:
 
     if scheme == "milbrandt2":
         return dict(MILBRANDT2_EFFECTIVE_RADIUS_BANDS_UM)
+    if scheme == "cam-mg":
+        # CAM-MG's LRADIUS/IRADIUS are read only where the cell holds that
+        # condensate (else 10 / 25 um) and are then clamped to 2.5-60 /
+        # 5-140 um, as WRF's option-4 wrappers do (hydrometeor_paths,
+        # module_ra_rrtmg_lw.F:12607-12625), so a clear cell's radius is
+        # never radiated: before CAM-MG's first call it is the zero the
+        # state starts with, and that zero refused every CAM-MG run at its
+        # first radiation call ("effc ... effi is outside the
+        # physical-plausibility band", 3.0.5 front-door run).  The contract
+        # here is the one hydrometeor_paths applies: finite and non-negative.
+        return {"effc": (0.0, float("inf")), "effi": (0.0, float("inf")),
+                "effs": EFFECTIVE_RADIUS_PLAUSIBLE_UM["effs"]}
     if scheme == "morrison_aero":
         # mp40's native ice PSD is bounded by LAMMINI=1250 m-1,
         # not the generic 600 um ice band. Reproduce its staged FP32
@@ -796,6 +811,24 @@ def _refuse_model_levels(nz: int) -> None:
             f"{MAX_RADIATION_MODEL_LEVELS} model levels (plus the "
             f"above-model cap layers), got nz={int(nz)}")
 
+
+#: RRTMGP kernels index (column, level, g-point) cubes with 32-bit ints:
+#: ``(column * levels + level) * g-points`` must stay below this within one
+#: chunk.  Breakage it prevents: a wrapped index writes another column's
+#: fluxes.
+RRTMGP_INDEX_LIMIT = 2**31
+
+
+def check_index_extent(ncol: int, nlay: int, ngpt: int) -> None:
+    """Refuse a chunk whose (column, level, g-point) cube exceeds 32-bit indices."""
+    extent = int(ncol) * (int(nlay) + 1) * int(ngpt)
+    if extent >= RRTMGP_INDEX_LIMIT:
+        raise ValueError(
+            f"RRTMGP chunk of {int(ncol)} columns x {int(nlay)} layers x "
+            f"{int(ngpt)} g-points indexes {extent} words, beyond the "
+            "kernels' 32-bit indices; use a smaller column_chunk")
+
+
 # module_ra_rrtmg_lw.F:11904-11932.  Pressures are hPa.  The table is the
 # weighted standard-atmosphere mean used by WRF to temperature its 4-hPa
 # model-top buffer layers.
@@ -943,6 +976,20 @@ def rrtmgp_above_model_layer_counts(
     (module_ra_rrtmg_lw.F:11565,12998-13001).  SW uses one model-top-to-TOA
     layer (:10756-10760).  A column whose possible layer midpoint is already
     below the pinned coefficient floor needs no representable extra layer.
+
+    LW takes at least the one closing layer SW takes.  THE BREAKAGE THIS
+    PREVENTS: below a 200 Pa top (above about 43 km) ``nint`` gives no 4-hPa
+    layer, and the LW column then ended at the model lid with nothing above
+    it.  WRF never does that: its wrapper always sets the last interface to 0
+    (``plev(ncol,nlayers+1)``, module_ra_rrtmg_lw.F, transcribed in
+    rrtmg_legacy_prep.py), stretching the top model layer when no buffer layer
+    fits.  With the lid open the top model layer lost the downward emission of
+    the air above it: on the 20 km, 127-level, 45 km-top global hex run
+    (``tempo_edmf``, GFS 2026-11-25 12Z) the top level's global-mean longwave
+    heating at the start was -32.6 K/day against -10.4 with the column
+    closed, and the top level cooled by about 1 K an hour for the whole
+    forecast.  A top at 200 Pa or higher pressure keeps WRF's ladder
+    unchanged.
     """
     p_top = float(p_top)
     pressure_floor = float(pressure_floor)
@@ -954,7 +1001,7 @@ def rrtmgp_above_model_layer_counts(
     # Fortran NINT is nearest integer, with a positive half rounded upward.
     lw = int(np.floor(p_top / WRF_LW_UPPER_DELTA_P_PA + 0.5))
     sw = int(0.5 * p_top >= pressure_floor)
-    return max(0, lw), sw
+    return max(lw, sw), sw
 
 
 def _validate_model_top_interface(plev, p_top: float, *, xp=None) -> None:
@@ -1936,6 +1983,7 @@ class GasTables:
     #: therefore a per-device figure that must be multiplied by the number of
     #: cards a run actually uses.
     _device: dict = field(default_factory=dict, init=False, repr=False)
+    _fused_device: dict = field(default_factory=dict, init=False, repr=False)
 
     def __post_init__(self) -> None:
         for half in ("lower", "upper"):
@@ -2277,13 +2325,14 @@ def load_cloud_tables(kind: str) -> CloudTables:
         )
 
 
+@_ad_seam('rrtmgp.hydrometeor_paths')
 def hydrometeor_paths(plev, qc, qr=None, qi=None, qs=None, *,
                       microphysics="kessler", play=None, tlay=None,
                       nc=None, nr=None, ni=None, ns=None,
                       effc=None, effr=None, effi=None,
                       effs=None, cldfra=None,
                       snow_treatment=SNOW_TREATMENT_FULL_MASS,
-                      radii_written=None,
+                      radii_written=None, exact_fraction=False,
                       validate=True) -> HydrometeorPaths:
     """Convert hydrometeor mixing ratios to cloud-optics inputs on device.
 
@@ -2293,7 +2342,7 @@ def hydrometeor_paths(plev, qc, qr=None, qi=None, qs=None, *,
     (module_ra_rrtmg_sw.F:11029-11034, module_ra_rrtmg_lw.F:12488-12493:
     ``gliqwp = qc1d(k) * pdel*100/gravmks*1000``).  When ``cldfra`` is
     given the grid-box paths become in-cloud paths through WRF's
-    ``max(0.01, cldfrac)`` division (same lines).
+    default 1% floor or the actual positive support with exact_fraction.
     Kessler uses a 10 micron liquid radius and 50 micron ice diameter.
     WSM6, Thompson, and NSSL consume their scheme-native cloud/ice/snow
     effective radii (MICRONS, the state contract) and merge ice plus snow
@@ -2383,7 +2432,8 @@ def hydrometeor_paths(plev, qc, qr=None, qi=None, qs=None, *,
                          or bool(cp.any(cldfra < 0.0))
                          or bool(cp.any(cldfra > 1.0))):
             raise ValueError("cldfra must be finite and within [0, 1]")
-        incloud = cp.maximum(DTYPE(0.01), cldfra)
+        incloud = (cp.where(cldfra == 0, DTYPE(1), cldfra) if exact_fraction
+                   else cp.maximum(DTYPE(0.01), cldfra))
         clwp = clwp / incloud
         ciwp = ciwp / incloud
     clwp = cp.ascontiguousarray(clwp)
@@ -2738,8 +2788,9 @@ def _host_powf(x, y):
                                  np.asarray(y, np.float32)), np.float32)
 
 
+@_ad_seam('rrtmgp.cal_cldfra1')
 def cal_cldfra1(qv, qc, qi, qs, tlay, play, *, f_qc=True, f_qi=True,
-                f_qs=True, mp_physics=None, f_ice_phy=None, return_flags=False):
+                f_qs=True, mp_physics=None, f_ice_phy=None, return_flags=False, continuous=False):
     """WRF icloud=1 Xu-Randall cloud fraction on device (FP32).
 
     Exact transcription of WRF v4.6.1 ``module_radiation_driver.F``
@@ -2853,12 +2904,15 @@ def cal_cldfra1(qv, qc, qi, qs, tlay, play, *, f_qc=True, f_qi=True,
                      DTYPE(-100.0) * qcld / slab_powf(subsat, DTYPE(0.49)))
     fraction = slab_powf(cp.maximum(DTYPE(1.0e-10), rhum), DTYPE(0.25)) \
         * (DTYPE(1.0) - slab_expf(arg))
-    fraction = cp.where(fraction < DTYPE(0.01), DTYPE(0.0), fraction)
+    if continuous:
+        fraction = slab_powf(cp.maximum(DTYPE(1.e-10), rhum), DTYPE(.25)) * (-cp.expm1(arg))
+    else:
+        fraction = cp.where(fraction < DTYPE(.01), DTYPE(0), fraction)
     result = cp.ascontiguousarray(
-        cp.where(qcld < qcldmin, DTYPE(0.0),
+        cp.where((qcld <= 0) if continuous else (qcld < qcldmin), DTYPE(0),
                  cp.where(rhum >= DTYPE(1.0), DTYPE(1.0), fraction)))
     if return_flags:
-        flags = cp.ascontiguousarray(cp.where(qcld < qcldmin, 1,
+        flags = cp.ascontiguousarray(cp.where((qcld <= 0) if continuous else (qcld < qcldmin), 1,
             cp.where(rhum >= DTYPE(1.0), 2, 3)), dtype=cp.int32)
         return result, flags
     return result
@@ -2969,6 +3023,7 @@ def absent_radii_at_background(mp_physics, radii):
     return out
 
 
+@_ad_seam('rrtmgp.cloudy_background_radii')
 def cloudy_background_radii(effc, effi, cldfra, tlay, xland, *, scheme,
                             supplied_liquid=None, supplied_ice=None):
     """The radii WRF's RRTMG coupling hands its optics for a cloudy layer.
@@ -3196,6 +3251,10 @@ def _mcica_cloud_masks(play, cldfra, ngpt, permuteseed, *, validate, out):
     if play.ndim != 2 or play.shape[1] < 4:
         raise ValueError("play must have shape (ncol,nlay) with nlay >= 4")
     cldfra = _device_profile(cldfra, play.shape, "cldfra")
+    from woof.core import rrtmg_fast
+    # GPUWM_RRTMG_FAST (3.0.12): the binary32 form of the walk (RRTMGP_FAST_MATH),
+    # its shared 1 - cldfra in binary32.
+    _mc_fast = rrtmg_fast.enabled(rrtmgp=True)
     if validate and bool(cp.any(play[:, 0] < play[:, 1])):
         # module_ra_rrtmg_sw.F:1734-1736 stops unless pmid is supplied
         # bottom-to-top.
@@ -3210,8 +3269,13 @@ def _mcica_cloud_masks(play, cldfra, ngpt, permuteseed, *, validate, out):
     # (LW) or 224 (SW), both legal block sizes and both whole warps; the
     # kernel strides `g` anyway, so a clamped block stays correct.
     threads = min(int(ngpt), 1024)
-    shared = int(nlay) * 8
-    get_kernel("rrtmgp_mcica", "rrtmgp_mcica_maxran")(
+    shared = int(nlay) * (4 if _mc_fast else 8)
+    if _mc_fast:
+        from woof.core import physics_fast
+        _mc_kern = physics_fast.get_kernel("rrtmgp_mcica", "rrtmgp_mcica_maxran", (("RRTMGP_FAST_MATH", 1),))
+    else:
+        _mc_kern = get_kernel("rrtmgp_mcica", "rrtmgp_mcica_maxran")
+    _mc_kern(
         (int(ncol),), (threads,),
         (play, cldfra, mask, j1, j2, j3, j4,
          np.int32(ncol), np.int32(nlay),
@@ -3494,6 +3558,16 @@ def _validation_flags_device(*, play, plev, tlay, tlev, tsfc, exner, qv,
                      float(np.max(tables_sw.temp_ref)))
     if radii_bands is None:
         radii_bands = EFFECTIVE_RADIUS_PLAUSIBLE_UM
+    if have_effective:
+        # A scheme that supplies only some radii leaves the others on the
+        # dummy (qc, a mixing ratio).  CAM-MG gives LRADIUS and IRADIUS and
+        # no snow radius, so its effs slot read qc against the micron band
+        # and every CAM-MG radiation call was refused.  Only supplied radii
+        # are judged against a band; the dummy's sign is qc's own check.
+        radii_bands = {
+            name: (radii_bands[name] if name in effective
+                   else (-np.inf, np.inf))
+            for name in ("effc", "effi", "effs")}
     get_kernel("rrtmgp_validation", "rrtmgp_validate_call")(
         ((n + threads - 1) // threads,), (threads,), (
             play, plev, tlay, tlev, tsfc, exner, qv, qc, qr, qi, qs,
@@ -3608,6 +3682,314 @@ def _raise_full_call_validation_error(*, play, plev, tlay, tlev, tsfc,
         raise ValueError("radiation pressure thickness and Exner must be positive")
 
 
+#: GFS_rrtmgp_pre: amd / amo3 (28.9644 / 47.9982 g/mol) and the con_epsqs floor of the tracer.
+GFS_AMDO3 = 28.9644 / 47.9982
+GFS_OZONE_FLOOR = 1.0e-12
+
+
+def _prognostic_ozone_vmr(xp, ozone, shape, ozone_mmr):
+    """The model layers' ozone from the prognostic tracer (GFS_rrtmgp_pre: vmr = max(con_epsqs, o3)
+    * amd/amo3); the layers RRTMGP adds above the model lid keep the climatology."""
+    ozone = ozone.reshape(shape)
+    nz = int(ozone_mmr.shape[1])
+    ozone[:, :nz] = xp.maximum(xp.asarray(ozone_mmr, dtype=xp.float64), GFS_OZONE_FLOOR) * GFS_AMDO3
+    return ozone.ravel()
+
+
+
+FUSED_FAST_COLUMN_CHUNK = 50000
+
+_FUSED_PATH_COUNTERS: dict[str, int] = {
+    "radiation_calls": 0,
+    "lw_calls": 0,
+    "sw_calls": 0,
+    "sw_daylit_calls": 0,
+    "fused_lw_launches": 0,
+    "fused_sw_launches": 0,
+    "mcica_bits_lw_launches": 0,
+    "mcica_bits_sw_launches": 0,
+    "workspace_attached_fused_lw_calls": 0,
+    "workspace_attached_fused_sw_calls": 0,
+    "lw_max_chunk_cap": 0,
+    "sw_max_chunk_cap": 0,
+    "lw_max_chunk_ncol": 0,
+    "sw_max_chunk_ncol": 0,
+}
+
+
+def reset_fused_path_counters() -> None:
+    """Reset the RRTMGP fast fused-path telemetry counters."""
+    for key in _FUSED_PATH_COUNTERS:
+        _FUSED_PATH_COUNTERS[key] = 0
+
+
+def fused_path_counters() -> dict[str, int]:
+    """Return a snapshot of the RRTMGP fast fused-path telemetry counters."""
+    return dict(_FUSED_PATH_COUNTERS)
+
+
+def _fused_column_chunk(engine: "RRTMGPRadiation") -> int:
+    env_chunk = os.environ.get("WOOF_RRTMGP_COLUMN_CHUNK", "").strip()
+    if env_chunk:
+        value = int(env_chunk)
+        if value < 1:
+            raise ValueError("column_chunk must be positive")
+        return value
+    if int(engine.column_chunk) == DEFAULT_COLUMN_CHUNK:
+        return FUSED_FAST_COLUMN_CHUNK
+    return int(engine.column_chunk)
+
+
+def _mcica_cloud_masks_bits(play, cldfra, ngpt, permuteseed, *, validate=False):
+    """McICA cloud masks as one bit per g-point (GPUWM_RRTMG_FAST, 3.0.12).
+
+    ``rrtmgp_mcica_maxran_bits`` (kernels/fast/rrtmgp_mcica.cu.diff) draws the same random
+    numbers in the same order as ``rrtmgp_mcica_maxran``'s binary32 form and packs each
+    subcolumn's 32 g-point decisions into one word; a column with no cloud writes zeros.
+    The fused gas-optics and solver kernels read the bits.  ``validate`` refuses what
+    :func:`mcica_cloud_masks` refuses.
+    """
+    import cupy as cp
+    from woof.core import physics_fast
+    play = cp.ascontiguousarray(cp.asarray(play, dtype=DTYPE))
+    if play.ndim != 2 or play.shape[1] < 4:
+        raise ValueError("play must have shape (ncol,nlay) with nlay >= 4")
+    cldfra = _device_profile(cldfra, play.shape, "cldfra")
+    if validate and bool(cp.any(play[:, 0] < play[:, 1])):
+        raise ValueError(
+            "kissvec seeding requires pmid from the bottom four layers")
+    ncol, nlay = play.shape
+    nwords = (int(ngpt) + 31) >> 5
+    mask_bits = cp.empty((ncol, nlay, nwords), dtype=cp.uint32)
+    _, j1, j2, j3, j4 = _mcica_jump_tables(int(nlay), int(ngpt))
+    threads = int(ngpt)
+    kern = physics_fast.get_kernel("rrtmgp_mcica", "rrtmgp_mcica_maxran_bits", (("RRTMGP_FAST_MATH", 1),))
+    kern(
+        (int(ncol),), (threads,),
+        (play, cldfra, mask_bits, j1, j2, j3, j4,
+         np.int32(ncol), np.int32(nlay), np.int32(ngpt), np.int32(permuteseed)),
+        shared_mem=int(nlay) * 4,
+    )
+    if int(ngpt) == 256:
+        _FUSED_PATH_COUNTERS["mcica_bits_lw_launches"] += 1
+    else:
+        _FUSED_PATH_COUNTERS["mcica_bits_sw_launches"] += 1
+    return mask_bits
+
+
+def _get_fused_tables(tables: GasTables, is_lw: bool) -> dict:
+    import cupy as cp
+    dev = tables.to_device()
+    dev_id = cp.cuda.runtime.getDevice()
+    cache_key = (dev_id, bool(is_lw))
+    with _TABLE_UPLOAD_LOCK:
+        cached = tables._fused_device.get(cache_key)
+        if cached is None:
+            if is_lw:
+                km = cp.transpose(dev.kmajor, (2, 1, 0, 3))
+                pf = cp.transpose(dev.planck_fraction, (2, 1, 0, 3))
+                kmaj = cp.ascontiguousarray(cp.stack([km, pf], axis=-1), dtype=DTYPE)
+            else:
+                kmaj = cp.ascontiguousarray(cp.transpose(dev.kmajor, (2, 1, 0, 3)), dtype=DTYPE)
+            # Transpose kminor [ntemp, neta, nk] -> [neta, ntemp, nk]
+            kmin_lo = cp.ascontiguousarray(cp.transpose(dev.kminor_lower, (1, 0, 2)), dtype=DTYPE)
+            kmin_up = cp.ascontiguousarray(cp.transpose(dev.kminor_upper, (1, 0, 2)), dtype=DTYPE)
+            # Pack (m << 16) | kk per (gpt, q) entry into one uint32!
+            ngpt = int(tables.ngpt)
+            def _pack_minor(mstart_np, mlist_np, starts_np, limits_np):
+                out = np.empty(mlist_np.shape[0], dtype=np.uint32)
+                for g in range(ngpt):
+                    q0, q1 = int(mstart_np[g]), int(mstart_np[g + 1])
+                    for q in range(q0, q1):
+                        m = int(mlist_np[q])
+                        kk = int(starts_np[m]) + (g - int(limits_np[m, 0]))
+                        out[q] = np.uint32((m << 16) | (kk & 0xFFFF))
+                return cp.asarray(out)
+            mp_lo = _pack_minor(
+                tables.minor_gpt_start_lower, tables.minor_gpt_list_lower,
+                tables.kminor_start_lower, tables.minor_limits_gpt_lower,
+            )
+            mp_up = _pack_minor(
+                tables.minor_gpt_start_upper, tables.minor_gpt_list_upper,
+                tables.kminor_start_upper, tables.minor_limits_gpt_upper,
+            )
+            ready = cp.cuda.Event()
+            ready.record()
+            cached = {
+                "kmaj": kmaj,
+                "kmin_lo": kmin_lo,
+                "kmin_up": kmin_up,
+                "mp_lo": mp_lo,
+                "mp_up": mp_up,
+                "_upload_ready": ready,
+                "_upload_stream": cp.cuda.get_current_stream().ptr,
+            }
+            tables._fused_device[cache_key] = cached
+    current = cp.cuda.get_current_stream()
+    # As _upload_once: a finished upload needs no wait, and a stream
+    # being captured (the digital filter's passes) may not wait on one
+    # recorded outside its capture (cudaErrorStreamCaptureIsolation).
+    if current.ptr != cached["_upload_stream"] and not cached["_upload_ready"].done:
+        current.wait_event(cached["_upload_ready"])
+    return cached
+
+
+def _fused_lw_gas_rte(tables: GasTables, play, plev, tlay, tlev, tsfc, vmr,
+                      metadata, emiss, cld, mask_bits, *, validate: bool = False):
+    import cupy as cp
+    play = cp.ascontiguousarray(cp.asarray(play, dtype=DTYPE))
+    if play.ndim != 2:
+        raise ValueError("play must have shape (ncol,nlay) array")
+    ncol, nlay = play.shape
+    plev = _device_profile(plev, (ncol, nlay + 1), "plev")
+    tlay = _device_profile(tlay, (ncol, nlay), "tlay")
+    tlev = _device_profile(tlev, (ncol, nlay + 1), "tlev")
+    tsfc = _device_profile(tsfc, (ncol,), "tsfc")
+    vmr = _device_profile(vmr, (ncol, nlay, tables.ngas + 1), "vmr")
+    if validate:
+        _validate_host_range("play", play, float(np.min(tables.press_ref)),
+                             float(np.max(tables.press_ref)), "Pa")
+        _validate_host_range("plev", plev, 0.0, None, "Pa")
+        for name, value in (("tlay", tlay), ("tlev", tlev), ("tsfc", tsfc)):
+            _validate_host_range(name, value, float(np.min(tables.temp_ref)),
+                                 float(np.max(tables.temp_ref)), "K")
+    dev = tables.to_device()
+    ft = _get_fused_tables(tables, True)
+    nlev = nlay + 1
+    ngpt = int(tables.ngpt)
+    check_index_extent(ncol, nlay, ngpt)
+    ntemp = int(tables.temp_ref.size)
+    npres = int(tables.press_ref.size)
+    neta = int(tables.kmajor.shape[1])
+    nk_lo = int(tables.kminor_lower.shape[2])
+    nk_up = int(tables.kminor_upper.shape[2])
+    nminor_lo = int(tables.minor_limits_gpt_lower.shape[0])
+    nminor_up = int(tables.minor_limits_gpt_upper.shape[0])
+    nplanck = int(tables.totplnk.shape[0])
+    flux_up = cp.empty((ncol, nlev), dtype=DTYPE)
+    flux_dn = cp.empty((ncol, nlev), dtype=DTYPE)
+    clr_up = cp.empty((ncol, nlev), dtype=DTYPE)
+    clr_dn = cp.empty((ncol, nlev), dtype=DTYPE)
+    kernel = _rte_kernel("rrtmgp_fused_lw_pair", nlay)
+    _FUSED_PATH_COUNTERS["fused_lw_launches"] += 1
+    kernel(
+        (int(ncol),), (ngpt,),
+        (
+            cp.ascontiguousarray(play, dtype=DTYPE),
+            cp.ascontiguousarray(plev, dtype=DTYPE),
+            cp.ascontiguousarray(tlay, dtype=DTYPE),
+            cp.ascontiguousarray(tlev, dtype=DTYPE),
+            cp.ascontiguousarray(tsfc, dtype=DTYPE),
+            cp.ascontiguousarray(vmr, dtype=DTYPE),
+            metadata.iatm, metadata.jt, metadata.jp,
+            metadata.ftemp, metadata.fpress,
+            dev.temp_ref, dev.vmr_ref,
+            dev.flavor, dev.gpoint_flavor, dev.gpoint_bands,
+            ft["kmaj"],
+            ft["kmin_lo"], ft["kmin_up"],
+            dev.minor_scales_with_density_lower, dev.minor_scales_with_density_upper,
+            dev.scale_by_complement_lower, dev.scale_by_complement_upper,
+            dev.idx_minor_lower, dev.idx_minor_upper,
+            dev.idx_minor_scaling_lower, dev.idx_minor_scaling_upper,
+            dev.minor_gpt_start_lower, ft["mp_lo"],
+            dev.minor_gpt_start_upper, ft["mp_up"],
+            dev.totplnk,
+            cp.ascontiguousarray(emiss, dtype=DTYPE),
+            cp.ascontiguousarray(cld.tau, dtype=DTYPE),
+            cp.ascontiguousarray(cld.ssa, dtype=DTYPE),
+            mask_bits,
+            flux_up, flux_dn, clr_up, clr_dn,
+            np.int32(ncol), np.int32(nlay), np.int32(tables.ngas),
+            np.int32(tables.nflav), np.int32(ngpt),
+            np.int32(ntemp), np.int32(npres),
+            np.int32(neta), np.int32(tables.nband), np.int32(nplanck),
+            np.int32(nk_lo), np.int32(nk_up),
+            np.int32(tables.gas_index["h2o"]),
+            np.int32(nminor_lo), np.int32(nminor_up),
+        ),
+    )
+    return FluxResult(flux_up=flux_up, flux_dn=flux_dn), FluxResult(flux_up=clr_up, flux_dn=clr_dn)
+
+
+def _fused_sw_gas_rte(tables: GasTables, play, plev, tlay, vmr, metadata,
+                      mu0, alb_dir, alb_dif, inc_flux, cld, mask_bits, *,
+                      validate: bool = False):
+    import cupy as cp
+    play = cp.ascontiguousarray(cp.asarray(play, dtype=DTYPE))
+    if play.ndim != 2:
+        raise ValueError("play must have shape (ncol,nlay) array")
+    ncol, nlay = play.shape
+    plev = _device_profile(plev, (ncol, nlay + 1), "plev")
+    tlay = _device_profile(tlay, (ncol, nlay), "tlay")
+    vmr = _device_profile(vmr, (ncol, nlay, tables.ngas + 1), "vmr")
+    if validate:
+        _validate_host_range("play", play, float(np.min(tables.press_ref)),
+                             float(np.max(tables.press_ref)), "Pa")
+        _validate_host_range("plev", plev, 0.0, None, "Pa")
+        _validate_host_range("tlay", tlay, float(np.min(tables.temp_ref)),
+                             float(np.max(tables.temp_ref)), "K")
+    dev = tables.to_device()
+    ft = _get_fused_tables(tables, False)
+    nlev = nlay + 1
+    ngpt = int(tables.ngpt)
+    check_index_extent(ncol, nlay, ngpt)
+    ntemp = int(tables.temp_ref.size)
+    npres = int(tables.press_ref.size)
+    neta = int(tables.kmajor.shape[1])
+    nk_lo = int(tables.kminor_lower.shape[2])
+    nk_up = int(tables.kminor_upper.shape[2])
+    nminor_lo = int(tables.minor_limits_gpt_lower.shape[0])
+    nminor_up = int(tables.minor_limits_gpt_upper.shape[0])
+    flux_up = cp.empty((ncol, nlev), dtype=DTYPE)
+    flux_dn = cp.empty((ncol, nlev), dtype=DTYPE)
+    flux_dir = cp.empty((ncol, nlev), dtype=DTYPE)
+    clr_up = cp.empty((ncol, nlev), dtype=DTYPE)
+    clr_dn = cp.empty((ncol, nlev), dtype=DTYPE)
+    kernel = _rte_kernel("rrtmgp_fused_sw_pair", nlay)
+    _FUSED_PATH_COUNTERS["fused_sw_launches"] += 1
+    kernel(
+        (int(ncol),), (ngpt,),
+        (
+            cp.ascontiguousarray(play, dtype=DTYPE),
+            cp.ascontiguousarray(plev, dtype=DTYPE),
+            cp.ascontiguousarray(tlay, dtype=DTYPE),
+            cp.ascontiguousarray(vmr, dtype=DTYPE),
+            metadata.iatm, metadata.jt, metadata.jp,
+            metadata.ftemp, metadata.fpress,
+            dev.vmr_ref,
+            dev.flavor, dev.gpoint_flavor, dev.gpoint_bands,
+            ft["kmaj"],
+            ft["kmin_lo"], ft["kmin_up"],
+            dev.minor_scales_with_density_lower, dev.minor_scales_with_density_upper,
+            dev.scale_by_complement_lower, dev.scale_by_complement_upper,
+            dev.idx_minor_lower, dev.idx_minor_upper,
+            dev.idx_minor_scaling_lower, dev.idx_minor_scaling_upper,
+            dev.minor_gpt_start_lower, ft["mp_lo"],
+            dev.minor_gpt_start_upper, ft["mp_up"],
+            dev.rayleigh,
+            cp.ascontiguousarray(mu0, dtype=DTYPE),
+            cp.ascontiguousarray(alb_dir, dtype=DTYPE),
+            cp.ascontiguousarray(alb_dif, dtype=DTYPE),
+            cp.ascontiguousarray(inc_flux, dtype=DTYPE),
+            cp.ascontiguousarray(cld.tau, dtype=DTYPE),
+            cp.ascontiguousarray(cld.ssa, dtype=DTYPE),
+            cp.ascontiguousarray(cld.g, dtype=DTYPE),
+            mask_bits,
+            flux_up, flux_dn, flux_dir, clr_up, clr_dn,
+            np.int32(ncol), np.int32(nlay), np.int32(tables.ngas),
+            np.int32(tables.nflav), np.int32(ngpt),
+            np.int32(ntemp), np.int32(npres),
+            np.int32(neta), np.int32(tables.nband),
+            np.int32(nk_lo), np.int32(nk_up),
+            np.int32(tables.gas_index["h2o"]),
+            np.int32(nminor_lo), np.int32(nminor_up),
+        ),
+    )
+    return (
+        FluxResult(flux_up=flux_up, flux_dn=flux_dn, flux_dir=flux_dir),
+        FluxResult(flux_up=clr_up, flux_dn=clr_dn),
+    )
+
 @dataclass
 class RRTMGPRadiation:
     """RTE+RRTMGP column driver for the frozen Phase-4 radiation slot.
@@ -3690,6 +4072,14 @@ class RRTMGPRadiation:
             cp.asarray(self.longitude_deg, dtype=DTYPE))
         if self.latitude_deg.shape != self.longitude_deg.shape:
             raise ValueError("radiation latitude/longitude shapes must match")
+        _env_chunk = os.environ.get("WOOF_RRTMGP_COLUMN_CHUNK", "").strip()
+        if _env_chunk and self.column_chunk == DEFAULT_COLUMN_CHUNK:
+            self.column_chunk = int(_env_chunk)
+        elif not _env_chunk and self.column_chunk == DEFAULT_COLUMN_CHUNK:
+            from woof.core import rrtmg_fast
+            if rrtmg_fast.enabled(rrtmgp=True):
+                # GPUWM_RRTMG_FAST (3.0.12): 50,000-column chunks for the fused kernels.
+                self.column_chunk = FUSED_FAST_COLUMN_CHUNK
         if self.column_chunk < 1:
             raise ValueError("column_chunk must be positive")
         if self.validation_mode not in ("fused", "full"):
@@ -3736,6 +4126,7 @@ class RRTMGPRadiation:
         order = np.argsort(pressure)
         self._ozone_logp = cp.asarray(np.log(pressure[order]), dtype=DTYPE)
         self._ozone_vmr = cp.asarray(ozone[order], dtype=DTYPE)
+        _top_ladder_device()
 
     def prepare_graph_times(self, cfg, elapsed_seconds, *, model_levels, p_top):
         """Prepare immutable inputs for a finite, time-unrolled CUDA pass.
@@ -3754,6 +4145,7 @@ class RRTMGPRadiation:
             raise RuntimeError("radiation graph times must be prepared before capture")
         _cloud_ice_radius_table()
         _lw_climatology(cp)
+        _top_ladder_device()
         if self.shortwave:
             _solar_source_device(self.sw_tables)
         upper = rrtmgp_above_model_layer_counts(float(p_top))
@@ -3786,6 +4178,7 @@ class RRTMGPRadiation:
         self._graph_daylight = frames
 
     @staticmethod
+    @_ad_seam("rrtmgp.RRTMGPRadiation._columns")
     def _columns(array):
         """Pack ``(nz,ny,nx)`` into bottom-to-top ``(ncol,nlay)``."""
         import cupy as cp
@@ -3828,7 +4221,8 @@ class RRTMGPRadiation:
                 return value
         return fallback
 
-    def _gas_vmr(self, tables, play, qv, *, validate=True, out=None):
+    @_ad_seam('rrtmgp.RRTMGPRadiation._gas_vmr')
+    def _gas_vmr(self, tables, play, qv, *, validate=True, out=None, ozone_mmr=None):
         """Build the (ncol, nlay, ngas + 1) volume-mixing-ratio cube.
 
         ONE kernel writes the whole cube.  It used to be five-plus CuPy
@@ -3855,7 +4249,7 @@ class RRTMGPRadiation:
             # also the reference the fused path is gated against, bitwise,
             # over both tables and every trace-gas set (test_rrtmgp).
             return self._gas_vmr_expressions(
-                cp, tables, play, qv, validate=validate, out=out)
+                cp, tables, play, qv, validate=validate, out=out, ozone_mmr=ozone_mmr)
 
         shape = (*play.shape, tables.ngas + 1)
         # Every slot is written by the kernel below -- the zero fill is part
@@ -3873,12 +4267,14 @@ class RRTMGPRadiation:
                 f"gas VMR qv must have shape {play.shape}, got {qv.shape}")
         # float64 out of cupy.interp even from float32 tables; the kernel
         # narrows on the store, which is the store the CuPy path did.
-        ozone = cp.interp(
+        ozone = _ad_seam_call("rrtmgp.ozone_interp", cp.interp,
             cp.log(play).ravel(), self._ozone_logp, self._ozone_vmr)
         if ozone.dtype != cp.float64:
             raise TypeError(
                 "gas VMR ozone interpolation must be float64 for the fused "
                 f"fill kernel, got {ozone.dtype}")
+        if ozone_mmr is not None:
+            ozone = _prognostic_ozone_vmr(cp, ozone, play.shape, ozone_mmr)
         # Later writes win, which is the precedence the sequence of CuPy
         # assignments had: h2o, then ozone, then trace gases in trace_vmr
         # order.
@@ -3899,7 +4295,7 @@ class RRTMGPRadiation:
                 np.int32(tables.ngas + 1)))
         return vmr
 
-    def _gas_vmr_expressions(self, xp, tables, play, qv, *, validate, out):
+    def _gas_vmr_expressions(self, xp, tables, play, qv, *, validate, out, ozone_mmr=None):
         """The pre-fusion VMR build, kept as the reference implementation.
 
         Reached on the NumPy stand-in, and it is what the fused kernel is
@@ -3925,6 +4321,10 @@ class RRTMGPRadiation:
         vmr[:, :, tables.gas_index["o3"]] = xp.interp(
             xp.log(play).ravel(), self._ozone_logp,
             self._ozone_vmr).reshape(play.shape)
+        if ozone_mmr is not None:
+            vmr[:, :, tables.gas_index["o3"]] = _prognostic_ozone_vmr(
+                xp, xp.asarray(vmr[:, :, tables.gas_index["o3"]], dtype=np.float64).ravel(),
+                play.shape, ozone_mmr).reshape(play.shape)
         for gas, value in self.trace_vmr.items():
             index = tables.gas_index.get(gas)
             if index is not None:
@@ -4043,6 +4443,36 @@ class RRTMGPRadiation:
               * cp.cos(hour_angle))
         return cp.clip(mu, DTYPE(-1.0), DTYPE(1.0))
 
+    def _gas_bound_out(self, role, play, temperature, force=False):
+        """Output buffers for ``_bound_to_gas_tables`` inside a graph capture, else None (fresh arrays, as ever).
+
+        A captured step records ``cp.maximum(a, b, out=c)`` but not an operation that returns a new array (the Metal
+        facade refuses that), so the bounded columns land in buffers the instance keeps, one pair per role and shape.
+        They are allocated at the first captured firing; a Metal capture needs them already (call this with
+        ``force=True`` before ``begin_capture``), a CUDA capture allocates from its pool.  Eager firings never touch them.
+        """
+        from woof.core.rrtm_lw import _stream_is_capturing
+        import cupy as cp
+
+        if _stream_is_capturing(cp) is not True and not force:
+            return None
+        cache = self.__dict__.setdefault("_gas_bound_buffers", {})
+        out = []
+        for slot, array in (("p", play), ("t", temperature)):
+            if array is None:
+                out.append(None)
+                continue
+            key = (role, slot, tuple(array.shape), np.dtype(array.dtype).str)
+            if key not in cache:
+                cache[key] = cp.empty_like(array)
+            out.append(cache[key])
+        return tuple(out)
+
+    def _present_tables(self):
+        return ((self.lw_tables if self.longwave else None),
+                (self.sw_tables if self.shortwave else None))
+
+    @_ad_seam('rrtmgp.RRTMGPRadiation.__call__')
     def __call__(self, *, atmosphere, fields, state, cfg):
         pressure = atmosphere["pressure"]
         nz, ny, nx = pressure.shape
@@ -4053,6 +4483,16 @@ class RRTMGPRadiation:
             raise ValueError("radiation latitude/longitude must match state grid")
         declared_p_top = getattr(state, "p_top", None)
         _refuse_model_levels(nz)
+        if declared_p_top is not None:
+            lw_upper, sw_upper = rrtmgp_above_model_layer_counts(declared_p_top)
+            active_upper = max(lw_upper if self.longwave else 0,
+                               sw_upper if self.shortwave else 0)
+            # Before any device allocation: the chunk's cubes must fit the
+            # kernels' 32-bit indices.
+            ngpt = max(self.lw_tables.ngpt if self.longwave else 0,
+                       self.sw_tables.ngpt if self.shortwave else 0)
+            check_index_extent(min(int(self.column_chunk), ny * nx),
+                               nz + active_upper, ngpt)
         if atmosphere["exner"].shape != pressure.shape:
             raise ValueError(
                 f"exner must have shape {pressure.shape}, "
@@ -4070,6 +4510,10 @@ class RRTMGPRadiation:
         exner = _device_profile(
             self._columns(atmosphere["exner"]), play.shape, "exner")
         qv = _radiation_reads_nonnegative(self._columns(atmosphere["qv"]))
+        # GFS v17 prognostic ozone (oz_phys_2015) in place of the climatology on the model layers.
+        ozone_cols = (self._columns(state.o3mr)
+                      if getattr(cfg, "oz_phys_2015", False) and getattr(state, "o3mr", None) is not None
+                      else None)
         if declared_p_top is None:
             # Legacy/synthetic direct callers do not carry BaseState.p_top.
             # Production always takes the scalar path above, so this fallback
@@ -4080,10 +4524,20 @@ class RRTMGPRadiation:
         # Both v1.9 gas tables share their lower pressure bound.  Clamp the
         # interface exactly as the upstream RFMIP example does.  For the reference case
         # this is now the appended TOA interface, not the 100-hPa model top.
-        plev[:, -1] = cp.maximum(plev[:, -1],
-                                 DTYPE(RRTMGP_TOA_PRESSURE_PA))
+        # `_bound_top_interfaces` below holds the clamp: the last word of its ladder is RRTMGP_TOA_PRESSURE_PA, so
+        # its max over the top interface is this very maximum (NaN kept).  A separate `plev[:, -1] = cp.maximum(...)`
+        # here returned a new array under a graph capture, which a Metal capture cannot record.
+        _bound_top_interfaces(plev)
         profile_p_top = max(p_top, RRTMGP_TOA_PRESSURE_PA)
-        tlev = _interface_temperatures(play, plev, tlay)
+        # The interface temperatures are interpolated at the layers' own pressures; only the gas optics reads the
+        # bounded ones.  Two adjacent layers bounded onto the same pressure would otherwise divide by zero (the
+        # 60 km 127-layer globe at +3 h: "tlev range contains non-finite values").
+        play_column = play
+        play, tlay = _bound_to_gas_tables(play, tlay, self._present_tables(),
+                                          out=self._gas_bound_out("play", play, tlay))
+        tlev = _interface_temperatures(play_column, plev, tlay)
+        tlev = _bound_to_gas_tables(None, tlev, self._present_tables(),
+                                    out=self._gas_bound_out("tlev", None, tlev))[1]
         tsfc = _device_profile(
             fields["tsk"].reshape(-1), (play.shape[0],), "tsfc")
 
@@ -4230,6 +4684,11 @@ class RRTMGPRadiation:
         qr_cols = _radiation_reads_nonnegative(self._columns(qr3))
         qi_cols = _radiation_reads_nonnegative(self._columns(qi3))
         qs_cols = _radiation_reads_nonnegative(self._columns(qs3))
+        from woof.core.cloud_fraction import _RadiationMoistureView
+        if isinstance(state, _RadiationMoistureView):
+            # The driver already added a KF-family cu_rad_feedback cloud
+            # (cloud_fraction.prepare_radiation_clouds).
+            qc_cols, qi_cols = _cumulus_merged_reads_nonnegative(qc_cols, qi_cols)
         for name in list(numbers):
             clamped = _radiation_reads_nonnegative(numbers[name])
             numbers[name] = clamped
@@ -4238,7 +4697,11 @@ class RRTMGPRadiation:
         # WRF radiation driver, icloud=1 default: CLDFRA from cal_cldfra1
         # (module_radiation_driver.F:1320-1332), grid-box paths divided by
         # max(0.01, CLDFRA) into in-cloud paths, and McICA subcolumn masks
-        # per g-point in the chunk loops below.
+        # per g-point in the chunk loops below.  EXPERIMENTAL, opt-in
+        # (GPUWM_MYNN_RADIATION_CLOUD=preserve, mynn_radiation.py): with
+        # MYNN subgrid cloud active the fraction is continuous, the paths
+        # are divided by the fraction itself, and the merged cloud keeps
+        # the resolved cloud (see preserve_resolved_cloud).
         # F_QI and F_QS are read separately because P3 separates them:
         # mp=50 is ice-active with no snow species at all
         # (Registry.EM_COMMON:3043), which is what selects cal_cldfra1's
@@ -4249,6 +4712,9 @@ class RRTMGPRadiation:
         snow_species = scheme_has_snow_species(scheme)
         icloud = int(getattr(cfg, "icloud", 1))
         cup_active = int(getattr(cfg, "cu_physics", 0)) == 10
+        active_bl = icloud == 1 and mynn_bl_cloud_active(
+            getattr(cfg, "bl_pbl_physics", 0), getattr(cfg, "icloud_bl", 0))
+        pres = active_bl and preserve_resolved_cloud()
         flags = None
         if "radiation_cldfra3" in fields:
             cldfra = self._columns(fields["radiation_cldfra3"])
@@ -4258,11 +4724,11 @@ class RRTMGPRadiation:
         elif cup_active and icloud == 1:
             cldfra, flags = cal_cldfra1(qv, qc_cols, qi_cols, qs_cols, tlay, play,
                 f_qc=True, f_qi=ice_active, f_qs=snow_species,
-                mp_physics=int(cfg.mp_physics), return_flags=True)
+                mp_physics=int(cfg.mp_physics), return_flags=True, continuous=pres)
         else:
             cldfra = cal_cldfra1(qv, qc_cols, qi_cols, qs_cols, tlay, play,
                                  f_qc=True, f_qi=ice_active, f_qs=snow_species,
-                                 mp_physics=int(getattr(cfg, "mp_physics", 0)))
+                                 continuous=pres, mp_physics=int(getattr(cfg, "mp_physics", 0)))
         if cup_active:
             # CuP needs the branch flag, including fractions truncated to zero.
             from woof.core.kfcup_radiation import merge_kfcup_clouds
@@ -4276,8 +4742,9 @@ class RRTMGPRadiation:
             qs_cols = cp.ascontiguousarray(cp.where(frozen, qr_cols, DTYPE(0.0)))
             qc_cols = cp.ascontiguousarray(cp.where(frozen, DTYPE(0.0), qc_cols))
             qr_cols = cp.ascontiguousarray(cp.where(frozen, DTYPE(0.0), qr_cols))
-        active_bl = icloud == 1 and mynn_bl_cloud_active(
-            getattr(cfg, "bl_pbl_physics", 0), getattr(cfg, "icloud_bl", 0))
+        if pres:
+            qc_cols, qi_cols, cldfra = qc_cols.copy(), qi_cols.copy(), cldfra.copy()
+            resolved_c, resolved_i = qc_cols.copy(), qi_cols.copy()
         qc_bl = self._columns(fields["qc_bl"]) if active_bl else None
         qi_bl = self._columns(fields["qi_bl"]) if active_bl else None
         cldfra_bl = (
@@ -4295,19 +4762,26 @@ class RRTMGPRadiation:
             cldfra_bl=cldfra_bl,
             bl_pbl_physics=getattr(cfg, "bl_pbl_physics", 0),
             icloud_bl=(getattr(cfg, "icloud_bl", 0) if icloud == 1 else 0),
-            itimestep=(wrf_itimestep(state.elapsed_seconds, cfg.dt)
+            itimestep=(wrf_itimestep(phase_elapsed(state), cfg.dt)
                        if active_bl else 1),
             bl_mynn_version=getattr(cfg, "bl_mynn_version", "wrf_461"),
             temperature=tlay if active_bl else None,
         )
+        if pres:
+            extra_c, extra_i = qc_cols-resolved_c, qi_cols-resolved_i
+            qv = qv - (extra_c+extra_i)  # local optics view only, validated below
         from woof.core.column_cumulus import merge_column_cumulus_clouds
+        unmerged_qc, unmerged_qi = qc_cols, qi_cols
         qc_cols, qi_cols, cldfra = merge_column_cumulus_clouds(
             qc_cols, qi_cols, cldfra, fields=fields, cfg=cfg,
             columns=self._columns)
+        if qc_cols is not unmerged_qc or qi_cols is not unmerged_qi:
+            qc_cols, qi_cols = _cumulus_merged_reads_nonnegative(qc_cols, qi_cols)
 
-        if scheme == "cam-mg" and wrf_itimestep(state.elapsed_seconds, cfg.dt) != 1:
-            cldfra = self._columns(state.cldfra_mp_all)
-            cldfra = cp.where(cldfra < DTYPE(0.01), DTYPE(0.), cldfra)
+        if scheme == "cam-mg" and wrf_itimestep(phase_elapsed(state), cfg.dt) != 1:
+            mp_cf = self._columns(state.cldfra_mp_all)
+            cldfra = (cp.maximum(cldfra, mp_cf) if pres else
+                      cp.where(mp_cf < DTYPE(.01), DTYPE(0.), mp_cf))
 
         feedback=atmosphere.get("cumulus_feedback")
         if feedback is not None:
@@ -4317,6 +4791,8 @@ class RRTMGPRadiation:
             qc_cols,qi_cols,qs_cols,cldfra,blended=merge_cumulus_feedback(
                 qc_cols,qi_cols,qs_cols,cldfra,packed,aerosol=cfg.aercu_opt>0,
                 radii=background if cfg.aercu_opt>0 else None)
+            qc_cols, qi_cols, qs_cols = _cumulus_merged_reads_nonnegative(
+                qc_cols, qi_cols, qs_cols)
             if cfg.aercu_opt>0:
                 kwargs.update(blended)
                 effective_fields.update(blended)
@@ -4335,6 +4811,17 @@ class RRTMGPRadiation:
                 kwargs["effc"], kwargs["effi"], cldfra, tlay,
                 fields["xland"], scheme=scheme,
                 supplied_liquid=supplied_liquid, supplied_ice=supplied_ice)
+            if pres:
+                rc, ri = cloudy_background_radii(kwargs["effc"], kwargs["effi"],
+                    cldfra, tlay, fields["xland"], scheme=scheme)
+                def area_radius(r, b, m, dm):
+                    # Preserve sum of projected areas at fixed phase density.
+                    den = m*b + dm*r
+                    return cp.where((dm>0) & (m>0) & (r>0) & (b>0),
+                        (m+dm)*r*b/cp.where(den>0, den, DTYPE(1)), b)
+                effc_cols = area_radius(rc, effc_cols, resolved_c, extra_c)
+                if scheme != "p3":
+                    effi_cols = area_radius(ri, effi_cols, resolved_i, extra_i)
             kwargs["effc"] = effc_cols
             kwargs["effi"] = effi_cols
             effective_fields["effc"] = effc_cols
@@ -4387,7 +4874,7 @@ class RRTMGPRadiation:
                 radii_bands=effective_radius_bands(radius_scheme))
             paths = hydrometeor_paths(
                 plev, qc_cols, qr_cols, qi_cols, qs_cols,
-                microphysics=scheme, cldfra=cldfra, validate=False,
+                microphysics=scheme, cldfra=cldfra, validate=False, exact_fraction=pres,
                 **kwargs)
         else:
             emiss_bands = _surface_emissivity_bands(
@@ -4412,7 +4899,7 @@ class RRTMGPRadiation:
             # allocations and arithmetic.
             paths = hydrometeor_paths(
                 plev, qc_cols, qr_cols, qi_cols, qs_cols,
-                microphysics=scheme, cldfra=cldfra, validate=False, **kwargs)
+                microphysics=scheme, cldfra=cldfra, validate=False, exact_fraction=pres, **kwargs)
 
         workspace = getattr(self, "chunk_workspace", None)
         if workspace is not None and hasattr(workspace, "for_nz"):
@@ -4453,9 +4940,30 @@ class RRTMGPRadiation:
         boundary = cp.zeros((len(boundary_names), ncol), dtype=DTYPE)
         boundary_rows = {name: boundary[index]
                          for index, name in enumerate(boundary_names)}
-        for start in range(0, ncol if self.longwave else 0, self.column_chunk):
-            sl = slice(start, min(start + self.column_chunk, ncol))
+        from woof.core import rrtmg_fast
+        _fast_rrtmg = rrtmg_fast.enabled(rrtmgp=True)
+        _use_fused_lw = (
+            self.longwave
+            and _fast_rrtmg
+            and chem_aerosols is None
+            and not self.staged_solvers
+            and int(self.lw_tables.ngpt) == 256
+        )
+        lw_chunk_cols = (_fused_column_chunk(self) if _use_fused_lw
+                         else self.column_chunk)
+        _FUSED_PATH_COUNTERS["radiation_calls"] += 1
+        if self.longwave:
+            _FUSED_PATH_COUNTERS["lw_calls"] += 1
+            if _use_fused_lw:
+                if lw_chunk_cols > _FUSED_PATH_COUNTERS["lw_max_chunk_cap"]:
+                    _FUSED_PATH_COUNTERS["lw_max_chunk_cap"] = int(lw_chunk_cols)
+                if workspace is not None:
+                    _FUSED_PATH_COUNTERS["workspace_attached_fused_lw_calls"] += 1
+        for start in range(0, ncol if self.longwave else 0, lw_chunk_cols):
+            sl = slice(start, min(start + lw_chunk_cols, ncol))
             chunk_ncol = sl.stop - sl.start
+            if _use_fused_lw and chunk_ncol > _FUSED_PATH_COUNTERS["lw_max_chunk_ncol"]:
+                _FUSED_PATH_COUNTERS["lw_max_chunk_ncol"] = int(chunk_ncol)
             lw_chunk = _prepare_above_model_chunk(
                 tables=self.lw_tables, play=play, plev=plev, tlay=tlay,
                 tlev=tlev, qv=qv, paths=paths, cldfra=cldfra, columns=sl,
@@ -4463,28 +4971,49 @@ class RRTMGPRadiation:
                 pressure_floor=RRTMGP_TOA_PRESSURE_PA, xp=cp,
                 validate_top=False,
                 validate=full_validation, uniform_top=uniform_top,
-                scratch=workspace is not None)
+                scratch=(workspace is not None and not _use_fused_lw))
             lw_profile = lw_chunk.solver_profile or lw_chunk.profile
             lw_paths = lw_chunk.paths
             lw_cldfra = lw_chunk.cldfra
             chunk_metadata = lw_chunk.metadata
-            if workspace is None:
+            if _use_fused_lw:
                 vmr_lw = self._gas_vmr(
                     self.lw_tables, lw_profile.play, lw_profile.qv,
+                    validate=full_validation,
+                    ozone_mmr=(None if ozone_cols is None else ozone_cols[sl]))
+                cld_lw = cloud_optics(
+                    self.lw_cloud_tables, lw_paths.clwp, lw_paths.ciwp,
+                    lw_paths.reliq, lw_paths.dgice)
+                emiss = _expand_band_to_gpoint(
+                    emiss_bands[sl], self.lw_tables, "surface emissivity")
+                gas_lw = None
+                mask_lw = _mcica_cloud_masks_bits(
+                    lw_profile.play, lw_cldfra, self.lw_tables.ngpt,
+                    MCICA_PERMUTESEED_LW, validate=full_validation)
+                flux, clear = _fused_lw_gas_rte(
+                    self.lw_tables, lw_profile.play, lw_profile.plev,
+                    lw_profile.tlay, lw_profile.tlev, tsfc[sl], vmr_lw,
+                    chunk_metadata, emiss, cld_lw, mask_lw,
                     validate=full_validation)
+                del mask_lw
+            elif workspace is None:
+                vmr_lw = self._gas_vmr(
+                    self.lw_tables, lw_profile.play, lw_profile.qv,
+                    validate=full_validation,
+                    ozone_mmr=(None if ozone_cols is None else ozone_cols[sl]))
+                cld_lw = cloud_optics(
+                    self.lw_cloud_tables, lw_paths.clwp, lw_paths.ciwp,
+                    lw_paths.reliq, lw_paths.dgice)
+                emiss = _expand_band_to_gpoint(
+                    emiss_bands[sl], self.lw_tables, "surface emissivity")
+                mask_lw = mcica_cloud_masks(
+                    lw_profile.play, lw_cldfra, self.lw_tables.ngpt,
+                    MCICA_PERMUTESEED_LW, validate=full_validation)
                 gas_lw = _gas_optics(
                     self.lw_tables, lw_profile.play, lw_profile.plev,
                     lw_profile.tlay, vmr_lw,
                     metadata=chunk_metadata, validate=full_validation,
                     zero_g_sentinel=True)
-                cld_lw = cloud_optics(
-                    self.lw_cloud_tables, lw_paths.clwp, lw_paths.ciwp,
-                    lw_paths.reliq, lw_paths.dgice)
-                mask_lw = mcica_cloud_masks(
-                    lw_profile.play, lw_cldfra, self.lw_tables.ngpt,
-                    MCICA_PERMUTESEED_LW, validate=full_validation)
-                emiss = _expand_band_to_gpoint(
-                    emiss_bands[sl], self.lw_tables, "surface emissivity")
                 if chem_aerosols is not None:
                     planck_in = PlanckInputs(
                         tables=self.lw_tables, play=lw_profile.play,
@@ -4547,7 +5076,8 @@ class RRTMGPRadiation:
                 work = workspace.phase("lw_optics", chunk_ncol)
                 vmr_lw = self._gas_vmr(
                     self.lw_tables, lw_profile.play, lw_profile.qv,
-                    validate=full_validation, out=work["vmr"])
+                    validate=full_validation, out=work["vmr"],
+                    ozone_mmr=(None if ozone_cols is None else ozone_cols[sl]))
                 gas_lw = _gas_optics(
                     self.lw_tables, lw_profile.play, lw_profile.plev,
                     lw_profile.tlay, vmr_lw,
@@ -4577,8 +5107,6 @@ class RRTMGPRadiation:
                 emiss = _expand_band_to_gpoint(
                     emiss_bands[sl], self.lw_tables, "surface emissivity",
                     out=work["emiss_gpt"])
-                # Clear sky first, on fresh outputs: gas tau alone, the
-                # same solver-derived Planck sources.
                 if chem_aerosols is not None:
                     flux, clear = solve_lw(
                         chem_aerosols, sl, self.lw_tables, gas_lw,
@@ -4586,16 +5114,23 @@ class RRTMGPRadiation:
                         out=(work["flux_up"], work["flux_dn"]),
                         incident_out=work["incident"])
                 else:
-                    clear = _lw_rte(
-                        gas_lw.tau, None, None, None, emiss, top_at_1=False,
-                        out=None, incident_out=None, planck=planck_in)
-                    flux = _lw_rte(
+                    # The paired solve of the workspace-less branch, at the
+                    # same Planck rounding.  A whole domain under `woof
+                    # run` and every nested tree run here; tiles and the
+                    # prepared single domain run there.  Two solves at the
+                    # other in-solver rounding (pk_on 1) gave LW fluxes a
+                    # last bit away, and a tiled run was not the whole run.
+                    # The strict unit has one Planck rounding, and asking it
+                    # for the staged cubes would allocate them outside the
+                    # workspace.
+                    flux, clear = _lw_rte(
                         gas_lw.tau, None, None, None, emiss, top_at_1=False,
                         out=(work["flux_up"], work["flux_dn"]),
                         incident_out=work["incident"],
                         fused_cloud=FusedCloudOptics(
                             tables=self.lw_tables, cloud=cld_lw, mask=mask_lw),
-                        planck=planck_in)
+                        planck=planck_in, planck_staged=not WRF_EXACT,
+                        with_clear=True)
                 del mask_lw, planck_in
             _store_model_flux_pair(
                 flux.flux_up, flux.flux_dn, nz, lw_up[sl], lw_dn[sl], xp=cp)
@@ -4695,11 +5230,33 @@ class RRTMGPRadiation:
                            self, "surface_clearsky_requested", False)
                        else None)
         want_clear_direct = sw_dirc_sfc is not None
-        for start in range(0, sw_ncol, self.column_chunk):
-            stop = min(start + self.column_chunk, sw_ncol)
+        _use_fused_sw = (
+            self.shortwave
+            and _fast_rrtmg
+            and chem_aerosols is None
+            and not self.staged_solvers
+            and int(self.sw_tables.ngpt) == 224
+            # the fused solve has no clear-sky direct-beam output (the clear-sky history trio)
+            and not want_clear_direct
+        )
+        sw_chunk_cols = (_fused_column_chunk(self) if _use_fused_sw
+                         else self.column_chunk)
+        if self.shortwave:
+            _FUSED_PATH_COUNTERS["sw_calls"] += 1
+            if sw_ncol > 0:
+                _FUSED_PATH_COUNTERS["sw_daylit_calls"] += 1
+                if _use_fused_sw:
+                    if sw_chunk_cols > _FUSED_PATH_COUNTERS["sw_max_chunk_cap"]:
+                        _FUSED_PATH_COUNTERS["sw_max_chunk_cap"] = int(sw_chunk_cols)
+                    if workspace is not None:
+                        _FUSED_PATH_COUNTERS["workspace_attached_fused_sw_calls"] += 1
+        for start in range(0, sw_ncol, sw_chunk_cols):
+            stop = min(start + sw_chunk_cols, sw_ncol)
             sl = (slice(start, stop) if sw_columns is None
                   else sw_columns[start:stop])
             chunk_ncol = stop - start
+            if _use_fused_sw and chunk_ncol > _FUSED_PATH_COUNTERS["sw_max_chunk_ncol"]:
+                _FUSED_PATH_COUNTERS["sw_max_chunk_ncol"] = int(chunk_ncol)
             sw_chunk = _prepare_above_model_chunk(
                 tables=self.sw_tables, play=play, plev=plev, tlay=tlay,
                 tlev=tlev, qv=qv, paths=paths, cldfra=cldfra, columns=sl,
@@ -4709,31 +5266,53 @@ class RRTMGPRadiation:
                 validate=full_validation, uniform_top=uniform_top,
                 # A moving daylight boundary produces many tail widths.
                 # Reuse full chunks without retaining every tail in the cache.
-                scratch=(workspace is not None and
+                scratch=(workspace is not None and not _use_fused_sw and
                          (sw_columns is None or
                           chunk_ncol == self.column_chunk)))
             sw_profile = sw_chunk.solver_profile or sw_chunk.profile
             sw_paths = sw_chunk.paths
             sw_cldfra = sw_chunk.cldfra
             chunk_metadata = sw_chunk.metadata
-            if workspace is None:
+            if _use_fused_sw:
                 vmr_sw = self._gas_vmr(
                     self.sw_tables, sw_profile.play, sw_profile.qv,
+                    validate=full_validation,
+                    ozone_mmr=(None if ozone_cols is None else ozone_cols[sl]))
+                cld_sw = cloud_optics(
+                    self.sw_cloud_tables, sw_paths.clwp, sw_paths.ciwp,
+                    sw_paths.reliq, sw_paths.dgice)
+                albedo, inc, mu_chunk = _prepare_sw_inputs(
+                    albedo_surface[sl], solar, mu[sl], sw_profile.play.shape[1],
+                    xp=cp)
+                gas_sw = None
+                mask_sw = _mcica_cloud_masks_bits(
+                    sw_profile.play, sw_cldfra, self.sw_tables.ngpt,
+                    MCICA_PERMUTESEED_SW, validate=full_validation)
+                flux, clear = _fused_sw_gas_rte(
+                    self.sw_tables, sw_profile.play, sw_profile.plev,
+                    sw_profile.tlay, vmr_sw, chunk_metadata,
+                    mu_chunk, albedo, albedo, inc, cld_sw, mask_sw,
                     validate=full_validation)
+                del mask_sw
+            elif workspace is None:
+                vmr_sw = self._gas_vmr(
+                    self.sw_tables, sw_profile.play, sw_profile.qv,
+                    validate=full_validation,
+                    ozone_mmr=(None if ozone_cols is None else ozone_cols[sl]))
+                cld_sw = cloud_optics(
+                    self.sw_cloud_tables, sw_paths.clwp, sw_paths.ciwp,
+                    sw_paths.reliq, sw_paths.dgice)
+                albedo, inc, mu_chunk = _prepare_sw_inputs(
+                    albedo_surface[sl], solar, mu[sl], sw_profile.play.shape[1],
+                    xp=cp)
+                mask_sw = mcica_cloud_masks(
+                    sw_profile.play, sw_cldfra, self.sw_tables.ngpt,
+                    MCICA_PERMUTESEED_SW, validate=full_validation)
                 gas_sw = _gas_optics(
                     self.sw_tables, sw_profile.play, sw_profile.plev,
                     sw_profile.tlay, vmr_sw,
                     metadata=chunk_metadata, validate=full_validation,
                     zero_g_sentinel=True)
-                cld_sw = cloud_optics(
-                    self.sw_cloud_tables, sw_paths.clwp, sw_paths.ciwp,
-                    sw_paths.reliq, sw_paths.dgice)
-                mask_sw = mcica_cloud_masks(
-                    sw_profile.play, sw_cldfra, self.sw_tables.ngpt,
-                    MCICA_PERMUTESEED_SW, validate=full_validation)
-                albedo, inc, mu_chunk = _prepare_sw_inputs(
-                    albedo_surface[sl], solar, mu[sl], sw_profile.play.shape[1],
-                    xp=cp)
                 if chem_aerosols is not None:
                     flux, clear = solve_sw(
                         chem_aerosols, sl, self.sw_tables, gas_sw, cld_sw,
@@ -4767,7 +5346,8 @@ class RRTMGPRadiation:
                 work = workspace.phase("sw_optics", chunk_ncol)
                 vmr_sw = self._gas_vmr(
                     self.sw_tables, sw_profile.play, sw_profile.qv,
-                    validate=full_validation, out=work["vmr"])
+                    validate=full_validation, out=work["vmr"],
+                    ozone_mmr=(None if ozone_cols is None else ozone_cols[sl]))
                 gas_sw = _gas_optics(
                     self.sw_tables, sw_profile.play, sw_profile.plev,
                     sw_profile.tlay, vmr_sw,
@@ -4917,6 +5497,115 @@ def _workspace_output(out, shape, name, *, dtype=DTYPE):
     return out
 
 
+#: The top interfaces of a radiation column never lie above this ladder: the k-th interface below the top at least
+#: RRTMGP_TOA_PRESSURE_PA * TOP_LADDER_RATIO**k, for the top TOP_LADDER_INTERFACES interfaces (6.0 Pa at the ninth).
+TOP_LADDER_INTERFACES = 9
+TOP_LADDER_RATIO = 1.25
+
+
+def _bound_top_interfaces(plev):
+    """Raise the top interfaces of a column onto a pressure ladder, in place, so every layer keeps a positive mass.
+
+    A height-coordinate lid near 80 km (the GFS v17 127-layer grid, lid 79.3 km) puts the top two or three
+    interfaces of a cold polar column above 1 Pa, where the top one is clamped to the gas tables' lowest pressure
+    (RRTMGP_TOA_PRESSURE_PA): the interface under it then lay above it, a layer of negative or zero mass ("radiation
+    pressure thickness and Exner must be positive", 60 km globe, step 0).  GFS's isobaric top never meets this:
+    its top interfaces are fixed pressures (0.999 and 1.605 Pa).  The ladder rises by TOP_LADDER_RATIO an interface,
+    so a raised column stays strictly ordered.  Every interface already below the ladder -- each column of every
+    grid with its lid under about 75 km -- keeps its word.
+    """
+    import cupy as cp
+
+    n = min(TOP_LADDER_INTERFACES, int(plev.shape[1]))
+    if (hasattr(cp, "RawModule") and plev.dtype == np.float32 and plev.ndim == 2 and n > 0
+            and plev.flags.c_contiguous):
+        from woof.core.kernels import get_kernel
+        ncol, nlev = int(plev.shape[0]), int(plev.shape[1])
+        threads = 256
+        get_kernel("rrtmgp_cloud", "rrtmgp_raise_top_interfaces")(
+            ((ncol * n + threads - 1) // threads,), (threads,),
+            (plev, _top_ladder_device(), np.int32(ncol), np.int32(nlev), np.int32(n),
+             np.int32(TOP_LADDER_INTERFACES)))
+        return plev
+    plev[:, -n:] = cp.maximum(plev[:, -n:], _top_ladder_device()[-n:])
+    return plev
+
+
+@cuda_cache(maxsize=None, ready=True)
+def _top_ladder_device():
+    """The whole top-interface ladder on the current card, uploaded once, as the other constant tables are.
+
+    Its last ``n`` words are the ladder of the top ``n`` interfaces, word for word.  Breakage it prevents: the ladder
+    was uploaded on every radiation firing, and a firing inside a captured step had that upload refused ("the current
+    stream is capturing, so H2D transfers are disallowed"), so no radiation-due step could be captured.  The
+    constructor and ``prepare_graph_times`` upload it before any capture.
+    """
+    import cupy as cp
+
+    return cp.asarray((np.float64(RRTMGP_TOA_PRESSURE_PA) * np.float64(TOP_LADDER_RATIO)
+                       ** np.arange(TOP_LADDER_INTERFACES - 1, -1, -1)).astype(DTYPE))
+
+
+def _gas_table_bounds(tables):
+    """``(pmin, pmax, tmin, tmax)`` every table present accepts, as float32 values inside the float64 bounds."""
+    tables = [t for t in tables if t is not None]
+    if not tables:
+        return None
+    pmin = max(float(np.min(t.press_ref)) for t in tables)
+    pmax = min(float(np.max(t.press_ref)) for t in tables)
+    tmin = max(float(np.min(t.temp_ref)) for t in tables)
+    tmax = min(float(np.max(t.temp_ref)) for t in tables)
+
+    def inside(value, upward):
+        v = DTYPE(value)
+        while (float(v) < value) if upward else (float(v) > value):
+            v = np.nextafter(v, DTYPE(np.inf if upward else -np.inf))
+        return v
+    return inside(pmin, True), inside(pmax, False), inside(tmin, True), inside(tmax, False)
+
+
+@_ad_seam('rrtmgp._bound_to_gas_tables')
+def _bound_to_gas_tables(play, temperature, tables, out=None):
+    """GFS's bound of the radiation column to the gas tables' range (ccpp-physics GFS_rrtmgp_pre.F90, lines 236-261).
+
+    A layer at or above the tables' lowest reference pressure, or a temperature inside their reference range, is
+    returned word for word; only a value outside the range is moved onto its edge, as GFS moves it (GFS adds one
+    float epsilon; at float32 the edge itself is the nearest value the range accepts).  Before this bound a column
+    whose top layer lay above 1.005 Pa (a lid near 80 km: the GFS v17 127-level grid's top layer is at 0.6-1.9 Pa)
+    was refused ("play range ... is outside allowed range"), so no run that ran before changes.
+
+    ``out=(play_buffer, temperature_buffer)`` writes the same values into those buffers instead of new arrays.
+
+    Only the low-pressure edge of the layer pressures is bounded: that is the edge a high lid reaches.  A layer past
+    the tables' highest pressure (about 1,097 hPa) is no column any grid makes; it stays refused with the range
+    diagnostic, so a broken pressure field is named instead of radiated as if it were valid.
+    """
+    import cupy as cp
+
+    bounds = _gas_table_bounds(tables)
+    if bounds is None:
+        return play, temperature
+    pmin, pmax, tmin, tmax = bounds
+    if out is not None:
+        # Inside a graph capture: every operation writes into a caller-held buffer, so each is recorded and replayed
+        # (an operation that returns a new array has no recorded form on Metal).  The same maximum and minimum words.
+        play_out, temperature_out = out
+        if play is not None:
+            cp.maximum(play, pmin, out=play_out)
+            play = play_out
+        if temperature is not None:
+            cp.maximum(temperature, tmin, out=temperature_out)
+            cp.minimum(temperature_out, tmax, out=temperature_out)
+            temperature = temperature_out
+        return play, temperature
+    if play is not None:
+        play = cp.maximum(play, pmin)
+    if temperature is not None:
+        temperature = cp.minimum(cp.maximum(temperature, tmin), tmax)
+    return play, temperature
+
+
+@_ad_seam('rrtmgp._interface_temperatures')
 def _interface_temperatures(play, plev, tlay):
     """Construct pressure-weighted level temperatures.
 
@@ -4980,6 +5669,34 @@ def _radiation_reads_nonnegative(columns):
     return xp.maximum(columns, xp.asarray(0, dtype=columns.dtype))
 
 
+def _cumulus_merged_reads_nonnegative(*columns):
+    """Both modes: max(0, q) on condensate the cumulus scheme was added to.
+
+    WRF adds the cumulus cloud in the radiation driver
+    (module_radiation_driver.F:1264-1282 and 1344-1345, ``qi = qi +
+    qi_cu*cldfra_cu``) and RRTMG then reads ``QI1D(K)=max(0.,QI1D(K))``
+    (module_ra_rrtmg_lw.F:12091, module_ra_rrtmg_sw.F:10692; QC and QS the
+    same way).  The cumulus cloud can be negative in WRF itself: at the first
+    freezing level of an updraft DTFRZNEW sublimates
+    ``qs(liquid formula) - qu(table)`` of ice whether or not there is any
+    (module_cu_mskf.F:7091-7093, the same in module_cu_kfeta.F), and a shallow
+    plume that makes no new condensate there keeps it (WRF 4.7.1 on a real
+    12 km column: qi_KF = -5.48e-6).  Clamping here is WRF's order, so the
+    RRTMGP input check keeps refusing negative grid-scale ice and no longer
+    refuses WRF's own convective residual.  ``None`` passes through.
+    """
+    import cupy as cp
+
+    out = []
+    for array in columns:
+        if array is None:
+            out.append(array)
+            continue
+        xp = cp.get_array_module(array)
+        out.append(xp.maximum(array, xp.asarray(0, dtype=array.dtype)))
+    return tuple(out)
+
+
 def _require_finite_nonnegative(**fields):
     """Reject upstream physics defects instead of silently clearing them."""
     import cupy as cp
@@ -5030,6 +5747,7 @@ def _require_plausible_radii_um(*, bands=None, **fields):
                 "microns -- a radii writer probably emitted another unit")
 
 
+@_ad_seam('rrtmgp._fluxes_to_radiation')
 def _fluxes_to_radiation(lw_up, lw_dn, sw_up, sw_dn, plev, exner, *,
                          ny, nx, coszen=None, validate=True, lw_up_toa=None):
     """Map bottom-to-top broadband column fluxes into the radiation slot.
@@ -5471,8 +6189,21 @@ def _rte_kernel(func: str, nlay: int):
     g-point parallelism, not merely bytes.
     """
     from woof.core.kernels import get_kernel_int_defines
-    return get_kernel_int_defines(
-        "rrtmgp_rte", func, (("RRTMGP_MAX_LAYERS", int(nlay)),))
+    from woof.core import rrtmg_fast
+    defines = (("RRTMGP_MAX_LAYERS", int(nlay)),)
+    if rrtmg_fast.enabled(rrtmgp=True):
+        # GPUWM_RRTMG_FAST (3.0.12): the unit's fast form (woof.core.physics_fast).
+        from woof.core import physics_fast
+        from woof.physics_vertical_contract import (
+            PhysicsVerticalPreflightError, rrtmgp_fast_layer_refusal,
+            rrtmgp_fast_layers_fit, rrtmgp_fast_requested)
+        if not rrtmgp_fast_layers_fit(nlay):
+            raise PhysicsVerticalPreflightError(rrtmgp_fast_layer_refusal(
+                rrtmgp_fast_requested() or rrtmg_fast.ENV,
+                "longwave" if "_lw_" in func else "shortwave", int(nlay)))
+        return physics_fast.get_kernel(
+            "rrtmgp_rte", func, defines + (("RRTMGP_FAST_MATH", 1),))
+    return get_kernel_int_defines("rrtmgp_rte", func, defines)
 
 
 @cuda_cache(maxsize=None)
@@ -5597,6 +6328,7 @@ def _lw_rte(tau, lay_source, lev_source, sfc_source, sfc_emis,
     # in-solver) keep no per-layer thread storage.  The 128-layer refusal
     # that sat here guarded the Planck-source kernel's old fixed
     # pfrac[128]; that array is a one-layer window now (rrtmgp_gas.cu).
+    check_index_extent(ncol, nlay, ngpt)
     if planck is None:
         lay_source = _device_profile(lay_source, tau.shape, "lay_source")
         lev_source = _device_profile(

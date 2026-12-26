@@ -26,6 +26,9 @@ import time
 #: Ada (sm_89: RTX 4090, L40S), Hopper (sm_90: H100, H200), Blackwell
 #: datacenter (sm_100: B200) and Blackwell RTX (sm_120: RTX 5090, RTX PRO 6000).
 ARCHITECTURES = ("sm_89", "sm_90", "sm_100", "sm_120")
+#: Ampere workstation cards (sm_86: RTX A6000, RTX 3090) are held only by the ``sm86`` supplement beside the wheel's
+#: data (tools/build_sm86_pack.py --hex): the requests the DA lanes record.  The pinned release packs are not rebuilt.
+EXTRA_ARCHITECTURES = ("sm_86",)
 _BRIDGE_LOCK = threading.RLock()
 _SITE_TOKEN = "@SITE@"
 _PACKS: dict = {}
@@ -192,8 +195,10 @@ def compiler_identity():
     from cupy.cuda import compiler
     from woof.certify.compile_platform import nvrtc_library
 
+    from . import cupy_compat
+
     # getVersion loads NVRTC without compiling a probe or using a device.
-    version = list(compiler._get_nvrtc_version())
+    version = list(cupy_compat.nvrtc_version(compiler))
     library = nvrtc_library()
     if library.get("status") != "resolved":
         raise ValueError("loaded NVRTC library digest is unavailable")
@@ -202,7 +207,8 @@ def compiler_identity():
             "nvrtc_package": _distribution(("nvidia-cuda-nvrtc", "nvidia-cuda-nvrtc-cu13",
                                             "nvidia-cuda-nvrtc-cu12")),
             "nvrtc_library_sha256": library["sha256"],
-            "cache_key": str(compiler._get_cupy_cache_key()),
+            # CuPy's own key through 14.2 (packs built there still match); a derived key on 14.3, which has none.
+            "cache_key": cupy_compat.cache_key(compiler),
             "use_ptx": bool(compiler._use_ptx), "use_pch": bool(compiler._use_pch),
             "debug": os.environ.get("CUPY_CUDA_COMPILE_WITH_DEBUG", "0")}
 
@@ -216,6 +222,29 @@ def cache_identity():
     if installed():
         return {"metal": metal_fingerprint()}
     return compiler_identity()
+
+
+def supplement_path(identity):
+    """``woof/data/kernel-packs/sm86hex-<compiler digest>.json.xz``, the sm_86 images for this exact compiler."""
+    from woof.hex.kernel_pack import digest
+    return Path(__file__).resolve().parents[2] / "data" / "kernel-packs" / ("sm86hex-" + digest(identity) + ".json.xz")
+
+
+def supplement_rows(identity):
+    """The supplement's verified rows for this compiler, else none (a missing or stale file never raises)."""
+    path = supplement_path(identity)
+    if not path.is_file():
+        return []
+    from woof.hex.kernel_pack import read
+    try:
+        stat = path.stat()
+        memo = ("sm86hex", str(path), stat.st_size, stat.st_mtime_ns, json.dumps(identity, sort_keys=True))
+        rows = _PACKS.get(memo)
+        if rows is None:
+            rows = _PACKS[memo] = read(path, identity)
+        return rows
+    except (OSError, ValueError, TypeError, KeyError, lzma.LZMAError):
+        return []
 
 
 def default_pack(identity):
@@ -234,7 +263,7 @@ def pack_defect_line(identity, reason):
     """The one line a run without a prebuilt kernel pack logs: a DEFECT naming the loaded NVRTC.
 
     THE BREAKAGE THIS NAMES: with no pack for the loaded NVRTC every CUDA module of the route compiles through
-    NVRTC on one host thread before the first step while the card waits (114 s on box 2, x1.163842 hrrrv5,
+    NVRTC on one host thread before the first step while the card waits (114 s on a rented machine, x1.163842 hrrrv5,
     2026-11-06: the lane venv loaded nvidia-cuda-nvrtc 13.4.59, library sha256 5fc18c75a772, and the packs are
     pinned to 13.0.88 and 13.4.92). The old note read as routine. The fix is the pack for that NVRTC (or the
     pinned NVRTC); this line says which one the run needs.
@@ -258,6 +287,8 @@ def request_metadata(bound):
     # NVRTC never reads extra_source (CuPy hashes it into its cache key: the
     # concatenated CuPy headers, about 190 KB on every request).  Its digest
     # binds the row to the same headers at a fraction of the pack size.
+    from .cupy_compat import set_flags
+
     extra = bound.get("extra_source")
     return {"extra_source": extra if extra is None or str(extra).startswith("sha256:")
             else "sha256:" + source_hash(extra),
@@ -265,7 +296,15 @@ def request_metadata(bound):
             "enable_cooperative_groups": bool(bound.get("enable_cooperative_groups", False)),
             "name_expressions": list(bound["name_expressions"]) if bound.get("name_expressions") else None,
             "jitify": bool(bound.get("jitify", False)),
-            "to_ltoir": bool(bound.get("to_ltoir", False))}
+            "to_ltoir": bool(bound.get("to_ltoir", False)),
+            # CuPy 14.3's header flags key the image; absent on 14.2, so its rows are unchanged.
+            **set_flags(bound)}
+
+
+def _bind_cached(function, args, kwargs):
+    """A ``_compile_with_cache_cuda`` call named by the loaded CuPy's parameters (14.3 dropped extra_source)."""
+    from .cupy_compat import bind_cached_compile
+    return bind_cached_compile(function, args, kwargs)
 
 
 def direct_metadata(filename, cache_in_memory=False):
@@ -312,8 +351,7 @@ def capture_requests():
     rows = {}
     def recording(*args, **kwargs):
         from woof.numerics import effective_options
-        bound = dict(zip(_FIELDS, args))
-        bound.update(kwargs)
+        bound = _bind_cached(original, args, kwargs)
         if isinstance(bound.get("source"), str):
             entry = {"source": bound["source"], "options": list(effective_options(bound.get("options") or ())),
                      "arch": bound.get("arch"), **request_metadata(bound)}
@@ -375,7 +413,7 @@ class Pack:
             if rows is None:
                 rows = read(path, measured)
                 _PACKS[memo] = rows
-            self.rows = rows
+            self.rows = [*rows, *supplement_rows(measured)] if not requested else rows
             self.compiler = measured
         except (OSError, ValueError, TypeError, KeyError, lzma.LZMAError) as error:
             self.reason = "pack_invalid_or_compiler_mismatch"
@@ -403,7 +441,7 @@ class Pack:
     def select(self, module_key, source, options, sm, *, metadata=None):
         if self.reason:
             return None, self.reason
-        if sm not in ARCHITECTURES or sm not in self._architectures:
+        if sm not in (*ARCHITECTURES, *EXTRA_ARCHITECTURES) or sm not in self._architectures:
             held = ", ".join(sorted(self._architectures)) or "no architecture"
             _warn_once(("arch", sm), f"the prebuilt kernel pack holds {held}, not this "
                        f"card's {sm}; every CUDA module compiles through NVRTC on first use")
@@ -637,8 +675,7 @@ def _bridge(cp, pack):
         previous = getattr(previous, "__wrapped__", None)
     original = compiler._compile_with_cache_cuda
     def loading(*args, **kwargs):
-        bound = dict(zip(_FIELDS, args))
-        bound.update(kwargs)
+        bound = _bind_cached(original, args, kwargs)
         source = bound.get("source")
         if not isinstance(source, str):
             return original(*args, **kwargs)
@@ -724,6 +761,7 @@ def _install_recorder():
     target = os.environ.get("WOOF_HEX_AOT_RECORD")
     if not target:
         return
+    target = target.replace("{pid}", str(os.getpid()))   # one file per process, as WOOF_AOT_RECORD does
     from cupy.cuda import compiler
     if getattr(compiler._compile_with_cache_cuda, "_hex_aot_recorder", False):
         return
@@ -734,8 +772,7 @@ def _install_recorder():
 
     def recording_cached(*args, **kwargs):
         from woof.numerics import effective_options
-        bound = dict(zip(_FIELDS, args))
-        bound.update(kwargs)
+        bound = _bind_cached(cached, args, kwargs)
         if isinstance(bound.get("source"), str):
             keep({"source": bound["source"], "options": list(effective_options(bound.get("options") or ())),
                   **request_metadata(bound)})

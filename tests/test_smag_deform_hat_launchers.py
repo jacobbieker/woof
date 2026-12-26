@@ -65,6 +65,10 @@ def _words(km_opt, diff_opt, route):
     # Restored after the steps: a later test in this process keeps the backend default.
     before = os.environ.get("WOOF_SMAG_DEFORM_HAT")
     os.environ["WOOF_SMAG_DEFORM_HAT"] = route
+    # Fast numerics now take wrf_smag_deform_fast by default (upstream 1.2.4),
+    # which bypasses the launcher under test; this test is about the stored hats.
+    fast_before = os.environ.get("GPUWM_DYCORE_FAST_DEFORMATION")
+    os.environ["GPUWM_DYCORE_FAST_DEFORMATION"] = "0"
     dycore.get_kernel_int_defines = spy
     try:
         dycore.run_steps(state, cfg, 3)
@@ -74,6 +78,10 @@ def _words(km_opt, diff_opt, route):
             os.environ.pop("WOOF_SMAG_DEFORM_HAT", None)
         else:
             os.environ["WOOF_SMAG_DEFORM_HAT"] = before
+        if fast_before is None:
+            os.environ.pop("GPUWM_DYCORE_FAST_DEFORMATION", None)
+        else:
+            os.environ["GPUWM_DYCORE_FAST_DEFORMATION"] = fast_before
     # Each step's closure took the route asked for.
     assert seen.count("wrf_smag_deform_hat") == (3 if route == "1" else 0), seen
     out = {}

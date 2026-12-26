@@ -189,7 +189,11 @@ impl ViewerProfile {
             chart_selectors,
             named_products_only: false,
             snow_since: None,
+            ptype_method: None,
             required_fields: None,
+            keep_frame_planes: false,
+            // `var:NAME@LEVEL` and observed radar draw in the live view too.
+            asked_planes: crate::wrf_process::asked_planes_for_products(&products.join(",")),
         }
         .normalized();
         Ok(Self {

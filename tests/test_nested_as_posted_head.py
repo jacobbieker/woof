@@ -1,6 +1,6 @@
 """A nested run prepares as its leads post: nothing at the head waits for a later lead.
 
-WOOF canary run_f530d559497471b8 (2026-10-29, nyc-500m on a cycle still
+WOOF a trial run (2026-10-29, nyc-500m on a cycle still
 posting): the tree head held "Validate hierarchy source metadata" until f048
 posted, the inland water's daily mean held every start state until f023, and
 the forecast then failed at its head with "mapped input manifest does not
@@ -81,13 +81,17 @@ def test_the_tree_head_reads_only_decoded_times_and_its_seal_the_rest(
     assert seal(series).hierarchy == "native-result"
     assert set(series.asked) == {0, 1, 2}
 
-    # A time that posted on another grid is refused at the seal.
+    # A time that posted on another grid is refused at the seal: since
+    # ba5f12d375 each distinct source lattice is certified on its own, so
+    # the refusal is that the later lattice's coverage is not the one the
+    # children were prepared under.
     moved = list(plain)
     moved[2] = copy.copy(plain[2])
     moved[2].latitude = np.asarray(plain[2].latitude) + 1.0
     moved = _PostingSeries(moved)
     moved.ready = 3
-    with pytest.raises(ValueError, match="changes the source coverage"):
+    with pytest.raises(ValueError, match="changes the source coverage its "
+                                         "children were prepared under"):
         seal(moved)
 
 
@@ -96,6 +100,10 @@ def test_a_series_read_whole_is_still_checked_whole_at_its_head(
     _exp, _b, _i, plain = _inputs(tmp_path, 2)
     head, _exp, _initial = _head(tmp_path, monkeypatch, plain)
     assert head.metadata_positions is None
+
+
+_AIR_LAT = np.array([30.0, 30.25])
+_AIR_LON = np.array([-90.0, -89.75])
 
 
 class _AirSeries(tuple):
@@ -107,14 +115,12 @@ class _AirSeries(tuple):
         self.read = []
         return self
 
-    def snapshot_metadata(self, index):
-        # Every lead is on the one grid the test's snapshot is on.
-        from woof.ingest.source_metadata import SourceSnapshotMetadata
-        return SourceSnapshotMetadata(
-            SimpleNamespace, np.zeros((2, 2)), np.zeros((2, 2)), {})
-
     def posted_positions(self):
         return self.ready
+
+    def snapshot_metadata(self, position):
+        # Every lead on the one source grid (the mean groups times by grid).
+        return SourceSnapshotMetadata(SimpleNamespace, _AIR_LAT, _AIR_LON)
 
     def prefetch_through(self, positions):
         assert max(positions) < self.ready, "the mean waited for a later lead"
@@ -127,8 +133,8 @@ class _AirSeries(tuple):
 
 def test_the_inland_daily_mean_averages_the_leads_posted_at_the_start():
     snapshot = SimpleNamespace(fields={"SKINTEMP": np.zeros((2, 2))},
-                               latitude=np.zeros((2, 2)),
-                               longitude=np.zeros((2, 2)), projection={})
+                               latitude=_AIR_LAT, longitude=_AIR_LON,
+                               projection=None)
     series = _AirSeries(49, ready=3)
     field, receipt = horiz.DailyMeanAirTemperature(series)(snapshot)
     assert sorted(series.read) == [0, 1, 2]
@@ -162,6 +168,7 @@ def _posted_source(tmp_path, *, expected, markers):
         (posting / posted_lead_marker_name(lead)).write_text(json.dumps(
             {"schema": POSTED_LEAD_SCHEMA, "source": "hrrr-native",
              "cycle": "2025-03-14T12", "lead": lead, "objects": []}))
+    (tmp_path / "c.json").write_text("{}")  # a composition with no companion source
     return _PostedMappedSource(
         posting=posting, input_manifest=tmp_path / "input-manifest.json",
         composition=tmp_path / "c.json", mapping=tmp_path / "m.json",
@@ -188,6 +195,25 @@ def test_the_inland_mean_counts_the_leads_the_source_posted_not_the_cache(
     between = due[1] + timedelta(seconds=30)
     assert cold.posted_count(now=between) == warm.posted_count(now=between) == 2
     assert cold.posted_count(now=due[0]) == warm.posted_count(now=due[0]) == 1
+
+
+@pytest.mark.parametrize("markers", [(0,), (0, 1, 2, 3, 4)])
+def test_whole_cycle_inland_mean_does_not_change_at_planned_release(tmp_path, markers):
+    """A whole-cycle source can arrive before its estimated publication time.
+    The first lead then held the inland mean to one time instead of all five.
+    """
+    due = datetime(2025, 3, 14, 18)
+    source = _posted_source(tmp_path, expected=[due] * 5, markers=markers)
+    source.schedule.update(shape="whole_cycle", streams=False)
+    before = source.posted_count(now=due - timedelta(minutes=10))
+    after = source.posted_count(now=due + timedelta(minutes=1))
+    assert before == after == 5
+    series = _AirSeries(5, ready=before)
+    snapshot = SimpleNamespace(fields={"SKINTEMP": np.zeros((2, 2))},
+                               latitude=_AIR_LAT, longitude=_AIR_LON, projection=None)
+    field, receipt = horiz.DailyMeanAirTemperature(series)(snapshot)
+    np.testing.assert_allclose(field, 282.0)
+    assert len(receipt["times"]) == 5
 
 
 def test_a_child_takes_the_inland_window_its_root_chose():

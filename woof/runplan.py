@@ -305,8 +305,18 @@ WARNING_CODES = {
         "the run is unaffected",
     "columns_not_written":
         "one committed frame's any-point column store file was not "
-        "written (the frame is named); the run and its other frames are "
-        "unaffected, and soundings at that hour answer \"no column store\"",
+        "written after two tries (the frame is named); the model and its "
+        "other frames go on, and the finished run fails at finalize with "
+        "one line naming each hour without a sounding and why",
+    "columns_retry":
+        "one committed frame's any-point column store write failed (the "
+        "frame and the cause are named) and is being written once more; "
+        "nothing is lost unless columns_not_written follows",
+    "columns_unavailable":
+        "this install has no sounding renderer (rw_soundings is not built, "
+        "not staged and could not be fetched; the message says which and "
+        "how to get it), so the run writes no any-point column store; the "
+        "run's outcome is its forecast's",
     "live_products_empty":
         "a frame drawn as it landed produced no picture; the end-of-run "
         "render draws it with the rest",
@@ -383,11 +393,17 @@ WARNING_CODES = {
         "process (a head-bound tree whose terrain clock moved runs again "
         "on its sealed preparation); `reason` says why, and the attempt's "
         "outputs are kept beside the new ones",
+    "colour_scales_not_seeded":
+        "a downscaled child run could not copy its parent run's colour "
+        "scales before its first frame (the message carries the file "
+        "error), so its maps keep scales of their own and may not compare "
+        "colour for colour with the parent's",
     "stability_retry":
         "a static nested forecast failed its full-state health check and "
         "bounded checkpoint recovery acted on it: it rewinds to the last "
         "proven checkpoint and runs again with half-sized adaptive step "
-        "caps, at most twice; `recovery` carries the retry number, its "
+        "caps, at most twice (a failure after the caps were raised back "
+        "does not count); `recovery` carries the retry number, its "
         "phase (validating_restore, resumed, refused or interrupted), the "
         "checkpoint, the cause, the per-domain clock_policy_changes and "
         "the path of the stability-recovery.json receipt",
@@ -446,6 +462,7 @@ _INTENT_FLAGS = {
     "cadence": "--cadence",
     "era5_product": "--era5-product",
     "era5_provider": "--era5-provider",
+    "source_parameters": "--source-parameters",
     "data_dir": "--data-dir",
     "forcing": "--forcing",
     "vtable": "--vtable",
@@ -511,6 +528,10 @@ _INTENT_DELIVERY = {
     "cadence": "config",
     "era5_product": "config",
     "era5_provider": "config",
+    # The values a route's object names need from the user (HAFS's storm
+    # id, jacobbieker/woof#344): the wizard resolves them before it writes
+    # anything and bakes them into the [fetch] table the run fetches from.
+    "source_parameters": "config",
     "history_interval_s": "config",
     "nest_history_interval_s": "config",
     # The vertical level count: the wizard resamples its own eta ladder to
@@ -872,7 +893,7 @@ def build_plan(raw: Mapping[str, Any], *, source: str,
     _reject_unknown(options, known_options, "run plan 'run_options'")
     resolved_options: dict[str, Any] = {}
     for key in sorted(known_options):
-        if key == "devices" and key not in options:
+        if key in ("devices", "edge_hold") and key not in options:
             continue
         if key in options:
             resolved_options[key] = _run_option(key, options[key], base)
@@ -882,6 +903,9 @@ def build_plan(raw: Mapping[str, Any], *, source: str,
             "scope": "run_options", "key": key,
             "value": _RUN_OPTION_DEFAULTS[key], "basis": "schema_default"})
 
+    if "edge_hold" in options and not resolved_options.get("prepared_root"):
+        raise PlanError("run_options.edge_hold needs a prepared_root. "
+                        "For a new preparation set lbc_hydrometeor_envelope_km in [shared].")
     if (config_intent or {}).get("physics_choices") and resolved_options.get("physics_profile"):
         # The preparer holds a config to a named suite switch for switch,
         # and the choices are written over that suite, so the run would be
@@ -1031,7 +1055,8 @@ def _build_intent(intent: object, *, route: str,
     from woof.fetch import validate_fetch_hints
     intent = _keyless_era5_default(intent, str(source))
     selection = {key: intent[key] for key in
-                 ("member", "cadence", "era5_product", "era5_provider") if key in intent}
+                 ("member", "cadence", "era5_product", "era5_provider",
+                  "source_parameters") if key in intent}
     if selection:
         if selection.get("era5_product") == "ensemble_members":
             selection["retrieve"] = True
@@ -1331,6 +1356,10 @@ def _run_option(key: str, value: object, base: Path) -> Any:
         raise PlanError(
             f"{label} must be a nonnegative GPU index or full GPU UUID, "
             f"got {selector!r}")
+    if key == "edge_hold":
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise PlanError(f"{label} must be finite and nonnegative")
+        return float(value)
     if key == "forecast_tiles":
         if value is not None and value not in ("off", "auto", "on"):
             raise PlanError(f"{label} must be 'off', 'auto' or 'on'")
@@ -1380,8 +1409,12 @@ def _run_option(key: str, value: object, base: Path) -> Any:
         try:
             datetime.strptime(text, "%Y-%m-%dT%H")
         except ValueError:
-            raise PlanError(f"{label} = {value!r} must be YYYY-MM-DDTHH (UTC) "
-                            "or 'latest'") from None
+            try:
+                # Minutes are for an Earth-2 analysis source; parse_cycle refuses them for any other.
+                datetime.strptime(text, "%Y-%m-%dT%H:%M")
+            except ValueError:
+                raise PlanError(f"{label} = {value!r} must be YYYY-MM-DDTHH (UTC) "
+                                "or 'latest'") from None
         return text
     if key == "late_after_minutes":
         if value is None:
@@ -1966,13 +1999,24 @@ def _streaming_refusal(exp, chain: str, delivery: str, options, *, root: int,
             "now wires a streamed-domain builder, give it a delivery in "
             "woof.runplan._STREAMING_DELIVERY and a note in "
             "_STREAMING_RESOLUTION_NOTE saying which grid it can stream.")
-    if options.mode != "on" or not nests:
-        return None
-    from woof.core import streaming
+    if options.mode == "on" and nests:
+        from woof.core import streaming
+
+        try:
+            streaming.refuse_streamed_nests(exp, source="this config")
+        except streaming.StreamingRefused as refusal:
+            return str(refusal)
+    # [spectral_numerics] x a streamed domain: both halves are in the TOML,
+    # so plan review answers it before the fetch.  The breakage: the run
+    # loaded, fetched and prepared, then the attach-time raise in
+    # SpectralSeam.validate_domain stopped it.  Every delivery in
+    # _STREAMING_DELIVERY is "tree", so the grids the configuration
+    # declares streamed are the grids this chain streams.
+    from woof.spectral_seam import refuse_streamed_spectral_numerics
 
     try:
-        streaming.refuse_streamed_nests(exp, source="this config")
-    except streaming.StreamingRefused as refusal:
+        refuse_streamed_spectral_numerics(exp)
+    except RuntimeError as refusal:
         return str(refusal)
     return None
 
@@ -2738,7 +2782,7 @@ class RunObserver:
         if hook is not None:
             hook(reason)
         if columns is not None:
-            self.arm_columns(columns.out, frames=columns.frames)
+            self.arm_columns(columns.out, frames=columns.frames, restart=columns.restart)
         if self._grib2_export is not None:
             self.stop_grib2(halt=True)
             self._grib2_export = None
@@ -2899,7 +2943,7 @@ class RunObserver:
             out, report=self._grib2_progress, warn=self.warn)
         self._grib2_progress({"event": "armed", "out": str(out), "attempt": self._grib2_attempt})
 
-    def arm_columns(self, out, *, experiment=None, frames=None) -> None:
+    def arm_columns(self, out, *, experiment=None, frames=None, restart=None) -> None:
         """Write the run's any-point column store (rw-store v2) for every output hour as frames land.
 
         ``experiment`` (or ``frames`` itself) names which frames carry the 3-D state
@@ -2912,6 +2956,7 @@ class RunObserver:
                 frames = StateFrames.for_experiment(experiment)
             self._columns = LiveColumns(Path(out), report=self._columns_progress, warn=self.warn,
                                         frames=frames)
+            self._columns.restart = restart
         except Exception as error:  # noqa: BLE001 - a store that cannot start never stops the run
             self.warn("columns_not_armed", f"no column store for this run: {type(error).__name__}: {error}")
 
@@ -3070,6 +3115,11 @@ class RunObserver:
                         if isinstance(valid_time, datetime)
                         else str(valid_time)),
             path=str(path))
+        from woof.progress_log import is_history_frame
+        if not is_history_frame(path):
+            # An auxiliary stream (auxhistN) is announced above and handed
+            # to no frame consumer (progress_log.is_history_frame).
+            return
         export = self._grib2_export
         if export is not None:
             try:
@@ -4168,6 +4218,8 @@ def disk_admission_refusal(plan: RunPlan, exp, *, raw: Mapping[str, Any], data,
                            prep_root: Path | None = None,
                            warn: Callable[[str, str, str | None], None] | None = None,
                            hydro_config=None, hydro_args=None,
+                           prepare_only: bool = False,
+                           say: Callable[[str], None] | None = None,
                            ) -> DiskRefusal | None:
     """The refusal for a run its disks cannot hold, or None: the one disk admission.
 
@@ -4198,6 +4250,16 @@ def disk_admission_refusal(plan: RunPlan, exp, *, raw: Mapping[str, Any], data,
     ``warn`` is told ``(message, detail, folder)`` when a windowed
     source's stream may not fit where its certain part does
     (:func:`woof.disk_budget.disk_warning`); such a run is admitted.
+
+    ``prepare_only`` admits a preparation that stops at its seal
+    (``woof go --prepare-only``) on what it writes: the download, the
+    preparation and its frame stream.  The history, checkpoints and
+    pictures are the forecast's, written later by ``woof go
+    --prepared-root`` into its own run folder and priced by that door
+    (:func:`woof.disk_budget.preparation_only`).  ``say`` is then told,
+    once the preparation is admitted, the one line with both shares and
+    the free space (:func:`woof.disk_budget.preparation_disk_line`), so
+    the whole need is seen before the preparation is spent.
     """
 
     from woof import disk_budget
@@ -4228,6 +4290,9 @@ def disk_admission_refusal(plan: RunPlan, exp, *, raw: Mapping[str, Any], data,
                     folders=(str(hydro_root),))
         else:
             projection["preparation_bytes"] = int(projection.get("preparation_bytes") or 0) + hydro_bytes
+    later = None
+    if prepare_only:
+        projection, later = disk_budget.preparation_only(projection)
     if (projection.get("compose_scratch") or {}).get("composes"):
         from woof.ingest.source_coverage import (COMPOSE_SCRATCH_ENV,
                                                   compose_scratch_override_refusal)
@@ -4249,7 +4314,9 @@ def disk_admission_refusal(plan: RunPlan, exp, *, raw: Mapping[str, Any], data,
     run_free = disk_budget.free_bytes(run_dir)
     refusal = disk_budget.disk_refusal(
         projection, run_free, download_free=download_free,
-        scratch_free=scratch_free, scratch_folder=scratch_folder)
+        scratch_free=scratch_free, scratch_folder=scratch_folder,
+        **({} if later is None else {"subject": "this preparation",
+                                     "remedy": disk_budget.PREPARATION_DISK_REMEDY}))
     stream_basis = (f"Frame stream: {projection['compose_scratch']['basis']}.  "
                     if scratch_folder is not None else "")
     if refusal is not None:
@@ -4272,6 +4339,10 @@ def disk_admission_refusal(plan: RunPlan, exp, *, raw: Mapping[str, Any], data,
     if caution is not None and warn is not None:
         warn(caution[0].upper() + caution[1:] + ".", stream_basis.strip(),
              None if scratch_folder is None else str(scratch_folder))
+    if later is not None and say is not None:
+        say(disk_budget.preparation_disk_line(
+            projection, later, run_free, download_free=download_free,
+            scratch_free=scratch_free))
     return None
 
 
@@ -5121,26 +5192,29 @@ def _prepared_launch_tiles(plan: RunPlan, exp, bundle: Mapping[str, Any]):
     its [tiles] lives in its experiment table.
     """
 
-    from woof.core.streaming import StreamingOptions
+    from woof.core.streaming import StreamingOptions, with_vram_budget
 
     mode = plan.run_options.get("forecast_tiles")
-    if mode is not None:
-        return StreamingOptions.from_mapping({"mode": mode}, source="woof go --tiles")
-    if bundle.get("layout") != "single":
-        return None
+    override = (None if mode is None else StreamingOptions.from_mapping(
+        {"mode": mode}, source="woof go --tiles"))
+    if bundle.get("layout") != "single" or mode == "off":
+        return override
     declared = getattr(exp, "tiles", None)
     if declared is not None and declared.enabled:
-        return declared
+        return (declared if override is None else
+                with_vram_budget(override, declared.vram_budget_bytes))
     from woof.go_cli import LAUNCH_TILES_NAME
 
     recorded = Path(bundle["document"]).parent / LAUNCH_TILES_NAME
     if not recorded.is_file():
-        return None
+        return override
     try:
         document = json.loads(recorded.read_text(encoding="utf-8"))
         options = StreamingOptions.from_mapping(document["tiles"], source=str(recorded))
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise PlanError(f"{recorded} is not a launch [tiles] record: {error}") from error
+    if override is not None:
+        return with_vram_budget(override, options.vram_budget_bytes)
     print(f"go: [tiles] mode = '{options.mode}' from {recorded} (the "
           "--prepare-only launch's config); --tiles overrides it")
     return options if options.enabled else None
@@ -5167,6 +5241,7 @@ def _existing_prepared_forecast(plan: RunPlan, *, config_path: Path,
         **({"devices": plan.run_options["devices"]}
            if plan.run_options.get("devices") is not None else {}),
         health_debug=bool(plan.run_options.get("health_debug")),
+        **({"edge_hold": plan.run_options["edge_hold"]} if "edge_hold" in plan.run_options else {}),
         tiles=tiles)
     observer.arm_first_products(_chain_render_plan(
         plan, forecast_dir=forecast_dir, run_dir=run_dir))
@@ -5305,7 +5380,7 @@ def _hrrr_chain(plan: RunPlan, *, config_path: Path, exp,
     if disagreeing:
         # A set written before the configuration last changed: the root
         # preparation reads the configuration, so the hierarchy would have
-        # refused this set after the fetch (WOOF canary run_0771cd8814b6e7f8,
+        # refused this set after the fetch (WOOF a trial run,
         # "[shared] gsd_diagnostics = 1" added after `woof domain`).
         observer.warn(
             "route_inputs_rendered",
@@ -5376,27 +5451,36 @@ def _hrrr_chain(plan: RunPlan, *, config_path: Path, exp,
     # first two leads and writes the source manifest at its seal.  The
     # fetch beside is ``None`` otherwise, and the window is fetched first.
     from woof.preparation_assets import (analyzed_aerosol_fetch_hints,
+                                          hrrr_start_fetch_hints,
                                           wif_fetch_domains)
 
     if wif_fetch_domains(exp, hints):
         hints = {**hints, "wif": True}
-    hints = analyzed_aerosol_fetch_hints(exp, hints)
+    hints = hrrr_start_fetch_hints(analyzed_aerosol_fetch_hints(exp, hints))
     # The stratospheric top-up: a model top above HRRR's own column is
     # carried by the registry row's upper source (GFS), fetched whole for
     # the same valid times BEFORE the lower fetch so an as-posted lower
     # window never waits behind it (woof.upper_source).
     upper_root = _fetch_upper_source(hints, exp, data_dir=data_dir,
                                      run_dir=run_dir, observer=observer)
-    beside = _native_fetch_beside(plan, hints, exp, data_dir=data_dir,
-                                  run_dir=run_dir, observer=observer,
-                                  prepare_only=prepare_only)
+    from woof.fetch_folder import RunFolder, chosen_by, say_note
+
+    # Files already in the folder stay where they are: the fetch says which
+    # folder this run's files go in, and the preparation reads that one
+    # (woof.fetch_folder names the breakage).
+    run_folder = RunFolder(run_dir, data_dir, what="a woof go run", say=say_note)
+    with chosen_by(run_folder):
+        beside = _native_fetch_beside(plan, hints, exp, data_dir=data_dir,
+                                      run_dir=run_dir, observer=observer,
+                                      prepare_only=prepare_only)
     posting = None if beside is None else beside.posting
     if posting is None:
         if beside is None:
             observer.enter_stage("fetch", phase="fetch")
-            fetch_report = _run_fetch(
-                _fetch_arguments_from_hints(hints, out=data_dir), run_dir,
-                events=getattr(observer, "events", None), posting_relay=True)
+            with chosen_by(run_folder):
+                fetch_report = _run_fetch(
+                    _fetch_arguments_from_hints(hints, out=data_dir), run_dir,
+                    events=getattr(observer, "events", None), posting_relay=True)
         else:
             # The fetch scheduled nothing (or ended first): its window is
             # here whole, and the preparation binds it as before.
@@ -5404,6 +5488,10 @@ def _hrrr_chain(plan: RunPlan, *, config_path: Path, exp,
                 fetch_report = beside.result()
             finally:
                 beside.close()
+        run_folder.settled()
+        supplements = run_folder.supplements(
+            data_dir, plan.run_options.get("supplement", ()))
+        data_dir = run_folder.folder
         manifest = data_dir / "SHA256SUMS"
         if not manifest.is_file():
             raise PlanError(
@@ -5411,10 +5499,14 @@ def _hrrr_chain(plan: RunPlan, *, config_path: Path, exp,
                 "stage has nothing to bind against")
         from woof.launch_supplements import hrrr_source_manifest
         manifest = hrrr_source_manifest(
-            plan.run_options.get("supplement", ()), source_root=data_dir,
+            supplements, source_root=data_dir,
             fetched_manifest=manifest, output=run_dir / "chain" / "hrrr-source-SHA256SUMS")
         observer.finish_stage(fetch=fetch_report)
     else:
+        # A run with a donor never prepares beside its fetch
+        # (native_whole_window_reason).
+        supplements = plan.run_options.get("supplement", ())
+        data_dir = run_folder.folder
         manifest = None
         observer.finish_stage(fetch={"arguments": beside.arguments,
                                      "as_posted": True,
@@ -5461,7 +5553,7 @@ def _hrrr_chain(plan: RunPlan, *, config_path: Path, exp,
         "--skip-stock-wrf-export",
         "--output-root", str(prep_root),
     ]
-    prepare += [token for binding in plan.run_options.get("supplement", ())
+    prepare += [token for binding in supplements
                 for token in ("--supplement", binding)]
     upper_stated = {}
     if upper_root is not None:
@@ -5483,18 +5575,21 @@ def _hrrr_chain(plan: RunPlan, *, config_path: Path, exp,
     if lead:
         prepare += ["--forecast-start-hour", str(int(lead))]
     def preparation(built=None):
-        return _prepare_stage(
-            prep_root, arguments=prepare,
-            # As posted there is no source manifest before the seal; the
-            # arguments name the posting folder of this run's fetch.
-            stated={**({} if manifest is None else
-                       {"source_manifest_sha256": sha256_file(manifest)}),
-                    "namelist_sha256": sha256_file(inputs["namelist_input"]),
-                    **upper_stated},
-            run=lambda: run_stage("prepare", prepare, explain=False,
-                                  progress=prep_root / "progress.json",
-                                  observer=_GoObserver(observer)),
-            built=built)
+        try:
+            return _prepare_stage(
+                prep_root, arguments=prepare,
+                # As posted there is no source manifest before the seal; the
+                # arguments name the posting folder of this run's fetch.
+                stated={**({} if manifest is None else
+                           {"source_manifest_sha256": sha256_file(manifest)}),
+                        "namelist_sha256": sha256_file(inputs["namelist_input"]),
+                        **upper_stated},
+                run=lambda: run_stage("prepare", prepare, explain=False,
+                                      progress=prep_root / "progress.json",
+                                      observer=_GoObserver(observer)),
+                built=built)
+        finally:
+            run_folder.release()
 
     if not prepare_only:
         forecast_dir = _clear_forecast_output(forecast_dir, observer=observer)
@@ -5509,22 +5604,31 @@ def _hrrr_chain(plan: RunPlan, *, config_path: Path, exp,
     def hierarchy(*, observe_stage=True):
         # A nested HRRR run takes a THIRD stage between the root
         # preparation and the forecast, and then a different runner.
-        from woof.static.corridor import config_declares_follow_source
+        from woof.static.corridor import (configured_statics_corridor,
+                                           declared_follow_subjects)
 
         return _hrrr_hierarchy_stage(
             prep_root=prep_root, inputs=inputs, hints=hints,
             geog_root=geog_root, manifest=manifest, cycle=cycle,
             run_dir=run_dir, observer=observer,
-            # THE predicate, not a copy of it: the same function
-            # `follow_statics_decision` consulted at resolve time, so a
-            # plan reported as corridor-bearing seals one and a plan
-            # reported as still does not.
-            statics_corridor=config_declares_follow_source(exp),
+            # The selection `woof go` hands every other chain's
+            # preparation: every child of a config with a follow source, and
+            # each dormant (`spawn`) nest of one without.  Asking for the
+            # follow source alone prepared a bundle the forecast of a fixed
+            # spawned nest then refused, after the fetch and the preparation.
+            statics_corridor=configured_statics_corridor(exp),
             acknowledgements=tuple(exp.acknowledgements),
             experiment_config=config_path,
+            # The tree-level [relocation] follow source counts too: the
+            # namelists cannot spell it either, and without it the stage
+            # sealed a corridor over the nest's own footprint only, which
+            # the forecast then refused against the follower's reach
+            # ("d02 statics corridor covers child cells 522..641 ...").
             lifecycle_config=(config_path if any(
                 getattr(dc, name, None) is not None for dc in exp.domains
-                for name in ("spawn", "follow", "retire", "rearm")) else None),
+                for name in ("spawn", "follow", "retire", "rearm"))
+                or declared_follow_subjects(exp)["relocation_declares_follow"]
+                else None),
             observe_stage=observe_stage, upper_root=upper_root)
 
     if len(exp.domains) == 1 and not prepare_only:
@@ -5732,7 +5836,10 @@ class _NativeFetchBeside:
         import contextvars
 
         from woof import go_cli
+        from woof.fetch_folder import CHOSEN
 
+        #: The folder the fetch chooses (woof.fetch_folder.RunFolder).
+        self.run_folder = CHOSEN.get()
         self.arguments = list(arguments)
         self.fetch_plan = dict(fetch_plan)
         self.folder = go_cli.posting_folder(self.fetch_plan)
@@ -5761,8 +5868,23 @@ class _NativeFetchBeside:
         except BaseException as failure:  # noqa: BLE001 - raised by result()
             self._error = failure
         finally:
+            self._told()
             go_cli._record_fetch_end(self.folder, self.fetch_plan,
                                      since=self.launched, error=self._error)
+
+    def _told(self) -> bool:
+        """Follow the fetch into the folder it chose, once it has said which."""
+
+        from woof import go_cli
+
+        if self.run_folder is None:
+            return True
+        if not go_cli.follow_fetch_folder(self.fetch_plan, self.run_folder):
+            return False
+        self.folder = go_cli.posting_folder(self.fetch_plan)
+        if self.relay is not None:
+            self.relay.follow(self.fetch_plan["data"])
+        return True
 
     def await_schedule(self) -> Path | None:
         """The posting folder once this fetch has scheduled its window.
@@ -5774,11 +5896,14 @@ class _NativeFetchBeside:
         from woof import go_cli
 
         while True:
-            if go_cli._fresh_schedule(self.folder, self.fetch_plan,
-                                      since=self.launched):
+            alive = self._thread.is_alive()
+            # A schedule seen before this fetch has said which folder it
+            # fetches into is another run's.
+            if self._told() and go_cli._fresh_schedule(
+                    self.folder, self.fetch_plan, since=self.launched):
                 self.posting = self.folder
                 return self.posting
-            if not self._thread.is_alive():
+            if not alive:
                 if go_cli._fresh_schedule(self.folder, self.fetch_plan,
                                           since=self.launched):
                     self.posting = self.folder
@@ -6097,7 +6222,7 @@ def _hrrr_hierarchy_stage(*, prep_root: Path, inputs: Mapping[str, Path],
                           hints: Mapping[str, Any], geog_root,
                           manifest: Path | None, cycle: str, run_dir: Path,
                           observer: RunObserver,
-                          statics_corridor: bool = False,
+                          statics_corridor: str | None = None,
                           acknowledgements: Sequence[str] = (),
                           experiment_config: Path | None = None,
                           lifecycle_config: Path | None = None,
@@ -6121,10 +6246,11 @@ def _hrrr_hierarchy_stage(*, prep_root: Path, inputs: Mapping[str, Path],
     answers a moving nest.  On the GFS chain the corridor flag rides the
     rw-wps prepare stage; here the root preparer knows nothing of the
     children, so the flag belongs to THIS stage -- the one holding
-    ``--geog-root`` and the child geometries.  The caller derives the
-    boolean from the corridor module's own follow predicate, so the
-    plan that was resolved as corridor-bearing is the plan that seals
-    one.
+    ``--geog-root`` and the child geometries.  The caller takes the
+    selection from :func:`woof.static.corridor
+    .configured_statics_corridor`: ``"all"`` for a config with a follow
+    source, the dormant nests' grid ids for one whose nests are only
+    born during the run, ``None`` for the rest.
     """
 
     from woof.fetch import sha256_file
@@ -6168,10 +6294,12 @@ def _hrrr_hierarchy_stage(*, prep_root: Path, inputs: Mapping[str, Path],
         "--output-root", str(tree_root),
     ]
     if statics_corridor:
-        # Bare, exactly as the GFS chain passes it: the preparation
-        # reads that as "every child domain", which is also what
-        # corridor_estimate priced for this plan.
+        # Bare for "all", exactly as the GFS chain passes it: the
+        # preparation reads that as "every child domain", which is also
+        # what corridor_estimate priced for this plan.
         command.append("--statics-corridor")
+        if statics_corridor != "all":
+            command.append(statics_corridor)
         # The config's [relocation], for the same reason as the
         # acknowledgements below: this stage reads the namelists, which
         # cannot spell a move schedule, so a corridor sized from them
@@ -6451,7 +6579,9 @@ def _run_prep(arguments: Sequence[str]) -> None:
     # The preparation door prints its refusal and returns 78; the chain
     # raises that refusal itself, so the run's failed event carries its
     # sentence and remedy instead of "prepare failed (exit 78)."
-    with recorded_preparation_refusal() as refused:
+    from woof.prep_output import hosted_by_chain
+
+    with recorded_preparation_refusal() as refused, hosted_by_chain():
         code = args.func(args)
     if code:
         refusal = refused()
@@ -6491,28 +6621,29 @@ def _staged_beside_refusal(hints: Mapping[str, Any], exp, *,
       every input file before its decode
       (:func:`woof.source_cli.as_posted_refusal`);
     * an ensemble member: its member is verified over every input file
-      before the preparation (:func:`woof.forcing_member.verify_handoff`);
-    * a separate initial analysis (``--initial-inputs`` or the recipe's
-      ``[fetch] initial_source``): the mapped preparation checks it against
-      the complete forcing window before the start (``mapped_direct``).
+      before the preparation (:func:`woof.forcing_member.verify_handoff`).
+
+    A separate initial analysis (``--initial-inputs`` or the recipe's
+    ``[fetch] initial_source``) is not a reason: it is fetched beside the
+    window and joined before the preparation, which starts on it and the
+    window's start needs.
     """
 
     if hints.get("as_posted") is False:
         return "the run asked for the whole cycle"
-    if separate_initial:
-        # Named breakage (2.9.4, HRRR recipe from NOAA's HRRR f00 + RAP
-        # boundaries): the default as-posted fetch either dropped the
-        # separate analysis (the run started from RAP's 13 km state: 2.4x
-        # the cloud water, f01 surface shortwave -23 W/m2 against NOAA) or,
-        # once the analysis reached the preparation, was refused there.
-        return ("its separate initial analysis is checked against the "
-                "complete forcing window before the start")
+    # A separate initial analysis prepares beside the as-posted fetch too
+    # (``separate_initial`` no longer keeps the window whole): the chain
+    # passes it with ``--as-posted`` (the 2.9.4 drop is fixed) and the
+    # single-domain preparation starts on the analysis and the window's
+    # start needs.  The breakage the retired guard caused (a storm-scale
+    # ensemble, 10 Dec 2026): every HRRR-inside start under GFS or ECMWF edges
+    # decoded only after the window's last lead was down.
     from woof.source_cli import as_posted_refusal
 
     refusal = as_posted_refusal(str(hints.get("source")))
     if refusal is not None:
         return refusal
-    # Retired guard (2026-10-29, WOOF canary run_9498bc66b5fdd08c): a
+    # Retired guard (2026-10-29, WOOF a trial run): a
     # domain tree used to fetch its whole window first here, written
     # 2026-09-30 when mapped_direct refused an as-posted tree.  That refusal
     # was retired on 2026-10-02 (d7ab2f3d7f: the tree's head binds the input
@@ -6567,6 +6698,54 @@ class _FetchBesideEvents:
         return self._events.emit(event, **fields)
 
 
+class _InitialFetch:
+    """A separate start's analysis fetch, on its own thread beside the boundary fetch.
+
+    It runs ``woof fetch``'s own handler exactly as the serial stage did
+    (:func:`_run_fetch`, no sink of its own: the boundary fetch's sink is
+    ambient and carries its transfers to the run's stream) and then writes
+    the initial-inputs declaration.  :meth:`result` joins it and re-raises
+    its failure on the caller's thread."""
+
+    def __init__(self, arguments, run_dir, *, source, folder, destination, blend=None):
+        self._outcome = None
+        self._error = None
+        self.seconds = None
+        self._thread = threading.Thread(
+            target=self._run, args=(arguments, run_dir, source, folder, destination, blend),
+            name="initial-analysis-fetch", daemon=True)
+        self._thread.start()
+
+    def _run(self, arguments, run_dir, source, folder, destination, blend):
+        from woof.initial_source import initial_inputs_from_fetch
+        started = time.perf_counter()
+        try:
+            from woof.fetch_folder import RunFolder, chosen_by, say_note
+            # Its own note: the boundary fetch beside it writes one too.
+            self._run_folder = RunFolder(Path(run_dir) / "chain" / "initial-fetch",
+                                         folder, what="a woof go run", say=say_note)
+            with chosen_by(self._run_folder):
+                report = _run_fetch(arguments, run_dir, events=None)
+            self._run_folder.settled()
+            inputs = initial_inputs_from_fetch(
+                source, self._run_folder.folder, destination, blend=blend)
+            self._outcome = (report, inputs)
+        except BaseException as error:  # re-raised by result() on the chain's thread
+            self._error = error
+        finally:
+            self.seconds = round(time.perf_counter() - started, 3)
+
+    def result(self):
+        self._thread.join()
+        if self._error is not None:
+            raise self._error
+        return self._outcome
+
+    def wait(self) -> None:
+        """Until the analysis is down (or its fetch has failed: :meth:`result` says so)."""
+        self._thread.join()
+
+
 class _PostedFetch:
     """The as-posted fetch, run in this process on its own thread.
 
@@ -6591,15 +6770,22 @@ class _PostedFetch:
         import contextvars
 
         from woof import fetch_as_posted
+        from woof.fetch_folder import CHOSEN
         from woof.source_posting import POSTING_DIRNAME
 
+        from woof.fetch import cycle_key as fetch_cycle_key
+
+        #: The folder the fetch chooses (woof.fetch_folder.RunFolder).
+        self.run_folder = CHOSEN.get()
+        #: The relay of its posting files, when the run has a stream.
+        self.relay = None
         self.data_dir = Path(data_dir)
         self.folder = self.data_dir / POSTING_DIRNAME
         cycle = str(hints.get("cycle") or "")
         #: What :func:`woof.go_cli._record_fetch_end` matches the
         #: schedule against; ``latest`` takes the schedule's own cycle.
         self.plan = {"data": str(self.data_dir), "source": str(hints["source"]),
-                     "cycle": None if cycle == "latest" else cycle[:13]}
+                     "cycle": None if cycle == "latest" else fetch_cycle_key(cycle)}
         self.view = _GoObserver(observer)
         self.launched = time.time()
         self.stop_event = fetch_as_posted.stop_event(self.data_dir)
@@ -6627,9 +6813,29 @@ class _PostedFetch:
             if not self.stop_event.is_set():
                 self._box["error"] = failure
         finally:
+            asked = self.data_dir
+            self._told()
             _record_fetch_end(self.folder, self.plan, since=self.launched,
                               error=error, stopped=self.stop_event.is_set())
+            fetch_as_posted.release_stop(asked)
             fetch_as_posted.release_stop(self.data_dir)
+
+    def _told(self) -> bool:
+        """Follow the fetch into the folder it chose, once it has said which."""
+
+        from woof.source_posting import POSTING_DIRNAME
+
+        if self.run_folder is None:
+            return True
+        if not self.run_folder.settled():
+            return False
+        if self.data_dir != self.run_folder.folder:
+            self.data_dir = self.run_folder.folder
+            self.folder = self.data_dir / POSTING_DIRNAME
+            self.plan["data"] = str(self.data_dir)
+        if self.relay is not None:
+            self.relay.follow(self.data_dir)
+        return True
 
     def running(self) -> bool:
         return self._thread.is_alive()
@@ -6699,10 +6905,13 @@ class _PostedFetch:
 
         from woof.source_posting import POSTING_SCHEDULE_NAME
 
+        if not self._told():
+            return None  # one seen now is another run's
         schedule = self._fresh(self.folder / POSTING_SCHEDULE_NAME)
         if schedule is None or schedule.get("source") != self.plan["source"]:
             return None
-        cycle = str(schedule.get("cycle") or "")[:13]
+        from woof.fetch import cycle_key
+        cycle = cycle_key(schedule.get("cycle"))
         if self.plan["cycle"] is None:
             self.plan["cycle"] = cycle
         return schedule if cycle == self.plan["cycle"] else None
@@ -6953,27 +7162,66 @@ def _staged_chain(plan: RunPlan, *, config_path: Path, exp,
 
     # The analysis uses the same acquisition and handoff as every mapped
     # source. An explicit inventory wins over the recipe's automatic fetch.
-    from woof.initial_source import initial_fetch_request, initial_inputs_from_fetch
+    from woof.initial_source import (initial_blend_name, initial_fetch_request,
+                                      initial_inputs_from_fetch, initial_state_profile,
+                                      own_start_request)
     initial_inputs = plan.run_options.get("initial_inputs")
-    initial_hints = initial_fetch_request(raw.get("fetch", {}))
+    if initial_inputs is None and (raw.get("fetch") or {}).get("initial_inputs"):
+        # EXPERIMENTAL (roster analysis start): a local analysis inventory, relative to the config.
+        initial_inputs = str((Path(config_path).resolve().parent / str(raw["fetch"]["initial_inputs"])).resolve())
+    # The experiment's start: an Earth-2 analysis is fetched at its minute.
+    try:
+        initial_hints = initial_fetch_request(raw.get("fetch", {}),
+                                              start_time=exp.start_time)
+    except ValueError as refusal:
+        raise PlanError(str(refusal)) from None
+    if (initial_hints is None and initial_inputs is None
+            and not (raw.get("fetch") or {}).get("initial_source")):
+        # A plain RRFS run: its start is its own first lead read with the
+        # state profile (the five condensates); its boundary rows keep water
+        # vapour only, as in 3.0.14.
+        initial_hints = own_start_request(hints)
+    blend = initial_blend_name(raw.get("fetch", {}))
+    if (raw.get("fetch") or {}).get("initial_source") and initial_inputs is None:
+        # A separate start this domain cannot take is refused before anything
+        # is downloaded, on the grid the preparation itself builds: a blend
+        # that adds nothing (woof.initial_blend.refusal), or a plain source
+        # whose grid does not hold the domain.
+        from woof.initial_blend import BlendRefusal, check_initial_source_domain
+        from woof.native_wrf_contract import validate_native_lambert_contract
+        try:
+            check_initial_source_domain(raw["fetch"]["initial_source"], validate_native_lambert_contract(
+                exp, namelist, source_name="mapped source"),
+                spec_bdy_width=int(exp.root.run.spec_bdy_width))
+        except BlendRefusal as refusal:
+            raise PlanError(str(refusal)) from None
+    #: The analysis' fetch, running beside the boundary fetch (_InitialFetch).
+    initial_fetch = None
     if initial_inputs is None and initial_hints is not None and not defer_initial:
         initial_hints = _pinned_fetch_hints(plan, initial_hints, pin_cycle=False)
         # An analysis is one complete object set, never a streaming window.
         initial_hints["as_posted"] = False
         initial_hints.pop("late_after_minutes", None)
+        # The start takes its state profile's records (RRFS: the five
+        # condensates and 2 m RH); the boundary fetch keeps the route's own.
+        state_profile = initial_state_profile(initial_hints["source"])
+        if state_profile:
+            initial_hints["record_profile"] = state_profile
         initial_dir = managed_download_dir(run_dir, initial_hints)
-        observer.enter_stage("fetch", phase="initial-fetch")
-        initial_report = _run_fetch(
+        # BESIDE the boundary fetch, not before it: the two are independent
+        # object sets.  Breakage it closes: an HRRR start under GFS edges
+        # fetched HRRR's analysis (24 s on a home link) and only then began
+        # the GFS window.  Its transfer events reach the run's stream through
+        # the boundary fetch's own sink; it is joined before preparation, and
+        # its failure is the run's failure.
+        initial_fetch = _InitialFetch(
             _fetch_arguments_from_hints(initial_hints, out=initial_dir), run_dir,
-            events=getattr(observer, "events", None))
-        initial_inputs = initial_inputs_from_fetch(
-            initial_hints["source"], initial_dir,
-            run_dir / "chain" / "initial-inputs.json")
-        observer.finish_stage(fetch=initial_report, initial_inputs=str(initial_inputs))
+            source=initial_hints["source"], folder=initial_dir,
+            destination=run_dir / "chain" / "initial-inputs.json", blend=blend)
 
     # -- fetch ---------------------------------------------------------
     observer.enter_stage("fetch", phase="fetch")
-    local_snapshot = None
+    local_snapshot = run_folder = None
     from woof.source_drivability import local_input_requested
     if local_input_requested(hints):
         from woof.local_preparation import (
@@ -7015,11 +7263,12 @@ def _staged_chain(plan: RunPlan, *, config_path: Path, exp,
                         "file_count": len(snapshot["files"])}
     else:
         from woof.preparation_assets import (analyzed_aerosol_fetch_hints,
+                                              hrrr_start_fetch_hints,
                                               wif_fetch_domains)
 
         if wif_fetch_domains(exp, hints):
             hints = {**hints, "wif": True}
-        hints = analyzed_aerosol_fetch_hints(exp, hints)
+        hints = hrrr_start_fetch_hints(analyzed_aerosol_fetch_hints(exp, hints))
         # Acquisition publishes complete extended paths on Windows. Keep the
         # same directory spelling when reading its handoff and writing the
         # verified member list, including cache roots beyond MAX_PATH.
@@ -7029,17 +7278,35 @@ def _staged_chain(plan: RunPlan, *, config_path: Path, exp,
         upper_root = _fetch_upper_source(hints, exp, data_dir=data_dir,
                                          run_dir=run_dir, observer=observer)
         fetch_arguments = _fetch_arguments_from_hints(hints, out=data_dir)
+        from woof.fetch_folder import RunFolder, chosen_by, say_note
+
+        # Files already in the folder stay where they are: the fetch says
+        # which folder this run's files go in, and the preparation reads that
+        # one (woof.fetch_folder names the breakage).
+        run_folder = RunFolder(run_dir, data_dir, what="a woof go run", say=say_note)
         # The mapped preparation carries an upper source over a whole
         # window only (woof.mapped_direct), so its lower fetch is whole too.
         if upper_root is None and _staged_beside_refusal(
-                hints, exp, separate_initial=initial_inputs is not None) is None:
+                hints, exp,
+                separate_initial=(initial_inputs is not None
+                                  or initial_fetch is not None)) is None:
             # AS POSTED (DESIGN A136 2.5): the fetch runs beside the
             # preparation, which starts on the window's start needs and
             # waits for each later lead's marker; its seal writes the input
             # manifest, and the forecast starts at its head.
-            beside = _PostedFetch(fetch_arguments, run_dir,
-                                  data_dir=data_dir, hints=hints,
-                                  observer=observer)
+            # The separate start's analysis is a start need too: the window's
+            # later leads move once it is down, not beside it (they share the
+            # link, and the preparation waits for the analysis).
+            later = (None if initial_fetch is None else
+                     fetch_routes.LATER_LEADS_AFTER.set(initial_fetch.wait))
+            try:
+                with chosen_by(run_folder):
+                    beside = _PostedFetch(fetch_arguments, run_dir,
+                                          data_dir=data_dir, hints=hints,
+                                          observer=observer)
+            finally:
+                if later is not None:
+                    fetch_routes.LATER_LEADS_AFTER.reset(later)
             events = getattr(observer, "events", None)
             if events is not None:
                 from woof.chain_events import HostedPostingRelay
@@ -7048,6 +7315,7 @@ def _staged_chain(plan: RunPlan, *, config_path: Path, exp,
                 # (posting_schedule, lead_posted, lead_ready), and its
                 # start wait (source_wait_* with phase start).
                 posting_relay = HostedPostingRelay(events, data_dir=data_dir)
+                beside.relay = posting_relay
                 posting_relay.start(
                     since_unix_ms=int(beside.launched * 1000))
             try:
@@ -7089,9 +7357,12 @@ def _staged_chain(plan: RunPlan, *, config_path: Path, exp,
                                 "posting": str(posting),
                                 "arguments": list(fetch_arguments)}
         else:
-            fetch_report = _run_fetch(
-                fetch_arguments, run_dir,
-                events=getattr(observer, "events", None), posting_relay=True)
+            with chosen_by(run_folder):
+                fetch_report = _run_fetch(
+                    fetch_arguments, run_dir,
+                    events=getattr(observer, "events", None), posting_relay=True)
+        run_folder.settled()
+        data_dir = run_folder.folder
         handoff_path = data_dir / fetch_routes.PREP_ARGUMENTS_NAME
     # The data-store chem sources (HRRR-Smoke's analysed and boundary smoke)
     # are fetched here as the prepared:go chain fetches them (go_cli
@@ -7137,7 +7408,16 @@ def _staged_chain(plan: RunPlan, *, config_path: Path, exp,
         # selected tree the preparer will consume, never to the prior upstream list.
         bound_handoff = dict(handoff, argv=arguments)
         member_receipt = verify_handoff(hints, bound_handoff, out=data_dir)
-        observer.finish_stage(fetch=fetch_report, member_verification=member_receipt)
+        initial_receipt = {}
+        if initial_fetch is not None:
+            # The analysis fetched beside the window: joined here, before
+            # preparation reads it, and reported with this stage.
+            initial_report, initial_inputs = initial_fetch.result()
+            initial_receipt = {"initial_fetch": initial_report,
+                               "initial_inputs": str(initial_inputs),
+                               "initial_fetch_seconds": initial_fetch.seconds}
+        observer.finish_stage(fetch=fetch_report, member_verification=member_receipt,
+                              **initial_receipt)
 
         # -- prepare -------------------------------------------------------
         observer.enter_stage("prepare", phase="prepare")
@@ -7162,6 +7442,11 @@ def _staged_chain(plan: RunPlan, *, config_path: Path, exp,
             arguments += ["--upper-source-root", str(upper_root)]
         if initial_inputs is not None:
             arguments += ["--initial-inputs", str(initial_inputs)]
+        member_anomaly = (raw.get("fetch") or {}).get("anomaly")
+        if member_anomaly:
+            # Relative to the config, as every [fetch] path is.
+            arguments += ["--member-anomaly", str((Path(config_path).resolve().parent
+                                                  / str(member_anomaly)).resolve())]
         arguments += plan.run_options.get("storm_merge_arguments", [])
         arguments += plan.run_options.get("vortex_arguments", [])
         arguments += [
@@ -7203,17 +7488,21 @@ def _staged_chain(plan: RunPlan, *, config_path: Path, exp,
         member_notes: dict[str, Any] = {}
 
         def preparation(built=None):
-            return prepare_verified(member_receipt, prep_root, lambda: _prepare_stage(
-                prep_root, arguments=arguments,
-                # The upper fetch's folder is deterministic, so its bytes
-                # (not its path) decide whether a preparation is reusable.
-                stated=({} if upper_root is None else {
-                    "upper_source_manifest_sha256":
-                        fetch_root_manifest_sha256(upper_root)}),
-                run=run_preparation,
-                built=(None if built is None
-                       else lambda receipt: built({**receipt, **member_notes}))),
-                notes=member_notes)
+            try:
+                return prepare_verified(member_receipt, prep_root, lambda: _prepare_stage(
+                    prep_root, arguments=arguments,
+                    # The upper fetch's folder is deterministic, so its bytes
+                    # (not its path) decide whether a preparation is reusable.
+                    stated=({} if upper_root is None else {
+                        "upper_source_manifest_sha256":
+                            fetch_root_manifest_sha256(upper_root)}),
+                    run=run_preparation,
+                    built=(None if built is None
+                           else lambda receipt: built({**receipt, **member_notes}))),
+                    notes=member_notes)
+            finally:
+                if run_folder is not None:
+                    run_folder.release()
 
         from woof import stage_cli
 
@@ -7453,8 +7742,13 @@ def _chain_summary(chain: Path, *,
     capsule_path = forecast / "certification-capsule.json"
     capsule = _read_json_object(capsule_path)
     # Readiness JSON receipts repeat the history basename under ready/.
-    wrfouts = sorted(path for path in forecast.glob("**/wrfout_*")
-                     if path.is_file() and path.suffix != ".json")
+    # A resumed run writes the frames after its checkpoint again in its
+    # own segment folder; each valid time counts once.
+    from woof.stage_reuse import drop_superseded_frames
+
+    wrfouts = drop_superseded_frames(forecast, sorted(
+        path for path in forecast.glob("**/wrfout_*")
+        if path.is_file() and path.suffix != ".json"))
 
     frames = capsule.get("output", {}).get("frames")
     restart_contract = report.get("restart_contract") or {}
@@ -7784,7 +8078,7 @@ ROUTES: dict[str, Route] = {
                 "manifest, preparation, forecast and render, in the "
                 "documented order (what `woof go CONFIG` executes) -- "
                 "for sources the config-driven route cannot decode",
-        run_options=frozenset({*_RUN_OPTION_DEFAULTS, "data_dir",
+        run_options=frozenset({*_RUN_OPTION_DEFAULTS, "data_dir", "edge_hold",
                                "geog_root", "physics_profile",
                                "render_products"}),
         needs_case_data=False,
@@ -8353,7 +8647,7 @@ def execute_plan(plan: RunPlan, *, events: EventStream) -> int:
             observer.arm_grib2(run_dir / "grib2")
         from woof.live_columns import columns_enabled
         if columns_enabled(plan.run_options):
-            observer.arm_columns(run_dir / "columns", experiment=exp)
+            observer.arm_columns(run_dir / "columns", experiment=exp, restart=plan.run_options.get("restart"))
         heartbeat.starting()
 
         if fetch_arguments is not None:
@@ -8417,7 +8711,12 @@ def execute_plan(plan: RunPlan, *, events: EventStream) -> int:
             override=plan.run_options.get("ensemble"))
         with _kernel_compile_relay(observer), verification_scope(
                 plan.run_options.get("verify_visuals", True)), production_run_scope(
-                ensemble_request, output_directory=run_dir):
+                ensemble_request, output_directory=run_dir,
+                # The plan's render_products `none` draws no ensemble map either (production.ensemble_maps_off).
+                # THE BREAKAGE THIS PREVENTS (12 Dec 2026): the experiment route opens no session of its own, so a
+                # `woof run-plan` with run_options {ensemble, render_products: "none"} still had the in-forecast
+                # collector draw its ensemble maps every hour. The prepared route reached it only through go.
+                render_products=plan.run_options.get("render_products")):
             summary = ROUTES[plan.route].execute(
                 plan, exp=exp, data=data, config_path=config_path,
                 observer=observer)
@@ -8427,8 +8726,10 @@ def execute_plan(plan: RunPlan, *, events: EventStream) -> int:
         stage = "finalize"
         observer.enter_stage("finalize")
         grib2_summary = observer.stop_grib2()
-        # Every grid's last frame too when the run ended off the hour; the files are already on disk.
-        observer.stop_columns()
+        # Every grid's last frame too when the run ended off the hour; the files are already on disk. An hour
+        # still without its sounding after two tries ends the run here, its one line the failure's message.
+        from woof.live_columns import require_complete
+        require_complete(observer.stop_columns())
         receipts = _receipts(run_dir)
         observer.finish_stage(receipts=receipts)
         heartbeat.complete(_finite_seconds(
@@ -8718,10 +9019,19 @@ def plan_at_cycle(plan: RunPlan, destination: Path) -> RunPlan:
         arguments, resolutions, _warnings = resolve_fetch_cycle(arguments)
         concrete = _parse_fetch_arguments(arguments).cycle
     try:
-        moment = parse_cycle(concrete, source)
-        own = parse_cycle(str(hints["cycle"]), source)
+        ic_source = hints.get("earth2_ic_source")
+        moment = parse_cycle(concrete, source, ic_source=ic_source)
+        own = parse_cycle(str(hints["cycle"]), source, ic_source=ic_source)
     except ValueError as error:
         raise PlanError(f"run plan 'run_options.cycle': {error}") from error
+    if moment != own and (moment.minute or own.minute):
+        # retime_to_cycle writes whole-hour cycles; an Earth-2 forecast made
+        # from an analysis at a minute is authored for that minute.
+        raise PlanError(
+            f"run plan 'run_options.cycle' = {concrete}: re-timing {plan.config_path} "
+            f"(cycle {hints['cycle']}) to or from a minute cycle is not supported. Next: "
+            "regenerate it with `woof domain --cycle YYYY-MM-DDTHH:MM --earth2-ic-source "
+            "earth2-healda-v2` (or earth2-aida) and the same domain options.")
     options = dict(plan.run_options)
     options["cycle"] = concrete
     fetch_arguments = plan.fetch_arguments
@@ -8948,6 +9258,13 @@ def _kernel_compile_relay(observer: "RunObserver"):
     return progress_mod.event_sink(relay)
 
 
+#: The preparation relays the current context belongs to
+#: (:func:`_preparation_relay`), innermost last.  A tuple, so a relay
+#: installed inside another keeps both.
+_PREPARATION_RELAYS: ContextVar[tuple] = ContextVar(
+    "gpuwm_preparation_relays", default=())
+
+
 def _preparation_relay(observer):
     """Put an in-process preparation's step events on this run's stream.
 
@@ -8958,17 +9275,42 @@ def _preparation_relay(observer):
     once, as a ``warning`` with code ``preparation_progress``.  The staged
     route had no listener, so a run page showed only "preparing" from the
     download to the first model step.
+
+    Each relay hears its own preparation's steps: those said in a context
+    that carries it (the thread it was installed on, and every thread that
+    preparation starts with a copy of its context).  The listener list is
+    process-wide, so with several preparations in one process (an
+    ensemble's members, each on its own thread) every member's stream heard
+    every member's steps, and the door's head watch looked for a member's
+    head on another member's "prepared head" step, in the moment between
+    the head's write and its rename (3.0.16).  A step
+    said where no relay is carried (a thread started without a copy of the
+    context) still reaches every relay, as before.
     """
 
     from woof import progress as progress_mod
 
+    owner = object()
+
     def relay(event: str, **fields: Any) -> None:
         if event == "warning" and fields.get("code") == "preparation_progress":
+            active = _PREPARATION_RELAYS.get()
+            if active and owner not in active:
+                return
             events = getattr(observer, "events", None)
             if events is not None:
                 events.emit(event, **fields)
 
-    return progress_mod.event_sink(relay)
+    @contextlib.contextmanager
+    def scope():
+        token = _PREPARATION_RELAYS.set((*_PREPARATION_RELAYS.get(), owner))
+        try:
+            with progress_mod.event_sink(relay):
+                yield relay
+        finally:
+            _PREPARATION_RELAYS.reset(token)
+
+    return scope()
 
 
 def _run_fetch(arguments: Sequence[str], run_dir: Path, *,
@@ -9005,6 +9347,10 @@ def _run_fetch(arguments: Sequence[str], run_dir: Path, *,
     page following ``events.jsonl`` could not tell a wait on the source
     from a slow download and had no lead to show.  A caller that relays
     the posting folder itself leaves it off.
+
+    A caller that reads the fetched folder calls this inside
+    :func:`woof.fetch_folder.chosen_by`: files of the folder it was given may
+    have to stay as they are, and the fetch then says which one it chose.
     """
 
     from woof.cli import parse_fetch_arguments
@@ -9019,12 +9365,17 @@ def _run_fetch(arguments: Sequence[str], run_dir: Path, *,
             pass
 
     args = parse_fetch_arguments(arguments)
+    from woof.fetch_folder import CHOSEN
+
+    if CHOSEN.get() is not None:
+        args.folder_note = CHOSEN.get().note
     posting = None
     if (posting_relay and events is not None
             and getattr(args, "out", None) is not None):
         from woof.chain_events import HostedPostingRelay
 
         posting = HostedPostingRelay(events, data_dir=args.out)
+        args.folder_told = posting.follow
         posting.start(since_unix_ms=int(time.time() * 1000))
     try:
         if events is None:
@@ -9407,10 +9758,13 @@ def _execution_estimate(phases, exp, machine) -> dict[str, Any]:
     }
 
 
-def _ring_plan(exp, species, interval_seconds):
+def _ring_plan(exp, species, interval_seconds, edge_hold=None):
     from woof.ingest.lateral_bc import hydrometeor_ring_plan
 
-    return hydrometeor_ring_plan(exp.domains[0].run, species, interval_seconds)
+    cfg = exp.domains[0].run
+    if edge_hold is not None:
+        cfg = dataclasses.replace(cfg, lbc_hydrometeor_envelope_km=edge_hold)
+    return hydrometeor_ring_plan(cfg, species, interval_seconds)
 
 
 def estimate_plan(plan: RunPlan) -> dict[str, Any]:
@@ -9471,7 +9825,6 @@ def estimate_plan(plan: RunPlan) -> dict[str, Any]:
     if payload is None:
         payload = plan.config_bytes().decode("utf-8")
     raw = tomllib.loads(payload)
-    resident_slots = None
     if data is not None:
         forcing_interval, intervals = case_forcing_schedule(data, exp)
     else:
@@ -9482,11 +9835,6 @@ def estimate_plan(plan: RunPlan) -> dict[str, Any]:
         # priced the same file at the producer's own cadence.
         forcing_interval = recorded_forcing_interval_seconds(raw)
         intervals = None
-        # And the forcing slots the card holds, as the check prices them:
-        # a one-domain plan runs chained on its preparation's head and
-        # streams its lateral intervals through one device slot.
-        from woof.ingest.boundary_stream import chained_resident_forcing_slots
-        resident_slots = chained_resident_forcing_slots(exp)
     # THE TABLES THE RUN HOLDS, as `woof check` prices this file: the
     # root's boundary carries the analysed hydrometeors the recorded
     # source publishes.  Named as the boundary source only, so this
@@ -9505,6 +9853,21 @@ def estimate_plan(plan: RunPlan) -> dict[str, Any]:
     free = (int(free) if isinstance(free, int) and not isinstance(free, bool)
             else None)
     machine = _estimate_planner_machine(exp, probe, profile)
+    # THE FORCING SLOTS THE CARD HOLDS, as `woof check` and the `woof go`
+    # gate price this file (chained_resident_forcing_slots): a one-domain,
+    # one-card run starts on its chained preparation's head and streams the
+    # root's intervals through one device slot.  Pricing the whole schedule
+    # here put this document above the check's figure for the same file on
+    # the same card (2,773,472 B on the six-hour HRRR fixture).  A case
+    # that supplies its forcing ([case_data]) is not prepared by a chain and
+    # holds every interval it supplies (case_forcing_schedule above), counted
+    # or not yet.
+    from woof.ingest.boundary_stream import chained_resident_forcing_slots
+    resident_slots = (chained_resident_forcing_slots(exp)
+                      if "case_data" not in raw else None)
+    retained = (intervals if resident_slots is None
+                else resident_slots if intervals is None
+                else min(int(intervals), resident_slots))
     phases = estimate_phases(
         exp, source=None, boundary_source=boundary_source,
         machine=machine, profile=profile, vram_gib=capacity,
@@ -9561,9 +9924,7 @@ def estimate_plan(plan: RunPlan) -> dict[str, Any]:
             "device_free_bytes": free,
             "forcing_interval_seconds": (forcing_interval if forcing_interval is not None else
                                          DEFAULT_FORCING_INTERVAL_SECONDS),
-            # The slots priced: one when the plan runs chained.
-            "retained_forcing_intervals": (intervals if resident_slots is None
-                                           else resident_slots),
+            "retained_forcing_intervals": retained,
             # The hydrometeor masses the recorded source publishes, which
             # the root's boundary tables are priced with (those the
             # microphysics carries), stated beside the device and the
@@ -9576,7 +9937,7 @@ def estimate_plan(plan: RunPlan) -> dict[str, Any]:
         "lateral_boundary_hydrometeors": _ring_plan(
             exp, source_boundary_species(boundary_source),
             forcing_interval if forcing_interval is not None
-            else DEFAULT_FORCING_INTERVAL_SECONDS),
+            else DEFAULT_FORCING_INTERVAL_SECONDS, plan.run_options.get("edge_hold")),
         # THE WHOLE DISK, the download and the preparation included: the
         # projection run-plan refuses on before its download.  This used to
         # be null beside a download that was "no [fetch] in this plan"

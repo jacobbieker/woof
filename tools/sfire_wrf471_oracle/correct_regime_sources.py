@@ -4,6 +4,7 @@ import argparse
 import difflib
 import hashlib
 import json
+import os
 
 from tools.sfire_wrf471_oracle.apply_corrected_tg import correct as correct_tg
 
@@ -51,6 +52,13 @@ def correct_core(text):
                 "              case(4) ! corrected missing normal components\n"
                 "                  diff2x=sign(sqrt(max(diffLx,0.)**2+min(diffRx,0.)**2),diffCx)\n"
                 "                  diff2y=sign(sqrt(max(diffLy,0.)**2+min(diffRy,0.)**2),diffCy)\n                  grad=")
+    # fire_upwind_split = 1: WRF 4.7.1 and 4.8.0 take the x upwind of a
+    # negative advx from diffRy; WRF 4.8.1 (P15) reads diffRx, the form this
+    # correction writes, so a 4.8.1 source needs nothing here.
+    if os.environ.get("SFIRE_WRF_RELEASE", "4.7.1") == "4.8.1":
+        if text.count("min(advx,0.)*diffRx") != 1 or "min(advx,0.)*diffRy" in text:
+            raise ValueError("WRF 4.8.1 split-advection anchor differs")
+        return text
     return once(text, "min(advx,0.)*diffRy", "min(advx,0.)*diffRx")
 
 
@@ -84,7 +92,7 @@ def main():
         output.write_text(corrected)
         (args.destination / (name + ".patch")).write_text("".join(difflib.unified_diff(
             original.splitlines(True), corrected.splitlines(True),
-            fromfile="WRF-v4.7.1/"+name, tofile="corrected-regimes/"+name)))
+            fromfile=f"WRF-v{os.environ.get('SFIRE_WRF_RELEASE', '4.7.1')}/"+name, tofile="corrected-regimes/"+name)))
         pins[name] = dict(original_sha256=hashlib.sha256(original.encode()).hexdigest(),
                           corrected_sha256=hashlib.sha256(output.read_bytes()).hexdigest())
     (args.destination / "corrections.json").write_text(json.dumps(pins, indent=2)+"\n")

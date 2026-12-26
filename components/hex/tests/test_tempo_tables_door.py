@@ -117,6 +117,7 @@ def test_a_door_that_completes_the_init_does_not_refuse_it_for_aerosols(monkeypa
     country, a plain forecast --init) was refused for nwfa and nifa the same door writes into its own copy of the init
     (prepare_forecast_init).  A run the suite table resolved is not refused for them; a backend row, a namelist run
     and an MPAS-A suite keep the refusal, because their init is used as supplied."""
+    __import__("pytest").importorskip("cupy")  # the plan imports the seam's GPU array module; a CPU-only runner has none
     from woof.hex.physics_suites import resolve_physics
 
     row = _tempo_row(monkeypatch, lambda *a, **k: None)
@@ -135,3 +136,61 @@ def test_a_door_that_completes_the_init_does_not_refuse_it_for_aerosols(monkeypa
     assert forecast_door.door_completes_init(None) is False
     assert forecast_door.door_completes_init(
         types.SimpleNamespace(suite="convection_permitting", selectors=dict(picked.selectors))) is False
+
+
+def _generic_row(monkeypatch, number):
+    species = types.SimpleNamespace(engine_scheme=f"mp_physics={number}")
+    monkeypatch.setattr("woof.hex.species_row.species_row_for_names", lambda names: species)
+    row = _Row()
+    row.name = "generic_row"
+    row.driven_scalar_names = ("qv",)
+    row.appended_scalar_names = ()
+    return row
+
+
+def test_an_absent_hail_table_is_refused_at_the_door(monkeypatch, tmp_path):
+    """THE BREAKAGE: mp_physics = 38 without its table passed the door and aborted the first composite step."""
+    from woof import thompson_density_tables as hail
+
+    def fail(*_a, **_k):
+        raise hail.TableAssetError("no gfortran")
+
+    monkeypatch.setenv("WOOF_THOMPSON_HAIL_TABLE_ROOT", str(tmp_path))
+    monkeypatch.setattr(hail, "ensure_thompson_hail_tables", fail)
+    asked = []
+    monkeypatch.setattr("woof.tables.ensure", asked.append)
+    problem = forecast_door.microphysics_table_problem(_generic_row(monkeypatch, 38))
+    assert "generic_row runs mp_physics=38" in problem and "qr_acr_qg_mp38V1.dat" in problem
+    assert "no gfortran" in problem and "fetch-tables" in problem
+    assert asked == [["thompson28"]]  # the classic and aerosol caches the same call reads
+    (tmp_path / "qr_acr_qg_mp38V1.dat").write_bytes(b"")
+    assert forecast_door.microphysics_table_problem(_generic_row(monkeypatch, 38)) is None
+
+
+def test_other_generic_microphysics_ask_their_own_table_check(monkeypatch):
+    asked = []
+    monkeypatch.setattr("woof.tables.ensure", asked.append)
+    assert forecast_door.microphysics_table_problem(_generic_row(monkeypatch, 10)) is None
+    assert asked == [{"mp_physics": 10}]
+
+    def missing():
+        raise FileNotFoundError("ishmael table absent")
+
+    monkeypatch.setattr("woof.core.ishmael.require_tables", missing)
+    assert "ishmael table absent" in forecast_door.microphysics_table_problem(_generic_row(monkeypatch, 55))
+
+
+def test_force_read_thompson_stages_nothing_and_refuses_a_missing_table(monkeypatch, tmp_path):
+    """THE BREAKAGE: the door staged mp38's table for a run whose force_read_thompson says to read only."""
+    from woof import thompson_density_tables as hail
+
+    def staged(*_a, **_k):
+        raise AssertionError("force_read_thompson = true must not stage a table")
+
+    monkeypatch.setenv("WOOF_THOMPSON_HAIL_TABLE_ROOT", str(tmp_path))
+    monkeypatch.setattr(hail, "ensure_thompson_hail_tables", staged)
+    monkeypatch.setattr("woof.tables.ensure", lambda *_a: None)
+    monkeypatch.setattr("woof.hex.cuda_suite_physics_v841.row_physics",
+                        lambda name: {"mp_physics": 38, "force_read_thompson": True})
+    problem = forecast_door.microphysics_table_problem(_generic_row(monkeypatch, 38))
+    assert "force_read_thompson is true" in problem and "qr_acr_qg_mp38V1.dat" in problem

@@ -44,7 +44,6 @@ def test_vertical_schema_has_aligned_nonoverlapping_argument_slabs():
             assert ranges[-1][1]==count
             assert all(a[1]<=b[0] for a,b in zip(ranges,ranges[1:]))
 
-
 def test_metal_text_builds_the_single_step_kernel():
     """The Metal build of MYNN 4.7.1 (mynn471_gpu.metal_text): the step
     kernel only, its phase-carried scalars locals, phase 8's re-pointed
@@ -61,26 +60,57 @@ def test_metal_text_builds_the_single_step_kernel():
     assert out.count("\n") < text.count("\n")
 
 
-@pytest.mark.parametrize("nz", [12, 16, 24, 30, 48, 49, 50, 60, 100])
+def _kernel_arena(nz,lowered=False):
+    """Every private-array offset the nz-level kernel text uses, in text
+    order, as the kernel computes it (affine expressions evaluated).  With
+    ``lowered``, the offsets of model.cu itself: at 49 and 50 levels, the
+    two lowerings the fit came from."""
+    import re
+    from woof.core.mynn471_gpu import DATA,source
+    text=(DATA/'model.cu').read_text() if lowered else source(nz)
+    found=re.findall(r'm471_array<\w+>\(m471_work,([^;]*?),m471_n\)',text)
+    def value(expr):
+        expr=expr.replace('MYNN471_NZ',str(nz))
+        assert re.fullmatch(r'[\d\s()+*-]+',expr),expr
+        return eval(expr,{'__builtins__':{}},{})
+    return [value(e) for e in found]
+
+
+def _slot_shapes(size49,size50):
+    """Array shapes (elements per level m and level offset k, or a fixed
+    count) whose 4-byte words fill a size49-byte slot at 49 levels and a
+    size50-byte slot at 50, with at most 4 bytes of padding, as the two
+    lowerings laid them out."""
+    def fills(words,size): return 0<=size-4*words<8
+    shapes=[('fixed',w) for w in range(size49//4+1) if fills(w,size49) and size50==size49]
+    shapes+=[('levels',m,k) for m in range(1,65) for k in (-1,0,1,2)
+             if fills(m*(49+k),size49) and fills(m*(50+k),size50)]
+    return shapes
+
+
+@pytest.mark.parametrize("nz",[12,16,24,30,48,49,50,60,65,100,149])
 def test_the_private_array_arena_holds_every_array_at_any_depth(nz):
-    """The arena offsets fitted through the 49- and 50-level lowerings went
-    negative below 24 levels and overlapped away from 49/50 (each array
-    rounds to 8 bytes, so the fit's slopes are 0 or 8 where arrays grow by
-    4): the 16-level non-finite dqv and the 30-level fast-mode RAINNC.
-    arena_layout keeps every array at least its 49-level size, growing by
-    at least 8 bytes a level above 49, and the 49-level text unchanged."""
-    from woof.core.mynn471_gpu import _ARENA_OFFSET, _arena_rows, arena_layout, schema, source
-    rows, total49, _ = _arena_rows()
-    offsets, total = arena_layout(nz)
-    starts = [offsets[(slope, base)] for base, slope in rows]
-    ends = starts[1:] + [total]
-    sizes49 = [b - a for (a, _), b in zip(rows, [b for b, _ in rows[1:]] + [total49])]
-    assert starts[0] == 0
-    for start, end, size49 in zip(starts, ends, sizes49):
-        assert end - start >= size49 + 8 * max(nz - 49, 0)
-    assert schema(nz)["scratch_bytes"] == total
-    if nz == 49:
-        assert all(offsets[(slope, base)] == base for base, slope in rows)
-        assert _ARENA_OFFSET.search(source(49))
-    else:
-        assert not _ARENA_OFFSET.search(source(nz))
+    """The kernel's own arena offsets, fitted through the 49- and 50-level
+    lowerings, overlapped below 49 levels, ran into the next array above 50
+    and went negative below 24.  Every slot must hold every array shape its
+    two lowerings admit, and the arena must fit inside the priced bytes."""
+    from woof.core.mynn471_gpu import schema
+    at49,at50,atnz=_kernel_arena(49,True),_kernel_arena(50,True),_kernel_arena(nz)
+    assert len(at49)==len(at50)==len(atnz)>200
+    import json
+    from woof.core.mynn471_gpu import DATA
+    total49,total50=(json.loads((DATA/f'schema{n}.json').read_text())['scratch_bytes'] for n in (49,50))
+    total=schema(nz)['scratch_bytes']
+    def slots(offsets,end):
+        starts=sorted(set(offsets)|{0})
+        size=dict(zip(starts,[b-a for a,b in zip(starts,starts[1:]+[end])]))
+        return [size[o] for o in offsets]
+    for offset,s49,s50,snz in zip(atnz,slots(at49,total49),slots(at50,total50),slots(atnz,total)):
+        assert offset>=0
+        shapes=_slot_shapes(s49,s50)
+        assert shapes,(s49,s50)
+        for shape in shapes:
+            words=shape[1] if shape[0]=='fixed' else shape[1]*(nz+shape[2])
+            assert 4*words<=snz,(nz,offset,shape,snz)
+    if nz==49:
+        assert atnz==at49 and total==total49

@@ -398,7 +398,14 @@ def test_prepared_runner_capability_query_is_side_effect_free_without_run_args(
         # ensemble member with its deterministic companion (S9).
         "ecmwf-open-data-0p1", "rrfs-ens",
         # 3.0: GFS pressure-level files and the HAFS parent/storm-nest rows.
-        "gfs-pressure", "hafs-a", "hafs-b"} | model_table_rows)
+        "gfs-pressure", "hafs-a", "hafs-b",
+        # 3.0.11: the retired NAM's forecasts and AWIPS 218 analyses, NARR,
+        # HRRR Alaska and the public RRFS v1 retrospectives.
+        "nam", "nam218", "narr", "hrrr-ak", "rrfs-public",
+        # 3.0.13: the RRFS ensemble members on the Alaska, Hawaii and Puerto Rico domains.
+        "rrfs-ens-ak", "rrfs-ens-hi", "rrfs-ens-pr",
+        # 3.0.16: RAP on its own 13 km rotated grid, pressure and hybrid levels.
+        "rap13", "rap-native-na"} | model_table_rows)
     assert payload["physics_profile_ids"] == list(runner.PHYSICS_PROFILES)
     assert payload["report_schema"] == runner.REPORT_SCHEMA
     assert payload["window"]["limit_policy"] \
@@ -428,6 +435,8 @@ def test_prepared_runner_capability_query_is_side_effect_free_without_run_args(
         "icon-global": "uniform-positive-whole-hour",
         "rap": "uniform-positive-whole-hour",
         "rap-native": "uniform-positive-whole-hour",
+        "rap13": "uniform-positive-whole-hour",
+        "rap-native-na": "uniform-positive-whole-hour",
         "rrfs": "uniform-positive-whole-hour",
         "ukv": "uniform-positive-whole-hour",
     }
@@ -4416,7 +4425,7 @@ def test_hash_bound_history_cadence_refuses_a_disagreeing_cli_cadence(capsys):
 
 
 def test_quicklook_domain_runs_its_own_default_history_cadence(tmp_path):
-    """U-E3 (2026-10-26, WOOF run_2f1ab5667c4cbdf6): a single-domain run
+    """U-E3 (2026-10-26, a recorded run): a single-domain run
     with ``--quicklook-interval 300`` on 15-minute full frames refused its
     own default before the first step.  ``_clock_defaults`` reads the
     TOML's declared history_interval_s (900, the FULL cadence), the parsed
@@ -5325,7 +5334,10 @@ def test_the_shared_mapped_refusals_name_no_single_source():
         for message in _raised_message_strings(function):
             flattened = message.replace("-", "").replace("_", "").lower()
             for token in tokens:
-                if token in flattened:
+                # A source id as a word, not inside one: "nam" is a source
+                # since 3.0.11 and "names" is not a mention of it.
+                if re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])",
+                             flattened):
                     offenders.append((function.__name__, message, token))
     assert not offenders, (
         "these refusals name one source inside a shared validator: "

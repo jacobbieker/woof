@@ -144,15 +144,15 @@ struct f32s {
   constexpr f32s(float x) : v(x) {}
   // a constant table's elements are constructed in constant memory
   constexpr f32s(float x) constant : v(x) {}
-  f32s(int x) : v((float)x) {}
-  f32s(uint x) : v((float)x) {}
-  f32s(long x) : v((float)x) {}
-  f32s(ulong x) : v((float)x) {}
-  f32s(short x) : v((float)x) {}
-  f32s(ushort x) : v((float)x) {}
-  f32s(char x) : v((float)x) {}
-  f32s(uchar x) : v((float)x) {}
-  f32s(bool x) : v(x ? 1.0f : 0.0f) {}
+  constexpr f32s(int x) : v((float)x) {}
+  constexpr f32s(uint x) : v((float)x) {}
+  constexpr f32s(long x) : v((float)x) {}
+  constexpr f32s(ulong x) : v((float)x) {}
+  constexpr f32s(short x) : v((float)x) {}
+  constexpr f32s(ushort x) : v((float)x) {}
+  constexpr f32s(char x) : v((float)x) {}
+  constexpr f32s(uchar x) : v((float)x) {}
+  constexpr f32s(bool x) : v(x ? 1.0f : 0.0f) {}
   explicit f32s(f64 x) : v(f64_to_f32(x.b)) {}
   static f32s bits(uint u) { f32s r; r.v = as_type<float>(u); return r; }
   // `float_lvalue = double`: C++ converts implicitly, and in a dependent
@@ -401,6 +401,8 @@ static inline f32s rint(f32s a) { return rintf(a); }
 static inline f32s ldexpf(f32s a, int n) { return f32s(__woof_n(ldexp(f64::bits(__woof_w(a.v)), n).b)); }
 static inline f32s scalbnf(f32s a, int n) { return ldexpf(a, n); }
 static inline f32s frexpf(f32s a, thread int* e) { return f32s(frexpf(a.v, e)); }
+static inline f32s frexpf(f32s a, device int* e) { return f32s(frexpf(a.v, e)); }
+static inline f32s frexpf(f32s a, threadgroup int* e) { return f32s(frexpf(a.v, e)); }
 
 // CUDA's binary32 intrinsics.
 static inline f32s __fadd_rn(f32s a, f32s b) { return a + b; }
@@ -431,6 +433,7 @@ static inline f32s __woof_shfl(f32s v, uint src) {
   return f32s(as_type<float>(metal::simd_shuffle(as_type<uint>(v.v), ushort(src))));
 }
 static inline f32s __powf(f32s a, f32s b) { return f32s(__powf(a.v, b.v)); }
+static inline f32s __fdividef(f32s a, f32s b) { return f32s(__fdividef(a.v, b.v)); }
 // a volatile load of an f32s reads its float's bits (prelude __woof_vload)
 #define WOOF_F32S_VLOAD(AS) \
   static inline f32s __woof_vload(const AS f32s& x) { return f32s(*(const volatile AS float*)&x.v); }
@@ -438,6 +441,14 @@ WOOF_F32S_VLOAD(thread) WOOF_F32S_VLOAD(device) WOOF_F32S_VLOAD(threadgroup)
 #undef WOOF_F32S_VLOAD
 static inline f32s __expf(f32s a) { return f32s(__expf(a.v)); }
 static inline f32s __logf(f32s a) { return f32s(__logf(a.v)); }
+// the fast trig intrinsics (prelude.h __sinf ... __sincosf), on the same fast:: words, for a subnormal-retaining unit
+static inline f32s __sinf(f32s a) { return f32s(__sinf(a.v)); }
+static inline f32s __cosf(f32s a) { return f32s(__cosf(a.v)); }
+static inline f32s __tanf(f32s a) { return f32s(__tanf(a.v)); }
+#define WOOF_F32S_SINCOSF(AS) \
+  static inline void __sincosf(f32s a, AS f32s* s, AS f32s* c) { *s = f32s(__sinf(a.v)); *c = f32s(__cosf(a.v)); }
+WOOF_F32S_SINCOSF(thread) WOOF_F32S_SINCOSF(device) WOOF_F32S_SINCOSF(threadgroup)
+#undef WOOF_F32S_SINCOSF
 static inline f32s powf(f32s a, f32s b) { return f32s(powf(a.v, b.v)); }
 static inline f32s atan2f(f32s a, f32s b) { return f32s(atan2f(a.v, b.v)); }
 static inline f32s fmodf(f32s a, f32s b) { return f32s(__woof_n(fmod(f64(a), f64(b)).b)); }
@@ -462,6 +473,9 @@ static inline f32s remainderf(float a, f32s b) { return remainderf(f32s(a), b); 
 static inline long lroundf(f32s a) { return (long)roundf(a).v; }
 static inline long lrintf(f32s a) { return (long)rintf(a).v; }
 static inline long llroundf(f32s a) { return (long)roundf(a).v; }
+static inline long llrintf(f32s a) { return (long)rintf(a).v; }
+static inline long __float2ll_rz(f32s a) { return (long)a.v; }
+static inline long __float2ll_rn(f32s a) { return (long)metal::rint(a.v); }
 // Atomics: CUDA's atom.add.f32 flushes subnormal inputs and results even in
 // a --ftz=false unit (PTX ISA), as Metal's hardware float atomics do, so
 // f32s atomics are the hardware ones on the same words.

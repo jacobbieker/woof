@@ -133,7 +133,18 @@ def build_blob(table_dir: str | Path, *, hailaware: bool = True,
         out.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), n)
     if rc != 0:
         raise RuntimeError(f"TEMPO init failed: {_last_error(lib)}")
+    if _native_libm_fields():
+        return out
     return _glibc_libm_fields(out)
+
+
+def _native_libm_fields() -> bool:
+    """True when the blob keeps this host's libm words: the opt-in WOOF_MAC_NATIVE_LIBM=1 on macOS
+    (woof.core.mac_native_libm), unless WOOF_TEMPO_GLIBC_TABLES also asks for glibc's words (they win)."""
+    from woof.core import mac_native_libm
+    if not mac_native_libm.active():
+        return False
+    return not os.environ.get("WOOF_TEMPO_GLIBC_TABLES", "").strip()
 
 
 #: tempo_init's tables computed with the C library's exp/log/pow/atan
@@ -143,7 +154,9 @@ def build_blob(table_dir: str | Path, *, hailaware: bool = True,
 #: (macOS: 2772 words, in these six fields only; tgamma is answered from
 #: glibc's words inside rw-tempo), so they are overlaid from the shipped
 #: glibc words and the blob is the same on every platform.  The digests are
-#: of the glibc fields; a field that already matches is left alone.
+#: of the glibc fields; a field that already matches is left alone.  The
+#: opt-in WOOF_MAC_NATIVE_LIBM=1 skips the overlay on macOS (Apple libm's
+#: words; woof.core.mac_native_libm), unless WOOF_TEMPO_GLIBC_TABLES is set.
 GLIBC_LIBM_FIELDS = Path(__file__).resolve().parents[1] / "data" / "tempo" / "glibc-libm-fields.npz"
 GLIBC_LIBM_FIELDS_SHA256 = "17460c09cf26dd48ffef096f7934e81b186443bbf410fa4bf85565cff62645fb"
 GLIBC_FIELD_SHA256 = {

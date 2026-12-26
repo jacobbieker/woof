@@ -32,7 +32,7 @@ def main(argv, *, observer):
     pictures = out / 'png'
     stop = '--stop-probe' in argv
     def render(command):
-        time.sleep(1)
+        time.sleep(2)
         target = Path(command[command.index('--out') + 1])
         frame = Path(command[command.index('--series') - 1])
         key = 'd01/field/20260928/' + frame.name + '.png'
@@ -96,8 +96,11 @@ def main(argv, *, observer):
 
 def test_real_landing_drain_outlasts_step_bound(render_worker, monkeypatch):
     # The real LandingRenders drain at a smaller scale: a finalization
-    # bound of 0.5 s, a landing wait of 30 s and 1 s per stand-in frame,
+    # bound of 0.5 s, a landing wait of 30 s and 2 s per stand-in frame,
     # so draining three frames outlasts the bound alone several times over.
+    # The drain is timed from after the worker's two heartbeat writes, which
+    # the renders run under: at 1 s a frame a loaded host's writes could
+    # leave less than the 2 s asserted below.
     from woof import live_products
 
     bound = .5
@@ -186,8 +189,10 @@ def test_a_restart_s_first_step_is_preparation_not_integration(tmp_path, monkeyp
     beat(model_elapsed_seconds=360., outer_step=6, last_durable_wrfout=None, last_checkpoint=None)
     assert supervisor.read_heartbeat(watch.path).status == 'integrating'
     assert watch.check(os.getpid()) is None
-    now[0] += 121.
-    assert 'integrating' in watch.check(os.getpid())
+    # No step has been timed yet: a slow parent step (a big tree, a two-card
+    # seam, a late compile) is still preparation and has no deadline.
+    now[0] += 7200.
+    assert watch.check(os.getpid()) is None
 
 
 def test_preparation_and_cold_step_have_no_default_deadline(tmp_path, monkeypatch):
@@ -207,6 +212,12 @@ def test_preparation_and_cold_step_have_no_default_deadline(tmp_path, monkeypatc
     beat(model_elapsed_seconds=60., outer_step=1, last_durable_wrfout=None, last_checkpoint=None)
     assert watch.check(os.getpid()) is None
     now[0] += 121.
+    assert watch.check(os.getpid()) is None
+    # Once steps are timed, a long silence is a hang: max(10 x p99, 900 s).
+    for seconds in (100., 110., 120.):
+        watch.history.add(seconds)
+    assert watch.history.integration_hang_seconds == 1200.
+    now[0] += 1200.
     assert 'integrating' in watch.check(os.getpid())
 
 

@@ -202,6 +202,7 @@ def _points_stand_in(monkeypatch, seen: list):
         return Done()
 
     monkeypatch.setattr(products_door.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(products_door.step_watch, "run_watched", fake_subprocess_run)    # the point pictures
     monkeypatch.setattr(products_door, "resolve_points_exe", lambda explicit, convert: Path("rw_hex_points"))
     # the stand-in rw_hex_points is a current build: it draws --brand
     monkeypatch.setattr(products_door, "points_take_brand", lambda exe: True)
@@ -213,7 +214,7 @@ def _arguments(tmp_path, histories, **over):
     init = tmp_path / "init.nc"
     init.write_bytes(b"i")
     argv = ["--history", *[str(h) for h in histories], "--mesh", str(tmp_path / "patch.grid.nc"),
-            "--init", str(init), "--out", str(tmp_path / "out")]
+            "--init", str(init), "--out", str(tmp_path / "out"), "--no-store"]
     for key, value in over.items():
         argv += [f"--{key.replace('_', '-')}", value]
     return parser.parse_args(argv)
@@ -622,7 +623,7 @@ def test_after_a_forecast_the_run_folder_is_the_whole_command(monkeypatch, tmp_p
         "schedule": {"start_time": "2026-10-03_12:00:00"}}), encoding="utf-8")
     parser = argparse.ArgumentParser()
     products_door.add_products_arguments(parser)
-    assert products_door.run_products(parser.parse_args([str(run)])) == 0
+    assert products_door.run_products(parser.parse_args([str(run), "--no-store"])) == 0
 
     case = run / "products" / "patch-2026100312"
     manifest = json.loads((case / "products-manifest.json").read_text())
@@ -712,8 +713,16 @@ def test_severe_option_products_follow_the_fields_the_run_carries(tmp_path):
 
 def _severe_fieldmap_rows():
     fieldmap = (Path(__file__).resolve().parents[3] / "tools/rustwx/crates/rw-mpas/src/fieldmap.rs").read_text()
-    return {mpas: (wrf, units) for wrf, mpas, units in re.findall(
+    rows = {mpas: (wrf, units) for wrf, mpas, units in re.findall(
         r'f\("([A-Z0-9_]+)", Some\("([a-z0-9_]+)"\), Rank::Surface, "([^"]*)".*SEVERE_OPTION\)', fieldmap)}
+    # One row per output name: the option's lower-case spelling of HAILCAST_DIAM_MAX / HAIL_MAXK1 / HAIL_MAX2D is an
+    # alternate carrier of that row (alternate_carriers, factor 1.0 = same unit), not a row of its own.
+    units = {wrf: unit for wrf, unit in re.findall(r'f\("([A-Z0-9_]+)", Some\("[A-Za-z0-9_]+"\), Rank::Surface, "([^"]*)"', fieldmap)}
+    carriers = fieldmap.split("pub fn alternate_carriers", 1)[1].split("_ => &[]", 1)[0]
+    for wrf, tuples in re.findall(r'"([A-Z0-9_]+)" => &\[(.*?)\],', carriers):
+        for mpas in re.findall(r'\("([a-z0-9_]+)", 1\.0\)', tuples):
+            rows[mpas] = (wrf, units[wrf])
+    return rows
 
 
 def test_every_severe_option_field_hex_writes_is_mapped_under_its_wrf_name():
@@ -882,7 +891,7 @@ def test_a_storm_following_run_brands_its_soundings_from_its_own_records(monkeyp
     monkeypatch.setattr(products_door, "_mesh_row_spacing", member_row)
     parser = argparse.ArgumentParser()
     products_door.add_products_arguments(parser)
-    assert products_door.run_products(parser.parse_args([str(fc)])) == 0
+    assert products_door.run_products(parser.parse_args([str(fc), "--no-store"])) == 0
     points = [c for stage, c in seen if stage == "POINTS" and Path(str(c[0])).name == "rw_hex_points"][0]
     assert points[points.index("--brand") + 1] == "WOOF-HEX-A · Storm-following 3 km · Init GFS 23 Oct 2026 18Z"
     manifest = json.loads(next((fc / "products").rglob("products-manifest.json")).read_text(encoding="utf-8"))
@@ -901,6 +910,24 @@ def test_a_global_row_without_brand_gets_one(monkeypatch, tmp_path):
     assert products_door.run_products(args) == 0
     points = [c for stage, c in seen if stage == "POINTS" and Path(str(c[0])).name == "rw_hex_points"][0]
     assert points[points.index("--brand") + 1] == "WOOF-HEX-A · Global 120 km · Init GFS 22 Oct 2026 00Z"
+
+
+@pytest.mark.parametrize("source, line", [("ifs", " \u00b7 \u00a9 2026 ECMWF, CC BY 4.0, modified"), ("gfs", "")])
+def test_soundings_carry_the_credit_the_start_asks_for(monkeypatch, tmp_path, source, line):
+    """Soundings and meteograms of a run from CC BY data named no licence holder; only its maps did (19 Dec 2026)."""
+    seen: list = []
+    _stand_in_engines(monkeypatch, tmp_path, uniform=True, seen=seen)
+    _points_stand_in(monkeypatch, seen)
+    for name in ("WOOF_HEX_SOURCE_CREDIT", "WOOF_HEX_SOURCE_CREDIT_ROW"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(products_door, "_mesh_row_spacing", lambda name, mesh, extra_rows=(): (120.0, 120.0))
+    (tmp_path / "init-source-receipt.json").write_text(json.dumps({
+        "source": source, "cycle": "2026-10-22_00:00:00"}), encoding="utf-8")
+    args = _arguments(tmp_path, _histories(tmp_path), simulation_start="2026-10-22_00:00:00")
+    assert products_door.run_products(args) == 0
+    points = [c for stage, c in seen if stage == "POINTS" and Path(str(c[0])).name == "rw_hex_points"][0]
+    assert points[points.index("--model-label") + 1] == args.model_label + line
+    assert len(points[points.index("--brand") + 1]) <= 120   # rw_hex_points refuses a longer one
 
 
 def test_a_first_look_without_a_forecast_receipt_reads_the_init_source_receipt(monkeypatch, tmp_path):
@@ -1126,15 +1153,31 @@ def test_a_caller_view_label_is_drawn_in_plain_text_or_refused_by_name():
     labels = products_door.view_labels(["refined-core=Core zoom · 8 → 38 km",
                                         "refined-context=Around the core · 8 → 128 km"])
     assert labels == {"refined-core": "Core zoom 8-38 km", "refined-context": "Around the core 8-128 km"}
-    for bad, why in (("refined-core", "VIEW=TEXT"), ("refined-core=a|b", "'|'"),
-                     ("refined-core=" + "x" * 33, "32 characters"), ("Core Zoom=x", "--view")):
+    for bad, why in (("refined-core", "VIEW=TEXT"), ("refined-core=a|b", "'|'"), ("Core Zoom=x", "--view")):
         with pytest.raises(MpasPortError, match=__import__("re").escape(why)):
             products_door.view_labels([bad])
+    # a label too long for the headline is cut to its whole words, never refused (render-anywhere item 28)
+    assert products_door.view_labels(["refined-core=" + "x" * 33]) == {"refined-core": "x" * 29 + "..."}
     # the doors forward it to their product stage with the other labels
     parser = argparse.ArgumentParser()
     products_door.add_label_arguments(parser)
     forwarded = products_door.label_argv(parser.parse_args(["--view-label", "global=Whole globe 8-128 km"]))
     assert forwarded == ["--view-label", "global=Whole globe 8-128 km"]
+
+
+def test_a_long_place_label_keeps_room_for_its_spacing_and_never_costs_the_view():
+    """render-anywhere item 28 (Svalbard, hex 0.6.2, 22 Nov 2026): "Svalbard and the Arctic {spacing}" passed the
+    door, became "Svalbard and the Arctic 4.1-52 km" (33 characters) in the converter, which refused it, and the
+    whole Arctic view was lost. The name is now cut to whole words that leave the widest spacing its room."""
+    labels = products_door.view_labels(["arctic=Svalbard and the Arctic {spacing}",
+                                        "cape=Western Cape {spacing}",
+                                        "bay=San Francisco Bay and the Delta {spacing}"])
+    assert labels["arctic"] == "Svalbard {spacing}"
+    assert labels["cape"] == "Western Cape {spacing}"
+    assert labels["bay"] == "San Francisco Bay {spacing}"
+    for label in labels.values():
+        assert len(label.replace("{spacing}", "12.5-128 km")) <= render_door.GRID_LABEL_MAX_CHARS
+        assert len(label.replace("{spacing}", "4.1-52 km")) <= render_door.GRID_LABEL_MAX_CHARS
 
 
 @pytest.mark.parametrize("caller", [False, True])
@@ -1416,3 +1459,221 @@ def test_regional_views_carry_the_lightning_threat_and_the_gust():
     for name in ("lightning_threat_3", "10m_wind_gusts", "mlcape", "srh_0_1km", "stp_fixed"):
         assert name in REGIONAL_PRODUCTS
     assert "lightning_threat_3" not in GLOBAL_PRODUCTS
+
+
+def test_a_view_gets_the_maps_its_ground_snow_and_ice_call_for():
+    """render-anywhere items 36 and 39 (Everest and Lhasa; Svalbard, 22 Nov 2026): the door rendered no snow, terrain,
+    freezing-level or sea-ice map anywhere, though the render door draws them from the same frames. A view whose
+    ground reaches 1,500 m, or that holds snow or sea ice, now gets them; a tropical sea view gets none."""
+    import numpy as np
+
+    from woof.hex import products_door as door
+
+    lat = np.array([27.9, 29.6, 79.0, 78.0, -17.5, -41.0])
+    lon = np.array([86.9, 91.1, 14.0, 30.0, 178.7, 18.5])
+    fields = {"lat": lat, "lon": lon, "terrain": np.array([7400.0, 3650.0, 900.0, 0.0, 300.0, 0.0]),
+              "snow": np.array([True, False, True, False, False, False]),
+              "ice": np.array([False, False, False, True, False, False])}
+    everest, why = door.regime_products(fields, "region:27.7,87.2,330,230", None)
+    assert {"terrain_height", "freezing_level", "snow_depth_total", "categorical_snow",
+            "snow_column_max"} <= set(everest) and why == ["high ground", "snow"]
+    lhasa, why = door.regime_products(fields, "region:29.72,91.0,330,220", None)
+    assert "terrain_height" in lhasa and why == ["high ground", "high ground under 600 hPa"]
+    # render-anywhere item 29: the plateau gets the 600 hPa map; a view standing above 5,000 m (this one-cell
+    # Everest) does not, nor does one whose ground stays under 3,000 m
+    assert "600mb_temperature_height_winds" in lhasa and "600mb_temperature_height_winds" not in everest
+    # 700 hPa (about 3,000 m) is underground over most of the plateau: no empty 700 hPa map there (the Lhasa valley
+    # rerun got one); a view whose ground is mostly lower, Sabah under Kinabalu, gets it
+    assert "700mb_temperature_height_winds" not in everest + lhasa
+    sabah = {"lat": np.array([6.07, 5.98, 6.3]), "lon": np.array([116.56, 116.07, 117.0]),
+             "terrain": np.array([3600.0, 10.0, 400.0]), "snow": np.zeros(3, bool), "ice": np.zeros(3, bool)}
+    assert "700mb_temperature_height_winds" in door.regime_products(sabah, "region:6.1,116.9,360,280", None)[0]
+    assert "600mb_temperature_height_winds" in door.regime_products(sabah, "region:6.1,116.9,360,280", None)[0]
+    lowland = dict(sabah, terrain=np.array([2900.0, 10.0, 400.0]))
+    assert "600mb_temperature_height_winds" not in door.regime_products(lowland, "region:6.1,116.9,360,280", None)[0]
+    barents, why = door.regime_products(fields, "region:77.5,29.0,400,300", None)
+    assert barents == ("var:wrf_seaice",) and why == ["sea ice"]
+    spitsbergen, _ = door.regime_products(fields, "region:79.2,14.4,260,300", None)
+    assert "snowfall_window" in spitsbergen and "terrain_height" not in spitsbergen
+    assert door.regime_products(fields, "region:-17.5,178.7,500,500", None) == ((), [])   # Fiji: none
+    assert door.regime_products(fields, "region:-41.1,18.5,380,280", None) == ((), [])    # open Southern Ocean
+    whole, _ = door.regime_products(fields, "latlon:-90,90,-180,179.8,0.2", None)
+    assert "var:wrf_seaice" in whole and "terrain_height" in whole
+    assert door.regime_products(None, "global", None) == ((), [])
+
+
+
+def test_the_whole_globe_is_never_tiled_whichever_spelling_its_window_takes():
+    """render-anywhere item 17, reopened (22 Nov 2026): the variable-resolution globe's lat-lon window took --tiles
+    auto, so its click store was written on the picture grid (1.42 GB for 4 frames at the Cape)."""
+    assert products_door.view_tiles("global", "auto") == "none"
+    assert products_door.view_tiles("latlon:-90,90,-180,179.8,0.2", "auto") == "none"
+    assert products_door.view_tiles("latlon:-90,90,-180,179.8,0.2", "regional") == "none"
+    # a regional window keeps what the caller asked
+    assert products_door.view_tiles("region:-33.4,19.1,320,320", "auto") == "auto"
+    assert products_door.view_tiles("latlon:-60,10,-70,40,0.25", "regional") == "regional"
+    assert products_door.view_tiles("mesh", "none") == "none"
+
+
+
+def test_a_view_over_open_sea_gets_the_sea_surface_and_high_ground_the_snow_level():
+    """render-anywhere items 36 and 45 (22 Nov 2026): no map showed the sea surface under a tropical cyclone, a polar
+    low or a cold outbreak, and the snow level was not in the mountain set."""
+    import numpy as np
+
+    from woof.hex import products_door as door
+
+    fiji = {"lat": np.array([-17.5, -18.1, -16.8, -17.0]), "lon": np.array([178.7, 178.4, 179.3, 178.0]),
+            "terrain": np.array([0.0, 0.0, 600.0, 0.0]), "snow": np.zeros(4, bool), "ice": np.zeros(4, bool),
+            "water": np.array([True, True, False, True])}
+    added, why = door.regime_products(fiji, "region:-17.5,178.7,500,500", None)
+    assert added == ("var:wrf_sst",) and why == ["open sea"]
+    inland = dict(fiji, water=np.zeros(4, bool))
+    assert door.regime_products(inland, "region:-17.5,178.7,500,500", None) == ((), [])
+    everest = {"lat": np.array([27.9]), "lon": np.array([86.9]), "terrain": np.array([7400.0]),
+               "snow": np.zeros(1, bool), "ice": np.zeros(1, bool), "water": np.zeros(1, bool)}
+    assert "var:wrf_snow_level_ft" in door.regime_products(everest, "region:27.7,87.2,330,230", None)[0]
+
+
+@pytest.fixture(autouse=True)
+def _no_column_store(monkeypatch):
+    """These tests are about the pictures, drawn from stand-in frames with no column state. A door now ends failed,
+    naming the hours, when its column store lacks them (woof.hex.column_store), so the store is switched off by its
+    own name here; tests/test_column_store.py tests the store and the doors' exit on it."""
+    monkeypatch.setenv("WOOF_COLUMNS", "off")
+
+
+def test_renderer_passes_are_bounded_by_host_memory(tmp_path, monkeypatch):
+    """hex 0.7.6 walk (global-options-0): three views' rw_wrfbatch side by side on a 31 GB host, each planning on
+    three quarters of the available memory, were killed for memory; the renderers now run as many at once as half
+    the available memory carries at 12 GB each, the conversions untouched."""
+    history = tmp_path / "history.2026-12-08_00.00.00.nc"
+    history.write_bytes(b"x" * 1000)
+    histories = [history]
+    gib = 1024 ** 3
+    # test host: 31 GB host, 25.6-28.5 GB available at the stage's start -> one renderer at a time.
+    assert products_door.auto_renderer_jobs(histories, 3, available=28_500 * 1024 ** 2) == 1
+    # A 2 TB host keeps the three views' renderers side by side; never more than the views drawn.
+    assert products_door.auto_renderer_jobs(histories, 3, available=2048 * gib) == 3
+    assert products_door.auto_renderer_jobs(histories, 1, available=2048 * gib) == 1
+    # Memory that cannot be read: one at a time.
+    monkeypatch.setattr(products_door, "available_memory_bytes", lambda: None)
+    assert products_door.auto_renderer_jobs(histories, 3) == 1
+
+
+def test_products_help_names_the_renderer_bound():
+    parser = argparse.ArgumentParser()
+    products_door.add_products_arguments(parser)
+    text = parser.format_help()
+    assert "one at a time" in text
+
+
+def test_an_mpas_suite_region_is_branded_with_its_init_source(tmp_path):
+    """THE BREAKAGE (0.7.6 walk, 8 Dec 2026): the MPAS suite route writes no forecast-receipt.json, so the brand of
+    every hrrrv5 and default region read 'WOOF-HEX-A · Region 3 km · Init 8 Dec 2026 17Z' with no HRRR, though
+    `regional --help` says it is composed from the init source.  The route's request now carries --init-source."""
+    forecast = tmp_path / "fc"
+    forecast.mkdir()
+    (forecast / products_door.NATIVE_REQUEST).write_text(json.dumps({
+        "schema": "mpas-native-door-v1", "start": "2026-12-08_17:00:00", "grid": str(tmp_path / "cull.grid.nc"),
+        "init": str(tmp_path / "init.nc"),
+        "init_source": "NCEP HRRR 3 km CONUS (native hybrid wrfnat + soil) 2026-12-08T17; regional row point-3000m "
+                       "at [46.5, -111.0]"}), encoding="utf-8")
+    receipt = products_door.forecast_receipt(forecast)
+    assert products_door.receipt_text(receipt, "init", "source").startswith("NCEP HRRR")
+    assert products_door.receipt_text(receipt, "init", "path") == str(tmp_path / "init.nc")
+    metadata = products_door.run_brand_metadata(
+        forecast_dir=forecast, receipt=receipt, mesh=None, limited_area=True, uniform=None,
+        start=products_door.receipt_text(receipt, "schedule", "start_time"))
+    assert metadata["source"] == "HRRR"
+    assert products_door.default_brand(**{**metadata, "spacing_km": 3.0}) == \
+        "WOOF-HEX-A · Region 3 km · Init HRRR 8 Dec 2026 17Z"
+
+
+def test_a_step_the_host_budget_refuses_is_named_and_the_other_views_still_draw(monkeypatch, tmp_path, capsys):
+    """A step the host-memory budget refuses (its measured need more than the host can give) is named in the manifest's
+    budget_refused and the run ends 0 with every other view drawn. THE BREAKAGE THIS PREVENTS (run_8c4f9cfb1d59fcdc,
+    18 Dec 2026): the step ran, the host ran out of memory, and the views beside it lost their maps too."""
+    monkeypatch.setenv("WOOF_HEX_HOST_BUDGET_DIR", str(tmp_path / "holders"))
+    seen: list = []
+    _stand_in_engines(monkeypatch, tmp_path, uniform=False, seen=seen)
+    _points_stand_in(monkeypatch, seen)
+    run = render_door._run
+    words = "HOST-BUDGET refused refined-context:CATALOG over 2 frames: it needs 116.5G"
+
+    def refuse_the_context(command, *, log_prefix, env=None):
+        if log_prefix == "CATALOG" and any("/render-refined-context/" in str(c) for c in command):
+            raise render_door.HostBudgetRefusal(words)
+        return run(command, log_prefix=log_prefix, env=env)
+
+    monkeypatch.setattr(render_door, "_run", refuse_the_context)
+    histories = _histories(tmp_path)
+    args = _arguments(tmp_path, histories, case="patch-case")
+    assert products_door.run_products(args) == 0
+    manifest = json.loads((tmp_path / "out" / "patch-case" / "products-manifest.json").read_text())
+    assert manifest["budget_refused"] == [{"view": "refined-context", "part": "frames", "reason": words}]
+    assert manifest["failed_views"] == []
+    assert (tmp_path / "out" / "patch-case" / "refined-core" / "total_qpf").is_dir()
+    assert f"PRODUCTS budget refused view=refined-context part=frames: {words}" in capsys.readouterr().out
+
+
+def test_a_live_view_deferred_beside_the_forecast_is_drawn_by_the_products_pass_and_the_rest_of_its_frame_stands(
+        monkeypatch, tmp_path, capsys):
+    """THE BREAKAGE THIS PREVENTS (hex zoom 600 km on 62 GB host, 2026-12-18): the global view's live import, too big to
+    sit beside the forecast, was run anyway and the kernel killed the forecast with it. Now the budget defers it
+    (render_door.HostBudgetDeferral): the live draw ends 0 with its other views drawn and yields to the forecast; the
+    deferral is kept in the run's gate folder, the first look names it in live-frames.json, and the products pass draws
+    the global view's frame again, and only that view's."""
+    monkeypatch.setenv("WOOF_HEX_HOST_BUDGET_DIR", str(tmp_path / "holders"))
+    from woof.hex import first_look
+
+    seen: list = []
+    _stand_in_engines(monkeypatch, tmp_path, uniform=False, seen=seen)
+    _points_stand_in(monkeypatch, seen)
+    run = render_door._run
+    words = "HOST-BUDGET deferred global:CATALOG over 1 frame: (hex zoom 600 km on 62 GB host, 2026-12-18)"
+
+    def defer_the_global(command, *, log_prefix, env=None):
+        if log_prefix == "CATALOG" and any("/render-global/" in str(c) for c in command):
+            raise render_door.HostBudgetDeferral(words)
+        return run(command, log_prefix=log_prefix, env=env)
+
+    yielded = []
+    monkeypatch.setattr(first_look, "yield_to_the_forecast", lambda: yielded.append(1) or True)
+    histories = _histories(tmp_path)
+    f000 = histories[0]
+    gate_dir = tmp_path / "out.import-gate"
+    # The live draw of f000, beside the running forecast.
+    monkeypatch.setattr(render_door, "_run", defer_the_global)
+    monkeypatch.setenv("WOOF_HEX_LIVE_DRAW", "1")
+    monkeypatch.setenv("WOOF_HEX_BESIDE_FORECAST", "1")
+    monkeypatch.setenv("WOOF_HEX_IMPORT_GATE", str(gate_dir))
+    assert products_door.run_products(_arguments(tmp_path, histories[:1], case="patch-case")) == 0
+    assert yielded == [1]
+    case = tmp_path / "out" / "patch-case"
+    manifest = json.loads((case / "products-manifest.json").read_text())
+    assert manifest["budget_deferred"] == [{"view": "global", "part": "frames", "frames": [f000.name], "reason": words}]
+    assert manifest["failed_views"] == [] and manifest["budget_refused"] == []
+    assert (case / "refined-core" / "total_qpf").is_dir() and not list(case.glob("global/**/*_f000.png"))
+    assert f"PRODUCTS budget deferred view=global part=frames frames={f000.name}: {words}" in capsys.readouterr().out
+    assert first_look.deferrals(gate_dir)["global"]["frames"] == [f000.name]
+
+    # The products pass after the forecast, with the first look's receipt naming the deferral.
+    for name in ("WOOF_HEX_LIVE_DRAW", "WOOF_HEX_BESIDE_FORECAST", "WOOF_HEX_IMPORT_GATE"):
+        monkeypatch.delenv(name)
+    monkeypatch.setattr(render_door, "_run", run)
+    receipt = tmp_path / "live-frames.json"
+    receipt.write_text(json.dumps({
+        "schema": "gpuwm-hex.live-frames/v1", "out": str(tmp_path / "out"), "case": "patch-case",
+        "drawn": [f000.name], "stat": {f000.name: [f000.stat().st_size, f000.stat().st_mtime_ns]},
+        "products": ["2m_temperature_10m_winds", "total_qpf"],
+        "deferred": first_look.deferrals(gate_dir)}), encoding="utf-8")
+    seen.clear()
+    assert products_door.run_products(_arguments(tmp_path, histories, case="patch-case", live_frames=str(receipt))) == 0
+    frames_of = lambda c: sorted(Path(x).name for x in c if Path(x).name.startswith("wrfout_d01_"))  # noqa: E731
+    rest = {re.search(r"/render-([a-z0-9-]+?)-rest/", " ".join(command)).group(1): frames_of(command)
+            for stage, command in seen if stage == "RENDER" and "qpf_6h" not in command[command.index("--products") + 1]}
+    assert rest["global"] == ["wrfout_d01_2026-10-03_12_00_00", "wrfout_d01_2026-10-03_18_00_00"]
+    assert rest["refined-core"] == rest["refined-context"] == ["wrfout_d01_2026-10-03_18_00_00"]
+    assert (case / "global" / "2m_temperature_10m_winds" / "2026-10-03"
+            / "hex48-3km_global_2m_temperature_10m_winds_f000.png").is_file()

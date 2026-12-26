@@ -77,6 +77,8 @@ import threading
 import time
 from typing import Any, Iterable
 
+from woof import compile_memory
+
 SCHEMA = "gpuwm.kernel-plan/v1"
 ENVIRONMENT = "WOOF_KERNEL_PLAN"
 WORKERS_ENVIRONMENT = "WOOF_KERNEL_PLAN_WORKERS"
@@ -112,8 +114,14 @@ def compiler_identity() -> dict[str, Any]:
     if getattr(compiler, "__name__", None) == "cupy.cuda.compiler":
         from woof.kernel_aot import compiler_identity as full_identity
         return full_identity()
+    legacy = getattr(compiler, "_get_cupy_cache_key", None)
+    if legacy is not None:
+        key = str(legacy())
+    else:
+        from woof.kernel_aot import cupy_cache_key
+        key = cupy_cache_key()
     return {"cupy": str(cupy.__version__), "nvrtc": list(compiler._get_nvrtc_version()),
-            "cache_key": str(compiler._get_cupy_cache_key()),
+            "cache_key": key,
             "use_ptx": bool(getattr(compiler, "_use_ptx", False)),
             "use_pch": bool(getattr(compiler, "_use_pch", False))}
 
@@ -134,6 +142,9 @@ def default_tag_text(argv: Iterable[str] | None = None) -> str:
     for name in ("WOOF_HEX_NUMERICS", "GPUWM_WRF_EXACT", "CUPY_CUDA_COMPILE_WITH_DEBUG"):
         if os.environ.get(name):
             kept.append(f"{name}={os.environ[name]}")
+    # A plan holds one kernel set: ArWen+'s is kept apart, so neither run compiles the other's ahead.
+    from woof.core import arwen_plus
+    kept.extend(arwen_plus.plan_words())
     return " ".join(kept)
 
 
@@ -276,6 +287,8 @@ def _cupy_extra_sources() -> tuple[Any, ...]:
     """The ``extra_source`` values CuPy hashes into its key: none, or its own header text (RawModule,
     elementwise kernels).  NVRTC never reads it, so the funnel cannot record it; the replay tries both."""
 
+    if not hasattr(_compiler(), "_get_cupy_cache_key"):
+        return (None,)  # CuPy 14.3 keys its headers by group, not by an extra_source text (_cupy_entry)
     try:
         from cupy._core import core
 
@@ -297,6 +310,8 @@ def _cupy_entry(arguments: dict[str, Any], arch: str, extra_source: Any = None) 
     from woof.hip_backend import active
     if active():raise ValueError("HIP source-bound caches have their own identity")
     compiler = _compiler()
+    if not hasattr(compiler, "_get_cupy_cache_key") and hasattr(compiler, "_header_cache_keys"):
+        return _cupy_entry_by_header_groups(compiler, arguments, arch)
     options = tuple(arguments["options"])
     env = ((str(arch), options, compiler._get_nvrtc_version(), "nvrtc")
            + tuple(compiler._get_arch_for_options_for_nvrtc(str(arch))))
@@ -311,6 +326,54 @@ def _cupy_entry(arguments: dict[str, Any], arch: str, extra_source: Any = None) 
         key_src += " ne%d " % compiler._cache_payload_version
         key_src += "\0".join(sorted(names))
     return compiler._hash_hexdigest(key_src.encode("utf-8")) + (".ltoir" if "-dlto" in options else ".cubin")
+
+
+#: What CuPy 14.3 appends after its header key and before naming the entry (``_compile_with_cache_cuda``).
+_CUPY_KEY_TAIL = ("-dlto", "--device-debug", "--generate-line-info")
+
+
+def _cupy_entry_by_header_groups(compiler, arguments: dict[str, Any], arch: str) -> str:
+    """CuPy 14.3's disk entry for a final request: its key form, read back from the options NVRTC was given.
+
+    14.3 (``_compile_with_cache_cuda``) keys the headers a source includes by group (``_header_cache_keys``, from the
+    options before it adds its folders), puts its toolkit ``-I`` folder and ``-ftz=true`` into the keyed options, and
+    adds the bundled folders (the CCCL roots first, its own last) only after keying; the entry is the SHA-1 of those
+    parts joined by NUL.  The request the funnel saw carries all of them, so each is taken back off in the order CuPy
+    put it on.  A request that does not have that shape is not CuPy's cached route (ValueError); the caller still
+    trusts an entry only after it reproduces one recorded on another card (:func:`_cupy_entry_elsewhere`).
+    """
+    core = compiler._core
+    final = tuple(str(option) for option in arguments["options"])
+    prefix = tuple(str(option) for option in core._get_cccl_include_options())
+    own = "-I" + str(core._get_header_dir_path())
+    bundled = len(final) > len(prefix) and final[:len(prefix)] == prefix and final[-1] == own
+    keyed = final[len(prefix):-1] if bundled else final
+    if "-ftz=true" not in keyed:
+        raise ValueError("not a CuPy cached-route request (no -ftz=true)")
+    cut = len(keyed) - 1 - keyed[::-1].index("-ftz=true")
+    if any(option not in _CUPY_KEY_TAIL for option in keyed[cut + 1:]):
+        raise ValueError("not a CuPy cached-route request (options after -ftz=true)")
+    before = keyed[:cut]
+    try:
+        toolkit = tuple(str(option) for option in core.add_runtime_include_dirs(()))
+    except Exception:
+        toolkit = ()
+    if toolkit and before[-len(toolkit):] == toolkit:
+        before = before[:-len(toolkit)]
+    header_key = compiler._header_cache_keys.get_cache_key(
+        arguments["source"], before, jitify="-DCUPY_USE_JITIFY" in before)
+    env = ((str(arch), keyed, compiler._get_nvrtc_version(), "nvrtc", bundled)
+           + tuple(compiler._get_arch_for_options_for_nvrtc(str(arch))))
+    cache = compiler._empty_file_preprocess_cache
+    base = cache.get(env)
+    if base is None:
+        base = compiler._preprocess("", final, str(arch), "nvrtc")
+        cache[env] = base
+    parts = (str(env), base, header_key, arguments["source"])
+    names = arguments["name_expressions"]
+    if names:
+        parts += ("ne%d" % compiler._cache_payload_version, *sorted(names))
+    return compiler._hash_hexdigest(*parts) + (".ltoir" if "-dlto" in keyed else ".cubin")
 
 
 def _cupy_entry_elsewhere(arguments: dict[str, Any], entries: dict, target: str) -> str | None:
@@ -374,6 +437,29 @@ def _retarget_cupy_program(row: dict[str, Any], device_arch: str) -> dict[str, A
 def _count(name: str, amount: float = 1) -> None:
     counts = _state["counts"]
     counts[name] = counts.get(name, 0) + amount
+
+
+def _compiled_ahead(key: str, kind: str) -> None:
+    """NVRTC compiled ``key`` ahead of the run's request (``kind``: static_compiles or replay_compiles).  Called
+    under ``_lock``, before the flight's result is published.
+
+    THE BREAKAGE THIS PREVENTS (3.0.17, first-run check on sm_120): the Thompson module compiled in the static plan's
+    worker during the preparation, the run's load then joined that finished flight and counted itself "served", and
+    woof's record said 0 compiled in the pre-warm and 0 in the run while CuPy's cache held a new 4.9 MB image.
+    The compile is counted here (the plan's calls) and credited once to the request that takes it
+    (:func:`_credit_compiled_ahead`)."""
+    _count(kind)
+    _state.setdefault("compiled_ahead", set()).add(key)
+
+
+def _credit_compiled_ahead(key: str) -> bool:
+    """Whether ``key``'s finished flight holds an ahead compile no request has been credited with yet."""
+    with _lock:
+        held = _state.get("compiled_ahead")
+        if held is None or key not in held:
+            return False
+        held.discard(key)
+        return True
 
 
 def _copy(result):
@@ -444,7 +530,8 @@ def _install(plan_dir: str | Path | None, tag_text: str | None) -> bool:
         if getattr(compiler, "__name__", None) == "cupy.cuda.compiler":
             from woof.kernel_aot import effective_options
             from woof.kernel_warm_pack import program_name
-            options = effective_options(options)
+            from woof.kernel_aot import relocate_include_options
+            options = relocate_include_options(source, effective_options(options))
             if isinstance(source, str):
                 filename = program_name(source, filename)
         if isinstance(source, str):
@@ -509,6 +596,11 @@ def _install(plan_dir: str | Path | None, tag_text: str | None) -> bool:
             if images is not None:
                 images.put(arguments, result)
             _count("served")
+            if _credit_compiled_ahead(key):
+                # NVRTC compiled this request ahead (the static plan or a recorded plan's pool) for this load:
+                # the loader's own count sees it (woof.kernel_compile_notice), as an inline compile is seen.
+                from woof.kernel_aot import count_compile
+                count_compile()
             return _copy(result)
         started = time.perf_counter()
         process_compile = (_state.get("compiler_pool") is not None
@@ -536,7 +628,18 @@ def _install(plan_dir: str | Path | None, tag_text: str | None) -> bool:
                 result = shipped
             elif process_compile:
                 target = _device_arch() if arguments["arch"] == "device" else arguments["arch"]
-                result = _submit_and_wait(arguments, target, _state["replay"])
+                try:
+                    result = _submit_and_wait(arguments, target, _state["replay"])
+                except concurrent.futures.BrokenExecutor:
+                    # A compile worker died (the OOM killer, a crash inside NVRTC), and the pool then refuses every
+                    # later request.  That says nothing about this kernel: compile it here, as the requests that
+                    # were already queued are ("failed_then_inline" above), so the forecast goes on.
+                    _count("failed_then_inline")
+                    process_compile = False
+                    result = call()
+                else:
+                    from woof.kernel_aot import count_compile
+                    count_compile()  # NVRTC ran in a compile worker, for this thread's request
             else:
                 result = call()
         except BaseException as error:
@@ -556,12 +659,109 @@ def _install(plan_dir: str | Path | None, tag_text: str | None) -> bool:
                 _requested[key]["seconds"] = round(seconds, 3)
         return _copy(result)
 
+    inner = funnel
+
+    def funnel(*args, **kwargs):  # noqa: F811 - the guarded entry CuPy calls
+        try:
+            return inner(*args, **kwargs)
+        except BaseException as error:
+            _fail_fast_on_unrecoverable(error)
+            raise
+
     setattr(funnel, _MARK, True)
     funnel.__wrapped__ = original  # type: ignore[attr-defined]
     compiler._compile_using_nvrtc_no_warning = funnel
     _state["installed"] = True
     atexit.register(save)
     return True
+
+
+#: Compiler diagnostics no retry can cure: the toolchain cannot open a header it was told to include.
+_UNRECOVERABLE = ("catastrophic error",)
+FAIL_FAST_ENVIRONMENT = "WOOF_COMPILE_FAIL_FAST"
+#: Exit status of a process ended by an unrecoverable compile failure (EX_SOFTWARE).
+COMPILE_FAILURE_EXIT = 70
+_abort = os._exit
+
+
+#: What a printed warm-up failure starts with.  ``warning:`` is what the launch output shows on the
+#: terminal (woof.command_output.AdvisoryLines); woof.go_cli repeats its pre-warm child's lines.
+WARM_UP_FAILURE = "warning: the kernel warm-up could not build"
+_reported: set = set()
+
+
+def kernel_names(source: str) -> str:
+    """The first kernels a source defines, to name a unit that carries no name."""
+    names = re.findall(r"__global__\s+(?:\w+(?:\([^)]*\))?\s+){0,2}?void\s+(\w+)", source)
+    return ", ".join(names[:3]) + (", ..." if len(names) > 3 else "") if names else "a generated kernel"
+
+
+def report_warm_up_failure(name: str, error: BaseException, *, compiling: bool = False) -> None:
+    """Print, once per failure, which kernel a warm-up could not build and why.
+
+    A warm-up compiles beside the input read and never ends the run: the run
+    may not launch that kernel, and one it launches is compiled again, where a
+    failure stops it.  Unprinted, that stop was the first anyone heard of it.
+    Anything but a compile failure (an absent table, a refused setting) is the
+    run's to report and prints nothing; ``compiling`` says ``error`` came from
+    a compile request, whatever its type.  Never raises.
+    """
+    # A pool that died, or was closed with the job still waiting, says nothing about the kernel.
+    if isinstance(error, (concurrent.futures.BrokenExecutor, concurrent.futures.CancelledError)) \
+            or "cannot schedule new futures" in str(error) or not (compiling or _is_compile_failure(error)):
+        return
+    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+    # A loader that asks again for a refused compile is one failure: same words but the scratch file's name.
+    said = re.sub(r"/\S*/", "", " ".join(lines))
+    with _lock:
+        # Two compile requests of one name (a unit's other defines) that fail differently are two failures.
+        if (name, said) in _reported or (not compiling and (name in _reported or said in _reported)):
+            return
+        _reported.update((name, (name, said), said) if compiling else (name, (name, said)))
+    try:
+        sys.stderr.write(f"{WARM_UP_FAILURE} {name}: {type(error).__name__}: {' | '.join(lines[:3])[:600]}. "
+                         "The run builds it again if it needs it, and stops if that fails too.\n")
+        sys.stderr.flush()
+    except Exception:  # noqa: BLE001 - stderr closed, absent, or a log that refuses the line
+        pass
+
+
+def _is_compile_failure(error: BaseException) -> bool:
+    return "[woof.backend.metal]" in str(error) or any(
+        any(word in kind.__name__ for word in ("Compile", "NVRTC", "Translation")) for kind in type(error).__mro__)
+
+
+def _fail_fast_on_unrecoverable(error: BaseException) -> None:
+    """End the process, non-zero, on a compile failure that cannot be cured.
+
+    THE BREAKAGE (AWS ensemble member, 2026-12): NVRTC refused
+    ``cupy/complex.cuh`` ("catastrophic error: cannot open source file") on a
+    run's own request, the exception surfaced on a thread that nothing joins,
+    and ``woof go`` sat idle for 21 h, a member lost and its spot instance
+    billed.  A missing header is the host's, not the run's, and every later
+    request fails the same way, so the process says what failed and exits
+    instead of waiting for a result that never comes.  A pool thread's
+    warm-up is not the run's own request (the run compiles it again inline,
+    the funnel's ``failed_then_inline``), so only a requesting thread
+    ends the run.  ``WOOF_COMPILE_FAIL_FAST=0`` restores the plain raise.
+    """
+    if os.environ.get(FAIL_FAST_ENVIRONMENT, "1").lower() in ("0", "off", "false", "no"):
+        return
+    if not isinstance(error, Exception) or POOL_PREFIX in threading.current_thread().name:
+        return
+    text = str(error)
+    if not any(marker in text for marker in _UNRECOVERABLE):
+        return
+    try:
+        sys.stderr.write(
+            "woof: GPU kernel compile failed and cannot be retried; ending the run "
+            f"(exit {COMPILE_FAILURE_EXIT}) rather than waiting on it.\n"
+            "woof: the compiler could not open a header; check that the CuPy install "
+            "under this interpreter is complete (cupy/_core/include) and was not "
+            "replaced while the run was live.\n" + text[:2000] + "\n")
+        sys.stderr.flush()
+    finally:
+        _abort(COMPILE_FAILURE_EXIT)
 
 
 def _read(path: Path) -> list[dict[str, Any]]:
@@ -609,26 +809,11 @@ def _warm_images():
         return images
 
 
-#: Peak resident memory of one spawn compile worker, measured: 0.96-1.02 GB
-#: for each of four workers compiling a cold 9 km WOOF Regional kernel set
-#: on an RTX A6000 host (2026-11-09).
-COMPILE_WORKER_BYTES = 1 << 30
-#: The share of the host's available memory the compile pool may plan on;
-#: the forecast beside it is still growing while the pool compiles.
-COMPILE_MEMORY_SHARE = 0.5
-
-
 def _memory_workers() -> int | None:
-    """Compile workers the host's available memory holds, or None (unknown)."""
-    from woof.ingest.preparation_workers import host_available_bytes
-
-    try:
-        available = host_available_bytes()
-    except Exception:
-        return None
-    if not available:
-        return None
-    return max(1, int(available * COMPILE_MEMORY_SHARE) // COMPILE_WORKER_BYTES)
+    """Compile workers the compiles' host-memory budget holds, or None (unknown).  Each is counted at the least a worker
+    takes; a kernel that takes more is held back by the pool's gate (:mod:`woof.compile_memory`)."""
+    budget = compile_memory.budget_mib()
+    return None if budget is None else max(1, budget // compile_memory.WORKER_MIB)
 
 
 def _workers() -> int:
@@ -639,11 +824,11 @@ def _workers() -> int:
     threads and 256 spawn compiler processes for a cold kernel cache, and
     the first native parent step of a WOOF Regional case took 426.9 s.
 
-    The default is also capped by available memory (:data:`COMPILE_WORKER_BYTES`
-    per worker within :data:`COMPILE_MEMORY_SHARE` of it): 32 spawn workers on
+    The default is also capped by available memory (``compile_memory.WORKER_MIB``
+    per worker within the compiles' memory budget): 32 spawn workers on
     a 32-core host peaked at 13-15 GB host RSS for one cold compile
-    (2026-11-08 benchmark).  ``WOOF_KERNEL_PLAN_WORKERS`` overrides the memory
-    cap; the CPU budget still bounds it.
+    (jacobbieker/woof#239).  ``WOOF_KERNEL_PLAN_WORKERS`` sets the count
+    instead, within the CPU budget; the large kernels still take turns.
     """
     from woof.ingest.preparation_workers import cpu_budget
 
@@ -661,17 +846,20 @@ def _workers() -> int:
 class _ProcessCompileFuture(concurrent.futures.Future):
     """The shared hex compiler proxy: cancellation must reach the real job."""
 
-    def __init__(self, pending, record, *, request_sha256=None, arch=None):
+    def __init__(self, pending, record, *, request_sha256=None, arch=None, key=None, source=""):
         super().__init__()
+        self.source = source
         self.pending = pending
         self.record = record
         self.request_sha256 = request_sha256
         self.arch = arch
+        self.key = key
 
     def cancel(self):
         return self.pending.cancel() and super().cancel()
 
     def completed(self, pending):
+        source, self.source = self.source, ""   # the finished job stays in the table; its text need not
         if pending.cancelled():
             super().cancel()
             return
@@ -682,6 +870,7 @@ class _ProcessCompileFuture(concurrent.futures.Future):
                 self.record["pool_failed"] += 1
                 self.record["last_done"] = time.monotonic()
             self.set_exception(error)
+            report_warm_up_failure(kernel_names(source), error, compiling=True)
             return
         with _lock:
             record = self.record
@@ -702,6 +891,8 @@ class _ProcessCompileFuture(concurrent.futures.Future):
                     "cpu_seconds": timing["cpu_seconds"]})
             worker["entries"] += 1
             worker["cpu_seconds"] = round(worker["cpu_seconds"] + timing["cpu_seconds"], 6)
+            if self.key is not None:
+                _compiled_ahead(self.key, "replay_compiles")
         self.set_result(result)
 
 
@@ -736,13 +927,21 @@ def _retain_subnormals(source, options):
     return retain(source, options) if isinstance(source, str) else tuple(options)
 
 
+def _relocated(source, options):
+    """A recorded request's options with include paths that do not exist here rebased."""
+    from woof.kernel_aot import relocate_include_options
+    return relocate_include_options(source, options)
+
+
 def _submit_compile(arguments, arch, record, *, key=None):
     """Submit identical final options to the isolated compiler processes."""
     from woof.kernel_aot import effective_options
     from woof.kernel_compile_worker import compile_request
 
+    from woof.kernel_aot import relocate_include_options
     arguments = dict(arguments, options=list(_retain_subnormals(
-        arguments["source"], effective_options(arguments["options"]))))
+        arguments["source"], relocate_include_options(
+            arguments["source"], effective_options(arguments["options"])))))
     with _lock:
         if key is not None and key in _flight:
             return _flight[key]
@@ -752,7 +951,7 @@ def _submit_compile(arguments, arch, record, *, key=None):
         future = _ProcessCompileFuture(
             pending, record,
             request_sha256=(_key(arguments) if "compile_intervals" in record else None),
-            arch=str(arch))
+            arch=str(arch), key=key, source=arguments["source"])
         if key is not None:
             _flight[key] = future
     # A completed job invokes callbacks immediately. Publish its proxy first,
@@ -856,23 +1055,27 @@ def start(device_id: int | None = None) -> dict[str, Any] | None:
     original = _state["original"]
     rows.sort(key=lambda row: -(row.get("seconds") or 0.0))
 
-    def compile_row(arguments: dict[str, Any]):
+    def compile_row(arguments: dict[str, Any], key: str | None = None):
         _use(device)
         started = time.perf_counter()
         try:
-            result = original(arguments["source"], tuple(arguments["options"]),
+            result = original(arguments["source"],
+                              _relocated(arguments["source"], arguments["options"]),
                               arch if arguments["arch"] == "device" else arguments["arch"],
                               arguments["filename"], arguments["name_expressions"], None,
                               arguments["cache_in_memory"], None, arguments["method"])
-        except BaseException:
+        except BaseException as error:
             with _lock:
                 record["pool_failed"] += 1
                 record["last_done"] = time.monotonic()
+            report_warm_up_failure(kernel_names(arguments["source"]), error, compiling=True)
             raise
         with _lock:
             record["pool_compiled"] += 1
             record["pool_seconds"] = round(record["pool_seconds"] + time.perf_counter() - started, 3)
             record["last_done"] = time.monotonic()
+            if key is not None:
+                _compiled_ahead(key, "replay_compiles")
         return result
 
     pool = concurrent.futures.ThreadPoolExecutor(workers, thread_name_prefix=POOL_PREFIX)
@@ -881,6 +1084,9 @@ def start(device_id: int | None = None) -> dict[str, Any] | None:
     if identity is not None:
         cpu_pool = compiler_pool(workers)
         _state["compiler_pool"] = cpu_pool
+        gate = getattr(cpu_pool, "compile_gate", None)
+        if gate is not None:
+            record["pool_memory_mib"] = gate.budget
         _state["worker_identity"] = identity
         record.update(compiler_executor="process", pool_cpu_seconds=0.0, pool_processes=[])
         if os.environ.get("WOOF_KERNEL_PLAN_TRACE") == "1":
@@ -901,7 +1107,7 @@ def start(device_id: int | None = None) -> dict[str, Any] | None:
         else:
             with _lock:
                 if row["sha256"] not in _flight:
-                    _flight[row["sha256"]] = pool.submit(compile_row, arguments)
+                    _flight[row["sha256"]] = pool.submit(compile_row, arguments, row["sha256"])
     return record
 
 
@@ -979,7 +1185,9 @@ def ahead(call, *args: Any, **kwargs: Any) -> str:
         call(*args, **kwargs)
     except _Captured as request:
         captured = request
-    except Exception:
+    except Exception as error:
+        report_warm_up_failure(" ".join([getattr(call, "__name__", "a kernel"),
+                                         *[a for a in args if isinstance(a, str)]]), error)
         return "failed"
     finally:
         _capture.on = previous
@@ -1022,7 +1230,8 @@ def ahead(call, *args: Any, **kwargs: Any) -> str:
         if _state.get("compiler_pool") is not None and arguments.get("method") is None:
             result = _submit_and_wait(arguments, target, record)
         else:
-            result = _state["original"](arguments["source"], tuple(arguments["options"]),
+            result = _state["original"](arguments["source"],
+                                        _relocated(arguments["source"], arguments["options"]),
                                         target, arguments["filename"], arguments["name_expressions"], None,
                                         arguments["cache_in_memory"], None, arguments["method"])
     except BaseException as error:
@@ -1032,7 +1241,10 @@ def ahead(call, *args: Any, **kwargs: Any) -> str:
             if record is not None:
                 record["static_failed"] = record.get("static_failed", 0) + 1
         owner.set_exception(error)
+        report_warm_up_failure(kernel_names(arguments["source"]), error, compiling=True)
         return "failed"
+    with _lock:
+        _compiled_ahead(key, "static_compiles")   # before the result: a run's request joining it is credited
     owner.set_result(result)
     if images is not None:
         images.put(arguments, result)
@@ -1079,8 +1291,9 @@ def _spawner_loop(jobs: queue.SimpleQueue) -> None:
                 done.set_exception(error)
 
 
-def _on_spawner(job):
-    """``job()`` on this process's spawner thread, which ends only when the process ends."""
+def _on_spawner(job, wait=True):
+    """``job()`` on this process's spawner thread, which ends only when the process ends.  ``wait`` False posts it and
+    returns None."""
     with _spawner_lock:
         thread = _spawner["thread"]
         if _spawner["pid"] != os.getpid() or thread is None or not thread.is_alive():
@@ -1094,7 +1307,7 @@ def _on_spawner(job):
         return job()
     done: concurrent.futures.Future = concurrent.futures.Future()
     jobs.put((job, done))
-    return done.result()
+    return done.result() if wait else None
 
 
 def compiler_pool(workers: int) -> concurrent.futures.ProcessPoolExecutor:
@@ -1112,27 +1325,35 @@ def compiler_pool(workers: int) -> concurrent.futures.ProcessPoolExecutor:
     a worker lazily inside ``submit()`` on whichever thread submits (the funnel and :func:`ahead`
     submit from any thread).  So this pool's ``submit`` (``map`` goes through it) runs on one
     spawner thread that lives as long as the process.  The exit drop is registered here too.
+
+    A request starts once its measured size fits the compiles' host-memory budget, and a large one gets a process of its
+    own, opened and dropped like the pool's (:func:`woof.compile_memory.gate_pool`).
     """
     import multiprocessing
     from woof.kernel_compile_worker import bind_to_parent
 
-    pool = concurrent.futures.ProcessPoolExecutor(
-        int(workers), mp_context=multiprocessing.get_context("spawn"),
-        initializer=bind_to_parent, initargs=(os.getpid(),))
-    direct = pool.submit
+    def opened(width):
+        return concurrent.futures.ProcessPoolExecutor(
+            int(width), mp_context=multiprocessing.get_context("spawn"),
+            initializer=bind_to_parent, initargs=(os.getpid(),))
 
-    def submit(fn, /, *args, **kwargs):
-        return _on_spawner(functools.partial(direct, fn, *args, **kwargs))
-
-    pool.submit = submit
+    pool = opened(workers)
+    compile_memory.gate_pool(pool, workers, functools.partial(_on_spawner, wait=False), opened)
     register = getattr(threading, "_register_atexit", None)
     if register is not None:
         # Registered after concurrent.futures' own exit hook, so it runs first.
         # The dict and the result queue, not the attributes: shutdown() sets the
         # attributes to None while the manager thread keeps the objects.
-        register(functools.partial(_drop_at_exit, pool, getattr(pool, "_processes", None),
+        register(functools.partial(_drop_all_at_exit, pool, getattr(pool, "_processes", None),
                                    getattr(pool, "_result_queue", None)))
     return pool
+
+
+def _drop_all_at_exit(cpu_pool, processes=None, result_queue=None) -> None:
+    """:func:`_drop_at_exit` for the pool, then for each pool it opened beside itself."""
+    _drop_at_exit(cpu_pool, processes, result_queue)
+    for own in list((getattr(cpu_pool, "compile_apart", None) or {}).values()):
+        _drop_at_exit(*own)
 
 
 def _drop_at_exit(cpu_pool, processes=None, result_queue=None) -> None:

@@ -108,18 +108,24 @@ def _launch_tiles_facade(kernel, arrays, scalars, options, *, tile):
     Off CUDA (Metal, host) there is no ``cuLaunchKernel`` to hand the Rust
     scheduler, so the same tiles go through the kernel object in stream order:
     the same metadata checks (gpuwm_cu99_launch_tiles), the same 256-thread
-    blocks, the same column offset as the 42nd argument.
+    blocks, the same column offset as the 42nd argument.  With a per-column
+    dx (``cumulus_cell_dx``) the second scalar is that array: the Rust ABI
+    carries numbers there, so those launches take this loop on CUDA too.
     """
     import numpy as np
+    from woof.core.cumulus_cell_dx import is_column
+    dt, dx, cudt = scalars
+    numbers = (dt, 1.0 if is_column(dx) else dx, cudt)
     adaptive, stepcu, warm, qi, qs, qr, edrates, nz, ny, nx = (int(x) for x in options)
     if (tile <= 0 or nz < 1 or ny < 1 or nx < 1 or stepcu < 1
             or any(x not in (0, 1) for x in (adaptive, warm, qi, qs, qr, edrates))
-            or not all(np.isfinite(scalars)) or scalars[0] <= 0.0 or scalars[1] <= 0.0):
+            or not all(np.isfinite(numbers)) or numbers[0] <= 0.0 or numbers[1] <= 0.0):
         raise ValueError("CU99 launch rejected metadata (-2) before submission")
     columns = ny * nx
     if tile < columns and tile % 256 != 0:
         raise ValueError("CU99 launch rejected metadata (-4) before submission")
-    fixed = (*arrays, *(np.float32(s) for s in scalars), *(np.int32(o) for o in options))
+    fixed = (*arrays, np.float32(dt), dx if is_column(dx) else np.float32(dx),
+             np.float32(cudt), *(np.int32(o) for o in options))
     col0 = 0
     while col0 < columns:
         span = min(tile, columns - col0)
@@ -131,7 +137,8 @@ def launch_tiles(kernel, arrays, scalars, options, *, tile, stream):
     if len(arrays) != 28 or len(scalars) != 3 or len(options) != 10:
         raise ValueError("CU99 launch argument layout changed; update both sides of the Rust ABI")
     from woof import backend
-    if backend.active() != "cuda":
+    from woof.core.cumulus_cell_dx import is_column
+    if backend.active() != "cuda" or is_column(scalars[1]):
         _launch_tiles_facade(kernel, arrays, scalars, options, tile=int(tile))
         return
     lib = load()
@@ -142,7 +149,8 @@ def launch_tiles(kernel, arrays, scalars, options, *, tile, stream):
         ctypes.cast(_cuda_driver().cuLaunchKernel, ctypes.c_void_p), int(function.ptr),
         int(stream.ptr), ctypes.byref(args), int(tile))
     if result > 0:
-        from cupy.cuda.driver import CUDADriverError
+        # cupy.cuda.driver is an attribute of cupy.cuda, not an importable module; the error class lives here.
+        from cupy_backends.cuda.api.driver import CUDADriverError
         raise CUDADriverError(result)
     if result < 0:
         raise ValueError(f"CU99 Rust launch rejected metadata ({result}) before submission")

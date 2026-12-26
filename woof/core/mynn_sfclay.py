@@ -23,6 +23,7 @@ from woof.core.mynn_surface import (
     _INPUT_NAMES as MYNN_SURFACE_INPUTS,
     mynn_sfclay_variant_form,
 )
+from woof.core.cumulus_cell_dx import dx_argument, is_column
 from woof.core.state import DTYPE
 
 
@@ -185,7 +186,7 @@ def seed_mynn_surface_first_step(
 def _validate_options(
     dx: float, itimestep: int, isfflx: int, isftcflx: int
 ) -> None:
-    if not np.isfinite(dx) or dx <= 0.0:
+    if not is_column(dx) and (not np.isfinite(dx) or dx <= 0.0):
         raise ValueError("dx must be positive and finite")
     if isinstance(itimestep, bool) or not isinstance(itimestep, int) \
             or itimestep < 1:
@@ -229,6 +230,48 @@ def _allocate_result(shape) -> MynnSurfaceResult:
     })
 
 
+#: kernels/mynn_surface.cu's four psi tables (MYNN_PSI_ROWS entries each).
+_PSI_TABLE_SIZE = 4 * 1001
+
+#: One device table per compiled module, keyed by what selects the module:
+#: device, SPP or deterministic unit, integer defines (shape constants
+#: included), compiler options and exact mode.  The CUDA driver loader
+#: returns a fresh function object per lookup, so functions cannot key it.
+_PSI_TABLES: dict = {}
+
+
+def mynn_psi_table(defines=(), *, shape=(), stochastic=False) -> cp.ndarray:
+    """WRF's psi_init tables, filled by the column kernel's own module.
+
+    ``mynn_psi_table`` evaluates the full psi forms with the same code and
+    the same zolf words the on-demand lookup used, so every entry is the word
+    that lookup computed; the column kernel now reads two entries instead of
+    evaluating two full forms per lookup.  ``shape`` is the column kernel's
+    launch shape when it was shape-specialized.
+    """
+    from woof import wrf_exact
+    from woof.core.kernels import module_options
+    defines = tuple(defines)
+    if shape and not stochastic:
+        from woof.core.kernel_shape import shape_defines
+        defines += shape_defines("mynn_surface", "mynn_surface_column", tuple(shape))
+    key = (cp.cuda.runtime.getDevice(), bool(stochastic), defines,
+           tuple(module_options("mynn_surface")), bool(wrf_exact.ENABLED))
+    table = _PSI_TABLES.get(key)
+    if table is None:
+        if stochastic:
+            from woof.core.spp_kernel_sources import load_spp_module
+            function = load_spp_module(
+                "mynn_surface", defines=defines).get_function("mynn_psi_table")
+        else:
+            from woof.core.kernels import get_kernel_int_defines
+            function = get_kernel_int_defines("mynn_surface", "mynn_psi_table", defines)
+        table = cp.empty(_PSI_TABLE_SIZE, dtype=DTYPE)
+        function(((_PSI_TABLE_SIZE + _TPB - 1) // _TPB,), (_TPB,), (table,))
+        _PSI_TABLES[key] = table
+    return table
+
+
 def launch_mynn_surface_layer(
     inputs: Mapping[str, cp.ndarray],
     mol: cp.ndarray,
@@ -245,6 +288,7 @@ def launch_mynn_surface_layer(
     ocean_z0=None,
     psih_zolzt: bool = False,
     q2_land_cap: bool = False,
+    anisotropic: bool = False,
 ) -> None:
     """Launch the MYNN surface kernel into preallocated outputs.
 
@@ -254,6 +298,9 @@ def launch_mynn_surface_layer(
     unit this function compiled before the key existed.  ``q2_land_cap``
     (RunConfig.mynn_sfclay_q2_land_cap, FQ10) caps Q2 at 1.05*qv over land
     only, as the surface driver does, where WRF's MYNN caps every point.
+    ``anisotropic`` (``pbl3d_opt = 1``) compiles the same unit with
+    ``MYNN_SFCLAY_ANISO``: stability functions whose slopes follow the
+    turbulence's anisotropy over stable land (woof.core.pbl3d).
     """
     _validate_options(dx, itimestep, isfflx, isftcflx)
     variant = mynn_sfclay_variant_form(variant)
@@ -274,6 +321,8 @@ def launch_mynn_surface_layer(
             )
     ocean_args = ()
     defines = mynn_surface_defines(variant, psih_zolzt, q2_land_cap)
+    if anisotropic:
+        defines += (("MYNN_SFCLAY_ANISO", 1),)
     if ocean_z0 is not None:
         if ocean_z0.shape != shape or ocean_z0.dtype != DTYPE or not ocean_z0.flags.c_contiguous:
             raise ValueError("wave roughness requires contiguous FP32 on the surface grid")
@@ -282,6 +331,8 @@ def launch_mynn_surface_layer(
         if stochastic:defines += (("OCEAN_SPP_SURFACE", 1),)
     n = int(np.prod(shape))
     blocks = (n + _TPB - 1) // _TPB
+    dx_arg, cell_dx = dx_argument(dx, n, "PHYSICS_CELL_DX")
+    defines += cell_dx
     if stochastic:
         if (not isinstance(pattern_spp_pbl, cp.ndarray)
                 or pattern_spp_pbl.shape != shape
@@ -298,13 +349,17 @@ def launch_mynn_surface_layer(
     elif ocean_z0 is not None:
         from woof.core.kernels import get_kernel_int_defines
         kernel = get_kernel_int_defines("mynn_surface", "mynn_surface_column", defines, (1, 1, n))
+    elif anisotropic or cell_dx:
+        from woof.core.kernels import get_kernel_int_defines
+        kernel = get_kernel_int_defines("mynn_surface", "mynn_surface_column", defines, (1, 1, n))
     else:
         kernel = mynn_surface_kernel(variant, (1, 1, n), psih_zolzt, q2_land_cap)
+    table = mynn_psi_table(defines, shape=(1, 1, n), stochastic=stochastic)
     kernel(
         (blocks,),
         (_TPB,),
-        arrays + ocean_args + (
-            DTYPE(dx), np.int32(itimestep), np.int32(isfflx),
+        arrays + ocean_args + (table,) + (
+            dx_arg, np.int32(itimestep), np.int32(isfflx),
             np.int32(isftcflx), np.int32(n),
         ) + ((pattern_spp_pbl,) if stochastic else ()),
     )

@@ -17,7 +17,10 @@
 //! * identity checks: a header string of `key=value;` pairs
 //!   (`root_header_attribute` + `required_header_values`) and/or exact root
 //!   attributes (`required_root_attributes`);
-//! * an optional quality index kept beside the field.
+//! * an optional quality index kept beside the field;
+//! * optionally, where the archive publishes the files (`archive` plus a
+//!   `strftime` `object_template` per `object_seconds` of data), so
+//!   `rw_precip fetch` can retrieve the objects a window needs.
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::Path;
@@ -53,6 +56,11 @@ pub struct Product {
     /// Native half-open period bounds, one `[start, end]` pair per record.
     #[serde(default)]
     pub time_bounds_variable: Option<String>,
+    /// Seconds to add to a stated upper bound to reach the half-open period
+    /// end, for files whose bounds name the LAST INCLUDED second (the CMORPH
+    /// CDR writes `[t, t + 1799]` for a half hour).  Zero for half-open bounds.
+    #[serde(default)]
+    pub time_bounds_last_included_tick_seconds: i64,
     /// A time coordinate, one value per record, when the file has no bounds.
     #[serde(default)]
     pub time_variable: Option<String>,
@@ -83,6 +91,17 @@ pub struct Product {
     /// and, where the file states it in prose, the period definition).
     #[serde(default)]
     pub required_root_attributes: BTreeMap<String, String>,
+    /// Base URL of the public archive holding the files (fetch only).
+    #[serde(default)]
+    pub archive: Option<String>,
+    /// `strftime` path of one object below `archive`, formatted at the UTC
+    /// start of the object's span (fetch only).
+    #[serde(default)]
+    pub object_template: Option<String>,
+    /// Seconds of data one object holds; objects start on multiples of it
+    /// from the Unix epoch (fetch only).
+    #[serde(default)]
+    pub object_seconds: Option<i64>,
 }
 
 fn one_second() -> i64 {
@@ -92,7 +111,16 @@ fn one_second() -> i64 {
 /// The value layouts this decoder reads, by declared axis order.
 const AXES: [&str; 2] = ["time,lon,lat", "time,lat,lon"];
 /// The value units this decoder reads: a rate over the period, or its total.
-const UNITS: [&str; 2] = ["mm/hr", "mm"];
+const UNITS: [&str; 3] = ["mm/hr", "mm/day", "mm"];
+
+/// Seconds in the time unit of a declared rate, or None for a period total.
+fn rate_seconds(units: &str) -> Option<f64> {
+    match units {
+        "mm/hr" => Some(3600.0),
+        "mm/day" => Some(86_400.0),
+        _ => None,
+    }
+}
 
 pub fn product(name: &str) -> Result<Product> {
     #[derive(Deserialize)]
@@ -283,12 +311,17 @@ fn read_periods(file: &Hdf5File, definition: &Product) -> Result<Vec<(DateTime<U
                 ));
             }
             let bounds = unpacked(&dataset, false)?;
+            let tick = definition.time_bounds_last_included_tick_seconds;
+            if !(0..=60).contains(&tick) {
+                return Err(err("precipitation last-included tick must lie in 0..=60 seconds"));
+            }
             bounds
                 .chunks(2)
                 .map(|pair| {
+                    let last = offset(origin, pair[1], unit, "end offset")?;
                     Ok((
                         offset(origin, pair[0], unit, "start offset")?,
-                        offset(origin, pair[1], unit, "end offset")?,
+                        offset(last, tick as f64, 1, "end offset")?,
                     ))
                 })
                 .collect::<Result<Vec<_>>>()?
@@ -530,7 +563,8 @@ pub fn decode(
     let mut retained_quality = Vec::new();
     let mut quality_valid = Vec::new();
     let hours = definition.accumulation_seconds as f64 / 3600.0;
-    let per_period = if definition.value_units == "mm/hr" { hours } else { 1.0 };
+    let per_period = rate_seconds(&definition.value_units)
+        .map_or(1.0, |unit| definition.accumulation_seconds as f64 / unit);
     let record_base = record * nx * ny;
     for &j in &rows {
         for &i in &columns {
@@ -639,6 +673,115 @@ pub fn decode(
     Ok(written)
 }
 
+/// One archive object a window needs, and the period ends it serves.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ObjectPlan {
+    pub name: String,
+    pub url: String,
+    pub object_start: String,
+    pub period_ends: Vec<String>,
+}
+
+/// The archive objects holding every period of `(start, end]`, in time order.
+///
+/// The window must be a whole number of periods, and the periods must start
+/// on multiples of the period length from the Unix epoch (the 00/30-minute,
+/// whole-hour and 00Z-day periods the published rows declare): a window the
+/// archive cannot serve exactly is refused rather than rounded.
+pub fn plan_objects(
+    definition: &Product,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    archive_override: Option<&str>,
+) -> Result<Vec<ObjectPlan>> {
+    let (Some(archive), Some(template), Some(object_seconds)) = (
+        archive_override.or(definition.archive.as_deref()),
+        definition.object_template.as_deref(),
+        definition.object_seconds,
+    ) else {
+        return Err(err(format!(
+            "product {} declares no archive layout; fetch its files yourself and use decode-hdf",
+            definition.name
+        )));
+    };
+    if template.starts_with('/') || template.split('/').any(|part| part == ".." || part.is_empty()) {
+        return Err(err("object template must be a relative path without '..' components"));
+    }
+    let period = definition.accumulation_seconds;
+    if period <= 0 || object_seconds <= 0 || object_seconds % period != 0 {
+        return Err(err("an object must hold a whole number of periods"));
+    }
+    let span = (end - start).num_seconds();
+    if span <= 0 || span % period != 0 || start.timestamp().rem_euclid(period) != 0 {
+        return Err(err(format!(
+            "window {} .. {} is not a whole number of {period}-second periods on the archive's \
+             period boundaries",
+            seam_time(start),
+            seam_time(end)
+        )));
+    }
+    let mut plans: Vec<ObjectPlan> = Vec::new();
+    let mut period_start = start;
+    while period_start < end {
+        let period_end = period_start + Duration::seconds(period);
+        let first = period_start.timestamp().div_euclid(object_seconds) * object_seconds;
+        let object_start = DateTime::<Utc>::from_timestamp(first, 0)
+            .ok_or_else(|| err("object start overflows"))?;
+        let name = object_start.format(template).to_string();
+        match plans.last_mut() {
+            Some(last) if last.name == name => last.period_ends.push(seam_time(period_end)),
+            _ => plans.push(ObjectPlan {
+                url: format!("{}/{}", archive.trim_end_matches('/'), name),
+                name,
+                object_start: seam_time(object_start),
+                period_ends: vec![seam_time(period_end)],
+            }),
+        }
+        period_start = period_end;
+    }
+    Ok(plans)
+}
+
+/// Retrieve (or reuse from `cache_dir`) every object `plan_objects` names.
+pub fn fetch(
+    definition: &Product,
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    cache_dir: &Path,
+    archive_override: Option<&str>,
+) -> Result<serde_json::Value> {
+    let plans = plan_objects(definition, start, end, archive_override)?;
+    let agent = crate::net::agent();
+    let mut files = Vec::new();
+    let mut cache_hits = 0usize;
+    for plan in plans {
+        let target = cache_dir.join(&plan.name);
+        let hit = target.is_file();
+        let bytes = if hit {
+            cache_hits += 1;
+            std::fs::read(&target)?
+        } else {
+            let bytes = crate::net::get_bytes(&agent, &plan.url, &definition.name)?;
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let temporary = target.with_extension(format!("tmp{}", std::process::id()));
+            std::fs::write(&temporary, &bytes)?;
+            std::fs::rename(&temporary, &target).inspect_err(|_| {
+                let _ = std::fs::remove_file(&temporary);
+            })?;
+            bytes
+        };
+        files.push(serde_json::json!({"name":plan.name,"url":plan.url,"object_start":plan.object_start,
+            "period_ends":plan.period_ends,"path":target.to_string_lossy(),"bytes":bytes.len(),
+            "sha256":hex_sha256(&bytes),"cache_hit":hit}));
+    }
+    Ok(serde_json::json!({"schema":"gpuwm-obs.precipitation-fetch.v1","status":"READY",
+        "product":definition.name,"source":definition.source,"start":seam_time(start),"end":seam_time(end),
+        "accumulation_seconds":definition.accumulation_seconds,"cache_dir":cache_dir.to_string_lossy(),
+        "cache_hits":cache_hits,"files":files}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,6 +818,75 @@ mod tests {
         assert_eq!(stamp.to_rfc3339(), "2025-01-01T00:00:00+00:00");
         let end = offset(stamp, product.period_end_offset_seconds as f64, 1, "end").unwrap();
         assert_eq!(end.to_rfc3339(), "2025-01-01T12:00:00+00:00");
+    }
+
+    #[test]
+    fn cmorph_rows_declare_inclusive_bounds_rates_and_archive_layout() {
+        for (name, units, seconds) in [
+            ("cmorph-cdr-v1-8km-30min", "mm/hr", 1800),
+            ("cmorph-cdr-v1-0.25deg-hourly", "mm/hr", 3600),
+            ("cmorph-cdr-v1-0.25deg-daily", "mm/day", 86_400),
+        ] {
+            let row = product(name).unwrap();
+            assert_eq!(row.value_units, units);
+            assert_eq!(row.accumulation_seconds, seconds);
+            assert_eq!(row.value_axes, "time,lat,lon");
+            assert_eq!(row.time_bounds_last_included_tick_seconds, 1);
+            assert_eq!(row.required_root_attributes["product_version"], "Version 1.0");
+            assert!(row.archive.as_deref().unwrap().starts_with("https://noaa-cdr-precip-cmorph-pds"));
+        }
+        // A rate integrates over its own unit: 2 mm/day over one day is 2 mm,
+        // 2 mm/hr over half an hour is 1 mm; a total is taken as stated.
+        assert_eq!(rate_seconds("mm/day"), Some(86_400.0));
+        assert_eq!(rate_seconds("mm/hr"), Some(3600.0));
+        assert_eq!(rate_seconds("mm"), None);
+    }
+
+    #[test]
+    fn half_hour_objects_hold_two_periods_and_are_named_at_their_hour() {
+        let row = product("cmorph-cdr-v1-8km-30min").unwrap();
+        let plans = plan_objects(
+            &row,
+            instant("2026-02-09T11:30:00Z").unwrap(),
+            instant("2026-02-09T13:00:00Z").unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(plans.len(), 2);
+        assert_eq!(plans[0].name, "data/30min/8km/2026/02/09/CMORPH_V1.0_ADJ_8km-30min_2026020911.nc");
+        assert_eq!(plans[0].period_ends.len(), 1);
+        assert_eq!(plans[1].period_ends.len(), 2);
+        assert_eq!(
+            plans[1].url,
+            "https://noaa-cdr-precip-cmorph-pds.s3.amazonaws.com/data/30min/8km/2026/02/09/\
+             CMORPH_V1.0_ADJ_8km-30min_2026020912.nc"
+        );
+        let daily = product("cmorph-cdr-v1-0.25deg-daily").unwrap();
+        let days = plan_objects(
+            &daily,
+            instant("2025-12-31T00:00:00Z").unwrap(),
+            instant("2026-01-02T00:00:00Z").unwrap(),
+            Some("http://mirror.invalid/"),
+        )
+        .unwrap();
+        assert_eq!(
+            days.iter().map(|p| p.url.as_str()).collect::<Vec<_>>(),
+            [
+                "http://mirror.invalid/data/daily/0.25deg/2025/12/CMORPH_V1.0_ADJ_0.25deg-DLY_00Z_20251231.nc",
+                "http://mirror.invalid/data/daily/0.25deg/2026/01/CMORPH_V1.0_ADJ_0.25deg-DLY_00Z_20260101.nc",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_window_off_the_archive_periods_or_a_row_without_layout_is_refused() {
+        let row = product("cmorph-cdr-v1-0.25deg-hourly").unwrap();
+        let at = |raw| instant(raw).unwrap();
+        assert!(plan_objects(&row, at("2026-02-09T11:30:00Z"), at("2026-02-09T13:30:00Z"), None).is_err());
+        assert!(plan_objects(&row, at("2026-02-09T11:00:00Z"), at("2026-02-09T11:45:00Z"), None).is_err());
+        assert!(plan_objects(&row, at("2026-02-09T12:00:00Z"), at("2026-02-09T11:00:00Z"), None).is_err());
+        let imerg = product("imerg-final-v07b").unwrap();
+        assert!(plan_objects(&imerg, at("2026-02-09T11:00:00Z"), at("2026-02-09T12:00:00Z"), None).is_err());
     }
 
     #[test]

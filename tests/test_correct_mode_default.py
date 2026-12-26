@@ -28,9 +28,9 @@ from woof import correct_mode
 from woof.config import RunConfig, validate_run_config
 
 ROOT = Path(__file__).resolve().parents[1]
-#: the fork's quirk ledger on the WRF route (woof.quirk_corrections), FQ1-FQ13, FQ16
+#: the fork's quirk ledger on the WRF route (woof.quirk_corrections), FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29
 _FQ = ("FQ1", "FQ2", "FQ3", "FQ4", "FQ5", "FQ6", "FQ7", "FQ8", "FQ9", "FQ10", "FQ11", "FQ12",
-       "FQ13", "FQ16")
+       "FQ13", "FQ16", "FQ17", "FQ18", "FQ19", "FQ20", "FQ21", "FQ22", "FQ23", "FQ28", "FQ29")
 _FQ_KEYS = ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner",
             "mynn_sfclay_psih_zolzt", "noah_smc_floor_booking",
             "thompson_rain_snow_closure", "rrtmg_lw_model_top",
@@ -40,7 +40,16 @@ _FQ_KEYS = ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner",
             "kf_capped_downdraft_rain_floor",
             "diff_metrics_seam_slope",
             "pd_adv_west_courant",
-            "eps_deng_w_factor")
+            "eps_deng_w_factor",
+            "rhs_ph_specified_x_fourth",
+            "afwa_ptype_cloud_top_intent",
+            "rrtm_lw_cold_cloud_ice",
+            "diff_6th_rate_per_second",
+            "wdm7_rain_fall_conserves_water",
+            "nest_keeps_parent_ice",
+            "bioemi_ket_added_once",
+            "noahmp_dvic_defined_start",
+            "noahmp_dvic_capacity_base_floor")
 
 # -------------------------------------------------------------- the switch --
 def test_exact_mode_authors_every_key_off():
@@ -59,7 +68,9 @@ def test_exact_mode_authors_every_key_off():
                             "mynn_fixes_v61": False,
                             "mynn_boulac_down_sign": False,
                             "pbl_boulac_down_sign": False,
-                            **dict.fromkeys(_FQ_KEYS, False)}
+                            **dict.fromkeys(_FQ_KEYS, False),
+                            "mynn_column_mass": False,
+                            "mynn_fill_heat_once": False}
     assert res.applied == ()
     assert "forced_by" not in res.receipt()
 
@@ -78,8 +89,10 @@ def test_correct_mode_sets_every_registered_key():
                             "mynn_fixes_v61": True,
                             "mynn_boulac_down_sign": True,
                             "pbl_boulac_down_sign": True,
-                            **dict.fromkeys(_FQ_KEYS, True)}
-    assert res.receipt()["applied_findings"] == ["WB1", "WB4", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ]
+                            **dict.fromkeys(_FQ_KEYS, True),
+                            "mynn_column_mass": True,
+                            "mynn_fill_heat_once": True}
+    assert res.receipt()["applied_findings"] == ["WB1", "WB4", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ, "MY2", "MY3"]
 
 
 def test_correct_skip_drops_one_correction():
@@ -96,7 +109,9 @@ def test_correct_skip_drops_one_correction():
                             "mynn_fixes_v61": True,
                             "mynn_boulac_down_sign": True,
                             "pbl_boulac_down_sign": True,
-                            **dict.fromkeys(_FQ_KEYS, True)}
+                            **dict.fromkeys(_FQ_KEYS, True),
+                            "mynn_column_mass": True,
+                            "mynn_fill_heat_once": True}
     assert res.receipt()["physics.correct_skip"] == ["WB5"]
 
 
@@ -107,7 +122,7 @@ def test_the_default_is_correct_in_a_default_process():
         pytest.skip("strict process; see the strict subprocess test")
     assert correct_mode.PHYSICS_MODE_DEFAULT == "correct"
     assert correct_mode.resolve() == correct_mode.resolve("correct")
-    assert correct_mode.resolve(None, ["WB4"]).applied == ("WB1", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ)
+    assert correct_mode.resolve(None, ["WB4"]).applied == ("WB1", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ, "MY2", "MY3")
 
 
 def test_strict_wrf_mode_forces_exact_and_records_it():
@@ -122,11 +137,14 @@ def test_strict_wrf_mode_forces_exact_and_records_it():
     # (woof/wrf_exact.py install, sealed by the assembled-legacy proofs),
     # and that hook imports cupy.cuda.compiler.  On a host without CuPy (the
     # public CI cpu job, test host A's Stage 1) the probe hands it a stand-in
-    # compiler whose two hooked entry points are never called: this test
+    # compiler whose two hooked entry points are never called (not under a facade backend, WOOF_BACKEND=host
+    # or mlx, whose own `cupy` the stand-in would shadow): this test
     # reads the mode resolution only, and no kernel is compiled.
     stub = (
         "import importlib.util, sys, types\n"
-        "if importlib.util.find_spec('cupy') is None:\n"
+        "import os\n"
+        "if (importlib.util.find_spec('cupy') is None\n"
+        "        and os.environ.get('WOOF_BACKEND', 'auto') not in ('host', 'mlx')):\n"
         "    class _Program:\n"
         "        def compile(self, options=(), log_stream=None):\n"
         "            raise RuntimeError('no CuPy on this host')\n"
@@ -219,7 +237,7 @@ def test_wb5_spans_wsm6_and_wdm6_and_a_one_key_arm_reads_as_itself():
                     **{**correct_mode.resolve("correct").settings,
                        "wsm6_conservative_surface": False})
     receipt = correct_mode.resolution_of(arm).receipt()
-    assert receipt["applied_findings"] == ["WB1", "WB4", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ]
+    assert receipt["applied_findings"] == ["WB1", "WB4", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ, "MY2", "MY3"]
     assert receipt["keys"] == {"thompson_cloud_surface_booking": True,
                                "ntiedtke_dry_mass_coupling": True,
                                "wdm6_conservative_surface": True,
@@ -231,7 +249,9 @@ def test_wb5_spans_wsm6_and_wdm6_and_a_one_key_arm_reads_as_itself():
                             "mynn_fixes_v61": True,
                             "mynn_boulac_down_sign": True,
                             "pbl_boulac_down_sign": True,
-                            **dict.fromkeys(_FQ_KEYS, True)}
+                            **dict.fromkeys(_FQ_KEYS, True),
+                            "mynn_column_mass": True,
+                            "mynn_fill_heat_once": True}
 
 
 def test_run_receipt_names_each_domains_mode():
@@ -458,7 +478,15 @@ def test_every_carrier_scheme_is_a_shipped_scheme():
                # FQ13: advect_scalar_pd's moisture transport
                "moist_adv_opt": {1},
                # FQ16: Deng's shallow cumulus, under WRF-Solar EPS
-               "shcu_physics": {5}}
+               "shcu_physics": {5},
+               # FQ17: rhs_ph's sixth-order branch
+               "h_sca_adv_order": {5, 6},
+               # FQ18: AFWA's precipitation type
+               "afwa_ptype_opt": {1},
+               # FQ20: the sixth-order filter
+               "diff_6th_opt": {1, 2},
+               # FQ23: WRF-Chem's simple Guenther biogenics
+               "bio_emiss_opt": {1}}
     for c in correct_mode.CORRECTIONS:
         assert c.carriers, c.finding
         for selector, schemes in c.carriers:
@@ -580,9 +608,10 @@ def test_my1_a_default_mynn_run_limits_dew_instead_of_deleting_it():
     default = RunConfig(**_MYNN)
     assert default.mynn_fixes_v61 is True
     assert pbl_fixes_active(default) and sfclay_fixes_active(default)
-    # MY1 and ML1 (the BouLac length sign) both apply on a default MYNN run.
-    # (FQ3 and FQ10, the fork's MYNN surface-layer corrections, follow them.)
-    assert correct_mode.in_effect(default)["findings"][-4:] == ["MY1", "ML1", "FQ3", "FQ10"]
+    # MY1, ML1 (the BouLac length sign), the fork's MYNN surface-layer
+    # corrections FQ3 and FQ10, then MY3 (the repair's fill heat) apply on a
+    # default MYNN run.  MY2 is carried by the other three generations only.
+    assert correct_mode.in_effect(default)["findings"][-5:] == ["MY1", "ML1", "FQ3", "FQ10", "MY3"]
     assert correct_mode.uncorrected(default) == []
     exact = RunConfig(**_MYNN, **correct_mode.resolve("exact").settings)
     assert exact.mynn_fixes_v61 is False and not pbl_fixes_active(exact)

@@ -36,7 +36,7 @@ def route_sources(config: Any, *, ported_framework: bool) -> list[str]:
     every MPAS-physics run.  THE BREAKAGE THE DYCORE ROWS FIX: until 2026-10-29 this
     returned ``refl10cm`` or nothing, so a ``wmax``, ``mucape`` or ``uh25`` test (the
     WOOF Hex form's Updraft and CAPE chips) was refused after its box was rented
-    (owner canary run_9948508bd7cfdee3).
+    (owner a trial run).
     """
 
     from ..nest_look_dycore import SOURCES as DYCORE_SOURCES
@@ -150,7 +150,7 @@ class NestLook:
 
 def arm(arguments: Any, config: Any, *, mesh: Any, owned_cells: int, start: str, steps: int, dt: float,
         out: Any, cp: Any, ported_framework: bool, multi_rank: bool,
-        qv_index: int | None = None) -> NestLook | None:
+        resumed: bool = False, qv_index: int | None = None) -> NestLook | None:
     """The armed look for this run, or None when it names no ``[hex_nests]`` table."""
 
     import os
@@ -166,6 +166,11 @@ def arm(arguments: Any, config: Any, *, mesh: Any, owned_cells: int, start: str,
         raise nest_triggers.NestTriggerRefusal(
             f"[{nest_triggers.TABLE}] trigger looks run on one card on the MPAS-physics route: this run splits "
             "the mesh across cards, so no rank holds the whole trigger area. Run the triggered parent on one card")
+    if resumed:
+        raise nest_triggers.NestTriggerRefusal(
+            f"[{nest_triggers.TABLE}] trigger looks cannot resume from a checkpoint on the MPAS-physics route: its "
+            "checkpoint does not carry the look's firings, sustain counters and cooldown, so a nest already fired "
+            "could fire again. Run the triggered parent from its start (it may write checkpoints)")
     trigger = nest_triggers.arm_loop(
         table_path, run_dir=Path(out), start_text=str(start), start_step=0, dt_s=float(dt),
         parent_seconds=float(steps) * float(dt), mesh=mesh, owned_cells=int(owned_cells),
@@ -175,3 +180,86 @@ def arm(arguments: Any, config: Any, *, mesh: Any, owned_cells: int, start: str,
     return NestLook(trigger, cp, owned_cells=owned_cells,
                     dycore_sources=for_trigger(trigger, cp, owned_cells=int(owned_cells), qv_index=qv_index,
                                                mesh=mesh))
+
+
+# --------------------------------------------------------------------------- active local time stepping (one card)
+
+def lts_table(arguments: Any) -> str | None:
+    """The ``[hex_nests]`` table an LTS run names (argument or the door's variable), or None."""
+
+    import os
+
+    from .. import nest_triggers
+
+    return getattr(arguments, "nest_triggers", None) or os.environ.get(nest_triggers.NEST_TRIGGERS_ENV) or None
+
+
+def lts_cadence_refusal(arguments: Any, *, start: str, base_dt: float, top: int) -> str | None:
+    """The table's cadence against the macro step, read before any class is built (woof.hex.nest_look_lts)."""
+
+    from ..nest_look_lts import table_cadence_refusal
+
+    table_path = lts_table(arguments)
+    if not table_path:
+        return None
+    return table_cadence_refusal(table_path, start_text=str(start), base_dt=base_dt, top=top)
+
+
+def arm_lts(arguments: Any, config: Any, *, mesh: Any, owned_cells: int, start: str, steps: int, base_dt: float,
+            top: int, out: Any, cp: Any, classes: int) -> Any | None:
+    """The shared look of an active-LTS run on one card (:class:`woof.hex.nest_look_lts.LtsLook`), or None.
+
+    Armed once on the global mesh by the class executor's coordinator (classes run the ported framework, so
+    their sources are :func:`route_sources` with ``ported_framework=True``); each class joins it from its own
+    runtime through :meth:`woof.hex.mpasphys.lts_v842.LtsClassExecution.class_nest_look`."""
+
+    from pathlib import Path
+
+    from .. import nest_triggers
+    from ..nest_look_lts import LtsLook
+
+    table_path = lts_table(arguments)
+    if not table_path:
+        return None
+    trigger = nest_triggers.arm_loop(
+        table_path, run_dir=Path(out), start_text=str(start), start_step=0, dt_s=float(base_dt),
+        parent_seconds=float(steps) * float(base_dt), mesh=mesh, owned_cells=int(owned_cells),
+        available_sources=route_sources(config, ported_framework=True), cp=cp)
+    return LtsLook(trigger, cp, n_cells=int(owned_cells), top=int(top), classes=int(classes))
+
+
+class ClassNestLook(NestLook):
+    """One rate class's seat in an active-LTS look: its microphysics forms the look's reflectivity on the
+    class step that ends on a look boundary, and holds it for the coordinator; the look itself runs once,
+    on the coordinator, after the macro (:meth:`woof.hex.nest_look_lts.LtsLook.look`)."""
+
+    def __init__(self, shared: Any, index: int, rate: int, cp: Any) -> None:
+        super().__init__(shared.trigger, cp, owned_cells=0)
+        self.shared = shared
+        self.index = int(index)
+        self.rate = int(rate)
+        #: The reflectivity formed for the coming look, held until the coordinator takes it.
+        self.held: Any | None = None
+
+    def begin(self, step: int) -> None:
+        self.look_due = bool(self.shared.due(int(step) * self.rate))
+        self.due = self.look_due and self.reads_refl
+        self.refl = None
+
+    def form(self, fields: Mapping[str, Any], diagnostics: Mapping[str, Any], **options: Any) -> None:
+        super().form(fields, diagnostics, **options)
+        if self.due and self.refl is not None:
+            # Held now, inside the step: the coordinator may read it as soon as the class reports the step done.
+            self.held = self.refl
+
+    def take(self) -> Any | None:
+        held, self.held = self.held, None
+        return held
+
+    def after_step(self, step: int, dycore: Any | None = None) -> None:
+        self.refl = None
+        self.due = False
+        self.look_due = False
+
+    def finish(self, out: Any) -> dict[str, Any]:
+        return {"class": self.index, "rate": self.rate, "look": "the LTS coordinator's (nest-trigger-receipt.json)"}

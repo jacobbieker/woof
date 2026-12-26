@@ -1,0 +1,5 @@
+{
+ "abort_ocn_without_a_bundle": "shr_sys_abort: (seq_diag_ocn_mct) ERROR: must input a bundle",
+ "abort_x2o_without_bergh": "MCT::m_AttrVect::indexRA_:: FATAL--attribute not found: \"PFioi_bergh\" Traceback:",
+ "abort_zero_unknown_mode": "shr_sys_abort: (seq_diag_zero_mct)  ERROR in mode week"
+}

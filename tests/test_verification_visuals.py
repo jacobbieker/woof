@@ -355,12 +355,14 @@ def test_finish_foreground_cap_covers_stalled_filesystem_or_process_launcher(tmp
         state = visuals.finish_run(tmp_path / "run")
         elapsed = time.monotonic() - started
         assert visuals.FINISH_FOREGROUND_SECONDS == 2.0
-        assert 1.8 <= elapsed < 2.75
+        # Without the cap the call waits the launcher's 10 s; the upper bound sits halfway, so a loaded
+        # host that wakes the caller late after the 2 s cap does not read as a missing cap.
+        assert 1.8 <= elapsed < 5.0
         assert state["status"] == "pending" and "two second foreground cap" in state["reason"]
         assert not exited.is_set(), "the simulated blocked launcher ended before the cap was exercised"
     finally:
         released.set()
-        assert exited.wait(1)
+        assert exited.wait(60)
 
 
 def test_finish_queues_once_without_waiting_for_native_or_online_sources(tmp_path, monkeypatch):
@@ -665,9 +667,12 @@ def test_additional_finish_extends_active_coverage_and_protection(tmp_path, monk
 def test_finish_never_touches_stdout_even_when_downstream_is_unresponsive(tmp_path, monkeypatch):
     monkeypatch.setattr(visuals, "_finish_run", lambda *a, **k: {"status": "queued"})
     monkeypatch.setattr(visuals, "print", lambda *a, **k: pytest.fail("finish hook printed"), raising=False)
+    # A launcher that returns at once is not waited out to the cap. The cap is widened here so that waiting
+    # it out (60 s) and a prompt return (milliseconds, a few seconds on a loaded host) stay far apart.
+    monkeypatch.setattr(visuals, "FINISH_FOREGROUND_SECONDS", 60.0)
     started = time.monotonic()
     state = visuals.finish_run(tmp_path / "run")
-    assert time.monotonic() - started < 1.0 and state["status"] == "queued"
+    assert time.monotonic() - started < 30.0 and state["status"] == "queued"
 
 
 def test_process_birth_probe_is_read_only_and_distinguishes_missing_pid():
@@ -723,7 +728,7 @@ def test_finish_run_returns_within_bound_with_unreachable_observation_endpoint(
                 done.set()
 
         threading.Thread(target=worker, name="test-local-worker", daemon=True).start()
-        assert started.wait(1)
+        assert started.wait(60)
         # Child startup overlaps the parent's metadata lock and must wait for
         # its release, rather than exit before compact preparation begins.
         time.sleep(0.15)
@@ -1229,3 +1234,20 @@ def test_a_run_with_every_hour_in_the_future_still_queues_the_worker(tmp_path, m
     line = visuals.finish_line(state)
     assert line.startswith(f"verification: CPU check queued as process {_Worker.pid} (no card)")
     assert "--no-verify-visuals" in line and "not made compact" in line
+
+
+def test_a_reference_with_no_point_over_the_domain_is_not_paired(tmp_path):
+    """HRRR covers CONUS only; over Hawaii it joined every pair empty and dropped every station and radar cell."""
+    import numpy as np
+
+    from woof.verification_visuals import _reference_covers
+
+    lat, lon = np.meshgrid(np.linspace(21.1, 52.6, 40), np.linspace(-134.1, -60.9, 60), indexing="ij")
+    path = tmp_path / "hrrr.npz"
+    np.savez(path, lat=lat, lon=lon + 360.0, temperature_2m=np.zeros_like(lat))
+    arm = {"kind": "npz", "path": str(path)}
+    assert not _reference_covers(arm, (-162.87, 15.62, -151.13, 24.29))   # Hawaii
+    assert not _reference_covers(arm, (-68.5, 16.0, -63.0, 20.0))         # Puerto Rico
+    assert _reference_covers(arm, (-100.0, 30.0, -90.0, 40.0))            # CONUS
+    assert _reference_covers(arm, (170.0, 30.0, -120.0, 45.0))            # a box across 180 degrees reaching CONUS
+    assert _reference_covers({"kind": "grib", "path": "x"}, (-162.87, 15.62, -151.13, 24.29))

@@ -231,18 +231,22 @@ def test_topo_wind_and_gwd_opt_translate_per_domain(tmp_path):
 
 
 def test_wrf480_gwd_keys_translate_and_refuse(tmp_path):
-    """WRF v4.8.0's gwd_dx_factor / gwd_if_nonhyd reach gwdo_version
-    "wrf_480"; inert without gwd_opt = 1; a non-positive factor refused."""
-    text, _ = _import(tmp_path, _ysu(_with(dynamics=(
-        " gwd_opt = 1, 0,\n gwd_dx_factor = 1.5, 2.,\n"
-        " gwd_if_nonhyd = .false., .true.,\n"))))
-    raw = tomllib.loads(text)
-    assert (raw["shared"]["gwd_dx_factor"],
-            raw["shared"]["gwd_if_nonhyd"]) == (1.5, False)
-    exp = build_experiment(raw, source="test")
-    run = exp.domains[0].run
-    assert (run.gwdo_version, run.gwd_dx_factor, run.gwd_if_nonhyd) == (
-        "wrf_480", 1.5, False)
+    """WRF v4.8's gwd_dx_factor / gwd_if_nonhyd reach gwdo_version
+    "wrf_481" (a 4.8.1 namelist, the default) or "wrf_480" (4.8.0); inert
+    without gwd_opt = 1; a non-positive factor refused."""
+    dynamics = (" gwd_opt = 1, 0,\n gwd_dx_factor = 1.5, 2.,\n"
+                " gwd_if_nonhyd = .false., .true.,\n")
+    for wrf_version, generation in ((None, "wrf_481"), ("4.8.1", "wrf_481"),
+                                    ("4.8.0", "wrf_480")):
+        kwargs = {} if wrf_version is None else {"wrf_version": wrf_version}
+        text, _ = _import(tmp_path, _ysu(_with(dynamics=dynamics)), **kwargs)
+        raw = tomllib.loads(text)
+        assert (raw["shared"]["gwd_dx_factor"],
+                raw["shared"]["gwd_if_nonhyd"]) == (1.5, False)
+        exp = build_experiment(raw, source="test")
+        run = exp.domains[0].run
+        assert (run.gwdo_version, run.gwd_dx_factor, run.gwd_if_nonhyd) == (
+            generation, 1.5, False), wrf_version
     text, _ = _import(tmp_path, _ysu(_with(dynamics=(
         " gwd_opt = 3, 0,\n gwd_dx_factor = 1.5, 2.,\n"))))
     assert "gwd_dx_factor" not in tomllib.loads(text)["shared"]
@@ -451,7 +455,8 @@ def test_standalone_static_command_builds_the_requested_drag_fields(
 # beside the ten statistics; under "wrf_471" it holds the ten.
 @pytest.mark.parametrize("topo, gwd, resident_planes, directional_planes, version", [
     (0, 0, 0, 0, "wrf_480"), (1, 0, 2, 0, "wrf_480"), (2, 0, 2, 0, "wrf_480"),
-    (0, 1, 11, 8, "wrf_480"), (0, 1, 10, 8, "wrf_471"),
+    (0, 1, 11, 8, "wrf_480"), (0, 1, 11, 8, "wrf_481"),
+    (0, 1, 10, 8, "wrf_471"),
     (0, 3, 20, 16, "wrf_480"), (1, 3, 22, 16, "wrf_480"),
 ])
 def test_terrain_drag_has_resident_workspace_and_kernel_memory_prices(
@@ -484,7 +489,7 @@ def test_terrain_drag_has_resident_workspace_and_kernel_memory_prices(
     modules = pf.domain_kernel_modules(dc, prices_refl=False)
     assert ("terrain_drag_composed" in modules) is bool(topo or gwd)
     assert ("terrain_drag_gwdo480_composed" in modules) is (
-        gwd == 1 and version == "wrf_480")
+        gwd == 1 and version != "wrf_471")
     assert pf.CHAINED_TRANSLATION_UNIT_FRAMES[
         "terrain_drag_composed"].max_local_size_bytes == 2208  # TD_KMAX 256
     if not topo and not gwd:

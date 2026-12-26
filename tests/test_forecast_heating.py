@@ -73,7 +73,7 @@ def test_the_table_parses_with_its_declared_defaults():
     rows = declared_key_rows()["radar_heating"]
     assert set(rows) == set(RADAR_HEATING_KEY_ROWS) == {
         "windows", "window_minutes", "active_minutes", "latent_heat_period_min",
-        "strict_suppression", "pbl_extension", "mp_tend_lim"}
+        "strict_suppression", "pbl_extension", "mp_tend_lim", "anchor"}
     assert rows["windows"]["required"] is True
     assert rows["mp_tend_lim"]["default"] == 0.07
 
@@ -476,3 +476,199 @@ def test_a_config_carrying_the_table_splits_back_into_the_prepared_bytes(tmp_pat
     base, table = fh.split_experiment_text(middle)
     assert table == '[radar_heating]\nwindows = "w"\n\n'
     assert tomllib.loads(base) == tomllib.loads(_experiment_text())
+
+
+# ------------------------------------------- restart-anchored legs and trees
+
+def test_a_restart_anchored_leg_is_its_own_forced_period(tmp_path):
+    from datetime import timedelta
+    from woof.config import RADAR_HEATING_ANCHORS
+
+    assert RADAR_HEATING_ANCHORS == ("start", "restart")
+    start_anchored = RadarHeatingConfig(windows="/w", window_minutes=10.0,
+                                        active_minutes=10.0)
+    leg = RadarHeatingConfig(windows="/w", window_minutes=10.0, active_minutes=10.0,
+                             anchor="restart")
+    # "start" is the default and leaves the table's mapping (and so every
+    # restart identity written before the key) as it was
+    assert "anchor" not in start_anchored.to_mapping()
+    assert leg.to_mapping()["anchor"] == "restart"
+    assert RadarHeatingConfig.from_mapping(leg.to_mapping(), source="t") == leg
+    with pytest.raises(ValueError, match="anchor"):
+        RadarHeatingConfig.from_mapping({"windows": "/w", "anchor": "later"}, source="t")
+    assert fh.resume_plan(leg, None) == {"attach": True, "status": "FORCED"}
+    plan = fh.resume_plan(leg, 70 * 60.0)
+    assert plan["attach"] is True and plan["status"] == "FORCED_FROM_RESTART"
+    hook = fh.ForecastHeating(leg, start_time=START, prepared_root=tmp_path,
+                              restored_seconds=3600.0)
+    assert hook.start_time == START + timedelta(hours=1) and hook.run_start == START
+    assert fh.window_ends(leg, hook.start_time) == [START + timedelta(minutes=70)]
+
+
+def test_the_cone_fill_is_skipped_only_for_a_cone_filled_window(tmp_path):
+    root = _prepared_root(tmp_path)
+    identity = fh.grid_for_prepared(root).identity_sha256()
+    windows = tmp_path / "windows"
+    from datetime import timedelta
+    path = _window(windows, START + timedelta(minutes=15), identity)
+    heating = RadarHeatingConfig(windows=str(windows), window_minutes=15.0,
+                                 active_minutes=15.0)
+    assert [r["cone_filled"] for r in fh.read_windows(heating, START, identity)] == [False]
+    receipt = json.loads((path.parent / "ref.json").read_text())
+    receipt["cone_filled"] = True
+    (path.parent / "ref.json").write_text(json.dumps(receipt))
+    assert [r["cone_filled"] for r in fh.read_windows(heating, START, identity)] == [True]
+
+
+def _tree_root(tmp_path):
+    domains = {}
+    for gid, (ny, nx) in ((1, (NY, NX)), (2, (NY + 4, NX + 6))):
+        domains[gid] = _prepared_root(tmp_path / f"d{gid:02d}", ny=ny, nx=nx)
+    return domains
+
+
+def test_the_tree_heats_every_domain_from_its_own_windows(tmp_path):
+    from dataclasses import replace as _replace
+    from datetime import timedelta
+
+    domains = _tree_root(tmp_path)
+    windows = tmp_path / "windows"
+    heating = RadarHeatingConfig(windows=str(windows), window_minutes=15.0,
+                                 active_minutes=15.0, anchor="restart")
+    (windows / "d01").mkdir(parents=True)
+    cfgs0 = {gid: SimpleNamespace(nz=fh.grid_for_prepared(r).nz, ny=fh.grid_for_prepared(r).ny,
+                                  nx=fh.grid_for_prepared(r).nx) for gid, r in domains.items()}
+    live = {gid: SimpleNamespace(state=object(), cfg=SimpleNamespace(run=cfgs0[gid], grid_id=gid))
+            for gid in domains}
+    # a running domain without windows is refused, by name
+    with pytest.raises(fh.ForecastHeatingRefused, match="none for d02"):
+        fh.TreeForecastHeating(heating, start_time=START, domain_dirs=domains).classify(live)
+    # ... but a nest dormant for the whole run needs none
+    stop0 = START + timedelta(hours=1)
+    asleep = fh.TreeForecastHeating(heating, start_time=START, domain_dirs=domains, stop_time=stop0)
+    asleep.classify({1: live[1], 2: SimpleNamespace(state=object(), _started=False, cfg=SimpleNamespace(
+        run=cfgs0[2], grid_id=2, start_time=stop0))})
+    assert list(asleep.hooks) == [1] and "d02" in asleep.receipt()["unheated"]
+    restored = {1: 1800.0, 2: 1800.0}
+    for gid, root in domains.items():
+        grid = fh.grid_for_prepared(root)
+        _window(windows / fh.domain_label(gid), START + timedelta(minutes=45),
+                grid.identity_sha256(), shape=(grid.nz, grid.ny, grid.nx))
+    tree = fh.TreeForecastHeating(heating, start_time=START, domain_dirs=domains,
+                                  restored_seconds=restored)
+    cfgs = {gid: SimpleNamespace(nz=fh.grid_for_prepared(r).nz, ny=fh.grid_for_prepared(r).ny,
+                                 nx=fh.grid_for_prepared(r).nx) for gid, r in domains.items()}
+    tree.validate(cfgs)
+    assert {gid: len(h.windows) for gid, h in tree.hooks.items()} == {1: 1, 2: 1}
+    # a dormant nest's dNN that is there but empty is never read: the runner
+    # classifies (idempotent) before it validates
+    import shutil
+    sparse = tmp_path / "sparse"
+    shutil.copytree(windows / "d01", sparse / "d01")
+    (sparse / "d02").mkdir()
+    stop1 = START + timedelta(hours=1)
+    sleeper = SimpleNamespace(state=object(), _started=False,
+                              cfg=SimpleNamespace(run=cfgs[2], grid_id=2, start_time=stop1))
+    runner = SimpleNamespace(state=object(), cfg=SimpleNamespace(run=cfgs[1], grid_id=1))
+
+    def sparse_tree():
+        return fh.TreeForecastHeating(
+            _replace(heating, windows=str(sparse)), start_time=START, domain_dirs=domains,
+            restored_seconds=restored, stop_time=stop1)
+    with pytest.raises(radar_tten.RadarTtenError):
+        sparse_tree().validate(cfgs)
+    classified = sparse_tree()
+    classified.classify({1: runner, 2: sleeper})
+    classified.classify({1: runner, 2: sleeper})
+    classified.validate(cfgs)
+    assert list(classified.hooks) == [1] and "d02" in classified.receipt()["unheated"]
+    # a domain's windows are held to ITS grid: d01's windows under d02 refuse
+    swapped = fh.TreeForecastHeating(heating, start_time=START,
+                                     domain_dirs={1: domains[2], 2: domains[1]},
+                                     restored_seconds=restored)
+    with pytest.raises(radar_tten.RadarTtenError, match="not the required grid"):
+        swapped.validate({1: cfgs[2], 2: cfgs[1]})
+    # a domain without a state is refused
+    model = SimpleNamespace()
+    root_node = SimpleNamespace(state=object(), cfg=SimpleNamespace(run=cfgs[1], grid_id=1))
+    with pytest.raises(fh.ForecastHeatingRefused, match="has no state"):
+        tree.attach(model, {1: root_node, 2: SimpleNamespace(state=None)})
+
+    def waiting(start):
+        return SimpleNamespace(state=object(), _started=False,
+                               cfg=SimpleNamespace(run=cfgs[2], grid_id=2, start_time=start))
+
+    def fresh(**kw):
+        return fh.TreeForecastHeating(heating, start_time=START, domain_dirs=domains,
+                                      restored_seconds=restored, **kw)
+
+    stop = START + timedelta(hours=1)
+    # a delayed child holding its startup state is refused where it feeds back
+    with pytest.raises(fh.ForecastHeatingRefused, match="not running.*feedback = 1"):
+        fresh(stop_time=stop, feedback=1).classify(
+            {1: root_node, 2: waiting(START + timedelta(minutes=30))})
+    # ... and left unheated, by name, in a one-way tree
+    one_way = fresh(stop_time=stop)
+    one_way.classify({1: root_node, 2: waiting(START + timedelta(minutes=30))})
+    assert list(one_way.hooks) == [1]
+    assert "one-way" in one_way.receipt()["unheated"]["d02"]
+    # a nest dormant for the whole run is not heated whatever the feedback
+    dormant = fresh(stop_time=stop, feedback=1)
+    dormant.classify({1: root_node, 2: waiting(stop)})
+    assert list(dormant.hooks) == [1]
+    assert dormant.receipt()["unheated"]["d02"].startswith("dormant")
+    # a nest opening at this run's first boundary (its start was the previous
+    # leg's stop) is attached as it opens, from the state its activation made
+    opening = waiting(START + timedelta(minutes=30))
+    opening.clock = SimpleNamespace(ticks=7, spec=SimpleNamespace(start_ticks=7))
+    pending = fresh(stop_time=stop, feedback=1)
+    attached = []
+    for gid, hook in pending.hooks.items():
+        hook.attach = lambda m, node, steppers=None, gid=gid: attached.append(gid)
+    pending.attach(model, {1: root_node, 2: opening})
+    assert attached == [1] and pending.pending == {2}
+    assert getattr(model, fh.ROUTE_ATTRIBUTE) is pending
+    pending.activate(model, opening)
+    assert attached == [1, 2] and not pending.pending
+    assert getattr(model, fh.ROUTE_ATTRIBUTE) is pending and "unheated" not in pending.receipt()
+    with pytest.raises(fh.ForecastHeatingRefused, match="moving nest"):
+        fh.TreeForecastHeating.refuse_unsupported(
+            SimpleNamespace(relocation=SimpleNamespace(enabled=True)))
+    with pytest.raises(fh.ForecastHeatingRefused, match=r"following nest.*\['d02'\]"):
+        fh.TreeForecastHeating.refuse_unsupported(SimpleNamespace(relocation=None, domains=[
+            SimpleNamespace(grid_id=1, follow=None), SimpleNamespace(grid_id=2, follow=object())]))
+    fh.TreeForecastHeating.refuse_unsupported(SimpleNamespace(relocation=None))
+
+
+def test_a_heated_tree_is_not_rolled_back_automatically(tmp_path):
+    from woof.stability_recovery import NestedHealthRecovery, RecoveryRefused
+
+    recovery = NestedHealthRecovery(model=SimpleNamespace(), experiment=SimpleNamespace(),
+                                    output_directory=tmp_path,
+                                    refusal=lambda: "heating clocks are not restored")
+    with pytest.raises(RecoveryRefused, match="heating clocks"):
+        recovery._recover(RuntimeError("unhealthy"))
+
+
+@pytest.mark.parametrize("layout", ["single", "tree"])
+def test_woof_sim_relays_the_table_to_the_owning_runner(tmp_path, layout):
+    from test_audit_stage_contract import operands
+    from woof import stage_cli
+    from woof.cli import build_parser
+
+    bundle, kw = operands(tmp_path, layout)
+    table = RadarHeatingConfig(windows=str(tmp_path / "w"), window_minutes=10.0,
+                               active_minutes=10.0, anchor="restart")
+    text = json.dumps(table.to_mapping())
+    args = build_parser().parse_args(["sim", str(tmp_path / "prepared"),
+        "--experiment-config", str(kw["experiment_config"]), "--outdir", str(kw["outdir"]),
+        "--radar-heating-table", text])
+    assert args.radar_heating_table == table
+    command = stage_cli.sim_command(bundle, **kw, radar_heating=args.radar_heating_table)
+    if layout == "single":
+        from woof.prepared_single_domain_forecast import build_parser as runner_parser
+    else:
+        from woof.prepared_domain_tree_forecast import build_parser as runner_parser
+    relayed = runner_parser().parse_args(command[3:]).radar_heating_table
+    assert relayed == table and relayed.anchor == "restart"
+    assert "--radar-heating-table" not in stage_cli.sim_command(bundle, **kw)

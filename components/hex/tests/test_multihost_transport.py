@@ -57,3 +57,15 @@ def test_amd_runtime_environment_crosses_hosts_without_card_masks():
     for name in ('HIP_VISIBLE_DEVICES', 'ROCR_VISIBLE_DEVICES', 'CUDA_VISIBLE_DEVICES'):
         assert name in multihost._NOT_FORWARDED
     assert 'HIPCC' in multihost._FORWARD_NAMES
+
+
+@pytest.mark.parametrize('active', ('mlx', 'cpu'))
+def test_hosts_are_refused_off_cuda_before_any_host_starts(monkeypatch, active):
+    """The Metal lane and the host facade have no NCCL: --hosts is refused by name before the others start."""
+    from woof import backend
+    monkeypatch.setattr(backend, 'active', lambda: active)
+    monkeypatch.setattr(multihost, 'LaunchSession', lambda *a, **k: pytest.fail('a host was started'))
+    arguments = SimpleNamespace(hosts='local0:0,local1:0')
+    with pytest.raises(multihost.MultiHostError, match=f'--hosts .*WOOF_BACKEND={active}'):
+        multihost.begin(arguments)
+    assert multihost.current() is None

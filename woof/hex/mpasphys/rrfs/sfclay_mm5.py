@@ -57,6 +57,8 @@ def run_slot(call):
     tofd = shared.slot_tofd(call, p)
     shared.launch_columns(main, p['constants'], scheme=call.scheme, tofd=tofd)
     if frac:
+        if p.get('ice_regime') is not None:      # correction RP10 (ice_regime.py): nudging's copy only
+            p['ice_regime'].keep(main[shared.FIELDS.index('regime')], p['sfc_input']['xice'], p['xice_threshold'])
         shared.launch_columns(sea, p['constants'], scheme=call.scheme, tofd=tofd)
         for name, destination in p['sea_exchange'].items():
             destination[...] = sea[shared.FIELDS.index(name)]

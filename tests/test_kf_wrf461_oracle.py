@@ -174,11 +174,13 @@ def test_the_flushed_route_is_what_the_unflushed_compile_prevents(
 
     flushed = cp.RawModule(code=module_source("kf"),
                            options=("-std=c++17", "--fmad=false"))
-    # _kf_function takes the trigger since c35dbafafb and the FQ11 rain
-    # floor since kf_capped_downdraft_rain_floor; the flushed control is the
-    # default trigger-1, unfloored module only (compare_woof's default).
-    def flushed_function(name, trigger=1, rain_floor=False):
+    # _kf_function takes the trigger since c35dbafafb, the FQ11 rain floor since
+    # kf_capped_downdraft_rain_floor and the column count since 8c642a1923; the
+    # flushed control is the default trigger-1, unfloored module at the default
+    # level ceiling only (compare_woof's default).
+    def flushed_function(name, trigger=1, rain_floor=False, nz=None):
         assert trigger == 1 and not rain_floor, (trigger, rain_floor)
+        assert nz is None or int(nz) <= kf._KMAX, nz
         return flushed.get_function(name)
     monkeypatch.setattr(kf, "_kf_function", flushed_function)
     _, compare_woof = _harness()

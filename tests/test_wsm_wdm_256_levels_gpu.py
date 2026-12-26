@@ -50,6 +50,8 @@ DEEP = 256
 NCOL = 24
 DT = 60.0
 SCHEMES = ("wsm3", "wsm5", "wsm7", "wdm5", "wdm7")
+#: WDM7 as a default forecast launches it (correct-mode FQ21).
+CONSERVING = True
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +169,8 @@ def _call_wdm7(cp, d, s, e):
         d["qh"], d["nn"], d["nc"], d["nr"], d["rho"], d["pii"],
         d["pressure"], d["dz"], d["xland"], s["rainnc"], s["rainncv"],
         s["snownc"], s["snowncv"], s["graupelnc"], s["graupelncv"],
-        s["hailnc"], s["hailncv"], s["sr"], DT, **e)
+        s["hailnc"], s["hailncv"], s["sr"], DT,
+        positive_rain_transport=True, conserving_rain_fall=CONSERVING, **e)
 
 
 _CALL = dict(wsm3=_call_wsm3, wsm5=_call_wsm5, wsm7=_call_wsm7,
@@ -238,6 +241,41 @@ def test_a_256_level_column_runs_conserves_water_and_moves(scheme):
     assert rel.max() < 5.0e-4, (scheme, float(rel.max()))
 
 
+@pytest.mark.gpu
+def test_wrf_481s_wdm7_rain_fall_loses_water(monkeypatch):
+    """The arm FQ21 corrects: WRF 4.8.1's cap loses rain at any depth."""
+    monkeypatch.setattr(sys.modules[__name__], "CONSERVING", False)
+    after, before = _run("wdm7", 64)
+    w0 = _column_water(before, _CARRIES["wdm7"])
+    w1 = _column_water(after, _CARRIES["wdm7"]) + after["s_rainnc"][0]
+    assert ((w1 - w0) / w0).min() < -5.0e-4
+    monkeypatch.setattr(sys.modules[__name__], "CONSERVING", True)
+    after, before = _run("wdm7", 64)
+    w1 = _column_water(after, _CARRIES["wdm7"]) + after["s_rainnc"][0]
+    assert np.abs((w1 - w0) / w0).max() < 1.0e-6
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("seconds", (25.0, 60.0, 120.0))
+def test_a_default_wdm7_forecast_step_keeps_the_rains_water(seconds):
+    """Through the production microphysics, on WDM6's retained rain column."""
+    import cupy as cp
+    from test_wdm6_column import _warm_rain_column, _water_substance
+    from woof.config import RunConfig
+    from woof.core.microphysics import apply
+
+    def residual(**keys):
+        cfg, state = _warm_rain_column(seconds, mp_physics=26, **keys)
+        before = _water_substance(state)
+        result = apply(state, cfg, seconds)
+        return np.abs(before - _water_substance(state) - cp.asnumpy(result.rainncv)).max()
+
+    if RunConfig.wdm7_rain_fall_conserves_water:       # off in an exact process
+        assert residual() < 1.0e-5
+    assert residual(wdm7_rain_fall_conserves_water=True) < 1.0e-5
+    assert residual(wdm7_rain_fall_conserves_water=False) > 1.0e-2
+
+
 # ---------------------------------------------------------------------------
 # 2. Nothing moved at or below the old ceiling
 # ---------------------------------------------------------------------------
@@ -290,7 +328,7 @@ def test_the_deeper_tiers_move_no_bits_at_or_below_the_old_ceiling(
 # 3. Bounds, registry, preflight
 # ---------------------------------------------------------------------------
 
-def test_the_contract_registry_and_ladders_say_256():
+def test_the_in_frame_ladders_end_at_256():
     import json
     from pathlib import Path
 
@@ -301,12 +339,10 @@ def test_the_contract_registry_and_ladders_say_256():
     from woof.core import wsm_family
     from woof import physics_vertical_contract as contract
 
-    assert wsm3.WSM3_VERTICAL_LEVEL_BOUNDS == (2, DEEP)
-    assert wsm6.WSM5_VERTICAL_LEVEL_BOUNDS == (2, DEEP)
-    assert wdm.WDM5_VERTICAL_LEVEL_BOUNDS == (2, DEEP)
-    assert wdm.WDM7_VERTICAL_LEVEL_BOUNDS == (2, DEEP)
-    assert contract.WSM7_VERTICAL_LEVEL_BOUNDS == (2, DEEP)
-    assert wdm.WDM_SCHEMES[26].vertical_level_bounds == (2, DEEP)
+    # The ceilings moved on to 1,024 (test_wsm_wdm_1024_levels_gpu.py); the
+    # in-frame ladders still end at 256.
+    assert contract.WSM7_VERTICAL_LEVEL_BOUNDS == (2, 1024)
+    assert wdm.WDM_SCHEMES[26].vertical_level_bounds == (2, 1024)
     for ladder in (wsm3.WSM3_KERNEL_LEVEL_TIERS,
                    wsm6.WSM5_KERNEL_LEVEL_TIERS,
                    wdm.WDM5_KERNEL_LEVEL_TIERS,
@@ -319,21 +355,21 @@ def test_the_contract_registry_and_ladders_say_256():
     for fn in (wsm3.wsm3_level_tier, wsm6.wsm5_level_tier,
                wdm.wdm5_level_tier, wdm.wdm6_level_tier):
         with pytest.raises(ValueError):
-            fn(DEEP + 1)
+            fn(1025)
     registry = json.loads((Path(woof.__file__).parent
                            / "physics_registry_v2.json").read_text())
     options = registry["components"]["microphysics"]["options"]
     for key in ("wsm3-mp3", "wsm5-mp4", "wsm7-mp24", "wdm5-mp14",
                 "wdm7-mp26"):
         assert options[key]["consumers"]["vertical_level_bounds"][
-            "maximum"] == DEEP, key
+            "maximum"] == 1024, key
 
 
 def test_hex_follows_the_new_bounds():
     """Hex runs these through the generic column seam (``engine_validated``):
     its own ceiling term is the structural 256 and the seam's resolved-physics
-    vertical preflight, which reads the contract rows, admits 256 levels and
-    refuses 257 for each scheme."""
+    vertical preflight, which reads the contract rows, admits 1,024 levels
+    and refuses 1,025 for each scheme."""
     from woof.hex.vertical_spec import (
         hex_column_level_ceiling, hex_column_level_terms)
     from woof.physics_compat import validate_resolved_physics_vertical_levels
@@ -344,10 +380,10 @@ def test_hex_follows_the_new_bounds():
         microphysics="wsm5-mp4", pbl=None, engine_validated=True) == (
             ("the hex column (dycore and YSU-GWDO)", DEEP),)
     for mp in (3, 4, 14, 24, 26):
-        validate_resolved_physics_vertical_levels({"mp_physics": mp, "nz": DEEP})
+        validate_resolved_physics_vertical_levels({"mp_physics": mp, "nz": 1024})
         with pytest.raises(PhysicsVerticalPreflightError):
             validate_resolved_physics_vertical_levels(
-                {"mp_physics": mp, "nz": DEEP + 1})
+                {"mp_physics": mp, "nz": 1025})
 
 
 def test_preflight_prices_the_deeper_frames():

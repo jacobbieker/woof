@@ -53,7 +53,7 @@ def test_strict_prelude_is_soft_float_with_exact_division():
             fast = prelude(contract=contract, retain_subnormals=retain, f64="df64")
             assert "#define WOOF_DF64_ARITH 1" in fast and "df_exp_word(a.b)" in fast
             # the df64 text sits beside the soft-float text, which it falls back on
-            assert "F64_OP f64_u64 f64_div(" in fast
+            assert "F64_OP f64_u64 f64_div_body(" in fast
     with pytest.raises(ValueError):
         prelude(contract=False, f64="quad")
 
@@ -70,6 +70,18 @@ def test_df64_compose_keeps_only_the_non_native_vendor_names():
         assert f"__forceinline__ double {name}(" not in fast
     # a unit calling only df64-native names gets no vendored text at all
     assert compose("__device__ double g(double x) { return pow(x, cbrt(x)); }", None, "df64").startswith("__device__ double g")
+
+
+def test_cosh_and_sinh_take_the_vendored_transcriptions():
+    """binary64 cosh and sinh (woof.ad's Dual/RevVar sinh, cosh and tanh: the reach tc_spray and tc_waves units) had
+    no Metal definition, so those units did not compile there; both come from the vendored Rust libm text, in soft
+    and df64 modes (df64 has no native cosh or sinh)."""
+    from woof.backend.translate import compose
+    src = "__device__ double f(double x) { return cosh(x) * sinh(x); }"
+    for text in (compose(src), compose(src, None, "df64")):
+        assert "double cosh(double x) { return wlm_cosh(x); }" in text
+        assert "double sinh(double x) { return wlm_sinh(x); }" in text
+        assert "double wlm_expo2(double x)" in text
 
 
 def test_f64_mode_follows_the_numerics(monkeypatch):

@@ -99,8 +99,9 @@ def test_a_top_above_the_source_reach_is_refused():
 
 def test_ladder_validation_is_strict():
     assert validate_eta_ladder(LADDER) == LADDER
-    with pytest.raises(VerticalColumnRefused, match="nz <= 256"):
-        validate_eta_ladder([1.0 - k / 300 for k in range(301)])
+    assert len(validate_eta_ladder([1.0 - k / 1024 for k in range(1025)])) == 1025
+    with pytest.raises(VerticalColumnRefused, match="nz <= 1024"):
+        validate_eta_ladder([1.0 - k / 1025 for k in range(1026)])
 
 
 @requires_wrf_eta_bridge

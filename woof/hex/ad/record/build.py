@@ -42,6 +42,15 @@ def _tool(var: str, names: tuple[str, ...]) -> str:
     env.defect(f"no {' or '.join(names)} on PATH and {var} is not set: the recorder libraries are built from source")
 
 
+def _toolkit_includes():
+    """Include directory of the toolkit that has nvcc (shared lookup), then the old /usr/local/cuda default."""
+    from woof.cuda_toolkit import find_nvcc
+    nvcc = find_nvcc()
+    if nvcc is not None:
+        yield Path(nvcc).resolve().parent.parent / "include"
+    yield Path("/usr/local/cuda/include")
+
+
 def _version(cc: str) -> str:
     try:
         return subprocess.run([cc, "--version"], capture_output=True, text=True, timeout=60).stdout.splitlines()[0]
@@ -68,7 +77,11 @@ def build(force: bool = False, quiet: bool = False) -> dict:
     native = env.NATIVE
     commands = [
         [cc, "-O2", "-shared", "-fPIC", "-Wall", "-Wno-unused-function", "-Wno-deprecated-declarations",
-         f"-I{cupti_include}", f"-I{root / 'include'}", str(native / "driver_trace_cupti_held.c"),
+         f"-I{cupti_include}", f"-I{root / 'include'}",
+         *([f"-I{inc}"] if not (root / "include" / "crt" / "host_defines.h").is_file()
+           and (inc := next((c for c in _toolkit_includes()
+                             if (c / "crt" / "host_defines.h").is_file()), None)) is not None else []),
+         str(native / "driver_trace_cupti_held.c"),
          "-o", str(tmp / "recorder.so"), str(libcupti), f"-Wl,-rpath,{libcupti.parent}",
          "-ldl", "-lpthread", "-lz", "-lcrypto"],
         [cc, "-O2", "-shared", "-fPIC", str(native / "observe_cublas_geam.c"), "-o", str(tmp / "cublas-observer.so"),

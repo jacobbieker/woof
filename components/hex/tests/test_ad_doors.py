@@ -421,7 +421,7 @@ def test_the_bump_and_metric_default_to_a_limited_area_mesh_s_own_centre():
 def test_the_map_date_comes_from_the_plan_when_its_init_file_is_not_on_this_machine(tmp_path):
     """THE BREAKAGE: a plain 3 km sensitivity on box-e5 refused 'the plan names no start time' before the card ran
     (doors6003 round 5, job r5-d3-a3, 2026-11-11): from-state.json and record-receipt.json name the init file by a
-    a test host path the box does not have, and plan.json's physics.state_xtime (the recorded clock) was never read."""
+    path of the recording host that the box does not have, and plan.json's physics.state_xtime (the recorded clock) was never read."""
     from types import SimpleNamespace
     from woof.hex import ad_doors as dd
     plan = tmp_path / "pkg-lam-r300-e4"
@@ -440,7 +440,7 @@ def test_the_map_date_comes_from_the_plan_when_its_init_file_is_not_on_this_mach
         dd._valid_time(fmap, 0, 15.0)
 
 
-def _render_with_fakes(tmp_path, monkeypatch, geometry, values):
+def _render_with_fakes(tmp_path, monkeypatch, geometry, values, init=None):
     """render_cell_map with numpy standing in for cupy and the Rust writer and renderer replaced by recorders."""
     import sys
     import types
@@ -463,11 +463,11 @@ def _render_with_fakes(tmp_path, monkeypatch, geometry, values):
     monkeypatch.setitem(sys.modules, "woof.rustwx", rustwx)
     monkeypatch.setitem(sys.modules, "woof.hex.ocean_products", ocean)
 
-    def plane(path, cp, lat, lon, valid, variable, units, data, source):
-        seen.update(lat=np.asarray(lat), lon=np.asarray(lon), plane=np.asarray(data, np.float64))
+    def plane(path, cp, lat, lon, valid, variable, units, data, source, credit=None):
+        seen.update(credit=credit, lat=np.asarray(lat), lon=np.asarray(lon), plane=np.asarray(data, np.float64))
 
     monkeypatch.setattr(d, "write_cf_plane", plane)
-    d.render_cell_map(tmp_path, geometry, values, variable="v", title="t", units="K/K", valid="2023-03-31T18:00:00")
+    d.render_cell_map(tmp_path, geometry, values, variable="v", title="t", units="K/K", valid="2023-03-31T18:00:00", init=init)
     return seen
 
 
@@ -503,6 +503,23 @@ def test_a_global_map_keeps_its_one_degree_globe(tmp_path, monkeypatch):
     assert grid["kind"] == "global" and grid["outside"] is None
 
 
+def test_a_sensitivity_map_carries_the_credit_of_the_start_its_plan_was_recorded_from(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from woof.hex import start_credit
+    for name in (start_credit.SOURCE_CREDIT_ENV, start_credit.CREDIT_ROW_ENV):
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / "init").mkdir()
+    (tmp_path / "init" / "init-source-receipt.json").write_text(json.dumps({"source": "ifs", "cycle": "2026-12-08_06:00:00"}))
+    (tmp_path / "plan").mkdir()
+    (tmp_path / "plan" / "record-receipt.json").write_text(json.dumps({"init": str(tmp_path / "init" / "init.nc")}))
+    init = d.plan_init(SimpleNamespace(doc={"plan_sha256": "x"}, source=tmp_path / "plan" / "alloc-map.json"))
+    assert init == str(tmp_path / "init" / "init.nc")
+    la, lo = np.meshgrid(40.6 + 0.1 * np.arange(-9, 10), -91.3 + 0.13 * np.arange(-9, 10), indexing="ij")
+    geometry = {"latCell": la.ravel(), "lonCell": lo.ravel(), "areaCell": np.ones(la.size)}
+    assert _render_with_fakes(tmp_path, monkeypatch, geometry, np.ones(la.size), init)["credit"] == "\u00a9 2026 ECMWF, CC BY 4.0, modified"
+    assert _render_with_fakes(tmp_path, monkeypatch, geometry, np.ones(la.size))["credit"] == ""
+
+
 def test_a_compact_field_on_a_global_mesh_is_drawn_on_the_whole_globe(tmp_path, monkeypatch):
     """A 120 km field that is zero over most of the globe with a bump over Iowa (3e-6 K/K) was drawn as one flat peach
     colour with no bump: render_cell_map cropped the view to the bump padded 15 degrees (-119.4,-61.7,15.2,66.6), and
@@ -517,3 +534,32 @@ def test_a_compact_field_on_a_global_mesh_is_drawn_on_the_whole_globe(tmp_path, 
     seen = _render_with_fakes(tmp_path, monkeypatch, geometry, values)
     assert seen["bounds"] == "-180,180,-89,89"
     assert seen["plane"].shape == (181, 360) and np.nanmax(seen["plane"]) > 2.0   # the bump is in the plane, in 1e-6
+
+
+def test_the_thirteen_hrrrv5_species_are_read_in_memory_order(tmp_path):
+    """A map that lists the 13 hrrrv5 species out of memory order (every map recorded before 26 Nov 2026: nc, ni, nr,
+    ng, nifa, nwfa, volg after qg) gets the memory order's slots (qv..qg, ni, nr, ng, volg, nc, nifa, nwfa); another set
+    keeps its own list. THE BREAKAGE THIS PREVENTS: plane 6 (ni) read as nc, and so on to plane 12 (3 km, 2026-11-26)."""
+    from woof.hex.ad.record.tools import make_alloc_map
+    old = ["qv", "qc", "qr", "qi", "qs", "qg", "nc", "ni", "nr", "ng", "nifa", "nwfa", "volg"]
+    doc = {"schema": "ad-record.alloc-map/v1", "plan_sha256": "p", "species_order": old, "fields": {
+        "scalars": {"allocation": 62, "copies": [], "offset": 0, "shape": [13, 2, 3]}}}
+    table = d.load_table()
+    fmap = d.FieldMap(doc, "p", tmp_path / "alloc-map.json", table["alloc_map_aliases"]["ad-record.alloc-map/v1"])
+    slots = fmap.fields["scalars"]["species_slot"]
+    assert (slots["ni"], slots["volg"], slots["nc"], slots["nwfa"]) == (6, 9, 10, 12)
+    assert tuple(make_alloc_map.SPECIES) == d.SCALAR_PLANES_13
+    two = dict(doc, species_order=["qv", "qc"], fields={"scalars": {"allocation": 62, "copies": [], "offset": 0, "shape": [2, 2, 3]}})
+    fm2 = d.FieldMap(two, "p", tmp_path / "alloc-map.json", table["alloc_map_aliases"]["ad-record.alloc-map/v1"])
+    assert fm2.fields["scalars"]["species_slot"] == {"qv": 0, "qc": 1}
+
+
+def test_the_short_check_is_sensitivity_s_and_param_grad_keeps_its_own():
+    """Both doors have a --check: sensitivity's takes full or one, param-grad's is a switch.  Registered on every door it
+    stopped the whole command line with a conflict, and a param-grad without it read as one that asked for a form."""
+    from woof.hex.cli import build_parser
+    base = ["--mesh", "m.nc", "--init", "i.nc", "--out", "o"]
+    assert build_parser("sensitivity").parse_args(["sensitivity", *base, "--check", "one"]).check == "one"
+    assert build_parser("sensitivity").parse_args(["sensitivity", *base]).check == "full"
+    assert build_parser("param-grad").parse_args(["param-grad", *base, "--check"]).check is True
+    assert build_parser("param-grad").parse_args(["param-grad", *base]).check is False

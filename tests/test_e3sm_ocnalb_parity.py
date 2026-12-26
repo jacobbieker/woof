@@ -17,7 +17,11 @@ THE BREAKAGES THESE PREVENT
 3. A fixture that misses a branch: flux_albav, the computed net shortwave
    with the dark side and beside it, signed zeros, nextsw_cday just below
    -0.5, albedos of +0 and -0, and every stop (E3SM's and MCT's).
-4. The orbital albedo (glibc's sin, cos and asin) run instead of refused.
+4. The orbital albedo (glibc's sin, cos, asin and pow) wrong: exact mode with the
+   opt-in must equal the oracle word for word (day and night side, cosz at 0,
+   both hemispheres, two orbits); corrected mode without it must stay within
+   the measured 1 ulp; exact mode without it must refuse by name; the
+   non-orbital branches must need no opt-in in any mode.
 5. A gate that cannot fail: mutated kernels must mismatch.
 6. The default changed: nothing in woof/ calls this.
 
@@ -44,12 +48,44 @@ from conftest import requires_gpu
 import _oracle_toolchains
 from woof.hex.coupled import ocnalb_e3sm as oae
 from woof.verify import e3sm_ocnalb_oracle as oa
+from woof.verify.trig64_ulp import summary
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def _case(name):
     return next(c for c in oa.cases() if c["name"] == name)
+
+
+def _route(monkeypatch, opt_in: bool):
+    """The glibc 2.39 opt-in on or off; the compiled modules are keyed by route, cleared around it."""
+    if opt_in:
+        monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    else:
+        monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    oae._module_on.cache_clear()
+
+
+@pytest.fixture
+def opt_in(monkeypatch):
+    _route(monkeypatch, True)
+    yield
+    oae._module_on.cache_clear()
+
+
+@pytest.fixture
+def no_opt_in(monkeypatch):
+    _route(monkeypatch, False)
+    yield
+    oae._module_on.cache_clear()
+
+
+ORBITAL = [c["name"] for c in oa.cases() if c["spec"]["orbit"] is not None and not c["aborts"]]
+#: corrected mode (no opt-in) vs the oracle's glibc words, per orbital case: (xao words that differ over
+#: all calls, the largest ulp distance). Fractions are copies and never differ.
+CORRECTED = {"orbital_present": (2, 1.0), "orbital_other_orbit": (0, 0.0), "orbital_cday_edges": (4, 1.0),
+             "orbital_terminator": (0, 0.0), "orbital_edge_points": (0, 0.0),
+             "orbital_circular_untilted": (0, 0.0), "orbital_albdif_zero": (0, 0.0)}
 
 
 def test_case_inputs_are_the_recorded_bytes():
@@ -91,7 +127,27 @@ def test_fixture_covers_the_branches():
     assert set(aborts.values()) == {
         "(seq_flux_ocnalb_mct) ERROR seq_flux_mct_inparm namelist not initialized"} | {
         f'MCT::m_AttrVect::indexRA_:: FATAL--attribute not found: "{f}" Traceback:'
-        for f in ("So_anidr", "Faox_swup", "Faxa_swvdf", "ofrad")}
+        for f in ("So_anidr", "Faox_swup", "Faxa_swvdf", "ofrad", "ifrad")}
+    # the orbital cases: both orbits, day and night side, both hemispheres, cosz either side of 0
+    assert {cases[n]["spec"]["orbit"] for n in ORBITAL} >= {oa.ORBIT_PRESENT, oa.ORBIT_OTHER, oa.ORBIT_CIRCULAR}
+    assert set(ORBITAL) == {n for n, c in cases.items() if c["spec"]["orbit"] is not None and not c["aborts"]}
+    assert any(c["spec"]["orbit"] is not None for c in cases.values() if c["aborts"])
+    for n in ORBITAL:
+        c, o = cases[n], outputs[n]
+        k = c["xao_fields"].index("So_anidr")
+        lat = c["dom"][:, oa.DOM_COORDS.index("lat")]
+        for i in range(len(c["calls"])):
+            dark = o[f"call{i}/xao"][:, k] == 1.0
+            if n not in ("orbital_edge_points",) or i:
+                assert dark.any() and not dark.all(), (n, i)
+        assert (lat < 0).any() and (lat > 0).any(), n
+        # update_alb: ifrad = ifrac, ofrad = ofrac
+        f = o["call0/fractions"]
+        assert f[:, c["fr_fields"].index("ifrad")].tobytes() == f[:, c["fr_fields"].index("ifrac")].tobytes()
+        assert f[:, c["fr_fields"].index("ofrad")].tobytes() == f[:, c["fr_fields"].index("ofrac")].tobytes()
+        # the lit side's diffuse albedos are the namelist's
+        lit = o["call0/xao"][:, k] < 1.0
+        assert (o["call0/xao"][lit, c["xao_fields"].index("So_anidf")] == c["spec"]["albdif"]).all()
 
 
 def test_the_default_path_does_not_call_the_albedos():
@@ -109,17 +165,76 @@ def test_the_default_path_does_not_call_the_albedos():
     subprocess.run([sys.executable, "-c", code], check=True, cwd=ROOT)
 
 
-def test_the_kernel_has_no_libm():
-    src = oae.module_source()
-    for name in ("sin(", "cos(", "asin(", "pow(", "exp(", "log("):
-        assert name not in src, name
+def test_the_kernel_has_no_libm_outside_the_orbital_route():
+    import re
+    src = re.sub(r"//[^\n]*", "", oae.module_source())
+    head, _, tail = src.partition("#ifdef WOOF_GLIBC239_TRIG64")
+    assert tail, "the orbital kernel sits behind WOOF_GLIBC239_TRIG64"
+    for name in ("sin(", "cos(", "asin(", "pow(", "exp(", "log(", "g239"):
+        assert name not in head, name
+    # behind it: the route's names alone (g239::*, glibc_pow, the exact floor)
+    calls = set(re.findall(r"(\w[\w:]*)\(", tail))
+    assert {c for c in calls if "sin" in c or "cos" in c or "pow" in c or "exp" in c or "log" in c} \
+        == {"g239::g239_sin", "g239::g239_cos", "g239::g239_asin", "glibc_pow"}
 
 
 @requires_gpu
-def test_gpu_matches_the_e3sm_oracle_word_for_word():
-    report = oa.measure()
+def test_gpu_matches_the_e3sm_oracle_word_for_word(monkeypatch):
+    """Every case, old and orbital: the opt-in's glibc 2.39 trig in exact mode is the oracle's words."""
+    _route(monkeypatch, True)
+    try:
+        report = oa.measure("exact")
+    finally:
+        oae._module_on.cache_clear()
+    assert set(report) >= set(ORBITAL)
     bad = {case: {k: v for k, v in fields.items() if v} for case, fields in report.items()}
     assert not any(bad.values()), bad
+
+
+@requires_gpu
+@pytest.mark.parametrize("name", ORBITAL)
+def test_corrected_mode_without_the_opt_in_is_within_one_ulp(no_opt_in, name):
+    outputs, _ = oa.load_fixture()
+    got, want = oa.run_gpu(_case(name), "correct"), outputs[name]
+    words = 0
+    worst = 0.0
+    for key in want:
+        n, u = summary(got[key], want[key])
+        if "fractions" in key:
+            assert n == 0, key
+        words += n
+        worst = max(worst, u)
+    assert worst <= 1.0, (name, worst)
+    assert (words, worst) == CORRECTED[name], (name, words, worst)
+
+
+@requires_gpu
+def test_exact_mode_without_the_opt_in_refuses_by_name(no_opt_in):
+    case = _case("orbital_present")
+    with pytest.raises(oae.AlbedoRefusal, match=r"exact mode.*sin, cos and asin.*WOOF_GLIBC239_LIBM64"):
+        oa.run_gpu(case, "exact")
+    with pytest.raises(ValueError, match="physics_mode"):
+        oa.run_gpu(case, "fast")
+
+
+@requires_gpu
+@pytest.mark.parametrize("mode", ["correct", "exact"])
+def test_the_non_orbital_branches_need_no_opt_in(monkeypatch, no_opt_in, mode):
+    real, seen = oae._module_on, []
+
+    def spy(device, options, trig=None):
+        seen.append(trig)
+        return real(device, options, trig)
+
+    spy.cache_clear = real.cache_clear
+    monkeypatch.setattr(oae, "_module_on", spy)
+    outputs, _ = oa.load_fixture()
+    for case in oa.cases():
+        if case["aborts"] or case["spec"]["orbit"] is not None:
+            continue
+        got, want = oa.run_gpu(case, mode), outputs[case["name"]]
+        assert not any(oa.word_mismatches(got[k], want[k]) for k in want), case["name"]
+    assert seen and set(seen) == {None}, "no trig text was compiled for them"
 
 
 @requires_gpu
@@ -154,11 +269,31 @@ def _with_cday(case, cday):
 
 
 @requires_gpu
-def test_the_orbital_albedo_is_refused():
-    with pytest.raises(oae.AlbedoRefusal, match="orbital.*asin"):
-        oa.run_gpu(_with_cday(_case("computed"), -0.5))
+def test_the_orbital_albedo_needs_its_orbit_and_coordinates():
+    case = _case("computed")
+    with pytest.raises(oae.AlbedoRefusal, match="missing eccen, mvelpp, lambm0, obliqr, lats, lons"):
+        oa.run_gpu(_with_cday(case, -0.5))
     # flux_albav never reaches it
     oa.run_gpu(_with_cday(_case("albav"), 10.0))
+    # nor does a cday below -0.5
+    oa.run_gpu(_with_cday(case, oa.CDAY_BELOW))
+    import cupy as cp
+    n = case["spec"]["n"]
+    c = case["calls"][0]
+    kw = dict(a2x=cp.asarray(c["a2x"]), a2x_fields=case["a2x_fields"], fractions=cp.asarray(c["fr"]),
+              fractions_fields=case["fr_fields"], xao=cp.asarray(c["xao"]), xao_fields=case["xao_fields"],
+              flux_albav=False, albdif=0.06, albdir=0.07, nextsw_cday=1.0, eccen=0.0167, mvelpp=4.9, lambm0=-0.03,
+              obliqr=0.4, lats=cp.zeros(n), lons=cp.zeros(n))
+    with pytest.raises(oae.AlbedoRefusal, match="missing lons"):
+        oae.seq_flux_ocnalb(**dict(kw, lons=None))
+    with pytest.raises(ValueError, match="lats must be"):
+        oae.seq_flux_ocnalb(**dict(kw, lats=cp.zeros(n - 1)))
+    with pytest.raises(ValueError, match="lons must be"):
+        oae.seq_flux_ocnalb(**dict(kw, lons=cp.zeros(n, dtype=np.float32)))
+    with pytest.raises(TypeError, match="cupy"):
+        oae.seq_flux_ocnalb(**dict(kw, lats=np.zeros(n)))
+    with pytest.raises(TypeError, match="eccen must be a real"):
+        oae.seq_flux_ocnalb(**dict(kw, eccen="0.0167"))
 
 
 @requires_gpu
@@ -188,7 +323,7 @@ def test_bad_arrays_are_refused(monkeypatch):
 
 def _caught(case_name):
     outputs, _ = oa.load_fixture()
-    got, want = oa.run_gpu(_case(case_name)), outputs[case_name]
+    got, want = oa.run_gpu(_case(case_name), "exact"), outputs[case_name]
     return any(oa.word_mismatches(got[k], want[k]) for k in want)
 
 
@@ -208,17 +343,47 @@ def _caught(case_name):
     # albdif and albdir swapped
     ("anidr = albdir, avsdr = albdir, anidf = albdif", "anidr = albdif, avsdr = albdir, anidf = albdif", "albav"),
     # ofrad not copied
-    ("f[kf[F_OFRAD]] = f[kf[F_OFRAC]];", ";", "albav"),
+    ("f[kf[F_OFRAD]] = f[kf[F_OFRAC]];\n        return;", ";\n        return;", "albav"),
+    # the orbital branch: ofrad not copied
+    ("    f[kf[F_OFRAD]] = f[kf[F_OFRAC]];\n}\n\n#endif", "    ;\n}\n\n#endif", "orbital_present"),
+    # the eccentricity term dropped
+    ("M(eccen, A(M(2.0, sinl),", "M(0.0, A(M(2.0, sinl),", "orbital_present"),
+    ("M(eccen, S(M(r1312, g239::g239_sin(M(3.0, lmm))), M(0.25, sinl)))", "M(eccen, M(r1312, g239::g239_sin(M(3.0, lmm))))",
+     "orbital_other_orbit"),
+    # sin and cos swapped
+    ("M(g239::g239_sin(rlat), g239::g239_sin(delta))", "M(g239::g239_cos(rlat), g239::g239_sin(delta))",
+     "orbital_present"),
+    ("g239::g239_cos(A(M(M(S(calday,", "g239::g239_sin(A(M(M(S(calday,", "orbital_present"),
+    ("M(g239::g239_sin(obliqr), g239::g239_sin(lamb))", "M(g239::g239_sin(obliqr), g239::g239_cos(lamb))",
+     "orbital_other_orbit"),
+    # the hour angle's day fraction, the vernal equinox, 2 pi, the exponent and the denominator
+    ("S(calday, (r8)(int)floor(calday))", "calday", "orbital_present"),
+    ("S(calday, 80.5)", "S(calday, 80.0)", "orbital_present"),
+    ("D(M(M(S(calday, 80.5), 2.0), pi), 365.0)", "D(M(S(calday, 80.5), pi), 365.0)", "orbital_present"),
+    ("glibc_pow(cosz, 1.7)", "glibc_pow(cosz, 1.6)", "orbital_present"),
+    ("A(glibc_pow(cosz, 1.7), 0.065)", "A(glibc_pow(cosz, 1.7), 0.066)", "orbital_other_orbit"),
+    ("M(M(M(0.150, S(cosz, 0.100)), S(cosz, 0.500)), S(cosz, 1.000))",
+     "M(M(M(0.150, S(cosz, 0.100)), S(cosz, 0.500)), S(cosz, 0.999))", "orbital_present"),
+    ("M(deg2rad, lon[i])", "M(deg2rad, lat[i])", "orbital_present"),
+    # the lit side's diffuse albedo, the dark side's value
+    ("        anidf = albdif;\n        avsdf = albdif;\n    } else {", "        anidf = 0.5;\n        avsdf = albdif;\n    } else {",
+     "orbital_present"),
+    ("        avsdf = 1.0;\n    }\n    r8* x", "        avsdf = 0.0;\n    }\n    r8* x", "orbital_present"),
 ])
-def test_a_mutated_kernel_is_caught(monkeypatch, original, mutated, case):
+def test_a_mutated_kernel_is_caught(monkeypatch, opt_in, original, mutated, case):
     real = oae.module_source
-    assert real().count(original) == 1, original
-    monkeypatch.setattr(oae, "module_source", lambda: real().replace(original, mutated))
+    assert real("glibc239").count(original) == 1, original
+    monkeypatch.setattr(oae, "module_source", lambda trig=None: real(trig).replace(original, mutated))
     oae._module_on.cache_clear()
     try:
         assert _caught(case)
     finally:
         oae._module_on.cache_clear()
+
+
+@requires_gpu
+def test_an_unmutated_kernel_is_not_caught(opt_in):
+    assert not _caught("orbital_present")
 
 
 def _oracle_toolchain():
@@ -243,9 +408,3 @@ def test_the_oracle_rebuilt_here_writes_the_fixture(tmp_path):
             assert got[k].tobytes() == want[k].tobytes(), k
     for name in ("aborts.json", "inputs.sha256"):
         assert (tmp_path / "out" / name).read_bytes() == (oa.FIXTURE_DIR / name).read_bytes(), name
-    # the orbital branch reaches the stand-in (status 9), which the port refuses by name
-    src = tmp_path / "orbital.bin"
-    src.write_bytes(oa.input_bytes(_with_cday(_case("computed"), -0.5)))
-    done = subprocess.run([str(tmp_path / "build" / "run_flux_ocnalb"), str(src), str(tmp_path / "orbital.out")],
-                          capture_output=True, text=True)
-    assert done.returncode == 9, done.stderr

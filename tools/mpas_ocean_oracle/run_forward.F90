@@ -10,7 +10,8 @@
 ! driver follows ocn_forward_mode_init and ocn_forward_mode_run
 ! (mpas_ocn_forward_mode.F) for what changes the state:
 !
-!   the _init routine of every module the step reaches, ocn_timestep_init,
+!   the _init routine of every module the step reaches (the thickness filter's
+!   del2 mixing too), ocn_timestep_init,
 !   ocn_time_integration_split_init (verbatim: the barotropic subcycle count
 !   from config_dt and config_btr_dt, the cold start's barotropic velocity);
 !   the state part of ocn_init_routines_block (mpas_ocn_init_routines.F,
@@ -21,7 +22,12 @@
 !   added and ocn_reconstruct_gm_vectors, the time levels initialised); the
 !   mesh part (signs, derivTwo, advection coefficients, mesh scaling,
 !   reconstruction coefficients) is the input's, and mpas_reconstruct of the
-!   velocity (which the step overwrites) is not run;
+!   velocity (which the step overwrites) is not run; with
+!   config_hmix_scaleWithMesh on, ocn_forward_mode_init's maximum mesh density
+!   (mpas_ocn_forward_mode.F:296-308, transcribed) and the block's mesh scaling
+!   (mpas_ocn_init_routines.F:670, ocn_init_routines_compute_mesh_scaling cut
+!   verbatim) replace the input's scalings (off, v8.4.2 sets them to one; the
+!   cases keep their noise, so the step is held against scalings other than one);
 !   then oracle_n_steps times: the clock advanced, the absorbed fractions
 !   (ocn_forcing_build_fraction_absorbed_array), the land-ice fluxes
 !   (ocn_surface_land_ice_fluxes_build_arrays, verbatim; it returns at once
@@ -40,6 +46,7 @@ program run_forward
   use mpas_timekeeping
   use ocn_constants
   use ocn_tendency
+  use ocn_high_freq_thickness_hmix_del2
   use ocn_forcing
   use ocn_surface_bulk_forcing
   use ocn_thick_hadv
@@ -65,6 +72,8 @@ program run_forward
   use ocn_surface_land_ice_fluxes
   use ocn_split_step_cut
   use ocn_timestep_cut
+  use ocn_init_routines_cut
+  use mpas_dmpar
   use oracle_stream
   implicit none
   type(oracle_pools) :: pools
@@ -80,7 +89,10 @@ program run_forward
   real(kind=RKIND), dimension(:), pointer :: areaCell, boundaryLayerDepth
   real(kind=RKIND), dimension(:,:), pointer :: layerThickness, normalVelocity, normalTransportVelocity, &
        normalGMBolusVelocity
-  logical, pointer :: config_use_standardGM, config_use_cvmix
+  logical, pointer :: config_use_standardGM, config_use_cvmix, config_hmix_scaleWithMesh
+  real(kind=RKIND), pointer :: config_maxMeshDensity
+  real(kind=RKIND), dimension(:), pointer :: meshDensity
+  real(kind=RKIND) :: maxDensity, maxDensity_global
   real(kind=RKIND), dimension(:,:,:), pointer :: activeTracers
   character(len=StrKIND), pointer :: config_start_time, config_dt, config_calendar_type
   character(len=StrKIND) :: timeStamp
@@ -124,6 +136,7 @@ program run_forward
   err = 0
   call ocn_timestep_init(err)
   call ocn_tendency_init(err)
+  call ocn_high_freq_thickness_hmix_del2_init(err)
   call ocn_forcing_init(err)
   call ocn_surface_bulk_forcing_init(err)
   call ocn_thick_hadv_init(err)
@@ -205,6 +218,21 @@ program run_forward
      do iEdge = 1, nEdges
         normalTransportVelocity(:, iEdge) = normalTransportVelocity(:, iEdge) + normalGMBolusVelocity(:, iEdge)
      end do
+  end if
+  ! ocn_forward_mode_init (mpas_ocn_forward_mode.F:296-308) and ocn_init_routines_block's
+  ! mesh scaling (mpas_ocn_init_routines.F:670), with config_hmix_scaleWithMesh on
+  call mpas_pool_get_config(pools % configs, 'config_hmix_scaleWithMesh', config_hmix_scaleWithMesh)
+  if (config_hmix_scaleWithMesh) then
+     call mpas_pool_get_config(pools % configs, 'config_maxMeshDensity', config_maxMeshDensity)
+     if (.not. associated(domain % dminfo)) allocate(domain % dminfo)
+     if (config_maxMeshDensity < 0.0_RKIND) then
+        maxDensity = -1
+        call mpas_pool_get_array(meshPool, 'meshDensity', meshDensity)
+        maxDensity = max(maxDensity, maxval(meshDensity))
+        call mpas_dmpar_max_real(domain % dminfo, maxDensity, maxDensity_global)
+        config_maxMeshDensity = maxDensity_global
+     end if
+     call ocn_init_routines_compute_mesh_scaling(meshPool, config_hmix_scaleWithMesh, config_maxMeshDensity)
   end if
   if (config_use_standardGM) then
      call ocn_reconstruct_gm_vectors(diagnosticsPool, meshPool)

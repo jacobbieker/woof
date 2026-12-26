@@ -16,10 +16,12 @@ dynamics).  Its surface-layer output IS the scheme's diagnosis of the start stat
 the same scheme the forecast runs.  The drivers hold the f000 frame until step 1 has
 run, read those fields once, and complete the frame:
 
-* analysis fields (10 m wind, 2 m temperature): the start file's own value where it
-  carries one; the first call's diagnosis in every cell where it does not
-  (non-finite, or a missing-value magnitude);
-* 2 m humidity: the first call's when the start file carried none;
+* 10 m wind: the start file's own value where it carries one; the first call's
+  diagnosis in every cell where it does not (non-finite, or a missing-value magnitude);
+* 2 m temperature and humidity: the first call's own diagnosis in every cell it gives one
+  (:func:`two_metre_from_first_call`, render-anywhere item 7), since the start file's are
+  the source's surface; a cell without one keeps the start's, held within 2 K of the
+  lowest model level;
 * fluxes and PBL depth: the first call's, replacing the pre-first-call exact zero.
 
 The model state is untouched; only the f000 history frame changes.  A run with no
@@ -109,7 +111,7 @@ def complete_start_frame(
             continue
         if _exact_zero(arrays[name]):
             # Exact zero in every cell is the init's placeholder, not an analysis (an IFS start
-            # writes t2m = 0 K everywhere; run_2de68ba40c93de79's f000 2 m temperature was 0 K).
+            # writes t2m = 0 K everywhere; the recorded run's f000 2 m temperature was 0 K).
             take(name, "the start file carries only the exact-zero placeholder", None)
             continue
         mask = missing_cells(arrays[name])
@@ -125,7 +127,7 @@ def complete_start_frame(
             # A start file can carry q2 as non-finite or the missing value in some or all cells
             # (an IFS start writes q2 as NaN in every cell). Those cells take the first call's
             # diagnosis, as the analysis fields do. Breakage it prevents: hex global ensemble
-            # run_2de68ba40c93de79 (IFS 2026-10-26 00Z, MPAS physics) published an all-NaN f000
+            # the recorded run (IFS 2026-10-26 00Z, MPAS physics) published an all-NaN f000
             # q2, so the products pass refused the member ("history q2 is not finite").
             mask = missing_cells(arrays[humidity])
             if mask.any():
@@ -231,3 +233,213 @@ MPAS_ANALYSIS = ("u10", "v10", "t2m")
 MPAS_HUMIDITY = "q2"
 MPAS_PLACEHOLDERS = ("hfx", "qfx", "lh", "hpbl", "ust", "ustm", "th2m")
 MPAS_FIELDS = (*MPAS_ANALYSIS, MPAS_HUMIDITY, *MPAS_PLACEHOLDERS)
+
+
+# ---------------------------------------------------------------------------
+# The start's 2 m temperature and humidity, brought to the model's own terrain
+# ---------------------------------------------------------------------------
+#: How far (K) a start file's 2 m temperature may stand from the model's lowest level (about 9 m up) before it is
+#: taken as the source's surface rather than this column's. Measured on the 116,802-cell Himalaya globe (GFS
+#: 2026-11-22 06Z, hrrrv5): cells below 300 m sit within 2 K of their lowest level in 98 per cent of cases, and
+#: holding the start's value to 2 K of it made f000 closer to the model's own f001 in every terrain band (mean
+#: |f000 - f001|: below 300 m 0.57 K either way; Arctic lowland 1.76 -> 1.70 K; 1.5-3 km 1.87 -> 1.42 K; above 3 km
+#: 2.00 -> 1.75 K). 1 K and 3 K did no better.
+TWO_METRE_SPREAD_K = 2.0
+#: The relative margin about the 2 m humidity band of :func:`two_metre_from_first_call` (MYNN's own 1.05 cap on its
+#: 2 m humidity, sf_mynn q2 = min(q2, 1.05*qv1d), on both sides).
+HUMIDITY_SPREAD = 0.05
+_KAPPA = 287.04 / 1004.5
+
+
+def _lowest_level(value: Any, cells: int) -> np.ndarray:
+    """The lowest model level of a (cells, levels) or (levels, cells) array (a Time axis of one is dropped)."""
+    array = np.asarray(value)
+    while array.ndim > 2 and array.shape[0] == 1:
+        array = array[0]
+    if array.ndim == 1:
+        return array
+    if array.shape[0] == cells and array.shape[-1] != cells:
+        return array[:, 0]
+    if array.shape[-1] == cells:
+        return array[0]
+    raise ValueError(f"lowest level: shape {array.shape} does not hold {cells} cells")
+
+
+def _saturation_mixing_ratio(temperature: np.ndarray, pressure: np.ndarray) -> np.ndarray:
+    # Tetens, as the init writer's own q2 (drivers.run_cuda_v841_forecast.saturation_mixing_ratio).
+    vapour = 611.2 * np.exp(17.27 * (temperature - 273.16) / (temperature - 35.86))
+    vapour = np.minimum(vapour, 0.99 * pressure)
+    return 0.622 * vapour / (pressure - vapour)
+
+
+def two_metre_at_model_terrain(arrays: dict[str, Any], *, temperature: str, humidity: str | None,
+                               theta: Any, pressure: Any, surface_pressure: Any,
+                               spread_k: float = TWO_METRE_SPREAD_K) -> dict[str, Any]:
+    """Hold the start frame's 2 m temperature within ``spread_k`` of the model's lowest level; keep its humidity's
+    relative humidity at the new temperature. In place; returns the record.
+
+    THE BREAKAGE THIS PREVENTS (render-anywhere item 7, hex 0.6.2, 22 Nov 2026). A start file's 2 m fields are the
+    source's surface, interpolated sideways with no regard to the model's terrain, so where a 3 km mesh's mountain
+    stands above the source's 13-25 km ground the f000 surface is the valley's: Mount Kinabalu (about 3,100 m) read
+    76 F with 13,769 J/kg surface CAPE at f000 and 49 F an hour later, and Everest +12 F then -11 F. The lowest model
+    level is the source's atmosphere at the model's own height, so it carries the right temperature there. Any
+    longitude, either hemisphere, any terrain height: the rule reads only the column itself.
+    """
+    start = np.asarray(arrays[temperature])
+    shape = start.shape
+    flat = start.reshape(-1).astype(np.float64)
+    cells = flat.size
+    t1 = (_lowest_level(theta, cells).astype(np.float64)
+          * (_lowest_level(pressure, cells).astype(np.float64) / 1.0e5) ** _KAPPA)
+    psfc = np.asarray(surface_pressure, dtype=np.float64).reshape(-1)
+    usable = np.isfinite(flat) & (np.abs(flat) < MISSING_MAGNITUDE) & np.isfinite(t1) & (t1 > 100.0)
+    held = np.where(usable, t1 + np.clip(flat - t1, -spread_k, spread_k), flat)
+    moved = usable & (np.abs(held - flat) > 1.0e-6)
+    record: dict[str, Any] = {
+        "applied": True,
+        "rule": f"2 m temperature held within {spread_k:g} K of the lowest model level's; 2 m humidity keeps its "
+                "relative humidity at the held temperature",
+        "scope": "f000 history frame only; the model state is unchanged",
+        "cells_moved": int(np.count_nonzero(moved)),
+        "largest_change_k": float(np.max(np.abs(held - flat)[moved])) if moved.any() else 0.0,
+    }
+    arrays[temperature] = np.ascontiguousarray(held.reshape(shape), dtype=start.dtype)
+    if humidity is not None and humidity in arrays and moved.any():
+        q = np.asarray(arrays[humidity])
+        qf = q.reshape(-1).astype(np.float64)
+        ok = moved & np.isfinite(qf) & (np.abs(qf) < MISSING_MAGNITUDE) & np.isfinite(psfc) & (psfc > 1.0e3)
+        before = _saturation_mixing_ratio(flat, psfc)
+        after = _saturation_mixing_ratio(held, psfc)
+        relative = np.clip(np.where(ok, qf / np.where(before > 0, before, 1.0), 0.0), 0.0, 1.0)
+        out = np.where(ok, relative * after, qf)
+        arrays[humidity] = np.ascontiguousarray(out.reshape(q.shape), dtype=q.dtype)
+        record["humidity_cells_moved"] = int(np.count_nonzero(ok))
+    return record
+
+
+def two_metre_from_first_call(arrays: dict[str, Any], first_call: Mapping[str, Any] | None, *, temperature: str,
+                              humidity: str | None, theta: Any, pressure: Any, surface_pressure: Any,
+                              skin: Any = None, vapour: Any = None) -> dict[str, Any]:
+    """f000's 2 m temperature and humidity are the model's own first diagnosis of the start state. In place; returns
+    the record. ``skin``: the start's skin temperature (default: the frame's ``skintemp`` or ``tsk``). ``vapour``: the
+    start's water vapour mixing ratio by level (default: the frame's ``qv``); with the skin it bounds the first call's
+    2 m humidity (:data:`HUMIDITY_SPREAD`).
+
+    THE BREAKAGE THIS PREVENTS (render-anywhere item 7, still open after the 2 K hold of
+    :func:`two_metre_at_model_terrain`). The f000 frame carried the start file's 2 m fields, the source's surface,
+    held within 2 K of the lowest model level, while the same frame's th2m, fluxes and every later hour are the
+    model's own surface layer. Over high ground at night the two part by many kelvin: on the Everest cell (7,418 m,
+    GFS 2026-11-22 12Z, hrrrv5) f000 read 253.55 K (-19.6 C) where the model's own diagnosis of that same start state
+    at step 1 is 246.91 K, and th2m in the same f000 frame said 244 K. The model's surface did not move in those
+    steps (skin 235.79 K at f000, 235.82 at step 1, 235.77 at step 10), so the jump was the frame, not the start.
+    Measured over the 1,292 Himalaya cells above 5,500 m, the mean f000-to-f001 change of the 2 m temperature is
+    1.96 K with the model's own first diagnosis against 4.09 K with the 2 K hold and 4.91 K with the raw start value;
+    it is smaller in every height band, the lowlands included (below 300 m 1.36 K against 1.92 K).
+
+    The first physics call runs the forecast's own surface layer on the start state (``woof.hex.f000_first_call``), so
+    its ``temperature`` and ``humidity`` words are that diagnosis. Each cell takes them where the first call carries a
+    value; a cell it leaves without one (and a run with no first call) keeps the 2 K hold to the lowest level. The
+    model state is unchanged; only the f000 history frame changes. The rule reads only each column, so it holds at any
+    terrain height, longitude, hemisphere and hour of the day.
+    """
+    start = np.array(np.asarray(arrays[temperature]), copy=True)
+    q_start = None if humidity is None or humidity not in arrays else np.array(np.asarray(arrays[humidity]), copy=True)
+    fallback = two_metre_at_model_terrain(arrays, temperature=temperature, humidity=humidity, theta=theta,
+                                          pressure=pressure, surface_pressure=surface_pressure)
+    record: dict[str, Any] = {
+        "applied": True,
+        "rule": "2 m temperature and humidity are the forecast's own first diagnosis of the start state (its first "
+                "physics call); cells the first call leaves without a value keep the 2 K hold to the lowest level",
+        "scope": "f000 history frame only; the model state is unchanged",
+        "fallback": fallback,
+    }
+
+    def own(name: str, shape: tuple[int, ...], positive: bool) -> tuple[np.ndarray, np.ndarray] | None:
+        if first_call is None or name not in first_call:
+            return None
+        value = np.asarray(first_call[name], dtype=np.float64)
+        if value.size != int(np.prod(shape)):
+            raise ValueError(f"f000 {name}: first call holds {value.size} values, the frame {int(np.prod(shape))}")
+        value = value.reshape(shape)
+        ok = ~missing_cells(value)
+        if positive:
+            with np.errstate(invalid="ignore"):
+                ok &= value > 0.0
+        return value, ok
+
+    taken = own(temperature, start.shape, True)
+    if taken is None:
+        record.update(applied=False, reason="no first-call 2 m temperature: the 2 K hold to the lowest level stands",
+                      cells_from_first_call=0)
+        return record
+    value, ok = taken
+    # THE BREAKAGE THIS PREVENTS (site release, 10 Dec 2026, woof hex 0.7.6: 96 -> 3 km zoom globe,
+    # convection_permitting, GFS 2026-12-08 06Z). On the first step the land model runs before the surface layer's
+    # exchange has spun up, and its first 2 m diagnosis tsk - hfx/(rho*cp*chs2) reached 330 K over Sulawesi (start skin
+    # 297 K, lowest level 301 K) and 45-57 C over Borneo, New Guinea and Thailand at f000; 79 land cells over 315 K, an
+    # hour before the same cells read 30-35 C. A first-call value is taken only where it lies between the start's skin
+    # and its lowest level, widened by TWO_METRE_SPREAD_K (the surface layer's own bound, sf_mynn th2); elsewhere the
+    # 2 K hold stands. The Everest case above stays the first call's (skin 235.8 K, first call 246.9 K).
+    if skin is None:
+        skin = arrays.get("skintemp", arrays.get("tsk"))
+    if skin is not None:
+        cells = start.size
+        surface = np.asarray(skin, dtype=np.float64).reshape(-1)
+        t1 = (_lowest_level(theta, cells).astype(np.float64)
+              * (_lowest_level(pressure, cells).astype(np.float64) / 1.0e5) ** _KAPPA)
+        known = np.isfinite(surface) & (surface > 100.0) & np.isfinite(t1) & (t1 > 100.0)
+        low = (np.minimum(surface, t1) - TWO_METRE_SPREAD_K).reshape(start.shape)
+        high = (np.maximum(surface, t1) + TWO_METRE_SPREAD_K).reshape(start.shape)
+        with np.errstate(invalid="ignore"):
+            outside = ok & known.reshape(start.shape) & ((value < low) | (value > high))
+        ok &= ~outside
+        record["cells_outside_start_surface_layer"] = int(np.count_nonzero(outside))
+    held = np.asarray(arrays[temperature])
+    out = np.where(ok, value, held).astype(held.dtype)
+    arrays[temperature] = np.ascontiguousarray(out)
+    usable = ok & ~missing_cells(start)
+    change = (out.astype(np.float64) - start.astype(np.float64))[usable]
+    record.update(cells_from_first_call=int(np.count_nonzero(ok)),
+                  cells_without_first_call_value=int(ok.size - np.count_nonzero(ok)),
+                  mean_change_k=float(change.mean()) if change.size else 0.0,
+                  mean_abs_change_k=float(np.abs(change).mean()) if change.size else 0.0,
+                  largest_change_k=float(np.abs(change).max()) if change.size else 0.0)
+    if q_start is not None:
+        taken_q = own(humidity, q_start.shape, False)
+        if taken_q is not None:
+            q_value, q_ok = taken_q
+            with np.errstate(invalid="ignore"):
+                q_ok &= q_value >= 0.0
+            # THE BREAKAGE THIS PREVENTS (hex-t2-night, 10 Dec 2026, woof hex 0.7.6 + rows hex-q2-sfcdiag-0706 and
+            # hex-f000-t2-0706: the 96 -> 3 km Oklahoma zoom, convection_permitting, 2026-12-08 06Z from the hrrr-gfs
+            # blended start). The first call's post-land 2 m humidity, qsfc - qfx/(rho*cqs2), comes from an exchange
+            # that has not spun up: at f000 52,290 of 63,861 core land cells sat below both the lowest level's mixing
+            # ratio and the skin's saturation value, by 0.93 g/kg on average (core q2 2.29 g/kg against qv1 3.05),
+            # and 2 m dewpoint read -4.57 K against 190 ASOS where f001 read -1.14 K and the start file's own q2
+            # (HRRR's) about 0. From the GFS start 11,237 cells, 0.32 g/kg. A 2 m mixing ratio lies between the
+            # surface's and the lowest level's, and the surface's is at most saturation at the skin; from f001 on
+            # the model keeps it there to within 0.1 g/kg. A first-call value is taken only between
+            # min(qv1, qsat(skin - 2 K)) * (1 - HUMIDITY_SPREAD) and max(qv1, qsat(skin + 2 K)) * (1 + HUMIDITY_SPREAD)
+            # (the 2 K of the temperature band above); elsewhere the start's 2 m humidity, at the held relative
+            # humidity, stands.
+            if vapour is None:
+                vapour = arrays.get("qv")
+            if skin is not None and vapour is not None:
+                cells = q_start.size
+                surface = np.asarray(skin, dtype=np.float64).reshape(-1)
+                qv1 = _lowest_level(vapour, cells).astype(np.float64)
+                psfc = np.asarray(surface_pressure, dtype=np.float64).reshape(-1)
+                known = (np.isfinite(surface) & (surface > 100.0) & np.isfinite(qv1) & (qv1 >= 0.0)
+                         & np.isfinite(psfc) & (psfc > 1.0e3))
+                with np.errstate(invalid="ignore", over="ignore", divide="ignore"):
+                    wet = _saturation_mixing_ratio(surface + TWO_METRE_SPREAD_K, psfc)
+                    dry = _saturation_mixing_ratio(surface - TWO_METRE_SPREAD_K, psfc)
+                    low = (np.minimum(qv1, dry) * (1.0 - HUMIDITY_SPREAD)).reshape(q_start.shape)
+                    high = (np.maximum(qv1, wet) * (1.0 + HUMIDITY_SPREAD)).reshape(q_start.shape)
+                    q_outside = q_ok & known.reshape(q_start.shape) & ((q_value < low) | (q_value > high))
+                q_ok &= ~q_outside
+                record["humidity_cells_outside_start_surface_layer"] = int(np.count_nonzero(q_outside))
+            q_held = np.asarray(arrays[humidity])
+            arrays[humidity] = np.ascontiguousarray(np.where(q_ok, q_value, q_held).astype(q_held.dtype))
+            record["humidity_cells_from_first_call"] = int(np.count_nonzero(q_ok))
+    return record

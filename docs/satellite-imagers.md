@@ -245,11 +245,67 @@ temperature. Channels are FCI's numbers in wavelength order (`C10` is
 11.2 µm band. Time, geometry (WGS84) and caching are as for SEVIRI: the scan
 observed 17:50-17:59 is labelled "18:00".
 
-**FCI cannot be assimilated yet.** CRTM v2.4 has no FCI coefficient file
-(its TauCoeff listing and the CRTM 3 sensor list have none). The scene names
-`fci_mtg1` and says why in its platform note. Opening a CRTM operator for
-that sensor is refused by naming the missing `fci_mtg1.SpcCoeff.bin` and
-`.TauCoeff.bin`. The reader is for comparison and later use.
+### FCI water vapour radiances (opt-in coefficients)
+
+CRTM v2.4.1's coefficient package has no FCI. CRTM v3's package
+`fix_REL-3.2.0.0.tgz` (same SSEC directory, about 3.4 GB) carries
+`fci_mtg-i1` for the eight infrared channels (9-16), but only as netCDF,
+which woof's CRTM v2.4.1 binary loaders do not read. One opt-in command adds
+them to an existing install:
+
+```
+python -m woof.rtm.crtm_build --add-fci
+```
+
+It streams the v3 package once and keeps the two FCI files
+(`SpcCoeff/netCDF/fci_mtg-i1.SpcCoeff.nc`,
+`TauCoeff/ODPS/netCDF/fci_mtg-i1.TauCoeff.nc`). It checks each against the
+SHA-256 pinned in `woof.rtm.crtm_coeffs`, so a changed package is refused
+rather than converted. It then writes them as `fci_mtg-i1.SpcCoeff.bin` and
+`.TauCoeff.bin` in v2.4.1's little-endian layout, with a receipt
+(`coeffs/fci-coefficients.json`). A later `--install --force` keeps them.
+The converter is checked against CRTM's own files: converting v3's
+`seviri_m11` netCDF reproduces the 2.4.1 package's `seviri_m11` binaries
+byte for byte. CRTM v2.4.1 then loads `fci_mtg-i1` beside `seviri_m11`, and on the
+same columns the 6.3, 7.3 and 10.5 µm brightness temperatures sit within
+about 1-2 K of SEVIRI's 6.2, 7.3 and 10.8 µm (different spectral responses).
+
+What is known about the coefficients:
+
+- the files were created on 2024-11-27, and `Sensor_Id` was renamed from
+  `fci_mtg1` on 2026-02-19. Their history says "Inherited from the REL-3.1.4
+  coefficient tree; upstream provenance unrecorded". JCSDA's open issue
+  [CRTMv3#398](https://github.com/JCSDA/CRTMv3/issues/398), which adds the
+  visible channels 1-8, documents the FCI recipe: crtm-coeffgen with
+  LBLRTM 12.17 and the EUMETSAT FCI spectral responses v02 (2021-09-13),
+  via the NWP SAF. Visible channels are not in the package yet, and woof
+  assimilates infrared only in any case;
+- like the 2.4.1 package, the v3 package holds no licence or terms file
+  (the CRTM software is CC0). So woof downloads it and never redistributes
+  it or anything converted from it;
+- generating the coefficients from the published FCI spectral responses is
+  possible in principle, but it needs line-by-line (LBLRTM) transmittances
+  over a training profile set and JCSDA's coefficient generator. That is a
+  large job, and the infrared files already exist. The spectral responses
+  are on EUMETSAT's public server and the NWP SAF pages, with no licence
+  text found there. pyspectral's Zenodo bundle repackages them under
+  CC-BY-4.0;
+- MTG-I2 (Meteosat-13) has no coefficients yet. Its scene names
+  `fci_mtg-i2`, and the operator refuses it by naming the missing files.
+
+In 3D-Var (`woof.da.var.radiance`), the scene's sensor is `fci_mtg-i1`. Its
+`radiance_info` row is woof's own, because WRFDA has none for FCI. Each
+channel takes the error of its SEVIRI counterpart. Only the water-vapour
+channels 10 (6.3 µm, 2.5 K) and 11 (7.3 µm, 2.25 K) are used. Channel 14
+(10.5 µm) is the window channel for the optional window screen. QC is
+SEVIRI's: gross checks, no surface or cloud-water tests. VarBC knows FCI by
+RTTOV's ids (platform 32, satellite 1, sensor 61), and scan predictors use
+the satellite zenith angle as for the other geostationary imagers.
+`RadianceQC(use_channels={"fci": ...}, error_k=...)` overrides both
+choices. Read the scene with bands that include FCI's (6200, 7330 and
+10400 nm; FCI has no 6.9 or 11.2 µm band). Without `--add-fci`, the
+operator refuses the sensor by naming `fci_mtg-i1.SpcCoeff.bin` and
+`.TauCoeff.bin`, and the platform note gives the command.
 
 ## What woof refuses, and why
 
@@ -260,37 +316,61 @@ inventory of the JCSDA skylab 2.4.1 package (section 11.3) was consulted:
 
 - **GK-2A AMI.** Neither has an `ami_gk2a` file. The CRTM 3 sensor
   list names `ami_gk2`, in a format v2.4 cannot read. So
-  `--satellite gk2a` is refused by name, and no AMI reader exists. The
-  `bkr/geo` AMI stores (`virtualized/gk2a_ami_fd_*`) hold only about 12 days
-  a year in any case.
+  `--satellite gk2a` is refused by name for radiance assimilation.
+  `woof.obs.geo_icechunk.read_gk2a_scene` reads the AMI level-1B infrared
+  channels with KMA's own calibration for WOOF-RDA's water-vapour term (a
+  proxy, no CRTM; `woof rda build-geo-wv`). Of the `bkr/geo` AMI stores
+  (`virtualized/gk2a_ami_fd_*`), the dated segments hold only about 12 days
+  a year; the undated one held 10-minute scans from 2026-01-01 to late
+  November 2026 when read on 2026-12-14. Against Satpy's `gk2a_2000m` store
+  (2026-10-06) the reader matches pixel for pixel at 6.3 um apart from a
+  near-constant -3.2 K offset (Satpy's default spectral-response
+  calibration), which the water-vapour term's per-run bias absorbs.
 - **GOES-19.** Still on the `abi_g16` stand-in. CRTM maintainers' separate
   `abi_g19` files do not work with v2.4.1. Re-measured today: the 2024
   binary opens but gives `-inf` brightness temperature in every channel
   (channel 8 `nan`), and the 2026 SpcCoeff, in either byte order, fails
   CRTM's byte-order check.
 
-## Clear-sky brightness temperatures from CRTM (opt-in)
+## Clear-sky brightness temperatures from CRTM
 
 `woof.rtm` simulates clear-sky infrared brightness temperatures, and their
-Jacobians, with JCSDA CRTM v2.4 or later. CRTM is public domain (CC0). woof
-ships no CRTM, no compiled library and no coefficients. You build the
-library yourself from a CRTM checkout:
+Jacobians, with JCSDA CRTM v2.4 or later. CRTM is public domain (CC0). One
+command sets it up, and `woof var --radiance-scene` and
+`woof.rtm.crtm.ClearSkyOperator` then find it with no environment variables:
 
 ```
-git clone --branch v2.4.1-jedi.2 https://github.com/JCSDA/crtm CRTM_SRC
-pixi exec -s netcdf-fortran -s gfortran -- python -m woof.rtm.crtm_build --source CRTM_SRC --out CRTM_LIB
+python -m woof.rtm.crtm_build --install
 ```
 
-JCSDA tags the 2.4.1 release `v2.4.1-jedi.N`; woof is tested with
-`v2.4.1-jedi.2`. The builder refuses a tree that is not the CC0 CRTM v2.4+. That includes
-the CRTM 2.3.0 copy inside WRF, which carries GPL files. The builder writes
-`libwoof_crtm` and a `build-receipt.json` with the version, the licence
-hash and the library hash.
+The command:
 
-The coefficients come from CRTM's own coefficient package. Put each
-sensor's `<sensor>.SpcCoeff.bin` and `<sensor>.TauCoeff.bin` (ODPS) and the
-infrared emissivity files in one directory. Then set `WOOF_CRTM_LIB` (the
-library or its directory) and `WOOF_CRTM_COEFFS` (that directory).
+- clones the pinned CC0 tag `v2.4.1-jedi.2` (the builder refuses a tree that
+  is not the CC0 CRTM v2.4+, which includes the CRTM 2.3.0 copy inside WRF,
+  as it carries GPL files);
+- builds `libwoof_crtm`, using `pixi exec -s netcdf-fortran -s gfortran` when
+  the machine has no netCDF-Fortran, and copies the runtime libraries it
+  needs beside it, so it keeps loading after pixi's cache is cleared;
+- streams CRTM's own coefficient package once (about 4.5 GB read, nothing
+  of it stored) and keeps only what woof's imager sensors need: the little-endian
+  ODPS `SpcCoeff`/`TauCoeff` files for `abi_g16`, `abi_g17`, `abi_g18`,
+  `ahi_himawari8`, `ahi_himawari9`, `seviri_m08` to `seviri_m11`, and the
+  emissivity files (about 35 MB in all);
+- writes `build-receipt.json` with the CRTM version, the licence hash, the
+  library hash and each coefficient file's SHA-256.
+
+Everything lands in `$WOOF_CRTM_HOME`, default `~/.woof/crtm` (`lib/` and
+`coeffs/`). `WOOF_CRTM_LIB` and `WOOF_CRTM_COEFFS`, or the `library=` and
+`coefficients=` arguments, override it. `--install --force` rebuilds. Without
+an install, the operator's errors name the command. The manual route still
+works: `crtm_build --source CRTM_SRC --out DIR` with your own checkout.
+
+The wheel does not carry CRTM, because the library needs netCDF-Fortran and
+the gfortran runtime on each platform. It does not carry the coefficients
+either. The JCSDA repository's `LICENSE` is the CC0 dedication of the
+software, and its `README` points at the SSEC FTP/HTTP package for `fix/`.
+That package (`fix_REL-2.4.1_20221109.tgz`) holds no licence or terms file.
+So woof downloads the coefficients from SSEC and never redistributes them.
 
 - `woof.rtm.profiles.profiles_from_wrf_state` turns woof's prognostic
   columns into CRTM layers: `T`, `P`/`PB`, `QVAPOR`, `PSFC`, `P_TOP`,
@@ -414,6 +494,6 @@ is wired up correctly; it does not show forecast skill.
 
 These come next, in the plan's order:
 
-- FCI coefficients, which CRTM v2.4 lacks;
+- FCI's visible channels and MTG-I2 coefficients (CRTM v3 has neither yet);
 - variational bias correction, and the radiance operator for woof's
   3D-Var (plan section 11).

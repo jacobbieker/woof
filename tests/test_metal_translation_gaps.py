@@ -35,6 +35,60 @@
   address space, its element assignments were not seen, and passing it to a
   ``float* const*`` parameter through an unresolved template call kept the
   address-table overload, so the P3 unit did not compile.
+* A struct field that is an array of pointers (gfs_rrtmgp's GasTab
+  ``const R* kminor[2]``) got no address space, so the GFS v17 RRTMGP unit
+  did not compile ("pointer type must have explicit address space").  It now
+  takes the space a plain pointer field takes.
+* ``__sincosf`` (gfs_rrtmgp_fast's coszen), ``__sinf``, ``__cosf``,
+  ``__tanf``, ``llrint`` and ``llrintf`` (the GFS v17 AD twins' Dual and
+  RevVar overloads) had no declaration or Metal definition.
+* A template kernel named by a RawModule name expression (woof.ad's
+  ``ad::ad_deterministic_scatter_kernel<float>``) was never instantiated:
+  the facade dropped ``name_expressions``, so ``get_function`` found no
+  kernel.  Each expression is now an MSL explicit instantiation under a
+  host name, and ``get_function`` takes the expression.
+* woof.ad's reverse tape lives in a kernel's own storage, and the structs
+  pointing at it were typed ``device``: a field set only through a
+  constructor (``RevVar``'s ``tape``), a pointer argument of a dependent
+  member call (``tape->find_store(p, &i)``), pointer arithmetic a template
+  with an ``operator+`` in scope leaves unresolved (``base + i``), and a
+  ``T* const*`` field initialised from a local array of pointers
+  (``RevSweepGuard{&tape, grad_inputs}``).  A struct only ever declared as
+  a local (never a kernel parameter's pointee, a global, a by-value field
+  or a cast target) is now pointed at in thread memory, and such a field is
+  a thread pointer, not an address table.
+* An address kept as an integer in a template's struct (woof.ad's tape seeds
+  through ``*reinterpret_cast<const T*>(nd.leaf.global_idx)``) was cast to a
+  ``thread`` pointer: the dependent member access had no type, so the cast
+  took the local ``nd``'s space.  The field it names is an integer: the
+  cast is a device address.
+* In an ``--ftz=false`` unit a trait specialised for ``float`` is spelled
+  for ``f32s``, but a float literal is MSL's ``float``: ``Dual<f32s>(0.0f)``
+  found no constructor (the GFS v17 AD twins under GPUWM_WRF_EXACT=1).  A
+  ``float`` twin of such a trait reads the ``f32s`` one.  ``llrintf`` and
+  ``__float2ll_rn``/``_rz`` had no ``f32s`` overloads.
+* A float argument promoted to a ``double`` parameter beside an overload
+  taking a struct (the GFS v17 AD twins' ``glibc_exp(x.v)`` beside
+  ``glibc_exp(const Dual&)``) is a standard conversion in CUDA but a
+  user-defined one to MSL's ``f64``: the call was ambiguous.  The argument
+  is now converted explicitly.
+* The regional AD units (woof/ad/regional/families) did not compile on
+  Metal.  A compound assignment whose left side has a template-dependent
+  type (``r.v += b`` with ``r`` a template parameter) was cast to clang's
+  ``<dependent type>`` spelling; a forwarding reference ``T&&`` had no
+  address space; a braced aggregate built in a call
+  (``ColScalarPtr<T>{&val}``) was not evidence for its field's space, and a
+  field seen only holding thread memory was not seeded as such; a field
+  initialised from a template-typed name was evidenced as thread memory
+  before instantiation; a dependent ``out[k] = col[k]`` found no
+  ``operator=`` for a device right side; ``(T*)nullptr`` barred ``T`` from
+  thread memory; and a struct held by value in a header struct the unit
+  never declares lost its thread placement.
+* A reference-to-array-of-pointers parameter (RRFS TEMPO's fast-numerics
+  ``tempo_fsed``, ``float* const (&xs)[NF]``) was spelled
+  ``thread float* const (&xs)[NF]`` while its calls pass local arrays of
+  device pointers: no call matched.  The pointers now take the space of
+  the arrays the calls pass, the reference stays thread.
 """
 
 import importlib.util
@@ -328,3 +382,626 @@ def test_template_sized_local_pointer_array(cp):
     cp.RawKernel(_TEMPLATE_POINTER_ARRAY, "template_pointer_array")((1,), (32,), (da, db, out, np.int32(32)))
     assert cp.asnumpy(out).tobytes() == (2 * a + 2 * b).tobytes()
     assert cp.asnumpy(da).tobytes() == (2 * a).tobytes()
+
+
+_POINTER_ARRAY_FIELD = r'''
+struct Tab { int n; const float* part[2]; float scale; };
+extern "C" __global__ void pointer_array_field(const Tab* tp, float* out) {
+    const Tab t = *tp;
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < t.n) out[i] = t.scale * (t.part[0][i] + t.part[1][i]);
+}
+'''
+
+
+def test_struct_field_array_of_pointers(cp):
+    import ctypes
+
+    class Tab(ctypes.Structure):
+        _fields_ = [("n", ctypes.c_int), ("part", ctypes.c_void_p * 2), ("scale", ctypes.c_float)]
+    a = np.arange(32, dtype=np.float32)
+    b = np.arange(32, dtype=np.float32) * 3.0
+    da, db, out = cp.asarray(a), cp.asarray(b), cp.zeros(32, dtype=cp.float32)
+    t = Tab(32, (ctypes.c_void_p * 2)(da.data.ptr, db.data.ptr), 0.5)
+    dt = cp.asarray(np.frombuffer(bytes(t), dtype=np.uint8))
+    cp.RawKernel(_POINTER_ARRAY_FIELD, "pointer_array_field")((1,), (32,), (dt, out))
+    assert cp.asnumpy(out).tobytes() == (np.float32(0.5) * (a + b)).tobytes()
+
+
+_POINTER_ARRAY_FIELD_GROUP = r'''
+struct Tab2 { int n; const float *part[2], scale; };
+extern "C" __global__ void pointer_array_field_group(const Tab2* tp, float* out) {
+    const Tab2 t = *tp;
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < t.n) out[i] = t.scale * (t.part[0][i] + t.part[1][i]);
+}
+'''
+
+
+def test_struct_field_array_of_pointers_sharing_a_declaration(cp):
+    """``const float *part[2], scale;``: the space qualifies part alone, not the shared decl-specifier
+    (which would qualify ``scale`` too).  (A flexible array member, ``T* f[]``, is qualified the same way, but
+    MSL has no flexible array members, so no such unit compiles on Metal.)"""
+    import ctypes
+
+    class Tab2(ctypes.Structure):
+        _fields_ = [("n", ctypes.c_int), ("part", ctypes.c_void_p * 2), ("scale", ctypes.c_float)]
+    a = np.arange(32, dtype=np.float32)
+    b = np.arange(32, dtype=np.float32) * 3.0
+    da, db, out = cp.asarray(a), cp.asarray(b), cp.zeros(32, dtype=cp.float32)
+    t = Tab2(32, (ctypes.c_void_p * 2)(da.data.ptr, db.data.ptr), 0.5)
+    dt = cp.asarray(np.frombuffer(bytes(t), dtype=np.uint8))
+    cp.RawKernel(_POINTER_ARRAY_FIELD_GROUP, "pointer_array_field_group")((1,), (32,), (dt, out))
+    assert cp.asnumpy(out).tobytes() == (np.float32(0.5) * (a + b)).tobytes()
+
+
+_FAST_TRIG_RINT = r'''
+extern "C" __global__ void fast_trig_rint(const float* x, const double* r, float* s, float* c, float* t,
+                                         long long* li, long long* lf, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float sv, cv;
+    __sincosf(x[i], &sv, &cv);
+    s[i] = sv - __sinf(x[i]);
+    c[i] = cv;
+    t[i] = __tanf(x[i]) - __sinf(x[i]) / __cosf(x[i]);
+    li[i] = llrint(r[i]);
+    lf[i] = llrintf((float)r[i]);
+}
+'''
+
+
+def test_fast_trig_and_llrint(cp):
+    x = np.linspace(-1.5, 1.5, 64, dtype=np.float32)
+    r = np.array([-2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.49, -3.51] * 8, dtype=np.float64)
+    s, c, t = (cp.zeros(64, dtype=cp.float32) for _ in range(3))
+    li, lf = cp.zeros(64, dtype=cp.int64), cp.zeros(64, dtype=cp.int64)
+    cp.RawKernel(_FAST_TRIG_RINT, "fast_trig_rint")((1,), (64,), (cp.asarray(x), cp.asarray(r), s, c, t, li, lf,
+                                                                  np.int32(64)))
+    assert np.all(cp.asnumpy(s) == 0.0)          # __sincosf's sine is __sinf's
+    # fast approximations: MSL bounds fast::sin/cos to 2^-13 absolute on [-pi, pi] (CUDA's are tighter), and
+    # fast::tan is its own approximation, so the tan difference is scaled by tan's derivative 1 + tan^2
+    np.testing.assert_allclose(cp.asnumpy(c), np.cos(x.astype(np.float64)), rtol=0, atol=2.0 ** -13)
+    assert np.all(np.abs(cp.asnumpy(t)) <= 2.0 ** -13 * (1.0 + np.tan(x.astype(np.float64)) ** 2))
+    # round half to even, as CUDA's default rounding mode
+    assert cp.asnumpy(li).tolist() == np.rint(r).astype(np.int64).tolist()
+    assert cp.asnumpy(lf).tolist() == np.rint(r.astype(np.float32)).astype(np.int64).tolist()
+
+
+_TEMPLATE_KERNEL = r'''
+namespace ns {
+template <typename T, int K>
+__global__ void scaled_copy(const T* x, T* const* outs, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) outs[0][i] = x[i] * (T)K;
+}
+}
+'''
+
+
+def test_template_kernel_named_by_expression(cp):
+    names = ("ns::scaled_copy<float, 2>", "ns::scaled_copy<int, 3>")
+    module = cp.RawModule(code=_TEMPLATE_KERNEL, options=("-std=c++17",), name_expressions=names)
+    for name, dtype, k in ((names[0], np.float32, 2), (names[1], np.int32, 3)):
+        x = cp.asarray(np.arange(40, dtype=dtype))
+        out = cp.zeros(40, dtype=dtype)
+        table = cp.asarray(np.array([out.data.ptr], dtype=np.uint64))
+        module.get_function(name)((1,), (64,), (x, table, np.int32(40)))
+        assert cp.asnumpy(out).tolist() == (np.arange(40, dtype=dtype) * k).tolist()
+
+
+def test_template_kernel_with_a_dependent_scalar_is_refused():
+    from woof.backend.translate import TranslationError, translate
+    source = ('template <typename T> __global__ void fill(T* x, T v, int n) '
+              '{ int i = threadIdx.x; if (i < n) x[i] = v; }')
+    with pytest.raises(TranslationError, match="depends on a template parameter"):
+        translate(source, unit="dependent_scalar", name_expressions=("fill<float>",))
+    with pytest.raises(TranslationError, match="names no kernel"):
+        translate(source, unit="unnamed", name_expressions=("other<float>",))
+    plain = "namespace ns { __global__ void plain(float* x) { x[threadIdx.x] = 1.0f; } }"
+    assert translate(plain, unit="plain", name_expressions=("ns::plain",)).aliases == {"ns::plain": "plain"}
+
+
+def test_template_kernel_instances_are_distinct_and_defaults_apply():
+    """``k<float>`` and ``k<float*>`` are two instances (host names that a
+    plain ``\\W+`` spelling would make equal), ``k< float >`` is ``k<float>``
+    again, a defaulted parameter may be left out unless the kernel's
+    parameters use it, and a parameter pack is refused by name."""
+    from woof.backend.translate import TranslationError, translate
+    source = ('template <typename T, int B = 64> __global__ void put(T* x, int n) '
+              '{ int i = threadIdx.x; if (i < n && i < B) x[i] = T(); }')
+    unit = translate(source, unit="instances", name_expressions=("put<float>", "put<float*>", "put< float >"))
+    a, b, c = (unit.aliases[e] for e in ("put<float>", "put<float*>", "put< float >"))
+    assert a != b and a == c and a in unit.kernels and b in unit.kernels
+    assert unit.msl.count(f'[[host_name("{a}")]]') == 1 and unit.msl.count(f'[[host_name("{b}")]]') == 1
+    used = 'template <typename T, int B = 4> __global__ void put(T (*x)[B]) { x[0][threadIdx.x] = T(); }'
+    with pytest.raises(TranslationError, match="defaulted template parameter|depends on a template"):
+        translate(used, unit="default_used", name_expressions=("put<float>",))
+    pack = 'template <typename... Ts> __global__ void none(int* x) { x[threadIdx.x] = sizeof...(Ts); }'
+    with pytest.raises(TranslationError, match="parameter pack"):
+        translate(pack, unit="pack", name_expressions=("none<float>",))
+
+
+def test_namespace_call_with_a_double_found_by_adl_is_left_alone():
+    """``(f)(...)`` (no argument-dependent lookup) is written only for a call
+    inside the callee's namespace; a call from outside it that found
+    ``ns::f`` through its struct argument keeps the plain spelling."""
+    from woof.backend.translate import translate
+    source = r'''
+__device__ double f(double v) { return v; }
+namespace ns {
+struct S { double w; };
+__device__ double f(double v) { return ::f(v) + 1.0; }
+__device__ double f(S s, double v) { return s.w * v; }
+__device__ double inner(double v) { return f(v); }
+}
+__global__ void k(double* x) { ns::S s{2.0}; x[threadIdx.x] = f(s, x[threadIdx.x]) + ns::inner(1.0); }
+'''
+    msl = translate(source, unit="adl").msl
+    assert "(f)(v)" in msl and "f(s, " in msl and "(f)(s" not in msl
+
+
+_LOCAL_TAPE = r'''
+template <typename T> struct Tape;
+template <typename T> struct Var {
+    T v;
+    unsigned id;
+    Tape<T>* tape;
+    __device__ Var(T x, unsigned i, Tape<T>* t) : v(x), id(i), tape(t) {}
+};
+template <typename T> struct Tape {
+    T vals[8];
+    unsigned n;
+    __device__ Var<T> make(T x) { vals[n] = x; return Var<T>(x, n++, this); }
+    __device__ bool find(T x, unsigned* at) const {
+        for (unsigned i = 0; i < n; ++i) if (vals[i] == x) { *at = i; return true; }
+        return false;
+    }
+};
+template <typename T> struct Guard {
+    Tape<T>* tape;
+    T* const* outs;
+    unsigned at;
+    __device__ ~Guard() { for (unsigned i = 0; i < tape->n; ++i) outs[0][at * 4 + i] = tape->vals[i]; }
+};
+template <typename T> __device__ Var<T> operator+(const Var<T>& a, const Var<T>& b) {
+    return a.tape->make(a.v + b.v);
+}
+template <typename T> __device__ void put(T* p, T v) { *p = v; }
+template <typename T> __device__ void fill(T* base, unsigned i, T v) { put(base + i, v); put(base - i + 3, v); }
+template <typename T> __device__ T twice_total(const Var<T>& a) {
+    Var<T> b = a.tape->make(a.v * 2);
+    unsigned at = 0;
+    b.tape->find(b.v, &at);
+    return b.tape->vals[0] + b.tape->vals[at];
+}
+extern "C" __global__ void local_tape(const float* x, float* out, float* rows) {
+    Tape<float> tape;
+    tape.n = 0;
+    float* outs[1] = {rows};
+    Guard<float> g{&tape, outs, threadIdx.x};
+    Var<float> a = tape.make(x[threadIdx.x]);
+    float loc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    fill(loc, 1u, x[threadIdx.x]);
+    out[threadIdx.x] = twice_total(a) + loc[1] + loc[2];
+}
+'''
+
+
+def test_structs_pointing_at_a_kernel_local_tape(cp):
+    x = np.arange(1, 33, dtype=np.float32)
+    out, rows = cp.zeros(32, dtype=cp.float32), cp.zeros(128, dtype=cp.float32)
+    cp.RawKernel(_LOCAL_TAPE, "local_tape")((1,), (32,), (cp.asarray(x), out, rows))
+    assert cp.asnumpy(out).tolist() == (x + np.float32(2) * x + x + x).tolist()
+    want = np.zeros((32, 4), dtype=np.float32)
+    want[:, 0], want[:, 1] = x, np.float32(2) * x
+    assert cp.asnumpy(rows).tolist() == want.ravel().tolist()
+
+
+def test_local_tape_spaces_in_the_translation():
+    from woof.backend.translate import translate
+    msl = translate(_LOCAL_TAPE, unit="local_tape").msl.split("// ---- translated unit:", 1)[1]
+    assert "thread Tape<T>* tape;" in msl                     # set only by Var's constructor
+    assert "bool find(T x, thread unsigned* at)" in msl         # a dependent member call's argument
+    assert "void put(thread T* p, T v)" in msl                  # base + i, base - i + 3
+    assert "device T* const thread* outs;" in msl               # Guard{&tape, outs}: a local array
+    assert "__woof_addr_table" not in msl
+
+
+_ADDRESS_IN_TEMPLATE = r'''
+#include <stdint.h>
+template <typename T> struct Node {
+    unsigned p1;
+    union {
+        struct { T w0; T w1; } op;
+        struct { uint64_t global_idx; } leaf;
+    };
+};
+template <typename T> struct Book {
+    Node<T> nodes[4];
+    __device__ T read(unsigned i) const {
+        const Node<T> nd = nodes[i];
+        return *reinterpret_cast<const T*>(nd.leaf.global_idx);
+    }
+    __device__ void put(unsigned i, const T* p) { nodes[i].leaf.global_idx = reinterpret_cast<uint64_t>(p); }
+};
+extern "C" __global__ void address_in_template(const float* x, float* out) {
+    Book<float> b;
+    b.put(0, x + threadIdx.x);
+    out[threadIdx.x] = b.read(0);
+}
+'''
+
+
+def test_integer_address_in_a_template_struct_is_a_device_pointer(cp):
+    x = np.arange(1, 33, dtype=np.float32)
+    out = cp.zeros(32, dtype=cp.float32)
+    cp.RawKernel(_ADDRESS_IN_TEMPLATE, "address_in_template")((1,), (32,), (cp.asarray(x), out))
+    assert cp.asnumpy(out).tolist() == x.tolist()
+
+
+_FLOAT_TRAIT = r'''
+template <bool B, typename T = void> struct enable_if {};
+template <typename T> struct enable_if<true, T> { typedef T type; };
+template <typename T> struct is_arith { static constexpr bool value = false; };
+template <> struct is_arith<float> { static constexpr bool value = true; };
+template <> struct is_arith<int> { static constexpr bool value = true; };
+template <typename T> struct Dual {
+    T v, d;
+    template <typename U, typename = typename enable_if<is_arith<U>::value>::type>
+    __device__ Dual(U val) : v(static_cast<T>(val)), d(T(0)) {}
+};
+extern "C" __global__ void float_trait(const float* x, float* out, long long* r) {
+    Dual<float> a(0.5f);
+    Dual<float> b = Dual<float>(2);
+    out[threadIdx.x] = a.v + b.v + x[threadIdx.x];
+    r[threadIdx.x] = llrintf(x[threadIdx.x]) + __float2ll_rn(x[threadIdx.x]) * 10 + __float2ll_rz(x[threadIdx.x]) * 100;
+}
+'''
+
+
+def test_float_trait_and_integer_conversions_in_an_ftz_false_unit(cp):
+    x = np.array([0.5, 1.5, 2.5, -1.7] * 8, dtype=np.float32)
+    out, r = cp.zeros(32, dtype=cp.float32), cp.zeros(32, dtype=cp.int64)
+    module = cp.RawModule(code=_FLOAT_TRAIT, options=("--ftz=false",))
+    module.get_function("float_trait")((1,), (32,), (cp.asarray(x), out, r))
+    assert cp.asnumpy(out).tolist() == (np.float32(2.5) + x).tolist()
+    want = np.rint(x).astype(np.int64) * 11 + np.trunc(x).astype(np.int64) * 100
+    assert cp.asnumpy(r).tolist() == want.tolist()
+
+
+_PROMOTED_ARGUMENT = r'''
+struct D { float v, d; template <typename U> __device__ D(U x) : v((float)x), d(0.0f) {} };
+__device__ double gexp(double x) { return x * 2.0; }
+namespace nsx {
+__device__ double gexp(double x) { return ::gexp(x); }
+__device__ D gexp(const D& x) { float v = gexp(x.v); return D(v); }
+}
+extern "C" __global__ void promoted_argument(const float* x, float* out) {
+    out[threadIdx.x] = nsx::gexp(D(x[threadIdx.x])).v + (float)nsx::gexp(x[threadIdx.x] + 1.0f);
+}
+'''
+
+
+def test_float_promoted_to_double_beside_a_struct_overload(cp):
+    x = np.arange(32, dtype=np.float32)
+    out = cp.zeros(32, dtype=cp.float32)
+    cp.RawKernel(_PROMOTED_ARGUMENT, "promoted_argument")((1,), (32,), (cp.asarray(x), out))
+    assert cp.asnumpy(out).tolist() == (np.float32(4) * x + np.float32(2)).tolist()
+
+
+_REGIONAL_AD = r"""
+template <typename T> struct D { T v, d; __device__ D() : v(0), d(0) {} __device__ D(T a, T b) : v(a), d(b) {} };
+template <typename T> struct ORef { T* v; T* d; __device__ D<T> operator=(const D<T>& x) const { *v = x.v; *d = x.d; return x; } };
+template <typename T> struct OPtr { T* v; T* d; __device__ ORef<T> operator[](int i) const { return ORef<T>{v + i, d + i}; } };
+struct Col { D<double>* p; __device__ D<double>& operator[](int k) const { return p[k]; } };
+template <typename P> __device__ void put(P out, Col c, D<double> t) { out[0] = c[1]; out[1] = t; }
+template <typename R> __device__ void acc(R& r, double b) { r.v += b; }
+template <typename T> __device__ void bump(T&& x) { x = x + 1.0; }
+template <typename A> struct SP { A* cell; __device__ A& operator[](int) const { return *cell; } };
+template <typename T> struct Cell {
+    T val; T* out;
+    __device__ Cell(T* o) : val(0), out(o) {}
+    __device__ SP<T> ptr() { return SP<T>{&val}; }
+    __device__ ~Cell() { *out = val; }
+};
+template <typename P> __device__ void twice(P p) { p[0] = p[0] + 2.0; }
+template <typename T> struct Row { T* p; __device__ T& operator[](int k) const { return p[k]; } };
+template <typename T> __device__ T row_sum(const T* x) { T a[2] = {x[0], x[1]}; Row<T> r = Row<T>{a}; return r[0] + r[1]; }
+struct Tape { double sum; };
+struct Var { Tape* t; double v; __device__ void push() const { t->sum += v; } };
+struct Unused { Var held; };
+extern "C" __global__ void regional_ad(double* v, double* d, D<double>* ws, double* x) {
+    OPtr<double> o{v, d};
+    put(o, Col{ws}, D<double>(5.0, 6.0));
+    D<double> r(1.0, 0.0);
+    acc(r, 2.0);
+    double local = r.v;
+    bump(local);
+    bump(x[0]);
+    { Cell<double> c(x + 1); twice(c.ptr()); }
+    Tape tape{0.0};
+    Tape* none = (Tape*)nullptr;
+    Var a{&tape, local};
+    a.push();
+    x[2] = tape.sum + (none == nullptr ? 10.0 : 0.0) + row_sum(&ws[1].v);
+}
+"""
+
+
+def test_regional_ad_constructs(cp):
+    """The constructs that kept woof.ad's regional units (pbl_sfclay_noah,
+    rrtmgp_rad) from compiling on Metal, in one unit that also runs."""
+    v, d, x = cp.zeros(2, dtype=cp.float64), cp.zeros(2, dtype=cp.float64), cp.zeros(3, dtype=cp.float64)
+    ws = cp.asarray(np.array([0.0, 0.0, 3.0, 4.0]))
+    cp.RawKernel(_REGIONAL_AD, "regional_ad")((1,), (1,), (v, d, ws, x))
+    assert cp.asnumpy(v).tolist() == [3.0, 5.0] and cp.asnumpy(d).tolist() == [4.0, 6.0]
+    assert cp.asnumpy(x).tolist() == [1.0, 2.0, 21.0]
+
+
+def test_regional_ad_spaces_in_the_translation():
+    from woof.backend.translate import translate
+    msl = translate(_REGIONAL_AD, unit="regional_ad").msl.split("// ---- translated unit:", 1)[1]
+    assert "<dependent type>" not in msl
+    assert "thread T&& x" in msl                                # a forwarding reference
+    assert "thread A* cell;" in msl                             # SP<T>{&val}: a braced aggregate in a call
+    assert "thread Tape* t;" in msl                             # not barred by (Tape*)nullptr nor by Unused
+
+
+_REF_POINTER_ARRAY = r'''
+template <int N>
+__device__ void axpy_all(float* const (&xs)[N], const float* const (&vs)[N], const float (&lims)[N], int at) {
+    for (int j = 0; j < N; ++j) xs[j][at] = fminf(xs[j][at] + vs[j][at], lims[j]);
+}
+extern "C" __global__ void ref_pointer_array(float* a, float* b, const float* va, const float* vb, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float* const xs[2] = {a, b};
+    const float* const vs[2] = {va, vb};
+    const float ls[2] = {40.0f, 1000.0f};
+    axpy_all<2>(xs, vs, ls, i);
+    float* const one[1] = {b};
+    const float* const vone[1] = {va};
+    const float lone[1] = {1.0e9f};
+    axpy_all<1>(one, vone, lone, i);
+}
+'''
+
+
+def test_reference_to_array_of_pointers_parameter(cp):
+    """``float* const (&xs)[N]`` given local arrays of device pointers (the RRFS TEMPO fast-sedimentation
+    helper, tempo_fsed): the parameter's pointer elements are device pointers, the reference is thread."""
+    a = np.arange(32, dtype=np.float32)
+    b = np.arange(32, dtype=np.float32) * 3.0
+    va = np.full(32, 2.0, dtype=np.float32)
+    vb = np.arange(32, dtype=np.float32) * 0.5
+    da, db, dva, dvb = (cp.asarray(x) for x in (a, b, va, vb))
+    cp.RawKernel(_REF_POINTER_ARRAY, "ref_pointer_array")((1,), (32,), (da, db, dva, dvb, np.int32(32)))
+    assert cp.asnumpy(da).tobytes() == np.minimum(a + va, np.float32(40.0)).tobytes()
+    assert cp.asnumpy(db).tobytes() == (np.minimum(b + vb, np.float32(1000.0)) + va).tobytes()
+
+
+_PBL_THOMAS = r'''
+#define KPBL 4
+__device__ __noinline__ void thomas_fwd_f32(const int K, const float* a, const float* b, const float* c,
+                                            const float* r, float* y) {
+    float cp_t[KPBL], dp_t[KPBL];
+    cp_t[0] = c[0] / b[0];
+    dp_t[0] = r[0] / b[0];
+    for (int k = 1; k < K; ++k) {
+        float inv = 1.0f / (b[k] - a[k] * cp_t[k - 1]);
+        cp_t[k] = c[k] * inv;
+        dp_t[k] = (r[k] - a[k] * dp_t[k - 1]) * inv;
+    }
+    y[K - 1] = dp_t[K - 1];
+    for (int k = K - 2; k >= 0; --k) y[k] = dp_t[k] - cp_t[k] * y[k + 1];
+}
+extern "C" __global__ void pbl_sfclay_fwd_f32(const float* r, float* y) {
+    const float a[KPBL] = {0.0f, -0.5f, -0.5f, -0.5f}, b[KPBL] = {2.0f, 2.0f, 2.0f, 2.0f};
+    const float c[KPBL] = {-0.5f, -0.5f, -0.5f, 0.0f};
+    float rr[KPBL], yy[KPBL];
+    for (int k = 0; k < KPBL; ++k) rr[k] = r[k];
+    thomas_fwd_f32(KPBL, a, b, c, rr, yy);
+    for (int k = 0; k < KPBL; ++k) y[k] = yy[k];
+}
+'''
+
+
+def test_rda_pbl_thomas_helper_is_inlined():
+    """WOOF-RDA's 4D-Var PBL keeps ``thomas_fwd_f32`` ``__noinline__`` (NVRTC 12.9 on sm_120); Metal's
+    out-of-line call gave NaN theta in every column of pbl_sfclay_fwd_f32, so its unit is fully inlined."""
+    from woof.backend.translate import translate
+    msl = translate(_PBL_THOMAS, unit="pbl_thomas").msl.split("// ---- translated unit:", 1)[1]
+    assert "noinline" not in msl
+    assert "__attribute__((always_inline)) void thomas_fwd_f32(" in msl
+
+
+@pytest.mark.parametrize("unit, define", [("thompson", "THOMPSON_KMAX_GENERIC"),
+                                          ("thompson_aerosol_sed", "THOMPSON_AA_KMAX_GENERIC")])
+def test_only_the_deepest_thompson_fallout_is_built_out_of_line(unit, define):
+    """Fully inlined, the 1,024-level fallout crashes Metal's compiler; every shallower capacity
+    keeps its fully inlined build."""
+    from woof.backend.translate import translate
+    from woof.core.kernels import module_source_int_defines
+    for cap in (None, 768, 1024):
+        source = module_source_int_defines(unit, ((define, cap),) if cap else ())
+        msl = translate(source, unit=unit).msl.split("// ---- translated unit:", 1)[1]
+        assert ("__attribute__((noinline))" in msl) == (cap == 1024), cap
+
+
+def test_rda_pbl_forward_theta_is_finite(cp):
+    """The 4D-Var PBL forward on synthetic columns: theta finite and the implicit diffusion's (the first
+    forward step of the HRRR 4dvar case on Metal refused every cell of rho_theta before the fix)."""
+    pbl = pytest.importorskip("woof_rda.engines.fourdvar.pbl_sfclay_lsm_rad_ad")
+    nz, nc = 28, 64
+    z = (np.arange(1, nz + 1, dtype=np.float32) * 40.0)[:, None] * np.ones((1, nc + 1), np.float32)
+    f = lambda a: cp.asarray(np.ascontiguousarray(np.broadcast_to(a, z.shape), dtype=np.float32))  # noqa: E731
+    one = lambda v: cp.asarray(np.full(nc + 1, v, np.float32))  # noqa: E731
+    out = pbl.PblSfclayF32Adjoint(nz, nc, nc + 1, 25.0).forward(
+        f(5.0), f(3.0), f(295.0 + 0.004 * z), f(0.008), f(1.1), f(1.0e5 - 11.0 * z),
+        f(((1.0e5 - 11.0 * z) / 1.0e5) ** 0.2857), f(z - 20.0), f(40.0),
+        one(297.0), one(0.3), one(0.5), one(1.0), one(0.1), one(1.0))
+    theta = cp.asnumpy(out["theta"])[:, :nc]
+    assert np.isfinite(theta).all()
+    # warm skin under a stable column: the lowest level warms, the top stays near its input
+    assert 295.0 < theta[0, 0] < 297.0 and abs(theta[-1, 0] - (295.0 + 0.004 * 1120.0)) < 0.5
+
+
+_DEPENDENT_OVERLOADS = r"""
+template <typename T> struct Du { T v, d; };
+__device__ double val(double x) { return x; }
+template <typename T> __device__ T val(const Du<T>& x) { return x.v; }
+__device__ double mk(double, double v) { return v; }
+template <typename T> __device__ Du<T> mk(const Du<T>& x, T v) { return Du<T>{v, x.d * 2.0}; }
+template <typename A> __device__ A twice(const A& a) { const double x = val(a); return mk(a, x + x); }
+extern "C" __global__ void dependent_overloads(Du<double>* p, double* q) {
+    Du<double> loc{q[0], 1.0};
+    Du<double> r = twice(p[0]);
+    Du<double> s = twice(loc);
+    q[1] = r.v + r.d + s.v + s.d + twice(q[0]);
+}
+"""
+
+
+def test_dependent_overloaded_call_from_a_device_copy(cp):
+    p, q = cp.asarray(np.array([3.0, 5.0])), cp.asarray(np.array([7.0, 0.0]))
+    cp.RawKernel(_DEPENDENT_OVERLOADS, "dependent_overloads")((1,), (1,), (p, q))
+    assert cp.asnumpy(q).tolist() == [7.0, 46.0]
+
+
+_WORD_TABLE = r"""
+template <typename T> struct Sweep {
+    __device__ void put(T* const* outs, int i, T v) const { if (outs && outs[1]) outs[1][i] = v; outs[0][i] = v + 1; }
+};
+extern "C" __global__ void word_table(const long long* __restrict__ pg, double* x) {
+    Sweep<double> s;
+    s.put((double* const*)pg, threadIdx.x, x[threadIdx.x]);
+}
+"""
+
+
+def test_pointer_table_cast_from_a_buffer_of_address_words(cp):
+    a, b, x = cp.zeros(4), cp.zeros(4), cp.asarray(np.arange(4.0))
+    pg = cp.asarray(np.array([a.data.ptr, b.data.ptr], dtype=np.int64))
+    cp.RawKernel(_WORD_TABLE, "word_table")((1,), (4,), (pg, x))
+    assert cp.asnumpy(a).tolist() == [1.0, 2.0, 3.0, 4.0] and cp.asnumpy(b).tolist() == [0.0, 1.0, 2.0, 3.0]
+
+
+_SLOTTED_TAPE = r"""
+template <typename T> struct Tape;
+template <typename T> struct V {
+    T v;
+    unsigned id;
+    Tape<T>* tape;
+    __device__ V() : v(0), id(0), tape(nullptr) {}
+    __device__ V(T x, unsigned i, Tape<T>* t) : v(x), id(i), tape(t) {}
+    __device__ V operator-() const;
+    __device__ V& operator+=(const V& o);
+    template <typename U> __device__ V& operator-=(U s);
+};
+template <typename T> struct Tape {
+    T vals[8];
+    unsigned from[8];
+    unsigned n;
+    __device__ Tape() : n(0) {}
+    __device__ V<T> push(T x, unsigned i) { vals[n] = x; from[n] = i; return V<T>(x, n++, this); }
+};
+template <typename T> __device__ V<T> unary(const V<T>& x, T v) { return x.tape->push(v, x.id); }
+template <typename T> __device__ V<T> operator*(T s, const V<T>& x) { return unary(x, s * x.v); }
+template <typename T> __device__ V<T> V<T>::operator-() const { return unary(*this, -v); }
+template <typename T> __device__ V<T>& V<T>::operator+=(const V<T>& o) { *this = unary(o, v + o.v); return *this; }
+template <typename T> template <typename U> __device__ V<T>& V<T>::operator-=(U s) {
+    *this = unary(*this, v - T(s));
+    return *this;
+}
+extern "C" __global__ void slotted_tape(const double* x, V<double>* work, double* out) {
+    Tape<double> tape;
+    const unsigned t = blockIdx.x * blockDim.x + threadIdx.x;
+    work[t] = tape.push(x[t], 0u);
+    V<double> m = -work[t];
+    work[t] += 2.0 * m;
+    V<double> k = m;
+    k += m;
+    k -= 1.0;
+    out[t] = work[t].v + 10.0 * tape.n + 100.0 * tape.vals[1] + 1000.0 * tape.from[3] + 10000.0 * k.id;
+}
+"""
+
+
+def test_kernel_local_tape_held_by_device_values_lives_in_a_slot(cp):
+    x = np.arange(1.0, 65.0)
+    work, out = cp.zeros(64 * 3, dtype=cp.float64), cp.zeros(64, dtype=cp.float64)
+    cp.RawKernel(_SLOTTED_TAPE, "slotted_tape")((2,), (32,), (cp.asarray(x), work, out))
+    # push x; -x (from 0); -2x (from 1); x - 2x (from 2); k += m: -2x (from 1, id 4); k -= 1 (id 5)
+    assert cp.asnumpy(out).tolist() == (-x + 60.0 - 100.0 * x + 2000.0 + 50000.0).tolist()
+
+
+def test_slotted_tape_in_the_translation():
+    from woof.backend.translate import translate
+    unit = translate(_SLOTTED_TAPE, unit="slotted_tape")
+    assert unit.globals["__woof_slots_slotted_tape"]["per_thread"] > 0   # the tape's per-thread device slot
+    msl = unit.msl.split("// ---- translated unit:", 1)[1]
+    assert "__woof_slot_init_tape" in msl
+    assert "push(T x, unsigned i) device" in msl                 # a dependent call on a slotted object
+    assert "unary(device const V<T>& x" in msl                   # `*this` handed on from a device copy
+    assert "thread V<T>& V<T>::operator+=(thread const V<T>& o) {" in msl   # returns *this: the object's space
+    assert "device V<T>& V<T>::operator+=(thread const V<T>& o) device {" in msl
+    assert "thread V<T>& V<T>::operator-=(U s) {" in msl          # a thread-only member template
+
+
+def test_slotted_tape_refusals_and_returned_this():
+    from woof.backend.translate import TranslationError, translate
+    # a slotted local in a for-init clause is not a plain declaration statement
+    index = "    const unsigned t = blockIdx.x * blockDim.x + threadIdx.x;\n"
+    src = _SLOTTED_TAPE.replace("    Tape<double> tape;\n" + index,
+                                index + "    for (Tape<double> tape; t < 0u;) {}\n    Tape<double> tape;\n")
+    with pytest.raises(TranslationError, match="not a plain declaration statement"):
+        translate(src, unit="slot_for")
+    # a constructor that keeps its own address cannot be built in thread memory and copied
+    src = _SLOTTED_TAPE.replace("__device__ Tape() : n(0) {}", "__device__ Tape() : n(0) { V<T> s(T(0), 0u, this); vals[0] = s.v; }")
+    with pytest.raises(TranslationError, match="constructor keeps its own address"):
+        translate(src, unit="slot_ctor")
+    # `return *this` alone hands out a reference, not the address: nothing is slotted
+    plain = r"""
+struct Acc { double s; __device__ Acc& operator+=(double x) { s += x; return *this; } };
+struct Box { Acc* acc; };
+extern "C" __global__ void plain_acc(Box* b, double* out) {
+    Acc a{0.0};
+    a += out[threadIdx.x];
+    out[threadIdx.x] = a.s + b[0].acc->s;
+}
+"""
+    unit = translate(plain, unit="plain_acc")
+    assert not any(g.get("per_thread") for g in unit.globals.values())
+    assert "__woof_slot_init" not in unit.msl
+
+
+@pytest.mark.parametrize("unit, macro, levels, out_of_line", [
+    ("wsm5", "WSM5_KMAX", 128, False), ("wsm5", "WSM5_KMAX", 256, True),
+    ("wdm7", "WDM6_KMAX", 64, False), ("wdm7", "WDM6_KMAX", 80, True)])
+def test_the_wsm5_and_wdm7_tiers_that_crash_metals_compiler_are_out_of_line(unit, macro, levels, out_of_line):
+    """Fully inlined, these tiers end Metal's compiler service, and the run with it."""
+    from woof.backend.translate import translate
+    from woof.core.kernels import module_source_int_defines
+    defines = ((macro, levels),) + ((("WDM_HAIL", 1),) if unit == "wdm7" else ())
+    msl = translate(module_source_int_defines(unit, defines), unit=f"{unit}[{levels}]").msl
+    assert ("__attribute__((noinline))" in msl.split("// ---- translated unit:", 1)[1]) == out_of_line
+
+
+def test_a_shared_pointer_array_points_to_device_memory():
+    """The column workspace's base pointer sits in __shared__ memory and points into a device buffer."""
+    from woof.backend.translate import translate
+    msl = translate("""
+__shared__ char* base[1];
+__device__ char* at(int i) { return base[0] + i; }
+extern "C" __global__ void k(char* workspace, int n)
+{
+    if (threadIdx.x == 0) base[0] = workspace;
+    __syncthreads();
+    float* a = (float*)at(16 * threadIdx.x);
+    if ((int)threadIdx.x < n) a[0] = 1.0f;
+}
+""", unit="shared_pointer").msl
+    assert "device char * threadgroup __woof_sh_0[1];" in msl
+    assert "device char * threadgroup* __woof_sh_0" in msl
+    assert "threadgroup char *" not in msl

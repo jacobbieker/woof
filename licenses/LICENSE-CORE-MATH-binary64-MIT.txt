@@ -2,6 +2,9 @@ Copyright (c) 2022-2025 Paul Zimmermann and Tom Hubrecht
 Copyright (c) 2024-2025 Alexei Sibidanov.
 Copyright (c) 2021-2022 Alexei Sibidanov.
 Copyright (c) 2023-2026 Alexei Sibidanov, Cyprien Peignier, Paul Zimmermann
+Copyright (c) 2022-2026 Alexei Sibidanov <sibid@uvic.ca>.
+Copyright (c) 2022-2026 Alexei Sibidanov, Paul Zimmermann, Tom Hubrecht and
+Claude-Pierre Jeannerod.
 
 These files are part of the CORE-MATH project
 (https://core-math.gitlabpages.inria.fr/).

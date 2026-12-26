@@ -45,7 +45,7 @@ MAX_ENTRIES = 1000
 
 _lock = threading.RLock()
 _state: dict = {"started": False, "plan": None, "entries": None, "used": set(), "atexit": False,
-                "by_library": {},
+                "by_library": {}, "module": None,
                 "queued": 0, "built": 0, "failed": 0}
 
 
@@ -124,20 +124,21 @@ def start() -> None:
                 for n in range(min(_workers(), len(rows)))]
     for thread in threads:
         thread.start()
-    # A compile still running when the interpreter ends would outlive the
-    # extension's and MLX's static objects (a test's short process died with
-    # SIGSEGV): at exit, nothing new starts and the running compiles finish.
     import atexit
-    atexit.register(_stop, threads)
+    atexit.register(_stop)
 
 
 _STOP = threading.Event()
 
 
-def _stop(threads) -> None:
+def _stop() -> None:
+    """At exit nothing new starts, and nothing is waited for: one library can
+    take Apple's compiler minutes (a finished forecast held the GPU for 12).
+    A compile still running is left to the extension (launch.cpp
+    ``stop_building``), which keeps what it touches alive to the end."""
     _STOP.set()
-    for thread in threads:
-        thread.join()
+    if _state["module"] is not None:
+        _state["module"].stop_building()
 
 
 def _translate(rows, root: Path, builds: queue.Queue, workers: int) -> None:
@@ -150,19 +151,31 @@ def _translate(rows, root: Path, builds: queue.Queue, workers: int) -> None:
                 source = (root / "src" / f"{row['source']}.cu").read_text(encoding="utf-8")
                 if _digest(source) != row["source"]:
                     raise ValueError("stored source does not match its key")
-                unit = _with_nonce(translate_unit(row["name"], source, options=tuple(row["options"])))
-                builds.put((f"woof:{row['name']}:{unit.key[:24]}", unit.msl, list(row["kernels"])))
-            except Exception:  # noqa: BLE001 -- the forecast's own load reports a failure
+            except (OSError, ValueError):  # a damaged plan: nothing to build ahead
                 _state["failed"] += 1
+                continue
+            try:
+                unit = _with_nonce(translate_unit(row["name"], source, options=tuple(row["options"]),
+                                                  name_expressions=tuple(row.get("name_expressions", ()))))
+                builds.put((f"woof:{row['name']}:{unit.key[:24]}", unit.msl, list(row["kernels"])))
+            except Exception as error:  # noqa: BLE001 -- the forecast's own load stops on it
+                _state["failed"] += 1
+                # A setting the loader refuses is the run's to report, not a kernel that failed to build.
+                _report(row["name"], error, compiling=False)
     finally:
         for _ in range(workers):
             builds.put(None)
 
 
+def _report(name: str, error: Exception, compiling: bool = True) -> None:
+    from woof.kernel_plan import report_warm_up_failure
+    report_warm_up_failure(name, error, compiling=compiling)
+
+
 def _build(builds: queue.Queue) -> None:
     from woof.backend.metal import ext
     from woof.backend.metal.loader import MATH_MODE_SAFE
-    module = ext.load()
+    module = _state["module"] = ext.load()
     while True:
         job = builds.get()
         if job is None:
@@ -171,24 +184,26 @@ def _build(builds: queue.Queue) -> None:
             continue
         library_key, msl, kernels = job
         try:
-            module.compile(library_key, msl, kernels, MATH_MODE_SAFE)
-            _state["built"] += 1
-        except Exception:  # noqa: BLE001 -- the forecast's own compile reports a failure
+            if module.build_ahead(library_key, msl, kernels, MATH_MODE_SAFE):
+                _state["built"] += 1
+        except Exception as error:  # noqa: BLE001 -- the forecast's own compile stops on it
             _state["failed"] += 1
+            _report(library_key.split(":")[1], error)
 
 
-def _unit_id(name: str, source_digest: str, options) -> str:
-    return _digest("\0".join([name, source_digest, *[str(o) for o in options]]))
+def _unit_id(name: str, source_digest: str, options, name_expressions=()) -> str:
+    return _digest("\0".join([name, source_digest, *[str(o) for o in options],
+                              *[f"name_expression:{e}" for e in name_expressions]]))
 
 
-def note_unit(library_key: str, name: str, source: str, options) -> None:
+def note_unit(library_key: str, name: str, source: str, options, name_expressions=()) -> None:
     """A unit this run loaded (woof.backend.metal.loader.load_unit)."""
     path, entries = _plan()
     if not path:
         return
     with _lock:
         digest = _digest(source)
-        unit = _unit_id(name, digest, options)
+        unit = _unit_id(name, digest, options, name_expressions)
         _state["used"].add(unit)
         _state["by_library"][library_key] = unit
         row = entries.get(unit)
@@ -196,6 +211,8 @@ def note_unit(library_key: str, name: str, source: str, options) -> None:
             _store_source(path.parent, digest, source)
             entries[unit] = {"unit": unit, "name": name, "source": digest,
                              "options": [str(o) for o in options], "kernels": [], "misses": 0}
+            if name_expressions:
+                entries[unit]["name_expressions"] = list(name_expressions)
             _write(path, entries, final=False)
         else:
             row["misses"] = 0

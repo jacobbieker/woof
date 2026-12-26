@@ -38,6 +38,31 @@ Soil scaling affects land cells with `landmask > 0.5` and `xice == 0`, including
 
 The ensemble receipt records each member seed, named options, exact realized FP32 words, affected domain/field inventories and surface hashes before and after application. Replaying that member alone uses its recorded descriptor and seed through `surface_initialization_callback`; it does not draw a replacement seed or reapply initial perturbations to an advanced domain. These are specified surface sensitivity members. Their amplitudes and probabilities are not calibrated forecast uncertainty.
 
+## Branched members (`branch_at_hours`, opt-in)
+
+`branch_at_hours = h` in `[ensemble]` makes a cheaper surface-state ensemble. Member 0, the control, runs unperturbed from the initial time. Every other member starts from the control's checkpoint at `t0 + h`, applies its own seeded surface realization to that restored state (in a nest tree, to every domain of it), and runs from `h` to the end. All members share one prepared source, so after `h` every member follows the control's boundary trajectory. Leave the key out and nothing changes: the request receipt, member perturbations and products are the ordinary ones.
+
+```toml
+[ensemble]
+members = 8
+recipe = "surface-state"
+base_seed = 73
+branch_at_hours = 3
+
+[ensemble.perturbation]
+kind = "surface-state"
+soil_moisture_scale = [0.8, 1.2]
+sst_offset_k = [-1.0, 1.0]
+```
+
+- Cost: about `C + (N - 1) C (T - h) / T` of GPU time against `N C` for the full ensemble. Wall time depends on how the members pack on the card. Branched members wait for the control's checkpoint, so a wave that holds the control and a branch still lasts about as long as the control.
+- Spread: until `h` there is only the control, so there is no spread. For several hours after `h` the ensemble is under-dispersive while the perturbations grow. The branch perturbation is a surface sensitivity applied to a spun-up state. It does not stand in for initial-condition uncertainty at `t0`.
+- Products before `h`: the collector suppresses ensemble statistics for output times up to and including `h` that only the control filled. Those frames are recorded as `unavailable` with the reason "before branch_at_hours only the control member ran". The control's own history keeps those times when `keep_member_files = true`.
+- Receipt: `ensemble-run.json` has an `ensemble_branch` block (contract `gpuwm-ensemble-branch.v1`). It records `h`, the control member, the branched member IDs, the parent checkpoint files with their SHA-256, and which frames were suppressed. Each branched member's `surface_perturbations` row is a branch descriptor that wraps the ordinary surface-state descriptor and records `applied_at_seconds`. A branched member therefore replays only from that parent checkpoint, its seed and that descriptor. The ordinary rule still holds everywhere else: a surface-state member never reapplies its t0 perturbation to an advanced domain.
+- Requirements, each refused by name: at least two members; a `surface-state` perturbation on one shared source (no time-lagged, multi-model, member-roster or WoFS members, no stochastic physics, no hydro or cyclone products); nests, if any, fixed and present from the initial time (no delayed start, spawned, partial-depth or moving nest); `restart_interval_s > 0` with `h` a multiple of it (`woof domain` writes 3600 s); `h` before the end of the forecast. A restart-roster resume of a branched run is refused, so rerun it from the start.
+
+Shared spin-up (a short `h`) uses the same mechanism. Only the set of perturbation kinds accepted at `h` would grow.
+
 ## Stochastic streaming
 
 Public forecast and native-input doors recognise SPPT, SKEBS and SPP selectors and refuse active ones (exit 2) with the calibration reason until their spread amplitudes are calibrated against observations. This section describes the internal implementation; it does not make an uncalibrated run available.

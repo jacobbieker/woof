@@ -125,7 +125,7 @@ class InloopTest(unittest.TestCase):
         try:
             for index in range(3):
                 live.capture(self.node, self.when + timedelta(minutes=5 * index), self.template, {})
-            self.assertTrue(entered.wait(2))
+            self.assertTrue(entered.wait(60))
             def fourth():
                 try:
                     live.capture(self.node, self.when + timedelta(minutes=15), self.template, {})
@@ -138,23 +138,61 @@ class InloopTest(unittest.TestCase):
             self.assertFalse(finished.wait(.05))
             self.assertEqual(len(live._owned_snapshots), 3)
             release.set()
-            thread.join(3)
+            thread.join(60)
             self.assertTrue(finished.is_set())
             self.assertEqual(failures, [])
         finally:
             release.set()
             live.close()
 
+    def test_a_symlinked_run_directory_still_releases_every_snapshot(self):
+        """THE BREAKAGE: snapshots were owned under the unresolved run
+        directory while output_committed resolves each landing, so through a
+        symlinked (or relative) run directory no snapshot was released, the
+        RADAR_SCRATCH_FRAMES slots ran out and the next capture waited for
+        ever.  Brought from jacobbieker/woof#150 (Apache-2.0)."""
+        real = self.root / "real"
+        real.mkdir()
+        link = self.root / "link"
+        link.symlink_to(real, target_is_directory=True)
+        scanned = []
+        live = radar.LiveSimulatedRadar(radar.SimulatedRadarOptions.from_mapping({"timing": "history"}),
+                                        link, runner=lambda paths, **kw: scanned.extend(paths))
+        live._render_snapshot = lambda path: None
+        done = threading.Event()
+        failures = []
+
+        def captures():
+            try:
+                for index in range(radar.RADAR_SCRATCH_FRAMES + 2):
+                    live.capture(self.node, self.when + timedelta(minutes=5 * index), self.template, {})
+                live.drain()
+            except BaseException as error:
+                failures.append(error)
+            finally:
+                done.set()
+        thread = threading.Thread(target=captures, daemon=True)
+        thread.start()
+        try:
+            self.assertTrue(done.wait(10), "a capture waited for a scratch slot that was never released")
+            self.assertEqual(failures, [])
+            self.assertEqual(len(scanned), radar.RADAR_SCRATCH_FRAMES + 2)
+            self.assertEqual(live._owned_snapshots, {})
+            self.assertEqual(list((real / ".radar-scratch").rglob("wrfout*")), [])
+        finally:
+            live._cancelled.set()
+            live.close()
+
     def test_duplicate_capture_never_removes_an_earlier_inflight_snapshot(self):
         entered, release = threading.Event(), threading.Event()
         def native(paths, **kw):
             entered.set()
-            self.assertTrue(release.wait(3))
+            self.assertTrue(release.wait(60))
             self.assertEqual(Path(paths[0]).read_text(), "1")
         live = self.live(native)
         try:
             live.capture(self.node, self.when, self.template, {})
-            self.assertTrue(entered.wait(2))
+            self.assertTrue(entered.wait(60))
             with self.assertRaisesRegex(RuntimeError, "duplicate radar snapshot"):
                 live.capture(self.node, self.when, self.template, {})
             self.assertEqual(len(live._owned_snapshots), 1)
@@ -214,8 +252,11 @@ class InloopTest(unittest.TestCase):
         submit.body = prefix
         scope = {"Fraction": Fraction, "timedelta": timedelta}
         exec(compile(ast.Module(body=[selector, submit], type_ignores=[]), "history-clock", "exec"), scope)
+        # _submit opens the native auxiliary streams (CLWRF/RASM) on the
+        # initial frame before it captures radar; the double carries that
+        # hook so the clock under test is the only thing exercised here.
         worker = SimpleNamespace(_simulated_radar=None, start_time=self.when, _capture_radar=mock.Mock(),
-                           submit_native_auxiliary=mock.Mock())
+                                 submit_native_auxiliary=mock.Mock())
         self.node.cfg.full_history_interval_s = 3600
         self.node.clock = SimpleNamespace(tick_den=100, spec=SimpleNamespace(start_ticks=0, history_begin_ticks=0))
         for seconds, quick in ((0, False), (300, True), (3600, False), (3900, True)):
@@ -223,12 +264,23 @@ class InloopTest(unittest.TestCase):
             self.assertEqual(worker._capture_radar.call_args.kwargs["quicklook"], quick)
 
     def test_slow_radar_outlasts_real_forecast_stall_bound_without_losing_frames(self):
+        from woof import supervisor
         from woof.forecast_supervisor import ForecastWatchdog
         from woof.supervisor import RuntimeHeartbeat
-        # Virtual seconds make each 0.4 s fake scan exceed the real 120 s step bound.
+        # Virtual seconds make the first two fake scans (9 s, 180 s virtual), which
+        # the fourth and fifth captures wait on, exceed the real 120 s step bound,
+        # while that bound is still 6 s of real time: a loaded host's pause
+        # between two radar heartbeats (2 s seen at load 150) stays under it.
+        # The heartbeat's fsync is not what is tested, and on a loaded disk one
+        # took 2.9 s, so the beats skip it here.
+        write = supervisor.write_heartbeat
+        patcher = mock.patch.object(supervisor, "write_heartbeat",
+                                    lambda path, beat, durable=True: write(path, beat, durable=False))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         started = time.monotonic()
         watch = ForecastWatchdog([sys.executable, "-m", "unused", "--outdir", str(self.root)],
-                                 clock=lambda: (time.monotonic() - started) * 500)
+                                 clock=lambda: (time.monotonic() - started) * 20)
         heartbeat = RuntimeHeartbeat(watch.path, run_id=watch.run_id, config_sha256=watch.digest,
                                      started_at_utc=watch.started_at)
         heartbeat(model_elapsed_seconds=300, outer_step=2, last_durable_wrfout=None, last_checkpoint=None)
@@ -240,10 +292,10 @@ class InloopTest(unittest.TestCase):
                     errors.append(error)
         thread = threading.Thread(target=supervise)
         def native(paths, **kw):
-            time.sleep(.4)
+            time.sleep(9 if len(scanned) < 2 else .4)
             scanned.extend(paths)
         live = radar.LiveSimulatedRadar(radar.SimulatedRadarOptions.from_mapping({}), self.root,
-            runner=native, idle_timeout_seconds=1, progress_interval_seconds=.01, isolate_failures=True)
+            runner=native, idle_timeout_seconds=30, progress_interval_seconds=.01, isolate_failures=True)
         live._render_snapshot = lambda path: None
         thread.start()
         try:
@@ -254,7 +306,7 @@ class InloopTest(unittest.TestCase):
             live.close()
         finally:
             stop.set()
-            thread.join(1)
+            thread.join(60)
             live.close()
         self.assertEqual(errors, [])
         self.assertEqual(len(scanned), 5)
@@ -293,19 +345,22 @@ class InloopTest(unittest.TestCase):
             live.close()
 
     def test_completed_volumes_extend_the_deadline_inside_a_long_scan(self):
+        # The scan (20 volumes 0.5 s apart, 10 s) outlasts the 5 s idle timeout
+        # twice over; the gap between volumes stays far under it on a loaded
+        # host (pauses of 2 s seen at load 150).
         def native(paths, **kw):
             folder = self.root / "radar"
             folder.mkdir(exist_ok=True)
             volumes = []
-            for index in range(6):
-                time.sleep(.04)
+            for index in range(20):
+                time.sleep(.5)
                 volumes.append({"domain": "d01", "site": {"id": str(index)}, "valid_time": "t",
                                 "files": [{"sha256": str(index)}]})
                 tmp = folder / "manifest.tmp"
                 tmp.write_text(json.dumps({"volumes": volumes}))
                 tmp.replace(folder / "manifest.json")
         live = radar.LiveSimulatedRadar(radar.SimulatedRadarOptions.from_mapping({}), self.root,
-            runner=native, idle_timeout_seconds=.12, progress_interval_seconds=.01, isolate_failures=True)
+            runner=native, idle_timeout_seconds=5, progress_interval_seconds=.01, isolate_failures=True)
         live._render_snapshot = lambda path: None
         with live:
             live.capture(self.node, self.when, self.template, {})

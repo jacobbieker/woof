@@ -170,7 +170,8 @@ def test_eight_internal_steps_apply_one_outer_clock_diff6_factor():
 
     cfg = RunConfig(nx=8, ny=8, nz=6, dx=1000.0, dy=1000.0,
                     ztop=6000.0, dt=7.5, clock_dt=60.0, run_seconds=0.0,
-                    diff_6th_opt=2, diff_6th_factor=FACTOR)
+                    diff_6th_opt=2, diff_6th_factor=FACTOR,
+                    diff_6th_rate_per_second=False)
     effective = _clock_scaled_diff6_factor(cfg)
     np.testing.assert_allclose(effective, np_clock_scaled_diff6_factor(cfg),
                                rtol=0.0, atol=1.0e-16)
@@ -564,7 +565,9 @@ def _cb_amp(a, cb):
 
 
 _STEP_BASE = dict(nx=8, ny=8, nz=6, dx=1000.0, dy=1000.0, ztop=6000.0,
-                  dt=0.05, run_seconds=0.0, time_step_sound=4)
+                  dt=0.05, run_seconds=0.0, time_step_sound=4,
+                  # WRF's per-step factor (FQ20 off): these gates pin it
+                  diff_6th_rate_per_second=False)
 
 
 @requires_gpu
@@ -819,3 +822,55 @@ def test_diff6_verification_helper_preserves_the_dry_scalar_normalization():
         ratio = _cb_amp(actual, checker) / _cb_amp(before[name], checker)
         np.testing.assert_allclose(ratio, 1.0 - strength,
                                    rtol=2.0e-6, atol=2.0e-7, err_msg=name)
+
+
+def test_rain_mix6_default_and_resume_identity():
+    from woof.checkpoint_identity import drop_capability_campaign_keys
+    from woof.config import ConfigurationRefused, RunConfig, validate_run_config
+
+    cfg = RunConfig(**_STEP_BASE)
+    assert cfg.rain_mix6_off is False
+    for invalid in ("false", 0, 1, None):
+        with pytest.raises(ConfigurationRefused, match="rain_mix6_off"):
+            validate_run_config(dataclasses.replace(cfg, rain_mix6_off=invalid))
+    for enabled in (False, True):
+        values = {"rain_mix6_off": enabled}
+        drop_capability_campaign_keys(values)
+        assert values == ({"rain_mix6_off": True} if enabled else {})
+
+
+@requires_gpu
+@pytest.mark.parametrize("scheme,number", [(18, "qnr"), (8, "nr")])
+@pytest.mark.parametrize("rain_off,moist_off", [(False, False), (True, False),
+                                               (False, True), (True, True)])
+def test_rain_mix6_damping_of_mass_and_number(scheme, number, rain_off, moist_off):
+    """Measure both rain moments and the retained scalar filter independently."""
+    import cupy as cp
+    from woof.config import RunConfig
+    from woof.core import dycore
+
+    cfg = RunConfig(**_STEP_BASE, moist=True, mp_physics=scheme, km_opt=0,
+                    diff_6th_opt=2, diff_6th_factor=FACTOR,
+                    moist_mix6_off=moist_off, rain_mix6_off=rain_off)
+    state = _atrest(cfg)
+    checker = _checkerboard(cfg.ny, cfg.nx)
+    skipped = {"qr": rain_off or moist_off, number: rain_off,
+               "qg": moist_off, "qv": moist_off, "qc": moist_off,
+               "qni" if scheme == 18 else "ni": False}
+    for name in skipped:
+        field = getattr(state, name)
+        field[...] = cp.asarray(0.005 + 0.001 * checker, dtype=cp.float32)
+        getattr(state, name + "0")[...] = field
+    dycore.prepare_fixed_tendencies(state, cfg)
+    chm = (state.c1h[:, None, None] * (state.mub2d + state.mup)[None]
+           + state.c2h[:, None, None])
+    dycore.apply_diff6(state, cfg)
+    for name, bypass in skipped.items():
+        before = getattr(state, name + "0")
+        tendency = state.scratch(state.p.shape, "smag_r" + name)
+        predicted = before + cp.float32(cfg.dt) * tendency / chm
+        actual = getattr(state, name)
+        cp.testing.assert_allclose(actual, predicted, rtol=2e-6, atol=2e-9)
+        ratio = _cb_amp(cp.asnumpy(actual), checker) / _cb_amp(cp.asnumpy(before), checker)
+        np.testing.assert_allclose(ratio, 1.0 if bypass else 1.0 - SCALAR_FACTOR,
+                                   atol=2e-6, err_msg=name)

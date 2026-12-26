@@ -112,7 +112,9 @@ _KEYS_APPENDED_SINCE: tuple[str, ...] = (
        # FQ13's PD west-face Courant order (specified or nested domain)
        "pd_adv_west_courant",
        # WRF 4.8.1 P1b lateral MU relaxation generation (350a63746)
-       "mu_relax_generation"))
+       "mu_relax_generation",
+       # FQ22 the ice a Kessler nest leaves its parent (this child is one)
+       "nest_keeps_parent_ice"))
 
 
 def _write(monkeypatch, tmp_path):

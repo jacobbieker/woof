@@ -2,6 +2,7 @@
   "schema": "gpuwm.chem.source.v1",
   "name": "synthetic-anthro",
   "kind": "emission",
+  "role": "anthropogenic_inventory",
   "route": null,
   "credential": null,
   "format": "synthetic",

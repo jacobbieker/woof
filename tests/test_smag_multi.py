@@ -174,5 +174,87 @@ def test_dispatch_batches_the_mass_point_rows_around_the_w_row(monkeypatch):
 def test_multi_row_words_hold_under_each_numerics(numerics, exact):
     """The battery runs strict; production runs fast (contraction allowed).
     Each mode in its own child process."""
-    _numerics_child.run(__file__, ["test_multi_row_launches_match_the_per_row_words"],
+    _numerics_child.run(__file__, ["test_multi_row_launches_match_the_per_row_words",
+                         "test_every_row_count_gives_the_same_words"],
                         numerics, exact)
+
+
+@pytest.mark.parametrize("rows", [1, 2, 3, 4])
+def test_the_price_holds_the_face_pairs_the_row_count_takes(rows):
+    """Preflight and the launch read one row count (woof.core.smag_rows)."""
+    from woof.config import RunConfig
+    from woof.core import preflight, smag_rows
+
+    cfg = RunConfig(nx=16, ny=16, nz=30, dx=3000.0, dy=3000.0, dt=15.0,
+                    ztop=15000.0, run_seconds=60.0, moist=True, mp_physics=8,
+                    diff_opt=2, km_opt=4)
+    with smag_rows.smag_rung_pricing(rows):
+        priced = sorted(s for s in preflight.scratch_slot_registry(cfg)
+                        if s.startswith(("smag_fx_", "smag_fy_")))
+    assert priced == sorted(f"smag_{a}_{n}" for a in ("fx", "fy")
+                            for n in range(1, rows))
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("phb3d,moist,boundary,thb3d", [(0, 1, 1, 0), (1, 0, 0, 1)])
+def test_every_row_count_gives_the_same_words(monkeypatch, phb3d, moist,
+                                              boundary, thb3d):
+    """A forecast that does not fit at four rows per launch runs at fewer:
+    launch_wrf_smag2d_hd_multi writes the same tendencies at every count and
+    takes no face pair beyond it."""
+    from types import SimpleNamespace
+
+    import cupy as cp
+
+    import woof.core.dycore as dy
+    from woof.core import smag_rows
+
+    nz, ny, nx = 11, 13, 17
+    rng = np.random.default_rng(71 + phb3d + 2 * moist + 4 * boundary)
+    common, _tail = _grid(rng, nz, ny, nx, phb3d=phb3d, moist=moist,
+                          boundary=boundary)
+    u = lambda lo, hi, *shape: cp.asarray(rng.uniform(lo, hi, shape).astype(np.float32))
+    kh = u(0, 500.0, nz, ny, nx)
+    thb = (u(280, 320, nz, ny, nx) if thb3d
+           else cp.asarray(np.linspace(290.0, 320.0, nz, dtype=np.float32)))
+    fields = [u(-5, 5, nz, ny, nx) for _ in range(NROWS)]
+    tend0 = [u(-1e-3, 1e-3, nz, ny, nx) for _ in range(NROWS)]
+    monkeypatch.setattr(dy, "_wrf_smag_grid_args",
+                        lambda state, cfg, *, time_t: list(common))
+    monkeypatch.setattr(dy, "smag_boundary_flags",
+                        lambda cfg: (np.int32(boundary), np.int32(boundary)))
+    words = {}
+    for count in range(1, dy.SMAG_MULTI_ROWS + 1):
+        held = {}
+        state = SimpleNamespace(
+            thb=thb, phb=common[4],
+            scratch=lambda shape, slot: held.setdefault(
+                slot, cp.full(shape, np.nan, cp.float32)))
+        tends = [t.copy() for t in tend0]
+        rows = [(fields[r], kh, tends[r], r == 0) for r in range(NROWS)]
+        monkeypatch.setattr(smag_rows, "_PINNED", (count, True))
+        dy.launch_wrf_smag2d_hd_multi(state, None, rows, time_t=True)
+        assert len(held) == 2 * count, sorted(held)
+        words[count] = [cp.asnumpy(t).view(np.uint32) for t in tends]
+    for count, got in words.items():
+        for r in range(NROWS):
+            assert np.array_equal(words[1][r], got[r]), (count, r)
+            assert not np.array_equal(got[r], cp.asnumpy(tend0[r]).view(np.uint32))
+
+
+def test_the_ladder_ends_without_stored_coefficients_unless_the_user_chose(
+        monkeypatch):
+    """Rows first, the u/v coefficients last; WOOF_SMAG_UV_FACES wins."""
+    from woof.core import dycore, smag_rows
+
+    monkeypatch.delenv("WOOF_SMAG_UV_FACES", raising=False)
+    assert smag_rows.rungs() == [(4, True), (3, True), (2, True), (1, True),
+                                 (1, False)]
+    with smag_rows.smag_rung_pricing(1, False):
+        assert not dycore._smag_uv_faces_enabled()
+        monkeypatch.setenv("WOOF_SMAG_UV_FACES", "1")
+        assert dycore._smag_uv_faces_enabled()
+    assert smag_rows.rungs()[-1] == (1, True)
+    monkeypatch.setenv("WOOF_SMAG_UV_FACES", "0")
+    assert not dycore._smag_uv_faces_enabled()

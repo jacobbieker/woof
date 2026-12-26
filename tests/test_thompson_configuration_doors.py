@@ -80,38 +80,37 @@ def test_non_fork_import_is_byte_identical_to_the_previous_importer(tmp_path):
     # top.  Exactly that TOML line and that report line, once each.
     open_top, rigid = "\ntop_lid = false\n", "\ntop_lid = true\n"
     assert actual.count(open_top) == 1 and expected.count(rigid) == 1
-    # And the three default-on lines later import capability lanes added
-    # (d4ce97c6bbc GPU eclipse shortwave, ra_sw_eclipse = 1; 97e9a3ca061
-    # GPU HAILCAST, hailcast_opt = -1 and haildt = 60 s), exactly once each
-    # (test_audit_parent_generic_bytes), plus the eclipse decision's one
-    # report line naming the run window.
+    # And the eclipse and HAILCAST lines every import states since
+    # d4ce97c6bbc and 97e9a3ca061 (after this control), once each.
     from test_audit_parent_generic_bytes import without_import_capability_lines
-    assert "ra_sw_eclipse" not in expected and "hailcast_opt" not in expected
-    assert without_import_capability_lines(without_wrf_clock_lines(
-        actual)).replace(open_top, rigid).encode() == expected.encode()
+    actual = without_import_capability_lines(actual)
+    assert without_wrf_clock_lines(actual).replace(
+        open_top, rigid).encode() == expected.encode()
     old_lines = old_report.format().splitlines()
     lid_rows = [line for line in old_lines
                 if line.startswith("  top_lid = True: ")]
     assert len(lid_rows) == 1
     old_lines.remove(lid_rows[0])
+    # The report rows later lanes added or reworded, each once: the
+    # theta-m notice (bfc7f4d09d), the eclipse decision (d4ce97c6bb) and the
+    # scalar transport wording (6ff85c287e).
     new_lines = without_wrf_clock_report(report.format()).splitlines()
-    eclipse_rows = [line for line in new_lines
-                    if line.startswith("  &physics ra_sw_eclipse = 1, 1 [fixed: ")]
-    assert len(eclipse_rows) == 1
-    new_lines.remove(eclipse_rows[0])
-    # Report lines the importer gained after d191b05b3: the thermal-prognostic
-    # scheme-generation notice (use_theta_m is stated, so it names it), and
-    # the wording of the scalar_adv_opt validation row.
-    notice = "Scheme-generation notices:"
-    thermal = ("  Thermal prognostic: use_theta_m=0 (explicit namelist value); "
-               "dry potential temperature.")
-    assert new_lines.count(notice) == 1 and new_lines.count(thermal) == 1
-    new_lines.remove(notice)
-    new_lines.remove(thermal)
-    new_lines = [line.replace(
-        "validated equal to the supported positive-definite path",
-        "validated equal to the supported moist_adv_opt=1 path")
-        for line in new_lines]
+    added = ["Scheme-generation notices:",
+             "  Thermal prognostic: use_theta_m=0 (explicit namelist value); "
+             "dry potential temperature."]
+    at = new_lines.index(added[0])
+    assert new_lines[at:at + 2] == added
+    del new_lines[at:at + 2]
+    eclipse = [line for line in new_lines
+               if line.startswith("  &physics ra_sw_eclipse = 1, 1 [fixed: [1, 1]]: no eclipse ")]
+    assert len(eclipse) == 1
+    new_lines.remove(eclipse[0])
+    scalar_new = ("  &dynamics scalar_adv_opt = 1, 1 [fixed: 1]: validated equal to "
+                  "the supported positive-definite path")
+    scalar_old = ("  &dynamics scalar_adv_opt = 1, 1 [fixed: 1]: validated equal to "
+                  "the supported moist_adv_opt=1 path")
+    assert new_lines.count(scalar_new) == 1 and old_lines.count(scalar_old) == 1
+    new_lines[new_lines.index(scalar_new)] = scalar_old
     assert new_lines == old_lines
 
 

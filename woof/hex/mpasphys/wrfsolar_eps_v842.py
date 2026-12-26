@@ -58,12 +58,9 @@ harmonics need no neighbours) and is handled as hex's SPPT and SKEB handle
 it (``MeshHarmonics.cell_mask``): the lateral-boundary zone (``bdyMaskCell``
 > 0), which the boundary series drives, carries zero perturbation.
 
-MAD-WRF (madwrf_opt, mp_physics = 96, madwrf_cldinit) is refused by name on
-this route: woof's MPAS initialization (the Rust init engine) writes no qc,
-qi or qs (woof/hex/hrrr_intermediate.py), so MAD-WRF's passively advected
-hydrometeors and its tracers would start from zero and nudge toward zero,
-and its cloud initialization is a real.exe step reading metgrid's
-CLDMASK/BRTEMP/CLDTOPZ/CLDBASEZ, which no MPAS init door carries.
+MAD-WRF's hydrometeor tracers (madwrf_opt = 2) are WOOF's &madwrf group on
+this route (madwrf_v842); :func:`refuse_madwrf` keeps refusing every MAD-WRF
+key on the RRFS fork route.
 """
 from __future__ import annotations
 
@@ -90,18 +87,15 @@ OPTIONS: dict[str, tuple[str, Any]] = {
     "config_multi_perturb_degree": ("degree", 48),
 }
 
-#: MAD-WRF's keys, refused by name wherever an MPAS namelist carries them.
+#: MAD-WRF's keys, refused by name wherever an RRFS fork namelist carries them.
 MADWRF_KEYS = ("madwrf_opt", "madwrf_cldinit", "madwrf_dt_relax", "madwrf_dt_nudge",
                "config_madwrf_opt", "config_madwrf_cldinit", "config_madwrf_dt_relax",
-               "config_madwrf_dt_nudge")
+               "config_madwrf_dt_nudge", "tracer_pblmix", "config_tracer_pblmix")
 MADWRF_REFUSAL = (
-    "MAD-WRF is not ported to the MPAS route: woof's MPAS initialization (the "
-    "Rust init engine) writes no qc, qi or qs, so MAD-WRF's passively advected "
-    "hydrometeors (mp_physics = 96) and its TR_QC/TR_QI/TR_QS tracers would "
-    "start from zero and the nudge would relax toward zero, and its cloud "
-    "initialization (madwrf_cldinit) is a real.exe step that reads metgrid's "
-    "CLDMASK/BRTEMP/CLDTOPZ/CLDBASEZ, which no MPAS init door carries. Run "
-    "MAD-WRF on a WRF domain (woof/core/madwrf.py)")
+    "MAD-WRF is not ported to the RRFS fork route: its hydrometeor tracers "
+    "(madwrf_opt = 2) run on the MPAS v8.4.2 suite route (WOOF's &madwrf "
+    "group, woof.hex.mpasphys.madwrf_v842), and the whole of MAD-WRF on a WRF "
+    "domain (woof/core/madwrf.py)")
 
 
 @dataclass(frozen=True)
@@ -140,7 +134,6 @@ def refuse_madwrf(groups: Mapping[str, Mapping[str, Any]]) -> None:
 
 def resolve(groups: Mapping[str, Mapping[str, Any]]) -> EpsOptions | None:
     """``&wrfsolar_eps`` (None when absent or multi_perturb is off)."""
-    refuse_madwrf(groups)
     supplied = {str(k).casefold(): v for k, v in groups.get(GROUP, {}).items()}
     if not supplied:
         return None
@@ -331,14 +324,25 @@ def farms_inputs(session, *, albedo, aod, angexp, aerasy, qv, qc, qs):
                   qv=qv, qc=qc, qs=qs)
 
 
+def _level_cell(a, what):
+    """[level, cell] -> (level, 1, cell) view; 3-D passes through."""
+    if a.ndim == 3:
+        return a
+    if a.ndim != 2 or not a.flags.c_contiguous:
+        raise ValueError(f"pert_deng needs contiguous [level, cell] or [level, 1, cell] {what}")
+    return a.reshape(a.shape[0], 1, a.shape[1])
+
+
 def deng_inputs(session, *, qv, qc, w):
     """pert_deng's Add_ on the Deng service's copies of QV, QC and W
-    ([level, cell]; w on nl+1 levels).  TH is not a Deng input on MPAS."""
+    ([level, cell] or [level, 1, cell]; w on nl+1 levels).  TH is not a
+    Deng input on MPAS."""
     p = provider_of(session)
     fac = None if p is None else p.options.factors("pert_deng")
     if fac is None:
         return
     import cupy as cp
+    qv, qc, w = (_level_cell(a, n) for a, n in ((qv, "qv"), (qc, "qc"), (w, "w")))
     pats = p.level_patterns()
     dummy = cp.zeros_like(qv)
     eps.deng_add(pats, fac, th=dummy, qv=qv, qc=qc, w=w, w_factor_fix=p.w_factor_fix)
@@ -384,8 +388,9 @@ def _columns_last(a, what):
 
 def mynn_pair(session, *, tkeadvect):
     """(add, remove) callables around the MYNN driver call on its [cell,
-    level] arguments (th, sqv, sqc and qke, or qke_adv under
-    bl_mynn_tkeadvect), or None.  As WRF's pbl driver (module_pbl_driver.F
+    level] arguments (th, qv, qc and qke, or qke_adv under
+    bl_mynn_tkeadvect), or None; qv and qc are the wrapper's mixing ratios,
+    as WRF's driver perturbs moist(P_QV/P_QC) before the call.  As WRF's pbl driver (module_pbl_driver.F
     :2334-2435) the round trip's residue stays in the arrays, and qke ends
     as qke_adv under bl_mynn_tkeadvect (:2421)."""
     p = provider_of(session)
@@ -396,7 +401,7 @@ def mynn_pair(session, *, tkeadvect):
 
     def views(fields):
         return {k: _columns_last(fields[n], "mynn")
-                for k, n in (("th", "th"), ("qv", "sqv"), ("qc", "sqc"), ("qke", tke))}
+                for k, n in (("th", "th"), ("qv", "qv"), ("qc", "qc"), ("qke", tke))}
 
     def add(fields):
         v = views(fields)

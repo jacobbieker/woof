@@ -181,6 +181,15 @@ def test_bundle_carries_wrfdas_words_and_the_door_accepts_it(tmp_path):
     fg, w = _from_oracle_xhat(d)
     bundle, _ = write_bundle(tmp_path / "bundle", fg, w, recipe={"test": "o7"}, grid_id="wrfda-tutorial")
     assert set(bundle.manifest["files"]) == {"analysis.nc"}
+    # --increment: analysis minus first guess beside the bundle, float64, the IAU bundle's form
+    _, record = write_bundle(tmp_path / "bundle-inc", fg, w, recipe={"test": "o7"}, grid_id="wrfda-tutorial",
+                             increment_out=tmp_path / "increment.nc")
+    assert record["increment_out"]["precision"] == "f8"
+    with netCDF4.Dataset(tmp_path / "increment.nc") as inc, \
+            netCDF4.Dataset(tmp_path / "bundle-inc" / "analysis.nc") as a, netCDF4.Dataset(d / "fg") as b:
+        for name in ("U", "V", "T", "QVAPOR", "MU"):
+            want = np.asarray(a[name][0], np.float64) - np.asarray(b[name][0], np.float64)
+            np.testing.assert_array_equal(np.asarray(inc[name][0]), want, err_msg=name)
     with netCDF4.Dataset(tmp_path / "bundle" / "analysis.nc") as a, netCDF4.Dataset(d / "wrfvar_output") as o:
         for name in FIELDS + ("W", "MUB", "PHB"):
             np.testing.assert_array_equal(a[name][:], o[name][:], err_msg=name)

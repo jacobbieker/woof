@@ -136,10 +136,10 @@ def test_the_schedule_receipt_mints_at_sub_second_dt_with_convection_off(
     assert receipt["known_answer_control"]["reproduces_archived_120s"] is True
 
 
-def test_a_sub_second_dt_whose_clock_does_not_close_is_refused_by_name(mint):
-    with pytest.raises(DtAdmissionError) as caught:
-        mint.mint_schedule_receipt(0.3, cumulus_scheme=None, run_steps=4000)
-    assert "clock closure fails" in str(caught.value)
+def test_a_sub_second_dt_whose_clock_does_not_close_is_recorded_not_refused(mint):
+    # 1.2.4 merge: upstream 0.7.3 retired the clock-closure refusal; the receipt records the inexactness instead.
+    receipt = mint.mint_schedule_receipt(0.3, cumulus_scheme=None, run_steps=4000)
+    assert receipt["clock_closure"]["exact_binary64_multiples"] is False
 
 
 def test_the_cli_writes_a_sub_second_receipt(mint, tmp_path, capsys):
@@ -266,12 +266,13 @@ def test_the_plan_refuses_a_dt_the_class_key_cannot_hold(mint, tmp_path):
     assert any("milliseconds" in blocker for blocker in plan["blockers"])
 
 
-def test_the_plan_refuses_an_inexact_sub_second_dt(mint, tmp_path):
+def test_the_plan_does_not_refuse_an_inexact_sub_second_dt(mint, tmp_path):
+    # 1.2.4 merge: upstream 0.7.3 retired the clock-closure refusal, so 0.3 s no longer blocks the plan on its clock.
     grid, init = synthetic_cull(tmp_path / "cull")
     facts = mint.measure_regional_mesh(grid, init)
     plan = mint.regional_mint_plan(0.3, mesh_row="x", facts=facts, hours=0.25)
-    assert plan["runnable"] is False
-    assert any("schedule receipt does not mint" in b for b in plan["blockers"])
+    assert not any("schedule receipt does not mint" in b for b in plan["blockers"])
+    assert not any("clock closure" in b for b in plan["blockers"])
 
 
 @pytest.mark.parametrize("mint_steps, needle", [(1081, "not a whole second"),

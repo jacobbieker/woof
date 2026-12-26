@@ -1,6 +1,7 @@
 # Replaces: test_standalone_native_smoke_forecast_annotation_still_guards_staging (now test_standalone_forecast_supervisor_annotation_still_guards_staging).
 from __future__ import annotations
 
+import errno
 import hashlib
 import io
 import json
@@ -2033,6 +2034,84 @@ def test_bridge_identity_translates_noexec_probe_error(tmp_path, monkeypatch):
         bridge_identity(bridge, "grib2_inventory")
 
 
+def _busy(*_args, **_kwargs):
+    raise OSError(errno.ETXTBSY, "Text file busy")
+
+
+def test_bridge_identity_waits_out_a_busy_frozen_copy(tmp_path, monkeypatch):
+    # bridge-probe-busy: a child another member's thread forked held the
+    # copy's write descriptor, execve said ETXTBSY, and a whole 20-member
+    # mapped-source ensemble stopped at one member's preparation (exit 78).
+    bridge = tmp_path / "grib2_inventory"
+    _fake_executable_bridge(bridge, _BRIDGE_ABI_MARKERS["grib2_inventory"])
+    calls = []
+
+    def run(argv, **_kwargs):
+        calls.append(argv)
+        if len(calls) < 3:
+            _busy()
+        return SimpleNamespace(
+            returncode=2, stdout="",
+            stderr="usage: grib2_inventory INPUT.grib2 [--decode]")
+
+    import time
+
+    monkeypatch.setattr("woof.native_wrf_distribution.subprocess.run", run)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    identity = bridge_identity(bridge, "grib2_inventory")
+    assert identity["no_arg_returncode"] == 2
+    assert len(calls) == 3
+
+
+def test_bridge_identity_names_a_copy_that_stays_busy(tmp_path, monkeypatch):
+    bridge = tmp_path / "grib2_inventory"
+    _fake_executable_bridge(bridge, _BRIDGE_ABI_MARKERS["grib2_inventory"])
+    monkeypatch.setattr("woof.native_wrf_distribution.subprocess.run", _busy)
+    monkeypatch.setattr("woof.native_wrf_distribution._PROBE_BUSY_SECONDS",
+                        0.05, raising=False)
+    with pytest.raises(RuntimeError, match="stayed busy") as refused:
+        bridge_identity(bridge, "grib2_inventory")
+    assert "noexec" not in str(refused.value)
+
+
+def test_concurrent_callers_probe_the_same_bytes_once(tmp_path, monkeypatch):
+    import threading
+
+    bridge = tmp_path / "grib2_inventory"
+    _fake_executable_bridge(bridge, _BRIDGE_ABI_MARKERS["grib2_inventory"])
+    calls = []
+
+    def run(argv, **_kwargs):
+        calls.append(argv)
+        return SimpleNamespace(
+            returncode=2, stdout="",
+            stderr="usage: grib2_inventory INPUT.grib2 [--decode]")
+
+    monkeypatch.setattr("woof.native_wrf_distribution.subprocess.run", run)
+    barrier = threading.Barrier(20)
+    receipts, errors = [], []
+
+    def member():
+        barrier.wait()
+        try:
+            receipts.append(bridge_identity(bridge, "grib2_inventory"))
+        except Exception as error:  # noqa: BLE001 - collected for the assert
+            errors.append(error)
+
+    threads = [threading.Thread(target=member) for _ in range(20)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert not errors
+    assert len(calls) == 1
+    assert len(receipts) == 20 and all(r == receipts[0] for r in receipts)
+    # Other bytes are other bytes: they are probed again.
+    _fake_executable_bridge(bridge, _BRIDGE_ABI_MARKERS["grib2_inventory"] + b"v2")
+    bridge_identity(bridge, "grib2_inventory")
+    assert len(calls) == 2
+
+
 def test_gfs_provenance_prefers_bound_distribution_manifest(tmp_path, monkeypatch):
     from conftest import complete_runtime_manifest
 
@@ -2155,7 +2234,7 @@ def test_every_declared_bridge_is_one_row_and_nothing_is_written_per_bridge():
         assert bridge.workspace in BRIDGE_WORKSPACES
         assert bridge.option.startswith("--")
         assert bridge.dest == bridge.option[2:].replace("-", "_")
-        assert bridge.env_var.startswith("WOOF_")
+        assert bridge.env_var.startswith(("WOOF_", "GPUWM_"))
         assert bridge.usage_marker == f"usage: {bridge.name}"
         assert _BRIDGE_USAGE_MARKERS[bridge.name] == bridge.usage_marker
         assert bridge.consumer.strip() == bridge.consumer and bridge.consumer
@@ -2333,3 +2412,17 @@ def test_runtime_identity_keeps_a_git_status_timeout_unverified(monkeypatch):
     assert not provenance.worktree_is_clean(identity)
     receipt = provenance.Provenance(str(ROOT / "woof"), str(ROOT), "source", git=identity)
     assert "worktree unverified" in receipt.banner()
+
+
+def test_standalone_gpu_extra_is_the_parent_gpu_cu12_extra():
+    """The standalone RW-WPS wheel stages the parent's kernel loader, so its
+    ``gpu`` extra takes the CuPy the parent's ``gpu-cu12`` extra takes.  3.0.18
+    lifted the parent's ``<14.3`` cap and left this wheel's in place, which
+    would have held an RW-WPS install on CuPy 14.2 for no reason it has."""
+    import tomllib
+    from tools import build_rw_wps_release as release
+
+    parent = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    standalone = tomllib.loads(release._STANDALONE_PYPROJECT)
+    assert (standalone["project"]["optional-dependencies"]["gpu"]
+            == parent["project"]["optional-dependencies"]["gpu-cu12"])

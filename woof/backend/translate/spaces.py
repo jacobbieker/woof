@@ -29,6 +29,7 @@ spaces where one is required, is a :class:`TranslationError` naming it.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 DEVICE, CONSTANT, THREADGROUP, THREAD, NULL = "device", "constant", "threadgroup", "thread", "null"
@@ -37,6 +38,10 @@ _CASTS = ("CSTYLE_CAST_EXPR", "CXX_STATIC_CAST_EXPR", "CXX_REINTERPRET_CAST_EXPR
           "CXX_CONST_CAST_EXPR", "CXX_FUNCTIONAL_CAST_EXPR")
 _INTEGER_KINDS = frozenset({"ULONG", "ULONGLONG", "LONG", "LONGLONG", "UINT", "INT", "USHORT",
                             "SHORT", "UCHAR", "CHAR_U", "CHAR_S", "SCHAR", "BOOL"})
+
+#: arithmetic types: a value of one holds no data
+_SCALAR_KINDS = _INTEGER_KINDS | {"FLOAT", "DOUBLE", "LONGDOUBLE", "HALF", "FLOAT16", "ENUM", "UINT128", "INT128",
+                                  "CHAR16", "CHAR32", "WCHAR"}
 
 _PASS_THROUGH = ("UNEXPOSED_EXPR", "PAREN_EXPR", "CSTYLE_CAST_EXPR", "CXX_STATIC_CAST_EXPR",
                  "CXX_REINTERPRET_CAST_EXPR", "CXX_CONST_CAST_EXPR", "CXX_FUNCTIONAL_CAST_EXPR")
@@ -53,6 +58,94 @@ class FnInfo:
     decls: list = field(default_factory=list)  # prototypes (non-definitions)
 
 
+def _type_parameter(decl) -> bool:
+    """``decl`` is declared as a template's type parameter itself (``_U a``), by value."""
+    if decl.type.get_canonical().kind.name != "UNEXPOSED":
+        return False
+    refs = [c for c in decl.get_children() if c.kind.name == "TYPE_REF"]
+    return len(refs) == 1 and refs[0].referenced is not None \
+        and refs[0].referenced.kind.name == "TEMPLATE_TYPE_PARAMETER" \
+        and decl.type.spelling.replace("const ", "").strip() == refs[0].referenced.spelling
+
+
+def _is_this(e) -> bool:
+    """The argument is ``this``, through casts and parentheses."""
+    while e is not None and e.kind.name in _PASS_THROUGH:
+        kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if len(kids) != 1:
+            return False
+        e = kids[0]
+    return e is not None and e.kind.name == "CXX_THIS_EXPR"
+
+
+def _is_deref_this(e) -> bool:
+    """The argument is ``*this``, through casts and parentheses (a reference
+    slot handed the object itself: woof.ad's ``rev_unary(*this, ...)``)."""
+    while e is not None and e.kind.name in _PASS_THROUGH:
+        kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if len(kids) != 1:
+            return False
+        e = kids[0]
+    if e is None:
+        return False
+    toks = [t.spelling for t in e.get_tokens()]
+    if e.kind.name == "UNARY_OPERATOR":
+        kids = list(e.get_children())
+        return toks[:1] == ["*"] and len(kids) == 1 and _is_this(kids[0])
+    # in a template where the unit declares operator* overloads, the dependent `*this`
+    # is a call to the unresolved operator (CALL_EXPR over `this` and an OVERLOADED_DECL_REF)
+    return e.kind.name == "CALL_EXPR" and toks == ["*", "this"] \
+        and any(c.kind.name == "CXX_THIS_EXPR" for c in e.get_children())
+
+
+def _null_local(e):
+    """The local variable an argument names, through implicit casts, or None."""
+    while e is not None:
+        kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if e.kind.name == "DECL_REF_EXPR":
+            d = e.referenced
+            return d if d is not None and d.kind.name == "VAR_DECL" else None
+        if len(kids) == 1 and (e.kind.name.startswith("UNEXPOSED") or e.kind.name in (
+                "PAREN_EXPR", "CSTYLE_CAST_EXPR", "CXX_STATIC_CAST_EXPR")):
+            e = kids[0]
+            continue
+        return None
+    return None
+
+
+def _null_literal(e) -> bool:
+    """``nullptr`` (through implicit conversions and parentheses)."""
+    for _ in range(8):
+        if e.kind.name == "CXX_NULL_PTR_LITERAL_EXPR":
+            return True
+        kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if len(kids) != 1 or not (e.kind.name.startswith("UNEXPOSED") or e.kind.name in ("PAREN_EXPR", "CALL_EXPR")):
+            return False
+        if e.kind.name == "CALL_EXPR" and (e.referenced is None or e.referenced.kind.name != "CONSTRUCTOR"):
+            return False
+        e = kids[0]
+    return False
+
+
+def _copied_local(e):
+    """The local variable a by-value argument copies (through the implicit
+    copy construction and casts), or None."""
+    for _ in range(16):
+        if e is None:
+            return None
+        if e.kind.name == "DECL_REF_EXPR":
+            d = e.referenced
+            return d if d is not None and d.kind.name == "VAR_DECL" else None
+        kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if len(kids) != 1 or not (e.kind.name.startswith("UNEXPOSED") or e.kind.name in (
+                "PAREN_EXPR", "CALL_EXPR", "CSTYLE_CAST_EXPR", "CXX_STATIC_CAST_EXPR")):
+            return None
+        if e.kind.name == "CALL_EXPR" and (e.referenced is None or e.referenced.kind.name != "CONSTRUCTOR"):
+            return None
+        e = kids[0]
+    return None
+
+
 def _indirection(t) -> str | None:
     kind = t.get_canonical().kind.name
     if kind == "POINTER":
@@ -62,6 +155,96 @@ def _indirection(t) -> str | None:
     if kind == "LVALUEREFERENCE":
         return "ref"
     return None
+
+
+def _subscripts_storage(base, depth) -> bool:
+    """``base[k]`` indexes memory (an array or pointer), or an object whose
+    ``operator[]`` hands out its own storage.  In a class template clang keeps
+    ``(*this)[k]`` a subscript of the object: the operator decides."""
+    kind = base.type.get_canonical().kind.name
+    if kind in ("POINTER", "CONSTANTARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY", "DEPENDENTSIZEDARRAY"):
+        return True
+    decl = base.type.get_canonical().get_declaration()
+    if decl is None or decl.kind.name == "NO_DECL_FOUND":
+        decl = base.type.get_declaration()
+    if decl is None or decl.kind.name == "NO_DECL_FOUND":
+        # in a class template `(*this)` has a dependent type: the class is this's pointee
+        e = base
+        while e is not None and e.kind.name in ("PAREN_EXPR", "UNEXPOSED_EXPR", "UNARY_OPERATOR"):
+            if e.kind.name == "UNARY_OPERATOR" and next(e.get_tokens(), None) is not None \
+                    and next(e.get_tokens()).spelling != "*":
+                return False
+            e = next(e.get_children(), None)
+        if e is None or e.kind.name != "CXX_THIS_EXPR":
+            return False
+        decl = e.type.get_pointee().get_declaration()
+    if decl is None or decl.kind.name == "NO_DECL_FOUND":
+        return False
+    ops = [m for m in decl.get_children() if m.spelling == "operator[]"
+           and m.kind.name in ("CXX_METHOD", "FUNCTION_TEMPLATE")]
+    for m in ops:
+        values = [next(r.get_children(), None) for r in m.walk_preorder() if r.kind.name == "RETURN_STMT"]
+        if not values or not all(v is not None and _this_rooted(v, depth + 1) for v in values):
+            return False
+    return bool(ops)
+
+
+def _this_rooted(e, depth=0) -> bool:
+    """Whether an expression addresses the object's own storage (a member
+    array of ``this``, ``(*this)[k]`` through a reference-returning member
+    operator that itself hands out own storage, ``raw + k``): a method
+    qualified for an object in device memory sees that storage in device
+    memory.  A pointer or reference member holds its own space and is not
+    the object's (urban BEP's ``BepArray::operator()`` returns
+    ``(*this)[index]``, whose ``operator[]`` returns ``p[i]``: the data's space)."""
+    if depth > 4:
+        return False
+    for _ in range(32):
+        if e is None:
+            return False
+        k = e.kind.name
+        kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if k == "CXX_THIS_EXPR":
+            return True
+        if k == "MEMBER_REF_EXPR":
+            d = e.referenced
+            if d is not None and d.kind.name == "FIELD_DECL" and _indirection(d.type) in ("ptr", "ref"):
+                return False
+            if not kids:
+                return d is not None and d.kind.name == "FIELD_DECL"   # implicit this
+            e = kids[0]
+        elif k in _PASS_THROUGH or k == "UNARY_OPERATOR" or k == "ARRAY_SUBSCRIPT_EXPR":
+            if not kids:
+                return False
+            if k == "ARRAY_SUBSCRIPT_EXPR" and not _subscripts_storage(kids[0], depth):
+                return False
+            e = kids[0] if k == "ARRAY_SUBSCRIPT_EXPR" else kids[-1]
+        elif k == "BINARY_OPERATOR" and len(kids) == 2:
+            data = [c for c in kids if c.type.get_canonical().kind.name not in _INTEGER_KINDS]
+            if len(data) != 1:
+                return False
+            e = data[0]                                     # `raw + k`
+        elif k == "CALL_EXPR" and kids:
+            ref = e.referenced
+            if ref is None or ref.kind.name != "CXX_METHOD" or _indirection(ref.result_type) not in ("ptr", "ref"):
+                return False
+            body = ref.get_definition() or ref
+            values = [next(r.get_children(), None) for r in body.walk_preorder() if r.kind.name == "RETURN_STMT"]
+            if not values or not all(v is not None and _this_rooted(v, depth + 1) for v in values):
+                return False                                # the member hands out what a pointer field holds
+            head = kids[0]
+            while head.kind.name == "UNEXPOSED_EXPR" and len(list(head.get_children())) == 1:
+                head = next(head.get_children())
+            if head.kind.name == "MEMBER_REF_EXPR" and head.referenced == ref:
+                inner = list(head.get_children())
+                if not inner:
+                    return True                             # `at(k)` on this
+                e = inner[0]
+            else:
+                e = kids[0]                                 # `(*this)[k]`: the object first
+        else:
+            return False
+    return False
 
 
 def _call_arguments(node) -> list:
@@ -75,6 +258,94 @@ def _call_arguments(node) -> list:
     return args
 
 
+_VECTOR_TYPE = re.compile(r"(?:u?char|u?short|u?int|u?long|longlong|ulonglong|float|double)[1-4]")
+
+
+def _record_name(t):
+    """The struct a type names, through pointers, references, arrays and
+    qualifiers, as its unqualified template name (``RevTape<T>*`` and
+    ``ad::RevTape<float>&``: ``RevTape``); None for a non-struct."""
+    for _ in range(8):
+        c = t.get_canonical()
+        if c.kind.name in ("POINTER", "LVALUEREFERENCE", "RVALUEREFERENCE"):
+            t = t.get_pointee()
+            continue
+        if c.kind.name in ("CONSTANTARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY", "DEPENDENTSIZEDARRAY"):
+            t = c.element_type
+            continue
+        break
+    c = t.get_canonical()
+    if c.kind.name == "RECORD":
+        d = c.get_declaration()
+        return d.spelling.split("<", 1)[0] if d is not None and d.spelling else None
+    if c.kind.name in ("UNEXPOSED", "ELABORATED", "DEPENDENT") or t.kind.name in ("UNEXPOSED", "ELABORATED"):
+        m = re.search(r"(?:^|::|\s)([A-Za-z_]\w*)\s*<", t.spelling)
+        return m.group(1) if m else None
+    return None
+
+
+def _null_operand(cast) -> bool:
+    """The operand of ``cast`` is ``nullptr``, ``NULL`` or the literal 0."""
+    kids = [k for k in cast.get_children() if k.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+    e = kids[-1] if kids else None
+    while e is not None and e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
+        e = next(e.get_children())
+    if e is None:
+        return False
+    if e.kind.name in ("CXX_NULL_PTR_LITERAL_EXPR", "GNU_NULL_EXPR"):
+        return True
+    return e.kind.name == "INTEGER_LITERAL" and [t.spelling for t in e.get_tokens()] == ["0"]
+
+
+def _dependent(t) -> bool:
+    """A type known only at a template's instantiation (clang spells it
+    ``<dependent type>``)."""
+    return t.kind.name == "DEPENDENT" or "<dependent type>" in t.spelling
+
+
+_ARRAY_KINDS = ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY", "INCOMPLETEARRAY", "VARIABLEARRAY")
+
+
+def _word_pointer(t) -> bool:
+    """A pointer to 64-bit integers: a buffer of addresses as words."""
+    c = t.get_canonical()
+    return c.kind.name == "POINTER" and c.get_pointee().kind.name in ("LONG", "ULONG", "LONGLONG", "ULONGLONG")
+
+
+def _pointer_valued(e) -> bool:
+    """``e`` is a pointer: by its type (an array decays to one), or, in a
+    template where ``&val`` has a dependent type, by an address-of."""
+    if _indirection(e.type) in ("ptr", "array") or e.type.get_canonical().kind.name in _ARRAY_KINDS:
+        return True
+    while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
+        e = next(e.get_children())
+    first = next(e.get_tokens(), None)
+    return e.kind.name == "UNARY_OPERATOR" and first is not None and first.spelling == "&"
+
+
+def _template_typed_name(e) -> bool:
+    """``e`` names a variable or parameter of a template type parameter's
+    type (woof.ad's generated ``YsuCol{ws_xkzh}`` with ``_AdP55 ws_xkzh``):
+    whether it is a pointer, and into which space, is the instantiation's."""
+    while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
+        e = next(e.get_children())
+    if e.kind.name != "DECL_REF_EXPR" or e.referenced is None \
+            or e.referenced.kind.name not in ("PARM_DECL", "VAR_DECL"):
+        return False
+    t = e.referenced.type
+    if t.get_canonical().kind.name in _ARRAY_KINDS:
+        return False    # ``T a[2]``: an array of them is an address the unit owns
+    return t.get_canonical().spelling.startswith("type-parameter-") or t.kind.name == "AUTO" \
+        and t.get_canonical().kind.name in ("UNEXPOSED", "DEPENDENT")
+
+
+def _pointer_record(t):
+    """The struct a pointer type points to (``RevTape<T>*``: ``RevTape``), else None."""
+    if _indirection(t) != "ptr":
+        return None
+    return _record_name(t.get_pointee())
+
+
 class SpaceAnalysis:
     def __init__(self, rewriter):
         self.rw = rewriter
@@ -85,6 +356,12 @@ class SpaceAnalysis:
         self.returns: dict[tuple, str | None] = {}
         self._work: list = []
         self._analysing: set = set()
+        #: pointer locals initialised with nullptr (a fallback space when handed on)
+        self.null_locals: set = set()
+        #: (instance, usr) of space-generic locals declared over nullptr, given device until assigned
+        self.null_generic_locals: set = set()
+        #: (function usr, instance spaces) -> the data space a by-value space-generic return holds
+        self.greturns: dict = {}
         #: (start, end) of a nullptr argument -> the cast's opening text
         self.null_casts: dict = {}
         #: function USR -> const pointer parameters read through __woof_vptr
@@ -93,6 +370,10 @@ class SpaceAnalysis:
         self.field_spaces: dict = {}
         #: reference member key -> spaces its constructors bind it to
         self.ref_field_spaces: dict = {}
+        #: instance -> field_key -> the spaces the instance's walk stores in the field (see run)
+        self.field_stores: dict = {}
+        #: the instances run() assumes for functions no kernel reaches
+        self._assumed: set = set()
         #: local pointer/reference variable usr -> spaces it took (all instances)
         self.var_spaces: dict = {}
         #: function usr -> PARM_DECLs copied to a thread local at entry
@@ -104,6 +385,9 @@ class SpaceAnalysis:
         self.inst_var_spaces: dict = {}
         #: method usr -> non-thread spaces its object lives in at some call
         self.this_spaces: dict = {}
+        #: method usr -> calls in it that pass ``this`` as a pointer:
+        #: (instance, callee, argument spaces, the slots ``this`` fills)
+        self.this_calls: dict = {}
         #: the unit dereferences integer addresses (host-built pointer tables)
         self.address_casts = False
         #: instances (function usr, spaces) whose bodies cast an integer to
@@ -114,6 +398,150 @@ class SpaceAnalysis:
         #: space-generic struct names (the translator's detection pass)
         self.generic = set(getattr(rewriter, "generic_structs", ()) or ())
         self._instance = None
+        self.kernel_cursors: list = []
+        #: (function usr, parameter index) -> functions passed by name there (lazy)
+        self._passed_functions = None
+        #: struct names whose objects only live in a function's storage (local_only)
+        self._local_only = None
+        self._slotted = frozenset()
+
+    def local_only(self) -> frozenset:
+        """Structs whose objects only ever live in a function's own storage
+        (woof.ad's ``RevTape<T> _ad_tape(...)``, a kernel local): declared as
+        a local somewhere (or held by value in such a struct), and never a
+        kernel parameter's pointee, a program-scope or ``__shared__``
+        variable, held by value in a struct that is not one, pointed to from a
+        struct in device memory, the target of a cast, or a CUDA vector type.
+        A pointer to one points into thread memory."""
+        if self._local_only is not None:
+            return self._local_only
+        locals_, barred, held, pointed = set(), set(), {}, {}
+        stack = [c for c in self.rw.tu.cursor.get_children() if self.rw.main_file(c)]
+        while stack:
+            c = stack.pop()
+            k = c.kind.name
+            if k == "VAR_DECL":
+                name = _record_name(c.type)
+                parent = c.semantic_parent
+                shared = any(a.kind.name == "ANNOTATE_ATTR" and a.spelling == "woof_shared" for a in c.get_children())
+                if name is not None:
+                    if shared or parent is None or parent.kind.name in (
+                            "TRANSLATION_UNIT", "NAMESPACE", "LINKAGE_SPEC", "STRUCT_DECL", "CLASS_DECL",
+                            "CLASS_TEMPLATE", "CLASS_TEMPLATE_PARTIAL_SPECIALIZATION"):
+                        barred.add(name)
+                    elif _indirection(c.type) is None:
+                        locals_.add(name)
+            elif k == "FIELD_DECL" and _indirection(c.type) in (None, "array"):
+                name = _record_name(c.type)
+                parent = c.semantic_parent
+                if name is not None:
+                    # held by value: as local as the struct holding it
+                    holder = parent.spelling.split("<", 1)[0] if parent is not None and parent.spelling else None
+                    if holder:
+                        held.setdefault(name, set()).add(holder)
+                    else:
+                        barred.add(name)
+            elif k == "FIELD_DECL" and _indirection(c.type) == "ptr":
+                name = _pointer_record(c.type)
+                parent = c.semantic_parent
+                if name is not None:
+                    # pointed to from a struct: not local when that struct lives in
+                    # device memory (a kernel parameter's pointee and what it points to);
+                    # woof.ad's RevInPtr{&tape, ...} wrappers, kernel temporaries, keep
+                    # RevTape local
+                    holder = parent.spelling.split("<", 1)[0] if parent is not None and parent.spelling else None
+                    if holder:
+                        pointed.setdefault(name, set()).add(holder)
+                    else:
+                        barred.add(name)
+            elif k == "PARM_DECL" and c.semantic_parent is not None \
+                    and c.semantic_parent.get_usr() in self._kernel_usrs():
+                name = _record_name(c.type)
+                if name is not None:
+                    barred.add(name)
+            elif k in ("CSTYLE_CAST_EXPR", "CXX_REINTERPRET_CAST_EXPR", "CXX_STATIC_CAST_EXPR"):
+                name = _pointer_record(c.type)
+                # a null pointer spelled with its type (woof.ad's generated
+                # ``(ad_t*)nullptr``) points at no object anywhere
+                if name is not None and not _null_operand(c):
+                    barred.add(name)
+            stack.extend(c.get_children())
+        # CUDA's vector types (float2, uint4) are the element types of device
+        # arrays: never local-only, whatever locals hold them
+        barred |= {n for n in locals_ | set(held) if _VECTOR_TYPE.fullmatch(n)}
+        # a template kernel's `T* buf` names no struct until a name expression
+        # instantiates it (`k<S>`): the structs named there are kernel pointees
+        for expr in getattr(self.rw, "name_expressions", ()) or ():
+            barred |= set(re.findall(r"[A-Za-z_]\w*", expr.partition("<")[2]))
+        # pointed to from a struct that lives in device memory (barred, or
+        # itself pointed to from one): device memory too
+        propagated = set()
+        while True:
+            more = {name for name, holders in pointed.items() if name not in barred and holders & barred}
+            if not more:
+                break
+            barred |= more
+            propagated |= more
+        # declared as a local, but pointed to from a struct in device memory, and the
+        # object hands its own address out: the local lives in a device slot (slotted)
+        self._slotted = frozenset(n for n in propagated & locals_ if self._address_escapes(n))
+        local = (locals_ | set(held)) - barred
+        # a holder no translation unit declares (a header struct this unit never
+        # instantiates: the compat header's ColCellRev4L in sfclay_ad) or makes
+        # only as a temporary lives in thread memory: it bars nothing it holds
+        known = locals_ | set(held) | barred
+        while True:
+            dropped = {name for name in local if any(h not in local and h in known for h in held.get(name, ()))}
+            if not dropped:
+                break
+            local -= dropped
+        self._local_only = frozenset(local)
+        self._known_records = frozenset(known)
+        return self._local_only
+
+    def objectless(self, name) -> bool:
+        """No object of struct ``name`` exists anywhere in the unit (no local, kernel
+        parameter, program-scope variable, by-value field or cast target): a pointer to
+        it holds nullptr on every path.  woof.ad's RevTape in a tangent-only unit, whose
+        unused RevVar overloads still compile; thread memory is the space whose
+        unqualified methods they call."""
+        self.local_only()
+        return name is not None and name not in self._known_records
+
+    def slotted(self) -> frozenset:
+        """Structs whose function locals live in a per-thread device slot
+        (Metal only; the CUDA source is unchanged): a struct declared as a
+        local whose objects are pointed to from a struct in device memory --
+        woof.ad's ``RevTape<T> tape(...)`` in a kernel whose ``RevVar``
+        values live in a device workspace (each holds ``&tape``).  A thread
+        pointer cannot be stored in device memory, so the tape is placed in
+        device memory instead (the translator's slot_locals)."""
+        self.local_only()
+        return self._slotted
+
+    def _address_escapes(self, name) -> bool:
+        """An object of struct ``name`` gives its address away: a method uses
+        ``this`` as a pointer value (``RevVar<T>(v, i, this)``), or a local is
+        addressed (``&tape``).  ``*this`` (``return *this;``) hands out a
+        reference, not the address, and does not count."""
+        stack = [(c, None) for c in self.rw.tu.cursor.get_children() if self.rw.main_file(c)]
+        while stack:
+            c, parent = stack.pop()
+            k = c.kind.name
+            # `this` as a pointer value (stored, passed): not a member access, and not
+            # `*this` (a reference to the object, returned or passed by reference)
+            if k == "CXX_THIS_EXPR" and parent is not None and parent.kind.name != "MEMBER_REF_EXPR" \
+                    and not _is_deref_this(parent) and _pointer_record(c.type) == name:
+                return True
+            if k == "UNARY_OPERATOR" and _pointer_record(c.type) == name:
+                toks = [t.spelling for t in c.get_tokens()]
+                if toks[:1] == ["&"]:
+                    return True
+            stack.extend((x, c) for x in c.get_children())
+        return False
+
+    def _kernel_usrs(self) -> set:
+        return {k.get_usr() for k in (self.kernel_cursors or getattr(self.rw, "_kernel_cursors", ()) or ())}
 
     # ---------------------------------------------------------- collection
     def collect(self, cursors):
@@ -133,10 +561,16 @@ class SpaceAnalysis:
             # An array parameter is a pointer (C's decay); it binds like one.
             # A pointer to pointers is a kernel's address table passed on
             # (__woof_addr_table, rewritten by the translator): no space slot.
+            # A const reference to a space-generic struct binds as its value
+            # (RRFS MYNN v6.1.1's mynn_col_view(const MynnArray<float,3>& a)):
+            # the translator drops the `&` (const_generic_ref), so the slot is
+            # the data's space, not the object's.
             slots = [(i, p, "ptr" if _indirection(p.type) == "array" else _indirection(p.type))
-                     for i, p in enumerate(params) if _indirection(p.type) and not _is_table(p.type)]
+                     for i, p in enumerate(params) if _indirection(p.type) and not _is_table(p.type)
+                     and not self.const_generic_ref(p.type)]
             slots += [(i, p, "gstruct") for i, p in enumerate(params)
-                      if not _indirection(p.type) and self.generic_name(p.type)]
+                      if (not _indirection(p.type) or self.const_generic_ref(p.type))
+                      and self.generic_name(p.type)]
             slots.sort(key=lambda slot: slot[0])
             if c.kind == K.CONSTRUCTOR:
                 returns = None
@@ -271,6 +705,11 @@ class SpaceAnalysis:
                     return info
             tokens = list(callee.get_tokens())
             name = tokens[0].spelling if tokens else callee.spelling
+            if callee.kind.name == "MEMBER_REF_EXPR":
+                # a dependent member call (`tape->find_store(p, &i)`, tape a RevTape<T>*):
+                # the member's name, the callee's last word
+                words = [t.spelling for t in tokens if t.kind.name == "IDENTIFIER"]
+                name = callee.spelling or (words[-1] if words else name)
             candidates = list(self.by_name.get(name, []))
         fitting = []
         for info in candidates:
@@ -278,11 +717,15 @@ class SpaceAnalysis:
             required = sum(1 for c in params if not any(t.spelling == "=" for t in c.get_tokens()))
             if required <= nargs <= len(params):
                 fitting.append(info)
+        # the overloads a dependent free call may name (an unresolved lookup:
+        # OVERLOADED_DECL_REF, or a DECL_REF_EXPR with no declaration)
+        self._last_fitting = fitting if callee.kind.name in ("OVERLOADED_DECL_REF", "DECL_REF_EXPR") else []
         return fitting[0] if len(fitting) == 1 else None
 
     # ---------------------------------------------------------- analysis
     def run(self, kernels):
-        for fn in kernels:
+        self.kernel_cursors = list(kernels)
+        for fn in self.kernel_cursors:
             self._instance = (fn.get_usr(), ())
             env = {}
             for p in fn.get_children():
@@ -290,16 +733,121 @@ class SpaceAnalysis:
                     env[p.get_usr()] = DEVICE
             self.walk(fn, env)
         self.drain()
+        self._slotted_this_spaces()
+        self._implicit_this_spaces()
+        self._this_arguments()
         # Functions no kernel reaches still have to compile: give them the
         # all-device instance and follow their calls too.
         self._instance = None
+        pruned = getattr(self.rw, "pruned", {})
         for usr, info in list(self.functions.items()):
-            if usr not in self.instances:
-                # pointers default to buffers; references to objects (locals)
-                self.request(info, tuple(THREAD if ind in ("ref", "gstruct") else DEVICE
-                                         for _, _, ind in info.slots), None)
+            if usr not in self.instances and usr not in pruned:
+                # pointers default to buffers; references to objects (locals); a function
+                # the translation drops (prune.py) is not compiled, so not analysed
+                spaces = tuple(self._assumed_slot_space(info, parm, ind) for _, parm, ind in info.slots)
+                self._assumed.add((usr, spaces))
+                self.request(info, spaces, None)
         self.drain()
         self._implicit_this_spaces()
+        self._this_arguments()
+        # ... but a class template's member is compiled only where it is used: what an
+        # assumed copy of the template's own member would store in its pointer field is
+        # no evidence of the field's space (woof.ad's RevVar(T, uint32_t, RevTape<T>* t)
+        # is handed only the kernel's local tape; RevInPtr's vout only by unused
+        # converters).  What other code stores there is, kernel-reached or not: the walk
+        # does not follow every call into a template (RRFS MYNN v6.1.1's kernels reach
+        # MynnColumn<N>'s f_mynnedmf_diags2d, which hands MynnOptionalRef<float> its
+        # thread locals, through rrfs_mynnedmf_column<N>)
+        evidence = self._evidenced_field_spaces()
+        for key in list(self.field_spaces):
+            if self._class_template(key[0]) is not None:
+                if evidence.get(key):
+                    self.field_spaces[key] = set(evidence[key])
+                else:
+                    del self.field_spaces[key]      # a field nothing gives anything
+
+    def _field_evidence(self, key, sp):
+        """Note that the walk of the current instance stores a pointer into ``sp`` in field ``key``."""
+        self.field_stores.setdefault(self._instance, {}).setdefault(key, set()).add(sp)
+
+    def _evidenced_field_spaces(self) -> dict:
+        """field_key -> the spaces stored in it by any instance but an assumed copy of a
+        member of the field's own struct that only the assumption (or another such copy) calls."""
+        def owner(inst):
+            info = self.functions.get(inst[0]) if inst else None
+            parent = info.cursor.semantic_parent if info is not None else None
+            return parent.spelling.split("<", 1)[0] if parent is not None else None
+        callers = {}
+        for caller, calls in self.instance_calls.items():
+            for inst in calls:
+                callers.setdefault(inst, set()).add(caller)
+        out = {}
+        for inst, stores in self.field_stores.items():
+            for key, spaces in stores.items():
+                guessed = inst in self._assumed and owner(inst) == key[0] and all(
+                    c is None or (c in self._assumed and owner(c) == key[0]) for c in callers.get(inst, ()))
+                if not guessed:
+                    out.setdefault(key, set()).update(spaces)
+        return out
+
+    def _this_arguments(self):
+        """``f(this)`` in a method (woof.ad's ``AV::operator=`` tapes the
+        store with ``record_store(this)``): the walk gave ``this`` the thread
+        space; each copy of the method qualified for an object in another
+        space passes a pointer into that space, so f needs that instance too."""
+        changed = True
+        while changed:
+            changed = False
+            for usr, rows in list(self.this_calls.items()):
+                for space in sorted(self.this_spaces.get(usr, ())):
+                    for instance, info, spaces, slots in list(rows):
+                        want = tuple(space if k in slots else s for k, s in enumerate(spaces))
+                        if want in self.instances.get(info.cursor.get_usr(), set()):
+                            continue
+                        outer, self._instance = self._instance, instance
+                        self.request(info, want, None)
+                        self._instance = outer
+                        changed = True
+            self.drain()
+            self._implicit_this_spaces()
+
+    def _assumed_slot_space(self, info, parm, ind):
+        """The space assumed for a slot of a function no kernel reaches: a
+        pointer the function stores in a field that the analysed code, or
+        the field's own initialiser, gives one space takes that space (RRFS
+        MYNN v6.1.1's ``MynnText(const char* s) : text(s)`` and
+        ``operator=(const char* s)``, whose ``const char* text = ""`` holds
+        literals); else a pointer is a buffer's and a reference names a local."""
+        if ind in ("ref", "gstruct"):
+            return THREAD
+        if _pointer_record(parm.type) in self.local_only():
+            return THREAD       # a pointer to a struct that lives only in functions' storage
+        if self.objectless(_pointer_record(parm.type)):
+            return THREAD       # a pointer to a struct no object of which exists (as _field_space)
+        usr = parm.get_usr()
+        held = set()
+        for n in info.cursor.walk_preorder():
+            kids = list(n.get_children())
+            if n.kind.name == "CONSTRUCTOR":
+                pairs = [(k, kids[i + 1]) for i, k in enumerate(kids[:-1]) if k.kind.name == "MEMBER_REF"]
+            elif n.kind.name == "BINARY_OPERATOR" and len(kids) == 2 and kids[0].kind.name == "MEMBER_REF_EXPR":
+                pairs = [(kids[0], kids[1])]
+            else:
+                continue
+            for member, value in pairs:
+                field = member.referenced
+                if field is None or field.kind.name != "FIELD_DECL":
+                    continue
+                if any(c.kind.name == "DECL_REF_EXPR" and c.referenced is not None
+                       and c.referenced.get_usr() == usr for c in value.walk_preorder()):
+                    held |= self.field_spaces.get(field_key(field), set())
+                    init = [c for c in field.get_children()
+                            if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+                    if init and _indirection(field.type) == "ptr":
+                        sp = self.space(init[-1], {})
+                        if sp in (DEVICE, CONSTANT, THREADGROUP, THREAD):
+                            held.add(sp)
+        return next(iter(held)) if len(held) == 1 else DEVICE
 
     def kernels_reaching_address_casts(self, kernels):
         """The names of the kernels whose calls reach an integer-to-address
@@ -329,6 +877,23 @@ class SpaceAnalysis:
         if not self.casting_instances <= everything:
             return None
         return {name for name, seen in reached_by.items() if seen & self.casting_instances}
+
+    def _slotted_this_spaces(self):
+        """Every object of a slotted struct lives in device memory (a
+        kernel's slotted local, or the pointee of a ``device RevTape<T>*``
+        field), so each of its methods needs the device-qualified variant.
+        The calls that reach them are mostly dependent (``x.tape->push_unary``
+        in a template over T), which name no method to record."""
+        slotted = self.slotted()
+        if not slotted:
+            return
+        for usr, info in self.functions.items():
+            parent = info.cursor.semantic_parent
+            if info.cursor.kind.name not in ("CXX_METHOD", "FUNCTION_TEMPLATE", "CONVERSION_FUNCTION") \
+                    or parent is None or parent.kind.name not in ("STRUCT_DECL", "CLASS_DECL", "CLASS_TEMPLATE"):
+                continue
+            if parent.spelling.split("<", 1)[0] in slotted and not self._generic_method(info.cursor):
+                self.this_spaces.setdefault(usr, set()).add(DEVICE)
 
     def _implicit_this_spaces(self):
         """A method qualified for an object in device memory calls its
@@ -402,6 +967,16 @@ class SpaceAnalysis:
             env[parm.get_usr()] = THREAD if parm.get_usr() in local else space
         ret = self.walk(info.cursor, env, collect_returns=info.returns is not None)
         self.returns[key] = ret
+        if info.returns is None and info.cursor.kind.name in ("FUNCTION_DECL", "FUNCTION_TEMPLATE") \
+                and self.generic_name(info.cursor.result_type):
+            # a factory returning a space-generic struct by value: its data's space,
+            # with the locals as the walk left them (`v.data = ...; return v;`)
+            held = set()
+            for n in info.cursor.walk_preorder():
+                kids = list(n.get_children())
+                if n.kind.name == "RETURN_STMT" and kids:
+                    held.add(self.gspace(kids[0], env))
+            self.greturns[key] = next(iter(held)) if len(held) == 1 else None
         self._analysing.discard(key)
         self._instance = outer
 
@@ -422,6 +997,8 @@ class SpaceAnalysis:
                     if sp in (DEVICE, CONSTANT, THREADGROUP, THREAD):
                         spaces = self.ref_field_spaces if ref else self.field_spaces
                         spaces.setdefault(field_key(k.referenced), set()).add(sp)
+                        if not ref:
+                            self._field_evidence(field_key(k.referenced), sp)
         stack = [fn]
         while stack:
             node = stack.pop()
@@ -434,10 +1011,14 @@ class SpaceAnalysis:
                             sp = self.space(e, env)
                             if sp not in (None, NULL):
                                 self.var_spaces.setdefault(node.get_usr(), set()).add(sp)
+                                self.inst_var_spaces.setdefault(self._instance, {}).setdefault(
+                                    node.get_usr(), set()).add(sp)
             if kind == K.VAR_DECL and _indirection(node.type) in ("ptr", "ref"):
                 init = [c for c in node.get_children() if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF)]
                 if init:
                     space = self.space(init[-1], env, lvalue=_indirection(node.type) == "ref")
+                    if space == NULL:
+                        self.null_locals.add(node.get_usr())
                     if space not in (None, NULL):
                         env[node.get_usr()] = space
                         self.var_spaces.setdefault(node.get_usr(), set()).add(space)
@@ -448,6 +1029,8 @@ class SpaceAnalysis:
                 space = self.gspace(init[-1], env) if init else None
                 if space == NULL:
                     space = DEVICE      # wraps no data (flg_column's `FLGPtr<float> tae(nullptr, 32)`)
+                    # ... until assigned (TEMPO's `TSP<const float> ncsave = nullptr; ... ncsave = W.ncsave;`)
+                    self.null_generic_locals.add((self._instance, node.get_usr()))
                 if space not in (None, NULL):
                     env[node.get_usr()] = space
                     self.var_spaces.setdefault(node.get_usr(), set()).add(space)
@@ -458,36 +1041,52 @@ class SpaceAnalysis:
                 self.call(node, env)
             elif kind == K.BINARY_OPERATOR and self.generic_name(node.type):
                 self._generic_local_assignment(node, env)
+            if kind in (K.BINARY_OPERATOR, K.COMPOUND_ASSIGNMENT_OPERATOR) and _dependent(node.type):
+                self._dependent_assignment(node, env)
             if kind == K.CONDITIONAL_OPERATOR and _indirection(node.type) == "ptr":
                 self.space(node, env)       # names a `(T*)0` branch after the other
             if kind == K.INIT_LIST_EXPR:
                 self._aggregate_fields(node, env, node.type)
-            if kind == K.VAR_DECL:
-                # in a template the list itself is untyped: the variable's type
+            if kind in (K.VAR_DECL, K.CALL_EXPR):
+                # in a template the list itself is untyped: the variable's
+                # type, or the type a braced construction names (woof.ad's
+                # regional ``return ColScalarPtr<Dual<T>>{&val};``); a braced
+                # temporary is evidence through its pointer elements only
+                # (``D<U>{static_cast<U>(v)}`` holds a value, in no space)
                 for il in node.get_children():
                     if il.kind == K.INIT_LIST_EXPR and il.type.get_canonical().kind.name == "VOID":
-                        self._aggregate_fields(il, env, node.type)
+                        self._aggregate_fields(il, env, node.type, pointers_only=kind == K.CALL_EXPR)
             if kind.name in _CASTS and _indirection(node.type) == "ptr":
                 operand = [c for c in node.get_children()
                            if c.kind not in (K.TYPE_REF, K.TEMPLATE_REF, K.NAMESPACE_REF)]
                 if operand:
                     o = operand[-1]
-                    if o.type.get_canonical().kind.name in _INTEGER_KINDS:
+                    if self.integral(o):
                         space = NULL if o.kind.name == "INTEGER_LITERAL" else DEVICE  # an address
                         if space == DEVICE:
                             self.address_casts = True
                             self.casting_instances.add(self._instance)
+                    elif _is_table(node.type) and _word_pointer(o.type):
+                        # (T* const*)words: the addresses a host-built table holds
+                        # are read where the kernel goes through them
+                        space = DEVICE
+                        self.address_casts = True
+                        self.casting_instances.add(self._instance)
                     else:
                         space = self.space(o, env)
                     key = (node.extent.start.offset, node.extent.end.offset)
                     bucket = self.cast_spaces.setdefault(self._instance, {}).setdefault(key, set())
                     if space not in (None, NULL):
                         bucket.add(space)
-            # a template's `a[c] = p` on `T* a[NCAT]` is typed DEPENDENT in the pattern (p3)
+            # a template's `a[c] = p` on `T* a[NCAT]` is typed DEPENDENT in the pattern (p3); so is
+            # `t = a.tape` on a pointer local declared over nullptr (param_ad's rf32_unary, RevF32<D>)
             if kind == K.BINARY_OPERATOR and (_indirection(node.type) == "ptr" or (
                     node.type.get_canonical().kind.name == "DEPENDENT"
                     and (lhs := next(iter(node.get_children()), None)) is not None
-                    and _pointer_array_element(lhs))):
+                    and (_pointer_array_element(lhs) or (
+                        lhs.kind == K.DECL_REF_EXPR and lhs.referenced is not None
+                        and lhs.referenced.kind.name == "VAR_DECL"
+                        and _indirection(lhs.referenced.type) == "ptr")))):
                 kids = list(node.get_children())
                 if len(kids) == 2 and kids[0].kind == K.DECL_REF_EXPR and kids[0].referenced is not None \
                         and kids[0].referenced.kind.name == "VAR_DECL":
@@ -512,6 +1111,16 @@ class SpaceAnalysis:
                         space = self.space(kids[1], env)
                         if space not in (None, NULL):
                             self.var_spaces.setdefault(arr.get_usr(), set()).add(space)
+                            self.inst_var_spaces.setdefault(self._instance, {}).setdefault(
+                                arr.get_usr(), set()).add(space)
+                    field = _pointer_array_field(kids[0])
+                    if field is not None and op == "=":
+                        # `s.ps[k] = p` into a field that is an array of pointers: the
+                        # elements take the space of what is stored, as `s.p = p` does
+                        sp = self.space(kids[1], env)
+                        if sp in (CONSTANT, THREAD, THREADGROUP, DEVICE):
+                            self.field_spaces.setdefault(field_key(field), set()).add(sp)
+                            self._field_evidence(field_key(field), sp)
                 elif len(kids) == 2 and kids[0].kind == K.MEMBER_REF_EXPR and kids[0].referenced is not None \
                         and kids[0].referenced.kind.name == "FIELD_DECL":
                     # `s.text = "..."` outside the struct's own methods (WSM6's
@@ -525,6 +1134,7 @@ class SpaceAnalysis:
                         sp = self.space(kids[1], env)
                         if sp in (CONSTANT, THREAD, THREADGROUP, DEVICE):
                             self.field_spaces.setdefault(field_key(kids[0].referenced), set()).add(sp)
+                            self._field_evidence(field_key(kids[0].referenced), sp)
                             # `a.data = p` on a space-generic local declared without an initialiser
                             # (MPAS MYNN's `MynnArray<float,2> a_dz; a_dz.data=dz;`): the local's data
                             # space, as an initialiser would give it
@@ -553,7 +1163,30 @@ class SpaceAnalysis:
                                f"({', '.join(sorted(returned))})")
         return next(iter(returned), None)
 
-    def _aggregate_fields(self, node, env, t):
+    def _dependent_assignment(self, node, env):
+        """``a = b`` in a template whose ``a`` has a dependent type (woof.ad's
+        generated ``exch_h[k * st + col] = xkzh[k - 1]``, exch_h an output
+        pointer the caller picks): clang leaves the operator unresolved, so no
+        call names the space of ``b``.  Every assignment operator taking a
+        reference to ``b``'s struct gets the copy for that space."""
+        kids = list(node.get_children())
+        if len(kids) != 2:
+            return
+        lhs_end = kids[0].extent.end.offset
+        op = next((t.spelling for t in node.get_tokens() if t.extent.start.offset >= lhs_end), None)
+        if op not in ("=", "+=", "-=", "*=", "/="):
+            return
+        name = _record_name(kids[1].type)
+        if name is None or _indirection(kids[1].type) == "ptr":
+            return
+        space = self.space(kids[1], env, lvalue=True)
+        if space in (None, NULL):
+            space = THREAD      # a temporary, as a call binds one to a const reference
+        for info in self.by_name.get("operator" + op, []):
+            if len(info.slots) == 1 and info.slots[0][2] == "ref" and _record_name(info.slots[0][1].type) == name:
+                self.request(info, (space,), node)
+
+    def _aggregate_fields(self, node, env, t, pointers_only=False):
         """``S s = {p, ...}``: the space each pointer field is given."""
         decl = t.get_canonical().get_declaration()
         if decl is None or decl.kind.name == "NO_DECL_FOUND":
@@ -567,13 +1200,85 @@ class SpaceAnalysis:
             pattern = self._class_template(decl.spelling.split("<", 1)[0])
             if pattern is not None:
                 fields = [c for c in pattern.get_children() if c.kind.name == "FIELD_DECL"]
-        for field, elem in zip(fields, node.get_children()):
+        elems = [c for c in node.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        for field, elem in zip(fields, elems):
             if _indirection(field.type) != "ptr" and "DEPENDENT" not in field.type.get_canonical().kind.name \
                     and field.type.get_canonical().kind.name != "UNEXPOSED":
+                continue
+            if _template_typed_name(elem):
+                continue        # a value whose type the template's caller decides: no evidence
+            if pointers_only and not _pointer_valued(elem):
                 continue
             sp = self.space(elem, env)
             if sp in (DEVICE, CONSTANT, THREADGROUP, THREAD):
                 self.field_spaces.setdefault(field_key(field), set()).add(sp)
+                self._field_evidence(field_key(field), sp)
+
+    def integral(self, e) -> bool:
+        """``e`` is an integer: by its type, or, for a template's dependent
+        member access (woof.ad's ``nd.leaf.global_idx`` on a ``RevNode<T>``,
+        an address stored as a word), by the field it names."""
+        kind = e.type.get_canonical().kind.name
+        if kind in _INTEGER_KINDS:
+            return True
+        if kind not in ("DEPENDENT", "UNEXPOSED"):
+            return False
+        while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
+            e = next(e.get_children())
+        f = self._member_field(e)
+        return f is not None and f.type.get_canonical().kind.name in _INTEGER_KINDS
+
+    def _member_field(self, e):
+        """The field a member access names, through a template's dependent
+        access (libclang leaves ``nd.leaf.global_idx`` unresolved there): the
+        field of the base's class template; None when it cannot be told."""
+        if e.kind.name != "MEMBER_REF_EXPR":
+            return None
+        r = e.referenced
+        if r is not None and r.kind.name == "FIELD_DECL":
+            return r
+        kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        words = [t.spelling for t in e.get_tokens() if t.kind.name == "IDENTIFIER"]
+        if len(kids) != 1 or not words:
+            return None
+        base = kids[0]
+        while base.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(base.get_children())) == 1:
+            base = next(base.get_children())
+        if base.kind.name == "MEMBER_REF_EXPR":
+            f = self._member_field(base)
+            if f is None:
+                return None
+            t = f.type
+        else:
+            t = base.type
+        return self._record_field(self._record_decl(t), words[-1])
+
+    def _record_decl(self, t):
+        """The struct declaration a (pointer to a) type names, with its
+        fields: an implicit instantiation's or a dependent type's class
+        template; an anonymous struct's own declaration."""
+        while _indirection(t) in ("ptr", "ref"):
+            t = t.get_pointee()
+        d = t.get_canonical().get_declaration()
+        if d is not None and d.kind.name in ("STRUCT_DECL", "UNION_DECL", "CLASS_DECL", "CLASS_TEMPLATE") \
+                and any(c.kind.name in ("FIELD_DECL", "UNION_DECL", "STRUCT_DECL") for c in d.get_children()):
+            return d
+        name = _record_name(t)
+        return self._class_template(name) if name else None
+
+    @staticmethod
+    def _record_field(record, name):
+        """``record``'s field ``name``, through anonymous unions and structs."""
+        if record is None:
+            return None
+        for c in record.get_children():
+            if c.kind.name == "FIELD_DECL" and c.spelling == name:
+                return c
+            if c.kind.name in ("UNION_DECL", "STRUCT_DECL") and c.is_anonymous():
+                f = SpaceAnalysis._record_field(c, name)
+                if f is not None:
+                    return f
+        return None
 
     def _class_template(self, name):
         if not hasattr(self, "_templates"):
@@ -640,6 +1345,70 @@ class SpaceAnalysis:
         name = decl.spelling.split("<", 1)[0]
         return name if name in self.generic else None
 
+    def const_generic_ref(self, t) -> bool:
+        """``const S&`` for a space-generic struct S: read-only, so it binds as a copy of the value."""
+        c = t.get_canonical()
+        return c.kind.name == "LVALUEREFERENCE" and c.get_pointee().is_const_qualified() \
+            and self.generic_name(t) is not None
+
+    def _returns_own_storage(self, info) -> bool:
+        """Every return of a pointer- or reference-returning method is the
+        object's own storage (_this_rooted)."""
+        cache = self.__dict__.setdefault("_own_storage", {})
+        usr = info.cursor.get_usr()
+        if usr not in cache:
+            values = []
+            for r in info.cursor.walk_preorder():
+                if r.kind.name == "RETURN_STMT":
+                    values.append(next(r.get_children(), None))
+            cache[usr] = bool(values) and all(v is not None and _this_rooted(v) for v in values)
+        return cache[usr]
+
+    def _views_own_storage(self, method) -> bool:
+        """Every return of ``method`` constructs a view over the object's own storage
+        (``return TSP<T>(raw, 1);``), not over other data (a constant table)."""
+        body = method.get_definition() or method
+        values = [next(r.get_children(), None) for r in body.walk_preorder() if r.kind.name == "RETURN_STMT"]
+        for v in values:
+            while v is not None and v.kind.name == "UNEXPOSED_EXPR" and len(list(v.get_children())) == 1:
+                v = next(v.get_children())
+            args = [] if v is None else [c for c in v.get_children()
+                                         if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+            if v is None or v.kind.name not in ("CALL_EXPR", "CXX_FUNCTIONAL_CAST_EXPR", "UNEXPOSED_EXPR") \
+                    or not args or not _this_rooted(args[0]):
+                return False
+        return bool(values)
+
+    def _holds_pointers(self, t) -> bool:
+        """Whether the struct ``t`` (through references) has a pointer field, or cannot be told."""
+        c = t.get_canonical()
+        while c.kind.name in ("LVALUEREFERENCE", "RVALUEREFERENCE"):
+            c = c.get_pointee().get_canonical()
+        decl = c.get_declaration()
+        if decl is None or decl.kind.name not in ("STRUCT_DECL", "CLASS_DECL"):
+            return True
+        fields = [f for f in decl.get_children() if f.kind.name == "FIELD_DECL"]
+        if not fields:      # an implicit instantiation lists none: its template's
+            pattern = self._class_template(decl.spelling.split("<", 1)[0])
+            if pattern is None:
+                return True
+            fields = [f for f in pattern.get_children() if f.kind.name == "FIELD_DECL"]
+        return any(_indirection(f.type) in ("ptr", "ref") or "DEPENDENT" in f.type.get_canonical().kind.name
+                   or f.type.get_canonical().kind.name in ("RECORD", "UNEXPOSED") for f in fields)
+
+    def _declared_dataless(self, var) -> bool:
+        """A space-generic local declared with no initialiser or an empty ``{}``."""
+        if not self.generic_name(var.type):
+            return False
+        init = [c for c in var.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+        if not init:
+            return True
+        e = init[-1]
+        while e.kind.name in ("UNEXPOSED_EXPR", "CALL_EXPR") and len(list(e.get_children())) == 1:
+            e = next(e.get_children())
+        return e.kind.name == "INIT_LIST_EXPR" and not list(e.get_children()) or \
+            (e.kind.name == "CALL_EXPR" and not list(e.get_children()))
+
     def _generic_method(self, ref) -> bool:
         parent = ref.semantic_parent
         return parent is not None and parent.spelling.split("<", 1)[0] in self.generic \
@@ -698,6 +1467,13 @@ class SpaceAnalysis:
         if space in (None, NULL):
             return
         usr = lhs.referenced.get_usr()
+        if (self._instance, usr) in self.null_generic_locals:
+            # declared over nullptr: the device the declaration gave it stood in for "no data"
+            self.null_generic_locals.discard((self._instance, usr))
+            env[usr] = space
+            self.inst_var_spaces.setdefault(self._instance, {})[usr] = {space}
+            if not any(DEVICE in held.get(usr, ()) for held in self.inst_var_spaces.values()):
+                self.var_spaces.get(usr, set()).discard(DEVICE)
         env.setdefault(usr, space)
         self.var_spaces.setdefault(usr, set()).add(space)
         self.inst_var_spaces.setdefault(self._instance, {}).setdefault(usr, set()).add(space)
@@ -748,16 +1524,48 @@ class SpaceAnalysis:
                     # a pointer or array a constructor wraps (flg_column's
                     # `FLGPtr<float> a(a_local, 1)`)
                     return self.space(e, env)
+                if d.get_usr() not in env and _type_parameter(d):
+                    # a value of a template's type parameter converted (woof.ad's
+                    # `template <typename _U, enable_if<is_arith<_U>>> FN(_U a, const RevVar& b)
+                    # { return FN(RevVar(a), b); }`): a number, no data.  Handed a struct, the
+                    # converted copy's space would not match and Metal says so.
+                    return NULL
                 return env.get(d.get_usr())
             if kind == "INIT_LIST_EXPR":
                 return self.space(kids[0], env) if kids else None
+            if _indirection(e.type) == "ptr":
+                # the pointer a constructor wraps, made by a call or an expression
+                # (satmedmf's `SMView<float> al(ws.alloc<float>(n), ...)`): its memory
+                return self.space(e, env)
+            if kind == "CONDITIONAL_OPERATOR" and len(kids) == 3:
+                # `flag ? TSP<float>(col) : TSP<float>(nullptr)` (TEMPO's optional hail
+                # columns): the one space of the branches that hold data
+                branches = {self.gspace(k, env) for k in kids[1:]}
+                if None in branches:
+                    return None
+                held = branches - {NULL}
+                if len(held) > 1:
+                    self.rw.refuse(e, f"the branches of a conditional hold data in "
+                                      f"{' and '.join(sorted(held))} memory")
+                return next(iter(held), NULL)
             if kind == "CALL_EXPR":
                 ref = e.referenced
-                if ref is not None and ref.kind.name == "CONSTRUCTOR":
-                    args = list(e.get_arguments())
+                raw = list(e.get_children())
+                # `S<T>(x)` in a template, where clang leaves the construction unresolved
+                # (no constructor referenced): the type is spelled, then the arguments
+                dependent_construction = ref is None and raw and raw[0].kind.name in (
+                    "NAMESPACE_REF", "TEMPLATE_REF", "TYPE_REF") and self.generic_name(e.type)
+                if (ref is not None and ref.kind.name == "CONSTRUCTOR") or dependent_construction:
+                    # (an implicit copy, `return v;`, lists its source as a child only)
+                    args = list(e.get_arguments()) or kids
                     if not args:
                         return None
-                    e = args[0]
+                    # the first argument that can hold data: woof.ad's RevVar(T val, uint32_t idx,
+                    # RevTape<T>* t) holds the tape it is handed; RevVar(1.0) holds none
+                    held = [a for a in args if a.type.get_canonical().kind.name not in _SCALAR_KINDS]
+                    if not held:
+                        return NULL
+                    e = held[0]
                     continue
                 if ref is not None and (self._generic_method(ref) or ref.kind.name in (
                         "CXX_METHOD", "CONVERSION_FUNCTION")):
@@ -765,10 +1573,14 @@ class SpaceAnalysis:
                     # MYNN 4.7.1's M471Ref::operator& hands back the M471Ptr
                     # its M471Ptr::operator[] made)
                     obj = self._call_object(e)
-                    if ref.kind.name == "CXX_METHOD" and obj is not None and not self.generic_name(obj.type) \
-                            and not self._generic_method(ref):
+                    if ref.kind.name in ("CXX_METHOD", "CONVERSION_FUNCTION") and obj is not None \
+                            and not self.generic_name(obj.type) and not self._generic_method(ref):
                         # a plain struct's method making one (MPAS Thompson's TcWs::ff(i) wraps
                         # its own `float* f`): the data space its returns give
+                        if not self._holds_pointers(obj.type) and self._views_own_storage(ref):
+                            # ... and a view of the struct's own storage (TEMPO's
+                            # TCol<T>::operator TSP<T>() views its raw bytes): the object's space
+                            return self.space(obj, env, lvalue=True)
                         made = self._method_return_gspace(ref)
                         if made is not None:
                             return made
@@ -780,12 +1592,30 @@ class SpaceAnalysis:
                 for a in e.get_arguments():
                     if _indirection(a.type) in ("ptr", "array"):
                         return self.space(a, env)
+                # ... or the data of the space-generic struct it is handed (RRFS MYNN v6.1.1's
+                # mynn_col_view(const MynnArray<float,3>& a, ...) views a column of a's data)
+                handed = {self.gspace(a, env) for a in e.get_arguments() if self.generic_name(a.type)}
+                handed.discard(None)
+                if len(handed) == 1:
+                    return DEVICE if handed == {NULL} else next(iter(handed))
                 # ... or of the one pointer field of the object it is handed (MPAS MYNN's
                 # mynn_array(arena, lo, hi) carves the struct's data out of arena.data)
                 for a in e.get_arguments():
                     sp = self._held_pointer_space(a.type)
                     if sp is not None:
                         return sp
+                # ... or, handed no data, what its body returns (RRFS MYNN v6.1.1's
+                # mynn_zero_view(kts, kte) views a program-scope zero)
+                info = self.resolve(ref) if ref is not None else None
+                if info is not None and not info.slots and info.returns is None:
+                    key = (info.cursor.get_usr(), ())
+                    if key not in self.greturns and key not in self._analysing:
+                        self.request(info, (), e)
+                        self.greturns[key] = None
+                        self.analyse_instance(info, ())
+                    sp = self.greturns.get(key)
+                    if sp is not None:
+                        return DEVICE if sp == NULL else sp
                 return None
             if kind == "MEMBER_REF_EXPR" and kids:
                 e = kids[0]
@@ -802,6 +1632,8 @@ class SpaceAnalysis:
                 # a pointer converted by the struct's constructor
                 # (flg_column's `FLGPtr(T* v, int s = 1)`, given `albedo + col*6`)
                 return self.space(e, env)
+            if e.type.get_canonical().kind.name in _SCALAR_KINDS:
+                return NULL     # a number converted (woof.ad's glibc_pow(10.0, x) on RevVars): no data
             return None
 
     def _subscript_operator(self, base):
@@ -885,21 +1717,109 @@ class SpaceAnalysis:
                 return found[0]
         return usr
 
+    def _passed_function_map(self):
+        """(function usr, parameter index) -> the functions passed by name as that
+        argument somewhere (TEMPO's ``surface_diags_eval(P, C, adp_f::freezing_rain, ...)``)."""
+        if self._passed_functions is not None:
+            return self._passed_functions
+        self._passed_functions = {}
+        roots = [info.cursor for info in list(self.functions.values())] + list(self.kernel_cursors)
+        for root in roots:
+            for n in root.walk_preorder():
+                if n.kind.name != "CALL_EXPR":
+                    continue
+                args = _call_arguments(n)
+                passed = []
+                for i, a in enumerate(args):
+                    e = a
+                    while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR", "UNARY_OPERATOR") \
+                            and len(list(e.get_children())) == 1:
+                        e = list(e.get_children())[0]
+                    if e.kind.name == "DECL_REF_EXPR" and e.referenced is not None \
+                            and e.referenced.kind.name == "FUNCTION_DECL":
+                        f = self.functions.get(e.referenced.get_usr())
+                        if f is not None:
+                            passed.append((i, f))
+                if not passed:
+                    continue
+                target = self.resolve_call(n)
+                if target is None:
+                    continue
+                for i, f in passed:
+                    lst = self._passed_functions.setdefault((target.cursor.get_usr(), i), [])
+                    if f not in lst:
+                        lst.append(f)
+        return self._passed_functions
+
+    def _called_parameter(self, node):
+        """The functions a call through a callable parameter (``frz_fn(...)``) may reach:
+        those passed by name for that parameter."""
+        kids = list(node.get_children())
+        if not kids:
+            return []
+        callee = kids[0]
+        while callee.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and list(callee.get_children()):
+            callee = list(callee.get_children())[0]
+        parm = callee.referenced if callee.kind.name == "DECL_REF_EXPR" else None
+        if parm is None or parm.kind.name != "PARM_DECL":
+            return []
+        owner = parm.semantic_parent
+        if owner is None:
+            return []
+        params = [c for c in owner.get_children() if c.kind.name == "PARM_DECL"]
+        index = next((i for i, c in enumerate(params) if c.get_usr() == parm.get_usr()), None)
+        if index is None:
+            return []
+        return self._passed_function_map().get((owner.get_usr(), index), [])
+
     def call(self, node, env):
         self._record_this_space(node, env)
+        self._last_fitting = []
         info = self.resolve_call(node)
-        if info is None:
+        overloads = self._last_fitting
+        if info is None and len(overloads) > 1 \
+                and all(ind == "ref" for o in overloads for _, _, ind in o.slots):
+            # a dependent call that overload resolution settles only at the
+            # instantiation (woof.ad's samf twin: ``samf_val(a)`` in a
+            # ``template <typename A> s_sqrt(const A& a)``, over the double, Dual
+            # and RevVar overloads): every overload that fits, with the call's spaces
+            for overload in overloads:
+                self._call_info(node, env, overload)
             return
+        if info is None:
+            # through a callable parameter: each function passed for it, with the call's spaces.
+            # A nullptr argument keeps a cast only where every such function names the same one:
+            # the body is shared by their instantiations (apply(f) and apply(g) over fn(nullptr))
+            casts = {}
+            for passed in self._called_parameter(node):
+                before = dict(self.null_casts)
+                self._call_info(node, env, passed)
+                for span, text in self.null_casts.items():
+                    if before.get(span) != text:
+                        casts.setdefault(span, set()).add(text)
+            for span, texts in casts.items():
+                if len(texts) > 1:
+                    del self.null_casts[span]
+            return
+        self._call_info(node, env, info)
+
+    def _call_info(self, node, env, info):
         if not info.slots:
             self.request(info, (), node)
             return
         args = _call_arguments(node)
         spaces = []
+        dataless = {}           # slot -> the dataless local handed there
         for index, parm, ind in info.slots:
             if ind == "gstruct":
                 s = self.gspace(args[index], env) if index < len(args) else None
-                if s == NULL:
-                    s = DEVICE      # a null pointer converted (flg_column's absent aerosol columns)
+                if s is None and index < len(args):
+                    # a local declared empty (`MynnArray<float,2> chem1{};`) and never given
+                    # data: it wraps none (RRFS MYNN v6.1.1's absent chemistry), as nullptr does
+                    d = _copied_local(args[index])
+                    if d is not None and d.get_usr() not in env and self._declared_dataless(d):
+                        s = NULL
+                        dataless[len(spaces)] = d
                 if s is None:
                     self.rw.refuse(args[index] if index < len(args) else node,
                                    f"cannot tell which address space the data of the argument for "
@@ -911,9 +1831,22 @@ class SpaceAnalysis:
                 # a defaulted argument: the callee's own default (nullptr)
                 spaces.append(THREAD if ind == "ref" else DEVICE)
                 continue
-            s = self.space(args[index], env, lvalue=(ind == "ref"))
+            if ind == "ptr" and _is_this(args[index]):
+                s = THREAD      # f(this): the method's own copy; a copy for another space: _this_arguments
+            else:
+                s = self.space(args[index], env, lvalue=(ind == "ref"))
             if ind == "ref" and s in (None, NULL):
                 s = THREAD  # a temporary (a literal, an rvalue) bound to a const reference
+            if s is None and ind != "ref":
+                # a pointer local that only ever holds nullptr (satmedmf's
+                # `double* dtend=(double*)nullptr` handed on unread): device
+                d = _null_local(args[index])
+                if d is not None and d.get_usr() in self.null_locals:
+                    s = DEVICE
+                    env[d.get_usr()] = s
+                    self.var_spaces.setdefault(d.get_usr(), set()).add(s)
+                    self.inst_var_spaces.setdefault(self._instance, {}).setdefault(
+                        d.get_usr(), set()).add(s)
             if s is None:
                 if ind == "ref":
                     s = THREAD
@@ -933,6 +1866,36 @@ class SpaceAnalysis:
                         and info.slots[j][1].type.spelling == spelled:
                     return spaces[j]
             return DEVICE
+        # A space-generic struct holding no data (nullptr, a number converted: woof.ad's
+        # RevVar(1.0); a local never given data) takes the space of the struct handed
+        # beside it of the same type (rev_binary(a, RevVar(1.0)): one tape), else device.
+        def gfill_for(k):
+            spelled = info.slots[k][1].type.spelling
+            order = list(range(k - 1, -1, -1)) + list(range(k + 1, len(spaces)))
+            for j in order:
+                if spaces[j] != NULL and info.slots[j][2] == "gstruct" \
+                        and info.slots[j][1].type.spelling == spelled:
+                    return spaces[j]
+            return DEVICE
+        for k, ((index, parm, ind), sp) in enumerate(zip(info.slots, spaces)):
+            if sp != NULL or ind != "gstruct":
+                continue
+            s = spaces[k] = gfill_for(k)
+            if k in dataless:
+                d = dataless[k]
+                env[d.get_usr()] = s
+                self.var_spaces.setdefault(d.get_usr(), set()).add(s)
+                self.inst_var_spaces.setdefault(self._instance, {}).setdefault(d.get_usr(), set()).add(s)
+            elif _null_literal(args[index]):
+                # ... and nullptr is named as that struct, or a call that passes it would
+                # match every instance (TEMPO's rain_fallspeed(..., nullptr, nullptr)
+                # beside rain_fallspeed(..., &substeps, &ktop))
+                t = parm.type.get_pointee() if _indirection(parm.type) == "ref" else parm.type
+                # only the outer const goes: View<const float> stays a view of const data
+                spelled = re.sub(r"^const\s+|\s+const$", "", self.rw._spell_type(t, drop_const=False).strip())
+                if spelled.endswith(">"):
+                    start, end = self.rw.span(args[index])
+                    self.null_casts[(start, end)] = f"{spelled[:-1].rstrip()}, {self.rw.SPACE_INDEX[s]}>("
         for k, ((index, parm, ind), sp) in enumerate(zip(info.slots, spaces)):
             if sp == NULL and ind != "gstruct":
                 fill = fill_for(k)
@@ -945,6 +1908,14 @@ class SpaceAnalysis:
                 start, end = self.rw.span(args[index])
                 self.null_casts[(start, end)] = f"static_cast<{fill} {pointee}*>("
                 spaces[k] = fill
+        this_slots = {k for k, (index, _, ind) in enumerate(info.slots)
+                      if index < len(args) and ((ind == "ptr" and _is_this(args[index]))
+                                                or (ind == "ref" and _is_deref_this(args[index])))}
+        if this_slots and self._instance is not None:
+            method = self.functions.get(self._instance[0])
+            if method is not None:
+                self.this_calls.setdefault(self._pattern_usr(method.cursor), []).append(
+                    (self._instance, info, tuple(spaces), this_slots))
         self.request(info, tuple(spaces), node)
 
     def space(self, e, env, *, lvalue=False):
@@ -955,12 +1926,13 @@ class SpaceAnalysis:
         if kind in _PASS_THROUGH:
             if not children:
                 return None
-            if kind in _CASTS and _indirection(e.type) == "ptr" \
-                    and children[-1].type.get_canonical().kind.name in _INTEGER_KINDS:
+            if kind in _CASTS and _indirection(e.type) == "ptr" and self.integral(children[-1]):
                 return NULL if children[-1].kind.name == "INTEGER_LITERAL" else DEVICE
             return self.space(children[-1], env, lvalue=lvalue)
         if kind in ("CXX_NULL_PTR_LITERAL_EXPR", "GNU_NULL_EXPR", "INTEGER_LITERAL"):
             return NULL
+        if kind == "CXX_THIS_EXPR" and _pointer_record(e.type) in self.local_only():
+            return THREAD       # the object of a struct that lives only in functions' storage
         if kind == "STRING_LITERAL":
             return CONSTANT     # program-scope data, as Metal places a string literal
         if kind == "DECL_REF_EXPR":
@@ -968,6 +1940,15 @@ class SpaceAnalysis:
             if d is None:
                 return None
             usr = d.get_usr()
+            if d.kind.name == "VAR_DECL" and _indirection(d.type) is None and self.rw.slot_local(d):
+                return DEVICE       # a slotted local lives in its thread's device slot
+            if d.kind.name == "VAR_DECL" and _indirection(d.type) is None and self.generic_name(d.type) \
+                    and d.semantic_parent is not None and d.semantic_parent.kind.name in (
+                        "FUNCTION_DECL", "FUNCTION_TEMPLATE", "CXX_METHOD", "CONSTRUCTOR") \
+                    and not any(c.kind == K.ANNOTATE_ATTR and c.spelling == "woof_shared" for c in d.get_children()):
+                # a space-generic struct local (not __shared__) is a thread object; env holds the space of
+                # its data (woof.ad's `RevTape<T> _ad_tape(...)` and `&_ad_tape`)
+                return THREAD
             if usr in env:
                 return env[usr]
             if d.kind.name == "VAR_DECL":
@@ -1069,6 +2050,16 @@ class SpaceAnalysis:
             if ref is not None and self._generic_method(ref):
                 # `a(i)` on a space-generic struct: a reference into its data
                 return self.gspace(self._call_object(e), env)
+            operands = [c for c in children if c.type.get_canonical().kind.name != "OVERLOAD"]
+            if ref is None and len(operands) == 2 and len(children) == 3 \
+                    and [t.spelling for t in e.get_tokens()][len(list(operands[0].get_tokens())):][:1] in (["+"], ["-"]):
+                # `p + i` in a template where an operator+ is in scope (woof.ad's RevVar's):
+                # clang keeps pointer arithmetic an unresolved operator call; the pointer's space.
+                # An operand of dependent type (`(p - i) + 3`'s inner call) may be the pointer.
+                ptrs = [c for c in operands if _indirection(c.type) == "ptr"
+                        or c.type.get_canonical().kind.name in ("DEPENDENT", "UNEXPOSED")]
+                if len(ptrs) == 1:
+                    return self.space(ptrs[0], env)
             if len(children) == 2:
                 # `*q` in a template where an operator* is in scope (GFReal's): clang keeps the
                 # dereference an unresolved operator call whose children are the operand and
@@ -1078,6 +2069,16 @@ class SpaceAnalysis:
                 if len(operand) == 1 and _indirection(operand[0].type) == "ptr":
                     return self.space(operand[0], env)
             info = self.resolve_call(e)
+            if info is not None and info.returns and ref is not None and ref.kind.name == "CXX_METHOD" \
+                    and self._returns_own_storage(info):
+                # a member handing out the object's own storage (TEMPO's
+                # TCol<T>::operator[] on its raw bytes): in the object's space
+                obj = self._call_object(e)
+                if obj is not None:
+                    sp = self.space(obj, env, lvalue=True) if _indirection(obj.type) != "ptr" \
+                        else self.space(obj, env)
+                    if sp is not None:
+                        return sp
             if info is not None and info.returns:
                 args = _call_arguments(e)
                 spaces = tuple(((self.gspace(args[i], env) if ind == "gstruct" else
@@ -1100,6 +2101,24 @@ def _is_table(t) -> bool:
     """``T**`` / ``T* const*``: a pointer whose pointee is a pointer."""
     c = t.get_canonical()
     return c.kind.name == "POINTER" and c.get_pointee().get_canonical().kind.name == "POINTER"
+
+
+def _pointer_array_field(node):
+    """The field ``s.ps`` an element store ``s.ps[k] = ...`` writes, when the
+    field is an array of pointers; else None."""
+    kids = list(node.get_children())
+    if not kids:
+        return None
+    base = kids[0]
+    while base.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(base.get_children())) == 1:
+        base = list(base.get_children())[0]
+    ref = base.referenced if base.kind.name == "MEMBER_REF_EXPR" else None
+    if ref is None or ref.kind.name != "FIELD_DECL":
+        return None
+    t = ref.type.get_canonical()
+    if t.kind.name not in ("CONSTANTARRAY", "INCOMPLETEARRAY"):
+        return None
+    return ref if t.element_type.get_canonical().kind.name == "POINTER" else None
 
 
 def _local_pointer_array(e):

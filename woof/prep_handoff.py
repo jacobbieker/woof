@@ -236,7 +236,20 @@ def preparation_arguments(handoff: Mapping[str, object]) -> list[str]:
             "Rebuild the acquisition handoff.")
     if spec["set"] != handoff.get("member_set") or spec["member"] != handoff.get("member"):
         raise ValueError("Member preparation disagrees with the selected member. Rebuild the handoff.")
-    cycle = datetime.strptime(str(spec["cycle"]), "%Y-%m-%dT%H")
+    # A member set staged at a minute (an ensemble started from an Earth-2 analysis
+    # ensemble at 07:40) carries its cycle as YYYY-MM-DDTHH:MM, the form
+    # write_prep_arguments gives every minute cycle; whole hours keep YYYY-MM-DDTHH.
+    cycle = None
+    for pattern in ("%Y-%m-%dT%H", "%Y-%m-%dT%H:%M"):
+        try:
+            cycle = datetime.strptime(str(spec["cycle"]), pattern)
+            break
+        except ValueError:
+            continue
+    if cycle is None:
+        raise ValueError(
+            f"Member preparation cycle {spec['cycle']!r} is neither YYYY-MM-DDTHH nor YYYY-MM-DDTHH:MM. "
+            "Rebuild the handoff.")
     if handoff.get("cycle") != spec["cycle"]:
         raise ValueError("Member preparation disagrees with the cycle. Rebuild the handoff.")
     steps = spec["steps"]
@@ -254,7 +267,7 @@ def preparation_arguments(handoff: Mapping[str, object]) -> list[str]:
     inputs = Path(str(spec["inputs"])).resolve()
     generation = lead_generation(steps)
     output = Path(str(spec["output"])).resolve() / generation
-    member_dir = output / grammar.name / (cycle.strftime("%Y%m%dT%H") + "Z") / selected.member_id
+    member_dir = output / grammar.name / member_prep.cycle_label(cycle) / selected.member_id
     from woof.fetch_guard import hold
     with hold("member-preparation", member_dir, progress=lambda _: None):
         existed = member_dir.exists()
@@ -274,7 +287,7 @@ def preparation_arguments(handoff: Mapping[str, object]) -> list[str]:
                              "Use a clean output directory.")
         if (receipt.get("schema") != member_prep.RECEIPT_SCHEMA
                 or receipt.get("member", {}).get("id") != selected.member_id
-                or receipt.get("cycle") != cycle.strftime("%Y-%m-%dT%H:00:00Z")
+                or receipt.get("cycle") != member_prep.cycle_stamp(cycle)
                 or receipt.get("member_set", {}).get("registry_id") != spec["set"]
                 or receipt.get("member_set", {}).get("sha256")
                 != packaged_member_grammar_sha256(str(spec["set"]))):

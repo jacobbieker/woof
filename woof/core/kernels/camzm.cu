@@ -1639,10 +1639,19 @@ extern "C" __global__ void camzm_columns(
     const unsigned long long* in, const int* kpbl,
     const unsigned long long* out, const unsigned long long* iout,
     long long ncols, long long col0, int n, int chunk, int nz,
-    float dt, float dx, float cudt, int itimestep, int blpbl, int sfclay,
+    float dt,
+#ifdef CUMULUS_CELL_DX
+    const float* __restrict__ dx_column,
+#else
+    float dx,
+#endif
+    float cudt, int itimestep, int blpbl, int sfclay,
     double* r8pool, int r8cap, int* err) {
     const int lcol = blockIdx.x * blockDim.x + threadIdx.x;
     if (lcol >= n) return;
+#ifdef CUMULUS_CELL_DX
+    const float dx = dx_column[col0 + lcol];
+#endif
     CzCtx c{in, out, iout, ncols, col0 + lcol};
     Ws ws{r8pool + lcol, nullptr, chunk, 0, r8cap, 0, 0, err};
     int st = cz_driver(c, ws, nz, dt, dx, cudt, itimestep, blpbl, sfclay, kpbl);

@@ -15,6 +15,7 @@ acceptance gates live in ``docs/wrf_thompson_mynn_ruc_port.md`` and
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 import os
 from types import MappingProxyType
@@ -2069,12 +2070,14 @@ def _resolve_physics_component_options(
         settings: Mapping[str, object] | object,
 ) -> tuple[dict[str, str], dict[str, Mapping[str, object]]]:
     """Resolve implemented component options from selectors only."""
-    from woof.physics_registry import physics_registry
+    from woof.physics_registry import _physics_registry_for_reading
 
     # ONE spelling of the radiation choice before anything is matched
     # against a selector tuple; see :func:`_one_radiation_spelling`.
     settings = _one_radiation_spelling(settings)
-    registry = physics_registry()
+    # Read and never mutated; each option handed back below is a copy, so
+    # a caller still gets rows of its own, without a 1 MB parse per call.
+    registry = _physics_registry_for_reading()
     resolved: dict[str, str] = {}
     options_by_component: dict[str, Mapping[str, object]] = {}
     for component_id, raw_component in registry["components"].items():
@@ -2184,7 +2187,7 @@ def _resolve_physics_component_options(
                 f"selectors {selected}: "
                 f"{blocker or 'component is declared unimplemented'}")
         resolved[component_id] = option_id
-        options_by_component[component_id] = option
+        options_by_component[component_id] = deepcopy(option)
     return resolved, options_by_component
 
 
@@ -2436,6 +2439,7 @@ def validate_resolved_physics_vertical_levels(
     from woof.physics_vertical_contract import (
         MAX_LEGACY_SHORTWAVE_LAYERS,
         MAX_RRTMGP_MODEL_LEVELS,
+        RRTMGP_DEFAULT_CHUNK_INDEX_BOUND_LAYERS,
         legacy_radiation_layer_counts,
         max_legacy_longwave_layers,
         rrtmgp_above_model_layer_counts,
@@ -2479,6 +2483,15 @@ def validate_resolved_physics_vertical_levels(
         bounded(f"Terrain drag gwd_opt={gwd_opt}",
                 TERRAIN_DRAG_VERTICAL_LEVEL_BOUNDS)
 
+    from woof.physics_vertical_contract import (
+        ACOUSTIC_KPAR_BREAKAGE, ACOUSTIC_KPAR_LABEL,
+        ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS, acoustic_kpar_requested)
+    if acoustic_kpar_requested():
+        refused = len(violations)
+        bounded(ACOUSTIC_KPAR_LABEL, ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS)
+        if len(violations) > refused:
+            violations[-1] += f": {ACOUSTIC_KPAR_BREAKAGE}"
+
     from types import SimpleNamespace
     from woof.config import radiation_scheme_ids
     radiation_settings = (SimpleNamespace(**settings) if isinstance(settings, Mapping) else settings)
@@ -2491,7 +2504,7 @@ def validate_resolved_physics_vertical_levels(
         if rrtmg_variant(settings) == RRTMG_VARIANT_LEGACY:
             lw_layers, sw_layers = legacy_radiation_layer_counts(nz, top_pressure)
             # The LW maximum is the model-depth ceiling plus THIS run's cap
-            # layers, so exceeding it is exactly nz > 256 at any p_top.
+            # layers, so exceeding it is exactly nz past that ceiling at any p_top.
             for index, kind, total, maximum in (
                     (0, "longwave", lw_layers,
                      max_legacy_longwave_layers(top_pressure)),
@@ -2512,6 +2525,10 @@ def validate_resolved_physics_vertical_levels(
             # radiation-layer maximum reported here is nz's ceiling plus
             # this p_top's cap.
             lw_upper, sw_upper = rrtmgp_above_model_layer_counts(top_pressure)
+            from woof.physics_vertical_contract import (
+                rrtmgp_fast_layer_refusal, rrtmgp_fast_layers_fit,
+                rrtmgp_fast_requested)
+            fast_by = rrtmgp_fast_requested()
             for index, kind, upper in ((0, "longwave", lw_upper), (1, "shortwave", sw_upper)):
                 if pair[index] != 4:
                     continue
@@ -2520,11 +2537,15 @@ def validate_resolved_physics_vertical_levels(
                     "model_levels": nz, "above_model_layers": upper,
                     "total_layers": total,
                     "maximum": MAX_RRTMGP_MODEL_LEVELS + upper,
-                    "maximum_model_levels": MAX_RRTMGP_MODEL_LEVELS})
+                    "maximum_model_levels": MAX_RRTMGP_MODEL_LEVELS,
+                    "index_bound_layers_at_default_chunk":
+                        RRTMGP_DEFAULT_CHUNK_INDEX_BOUND_LAYERS})
                 if nz > MAX_RRTMGP_MODEL_LEVELS:
                     violations.append(f"RTE+RRTMGP {kind} requires model levels "
                         f"nz <= {MAX_RRTMGP_MODEL_LEVELS} (plus {upper} cap "
                         f"layers above the model top), got {nz}+{upper}={total}")
+                elif fast_by is not None and not rrtmgp_fast_layers_fit(total):
+                    violations.append(rrtmgp_fast_layer_refusal(fast_by, kind, total))
 
     if violations:
         raise PhysicsVerticalPreflightError(
@@ -3181,6 +3202,17 @@ SELECTION_RECEIPT_SETTING_MAPS = frozenset({"selectors", "resolved"})
 SELECTION_RECEIPT_COMPONENT_MAPS = frozenset({"components"})
 
 
+#: Knobs a ``[[domain]]`` table may state in this build and could not before,
+#: with nothing else about them changed.  Named one by one: a scope change
+#: that came with other physics (icloud_bl in 3.0.0) is not one of these.
+KNOBS_THAT_GAINED_A_PER_DOMAIN_FORM = frozenset({"time_step_sound"})
+
+#: Knobs the registry now says a further scheme reads, by the ``read_when_any`` condition each gained.  The
+#: run already read them so; only the declaration changed, and the recorded value is compared on its own.
+KNOBS_READ_BY_MORE_SCHEMES = {"cu_diag": {"cu_physics": 3},
+                              "convtrans_avglen_m": {"cu_physics": 3, "cu_diag": 1}}
+
+
 def physics_selection_differences(
         recorded: object, expected: Mapping[str, object], *,
         settings: Mapping[str, object] | object | None = None,
@@ -3341,6 +3373,39 @@ def physics_selection_differences(
                 return True
         return False
 
+    def knob_gained_a_per_domain_form(name: str) -> bool:
+        # A [[domain]] table may now state the knob. A preparation holds one
+        # value of it, which computes what it did; the complete old
+        # declaration must still hash exactly.  Breakage: time_step_sound
+        # became per domain in 3.0.16, and every preparation made by an
+        # earlier release was refused ("registry physics of
+        # parameters.time_step_sound (changed). Prepare again").
+        kind, _, knob = name.partition(".")
+        spec = ((registry.get("parameters") or {}).get(knob)
+                if kind == "parameters" else None)
+        if (knob not in KNOBS_THAT_GAINED_A_PER_DOMAIN_FORM
+                or not isinstance(spec, Mapping) or spec.get("per_domain") is not True):
+            return False
+        if expected_parts.get(name) != canonical_sha256(strip_registry_documentation(spec)):
+            return False
+        return recorded_parts.get(name) == canonical_sha256(
+            strip_registry_documentation({**spec, "per_domain": False}))
+
+    def knob_gained_a_reading_scheme(name: str) -> bool:
+        # The complete old declaration must still hash exactly.  Breakage: cu_diag's scope gained
+        # Grell-Freitas, and every earlier preparation reading it would be refused ("registry physics of
+        # parameters.cu_diag (changed)").
+        kind, _, knob = name.partition(".")
+        gained = KNOBS_READ_BY_MORE_SCHEMES.get(knob) if kind == "parameters" else None
+        spec = (registry.get("parameters") or {}).get(knob)
+        if gained is None or not isinstance(spec, Mapping):
+            return False
+        if expected_parts.get(name) != canonical_sha256(strip_registry_documentation(spec)):
+            return False
+        before = [row for row in spec.get("read_when_any", ()) if row != gained]
+        return recorded_parts.get(name) == canonical_sha256(
+            strip_registry_documentation({**spec, "read_when_any": before}))
+
     def forbidden_values_were_extended(name: str) -> bool:
         # New forbidden values for new controls do not change an admitted
         # older selection. The complete old option must still hash exactly.
@@ -3374,6 +3439,43 @@ def physics_selection_differences(
                 return True
         return False
 
+    def vertical_bounds_were_widened(name: str) -> bool:
+        # A raised column ceiling admits deeper grids and changes nothing a
+        # grid the old ceiling admitted computes; the complete old option
+        # must still hash exactly, with only its maximum lowered.  Breakage:
+        # 3.0.18 raised Thompson's, UDM's and RCON's ceilings from 256 to
+        # 1,024 levels (refusal audit rows 25/26), and every preparation an
+        # earlier release made with them was refused ("registry physics of
+        # components.microphysics.options.thompson-mp8 (changed)").
+        kind, _, rest = name.partition(".")
+        component, separator, option_id = rest.partition(".options.")
+        if kind != "components" or not separator:
+            return False
+        option = ((registry.get("components") or {}).get(component, {}).get("options") or {}).get(option_id)
+        if not isinstance(option, Mapping):
+            return False
+        if expected_parts.get(name) != canonical_sha256(strip_registry_documentation(option)):
+            return False
+        consumers = option.get("consumers")
+        bounds = consumers.get("vertical_level_bounds") if isinstance(consumers, Mapping) else None
+        if not isinstance(bounds, Mapping):
+            return False
+        nz = _selection_value_or_absent(settings, "nz") if settings is not None else _ABSENT
+        for previous in option.get("compatible_previous_vertical_level_bounds", ()):
+            if not (isinstance(previous, list) and len(previous) == 2):
+                continue
+            low, high = previous
+            if (low != bounds.get("minimum") or not isinstance(high, int)
+                    or (bounds.get("maximum") is not None and high > bounds["maximum"])):
+                continue
+            if isinstance(nz, int) and nz > high:
+                continue
+            prior = {**option, "consumers": {
+                **consumers, "vertical_level_bounds": {**bounds, "maximum": high}}}
+            if recorded_parts.get(name) == canonical_sha256(strip_registry_documentation(prior)):
+                return True
+        return False
+
     # A receipt written before registry_physics existed (or in another
     # identity schema) resolves to every part its document had; the
     # selection's own scope is then this build's.  A receipt's own parts
@@ -3395,7 +3497,13 @@ def physics_selection_differences(
             continue
         if parameter_enum_was_extended(name):
             continue
+        if knob_gained_a_per_domain_form(name):
+            continue
+        if knob_gained_a_reading_scheme(name):
+            continue
         if forbidden_values_were_extended(name):
+            continue
+        if vertical_bounds_were_widened(name):
             continue
         if (name not in recorded_parts and name in expected_parts
                 and part_added_at_off_value(name)):

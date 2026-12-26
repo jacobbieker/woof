@@ -14,9 +14,7 @@ by default.
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -26,14 +24,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from woof.verify import mali_time_integration_fe_oracle as fo  # noqa: E402
+from _run import run_oracle_case  # noqa: E402
 
 
 def run_case(binary: Path, case: dict) -> dict[str, np.ndarray]:
-    with tempfile.TemporaryDirectory() as tmp:
-        src, dst = Path(tmp) / "in.bin", Path(tmp) / "out.bin"
-        src.write_bytes(fo.input_bytes(case))
-        subprocess.run([str(binary), str(src), str(dst)], check=True)
-        return fo.read_outputs(dst.read_bytes(), case)
+    return run_oracle_case(fo, binary, case)
 
 
 def main() -> int:

@@ -51,6 +51,18 @@ class EnsembleHistoryLedger:
             os.fsync(file.fileno())
         temporary.replace(self.path)
 
+    def adopt_member_prefix(self, member_order):
+        """Keep only an adaptive run's completed prefix (woof.ensemble.adaptive)."""
+        order = tuple(member_order)
+        with self._lock:
+            if not order or order != self.member_order[:len(order)]:
+                raise ValueError("an adaptive roster keeps a prefix of its planned member order")
+            if any(row["member_id"] not in order for row in self.records.values()):
+                raise ValueError("an adaptive roster can only drop members that wrote no histories")
+            self.member_order = order
+            if self.path.is_file():
+                self._write()
+
     def inventory(self):
         with self._lock:
             return [dict(row) for row in sorted(self.records.values(), key=lambda row:

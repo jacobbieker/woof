@@ -179,6 +179,7 @@ NEST_EVENTS = (
 STEP_LOG_EVENTS = (
     "run_start", "phase", "domain_start", "step", "output_written",
     "restart_written", "domain_end", "run_end", *NEST_EVENTS,
+    "step_timing",
 )
 
 #: Step 1 must exceed this multiple of the median of the steps that
@@ -217,6 +218,18 @@ STDOUT_SENTINEL = "-"
 # Formatters.  Pure, so the grammar can be tested without a run.
 # ---------------------------------------------------------------------------
 
+
+
+def is_history_frame(path) -> bool:
+    """A committed file is a history frame when WRF names it ``wrfout_*``.
+
+    Breakage it prevents: a WRF namelist's auxiliary stream (NCEP HiresW's
+    ``auxhist3_interval = 60``) commits files that carry a subset of
+    variables; handed to the frame consumers as frames, the GRIB2 exporter
+    refused every one ("missing U"), the first picture rendered nothing and
+    the column store failed (HiresW HI row on 2.9.12, 2026-11-06).
+    """
+    return os.path.basename(str(path)).startswith("wrfout")
 
 def format_model_time(value) -> str:
     """One model instant, spelled the way WRF and every wrfout name do.
@@ -467,6 +480,41 @@ def write_frame_marker(marker_dir, *, domain: int, valid_time, path) -> Path:
 # ---------------------------------------------------------------------------
 
 
+def _continue_sequence(path: Path) -> int:
+    """The last sequence an earlier attempt left in ``path``, or 0.
+
+    A worker killed between records can leave its last line torn: the
+    record never completed, so it is no record.  It is cut back to the
+    last newline before this attempt appends, or the new ``run_start``
+    would be glued onto it and both would be unreadable.
+    """
+
+    try:
+        size = path.stat().st_size
+    except FileNotFoundError:
+        return 0
+    if size == 0:
+        return 0
+    with path.open("r+b") as stream:
+        start = max(0, size - (1 << 20))
+        stream.seek(start)
+        tail = stream.read()
+        end = tail.rfind(b"\n")
+        if end + 1 != len(tail):
+            stream.truncate(start + end + 1)
+            stream.flush()
+            os.fsync(stream.fileno())
+        complete = tail[:end + 1]
+    for line in reversed(complete.splitlines()):
+        try:
+            sequence = json.loads(line).get("sequence")
+        except (ValueError, AttributeError):
+            continue
+        if type(sequence) is int and sequence > 0:
+            return sequence
+    return 0
+
+
 def read_step_log(path) -> list[dict[str, Any]]:
     """Replay one step log, refusing a stream that lost a line.
 
@@ -582,6 +630,11 @@ class StepLog:
         #: drained, so it needs no lock; the counters that ARE touched
         #: from a writer thread live behind :meth:`_emit`'s.
         self._domains: dict[int, list] = {}
+        #: grid_id -> the model step number of the first step THIS run
+        #: took on it.  The base a checkpoint resume counts its steps
+        #: from when the resume names no per-domain step counts
+        #: (:meth:`StepLogResume.from_checkpoint`).
+        self._first_observed: dict[int, int] = {}
         #: grid_id -> the perf_counter reading of its last completed
         #: step.  Read by :meth:`output_committed` to turn a landing into
         #: a durable-publish LATENCY, which is the only accurate timing an
@@ -628,6 +681,14 @@ class StepLog:
         elif jsonl_path is not None:
             path = Path(jsonl_path)
             path.parent.mkdir(parents=True, exist_ok=True)
+            # A resume into the same folder (the supervisor's recovery,
+            # or `woof run --restart` into its own --outdir) appends a
+            # new attempt to this file.  It continues the earlier
+            # attempt's sequence, so the stream stays dense across the
+            # attempt boundary and :func:`read_step_log` keeps refusing
+            # a lost line.  Breakage it prevents: the attempt restarted
+            # at sequence 1 and every reader of the whole file refused it.
+            self._sequence = _continue_sequence(path)
             self._stream = path.open("a", encoding="utf-8", newline="\n")
             self._owns_stream = True
             self.jsonl_path = path
@@ -680,6 +741,7 @@ class StepLog:
         if state is None:
             state = [step_count, model_seconds, 0]
             self._domains[grid_id] = state
+            self._first_observed[grid_id] = step_count
             # The model time of the domain's FIRST completed step, which
             # for a delayed-start nest is its birth boundary and for the
             # root is one step in.  Not back-dated by a timestep: this
@@ -889,6 +951,17 @@ class StepLog:
     # that writes it and needs no lock of its own; ``_emit`` still takes
     # one, because a wrfout writer thread can be landing a frame at the
     # same instant.
+
+    def step_timing(self, *, text: str, receipt: dict,
+                    final: bool = False) -> None:
+        """The opt-in step timer's table (WOOF_STEP_TIMING).
+
+        Only a run with the switch on ever calls this; the text is the
+        table as printed, the record carries the same numbers as fields.
+        """
+
+        self._emit("step_timing", text, {"final": bool(final),
+                                         "step_timing": receipt})
 
     def domain_step_count(self, domain: int) -> int:
         """How many steps this domain has completed, 0 before its first.
@@ -1179,7 +1252,11 @@ class StepLog:
         """The model step number of this run's first step on ``grid_id``."""
         if self._resume is None:
             return 1
-        return int(self._resume.steps.get(int(grid_id), 0)) + 1
+        if int(grid_id) in self._resume.steps:
+            return int(self._resume.steps[int(grid_id)]) + 1
+        # A woof checkpoint resume: the model's own counter continues,
+        # and this run's first step on the domain is the first one seen.
+        return int(self._first_observed.get(int(grid_id), 1))
 
     def _steps_taken(self, grid_id: int, step_count: int) -> int:
         """Steps this run took on ``grid_id``, its last being ``step_count``."""
@@ -1268,6 +1345,35 @@ class StepLogResume:
             raise ValueError(f"resume steps {steps!r} include a negative count")
         return cls(model_seconds=seconds, steps=MappingProxyType(steps))
 
+    @classmethod
+    def from_checkpoint(cls, path) -> "StepLogResume | None":
+        """The restart instant a woof checkpoint resumes from.
+
+        Breakage it prevents: a ``--restart`` run (and the supervisor's
+        recovery) opened its step log as a cold start, so its run line
+        said the whole forecast was ahead, ``fraction`` began at the
+        checkpoint's share, and ``run_end`` counted the model's step
+        counter (which continues across the restart) as steps this run
+        took.  Per-domain counts are left to the first step each domain
+        takes (:meth:`StepLog._first_step`).  ``None`` for a header this
+        cannot read: the restore refuses such a file by name.
+        """
+
+        if path is None:
+            return None
+        from fractions import Fraction
+        from woof.io.restart import read_restart_header
+        try:
+            header = read_restart_header(Path(path))
+            if "elapsed_ticks" in header and "tick_den" in header:
+                seconds = float(Fraction(int(header["elapsed_ticks"]),
+                                         int(header["tick_den"])))
+            else:
+                seconds = float(header["elapsed_seconds"])
+            return cls.of({"model_seconds": seconds})
+        except Exception:  # noqa: BLE001 - the restore refuses it by name
+            return None
+
 
 class _NullStepLog:
     """``--progress-format off``: the same object, doing nothing.
@@ -1304,6 +1410,9 @@ class _NullStepLog:
 
     def domain_step_count(self, _domain) -> int:
         return 0
+
+    def step_timing(self, **_fields) -> None:
+        return None
 
     def nest_spawned(self, **_fields) -> None:
         return None

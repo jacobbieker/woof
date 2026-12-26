@@ -47,8 +47,9 @@ what WRF does:
 
 from __future__ import annotations
 
-import sys
+import dataclasses
 from dataclasses import dataclass, field
+import sys
 from typing import Mapping
 
 import numpy as np
@@ -707,7 +708,8 @@ def preprocess_ruc_soil(
     DISCARDED, and the soil column is rebuilt from the source profiles by
     :func:`remap_soil_to_ruc_levels`, which is ``init_soil_3_real``.
 
-    Three divergences from stock ``real.exe``, each with a reason:
+    Two divergences from stock ``real.exe``, each with a reason, and the
+    sea-ice column, which follows it:
 
     ``flag_sm_adj``
         Not applied.  ``woof.config.RUC_OPTION_IDENTITY_EVIDENCE`` admits
@@ -725,14 +727,21 @@ def preprocess_ruc_soil(
         **no-SST** arm against that already-repaired TSK.  The result equals
         WRF's wherever WRF would not have aborted.
 
-    sea ice
-        Left to the runtime.  ``LSMRUC:862-895`` resets SOILMOIS, SMFR3D,
-        SH2O, KEEPFR3DFLAG and ``min(271.4, TSO)`` on every sea-ice column on
-        **every** step, not once at initialization, so writing an ice column
-        here would be overwritten before it was read.  Noah's four-layer
-        equispaced ice profile is therefore not carried over; TMN is, because
-        ``preprocess_noah_soil`` sets it to 271.4 K on ice and RUC reads TMN
-        as the bottom boundary at ``LSMRUC:1057``.
+    sea ice (not a divergence)
+        Every sea-ice column takes real.exe's RUC ice column, at the binary
+        default as under ``fractional_seaice = 1``
+        (:func:`fractional_sea_ice_post`, ``adjust_for_seaice_post``'s
+        RUCLSMSCHEME arm, which runs for both and only sets XICE = 1 first
+        at the default): SMOIS = 1 and SH2O = 0 on every level, the 3 m
+        TSK-to-TMN column and the blended TSK.  The Noah call above counts
+        an ice cell as land (XLAND = 1, as the post step does), so the remap
+        below builds an ordinary land column there from the source's water
+        fill over the deep donor's land soil; without this step a layer
+        source's 0 m moisture anchor, ``m0 + (m0 - m1) * 5/20`` from a 1.0
+        water fill over a 0.25 donor layer, reached 1.19 on a lake-ice cell
+        and the initial state failed its 0..1 health bound before the first
+        step.  ``LSMRUC:862-895`` resets the same column each step; the
+        initial state carries it too.
 
     ``landmask``, ``terrain`` and ``source_orography`` are the ERA5/mapped
     initializers' soil seam, with :func:`woof.ingest.soil.
@@ -919,13 +928,18 @@ def preprocess_ruc_soil(
         init_caps["soil_moisture"] = moisture_cap
     liquid_moisture = np.array(soil_moisture, copy=True)
     tsk = surface.tsk
-    if fractional_seaice:
+    # adjust_for_seaice_post's RUC arm at both settings (see "sea ice"
+    # above).  At the binary default a domain without ice is left exactly
+    # as it was, and TSK keeps its own dtype off the ice cells.
+    ice_cells = (np.asarray(surface.xice) > 0.0 if surface.sea_ice_cells is None
+                 else np.asarray(surface.sea_ice_cells, dtype=bool))
+    if fractional_seaice or ice_cells.any():
         sea_water = None
         if water_temperature is not None:
             sea_water = water_temperature
         elif fields.get("SST") is not None:
             sea_water = fields["SST"]
-        tsk, soil_temperature, soil_moisture, liquid_moisture = (
+        blended, soil_temperature, soil_moisture, liquid_moisture = (
             fractional_sea_ice_post(
                 xice=surface.xice, tsk=tsk, sst=sea_water,
                 ice=surface.sea_ice_cells,
@@ -933,6 +947,8 @@ def preprocess_ruc_soil(
                 soil_temperature=soil_temperature,
                 soil_moisture=soil_moisture,
                 liquid_moisture=liquid_moisture))
+        tsk = blended if fractional_seaice else np.where(
+            ice_cells, blended, tsk).astype(np.asarray(tsk).dtype, copy=False)
 
     return RucSoilState(
         soil_temperature=soil_temperature,
@@ -1048,8 +1064,9 @@ def fractional_sea_ice_post(*, xice, tsk, sst, deep_soil_temperature,
 
     float32 throughout, as real.exe's REAL arithmetic.  A cell whose SST is
     missing or outside 170..400 K blends with its own TSK, which is the
-    ``flag_sst = 0`` arm for that cell.  Only called under
-    ``fractional_seaice = 1``: at the default the binary arm is unchanged.
+    ``flag_sst = 0`` arm for that cell.  Called at the binary default too,
+    where the Noah call has set XICE = 1 on every ice cell (the arm's
+    ``FRACTIONAL_SEAICE == 0`` branch), so the blend is ``min(271.4, TSK)``.
 
     ``ice`` is the Noah call's ``sea_ice_cells``: the ``xice >= 0.02``
     cells and the ``seaice_threshold`` cells (water colder than the
@@ -1094,6 +1111,14 @@ def fractional_sea_ice_post(*, xice, tsk, sst, deep_soil_temperature,
 
 #: WRF's SLABSCHEME selector value.
 SLABSCHEME = 1
+
+
+def has_soil_ingest(scheme) -> bool:
+    """Whether :func:`preprocess_land_surface_soil` can start ``scheme``."""
+    if int(scheme) in (0, SLABSCHEME, RUCLSMSCHEME, *_NOAH_GEOMETRY_SCHEMES):
+        return True
+    from woof.physics_registry import column_surface_contract
+    return (column_surface_contract(scheme) or {}).get("soil_ingest") is not None
 
 #: process_soil_real's fix_bottom_level_for_temp, SLABSCHEME arm
 #: (share/module_soil_pre.F:639-686): the slab's TMN is the source soil
@@ -1224,6 +1249,7 @@ def preprocess_land_surface_soil(
     soil_no_source_land=None,
     seaice_threshold: float = 100.0,
     land_state=None,
+    observed_sea_ice: bool = False,
 ):
     """Route a soil source to the selected land surface's own geometry.
 
@@ -1261,20 +1287,37 @@ def preprocess_land_surface_soil(
 
     if not isinstance(fractional_seaice, bool):
         raise TypeError("fractional_seaice must be boolean")
-    if soil_no_source_land is not None:
-        from woof.ingest.soil import island_soil_columns
-
-        fields, _ = island_soil_columns(
-            fields, no_source_land=soil_no_source_land, soil_type=soil_type,
-            landmask=landmask, lake_mask=lake_mask)
     scheme = int(sf_surface_physics)
     # Observed snow where an analysis covers the domain (SNODAS over CONUS,
     # woof/data/snow/snow-analysis.v1.json), before any scheme reconciles
     # SNOW/SNOWH: every forcing measured started the April pack at 1-43 % of
     # SNOTEL's snow water (woof/ingest/snow_analysis.py).
+    # Opt-in (WOOF_SNOW_COVER=ims): the IMS snow/no-snow correction first, so
+    # SNODAS replaces it where SNODAS covers (woof/ingest/snow_cover.py).
+    from woof.ingest.snow_cover import apply_snow_cover
+    fields, cover_receipt = apply_snow_cover(
+        fields, context=land_state, landmask=landmask, lake_mask=lake_mask)
     from woof.ingest.snow_analysis import apply_snow_analysis
+    if not {"SNOW", "SNOW_EC", "SNOWH"} & set(fields):
+        # A source with no snow field started on bare ground with no word of
+        # it: IFS starts over snow-covered Canada and the Alps did so until
+        # December 2026.
+        from woof.ingest.snow_placement import announce_bare_ground
+        announce_bare_ground()
     fields, snow_receipt = apply_snow_analysis(
         fields, context=land_state, landmask=landmask, lake_mask=lake_mask)
+    # Observed sea ice (woof/ingest/sea_ice_obs.py): the default of a correct-mode run
+    # (``observed_sea_ice``, from sea_ice_obs.default_on_for(cfg)); $WOOF_SEA_ICE_ANALYSIS =
+    # off | osisaf | nsidc overrides it.  Before any scheme rounds or keeps the fraction.
+    from woof.ingest.sea_ice_obs import apply_observed_sea_ice
+    fields, sea_ice_receipt = apply_observed_sea_ice(
+        fields, context=land_state, landmask=landmask, lake_mask=lake_mask,
+        default_on=observed_sea_ice)
+    # Opt-in (WOOF_SNOW_DA=oi): a 2-D OI of SYNOP snow depth on the start's final pack and masks
+    # (woof/ingest/snow_depth_da.py).
+    from woof.ingest.snow_depth_da import apply_snow_da
+    fields, snow_da_receipt = apply_snow_da(
+        fields, context=land_state, landmask=landmask, lake_mask=lake_mask, terrain=terrain)
     deep_receipt = None
     from woof.ingest.deep_soil_donor import has_deep_donor
     if has_deep_donor(soil_layer_contract):
@@ -1287,10 +1330,24 @@ def preprocess_land_surface_soil(
     fields, land_receipt = convert_source_soil_moisture(
         fields, sf_surface_physics=scheme, soil_type=soil_type,
         landmask=landmask, lake_mask=lake_mask,
-        soil_layer_contract=soil_layer_contract,
-        # The island column is already the target soil's field capacity,
-        # not source moisture: remapping it again moved RUC's 0.192 to 0.134.
-        no_source_land=soil_no_source_land)
+        soil_layer_contract=soil_layer_contract, context=land_state,
+        source_spacing_deg=getattr(soil_mesh, "source_axis_spacing_deg", None))
+    if land_receipt.get("target_texture") and soil_mesh is not None:
+        # The converted moisture already carries each cell's own texture from
+        # a wetness on the source's scale.  The texture step below would apply
+        # it again, which cut 6,673 layer values at saturation on a 1 km Gulf
+        # Coast start of 10,083 land cells.  The deep temperature step still runs.
+        soil_mesh = dataclasses.replace(soil_mesh, moisture_on_target_texture=True)
+    if soil_no_source_land is not None:
+        # After the source-model remap (and the deep donor that feeds it):
+        # the island column is already the target soil's own field
+        # capacity, in every layer. Built before the remap, it was read as
+        # source-model water (sand 0.192 reached RUC as 0.134).
+        from woof.ingest.soil import island_soil_columns
+
+        fields, _ = island_soil_columns(
+            fields, no_source_land=soil_no_source_land, soil_type=soil_type,
+            landmask=landmask, lake_mask=lake_mask)
     state = _route_land_surface_soil(
         fields, scheme=scheme, soil_type=soil_type,
         deep_soil_temperature=deep_soil_temperature, lake_mask=lake_mask,
@@ -1309,7 +1366,13 @@ def preprocess_land_surface_soil(
     if deep_receipt is not None:
         land_receipt = {**land_receipt, "deep_soil": deep_receipt}
     land_receipt = {**land_receipt, "snow": snow_receipt}
-    import dataclasses
+    if cover_receipt.get("analysis") != "off":
+        land_receipt = {**land_receipt, "snow_cover": cover_receipt}
+    if snow_da_receipt.get("analysis") != "off":
+        land_receipt = {**land_receipt, "snow_da": snow_da_receipt}
+    if sea_ice_receipt.get("analysis") != "off":
+        land_receipt = {**land_receipt, "sea_ice": {**sea_ice_receipt,
+                                                    "fraction_kept": bool(fractional_seaice)}}
     return dataclasses.replace(state, land_state=land_receipt)
 
 

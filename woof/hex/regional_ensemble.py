@@ -1,0 +1,1789 @@
+"""``woof hex regional --members SPEC [--lagged H,...]``: a regional ensemble in one command.
+
+    woof hex regional --point 41.5,-75.0 --radius-km 220 --fine-dx-m 3000 --background-km 96 \\
+        --source rrfs-ens --cycle 2026-12-07T00 --members all,rrfs,hrrr --lagged 0,6 --hours 6 \\
+        --forecast-arg=--physics-suite=hrrrv5 --work-dir RUN
+
+WHAT WAS MISSING (REFS member scouts, 2026-12-07): the regional door ran one state (``--member N``); an ensemble of
+regional members was one door command per member, each building the same mesh again, and their forecasts never shared
+a card.  The global door has had ``--members`` since B5 (:mod:`woof.hex.global_ensemble`); the regional door had none.
+
+WHAT THIS DOES, composing doors that exist and changing none of them:
+
+  plan      the member spec (:mod:`woof.hex.member_spec`, grammar of the start row's members plus deterministic rows whose
+            map holds the region) crossed with ``--lagged``; every member's own regional-door plan is made here, before
+            any download or mesh, and a member the door refuses is recorded as missing with the door's own sentence;
+  mesh      built ONCE in ``RUN/mesh`` by the regional door's own mesh stage; every member's ``mesh/`` is a folder of
+            links to it with a private copy of the two files a member writes (its runtime rows, stamped from its init,
+            and the cull receipt naming its own boundary folder), so the door reports "mesh already generated";
+  prep      each member's intermediate, init and boundaries through the regional door itself, one process per member
+            in ``RUN/members/<key>`` (``--member``/``--lead-hours``/``--source-cache``), ``--init-jobs`` at a time;
+  forecast  members resident on the card in groups through the forecast door's roster (``forecast --members``), the
+            global ensemble's own group queue (:func:`woof.hex.global_ensemble.run_forecasts`, mesh kind ``point-cull``)
+            with ``WOOF_HEX_MESH_ROWS`` set; each member keeps its own init and boundary folder.  With
+            ``--prepare-ahead`` (experimental, off by default) the forecasts run beside the preparation: each member goes
+            on the group queue the moment its boundary receipt is written (:func:`_stage_prep_ahead`);
+            When the products stage follows, every member's hours are drawn while its group integrates (a first look
+            per member, global_ensemble.member_looks, into ``RUN/members/<key>/products`` with the full pass's case
+            and labels; its receipt ``RUN/members/<key>/live-frames.json`` is written before the first frame);
+  products  every member's maps (the products door; with the look's receipt, ``--live-frames``, it keeps the hours drawn
+            live and draws the rest), then ``ensemble-products`` (``products --ensemble RUN``) when this build has it.
+
+``RUN/ensemble.json`` (schema ``gpuwm-hex.regional-ensemble/v1``) is written after every stage: every member's key, row,
+GRIB member, source cycle, lead, lag, boundaries, work folder, init, boundary folder, forecast folder, products, stochastic
+identity, group, card, live look receipt (``live_frames``), outcome and stage times, and the missing members with
+their stage and reason.  A member that is refused or fails goes into ``missing`` and the others run; the door refuses
+only when every member is missing.
+"""
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import contextlib
+import copy
+import io
+import json
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import shutil
+import sys
+import time
+from typing import Any, Mapping, Sequence
+
+from .errors import MpasPortError
+
+SCHEMA = "gpuwm-hex.regional-ensemble/v1"
+RECEIPT_SCHEMA = "gpuwm-hex.regional-ensemble-receipt/v1"
+#: The member preparation stages, each run by the regional door in the member's own folder.
+PREP_STAGES = ("intermediate", "init", "lbc")
+#: ``recentre`` runs only with --recenter-on (woof.hex.recentre): every member's start and first boundary frame on the
+#: supplied analysis, after the boundaries and before the forecasts.
+STAGES = ("mesh", *PREP_STAGES, "recentre", "forecast", "products", "ensemble-products")
+#: Options that shape the ensemble and are never handed to a member's own door.
+ENSEMBLE_DESTS = frozenset({"members", "lagged", "members_per_card", "cards_per_member", "init_jobs", "stochastic",
+                            "stochastic_seed", "sppt", "skeb", "prepare_ahead", "branch_at_hours", "branch_fanout",
+                            "branch_perturbation", "branch_amplitude", "branch_length_km", "branch_inflation"})
+#: Options the ensemble sets per member, or that would name one member's folder for all of them.
+MEMBER_DESTS = frozenset({"work_dir", "source", "member", "lead_hours", "cycle", "boundary_source", "boundary_cycle",
+                          "boundary_member", "stage", "skip", "no_products", "source_cache", "recenter_on", "recenter_humidity",
+                          "earth2_input", "earth2_ic_source", "help", "handler", "command"})
+#: How a roster that mixes members driven by ML (generated, Earth-2) rows with members driven by physics rows is
+#: weighed until a calibration says otherwise (user decision 2026-12-14, B9): every member counts once, so each family
+#: weighs its share of the members, and the products say the weights are not calibrated.
+MIXED_WEIGHTS = {"rule": "member-count", "calibration": "uncalibrated",
+                 "note": "each member counts once (each family weighs its share of the members); no calibration "
+                         "has set the weights of ML-driven against physics-driven members"}
+#: Folder (under RUN) of the one card job per generated model and inference cycle that every member of it reads.
+EARTH2_DIR = "earth2"
+#: Host bytes one member's preparation holds at its peak (the intermediate door's compose and decode, then the
+#: init); bounds ``--init-jobs auto`` by host RAM.  Measured on the real case (REFS 2026-12-07 00Z, 3 km r220 region,
+#: a 122 GB shared host): a REFS member's intermediate stage peaked 11,230,932 KB resident (the member compose, 7 times), a GEFS,
+#: RRFS or HRRR member's whole preparation under 3.7 GB; 16 GiB holds the largest with a quarter to spare.
+PREP_HOST_BYTES = 16 << 30
+#: The same with ``--start-condensate companion``: the engine prices one valid time of a REFS member composed with the
+#: deterministic run's cloud and precipitation at 26,999,978,536 bytes (its ``compose_price`` line, real case);
+#: two of those at once on a shared 122 GB host were killed (exit -9) mid-compose.
+PREP_HOST_BYTES_COMPANION = 32 << 30
+
+
+class RegionalEnsembleRefusal(MpasPortError):
+    """The regional ensemble cannot proceed, and the message names what would break."""
+
+
+# ---------------------------------------------------------------------------
+# the door's own words
+# ---------------------------------------------------------------------------
+def ensemble_requested(args: argparse.Namespace) -> bool:
+    """Whether the regional door was given an ensemble option (it then runs this module)."""
+    return any((getattr(args, "members", None) is not None, getattr(args, "lagged", None) is not None,
+                getattr(args, "members_per_card", "auto") not in (None, "auto"),
+                getattr(args, "cards_per_member", "auto") not in (None, "auto"),
+                getattr(args, "init_jobs", "auto") not in (None, "auto"),
+                getattr(args, "stochastic", None) is not None, getattr(args, "branch_at_hours", None) is not None,
+                getattr(args, "stochastic_seed", 53) != 53,
+                getattr(args, "sppt", None) is not None, getattr(args, "skeb", None) is not None,
+                bool(getattr(args, "prepare_ahead", False))))
+
+
+def regional_parser() -> argparse.ArgumentParser:
+    """The ``regional`` door's own parser (the one ``woof hex regional`` parses with)."""
+    from .cli import build_parser
+
+    top = build_parser("regional")
+    sub = next(action for action in top._actions if isinstance(action, argparse._SubParsersAction))
+    return sub.choices["regional"]
+
+
+def _option(action: argparse.Action) -> str:
+    return next((o for o in action.option_strings if o.startswith("--")), action.option_strings[0])
+
+
+def namespace_argv(args: argparse.Namespace, parser: argparse.ArgumentParser,
+                   exclude: frozenset[str] = frozenset()) -> list[str]:
+    """The door words that give ``args`` again: every option whose value differs from its default.
+
+    Values are written ``--opt=VALUE`` so a value that starts with ``-`` (a southern point, a forecast flag) reads
+    as a value.  An option this cannot write back is refused by name rather than dropped."""
+
+    argv: list[str] = []
+    for action in parser._actions:
+        if not action.option_strings or action.dest in exclude or isinstance(action, argparse._HelpAction):
+            continue
+        if not hasattr(args, action.dest):
+            continue
+        value = getattr(args, action.dest)
+        if value == action.default:
+            continue
+        name = _option(action)
+        if isinstance(action, argparse.BooleanOptionalAction):
+            argv.append(name if value else "--no-" + name[2:])
+        elif isinstance(action, (argparse._StoreTrueAction, argparse._StoreFalseAction)):
+            argv.append(name)
+        elif isinstance(action, argparse._AppendAction):
+            argv += [f"{name}={item}" for item in value or ()]
+        elif isinstance(action, argparse._StoreAction):
+            if value is None:
+                continue
+            if action.nargs in ("+", "*") or isinstance(action.nargs, int):
+                argv += [name, *(str(item) for item in value)]
+            else:
+                argv.append(f"{name}={value}")
+        else:
+            raise RegionalEnsembleRefusal(
+                f"{name} cannot be handed to each member's regional door; run the members one at a time with --member")
+    return argv
+
+
+# ---------------------------------------------------------------------------
+# the plan
+# ---------------------------------------------------------------------------
+def _stamp_cycle(moment: datetime) -> str:
+    # The minute stays: an Earth-2 analysis ensemble starts its members at the analysis's own minute (07:40).
+    return moment.strftime("%Y-%m-%dT%H:%M" if moment.minute else "%Y-%m-%dT%H")
+
+
+def _member_boundary(args, ref, start_row: Mapping[str, Any], row: Mapping[str, Any]) -> str | None:
+    """The boundary row a member's door is given: ``--boundary-source`` where the member's row admits it; else the
+    start row's default for the start row's members and the member's own row (its own later leads) for a
+    deterministic member taken as an extra member."""
+    from .init_sources import _norm
+
+    asked = getattr(args, "boundary_source", None)
+    selectable = (row.get("boundaries") or {}).get("selectable")
+    if asked:
+        if not selectable or any(_norm(asked) == _norm(name) for name in selectable):
+            return asked
+        if row["id"] == start_row["id"]:
+            # THE BREAKAGE THIS PREVENTS (2026-12-07): `--source rrfs-ens --members
+            # 3,rrfs,hrrr --boundary-source hrrr` gave m003 its own REFS edges without a word, though the one-member door
+            # refuses hrrr edges for rrfs-ens; the docs say --boundary-source applies as for one member.
+            raise RegionalEnsembleRefusal(f"--boundary-source {asked}: {row['id']} members cannot use {asked} "
+                                          f"boundaries; choose {', '.join(selectable)}")
+        return row["id"]
+    if row["id"] == start_row["id"]:
+        return None
+    if selectable and row["id"] not in selectable:
+        return None
+    return row["id"]
+
+
+def _norm_id(name: str, table: Mapping[str, Any]) -> str:
+    """The row id a boundary name (id or alias) resolves to."""
+    from .regional_door import resolve_regional_source
+
+    return resolve_regional_source(name, table)[1]["id"]
+
+
+def _boundary_row(args, start_row: Mapping[str, Any], table: Mapping[str, Any]):
+    """The boundary row ``--boundary-member SPEC`` reads in: ``--boundary-source`` or the start row's default edges;
+    None when the option is unset."""
+    from .regional_door import RegionalRefusal, resolve_regional_source
+
+    if getattr(args, "boundary_member", None) is None:
+        return None
+    name = (getattr(args, "boundary_source", None) or (start_row.get("boundaries") or {}).get("default")
+            or start_row["id"])
+    try:
+        return resolve_regional_source(name, table)[1]
+    except RegionalRefusal as error:
+        raise RegionalEnsembleRefusal(str(error)) from None
+
+
+def _boundary_members(args, refs, edges: Mapping[str, Any] | None):
+    """``{key: member}`` for ``--boundary-member SPEC`` (regional_door.ensemble_boundary_members) over ``refs``, the
+    members whose edges come from the boundary row; ``{}`` when the option is unset.  A spec that does not pair with
+    them is refused for the ensemble as a whole, before any mesh.
+
+    THE BREAKAGE THIS PREVENTS (2026-12-07): with ``--members all,rrfs,hrrr --lagged
+    0,6 --boundary-source gefs --boundary-member 1-7`` the rrfs extras keep their own edges, so the two members the
+    user named for them were dropped without a word, and ``1-5`` (one per member that takes GEFS edges) was refused
+    as "5 members of gefs for 7 start members"."""
+    from .regional_door import RegionalRefusal, ensemble_boundary_members
+
+    token = getattr(args, "boundary_member", None)
+    if token is None or edges is None:
+        return {}
+    if not refs:
+        raise RegionalEnsembleRefusal(f"--boundary-member {token}: no member of --members '{args.members}' takes its "
+                                      f"edges from {edges['id']}, so the member would be ignored")
+    try:
+        return ensemble_boundary_members(refs, token, edges)
+    except RegionalRefusal as error:
+        raise RegionalEnsembleRefusal(str(error)) from None
+
+
+def member_requests(args: argparse.Namespace, run: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """``(start row, [member request])``: each member's key, row, GRIB member, clocks and the regional-door words of
+    its own folder.  Refusals of the spec as a whole are raised; a member whose clocks cannot be read is returned with
+    its ``refused`` sentence."""
+    from .init_sources import Cycle, InitSourceRefusal
+    from .lagged_members import parse_lags
+    from .member_spec import parse_member_spec, with_lags
+    from .regional_door import RegionalRefusal, load_row, resolve_regional_source
+
+    spec = str(args.members)
+    if getattr(args, "member", None) is not None:
+        raise RegionalEnsembleRefusal(f"--members '{spec}' excludes --member {args.member}: name the member in the "
+                                      "spec, or drop --members to run one member")
+    if any(getattr(args, name, None) is not None for name in
+           ("parent_grid", "parent_static", "parent_init", "parent_history_dir", "parent_start")):
+        raise RegionalEnsembleRefusal(f"--members '{spec}' starts every member from a source cycle; a region cut from "
+                                      "a kept hex run (--parent-*) is one state")
+    if getattr(args, "boundary_cycle", None):
+        raise RegionalEnsembleRefusal(f"--boundary-cycle does not apply to --members '{spec}': each member reads the "
+                                      "boundaries of its own source cycle")
+    if not getattr(args, "cycle", None):
+        raise RegionalEnsembleRefusal(f"--members '{spec}' needs --cycle, the cycle every member's start is valid at "
+                                      "(a lagged member starts from an earlier cycle's lead at that time)")
+    try:
+        issued = _cycle_parse(args.cycle).replace(tzinfo=None)
+    except ValueError:
+        raise RegionalEnsembleRefusal(f"--cycle {args.cycle!r} is not YYYY-MM-DDTHH (or YYYY-MM-DDTHH:MM for an "
+                                      "Earth-2 analysis row)") from None
+    row_name = args.source or load_row(args.row, args.table)[0]["init_source"]
+    try:
+        table, start_row = resolve_regional_source(row_name)
+        if getattr(args, "branch_at_hours", None) is not None:
+            # --branch-at-hours: one prepared start, the control; the other members are made from its checkpoint
+            from .branch_ensemble import BranchRefusal, parse_count
+            try:
+                parse_count(spec)
+                if getattr(args, "prepare_ahead", False):
+                    raise BranchRefusal("--prepare-ahead starts member forecasts before the control's checkpoint "
+                                        "exists; leave it out of a branched ensemble")
+                if start_row.get("members") or args.lagged is not None:
+                    raise BranchRefusal("--branch-at-hours branches members off one control's state; a source with "
+                                        "members and --lagged give each member its own start")
+            except BranchRefusal as error:
+                raise RegionalEnsembleRefusal(str(error)) from None
+        if issued.minute and not (start_row.get("generation") or {}).get("analysis"):
+            raise RegionalEnsembleRefusal(f"--cycle {args.cycle}: a regional ensemble starts at a minute only from an "
+                                          "Earth-2 analysis row (earth2-aida, earth2-healda-v2); "
+                                          f"{start_row['id']} starts on whole hours")
+        if getattr(args, "branch_at_hours", None) is not None:
+            from .member_spec import MemberRef
+            refs = [MemberRef(row=start_row["id"], number=None, tag=start_row["id"])]     # the control: the start itself
+        else:
+            refs = parse_member_spec(spec, start_row, table)
+        lags = parse_lags(args.lagged) if args.lagged is not None else [0]
+        refs = with_lags(refs, lags)
+    except (InitSourceRefusal, RegionalRefusal) as error:
+        raise RegionalEnsembleRefusal(str(error)) from None
+    edges = _boundary_row(args, start_row, table)
+    takers = []
+    lead0 = int(getattr(args, "lead_hours", None) or 0)
+    valid = issued + timedelta(hours=lead0)
+    requests = []
+    for ref in refs:
+        _, row = resolve_regional_source(ref.row, table)
+        source_cycle = issued - timedelta(hours=int(ref.lag_hours))
+        lead = lead0 + int(ref.lag_hours)
+        request = {"key": ref.key, "row": row["id"], "member": ref.number, "member_tag": ref.tag,
+                   "source_cycle": _stamp_cycle(source_cycle), "lead_hours": lead, "lag_hours": int(ref.lag_hours),
+                   "valid_time": valid.strftime("%Y-%m-%d_%H:%M:%S"),
+                   "boundary_source": _member_boundary(args, ref, start_row, row),
+                   "work_dir": str(run / "members" / ref.key)}
+        takes = request["boundary_source"] or ((start_row.get("boundaries") or {}).get("default") or start_row["id"]
+                                               if row["id"] == start_row["id"] else row["id"])
+        if edges is not None and _norm_id(takes, table) == edges["id"]:
+            takers.append(ref)
+        posted = (row.get("posting") or {}).get("cycle_hours")
+        if posted and source_cycle.hour not in posted:
+            request["refused"] = (f"{row['id']}: lag {ref.lag_hours} selects the {_stamp_cycle(source_cycle)} cycle, "
+                                  f"which {row['id']} does not publish (cycles at UTC hours {posted})")
+        requests.append(request)
+    # --boundary-member: a member whose edges come from the boundary row takes its pair; a member whose row keeps
+    # other edges (a deterministic extra) is not counted in the pairing.
+    paired = _boundary_members(args, takers, edges)
+    for request in requests:
+        if paired.get(request["key"]) is not None:
+            request["boundary_member"] = paired[request["key"]]
+    _ml_members(args, requests, table, run)
+    return start_row, requests
+
+
+def _attribution(row: Mapping[str, Any]) -> str:
+    """The credit a generated row's weights licence asks for (CC BY 4.0, the NVIDIA Open Model License)."""
+    grant = row["license"]["weights"]
+    return str(row["license"].get("attribution")
+               or f"{row.get('display_name', row['id'])}: weights {grant['name']} ({grant['source']})")
+
+
+def _ml_members(args, requests: list[dict[str, Any]], table: Mapping[str, Any], run: Path) -> None:
+    """Mark the members a generated (Earth-2 ML) row drives: ``parent_family`` ai (physics for the others), the ML
+    block (model, noise id, seed, licence, attribution) and the generation folder their leads are read from.  A roster
+    without a generated row is left exactly as it was."""
+    from woof.earth2_licensing import model_row
+
+    from .init_sources import Cycle
+    from .member_spec import analysis_members, generated_seed_base
+    from .regional_door import resolve_regional_source
+
+    marked = False
+    for request in requests:
+        _, row = resolve_regional_source(request["row"], table)
+        base = generated_seed_base(row)
+        # An Earth-2 analysis ensemble's member (earth2-aida, earth2-healda-v2) is read from the --earth2-input folder
+        # `woof fetch --member 0,1,... --da-obs-*` made; its seeds are in that folder's receipt, not first_seed + k.
+        analysis = analysis_members(row)
+        if base is None and not analysis:
+            continue
+        marked = True
+        generation = row["generation"]
+        number = int(request["member"] or 0)
+        inference = Cycle.parse(request["source_cycle"]).when - timedelta(hours=int(generation["spinup_hours"]))
+        supplied = ([str(Path(args.earth2_input).expanduser().absolute())]
+                    if getattr(args, "earth2_input", None) else [])
+        # The analysis the model starts from: --earth2-ic-source, else the engine model row's own, which is what WRF's
+        # members start from (IFS for the AIFS rows; user decision 2026-12-14, B9), else the hex row's.
+        engine = model_row(generation["model"])
+        ic_source = (getattr(args, "earth2_ic_source", None)
+                     or (engine[1].get("initial_condition_source") if engine else None) or generation["ic_source"])
+        request["ml"] = {
+            "model": generation["model"], "noise_id": request["member_tag"],
+            "seed": None if base is None else base + number,
+            "member_index": number, "ic_source": ic_source, "spinup_hours": generation["spinup_hours"],
+            "inference_cycle": _cycle_word(inference),
+            "licence": {"code": row["license"]["code"]["name"], "weights": row["license"]["weights"]["name"]},
+            "attribution": _attribution(row),
+            # the one card job of this model and cycle (made in the preparation, before any forecast), or the
+            # completed batches the caller supplied (--earth2-input: made on a CUDA host, read on any)
+            "earth2_input": supplied or [str(run / EARTH2_DIR / (f"{generation['model']}-{inference:%Y%m%dT%H%M}"
+                                                                  if inference.minute else
+                                                                  f"{generation['model']}-{inference:%Y%m%dT%H}"))],
+            "supplied": bool(supplied)}
+        if analysis:
+            request["ml"]["analysis_ensemble"] = True
+    if marked:
+        for request in requests:
+            request["parent_family"] = "ai" if request.get("ml") else "physics"
+
+
+def _cycle_word(moment: datetime) -> str:
+    """An inference cycle as the record writes it: ``2026-11-05T00``, or ``2026-11-05T07:40`` at a minute (an Earth-2
+    analysis ensemble made off the hour)."""
+    return moment.strftime("%Y-%m-%dT%H:%M" if moment.minute else "%Y-%m-%dT%H")
+
+
+def _cycle_parse(text: str) -> datetime:
+    """:func:`_cycle_word` read back, in UTC."""
+    for pattern in ("%Y-%m-%dT%H", "%Y-%m-%dT%H:%M"):
+        try:
+            return datetime.strptime(str(text), pattern).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    raise ValueError(f"inference cycle {text!r} is neither YYYY-MM-DDTHH nor YYYY-MM-DDTHH:MM")
+
+
+def _declared_ic_source(name: str) -> str | None:
+    """The starting analysis a generated hex row declares (its single-door default)."""
+    from .init_sources import load_table, resolve_source
+
+    return resolve_source(load_table(), name)["generation"]["ic_source"]
+
+
+def member_argv(args: argparse.Namespace, request: Mapping[str, Any], base: Sequence[str],
+                parser: argparse.ArgumentParser) -> list[str]:
+    """The regional-door words of one member: the ensemble's own words, its source, cycle, lead, member, boundaries
+    and folder."""
+    argv = ["regional", *base, f"--source={request['row']}", f"--cycle={request['source_cycle']}",
+            f"--work-dir={request['work_dir']}"]
+    if request["lead_hours"]:
+        argv.append(f"--lead-hours={request['lead_hours']}")
+    if request["member"] is not None:
+        argv.append(f"--member={request['member']}")
+    if request.get("boundary_source"):
+        argv.append(f"--boundary-source={request['boundary_source']}")
+    if request.get("boundary_member") is not None:
+        argv.append(f"--boundary-member={request['boundary_member']}")
+    ml = request.get("ml") or {}
+    if ml.get("earth2_input"):
+        # The regional door reads one generated forecast (upstream 1.2.10): the batch that holds this member.
+        argv.append(f"--earth2-input={ml['earth2_input'][0]}")
+    if ml and ml["ic_source"] != _declared_ic_source(request["row"]):
+        argv.append(f"--earth2-ic-source={ml['ic_source']}")
+    if any("--source-cache" in action.option_strings for action in parser._actions):
+        # The fetch cache the members share: the one asked for (several runs of one cycle share it), else RUN's own.
+        cache = getattr(args, "source_cache", None) or Path(request["work_dir"]).parent.parent / "source-cache"
+        argv.append(f"--source-cache={Path(cache).expanduser().absolute()}")
+    return argv
+
+
+def _parse_member(parser: argparse.ArgumentParser, argv: Sequence[str]) -> argparse.Namespace:
+    """The member's words parsed by the regional door's own parser; a word it refuses is the member's refusal."""
+    from .cli import _fold_stochastic_switches, join_negative_coordinates
+
+    errors = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(errors):
+            namespace = parser.parse_args(join_negative_coordinates(list(argv[1:])))
+    except SystemExit:
+        lines = [line for line in errors.getvalue().splitlines() if line.strip()]
+        raise RegionalEnsembleRefusal(lines[-1] if lines else "the regional door refused the member's words") from None
+    namespace.command = "regional"
+    _fold_stochastic_switches(namespace)
+    return namespace
+
+
+def plan_members(args: argparse.Namespace) -> dict[str, Any]:
+    """Every member's request and its own regional-door plan, before any download or mesh."""
+    from .regional_door import plan
+
+    run = Path(args.work_dir).expanduser().absolute()
+    # The group words are read by the forecast and prep stages, an hour into a run; a wrong one is refused here, before
+    # any download or mesh.  THE BREAKAGE THIS PREVENTS (2026-12-07): `--members-per-card
+    # x` planned, prepared every member, then stopped at the forecast stage on a ValueError traceback; `--init-jobs 0`
+    # was refused only after the shared mesh was built.
+    for flag, dest in (("--members-per-card", "members_per_card"), ("--cards-per-member", "cards_per_member"),
+                       ("--init-jobs", "init_jobs")):
+        value = getattr(args, dest, "auto")
+        if value in (None, "", "auto"):
+            continue
+        if not (str(value).strip().isdigit() and int(value) >= 1):
+            raise RegionalEnsembleRefusal(f"{flag} is a positive integer or auto, got {value!r}")
+    # --stochastic is read when the members' forecasts are planned, after the mesh and every member's preparation; a
+    # value that is not a JSON object is refused here instead (2026-12-08: a bare 'Expecting value' after ~2.5 min).
+    from .stochastic import object_options
+    try:
+        object_options(getattr(args, "stochastic", None))
+    except ValueError as error:
+        raise RegionalEnsembleRefusal(str(error)) from None
+    if getattr(args, "prepare_ahead", False) and getattr(args, "recenter_on", None) is not None:
+        # THE BREAKAGE THIS PREVENTS: the recentre stage reads every member's start at once, after the last
+        # preparation; a member whose forecast started beside the others' preparation would run unrecentred under a
+        # command that says it was recentred.
+        raise RegionalEnsembleRefusal("--prepare-ahead starts each member's forecast when its own preparation ends; "
+                                      "--recenter-on recentres every member after the last one is prepared; pass one")
+    parser = regional_parser()
+    start_row, requests = member_requests(args, run)
+    physics_note = _mixed_physics_default(args, requests)
+    base = namespace_argv(args, parser, ENSEMBLE_DESTS | MEMBER_DESTS)
+    shape = None
+    for request in requests:
+        if request.get("refused"):
+            continue
+        request["argv"] = member_argv(args, request, base, parser)
+        try:
+            namespace = _parse_member(parser, request["argv"])
+            value = plan(namespace)
+        except MpasPortError as error:
+            request["refused"] = str(error)
+            continue
+        mine = {key: value.get(key) for key in ("point_deg", "radius_km", "fine_dx_m", "background_km", "drawn_shape",
+                                                "mesh_row", "mesh_generator_argv", "forecast_args", "hours")}
+        mine["vertical_spec"] = value["paths"]["vertical_spec"]
+        if shape is None:
+            shape = mine
+        elif mine != shape:
+            request["refused"] = ("its regional plan names another mesh, vertical grid, physics or length than the "
+                                  "ensemble's first member; every member of one ensemble runs on one mesh")
+            if any(r.get("ml") for r in requests):
+                # A roster with ML members mixes rows whose default physics differ (a GFS start takes the aerosol
+                # profile, a generated start none): say which keys differ and what to name.
+                differs = ", ".join(f"{key} {mine[key]!r} (first member: {shape[key]!r})" for key in mine
+                                    if mine[key] != shape[key])
+                request["refused"] += (": " + differs + ("; a source's default physics differs by row, so name the "
+                                                         "suite (--forecast-arg=--physics-suite=...)"
+                                                         if mine["forecast_args"] != shape["forecast_args"] else ""))
+            continue
+        request["plan"] = value
+    planned = [request for request in requests if not request.get("refused")]
+    if not planned:
+        raise RegionalEnsembleRefusal(
+            f"every member of --members '{args.members}' was refused: "
+            + "; ".join(f"{request['key']}: {request['refused']}" for request in requests[:6]))
+    from .recentre import check_arguments as check_recentre
+    check_recentre(args, start_time=planned[0]["plan"].get("start_time"))     # before any download or mesh
+    return {"run": str(run), "start_row": start_row["id"], "label": start_row.get("label"),
+            "members": requests, "shape": shape, **({"physics_note": physics_note} if physics_note else {})}
+
+
+def _mixed_physics_default(args: argparse.Namespace, requests: Sequence[Mapping[str, Any]]) -> str | None:
+    """A roster with ML members that names no physics runs every member on the physics a GFS-only ensemble's members
+    take (the limited-area GFS cold-start recipe: convection_permitting, correct mode, hrrr-like-aerosol), added to
+    ``args.forecast_arg`` so all members share one forecast; returns the line the log says it with, else None.
+
+    Each row's default physics differs (a GFS start takes the aerosol profile, a generated start none), so without
+    this a mixed roster's members could not share one mesh and forecast (user decision 2026-12-15, B9: default to
+    the GFS suite and say so, no refusal).  A roster without ML members, or one that names physics, is untouched."""
+    # Only a roster that MIXES ML and physics members: an all-ML roster (one generated row's members) shares its
+    # row's default physics already and runs as it did before ML-1.
+    if not (any(request.get("ml") for request in requests) and not all(request.get("ml") for request in requests)):
+        return None
+    from .global_door import forecast_arg_physics
+    from .physics_default import _unwrap, default_rule, names_physics
+
+    flags = [str(item) for item in (getattr(args, "forecast_arg", None) or ())]
+    if names_physics(flags):
+        return None
+    mode = forecast_arg_physics(_unwrap(flags)).get("mode")
+    if mode not in (None, "correct"):
+        return None
+    rule = default_rule(None, context={"geometry": "limited-area", "source": "gfs", "start": "cold"})
+    added = [f"--physics-suite={rule['suite']}",
+             *([f"--physics-mode={rule['mode']}"] if "mode" in rule and mode is None else []),
+             *([f"--physics-profile={rule['profile']}"] if "profile" in rule else [])]
+    args.forecast_arg = [*flags, *added]
+    return ("mixed ML and physics roster names no physics: every member runs the GFS ensemble's physics ("
+            + " ".join(added) + f", rule {rule['id']}); name --forecast-arg=--physics-suite=... for another")
+
+
+# ---------------------------------------------------------------------------
+# the shared mesh
+# ---------------------------------------------------------------------------
+def _receipt_path(mesh: Path) -> Path:
+    receipts = sorted(mesh.glob("*.point-generate.json"))
+    if len(receipts) != 1:
+        raise RegionalEnsembleRefusal(f"{mesh} holds {len(receipts)} point-generate receipts; the members read the "
+                                      "cull, its rows file and its vertical from exactly one")
+    return receipts[0]
+
+
+def link_member_mesh(shared: Path, member: Path) -> Path:
+    """``member`` (a member's ``mesh/``) as links to the shared mesh, with the two files a member writes made its own:
+    the runtime rows (the init stage stamps them from the member's init) and the cull receipt, whose boundary folder
+    is the member's (the boundary stage writes there).  Everything else is read only and shared."""
+    receipt_path = _receipt_path(shared)
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    shared_lbc = Path(receipt["cull"]["lbc_dir"])
+    member.mkdir(parents=True, exist_ok=True)
+    for entry in sorted(shared.iterdir()):
+        target = member / entry.name
+        if entry.name == shared_lbc.name or entry == receipt_path:
+            continue
+        if entry.name == "mesh-rows.json":
+            if not target.is_file():
+                shutil.copyfile(entry, target)
+            continue
+        if not (target.exists() or target.is_symlink()):
+            target.symlink_to(entry.absolute())
+    own = json.loads(json.dumps(receipt))
+    own["cull"]["lbc_dir"] = str(member.absolute() / shared_lbc.name)
+    own.setdefault("ensemble", {})["shared_mesh"] = str(shared.absolute())
+    (member / receipt_path.name).write_text(json.dumps(own, indent=2) + "\n", encoding="utf-8")
+    return member
+
+
+# ---------------------------------------------------------------------------
+# the record
+# ---------------------------------------------------------------------------
+def _edges_member(request: Mapping[str, Any]) -> int | None:
+    """The member a member's edges read, as its own door planned them: the boundary member of a split member series
+    (--boundary-member, or the start's member number on another ensemble's edges), the start's member when the edges
+    are its own series, None for edges from a row without members (or a member never planned)."""
+    plan = request.get("plan")
+    if not plan:
+        return request.get("member") if request.get("boundary_source") in (None, request["row"]) else None
+    if "boundary_member" in plan:
+        return plan["boundary_member"]
+    if plan.get("split_boundary"):
+        # No --boundary-member: a boundary row that reads members reads the start's (regional_door.member_rows).
+        edges = (plan.get("boundary_source") or {}).get("id")
+        return plan.get("member") if edges in (plan.get("member_rows") or ()) else None
+    return plan.get("member")
+
+
+class Record:
+    """``RUN/ensemble.json`` and ``RUN/regional-ensemble-receipt.json``, written after every stage."""
+
+    def __init__(self, run: Path, planned: Mapping[str, Any], args: argparse.Namespace):
+        self.run = run
+        self.path = run / "ensemble.json"
+        self.receipt_path = run / "regional-ensemble-receipt.json"
+        first = next(m for m in planned["members"] if m.get("plan"))["plan"]
+        from .global_door import forecast_arg_physics
+
+        region = ({"shape": first["drawn_shape"]} if first.get("drawn_shape")
+                  else {"mesh_row": first["mesh_row"]} if first.get("mesh_row") else {"point": first["point_deg"]})
+        region.update(radius_km=first["radius_km"], fine_dx_m=first["fine_dx_m"],
+                      background_km=first.get("background_km"), mesh=None)
+        prior = self._prior()
+        self.data: dict[str, Any] = {
+            "schema": SCHEMA, "source": planned["start_row"], "label": planned.get("label"), "spec": args.members,
+            "lagged": args.lagged, "start_time": first["start_time"], "hours": first["hours"], "region": region,
+            "physics_suite": forecast_arg_physics(first.get("forecast_args") or []).get("suite"),
+            "members": [], "missing": [], "stages": dict(prior.get("stages") or {}),
+            "products": dict(prior.get("products") or {"ensemble_manifest": None})}
+        if prior.get("region", {}).get("mesh"):
+            self.data["region"]["mesh"] = prior["region"]["mesh"]
+        ml = [m for m in planned["members"] if m.get("ml")]
+        if ml:
+            self.data["weights"] = dict(MIXED_WEIGHTS)
+            self.data["attribution"] = list(dict.fromkeys(m["ml"]["attribution"] for m in ml))
+        held = {m["key"]: m for m in prior.get("members") or [] if m.get("source_cycle")}
+        kept = set()
+        for request in planned["members"]:
+            row = {key: request.get(key) for key in ("key", "row", "member", "member_tag", "source_cycle", "lead_hours",
+                                                     "lag_hours", "valid_time", "boundary_source", "work_dir")}
+            row["boundary_member"] = _edges_member(request)
+            if request.get("parent_family"):
+                # only a roster with ML-driven members carries these (a physics-only record is as it was)
+                row["parent_family"] = request["parent_family"]
+                if request.get("ml"):
+                    row["ml"] = {k: v for k, v in request["ml"].items() if k != "supplied"}
+            before = held.get(request["key"])
+            # an ML member made from another start analysis, model batch or family is not the same member (absent
+            # on both sides for a physics-only roster)
+            same = before is not None and all(before.get(k) == row.get(k) for k in ("row", "member", "source_cycle",
+                                                                                     "lead_hours", "ml",
+                                                                                     "parent_family"))
+            # ``live_frames``: the member's live look receipt (RUN/members/<key>/live-frames.json), which a products
+            # stage run by a later invocation hands its full pass (--live-frames) so the hours drawn live are kept.
+            for key in ("init", "lbc_dir", "forecast", "products", "stochastic", "group", "card", "stages", "outcome",
+                        "live_frames"):
+                row[key] = (before or {}).get(key) if same else None
+            row["stages"] = dict(row["stages"] or {})
+            row["outcome"] = row["outcome"] or "missing"
+            self.data["members"].append(row)
+            if same:
+                kept.add(row["key"])
+        if getattr(args, "branch_at_hours", None) is not None:
+            # The branched members exist only once the forecast stage made them; a later invocation (products,
+            # ensemble-products) reopens the record with them.
+            keys = {m["key"] for m in self.data["members"]}
+            self.data["members"] += [m for m in prior.get("members") or [] if re.fullmatch(r"b\d{3}", str(m.get("key")))
+                                     and m["key"] not in keys]
+        # A member lost at any stage stays lost across the door's invocations (a run made stage by stage is one
+        # ensemble); the stage that lost it tries it again (:meth:`retry`).  THE BREAKAGE THIS PREVENTS (real case,
+        # ArWen route, 2026-12-07): six members whose forecasts failed were dropped from ``missing`` when the
+        # products stage reopened the record, so they were drawn from a one-frame forecast and named nowhere.
+        for entry in prior.get("missing") or []:
+            if any(m["key"] == entry.get("key") for m in self.data["members"]) and (
+                    entry.get("stage") in ("plan", *PREP_STAGES, "mesh") or entry.get("key") in kept):
+                self.data["missing"].append(entry)
+        self.receipt: dict[str, Any] = {"schema": RECEIPT_SCHEMA, "ensemble": str(self.path),
+                                        "invocations": list(self._prior_receipt().get("invocations") or [])}
+
+    def _prior(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            return data if data.get("schema") == SCHEMA else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _prior_receipt(self) -> dict[str, Any]:
+        try:
+            return json.loads(self.receipt_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+
+    def member(self, key: str) -> dict[str, Any]:
+        return next(m for m in self.data["members"] if m["key"] == key)
+
+    def lose(self, key: str, stage: str, reason: str) -> None:
+        member = self.member(key)
+        member["outcome"] = "missing"
+        self.data["missing"] = [m for m in self.data["missing"] if m["key"] != key]
+        self.data["missing"].append({"key": key, "stage": stage, "reason": str(reason)[:600]})
+
+    def keep(self, key: str) -> None:
+        self.data["missing"] = [m for m in self.data["missing"] if m["key"] != key]
+
+    def retry(self, stages: Sequence[str]) -> list[str]:
+        """Members lost at one of ``stages`` are tried again by the stage now running (a rerun of a stage is how a
+        member it lost recovers); those lost earlier stay lost.  Returns the keys given back."""
+        again = [m["key"] for m in self.data["missing"] if m.get("stage") in stages]
+        self.data["missing"] = [m for m in self.data["missing"] if m.get("stage") not in stages]
+        return again
+
+    def alive(self) -> list[dict[str, Any]]:
+        lost = {m["key"] for m in self.data["missing"]}
+        return [m for m in self.data["members"] if m["key"] not in lost]
+
+    def save(self) -> None:
+        for path, data in ((self.path, self.data), (self.receipt_path, self.receipt)):
+            temporary = path.with_name(path.name + ".tmp")
+            temporary.write_text(json.dumps(data, indent=2, default=str) + "\n", encoding="utf-8")
+            temporary.replace(path)
+
+
+# ---------------------------------------------------------------------------
+# the stages
+# ---------------------------------------------------------------------------
+def _stage_mesh(args, planned, record: Record, status) -> dict[str, Any]:
+    from . import regional_door
+
+    run = Path(planned["run"])
+    first = next(m for m in planned["members"] if m.get("plan"))
+    namespace = _parse_member(regional_parser(), first["argv"])
+    namespace.stage = "mesh"        # the shared mesh starts no member's download
+    value = copy.deepcopy(first["plan"])
+    value["paths"] = dict(value["paths"], work=str(run), mesh=str(run / "mesh"),
+                          init=str(run / "mesh-stage" / "init.nc"))
+    started = time.monotonic()
+    result = regional_door._stage_mesh(namespace, value, status)
+    if result["returncode"] != 0:
+        raise RegionalEnsembleRefusal(f"the shared mesh stage exited {result['returncode']}; no member can run "
+                                      f"without it (see {run / 'mesh'})")
+    generated = regional_door._generated(value)
+    # The GSL drag statistics beside the cull's grid, made once here: every member's forecast reads the same file
+    # (regional_door._orographic_statistics), and members prepared at once would otherwise each build it.
+    oro = regional_door._orographic_statistics(namespace, value, status)
+    record.data["region"]["mesh"] = generated["cull"]["row"]
+    linked = []
+    for request in planned["members"]:
+        if request.get("plan"):
+            link_member_mesh(run / "mesh", Path(request["work_dir"]) / "mesh")
+            linked.append(request["key"])
+    return {"returncode": 0, "reused": bool(result.get("reused")), "cull": generated["cull"],
+            "orographic_statistics": None if oro is None else str(oro), "linked": linked,
+            "seconds": round(time.monotonic() - started, 2)}
+
+
+def prep_jobs(requested: Any, todo: int, host_bytes: int = PREP_HOST_BYTES, reserve_bytes: int = 0) -> int:
+    """Members prepared at once: ``--init-jobs N``, or auto = one per four cores, bounded by host RAM at
+    ``host_bytes`` each (:data:`PREP_HOST_BYTES`, or :data:`PREP_HOST_BYTES_COMPANION` for companion condensate),
+    after ``reserve_bytes`` held back for the forecasts that run beside the preparation (``--prepare-ahead``)."""
+    from .global_ensemble import _available_host_bytes
+
+    if requested not in (None, "", "auto"):
+        jobs = int(requested)
+        if jobs < 1:
+            raise RegionalEnsembleRefusal("--init-jobs is a positive integer or auto")
+        return min(jobs, max(1, todo))
+    from woof.hex.cpu_budget import affinity_cpus
+    cores = affinity_cpus()
+    jobs = max(1, min(todo, cores // 4))
+    available = _available_host_bytes()
+    if available is not None:
+        jobs = max(1, min(jobs, max(0, available - int(reserve_bytes)) // host_bytes))
+    return jobs
+
+
+def _member_receipt(work: Path) -> dict[str, Any]:
+    try:
+        return json.loads((work / "regional-receipt.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _stage_prep(args, planned, record: Record, stages: Sequence[str], status, env, ready=None,
+                reserve_bytes: int = 0) -> dict[str, Any]:
+    """Each member's intermediate, init and boundaries by the regional door in its own folder, several at once.
+
+    ``ready`` (``--prepare-ahead``): called in this thread with each member's request the moment its start and its
+    boundary receipt are written (a member already prepared first), in the order the members finish, so its forecast
+    starts while the others are prepared; each member then records its ``clock`` (``prep_started_utc``,
+    ``prep_finished_utc``).  ``reserve_bytes``: host bytes held back from ``--init-jobs auto`` for those forecasts."""
+    from .global_ensemble import _cli, _log_reason, _utc_now
+
+    # A member lost in an earlier preparation is tried again (a rerun of these stages is how a lost fetch recovers);
+    # one lost to the plan or a later stage is not.
+    retry = {m["key"] for m in record.data["missing"] if m.get("stage") in PREP_STAGES}
+    todo = [request for request in planned["members"] if request.get("plan")
+            and request["key"] in {m["key"] for m in record.alive()} | retry]
+    # A member whose start and boundaries are already in its folder is not prepared again.  THE BREAKAGE THIS
+    # PREVENTS (real case, 2026-12-07): rerunning the preparation to recover one lost member fetched and composed all
+    # fourteen again (about 200 s each), because a prepared member drops its source files once its boundaries exist.
+    held = [request for request in todo if request["key"] not in retry and _prepared(request)]
+    for request in held:
+        _fill_paths(record.member(request["key"]), request)
+    todo = [request for request in todo if request not in held]
+    for request in todo:
+        if request["key"] in retry:
+            # A lost preparation may have left half-written intermediates, which the intermediate door refuses to
+            # reuse ("met holds intermediate hours; pass a fresh --out-dir", real case, 2026-12-07: a member whose
+            # compose the host killed could never be prepared again).  Its downloads stay.
+            _drop_spent_inputs(Path(request["work_dir"]), names=PARTIAL_INPUTS)
+    for request in todo:
+        if not (Path(request["work_dir"]) / "mesh").is_dir():
+            link_member_mesh(Path(planned["run"]) / "mesh", Path(request["work_dir"]) / "mesh")
+    generations, lost = _stage_generation(planned, todo, record, status) if "intermediate" in stages else ({}, set())
+    todo = [request for request in todo if request["key"] not in lost]
+    words = (["--stage", stages[0]] if len(stages) == 1 else
+             [item for name in regional_door_stages() if name not in stages and name != "mesh"
+              for item in ("--skip", name)])
+    jobs = prep_jobs(getattr(args, "init_jobs", "auto"), len(todo),
+                     PREP_HOST_BYTES_COMPANION if getattr(args, "start_condensate", None) == "companion"
+                     else PREP_HOST_BYTES, reserve_bytes)
+    status.stage(stages[0], step_count=len(todo))
+    started = time.monotonic()
+    done = [0]
+    clocks: dict[str, dict[str, str]] = {}
+    if ready is not None:
+        for request in held:
+            ready(request)
+
+    def one(request):
+        log = Path(request["work_dir"]) / "logs" / f"ensemble-{'-'.join(stages)}.log"
+        began = time.monotonic()
+        began_utc = _utc_now()
+        rc = _cli([*request["argv"][:], *words], log, env)
+        clocks[request["key"]] = {"prep_started_utc": began_utc, "prep_finished_utc": _utc_now()}
+        return request, rc, round(time.monotonic() - began, 1), log
+
+    rows = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        # With ``ready`` the members are taken as they finish; without, in plan order (as published).
+        finishing = (pool.map(one, todo) if ready is None else
+                     (future.result() for future in
+                      concurrent.futures.as_completed([pool.submit(one, request) for request in todo])))
+        for request, rc, seconds, log in finishing:
+            done[0] += 1
+            key = request["key"]
+            member = record.member(key)
+            receipt = _member_receipt(Path(request["work_dir"]))
+            for name, timing in (receipt.get("stages") or {}).items():
+                if name in PREP_STAGES and isinstance(timing, dict) and "seconds" in timing:
+                    member["stages"][name] = timing["seconds"]
+            _fill_paths(member, request)
+            rows[key] = {"returncode": rc, "seconds": seconds, "log": str(log)}
+            if rc == 0:
+                record.keep(key)
+                if "lbc" in stages:
+                    rows[key]["spent_bytes"] = _drop_spent_inputs(Path(request["work_dir"]))
+            if rc != 0:
+                failed = next((name for name in PREP_STAGES if (receipt.get("stages") or {}).get(name, {}).get(
+                    "outcome") in ("failed", "running")), stages[0])
+                record.lose(key, failed, receipt.get("refused") or receipt.get("failed")
+                            or _member_reason(log, Path(request["work_dir"])) or f"the {failed} stage exited {rc}")
+            status.step(done[0], note=f"{key} {'+'.join(stages)} exited {rc} in {seconds} s")
+            if ready is not None:
+                member["clock"] = dict(clocks.get(key) or {})
+            record.save()
+            if ready is not None and rc == 0 and _prepared(request):
+                ready(request)
+    return {"jobs": jobs, "members": rows, "already_prepared": [request["key"] for request in held],
+            **({"earth2": generations} if generations else {}),
+            "seconds": round(time.monotonic() - started, 1)}
+
+
+def _generation_hours(request: Mapping[str, Any]) -> int:
+    """The model hours a generated member reads: its spinup plus its last boundary lead."""
+    from .regional_door import _series_hours
+
+    return int(request["ml"]["spinup_hours"]) + _series_hours(request["plan"])[1]
+
+
+def _stage_generation(planned, todo: Sequence[Mapping[str, Any]], record: Record,
+                      status) -> tuple[dict[str, Any], set[str]]:
+    """ONE card job per generated model and inference cycle, every member and lead of it, before any member's
+    preparation; each member's door then takes its frames from that folder (``--earth2-input``), verified.
+
+    THE BREAKAGE THIS PREVENTS (B9, 2026-12-14): a generated row's start and every boundary lead were each one
+    inference (init-source per lead, four at once on the card: a 12 h FCN3 member was three 17 GB jobs side by side),
+    and every member repeated them.  A batch the caller supplied (--earth2-input) is read, never run."""
+    from woof.earth2_licensing import accepted_licences, licence_scope
+    from woof.earth2_run import RECEIPT, run_model
+
+    from .init_sources import generation_reuse, resolve_source, load_table
+
+    groups: dict[str, dict[str, Any]] = {}
+    lost: set[str] = set()
+    for request in todo:
+        ml = request.get("ml")
+        if ml and ml["supplied"]:
+            # a batch made elsewhere is read, never run: one that does not hold this member to its last lead is
+            # refused here, before any member's door (which would otherwise fall through to inference)
+            when = _cycle_parse(ml["inference_cycle"])
+            row = resolve_source(load_table(), request["row"])
+            if generation_reuse(row, when, ml["member_index"], [Path(p) for p in ml["earth2_input"]],
+                                hours=_generation_hours(request), ic_source=ml["ic_source"]) is None:
+                record.lose(request["key"], "intermediate",
+                            f"no --earth2-input folder holds {ml['model']} member {ml['noise_id']} from "
+                            f"{ml['inference_cycle']} ({ml['ic_source']} start) to {_generation_hours(request)} h on "
+                            "the whole globe")
+                lost.add(request["key"])
+                record.save()
+            continue
+        if not ml:
+            continue
+        group = groups.setdefault(ml["earth2_input"][0], {"model": ml["model"], "cycle": ml["inference_cycle"],
+                                                          "ic_source": ml["ic_source"], "members": set(), "hours": 0,
+                                                          "keys": []})
+        group["members"].add(int(ml["member_index"]))
+        group["hours"] = max(group["hours"], _generation_hours(request))
+        group["keys"].append(request["key"])
+    results: dict[str, Any] = {}
+    for folder, group in groups.items():
+        out = Path(folder)
+        members = sorted(group["members"])
+        receipt = out / RECEIPT
+        began = time.monotonic()
+        if receipt.is_file():
+            saved = json.loads(receipt.read_text(encoding="utf-8"))
+            if (set(members) <= set(saved.get("members") or ()) and int(saved.get("hours") or 0) >= group["hours"]
+                    and saved.get("initial_condition_source") == group["ic_source"]):
+                results[folder] = {"model": group["model"], "members": members, "hours": group["hours"],
+                                   "reused": True}
+                continue
+            reason = (f"{out} holds a {saved.get('model')} generation of members {saved.get('members')} to "
+                      f"{saved.get('hours')} h from {saved.get('initial_condition_source')}; this ensemble needs "
+                      f"members {members} to {group['hours']} h from {group['ic_source']}: remove "
+                      "it, or give the ensemble a new --work-dir")
+            for key in group["keys"]:
+                record.lose(key, "intermediate", reason)
+            lost.update(group["keys"])
+            results[folder] = {"refused": reason}
+            continue
+        status.note(f"earth2 {group['model']} {group['cycle']} members {members} to {group['hours']} h, one card job")
+        try:
+            with licence_scope(accepted_licences()):
+                made = run_model(model=group["model"],
+                                 cycle=_cycle_parse(group["cycle"]),
+                                 hours=group["hours"], area=None, out=out, ic_source=group["ic_source"],
+                                 member=members)
+        except Exception as error:  # the members of this model are lost; the others run
+            for key in group["keys"]:
+                record.lose(key, "intermediate", f"earth2 {group['model']} generation: {type(error).__name__}: "
+                                                 f"{error}")
+            lost.update(group["keys"])
+            results[folder] = {"failed": f"{type(error).__name__}: {error}"}
+            continue
+        finally:
+            record.save()
+        results[folder] = {"model": group["model"], "members": members, "hours": group["hours"],
+                           "seconds": round(time.monotonic() - began, 1),
+                           "stages": made.get("stages") if isinstance(made, dict) else None}
+    return results, lost
+
+
+#: The first words of a door's or the engine's own refusal line.
+REFUSAL_PREFIXES = ("woof hex: ", "woof: ")
+
+
+#: A door line that starts like a refusal but is not one: the engine's version banner, in each of its three forms
+#: (``-- installed wheel at``, ``-- editable source at``, ``-- source tree at``).  THE BREAKAGE THIS PREVENTS
+#: (2026-12-07): with no network both members of an editable install were recorded with the
+#: banner "gpuwm 3.0.12 -- editable source at ...", the one form the pattern missed.
+_NOT_A_REASON = re.compile(r" -- (?:installed wheel|editable source|source tree) at |VERSION IS BORROWED")
+#: The last line of a Python traceback: ``SomeError: what happened`` or ``package.module.Missing: what happened``.
+_ERROR_LINE = re.compile(r"^(?:(?:[A-Za-z_]\w*\.)+[A-Z]\w*|[A-Za-z_]\w*(?:Error|Exception|Refusal|Refused)\w*): \S")
+#: The member door's stage logs, which hold the engine's own error when the door printed only an exit code.
+STAGE_LOGS = ("met/*.log", "lbc-met/*.log", "init/*.log", "logs/*.log")
+
+
+def _last_line(path: Path, pattern: re.Pattern, skip: re.Pattern | None = None) -> str:
+    try:
+        lines = Path(path).read_text(encoding="utf-8", errors="replace")[-40000:].splitlines()
+    except (OSError, TypeError):
+        return ""
+    for line in reversed(lines):
+        if pattern.search(line) and not (skip and skip.search(line)):
+            return line.strip()
+    return ""
+
+
+def _member_reason(log: Path, work: Path | None = None) -> str:
+    """Why a member's preparation stopped, in the words of whatever stopped it.
+
+    In order: the last line the member door or the engine printed as its refusal (``woof hex: ...``, never the
+    engine's version banner); the last error line of the member's own stage logs, newest first (the engine compose
+    writes its error there and the door prints only its exit code); the last error line of the door log; else the
+    shared reader's pick.  THE BREAKAGES THIS PREVENTS (real case, 2026-12-07): a member refused by the engine's
+    memory price was recorded as "COMPOSE rrfs-ens over the 369 x 279 box, 7 hours", a progress line printed after
+    it; and three members whose compose the host killed (exit -9, written only to ``met/source-intermediate.log``) were
+    recorded with the engine's version banner."""
+    from .global_ensemble import _log_reason
+
+    refusal = re.compile("^(?:" + "|".join(re.escape(p) for p in REFUSAL_PREFIXES) + ")")
+    reason = _last_line(log, refusal, _NOT_A_REASON)
+    if reason:
+        return reason
+    if work is not None:
+        logs = sorted({p for pattern in STAGE_LOGS for p in Path(work).glob(pattern) if p != Path(log)},
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+        for path in logs:
+            reason = _last_line(path, _ERROR_LINE, _NOT_A_REASON)
+            if reason:
+                return reason
+    return _last_line(log, _ERROR_LINE, _NOT_A_REASON) or _log_reason(log)
+
+
+#: A member's downloaded and decoded source, spent once its start and boundaries are written.
+SPENT_INPUTS = ("met", "lbc-met", "grib")
+
+
+#: What a lost preparation leaves that its next attempt must not find (its downloads are kept for it).
+PARTIAL_INPUTS = ("met", "lbc-met")
+
+
+def _drop_spent_inputs(work: Path, names: Sequence[str] = SPENT_INPUTS) -> int:
+    """Delete a prepared member's source files and intermediates (its init and boundary files stay); bytes freed.
+
+    THE BREAKAGE THIS PREVENTS (real case, 2026-12-07): one HRRR member's intermediates were 13 GB and an RRFS
+    member's GRIB and intermediates 4.4 GB, kept beside starts of 0.4 GB; fourteen members filled the scratch disk
+    other runs share.  Rerunning ``--stage intermediate`` fetches and decodes them again."""
+    freed = 0
+    for name in names:
+        folder = work / name
+        if folder.is_dir() and not folder.is_symlink():
+            freed += sum(p.stat().st_size for p in folder.rglob("*") if p.is_file() and not p.is_symlink())
+            shutil.rmtree(folder, ignore_errors=True)
+    return freed
+
+
+def _prepared(request: Mapping[str, Any]) -> bool:
+    """Whether a member's start and finished boundaries are in its folder (what its forecast reads)."""
+    paths: dict[str, Any] = {}
+    _fill_paths(paths, request)
+    return bool(paths.get("init") and Path(paths["init"]).is_file() and paths.get("lbc_dir")
+                and (Path(paths["lbc_dir"]) / "lbc-door-receipt.json").is_file())
+
+
+def _fill_paths(member: dict[str, Any], request: Mapping[str, Any]) -> None:
+    """A member's start and boundary folder, from its own plan and its own cull receipt."""
+    member["init"] = request["plan"]["paths"]["init"]
+    try:
+        member["lbc_dir"] = json.loads(_receipt_path(Path(request["work_dir"]) / "mesh").read_text(
+            encoding="utf-8"))["cull"]["lbc_dir"]
+    except (OSError, ValueError, KeyError, RegionalEnsembleRefusal):
+        member["lbc_dir"] = None
+
+
+def regional_door_stages() -> tuple[str, ...]:
+    from .regional_door import STAGES as DOOR_STAGES
+    return DOOR_STAGES
+
+
+def _capture_forecast_argv(args, request) -> list[str]:
+    """The forecast-door words the regional door gives this member's forecast stage (its own --init, --lbc-dir,
+    --init-source, start and length), taken from the door itself so the two never drift apart."""
+    from . import regional_door
+
+    namespace = _parse_member(regional_parser(), request["argv"])
+    value = json.loads((Path(request["work_dir"]) / "regional-plan.json").read_text(encoding="utf-8"))
+    captured: list[list[str]] = []
+
+    class Quiet:
+        @staticmethod
+        def note(text: str) -> None:
+            pass
+
+    original = regional_door._cli
+    regional_door._cli = lambda argv, status: captured.append([str(item) for item in argv]) or 0
+    try:
+        regional_door._stage_forecast(namespace, value, Quiet)
+    finally:
+        regional_door._cli = original
+    if not captured:
+        raise RegionalEnsembleRefusal(f"{request['key']}: the regional door wrote no forecast command")
+    return captured[0]
+
+
+#: Forecast-door flags that differ from member to member; every other flag is the group's.
+PER_MEMBER_FLAGS = ("--init", "--lbc-dir", "--init-source", "--start-time", "--hours", "--out", "--scratch",
+                    "--orographic-statistics")
+
+
+def _flag(argv: Sequence[str], name: str) -> str | None:
+    from .global_ensemble import _forecast_flag
+    return _forecast_flag(argv, name)
+
+
+def _shared_flags(argv: Sequence[str]) -> list[str]:
+    out, skip = [], False
+    for token in argv:
+        if skip:
+            skip = False
+            continue
+        if token in PER_MEMBER_FLAGS:
+            skip = True
+            continue
+        if token.split("=", 1)[0] in PER_MEMBER_FLAGS:
+            continue
+        out.append(token)
+    return out
+
+
+def _ensemble_args(args):
+    """The ensemble's own arguments as the global group queue reads them: ``--devices`` are the cards it may use."""
+    ensemble = copy.copy(args)
+    ensemble.devices = getattr(args, "samehost_devices", None)
+    return ensemble
+
+
+def _stage_recentre(args, record: Record, status, env) -> dict[str, Any]:
+    """Every member that ran, recentred in place on ``--recenter-on`` (woof.hex.recentre): one process on the card,
+    reading only ensemble.json and the paths in it.  It is all members or none: a member left unrecentred would run
+    while the command line says it was recentred, so a refusal stops the ensemble (exit 2) before any forecast."""
+    from .cli import run_stage
+
+    record.save()
+    argv = ["recentre", "--analysis", str(Path(args.recenter_on).expanduser().absolute()),
+            "--ensemble", str(record.run), "--recenter-humidity", args.recenter_humidity or "relative"]
+    status.note("woof hex " + " ".join(argv))
+    code = run_stage(argv, env)
+    if code != 0:
+        raise RegionalEnsembleRefusal(f"the recentre stage exited {code} (its line above names why); no member runs "
+                                      "unrecentred under --recenter-on")
+    return {"returncode": 0, "receipt": str(record.run / "recentre-receipt.json")}
+
+
+def forecast_prefix(folder: Path) -> str:
+    """The group prefix of the next forecast try in ``folder``: "" first, then "t2-", "t3-", ...  THE BREAKAGE THIS
+    PREVENTS (real case, 2026-12-07): a third ``--stage forecast`` in one run folder parsed
+    "2-" as a number and stopped with "invalid literal for int() with base 10: '2-'"."""
+    prefix, attempt = "", 1
+    while (folder / f"{prefix}g01").exists():
+        attempt += 1
+        prefix = f"t{attempt}-"
+    return prefix
+
+
+def _stage_forecast(args, planned, record: Record, status, env, live: bool = False) -> dict[str, Any]:
+    """Every prepared member's forecast on the group queue.  ``live`` (the products stage follows in this invocation):
+    each member's maps are drawn hour by hour while its group integrates, by a first look per member
+    (global_ensemble.member_looks) into the tree, case and labels of its full pass (:func:`_look_words`)."""
+    from .global_ensemble import EnsembleDoorError, run_forecasts, validate_member_bindings
+    from .recentre import sha256 as file_sha256
+
+    run = Path(planned["run"])
+    requests = {r["key"]: r for r in planned["members"] if r.get("plan")}
+    record.retry(("forecast", "products"))
+    ready, argvs, recentred = [], {}, {}
+    wanted = file_sha256(Path(args.recenter_on).expanduser()) if getattr(args, "recenter_on", None) else None
+    for member in record.alive():
+        request = requests.get(member["key"])
+        if request is None:
+            continue
+        argv = _member_forecast_argv(args, record, request, member, wanted, recentred)
+        if argv is None:
+            continue
+        argvs[member["key"]] = argv
+        ready.append(member)
+    if not ready:
+        _refuse_no_member(record)
+    first = argvs[ready[0]["key"]]
+    shared = _shared_flags(first)
+    for member in list(ready):
+        if _shared_flags(argvs[member["key"]]) != shared:
+            _lose_flags(record, member, argvs[member["key"]])
+            ready.remove(member)
+    value, rows_file, levels = _group_value(args, planned, record, first, ready[0]["init"])
+    for member in list(ready):
+        if not _same_levels(record, member, levels):
+            ready.remove(member)
+    members = [_roster_member(member, argvs[member["key"]], recentred) for member in ready]
+    if live:
+        grid = _products_grid(planned)
+        for roster, member in zip(members, ready):
+            roster.update(_look_words(args, planned, record, member, grid))
+    ensemble_args = _ensemble_args(args)
+    if getattr(args, "branch_at_hours", None) is not None:
+        members = _branch_members(args, value, record, members)
+    _member_stochastic(args, members, members)
+    validate_member_bindings(members, RegionalEnsembleRefusal)
+    group_env = _group_env(env, rows_file)
+    prefix = forecast_prefix(run / "ensemble")
+    started = time.monotonic()
+    try:
+        # THE BREAKAGE THIS PREVENTS (a production run, woof hex 0.7.8, REFS 17 Dec 06Z m001-m003,
+        # 220 km region, 6 h): live=False here, so no member had a map until the forecast's last output time; the
+        # 2,006 maps came from a 330 s products stage after a 705 s run.
+        result = run_forecasts(value, members, ensemble_args, status, group_env, live=live, ensemble=members,
+                               prefix=prefix, mesh_kind="point-cull")
+    except EnsembleDoorError as error:
+        raise RegionalEnsembleRefusal(str(error)) from None
+    return _record_forecasts(value, members, ensemble_args, status, group_env, record, result, prefix, rows_file,
+                             levels, started, live=live)
+
+
+def _branch_members(args, value, record: Record, members) -> list[dict[str, Any]]:
+    """``--branch-at-hours``: the one prepared member is the control; N-1 more rows share its start and boundaries
+    (their forecasts restore its checkpoint, woof.hex.branch_ensemble), each registered in the record."""
+    import copy as _copy
+    from .branch_ensemble import BranchRefusal, parse_count, validate
+
+    try:
+        count = parse_count(args.members)
+        value["branch"] = validate(args, run_hours=members[0]["hours"], count=count)
+    except BranchRefusal as error:
+        raise RegionalEnsembleRefusal(str(error)) from None
+    control = record.member(members[0]["run_id"])
+    cloned = [members[0]]
+    for index in range(1, count):
+        key = f"b{index:03d}"
+        row = _copy.deepcopy(control)
+        row.update(key=key, outcome="missing", forecast=None, group=None, card=None, products=None, live_frames=None,
+                   stages={}, stochastic=None, work_dir=str(Path(control["work_dir"]).parent / key))
+        if not any(m["key"] == key for m in record.data["members"]):
+            record.data["members"].append(row)
+        cloned.append({**_copy.deepcopy(members[0]), "run_id": key, "member": None})
+    return cloned
+
+
+def prepare_ahead(args, stages: Sequence[str]) -> bool:
+    """Whether this invocation prepares the members and runs their forecasts at once (``--prepare-ahead``, experimental,
+    off by default): only when it runs both the preparation and the forecast, with no recentre between them."""
+    return (bool(getattr(args, "prepare_ahead", False)) and "forecast" in stages and "recentre" not in stages
+            and any(name in PREP_STAGES for name in stages))
+
+
+def _forecast_host_reserve(args, planned) -> int:
+    """Host bytes one forecast process per card holds (global_ensemble.member_host_bytes on the shared cull), held
+    back from the preparation's ``--init-jobs auto`` while forecasts run beside it; 0 when the cull cannot be read."""
+    from .global_ensemble import forecast_devices, member_host_bytes
+    from .mesh_rows import _dimensions
+
+    try:
+        grid = json.loads(_receipt_path(Path(planned["run"]) / "mesh").read_text(encoding="utf-8"))["cull"]["grid"]
+        cells = int(_dimensions(Path(grid))["nCells"])
+        forecast = ["forecast", *[str(item) for item in (planned.get("shape") or {}).get("forecast_args") or ()]]
+        cards = len(forecast_devices(getattr(args, "samehost_devices", None)))
+    except (OSError, ValueError, KeyError, TypeError, MpasPortError):
+        return 0
+    return member_host_bytes({"commands": {"forecast": forecast}, "mesh": {"cells": cells}}) * max(1, cards)
+
+
+def _stage_prep_ahead(args, planned, record: Record, prep: Sequence[str], status, env, live: bool = False):
+    """``--prepare-ahead`` (experimental, off by default): every member's preparation (:func:`_stage_prep`) and the
+    forecast group queue at once.  Each member goes on the queue (:class:`global_ensemble.ForecastsBeside`, which runs
+    :func:`global_ensemble.run_forecasts` on a member queue) the moment its start and boundary receipt are written, so
+    the first forecasts run while later members are still fetched, decoded and interpolated, instead of after the last
+    member's preparation.  The checks are the forecast stage's own, member by member: the first member that arrives
+    names the group's forecast flags, runtime rows and levels; a later member that differs is lost by name.  Each
+    member's stochastic identity is sized by every member planned to run (the forecast stage sizes it by those
+    prepared; the two agree whenever every member is prepared).  Host memory: the preparation's ``--init-jobs auto``
+    is priced at :data:`PREP_HOST_BYTES` as without the flag, after one forecast process per card is held back.
+
+    ``live`` (the products stage follows in this invocation): each member's maps are drawn while its group
+    integrates, as in :func:`_stage_forecast`.
+
+    Returns ``(the preparation's result, the forecast's result)``; every member records its ``clock``."""
+    from .global_ensemble import EnsembleDoorError, ForecastsBeside, LockedStatus, validate_member_bindings
+
+    run = Path(planned["run"])
+    status = LockedStatus(status)
+    record.retry(("forecast", "products"))
+    again = {m["key"] for m in record.data["missing"] if m.get("stage") in PREP_STAGES}
+    alive = {m["key"] for m in record.alive()} | again
+    expected = [{"run_id": request["key"], "member": record.member(request["key"])["member"],
+                 "provenance": _provenance(record.member(request["key"]))}
+                for request in planned["members"] if request.get("plan") and request["key"] in alive]
+    _member_stochastic(args, expected, expected)
+    validate_member_bindings(expected, RegionalEnsembleRefusal)    # before any download, not after the last one
+    ensemble_args = _ensemble_args(args)
+    prefix = forecast_prefix(run / "ensemble")
+    group: dict[str, Any] = {"beside": None}
+    members: list[dict[str, Any]] = []
+    recentred: dict[str, Any] = {}
+
+    def arrive(request) -> None:
+        member = record.member(request["key"])
+        argv = _member_forecast_argv(args, record, request, member, None, recentred)
+        if argv is None:
+            return
+        if group["beside"] is None:
+            value, rows_file, levels = _group_value(args, planned, record, argv, member["init"])
+            group.update(shared=_shared_flags(argv), value=value, rows_file=rows_file, levels=levels,
+                         env=_group_env(env, rows_file))
+            group["beside"] = ForecastsBeside(value, ensemble_args, status, group["env"], ensemble=expected,
+                                              live=live, mesh_kind="point-cull", prefix=prefix)
+        elif _shared_flags(argv) != group["shared"]:
+            _lose_flags(record, member, argv)
+            return
+        if not _same_levels(record, member, group["levels"]):
+            return
+        roster = _roster_member(member, argv, recentred)
+        if live:
+            roster.update(_look_words(args, planned, record, member, _products_grid(planned)))
+        _member_stochastic(args, [roster], expected)
+        members.append(roster)
+        group["beside"].put(roster)
+
+    try:
+        prepared = _stage_prep(args, planned, record, prep, status, env, ready=arrive,
+                               reserve_bytes=_forecast_host_reserve(args, planned))
+    finally:
+        if group["beside"] is not None:
+            group["beside"].close()
+    prepared["prepared_ahead"] = True
+    beside = group["beside"]
+    if beside is None:
+        _refuse_no_member(record)
+    try:
+        result = beside.join()
+    except EnsembleDoorError as error:
+        raise RegionalEnsembleRefusal(str(error)) from None
+    forecast = _record_forecasts(group["value"], members, ensemble_args, status, group["env"], record, result, prefix,
+                                 group["rows_file"], group["levels"], beside.began, sized_by=expected, live=live)
+    forecast["prepared_ahead"] = True
+    return prepared, forecast
+
+
+def _member_forecast_argv(args, record: Record, request, member, wanted, recentred) -> list[str] | None:
+    """One member's forecast-door words, or None when its start, boundaries or recentre are not there (the member is
+    then recorded as lost, with the stage and reason)."""
+    from .recentre import recentred_on
+
+    if not (member.get("init") and member.get("lbc_dir")):
+        _fill_paths(member, request)
+    lbc_receipt = Path(member["lbc_dir"] or "/nonexistent") / "lbc-door-receipt.json"
+    if not (member.get("init") and Path(member["init"]).is_file() and lbc_receipt.is_file()):
+        record.lose(member["key"], "lbc" if member.get("init") and Path(member["init"]).is_file() else "init",
+                    "its prepared start or boundaries are not in its folder; run the prep stages first")
+        return None
+    recentred[member["key"]] = recentred_on(member, wanted)
+    if wanted and recentred[member["key"]] is None:
+        record.lose(member["key"], "forecast", f"--recenter-on {args.recenter_on}: its start is not the one a "
+                    "recentre on that analysis wrote; run --stage recentre first")
+        return None
+    try:
+        return _capture_forecast_argv(args, request)
+    except (MpasPortError, OSError, ValueError) as error:
+        record.lose(member["key"], "forecast", str(error))
+        return None
+
+
+def _refuse_no_member(record: Record):
+    record.save()
+    raise RegionalEnsembleRefusal("no member has a prepared start and boundaries; every member is missing: "
+                                  + "; ".join(f"{m['key']}: {m['reason']}" for m in record.data["missing"][:6]))
+
+
+def _lose_flags(record: Record, member, argv) -> None:
+    record.lose(member["key"], "forecast", "its forecast flags differ from the ensemble's first member's "
+                f"({' '.join(_shared_flags(argv))})")
+
+
+def _same_levels(record: Record, member, levels: int) -> bool:
+    """Whether a member's start has the group's levels; a member whose start does not is recorded as lost."""
+    from .regional_door import _init_levels
+
+    own = _init_levels(Path(member["init"]))
+    if own is not None and own != levels:
+        record.lose(member["key"], "forecast", f"its start has {own} levels and the group's {levels}")
+        return False
+    return True
+
+
+def _group_value(args, planned, record: Record, first: Sequence[str], first_init) -> tuple[dict[str, Any], Path, int]:
+    """The forecast plan the group queue reads, from the first member's forecast words and start; the shared runtime
+    rows stamped from that start, and its levels."""
+    from .mesh_rows import _dimensions
+    from .regional_door import _init_levels, _sync_mesh_rows_to_init
+
+    run = Path(planned["run"])
+    # One runtime row file for the group (the roster binds one mesh): the shared rows stamped from the first init;
+    # every member's own stamped rows must say the same levels, or it cannot share the group's binding.
+    rows_file = run / "mesh" / "mesh-rows.json"
+    stamped = _sync_mesh_rows_to_init(rows_file, Path(first_init))
+    levels = _init_levels(Path(first_init)) or int(stamped.get("n_levels") or 55)
+    grid = _flag(first, "--grid")
+    cull_row = _flag(first, "--mesh")
+    value = {"paths": {"work": str(run), "grid": grid}, "commands": {"forecast": list(first)},
+             "mesh": {"cells": int(_dimensions(Path(grid))["nCells"]), "id": cull_row, "runtime_name": cull_row,
+                      "kind": "point-cull"},
+             "vertical": {"n_vert_levels": int(levels)}, "source": planned["start_row"],
+             "cycle": getattr(args, "cycle", None), "row": {"id": record.data["region"].get("mesh")}}
+    return value, rows_file, levels
+
+
+def _provenance(member) -> dict[str, Any]:
+    return {"source": member["row"], "source_cycle": member["source_cycle"], "source_member": member["member"],
+            "lead_hours": member["lead_hours"], "lag_hours": member["lag_hours"], "valid_time": member["valid_time"]}
+
+
+def _roster_member(member, argv, recentred) -> dict[str, Any]:
+    """A member as the group queue reads it: its own start, boundaries, clocks and provenance."""
+    return {"run_id": member["key"], "member": member["member"], "init": member["init"],
+            "lbc_dir": member["lbc_dir"],
+            "init_source": _flag(argv, "--init-source") + (f"; recentred on {recentred[member['key']]}"
+                                                           if recentred.get(member["key"]) else ""),
+            "start_time": _flag(argv, "--start-time"), "hours": float(_flag(argv, "--hours")),
+            "history_from_minutes": 0, "provenance": _provenance(member)}
+
+
+def _member_stochastic(args, members, sized_by) -> None:
+    """Each member's stochastic identity, sized by ``sized_by`` (the members that run; with --prepare-ahead every
+    member planned to run, since the first forecasts start before the last preparation ends)."""
+    from .stochastic import member_number, member_options, object_options
+
+    try:
+        options = object_options(getattr(args, "stochastic", None))
+    except ValueError as error:
+        raise RegionalEnsembleRefusal(str(error)) from None
+    if "member" in options:
+        raise RegionalEnsembleRefusal("ensemble stochastic member identity comes from the member roster")
+    seed = options.pop("seed", getattr(args, "stochastic_seed", 53))
+    for m in members:
+        identity = (m["member"] if m["member"] is not None and not m["provenance"]["lag_hours"]
+                    else member_number(m["run_id"]))
+        m["stochastic"] = member_options(identity, seed=seed, source_members=len({x["member"] for x in sized_by}),
+                                         ensemble_size=len(sized_by), **options)
+
+
+def _group_env(env, rows_file: Path) -> dict[str, str]:
+    return {**env, "WOOF_HEX_MESH_ROWS": os.pathsep.join(filter(None, [str(rows_file),
+                                                                        os.environ.get("WOOF_HEX_MESH_ROWS")]))}
+
+
+def _record_forecasts(value, members, ensemble_args, status, group_env, record: Record, result, prefix: str,
+                      rows_file: Path, levels: int, started: float, sized_by=None, live: bool = False) -> dict[str, Any]:
+    """Each failed member again alone, then every member's forecast, group, card, outcome and live look receipt
+    (``live_frames``, None when no live draw rendered a frame) into the record.  ``sized_by``: the ensemble the
+    stochastic identities are sized by (default ``members``); ``live``: the retry draws live as the first try did."""
+    from .global_ensemble import EnsembleDoorError, history_hours, run_forecasts
+
+    try:
+        failed = [m for m in members if m.get("forecast_returncode") != 0]
+        retry = None
+        if failed and value.get("branch") is None:     # a branched member cannot rerun alone: it needs the control's
+            reasons = {m["run_id"]: _forecast_reason(m) for m in failed}
+            for m in failed:
+                for key in ("forecast_returncode", "forecast_error", "group", "card", "forecast", "live_frames",
+                            "first_look"):
+                    m.pop(key, None)
+            status.note("forecast retry, each member alone: " + ", ".join(m["run_id"] for m in failed))
+            retry = run_forecasts(value, failed, ensemble_args, status, group_env, live=live,
+                                  ensemble=members if sized_by is None else sized_by,
+                                  group_size=1, prefix=f"{prefix}r1-", mesh_kind="point-cull")
+            retry["first_reasons"] = reasons
+    except EnsembleDoorError as error:
+        raise RegionalEnsembleRefusal(str(error)) from None
+    seconds = {row["group"]: row["seconds"] for row in result["groups"] + ((retry or {}).get("groups") or [])
+               if "group" in row}
+    for m in members:
+        member = record.member(m["run_id"])
+        member.update(forecast=m.get("forecast"), group=m.get("group"), card=m.get("card"),
+                      stochastic={key: m["stochastic"].get(key) for key in ("sppt", "skeb", "seed", "member")},
+                      live_frames=m.get("live_frames"))
+        member["stages"]["forecast"] = seconds.get(m.get("group"))
+        if m.get("forecast_started_utc"):     # --prepare-ahead: the member's group's own clock
+            member.setdefault("clock", {}).update(forecast_started_utc=m["forecast_started_utc"],
+                                                  forecast_finished_utc=m["forecast_finished_utc"])
+        if m.get("forecast_returncode") == 0:
+            member["outcome"] = "ran"
+            record.keep(m["run_id"])
+        else:
+            record.lose(m["run_id"], "forecast", _forecast_reason(m)
+                        or f"forecast exited {m.get('forecast_returncode')} with {history_hours(m.get('forecast'))} "
+                        "frames")
+    return {"members_per_group": result["members_per_group"], "cards": result["cards"],
+            "cards_per_member": result["cards_per_member"], "groups": result["groups"], "retry": retry,
+            "mesh_rows": str(rows_file), "levels": levels, "seconds": round(time.monotonic() - started, 1)}
+
+
+def _forecast_reason(member: Mapping[str, Any]) -> str:
+    """Why a member's forecast stopped: the last error line of its own traceback (``<forecast>/member-traceback.log``),
+    else of its group's log, else the shared reader's pick.  THE BREAKAGE THIS PREVENTS (2026-12-07): a member lost to
+    a missing NetCDF bridge was recorded as "# this line repeats; a second clone into it just errors.", a line of the
+    remedy text printed under the error."""
+    from .global_ensemble import _log_reason
+
+    for path in (Path(member["forecast"]) / "member-traceback.log" if member.get("forecast") else None,
+                 member.get("forecast_log")):
+        reason = _last_line(path, _ERROR_LINE, _NOT_A_REASON) if path else ""
+        if reason:
+            return reason
+    return _log_reason(member.get("forecast_log")) or member.get("forecast_error") or ""
+
+
+def _member_brand(args, value) -> list[str]:
+    """``--brand`` for one member's maps: a labelled row's member words (:func:`regional_door.member_brand_argv`), and
+    for a deterministic extra (``rrfs``, ``hrrr``, ``rrfs-l06``, ...) the row's own model words, the region's spacing
+    and its own cycle and lead (``WOOF Hex · Region 3 km · Init HRRR 6 Dec 2026 18Z +6h``).
+
+    THE BREAKAGE THIS PREVENTS (real case 2026-12-07): the rrfs, hrrr and lagged
+    extras read the run brand ``Region 2.5 km · Init 7 Dec 2026 00Z``, so four of the fourteen members named neither
+    their model nor, for the -l06 ones, their cycle.  Only ``--members`` takes this path; a one-member region keeps
+    its brand word for word."""
+    from datetime import datetime
+
+    from .regional_door import member_brand_argv
+
+    brand = member_brand_argv(args, value)
+    if brand or getattr(args, "brand", None) or value.get("parent"):
+        return brand
+    from .init_sources import load_table, resolve_source
+    from .products_door import _source_short_name, default_brand
+
+    try:
+        row = resolve_source(load_table(), value["source"]["id"], coverage="limited_area")
+        cycle = _cycle_parse(value["cycle"]).strftime("%Y-%m-%d_%H:%M:%S")
+        spacing = float(value["fine_dx_m"]) / 1000.0
+    except Exception:  # noqa: BLE001 - the words are a label; the receipt holds the record
+        return []
+    source = _source_short_name(str(row.get("display_name") or "")) or str(row["id"]).upper()
+    text = default_brand(shape="region", spacing_km=spacing, source=source, start=cycle)
+    lead = int(value.get("lead_hours") or 0)
+    return ["--brand", text + (f" +{lead}h" if lead else "")]
+
+
+def _products_grid(planned) -> str:
+    """The grid every member's maps are drawn on: the shared cull's, as the first planned member's cull receipt
+    names it."""
+    first = next(m for m in planned["members"] if m.get("plan"))
+    return json.loads(_receipt_path(Path(first["work_dir"]) / "mesh").read_text(encoding="utf-8"))["cull"]["grid"]
+
+
+def member_products_case(record: Record, grid: str, member: Mapping[str, Any]) -> str:
+    """The case folder of one member's maps (the cull's registered row and the member's start), named by both its live
+    look beside the forecast and its full products pass, so the two write one tree (``RUN/members/<key>/products/
+    <case>``) and the full pass keeps the hours the look made."""
+    from .global_ensemble import member_case
+
+    mesh = record.data["region"]["mesh"]
+    return member_case({"paths": {"grid": grid}, "mesh": {"id": mesh, "runtime_name": mesh}},
+                       {"start_time": member["valid_time"]})
+
+
+def member_products_labels(args, planned, member: Mapping[str, Any]) -> list[str]:
+    """The label words of one member's maps, on its live look and its full pass alike: the door's own labels and the
+    member's brand (:func:`_member_brand`).
+
+    Each member's maps name its own start (``Init REFS m004 6 Dec 2026 18Z +6h``), as the one-member door's do.
+    THE BREAKAGE THIS PREVENTS (real case 2026-12-07): every member's maps, soundings and meteograms read
+    "Region 2.5 km · Init 7 Dec 2026 00Z", lagged members included, so the fourteen members could not be told apart and
+    the 18Z members named the wrong cycle."""
+    from .products_door import label_argv
+
+    plans = {r["key"]: r["plan"] for r in planned["members"] if r.get("plan")}
+    return label_argv(args) + (_member_brand(args, plans[member["key"]]) if member["key"] in plans else [])
+
+
+def _look_words(args, planned, record: Record, member: Mapping[str, Any], grid: str) -> dict[str, Any]:
+    """What a member's live look (global_ensemble.member_looks) draws with in place of the global door's words: the
+    case and labels of the member's full products pass.  Its tree is already the pass's: the look writes to
+    ``<paths.work>/members/<run_id>/products``, which for the group value is ``RUN/members/<key>/products``.
+    THE BREAKAGE THIS PREVENTS: a look drawn with the global words ("Hex forecast, member m001 of 3", the member's
+    start as the forecast flags write it) would title the live hours unlike the rest, and a case the pass does not name
+    would make the pass ignore the receipt and draw every hour again."""
+    return {"look_case": member_products_case(record, grid, member),
+            "look_labels": member_products_labels(args, planned, member)}
+
+
+def _stage_products(args, planned, record: Record, status, env) -> dict[str, Any]:
+    """Every member's maps through the products door, into ``RUN/members/<key>/products``.  A member whose forecast
+    made its hours live (``live_frames`` in the record) hands its receipt to the pass (``--live-frames``), which keeps
+    those hours' maps and draws the rest, the soundings and the whole-run maps."""
+    from argparse import Namespace
+
+    from .forecast_door import history_files, products_command_for_this_install
+    from .global_ensemble import _cli, _log_reason
+
+    record.retry(("products",))
+    todo = [m for m in record.alive() if m.get("forecast") and Path(m["forecast"]).is_dir()]
+    if not todo:
+        return {"skipped": "no member has a forecast"}
+    grid = _products_grid(planned)
+    status.stage("products", step_count=len(todo))
+
+    def one(member):
+        forecast = Path(member["forecast"])
+        out = Path(member["work_dir"]) / "products"
+        request = Namespace(out=forecast, grid=Path(grid), init=Path(member["init"]),
+                            start_time=member["valid_time"])
+        labels = member_products_labels(args, planned, member)
+        command = products_command_for_this_install(request, history_files(forecast), labels)[1:]
+        command[command.index("--out") + 1] = str(out)
+        command += ["--case", member_products_case(record, grid, member)]
+        if member.get("live_frames") and Path(member["live_frames"]).is_file():
+            command += ["--live-frames", str(member["live_frames"])]
+        log = Path(member["work_dir"]) / "logs" / "ensemble-products.log"
+        began = time.monotonic()
+        rc = _cli(command, log, env)
+        return member, rc, round(time.monotonic() - began, 1), log, out
+
+    jobs = max(1, min(len(todo), (os.cpu_count() or 8) // 8))
+    rows, done = {}, 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        for member, rc, seconds, log, out in pool.map(one, todo):
+            done += 1
+            manifests = sorted(out.glob("*/products-manifest.json"))
+            member["products"] = str(manifests[0]) if len(manifests) == 1 else None
+            member["stages"]["products"] = seconds
+            rows[member["key"]] = {"returncode": rc, "seconds": seconds, "log": str(log),
+                                   "manifest": member["products"]}
+            if rc != 0 or member["products"] is None:
+                record.lose(member["key"], "products", _log_reason(log) or f"products exited {rc}")
+            status.step(done, note=f"{member['key']} products exited {rc} in {seconds} s")
+            record.save()
+    return {"jobs": jobs, "members": rows}
+
+
+def _stage_ensemble_products(args, planned, record: Record, status, env) -> dict[str, Any]:
+    """``products --ensemble RUN`` (the ensemble maps and scoring manifest), when this build's products door has it."""
+    from .cli import build_parser
+    from .global_ensemble import _cli, _log_reason, percentile_argv
+
+    top = build_parser("products")
+    sub = next(a for a in top._actions if isinstance(a, argparse._SubParsersAction)).choices["products"]
+    if not any("--ensemble" in action.option_strings for action in sub._actions):
+        return {"skipped": "this build's products door has no --ensemble (the ensemble product stage is not in it)"}
+    run = Path(planned["run"])
+    log = run / "logs" / "ensemble-products.log"
+    began = time.monotonic()
+    set_aside = _set_aside_stale_ensemble_products(run, record)
+    rc = _cli(["products", "--ensemble", str(run), *percentile_argv(args)], log, env)
+    manifests = sorted((run / "ensemble-products").glob("*/ensemble-manifest.json"))
+    record.data["products"]["ensemble_manifest"] = str(manifests[0]) if manifests else None
+    return {"returncode": rc, "log": str(log), "seconds": round(time.monotonic() - began, 1),
+            "reason": _log_reason(log) if rc else None, "set_aside": set_aside}
+
+
+def _set_aside_stale_ensemble_products(run: Path, record: Record) -> str | None:
+    """Move ``RUN/ensemble-products`` to ``RUN/ensemble-products.before-<UTC>`` when a member forecast is newer than
+    its receipt, so the stage draws the ensemble as it now is; the old maps are kept, never deleted.
+
+    THE BREAKAGE THIS PREVENTS (real case, 2026-12-07): after three lost members were prepared and forecast again, the
+    ensemble stage was refused ("already holds this ensemble's maps") and the ensemble maps stayed those of one member."""
+    folder = run / "ensemble-products"
+    receipt = folder / "ensemble-products.json"
+    if not receipt.is_file():
+        return None
+    drawn = receipt.stat().st_mtime
+    newest = max((Path(m["forecast"]).stat().st_mtime for m in record.alive()
+                  if m.get("forecast") and Path(m["forecast"]).is_dir()), default=0.0)
+    if newest <= drawn:
+        return None
+    target = run / f"ensemble-products.before-{datetime.fromtimestamp(drawn, timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    folder.rename(target)
+    return str(target)
+
+
+# ---------------------------------------------------------------------------
+# the door
+# ---------------------------------------------------------------------------
+def selected_stages(args) -> list[str]:
+    stage = getattr(args, "stage", "all")
+    skip = set(getattr(args, "skip", None) or ())
+    if getattr(args, "no_products", False):
+        skip |= {"products", "ensemble-products"}
+    if getattr(args, "recenter_on", None) is None:
+        skip |= {"recentre"}
+    if stage in ("all", None):
+        chosen = [name for name in STAGES if name not in skip]
+        # The ensemble maps are drawn after the members' own (contract 2.4); a run that skips those draws neither.
+        return [name for name in chosen if name != "ensemble-products" or "products" in chosen]
+    if stage not in STAGES:
+        raise RegionalEnsembleRefusal(f"--stage {stage} is not a stage of a regional ensemble ({', '.join(STAGES)})")
+    if stage == "recentre" and getattr(args, "recenter_on", None) is None:
+        # THE BREAKAGE (2026-12-07): `regional --members 1-3 --stage recentre` with no
+        # --recenter-on wrote the run's ensemble.json and then stopped on a TypeError traceback (Path(None)).
+        raise RegionalEnsembleRefusal("--stage recentre recentres the members on an analysis; give --recenter-on "
+                                      "INIT.nc (a hex init on the members' mesh at their start time)")
+    return [stage]
+
+
+def run_regional_ensemble(args: argparse.Namespace) -> int:
+    from .run_status import StatusWriter, utc_now
+
+    if getattr(args, "members", None) is None:
+        given = [flag for flag, on in (("--lagged", args.lagged is not None),
+                                       ("--members-per-card", args.members_per_card not in (None, "auto")),
+                                       ("--cards-per-member", args.cards_per_member not in (None, "auto")),
+                                       ("--init-jobs", args.init_jobs not in (None, "auto")),
+                                       ("--stochastic, --sppt or --skeb", args.stochastic is not None
+                                        or args.sppt is not None or args.skeb is not None),
+                                       ("--stochastic-seed", args.stochastic_seed != 53),
+                                       ("--prepare-ahead", getattr(args, "prepare_ahead", False))) if on]
+        raise RegionalEnsembleRefusal(
+            f"{', '.join(given)} shape an ensemble and apply with --members SPEC; one member's stochastic physics is "
+            "given to its forecast (--forecast-arg=--sppt)")
+    planned = plan_members(args)
+    run = Path(planned["run"])
+    if args.stage == "plan":
+        print(json.dumps({**planned, "members": [{k: v for k, v in m.items() if k != "plan"}
+                                                 for m in planned["members"]]}, indent=2, default=str))
+        return 0
+    stages = selected_stages(args)
+    run.mkdir(parents=True, exist_ok=True)
+    record = Record(run, planned, args)
+    for request in planned["members"]:
+        if request.get("refused"):
+            record.lose(request["key"], "plan", request["refused"])
+    invocation = {"argv": ["regional", *namespace_argv(args, regional_parser(), frozenset({"help", "handler",
+                                                                                           "command"}))],
+                  "stages": stages, "started_utc": utc_now(), "outcome": "running", "stages_run": {}}
+    record.receipt["invocations"].append(invocation)
+    record.save()
+    status = StatusWriter(run, "regional-ensemble", stages=tuple(stages), row=planned["start_row"])
+    if status.log_path is not None:
+        print(f"log: {status.log_path}", flush=True)
+    if planned.get("physics_note"):
+        status.note(planned["physics_note"])
+        print(f"woof hex: {planned['physics_note']}", file=sys.stderr, flush=True)
+    env: dict[str, str] = {}
+    started = time.monotonic()
+    try:
+        prep = [name for name in stages if name in PREP_STAGES]
+        ahead = prepare_ahead(args, stages)
+        # The members' maps are drawn while their forecasts run when this invocation draws them at all, as the
+        # global ensemble door and the one-member regional door do.
+        live = "products" in stages
+        for name in stages:
+            if name in PREP_STAGES and name != prep[0]:
+                continue        # the prep stages run together, in one door process per member
+            if name == "forecast" and ahead:
+                continue        # --prepare-ahead: run beside the preparation
+            began = time.monotonic()
+            if name == "mesh":
+                result = _stage_mesh(args, planned, record, status)
+            elif name in PREP_STAGES and ahead:
+                result, forecast = _stage_prep_ahead(args, planned, record, prep, status, env, live=live)
+                record.data["stages"]["forecast"] = forecast["seconds"]
+                invocation["stages_run"]["forecast"] = forecast
+                name = "+".join(prep)
+            elif name in PREP_STAGES:
+                result = _stage_prep(args, planned, record, prep, status, env)
+                name = "+".join(prep)
+            elif name == "recentre":
+                result = _stage_recentre(args, record, status, env)
+            elif name == "forecast":
+                result = _stage_forecast(args, planned, record, status, env, live=live)
+            elif name == "products":
+                result = _stage_products(args, planned, record, status, env)
+            else:
+                result = _stage_ensemble_products(args, planned, record, status, env)
+            wall = round(time.monotonic() - began, 1)
+            if result.get("prepared_ahead"):
+                # The preparation's own wall (its last member's end), and the wall of preparation and forecasts
+                # together, the number --prepare-ahead shortens.
+                record.data["stages"][name] = result["seconds"]
+                record.data["stages"]["prepare_ahead"] = wall
+                invocation["stages_run"][name] = {**result, "wall_with_forecasts": wall}
+            else:
+                record.data["stages"][name] = wall
+                invocation["stages_run"][name] = {**result, "seconds": wall}
+            if not record.alive():
+                raise RegionalEnsembleRefusal(
+                    f"every member of --members '{args.members}' is missing after the {name} stage: "
+                    + "; ".join(f"{m['key']} ({m['stage']}): {m['reason']}" for m in record.data["missing"][:6]))
+            record.save()
+        alive = [m["key"] for m in record.alive()]
+        lost = [f"{m['key']} ({m['stage']})" for m in record.data["missing"]]
+        invocation["outcome"] = "done"
+        line = (f"{len(alive)} of {len(record.data['members'])} members: {', '.join(stages)}"
+                + (f"; missing {', '.join(lost)} (reasons in {record.path})" if lost else ""))
+        status.done(line)
+        print(f"woof hex regional: {line}", flush=True)
+        return 0
+    except MpasPortError as error:
+        invocation.update(outcome="refused", refused=str(error))
+        status.refused(str(error))
+        raise
+    except BaseException as error:
+        invocation.update(outcome="failed", error=f"{type(error).__name__}: {error}")
+        status.failed(f"{type(error).__name__}: {error}")
+        raise
+    finally:
+        invocation.update(seconds=round(time.monotonic() - started, 1), finished_utc=utc_now())
+        record.save()
+
+
+__all__ = ["RegionalEnsembleRefusal", "SCHEMA", "STAGES", "ensemble_requested", "link_member_mesh",
+           "member_requests", "namespace_argv", "plan_members", "run_regional_ensemble"]

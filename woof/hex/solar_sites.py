@@ -110,18 +110,17 @@ def refuse_unwired(host, mode: str) -> None:
 
 
 def mpas_route_refusal(keys) -> str | None:
-    """The refusal of a solar key on the MPAS suite route, or None."""
+    """The refusal of a solar key in an MPAS suite-route namelist, or None."""
     from woof.explain import layered
 
     named = sorted({str(key).strip() for key in keys} & set(SOLAR_KEYS))
     if not named:
         return None
     return layered(
-        f"{', '.join(named)} on the MPAS suite route (--physics-backend "
-        "mpasphys): the solar sites and solar history read the WRF-like "
-        "core's PhysicsDriver fields, which this route does not run.\n"
-        "  remedy: run WOOF's physics (drop --physics-backend mpasphys) with "
-        "--physics swint_opt=1 and RTE+RRTMGP or RRTMG shortwave",
+        f"{', '.join(named)} in an MPAS namelist: the MPAS Registry has no "
+        "such option, so nothing would read it.\n"
+        "  remedy: name it on the command line, --physics "
+        f"{named[0]}=... (woof.hex.mpasdiag.solar_sites_v842)",
         "MPAS-A v8.4.2's Registry has no PV or per-site output.")
 
 

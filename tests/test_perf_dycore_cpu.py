@@ -28,6 +28,7 @@ class _LaunchState:
     def __init__(self, has_msf=True, *, column_thb=False, h_diabatic=None):
         self.p = np.empty((3, 2, 4), dtype=np.float32)
         self.thb = np.empty(3 if column_thb else (3, 2, 4), dtype=np.float32)
+        self.mup = np.empty((2, 4), dtype=np.float32)    # the held mass relaxation sizes its slot from it
         self.has_msf = has_msf
         self.h_diabatic = h_diabatic
         self._values, self._scratch = {}, {}
@@ -160,7 +161,8 @@ def test_acoustic_noop_and_level_guards_precede_device_work(monkeypatch):
     oversized = SimpleNamespace(
         nz=acoustic.MAX_ACOUSTIC_LEVELS + 1, ny=1, nx=1, epssm=0.5,
         top_lid=False)
-    with pytest.raises(ValueError, match=r"nz=257 exceeds"):
+    with pytest.raises(ValueError,
+                       match=rf"nz={acoustic.MAX_ACOUSTIC_LEVELS + 1} exceeds"):
         acoustic.prepare_acoustic_coefficients(NoWorkState(), oversized, 1.0)
 
     monkeypatch.setattr(
@@ -231,8 +233,10 @@ def test_prepared_acoustic_substep_reuses_launch_containers(monkeypatch):
     assert uv_args[0][-6] == np.float32(0.0)
     assert uv_args[1][-6] == np.float32(cfg.smdiv)
     assert uv_args[1] is uv_args[2]
+    # lbc_relax_mu: the nested cfg holds the mass relaxation (mu_relax_mode 1),
+    # which the fork's mass kernels read through one scratch slot.
     assert set(state._scratch) == {
-        "acoustic_mu_pp_old", "acoustic_th_pp_old",
+        "acoustic_mu_pp_old", "acoustic_th_pp_old", "lbc_relax_mu",
     }
 
 
@@ -334,7 +338,11 @@ def test_add_rhs_ph_hadv_uses_supplied_face_masses_numerically(monkeypatch):
     state.php[1, 0] = [0.0, 2.0, 5.0]
     mux = np.array([[1.0, 2.0, 4.0, 1.0]], dtype=np.float32)
     muy = np.ones((2, 3), dtype=np.float32)
+    # The supplied-face-mass kernel is the legacy order-2 path (an omitted
+    # h_sca_adv_order, which keeps the thin-domain admission); an explicit
+    # order 2 runs the open stencil since 2582c065c9 and needs nx, ny >= 3.
     cfg = SimpleNamespace(dx=1.0, dy=1.0, h_sca_adv_order=2,
+                          _legacy_h_sca=True,
                           open_x=False, open_y=False, specified=False)
 
     def fake_get_kernel(module, function):
@@ -374,7 +382,9 @@ def test_invalid_geopotential_order_applies_vertical_terms_before_raise(
         rotational=False,
         total_theta=lambda: np.zeros((2, 1, 1), dtype=np.float32),
     )
-    cfg = run_config_fake(dx=1.0, dy=1.0, h_sca_adv_order=3,
+    # Order 3 was the invalid probe until 2582c065c9 carried orders 0, 3, 4
+    # and 6 through the forecast path; 7 is an order WRF does not have.
+    cfg = run_config_fake(dx=1.0, dy=1.0, h_sca_adv_order=7,
                           open_x=False, open_y=False, specified=False)
     for name in ("launch_flux_div_scalar", "launch_flux_div_u",
                  "launch_flux_div_v", "launch_flux_div_w",
@@ -386,7 +396,7 @@ def test_invalid_geopotential_order_applies_vertical_terms_before_raise(
 
     monkeypatch.setattr(dycore, "_launch_slow_geopotential_vertical",
                         vertical_only)
-    with pytest.raises(ValueError, match=r"must be 2 or 5"):
+    with pytest.raises(ValueError, match=r"must be 0, 2, 3, 4, 5 or 6, got 7"):
         dycore._add_slow_tendencies(
             state, cfg, np.empty(0), np.empty(0), np.empty(0))
     assert state.rph_t[1, 0, 0] == np.float32(7.25)

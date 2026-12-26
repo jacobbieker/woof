@@ -336,7 +336,9 @@ directory remains protected from output mixing.
 `woof go CONFIG.toml --prepared-root PREPARED_ROOT --restart CHECKPOINT`
 reaches the same runners without fetching or preparing again; add
 `--wps-namelist` for a single-domain bundle and `--dry-run` to review the
-plan first. Ordinary `woof run --restart` and `woof resume` keep their own
+plan first. A checkpoint `woof go` wrote needs neither: `woof go
+CONFIG.toml --restart CHECKPOINT` with the configuration the run was
+launched with finds its bundle and WPS namelist (PREPARED-RESTART.md). Ordinary `woof run --restart` and `woof resume` keep their own
 direct-run checkpoint path.
 
 ### Output contract
@@ -380,12 +382,21 @@ fetches no forcing data.
   the matplotlib workaround by name. `auto` refuses when the renderer is
   unusable rather than degrading to matplotlib weather fields.
 - `--source-label TEXT` -- set this when rendering frames this model did
-  not produce, so the sheet does not claim them.
+  not produce, so the sheet does not claim them. Without it, a frame
+  that carries `GPUWM_MODEL_LABEL` (and `WOOF_MODEL_VERSION`) is
+  labelled with them, and any other frame of this engine with `WOOF`
+  and the version that ran. `woof sim` writes the attributes into
+  every history frame when they are set in its environment (the label
+  at most 32 printable characters, neither holding `|`, no version
+  without a label); `woof hex
+  add-nest` sets them, so a nest's maps name the hex run that drove it.
 - `--streamlines` / `--barbs` -- how the wind is drawn on every product
   that carries a wind layer. Without either flag the engine keeps its
   automatic choice (streamlines on curvilinear and projected grids,
   barbs on plain lat/lon); `RUSTWX_WIND_STREAMLINES` still works and
-  these two outrank it.
+  these two outrank it. A barb is drawn only where its whole glyph lies
+  over the wind data, so on a region whose wind stops inside the frame
+  no shaft or feather crosses the unshaded ground past its rim.
 
 ### Your own variables
 

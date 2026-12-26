@@ -1078,15 +1078,31 @@ class Exporter:
 def write_spec(state_dir: Path, options: ExportOptions,
                sources: Sequence[Path], *,
                intervals: Mapping[int, int] | None = None,
-               written_by: str = "woof go") -> Path:
+               written_by: str = "woof go",
+               run_config: Mapping[str, Any] | None = None) -> Path:
+    """``run_config`` (woof.io.run_config.collect) is the run's resolved
+    configuration; the export records it in the store it writes."""
     path = Path(state_dir) / SPEC_NAME
     _write_json(path, {
         "schema": SPEC_SCHEMA, "options": options.to_mapping(),
         "sources": [str(Path(s)) for s in sources],
         "intervals": {str(k): int(v) for k, v in (intervals or {}).items()},
         "written_by": written_by, "written_utc": _utc(),
+        **({"run_config": dict(run_config)} if run_config else {}),
     })
     return path
+
+
+def _activate_spec_run_config(paths: Iterable[str | Path]) -> None:
+    """The run's own configuration, when its export spec carries one, is
+    what the store records (else the export command's own)."""
+    for raw in paths:
+        spec = _spec_for(Path(raw)) if Path(raw).exists() else None
+        data = _read_json(spec) if spec is not None else None
+        if data and data.get("run_config"):
+            from woof.io import run_config
+            run_config.activate(data["run_config"])
+            return
 
 
 def read_spec(path: Path) -> tuple[ExportOptions, list[Path], dict[int, int]]:
@@ -1344,6 +1360,7 @@ def main(args) -> int:
     except IcechunkExportRefused as error:
         print(f"woof icechunk-export: refused: {error}", file=sys.stderr)
         return 2
+    _activate_spec_run_config(args.paths)
     if args.follow and hasattr(os, "nice"):
         try:
             os.nice(EXPORTER_NICE)
@@ -1381,7 +1398,11 @@ def _module_main(argv: Sequence[str] | None = None) -> int:
         prog="python -m woof.icechunk_export",
         description="the exporter woof go starts; see woof icechunk-export")
     add_arguments(parser)
-    return main(parser.parse_args(argv))
+    args = parser.parse_args(argv)
+    from woof.io import run_config
+    run_config.activate_lazy(lambda: run_config.collect(args, engine="woof icechunk-export",
+                                                         command="icechunk-export"))
+    return main(args)
 
 
 __all__ = [

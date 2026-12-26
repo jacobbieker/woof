@@ -560,21 +560,46 @@ def test_no_module_in_this_package_publishes_a_name_it_does_not_have():
     one module and walking the package is what makes the next one
     impossible to leave behind.  A module that cannot be imported at all
     here (an optional dependency) is skipped: it cannot be star-imported
-    in this environment either.
+    in this environment either.  The command-line scripts the package
+    carries (tools.import_sweep.SCRIPT_MODULES) read sys.argv as they are
+    imported, so importing one is running it on pytest's arguments.
     """
 
     import importlib
     import pkgutil
 
     import woof
+    from tools.import_sweep import SCRIPT_MODULES
+
+    def _optional_dependency_missing(error):
+        # A lazily exported name whose module needs an optional extra
+        # (woof.ad.torch's EngineModel needs PyTorch) cannot be star-
+        # imported here either.  The chain must end at a missing module
+        # outside woof: a lazy pointer at a woof module that does not
+        # exist is a name the package does not have, and stays broken.
+        seen = error
+        while seen is not None:
+            if isinstance(seen, ModuleNotFoundError) and seen.name:
+                return seen.name.split(".")[0] != "woof"
+            seen = seen.__cause__ or seen.__context__
+        return False
 
     broken = []
     for info in pkgutil.walk_packages(woof.__path__, prefix="woof."):
+        if info.name in SCRIPT_MODULES:
+            continue
         try:
             module = importlib.import_module(info.name)
-        except Exception:      # optional deps (cupy, wrf-rust) may be absent
-            continue
+        except ImportError as error:
+            if _optional_dependency_missing(error):
+                continue
+            raise
         for name in getattr(module, "__all__", ()) or ():
-            if not hasattr(module, name):
+            try:
+                getattr(module, name)
+            except AttributeError:
                 broken.append(f"{info.name}.{name}")
+            except ImportError as error:
+                if not _optional_dependency_missing(error):
+                    broken.append(f"{info.name}.{name}: {error}")
     assert broken == []

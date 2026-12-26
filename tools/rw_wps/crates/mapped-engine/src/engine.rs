@@ -63,7 +63,7 @@ pub const USAGE: &str = "usage: gpuwm_mapped_engine {decode|compose|inspect} \
 /// The port is arriving in stages, so "which paths does the engine
 /// decode?" is a question about the binary in hand, not about the
 /// release notes.  gpuwm routes a bare run on the answer, and its
-/// `ENGINE_CAPABILITIES` table is checked against this output, so a
+/// `ENGINE_CAPABILITIES` table is checked against this output — so a
 /// build that gains `compose` is picked up by the route the moment it
 /// says so here, and a table that drifts from the binary fails a test
 /// instead of misrouting a user.
@@ -250,7 +250,7 @@ pub fn read_input_list(path: &str) -> Result<Vec<String>> {
         // Verbatim, exactly as Python's `read_input_list` takes it: a line
         // is skipped when it is whitespace-only, and otherwise used AS
         // WRITTEN.  Trimming the surviving lines would be a divergence, not
-        // a courtesy: the path is caller data, and the two engines must
+        // a courtesy — the path is caller data, and the two engines must
         // open the same bytes.  (Both refuse identically on a list written
         // with a UTF-8 BOM, because both keep the BOM on the first line.)
         if line.trim().is_empty() {
@@ -341,7 +341,7 @@ pub fn verify_input_manifest(
 /// `mapped_composition._verify_manifest`, as far as the engine can see it.
 ///
 /// The composition manifest is a DIFFERENT document from the decode
-/// manifest above: schema `gpuwm-mapped-composition-inputs-v1`, with the
+/// manifest above — schema `gpuwm-mapped-composition-inputs-v1`, with the
 /// mapping and the composition both sealed, the primary inventory in
 /// `primary_files`, and one row (or one list of rows) per declared
 /// supplement, provenance and decoder role.  `_compose_through_engine`
@@ -352,7 +352,7 @@ pub fn verify_input_manifest(
 /// checked: the manifest's own digest, the two contract digests against
 /// the bytes this run loaded, and every named file's size and sha256
 /// against the bytes this run is about to read.  The `path` strings are
-/// deliberately not compared: they are written RELATIVE to the manifest
+/// deliberately not compared — they are written RELATIVE to the manifest
 /// directory, and resolving them for comparison would canonicalize on
 /// Windows and prepend the `\\?\` verbatim prefix this engine never
 /// applies.  Python owns the path-equality half of the check and runs it
@@ -1978,11 +1978,13 @@ fn carve(collection: &mut DecodedCollection, key: &crate::assemble::TimeKey) -> 
 ///     earns assembly's "no GRIB messages match the mapping selectors"
 ///     rather than the GRIB2 arm's producer-identity diagnosis (which
 ///     reads section-1 octets edition 1 does not carry);
-///   * there is no grid DECLARATION cross-check.  A GRIB1 mapping declares
-///     `embedded_grid`; the lambert declaration path is GRIB2-only.
+///   * a regular GRIB1 mapping has no grid DECLARATION cross-check (it
+///     declares `embedded_grid`); a `lambert_conformal` one is checked
+///     against each object's grid description (type 3) and takes the
+///     declared projected axes, as the GRIB2 arm does.
 ///
-/// Objects are decoded one at a time, in input-list order (the messages
-/// inside one object are what the work is parallel over) so record
+/// Objects are decoded one at a time, in input-list order — the messages
+/// inside one object are what the work is parallel over — so record
 /// provenance (`<path>:<index>`) and the first refusal are the serial
 /// engine's by construction.
 fn decode_grib1_collection(
@@ -1991,6 +1993,9 @@ fn decode_grib1_collection(
     progress: &mut dyn FnMut(Value),
 ) -> Result<DecodedCollection> {
     let mut records: Vec<GribRecord> = Vec::new();
+    // A Lambert declaration (NARR, AWIPS grid 221) is checked against each
+    // object's GRIB1 grid description; a regular mapping declares none.
+    let declaration = mapping.grid_declaration()?;
     for source in files {
         let raw = std::fs::read(source)
             .map_err(|error| missing_input(format!("cannot read {source}: {error}")))?;
@@ -1998,7 +2003,8 @@ fn decode_grib1_collection(
         // object is what the caller hashed, the decompressed twin is what
         // the parser reads, and provenance stays bound to the supplied path.
         let payload = crate::codec::decoded_payload(raw, source)?;
-        let (messages, decoded) = crate::grib1::grib1_records(&payload, source)?;
+        let (messages, decoded) =
+            crate::grib1::grib1_records_on(&payload, source, &declaration)?;
         progress(json!({
             "event": "inventory",
             "source": source,
@@ -2018,7 +2024,7 @@ fn decode_grib1_collection(
 /// split is what keeps the progress stream identical under threads.
 enum FileOutcome {
     /// Failed at read, codec staging, envelope hygiene, parse or
-    /// selection, before anything was announced for this object.
+    /// selection — before anything was announced for this object.
     Unopened(Refusal),
     /// Inventoried.  The records either decoded or refused.
     Inventoried {
@@ -2149,6 +2155,9 @@ pub fn run_decode(invocation: &Invocation, progress: &mut dyn FnMut(Value)) -> R
     ) {
         verify_input_manifest(manifest, expected, &mapping, &files, &digests)?;
     }
+    // A mapping that cannot materialize alone is refused before the
+    // inventory asks for host memory (see `frames::refuse_composition_bound`).
+    crate::frames::refuse_composition_bound(&mapping)?;
     let mut stream = DecodeStream::open_within(
         &mapping,
         &files,
@@ -2511,7 +2520,7 @@ mod tests {
     fn packaged_mapping(name: &str, edit: impl FnOnce(&mut Value)) -> Mapping {
         let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(4).unwrap();
         let mut document: Value = serde_json::from_slice(
-            &std::fs::read(repository.join("gpuwm").join("authorities").join(name)).unwrap(),
+            &std::fs::read(repository.join("woof").join("authorities").join(name)).unwrap(),
         )
         .unwrap();
         edit(&mut document);

@@ -560,6 +560,8 @@ struct Mesh {
     bdy_mask_cell: Vec<i32>,
     bdy_mask_edge: Vec<i32>,
     bdy_mask_vertex: Vec<i32>,
+    cells_f32_cache: std::sync::OnceLock<Vec<[f32; 3]>>,
+    is_regional_cache: std::sync::OnceLock<bool>,
 }
 
 /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_static.F:110-1422 at 1d6e370e (whole module driver boundary).
@@ -929,6 +931,8 @@ impl Mesh {
             bdy_mask_cell,
             bdy_mask_edge,
             bdy_mask_vertex,
+            cells_f32_cache: std::sync::OnceLock::new(),
+            is_regional_cache: std::sync::OnceLock::new(),
         };
         mesh.validate()?;
         Ok(mesh)
@@ -1020,7 +1024,17 @@ impl Mesh {
     /// True when this mesh carries a regional boundary zone.
     /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_static.F:110-1422 at 1d6e370e (whole module driver boundary).
     fn is_regional(&self) -> bool {
-        self.bdy_mask_cell.iter().any(|&v| v != 0)
+        *self
+            .is_regional_cache
+            .get_or_init(|| self.bdy_mask_cell.iter().any(|&v| v != 0))
+    }
+
+    fn cells_f32(&self) -> &[[f32; 3]] {
+        self.cells_f32_cache.get_or_init(|| {
+            (0..self.n_cells)
+                .map(|c| [self.x_cell[c] as f32, self.y_cell[c] as f32, self.z_cell[c] as f32])
+                .collect()
+        })
     }
 
     /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_static.F:110-1422 at 1d6e370e (whole module driver boundary).
@@ -1363,7 +1377,7 @@ struct GlobalWalk<'a> {
     /// Per row: cos(lat), radius * sin(lat) (f32).
     cos_lat: Vec<f32>,
     rsin_lat: Vec<f32>,
-    cells: Vec<[f32; 3]>,
+    cells: &'a [[f32; 3]],
 }
 
 impl<'a> GlobalWalk<'a> {
@@ -1386,9 +1400,7 @@ impl<'a> GlobalWalk<'a> {
             cos_lat.push(lat.cos());
             rsin_lat.push(radius * lat.sin());
         }
-        let cells = (0..mesh.n_cells)
-            .map(|c| [mesh.x_cell[c] as f32, mesh.y_cell[c] as f32, mesh.z_cell[c] as f32])
-            .collect();
+        let cells = mesh.cells_f32();
         Self { mesh, tree, max_distance2, factor, nx, rcos_lon, rsin_lon, cos_lat, rsin_lat, cells }
     }
 
@@ -1819,6 +1831,12 @@ fn plane_raw_at(ds: &GeogDataset, plane: &[i64], i: usize, j: usize) -> i64 {
     plane[(j + b) * nx + (i + b)]
 }
 
+enum CategoricalField {
+    LandUse,
+    Soil,
+    Texture,
+}
+
 /// MPAS: mpas_init_atm_static.F:1899-2119,2126-2182 (category criteria,
 /// accumulation, landuse/soil-category/Noah-MP texture entry points).
 /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_static.F:110-1422 at 1d6e370e (whole module driver boundary).
@@ -1826,7 +1844,7 @@ fn categorical_fractions(
     ctx: &GeogContext<'_>,
     path: &Path,
     factor: usize,
-    soil: bool,
+    field: CategoricalField,
 ) -> MpasResult<(Vec<i32>, Vec<f32>, i64, i64, GeogDataset)> {
     let mesh = ctx.mesh;
     let ds = GeogDataset::open(path)?;
@@ -1893,6 +1911,33 @@ fn categorical_fractions(
         Ok(())
     })?;
 
+    if matches!(field, CategoricalField::LandUse) {
+        let has_no_votes = |c: usize| {
+            counts[c * ncat..(c + 1) * ncat]
+                .iter()
+                .all(|count| count.load(Ordering::Relaxed) == 0)
+        };
+        let empty: Vec<_> = (0..mesh.n_cells).filter(|&c| has_no_votes(c)).collect();
+        // A mesh finer than the land-use raster can have cells that received
+        // no votes. Seed their histograms with one vote from the nearest pixel.
+        for (k, hits) in ds.centre_pixels(&mesh.lat_cell, &mesh.lon_cell, &empty) {
+            let plane = ds.read_plane(&ds.tiles[k], 0)?;
+            for (c, i, j) in hits {
+                let raw = plane_raw_at(&ds, &plane, i, j);
+                if (cmin..=cmax).contains(&raw) {
+                    counts[c * ncat + (raw - cmin) as usize].store(1, Ordering::Relaxed);
+                }
+            }
+        }
+        if let Some(&c) = empty.iter().find(|&&c| has_no_votes(c)) {
+            return Err(MpasError::Refusal(format!(
+                "{}: cell {} has no land-use votes and no valid nearest raster pixel",
+                path.display(),
+                c + 1,
+            )));
+        }
+    }
+
     let mut out =
         checked_vec_filled::<i32>(mesh.n_cells, cmin as i32, "categorical", "category field")?;
     let mut fractions=vec![0.;mesh.n_cells*ncat];
@@ -1900,7 +1945,11 @@ fn categorical_fractions(
         let row = &counts[c * ncat..(c + 1) * ncat];
         let row: Vec<i32> = row.iter().map(|v| v.load(Ordering::Relaxed)).collect();
         // Fork soil_sum is REAL; lu_sum is INTEGER. Keep both accumulation orders.
-        let total=if soil {row.iter().fold(0f32,|a,&b|a+b as f32)} else {row.iter().fold(0i32,|a,&b|a.wrapping_add(b)) as f32};
+        let total = if matches!(field, CategoricalField::Soil) {
+            row.iter().fold(0f32, |a, &b| a + b as f32)
+        } else {
+            row.iter().fold(0i32, |a, &b| a.wrapping_add(b)) as f32
+        };
         for (i,&count) in row.iter().enumerate(){fractions[c*ncat+i]=count as f32/total;}
         let best = crate::static_native::dominant_category(&row);
         // MPAS: mpas_init_atm_static.F:1842,1918,2163: MAXLOC returns
@@ -1912,8 +1961,14 @@ fn categorical_fractions(
 
 /// RRFSx/MPAS-Model mpas_init_atm_static.F:2288-2351 at 1d6e370e.
 /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_static.F:110-1422 at 1d6e370e (whole module driver boundary).
-fn categorical(ctx:&GeogContext<'_>,path:&Path,factor:usize)->MpasResult<(Vec<i32>,i64,i64,GeogDataset)> {
-    let(a,_,b,c,d)=categorical_fractions(ctx,path,factor,false)?;Ok((a,b,c,d))
+fn categorical(
+    ctx: &GeogContext<'_>,
+    path: &Path,
+    factor: usize,
+) -> MpasResult<(Vec<i32>, i64, i64, GeogDataset)> {
+    let (categories, _, min, max, dataset) =
+        categorical_fractions(ctx, path, factor, CategoricalField::Texture)?;
+    Ok((categories, min, max, dataset))
 }
 
 // Kept in the receipt ABI. MPAS uses field-specific fixed fills and never
@@ -2322,7 +2377,9 @@ fn categorical_factors(_mesh: &Mesh, cfg: &StaticBuildConfig) -> MpasResult<Cate
 /// The resident, per-worker and cache terms the admission gate plans against.
 /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_static.F:110-1422 at 1d6e370e (whole module driver boundary).
 fn build_footprint(mesh: &Mesh, cfg: &StaticBuildConfig) -> MpasResult<(u64, u64, u64, u64)> {
+    let cells_f32_bytes = if mesh.is_regional() { 0 } else { mesh.n_cells * 12 };
     let resident = ((mesh.n_cells * (12 + 8 + 4) * 8)
+        + cells_f32_bytes
         + (mesh.n_cells * mesh.max_edges * 4 * 4)
         + (mesh.n_edges * 2 * FIFTEEN * 4)
         + (mesh.n_edges * 32)
@@ -3272,7 +3329,12 @@ pub fn build_static_reporting(
     let mut ivgtyp = Vec::new();
     let mut landuse_ds_opt = None;
     time_field("landuse", &cfg.geog.landuse, cat_factors.landuse, &mut || {
-        let (v, frac, _, _, ds) = categorical_fractions(&ctx, &cfg.geog.landuse, cat_factors.landuse,false)?;
+        let (v, frac, _, _, ds) = categorical_fractions(
+            &ctx,
+            &cfg.geog.landuse,
+            cat_factors.landuse,
+            CategoricalField::LandUse,
+        )?;
         landusef=frac;
         ivgtyp = v;
         let pb = ds.plane_bytes();
@@ -3285,7 +3347,12 @@ pub fn build_static_reporting(
     let mut iswater_soil = 14;
     let mut isltyp = Vec::new();
     time_field("soilcat_top", &cfg.geog.soilcat, cat_factors.soilcat, &mut || {
-        let (v, frac, _, _, ds) = categorical_fractions(&ctx, &cfg.geog.soilcat, cat_factors.soilcat,true)?;
+        let (v, frac, _, _, ds) = categorical_fractions(
+            &ctx,
+            &cfg.geog.soilcat,
+            cat_factors.soilcat,
+            CategoricalField::Soil,
+        )?;
         soilf=frac;
         isltyp = v;
         iswater_soil = ds.index.isoilwater.unwrap_or(14) as i32;
@@ -3707,7 +3774,9 @@ pub fn build_terrain_reporting(
     progress(&format!("GRID\t{}\t{}\t{}\t{}", mesh.n_cells, mesh.n_edges, mesh.n_vertices, mesh.sphere_radius));
     let footprint = dataset_footprint(&cfg.geog.terrain, cfg.supersample, 1)?;
     // The same conservative mesh/operator resident term used by a full static.
+    let cells_f32_bytes = if mesh.is_regional() { 0 } else { mesh.n_cells * 12 };
     let resident = ((mesh.n_cells * (12 + 8 + 4) * 8)
+        + cells_f32_bytes
         + (mesh.n_cells * mesh.max_edges * 4 * 4)
         + (mesh.n_edges * 2 * FIFTEEN * 4)
         + (mesh.n_edges * 32)

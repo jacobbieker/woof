@@ -4864,11 +4864,47 @@ def _conversion_source():
     return _CONVERSIONS.replace("ARRAY_ALIASES",aliases).replace("CONSTANT_DECLARATIONS",constants)
 
 
+#: The Thompson t_Efrw/t_Efsw second index, module_mp_thompson.F:1994, 2183: int(mvd_c*1.D6), no upper clamp.
+_MVD_INDEX = "((int)(tc_mul(mvd_c[0+tc_sub(k,(kts))*(1)],1.e6f)))"
+
+
 #: Correct mode (CORRECTIONS_V842): exact text, corrected text, expected count.  WB3:
-#: mpas_atmphys_driver_microphysics.F:614-617 divides the dry rho_p by (1+qv) a second time.
+#: mpas_atmphys_driver_microphysics.F:614-617 divides the dry rho_p by (1+qv) a second time.  OB1:
+#: module_mp_thompson.F:1994, 2183 read t_Efrw/t_Efsw(idx, int(mvd_c*1e6)) with no upper clamp, past the 100-wide
+#: table once mvd_c >= 101 um; correct mode clamps the index at the table edge as idx is clamped.
+# Credit exactly the cloud flux used by the bottom tendency. Cloud fallout
+# takes one full dt. Only lane zero books the bottom-face flux in warp mode.
+# Apply these after phase splitting so native source checks still cover the loop.
+def _cloud_arguments(count):
+    # CLOUDNCV accumulates all microphysics substeps without changing rain,
+    # the snow ratio, land forcing, or any prognostic field.
+    return (("struct ThompsonColumn {", "struct ThompsonColumn { float* cloudncv;", 1),
+            ("int nz,int columns,float dt,int has_reqc",
+             "float* settled,int nz,int columns,float dt,int has_reqc", count),
+            ("m.nt_c=ntc[col];", "m.cloudncv=settled+col;m.nt_c=ntc[col];", count))
+
+
+_CLOUD_WARP = _cloud_arguments(10) + (
+    ("int ksed1,float dt,float qmin) {", "int ksed1,float dt,float qmin,float* cloudncv) {", 1),
+    ("ksed1[4],dt,r1);", "ksed1[4],dt,r1,cloudncv);", 1),
+    ("qcten[j]=tc_add(qcten[j],tc_mul(tc_mul((tc_sub(uc,sc[i]))",
+     "if(j==0) *cloudncv=tc_add(*cloudncv,tc_mul(sc[i],dt));\n            "
+     "qcten[j]=tc_add(qcten[j],tc_mul(tc_mul((tc_sub(uc,sc[i]))", 1),
+)
 CORRECT_MODE_SOURCE = {
+    "WB1": _cloud_arguments(1) + (("// MPAS module_mp_thompson.F:3456",
+             "if(ksed1[4]>=kts) *cloudncv=tc_add(*cloudncv,tc_mul(sed_c[0],dt));\n"
+             "// MPAS module_mp_thompson.F:3456", 1),),
     "WB3": (('float rho_a=tc_div(rho[idx],(tc_add(1.0f,qv[idx])));', 'float rho_a=rho[idx];', 1),),
+    "OB1": tuple((f'{head}{table}[0+tc_sub(idx,(1))*(1)+tc_sub({_MVD_INDEX},(1))*tc_mul(1,((100)-(1)+1))];',
+                  f'{head}{table}[0+tc_sub(idx,(1))*(1)+tc_sub(tc_min(100,{_MVD_INDEX}),(1))*tc_mul(1,((100)-(1)+1))];', 1)
+                 for head, table in (("ef_rw = ", "t_efrw"), ("ef_sw = ", "t_efsw"))),
 }
+#: Exact mode (OB1 not applied): the upstream read stays and each overrun is counted in ``tc_oob_efr``
+#: (module global); launch_driver refuses a nonzero count through deferred_checks_v842.
+OOB_EFR_DECLARATION = "__device__ unsigned int tc_oob_efr[1];\n"
+OOB_EFR_GUARD = tuple((f'{head}{table}[', f'if({_MVD_INDEX}>100)atomicAdd(tc_oob_efr,1u);\n{head}{table}[', 1)
+                      for head, table in (("ef_rw = ", "t_efrw"), ("ef_sw = ", "t_efsw")))
 
 
 #: Column workspace (memory lane, 2026-10-14). The driver sizes CUDA local memory
@@ -5262,8 +5298,8 @@ def cuda_source(*, device_math_source: str, max_levels: int = MAX_LEVELS, correc
     """
     if not device_math_source.strip():
         raise ValueError("shared MPAS device maths source is required to preserve the reference libm")
-    if not 1 <= max_levels <= MAX_LEVELS:
-        raise ValueError("column capacity must be between 1 and 256 levels")
+    if max_levels < 1:   # 0.7.3: no upper bound; the column storage follows the call's levels (it was 256)
+        raise ValueError("column capacity must be at least 1 level")
     declarations = ",".join(f"const {'float' if n == 'tnccn_act' else 'double'}* input_{n}" for n in TABLE_ARGUMENTS)
     assignments = "\n".join(f"m.{n}=input_{n};" for n in TABLE_ARGUMENTS)
     driver = (_DRIVER if driver is None else driver).replace(
@@ -5278,10 +5314,13 @@ def cuda_source(*, device_math_source: str, max_levels: int = MAX_LEVELS, correc
             from .thompson_phases_v842 import split_source
             text = split_source(text, _body_end)
             text = _compact_workspace_source(text)
-    if not corrections:
-        return text
     from .driver_v842 import correct_source
-    return correct_source(text, CORRECT_MODE_SOURCE, corrections, "thompson_v842")
+    rules = CORRECT_MODE_SOURCE
+    if workspace and mode == "fast":
+        rules = {**rules, "WB1": _CLOUD_WARP}
+    if "OB1" not in corrections:
+        text = OOB_EFR_DECLARATION + correct_source(text, {"OB1": OOB_EFR_GUARD}, ("OB1",), "thompson_v842 guard")
+    return correct_source(text, rules, corrections, "thompson_v842")
 
 
 def workspace_layout():
@@ -5376,7 +5415,8 @@ def compile_module(source: str):
 
 
 def launch_driver(fields: Mapping, surface: Mapping, tables: Mapping, *, dt: float,
-                  device_math_source: str, has_reqc: int = 1, has_reqi: int = 1, has_reqs: int = 1):
+                  device_math_source: str, has_reqc: int = 1, has_reqi: int = 1, has_reqs: int = 1,
+                  corrections=()):
     """Launch the MPAS mp_gt_driver boundary, with column-fastest arrays.
 
     MPAS module_mp_thompson.F:1001-1387. The f4 driver owns invocation count,
@@ -5387,15 +5427,16 @@ def launch_driver(fields: Mapping, surface: Mapping, tables: Mapping, *, dt: flo
     if tables.get("_file_sha256") != TABLE_FILE_SHA256:
         raise ValueError("Rust table preparation must certify the f0 strict MPAS lookup bytes; WRF table values change collision rates")
     shape = fields["qv"].shape
-    if len(shape) != 2 or not 1 <= shape[0] <= MAX_LEVELS or shape[1] < 1:
-        raise ValueError("Thompson needs (levels, columns), 1..256 levels, and a nonempty tile")
+    if len(shape) != 2 or shape[0] < 1 or shape[1] < 1:
+        raise ValueError("Thompson needs (levels, columns), at least 1 level, and a nonempty tile")
     nz, columns = shape
     device = fields["qv"].device.id
     for name in FIELD_ARGUMENTS:
         array=fields[name]
         if array.shape != shape or array.dtype != cp.float32 or not array.flags.c_contiguous or array.device.id != device:
             raise ValueError(f"{name} must be contiguous float32 on the tile device with shape {shape}")
-    for name in SURFACE_ARGUMENTS:
+    surface_names = SURFACE_ARGUMENTS + (("cloudncv",) if "WB1" in corrections else ())
+    for name in surface_names:
         array=surface[name]
         if array.shape != (columns,) or array.dtype != cp.float32 or not array.flags.c_contiguous or array.device.id != device:
             raise ValueError(f"{name} must be contiguous float32 with one entry per column on the tile device")
@@ -5407,11 +5448,27 @@ def launch_driver(fields: Mapping, surface: Mapping, tables: Mapping, *, dt: flo
     if not np.isfinite(dt) or dt <= 0:
         raise ValueError("positive finite dt required by MPAS reciprocal timestep")
     workspace=workspace_enabled()
-    module=_module(device,device_math_source,nz,(),workspace)
-    args=tuple(fields[n] for n in FIELD_ARGUMENTS)+tuple(surface[n] for n in SURFACE_ARGUMENTS)
+    corrections=tuple(corrections)
+    module=_module(device,device_math_source,nz,corrections,workspace)
+    args=tuple(fields[n] for n in FIELD_ARGUMENTS)+tuple(surface[n] for n in surface_names)
     args+=(np.int32(nz),np.int32(columns),np.float32(dt),np.int32(has_reqc),np.int32(has_reqi),np.int32(has_reqs))
     args+=tuple(tables[n] for n in TABLE_ARGUMENTS)
     _launch_columns("mpas_thompson_step",module,args,nz,columns,workspace)
+    check_efr_overrun(module,corrections)
+
+
+def check_efr_overrun(module, corrections) -> None:
+    """Exact mode: refuse once the step kernel counted a t_Efrw/t_Efsw read past the table (OB1).
+
+    module_mp_thompson.F:1994, 2183; the count is a module global read through the deferred device check."""
+    if "OB1" in corrections:
+        return
+    import cupy as cp
+    from .deferred_checks_v842 import defer, device_global
+    flag=device_global(module,"tc_oob_efr",cp.uint32)
+    defer(flag,lambda n:f"Thompson t_Efrw/t_Efsw read past the 100-wide table {n} time(s): int(mvd_c*1e6) >= 101 "
+          "(module_mp_thompson.F:1994, 2183); exact mode keeps the upstream read, correct mode clamps it (OB1)",
+          error=RuntimeError)
 
 
 def launch_radar(fields: Mapping, diagnostics: Mapping, *, device_math_source: str):
@@ -5422,8 +5479,8 @@ def launch_radar(fields: Mapping, diagnostics: Mapping, *, device_math_source: s
     """
     import cupy as cp
     nz, columns = fields["qv"].shape
-    if not 2 <= nz <= MAX_LEVELS:
-        raise ValueError("MPAS radar interpolation needs at least two levels and capacity <=256")
+    if nz < 2:
+        raise ValueError("MPAS radar interpolation needs at least two levels")
     names=("qv","qc","qr","nr","qs","qg","th","pii","p","z","dz")
     device=fields["qv"].device.id
     for name in names:
@@ -5476,8 +5533,8 @@ def launch_conversion(phase: str, model: Mapping, mesh: Mapping, diagnostics: Ma
     if phase not in ("from", "to"):
         raise ValueError("MPAS conversion phase must be 'from' or 'to'")
     nz, columns=fields["qv"].shape;device=fields["qv"].device.id
-    if not 2 <= nz <= MAX_LEVELS or columns < 1:
-        raise ValueError("MPAS surface-pressure conversion requires >=2 levels and <=256 capacity")
+    if nz < 2 or columns < 1:
+        raise ValueError("MPAS surface-pressure conversion requires >=2 levels")
     arrays=tuple(model[n] for n in MODEL_ARGUMENTS)+tuple(mesh[n] for n in MESH_ARGUMENTS)
     arrays+=tuple(diagnostics[n] for n in DIAG_ARGUMENTS)+tuple(tendencies[n] for n in TENDENCY_ARGUMENTS)
     arrays+=tuple(fields[n] for n in FIELD_ARGUMENTS)+tuple(fields[n] for n in ("rho","z"))
@@ -5666,6 +5723,12 @@ def _bind_native_views(provider, call, *, writeback_levels=None):
     pair=thompson_pair(getattr(provider,"session",None))
     if pair is not None:
         p["eps_pair"]=pair
+    if "WB1" in getattr(call, "corrections", ()):
+        if getattr(provider.session, "cloudnc", None) is None:
+            provider.session.cloudnc = provider.cp.zeros_like(surface["rainnc"], dtype="d")
+            provider.session.cloudncv = provider.cp.zeros_like(surface["rainncv"])
+        p["cloudnc"] = provider.session.cloudnc
+        surface["cloudncv"] = provider.session.cloudncv
     return {"thompson_v842": p}
 
 
@@ -5734,9 +5797,20 @@ def _run_bound_slot(call):
     # WOOF-only WRF-Solar EPS (wrfsolar_eps_v842, config_pert_thom): WRF's Add_/Remove_multi_perturb_mp_
     # pair around mp_gt_driver (module_microphysics_driver.F:1314-1381) on the driver's fields.
     eps_pair=p.get("eps_pair");eps_saved=None if eps_pair is None else eps_pair[0](fields)
+    from .driver_v842 import slot_corrections
+    corrections = slot_corrections(call, CORRECT_MODE_SOURCE)
+    if "WB1" in corrections:
+        p["surface"]["cloudncv"].fill(0)
+    from .budget_v842 import shadow_driver
     for _ in range(p["n_microp"]):
+        compare = shadow_driver(launch_driver, fields, p, maths, corrections)
         launch_driver(fields,p["surface"],p["tables"],dt=p["dt_microp"],device_math_source=maths,
+                      corrections=corrections if "WB1" in corrections else tuple(k for k in corrections if k == "OB1"),
                       **{n:p[n] for n in ("has_reqc","has_reqi","has_reqs")})
+        if compare is not None:
+            compare()
+    if "WB1" in corrections:
+        p["cloudnc"] += p["surface"]["cloudncv"]
     if call.flags.diagnostics:
         launch_radar(fields,p["diagnostics"],device_math_source=maths)
     if p.get("nest_look") is not None:
@@ -5751,8 +5825,6 @@ def _run_bound_slot(call):
             raise ValueError("MPAS relative humidity requires the float32 mass-grid diagnostic view")
         args=tuple(fields[n] for n in ("qv","th","pii","p"))+(a,np.int32(nz*columns))
         _module(a.device.id,maths,nz,(),workspace_enabled()).get_function("mpas_thompson_relhum")(((nz*columns+31)//32,),(32,),args)
-    from .driver_v842 import slot_corrections
-    corrections=slot_corrections(call,CORRECT_MODE_SOURCE)
     launch_precip("to",fields,p["surface"],p["precip"],device_math_source=maths,
                   l_acrain=p["l_acrain"],bucket=call.options["config_bucket_rainnc"],
                   **({"corrections":corrections} if corrections else {}))

@@ -5,7 +5,7 @@
 //! `FieldSelector`s and derived recipe slugs against the stored variable
 //! metadata (built from each variable's selector JSON, not hardcoded
 //! tables, so coverage is provable), and feed the EXISTING rustwx-products
-//! render paths: `render_direct_recipes_from_selected_fields` for direct
+//! render paths — `render_direct_recipes_from_selected_fields` for direct
 //! recipes and `render_derived_recipes_from_store_grids` for derived/heavy
 //! recipes. No render logic lives here; this module only reads fields and
 //! reports which requested products cannot resolve against the store.
@@ -31,7 +31,7 @@ use rustwx_products::derived::{
 use rustwx_products::direct::{
     DirectBatchRequest, DirectRenderedRecipe, build_projected_map_with_projection,
     direct_map_frame_aspect_ratio, direct_render_chunk_size, panel_resolved_projection,
-    render_direct_recipes_chunked_from_loader,
+    CompositeDoesNotFit, render_direct_recipes_chunked_from_loader,
 };
 use rustwx_products::plot_design::StaticPlotDesign;
 use rustwx_products::viewer::{
@@ -73,7 +73,12 @@ fn canonical_contained_path(
 pub struct StoreFieldSource {
     hour_path: PathBuf,
     reader: HourReader,
+    /// The grid this source serves: the run grid, or a moving nest's frame
+    /// cut from it ([`Self::following_the_nest`]).
     grid: GridFile,
+    /// A moving nest's frame: the run grid its planes are stored on, and
+    /// the window of it the frame covered.
+    nest: Option<(GridFile, NestWindow)>,
     /// `FieldSelector` -> stored 2D variable name. First write wins on
     /// selector collisions, mirroring GRIB file-order semantics: the sfc
     /// file's two APCP accumulations share the plain TotalPrecipitation
@@ -176,6 +181,7 @@ impl StoreFieldSource {
             hour_path,
             reader,
             grid,
+            nest: None,
             selector_vars,
             derived_slugs,
             surface_variables,
@@ -185,6 +191,59 @@ impl StoreFieldSource {
 
     pub fn hour_path(&self) -> &Path {
         &self.hour_path
+    }
+
+    /// This frame of a moving nest on its own place: every plane and the
+    /// grid are cut to the window its footprint ([`NEST_FOOTPRINT_VARIABLE`])
+    /// covers, so the frame is drawn as a nest that never moved is drawn
+    /// there.  A moving nest's frames are stored on the fixed union of the
+    /// places it visited (rw-wrfbatch `nest_move`); drawn on that union,
+    /// every frame after a move showed blank strips on ground the nest had
+    /// left, and the map's frame jumped (a 1 km nest moved four times,
+    /// 3.0.15 E2).  A store with no footprint (every fixed grid), or a
+    /// frame that covers all of it or none of it, is returned unchanged.
+    pub fn following_the_nest(mut self) -> Result<Self, String> {
+        if self.nest.is_some() || self.surface_variable(NEST_FOOTPRINT_VARIABLE).is_none() {
+            return Ok(self);
+        }
+        let footprint = read_grid_2d(&self.reader, &self.grid, NEST_FOOTPRINT_VARIABLE)
+            .map_err(|err| format!("read the moving nest's footprint: {err}"))?;
+        let covered: Vec<bool> = footprint.values.iter().map(|value| *value > 0.5).collect();
+        let Some(window) = NestWindow::covering(&covered, self.grid.nx, self.grid.ny) else {
+            return Ok(self);
+        };
+        let view = GridFile {
+            nx: window.nx(),
+            ny: window.ny(),
+            lat: window.cut(&self.grid.lat, self.grid.nx),
+            lon: window.cut(&self.grid.lon, self.grid.nx),
+            projection: self.grid.projection.clone(),
+            hash: self.grid.hash.clone(),
+        };
+        let stored = std::mem::replace(&mut self.grid, view);
+        self.nest = Some((stored, window));
+        Ok(self)
+    }
+
+    /// Whether this source serves one frame of a moving nest cut from the
+    /// run grid ([`Self::following_the_nest`]).
+    pub fn follows_moving_nest(&self) -> bool {
+        self.nest.is_some()
+    }
+
+    fn stored_grid_file(&self) -> &GridFile {
+        self.nest.as_ref().map_or(&self.grid, |(stored, _)| stored)
+    }
+
+    fn view_grid(&self) -> rustwx_core::LatLonGrid {
+        rustwx_core::LatLonGrid {
+            shape: rustwx_core::GridShape {
+                nx: self.grid.nx,
+                ny: self.grid.ny,
+            },
+            lat_deg: self.grid.lat.clone(),
+            lon_deg: self.grid.lon.clone(),
+        }
     }
 
     /// Exact lead/valid time for a v2 store slot.
@@ -206,7 +265,12 @@ impl StoreFieldSource {
         let name = self
             .resolve(selector)
             .ok_or_else(|| format!("no stored variable carries selector {}", selector.key()))?;
-        Ok(read_field_2d(&self.reader, &self.grid, name)?)
+        let mut field = read_field_2d(&self.reader, self.stored_grid_file(), name)?;
+        if let Some((stored, window)) = &self.nest {
+            field.values = window.cut(&field.values, stored.nx);
+            field.grid = self.view_grid();
+        }
+        Ok(field)
     }
 
     /// Derived/heavy recipe slugs stored in this hour, in store order.
@@ -227,7 +291,26 @@ impl StoreFieldSource {
     /// Read an arbitrary stored 2-D plane without pretending it is a known
     /// operational recipe.
     pub fn generic_grid(&self, name: &str) -> Result<StoredField2D, RwStoreError> {
-        read_grid_2d(&self.reader, &self.grid, name)
+        let mut field = read_grid_2d(&self.reader, self.stored_grid_file(), name)?;
+        if let Some((stored, window)) = &self.nest {
+            field.values = window.cut(&field.values, stored.nx);
+            field.grid = self.view_grid();
+        }
+        Ok(field)
+    }
+
+    /// The run grid every plane of this hour is stored on, whole: for a
+    /// moving nest's frame, the union of the places the nest visited.
+    pub fn stored_grid(&self) -> rustwx_core::LatLonGrid {
+        let grid = self.stored_grid_file();
+        rustwx_core::LatLonGrid {
+            shape: rustwx_core::GridShape {
+                nx: grid.nx,
+                ny: grid.ny,
+            },
+            lat_deg: grid.lat.clone(),
+            lon_deg: grid.lon.clone(),
+        }
     }
 
     /// The full hour grid (coordinates from `grid.rwg`).
@@ -263,6 +346,79 @@ impl StoreFieldSource {
     }
 }
 
+/// The stored plane that marks where one frame of a moving nest sits on the
+/// fixed grid its frames are stored on (rw-wrfbatch `nest_move`): 1 on the
+/// cells the frame covered, 0 elsewhere.
+pub const NEST_FOOTPRINT_VARIABLE: &str = "nest_sample_coverage";
+
+/// The half-open index window `[i0, i1) x [j0, j1)` a moving nest's frame
+/// covers on its run grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NestWindow {
+    pub i0: usize,
+    pub i1: usize,
+    pub j0: usize,
+    pub j1: usize,
+}
+
+impl NestWindow {
+    /// The window of the covered cells of an `nx` by `ny` grid; `None`
+    /// when no cell, or every cell, is covered.
+    pub fn covering(covered: &[bool], nx: usize, ny: usize) -> Option<Self> {
+        if nx == 0 || covered.len() != nx * ny {
+            return None;
+        }
+        let (mut i0, mut i1, mut j0, mut j1) = (nx, 0, ny, 0);
+        for (index, _) in covered.iter().enumerate().filter(|(_, covered)| **covered) {
+            let (i, j) = (index % nx, index / nx);
+            i0 = i0.min(i);
+            i1 = i1.max(i + 1);
+            j0 = j0.min(j);
+            j1 = j1.max(j + 1);
+        }
+        if i0 >= i1 || (i0, i1, j0, j1) == (0, nx, 0, ny) {
+            return None;
+        }
+        Some(Self { i0, i1, j0, j1 })
+    }
+
+    pub fn nx(&self) -> usize {
+        self.i1 - self.i0
+    }
+
+    pub fn ny(&self) -> usize {
+        self.j1 - self.j0
+    }
+
+    /// The cells of a row-major plane `nx` wide that lie in the window.
+    pub fn cut<T: Copy>(&self, values: &[T], nx: usize) -> Vec<T> {
+        (self.j0..self.j1)
+            .flat_map(|j| values[j * nx + self.i0..j * nx + self.i1].iter().copied())
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod nest_window_tests {
+    use super::NestWindow;
+
+    #[test]
+    fn a_moving_nests_frame_is_cut_to_the_window_it_covered() {
+        // A 4 x 3 union grid; the frame covered columns 1..3 of rows 1..3.
+        let mut covered = vec![false; 12];
+        for index in [5, 6, 9, 10] {
+            covered[index] = true;
+        }
+        let window = NestWindow::covering(&covered, 4, 3).unwrap();
+        assert_eq!((window.i0, window.i1, window.j0, window.j1), (1, 3, 1, 3));
+        assert_eq!((window.nx(), window.ny()), (2, 2));
+        let values: Vec<u32> = (0..12).collect();
+        assert_eq!(window.cut(&values, 4), vec![5, 6, 9, 10]);
+        assert_eq!(NestWindow::covering(&[true; 12], 4, 3), None, "the whole grid is not cut");
+        assert_eq!(NestWindow::covering(&[false; 12], 4, 3), None, "an empty footprint is not cut");
+    }
+}
+
 /// One requested product that cannot render from this store hour, with the
 /// reason (missing selector(s) or an unstored derived slug). The blocker
 /// pattern: record why, never invent a substitute.
@@ -280,12 +436,14 @@ pub struct DirectStoreOutcome {
 
 /// Render the requested direct recipes from stored fields through the
 /// direct lane's chunked render entry (the same planning, crop,
-/// render-request build, and save path the GRIB lane runs: recipes render
+/// render-request build, and save path the GRIB lane runs — recipes render
 /// in bounded chunks whose fields are loaded from the store on demand, so
 /// the full ~2 GB selector set never sits in RAM at once). A recipe is
 /// renderable iff every selector in its model-identity-free store
 /// requirements resolves in the store; unresolvable recipes are returned
 /// as skips naming the missing fields (never a model-identity reason).
+/// A composite whose maps do not fit the canvas size the caller named is a
+/// skip too, naming the smallest size that holds it.
 pub fn render_direct_recipes_from_store(
     source: &StoreFieldSource,
     request: &DirectBatchRequest,
@@ -336,18 +494,33 @@ pub fn render_direct_recipes_from_store(
     }
 
     let mut load_field = |selector: &FieldSelector| source.fetch(selector);
-    let rendered = render_direct_recipes_chunked_from_loader(
-        request,
-        latest,
-        &renderable,
-        &mut load_field,
-        direct_render_chunk_size(),
-        chunk_gate,
-        "rw-store",
-        source.hour_path().display().to_string(),
-        source.fetch_key(),
-    )?;
-    Ok(DirectStoreOutcome { rendered, skipped })
+    loop {
+        let outcome = render_direct_recipes_chunked_from_loader(
+            request,
+            latest,
+            &renderable,
+            &mut load_field,
+            direct_render_chunk_size(),
+            chunk_gate,
+            "rw-store",
+            source.hour_path().display().to_string(),
+            source.fetch_key(),
+        );
+        // A composite refused for its size stops its own drawing only: `--products all` on a small canvas still
+        // draws every other product, and the refusal is reported as the skip it is.
+        let refused = match outcome {
+            Ok(rendered) => return Ok(DirectStoreOutcome { rendered, skipped }),
+            Err(error) => *error.downcast::<CompositeDoesNotFit>()?,
+        };
+        renderable.retain(|slug| *slug != refused.slug);
+        skipped.push(StoreRenderSkip {
+            slug: refused.slug,
+            reason: format!("not drawn at this size: {}", refused.size),
+        });
+        if renderable.is_empty() {
+            return Ok(DirectStoreOutcome { rendered: Vec::new(), skipped });
+        }
+    }
 }
 
 /// Outcome of one derived/heavy-lane store render pass.
@@ -473,6 +646,7 @@ pub fn render_generic_store_variable(
     request.cbar_tick_step = style.cbar_tick_step;
     request.render_density = style.colormap_options.render_density;
     request.legend = style.colormap_options.legend;
+    request.empty_note = style.empty_note;
     request.subtitle_left = Some(subtitle_left);
     request.subtitle_right = Some(subtitle_right);
     request.projected_domain = Some(ProjectedDomain {
@@ -482,6 +656,7 @@ pub fn render_generic_store_variable(
     });
     request.projected_lines = projected.lines;
     request.projected_polygons = projected.polygons;
+    request.projected_place_labels.extend(projected.labels);
     request.inverse_raster_projection = projected.inverse_raster_projection;
     // gpuwm addition (VENDOR.md): publish the panel's own transform with
     // EXACTLY the arguments the `build_projected_map_with_projection`
@@ -517,6 +692,9 @@ pub fn render_generic_store_variable(
         annotations.apply(&mut request);
     }
 
+    // The user's own scale for this plane (`var:NAME`), if one was set
+    // (rustwx_products::plot_design::apply_user_scale).
+    rustwx_products::plot_design::apply_user_scale(&format!("var:{variable}"), &mut request);
     std::fs::create_dir_all(&config.out_dir)?;
     // Same shape as the direct lane's artifact name --
     // `rustwx_{model}_{date}_{cycle}z_f{hour:03}_{domain}_{slug}{_suffix}.png`
@@ -600,7 +778,7 @@ pub(crate) fn generic_subtitle_row(
 /// The one bound: a spelling longer than [`GENERIC_TOKEN_MAX_BYTES`] would
 /// not fit in a filename beside the rest of the engine's name, so only
 /// such a name keeps the truncated-plus-hash form.
-fn generic_variable_output_slug(variable: &str) -> String {
+pub fn generic_variable_output_slug(variable: &str) -> String {
     let mut spelled = String::with_capacity(variable.len() + 4);
     for byte in variable.bytes() {
         if byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' {

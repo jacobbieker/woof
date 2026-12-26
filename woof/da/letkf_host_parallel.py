@@ -117,10 +117,8 @@ def fork_available() -> bool:
 
 
 def available_cpus() -> int:
-    try:
-        return len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):                      # pragma: no cover
-        return int(os.cpu_count() or 1)
+    from woof.hex.cpu_budget import affinity_cpus
+    return affinity_cpus()
 
 
 def resolve_host_workers(requested, *, tasks: int,

@@ -212,14 +212,22 @@ def test_each_arm_matches_the_site_it_claims(receipt):
         # already used.  Same option tuple, new constructor.
         "R2": ("woof/core/rrtmg_sw.py",
                "cupy.cuda.compiler.compile_using_nvrtc", "__init__"),
+        # R3 is the default longwave module.  Since 3.0.12 the file holds a
+        # second direct-NVRTC site with the same option tuple, the module of
+        # the opt-in GPUWM_RRTMG_FAST switch, so the arm names its function.
         "R3": ("woof/core/rrtmg_lw.py",
-               "cupy.cuda.compiler.compile_using_nvrtc", None),
+               "cupy.cuda.compiler.compile_using_nvrtc", "_gpu_module"),
         "R4": ("woof/core/mynn_pbl_gpu.py", "cupy.ReductionKernel",
                "_nonpositive"),
     }
     for route_id, (path, kind, enclosing) in expected.items():
         site = ri.find_site(inventory, file=path, constructor_kind=kind,
                             enclosing=enclosing)
+        # The probe writes the arm's site as file:line through ri.locate;
+        # the inventory pins the site by symbol and must still find it.
+        line = ri.locate(site, ROOT)
+        assert (ROOT / path).read_text(encoding="utf-8").splitlines()[
+            line - 1].strip() == site["text"], route_id
         recorded = receipt["routes"][route_id]
         recorded_path, _, recorded_line = recorded["site"].rpartition(":")
         assert recorded_path == path
@@ -315,7 +323,7 @@ def test_probe_sensitivity_control_moves_the_bit_column(receipt, request):
         return
     words = probe.sensitivity_words(receipt)
     from woof import backend
-    if backend.active() != "mlx":
+    if backend.active() == "cuda":   # the host backend runs the PTX as plain C++: the mutation cannot move a bit there
         for name, pair in words.items():
             assert pair["mutated"] != pair["shipped"], (
                 f"{name} produced identical words after its instruction was "

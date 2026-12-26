@@ -30,6 +30,8 @@ import numpy as np
 
 from woof.verify.e3sm_ocean_merge_oracle import word_mismatches  # noqa: F401
 
+from .e3sm_oracle_io import load_cases, uniform as _uniform
+
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_flux_atmocn"
 
 DOM_COORDS = ("lat", "lon", "hgt")
@@ -51,10 +53,24 @@ DENS_BETWEEN = 9.999999999e-13
 
 
 def _spec(name, *, seed, n=96, dead=False, implicit=False, gust=False, coldair=False, maxit=-1, tol=0.0,
-          minwind=0.5, scheme=0, diurnal=False, aborts=False, n_a2x=None, drop=()):
-    return dict(name=name, seed=seed, n=n, dead=dead, implicit=implicit, gust=gust, coldair=coldair, maxit=maxit,
-                tol=tol, minwind=minwind, scheme=scheme, diurnal=diurnal, aborts=aborts,
+          minwind=0.5, scheme=0, diurnal=False, aborts=False, n_a2x=None, drop=(), cycle=None, dense=False,
+          nan=None):
+    """``cycle``: the diurnal cycle's call, ``(tod, dt, read_restart, ocn_prognostic)``,
+    with its state in xao and longitudes over the day (``diurnal`` without it: E3SM's
+    first call at tod 0, dt 1800, inputs as the other cases'). ``dense``: point 51's
+    density 1.2, and point 41 (calm, its tbot 30 K over its potential temperature)
+    moving 0.5 m/s over the ocean with tbot 1 K under it: COARE's u* is NaN at both, and a
+    NaN's bits are the machine's. ``nan``: an a2x or o2x field NaN at point 10."""
+    spec = dict(name=name, seed=seed, n=n, dead=dead, implicit=implicit, gust=gust, coldair=coldair, maxit=maxit,
+                tol=tol, minwind=minwind, scheme=scheme, diurnal=diurnal or cycle is not None, aborts=aborts,
                 n_a2x=n if n_a2x is None else n_a2x, drop=tuple(drop))
+    if cycle is not None:
+        spec["cycle"] = tuple(int(v) for v in cycle)
+    if dense:
+        spec["dense"] = True
+    if nan:
+        spec["nan"] = nan
+    return spec
 
 
 SPECS = (
@@ -76,11 +92,43 @@ SPECS = (
     _spec("abort_xao_without_ninc", seed=16, drop=("xao:So_ninc_diurn",), aborts=True),
     _spec("abort_scheme_3", seed=17, scheme=3, aborts=True),
     _spec("abort_diurnal_ua", seed=18, scheme=2, diurnal=True, aborts=True),
+    # COARE (ocn_surface_flux_scheme 1); E3SM segfaults with the explicit stress (refused)
+    _spec("coare_implicit", seed=19, scheme=1, implicit=True, tol=0.01, dense=True),
+    _spec("coare_implicit_coldair_gust", seed=20, scheme=1, implicit=True, coldair=True, gust=True, dense=True),
+    _spec("coare_dead_implicit", seed=21, scheme=1, dead=True, implicit=True),
+    # UA (2); with the implicit stress its vscl is read unset (refused)
+    _spec("ua_explicit", seed=24, scheme=2),
+    _spec("ua_coldair_gust", seed=25, scheme=2, coldair=True, gust=True),
+    _spec("ua_dead", seed=26, scheme=2, dead=True),
+    # the diurnal cycle (flux_diurnal); scheme 0 with the implicit stress reads vscl unset (refused)
+    _spec("diurnal_cold_start", seed=28, cycle=(0, 1800, 0, 1)),
+    _spec("diurnal_restart", seed=29, cycle=(43200, 1800, 1, 1)),
+    _spec("diurnal_restart_coldair", seed=30, coldair=True, minwind=2.0, cycle=(48600, 1800, 1, 1)),
+    _spec("diurnal_daily", seed=31, cycle=(3600, 86400, 1, 1)),
+    _spec("diurnal_not_prognostic", seed=32, cycle=(5400, 1800, 1, 0)),
+    _spec("diurnal_converges", seed=33, tol=1.0e-3, maxit=10, cycle=(600, 1800, 1, 1)),
+    _spec("diurnal_one_iteration", seed=34, maxit=0, cycle=(84000, 1800, 1, 1)),
+    _spec("diurnal_dead", seed=35, dead=True, cycle=(0, 1800, 0, 1)),
+    _spec("diurnal_coare_implicit", seed=36, scheme=1, implicit=True, dense=True, cycle=(30000, 1800, 1, 1)),
+    _spec("diurnal_coare_cold_start", seed=37, scheme=1, implicit=True, coldair=True, dense=True,
+          cycle=(0, 1800, 0, 1)),
+    _spec("abort_diurnal_coare_nan", seed=38, scheme=1, implicit=True, aborts=True, cycle=(30000, 1800, 1, 1)),
+    _spec("abort_diurnal_tolerance_one", seed=39, tol=1.0, aborts=True, cycle=(0, 1800, 1, 1)),
+    _spec("abort_diurnal_scheme_3", seed=40, scheme=3, aborts=True, cycle=(0, 1800, 1, 1)),
+    # scheme 0's MAX and MIN on a NaN, where the compiled Fortran gives another operand than the port's
+    # earlier order (exact mode only): MAX(minwind, vmag) keeps vmag (a NaN minimum wind: finite words; a
+    # NaN wind: E3SM stops), MIN(abs(hol), 10.0) gives 10.0 (a NaN humidity or height) and
+    # MAX(1.0 + ..., 1.e-3) gives 1.e-3 (a NaN height)
+    _spec("tie_nan_minwind", seed=41, minwind=float("nan")),
+    _spec("tie_nan_minwind_implicit_gust", seed=42, minwind=float("nan"), implicit=True, gust=True, tol=0.01),
+    _spec("abort_tie_nan_wind", seed=43, nan="Sa_u", aborts=True),
+    _spec("tie_nan_humidity", seed=44, nan="Sa_shum"),
+    _spec("tie_nan_height", seed=45, nan="Sa_z"),
+    _spec("tie_nan_sst", seed=46, nan="So_t"),
 )
-
-
-def _uniform(rng, low: float, high: float, n) -> np.ndarray:
-    return (rng.random(n) * (high - low)) + low
+#: the cases that tell the two MAX/MIN orders apart: exact mode's words alone
+TIE_CASES = ("tie_nan_minwind", "tie_nan_minwind_implicit_gust", "abort_tie_nan_wind", "tie_nan_humidity",
+             "tie_nan_height", "tie_nan_sst")
 
 
 def _fields(spec, key, base):
@@ -147,6 +195,14 @@ def _build(spec) -> dict:
     a["Sa_tau_est"][61] = 0.0
     a["Sa_ugust"][62] = 0.0
     xao = _uniform(rng, -5.0, 5.0, (n, len(XAO_FIELDS)))
+    if "cycle" in spec:
+        _cycle_state(rng, spec, dom, dom_fields, xao)
+    if spec.get("dense"):
+        a["Sa_dens"][51] = 1.2
+        a["Sa_u"][41] = a["Sa_u"][41] + 0.5
+        a["Sa_tbot"][41] = a["Sa_ptem"][41] - 1.0
+    if spec.get("nan"):
+        (a if spec["nan"] in a else o)[spec["nan"]][10] = np.nan
     a2x_fields = _fields(spec, "a2x", A2X_FIELDS)
     xao_fields = _fields(spec, "xao", XAO_FIELDS)
     a2x = np.column_stack([a[f] for f in a2x_fields])
@@ -156,14 +212,47 @@ def _build(spec) -> dict:
                 a2x_fields=a2x_fields, a2x=a2x, o2x_fields=O2X_FIELDS, o2x=o2x, xao_fields=xao_fields, xao=xao)
 
 
+#: the diurnal state's ranges in xao (a restart's), each field's (low, high)
+_DIURNAL_RANGES = {"So_warm_diurn": (0.0, 2.0), "So_salt_diurn": (-0.05, 0.05), "So_speed_diurn": (0.0, 0.05),
+                   "So_tskin_diurn": (271.0, 305.0), "So_tskin_day_diurn": (271.0, 305.0),
+                   "So_tskin_night_diurn": (271.0, 305.0), "So_cskin_diurn": (-0.5, 0.0),
+                   "So_cskin_night_diurn": (-0.5, 0.0), "So_tbulk_diurn": (271.0, 305.0),
+                   "So_warmmax_diurn": (0.0, 2.0), "So_windmax_diurn": (0.0, 20.0),
+                   "So_qsolavg_diurn": (0.0, 400.0), "So_windavg_diurn": (0.0, 15.0),
+                   "So_warmmaxinc_diurn": (0.0, 2.0), "So_windmaxinc_diurn": (0.0, 20.0),
+                   "So_qsolinc_diurn": (0.0, 9000.0), "So_windinc_diurn": (0.0, 300.0),
+                   "Faox_swdn": (0.0, 1000.0), "Faox_swup": (-80.0, 0.0)}
+
+
+def _cycle_state(rng, spec, dom, dom_fields, xao) -> None:
+    """The diurnal cycle's inputs: longitudes over the day, with points 70-79 in
+    the call's windows (midnight, 1:30 pm, 1:30 am; a negative local second;
+    the day's last step), and a restart's state in xao."""
+    n = spec["n"]
+    tod, dt = spec["cycle"][:2]
+    lon = dom_fields.index("lon")
+    dom[:, lon] = _uniform(rng, -180.0, 360.0, n)
+    for k, local in zip(range(70, 76), (0, 48600, 5400, 86400 - dt // 2, 900, 47000)):
+        # local second = mod(tod + ceiling(lon / 360 * 86400), 86400) a little into the window
+        dom[k, lon] = ((local + 300 - tod) % 86400) / 86400.0 * 360.0
+    dom[76, lon] = -((tod + 600) / 86400.0 * 360.0)      # a negative local second: no window
+    for f, (low, high) in _DIURNAL_RANGES.items():
+        xao[:, XAO_FIELDS.index(f)] = _uniform(rng, low, high, n)
+    xao[:, XAO_FIELDS.index("So_regime_diurn")] = rng.integers(0, 5, n).astype(np.float64)
+    xao[:, XAO_FIELDS.index("So_ninc_diurn")] = rng.integers(0, 48, n).astype(np.float64)
+    xao[[77, 78], XAO_FIELDS.index("Faox_swdn")] = 0.0   # night: no sun
+    xao[[77, 78], XAO_FIELDS.index("Faox_swup")] = 0.0
+
+
 def cases() -> list[dict]:
     return [_build(s) for s in SPECS]
 
 
 def input_bytes(case: dict) -> bytes:
     s = case["spec"]
+    diurnal = 2 if "cycle" in s else int(s["diurnal"])
     out = [struct.pack("<11i", int(s["dead"]), int(s["implicit"]), int(s["gust"]), int(s["coldair"]), s["maxit"],
-                       s["scheme"], int(s["diurnal"]), 0, s["n"], s["n_a2x"], s["n"]),
+                       s["scheme"], diurnal, 0, s["n"], s["n_a2x"], s["n"]),
            struct.pack("<2d", s["tol"], s["minwind"])]
     lists = (DOM_OTHER, FR_FIELDS, case["a2x_fields"], case["o2x_fields"], case["xao_fields"])
     arrays = (case["dom"], case["fractions"], case["a2x"], case["o2x"], case["xao"])
@@ -171,6 +260,8 @@ def input_bytes(case: dict) -> bytes:
         text = ":".join(names).encode()
         out.append(struct.pack("<i", len(text)) + text)
         out.append(np.ascontiguousarray(a, dtype="<f8").tobytes())
+    if "cycle" in s:
+        out.append(struct.pack("<4i", *s["cycle"]))
     return b"".join(out)
 
 
@@ -201,28 +292,32 @@ def abort_line(stderr: str) -> str:
 
 
 def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
-    import json
-    with np.load(FIXTURE_DIR / "oracle-r8.npz") as z:
-        arrays = {k: z[k] for k in z.files}
-    outputs: dict[str, dict[str, np.ndarray]] = {}
-    for key, value in arrays.items():
-        case, _, name = key.partition("/")
-        outputs.setdefault(case, {})[name] = value
-    aborts = json.loads((FIXTURE_DIR / "aborts.json").read_text(encoding="utf-8"))
-    return outputs, aborts
+    return load_cases(FIXTURE_DIR)
 
 
-def options_for(case: dict):
+def options_for(case: dict, physics_mode: str = "correct"):
     from woof.hex.coupled import flux_atmocn_e3sm as fx
     s = case["spec"]
+    _, _, restart, prognostic = s.get("cycle", (0, 1800, 0, 1))
     return fx.FluxOptions(dead_comps=s["dead"], ocn_surface_flux_scheme=s["scheme"], flux_diurnal=s["diurnal"],
                           coldair_outbreak_mod=s["coldair"], flux_convergence=s["tol"],
                           flux_max_iteration=s["maxit"],
                           atm_flux_method="implicit_stress" if s["implicit"] else "explicit",
-                          atm_gustiness=s["gust"], seq_flux_atmocn_minwind=s["minwind"])
+                          atm_gustiness=s["gust"], seq_flux_atmocn_minwind=s["minwind"],
+                          read_restart=bool(restart), ocn_prognostic=bool(prognostic), physics_mode=physics_mode)
 
 
-def run_gpu(case: dict) -> dict[str, np.ndarray]:
+def cycle_for(case: dict, dom) -> dict:
+    """The diurnal cycle's arguments: the oracle's tod and dt, its one (first) call, the domain's lon."""
+    s = case["spec"]
+    if "cycle" not in s:
+        return {}
+    tod, dt, _, _ = s["cycle"]
+    k = list(case["dom_fields"]).index("lon")
+    return {"tod": int(tod), "dt": int(dt), "first_call": True, "lons": dom[:, k].copy()}
+
+
+def run_gpu(case: dict, physics_mode: str = "correct") -> dict[str, np.ndarray]:
     """The port, xao as the oracle writes it."""
     import cupy as cp
     from woof.hex.coupled import flux_atmocn_e3sm as fx
@@ -232,17 +327,39 @@ def run_gpu(case: dict) -> dict[str, np.ndarray]:
                         fractions_fields=FR_FIELDS)
     fx.seq_flux_atmocn(a2x=dev["a2x"], a2x_fields=case["a2x_fields"], o2x=dev["o2x"],
                        o2x_fields=case["o2x_fields"], xao=dev["xao"], xao_fields=case["xao_fields"], mask=mask,
-                       options=options_for(case))
+                       options=options_for(case, physics_mode), **cycle_for(case, dev["dom"]))
     return {"xao": cp.asnumpy(dev["xao"])}
 
 
-def measure() -> dict[str, dict[str, int]]:
-    """case -> xao -> words that differ from the oracle."""
+def _one_nan(words):
+    """``words`` with every NaN as the quiet NaN 0x7ff8000000000000."""
+    words = np.asarray(words)
+    return np.where(np.isnan(words), np.nan, words) if words.dtype.kind == "f" else words
+
+
+def measure(physics_mode: str = "exact") -> dict[str, dict[str, int]]:
+    """case -> xao -> words that differ from the oracle. Outside exact mode the
+    cases that tell the MAX rules apart (:data:`TIE_CASES`) are left out."""
     outputs, _ = load_fixture()
     report = {}
     for case in cases():
-        if case["aborts"]:
+        if case["aborts"] or (physics_mode != "exact" and case["name"] in TIE_CASES):
             continue
-        got, want = run_gpu(case), outputs[case["name"]]
+        got, want = run_gpu(case, physics_mode), outputs[case["name"]]
+        if case["name"] == "tie_nan_sst":
+            # The NaN here is one the arithmetic makes, and its sign is the
+            # hardware's: gfortran on x86 wrote 0xfff8..., CUDA 0x7ff8... .
+            got = {k: _one_nan(got[k]) for k in want}
+            want = {k: _one_nan(v) for k, v in want.items()}
         report[case["name"]] = {k: word_mismatches(got[k], want[k]) for k in want}
     return report
+
+
+def measure_ulps(physics_mode: str = "correct") -> dict[str, tuple[int, float]]:
+    """case -> (xao words that differ from the oracle, their largest ulp distance): the correctly rounded
+    atan's distance from E3SM's glibc words (corrected mode without the opt-in)."""
+    from woof.verify.trig64_ulp import summary
+    outputs, _ = load_fixture()
+    return {case["name"]: summary(run_gpu(case, physics_mode)["xao"], outputs[case["name"]]["xao"])
+            for case in cases()
+            if not case["aborts"] and (physics_mode == "exact" or case["name"] not in TIE_CASES)}

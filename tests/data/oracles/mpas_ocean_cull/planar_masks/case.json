@@ -1,0 +1,8 @@
+{
+ "args": [
+  "-i",
+  "mask_invert.nc",
+  "-p",
+  "mask_preserve.nc"
+ ]
+}

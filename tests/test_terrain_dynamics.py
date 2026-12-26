@@ -624,7 +624,9 @@ def test_rhs_ph_hadv_order5_specified_narrowing():
     # quirk that the 4th-order x rows are gated on open_xs/open_xe ONLY
     # (module_big_step_utilities_em.F:1973, :1997): under specified BCs
     # columns ids+2/ide-3 receive NO x advection while rows jds+2/jde-3 DO
-    # receive the 4th-order y stencil (:1819, 1850).
+    # receive the 4th-order y stencil (:1819, 1850).  That is WRF's form,
+    # rhs_ph_specified_x_fourth = False (exact mode); the correction (FQ17)
+    # is graded by test_rhs_ph_hadv_order5_specified_x_fourth below.
     import cupy as cp
     from woof.core import dycore
     from woof.core.state import mu_at_u_faces, mu_at_v_faces
@@ -637,7 +639,8 @@ def test_rhs_ph_hadv_order5_specified_narrowing():
         getattr(s, kill)[...] = 0.0            # isolate one direction
         cfg5 = dataclasses.replace(cfg, h_sca_adv_order=5, specified=True,
                                    spec_zone=1, relax_zone=4,
-                                   spec_bdy_width=5)
+                                   spec_bdy_width=5,
+                                   rhs_ph_specified_x_fourth=False)
         s.rph_t[...] = 0
         mu = s.total_mu()
         dycore.add_rhs_ph_hadv(s, cfg5, mu_at_u_faces(mu),
@@ -701,6 +704,85 @@ def test_rhs_ph_hadv_order5_specified_narrowing():
         np.testing.assert_allclose(hy[:, j, :], -hadv2[:, j, :], rtol=2e-4,
                                    atol=2e-4 * scale,
                                    err_msg=f"2nd-order row {j}")
+
+
+@requires_gpu
+@pytest.mark.parametrize("launch", ["faces", "fused"])
+def test_rhs_ph_hadv_order5_specified_x_fourth(launch):
+    # Correct-mode FQ17 (RunConfig.rhs_ph_specified_x_fourth): a forced
+    # domain's x columns ids+2/ide-3 take the fourth-order stencil y's rows
+    # jds+2/jde-3 take (WRF gives them nothing).  Graded against the hand
+    # stencil and the float64 mirror on the supplied-face-mass kernel
+    # (slow_geopotential_faces) and the production fused kernel
+    # (slow_geopotential, key on minus key off); every other column keeps
+    # WRF's words exactly.
+    import cupy as cp
+    from woof.core import dycore
+    from woof.core.state import mu_at_u_faces, mu_at_v_faces
+    from woof.verify.npref import (np_rhs_ph_hadv, random_acoustic_state,
+                                    s_meta)
+
+    def run(fourth):
+        s, cfg = random_acoustic_state(seed=61, nz=8, ny=14, nx=16,
+                                       hybrid_opt=2, hill_height=600.0)
+        s.v[...] = 0.0                         # x advection only
+        cfg5 = dataclasses.replace(cfg, h_sca_adv_order=5, specified=True,
+                                   spec_zone=1, relax_zone=4,
+                                   spec_bdy_width=5,
+                                   rhs_ph_specified_x_fourth=fourth)
+        s.rph_t[...] = 0
+        if launch == "faces":
+            mu = s.total_mu()
+            dycore.add_rhs_ph_hadv(s, cfg5, mu_at_u_faces(mu),
+                                   mu_at_v_faces(mu))
+        else:
+            ww = cp.asarray(np.random.default_rng(3).standard_normal(
+                s.w.shape) * 1e-3, dtype=s.w.dtype)
+            dycore._launch_slow_geopotential(s, cfg5, ww, add_vertical=True)
+        return cp.asnumpy(s.rph_t).astype(np.float64), s_meta(s), cfg5
+
+    off, meta, cfg_off = run(False)
+    on, _, cfg_on = run(True)
+    nz, nx = cfg_on.nz, cfg_on.nx
+    diff = on - off
+    cols = (2, nx - 3)
+    others = [i for i in range(nx) if i not in cols]
+    assert np.all(diff[:, :, others] == 0.0), "only columns 2 and nx-3 move"
+    if launch == "faces":                      # WRF's form: no x advection
+        assert np.all(off[1:nz][:, :, list(cols)] == 0.0)
+
+    ph_i = (meta["phb"] + meta["php"])[1:nz]
+    fcx, _ = _hand_hadv_coef(meta)
+    csum = fcx[:, :, :nx] + np.roll(fcx[:, :, :nx], -1, axis=2)
+    w4 = np.array([-1.0, 8.0, 0.0, -8.0, 1.0]) / 12.0
+    d4 = sum(w4[o + 2] * np.roll(ph_i, o, axis=2) for o in range(-2, 3))
+    hadv4 = (0.25 / cfg_on.dx) * csum * d4 / meta["msft"][None]
+    for i in cols:
+        scale = np.abs(hadv4[:, :, i]).max()
+        assert scale > 0.0
+        np.testing.assert_allclose(diff[1:nz, :, i], -hadv4[:, :, i],
+                                   rtol=2e-4, atol=2e-4 * scale,
+                                   err_msg=f"4th-order column {i}")
+    ref = np_rhs_ph_hadv(meta, cfg_on) - np_rhs_ph_hadv(meta, cfg_off)
+    scale = max(np.abs(ref).max(), 1e-30)
+    np.testing.assert_allclose(diff, ref, rtol=2e-4, atol=2e-4 * scale,
+                               err_msg="float64 mirror")
+
+
+def test_rhs_ph_specified_x_fourth_flag():
+    # The kernels' specified argument: bit 1 forced (specified or nested),
+    # bit 2 the FQ17 key, set only on a forced domain.
+    from types import SimpleNamespace as NS
+
+    from woof.core.dycore import geopotential_specified_flag as flag
+    assert flag(NS(specified=False, nested=False,
+                   rhs_ph_specified_x_fourth=True)) == 0
+    assert flag(NS(specified=True, nested=False,
+                   rhs_ph_specified_x_fourth=False)) == 1
+    assert flag(NS(specified=True, nested=False,
+                   rhs_ph_specified_x_fourth=True)) == 3
+    assert flag(NS(specified=False, nested=True,
+                   rhs_ph_specified_x_fourth=True)) == 3
 
 
 def test_rhs_ph_order_config_surface():

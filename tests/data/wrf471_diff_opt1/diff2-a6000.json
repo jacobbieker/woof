@@ -1,0 +1,25 @@
+{
+ "schema": "diff-opt1-second-card-pins-v1",
+ "device": "NVIDIA RTX A6000",
+ "numerics": "strict",
+ "captured_at": "700817bda2a98b47bee1493df4eed33e094ca734",
+ "upstream": "WOOF 1.2.10 (47d510c0a), run on the same card in the same conditions, gives identical words in every array it has; the other pinned arrays are scratch work arrays upstream does not write, pinned from this tree alone",
+ "against_sealed": {
+  "diff2-a6000-3016-baseline.npz": {
+   "arrays": 224,
+   "also_in_upstream_and_sealed": 160,
+   "scratch_arrays_with_no_upstream_counterpart": 64,
+   "differ_from_sealed": 86
+  },
+  "diff2-a6000-288-legacy.npz": {
+   "arrays": 50,
+   "also_in_upstream_and_sealed": 34,
+   "scratch_arrays_with_no_upstream_counterpart": 16,
+   "differ_from_sealed": 15
+  }
+ },
+ "pins": {
+  "diff2-a6000-3016-baseline.npz": "a968f5cf5496c20964ea581802698b479e968c1920b31c9e857f3796f638e59e",
+  "diff2-a6000-288-legacy.npz": "378cd2d1668bdf89cc781c807f8b84c805409f4ba1385f60ffe67f159019babf"
+ }
+}

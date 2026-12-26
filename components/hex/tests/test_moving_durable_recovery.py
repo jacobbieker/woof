@@ -114,3 +114,75 @@ def test_resume_marks_the_lost_controller_before_launch(tmp_path):
     c.launch = launch
     with pytest.raises(ReachedLaunch):
         c.run()
+
+
+@pytest.mark.parametrize('earlier_seal', [False, True])
+def test_resume_uses_the_interrupted_segments_own_seal_after_a_resident_move(tmp_path, earlier_seal):
+    """A run killed at 9 h that had moved at 8 h in memory and sealed at 9 h restarts at 9 h on the moved member."""
+    c, folders = controller(tmp_path)
+    if earlier_seal:
+        carrier(folders[2], 6, seal=True)
+    carrier(folders[3], 8, resident=True)
+    running = tmp_path / 'segment-004'
+    seal = carrier(running, 9, seal=True)
+    c.state['segments'].append(dict(index=4, path=str(running), member='b', begin_seconds=8.))
+    c.a = SimpleNamespace(resume=True, member_fallback=False)
+    c.duration = 20
+    c.request_startup_member = lambda: None
+    class ReachedLaunch(Exception):
+        pass
+    def launch(kind):
+        assert kind == 'recover'
+        assert c.state['segments'][-1]['rc'] == 'controller-lost'
+        assert c.state['boundary'] == str(seal)
+        assert c.state['t'] == 9 and c.state['current'] == 'b'
+        assert c.state['operator'] is None and c.state['source_grid'] is None
+        assert [m['at_seconds'] for m in c.state['moves']] == [5, 8]
+        raise ReachedLaunch
+    c.launch = launch
+    with pytest.raises(ReachedLaunch):
+        c.run()
+
+
+def test_a_recovery_seals_class_state_is_due_with_it_and_removed_with_it(tmp_path):
+    from woof.hex.moving_control import MovingControl, seal_path
+    from woof.hex.mpasphys.lts_v842 import ClassMoving, class_checkpoint_dir
+    hooks = object.__new__(ClassMoving)
+    hooks._seal_control = dict(directory=tmp_path, seal_every_seconds=3600.)
+    due = lambda step, seconds, frame=True: hooks._recovery_seal(step, seconds, frame)
+    assert due(48, 7200.) == class_checkpoint_dir(seal_path(tmp_path, 7200.))
+    assert due(48, 5400.) is None and due(48, 7200., False) is None and due(0, 7200.) is None
+    hooks._seal_control = None
+    assert due(48, 7200.) is None
+
+    def seal(path):
+        path.write_bytes(b'state')
+        path.with_suffix('.pkl.json').write_text('{}')
+        return {}
+    control = MovingControl(tmp_path, 3600.)
+    control._await_verdict = lambda seconds: None
+    for seconds in (3600., 7200.):
+        folder = class_checkpoint_dir(seal_path(tmp_path, seconds))
+        folder.mkdir()
+        assert control.at_frame(model_seconds=seconds, final=False, seal=seal) is False
+    assert sorted(p.name for p in tmp_path.glob('seal-*')) == [
+        'seal-00007200.pkl', 'seal-00007200.pkl.json', 'seal-00007200.pkl.lts']
+    c, folders = controller(tmp_path)
+    c.delete_owned(seal_path(tmp_path, 7200.), 'superseded')
+    assert not list(tmp_path.glob('seal-*'))
+
+
+def test_a_seal_cut_short_is_passed_over(tmp_path):
+    c, folders = controller(tmp_path)
+    control = folders[3] / 'control'
+    assert c.newest_seal(control) is None
+    whole = carrier(folders[3], 8, seal=True)
+    short = carrier(folders[3], 9, seal=True)
+    assert c.newest_seal(control) == short
+    receipt = short.with_suffix('.pkl.json').read_text()
+    for broken in (receipt[:20], '{}'):
+        short.with_suffix('.pkl.json').write_text(broken)
+        assert c.newest_seal(control) == whole
+    short.with_suffix('.pkl.json').write_text(receipt)
+    short.write_bytes(b'cut')
+    assert c.newest_seal(control) == whole

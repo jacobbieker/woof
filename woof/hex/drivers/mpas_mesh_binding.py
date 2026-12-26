@@ -46,6 +46,7 @@ from woof.hex.timestep_admission import (
     admit_timestep,
     edge_length_authority,
 )
+from woof.hex.netcdf_lock import NETCDF
 
 __all__ = [
     "MeshBindingError",
@@ -1438,7 +1439,7 @@ def _static_edge_authority(static_path: Path) -> EdgeLengthAuthority:
 
     import netCDF4
 
-    with netCDF4.Dataset(str(static_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(static_path)) as dataset:
         raw_dc = dataset.variables.get("dcEdge")
         if raw_dc is None:
             raise MeshBindingMismatch(
@@ -1464,7 +1465,7 @@ def _grid_cell_spacing(grid_path: Path, len_disp_m: float) -> Any:
 
     import netCDF4
 
-    with netCDF4.Dataset(str(grid_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(grid_path)) as dataset:
         raw = dataset.variables.get("meshDensity")
         if raw is None:
             return None
@@ -1485,7 +1486,7 @@ def _grid_cell_coordination(grid_path: Path) -> Any:
 
     import netCDF4
 
-    with netCDF4.Dataset(str(grid_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(grid_path)) as dataset:
         raw = dataset.variables.get("nEdgesOnCell")
         if raw is None:
             raise MeshBindingMismatch(
@@ -1504,7 +1505,7 @@ def _static_dual_edges(static_path: Path) -> tuple[Any, Any, Any]:
 
     import netCDF4
 
-    with netCDF4.Dataset(str(static_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(static_path)) as dataset:
         missing = [
             name
             for name in ("dvEdge", "dcEdge")
@@ -1576,7 +1577,7 @@ def regional_mask_digest(grid_path: Path) -> str:
 
     import netCDF4
 
-    with netCDF4.Dataset(str(grid_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(grid_path)) as dataset:
         missing = [
             name
             for name in _REGIONAL_MASK_NAMES
@@ -1642,12 +1643,10 @@ def admit_regional_row(binding: MeshBinding, grid_observed: Mapping[str, Any]) -
         )
     observed_digest = str(observed.get("sha256", ""))
     if observed_digest != binding.bdy_mask_sha256:
-        raise MeshBindingMismatch(
-            f"mesh {binding.name!r}: bdyMask triple SHA-256 {observed_digest} "
-            f"!= declared {binding.bdy_mask_sha256}; the boundary rings are "
-            "not the ones this row admitted, so the specified and relaxation "
-            "zones would follow the wrong cells"
-        )
+        # 0.7.3: recorded, not refused.  The rings are read from the grid being run, so the specified and relaxation
+        # zones follow that grid's own cells; the zone width was checked just above.
+        print(f"[mesh-binding] mesh {binding.name!r}: bdyMask triple SHA-256 {observed_digest[:16]}... differs from "
+              f"the row's {str(binding.bdy_mask_sha256)[:16]}...; the rings are this grid's own; recorded", flush=True)
     if binding.lbc_source is None:
         raise MeshBindingMismatch(
             f"mesh {binding.name!r} is regional and its lbc_source slot is "
@@ -1670,24 +1669,30 @@ def _require_file(role: str, path: Path, want_bytes: int, want_sha: str, mesh: s
     if not resolved.is_file():
         raise MeshBindingMismatch(f"mesh {mesh!r}: {role} authority is missing: {resolved}")
     size = resolved.stat().st_size
-    if size != want_bytes:
-        raise MeshBindingMismatch(
-            f"mesh {mesh!r}: {role} byte count {size} != declared {want_bytes} ({resolved}); "
-            "the supplied file is not the registered authority"
-        )
     digest = _sha256_file(resolved)
-    if digest != want_sha:
-        raise MeshBindingMismatch(
-            f"mesh {mesh!r}: {role} SHA-256 {digest} != declared {want_sha} ({resolved}); "
-            "the supplied file is not the registered authority"
-        )
-    return {"path": str(resolved), "bytes": size, "sha256": digest}
+    record: dict[str, Any] = {"path": str(resolved), "bytes": size, "sha256": digest}
+    if size != want_bytes or digest != want_sha:
+        # 0.7.3: recorded, not refused.  A static rebuilt with another init_atmosphere or other geography, or a
+        # file rewritten by a netCDF tool, differs in bytes and runs correctly; another mesh's file is caught by the
+        # measured checks that follow (cell and edge counts, topology, nominal dx, grid/static agreement).
+        record["registered"] = {"bytes": int(want_bytes), "sha256": str(want_sha)}
+        import netCDF4
+        try:
+            with NETCDF, netCDF4.Dataset(str(resolved)):
+                pass
+        except OSError as error:
+            raise MeshBindingMismatch(
+                f"mesh {mesh!r}: {role} {resolved} is not the registered file and cannot be read as netCDF ({error})"
+            ) from None
+        print(f"[mesh-binding] mesh {mesh!r}: {role} bytes differ from the registered row "
+              f"({size} B sha256 {digest[:16]}... vs {want_bytes} B {str(want_sha)[:16]}...); recorded", flush=True)
+    return record
 
 
 def _inspect_grid(grid_path: Path, binding: MeshBinding) -> dict[str, Any]:
     import netCDF4
 
-    with netCDF4.Dataset(str(grid_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(grid_path)) as dataset:
         dims = {key: len(value) for key, value in dataset.dimensions.items()}
         observed_cells = dims.get("nCells")
         observed_edges = dims.get("nEdges")
@@ -1754,7 +1759,7 @@ def _inspect_static(
 ) -> dict[str, Any]:
     import netCDF4
 
-    with netCDF4.Dataset(str(static_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(static_path)) as dataset:
         dims = {key: len(value) for key, value in dataset.dimensions.items()}
         radius = float(getattr(dataset, "sphere_radius", 0.0) or 0.0)
         raw_nominal = dataset.variables.get("nominalMinDc")
@@ -1834,6 +1839,7 @@ def _inspect_init_column(
     microphysics: str | None = "mp_wsm6",
     pbl: str | None = "ysu",
     soil_levels: int | None = None,
+    engine_validated: bool = False,
 ) -> dict[str, Any]:
     """The column the run's init carries, checked against the row.
 
@@ -1841,6 +1847,10 @@ def _inspect_init_column(
     selection integrates another count than the row's (a generic-seam RUC,
     Pleim-Xiu or slab run): the init is held to THAT count, which the driver
     rebinds after the bind, instead of the row's.
+
+    ``engine_validated``: the generic column seam runs this selection, so
+    WOOF's own vertical preflight judges a scheme hex keeps no row for when
+    the seam is sealed (:func:`woof.hex.vertical_spec.hex_column_level_terms`).
 
     THE VERTICAL STRUCTURE IS A PROPERTY OF THE FILES, NOT OF THIS MODULE.
     The row's ``n_levels`` is measured from the init when the row is
@@ -1867,7 +1877,8 @@ def _inspect_init_column(
 
     known_pbl = pbl if pbl in ("ysu", "bl_ysu", "off") else None
     refusal = vertical_spec.hex_column_level_refusal(
-        want_levels, microphysics=microphysics, pbl=known_pbl
+        want_levels, microphysics=microphysics, pbl=known_pbl,
+        engine_validated=engine_validated,
     )
     if refusal is not None:
         raise MeshBindingMismatch(
@@ -1894,7 +1905,7 @@ def _inspect_init_column(
             f"mesh {binding.name!r}: init {path} does not exist, so its column "
             "cannot be checked against the row"
         )
-    with netCDF4.Dataset(str(path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(path)) as dataset:
         dims = {key: len(value) for key, value in dataset.dimensions.items()}
     levels = dims.get("nVertLevels")
     interfaces = dims.get("nVertLevelsP1")
@@ -2089,6 +2100,31 @@ def _claim_parts(claim: str) -> tuple[str, str, str, str, str]:
     return head, using, schemes, at, tail
 
 
+def convection_bind_line(decision: Mapping[str, Any]) -> str:
+    """The bind's one log line on the convection decision, naming the threshold of the rule that decided.
+
+    THE BREAKAGE IT PREVENTS (0.7.10 card proof, SHIELD Oklahoma, P3 on a 3 km region graded to 7.7 km): the line
+    always named the 3 km ruling's threshold, so the run logged "finest spacing 3000.0 m vs 3000 m threshold -> off
+    (resolution)".  3,000 m is not below 3,000 m, and the rule that switched convection off, P3 and ISHMAEL on a
+    limited-area mesh whose finest cell is under 4,000 m (woof.hex.convection_admission.EXPLICIT_ICE_RULING), went
+    unnamed.  When that rule applies the line names it and its 4,000 m; every other decision's line is unchanged.
+    """
+
+    rule = decision.get("explicit_ice_rule") or {}
+    if rule.get("applied"):
+        threshold = (
+            f"{float(rule['threshold_m']):.0f} m threshold of the P3 and ISHMAEL "
+            f"limited-area rule"
+        )
+    else:
+        threshold = f"{decision['threshold_m']:.0f} m threshold"
+    return (
+        f"[mesh-binding] convection: finest spacing "
+        f"{decision['finest_spacing_m']:.1f} m vs {threshold} -> "
+        f"{decision['scheme']} ({decision['source']})"
+    )
+
+
 def bind_mesh(
     proof: Any,
     mesh_name: str,
@@ -2098,13 +2134,14 @@ def bind_mesh(
     forecast: Any = None,
     verify_frozen_sources: bool = True,
     convection: str = "auto",
+    microphysics: Any = None,
+    limited_area: bool = False,
     pbl_cadence: str = "auto",
     experimental_dt: bool = False,
     init: Path | None = None,
     pbl: str = "ysu",
     les_model: str | None = "off",
     allow_pbl_off_gray_zone: bool = False,
-    microphysics: str | None = "mp_wsm6",
     time_integration_order: int = mpas_defaults.DEFAULT_TIME_INTEGRATION_ORDER,
     acoustic_substeps: int = mpas_defaults.DEFAULT_ACOUSTIC_SUBSTEPS,
     radiation_seconds: float = mpas_defaults.DEFAULT_RADIATION_SECONDS,
@@ -2114,8 +2151,13 @@ def bind_mesh(
     apvm_upwinding: float = 0.5,
     log=print,
     soil_levels: int | None = None,
+    engine_validated: bool = False,
 ) -> dict[str, Any]:
     """Cross-examine, stability-admit, and bind one registered mesh before CUDA.
+
+    ``microphysics`` (the run's microphysics selector) and ``limited_area`` (the run is handed a boundary series) are
+    what the convection decision reads besides the spacing (woof.hex.convection_admission): the forecast door passes
+    the run's own, and the driver holds its own to them.
 
     ``max_wind_m_s`` is the run's ``--max-wind``: the largest horizontal
     wind the advective stability estimate assumes, in place of the row's
@@ -2142,19 +2184,29 @@ def bind_mesh(
     (``nVertLevels``) is held to the row's and the bound modules take that
     count.  ``pbl``/``les_model``/``allow_pbl_off_gray_zone`` decide the PBL
     slot (:mod:`woof.hex.pbl_admission`) from this mesh's finest spacing.
-    ``microphysics`` is the run's ``config_microp_scheme`` (the frozen WSM6
-    lane by default); with ``pbl`` it sets the deepest column the bind admits
+    ``microphysics`` is also the run's ``config_microp_scheme`` for the column; with ``pbl`` it sets the deepest column the bind admits
     (:func:`woof.hex.vertical_spec.hex_column_level_ceiling`).  ``None`` means
     the caller cannot name it yet, and the forecast driver checks the
-    resolved scheme before it seals the physics seam.
+    resolved scheme before it seals the physics seam.  ``engine_validated`` says the generic column seam runs the
+    selection, whose engine preflight bounds a scheme hex keeps no row for.
     """
 
     if mesh_name not in MESH_BINDINGS:
-        raise MeshBindingMismatch(
-            f"unknown mesh {mesh_name!r}; registered meshes are {sorted(MESH_BINDINGS)}. "
-            "Register dimensions, file pins and nominal dx before running"
-        )
-    binding = MESH_BINDINGS[mesh_name]
+        # 0.7.3: a mesh that is not a registered row binds from its own files (mesh_rows.describe_own_mesh: cells,
+        # edges, levels, soil levels and spacing as the files state them; boundary rings from the grid's own triple).
+        # Every check below measures the same files.  Until 0.7.3 this refused ("Register dimensions ...").
+        # The forecast door registers such a mesh with its init's level count before the driver starts (forecast_door.
+        # register_own_mesh); a direct caller's static must then declare nVertLevels, or the row says it cannot.
+        try:
+            own = mesh_rows.describe_own_mesh(name=mesh_name, grid=Path(grid), static=Path(static))
+        except mesh_rows.MeshRowRefusal as error:
+            raise MeshBindingMismatch(f"mesh {mesh_name!r}: {error}") from error
+        own_bindings = mesh_rows.apply_rows({}, MeshBinding, rows=[own])
+        binding = own_bindings[mesh_name]
+        log(f"[mesh-binding] mesh {mesh_name!r} is not among the registered rows; dimensions and spacing were read "
+            "from its files")
+    else:
+        binding = MESH_BINDINGS[mesh_name]
     if forecast is not None:
         # The driver's timestep-evidence decision is reset on EVERY bind and
         # published only when the bind succeeds (_publish_timestep_evidence),
@@ -2207,6 +2259,7 @@ def bind_mesh(
         # Only a selection whose land surface integrates another soil count
         # than the row's passes one (woof.hex.forecast_door._bind).
         **({} if soil_levels is None else {"soil_levels": int(soil_levels)}),
+        engine_validated=engine_validated,
     )
     # Reconstruct the immutable authority through its public constructor -- the
     # same read a fingerprint baseline performs -- rather than trusting the
@@ -2283,15 +2336,12 @@ def bind_mesh(
         cell_spacing_m=_grid_cell_spacing(
             Path(files["grid"]["path"]), float(binding.nominal_dx_m)
         ),
+        microphysics=microphysics,
+        limited_area=limited_area,
     )
     observed["convection_admission"] = convection_decision
     cumulus_scheme = convection_decision["constructor_scheme"]
-    log(
-        f"[mesh-binding] convection: finest spacing "
-        f"{convection_decision['finest_spacing_m']:.1f} m vs "
-        f"{convection_decision['threshold_m']:.0f} m threshold -> "
-        f"{convection_decision['scheme']} ({convection_decision['source']})"
-    )
+    log(convection_bind_line(convection_decision))
     # The surface/PBL cadence is taken here from the run's timestep.  'auto'
     # is the weld (config_bldt_seconds = config_dt), which is MPAS-A's own
     # default (config_pbl_interval = 'none' -> dt_pbl = dt,

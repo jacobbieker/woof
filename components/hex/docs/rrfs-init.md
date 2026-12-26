@@ -10,7 +10,7 @@ all cores); no Fortran runs.
 
 | Piece | Recipe (the fork's `parm/hrrrv5/namelist.init_atmosphere`) |
 |---|---|
-| Soil | RUC's nine nodes (0, 0.01, 0.04, 0.10, 0.30, 0.60, 1.0, 1.6, 3.0 m) remapped from the first guess's four layers by `init_soil_properties_ruc` |
+| Soil | RUC's nine nodes (0, 0.01, 0.04, 0.10, 0.30, 0.60, 1.0, 1.6, 3.0 m) made from the first guess's four layers (see below); a first guess with RUC's own nine, as HRRR and RRFS have, is copied |
 | Vertical grid | v8.3.1 terrain-following grid on the RRFS L60 levels (59 layers, top 25,878.712 m, 30 surface smoothing passes) |
 | Aerosols | TEMPO's `nwfa`/`nifa` from the first guess when it carries them, else the monthly `QNWFA_QNIFA_SIGMA_MONTHLY.dat` climatology |
 | Hydrometeors | interpolated from the first guess when present |
@@ -65,6 +65,31 @@ condensate and number fields. With no boundary times (including a country row wi
 lateral boundaries) it is recorded as unapplied; a region
 from kept parent frames transfers their existing species and records the option as unapplied.
 
+## RUC's soil from four layers
+
+GFS, GEFS, ECMWF and most other sources have four soil layers, and RUC runs on nine levels. NOAA's
+`init_soil_properties_ruc` interpolates between the layers and scales the water to the four layers' amount divided
+by 0.9. The start differs from that code in two places, as pull request 332 of `ufs-community/MPAS-Model` proposes.
+The column's water is summed over its levels, where the code keeps the last level's alone. The deep-soil
+temperature sits at 3 m, below the fourth layer, where the code puts it at the third layer's place.
+
+At 3 km the top metre over land holds, in millimetres of water:
+
+| Start | four layers given to the step | this step | `1d6e370e` |
+|---|---|---|---|
+| GFS, Iowa, 28 July 2026 12Z | 155 | 173 | 129 |
+| IFS, Iowa, 28 July 2026 12Z | 206 | 197 | 145 |
+| GFS, eastern France, 7 July 2026 06Z | 148 | 153 | 113 |
+| IFS, eastern France, 7 July 2026 06Z | 159 | 166 | 126 |
+
+Water from ECMWF's land model is first moved to the soils RUC runs on (docs/init-sources.md), whose wilting points lie
+above Noah's, and to the depths of Noah's four layers. Water from GFS is given to the step as published. Sea ice and
+open water keep what the producer gives them.
+
+`--ruc-soil-step 1d6e370e` runs the producer's own step, for comparison with NOAA's code. `WOOF_HEX_RUC_SOIL_STEP`
+sets the same choice on every start door. The receipt's `source_soil` block records the step, the source's soil model
+and the water of the top metre before and after.
+
 ## Deep-soil temperature: ERA5, not NOAA's ISLSCP-I
 
 When the init builds the fork static (any region or mesh whose static lacks the suite's fields), its
@@ -95,8 +120,10 @@ producer end to end on the region they cut: case 7 on the cut (its fork static b
 geography) and case 9 boundaries from the source's hourly (GFS) or 3-hourly (IFS) leads. Both doors
 take the same shapes: `--point LAT,LON --radius-km R`, `--ellipse LAT,LON,A_KM,B_KM[,AZIMUTH]` and
 `--shape FILE` (a polygon, lat-lon box or cap Shape row, or GeoJSON; `country --polygon` as before).
-A region larger than one card runs on several with `--samehost-devices 0,1,2,3` (one rank per card;
-the region's partition is built from its own grid).
+Use `--devices` to split the region into one rank per selected card
+on the same host. The region's partition is built from its own grid and
+each selected card must pass admission. See the
+[regional walkthrough](hex-point-hrrr.md#run-one-regional-domain-across-cards-on-one-host-experimental).
 
 ## Source pin selection
 
@@ -124,6 +151,11 @@ no tolerance.
 | GSL drag statistics generator (78 native cases, x1.2562 to x1.40962) | 5,839,920 words, 0 different |
 | The door's own job builder from the table: canonical hrrrv5 case 7 on both meshes and dates and the CONUS cut | 97,943,436 values, 0 different; every recipe value equal to the replayed jobs |
 | The door's boundaries (carrier from its case-7 init) on four hourly case-9 files | 5,924,138 values, 0 different |
+
+These were measured before 0.7.0. From 0.7.0 the RRFS case-7 and case-9 producers read relative
+humidity below zero after the horizontal step as zero (CHANGELOG 0.7.0, Fixed); the replayed
+modules are unchanged, and a whole file differs only in the columns where that happens and
+in the vertical velocity of their neighbours.
 
 One exceptional-terrain fixture (non-finite terrain input) is bitwise equal to the replayed
 producer, but a rerun of the native writes different NaN payloads than its original run did, so

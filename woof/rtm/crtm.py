@@ -1,15 +1,17 @@
-"""Clear-sky infrared brightness temperatures and Jacobians from JCSDA CRTM (opt-in).
+"""Clear-sky infrared brightness temperatures and Jacobians from JCSDA CRTM (one install command).
 
     from woof.rtm.crtm import ClearSkyOperator
     with ClearSkyOperator(["abi_g16"]) as crtm:
         result = crtm.simulate("abi_g16", profiles, geometry, when, channels=[8, 9, 10, 14])
 
-The library is the one ``python -m woof.rtm.crtm_build`` writes (woof's shim
-linked with a CC0 CRTM v2.4+ tree), found from ``library=`` or
-``WOOF_CRTM_LIB`` (the file or its directory).  The coefficients are CRTM's
-own ``<sensor>.SpcCoeff.bin``/``.TauCoeff.bin`` and the infrared emissivity
-files, found from ``coefficients=`` or ``WOOF_CRTM_COEFFS``.  woof downloads
-and ships neither.
+``python -m woof.rtm.crtm_build --install`` builds the library (woof's shim
+linked with a CC0 CRTM v2.4+ tree) and fetches CRTM's own coefficients
+(``<sensor>.SpcCoeff.bin``/``.TauCoeff.bin`` and the emissivity files) into
+``$WOOF_CRTM_HOME`` or ``~/.woof/crtm``.  The library is found from
+``library=``, ``WOOF_CRTM_LIB`` (the file or its directory) or that install;
+the coefficients from ``coefficients=``, ``WOOF_CRTM_COEFFS`` or that install.
+The wheel ships neither: the coefficient package has no licence file, so it is
+downloaded from its publisher, never redistributed.
 
 CRTM keeps its coefficients in module state, so one operator is open per
 process at a time; open it with every sensor the run needs.  Geometry is a
@@ -61,15 +63,37 @@ class Simulation:
     k_skin_temperature: np.ndarray | None = None
 
 
+INSTALL_COMMAND = "python -m woof.rtm.crtm_build --install"
+
+
+def default_root() -> Path:
+    """Where ``--install`` puts CRTM: ``$WOOF_CRTM_HOME`` or ``~/.woof/crtm`` (``lib/`` and ``coeffs/``)."""
+
+    return Path(os.environ.get("WOOF_CRTM_HOME") or Path.home() / ".woof" / "crtm").expanduser()
+
+
+def is_available(sensors=()) -> bool:
+    """True when a library and coefficients for ``sensors`` are found (arguments are not involved)."""
+
+    try:
+        _library_path(None)
+        coeff = _coefficient_path(None)
+    except CrtmError:
+        return False
+    return all((coeff / f"{s}.{k}.bin").is_file() for s in sensors for k in ("SpcCoeff", "TauCoeff"))
+
+
 def _library_path(library) -> Path:
     value = library or os.environ.get(LIBRARY_ENV)
+    if not value and any((default_root() / "lib").glob("libwoof_crtm.*")):
+        value = default_root() / "lib"
     if not value:
-        raise CrtmError(f"no CRTM library: build one with `python -m woof.rtm.crtm_build` and set {LIBRARY_ENV}")
+        raise CrtmError(f"no CRTM library: run `{INSTALL_COMMAND}` (or set {LIBRARY_ENV})")
     path = Path(value).expanduser()
     if path.is_dir():
         candidates = sorted(path.glob("libwoof_crtm.*"))
         if not candidates:
-            raise CrtmError(f"{path}: no libwoof_crtm library (python -m woof.rtm.crtm_build --out {path})")
+            raise CrtmError(f"{path}: no libwoof_crtm library ({INSTALL_COMMAND})")
         path = candidates[0]
     if not path.is_file():
         raise CrtmError(f"{path}: no such CRTM library")
@@ -78,8 +102,10 @@ def _library_path(library) -> Path:
 
 def _coefficient_path(coefficients) -> Path:
     value = coefficients or os.environ.get(COEFFICIENTS_ENV)
+    if not value and (default_root() / "coeffs").is_dir():
+        value = default_root() / "coeffs"
     if not value:
-        raise CrtmError(f"no CRTM coefficient directory: set {COEFFICIENTS_ENV} or pass coefficients=")
+        raise CrtmError(f"no CRTM coefficient directory: run `{INSTALL_COMMAND}` (or set {COEFFICIENTS_ENV})")
     path = Path(value).expanduser()
     if not path.is_dir():
         raise CrtmError(f"{path}: not a directory of CRTM coefficients")
@@ -114,7 +140,7 @@ class ClearSkyOperator:
             for name in ("woof_crtm_init", "woof_crtm_channels", "woof_crtm_destroy", "woof_crtm_clear"):
                 getattr(lib, name).restype = ctypes.c_int
             count = ctypes.c_int()
-            status = lib.woof_crtm_init(",".join(sensors).encode(), str(coeff).encode(), ctypes.byref(count))
+            status = self._init_library(lib, sensors, coeff, count)
             if status != 0 or count.value != len(sensors):
                 raise CrtmError(f"CRTM_Init({sensors}) failed with status {status}")
             _OPEN = self
@@ -130,6 +156,11 @@ class ClearSkyOperator:
                 self.close()
                 raise CrtmError(f"CRTM has no channel list for {sensor}")
             self._channels[sensor] = channels[:n.value].copy()
+
+    def _init_library(self, lib, sensors, coeff: Path, count) -> int:
+        """CRTM_Init for ``sensors`` through the shim; the status it returns."""
+
+        return lib.woof_crtm_init(",".join(sensors).encode(), str(coeff).encode(), ctypes.byref(count))
 
     def __enter__(self):
         return self
@@ -151,9 +182,8 @@ class ClearSkyOperator:
             raise CrtmError(f"{sensor} is not open (open: {list(self.sensors)})")
         return self._channels[sensor].copy()
 
-    def simulate(self, sensor: str, profiles: Profiles, geometry, when: datetime, *, channels=None,
-                 jacobian: bool = False) -> Simulation:
-        """Clear-sky brightness temperatures (and Jacobians) for every column."""
+    def _columns(self, sensor: str, profiles: Profiles, geometry, when: datetime, channels):
+        """The shim's inputs for one call: channel numbers, picked indices, geometry, date, arrays."""
 
         if _OPEN is not self:
             raise CrtmError("this CRTM operator is closed")
@@ -167,6 +197,10 @@ class ClearSkyOperator:
                 raise CrtmError(f"{sensor} coefficients carry channels {available.tolist()}, not {absent}")
             pick = np.array([int(np.flatnonzero(available == c)[0]) for c in wanted])
         n, nlay = profiles.count, profiles.layers
+        limit = int((self.receipt or {}).get("max_n_layers", 200))
+        if nlay > limit:
+            raise CrtmError(f"{nlay} layers, and this CRTM library was built for at most {limit} "
+                            "(CRTM_Parameters MAX_N_LAYERS); rebuild it: python -m woof.rtm.crtm_build --install")
         geo = np.empty((n, 8))
         for k, name in enumerate(_GEOMETRY):
             geo[:, k] = np.broadcast_to(np.asarray(geometry[name], dtype=float), (n,))
@@ -176,15 +210,23 @@ class ClearSkyOperator:
             raise CrtmError("geometry has non-finite values")
         if np.any(geo[:, 0] > MAX_SENSOR_ZENITH_DEG):
             raise CrtmError(f"sensor zenith above {MAX_SENSOR_ZENITH_DEG} deg; screen those columns first")
+        ymd = np.array([when.year, when.month, when.day], np.int32)
+        arrays = [profiles.level_pressure_hpa, profiles.pressure_hpa, profiles.temperature_k,
+                  profiles.water_vapour_gkg, profiles.ozone_ppmv, np.ascontiguousarray(profiles.surface_array()),
+                  np.ascontiguousarray(geo)]
+        return available, pick, ymd, arrays
+
+    def simulate(self, sensor: str, profiles: Profiles, geometry, when: datetime, *, channels=None,
+                 jacobian: bool = False) -> Simulation:
+        """Clear-sky brightness temperatures (and Jacobians) for every column."""
+
+        available, pick, ymd, arrays = self._columns(sensor, profiles, geometry, when, channels)
+        n, nlay = profiles.count, profiles.layers
         nchan = available.size
         bt = np.zeros((n, nchan))
         shape = (n, nchan, nlay) if jacobian else (1,)
         kt, kq, ko = (np.zeros(shape) for _ in range(3))
         ks = np.zeros((n, nchan) if jacobian else (1,))
-        ymd = np.array([when.year, when.month, when.day], np.int32)
-        arrays = [profiles.level_pressure_hpa, profiles.pressure_hpa, profiles.temperature_k,
-                  profiles.water_vapour_gkg, profiles.ozone_ppmv, np.ascontiguousarray(profiles.surface_array()),
-                  np.ascontiguousarray(geo)]
         with _LOCK:
             if _OPEN is not self:
                 raise CrtmError("this CRTM operator is closed")

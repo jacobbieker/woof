@@ -42,7 +42,7 @@ from dataclasses import dataclass, fields, replace as _dc_replace
 from datetime import datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Mapping, NamedTuple
 
 import numpy as np
 
@@ -363,6 +363,24 @@ _DOMAIN_RUN_OVERRIDES = (
     # WRF-Solar EPS's Deng w factor (FQ16), on the same terms: a [shared]
     # value reaches the shcu_physics = 5 domains only.
     "eps_deng_w_factor",
+    # rhs_ph's forced x pickup (FQ17), on the same terms: a [shared] value
+    # reaches the h_sca_adv_order = 5 / 6 domains only.
+    "rhs_ph_specified_x_fourth",
+    # AFWA's precipitation-type cloud top (FQ18), on the same terms: a
+    # [shared] value reaches the afwa_ptype_opt = 1 domains only.
+    "afwa_ptype_cloud_top_intent",
+    # RRTM longwave's cold cloud (FQ19), on the same terms: a [shared]
+    # value reaches the ra_lw_physics = 1 domains only.
+    "rrtm_lw_cold_cloud_ice",
+    # The per-second sixth-order filter (FQ20), on the same terms: a
+    # [shared] value reaches the diff_6th_opt = 1 / 2 domains only.
+    "diff_6th_rate_per_second",
+    # WDM7's conserving rain fall (FQ21), on the same terms: a [shared]
+    # value reaches the mp_physics = 26 domains only.
+    "wdm7_rain_fall_conserves_water",
+    # The ice a Kessler or WSM5 nest leaves its parent (FQ22), on the same
+    # terms: a [shared] value reaches the mp_physics = 1 or 4 domains only.
+    "nest_keeps_parent_ice",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -406,6 +424,7 @@ _DOMAIN_RUN_OVERRIDES = (
     # WRF Registry.EM_COMMON:2889 declares moist_mix6_off max_domains, so it
     # is per domain here for the same reason diff_6th_factor is.
     "moist_mix6_off",
+    "rain_mix6_off",
     # The NOAA WRFV3.9 fork declares diff_6th_factor2 max_domains
     # (Registry.EM_COMMON:2629), beside diff_6th_factor.
     "diff_6th_factor2",
@@ -508,12 +527,16 @@ _DOMAIN_RUN_OVERRIDES = (
     "min_time_step", "min_time_step_den",
     # Per domain for the reason the steep-terrain rules set it: one
     # domain's ground needs six substeps and its neighbour's does not.
-    "min_time_step_sound",
+    "min_time_step_sound", "time_step_sound",
     # WRF declares slope_rad and topo_shading max_domains
     # (Registry.EM_COMMON), and a namelist commonly shades only the nests
     # fine enough to resolve the ridges (topo_shading = 0, 1, 1).  shadlen
     # is scope 1 in WRF and stays [shared].
     "slope_rad", "topo_shading",
+    # Both act where the grid resolves the cloud or the front, so a tree can
+    # run them on its storm-scale nests only (woof.core.pbl3d,
+    # woof.core.cloud_shadow3d).
+    "pbl3d_opt", "cloud_shadow_3d",
     # Where Noah mosaic runs the urban canopy (woof/config.py
     # MOSAIC_URBAN_CANOPY_RULES): a woof key with no WRF spelling, per
     # domain so a tree can run the town rule on the nest fine enough to
@@ -573,9 +596,10 @@ _DOMAIN_KEY_ROWS = key_rows(
            "a partial-depth nest (height-dependent resolution): this child "
            "covers its footprint from the surface to the root's full level "
            "k_top only (k_top, spec_levels, relax_levels, feedback, "
-           "feedback_fields, smooth_option, mass_correction); absent, the "
+           "feedback_fields, smooth_option, mass_correction, "
+           "carry_fallout, on by default in correct mode for the schemes it supports); absent, the "
            "child is full depth.  Runs on the idealized tree and on woof "
-           "go's prepared domain tree (fixed clock; no checkpoints)"),
+           "go's prepared domain tree (fixed clock)"),
     KeyRow("quicklook", "table", None,
            "a quick-look history stream between full frames (every_s, "
            "which divides history_interval_s, and history_vars), written "
@@ -1954,6 +1978,14 @@ class ExperimentConfig:
         validate_device_road(self.devices, self.tiles, self.domains)
         _refuse_streamed_windfarm(self.tiles, self.domains)
         _refuse_unsupported_vertical_nesting(self)
+        if self.tiles.enabled or any(dc.tiles is not None and dc.tiles.enabled
+                                     for dc in self.domains):
+            from woof.core.resident_admission import TILE_BUDGET_ENV
+            import os
+            limit = os.environ.get(TILE_BUDGET_ENV)
+            if limit is not None:
+                object.__setattr__(self, "tiles", streaming_module.with_vram_budget(
+                    self.tiles, int(limit)))
         if context is not None or self.tiles.follower_context is not None:
             object.__setattr__(self, "tiles", replace(self.tiles, follower_context=context))
         object.__setattr__(self, "domains", tuple(
@@ -2200,14 +2232,16 @@ def load_experiment(path: str | Path, *,
     source = str(authority.source)
     from woof.config import _anchor_config_file_paths
     _anchor_config_file_paths(raw.get("shared", {}), authority.source,
-                              keys=("rrtmg_smoke_manifest", "wind_farm_table", "wind_farms", "windturbines_spec"))
+                              keys=("rrtmg_smoke_manifest", "wind_farm_table", "wind_farms", "windturbines_spec",
+                                    "obstacle_file", "urban_param_file"))
     # The wind-farm files are per domain too (_DOMAIN_RUN_OVERRIDES), so a
     # [[domain]] path resolves beside the config exactly as a [shared] one.
     for table in raw.get("domain", ()) or ():
         if isinstance(table, dict):
             _anchor_config_file_paths(
                 table, authority.source,
-                keys=("wind_farm_table", "wind_farms", "windturbines_spec"))
+                keys=("wind_farm_table", "wind_farms", "windturbines_spec",
+                      "obstacle_file", "urban_param_file"))
     base_dir = Path(authority.source).parent
     experiment = build_experiment_from_config_tables(
         raw, source=source, base_dir=base_dir)
@@ -3489,10 +3523,12 @@ def _domain_ladder(dom: dict, grid_id, source: str, *, is_root: bool,
             f"eta_levels on [[domain]] grid_id={grid_id} of {source}: "
             f"{err}") from None
     nz = len(ladder) - 1
-    if not 4 <= nz <= 256:
+    from woof.physics_vertical_contract import ACOUSTIC_VERTICAL_LEVEL_BOUNDS
+    deepest = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
+    if not 4 <= nz <= deepest:
         raise ValueError(
             f"eta_levels on [[domain]] grid_id={grid_id} of {source} has "
-            f"nz = {nz} mass levels; the dynamical core takes 4..256")
+            f"nz = {nz} mass levels; the dynamical core takes 4..{deepest}")
     if "nz" in dom and int(dom["nz"]) != nz:
         raise ValueError(
             f"[[domain]] grid_id={grid_id} of {source}: nz = {dom['nz']} "
@@ -3858,7 +3894,7 @@ def validate_boundary_timing(
 
 def _partial_nest_band(dom: dict, *, grid_id, source, is_root, ratio, tratio,
                        i_start, j_start, run, parent, domain_start, start_time,
-                       spawn, follow, tiles):
+                       spawn, follow, tiles, siblings=()):
     """The ``partial_nest`` table of one ``[[domain]]`` as a
     :class:`woof.core.partial_nest.PartialNestBand` (the domain supplies its
     placement and extent), or ``None`` when absent.  The coordinate-level
@@ -3902,6 +3938,16 @@ def _partial_nest_band(dom: dict, *, grid_id, source, is_root, ratio, tratio,
         raise ValueError(
             f"partial_nest on {where}: k_top {band.k_top} must lie below its "
             f"parent band's ({parent_band.k_top})")
+    if "carry_fallout" in table:
+        object.__setattr__(band, "fallout_set", True)
+    else:
+        from dataclasses import replace
+
+        from woof.core.partial_nest_fall import default_choice
+        on, note = default_choice(band, parent.run, run, siblings)
+        band = replace(band, carry_fallout=on)
+        if note is not None:
+            warn_once(f"band-fallout-lost-{grid_id}", f"domain grid_id = {grid_id}: {note}")
     return band
 
 
@@ -3996,6 +4042,17 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         from woof.ingest.soil_downscale import parse_ingest_table
         raw = dict(raw)
         parse_ingest_table(raw.pop("ingest"), source=source)
+    # [hydro] is the forecast's own hydrology request, validated-and-dropped
+    # here on the same terms as [ingest]: nothing this builder makes reads
+    # it, and the hydro door reads it from the same file
+    # (woof.hydro.runtime.read_settings, from the launcher's decision and
+    # from a runner started without one), so `enabled = true` couples
+    # hydro as `--hydro on` does on every door that loads this config.  A
+    # misspelled key or value refuses here.
+    if isinstance(raw, dict) and "hydro" in raw:
+        from woof.hydro.runtime import validate_forecast_table
+        raw = dict(raw)
+        validate_forecast_table(raw.pop("hydro"), source=source)
     # Missing random-field/parameter consumers refuse before preparation:
     # otherwise their requested increments would silently stay absent.
     from woof.ensemble_admission import refuse_configured_random
@@ -4053,7 +4110,8 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             "[run] table names belong to the single-domain legacy config "
             "schema; an experiment config carries [experiment], [shared], "
             "[projection], one [[domain]] per nest, and optionally "
-            "[perturbation] (initial-state theta bubbles)."))
+            "[perturbation] (initial-state theta bubbles), [ingest] and "
+            "[hydro] (the forecast's own hydrology request)."))
     if "experiment" not in raw:
         raise ValueError(
             f"experiment config {source} must carry an [experiment] "
@@ -4581,6 +4639,51 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         for dom in domain_tables)
     # WRF-Solar EPS's Deng w factor is read only where Deng runs
     # (shcu_physics = 5), on the same terms.
+    # rhs_ph's forced x pickup is read only under the sixth-order branch
+    # (h_sca_adv_order = 5 or 6), on the same terms.
+    tree_runs_rhs_ph_sixth = any(
+        physics_mode.settings.get(
+            "h_sca_adv_order",
+            dom.get("h_sca_adv_order",
+                    shared.get("h_sca_adv_order", RunConfig.h_sca_adv_order))) in (5, 6)
+        for dom in domain_tables)
+    # AFWA's precipitation-type cloud top is read only where afwa_ptype_opt
+    # = 1, on the same terms.
+    tree_runs_afwa_ptype = any(
+        physics_mode.settings.get(
+            "afwa_ptype_opt",
+            dom.get("afwa_ptype_opt",
+                    shared.get("afwa_ptype_opt", RunConfig.afwa_ptype_opt))) == 1
+        for dom in domain_tables)
+    # RRTM longwave's cold cloud is read only where ra_lw_physics = 1 (or
+    # the aggregate), on the same terms.
+    def _runs_rrtm_lw(get) -> bool:
+        lw = get("ra_lw_physics", RunConfig.ra_lw_physics)
+        if lw == -1:
+            lw = get("ra_physics", RunConfig.ra_physics)
+        return lw == 1
+    tree_runs_rrtm_lw = any(
+        _runs_rrtm_lw(lambda name, default, dom=dom: physics_mode.settings.get(
+            name, dom.get(name, shared.get(name, default))))
+        for dom in domain_tables)
+    tree_runs_wdm7 = any(
+        physics_mode.settings.get(
+            "mp_physics",
+            dom.get("mp_physics",
+                    shared.get("mp_physics", RunConfig.mp_physics))) == 26
+        for dom in domain_tables)
+    tree_runs_iceless = any(
+        physics_mode.settings.get(
+            "mp_physics",
+            dom.get("mp_physics",
+                    shared.get("mp_physics", RunConfig.mp_physics))) in (1, 4)
+        for dom in domain_tables)
+    tree_runs_diff6 = any(
+        physics_mode.settings.get(
+            "diff_6th_opt",
+            dom.get("diff_6th_opt",
+                    shared.get("diff_6th_opt", RunConfig.diff_6th_opt))) in (1, 2)
+        for dom in domain_tables)
     tree_runs_deng = any(
         physics_mode.settings.get(
             "shcu_physics",
@@ -4713,11 +4816,20 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 "represented on Python's microsecond datetime lattice.")
         stop_time = start_time + timedelta(
             microseconds=int(run_microseconds))
-        if domain_start < start_time or domain_start >= stop_time:
+        if domain_start < start_time or (is_root and domain_start >= stop_time):
             raise ValueError(
                 f"start_time = {domain_start.isoformat()} on d{grid_id:02d} "
                 f"of {source} must lie in the experiment window "
                 f"[{start_time.isoformat()}, {stop_time.isoformat()}).")
+        if domain_start >= stop_time:
+            # A nest born after this run's stop is carried, not run: the
+            # tree is built and checkpointed with it NOT_STARTED, so a
+            # cycle of short restart legs keeps one domain tree and the
+            # nest starts in the leg whose window holds its start.
+            warn(f"d{grid_id:02d} of {source} starts at "
+                 f"{domain_start.isoformat()}, at or after this run's stop "
+                 f"{stop_time.isoformat()}: it stays dormant in this run "
+                 "and its checkpoints carry it NOT_STARTED")
         if not is_root:
             parent_start = by_id[parent_id].start_time
             if parent_start is None:
@@ -5250,6 +5362,30 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("shcu_physics", RunConfig.shcu_physics) != 5
                 and "eps_deng_w_factor" not in dom):
             kw["eps_deng_w_factor"] = False
+        if (tree_runs_rhs_ph_sixth
+                and kw.get("h_sca_adv_order", RunConfig.h_sca_adv_order) not in (5, 6)
+                and "rhs_ph_specified_x_fourth" not in dom):
+            kw["rhs_ph_specified_x_fourth"] = False
+        if (tree_runs_afwa_ptype
+                and kw.get("afwa_ptype_opt", RunConfig.afwa_ptype_opt) != 1
+                and "afwa_ptype_cloud_top_intent" not in dom):
+            kw["afwa_ptype_cloud_top_intent"] = False
+        if (tree_runs_rrtm_lw
+                and not _runs_rrtm_lw(lambda name, default: kw.get(name, default))
+                and "rrtm_lw_cold_cloud_ice" not in dom):
+            kw["rrtm_lw_cold_cloud_ice"] = False
+        if (tree_runs_wdm7
+                and kw.get("mp_physics", RunConfig.mp_physics) != 26
+                and "wdm7_rain_fall_conserves_water" not in dom):
+            kw["wdm7_rain_fall_conserves_water"] = False
+        if (tree_runs_iceless
+                and kw.get("mp_physics", RunConfig.mp_physics) not in (1, 4)
+                and "nest_keeps_parent_ice" not in dom):
+            kw["nest_keeps_parent_ice"] = False
+        if (tree_runs_diff6
+                and kw.get("diff_6th_opt", RunConfig.diff_6th_opt) not in (1, 2)
+                and "diff_6th_rate_per_second" not in dom):
+            kw["diff_6th_rate_per_second"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
         from woof.quirk_corrections import apply_run_corrections
@@ -5322,6 +5458,8 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         # RunConfig (p5t1 review F1): same checks, same messages as
         # load_config.
         run = validate_run_config(RunConfig(**kw))
+        from woof.config import refuse_hex_only_spacing
+        refuse_hex_only_spacing(run)
         bounds = {}
         for bound_key in ("starting_time_step", "max_time_step", "min_time_step"):
             num = getattr(run, bound_key, None)
@@ -5409,7 +5547,9 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 ratio=ratio, tratio=tratio, i_start=i_start, j_start=j_start,
                 run=run, parent=None if is_root else by_id[parent_id],
                 domain_start=domain_start, start_time=start_time,
-                spawn=spawn_cfg, follow=follow_cfg, tiles=domain_tiles),
+                spawn=spawn_cfg, follow=follow_cfg, tiles=domain_tiles,
+                siblings=[d.partial_nest for d in domains
+                          if d.parent_id == parent_id and d.partial_nest is not None]),
             full_history_interval_s=full_history_interval_s,
             quicklook_output=quicklook_output)
         domains.append(dc)
@@ -5438,6 +5578,13 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         note = mixed_edge_entry_note(contract)
         if note is not None:
             warn(f"domain grid_id = {dc.grid_id}: {note}")
+        if dc.partial_nest is not None and feedback:
+            from woof.core.partial_nest import two_way_kept_ice_note
+            note = two_way_kept_ice_note(
+                dc.partial_nest, by_id[dc.parent_id].run, dc.run)
+            if note is not None:
+                warn_once(f"two-way-kept-ice-{dc.grid_id}",
+                          f"domain grid_id = {dc.grid_id}: {note[0]}", why=note[1])
 
     # km_opt=2 on a nest child, under any parent.
     #
@@ -5468,9 +5615,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 why="Registry.EM_COMMON:312 declares tke with no i and no "
                     "f flag; woof/core/nest_fields.py carries no tke "
                     "row. The measured nested km_opt=2 tree had a "
-                    "km_opt=4 parent "
-                    "(docs/internal/receipts/les/"
-                    "nested-les-km2-2026-08-02.md).")
+                    "km_opt=4 parent (measured 2026-08-02).")
         if dc.run.km_opt == 5:
             warn_once(
                 f"nested-km5-{dc.run.grid_id}-{parent.grid_id}",
@@ -6152,9 +6297,8 @@ def _refuse_inflow_seeding_under_a_pbl_off_parent(
             "eddies already ARE this child's inflow turbulence -- "
             "seeding here would double-count them.  The seeding belongs "
             "on the FIRST domain whose parent parameterizes turbulence "
-            "(bl_pbl_physics != 0), which is where G4 rules it ON "
-            "(docs/internal/specs/"
-            "P6-LES-DECISIONS-RATIFIED-2026-08-05.md).  Refused at the "
+            "(bl_pbl_physics != 0), which is where decision G4 of the "
+            "2026-08-05 LES decisions turns it ON.  Refused at the "
             "config load rather than at the first nest bind because the "
             "same pairing used to be admitted, prepared and placed on "
             "the card, and then killed the run twelve seconds in at "
@@ -6351,7 +6495,12 @@ def active_experiment(exp: ExperimentConfig,
             continue
         else:
             domains.append(dc)
-    return _dc_replace(exp, domains=tuple(domains))
+    devices = exp.devices
+    if devices.enabled and devices.domains is not None:
+        active_ids = {int(dc.grid_id) for dc in domains}
+        selected = tuple(gid for gid in devices.domains if gid in active_ids)
+        devices = _dc_replace(devices, domains=selected) if selected else DEVICES_OFF
+    return _dc_replace(exp, domains=tuple(domains), devices=devices)
 
 
 def pre_spawn_experiment(exp: ExperimentConfig) -> ExperimentConfig:
@@ -6467,6 +6616,353 @@ def refuse_unrouted_spawn(exp: ExperimentConfig, route: str) -> None:
         "woof.ingest.nest_spawn_init)."))
 
 
+def _drop_inert_public_run_keys(run_document: dict) -> None:
+    """Leave out of a public run document every key that is at its default
+    or read by no selected scheme.
+
+    THE rule set of :func:`_public_config_value` for a :class:`RunConfig`
+    (alone or as a :class:`DomainConfig`'s ``run``), and so of the
+    prepared-cache identity (``identity.domain_config.run``).  It is its own
+    function so that a reader of such a document can ask the same rules
+    whether a value it compares would have been left out too
+    (:func:`public_run_settings`); a second copy of the rules is how the two
+    would drift.  Mutates ``run_document``.
+    """
+    # The legacy-order marker binds only an explicitly written order 2,
+    # as in restart_identity_payload; the legacy default (True) and
+    # every other order keep the document's pre-marker bytes.
+    if (run_document.get("h_sca_adv_order") != 2
+            or run_document.get("_legacy_h_sca") is not False):
+        run_document.pop("_legacy_h_sca", None)
+    # The sea-ice options, ua_phys and the irrigation block at their
+    # defaults leave the public document by the checkpoint echo's rule.
+    from woof.checkpoint_identity import (
+        drop_default_sms_selectors, drop_default_surface_port_keys)
+    drop_default_surface_port_keys(run_document)
+    drop_default_sms_selectors(run_document)
+    for name, default in (("rk_ord", 3), ("momentum_adv_opt", 1)):
+        if run_document.get(name, default) == default:
+            run_document.pop(name, None)
+    if not run_document.get("use_theta_m", 0):
+        run_document.pop("use_theta_m", None)
+    from woof.config import radiation_scheme_ids_from_settings
+    if 3 not in radiation_scheme_ids_from_settings(run_document):
+        run_document.pop("cam_abs_freq_s", None)
+    from woof.config import drop_inert_g3_fields
+    drop_inert_g3_fields(run_document)
+    from woof.tc.config import drop_inert_tc
+    drop_inert_tc(run_document)
+    from woof.checkpoint_identity import drop_default_cumulus_selectors
+    drop_default_cumulus_selectors(run_document)
+    from woof.core.passive_tracer_contract import drop_inactive_tracer_controls
+    drop_inactive_tracer_controls(run_document)
+    from woof.core.trajectory_contract import drop_inactive as drop_inactive_trajectory
+    drop_inactive_trajectory(run_document)
+    # Match the checkpoint's scheme scope for new port controls.
+    # They cannot change a regional, non-NSSL, non-slab run, and
+    # must not change its public document or prepared identity.
+    if not run_document.get("polar", False):
+        run_document.pop("polar", None)
+        run_document.pop("fft_filter_lat", None)
+    for name, default in (("nssl_cccn", 0.5e9), ("nssl_alphah", 0.0),
+                          ("nssl_alphahl", 1.0), ("nssl_icdx", 6),
+                          ("nssl_icdxhl", 6)):
+        if (run_document.get("mp_physics") != 18
+                or run_document.get(name, default) == default):
+            run_document.pop(name, None)
+    if run_document.get("sf_surface_physics", 0) != 1:
+        run_document.pop("ifsnow", None)
+    # The generic forms existed before these selectors. Keep
+    # their public bytes; an explicitly moved form remains bound.
+    for name, default in (("ruc_irrigation", "wrf_461"),
+                          ("ruc_qvg_cold_start", "wrf"),
+                          ("ruc_2m_diagnostic", "flux"),
+                          ("ruc_snow", "wrf_461"),
+                          ("ra_call_offset", 0), ("swint_opt", 0), ("aer_opt", 0), ("couple_farms", False), ("cu_rad_feedback",False), ("rrtmg_aer3_source","operational_fork"),
+                          ("alb_sol", 0),
+                          ("thompson_version", "wrf_461"),
+                          ("thompson_table_dir", None),
+                          ("force_read_thompson", False),
+                          ("write_thompson_tables", True),
+                          ("write_thompson_mp38table", False),
+                          ("thompson_fork_snow_fall", "blend"),
+                          ("rrtmg_cloud_optics_form", "wrf_461"),
+                          ("rrtmg_aer3_type_source", "rural"),
+                          ("rrtmg_smoke_manifest", ""),
+                          ("surface_energy_diag", False),
+                          ("aercu_opt", 0), ("aercu_fct", 1.0),
+                          ("cycling", False), ("sst_skin", 0),
+                          ("sst_update", 0), ("surface_analysis", ""),
+                          ("tmn_update", 0), ("lagday", 150),
+                          ("bl_mynn_mixaerosols", 0),
+                          ("bl_mynn_mixnumcon", 0),
+                          ("tempo_ml_for_bl_nc", False),
+                          ("tempo_surface_emission_before", False),
+                          # 2.9.0 (golden/wrf-fixes).  WRF's one
+                          # scalar advection operator and the WRF
+                          # 4.7.1 urban canopy at their defaults.
+                          ("scalar_adv_opt", 1),
+                          ("urban_ucm_generation", "wrf_471"),
+                          ("urban_treeoption", -1),
+                          ("urban_ttscheme", -1),
+                          ("urban_fvg", -1.0),
+                          ("urban_table_dir", ""),
+                          # The four WRF 4.7/4.8 fix selectors: a
+                          # document written before them ran the
+                          # PREVIOUS generation, so that value is
+                          # the absent one (as in a checkpoint
+                          # header, restart.ECHO_ABSENT_RUN_VALUES)
+                          # and the corrected default is written.
+                          ("solar_generation", "wrf_461"),
+                          ("ysu_version", "wrf_461"),
+                          ("shinhong_version", "wrf_461"),
+                          ("shinhong_nonlocal_flux", True),
+                          ("shinhong_scu_mixing", False),
+                          ("shinhong_ke_dissipation", False),
+                          ("cu_gf_version", "wrf_461"),
+                          ("noahmp_snow_age", "wrf_461"),
+                          ("urban_water_balance", "wrf_471"),
+                          ("mu_relax_generation", "wrf_471"),
+                          ("diffusion_generation", "wrf_471"),
+                          ("boulac_generation", "wrf_471"),
+                          ("fogdes_version", "wrf_471"),
+                          ("chem_prep_version", "wrf_471"),
+                          ("ruc_generation", "wrf_471")):
+        if run_document.get(name, default) == default:
+            run_document.pop(name, None)
+    # The keys appended since, each at its default as in a document
+    # written before it, by the checkpoint echo's rule
+    # (woof/io/restart.py): RRTMG spectral output and the
+    # woof.radtran diagnostic (output-only), Deng and cumulus cloud
+    # to radiation, the solar diagnostics, use_theta_m and
+    # do_avgflx_em, and WRF-Solar EPS and MAD-WRF.  Moved, each
+    # stays and binds.
+    from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, OBSTACLE_HEAT_RUN_DEFAULTS,
+                             OBSTACLE_RUN_DEFAULTS)
+    for name, default in (("rrtmg_spectral_output", "none"),
+                          ("radtran_wavelengths", ()),
+                          ("radtran_interval_s", 3600.0),
+                          ("radtran_umu", ()), ("radtran_phi", ()),
+                          ("radtran_mol_abs_param", "reptran coarse"),
+                          ("radtran_solver", "disort"),
+                          ("radtran_streams", 0),
+                          ("radtran_pseudospherical", False),
+                          ("radtran_aerosol", "none"),
+                          ("shcu_physics", 0),
+                          ("cu_rad_feedback", False),
+                          ("solar_diagnostics", 0),
+                          ("use_theta_m", 0), ("do_avgflx_em", 0),
+                          *MULTI_PERTURB_ALL_RUN_DEFAULTS.items(),
+                          ("madwrf_opt", 0), ("madwrf_dt_relax", 60.0),
+                          ("madwrf_dt_nudge", 60.0), ("madwrf_cldinit", 0),
+                          ("gf_deep_rain_evaporation_booking", False),
+                          ("solar_tsi_opt", 0), ("solar_tsi_source", ""),
+                          ("solar_tsi_mode", "absolute"),
+                          ("spacewx_ionosphere_opt", 0), ("spacewx_f107_source", ""),
+                          ("spacewx_f107_mode", "81day"),
+                          ("spacewx_ionosphere_maps", "ccir"),
+                          ("spacewx_aurora_opt", 0), ("spacewx_kp_source", ""),
+                          ("solar_ssi_opt", 0), ("solar_ssi_source", ""),
+                          ("spacewx_epp_opt", 0), ("spacewx_epp_source", ""),
+                          ("urban_param_file", ""),
+                          ("ysu_surface_heat_exner", False),
+                          ("woof_quirk_corrections", None),
+                          ("mynn_sfclay_psih_zolzt", False),
+                          ("noah_smc_floor_booking", False),
+                          ("thompson_rain_snow_closure", False),
+                          ("rrtmg_lw_model_top", False),
+                          ("thompson_lamc_updated_rc", False),
+                          ("kf_capped_downdraft_rain_floor", False),
+                          ("diff_metrics_seam_slope", False),
+                          ("noah_land_ice_rain_runoff", False),
+                          ("mynn_sfclay_q2_land_cap", False),
+                          ("noah_snow_series_conductivity", False),
+                          ("pd_adv_west_courant", False),
+                          ("eps_deng_w_factor", False),
+                          ("rhs_ph_specified_x_fourth", False),
+                          ("afwa_ptype_cloud_top_intent", False),
+                          ("rrtm_lw_cold_cloud_ice", False),
+                          ("diff_6th_rate_per_second", False),
+                          ("wdm7_rain_fall_conserves_water", False),
+                          ("nest_keeps_parent_ice", False),
+                          ("bioemi_ket_added_once", False),
+                          ("noahmp_dvic_defined_start", False),
+                          ("noahmp_dvic_capacity_base_floor", False),
+                          *OBSTACLE_RUN_DEFAULTS.items(),
+                          *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
+        value = run_document.get(name, default)
+        if isinstance(value, list):
+            value = tuple(value)
+        if value == default:
+            run_document.pop(name, None)
+    # ... and the scheme-scoped ones reach nothing while their
+    # scheme is off, so they leave such a document whatever they say.
+    if run_document.get("bl_pbl_physics", 0) != 1:
+        run_document.pop("ysu_version", None)
+    if run_document.get("bl_pbl_physics", 0) != 11:
+        for _key in ("shinhong_version", "shinhong_nonlocal_flux",
+                     "shinhong_scu_mixing", "shinhong_ke_dissipation"):
+            run_document.pop(_key, None)
+    if run_document.get("cu_physics", 0) != 3:
+        run_document.pop("cu_gf_version", None)
+    if not (run_document.get("specified", False)
+            or run_document.get("nested", False)):
+        run_document.pop("mu_relax_generation", None)
+    if not (run_document.get("diff_opt", 0) == 1
+            or run_document.get("km_opt", 0) == 5):
+        run_document.pop("diffusion_generation", None)
+    if run_document.get("bl_pbl_physics", 0) not in (8, 17):
+        run_document.pop("boulac_generation", None)
+    if not run_document.get("grav_settling", 0):
+        run_document.pop("fogdes_version", None)
+    if not run_document.get("chem_sets"):
+        run_document.pop("chem_prep_version", None)
+    if run_document.get("sf_surface_physics", 0) != 3:
+        run_document.pop("ruc_generation", None)
+    # The TEMPO generation: a document written before it ran v3.0.3,
+    # and the keys reach nothing while TEMPO is off.
+    if (run_document.get("mp_physics", 0) != 900
+            or run_document.get("tempo_version", "v3.0.3") == "v3.0.3"):
+        run_document.pop("tempo_version", None)
+        run_document.pop("tempo_hailhyperaware", None)
+    if run_document.get("tempo_hailhyperaware", True) is True:
+        run_document.pop("tempo_hailhyperaware", None)
+    if run_document.get("tempo_rain_snow_limiter", "auto") == "auto":
+        run_document.pop("tempo_rain_snow_limiter", None)
+    for _key in ("satmedmf_precision", "gfs_sas_precision", "gfs_photochem_precision"):
+        if run_document.get(_key, "double") == "double":
+            run_document.pop(_key, None)
+    for _key in ("oz_phys_2015", "h2o_phys"):
+        if run_document.get(_key, False) is False:
+            run_document.pop(_key, None)
+    if run_document.get("satmedmf_options", "hr4") == "hr4":
+        run_document.pop("satmedmf_options", None)
+    if run_document.get("tempo_precision", "auto") == "auto":
+        run_document.pop("tempo_precision", None)
+    if run_document.get("physics_order", "wrf") == "wrf":
+        run_document.pop("physics_order", None)
+    if not run_document.get("tempo_inner_seconds", 0.0):
+        run_document.pop("tempo_inner_seconds", None)
+    if run_document.get("tempo_sedi_semi", -1) == -1:
+        run_document.pop("tempo_sedi_semi", None)
+    if not run_document.get("tempo_decfl", 0):
+        run_document.pop("tempo_decfl", None)
+    if not run_document.get("tempo_profile", ""):
+        run_document.pop("tempo_profile", None)
+    if run_document.get("sf_surface_physics", 0) != 4:
+        run_document.pop("noahmp_snow_age", None)
+    # WRF 4.8.0 assembly and the MYNN v6.1 option, by the checkpoint
+    # echo's rules (woof.io.restart): dynamic lightning off, the
+    # gwd_opt = 1 generation and its two keys under gwd_opt != 1 or at
+    # wrf_471, the MYNN-SFC roughness keys at their Registry defaults
+    # and the v6.1 fixes off leave the document.  Named breakage: every
+    # default public document moved its bytes (3.0.0 pass 1,
+    # tests/test_chem_emitted_config_bytes.py).
+    from woof.core.dyn_lightning import drop_default_dyn_lightning
+    drop_default_dyn_lightning(run_document)
+    if (int(run_document.get("gwd_opt", 0) or 0) != 1
+            or run_document.get("gwdo_version", "wrf_471") == "wrf_471"):
+        for _key in ("gwdo_version", "gwd_dx_factor", "gwd_if_nonhyd"):
+            run_document.pop(_key, None)
+    for _key, _default in (("sf_mynn_sfcflux_land", 0),
+                           ("sf_mynn_sfcflux_water", 1),
+                           ("shalwater_z0", 0),
+                           ("mynn_fixes_v61", False)):
+        if run_document.get(_key, _default) == _default:
+            run_document.pop(_key, None)
+    if int(run_document.get("sf_urban_physics", 0) or 0) != 1:
+        run_document.pop("urban_water_balance", None)
+    # The ocean mixed layer (2.9.1): off, its selector and settings
+    # leave the document, which keeps the bytes it had before them.
+    if int(run_document.get("sf_ocean_physics", 0) or 0) == 0:
+        from woof.surface_ocean import ocean_namelist_defaults
+        for name, default in (("sf_ocean_physics", 0),
+                              *ocean_namelist_defaults().items()):
+            if run_document.get(name, default) == default:
+                run_document.pop(name, None)
+    # The correct-mode keys (woof/correct_mode.py), by the
+    # checkpoint echo's rule: written only where on AND read by a
+    # selected scheme, so a default document without WSM6 or New
+    # Tiedtke keeps its bytes under the 2.9.0 correct-mode default,
+    # and an exact-mode document keeps the bytes it had before them.
+    # A key a scheme carried before it existed (FQ11 under KF-eta
+    # and MSKF) is written where it differs from that
+    # (correct_mode.key_echoes).
+    from woof.correct_mode import CORRECTION_KEYS, key_echoes
+    for name in CORRECTION_KEYS:
+        if not key_echoes(name, run_document):
+            run_document.pop(name, None)
+    # Lightning and aer_opt = 2 controls (golden/ports-rad): absent
+    # while unread, so default public documents keep their bytes.
+    from woof.config import drop_inactive_radiation_port_keys
+    drop_inactive_radiation_port_keys(run_document)
+    # The 2.9.4 capabilities campaign, by the checkpoint echo's rule
+    # (woof.checkpoint_identity.drop_capability_campaign_keys), plus
+    # development branch's default-on shadow (absent reads 1) and
+    # development branch's PWP controls at their defaults while the
+    # ocean is off.
+    from woof.checkpoint_identity import drop_capability_campaign_keys
+    drop_capability_campaign_keys(run_document)
+    from woof.checkpoint_identity import drop_default_output_controls
+    drop_default_output_controls(run_document)
+    # Fitch wind farms (labs/windfarm, 2.9.11): farm physics off leaves
+    # the document as it was before the keys, by the checkpoint
+    # echo's rule (woof.wind_table.drop_inert_config).
+    from woof.wind_table import drop_inert_config as drop_inert_wind_farms
+    drop_inert_wind_farms(run_document)
+    if run_document.get("ra_sw_eclipse", 1) == 1:
+        run_document.pop("ra_sw_eclipse", None)
+    # tc/nest's fixed-frame archive (2.9.7) is read only on a nested
+    # domain, and off is the historical counter every earlier
+    # document ran: absent there, by the checkpoint echo's rule
+    # (woof.io.restart._drop_inert_nest_archive).
+    if (not run_document.get("nested")
+            or not run_document.get("nest_accumulation_archive", False)):
+        run_document.pop("nest_accumulation_archive", None)
+    if int(run_document.get("sf_ocean_physics", 0) or 0) == 0:
+        for name, default in (("ocean_levels", 30),
+                              ("ocean_analysis", ""),
+                              ("ocean_analysis_source", "rtofs"),
+                              ("ocean_mld_climatology", "woa18"),
+                              ("omdt", 1.0)):
+            if run_document.get(name, default) == default:
+                run_document.pop(name, None)
+        for name in ("ocean_z", "ocean_t", "ocean_s"):
+            if not run_document.get(name, ()):
+                run_document.pop(name, None)
+
+
+def public_run_settings(run_document: Mapping[str, object],
+                        settings: Mapping[str, object]) -> dict[str, object]:
+    """A public run document read back as settings, for comparing ``settings``.
+
+    The document (a prepared cache's ``identity.domain_config.run``) leaves
+    out a key at its default and a key no selected scheme reads
+    (:func:`_drop_inert_public_run_keys`), so an absent key says "left out",
+    never which value.  The direct-WRF exporter compared a named profile
+    with such a document key by key, read every absent key as ``None``, and
+    refused at preparation a run that IS the profile (a user report:
+    Morrison-aero's ``aercu_opt = 0``, Grell-Devenyi's ``cu_diag = 1``, the
+    mp38 suite's Thompson generation keys).
+
+    An absent key takes its value from ``settings`` exactly when the same
+    rules, applied to the document with every value of ``settings`` written
+    over it, leave that key out too: the document cannot tell that value
+    from what it recorded.  Otherwise the key stays absent and a comparison
+    names it.  A key the document holds is returned as held, so a real
+    difference is still a difference.  Neither argument is changed.
+    """
+
+    from copy import deepcopy
+    written = {**deepcopy(dict(run_document)), **deepcopy(dict(settings))}
+    _drop_inert_public_run_keys(written)
+    view = dict(run_document)
+    for name, value in settings.items():
+        if name not in run_document and name not in written:
+            view[name] = value
+    return view
+
+
 def _public_config_value(value):
     """Like asdict, without traversing derived execution contexts."""
     from copy import deepcopy
@@ -6505,6 +7001,10 @@ def _public_config_value(value):
                 and value.solar_sites is None):
             # Solar sites likewise.
             document.pop("solar_sites", None)
+        if (isinstance(value, history_selection_module.HistorySelection)
+                and not value.level_wind_mean):
+            # Per-level wind means likewise: off stays absent.
+            document.pop("level_wind_mean", None)
         from woof.io.history_selection import HistorySelection
         if isinstance(value, HistorySelection):
             if value.formats == ("netcdf",):
@@ -6535,274 +7035,7 @@ def _public_config_value(value):
         run_document = (document if isinstance(value, RunConfig) else
                         document.get("run") if isinstance(value, DomainConfig) else None)
         if isinstance(run_document, dict):
-            # The legacy-order marker binds only an explicitly written order 2,
-            # as in restart_identity_payload; the legacy default (True) and
-            # every other order keep the document's pre-marker bytes.
-            if (run_document.get("h_sca_adv_order") != 2
-                    or run_document.get("_legacy_h_sca") is not False):
-                run_document.pop("_legacy_h_sca", None)
-            # The sea-ice options, ua_phys and the irrigation block at their
-            # defaults leave the public document by the checkpoint echo's rule.
-            from woof.checkpoint_identity import (
-                drop_default_sms_selectors, drop_default_surface_port_keys)
-            drop_default_surface_port_keys(run_document)
-            drop_default_sms_selectors(run_document)
-            for name, default in (("rk_ord", 3), ("momentum_adv_opt", 1)):
-                if run_document.get(name, default) == default:
-                    run_document.pop(name, None)
-            if not run_document.get("use_theta_m", 0):
-                run_document.pop("use_theta_m", None)
-            from woof.config import radiation_scheme_ids_from_settings
-            if 3 not in radiation_scheme_ids_from_settings(run_document):
-                run_document.pop("cam_abs_freq_s", None)
-            from woof.config import drop_inert_g3_fields
-            drop_inert_g3_fields(run_document)
-            from woof.tc.config import drop_inert_tc
-            drop_inert_tc(run_document)
-            from woof.checkpoint_identity import drop_default_cumulus_selectors
-            drop_default_cumulus_selectors(run_document)
-            from woof.core.passive_tracer_contract import drop_inactive_tracer_controls
-            drop_inactive_tracer_controls(run_document)
-            from woof.core.trajectory_contract import drop_inactive as drop_inactive_trajectory
-            drop_inactive_trajectory(run_document)
-            # Match the checkpoint's scheme scope for new port controls.
-            # They cannot change a regional, non-NSSL, non-slab run, and
-            # must not change its public document or prepared identity.
-            if not run_document.get("polar", False):
-                run_document.pop("polar", None)
-                run_document.pop("fft_filter_lat", None)
-            for name, default in (("nssl_cccn", 0.5e9), ("nssl_alphah", 0.0),
-                                  ("nssl_alphahl", 1.0), ("nssl_icdx", 6),
-                                  ("nssl_icdxhl", 6)):
-                if (run_document.get("mp_physics") != 18
-                        or run_document.get(name, default) == default):
-                    run_document.pop(name, None)
-            if run_document.get("sf_surface_physics", 0) != 1:
-                run_document.pop("ifsnow", None)
-            # The generic forms existed before these selectors. Keep
-            # their public bytes; an explicitly moved form remains bound.
-            for name, default in (("ruc_irrigation", "wrf_461"),
-                                  ("ruc_qvg_cold_start", "wrf"),
-                                  ("ruc_2m_diagnostic", "flux"),
-                                  ("ruc_snow", "wrf_461"),
-                                  ("ra_call_offset", 0), ("swint_opt", 0), ("aer_opt", 0), ("couple_farms", False), ("cu_rad_feedback",False), ("rrtmg_aer3_source","operational_fork"),
-                                  ("alb_sol", 0),
-                                  ("thompson_version", "wrf_461"),
-                                  ("thompson_table_dir", None),
-                                  ("force_read_thompson", False),
-                                  ("write_thompson_tables", True),
-                                  ("write_thompson_mp38table", False),
-                                  ("thompson_fork_snow_fall", "blend"),
-                                  ("rrtmg_cloud_optics_form", "wrf_461"),
-                                  ("rrtmg_aer3_type_source", "rural"),
-                                  ("rrtmg_smoke_manifest", ""),
-                                  ("surface_energy_diag", False),
-                                  ("aercu_opt", 0), ("aercu_fct", 1.0),
-                                  ("cycling", False), ("sst_skin", 0),
-                                  ("sst_update", 0), ("surface_analysis", ""),
-                                  ("tmn_update", 0), ("lagday", 150),
-                                  ("bl_mynn_mixaerosols", 0),
-                                  ("bl_mynn_mixnumcon", 0),
-                                  ("tempo_ml_for_bl_nc", False),
-                                  ("tempo_surface_emission_before", False),
-                                  # 2.9.0 (golden/wrf-fixes).  WRF's one
-                                  # scalar advection operator and the WRF
-                                  # 4.7.1 urban canopy at their defaults.
-                                  ("scalar_adv_opt", 1),
-                                  ("urban_ucm_generation", "wrf_471"),
-                                  ("urban_treeoption", -1),
-                                  ("urban_ttscheme", -1),
-                                  ("urban_fvg", -1.0),
-                                  ("urban_table_dir", ""),
-                                  # The four WRF 4.7/4.8 fix selectors: a
-                                  # document written before them ran the
-                                  # PREVIOUS generation, so that value is
-                                  # the absent one (as in a checkpoint
-                                  # header, restart.ECHO_ABSENT_RUN_VALUES)
-                                  # and the corrected default is written.
-                                  ("solar_generation", "wrf_461"),
-                                  ("ysu_version", "wrf_461"),
-                                  ("shinhong_version", "wrf_461"),
-                                  ("shinhong_nonlocal_flux", True),
-                                  ("shinhong_scu_mixing", False),
-                                  ("shinhong_ke_dissipation", False),
-                                  ("cu_gf_version", "wrf_461"),
-                                  ("noahmp_snow_age", "wrf_461"),
-                                  ("urban_water_balance", "wrf_471"),
-                                  ("mu_relax_generation", "wrf_471"),
-                                  ("diffusion_generation", "wrf_471"),
-                                  ("boulac_generation", "wrf_471"),
-                                  ("fogdes_version", "wrf_471"),
-                                  ("ruc_generation", "wrf_471")):
-                if run_document.get(name, default) == default:
-                    run_document.pop(name, None)
-            # The keys appended since, each at its default as in a document
-            # written before it, by the checkpoint echo's rule
-            # (woof/io/restart.py): RRTMG spectral output and the
-            # woof.radtran diagnostic (output-only), Deng and cumulus cloud
-            # to radiation, the solar diagnostics, use_theta_m and
-            # do_avgflx_em, and WRF-Solar EPS and MAD-WRF.  Moved, each
-            # stays and binds.
-            from woof.config import (MULTI_PERTURB_ALL_RUN_DEFAULTS, OBSTACLE_HEAT_RUN_DEFAULTS,
-                                     OBSTACLE_RUN_DEFAULTS)
-            for name, default in (("rrtmg_spectral_output", "none"),
-                                  ("radtran_wavelengths", ()),
-                                  ("radtran_interval_s", 3600.0),
-                                  ("radtran_umu", ()), ("radtran_phi", ()),
-                                  ("radtran_mol_abs_param", "reptran coarse"),
-                                  ("radtran_solver", "disort"),
-                                  ("radtran_streams", 0),
-                                  ("radtran_pseudospherical", False),
-                                  ("radtran_aerosol", "none"),
-                                  ("shcu_physics", 0),
-                                  ("cu_rad_feedback", False),
-                                  ("solar_diagnostics", 0),
-                                  ("use_theta_m", 0), ("do_avgflx_em", 0),
-                                  *MULTI_PERTURB_ALL_RUN_DEFAULTS.items(),
-                                  ("madwrf_opt", 0), ("madwrf_dt_relax", 60.0),
-                                  ("madwrf_dt_nudge", 60.0), ("madwrf_cldinit", 0),
-                                  ("gf_deep_rain_evaporation_booking", False),
-                                  ("solar_tsi_opt", 0), ("solar_tsi_source", ""),
-                                  ("solar_tsi_mode", "absolute"),
-                                  ("spacewx_ionosphere_opt", 0), ("spacewx_f107_source", ""),
-                                  ("spacewx_f107_mode", "81day"),
-                                  ("spacewx_ionosphere_maps", "ccir"),
-                                  ("spacewx_aurora_opt", 0), ("spacewx_kp_source", ""),
-                                  ("solar_ssi_opt", 0), ("solar_ssi_source", ""),
-                                  ("spacewx_epp_opt", 0), ("spacewx_epp_source", ""),
-                                  ("urban_param_file", ""),
-                                  ("ysu_surface_heat_exner", False),
-                                  ("woof_quirk_corrections", None),
-                                  ("mynn_sfclay_psih_zolzt", False),
-                                  ("noah_smc_floor_booking", False),
-                                  ("thompson_rain_snow_closure", False),
-                                  ("rrtmg_lw_model_top", False),
-                                  ("thompson_lamc_updated_rc", False),
-                                  ("kf_capped_downdraft_rain_floor", False),
-                                  ("diff_metrics_seam_slope", False),
-                                  ("noah_land_ice_rain_runoff", False),
-                                  ("mynn_sfclay_q2_land_cap", False),
-                                  ("noah_snow_series_conductivity", False),
-                                  ("pd_adv_west_courant", False),
-                                  ("eps_deng_w_factor", False),
-                                  *OBSTACLE_RUN_DEFAULTS.items(),
-                                  *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
-                value = run_document.get(name, default)
-                if isinstance(value, list):
-                    value = tuple(value)
-                if value == default:
-                    run_document.pop(name, None)
-            # ... and the scheme-scoped ones reach nothing while their
-            # scheme is off, so they leave such a document whatever they say.
-            if run_document.get("bl_pbl_physics", 0) != 1:
-                run_document.pop("ysu_version", None)
-            if run_document.get("bl_pbl_physics", 0) != 11:
-                for _key in ("shinhong_version", "shinhong_nonlocal_flux",
-                             "shinhong_scu_mixing", "shinhong_ke_dissipation"):
-                    run_document.pop(_key, None)
-            if run_document.get("cu_physics", 0) != 3:
-                run_document.pop("cu_gf_version", None)
-            if not (run_document.get("specified", False)
-                    or run_document.get("nested", False)):
-                run_document.pop("mu_relax_generation", None)
-            if not (run_document.get("diff_opt", 0) == 1
-                    or run_document.get("km_opt", 0) == 5):
-                run_document.pop("diffusion_generation", None)
-            if run_document.get("bl_pbl_physics", 0) not in (8, 17):
-                run_document.pop("boulac_generation", None)
-            if not run_document.get("grav_settling", 0):
-                run_document.pop("fogdes_version", None)
-            if run_document.get("sf_surface_physics", 0) != 3:
-                run_document.pop("ruc_generation", None)
-            # The TEMPO generation: a document written before it ran v3.0.3,
-            # and the keys reach nothing while TEMPO is off.
-            if (run_document.get("mp_physics", 0) != 900
-                    or run_document.get("tempo_version", "v3.0.3") == "v3.0.3"):
-                run_document.pop("tempo_version", None)
-                run_document.pop("tempo_hailhyperaware", None)
-            if run_document.get("tempo_hailhyperaware", True) is True:
-                run_document.pop("tempo_hailhyperaware", None)
-            if run_document.get("sf_surface_physics", 0) != 4:
-                run_document.pop("noahmp_snow_age", None)
-            # WRF 4.8.0 assembly and the MYNN v6.1 option, by the checkpoint
-            # echo's rules (woof.io.restart): dynamic lightning off, the
-            # gwd_opt = 1 generation and its two keys under gwd_opt != 1 or at
-            # wrf_471, the MYNN-SFC roughness keys at their Registry defaults
-            # and the v6.1 fixes off leave the document.  Named breakage: every
-            # default public document moved its bytes (3.0.0 pass 1,
-            # tests/test_chem_emitted_config_bytes.py).
-            from woof.core.dyn_lightning import drop_default_dyn_lightning
-            drop_default_dyn_lightning(run_document)
-            if (int(run_document.get("gwd_opt", 0) or 0) != 1
-                    or run_document.get("gwdo_version", "wrf_471") == "wrf_471"):
-                for _key in ("gwdo_version", "gwd_dx_factor", "gwd_if_nonhyd"):
-                    run_document.pop(_key, None)
-            for _key, _default in (("sf_mynn_sfcflux_land", 0),
-                                   ("sf_mynn_sfcflux_water", 1),
-                                   ("shalwater_z0", 0),
-                                   ("mynn_fixes_v61", False)):
-                if run_document.get(_key, _default) == _default:
-                    run_document.pop(_key, None)
-            if int(run_document.get("sf_urban_physics", 0) or 0) != 1:
-                run_document.pop("urban_water_balance", None)
-            # The ocean mixed layer (2.9.1): off, its selector and settings
-            # leave the document, which keeps the bytes it had before them.
-            if int(run_document.get("sf_ocean_physics", 0) or 0) == 0:
-                from woof.surface_ocean import ocean_namelist_defaults
-                for name, default in (("sf_ocean_physics", 0),
-                                      *ocean_namelist_defaults().items()):
-                    if run_document.get(name, default) == default:
-                        run_document.pop(name, None)
-            # The correct-mode keys (woof/correct_mode.py), by the
-            # checkpoint echo's rule: written only where on AND read by a
-            # selected scheme, so a default document without WSM6 or New
-            # Tiedtke keeps its bytes under the 2.9.0 correct-mode default,
-            # and an exact-mode document keeps the bytes it had before them.
-            # A key a scheme carried before it existed (FQ11 under KF-eta
-            # and MSKF) is written where it differs from that
-            # (correct_mode.key_echoes).
-            from woof.correct_mode import CORRECTION_KEYS, key_echoes
-            for name in CORRECTION_KEYS:
-                if not key_echoes(name, run_document):
-                    run_document.pop(name, None)
-            # Lightning and aer_opt = 2 controls (golden/ports-rad): absent
-            # while unread, so default public documents keep their bytes.
-            from woof.config import drop_inactive_radiation_port_keys
-            drop_inactive_radiation_port_keys(run_document)
-            # The 2.9.4 capabilities campaign, by the checkpoint echo's rule
-            # (woof.checkpoint_identity.drop_capability_campaign_keys), plus
-            # development branch's default-on shadow (absent reads 1) and
-            # development branch's PWP controls at their defaults while the
-            # ocean is off.
-            from woof.checkpoint_identity import drop_capability_campaign_keys
-            drop_capability_campaign_keys(run_document)
-            from woof.checkpoint_identity import drop_default_output_controls
-            drop_default_output_controls(run_document)
-            # Fitch wind farms (labs/windfarm, 2.9.11): farm physics off leaves
-            # the document as it was before the keys, by the checkpoint
-            # echo's rule (woof.wind_table.drop_inert_config).
-            from woof.wind_table import drop_inert_config as drop_inert_wind_farms
-            drop_inert_wind_farms(run_document)
-            if run_document.get("ra_sw_eclipse", 1) == 1:
-                run_document.pop("ra_sw_eclipse", None)
-            # tc/nest's fixed-frame archive (2.9.7) is read only on a nested
-            # domain, and off is the historical counter every earlier
-            # document ran: absent there, by the checkpoint echo's rule
-            # (woof.io.restart._drop_inert_nest_archive).
-            if (not run_document.get("nested")
-                    or not run_document.get("nest_accumulation_archive", False)):
-                run_document.pop("nest_accumulation_archive", None)
-            if int(run_document.get("sf_ocean_physics", 0) or 0) == 0:
-                for name, default in (("ocean_levels", 30),
-                                      ("ocean_analysis", ""),
-                                      ("ocean_analysis_source", "rtofs"),
-                                      ("ocean_mld_climatology", "woa18"),
-                                      ("omdt", 1.0)):
-                    if run_document.get(name, default) == default:
-                        run_document.pop(name, None)
-                for name in ("ocean_z", "ocean_t", "ocean_s"):
-                    if not run_document.get(name, ()):
-                        run_document.pop(name, None)
+            _drop_inert_public_run_keys(run_document)
         return document
     if isinstance(value, tuple) and hasattr(value, "_fields"):
         return type(value)(*(_public_config_value(item) for item in value))
@@ -6845,7 +7078,39 @@ def _nudging_from_tables(raw, domains):
             controls = options.for_domain(dc.grid_id)
             if controls is not None:
                 controls.check_step(float(dc.run.dt), where=f"d{dc.grid_id:02d}")
+        options = _nudging_boundary_cells(options, row, domains)
     return options
+
+
+def _nudging_boundary_cells(options, row, domains):
+    """Regional-convention nudging must exclude the whole lateral relaxation zone.
+
+    The forecast refuses ``boundary_cells < spec_zone + relax_zone`` at attach
+    time; refuse it here so ``woof check`` sees it.  When ``boundary_cells`` is
+    not written anywhere for a domain it defaults to ``spec_zone + relax_zone``
+    (a configuration that previously always failed at attach time, so no
+    running forecast changes).
+    """
+    from dataclasses import replace
+    selected = row.get("domain", {}) or {}
+    rebuilt = []
+    for grid_id, controls in options.domains:
+        run = next(dc.run for dc in domains if dc.grid_id == grid_id)
+        need = int(run.spec_zone) + int(run.relax_zone)
+        if controls.convention == "regional" and controls.boundary_cells < need:
+            written = "boundary_cells" in row or "boundary_cells" in (
+                selected.get(str(grid_id)) or selected.get(grid_id) or {})
+            if not written:
+                controls = replace(controls, boundary_cells=need)
+            else:
+                raise ValueError(
+                    f"NUDGING_BOUNDARY_CELLS: [nudging] boundary_cells = {controls.boundary_cells} "
+                    f"for d{grid_id:02d} must be >= spec_zone + relax_zone = {run.spec_zone} + "
+                    f"{run.relax_zone} = {need} (the spectral-nudging boundary exclusion must protect the "
+                    f"lateral relaxation zone); set boundary_cells = {need} (spec_bdy_width) or remove the "
+                    f"key to take that default.")
+        rebuilt.append((grid_id, controls))
+    return type(options)(tuple(rebuilt))
 
 
 def experiment_config_document(exp: ExperimentConfig) -> dict[str, object]:

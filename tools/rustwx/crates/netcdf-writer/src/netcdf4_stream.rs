@@ -241,8 +241,9 @@ struct VarPlan {
 }
 
 /// A NetCDF-4 frame being written. `write_record`/`write_var` copy the data
-/// and return; compression runs on the pool; `finish` waits, indexes and
-/// writes the metadata.
+/// and return (`write_record_owned`/`write_var_owned` take the caller's
+/// storage instead of copying it); compression runs on the pool; `finish`
+/// waits, indexes and writes the metadata.
 pub struct Nc4Writer {
     path: PathBuf,
     schema: Schema,
@@ -259,14 +260,49 @@ pub struct Nc4Writer {
 /// Bytes counted against a writer's in-flight budget until the last job
 /// holding the slab is done with it.
 struct Slab {
-    bytes: Vec<u8>,
+    bytes: SlabBytes,
     shared: Arc<Shared>,
+}
+
+/// Storage a caller hands to the writer for one slab (a prepared buffer, a
+/// mapped file): kept until the slab's last chunk has been gathered.
+pub type OwnedSlab = Box<dyn AsRef<[u8]> + Send + Sync>;
+
+/// A slab's bytes: the writer's own copy of a borrowed payload, or storage
+/// the caller handed over.
+enum SlabBytes {
+    Copied(Vec<u8>),
+    Owned(OwnedSlab),
+}
+
+impl SlabBytes {
+    fn get(&self) -> &[u8] {
+        match self {
+            Self::Copied(bytes) => bytes,
+            Self::Owned(bytes) => (**bytes).as_ref(),
+        }
+    }
+}
+
+/// What `submit` is given: bytes to copy once there is room, or storage to keep.
+enum Payload<'a> {
+    Borrowed(&'a [u8]),
+    Owned(OwnedSlab),
+}
+
+impl Payload<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Borrowed(raw) => raw.len(),
+            Self::Owned(raw) => (**raw).as_ref().len(),
+        }
+    }
 }
 
 impl Drop for Slab {
     fn drop(&mut self) {
         let mut state = self.shared.lock();
-        state.inflight = state.inflight.saturating_sub(self.bytes.len());
+        state.inflight = state.inflight.saturating_sub(self.bytes.get().len());
         drop(state);
         self.shared.done.notify_all();
     }
@@ -275,18 +311,40 @@ impl Drop for Slab {
 fn chunk_extents(inner: &[u64], elem: usize) -> Vec<u64> {
     let rank = inner.len();
     let mut chunk: Vec<u64> = inner.iter().map(|&d| d.max(1)).collect();
-    if rank < 2 {
-        return chunk;
+    if rank >= 2 {
+        let lead: u64 = chunk[..rank - 2].iter().product();
+        let (ny, nx) = (chunk[rank - 2], chunk[rank - 1]);
+        let mut tile = 1024u64;
+        while tile > 32 && lead * tile.min(ny) * tile.min(nx) * elem as u64 > CHUNK_TARGET_BYTES {
+            tile /= 2;
+        }
+        chunk[rank - 2] = tile.min(ny);
+        chunk[rank - 1] = tile.min(nx);
     }
-    let lead: u64 = chunk[..rank - 2].iter().product();
-    let (ny, nx) = (chunk[rank - 2], chunk[rank - 1]);
-    let mut tile = 1024u64;
-    while tile > 32 && lead * tile.min(ny) * tile.min(nx) * elem as u64 > CHUNK_TARGET_BYTES {
-        tile /= 2;
-    }
-    chunk[rank - 2] = tile.min(ny);
-    chunk[rank - 1] = tile.min(nx);
+    bound_leading_axes(&mut chunk, elem);
     chunk
+}
+
+/// Split the axes the tiles never touch (every axis of a 1-D variable, the leading axes of a larger one), outermost
+/// first, until a chunk holds at most `CHUNK_TARGET_BYTES`. A chunk already within it keeps its extents, so every
+/// frame whose chunks fit (every ArWen frame, the MPAS route up to x1.163842) is the same bytes as before.
+///
+/// THE BREAKAGE THIS PREVENTS (North America 3 km hrrrv5, 13.45 M cells, 30 Nov 2026): the ozone climatology
+/// `ozmixm` (nCells, nOznLevels, nMonths) kept its leading axis whole, so its two chunks were 20.7 GB each: one
+/// thread gathered, shuffled and deflated each (three copies of 20.7 GB in memory at once) and the stored chunk
+/// passed HDF5's 4 GiB chunk limit, so the frame could not be written or read. A 1-D variable (every surface field of
+/// a history frame, (Time, nCells)) was one chunk of 54 MB there (161 MB on nEdges), deflated on one thread.
+fn bound_leading_axes(chunk: &mut [u64], elem: usize) {
+    let rank = chunk.len();
+    let leading = if rank >= 2 { rank - 2 } else { rank };
+    for axis in 0..leading {
+        let bytes = chunk.iter().product::<u64>() * elem as u64;
+        if bytes <= CHUNK_TARGET_BYTES {
+            return;
+        }
+        let rest = (bytes / chunk[axis]).max(1);
+        chunk[axis] = (CHUNK_TARGET_BYTES / rest).clamp(1, chunk[axis]);
+    }
 }
 
 /// Gather the chunk at `origin` (non-record coordinates) out of a row-major
@@ -473,7 +531,39 @@ impl Nc4Writer {
                 plan.name
             )));
         }
-        self.submit(varid, None, raw)
+        self.submit(varid, None, Payload::Borrowed(raw))
+    }
+
+    /// `write_var` without the writer's copy of the payload: `raw` is kept
+    /// until its last chunk has been gathered, then dropped.
+    ///
+    /// THE COST THIS REMOVES (gpuwm-hex 24 km history frame, 192 cores,
+    /// 2026-11-26): the one thread that hands variables over copied each one
+    /// (`raw.to_vec()`) before any chunk could be gathered, 7.5 GB a frame,
+    /// so the pool's 192 threads waited on one memcpy: 7.0 s of an 11.6 s
+    /// encode. The chunks, their order and so the file's bytes are the ones
+    /// `write_var` gives.
+    pub fn write_var_owned(&mut self, varid: usize, nc_type: NcType, raw: OwnedSlab) -> Result<()> {
+        let plan = self.plan(varid, nc_type)?;
+        if plan.record {
+            return Err(NcWriteError::Usage(format!(
+                "variable '{}' is a record variable; write it with write_record",
+                plan.name
+            )));
+        }
+        self.submit(varid, None, Payload::Owned(raw))
+    }
+
+    /// `write_record` without the writer's copy of the payload (see `write_var_owned`).
+    pub fn write_record_owned(&mut self, recno: u64, varid: usize, nc_type: NcType, raw: OwnedSlab) -> Result<()> {
+        let plan = self.plan(varid, nc_type)?;
+        if !plan.record {
+            return Err(NcWriteError::Usage(format!(
+                "variable '{}' is not a record variable; write it with write_var",
+                plan.name
+            )));
+        }
+        self.submit(varid, Some(recno), Payload::Owned(raw))
     }
 
     /// Write record `recno` of a record variable.
@@ -485,7 +575,7 @@ impl Nc4Writer {
                 plan.name
             )));
         }
-        self.submit(varid, Some(recno), raw)
+        self.submit(varid, Some(recno), Payload::Borrowed(raw))
     }
 
     fn plan(&self, varid: usize, nc_type: NcType) -> Result<&VarPlan> {
@@ -503,7 +593,7 @@ impl Nc4Writer {
         Ok(plan)
     }
 
-    fn submit(&mut self, varid: usize, recno: Option<u64>, raw: &[u8]) -> Result<()> {
+    fn submit(&mut self, varid: usize, recno: Option<u64>, raw: Payload<'_>) -> Result<()> {
         if self.finished {
             return Err(NcWriteError::Usage("writer already finished".into()));
         }
@@ -538,7 +628,7 @@ impl Nc4Writer {
         if elems == 0 {
             return Ok(());
         }
-        // Wait for room, then take one copy of the caller's bytes.
+        // Wait for room, then take one copy of the caller's bytes (none of a slab handed over).
         {
             let mut state = self.shared.lock();
             while state.inflight > 0 && state.inflight + raw.len() > self.options.inflight_bytes {
@@ -553,7 +643,10 @@ impl Nc4Writer {
             state.inflight += raw.len();
         }
         let slab = Arc::new(Slab {
-            bytes: raw.to_vec(),
+            bytes: match raw {
+                Payload::Borrowed(raw) => SlabBytes::Copied(raw.to_vec()),
+                Payload::Owned(raw) => SlabBytes::Owned(raw),
+            },
             shared: self.shared.clone(),
         });
         let rank = inner.len();
@@ -578,7 +671,7 @@ impl Nc4Writer {
                 self.shared.lock().pending_jobs += 1;
             }
             self.pool.submit(Box::new(move || {
-                let raw_chunk = gather(&slab.bytes, &inner, &chunk, &origin, elem);
+                let raw_chunk = gather(slab.bytes.get(), &inner, &chunk, &origin, elem);
                 drop(slab);
                 let raw_len = raw_chunk.len() as u64;
                 let result = if filtered {
@@ -1169,6 +1262,72 @@ mod tests {
         assert_eq!(chunk_extents(&[], 4), Vec::<u64>::new());
     }
 
+    /// Chunks that already fit keep their extents (the frames written so far are the same bytes); an axis the tiles
+    /// never shrink is split until a chunk fits (bound_leading_axes names what broke).
+    #[test]
+    fn no_chunk_passes_the_target() {
+        // Unchanged: ArWen and the MPAS route's 3-D fields, 1-D fields up to 4 MiB.
+        assert_eq!(chunk_extents(&[13_450_000, 60], 4), vec![1024, 60]);
+        assert_eq!(chunk_extents(&[40_350_000, 20], 4), vec![1024, 20]);
+        assert_eq!(chunk_extents(&[655_362], 4), vec![655_362]);
+        assert_eq!(chunk_extents(&[1 << 20], 4), vec![1 << 20]);
+        // Split: the NA 3 km ozone climatology (was 13.45 M x 32 x 12, 20.7 GB a chunk) and its 1-D fields.
+        assert_eq!(chunk_extents(&[13_450_000, 59, 12], 4), vec![2730, 32, 12]);
+        assert_eq!(chunk_extents(&[13_450_000], 4), vec![1 << 20]);
+        assert_eq!(chunk_extents(&[40_350_000], 8), vec![1 << 19]);
+        assert_eq!(chunk_extents(&[163_842, 59, 12], 4), vec![2730, 32, 12]);
+        for shape in [vec![13_450_000u64, 59, 12], vec![40_350_000], vec![7, 900_000, 33, 33], vec![3, 5]] {
+            for elem in [1usize, 4, 8] {
+                let chunk = chunk_extents(&shape, elem);
+                assert!(chunk.iter().product::<u64>() * elem as u64 <= CHUNK_TARGET_BYTES, "{shape:?} {elem}");
+                assert!(chunk.iter().zip(&shape).all(|(c, d)| *c >= 1 && c <= d), "{shape:?} {elem}");
+            }
+        }
+    }
+
+    /// A variable whose leading axis is split reads back word for word through netCDF-C where ncdump is installed
+    /// (the chunk index of a split leading axis, the padded last chunk), and the same frame is the same bytes again.
+    #[test]
+    fn a_split_leading_axis_round_trips() {
+        let write = |tag: usize| -> (std::path::PathBuf, Vec<u8>) {
+            let mut schema = Schema::new(NcFormat::Cdf5);
+            let cells = schema.def_dim("nCells", 300_001, false).unwrap();
+            let levels = schema.def_dim("nOznLevels", 5, false).unwrap();
+            let months = schema.def_dim("nMonths", 3, false).unwrap();
+            let time = schema.def_dim("Time", 0, true).unwrap();
+            let oz = schema.def_var("ozmixm", NcType::Float, &[cells, levels, months]).unwrap();
+            let t2 = schema.def_var("t2m", NcType::Float, &[time, cells]).unwrap();
+            let mut path = std::env::temp_dir();
+            path.push(format!("gpuwm-nc4-split-{}-{tag}.nc", std::process::id()));
+            let mut writer = Nc4Writer::create(&path, schema, Nc4Options::default()).unwrap();
+            let oz_words: Vec<u8> = (0..300_001 * 15).flat_map(|i: usize| (i as f32 * 0.5).to_ne_bytes()).collect();
+            let t2_words: Vec<u8> = (0..300_001).flat_map(|i: usize| (250.0f32 + (i % 997) as f32).to_ne_bytes()).collect();
+            writer.write_var(oz, NcType::Float, &oz_words).unwrap();
+            writer.write_record(0, t2, NcType::Float, &t2_words).unwrap();
+            writer.finish().unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            (path, bytes)
+        };
+        // With a 4 MiB target the 300,001 x 5 x 3 floats (18 MB) take 5 chunks of 69,905 cells.
+        assert_eq!(chunk_extents(&[300_001, 5, 3], 4), vec![69_905, 5, 3]);
+        let (path, first) = write(0);
+        let (again, second) = write(1);
+        assert!(first == second, "the same frame is not the same bytes");
+        std::fs::remove_file(&again).ok();
+        if let Ok(out) = std::process::Command::new("ncdump").args(["-v", "ozmixm", "-p", "9"]).arg(&path).output() {
+            assert!(out.status.success(), "ncdump refused the frame: {}", String::from_utf8_lossy(&out.stderr));
+            let text = String::from_utf8_lossy(&out.stdout);
+            let data = text.split("ozmixm =").nth(1).expect("ozmixm data");
+            let values: Vec<f32> = data
+                .split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+                .filter_map(|w| w.trim().parse::<f32>().ok())
+                .collect();
+            assert_eq!(values.len(), 300_001 * 15);
+            assert!(values.iter().enumerate().all(|(i, v)| *v == i as f32 * 0.5));
+        }
+        std::fs::remove_file(&path).ok();
+    }
+
     #[test]
     fn gather_pads_edges() {
         // 3 x 5 slab of u8, chunk 2 x 4 at origin (2, 4).
@@ -1277,5 +1436,43 @@ mod tests {
         for tag in 1..4 {
             assert!(write(tag) == first, "write {tag} differs from write 0");
         }
+    }
+
+    /// A slab handed over (`write_record_owned`, `write_var_owned`) is the file
+    /// the copied payload gives, byte for byte.
+    #[test]
+    fn a_slab_handed_over_is_the_same_bytes() {
+        let write = |owned: bool| -> Vec<u8> {
+            let mut schema = Schema::new(NcFormat::Cdf5);
+            let time = schema.def_dim("Time", 0, true).unwrap();
+            let cells = schema.def_dim("nCells", 9000, false).unwrap();
+            let lev = schema.def_dim("nVertLevels", 55, false).unwrap();
+            let theta = schema.def_var("theta", NcType::Float, &[time, cells, lev]).unwrap();
+            let ter = schema.def_var("ter", NcType::Float, &[cells]).unwrap();
+            let index = schema.def_var("indexToCellID", NcType::Int, &[cells]).unwrap();
+            let mut path = std::env::temp_dir();
+            path.push(format!("gpuwm-nc4-owned-{}-{owned}.nc", std::process::id()));
+            let mut writer = Nc4Writer::create(&path, schema, Nc4Options::default()).unwrap();
+            let field = |n: usize, scale: f32| -> Vec<u8> {
+                (0..n).flat_map(|i| (280.0 + ((i * 2_654_435_761) % 4001) as f32 * scale).to_ne_bytes()).collect()
+            };
+            let ids: Vec<u8> = (1..=9000i32).flat_map(|i| i.to_ne_bytes()).collect();
+            if owned {
+                writer.write_record_owned(0, theta, NcType::Float, Box::new(field(9000 * 55, 0.01))).unwrap();
+                writer.write_var_owned(ter, NcType::Float, Box::new(field(9000, 0.5))).unwrap();
+                writer.write_var_owned(index, NcType::Int, Box::new(ids)).unwrap();
+                assert!(writer.write_var_owned(theta, NcType::Float, Box::new(Vec::new())).is_err());
+                assert!(writer.write_record_owned(0, ter, NcType::Float, Box::new(Vec::new())).is_err());
+            } else {
+                writer.write_record(0, theta, NcType::Float, &field(9000 * 55, 0.01)).unwrap();
+                writer.write_var(ter, NcType::Float, &field(9000, 0.5)).unwrap();
+                writer.write_var(index, NcType::Int, &ids).unwrap();
+            }
+            writer.finish().unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).ok();
+            bytes
+        };
+        assert!(write(true) == write(false), "the handed-over slabs changed the file");
     }
 }

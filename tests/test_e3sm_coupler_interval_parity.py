@@ -144,7 +144,9 @@ def test_the_default_path_does_not_call_the_interval():
              if "interval_e3sm" in p.read_text(encoding="utf-8")
              and p.relative_to(ROOT).as_posix() not in ("woof/hex/coupled/interval_e3sm.py",
                                                     "woof/verify/e3sm_coupler_interval_oracle.py",
-                                                    "woof/hex/coupled/run_e3sm.py")]
+                                                    "woof/hex/coupled/run_e3sm.py",
+                                                    # the opt-in --ocean-mode mpas-ocean (X1)
+                                                    "woof/hex/coupled/hex_atmosphere.py")]
     assert users == []
     # importing it loads none of the routines it chains
     code = ("import sys, woof.hex.coupled.interval_e3sm\n"
@@ -154,14 +156,27 @@ def test_the_default_path_does_not_call_the_interval():
 
 
 @requires_gpu
-def test_without_the_opt_in_an_interval_is_refused(monkeypatch):
+def test_without_the_opt_in_an_exact_interval_is_refused(monkeypatch):
     import cupy as cp
     monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
     fxe._module_on.cache_clear()
     case = _case("ocean_every_third")
-    interval = ci.interval_for(case)
+    interval = ci.interval_for(case, "exact")
     with pytest.raises(fxe.FluxRefusal, match="glibc|LGPL|WOOF_GLIBC239_LIBM64"):
         interval.step(cp.asarray(case["steps"][0]["a2x"]), ocn_run=True, ice_run=False, ocn_next=False)
+
+
+@requires_gpu
+def test_without_the_opt_in_a_corrected_interval_takes_the_correctly_rounded_atan(monkeypatch):
+    # every step's vectors: words that differ from E3SM's glibc words and the largest ulp distance
+    # (measured on the Mac host and Metal, 2026-12-21; the fixture's atan arguments all land where glibc's
+    # atan is correctly rounded)
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    fxe._module_on.cache_clear()
+    try:
+        assert ci.measure_ulps("correct") == {c["name"]: (0, 0.0) for c in ci.cases() if not c["aborts"]}
+    finally:
+        fxe._module_on.cache_clear()
 
 
 @requires_gpu
@@ -310,6 +325,9 @@ def test_what_is_not_ported_is_refused_by_name(glibc239):
     with pytest.raises(ie.IntervalRefusal, match="wav_atm_coup"):
         ie.CouplerInterval(case["lists"], case["values"], n=interval.n, n_a=interval.n_a,
                            mapper_i2a=interval.mapper_i2a, flux=flux)
+    with pytest.raises(ie.IntervalRefusal, match="flux_diurnal"):
+        ie.CouplerInterval(case["lists"], case["values"], n=interval.n, n_a=interval.n_a,
+                           mapper_i2a=interval.mapper_i2a, flux=fxe.FluxOptions(flux_diurnal=True))
 
 
 @requires_gpu

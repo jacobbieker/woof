@@ -186,6 +186,7 @@ fn windowed_render_request_uses_modern_map_chrome() {
         lines: Vec::new(),
         polygons: Vec::new(),
         inverse_raster_projection: None,
+        labels: Vec::new(),
     };
 
     let render_request = build_windowed_render_request(
@@ -300,6 +301,7 @@ fn windowed_render_request_carries_the_maps_inverse_raster_projection() {
         lines: Vec::new(),
         polygons: Vec::new(),
         inverse_raster_projection: Some(inverse.clone()),
+        labels: Vec::new(),
     };
 
     let render_request = build_windowed_render_request(
@@ -376,6 +378,7 @@ fn a_locally_imported_windowed_title_names_its_grid() {
         lines: Vec::new(),
         polygons: Vec::new(),
         inverse_raster_projection: None,
+        labels: Vec::new(),
     };
 
     let render_request = build_windowed_render_request(
@@ -455,6 +458,7 @@ fn windowed_render_request_labels_fixed_window_instead_of_requested_end_hour() {
         lines: Vec::new(),
         polygons: Vec::new(),
         inverse_raster_projection: None,
+        labels: Vec::new(),
     };
 
     let render_request = build_windowed_render_request(
@@ -530,7 +534,7 @@ fn every_wind_maximum_window_names_its_hourly_snapshot_fold() {
 
 /// The store-render scale helper reproduces the per-family scales the GRIB
 /// compute kernels attach: QPF/wind/snapshot products get the family's
-/// discrete scale, UH products the Uh weather preset, for every supported
+/// discrete scale, UH products the Uh weather preset — for every supported
 /// product, so store-rendered windowed PNGs style identically.
 #[test]
 fn windowed_product_scale_matches_the_kernel_families() {
@@ -541,7 +545,11 @@ fn windowed_product_scale_matches_the_kernel_families() {
             let ColorScale::Discrete(scale) = scale else {
                 panic!("{}: QPF must use a discrete scale", product.slug());
             };
-            assert_eq!(scale.levels, crate::windowed_decoder::qpf_scale().levels);
+            let expected = match crate::windowed_decoder::qpf_window_hours(product) {
+                Some(hours) => crate::qpf::qpf_window_inches_scale(hours),
+                None => crate::qpf::qpf_total_inches_scale(),
+            };
+            assert_eq!(scale, expected, "{}: the window's one scale", product.slug());
         } else if product.is_wind10m() {
             let ColorScale::Discrete(scale) = scale else {
                 panic!("{}: wind must use a discrete scale", product.slug());

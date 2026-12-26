@@ -5,6 +5,8 @@
 # The tree is `./configure wrfplus` option 17 (serial GNU, RWORDSIZE 8)
 # with FCOPTIM = -O0 -ffp-contract=off -fno-fast-math, then
 # `./compile wrfplus` (docs/dev/P3A-WRF-DRYCORE-ADJOINT.md section 4).
+# Before ./compile, from the tree's root: `patch -p1 < tools/wrfplus_oracle/
+# wrfplus-deform-tape.patch` (a_cal_deform_and_div's y tapes from jts).
 set -euo pipefail
 W=$1; SRC=$2; EXE=$3
 FFLAGS="-O0 -ffp-contract=off -fno-fast-math -fdefault-real-8 -ffree-line-length-none -fallow-argument-mismatch"

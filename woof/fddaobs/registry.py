@@ -18,7 +18,9 @@ OPTIONS = {'0': {'fields': [], 'label': 'Off', 'package': 'obs_none'},
        'native_history_fields': [],
        'notes': ['U, V, T and QV tendencies affect the ordinary history fields. Native WRF '
                  'declares no observation-FDDA history fields.',
-                 'obs_nudge_pstr and obs_coef_pstr are obsolete native no-ops, as in WRF v4.7.1.'],
+                 'obs_nudge_pstr and obs_coef_pstr are obsolete native no-ops, as in WRF v4.7.1.',
+                 'obs_ipf_*, obs_npfi, obs_prt_freq, obs_prt_max and obs_rinsig change only the diagnostics WRF '
+                 'v4.7.1 prints; woof checks their values and prints none.'],
        'package': 'obs_fdda',
        'source_pin': 'tools/fddaobs_wrf471_oracle/source-pin.json',
        'verification_scope': 'Strict native module replay and matched two-hour real forecast '

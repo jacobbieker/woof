@@ -1,0 +1,52 @@
+.------------------------------------------------------------------------------.
+| ------------   USER DEFINITIONS FOR TABLE-A TABLE-B TABLE D   -------------- |
+|------------------------------------------------------------------------------|
+| MNEMONIC | NUMBER | DESCRIPTION                                              |
+|----------|--------|----------------------------------------------------------|
+|          |        |                                                          |
+| NC021043 | A63200 | SYNTHETIC SEVIRI CLEAR-SKY RADIANCES (WOOF 4D.6.A2 GATE) |
+|          |        |                                                          |
+| SEVCHN   | 361192 | ONE SEVIRI CHANNEL                                       |
+|          |        |                                                          |
+| SAID     | 001007 | SATELLITE IDENTIFIER                                     |
+| YEAR     | 004001 | YEAR                                                     |
+| MNTH     | 004002 | MONTH                                                    |
+| DAYS     | 004003 | DAY                                                      |
+| HOUR     | 004004 | HOUR                                                     |
+| MINU     | 004005 | MINUTE                                                   |
+| SECO     | 004006 | SECOND                                                   |
+| CLATH    | 005001 | LATITUDE (HIGH ACCURACY)                                 |
+| CLONH    | 006001 | LONGITUDE (HIGH ACCURACY)                                |
+| SAZA     | 007024 | SATELLITE ZENITH ANGLE                                   |
+| SOZA     | 007025 | SOLAR ZENITH ANGLE                                       |
+| NCLDMNT  | 020081 | CLOUD AMOUNT IN SEGMENT                                  |
+| TMBRST   | 012063 | BRIGHTNESS TEMPERATURE                                   |
+|          |        |                                                          |
+|------------------------------------------------------------------------------|
+| MNEMONIC | SEQUENCE                                                          |
+|----------|-------------------------------------------------------------------|
+|          |                                                                   |
+| NC021043 | SAID YEAR MNTH DAYS HOUR MINU SECO CLATH CLONH SAZA SOZA          |
+| NC021043 | NCLDMNT "SEVCHN"12                                                |
+|          |                                                                   |
+| SEVCHN   | TMBRST                                                            |
+|          |                                                                   |
+|------------------------------------------------------------------------------|
+| MNEMONIC | SCAL | REFERENCE   | BIT | UNITS                    |-------------|
+|----------|------|-------------|-----|--------------------------|-------------|
+|          |      |             |     |                          |-------------|
+| SAID     |    0 |           0 |  10 | CODE TABLE               |-------------|
+| YEAR     |    0 |           0 |  12 | YEAR                     |-------------|
+| MNTH     |    0 |           0 |   4 | MONTH                    |-------------|
+| DAYS     |    0 |           0 |   6 | DAY                      |-------------|
+| HOUR     |    0 |           0 |   5 | HOUR                     |-------------|
+| MINU     |    0 |           0 |   6 | MINUTE                   |-------------|
+| SECO     |    0 |           0 |   6 | SECOND                   |-------------|
+| CLATH    |    5 |    -9000000 |  25 | DEGREES                  |-------------|
+| CLONH    |    5 |   -18000000 |  26 | DEGREES                  |-------------|
+| SAZA     |    2 |       -9000 |  15 | DEGREES                  |-------------|
+| SOZA     |    2 |       -9000 |  15 | DEGREES                  |-------------|
+| NCLDMNT  |    0 |           0 |   7 | %                        |-------------|
+| TMBRST   |    2 |           0 |  16 | K                        |-------------|
+|          |      |             |     |                          |-------------|
+`------------------------------------------------------------------------------'

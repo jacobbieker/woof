@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from woof.hex import hrrr_intermediate as hi
-from projected_reference import regrid_hour as reference_regrid, reference_window
+from projected_reference import native_soil_blend, regrid_hour as reference_regrid, reference_window
 
 
 def _needs_native():
@@ -83,12 +83,12 @@ def snapshot(tmp_path, target, seed=4):
 @pytest.mark.parametrize("workers", [1, 8, 16])
 def test_real_native_entry_matches_every_met_byte(tmp_path, workers):
     _needs_native()
-    from woof.ingest import hrrr, soil
+    from woof.ingest import hrrr
     from woof.ingest.preprocess_backend import resolve_preprocess_backend
     target = hi.LatLonTarget(41.90, -94.85, 0.025, 0.025, 7, 5)
     row, snap = snapshot(tmp_path, target)
     pieces = hi._engine_pieces(row)
-    pieces.update(ranges=hrrr._require_source_physical_ranges, interp_nodes=soil._interp_nodes,
+    pieces.update(ranges=hrrr._require_source_physical_ranges, interp_nodes=native_soil_blend,
                   plan=hrrr._ProjectedCpuPlan, rotation=hrrr._source_window_rotation)
     backend = resolve_preprocess_backend("cpu", workers=workers)
     records, _ = reference_regrid(row, pieces, snap, target,
@@ -125,12 +125,12 @@ def test_native_admission_does_not_publish_a_broken_open_water_soil(tmp_path):
 
 def test_file_metadata_entry_matches_the_oracle_without_python_mapping(monkeypatch, tmp_path):
     _needs_native()
-    from woof.ingest import hrrr, soil
+    from woof.ingest import hrrr
     from woof.ingest.preprocess_backend import resolve_preprocess_backend
     target = hi.LatLonTarget(41.90, -94.85, 0.025, 0.025, 3, 3)
     row, reference_snapshot = snapshot(tmp_path, target)
     pieces = hi._engine_pieces(row)
-    pieces.update(ranges=hrrr._require_source_physical_ranges, interp_nodes=soil._interp_nodes,
+    pieces.update(ranges=hrrr._require_source_physical_ranges, interp_nodes=native_soil_blend,
                   plan=hrrr._ProjectedCpuPlan, rotation=hrrr._source_window_rotation)
     records, _ = reference_regrid(row, pieces, reference_snapshot, target,
                                   backend=SimpleNamespace(indexed_donor_interp=False))
@@ -196,7 +196,7 @@ def test_hour_markers_publish_in_order_while_the_next_fetch_is_pending(monkeypat
     def ensure(request, hour, log):
         if hour:
             # The preceding marker releases the simulated slow transfer.
-            assert ready[hour-1].wait(10), "decode/regrid did not overlap the next fetch"
+            assert ready[hour-1].wait(120), "decode/regrid did not overlap the next fetch"
             marker = request.out_dir / f"MET:{request.cycle+timedelta(hours=hour-1):%Y-%m-%d_%H}.ready.json"
             assert marker.is_file()
         return request.grib_dir

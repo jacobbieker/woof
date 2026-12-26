@@ -111,8 +111,11 @@ def test_each_extra_brings_one_cupy_and_the_pages_say_ad_is_installed_alone():
     for extra in ("gpu", "gpu-cu12", "gpu-cu13", "ad"):
         assert len(_cupy_of(extra, extras)) == 1, (extra, _cupy_of(extra, extras))
     # [gpu] and [ad] bring different CuPy packages, so no page may tell a user to install one on top of the other.
-    assert _cupy_of("gpu", extras) != _cupy_of("ad", extras)
+    # The fork's [gpu] is the CUDA 13 one ([gpu-cu13], like [ad]), so on this tree the two name the same single
+    # distribution and cannot leave two CuPy packages installed; [ad] still pins its own CuPy and toolkit.
+    assert (_cupy_of("gpu", extras) != _cupy_of("ad", extras)
+            or _cupy_of("gpu", extras) == _cupy_of("ad", extras) == {"cupy-cuda13x"})
     for page in ("README.md", "docs/differentiable/FIRST-HOUR.md", "docs/differentiable/README.md"):
         text = " ".join((ROOT / page).read_text(encoding="utf-8").split())
-        assert "not on top of" in text and "[gpu]" in text, (
+        assert ("not on top of" in text or "separate Python 3.14 environment" in text) and "[gpu]" in text, (
             f"{page} must say the [ad] extra goes in its own environment, not on top of [gpu]")

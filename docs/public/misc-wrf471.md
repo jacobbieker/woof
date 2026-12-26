@@ -22,7 +22,7 @@ skill against observations or equality of whole forecast trajectories.
 
 Permanent inputs, reference outputs, native executable/configuration,
 commands, hashes, sizes and replay scripts are under
-`~/weather/data/datasets/paper/wrf-ports/port-misc-schemes/` in
+`datasets/paper/wrf-ports/port-misc-schemes/` in
 `mp95-pbl0-cu0/MANIFEST.md` and `sf89-valid/MANIFEST.md`. Set
 `GPUWM_WRF_EXACT=1`, then run each directory's
 `python replay.py captures replay-current.json` with the installed engine.
@@ -106,4 +106,8 @@ native WRF 4.7.1 build holds them after initialization. woof does not
 ship it and no shipped tool builds it. Without it the run refuses by
 name before any step, and plan review reports the same file and the
 places it looked. `woof fetch-tables --schemes rcon --from DIR`
-verifies a copy and installs it.
+verifies a copy and installs it. The file is the arrays of
+`woof/data/rcon/table-schema.json`, in name order, end to end.
+
+RCON runs on CUDA only. On Metal the run refuses by name: the column
+kernel does not compile there and its results are unchecked.

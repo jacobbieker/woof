@@ -14,7 +14,7 @@ STATIC = {'fields/xland', 'fields/xice', 'fields/landmask', 'fields/lakemask',
           # The surface albedo and emissivity are blended over the sea-ice fraction, and xice above is the new
           # member's own: carrying them from the old mesh pairs one cell's blended albedo with another's ice fraction,
           # and RUC's de-blend then returns an ice albedo above 1. THE BREAKAGE THIS PREVENTS (HRRR-shape setup run,
-          # a check of run_2bfb0e1e82195f53, 2026-10-25): the first move stopped with "RUC CUDA snow preparation
+          # a check of the recorded run, 2026-10-25): the first move stopped with "RUC CUDA snow preparation
           # alb must be below 1". The previous-step ice fraction follows xice for the same reason.
           'fields/albedo', 'fields/emiss', 'fields/xicem'}
 # Noah-MP's stores and layer geometry form one column state. Independently
@@ -49,7 +49,7 @@ def field_intensive(values, weights, key):
             values.shape[0] not in (len(weights.source_dzw), len(weights.source_dzw) + 1):
         # A column seam (the RUC/MYNN suites) carries its surface and soil state under seam/ too: a leading axis that
         # is neither the mass levels nor their interfaces (1 for a surface field, 9 RUC soil levels) is not
-        # atmospheric, and maps across the cells only. THE BREAKAGE THIS PREVENTS (owner run run_2bfb0e1e82195f53,
+        # atmospheric, and maps across the cells only. THE BREAKAGE THIS PREVENTS (a recorded run,
         # HRRR-shape setup-following 3 km, 2026-10-25): the first move stopped with "height map layer field has
         # invalid source dimensions".
         return weights.intensive(values)
@@ -261,7 +261,7 @@ def sea_ice_threshold(identity):
     if 'xice_threshold' in identity:
         # The column seams of the RUC suites (HRRR shape) seal the key with no value: they run fractional sea ice
         # (config_frac_seaice), whose MPAS threshold is 0.02, the value the hex driver passes every column seam.
-        # Breakage it fixes: the HRRR-shape setup run run_f3e336fa8500473d died at its first move with
+        # Breakage it fixes: the HRRR-shape setup run died at its first move with
         # "float() argument must be ... not 'NoneType'".
         fractional = identity.get('fractional_seaice')
         if fractional in (0, 1):
@@ -419,15 +419,30 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
     if 'ice_complete_payload' not in mapped_cache:
         mapped_cache['ice_complete_payload'] = complete_source_ice(payload)
     payload = mapped_cache['ice_complete_payload']
-    fresh=backend.restart_state()
     sources=payload['backends']
+    # Before the target's own state is read: it goes on with the drag spacing rule the sources were made with.
+    resume_drag=getattr(backend,'_resume_drag_spacing',None)
+    if resume_drag is not None:
+        for source in sources:
+            resume_drag(source['identity'])
+    fresh=backend.restart_state()
+    from .other_build import remember
+    for source in sources:
+        remember(source.get('other_builds'))
     # Only the sealed column census changes. Never bypass an engine/physics
     # contract mismatch by manufacturing a fresh identity around old data.
+    unnamed={'orographic_drag_spacing':'one'} if 'orographic_drag_spacing' in fresh['identity'] else {}
     for source in sources:
-        if {k:v for k,v in source['identity'].items() if k!='constructor_identity_sha256'} != {
-                k:v for k,v in fresh['identity'].items() if k!='constructor_identity_sha256'}:
-            raise ValueError('remapped physics engine or contract changed')
-        changed={'n_columns','dt','stepra','stepbl','stepcu'}
+        then={k:v for k,v in {**unnamed,**source['identity']}.items() if k!='constructor_identity_sha256'}
+        now={k:v for k,v in fresh['identity'].items() if k!='constructor_identity_sha256'}
+        if then != now:
+            from .cuda_arwen_physics_v841 import adapter_contract_of
+            from . import numerics, other_build
+            other_build.admit(then,now,contract=adapter_contract_of,
+                  physics_mode=getattr(getattr(backend,'_constructor',None),'physics_mode','exact'))
+            other_build.check_numerics(source.get('numerics'),numerics.mode())
+        # The drag's spacing was checked by its rule above; the seam names it only where its own columns differ.
+        changed={'n_columns','dt','stepra','stepbl','stepcu','orographic_drag_spacing'}
         old_selection={k:v for k,v in source['seam']['identity'].items() if k not in changed}
         new_selection={k:v for k,v in fresh['seam']['identity'].items() if k not in changed}
         if old_selection != new_selection:
@@ -438,7 +453,7 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
     keys=set().union(*(set(source['seam']['arrays']) for source in sources))
     # A local-time-step class with no ocean column carries no sea-ice state (fields/ice_*): those fields exist only in
     # the classes that hold water cells. Such a class's columns are land, which holds no ice, so its share of an ice
-    # field is zero. THE BREAKAGE THIS PREVENTS (owner run run_1227117932ed36db, HRRR-shape setup-following 3 km, GFS
+    # field is zero. THE BREAKAGE THIS PREVENTS (a recorded run, HRRR-shape setup-following 3 km, GFS
     # 2026-10-23 18Z f354, 2026-10-24): the first move stopped with 'source physics classes have different persistent
     # fields' (4 classes; 16 fields/ice_* present in 2). Any other missing field is still refused.
     for source in sources:
@@ -549,7 +564,8 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
                 if result[key].shape!=value.shape:raise ValueError('rebuilt PBL face cache extent differs')
                 result[key]=value
                 next(item for item in receipt if item['field']==key)['method']='native face interpolation of remapped raw PBL rates'
-    scalars=deepcopy(sources[0]['seam']['scalars'])
+    # The GFS host's state (gfs_v17) is not copied from the first old class: it is carried below by its own table.
+    scalars=deepcopy({key:value for key,value in sources[0]['seam']['scalars'].items() if key!='gfs_v17_host'})
     for source in sources:
         for key in ('elapsed_seconds','carriers','kf_history_time'):
             # A column seam keeps no Kain-Fritsch clock: compare what the seam holds (absent on all is equal).
@@ -559,6 +575,22 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
     if step!=int(step):
         raise ValueError('physics boundary does not lie on the new class clock')
     scalars['step_index']=int(step)
+    gfs_receipt=None
+    gfs_sources=[source['seam']['scalars'].get('gfs_v17_host') for source in sources]
+    if any(item is not None for item in gfs_sources):
+        # gfs_v17 (woof.hex.moving_gfs_v17): the GFS host's own state, one table row per kind of field, onto the new
+        # class's host built from its member's own start.
+        from .moving_gfs_v17 import carry as carry_gfs, new_class_host
+        if any(item is None for item in gfs_sources):
+            raise ValueError('some old classes carry a GFS v17 host state and some do not')
+        fresh_gfs=new_class_host(backend)
+        if fresh_gfs is None:
+            raise ValueError('the old member ran gfs_v17 and the new class does not')
+        donor_cell=(getattr(target_mesh,'attrs',{}) or {}).get('regional_garbage_donor_cell',len(weights.target_area)-1)
+        scalars['gfs_v17_host'],gfs_receipt=carry_gfs(
+            gfs_sources,fresh_gfs,payload_layouts=payload['layouts'],weights=weights,layout=layout,
+            donors=land_donors,step=int(step),garbage_donor=int(donor_cell),cache=mapped_cache.setdefault('gfs_v17',{}),
+            source_mesh=payload.get('mesh'),target_mesh=target_mesh)
     fresh['seam']=dict(identity=fresh['seam']['identity'],arrays=result,scalars=scalars)
     fresh['adapter']=deepcopy(sources[0]['adapter'])
     backend.restore_restart_state(fresh)
@@ -569,7 +601,7 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
         if any(value['clock'] != wave_states[0]['clock'] for value in wave_states):
             raise ValueError('moving physics owners carry different wave clocks')
         backend._wave_move_restart = (wave_states[0], payload['mesh'], weights)
-    return dict(fields=receipt,land_state=land_receipt,sea_ice=mapped_cache.get('ocean_ice_receipt'),
+    return dict(fields=receipt,land_state=land_receipt,gfs_v17_host=gfs_receipt,sea_ice=mapped_cache.get('ocean_ice_receipt'),
                 ocean_role_columns_settled=mapped_cache.get('settled_ocean_roles', 0),step_index=int(step),time_seconds=payload['time_seconds'],
                 metadata_note='backend call counters retained from coarsest owner class; cadence index rebuilt')
 

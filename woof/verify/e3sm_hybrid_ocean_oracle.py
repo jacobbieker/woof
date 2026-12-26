@@ -26,6 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
+from woof.verify import e3sm_ocean_split_step_oracle as _split_step
 from woof.verify import mpas_ocean_forward_frazil_oracle as _fz
 from woof.verify import mpas_ocean_forward_land_ice_oracle as _li
 from woof.verify import mpas_ocean_forward_oracle as _fw
@@ -143,8 +144,21 @@ def make_case(name, base, base_name, steps_per_window, windows, constants, overr
     return case
 
 
-def cases() -> list[dict]:
-    return [make_case(*row) for row in CASES]
+def cases(precision: str = "r8") -> list[dict]:
+    """The cases; at 'r4' every real input is the r8 case's rounded once to
+    binary32 (E3SM runs its ocean at r8 only: a single-precision reference)."""
+    made = [make_case(*row) for row in CASES]
+    return made if precision == "r8" else [_rounded(case) for case in made]
+
+
+def _rounded(case: dict) -> dict:
+    pools = _split_step.rounded_pools(case["pools"])
+    hybrid = {**case["hybrid"], "x2o": case["hybrid"]["x2o"].astype(np.float32)}
+    return {**case, "precision": "r4", "pools": pools, "hybrid": hybrid}
+
+
+def _word(case: dict) -> str:
+    return "<f4" if case["precision"] == "r4" else "<f8"
 
 
 def forward_bytes(case: dict) -> bytes:
@@ -156,7 +170,7 @@ def coupling_bytes(case: dict) -> bytes:
     x2o_list, o2x_list = ":".join(X2O_FIELDS).encode(), ":".join(O2X_FIELDS).encode()
     parts = [struct.pack("<5i", h["ocn_cpl_dt"], h["windows"], h["lsize"], len(X2O_FIELDS), len(O2X_FIELDS)),
              struct.pack("<i", len(x2o_list)), x2o_list, struct.pack("<i", len(o2x_list)), o2x_list,
-             np.ascontiguousarray(h["x2o"], "<f8").tobytes()]
+             np.ascontiguousarray(h["x2o"], _word(case)).tobytes()]
     return b"".join(parts)
 
 
@@ -167,9 +181,11 @@ def input_digest(case: dict) -> str:
 def read_outputs(o2x_raw: bytes, pools_raw: bytes, case: dict) -> dict[str, np.ndarray]:
     h = case["hybrid"]
     n = (h["windows"] + 1) * h["lsize"] * len(O2X_FIELDS)
-    if len(o2x_raw) != 8 * n:
-        raise ValueError(f"oracle o2x: {len(o2x_raw)} bytes, not {8 * n}")
-    o2x = np.frombuffer(o2x_raw, "<f8").reshape(h["windows"] + 1, h["lsize"], len(O2X_FIELDS)).astype(np.float64)
+    word = np.dtype(_word(case))
+    if len(o2x_raw) != word.itemsize * n:
+        raise ValueError(f"oracle o2x: {len(o2x_raw)} bytes, not {word.itemsize * n}")
+    o2x = np.frombuffer(o2x_raw, word).reshape(h["windows"] + 1, h["lsize"], len(O2X_FIELDS)).astype(
+        word.newbyteorder("="))
     out = {f"o2x/{w}": o2x[w] for w in range(h["windows"] + 1)}
     out.update(_stream.read_outputs(case["fields"], pools_raw, case))
     return out
@@ -183,6 +199,8 @@ def run_binary(build_dir: Path, case: dict) -> tuple[int, dict | None, str]:
     import subprocess
     import tempfile
     binary = Path(build_dir) / f"run_hybrid_ocean_{case['hybrid']['constants']}"
+    if case["precision"] == "r4":
+        binary = binary.with_name(binary.name + "_r4")
     with tempfile.TemporaryDirectory() as tmp:
         fwd, cpl, out = (Path(tmp) / n for n in ("forward.bin", "coupling.bin", "out.bin"))
         fwd.write_bytes(forward_bytes(case))
@@ -194,9 +212,9 @@ def run_binary(build_dir: Path, case: dict) -> tuple[int, dict | None, str]:
         return 0, read_outputs(out.read_bytes(), pools.read_bytes(), case), done.stderr
 
 
-def load_fixture() -> dict[str, dict[str, np.ndarray]]:
+def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
     out: dict[str, dict[str, np.ndarray]] = {}
-    with np.load(FIXTURE_DIR / "oracle-r8.npz") as z:
+    with np.load(FIXTURE_DIR / f"oracle-{precision}.npz") as z:
         for key in z.files:
             case, _, name = key.partition("/")
             out.setdefault(case, {})[name] = z[key]

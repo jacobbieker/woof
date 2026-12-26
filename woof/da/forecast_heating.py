@@ -252,11 +252,12 @@ def enabled(experiment) -> bool:
 
 
 def refuse_tree(domain_count: int, route: str) -> None:
-    """A heated nested or tree run is refused.
+    """A heated nested or tree run is refused ON A SINGLE-DOMAIN ROUTE.
 
-    The forcing heats one domain: a child's feedback would overwrite heated
+    That route heats one domain: a child's feedback would overwrite heated
     parent cells, and the child itself would run unheated under a heated
-    record."""
+    record.  The prepared tree runner heats every domain instead
+    (:class:`TreeForecastHeating`)."""
     if int(domain_count) > 1:
         raise ForecastHeatingRefused(
             f"{REFUSAL_LABEL} on the {route}: the configuration carries "
@@ -283,9 +284,10 @@ def require_routed(model, experiment=None) -> None:
         raise ForecastHeatingRefused(
             f"{REFUSAL_LABEL} is set and this route does not attach radar "
             "heating: it would integrate an unheated forecast under the "
-            "name of a heated one.  The deterministic prepared door "
-            "(woof.prepared_single_domain_forecast, --radar-heating-table "
-            "or the table in its experiment) applies it")
+            "name of a heated one.  The deterministic prepared doors "
+            "(woof.prepared_single_domain_forecast and the prepared tree "
+            "runner, --radar-heating-table or the table in the experiment) "
+            "apply it")
 
 
 def resume_plan(heating, restored_seconds) -> dict:
@@ -293,10 +295,19 @@ def resume_plan(heating, restored_seconds) -> dict:
     run free after it, as the uninterrupted run does.
 
     The slot clock starts at zero on attach, so a forcing attached to a
-    state restored at minute 70 would read window 1 at minute 70."""
+    state restored at minute 70 would read window 1 at minute 70.
+
+    ``anchor = "restart"`` makes a resumed leg its own forced period: it
+    attaches at the restart, its windows end at restart + n *
+    ``window_minutes`` and the slot clock's zero is the restart, which is
+    then exactly right (a cycle's restart legs, each heated by its own
+    windows)."""
     if restored_seconds is None:
         return {"attach": True, "status": "FORCED"}
     restored = float(restored_seconds)
+    if getattr(heating, "anchor", "start") == "restart":
+        return {"attach": True, "status": "FORCED_FROM_RESTART",
+                "restored_seconds": restored, "anchor": "restart"}
     active = float(heating.active_minutes) * 60.0
     if restored < active:
         raise ForecastHeatingRefused(
@@ -486,6 +497,10 @@ def read_windows(heating, start_time, identity_sha256: str) -> list[dict]:
             "source_id": source.get("id"),
             "frame_valid": (receipt.get("window") or {}).get("frame_valid"),
             "counts": receipt.get("counts"),
+            # The producer's statement that the field is already past
+            # NOAA's cone fill (GSI's lightning proxy, merged after
+            # build_missing_REFcone); the build then skips the cone fill.
+            "cone_filled": receipt.get("cone_filled") is True,
         })
         del host
     return rows
@@ -546,9 +561,15 @@ class ForecastHeating:
     def __init__(self, heating, *, start_time, prepared_root,
                  restored_seconds=None):
         self.heating = heating
-        self.start_time = _utc_naive(start_time)
-        self.prepared_root = Path(prepared_root)
         self.plan = resume_plan(heating, restored_seconds)
+        self.run_start = _utc_naive(start_time)
+        #: The windows' clock origin: the run start, or the restart time of
+        #: a leg resumed under ``anchor = "restart"``.
+        self.start_time = self.run_start
+        if self.plan.get("anchor") == "restart":
+            self.start_time = self.run_start + timedelta(
+                seconds=float(self.plan["restored_seconds"]))
+        self.prepared_root = Path(prepared_root)
         self.identity = None
         self.windows: list[dict] = []
         self.road = None
@@ -627,7 +648,8 @@ class ForecastHeating:
         slots, receipts = [], []
         for row in self.windows:
             ref = cp.asarray(np.ascontiguousarray(self._ref(row)))
-            slot, receipt = radar_tten.build_tendency(ref, config=config, **background)
+            slot, receipt = radar_tten.build_tendency(
+                ref, config=config, cone=not row.get("cone_filled", False), **background)
             receipt["observations"] = dict(row)
             slots.append(slot)
             receipts.append(receipt)
@@ -692,12 +714,15 @@ class ForecastHeating:
         receipts = []
         with cp.cuda.Device(build_device):
             whole = SimpleNamespace(**{name: gather(name) for name in (
-                "thb", "thp", "p", "phb", "php", "qv")})
+                "thb", "thp", "p", "phb", "php", "qv")},
+                use_theta_m=int(getattr(tiles[0], "use_theta_m", 0)))
             background = radar_tten.background_from_state(whole)
             del whole
             for row in self.windows:
                 ref = cp.asarray(np.ascontiguousarray(self._ref(row)))
-                slot, receipt = radar_tten.build_tendency(ref, config=config, **background)
+                slot, receipt = radar_tten.build_tendency(
+                    ref, config=config, cone=not row.get("cone_filled", False),
+                    **background)
                 receipt["observations"] = dict(row)
                 receipts.append(receipt)
                 host_slot = cp.asnumpy(slot)
@@ -779,7 +804,9 @@ class ForecastHeating:
             "status": self.plan["status"],
             "plan": dict(self.plan),
             "config": self.heating.to_mapping(),
-            "start_time": self.start_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "start_time": self.run_start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            **({} if self.start_time == self.run_start else {
+                "window_origin": self.start_time.strftime("%Y-%m-%dT%H:%M:%SZ")}),
             "grid_identity_sha256": self.identity,
             "grid_identity_from": "woof.da.forecast_heating.grid_for_prepared"
                                   f"({self.prepared_root})",
@@ -796,6 +823,201 @@ class ForecastHeating:
                          "NOAA's pre-forecast does; over a 2 h forced period "
                          "the warm-echo test uses the start temperatures"),
         }
+
+
+# --------------------------------------------------------------------------
+# the tree
+# --------------------------------------------------------------------------
+
+#: Where a tree's windows sit under ``[radar_heating] windows``: one root per
+#: domain, each laid out as a single domain's.
+TREE_WINDOWS_LAYOUT = "<windows>/dNN/<YYYYmmddTHHMMZ>/ref.f32"
+
+
+def activate_opened_nest(model, node) -> None:
+    """Called as a delayed nest opens: the tree route attaches a nest it held
+    for its opening (:meth:`TreeForecastHeating.activate`); otherwise nothing."""
+    activate = getattr(getattr(model, ROUTE_ATTRIBUTE, None), "activate", None)
+    if activate is not None:
+        activate(model, node)
+
+
+def domain_label(grid_id) -> str:
+    return f"d{int(grid_id):02d}"
+
+
+class TreeForecastHeating:
+    """``[radar_heating]`` on the prepared tree runner: EVERY domain heated.
+
+    One :class:`ForecastHeating` per domain, each with its own windows
+    (``<windows>/dNN``), its own grid identity (:func:`grid_for_prepared` on
+    the domain's prepared bundle, ``hierarchy-head/domains/dNN``) and its own
+    slot clock, advanced by that domain's microphysics ``dt``.  Heating every
+    domain removes the single-domain refusal's breakage: a child's feedback
+    lands on parent cells the child itself heated from its own windows, as
+    WRF does with ``mp_tend_radar`` on every domain.
+
+    Refused: a domain without windows (it would run unheated under a heated
+    record); a moving nest (``[relocation]``: the windows are gridded where
+    the nest was prepared); a domain not running at the attach when
+    feedback = 1 (a delayed child has no background to build its slots
+    from, and its unheated cells would be fed back over its heated parent).
+    Not heated, and named under ``unheated`` in the receipt: a nest dormant
+    for the whole run (it starts at or after the stop), and a delayed child
+    of a one-way tree.  Resident and ranked
+    domains attach as on the single-domain door; a tile-streamed domain is
+    refused there.
+    """
+
+    def __init__(self, heating, *, start_time, domain_dirs, restored_seconds=None,
+                 stop_time=None, feedback=0):
+        from dataclasses import replace as _replace
+
+        root = Path(heating.windows)
+        self.heating = heating
+        self.stop_time = stop_time
+        self.feedback = int(feedback or 0)
+        #: domains not heated in this run and why (receipt ``unheated``).
+        self.unheated: dict[int, str] = {}
+        #: nests opened at this run's first boundary, attached as they open.
+        self.pending: set[int] = set()
+        self._model = None
+        self._steppers = None
+        self.domain_dirs = {int(gid): Path(path) for gid, path in domain_dirs.items()}
+        # A nest dormant for the whole run needs no windows; which nests are
+        # dormant is known when the nodes are (classify), so the refusal waits.
+        self.missing = {gid for gid in self.domain_dirs
+                        if not (root / domain_label(gid)).is_dir()}
+        if not isinstance(restored_seconds, dict):
+            restored_seconds = {gid: restored_seconds for gid in self.domain_dirs}
+        self.hooks = {
+            gid: ForecastHeating(
+                _replace(heating, windows=str(root / domain_label(gid))),
+                start_time=start_time, prepared_root=path,
+                restored_seconds=restored_seconds.get(gid))
+            for gid, path in sorted(self.domain_dirs.items())
+            if gid not in self.missing}
+        self._windows_root = root
+
+    @staticmethod
+    def refuse_unsupported(exp) -> None:
+        relocation = getattr(exp, "relocation", None)
+        if relocation is not None and getattr(relocation, "enabled", False):
+            raise ForecastHeatingRefused(
+                f"{REFUSAL_LABEL} on a tree with a moving nest ([relocation]): "
+                "the windows are gridded onto each domain where it was "
+                "prepared, and a moved nest would be heated at the wrong columns")
+        followers = [domain_label(int(dc.grid_id)) for dc in getattr(exp, "domains", ())
+                     if getattr(dc, "follow", None) is not None]
+        if followers:
+            raise ForecastHeatingRefused(
+                f"{REFUSAL_LABEL} on a tree with a following nest ([[domain]].follow on "
+                f"{followers}): the windows are gridded onto each domain where it was "
+                "prepared, and a moved nest would be heated at the wrong columns")
+
+    def validate(self, cfgs) -> None:
+        """Host-only: every heated domain's grid and windows, before a card is
+        used (after :meth:`classify`, a domain left unheated is not read)."""
+        for gid, hook in self.hooks.items():
+            if hook.plan["attach"]:
+                hook.validate(cfgs[gid])
+
+    def attach(self, model, nodes, steppers=None) -> None:
+        # Every domain is checked before any card memory is spent.
+        self.classify(nodes)
+        self._model, self._steppers = model, steppers
+        try:
+            for gid, hook in self.hooks.items():
+                if gid not in self.pending:
+                    hook.attach(model, nodes[gid], steppers)
+        except BaseException:
+            self.detach()
+            raise
+        setattr(model, ROUTE_ATTRIBUTE, self)
+
+    def activate(self, model, node) -> None:
+        """A pending nest has just opened (``on_domain_start`` at this run's
+        first boundary, before any step): its slots are built from the state
+        its activation made, and its slot clock starts with the run's."""
+        gid = int(node.cfg.grid_id)
+        if gid not in self.pending:
+            return
+        try:
+            self.hooks[gid].attach(model, node, self._steppers)
+        except BaseException:
+            self.detach()
+            raise
+        finally:
+            setattr(model, ROUTE_ATTRIBUTE, self)
+        self.pending.discard(gid)
+
+    def classify(self, nodes) -> None:
+        """Host-only: refuse a domain the forcing cannot serve, and drop
+        (into :attr:`unheated`) the not-yet-started nests it need not.
+        Idempotent: the runner calls it before :meth:`validate`, and
+        :meth:`attach` calls it again."""
+        for gid in sorted(self.domain_dirs):
+            node = nodes.get(gid)
+            if node is None or getattr(node, "state", None) is None:
+                raise ForecastHeatingRefused(
+                    f"{REFUSAL_LABEL}: {domain_label(gid)} has no state when the "
+                    "forcing attaches")
+            started = getattr(node, "_started", True) is not False
+            start = getattr(node.cfg, "start_time", None)
+            dormant = (not started and self.stop_time is not None
+                       and start is not None and start >= self.stop_time)
+            if gid in self.missing and not dormant:
+                raise ForecastHeatingRefused(
+                    f"{REFUSAL_LABEL} on the prepared tree reads one window root per "
+                    f"domain ({TREE_WINDOWS_LAYOUT}) and {self._windows_root} has none "
+                    f"for {domain_label(gid)}: that domain would run unheated under a "
+                    "heated record, and a child's feedback would overwrite heated "
+                    "parent cells")
+            if started:
+                continue
+            clock = getattr(node, "clock", None)
+            if (not dormant and clock is not None
+                    and int(clock.ticks) == int(clock.spec.start_ticks)):
+                # Opens at this run's first boundary, before any step (a nest
+                # whose start was the previous leg's stop): attached as it opens.
+                self.pending.add(gid)
+                continue
+            # A delayed child carries a startup state until it starts; its
+            # activation replaces that state, so its slots cannot be built now.
+            if dormant:
+                # Never runs in this window: nothing to heat.
+                self.unheated[gid] = (f"dormant: starts {start.isoformat()}, at or "
+                                      "after this run's stop")
+            elif self.feedback == 0:
+                # One-way: the child never writes back, so its parent's heated
+                # cells stay heated; the child runs on its parent's forcing.
+                self.unheated[gid] = ("delayed child of a one-way tree: starts "
+                                      f"{'' if start is None else start.isoformat()} "
+                                      "after the forcing attaches, so it is not heated")
+            else:
+                raise ForecastHeatingRefused(
+                    f"{REFUSAL_LABEL}: {domain_label(gid)} is not running when "
+                    "the forcing attaches (a delayed child) and feedback = 1 would "
+                    "write its unheated cells over its heated parent")
+        for gid in self.unheated:
+            self.hooks.pop(gid, None)
+
+    def detach(self) -> None:
+        for hook in self.hooks.values():
+            hook.detach()
+
+    def require_applied(self) -> None:
+        for hook in self.hooks.values():
+            hook.require_applied()
+
+    def receipt(self) -> dict:
+        return {"schema": SCHEMA, "layout": "tree",
+                "windows_layout": TREE_WINDOWS_LAYOUT,
+                "domains": {domain_label(gid): hook.receipt()
+                            for gid, hook in self.hooks.items()},
+                **({"unheated": {domain_label(gid): why
+                                 for gid, why in sorted(self.unheated.items())}}
+                   if self.unheated else {})}
 
 
 def prevalidate(exp, *, prepared_root):
@@ -832,7 +1054,8 @@ def attach_forecast_heating(model, node, exp, *, prepared_root, steppers=None,
 
 __all__ = [
     "BUILD_TRANSIENT_VOLUMES", "ForecastHeating", "ForecastHeatingRefused",
-    "ROUTE_ATTRIBUTE", "SCHEMA", "add_execution_argument",
+    "ROUTE_ATTRIBUTE", "SCHEMA", "TREE_WINDOWS_LAYOUT", "TreeForecastHeating",
+    "add_execution_argument", "domain_label",
     "apply_execution_options", "attach_forecast_heating",
     "detach_table_from_config", "enabled", "preparation_binds",
     "split_experiment_text",

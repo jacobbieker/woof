@@ -24,7 +24,21 @@ def test_the_off_value_passes(overrides):
     # (WOOF 1.1.7 round 4) an accepted selection is planned by the engine's column seam, which imports CuPy;
     # the sibling tests in test_physics_suites.py skip the same way on a CPU runner
     pytest.importorskip("woof.core.mpas_column_suite")
-    resolve_physics("arwen_mpas_column", overrides)
+    (key,) = overrides
+    # slope_rad and topo_shading are admitted on hex now (slope_statics, topo_shading), so their rows are gone from
+    # the table; an off value must still pass, and a row that is still there must not be the refusal quoted.
+    row = load_table()["refused_settings"]["settings"].get(key)
+    try:
+        resolve_physics("arwen_mpas_column", overrides)
+    except PhysicsSelectionRefusal as error:
+        # An off value goes on as an engine setting, which the engine's generic column seam plans, and the plan
+        # imports the seam's GPU array module.  A process without it (the public CPU battery has no CuPy) stops
+        # there, after the setting's own row has passed the value.  THE BREAKAGE (public CI on 0.6.2, both
+        # Pythons): this test asserted the plan too, and was red wherever the seam cannot be imported.
+        if "could not be imported" not in str(error):
+            raise
+        assert row is None or row["reason"] not in str(error)
+        assert key not in [item.knob for item in error.refusals]
 
 
 def test_every_row_says_why_and_what_runs_instead():
@@ -47,5 +61,6 @@ def test_wrfs_end_of_step_diagnostics_are_refused_on_the_column_route_and_point_
 
 @pytest.mark.parametrize("key", ["hailcast_opt", "nwp_diagnostics", "gsd_diagnostics", "afwa_diag_opt"])
 def test_wrfs_end_of_step_diagnostics_off_passes_on_the_column_route(key):
+    pytest.importorskip("cupy")  # the plan imports the seam's GPU array module; a CPU-only runner has none
     pytest.importorskip("woof.core.mpas_column_suite")
     resolve_physics("arwen_thompson_column", {key: "0"})

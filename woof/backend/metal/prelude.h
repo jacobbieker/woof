@@ -105,6 +105,13 @@ WOOF_F64_MIXED(<=, bool)
 WOOF_F64_MIXED(>, bool)
 WOOF_F64_MIXED(>=, bool)
 #undef WOOF_F64_MIXED
+// `c ? a : b` in a template whose arms are two type parameters (TEMPO's
+// tmax(A a, B b)): C++'s common type, the usual arithmetic conversions, as
+// `a + b` gives it (an arm of the same type keeps it).  Spelled as a cast
+// on each arm, so f64 against float is not two conversions each way.
+template <class X, class Y> struct __woof_common { typedef decltype(*(thread X*)0 + *(thread Y*)0) type; };
+template <class X> struct __woof_common<X, X> { typedef X type; };
+template <class X, class Y> using __woof_common_t = typename __woof_common<X, Y>::type;
 
 #define WOOF_F64_ASSIGN(AS)                                                              \
   static inline AS f64& operator+=(AS f64& a, f64 b) { a.b = f64_add(a.b, b.b); return a; } \
@@ -266,6 +273,9 @@ static inline f64 frexp(f64 a, thread int* e) {
   *e = (int)((u >> 52) & 0x7FF) - 1022 + bias;
   return f64::bits((u & 0x800FFFFFFFFFFFFFUL) | 0x3FE0000000000000UL);
 }
+// ... into an exponent in device or threadgroup memory (woof.ad's p_frexp(x, int* e))
+static inline f64 frexp(f64 a, device int* e) { int k; f64 r = frexp(a, &k); *e = k; return r; }
+static inline f64 frexp(f64 a, threadgroup int* e) { int k; f64 r = frexp(a, &k); *e = k; return r; }
 
 // CUDA's binary64 intrinsics.
 static inline f64 __dadd_rn(f64 a, f64 b) { return a + b; }
@@ -274,6 +284,70 @@ static inline f64 __dmul_rn(f64 a, f64 b) { return a * b; }
 static inline f64 __ddiv_rn(f64 a, f64 b) { return a / b; }
 static inline f64 __dsqrt_rn(f64 a) { return sqrt(a); }
 static inline f64 __drcp_rn(f64 a) { return f64(1) / a; }
+// The directed modes (dir -1 _rd, 0 _rz, +1 _ru): the round-to-nearest word r, then
+// one step when the exact error points past r in the mode's direction.  + - * fma are
+// exact soft operations and / is the correctly rounded word in both numerics, so the
+// TwoSum error is exact; the fma residuals of * and / keep their sign, read on operands
+// scaled by 2^300 where a small product or numerator would take the residual below
+// binary64's range.  e: the sign of (exact - r), 0 when r is exact.
+static inline f64 __woof_dir(f64 r, int e, bool finite_ops, int dir) {
+  if (isnan(r)) return r;
+  if (isinf(r)) {  // overflow: the mode may stop at the largest finite word
+    bool keep = !finite_ops || (dir > 0 && !signbit(r)) || (dir < 0 && signbit(r));
+    return keep ? r : f64::bits((r.b & 0x8000000000000000UL) | 0x7FEFFFFFFFFFFFFFUL);
+  }
+  bool down = dir < 0 ? e < 0 : dir > 0 ? false : (e < 0 && !signbit(r) && r != f64(0.0f));
+  bool up = dir > 0 ? e > 0 : dir < 0 ? false : (e > 0 && signbit(r) && r != f64(0.0f));
+  if (down) return nextafter(r, f64::bits(0xFFF0000000000000UL));
+  if (up) return nextafter(r, f64::bits(0x7FF0000000000000UL));
+  return r;
+}
+static inline int __woof_sgn(f64 a) { return a > f64(0.0f) ? 1 : a < f64(0.0f) ? -1 : 0; }
+static inline f64 __woof_dadd(f64 a, f64 b, int dir) {
+  f64 s = a + b;
+  bool fin = !isinf(a) && !isinf(b) && !isnan(a) && !isnan(b);
+  if (!fin || isinf(s)) return __woof_dir(s, 0, fin, dir);
+  f64 bb = s - a, err = (a - (s - bb)) + (b - bb);
+  // an exact zero sum of words that are not both +0 is -0 rounding down
+  if (s == f64(0.0f) && err == f64(0.0f))
+    return (dir < 0 && (a.b | b.b) != 0UL) ? f64::bits(0x8000000000000000UL) : s;
+  return __woof_dir(s, __woof_sgn(err), true, dir);
+}
+static inline f64 __woof_dmul(f64 a, f64 b, int dir) {
+  f64 p = a * b;
+  bool fin = !isinf(a) && !isinf(b) && !isnan(a) && !isnan(b);
+  if (!fin || isinf(p) || a == f64(0.0f) || b == f64(0.0f)) return __woof_dir(p, 0, fin, dir);
+  if (p == f64(0.0f)) return __woof_dir(p, signbit(a) != signbit(b) ? -1 : 1, true, dir);
+  if (fabs(p) < f64::bits(0x07B0000000000000UL)) {  // |p| < 2^-900: scale the smaller operand
+    f64 s = f64::bits(0x52B0000000000000UL);         // 2^300, exact
+    bool sa = fabs(a) < fabs(b);
+    return __woof_dir(p, __woof_sgn(fma(sa ? a * s : a, sa ? b : b * s, -(p * s))), true, dir);
+  }
+  return __woof_dir(p, __woof_sgn(fma(a, b, -p)), true, dir);
+}
+static inline f64 __woof_ddiv(f64 a, f64 b, int dir) {
+  f64 q = a / b;
+  bool fin = !isinf(a) && !isinf(b) && !isnan(a) && !isnan(b) && b != f64(0.0f);
+  if (!fin || isinf(q) || a == f64(0.0f)) return __woof_dir(q, 0, fin, dir);
+  if (q == f64(0.0f)) return __woof_dir(q, signbit(a) != signbit(b) ? -1 : 1, true, dir);
+  if (fabs(a) < f64::bits(0x07B0000000000000UL)) {  // |a| < 2^-900: a and q scaled by 2^300
+    f64 s = f64::bits(0x52B0000000000000UL);
+    return __woof_dir(q, __woof_sgn(fma(-(q * s), b, a * s)) * __woof_sgn(b), true, dir);
+  }
+  return __woof_dir(q, __woof_sgn(fma(-q, b, a)) * __woof_sgn(b), true, dir);
+}
+static inline f64 __dadd_rd(f64 a, f64 b) { return __woof_dadd(a, b, -1); }
+static inline f64 __dadd_ru(f64 a, f64 b) { return __woof_dadd(a, b, 1); }
+static inline f64 __dadd_rz(f64 a, f64 b) { return __woof_dadd(a, b, 0); }
+static inline f64 __dsub_rd(f64 a, f64 b) { return __woof_dadd(a, -b, -1); }
+static inline f64 __dsub_ru(f64 a, f64 b) { return __woof_dadd(a, -b, 1); }
+static inline f64 __dsub_rz(f64 a, f64 b) { return __woof_dadd(a, -b, 0); }
+static inline f64 __dmul_rd(f64 a, f64 b) { return __woof_dmul(a, b, -1); }
+static inline f64 __dmul_ru(f64 a, f64 b) { return __woof_dmul(a, b, 1); }
+static inline f64 __dmul_rz(f64 a, f64 b) { return __woof_dmul(a, b, 0); }
+static inline f64 __ddiv_rd(f64 a, f64 b) { return __woof_ddiv(a, b, -1); }
+static inline f64 __ddiv_ru(f64 a, f64 b) { return __woof_ddiv(a, b, 1); }
+static inline f64 __ddiv_rz(f64 a, f64 b) { return __woof_ddiv(a, b, 0); }
 static inline f64 __fma_rn(f64 a, f64 b, f64 c) { return fma(a, b, c); }
 static inline long __double_as_longlong(f64 a) { return (long)a.b; }
 static inline f64 __longlong_as_double(long u) { return f64::bits((ulong)u); }
@@ -385,6 +459,8 @@ static inline float frexpf(float a, thread int* e) {
   *e = (int)(mag >> 23) - 126;
   return as_type<float>((u & 0x807FFFFFu) | 0x3F000000u);
 }
+static inline float frexpf(float a, device int* e) { int k; float r = frexpf(a, &k); *e = k; return r; }
+static inline float frexpf(float a, threadgroup int* e) { int k; float r = frexpf(a, &k); *e = k; return r; }
 static inline bool isnan(float a) { return metal::isnan(a); }
 static inline bool isinf(float a) { return metal::isinf(a); }
 static inline bool isfinite(float a) { return metal::isfinite(a); }
@@ -414,6 +490,38 @@ static inline float fmodf(float a, float b) { return metal::precise::fmod(a, b);
 static inline float __expf(float a) { return metal::fast::exp2(a * 1.4426950408889634f); }
 static inline float __logf(float a) { return metal::fast::log2(a) * 0.6931471805599453f; }
 static inline float __fdividef(float a, float b) { return metal::fast::divide(a, b); }
+// __log2f / __log10f / __exp10f (lg2.approx / ex2.approx in PTX; TEMPO v3.0.3/v3.2.5
+// fast and mixed columns, 1.2.0): CUDA documents __log10f(x) = __log2f(x) * log10(2) and
+// __exp10f(x) = 2^(x log2 10), on Metal's fast:: approximations.  Known deltas, as __expf.
+static inline float __log2f(float a) { return metal::fast::log2(a); }
+static inline float __log10f(float a) { return metal::fast::log2(a) * 0.30102999566398120f; }
+static inline float __exp10f(float a) { return metal::fast::exp2(a * 3.3219280948873622f); }
+// __sinf / __cosf / __tanf / __sincosf (sin.approx, cos.approx in PTX;
+// gfs_rrtmgp_fast's coszen): Metal's fast:: approximations.  Known deltas.
+static inline float __sinf(float a) { return metal::fast::sin(a); }
+static inline float __cosf(float a) { return metal::fast::cos(a); }
+static inline float __tanf(float a) { return metal::fast::tan(a); }
+static inline void __sincosf(float a, thread float* s, thread float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
+static inline void __sincosf(float a, device float* s, device float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
+static inline void __sincosf(float a, threadgroup float* s, threadgroup float* c) { *s = metal::fast::sin(a); *c = metal::fast::cos(a); }
+// __isGlobal / __isShared / __isLocal / __isConstant (woof.ad's AV::operator=, which tapes a store
+// to global memory): an MSL pointer's address space is its type, so each is an overload on it.
+template <typename T> static inline unsigned int __isGlobal(const device T*) { return 1u; }
+template <typename T> static inline unsigned int __isGlobal(const thread T*) { return 0u; }
+template <typename T> static inline unsigned int __isGlobal(const threadgroup T*) { return 0u; }
+template <typename T> static inline unsigned int __isGlobal(const constant T*) { return 0u; }
+template <typename T> static inline unsigned int __isShared(const device T*) { return 0u; }
+template <typename T> static inline unsigned int __isShared(const thread T*) { return 0u; }
+template <typename T> static inline unsigned int __isShared(const threadgroup T*) { return 1u; }
+template <typename T> static inline unsigned int __isShared(const constant T*) { return 0u; }
+template <typename T> static inline unsigned int __isLocal(const device T*) { return 0u; }
+template <typename T> static inline unsigned int __isLocal(const thread T*) { return 1u; }
+template <typename T> static inline unsigned int __isLocal(const threadgroup T*) { return 0u; }
+template <typename T> static inline unsigned int __isLocal(const constant T*) { return 0u; }
+template <typename T> static inline unsigned int __isConstant(const device T*) { return 0u; }
+template <typename T> static inline unsigned int __isConstant(const thread T*) { return 0u; }
+template <typename T> static inline unsigned int __isConstant(const threadgroup T*) { return 0u; }
+template <typename T> static inline unsigned int __isConstant(const constant T*) { return 1u; }
 // rsqrtf / __powf (1.1.6's keps, qnsesfc): MSL's rsqrt, and __powf as CUDA
 // documents it, exp2f(y * __log2f(x)), on fast:: approximations.  Known
 // deltas, as __expf above.
@@ -569,6 +677,13 @@ static inline float erfcf(float x) {
   }
   return x > 0.0f ? 0.0f : 2.0f;
 }
+// CUDA's float overloads of the three names above.  MSL has none, so in a
+// template on T = float a call such as expm1(x) would convert to f64 and take
+// the binary64 overload (upstream 1.2.10's rte_sw_pifm<float>, an f64 arm
+// against a float one).
+static inline float expm1(float x) { return expm1f(x); }
+static inline float erf(float x) { return erff(x); }
+static inline float erfc(float x) { return erfcf(x); }
 // hypotf and remainderf have no MSL builtin; upstream's wind_farm.cu (1.1.5)
 // calls both.  hypotf scales by the larger magnitude so neither the square
 // nor the sum overflows or flushes (CUDA's is within 2 ulp, as this is).
@@ -580,6 +695,7 @@ static inline float hypotf(float a, float b) {
     float r = n / m;
     return m * metal::precise::sqrt(metal::fma(r, r, 1.0f));
 }
+static inline float hypot(float a, float b) { return hypotf(a, b); }
 // IEEE remainder: x - n*y, n the integer nearest x/y with ties to even.
 static inline float remainderf(float x, float y) {
     float ay = metal::fabs(y);
@@ -769,6 +885,9 @@ template <typename T> struct __woof_addr_table {
   // `table[i] = p` (translator table_field_stores): the entry's word
   template <typename Q> void __woof_set(long i, Q q) const { const_cast<device ulong*>(w)[i] = reinterpret_cast<ulong>(q); }
   template <typename Q> void __woof_set(long i, Q q) const device { const_cast<device ulong*>(w)[i] = reinterpret_cast<ulong>(q); }
+  // `if (table)` / `table && table[s]`: a null T** (the launch's address 0)
+  explicit operator bool() const { return w != nullptr; }
+  explicit operator bool() const device { return w != nullptr; }
 };
 
 // A mutable pointer global (`__device__ T* p;`): Metal binds no buffer of
@@ -835,6 +954,12 @@ static inline long llroundf(float a) { return (long)metal::round(a); }
 static inline long lround(f64 a) { return f64_to_i64(round(a).b); }
 static inline long llround(f64 a) { return f64_to_i64(round(a).b); }
 static inline long lround(float a) { return (long)metal::round(a); }
+// lrint / llrint (the AD twins' Dual and RevVar overloads call ::llrint): round half to
+// even, as the default rounding mode CUDA runs in.
+static inline long lrintf(float a) { return (long)metal::rint(a); }
+static inline long llrintf(float a) { return (long)metal::rint(a); }
+static inline long lrint(f64 a) { return f64_to_i64(rint(a).b); }
+static inline long llrint(f64 a) { return f64_to_i64(rint(a).b); }
 static inline long __float2ll_rz(float a) { return (long)a; }
 static inline long __float2ll_rn(float a) { return (long)metal::rint(a); }
 // No trap on Metal: the thread carries on (woof's kernels trap only on

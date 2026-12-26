@@ -38,6 +38,7 @@ pub struct ClassicFile {
     pub(crate) root_group: NcGroup,
     pub(crate) data: ClassicData,
     pub(crate) numrecs: u64,
+    pub(crate) empty_records: bool,
 }
 
 impl ClassicFile {
@@ -61,6 +62,7 @@ impl ClassicFile {
             root_group,
             data: ClassicData::Mmap(mmap),
             numrecs: header.numrecs,
+            empty_records: header.empty_records,
         })
     }
 
@@ -81,6 +83,7 @@ impl ClassicFile {
             root_group,
             data: ClassicData::Bytes(bytes.to_vec()),
             numrecs: header.numrecs,
+            empty_records: header.empty_records,
         })
     }
 
@@ -101,6 +104,7 @@ impl ClassicFile {
             root_group,
             data: ClassicData::Mmap(mmap),
             numrecs: header.numrecs,
+            empty_records: header.empty_records,
         })
     }
 
@@ -112,6 +116,12 @@ impl ClassicFile {
     /// The root group containing all dimensions, variables, and global attributes.
     pub fn root_group(&self) -> &NcGroup {
         &self.root_group
+    }
+
+    /// Whether the header states zero records (not the streaming sentinel) and the file holds no
+    /// record data, so a zero-length unlimited dimension is empty rather than unresolved.
+    pub fn empty_records(&self) -> bool {
+        self.empty_records
     }
 
     /// Number of records in the unlimited dimension.

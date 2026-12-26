@@ -1,11 +1,11 @@
 """The observation modules the engine's own data assimilation uses live in the engine.
 
 THE BREAKAGE THIS PREVENTS.  Through 2.9.0's first rounds, ``woof.da.obs_point``,
-``woof.local_da_fetch`` and ``woof.local_da_observations`` imported
-``woof.globe`` (woof global) for the neutral observation table, two column
-operators, the stream registry and five front-door rows.  Without woof global a
+``gpuwm.local_da_fetch`` and ``gpuwm.local_da_observations`` imported
+``woof.globe`` (gpuwm-global) for the neutral observation table, two column
+operators, the stream registry and five front-door rows.  Without gpuwm-global a
 neutral table was refused, every registered stream was reported unavailable, and
-the tests that covered them skipped on every installation; with woof global
+the tests that covered them skipped on every installation; with gpuwm-global
 superseded by hex global, that dependency would have pointed at a package being
 retired.  These tests keep it from coming back and pin the moved door rows to
 the binaries' own contracts.
@@ -33,12 +33,36 @@ def _imports(path: Path) -> list[str]:
     return names
 
 
+#: Engine modules that may import gpuwm-global, each with its reason.  The breakage above was engine features
+#: that went silently unavailable without it; an entry here must refuse by name when it is absent.
+OPT_IN_GLOBAL_IMPORTERS = {
+    "woof/core/gfs_v17_ocean_coupler.py": (
+        "the opt-in coupled ocean and sea ice of a gfs_v17 run (WOOF_GFS_V17_OCEAN_GRID, experimental) are "
+        "gpuwm-global's arwen_global.ocean_dyn models; imported only when a run asks for them, and refused by "
+        "name when gpuwm-global is not installed (tests/test_gfs_v17_ocean_couple.py)"),
+}
+
+
 def test_no_engine_module_imports_the_global_package():
     offenders = []
     for path in sorted(PACKAGE.rglob("*.py")):
+        if str(path.relative_to(ROOT).as_posix()) in OPT_IN_GLOBAL_IMPORTERS:
+            continue
         if any(name == "arwen_global" or name.startswith("arwen_global.") for name in _imports(path)):
             offenders.append(str(path.relative_to(ROOT)))
-    assert offenders == [], f"engine modules import woof global: {offenders}"
+    assert offenders == [], f"engine modules import gpuwm-global: {offenders}"
+
+
+def test_each_named_global_importer_still_imports_it_behind_a_refusal():
+    for rel in OPT_IN_GLOBAL_IMPORTERS:
+        path = ROOT / rel
+        assert any(name.startswith("arwen_global") for name in _imports(path)), f"{rel} no longer imports it; drop it"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        guarded = [node for node in ast.walk(tree) if isinstance(node, ast.Try)
+                   and any(isinstance(sub, ast.ImportFrom) and (sub.module or "").startswith("arwen_global")
+                           for sub in ast.walk(node) if sub not in node.handlers)
+                   and any(getattr(h.type, "id", "") == "ImportError" for h in node.handlers)]
+        assert guarded, f"{rel} imports gpuwm-global outside a try/except ImportError refusal"
 
 
 def test_every_stream_door_is_an_engine_row():

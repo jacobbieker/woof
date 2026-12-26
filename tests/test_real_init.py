@@ -759,7 +759,8 @@ def _synthetic_horizontal_snapshot(cp, ny, nx):
     )
 
 
-def test_cpu_real_state_and_lbc_materialization_do_not_call_cuda(monkeypatch):
+@pytest.mark.parametrize("moist", (True, False))
+def test_cpu_real_state_and_lbc_materialization_do_not_call_cuda(monkeypatch, moist):
     """The public CPU preprocessing path must work with no CUDA device.
 
     This pins the production failure found by the genuine GFS d01-d06 gate:
@@ -788,7 +789,7 @@ def test_cpu_real_state_and_lbc_materialization_do_not_call_cuda(monkeypatch):
                 self.target, **options), dtype=np.float32)
 
     class Backend:
-        name = "cpu-test"
+        name = "cpu"
         array_module = np
 
         @staticmethod
@@ -816,7 +817,7 @@ def test_cpu_real_state_and_lbc_materialization_do_not_call_cuda(monkeypatch):
     cfg = RunConfig(
         nx=nx, ny=ny, nz=eta.size - 1, dx=12000.0, dy=12000.0,
         ztop=16000.0, dt=30.0, run_seconds=10800.0,
-        hybrid_opt=2, etac=0.2, moist=True, terrain_opt=1,
+        hybrid_opt=2, etac=0.2, moist=moist, terrain_opt=1,
         base_temp=290.0, specified=True)
     snapshot = _synthetic_horizontal_snapshot(np, ny, nx)
     source_orography = np.linspace(200.0, 800.0, ny * nx).reshape(ny, nx)
@@ -829,7 +830,7 @@ def test_cpu_real_state_and_lbc_materialization_do_not_call_cuda(monkeypatch):
     monkeypatch.setattr(cp, "ones", forbidden)
     monkeypatch.setattr(cp, "asarray", forbidden)
 
-    def initialize():
+    def initialize(experimental_dry=False):
         # The synthetic source column tops at 100 hPa exactly, so the
         # model top is pinned there; the DEFAULT (50 hPa) is pinned by
         # tests/test_ptop_default.py and would sit above this source.
@@ -838,14 +839,30 @@ def test_cpu_real_state_and_lbc_materialization_do_not_call_cuda(monkeypatch):
             make_vertical_coord(
                 cfg.nz, hybrid_opt=2, etac=0.2, eta_levels=eta),
             terrain, source_orography=source_orography, p_top=10000.0,
-            preprocess_backend=Backend(), state_backend="cpu")
+            preprocess_backend=Backend(), state_backend="cpu",
+            experimental_dry=experimental_dry)
 
-    first = initialize()
-    second = initialize()
+    if not moist:
+        with pytest.raises(ValueError, match="real initialization requires cfg.moist=True"):
+            initialize()
+    first = initialize(experimental_dry=not moist)
+    if not moist:
+        snapshot.fields["RH"].fill(100.0)
+        snapshot.fields["D2"].fill(285.0)
+    second = initialize(experimental_dry=not moist)
     for result in (first, second):
         assert isinstance(result.state.u, np.ndarray)
         update_diagnostics(result.state, cfg.hypsometric_opt)
         assert np.isfinite(result.state.p).all()
+        if not moist:
+            assert result.state.qv is None
+            assert np.count_nonzero(result.surface_qv) == 0
+            assert np.count_nonzero(result.integrated_moisture_pressure) == 0
+            np.testing.assert_array_equal(result.total_pressure, result.dry_pressure)
+            assert hydrostatic_residual(result).max() < 2.0e-2
+    if not moist:
+        for name in ("thp", "mup", "php", "u", "v"):
+            np.testing.assert_array_equal(getattr(first.state, name), getattr(second.state, name))
     times = (snapshot.valid_time,
              snapshot.valid_time + timedelta(hours=3))
     boundaries = build_state_lateral_boundaries(
@@ -1281,7 +1298,11 @@ def test_mp28_real_ingest_retains_every_analyzed_hydrometeor(mp_physics,
         import woof.ingest.real as real_ingest
         monkeypatch.setattr(real_ingest, "validate_run_preparation",
                             lambda cfg: None)
-    result, _ = _analyzed_hrrr_real_init(mp_physics, mp28_aerosol_source="synthetic")
+    # Exact mode's 38: correct mode seeds its numbers and its graupel volume
+    # (tests/test_graupel_hail_start_numbers.py).
+    exact = {"hydrometeor_handover_numbers": False} if mp_physics == 38 else {}
+    result, _ = _analyzed_hrrr_real_init(
+        mp_physics, mp28_aerosol_source="synthetic", **exact)
     state = result.state
 
     evidence = result.hydrometeor_initialization
@@ -1474,14 +1495,23 @@ def test_mp50_real_ingest_retains_the_condensate_p3_can_hold():
             _host_array(getattr(state, name)),
             _host_array(getattr(control.state, name)))
 
-    # P3's Registry scalars are source-absent, so they arrive at exact FP32
-    # zero and the scheme owns their first update -- it floors nitot at
-    # nsmall before any mean size is taken (module_mp_p3.F:2572-2573) and
-    # zeroes an unsupported rime pair in calc_bulkRhoRime (:6799-6813).
-    for name in ("ni", "nr", "qir", "qib"):
+    # P3's Registry scalars are source-absent.  The rime pair arrives at exact
+    # FP32 zero.  The two numbers are closed from their masses (correct-mode
+    # HN1, woof/ingest/handover_numbers.py): left at zero, P3 floors nitot
+    # at nsmall and sizes the analysed ice at 48.8 mg and its rain at 5 mm.
+    for name in ("qir", "qib"):
         live = _host_array(getattr(state, name))
         assert int(live.view(np.uint32).max()) == 0, (
             f"state.{name} is not exact FP32 zero")
+    for mass_name, name in (("qi", "ni"), ("qr", "nr")):
+        mass = _host_array(getattr(state, mass_name))
+        live = _host_array(getattr(state, name))
+        assert np.isfinite(live).all()
+        assert np.array_equal(live > 0, mass > 0), name
+    closure = evidence["cold_start_moment_closure"]
+    for key, name in (("ice_number_seed", "ni"), ("rain_number_seed", "nr")):
+        assert closure[key]["seeded_cells"] == np.count_nonzero(
+            _host_array(getattr(state, name)))
 
 
 def test_mp50_real_ingest_discards_snow_and_graupel_by_name():

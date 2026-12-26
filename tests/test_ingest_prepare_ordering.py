@@ -64,11 +64,16 @@ def _host_snapshot(monkeypatch):
     import woof.ingest.lateral_bc as lateral_bc
 
     monkeypatch.setattr(
-        lateral_bc, "_coupled_device_field_items",
-        lambda state: iter(state.snapshot.items()))
+        lateral_bc, "_coupled_device_fields",
+        lambda state: state.snapshot)
+    # add_state forms the coupled fields one at a time through these two
+    # (the per-field seam that keeps one whole-domain field resident).
     monkeypatch.setattr(
         lateral_bc, "_coupled_device_field_names",
         lambda state: list(state.snapshot))
+    monkeypatch.setattr(
+        lateral_bc, "_coupled_device_field_items",
+        lambda state: iter(state.snapshot.items()))
 
 
 def _snapshots(count=5, seed=20260812, ny=40, nx=50):

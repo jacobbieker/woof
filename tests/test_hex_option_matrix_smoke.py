@@ -37,8 +37,8 @@ import hex_option_matrix as matrix  # noqa: E402
 pytestmark = pytest.mark.slow
 
 #: ``WOOF_HEX_OPTION_MATRIX_EVIDENCE`` picks the evidence the case is held to: the quasi-uniform case's
-#: (default) or ``option-matrix-varres.json``, the smoke rows on a variable-resolution case
-#: (tools/hex_varres.py edi-vr).
+#: (default) or ``option-matrix-varres.json``, every matrix row on a variable-resolution case
+#: (tools/hex_varres.py edi-vr; option-matrix-varres-soil.json holds the land rows run on other soil levels).
 EVIDENCE = json.loads(
     (REPO / "components/hex/evidence" / os.environ.get(
         "WOOF_HEX_OPTION_MATRIX_EVIDENCE", "option-matrix.json")).read_text())

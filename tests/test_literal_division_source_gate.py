@@ -76,7 +76,8 @@ def test_port_constant_divisions_take_the_direct_non_ftz_route(monkeypatch, stri
              "gsfcgce4ice_aux", "qnsepbl", "qnsesfc", "sas", "sstskin",
              "temf", "temf_sfclay", "idealscmsfclay",
              'pxsfclay', 'ssib', 'trajectory', 'tslist', 'wrf_stock_aer3',
-             'afwa_diagnostics', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs'}
+             'afwa_diagnostics', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs', 'gfs_photochem',
+             'afwa_turbulence'}
     assert kernels._PORT_IEEE_DIVISION_MODULES == ports
     for name in sorted(ports | {"gsfcsw", "kfcup"}):
         assert kernels.load_module.__wrapped__(name) is sentinel
@@ -244,7 +245,9 @@ def test_3_0_port_source_exceptions_keep_non_ftz_routes(monkeypatch, strict):
     assert "source = module_source(kmax, version=version)" in ntu_py
     assert 'compile_using_nvrtc(source, compile_options(), arch, "ntu.cu")' in ntu_py
     assert '"ntu_parallel.cuh"' in ntu_py
-    assert {"ntu.cu", "ntu_parallel.cuh"} <= FTZ_FALSE_SOURCES
+    assert {"ntu.cu", "ntu_parallel.cuh", "ntu_wrf481.cuh",
+            "ntu_parallel_wrf481.cuh"} <= FTZ_FALSE_SOURCES
+    assert '"ntu_parallel_wrf481.cuh"' in ntu_py
     # dfi_reset: woof.core.dfi compiles it preserving subnormals.
     dfi_py = (REPO_ROOT / "woof/core/dfi.py").read_text(encoding="utf-8")
     assert "options = ('-std=c++17', '--ftz=false')" in dfi_py
@@ -319,6 +322,12 @@ def test_the_source_scan_catches_every_spelling_it_claims():
         # the rewrite can see it: tgammaf(a) * powf(b, c) / tgammaf(d).
         "c1 = tgammaf(0.53f) * powf(0.2f, -1.0f / 3.0f) / tgammaf(0.2f);",
         "z = zm + (t - tm) / (-9.81f / 1004.5f);",
+        # A const float whose initializer is a parenthesised expression of
+        # constants (dtke in the generated binary32 SAMF units): the
+        # declaration pattern cut the initializer at its first ")" and the
+        # name had no value, so the division passed.
+        "const float a = 0.65f; const float b = 0.05f; "
+        "const float d = (a - b); y = (2.0f * t) / d;",
     ]
     allowed = [
         "y = __fdiv_rn(x, 3.0f);", "y = x / 2.0f;", "y = x / 0.5f;",
@@ -328,6 +337,11 @@ def test_the_source_scan_catches_every_spelling_it_claims():
         "y = x / (float)n;", "y = x / (2.0f * 4.0f);", "y = x / (dt * 2.0f);",
         "y = x / tgamma(4.0);", "y = x / tgammaf(e);",
         "y = __fdiv_rn(a * tgammaf(4.0f + e), tgammaf(4.0f));",
+        # One expression, a float constant in one function and a const
+        # double in the next: the second function divides in double.
+        "float f(float x) { const float zf = (3.0f * 7.0f); return x * zf; }"
+        " double g(double x) { const double zf = (3.0f * 7.0f); "
+        "return x / zf; }",
     ]
     for src in refused:
         assert literal_divisions(src, header, header), src

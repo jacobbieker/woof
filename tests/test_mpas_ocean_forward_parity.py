@@ -86,11 +86,11 @@ def test_fixture_covers_the_branches(precision):
             ("split_noleap_after_february", "split_gregorian_after_february")} == {28, 29}
 
 
-def test_rk4_and_mpas_restarts_are_refused_by_name():
+def test_other_integrators_and_mpas_restarts_are_refused_by_name():
     from woof.hex.mpas_ocean import forward_v842 as fw
     config = oo.cases()[0]["config"]
     fw.check_config(config)
-    for knob, value in (("config_time_integrator", "RK4"), ("config_do_restart", True)):
+    for knob, value in (("config_time_integrator", "LTS"), ("config_do_restart", True)):
         with pytest.raises(ConfigurationRefusal, match=knob):
             fw.check_config(dict(config, **{knob: value}))
 

@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use chrono::{Datelike, NaiveDate};
 use rustwx_render::{
     Rgba, RgbaImage, draw_circle_fill_aa, draw_circle_stroke_aa, draw_line_aa_width,
-    draw_polyline_aa, draw_text, draw_text_bold, draw_wind_barb, fill_polygon, text_width,
+    draw_polyline_aa, draw_text, draw_text_bold, draw_wind_barb_sided, fill_polygon, text_width,
     text_width_bold,
 };
 use rayon::prelude::*;
@@ -24,8 +24,10 @@ use rw_mpas::points::{Column, PointSampler, PointSpec, columns, parse_points};
 const POINT_FIELDS: [&str; 15] = [
     "T", "PB", "QVAPOR", "U", "V", "PHB", "T2", "Q2", "PSFC", "U10", "V10", "RAINC", "RAINNC", "REFL_10CM", "W",
 ];
-use rw_mpas::remap::read_mesh_topology;
-use rw_mpas::weights::{read_mesh_cell_spacing, read_mesh_coordinates};
+use rw_mpas::remap::read_mesh_topology_from_file_with_area;
+use rw_mpas::weights::{
+    read_mesh_cell_spacing_and_area_from_file, read_mesh_coordinates_from_file,
+};
 use wx_core::metfuncs as thermo;
 
 const USAGE: &str = "\
@@ -632,6 +634,11 @@ fn draw_hodograph(img: &mut RgbaImage, rect: (f64, f64, f64, f64), w: &WindProfi
     }
 }
 
+/// Whether a point's barbs have their feathers on the southern side: south of the equator, as the maps beside it do.
+fn barbs_southern(point: &PointSpec) -> bool {
+    point.lat < 0.0
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_sounding(
     path: &Path,
@@ -643,7 +650,7 @@ fn draw_sounding(
     valid: &Timestamp,
     lead_h: f64,
     idx: &SoundingIndices,
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     // The skew-T keeps its 1100-pixel column; the hodograph and the
     // kinematic table stand in a second column to its right.
     let (w, h) = (1580u32, 1250u32);
@@ -821,7 +828,7 @@ fn draw_sounding(
             continue;
         }
         last_y = y;
-        draw_wind_barb(&mut img, bx, y, c.u[k] * KNOTS, c.v[k] * KNOTS, INK, 34.0, 2);
+        draw_wind_barb_sided(&mut img, bx, y, c.u[k] * KNOTS, c.v[k] * KNOTS, INK, 34.0, 2, barbs_southern(point));
     }
     draw_text(&mut img, "Wind (kt)", bx as i32 - 30, rect.3 as i32 + 8, SUBTLE, 2);
 
@@ -875,10 +882,17 @@ fn draw_sounding(
     }
     let note = format!("Helicity and storm motion: Bunkers {mover}");
     draw_text(&mut img, &note, hodo.0 as i32, 660 + 4 * 56, SUBTLE, 2);
+    let mut buf = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+        .map_err(|e| format!("encode {}: {e}", path.display()))?;
+    Ok(buf)
+}
+
+fn write_png_file(path: &Path, png_bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    img.save(path).map_err(|e| format!("write {}: {e}", path.display()))
+    std::fs::write(path, png_bytes).map_err(|e| format!("write {}: {e}", path.display()))
 }
 
 // ---------------------------------------------------------------------------
@@ -987,7 +1001,7 @@ fn draw_meteogram(
     headline: &str,
     brand: Option<&str>,
     init: &Timestamp,
-) -> Result<(), String> {
+) -> Result<Vec<u8>, String> {
     let (w, h) = (1400u32, 1300u32);
     let mut img = white(w, h);
     draw_text_bold(&mut img, headline, 30, 20, INK, 4);
@@ -1044,7 +1058,7 @@ fn draw_meteogram(
     let every = (s.leads_h.len() / 24).max(1);
     for (i, x) in xs.iter().enumerate() {
         if i % every == 0 {
-            draw_wind_barb(&mut img, *x, p.y0 + 32.0, s.u10_kt[i], s.v10_kt[i], INK, 26.0, 2);
+            draw_wind_barb_sided(&mut img, *x, p.y0 + 32.0, s.u10_kt[i], s.v10_kt[i], INK, 26.0, 2, barbs_southern(point));
         }
     }
 
@@ -1099,14 +1113,112 @@ fn draw_meteogram(
         }
     }
     let _ = text_width_bold;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    }
-    img.save(path).map_err(|e| format!("write {}: {e}", path.display()))
+    let mut buf = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Png)
+        .map_err(|e| format!("encode {}: {e}", path.display()))?;
+    Ok(buf)
 }
 
+/// A receipt number as 3.0.8 wrote it: four decimals, `null` when not finite.
 fn json_num(v: f64) -> String {
     if v.is_finite() { format!("{v:.4}") } else { "null".to_string() }
+}
+
+/// A receipt string, quoted and escaped as JSON. For text with no quote, backslash or control character this is the
+/// bytes 3.0.8 wrote (`"text"`); 3.0.8 wrote such characters raw, so a Windows path or a quoted name broke the file.
+fn json_str(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| "null".to_string())
+}
+
+/// One sounding's receipt record, in 3.0.8's layout (one line, its keys in this order).
+#[allow(clippy::too_many_arguments)]
+fn sounding_record(slug: &str, valid_iso: &str, lead_h: f64, png: &str, idx: &SoundingIndices, levels: usize) -> String {
+    format!(
+        "{{\"point\": {}, \"valid\": {}, \"lead_hours\": {}, \"png\": {}, \"sbcape_j_kg\": {}, \"sbcin_j_kg\": {}, \"lcl_m_agl\": {}, \"pw_mm\": {}, \"shear_0_6km_kt\": {}, \"mlcape_j_kg\": {}, \"mlcin_j_kg\": {}, \"mucape_j_kg\": {}, \"shear_0_1km_kt\": {}, \"srh_0_1km_m2_s2\": {}, \"srh_0_3km_m2_s2\": {}, \"bunkers_right_u_v_m_s\": [{}, {}], \"bunkers_left_u_v_m_s\": [{}, {}], \"helicity_relative_to\": \"{}\", \"levels\": {}}}",
+        json_str(slug),
+        json_str(valid_iso),
+        json_num(lead_h),
+        json_str(png),
+        json_num(idx.sbcape),
+        json_num(idx.sbcin),
+        json_num(idx.lcl_m),
+        json_num(idx.pw_mm),
+        json_num(idx.shear06_kt),
+        json_num(idx.mlcape),
+        json_num(idx.mlcin),
+        json_num(idx.mucape),
+        json_num(idx.shear01_kt),
+        json_num(idx.srh01),
+        json_num(idx.srh03),
+        json_num(idx.storm_rm.0),
+        json_num(idx.storm_rm.1),
+        json_num(idx.storm_lm.0),
+        json_num(idx.storm_lm.1),
+        if idx.storm_is_right { "bunkers right mover" } else { "bunkers left mover" },
+        levels
+    )
+}
+
+/// The whole receipt, in 3.0.8's layout: the header keys in order, one record a line.
+///
+/// THE BREAKAGE THIS PREVENTS: 3.0.9 built the receipt as a `serde_json::Value` and pretty-printed it, which sorts
+/// the keys and spells numbers anew (`0.0` for `0.0000`), so a 100-point run's receipt was 1,990,852 bytes against
+/// 3.0.8's 1,555,108 with the same values, and anything comparing receipts by digest saw a change. Strings keep
+/// 3.0.9's escaping.
+#[allow(clippy::too_many_arguments)]
+fn receipt_body(
+    headline: &str,
+    brand: Option<&str>,
+    init_iso: &str,
+    linear: (usize, usize, usize),
+    soundings: &[String],
+    meteograms: &[String],
+) -> String {
+    format!(
+        "{{\n  \"schema\": \"gpuwm-hex.points/v1\",\n  \"engine\": \"rw_hex_points (rust)\",\n  \"interpolation\": \"linear barycentric on the mesh Delaunay triangles (cellsOnVertex)\",\n  \"mslp\": \"NCEP Shuell reduction (as the GFS post computes PRMSL) from the lowest model level: a 6.5 K/km column below the terrain, its sea-level temperature adjusted only above 290.66 K\",\n  \"headline\": {},\n  \"brand\": {},\n  \"init\": {},\n  \"linear\": {{\"contained\": {}, \"widened\": {}, \"clamped\": {}}},\n  \"soundings\": [\n    {}\n  ],\n  \"meteograms\": [\n    {}\n  ]\n}}\n",
+        json_str(headline),
+        brand.map_or("null".to_string(), json_str),
+        json_str(init_iso),
+        linear.0,
+        linear.1,
+        linear.2,
+        soundings.join(",\n    "),
+        meteograms.join(",\n    ")
+    )
+}
+
+/// Render items `0..n` side by side `chunk` at a time and hand each to `write` in index order, stopping at the
+/// first render or write error: what is written, and in what order, is what a one-thread loop writes, while at most
+/// two chunks of rendered output are held (the one being written and the next, rendered beside the writes).
+/// Colliding output paths are written in index order, the last one winning.
+fn render_in_order_chunks<T, R, W>(n: usize, chunk: usize, render: R, mut write: W) -> Result<(), String>
+where
+    T: Send,
+    R: Fn(usize) -> Result<T, String> + Sync,
+    W: FnMut(usize, T) -> Result<(), String> + Send,
+{
+    let chunk = chunk.max(1);
+    let render_range = |a: usize, b: usize| -> Vec<Result<T, String>> { (a..b).into_par_iter().map(&render).collect() };
+    let mut first = 0usize;
+    let mut current = render_range(0, chunk.min(n));
+    while first < n {
+        let end = (first + chunk).min(n);
+        let items = std::mem::take(&mut current);
+        let write = &mut write;
+        let (written, next) = rayon::join(
+            move || -> Result<(), String> {
+                for (k, item) in (first..end).zip(items) {
+                    write(k, item?)?;
+                }
+                Ok(())
+            },
+            || if end < n { render_range(end, (end + chunk).min(n)) } else { Vec::new() },
+        );
+        written?;
+        current = next;
+        first = end;
+    }
+    Ok(())
 }
 
 /// One frame's columns as an `rw_soundings` JSON column frame (rw-soundings `input.rs`, JsonFrame): lowest level
@@ -1155,16 +1267,54 @@ fn column_frame(valid: &Timestamp, init: &Timestamp, shape: Option<&str>, cols: 
     frame
 }
 
+/// How many soundings or meteograms are rendered side by side before their PNGs are written: two per worker thread,
+/// at least eight. The output does not depend on it; the encoded PNGs held at once (at most two chunks: the one being
+/// written and the next, rendered beside the writes) do.
+fn point_png_chunk() -> usize {
+    (rayon::current_num_threads() * 2).max(8)
+}
+
 fn run() -> Result<(), String> {
     let args = parse()?;
     let started = std::time::Instant::now();
-    let mesh = read_mesh_coordinates(&args.mesh, None).map_err(|e| e.to_string())?;
-    let spacing = read_mesh_cell_spacing(&args.mesh).map_err(|e| e.to_string())?;
-    let topology = read_mesh_topology(&args.mesh, mesh.n_cells()).map_err(|e| e.to_string())?;
+    // Open the mesh once. Its digest (the source-digest memo, as 3.0.8 took it) is taken beside the reads: a history
+    // without cell centres takes them from this mesh, and its split-source record names the mesh by that digest
+    // (3.0.9 passed an empty string there).
+    let (digest, read) = rayon::join(
+        || rw_mpas::sha256_file(&args.mesh).map_err(|e| e.to_string()),
+        || -> Result<_, String> {
+            let mesh_file = netcrust::File::open(&args.mesh)
+                .map_err(|e| rw_mpas::MpasError::from(e).to_string())?;
+            let mesh = read_mesh_coordinates_from_file(&mesh_file, &args.mesh, String::new())
+                .map_err(|e| e.to_string())?;
+            let (spacing, raw_area_cell) =
+                read_mesh_cell_spacing_and_area_from_file(&mesh_file, &args.mesh)
+                    .map_err(|e| e.to_string())?;
+            let topology = read_mesh_topology_from_file_with_area(
+                &mesh_file,
+                &args.mesh,
+                mesh.n_cells(),
+                raw_area_cell.as_deref(),
+            )
+            .map_err(|e| e.to_string())?;
+            // A limited-area mesh's boundary rings: the headline names the cells inside them, as the maps draw.
+            let boundary_mask = mesh_file
+                .read_f64("bdyMaskCell")
+                .ok()
+                .filter(|values| values.len() == mesh.n_cells())
+                .map(|values| values.iter().map(|value| *value as i32).collect::<Vec<i32>>());
+            Ok((mesh, spacing, topology, boundary_mask))
+        },
+    );
+    let (mut mesh, spacing, topology, boundary_mask) = read?;
+    mesh.source_sha256 = digest?;
     let sampler = PointSampler::build(&mesh, &topology, &spacing.spacing_metres, args.points.clone())
         .map_err(|e| e.to_string())?;
     let grid_label = args.grid_label.clone().or_else(|| {
-        rw_mpas::convert::grid_label(Some(&args.model_label), &spacing.spacing_metres)
+        // The maps' own rule over the cells the maps draw, finest first: a region's sounding and its maps
+        // name one range (hex 0.7.6 walk: `hex 6.2-3 km` here against `Core zoom 3-6.9 km` on the maps).
+        rw_mpas::convert::points_grid_label(Some(&args.model_label), &spacing.spacing_metres,
+                                            boundary_mask.as_deref())
     });
     let headline = grid_label.clone().unwrap_or_else(|| args.model_label.clone());
     for (k, p) in sampler.points.iter().enumerate() {
@@ -1245,7 +1395,13 @@ fn run() -> Result<(), String> {
     }
     // The site's window draws these columns: the tool's own skew-T would be CPU spent beside the forecast for nothing.
     let draw_pictures = !(args.soundings_only && args.columns_json.is_some());
-    for ((valid, _), cols) in frames.iter().zip(frame_columns.iter()) {
+    enum SoundingEvent {
+        MissingWind(String),
+        SoundingJob(usize),
+    }
+    let mut sounding_events: Vec<SoundingEvent> = Vec::new();
+    let mut sounding_jobs: Vec<(usize, usize, Timestamp, f64, PathBuf)> = Vec::new();
+    for (fi, ((valid, _), cols)) in frames.iter().zip(frame_columns.iter()).enumerate() {
         let lead_h = valid.seconds_since(&init) as f64 / 3600.0;
         for (k, c) in cols.iter().enumerate() {
             let s = &mut series[k];
@@ -1255,7 +1411,11 @@ fn run() -> Result<(), String> {
             s.t2_f.push(c_to_f(t2_c));
             s.td2_f.push(c_to_f(dewpoint_c(c.psfc_pa, c.q2).min(t2_c)));
             if !c.u10.is_finite() || !c.v10.is_finite() {
-                println!("POINTS MISSING\t{}\tf{:.0}\tU10/V10 unavailable; wind diagnostics show gaps or n/a", sampler.points[k].slug(), lead_h);
+                sounding_events.push(SoundingEvent::MissingWind(format!(
+                    "POINTS MISSING\t{}\tf{:.0}\tU10/V10 unavailable; wind diagnostics show gaps or n/a",
+                    sampler.points[k].slug(),
+                    lead_h
+                )));
             }
             s.u10_kt.push(c.u10 * KNOTS);
             s.v10_kt.push(c.v10 * KNOTS);
@@ -1265,7 +1425,6 @@ fn run() -> Result<(), String> {
             let whole = (lead_h / args.sounding_every_hours).round() * args.sounding_every_hours;
             if draw_pictures && (lead_h - whole).abs() < 1e-6 {
                 let p = &sampler.points[k];
-                let idx = sounding_indices(c, p.lat);
                 let file = args.out_dir.join(p.slug()).join(format!(
                     "sounding_{}_{:04}{:02}{:02}_{:02}{:02}_f{:03}.png",
                     p.slug(),
@@ -1276,88 +1435,155 @@ fn run() -> Result<(), String> {
                     valid.minute,
                     lead_h.round() as i64
                 ));
-                draw_sounding(&file, c, p, &headline, brand.as_deref(), &init, valid, lead_h, &idx)?;
-                println!(
-                    "SOUNDING\t{}\t{}\tf{:03}\tsbcape={:.0}\tsbcin={:.0}\tpw_mm={:.1}",
-                    p.slug(),
-                    file.display(),
-                    lead_h.round() as i64,
-                    idx.sbcape,
-                    idx.sbcin,
-                    idx.pw_mm
-                );
-                soundings_json.push(format!(
-                    "{{\"point\": \"{}\", \"valid\": \"{}\", \"lead_hours\": {}, \"png\": \"{}\", \"sbcape_j_kg\": {}, \"sbcin_j_kg\": {}, \"lcl_m_agl\": {}, \"pw_mm\": {}, \"shear_0_6km_kt\": {}, \"mlcape_j_kg\": {}, \"mlcin_j_kg\": {}, \"mucape_j_kg\": {}, \"shear_0_1km_kt\": {}, \"srh_0_1km_m2_s2\": {}, \"srh_0_3km_m2_s2\": {}, \"bunkers_right_u_v_m_s\": [{}, {}], \"bunkers_left_u_v_m_s\": [{}, {}], \"helicity_relative_to\": \"{}\", \"levels\": {}}}",
-                    p.slug(),
-                    valid.iso(),
-                    json_num(lead_h),
-                    file.display(),
-                    json_num(idx.sbcape),
-                    json_num(idx.sbcin),
-                    json_num(idx.lcl_m),
-                    json_num(idx.pw_mm),
-                    json_num(idx.shear06_kt),
-                    json_num(idx.mlcape),
-                    json_num(idx.mlcin),
-                    json_num(idx.mucape),
-                    json_num(idx.shear01_kt),
-                    json_num(idx.srh01),
-                    json_num(idx.srh03),
-                    json_num(idx.storm_rm.0),
-                    json_num(idx.storm_rm.1),
-                    json_num(idx.storm_lm.0),
-                    json_num(idx.storm_lm.1),
-                    if idx.storm_is_right { "bunkers right mover" } else { "bunkers left mover" },
-                    c.pressure_pa.len()
-                ));
+                let job_id = sounding_jobs.len();
+                sounding_jobs.push((fi, k, *valid, lead_h, file));
+                sounding_events.push(SoundingEvent::SoundingJob(job_id));
             }
         }
     }
-    let mut meteograms_json = Vec::new();
-    for (k, p) in sampler.points.iter().enumerate() {
-        let file = args.out_dir.join(p.slug()).join(format!(
-            "meteogram_{}_{:04}{:02}{:02}_{:02}.png",
-            p.slug(),
-            init.year,
-            init.month,
-            init.day,
-            init.hour
-        ));
-        if args.soundings_only {
-            continue;
-        }
-        draw_meteogram(&file, &series[k], p, &headline, brand.as_deref(), &init)?;
-        println!("METEOGRAM\t{}\t{}\tframes={}", p.slug(), file.display(), series[k].leads_h.len());
-        let s = &series[k];
-        let list = |v: &[f64]| v.iter().map(|x| json_num(*x)).collect::<Vec<_>>().join(", ");
-        meteograms_json.push(format!(
-            "{{\"point\": \"{}\", \"name\": \"{}\", \"lat\": {}, \"lon\": {}, \"nearest_km\": {}, \"local_dx_km\": {}, \"png\": \"{}\", \"lead_hours\": [{}], \"t2_f\": [{}], \"td2_f\": [{}], \"wind10_kt\": [{}], \"mslp_hpa\": [{}], \"precip_total_in\": [{}]}}",
-            p.slug(),
-            p.name.replace('"', "'"),
-            p.lat,
-            p.lon,
-            json_num(sampler.nearest_km[k]),
-            json_num(sampler.local_spacing_m[k] / 1000.0),
-            file.display(),
-            list(&s.leads_h),
-            list(&s.t2_f),
-            list(&s.td2_f),
-            list(&s.wind_kt),
-            list(&s.mslp_hpa),
-            list(&s.precip_in)
-        ));
+    // Render and PNG-encode soundings in parallel in memory (pure CPU, no disk
+    // side-effects), one bounded chunk of jobs at a time, then write that chunk's
+    // files and replay stdout/errors in exact original order, so colliding paths
+    // never race, a failure never writes later PNGs, and at most one chunk of
+    // encoded PNGs is held (THE COST THIS REMOVES: every PNG of the
+    // run was held before the first write, so peak memory grew with points x hours).
+    let chunk = point_png_chunk();
+    let render_sounding = |job_id: usize| -> Result<(Vec<u8>, String, String), String> {
+                        let (fi, k, valid, lead_h, ref file) = sounding_jobs[job_id];
+                        let c = &frame_columns[fi][k];
+                        let p = &sampler.points[k];
+                        let idx = sounding_indices(c, p.lat);
+                        draw_sounding(
+                            file,
+                            c,
+                            p,
+                            &headline,
+                            brand.as_deref(),
+                            &init,
+                            &valid,
+                            lead_h,
+                            &idx,
+                        )
+                        .map(|png_bytes| {
+                            let line = format!(
+                                "SOUNDING\t{}\t{}\tf{:03}\tsbcape={:.0}\tsbcin={:.0}\tpw_mm={:.1}",
+                                p.slug(),
+                                file.display(),
+                                lead_h.round() as i64,
+                                idx.sbcape,
+                                idx.sbcin,
+                                idx.pw_mm
+                            );
+                            let json = sounding_record(
+                                &p.slug(),
+                                &valid.iso(),
+                                lead_h,
+                                &file.display().to_string(),
+                                &idx,
+                                c.pressure_pa.len(),
+                            );
+                            (png_bytes, line, json)
+                        })
+    };
+    // Write files and replay POINTS MISSING, SOUNDING lines, and errors in exact original order: the events are the
+    // items, a POINTS MISSING line renders to itself.
+    enum Rendered {
+        Line(String),
+        Sounding(Vec<u8>, String, String, usize),
+    }
+    render_in_order_chunks(
+        sounding_events.len(),
+        chunk,
+        |e| match &sounding_events[e] {
+            SoundingEvent::MissingWind(line) => Ok(Rendered::Line(line.clone())),
+            SoundingEvent::SoundingJob(job_id) => {
+                render_sounding(*job_id).map(|(png, line, json)| Rendered::Sounding(png, line, json, *job_id))
+            }
+        },
+        |_, item| {
+            match item {
+                Rendered::Line(line) => println!("{line}"),
+                Rendered::Sounding(png_bytes, line, json, job_id) => {
+                    write_png_file(&sounding_jobs[job_id].4, &png_bytes)?;
+                    println!("{line}");
+                    soundings_json.push(json);
+                }
+            }
+            Ok(())
+        },
+    )?;
+
+    let mut meteograms_json: Vec<String> = Vec::new();
+    if !args.soundings_only {
+        let meteo_paths: Vec<PathBuf> = sampler
+            .points
+            .iter()
+            .map(|p| {
+                args.out_dir.join(p.slug()).join(format!(
+                    "meteogram_{}_{:04}{:02}{:02}_{:02}.png",
+                    p.slug(),
+                    init.year,
+                    init.month,
+                    init.day,
+                    init.hour
+                ))
+            })
+            .collect();
+        let render_meteogram = |k: usize| -> Result<(Vec<u8>, String, String), String> {
+                            let p = &sampler.points[k];
+                            let file = &meteo_paths[k];
+                            draw_meteogram(
+                                file,
+                                &series[k],
+                                p,
+                                &headline,
+                                brand.as_deref(),
+                                &init,
+                            )
+                            .map(|png_bytes| {
+                                let line = format!(
+                                    "METEOGRAM\t{}\t{}\tframes={}",
+                                    p.slug(),
+                                    file.display(),
+                                    series[k].leads_h.len()
+                                );
+                                let s = &series[k];
+                                let list = |v: &[f64]| v.iter().map(|x| json_num(*x)).collect::<Vec<_>>().join(", ");
+                                let json = format!(
+                                    "{{\"point\": {}, \"name\": {}, \"lat\": {}, \"lon\": {}, \"nearest_km\": {}, \"local_dx_km\": {}, \"png\": {}, \"lead_hours\": [{}], \"t2_f\": [{}], \"td2_f\": [{}], \"wind10_kt\": [{}], \"mslp_hpa\": [{}], \"precip_total_in\": [{}]}}",
+                                    json_str(&p.slug()),
+                                    json_str(&p.name),
+                                    p.lat,
+                                    p.lon,
+                                    json_num(sampler.nearest_km[k]),
+                                    json_num(sampler.local_spacing_m[k] / 1000.0),
+                                    json_str(&file.display().to_string()),
+                                    list(&s.leads_h),
+                                    list(&s.t2_f),
+                                    list(&s.td2_f),
+                                    list(&s.wind_kt),
+                                    list(&s.mslp_hpa),
+                                    list(&s.precip_in)
+                                );
+                                (png_bytes, line, json)
+                            })
+        };
+        // One bounded chunk at a time, written in point order, stopping at the first error (as the soundings).
+        render_in_order_chunks(sampler.points.len(), chunk, render_meteogram, |k, (png_bytes, line, json)| {
+            write_png_file(&meteo_paths[k], &png_bytes)?;
+            println!("{line}");
+            meteograms_json.push(json);
+            Ok(())
+        })?;
     }
     if let Some(path) = &args.json {
-        let body = format!(
-            "{{\n  \"schema\": \"gpuwm-hex.points/v1\",\n  \"engine\": \"rw_hex_points (rust)\",\n  \"interpolation\": \"linear barycentric on the mesh Delaunay triangles (cellsOnVertex)\",\n  \"mslp\": \"NCEP Shuell reduction (as the GFS post computes PRMSL) from the lowest model level: a 6.5 K/km column below the terrain, its sea-level temperature adjusted only above 290.66 K\",\n  \"headline\": \"{}\",\n  \"brand\": {},\n  \"init\": \"{}\",\n  \"linear\": {{\"contained\": {}, \"widened\": {}, \"clamped\": {}}},\n  \"soundings\": [\n    {}\n  ],\n  \"meteograms\": [\n    {}\n  ]\n}}\n",
-            headline,
-            brand.as_ref().map_or("null".to_string(), |b| format!("\"{}\"", b.replace('\\', "\\\\").replace('"', "\\\""))),
-            init.iso(),
-            sampler.linear.contained,
-            sampler.linear.widened,
-            sampler.linear.clamped,
-            soundings_json.join(",\n    "),
-            meteograms_json.join(",\n    ")
+        let body = receipt_body(
+            &headline,
+            brand.as_deref(),
+            &init.iso(),
+            (sampler.linear.contained, sampler.linear.widened, sampler.linear.clamped),
+            &soundings_json,
+            &meteograms_json,
         );
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -1397,6 +1623,14 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The soundings and meteograms of a southern point have the barbs of the maps beside them.
+    #[test]
+    fn a_point_south_of_the_equator_draws_southern_barbs() {
+        let points = parse_points("Suva@-18.14,178.44;Matroosberg@-33.39,19.68;Singapore@1.35,103.82").unwrap();
+        let southern: Vec<bool> = points.iter().map(barbs_southern).collect();
+        assert_eq!(southern, vec![true, true, false]);
+    }
 
     #[test]
     fn a_column_frame_is_in_the_sounding_windows_units_and_shape() {
@@ -1522,5 +1756,64 @@ mod tests {
         let es = 6.112 * (17.67f64 * 20.0 / (20.0 + 243.5)).exp();
         let w = 0.621_97 * es / (1000.0 - es);
         assert!((dewpoint_c(100_000.0, w) - 20.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn chunked_rendering_writes_in_order_holds_two_chunks_and_stops_at_the_first_error() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let live = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let mut written = Vec::new();
+        let res = render_in_order_chunks(
+            23,
+            4,
+            |k| {
+                let now = live.fetch_add(1, Ordering::SeqCst) + 1;
+                peak.fetch_max(now, Ordering::SeqCst);
+                if k == 13 { Err(format!("render {k} failed")) } else { Ok(k * 10) }
+            },
+            |k, v| {
+                live.fetch_sub(1, Ordering::SeqCst);
+                assert_eq!(v, k * 10);
+                written.push(k);
+                Ok(())
+            },
+        );
+        assert_eq!(res, Err("render 13 failed".to_string()));
+        assert_eq!(written, (0..13).collect::<Vec<_>>(), "everything before the failure, in order, and nothing after");
+        assert!(peak.load(Ordering::SeqCst) <= 8, "at most two chunks rendered and unwritten");
+        let mut all = Vec::new();
+        render_in_order_chunks(10, 3, |k| Ok(k), |k, v: usize| { assert_eq!(k, v); all.push(k); Ok(()) }).unwrap();
+        assert_eq!(all, (0..10).collect::<Vec<_>>());
+        let mut stop = Vec::new();
+        let r = render_in_order_chunks(10, 3, |k| Ok(k), |k, _| { if k == 4 { return Err("disk full".into()); } stop.push(k); Ok(()) });
+        assert_eq!(r, Err("disk full".to_string()));
+        assert_eq!(stop, vec![0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn json_receipt_escapes_windows_paths_and_quotes_in_the_308_layout() {
+        // Plain text is 3.0.8's bytes: quoted as is, numbers to four decimals, null when not finite.
+        assert_eq!(json_str("p001"), "\"p001\"");
+        assert_eq!(json_str("WOOF Hex \u{b7} Init 31 Mar 2023 12Z"), "\"WOOF Hex \u{b7} Init 31 Mar 2023 12Z\"");
+        assert_eq!(json_num(0.0), "0.0000");
+        assert_eq!(json_num(12.34567), "12.3457");
+        assert_eq!(json_num(f64::NAN), "null");
+        let body = receipt_body(
+            "WOOF \"Hex\" \\ test",
+            Some("St. \"Louis\""),
+            "2023-03-31T12:00:00",
+            (3, 1, 0),
+            &[format!("{{\"png\": {}, \"val\": {}}}", json_str("C:\\work\\out\\abc\\sounding.png"), json_num(f64::NAN))],
+            &[],
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&body).expect("the receipt is JSON");
+        assert_eq!(parsed["headline"], "WOOF \"Hex\" \\ test");
+        assert_eq!(parsed["brand"], "St. \"Louis\"");
+        assert_eq!(parsed["soundings"][0]["png"], "C:\\work\\out\\abc\\sounding.png");
+        assert!(parsed["soundings"][0]["val"].is_null());
+        assert_eq!(parsed["linear"]["contained"], 3);
+        assert!(body.starts_with("{\n  \"schema\": \"gpuwm-hex.points/v1\",\n  \"engine\""));
+        assert!(body.ends_with("  ],\n  \"meteograms\": [\n    \n  ]\n}\n"));
     }
 }

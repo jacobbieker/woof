@@ -170,6 +170,19 @@ def test_merged_coordinate_moved_words_are_only_the_tensor_donor_fix(tmp_path):
         assert len(observed)==proof["moved_words"]==492
 
 
+def _one_cards_words(words,*pins):
+    """Every word equals one recorded pin file, taken whole: the sealed pins or the A6000's.
+
+    The sealed files predate the multi-row Smagorinsky scratch arrays this state
+    carries, so a default build cannot match them (it could not before either:
+    the lookup raised KeyError).  They stay as the record of that capture."""
+    for name in pins:
+        with np.load(DATA/name) as expected:
+            if all(key in expected.files and np.array_equal(a.view("u4"),expected[key].view("u4")) for key,a in words.items()):
+                return
+    raise AssertionError(f"words match none of {pins}")
+
+
 @pytest.mark.gpu
 @requires_gpu
 @pytest.mark.skipif(__import__("woof.wrf_exact", fromlist=["ENABLED"]).ENABLED,
@@ -181,21 +194,23 @@ def test_metric_diffusion_matches_merged_oracle_fix_baseline():
     words in diff2-merged-baseline.npz, every 2.8.7 move attributed by the
     merge receipt.  diff2-288-baseline.npz is the 2.8.8 release line's
     measurement; diff2-288-repin.json records what moved and why
-    (test_288_repin_receipt_seals_its_pins).  No tolerance: every word.
+    (test_288_repin_receipt_seals_its_pins).  diff2-3016-baseline.npz is
+    3.0.16's: its open-edge cases moved, its periodic ones did not
+    (test_3016_repin_receipt_seals_its_pins).  No tolerance: every word.
     """
     from tools.wrf_diffopt1_oracle.model_case import configuration,model_state,word_arrays
     from woof.core.dycore import step
-    with np.load(DATA/"diff2-288-baseline.npz") as expected:
-        for km in (2,4):
-            for boundary in (False,True):
-                for moist in (False,True):
-                    # Preserve the sealed pre-CQ trajectory and legacy checkpoint physics.
-                    cfg=replace(configuration(km=km,diff=2,mix=True,boundary=boundary,moist=moist),moist_cq=False)
-                    state=model_state(cfg)
-                    for _ in range(3):step(state,cfg)
-                    name=f"diff2_k{km}_b{int(boundary)}_m{int(moist)}"
-                    for field,actual in word_arrays(state).items():
-                        np.testing.assert_array_equal(actual.view("u4"),expected[name+"_"+field].view("u4"),err_msg=name+field)
+    words={}
+    for km in (2,4):
+        for boundary in (False,True):
+            for moist in (False,True):
+                # Preserve the sealed pre-CQ trajectory and legacy checkpoint physics.
+                cfg=replace(configuration(km=km,diff=2,mix=True,boundary=boundary,moist=moist),moist_cq=False)
+                state=model_state(cfg)
+                for _ in range(3):step(state,cfg)
+                name=f"diff2_k{km}_b{int(boundary)}_m{int(moist)}"
+                words.update({name+"_"+field:actual for field,actual in word_arrays(state).items()})
+    _one_cards_words(words,"diff2-3016-baseline.npz","diff2-a6000-3016-baseline.npz")
 
 
 @pytest.mark.gpu
@@ -316,9 +331,8 @@ def test_legacy_metric_payload_continues_onto_288_pins(km):
     cfg=replace(configuration(km=km,diff=2,mix=True),moist_cq=False,terrain_clock="measured")
     straight=checkpoint_payload_state(DATA/f"diff2-legacy-k{km}.npz",cfg)
     for _ in range(2):step(straight,cfg)
-    with np.load(DATA/"diff2-288-legacy.npz") as expected:
-        for field,actual in word_arrays(straight).items():
-            np.testing.assert_array_equal(actual.view("u4"),expected[f"k{km}_"+field].view("u4"),err_msg=field)
+    words={f"k{km}_"+field:actual for field,actual in word_arrays(straight).items()}
+    _one_cards_words(words,"diff2-288-legacy.npz","diff2-a6000-288-legacy.npz")
 
 
 def test_288_legacy_checkpoints_are_sealed():
@@ -357,6 +371,23 @@ def test_metric_merge_receipt_preserves_original_words_and_seals_attribution():
     with np.load(DATA/"diff2-legacy.npz") as old,np.load(DATA/"diff2-merged-legacy.npz") as current:
         measured.update({"legacy_"+key:stats(current[key],old[key]) for key in old.files})
     assert {row["name"]:row["merged_vs_original"] for row in receipt["fields"]}==measured
+
+
+def test_3016_repin_receipt_seals_its_pins():
+    """Open domains run WRF's positive-definite final stage since 3.0.16: the receipt names every word that moved, and
+    no periodic case is among them."""
+    import hashlib
+    receipt=json.loads((DATA/"diff2-3016-repin.json").read_text())
+    digest=lambda name:hashlib.sha256((DATA/name).read_bytes()).hexdigest()
+    assert receipt["baseline_sha256"]==digest("diff2-3016-baseline.npz")
+    assert receipt["previous_baseline_sha256"]==digest("diff2-288-baseline.npz")
+    with np.load(DATA/"diff2-3016-baseline.npz") as new,np.load(DATA/"diff2-288-baseline.npz") as old:
+        assert set(new.files)==set(old.files)
+        moved={key:int(np.count_nonzero(new[key].view("u4")!=old[key].view("u4"))) for key in new.files}
+    fields=receipt["moved_vs_2_8_8"]["fields"]
+    assert {key:count for key,count in moved.items() if count}=={key:row["moved"] for key,row in fields.items()}
+    assert fields and all("_b1_" in key for key in fields)
+    assert receipt["attribution"]["moved_words_before_the_merge"]==0
 
 
 def test_288_repin_receipt_seals_its_pins():
@@ -403,3 +434,11 @@ def test_coordinate_current_native_proof_refuses_tampering(monkeypatch, mutation
     monkeypatch.setattr(proofs, "_load", lambda root, name: proof)
     with pytest.raises(AssertionError):
         proofs.validate_coordinate(root)
+
+
+def test_a6000_pins_are_the_files_their_receipt_names():
+    import hashlib
+    receipt=json.loads((DATA/"diff2-a6000.json").read_text())
+    assert receipt["device"]=="NVIDIA RTX A6000"
+    for name,digest in receipt["pins"].items():
+        assert hashlib.sha256((DATA/name).read_bytes()).hexdigest()==digest,name

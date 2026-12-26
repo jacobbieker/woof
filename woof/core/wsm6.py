@@ -27,14 +27,18 @@ import numpy as np
 import cupy as cp
 
 from woof.config import RunConfig
-from woof.core.kernels import get_kernel, get_kernel_int_defines
+from woof.core import partial_nest_fall
+from woof.core.kernels import (WSM6_FALL_DEFINE, WSM6_OPEN_TOP_DEFINE, get_kernel,
+                               get_kernel_int_defines)
 from woof.core.state import DTYPE, DomainState
 from woof.core.wsm_family import (check_surface, check_volume, finish_fields,
                                     precipitation_surface, prepare_fields)
 
 from woof.core.device_cache import cuda_cache
 from woof.core.wsm6_constants import (WSM6_BLOCK, WSM6_MAX_LEVELS,
+                                       WSM6_SHIPPED_KMAX,
                                        WSM6_TILE_BLOCKS_PER_SM,
+                                       wsm6_tile_limit,
                                        WSM6_VERTICAL_LEVEL_BOUNDS,
                                        WSM6R_RADII_F32,
                                        WSM6R_VERTICAL_LEVEL_BOUNDS,
@@ -93,23 +97,36 @@ def wsm6_radar_words_on_device(hail_opt: int, *, initialization="column_oracle")
     return words
 
 
-def wsm6_kernel(func: str, nz: int, conservative_surface: bool = False):
+def _deep_defines(nz: int) -> tuple[tuple[str, int], ...]:
+    """The raised ``WSM6_KMAX`` ceiling a column above 256 levels needs."""
+    return ((("WSM6_KMAX", WSM6_MAX_LEVELS),)
+            if int(nz) > WSM6_SHIPPED_KMAX else ())
+
+
+def wsm6_kernel(func: str, nz: int, conservative_surface: bool = False,
+                measure_fallout: bool = False, open_top: bool = False):
     """``func`` from ``kernels/wsm6.cu`` for an ``nz``-level column.
 
-    One unit serves every admitted level count (2 <= nz <= 256): the column
-    arrays live in the launcher's workspace, so ``WSM6_KMAX`` is a refusal
-    ceiling and nothing is compiled per level count.  ``nz`` outside the
+    One unit serves 2 <= nz <= 256 and one more, the same statements with
+    the ceiling raised, serves 257 to 1,024: the column arrays live in the
+    launcher's workspace, so ``WSM6_KMAX`` is a refusal ceiling and nothing
+    is compiled per level count.  ``nz`` outside the
     bounds is refused here, by name, before anything compiles.
 
     ``conservative_surface`` is correct-mode finding WB5
     (``RunConfig.wsm6_conservative_surface``): its own unit compiled with
     ``WSM6_PLM_SURFACE``.  False compiles exactly the unit this function
-    compiled before the key existed.
+    compiled before the key existed.  ``measure_fallout`` likewise: the unit
+    compiled with ``WSM6_FALL_LEVEL`` (kernels.WSM6_FALL_EDITS);
+    ``open_top``: with ``WSM6_OPEN_TOP`` (kernels.WSM6_OPEN_TOP_EDIT).
     """
-    wsm6_workspace_extent(nz)               # the 2 <= nz <= 256 refusal
-    if conservative_surface:
-        return get_kernel_int_defines(
-            "wsm6", func, (("WSM6_PLM_SURFACE", 1),))
+    wsm6_workspace_extent(nz)               # the 2 <= nz <= 1024 refusal
+    defines = _deep_defines(nz) + (
+        (("WSM6_PLM_SURFACE", 1),) if conservative_surface else ()) + (
+        ((WSM6_FALL_DEFINE, 1),) if measure_fallout else ()) + (
+        ((WSM6_OPEN_TOP_DEFINE, 1),) if open_top else ())
+    if defines:
+        return get_kernel_int_defines("wsm6", func, defines)
     return get_kernel("wsm6", func)
 
 
@@ -157,10 +174,15 @@ def launch_wsm6(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, dz,
                 rainnc, rainncv, snownc, snowncv,
                 graupelnc, graupelncv, sr, dt: float, *,
                 effc, effi, effs, hail_opt: int = 0,
-                conservative_surface: bool = False) -> None:
+                conservative_surface: bool = False, fallout=None,
+                open_top: bool = False) -> None:
     """Launch one WSM6 call over contiguous FP32 ``(nz,ny,nx)`` fields.
 
     ``conservative_surface``: correct-mode finding WB5 (see wsm6_kernel).
+    ``fallout``: ``None``, or the arrays of the tier that measures it:
+    int32 ``(ny,nx)`` lowest level, ``(nz,)`` layer mass, and the output
+    ``(4,ny,nx)`` for rain, snow, graupel and cloud ice.  ``open_top``: the
+    column stops inside the storm (a partial-depth band).
     """
     shape = theta.shape
     if len(shape) != 3:
@@ -187,13 +209,25 @@ def launch_wsm6(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, dz,
     if not isinstance(conservative_surface, bool):
         raise TypeError("conservative_surface must be a bool, got "
                         f"{conservative_surface!r}")
-    kernel = wsm6_kernel("wsm6_column", nz, conservative_surface)
+    from woof.core import regional_speed
+    if regional_speed.fast_libm_enabled():
+        # WOOF_REGIONAL_FAST_LIBM (3.0.12): the binary32 column kernel, replayed as a graph.
+        _launch_wsm6_fast_graph(
+            theta, qv, qc, qi, qr, qs, qg, rho, pressure, pii, dz,
+            rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
+            effc, effi, effs, dt, nz, ny, nx, hail_opt, conservative_surface,
+            fallout, open_top)
+        return
+    measured = () if fallout is None else tuple(fallout)
+    tiers = ({"measure_fallout": True} if measured else {}) | (
+        {"open_top": True} if open_top else {})
+    kernel = wsm6_kernel("wsm6_column", nz, conservative_surface, **tiers)
     # The column arrays live in a workspace for the columns in flight
     # (kernels/wsm6.cu, COLUMN WORKSPACE): tiles of `tile` columns, each
     # launched with the same one-thread-one-column mapping, the tile passed
     # as a column OFFSET because a column tile of (nz, ny, nx) fields is
     # not contiguous.  The workspace returns to the pool with the call.
-    tile = wsm6_tile_columns(kernel, ncol)
+    tile = min(wsm6_tile_columns(kernel, ncol), wsm6_tile_limit(nz) or ncol)
     if tile < ncol and tile % _COLUMN_TPB:
         # The last block of a partial tile would run the next tile's first
         # columns as well, so they would be stepped twice (measured: 2.4 %
@@ -214,7 +248,7 @@ def launch_wsm6(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, dz,
                  rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
                  effc, effi, effs, coef, DTYPE(dt),
                  np.int32(nz), np.int32(ny), np.int32(nx),
-                 ws, np.int32(lo)))
+                 ws, np.int32(lo), *measured))
     finally:
         del ws
 
@@ -330,7 +364,10 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
         rho, pii, state.p, dz, dt=dt, **surface, effc=state.effc,
         effi=state.effi, effs=state.effs, hail_opt=cfg.wsm6_hail_opt,
         conservative_surface=bool(
-            getattr(cfg, "wsm6_conservative_surface", False)))
+            getattr(cfg, "wsm6_conservative_surface", False)),
+        fallout=partial_nest_fall.inline_arrays(state),
+        open_top=getattr(state, partial_nest_fall.OPEN_TOP_ATTR, False))
+    partial_nest_fall.after_inline(state)
     return finish_fields(state, cfg, theta, pii, dt, surface,
                          refl_10cm_due=refl_10cm_due)
 
@@ -393,3 +430,109 @@ __all__ = ["WSM6_FAMILY", "apply", "launch_wsm6", "launch_wsm6r",
            "launch_wsm6r_effective_radii", "wsm6_kernel",
            "wsm6_radar_words_on_device", "wsm6_tile_columns",
            "wsm6_workspace_rows"]
+
+
+_WSM6_WS_CACHE: dict = {}
+_WSM6_GRAPH_CACHE: dict = {}
+#: Set once the first WSM6 graph is captured in this process (its one stderr notice).
+_WSM6_GRAPH_NOTICE: list = []
+_WSM6_DT_CACHE: dict = {}
+
+
+def _launch_wsm6_fast_graph(
+        theta, qv, qc, qi, qr, qs, qg, rho, pressure, pii, dz,
+        rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
+        effc, effi, effs, dt: float, nz: int, ny: int, nx: int,
+        hail_opt: int, conservative_surface: bool, fallout=None,
+        open_top: bool = False) -> None:
+    """The fast-libm WSM6 call (kernels/fast/wsm6.cu.diff: ``wsm6_column_fast_dtptr``).
+
+    The column kernel in binary32 (``WSM6_FAST_F32``), at most 96 registers a thread
+    (``WSM6_MIN_BLOCKS`` = 5 blocks a multiprocessor), reading the step from a device word,
+    so one CUDA graph per field set replays every step whatever the step is.  The column
+    workspace is kept per card and size instead of allocated per call.  A call that
+    measures its fallout launches the kernel itself.
+    """
+    dev_id = int(cp.cuda.Device().id)
+    ncol = ny * nx
+    # One unit serves every admitted level count (the fork's workspace is runtime-nz):
+    # no WSM6_KMAX tier, only its raised ceiling above 256 levels.
+    defs = (("WSM6_FAST_F32", 1), ("WSM6_MIN_BLOCKS", 5)) + _deep_defines(nz)
+    if conservative_surface:
+        defs = defs + (("WSM6_PLM_SURFACE", 1),)
+    measured = () if fallout is None else tuple(fallout)
+    if measured:
+        defs = defs + ((WSM6_FALL_DEFINE, 1),)
+    if open_top:
+        defs = defs + ((WSM6_OPEN_TOP_DEFINE, 1),)
+    from woof.core import physics_fast
+    kernel = physics_fast.get_kernel("wsm6", "wsm6_column_fast_dtptr", defs)
+    tile = min(wsm6_tile_columns(kernel, ncol), wsm6_tile_limit(nz) or ncol)
+    if tile < ncol and tile % _COLUMN_TPB:
+        raise ValueError(f"WSM6 tile {tile} must be a multiple of "
+                         f"{_COLUMN_TPB} columns when it splits the mesh")
+    ws_n = wsm6_workspace_floats(nz, tile)
+    ws_key = (dev_id, ws_n)
+    ws = _WSM6_WS_CACHE.get(ws_key)
+    if ws is None:
+        ws = cp.empty(ws_n, dtype=DTYPE)
+        _WSM6_WS_CACHE[ws_key] = ws
+    stream = cp.cuda.get_current_stream()
+    dt_key = (dev_id, int(stream.ptr))
+    dt_entry = _WSM6_DT_CACHE.get(dt_key)
+    if dt_entry is None:
+        dt_dev = cp.empty((1,), dtype=DTYPE)
+        dt_entry = [dt_dev, None]
+        _WSM6_DT_CACHE[dt_key] = dt_entry
+    dt_dev, last_dt = dt_entry
+    dt_f = float(np.float32(dt))
+    if last_dt != dt_f:
+        dt_dev.fill(DTYPE(dt_f))
+        dt_entry[1] = dt_f
+    coef = _init_words_on_device(hail_opt)
+    gkey = (
+        dev_id, nz, ny, nx, hail_opt, conservative_surface, open_top, tile,
+        theta.data.ptr, qv.data.ptr, qc.data.ptr, qi.data.ptr, qr.data.ptr,
+        qs.data.ptr, qg.data.ptr, rho.data.ptr, pressure.data.ptr, pii.data.ptr,
+        dz.data.ptr, rainnc.data.ptr, rainncv.data.ptr, snownc.data.ptr,
+        snowncv.data.ptr, graupelnc.data.ptr, graupelncv.data.ptr, sr.data.ptr,
+        effc.data.ptr, effi.data.ptr, effs.data.ptr, ws.data.ptr, coef.data.ptr,
+    )
+    from woof.core import physics_graph
+
+    def launch_all():
+        for lo in range(0, ncol, tile):
+            count = min(tile, ncol - lo)
+            kernel(
+                (_tile_blocks(count),), (_COLUMN_TPB,),
+                (theta, qv, qc, qi, qr, qs, qg, rho, pressure, pii, dz,
+                 rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
+                 effc, effi, effs, coef, dt_dev,
+                 np.int32(nz), np.int32(ny), np.int32(nx),
+                 ws, np.int32(lo), *measured))
+
+    if (measured or not physics_graph.graphs_allowed() or stream.is_capturing()
+            or physics_graph.shared_card("wsm6", dev_id)):
+        launch_all()
+        return
+    gkey = gkey + (int(dt_dev.data.ptr), int(stream.ptr))
+    gr = _WSM6_GRAPH_CACHE.get(gkey)
+    if gr is None:
+        if len(_WSM6_GRAPH_CACHE) >= 8:
+            _WSM6_GRAPH_CACHE.clear()
+        # The capture records only launches whose arguments are held arrays (the
+        # fields, the kept workspace and coefficients, the step word): nothing it
+        # captures is allocated, so the graph needs no pool of its own.
+        cap_stream = cp.cuda.Stream(non_blocking=True)
+        cap_stream.wait_event(stream.record())
+        with cap_stream:
+            cap_stream.begin_capture(mode=cp.cuda.runtime.streamCaptureModeThreadLocal)
+            launch_all()
+            gr = cap_stream.end_capture()
+        if not _WSM6_GRAPH_CACHE and not _WSM6_GRAPH_NOTICE:
+            _WSM6_GRAPH_NOTICE.append(True)
+            import sys
+            print("woof: WSM6: the call is replayed as a CUDA graph from here on "
+                  "(WOOF_PHYSICS_CUDA_GRAPH=0 turns it off)", file=sys.stderr, flush=True)
+        _WSM6_GRAPH_CACHE[gkey] = gr
+    gr.launch(stream)

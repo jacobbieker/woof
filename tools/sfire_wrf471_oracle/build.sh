@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Native WRF v4.7.1 SFIRE routines. WRF sources remain byte-unmodified.
+# SFIRE_WRF_RELEASE=4.8.1 checks a WRF 4.8.1 tree instead (SOURCES-v4.8.1.sha256:
+# only module_fr_fire_core.F differs, the fire_upwind_split = 1 x upwind, P15).
 set -euo pipefail
 if [[ $# != 2 ]]; then
     echo 'usage: build.sh WRF_SOURCE_ROOT BUILD_DIR' >&2
@@ -12,7 +14,12 @@ if [[ "$build_dir" == "$source_root" || "$build_dir" == "$source_root/"* ]]; the
     echo 'BUILD_DIR inside WRF source would change the read-only reference' >&2
     exit 3
 fi
-(cd "$source_root" && sha256sum -c "$script_dir/SOURCES.sha256")
+case "${SFIRE_WRF_RELEASE:-4.7.1}" in
+    4.7.1) sources="$script_dir/SOURCES.sha256" ;;
+    4.8.1) sources="$script_dir/SOURCES-v4.8.1.sha256" ;;
+    *) echo "SFIRE_WRF_RELEASE must be 4.7.1 or 4.8.1" >&2; exit 2 ;;
+esac
+(cd "$source_root" && sha256sum -c "$sources")
 mkdir -p "$build_dir"
 cd "$build_dir"
 export CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
@@ -75,7 +82,7 @@ done
 gfortran --version | sed -n '1p' > compiler.txt
 ldd --version | sed -n '1p' > libc.txt
 printf '%s\n' "${flags[*]} ${defines[*]}" > compiler-flags.txt
-cp "$script_dir/SOURCES.sha256" source-sha256sums.txt
+cp "$sources" source-sha256sums.txt
 (cd "$script_dir" && sha256sum *.F90 build.sh namelist.fire) > oracle-sha256sums.txt
 if [[ -n "${SFIRE_CORRECTED_ATM_SOURCE:-}" ]]; then
     digest=$(sha256sum "$SFIRE_CORRECTED_ATM_SOURCE" | cut -d' ' -f1)

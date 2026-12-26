@@ -1548,14 +1548,7 @@ def read_wrfinput(path: str | Path, *, require_complete: bool = True,
             f"{path} has inactive WRF moisture variable(s) for the active "
             f"physics: {extra_moisture}")
     if require_complete:
-        missing = missing_required_wrfinput(raw, cfg)
-        # The public GSD WRF 3.9 registry marks AL/ALB as restart-only.
-        # Cold start recomputes both before physics; retain the missing
-        # fields rather than inventing file values. Warm input still needs
-        # every carried density word.
-        if ("V3.9" in str(attrs.get("TITLE", ""))
-                and int(attrs.get("FLAG_RESTART", 0)) == 0):
-            missing = [name for name in missing if name not in ("AL", "ALB")]
+        missing = missing_required_wrfinput(raw, cfg, attrs=attrs)
         if missing:
             raise ConfigurationRefused(f"{path} is missing mapped WRF variable(s): {missing}")
     mapped = MAPPED_WRFINPUT & set(raw)
@@ -1571,13 +1564,17 @@ def read_wrfinput(path: str | Path, *, require_complete: bool = True,
         soil_recovery=MappingProxyType(soil_recovery))
 
 
-def missing_required_wrfinput(raw: Mapping[str, np.ndarray], cfg) -> list[str]:
+def missing_required_wrfinput(raw: Mapping[str, np.ndarray], cfg, *,
+                              attrs: Mapping[str, object] | None = None
+                              ) -> list[str]:
     """The names a forecast start needs that ``raw`` does not carry.
 
     The completeness half of :func:`read_wrfinput`, on its own so a caller
     that reads a file without starting from it (an analysis exchange, an
     inventory) can still say what a start would lack.  ``cfg`` selects the
-    moisture inventory as it does for the reader.
+    moisture inventory as it does for the reader; ``attrs``, the file's
+    global attributes, carry the one exemption a file declares itself
+    (below), so a caller that passes them reports what the reader refuses.
     """
     required_moisture, _ = active_moisture_inventory(cfg)
     present_moisture = set(raw) & ALL_MOISTURE_WRFINPUT
@@ -1593,7 +1590,16 @@ def missing_required_wrfinput(raw: Mapping[str, np.ndarray], cfg) -> list[str]:
     missing.extend(sorted(
         name for name, alternatives in ALIASES.items()
         if not any(alias in raw for alias in alternatives)))
+    # The public GSD WRF 3.9 registry marks AL/ALB as restart-only.
+    # Cold start recomputes both before physics; retain the missing
+    # fields rather than inventing file values. Warm input still needs
+    # every carried density word.
+    if (attrs is not None and "V3.9" in str(attrs.get("TITLE", ""))
+            and int(attrs.get("FLAG_RESTART", 0)) == 0):
+        missing = [name for name in missing if name not in ("AL", "ALB")]
     return missing
+
+
 def resolve_map_factors(raw):
     """Select positive native directional aliases when legacy factors are zero.
 
@@ -1657,6 +1663,39 @@ def _first(raw: Mapping[str, np.ndarray], names: Sequence[str], *,
     return None
 
 
+def _close_input_numbers(state, cfg, hn, pairs, xland=None):
+    """Use the preparation closure on device, bounding the active-cell work arrays."""
+    nz, ny, nx = state.qv.shape
+    aerosol = getattr(state, "nwfa", None) if ("qc", "nc") in pairs else None
+    depth = max(1, (1 << 20) // (ny * nx))
+    theta = None
+
+    def temperature(idx):
+        nonlocal theta
+        if theta is None:
+            theta = state.total_theta()
+        return hn.temperature_from_theta(theta[levels][idx], state.p[levels][idx])
+
+    def density(idx):
+        return hn.density_from_state(state.p[levels][idx], temperature(idx),
+                                     state.qv[levels][idx])
+
+    from woof.boundary_fields import graupel_volume_field
+    moments = [n for _, n in pairs]
+    volume = graupel_volume_field(cfg.mp_physics)
+    if volume is not None and "ng" in moments:
+        moments.append(volume)
+    for start in range(0, nz, depth):
+        levels = slice(start, start + depth)
+        hn.close_numbers(int(cfg.mp_physics),
+                         {m: getattr(state, m)[levels] for m, _ in pairs},
+                         {n: getattr(state, n)[levels] for n in moments},
+                         rho=density, temperature=temperature,
+                         rimed=int(getattr(cfg, "morr_rimed_ice", 1)),
+                         nwfa=None if aerosol is None else aerosol[levels],
+                         xland=xland)
+
+
 def _restore_active_moisture(state, raw: Mapping[str, np.ndarray], cfg,
                              array_module, *, warm: bool = False) -> None:
     """Restore the scheme-native moisture fields and their RK ``*0`` copies.
@@ -1716,6 +1755,21 @@ def _restore_active_moisture(state, raw: Mapping[str, np.ndarray], cfg,
         # file restore, before saving the RK-beginning copies. Checkpoint
         # restoration has its separate transport and does not enter here.
         state.nn[...] = array_module.float32(cfg.wdm6_ccn_conc)
+
+    from woof.boundary_fields import HANDOVER_SEEDED_NUMBERS
+    if not warm and cfg is not None and int(cfg.mp_physics) in (
+            10, *HANDOVER_SEEDED_NUMBERS):
+        # A supplied analysis can add condensate after preparation without
+        # adding its particle number. Close the restored state before both
+        # the RK copies and the first history. Leave the input words intact.
+        from woof.ingest import handover_numbers as hn
+        pairs = hn.handover_number_pairs(int(cfg.mp_physics), cfg)
+        if pairs:
+            xland = raw.get("XLAND")
+            _close_input_numbers(
+                state, cfg, hn, pairs,
+                xland=None if xland is None or int(cfg.mp_physics) == 10
+                else np.asarray(xland, dtype=np.float32).reshape(1, *state.qv.shape[1:]))
 
     # DomainState owns RK-beginning copies only for prognostic fields.  Sync
     # every active one that exists, including all ten NSSL-only fields.
@@ -1907,8 +1961,9 @@ def wrf_start_base_state(raw, hypsometric_opt: int):
 def oml_cold_start_fields(cfg) -> frozenset:
     """The slab-ocean carriers a cold start takes from OMLINIT, not the file.
 
-    The file's H0ML/HUML/HVML/TMOML reach initialize_ocean as ocean_initial;
-    the cold-start field pass must not copy them back afterwards.
+    The file's H0ML/HUML/HVML/TMOML reach the ocean initialization as
+    ocean_initial; the cold-start field pass must not copy them back
+    afterwards.  Ported from jacobbieker/woof pull request 450 (Apache-2.0).
     """
     if int(getattr(cfg, "sf_ocean_physics", 0) or 0) != 1:
         return frozenset()
@@ -2249,9 +2304,11 @@ def initialize_wrfinput_physics(state, restored, cfg, *, radiation=None,
     for field in (() if warm else driver.fields):
         if field in oml_initialized:
             # OMLINIT owns these at start_of_simulation
-            # (module_sf_oml.F:200-230).  real.exe writes H0ML=TMOML=0, so
-            # copying them back left a zero initial depth, which pinned HML
-            # at its start value, and no deep-layer temperature floor.
+            # (module_sf_oml.F:200-230) and has already read the file's
+            # H0ML/HUML/HVML/TMOML as ocean_initial.  real.exe writes
+            # H0ML = TMOML = 0, so copying the file back left a zero initial
+            # depth, which pinned HML at its start value, and no deep-layer
+            # temperature floor.
             continue
         if int(cfg.bl_pbl_physics) == 10 and field in ("te_temf", "cf3d_temf"):
             # TEMFINIT runs after the input read and replaces these at cold
@@ -2289,6 +2346,16 @@ def initialize_wrfinput_physics(state, restored, cfg, *, radiation=None,
                     f"woof {field} shape {driver.fields[field].shape}")
             driver.fields[field][...] = cp.asarray(
                 value, dtype=driver.fields[field].dtype)
+    lake = getattr(driver, "lake", None)
+    if not warm and lake is not None and lake.column_count:
+        # lakeini runs after the input is read.  The pass above put the file's
+        # own XLAND, IVGTYP and SEAICE back on the lake cells real.exe froze,
+        # so the land model ran their ice beside the lake columns that hold it.
+        from woof.core.lake import hand_frozen_lakes_to_water
+        hand_frozen_lakes_to_water(
+            driver.fields, lake.indices,
+            driver.fields["xice"].reshape(-1)[lake.indices]
+            > cp.float32(lake.xice_threshold), lake.iswater)
     if not warm and int(cfg.sf_sfclay_physics) in (2, 4):
         # WRF module_physics_init.F:1324-1325 seeds these diagnostics
         # from the input winds before the first surface-layer call.
@@ -2836,12 +2903,200 @@ def _check_boundary_identity(dataset, restored):
         raise ConfigurationRefused("wrfbdy USE_THETA_M must identify dry (0) or moist (1) theta")
 
 
+def _morrison_boundary_numbers(restored, tables, side, width, seconds,
+                               weights, target_weights, missing, cfg):
+    """Seed absent number tables from a linear export at one forcing knot.
+
+    The producer can carry snow and graupel as single moments. Use the
+    same handover as the initial state, with this knot's dry density.
+    The WRF variables are still coupled here. Only the returned numbers
+    use the destination's mass order. ``missing`` maps each absent moment to
+    its mass; a scheme that also holds graupel's volume has both as moments
+    of ``qg``.
+    """
+    from woof.ingest import handover_numbers
+
+    def endpoint(name):
+        value, tendency = tables[name][side]
+        return np.asarray(value + np.float32(seconds) * tendency, np.float64)
+
+    mass = _boundary_strip(weights["qv"], side, width)
+    full = _boundary_strip(weights["phi"], side, width)
+    ph = endpoint("phi") / full + _boundary_strip(restored.raw["PHB"], side, width)
+    # Hydrostatic dry mass per area is -DNW * mass / g. The geopotential
+    # difference is g times the physical layer thickness.
+    thickness = np.diff(ph, axis=0)
+    if not np.isfinite(thickness).all() or np.any(thickness <= 0):
+        raise ValueError(f"wrfbdy {side} has invalid layer thickness for number closure")
+    rho = -np.asarray(restored.raw["DNW"])[:, None, None] * mass / thickness
+    if not np.isfinite(rho).all() or np.any(rho <= 0):
+        raise ValueError(f"wrfbdy {side} has invalid dry density for number closure")
+
+    factor = 1. + float(_WRF_RVOVRD) * endpoint("qv") / mass
+    theta = 300. + endpoint("theta") / mass
+    if int(restored.global_attributes["USE_THETA_M"]):
+        theta = theta / factor
+    pressure = 1.e5 * (rho * 287. * theta * factor / 1.e5) ** 1.4
+    masses = {key: endpoint(key) / mass for key in set(missing.values())}
+    numbers = {key: np.zeros_like(mass) for key in missing}
+    # Droplets read the scheme's aerosol: the boundary's own, or the start's.
+    aerosol = None
+    if "nwfa" in tables:
+        aerosol = endpoint("nwfa") / mass
+    elif "QNWFA" in active_moisture_map(cfg) and "QNWFA" in restored.raw:
+        aerosol = _boundary_strip(restored.raw["QNWFA"], side, width)
+    handover_numbers.close_numbers(
+        int(cfg.mp_physics), masses, numbers, rho=rho,
+        temperature=handover_numbers.temperature_from_theta(theta, pressure),
+        rimed=cfg.morr_rimed_ice, nwfa=aerosol)
+    target = _boundary_strip(target_weights["qv"], side, width)
+    return {key: (value * target).astype(np.float64) for key, value in numbers.items()}
+
+
+def _linear_export_fields(statement, by_state):
+    """Opt in only to declared tables. Ordinary wrfbdy files can have zero placeholders."""
+    from woof.ingest.lateral_bc import _HYDROMETEOR_RING_FIELDS
+
+    prefix = "hydrometeor LBC arrays "
+    if not statement.startswith(prefix) or statement.startswith(prefix + "are not carried"):
+        return []
+    names, sep, rule = statement[len(prefix):].partition(" carry ")
+    if not sep or "the linear table as prepared (lbc_hydrometeor_envelope_km = 0)" not in rule:
+        raise ValueError("wrfbdy hydrometeors already held or unrecognized. "
+                         "Prepare with lbc_hydrometeor_envelope_km = 0 before --edge-hold.")
+    supplied = set(names.split())
+    return [name for name, wrf in by_state.items()
+            if name in _HYDROMETEOR_RING_FIELDS and wrf in supplied]
+
+
+def _advected_wrf_side(interval, raw, side, width, spacing, count):
+    """Intermediate knots for one side on the GPU, with along-edge axis last.
+
+    Trace back to the earlier record and forward to the later one with the
+    mean tangential wind in grid cells per interval. Both samples come from
+    the same strip. No estimate of motion across the edge is possible here.
+    """
+    import cupy as cp
+
+    vertical = side in ("west", "east")
+    tangent = "v" if vertical else "u"
+    seconds = interval.end_seconds - interval.start_seconds
+
+    def orient(x):
+        return x.swapaxes(-1, -2) if vertical else x
+
+    def strip(name):
+        return cp.asarray(orient(_boundary_strip(raw[name], side, width)),
+                          dtype=cp.float64)
+
+    def ends(name):
+        table = getattr(interval.fields[name], side)
+        a = cp.asarray(orient(table.value))
+        return cp.stack((a, a + seconds*cp.asarray(orient(table.tendency))))
+
+    def faces(mass):
+        return cp.concatenate((mass[..., :1],
+                               .5*(mass[..., :-1]+mass[..., 1:]),
+                               mass[..., -1:]), axis=-1)
+
+    # Inward index zero is the physical face on either side. The innermost
+    # normal wind face is between the last two available mass rows.
+    total = ends("mu") + strip("MUB")
+    normal = cp.concatenate((total[..., :1, :],
+                             .5*(total[..., :-1, :]+total[..., 1:, :])), axis=-2)
+    c1, c2 = (cp.asarray(raw[k], dtype=cp.float64)[:, None, None]
+              for k in ("C1H", "C2H"))
+    mass = c1*total + c2
+    along = c1*faces(total) + c2
+    across = c1*normal + c2
+    wind = ends(tangent)
+    # Undo the 1/map factor in the coupled table, then convert the
+    # physical velocity to grid displacement with the same map factor.
+    mapping = strip("MAPFAC_" + tangent.upper())
+    displacement = (wind/along).mean(axis=0)*mapping**2*(seconds/spacing)
+    centres = .5*(displacement[..., :-1] + displacement[..., 1:])
+    normals = cp.concatenate((centres[..., :1, :],
+                              .5*(centres[..., :-1, :]+centres[..., 1:, :])), axis=-2)
+    f = cp.arange(1, count, dtype=cp.float64)[:, None, None, None]/count
+    result = {}
+    for name in ("qv", "theta", "u", "v"):
+        if name == tangent:
+            scale, offset = along/mapping, displacement
+        elif name in ("u", "v"):
+            scale, offset = across/strip("MAPFAC_" + name.upper()), normals
+        else:
+            scale, offset = mass, centres
+        coupled = wind if name == tangent else ends(name)
+        a, b = coupled/scale
+        size = a.shape[-1]
+        i = cp.arange(size)
+        # Keep the two representations of every corner identical. Taper the
+        # translation over one displacement where a trajectory leaves a side.
+        distance = cp.minimum(i, size-1-i) - (width-1)
+        blend = cp.clip(distance/cp.maximum(cp.abs(offset), 1.), 0., 1.)
+
+        def sample(values, position):
+            p = cp.clip(position, 0., size-1.)
+            j = cp.minimum(cp.floor(p).astype(cp.int32), size-2)
+            left = cp.take_along_axis(values[None], j, axis=-1)
+            right = cp.take_along_axis(values[None], j+1, axis=-1)
+            return left + (p-j)*(right-left)
+
+        moved = ((1-f)*sample(a, i-f*offset) + f*sample(b, i+(1-f)*offset))
+        recoupled = moved*((1-f)*scale[0]+f*scale[1])
+        linear = (1-f)*coupled[0]+f*coupled[1]
+        knots = linear + blend*(recoupled-linear)
+        result[name] = cp.asnumpy(orient(knots))
+    return result
+
+
+def advect_wrf_boundaries(boundaries, raw, *, dx, dy, seconds):
+    """Subdivide linear WRF records once, outside the forecast step loop."""
+    from dataclasses import replace
+    from woof.ingest.lateral_bc import BoundaryInterval, FieldBoundary, SideBoundary
+
+    sides = ("west", "east", "south", "north")
+    intervals = []
+    for iv in boundaries.intervals:
+        duration = iv.end_seconds - iv.start_seconds
+        if seconds <= 0 or duration <= seconds or duration % seconds:
+            raise ValueError("--edge-advect-minutes must subdivide each WRF interval")
+        if any(getattr(field, side).time_law is not None
+               for field in iv.fields.values() for side in sides):
+            raise ValueError("--edge-advect-minutes cannot replace nonlinear "
+                             "moist-to-dry theta conversion with linear segments")
+        count = int(duration // seconds)
+        pieces = [{name: {} for name in iv.fields} for _ in range(count)]
+        for side in sides:
+            knots = _advected_wrf_side(
+                iv, raw, side, boundaries.spec_bdy_width,
+                dy if side in ("west", "east") else dx, count)
+            for name, field in iv.fields.items():
+                source = getattr(field, side)
+                start = source.value
+                for j, fields in enumerate(pieces):
+                    if name in knots:
+                        end = (knots[name][j] if j+1 < count else
+                               source.value + duration*source.tendency)
+                        fields[name][side] = SideBoundary(start, (end-start)/seconds)
+                        start = end
+                    else:
+                        fields[name][side] = SideBoundary(
+                            start + j*seconds*source.tendency, source.tendency)
+        for j, fields in enumerate(pieces):
+            intervals.append(BoundaryInterval(
+                iv.start_seconds + j*seconds, iv.start_seconds + (j+1)*seconds,
+                {name: FieldBoundary(**tables) for name, tables in fields.items()}))
+    return replace(boundaries, intervals=tuple(intervals))
+
+
 def read_wrfbdy(path: str | Path, *, run_seconds: float,
                 restored: RestoredDomain,
                 forcing_interval_seconds: float,
                 spec_bdy_width: int = 5,
-                first_interval_only: bool = False, cfg=None,
-                pair_restored: RestoredDomain | None = None):
+                first_interval_only: bool = False, cfg=None, use_linear_export=False,
+                pair_restored: RestoredDomain | None = None,
+                derived_numbers: set[str] | None = None):
     """Build coupled woof d01 boundary intervals from real.exe tables.
 
     ``restored`` normally initializes the run at wrfbdy's first record, and
@@ -2892,15 +3147,32 @@ def read_wrfbdy(path: str | Path, *, run_seconds: float,
         raise ValueError(
             "forcing_interval_seconds must be a positive whole number")
     forcing_interval = int(forcing_interval_seconds)
-    from woof.boundary_fields import external_scalar_fields
+    from woof.boundary_fields import (
+        HANDOVER_SEEDED_NUMBERS, external_scalar_fields, handover_graupel_moments)
     layouts = dict(_WRFBDY_FIELDS)
     if cfg is not None:
         by_state = {state: wrf for wrf, state in active_moisture_map(cfg).items()}
         for name in external_scalar_fields(cfg):
             layouts[name] = (by_state[name], "bottom_top", "south_north", "west_east")
     field_names = {name: layout[0] for name, layout in layouts.items()}
+    missing = {}
     with netcdf_bridge.open_dataset(path) as dataset:
         _check_boundary_identity(dataset, restored)
+        if cfg is not None and use_linear_export:
+            from woof.wrf_direct import WRFBDY_HYDROMETEOR_ATTRIBUTE as attr
+            statement = dataset.getncattr(attr) if attr in dataset.ncattrs() else ""
+            # Scheme conversions can leave optional number tables on the
+            # boundary without the matching moment in the initial state.
+            by_state = {key: wrf for key, wrf in by_state.items() if wrf in restored.raw}
+            for name in _linear_export_fields(statement, by_state):
+                layouts[name] = (by_state[name], "bottom_top", "south_north", "west_east")
+                field_names[name] = by_state[name]
+            if int(cfg.mp_physics) in (10, *HANDOVER_SEEDED_NUMBERS) and not WRF_EXACT:
+                from woof.ingest.handover_numbers import handover_number_pairs
+                missing = {n: q for q, n in (
+                               *handover_number_pairs(int(cfg.mp_physics), cfg),
+                               *(("qg", n) for n in handover_graupel_moments(cfg)))
+                           if q in field_names and n not in field_names}
         if (cfg is not None and cfg.bl_pbl_physics == 5 and cfg.bl_mynn_tkeadvect
                 and any(name.upper().startswith("QKE_ADV_B") for name in dataset.variables)):
             prefix = ("qke_adv" if any(name.startswith("qke_adv_B")
@@ -3116,11 +3388,21 @@ def read_wrfbdy(path: str | Path, *, run_seconds: float,
                         - normalized.astype(np.float64)) / duration
                     side_tables[gpu_name][side_name] = SideBoundary(
                         normalized.astype(np.float64), target_tendency)
-            fields = {
-                gpu_name: FieldBoundary(**side_tables[gpu_name])
-                for gpu_name in field_names
-            }
+            if missing:
+                # Keep the file identity check and the supplied moments
+                # intact. Derive numbers before any optional spatial hold.
+                side_tables.update({key: {} for key in missing})
+                for side in raw_tables["mu"]:
+                    first = _morrison_boundary_numbers(
+                        restored, raw_tables, side, width, 0., wrf_start, gpuwm_start, missing, cfg)
+                    last = _morrison_boundary_numbers(
+                        restored, raw_tables, side, width, duration, wrf_end, gpuwm_end, missing, cfg)
+                    for key, value in first.items():
+                        side_tables[key][side] = SideBoundary(value, (last[key] - value) / duration)
+            fields = {name: FieldBoundary(**sides) for name, sides in side_tables.items()}
             intervals.append(BoundaryInterval(start, end, fields))
+    if derived_numbers is not None:
+        derived_numbers.update(missing)
     return LateralBoundaries(tuple(intervals), width, 1, width - 1)
 
 

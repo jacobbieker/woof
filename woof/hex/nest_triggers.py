@@ -157,11 +157,11 @@ def load_field_table(path: Path | None = None) -> dict[str, dict[str, Any]]:
     return {row["name"]: row for row in data["fields"]}
 
 
-def _seconds(value: Any, *, key: str, start: datetime | None) -> float | None:
+def _seconds(value: Any, *, key: str, start: datetime | None, label: str = TABLE) -> float | None:
     if value is None:
         return None
     if isinstance(value, bool):
-        raise NestTriggerRefusal(f"[{TABLE}] {key} must be seconds, \"+Nh\", \"+Nm\" or an ISO time")
+        raise NestTriggerRefusal(f"[{label}] {key} must be seconds, \"+Nh\", \"+Nm\" or an ISO time")
     if isinstance(value, (int, float)):
         return float(value)
     text = str(value).strip()
@@ -169,21 +169,21 @@ def _seconds(value: Any, *, key: str, start: datetime | None) -> float | None:
     if match:
         return float(match.group(1)) * {"h": 3600.0, "m": 60.0, "s": 1.0}[match.group(2)]
     if start is None:
-        raise NestTriggerRefusal(f"[{TABLE}] {key}={text!r} is a time; the run start is needed to read it")
+        raise NestTriggerRefusal(f"[{label}] {key}={text!r} is a time; the run start is needed to read it")
     try:
         moment = datetime.fromisoformat(text.replace("Z", "").replace("_", "T"))
     except ValueError:
         raise NestTriggerRefusal(
-            f"[{TABLE}] {key}={text!r} is not seconds, \"+Nh\", \"+Nm\" or an ISO time") from None
+            f"[{label}] {key}={text!r} is not seconds, \"+Nh\", \"+Nm\" or an ISO time") from None
     return (moment - start).total_seconds()
 
 
-def _positive(table: Mapping[str, Any], key: str, *, allow_zero: bool = False) -> float:
+def _positive(table: Mapping[str, Any], key: str, *, allow_zero: bool = False, label: str = TABLE) -> float:
     value = table[key]
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
-        raise NestTriggerRefusal(f"[{TABLE}] {key} must be a finite number, got {value!r}")
+        raise NestTriggerRefusal(f"[{label}] {key} must be a finite number, got {value!r}")
     if float(value) < 0 or (float(value) == 0 and not allow_zero):
-        raise NestTriggerRefusal(f"[{TABLE}] {key} must be {'>= 0' if allow_zero else '> 0'}, got {value!r}")
+        raise NestTriggerRefusal(f"[{label}] {key} must be {'>= 0' if allow_zero else '> 0'}, got {value!r}")
     return float(value)
 
 
@@ -225,17 +225,36 @@ def resolve(raw: Mapping[str, Any], *, start: datetime | None = None,
     out["nest"] = resolved_nest
     if not out["merge_km"]:
         out["merge_km"] = 0.5 * resolved_nest["size_km"]
-    blocks = out.get("when")
+    out["when"] = resolve_when(out.get("when"), fields=fields)
+    hold = out.get("hold")
+    if hold is not None:
+        if not isinstance(hold, Mapping) or set(hold) - HOLD_KEYS or (
+                not {"hold_cents", "reserve_cents", "per_firing_cents", "overrun_factor"} <= set(hold)):
+            raise NestTriggerRefusal(f"[{TABLE}] hold takes {sorted(HOLD_KEYS)} (hold_cents, reserve_cents, "
+                                     f"per_firing_cents and overrun_factor required)")
+        out["hold"] = {k: float(v) for k, v in hold.items()}
+        if out["hold"]["hold_cents"] < out["hold"]["reserve_cents"] + out["hold"]["per_firing_cents"]:
+            raise NestTriggerRefusal(f"[{TABLE}] hold_cents does not cover one firing plus the reserve")
+    out["schema"] = SCHEMA
+    return out
+
+
+def resolve_when(blocks: Any, *, fields: Mapping[str, Mapping[str, Any]], label: str = TABLE) -> list[list[dict[str, Any]]]:
+    """The ``when`` blocks (any one block; every test in it), checked against the field table.
+
+    Shared by every table in this grammar (``[hex_nests]``, ``[hex_refine]``); ``label`` names the table in a refusal.
+    """
+
     if not isinstance(blocks, list) or not blocks:
-        raise NestTriggerRefusal(f"[{TABLE}] needs at least one [[{TABLE}.when]] block")
+        raise NestTriggerRefusal(f"[{label}] needs at least one [[{label}.when]] block")
     resolved_blocks = []
     for b, block in enumerate(blocks):
         if not isinstance(block, Mapping) or set(block) != {"all"} or not isinstance(block["all"], list) \
                 or not block["all"]:
-            raise NestTriggerRefusal(f"[{TABLE}] when[{b}] must be {{ all = [ test, ... ] }}")
+            raise NestTriggerRefusal(f"[{label}] when[{b}] must be {{ all = [ test, ... ] }}")
         tests = []
         for t, test in enumerate(block["all"]):
-            where = f"[{TABLE}] when[{b}].all[{t}]"
+            where = f"[{label}] when[{b}].all[{t}]"
             if not isinstance(test, Mapping):
                 raise NestTriggerRefusal(f"{where} must be a table")
             bad = sorted(set(test) - TEST_KEYS)
@@ -259,47 +278,36 @@ def resolve(raw: Mapping[str, Any], *, start: datetime | None = None,
             row = {"field": name, "op": op, "value": value}
             for key in ("cover_km2", "object_km2"):
                 if key in test:
-                    row[key] = _positive(test, key)
+                    row[key] = _positive(test, key, label=label)
             tests.append(row)
         resolved_blocks.append(tests)
-    out["when"] = resolved_blocks
-    hold = out.get("hold")
-    if hold is not None:
-        if not isinstance(hold, Mapping) or set(hold) - HOLD_KEYS or (
-                not {"hold_cents", "reserve_cents", "per_firing_cents", "overrun_factor"} <= set(hold)):
-            raise NestTriggerRefusal(f"[{TABLE}] hold takes {sorted(HOLD_KEYS)} (hold_cents, reserve_cents, "
-                                     f"per_firing_cents and overrun_factor required)")
-        out["hold"] = {k: float(v) for k, v in hold.items()}
-        if out["hold"]["hold_cents"] < out["hold"]["reserve_cents"] + out["hold"]["per_firing_cents"]:
-            raise NestTriggerRefusal(f"[{TABLE}] hold_cents does not cover one firing plus the reserve")
-    out["schema"] = SCHEMA
-    return out
+    return resolved_blocks
 
 
-def _resolve_area(area: Any) -> dict[str, Any]:
+def _resolve_area(area: Any, label: str = TABLE) -> dict[str, Any]:
     if area is None:
         return {"kind": "everywhere"}
     if not isinstance(area, Mapping) or len(area) != 1:
-        raise NestTriggerRefusal(f"[{TABLE}] area must be one of {{box}}, {{circle}} or {{polygon}}")
+        raise NestTriggerRefusal(f"[{label}] area must be one of {{box}}, {{circle}} or {{polygon}}")
     (kind, spec), = area.items()
     if kind == "box":
         need = ("south", "north", "west", "east")
         if not isinstance(spec, Mapping) or any(k not in spec for k in need):
-            raise NestTriggerRefusal(f"[{TABLE}] area.box needs {list(need)}")
+            raise NestTriggerRefusal(f"[{label}] area.box needs {list(need)}")
         box = {k: float(spec[k]) for k in need}
         if box["north"] <= box["south"]:
-            raise NestTriggerRefusal(f"[{TABLE}] area.box north must exceed south")
+            raise NestTriggerRefusal(f"[{label}] area.box north must exceed south")
         return {"kind": "box", **box}
     if kind == "circle":
         need = ("lat", "lon", "radius_km")
         if not isinstance(spec, Mapping) or any(k not in spec for k in need):
-            raise NestTriggerRefusal(f"[{TABLE}] area.circle needs {list(need)}")
+            raise NestTriggerRefusal(f"[{label}] area.circle needs {list(need)}")
         return {"kind": "circle", **{k: float(spec[k]) for k in need}}
     if kind == "polygon":
         if not isinstance(spec, list) or len(spec) < 3:
-            raise NestTriggerRefusal(f"[{TABLE}] area.polygon needs at least three [lat, lon] corners")
+            raise NestTriggerRefusal(f"[{label}] area.polygon needs at least three [lat, lon] corners")
         return {"kind": "polygon", "corners": [[float(a), float(b)] for a, b in spec]}
-    raise NestTriggerRefusal(f"[{TABLE}] area kind {kind!r} is not box, circle or polygon")
+    raise NestTriggerRefusal(f"[{label}] area kind {kind!r} is not box, circle or polygon")
 
 
 def _wrap(lon_deg: np.ndarray) -> np.ndarray:
@@ -406,9 +414,51 @@ PLACEMENT_EDGE_FRACTION = 0.15
 #: test), n_cells_meeting outside the live nests, the area meeting the first
 #: test everywhere in the area (live nests included: the look's whole echo),
 #: then OBJECT_SLOTS x (centroid x, y, z, object_km2), biggest first,
-#: zero-padded.
+#: zero-padded, then (appended, hex_amr C2) min_value_first_test.
 RECORD_HEAD = 5
-RECORD_WIDTH = RECORD_HEAD + 4 * OBJECT_SLOTS
+RECORD_MIN = RECORD_HEAD + 4 * OBJECT_SLOTS
+RECORD_WIDTH = RECORD_MIN + 1
+
+
+def indicator_sign(test: Mapping[str, Any]) -> int:
+    """+1 when the test fires as its indicator rises (``>``, ``>=``, cover, object), -1 for ``<`` / ``<=`` point tests."""
+
+    if "cover_km2" in test or "object_km2" in test:
+        return 1
+    return -1 if test.get("op", ">=") in ("<", "<=") else 1
+
+
+def indicator_threshold(test: Mapping[str, Any]) -> float:
+    """T for ``indicator_value``: ``object_km2`` / ``cover_km2`` for an area test, else the test's ``value``."""
+
+    for key in ("object_km2", "cover_km2"):
+        if key in test:
+            return float(test[key])
+    return float(test["value"])
+
+
+def indicator_value(record: Any, test: Mapping[str, Any], xp: Any = None) -> Any:
+    """The continuous indicator I of a look for a resolved test (pure; ``record`` is one block's row or a stack).
+
+    The look kernel keeps statistics of a block's FIRST test only, so ``test`` must be that test.  With
+    ``g = sign * (I - T)`` (``indicator_sign``, ``indicator_threshold``; the test holds when g >= 0, > 0 for ``>``/``<``):
+
+    * point test ``>`` / ``>=``: I = max of the field over the area, T = value, sign +1;
+    * point test ``<`` / ``<=``: I = min of the field over the area, T = value, sign -1 (g = value - min);
+    * ``cover_km2``: I = km2 of cells meeting the test outside live nests, T = cover_km2, sign +1;
+    * ``object_km2``: I = km2 of the biggest object meeting the test, T = object_km2, sign +1.
+
+    A quiet ("stays below") test uses the same I with the sign flipped by the caller.  ``xp`` is the array module
+    (default NumPy); the result has the record's leading shape.
+    """
+
+    xp = np if xp is None else xp
+    rec = xp.asarray(record)
+    if rec.shape[-1] != RECORD_WIDTH:
+        raise ValueError(f"look record must be {RECORD_WIDTH} wide, got {rec.shape[-1]}")
+    if "cover_km2" in test or "object_km2" in test:
+        return rec[..., 2]
+    return rec[..., RECORD_MIN] if test.get("op", ">=") in ("<", "<=") else rec[..., 1]
 
 
 class DeviceEvaluator:
@@ -510,8 +560,10 @@ class DeviceEvaluator:
                 for k in range(3)]
         kept = xp.where(sizes >= minimum_km2, sizes, 0.0)
         slots = min(OBJECT_SLOTS, n)
-        order = xp.argsort(-kept)[:slots]
-        top = xp.stack([sums[0][order], sums[1][order], sums[2][order], kept[order]], axis=1)
+        # stable: of two objects of one size the one with the lower cell number comes first on every array library
+        order = xp.argsort(-kept, kind="stable")[:slots]
+        counts = kept[order] > 0.0           # an empty slot holds zeros, not the centroid of whatever sorted there
+        top = xp.stack([xp.where(counts, total[order], 0.0) for total in sums] + [kept[order]], axis=1)
         if slots < OBJECT_SLOTS:
             top = xp.concatenate([top, xp.zeros((OBJECT_SLOTS - slots, 4), dtype=top.dtype)])
         return labels, sizes, top
@@ -555,6 +607,7 @@ class DeviceEvaluator:
                           xp.asarray(size, dtype=xp.float64), meets.sum().astype(xp.float64),
                           xp.asarray(every, dtype=xp.float64)]),
                 top.astype(xp.float64).reshape(-1),
+                xp.min(values).astype(xp.float64).reshape(1),
             ]))
         return xp.stack(rows)
 
@@ -1094,3 +1147,45 @@ def arm_loop(table_path: Path | str, *, run_dir: Path, start_text: str, start_st
                                         "area_cells": geometry.size,
                                         "every_steps": trigger.every_steps}}), flush=True)
     return trigger
+
+
+# --------------------------------------------------------------------------- runs the look does not reach (refused)
+
+#: The spec's name for a conditional nest asked of a moving (storm-following) parent.
+MOVING_SPEC_NAME = "hexNestsMoving"
+
+MOVING_REFUSAL = (
+    f"{MOVING_SPEC_NAME}: [{TABLE}] (--nest-triggers) is refused in a moving (storm-following) run. Conditional "
+    "nests run on whole globes, zoom globes and limited-area regions; a moving run's segments run on different "
+    "member meshes with active local time stepping, and no trigger state or frame stream is carried across them "
+    "yet, so the look would be dropped. Drop --nest-triggers from the case physics_args / --forecast-arg, or run "
+    "the conditional nest on a fixed globe whose fine region covers the path")
+
+
+def names_nest_triggers(argv: Sequence[Any]) -> bool:
+    """Whether a forecast argument list names ``--nest-triggers`` (either spelling)."""
+
+    return any(str(item) == "--nest-triggers" or str(item).startswith("--nest-triggers=") for item in argv or ())
+
+
+def moving_refusal(argv: Sequence[Any]) -> str | None:
+    """:data:`MOVING_REFUSAL` when a moving run's forecast arguments name ``--nest-triggers``, else None."""
+
+    return MOVING_REFUSAL if names_nest_triggers(argv) else None
+
+
+def arwen_route_refusal(*, samehost: bool = False, hosts: bool = False) -> str | None:
+    """Why the ArWen-physics route cannot look for ``--nest-triggers`` on this run, or None.
+
+    THE BREAKAGE THIS PREVENTS (2026-12-20 gap matrix H23): the look is armed in the
+    one-card loops (run_cuda_v841_forecast._arm_nest_trigger, and at macro boundaries in
+    the one-card class executor, woof.hex.nest_look_lts).  The partitioned same-host (or
+    --hosts) executor replaces the loop with rank loops that never arm it, so such a run
+    finished rc 0 with no look, no firing and no refusal."""
+
+    if samehost or hosts:
+        where = "--hosts" if hosts and not samehost else "the partitioned same-host executor (--samehost-devices)"
+        return (f"[{TABLE}] (--nest-triggers) runs its look on one card on the ArWen-physics route; {where} runs "
+                "rank loops that do not arm it, so the run would finish with no look. Run on one card: omit "
+                "--samehost-devices / --hosts and make one card visible, e.g. CUDA_VISIBLE_DEVICES=0")
+    return None

@@ -95,6 +95,10 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     f("QNSNOW", Some("ns"), Rank::Mass3d, "kg-1", "Snow number mixing ratio", FieldSource::History, ""),
     f("QNGRAUPEL", Some("ng"), Rank::Mass3d, "kg-1", "Graupel number mixing ratio", FieldSource::History, ""),
     f("QNHAIL", Some("nh"), Rank::Mass3d, "kg-1", "Hail number mixing ratio", FieldSource::History, ""),
+    // P3 (mp_p3) alone carries these. Its one ice has no density or shape without them, so a converted P3 frame
+    // without them can give no simulated radar field but REFL_10CM (gpuwm export-awips refuses it by name).
+    f("QIR", Some("qir"), Rank::Mass3d, "kg kg-1", "Rime ice mass mixing ratio", FieldSource::History, SCHEME_ONLY),
+    f("QIB", Some("qib"), Rank::Mass3d, "m3 kg-1", "Rime ice volume mixing ratio", FieldSource::History, SCHEME_ONLY),
     f("REFL_10CM", Some("refl10cm"), Rank::Mass3d, "dBZ", "Radar reflectivity (lambda = 10 cm)",
       FieldSource::History,
       "the model's own microphysics-time diagnostic; when the history carries it, reflectivity products read the model rather than the renderer's hydrometeor fallback"),
@@ -132,6 +136,20 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     f("RAINNC", Some("rainnc"), Rank::Surface, "mm", "ACCUMULATED TOTAL GRID SCALE PRECIPITATION", FieldSource::History, ""),
     f("SNOWNC", Some("snownc"), Rank::Surface, "mm", "ACCUMULATED TOTAL GRID SCALE SNOW AND ICE", FieldSource::History, ""),
     f("GRAUPELNC", Some("graupelnc"), Rank::Surface, "mm", "ACCUMULATED TOTAL GRID SCALE GRAUPEL", FieldSource::History, ""),
+    // --- hail ------------------------------------------------------------------
+    // gpuwm-hex 0.6.x hexcore.hailcast writes ArWen's HAILCAST under HRRR's name and unit in the diagnostics stream
+    // (hourly maximum, mm); hail_max_hailcast reads it.  Every field set: it is a surface product row.
+    // One row for both spellings (hex 0.6.x's `HAILCAST_DIAM_MAX`, the option's `hailcast_diam_max`; see alternate_carriers):
+    // two rows made the conversion plan the name twice, "duplicate variable name 'HAILCAST_DIAM_MAX'". Likewise HAIL_MAXK1 / HAIL_MAX2D
+    // below (their option spelling is the second alternate carrier).
+    f("HAILCAST_DIAM_MAX", Some("HAILCAST_DIAM_MAX"), Rank::Surface, "mm", "MAX HAILCAST DIAMETER", FieldSource::History, ""),
+    // The size distribution's largest hail, in metres as WRF and HRRR write it (hail_max_surface / hail_max_column
+    // scale m to mm).  hexcore.hailcast writes HAIL_MAXK1 / HAIL_MAX2D itself in m; an MPAS run without it (MPAS-A,
+    // RRFS-MPAS) carries TEMPO's own words in mm, read through [`alternate_carriers`] times 0.001.  THE BREAKAGE THIS
+    // FIXES: these rows read TEMPO's mm words as metres, so a 25 mm stone drew and exported as 25 m (25,000 mm), and
+    // as mpassit-only rows no hex render frame carried them at all.
+    f("HAIL_MAXK1", Some("HAIL_MAXK1"), Rank::Surface, "m", "MAX HAIL DIAMETER AT THE LOWEST LEVEL", FieldSource::History, ""),
+    f("HAIL_MAX2D", Some("HAIL_MAX2D"), Rank::Surface, "m", "MAX HAIL DIAMETER IN THE COLUMN", FieldSource::History, ""),
     // --- land surface --------------------------------------------------------
     f("TSLB", Some("tslb"), Rank::Soil, "K", "SOIL TEMPERATURE", FieldSource::History, ""),
     f("SMOIS", Some("smois"), Rank::Soil, "m3 m-3", "SOIL MOISTURE", FieldSource::History, ""),
@@ -155,6 +173,10 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     // MPAS-A's own `olrtoa` (diag stream) through native_history_name.
     f("OLR", Some("olr"), Rank::Surface, "W m-2", "TOA OUTGOING LONG WAVE", FieldSource::History, ""),
     f("SNOWH", Some("snowh"), Rank::Surface, "m", "PHYSICAL SNOW DEPTH", FieldSource::History, ""),
+    // The model's own cloud fraction on its levels, where a history writes it (MPAS-A Registry `cldfrac`, the
+    // radiation's cloud fraction; `--history-field cldfrac`): the cloud-cover charts read it first
+    // (rw-wrfbatch push_level_cloud_cover). Absent from MPAS-A's default history stream.
+    f("CLDFRA", Some("cldfrac"), Rank::Mass3d, "1", "CLOUD FRACTION", FieldSource::History, ""),
     // --- grid geometry the renderer reads ------------------------------------
     f("SINALPHA", None, Rank::Surface, "", "Local sine of map rotation", FieldSource::Constant,
       "0: the emitted U/V/U10/V10 are already earth-relative, so the renderer's grid-to-earth rotation must be the identity"),
@@ -219,13 +241,15 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     f("SWDDNI", Some("swddni"), Rank::Surface, "W m-2", "SHORTWAVE SURFACE DOWNWARD DIRECT NORMAL IRRADIANCE", FieldSource::History, "mpassit"),
     f("SWDDIF", Some("swddif"), Rank::Surface, "W m-2", "SHORTWAVE SURFACE DOWNWARD DIFFUSE IRRADIANCE", FieldSource::History, "mpassit"),
     f("SWUPT", Some("swupt"), Rank::Surface, "W m-2", "INSTANTANEOUS UPWELLING SHORTWAVE FLUX AT TOP", FieldSource::History, "mpassit"),
-    f("OLR", Some("olrtoa"), Rank::Surface, "W m-2", "TOA OUTGOING LONG WAVE", FieldSource::History, "mpassit"),
-    f("HAIL_MAXK1", Some("max_hail_diameter_sfc_acc"), Rank::Surface, "m", "MAX HAIL DIAMETER AT THE LOWEST LEVEL", FieldSource::History, "mpassit"),
-    f("HAIL_MAX2D", Some("max_hail_diameter_column_acc"), Rank::Surface, "m", "MAX HAIL DIAMETER IN THE COLUMN", FieldSource::History, "mpassit"),
+    // OLR has no mpassit row of its own: the every-set OLR row already reads MPASSIT's `olrtoa` first
+    // (native_history_name), then hex's `olr`. THE BREAKAGE THIS PREVENTS (8 Dec 2026): with a second OLR row from
+    // `olrtoa` here, a history beside a diag stream carrying `olrtoa` stopped the mpassit conversion with
+    // "duplicate variable name 'OLR'".
     f("QVGRAUPEL", Some("volg"), Rank::Mass3d, "m3 kg-1", "Graupel particle volume mixing ratio", FieldSource::History, "mpassit"),
     f("QNWFA", Some("nwfa"), Rank::Mass3d, "kg-1", "water-friendly aerosol number concentration", FieldSource::History, "mpassit"),
     f("QNIFA", Some("nifa"), Rank::Mass3d, "kg-1", "ice-friendly aerosol number concentration", FieldSource::History, "mpassit"),
-    f("CLDFRA_BL", Some("cldfrac_bl"), Rank::Mass3d, "1", "boundary-layer cloud fraction", FieldSource::History, "mpassit"),
+    // Not MPASSIT-only: a render frame carries it too where the history has it, for the cloud-cover charts.
+    f("CLDFRA_BL", Some("cldfrac_bl"), Rank::Mass3d, "1", "boundary-layer cloud fraction", FieldSource::History, ""),
     f("QKE", Some("qke"), Rank::Mass3d, "m2 s-2", "twice the turbulent kinetic energy", FieldSource::History, "mpassit"),
     f("EL_PBL", Some("el_pbl"), Rank::Mass3d, "m", "mixing length", FieldSource::History, "mpassit"),
     // --- the severe-weather options' diagnostics (woof.hex.mpasdiag) --------
@@ -235,7 +259,6 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     // 2026-11-14): the run wrote them and the converter mapped none, so `woof hex products` could not draw a
     // HAILCAST, lightning or AFWA map.  A run without the option carries none of them, and its frames are
     // unchanged (SEVERE_OPTION rows are never named absent).
-    f("HAILCAST_DIAM_MAX", Some("hailcast_diam_max"), Rank::Surface, "mm", "HAILCAST maximum surviving ice diameter", FieldSource::History, SEVERE_OPTION),
     f("HAILCAST_DIAM_MEAN", Some("hailcast_diam_mean"), Rank::Surface, "mm", "HAILCAST mean surviving ice diameter", FieldSource::History, SEVERE_OPTION),
     f("HAILCAST_DIAM_STD", Some("hailcast_diam_std"), Rank::Surface, "mm", "HAILCAST sample diameter standard deviation", FieldSource::History, SEVERE_OPTION),
     f("HAILCAST_DHAIL1", Some("hailcast_dhail1"), Rank::Surface, "mm", "HAILCAST embryo 1 diameter", FieldSource::History, SEVERE_OPTION),
@@ -266,6 +289,11 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     f("REFD_COM", Some("afwa_refd_com"), Rank::Surface, "dbZ", "Derived composite radar reflectivity", FieldSource::History, SEVERE_OPTION),
     f("ECHOTOP", Some("afwa_echotop"), Rank::Surface, "m", "Echo top height from Ze", FieldSource::History, SEVERE_OPTION),
     f("AFWA_VIS", Some("afwa_vis"), Rank::Surface, "m", "AFWA Diagnostic: Visibility", FieldSource::History, SEVERE_OPTION),
+    f("AFWA_TURB", Some("afwa_turb"), Rank::Surface, "dimensionless", "AFWA Diagnostic: Turbulence index", FieldSource::History, SEVERE_OPTION),
+    f("AFWA_LLTURB", Some("afwa_llturb"), Rank::Surface, "dimensionless", "AFWA Diagnostic: Low Level Turbulence index", FieldSource::History, SEVERE_OPTION),
+    f("AFWA_LLTURBLGT", Some("afwa_llturblgt"), Rank::Surface, "%", "AFWA Diagnostic: Prob of LGT Low-level Turb", FieldSource::History, SEVERE_OPTION),
+    f("AFWA_LLTURBMDT", Some("afwa_llturbmdt"), Rank::Surface, "%", "AFWA Diagnostic: Prob of MDT Low-level Turb", FieldSource::History, SEVERE_OPTION),
+    f("AFWA_LLTURBSVR", Some("afwa_llturbsvr"), Rank::Surface, "%", "AFWA Diagnostic: Prob of SVR Low-level Turb", FieldSource::History, SEVERE_OPTION),
     f("AFWA_VIS_DUST", Some("afwa_vis_dust"), Rank::Surface, "m", "AFWA Diagnostic: Visibility due to dust", FieldSource::History, SEVERE_OPTION),
     f("AFWA_VIS_ALPHA", Some("afwa_vis_alpha"), Rank::Surface, "dimensionless", "AFWA Diagnostic: Vis alpha Weibull term", FieldSource::History, SEVERE_OPTION),
     f("AFWA_CAPE", Some("afwa_cape"), Rank::Surface, "J kg-1", "AFWA Diagnostic: Convective Avail Pot Energy", FieldSource::History, SEVERE_OPTION),
@@ -294,8 +322,6 @@ pub static FIELD_MAP: &[FieldMapping] = &[
     f("WSPD10MAX", Some("wspd10max"), Rank::Surface, "m s-1", "Maximum 10 m wind speed in history interval", FieldSource::History, SEVERE_OPTION),
     f("W_UP_MAX", Some("w_up_max"), Rank::Surface, "m s-1", "Maximum updraft velocity below 400 hPa", FieldSource::History, SEVERE_OPTION),
     f("W_DN_MAX", Some("w_dn_max"), Rank::Surface, "m s-1", "Minimum downdraft velocity below 400 hPa", FieldSource::History, SEVERE_OPTION),
-    f("HAIL_MAXK1", Some("hail_maxk1"), Rank::Surface, "m", "Maximum PSD hail diameter at lowest level", FieldSource::History, SEVERE_OPTION),
-    f("HAIL_MAX2D", Some("hail_max2d"), Rank::Surface, "m", "Maximum PSD hail diameter in column", FieldSource::History, SEVERE_OPTION),
     f("REFDM10C_MAX", Some("refdm10c_max"), Rank::Surface, "dBZ", "Maximum reflectivity at the -10 C level", FieldSource::History, SEVERE_OPTION),
     f("REL_VORT_MAX", Some("rel_vort_max"), Rank::Surface, "s-1", "Maximum relative vertical vorticity below 2 km AGL", FieldSource::History, SEVERE_OPTION),
     f("REL_VORT_MAX01", Some("rel_vort_max01"), Rank::Surface, "s-1", "Maximum relative vertical vorticity below 1 km AGL", FieldSource::History, SEVERE_OPTION),
@@ -357,6 +383,53 @@ pub static NEAREST_FIELDS: &[&str] = &[
     "IC_FLASHCOUNT", "CG_FLASHCOUNT", "IC_FLASHRATE", "CG_FLASHRATE",
 ];
 
+/// Interval maxima of a size: a pixel takes its cell's own value, so a stone's peak is not averaged away
+/// against the cells around it that hold none (a linear blend lowered a lone 50 mm cell; a conservative one
+/// would spread it).  They are in mm or m, so the accumulation rule (mm is conservative) names them apart.
+pub static PEAK_FIELDS: &[&str] = &["HAILCAST_DIAM_MAX", "HAIL_MAXK1", "HAIL_MAX2D"];
+
+/// Further MPAS carriers of a WRF variable, each with the factor that brings it to the row's unit, tried in
+/// order when the row's own carrier (and [`native_history_name`]) is in neither the history nor its diag file.
+pub fn alternate_carriers(wrf_name: &str) -> &'static [(&'static str, f32)] {
+    match wrf_name {
+        // TEMPO's own size-distribution words (RRFS-MPAS / MPAS-A Registry, units "mm"), the largest of each
+        // diagnostics window: mm to the row's m.
+        // The HAILCAST option's lower-case Registry spelling of the row's hex 0.6.x word, both in mm.
+        "HAILCAST_DIAM_MAX" => &[("hailcast_diam_max", 1.0)],
+        "HAIL_MAXK1" => &[("max_hail_diameter_sfc_acc", 0.001), ("hail_maxk1", 1.0)],
+        "HAIL_MAX2D" => &[("max_hail_diameter_column_acc", 0.001), ("hail_max2d", 1.0)],
+        _ => &[],
+    }
+}
+
+/// The factor that brings a row's own carrier to the row's unit: 1 but where the MPAS model writes the quantity in
+/// another unit than the WRF field it stands for.
+///
+/// THE BREAKAGE THIS PREVENTS (hex 0.7.6 release walk, 8 Dec 2026, a 3 km hrrrv5 run over Montana): the RRFS-MPAS
+/// RUC land model accumulates `snowfallac` in metres of snow (its new-snow depth `newsn`, compared with metre
+/// thresholds in the same routine; the Registry labels it "mm"), while WRF's RUC keeps SNOWFALLAC in mm
+/// (module_sf_ruclsm.F scales it by 1.0e-3 where it compares it with metres) and the renderer's snowfall_window
+/// reads mm, as does the RRFS UPP field set (rw-grib2export rrfs_upp GSD_ACM_SNOD, SNOWFALLAC / 1000 to metres).
+/// The plane went through as it stood, so 51 mm of snow drew as 0.05 mm, under the first 0.1 in bin, every hrrrv5
+/// snowfall_window map said no snowfall had accumulated where up to 4.7 mm of liquid fell as snow, and the GRIB
+/// snow-depth accumulation was 1000 times small. Every reader takes the frame's SNOWFALLAC, so it is scaled once, here.
+pub fn carrier_factor(wrf_name: &str, mpas_name: &str) -> f32 {
+    match (wrf_name, mpas_name) {
+        ("SNOWFALLAC", "snowfallac") => 1000.0,
+        _ => 1.0,
+    }
+}
+
+/// The note that marks a row one microphysics scheme alone carries. A history of any other scheme is not short of
+/// it, so it is not named among the absent fields, and that history converts to the bytes it always did.
+pub const SCHEME_ONLY: &str = "one scheme's own";
+
+/// `absent` without the rows of schemes this history does not run.
+pub fn missed(mut absent: Vec<String>) -> Vec<String> {
+    absent.retain(|name| !FIELD_MAP.iter().any(|row| row.note == SCHEME_ONLY && row.wrf_name == name));
+    absent
+}
+
 /// The note that marks a row only the `mpassit` field set emits, so the
 /// `full` and `surface` render frames keep exactly the fields they had.
 pub const MPASSIT_ONLY: &str = "mpassit";
@@ -374,10 +447,18 @@ pub fn is_optional(mapping: &FieldMapping) -> bool {
     mapping.note == SEVERE_OPTION
 }
 
+/// Under `--remap cells` every field keeps its cell's own value (a picture of the mesh's cells) except these: the
+/// model-level winds, whose curl the renderer takes for vorticity. Differentiating a field that is constant over
+/// each cell gives spikes along the cell edges that depend on the grid it was sampled on (check 2: the hex route's
+/// 500 hPa vorticity agreed with its own PNG on 56-67 % of pixels, and each window showed a different texture),
+/// so they come in barycentric over the mesh's own triangles: a field the mesh defines, whose derivative is the
+/// same on every window.
+pub static CELL_LINEAR_FIELDS: &[&str] = &["U", "V"];
+
 pub fn remap_class(wrf_name: &str) -> RemapClass {
     if CONSERVATIVE_FIELDS.contains(&wrf_name) {
         RemapClass::Conservative
-    } else if NEAREST_FIELDS.contains(&wrf_name) {
+    } else if NEAREST_FIELDS.contains(&wrf_name) || PEAK_FIELDS.contains(&wrf_name) {
         RemapClass::Nearest
     } else {
         RemapClass::Linear
@@ -402,6 +483,19 @@ pub fn field_set_allows(field_set: &str, mapping: &FieldMapping) -> bool {
         return field_set != "mpassit"
             || !FIELD_MAP.iter().any(|m| m.note == MPASSIT_ONLY && m.wrf_name == mapping.wrf_name);
     }
+    // MPASSIT's own field list has no such row.
+    if mapping.note == SCHEME_ONLY && field_set == "mpassit" {
+        return false;
+    }
+    // MPASSIT and NOAA's RRFS UPP read REFD_MAX as the hourly maximum 1 km reflectivity (`refl10cm_1km_max`, the
+    // mpassit row; rrfs_upp MAX_REF_ON_SPEC_HGT_LVL_ABOVE_GRND_1km), and the instantaneous column maximum
+    // `refl10cm_max` reaches that frame as REFC. The every-set REFD_MAX row from `refl10cm_max` stays out of the
+    // mpassit set by name. THE BREAKAGE THIS PREVENTS (hex 0.7.6 / gpuwm 3.0.14 release, 8 Dec 2026): a history whose
+    // diag stream carries both words (every hrrrv5 run) stopped the mpassit conversion with "duplicate variable name
+    // 'REFD_MAX'", so rw_rrfs_upp had no frame to write.
+    if field_set == "mpassit" && mapping.wrf_name == "REFD_MAX" && mapping.mpas_name == Some("refl10cm_max") {
+        return false;
+    }
     match field_set {
         "full" | "mpassit" => true,
         // REFL_10CM rides in the surface set because its consumer product --
@@ -412,22 +506,42 @@ pub fn field_set_allows(field_set: &str, mapping: &FieldMapping) -> bool {
         // deliverables read from them. THE BREAKAGE THIS PREVENTS: wrf-core's
         // cloudfrac reads a missing QCLOUD/QICE as zero, so every cloud-cover
         // map of a surface export (the WOOF site's hex runs) drew clear sky,
-        // and a hex run's point forecast had no cloud.
+        // and a hex run's point forecast had no cloud. The model's own cloud fractions ride for the same maps, which
+        // read them before any diagnosis (rw-wrfbatch push_level_cloud_cover).
         "surface" => matches!(
             mapping.wrf_name,
-            "T" | "P" | "PB" | "QVAPOR" | "PH" | "PHB" | "U" | "V" | "W" | "REFL_10CM" | "QCLOUD" | "QICE"
+            "T" | "P" | "PB" | "QVAPOR" | "PH" | "PHB" | "U" | "V" | "W" | "REFL_10CM" | "QCLOUD" | "QICE" | "CLDFRA"
+                | "CLDFRA_BL"
         ) || matches!(mapping.rank, Rank::Surface | Rank::Soil),
         _ => true,
     }
 }
 
 pub fn field_set_is_known(field_set: &str) -> bool {
-    matches!(field_set, "full" | "surface" | "mpassit")
+    matches!(field_set, "full" | "surface" | "mpassit" | RECORD_FIELD_SET)
 }
+
+/// The field set a kept store is converted with: every row `full` writes, plus every other plane the history and its
+/// diag stream carry, as itself (`history::record_planes`), so a store can draw what the model wrote and not only
+/// what today's product list reads.
+pub const RECORD_FIELD_SET: &str = "record";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P3's rime fields ride the full set, never the surface or mpassit one, and their absence from another scheme's
+    /// history is not an absence.
+    #[test]
+    fn one_schemes_rows_are_carried_but_never_missed() {
+        for name in ["QIR", "QIB"] {
+            let row = mapping(name);
+            assert!(field_set_allows("full", row) && field_set_allows(RECORD_FIELD_SET, row));
+            assert!(!field_set_allows("surface", row) && !field_set_allows("mpassit", row));
+        }
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(missed(names(&["QIB", "QNHAIL", "QIR"])), names(&["QNHAIL"]));
+    }
 
     fn mapping(wrf_name: &str) -> &'static FieldMapping {
         FIELD_MAP
@@ -450,7 +564,7 @@ mod tests {
         for m in FIELD_MAP {
             let class = remap_class(m.wrf_name);
             // (A hail diameter in mm is a state, not an accumulation.)
-            if m.units == "mm" && !m.description.contains("iameter") {
+            if m.units == "mm" && !PEAK_FIELDS.contains(&m.wrf_name) && !m.description.contains("iameter") {
                 assert_eq!(class, RemapClass::Conservative, "{} is an accumulation", m.wrf_name);
             }
             if m.units.is_empty() && m.source != FieldSource::Constant {
@@ -496,9 +610,27 @@ mod tests {
     }
 
     #[test]
+    fn every_set_plans_each_output_name_once() {
+        // The netcdf writer refuses a repeated variable name, so no set may allow two rows of one WRF name.
+        for set in ["full", "surface", "mpassit"] {
+            let mut seen = std::collections::BTreeSet::new();
+            for m in FIELD_MAP.iter().filter(|m| field_set_allows(set, m)) {
+                assert!(seen.insert(m.wrf_name), "{set} allows two rows named {}", m.wrf_name);
+            }
+        }
+    }
+
+    #[test]
+    fn hailcast_max_reads_either_spelling() {
+        let alt = alternate_carriers("HAILCAST_DIAM_MAX");
+        assert_eq!(alt, &[("hailcast_diam_max", 1.0)]);
+        assert_eq!(FIELD_MAP.iter().filter(|m| m.wrf_name == "HAILCAST_DIAM_MAX").count(), 1);
+    }
+
+    #[test]
     fn severe_option_rows_ride_the_render_sets_and_are_optional() {
-        for name in ["HAILCAST_DIAM_MAX", "HAILCAST_RUNMAX", "IC_FLASHCOUNT", "CG_FLASHRATE", "LPI", "AFWA_HAIL",
-                     "AFWA_TORNADO", "ECHOTOP", "WSPD10MAX", "HAIL_MAXK1", "REL_VORT_MAX", "REL_VORT_MAX01", "ICING_LG", "FZLEV"] {
+        for name in ["HAILCAST_RUNMAX", "IC_FLASHCOUNT", "CG_FLASHRATE", "LPI", "AFWA_HAIL",
+                     "AFWA_TORNADO", "ECHOTOP", "WSPD10MAX", "REL_VORT_MAX", "REL_VORT_MAX01", "ICING_LG", "FZLEV"] {
             let row = FIELD_MAP.iter().find(|m| m.wrf_name == name && m.note == SEVERE_OPTION)
                 .unwrap_or_else(|| panic!("{name} has no severe-option row"));
             assert!(is_optional(row));
@@ -510,7 +642,7 @@ mod tests {
         let mpassit = |name: &str| FIELD_MAP.iter().filter(|m| m.wrf_name == name && field_set_allows("mpassit", m))
             .map(|m| m.mpas_name).collect::<Vec<_>>();
         assert_eq!(mpassit("WSPD10MAX"), vec![Some("wind_speed_10m_max")]);
-        assert_eq!(mpassit("HAIL_MAXK1"), vec![Some("max_hail_diameter_sfc_acc")]);
+        assert_eq!(mpassit("HAIL_MAXK1"), vec![Some("HAIL_MAXK1")]);
         assert_eq!(mpassit("LPI"), vec![Some("lpi")]);
         assert_eq!(remap_class("IC_FLASHCOUNT"), RemapClass::Nearest);
         assert_eq!(remap_class("AFWA_SNOWFALL"), RemapClass::Conservative);
@@ -538,7 +670,7 @@ const NO_ECHO_DBZ: f64 = -30.0;
 /// as mm/h).  A cell the cumulus scheme does not rain on keeps its value exactly.  Returns how many
 /// cells changed.
 ///
-/// THE BREAKAGE THIS PREVENTS (WOOF Hex with Regional, run_9a0796b2e9c8e251, 2026-10-28 20Z): on a
+/// THE BREAKAGE THIS PREVENTS (WOOF Hex with Regional, the recorded run, 2026-10-28 20Z): on a
 /// 120 km mesh the storms are the cumulus scheme's, and its rain makes no hydrometeors, so the
 /// microphysics-only REFC drew nothing over Minnesota and Wisconsin while MRMS had a 55-65 dBZ
 /// line; the same frame with this term draws 20-30 dBZ there.  Post-processors add the same term
@@ -604,5 +736,87 @@ mod convective_tests {
         let m = FIELD_MAP.iter().find(|m| m.wrf_name == "CUPREC").expect("CUPREC is mapped");
         assert_eq!(m.mpas_name, Some("cuprec"));
         assert!(field_set_allows("surface", m));
+    }
+}
+
+#[cfg(test)]
+mod hail_tests {
+    use super::*;
+
+    fn row_of(name: &str) -> &'static FieldMapping {
+        FIELD_MAP.iter().find(|m| m.wrf_name == name).unwrap_or_else(|| panic!("{name} is not mapped"))
+    }
+
+    /// THE BREAKAGE THIS GUARDS: TEMPO's hail words are mm and the WRF rows are m; read as metres a 25 mm stone
+    /// drew as 25 m.  Each hail row states its unit, hex's own carriers come first, and TEMPO's mm words are brought
+    /// to m; HAILCAST stays in mm (HRRR's unit for it), and every hail maximum keeps its peak.
+    #[test]
+    fn hail_rows_state_their_units_and_bring_tempo_mm_to_m() {
+        assert_eq!(row_of("HAILCAST_DIAM_MAX").units, "mm");
+        assert_eq!(row_of("HAILCAST_DIAM_MAX").mpas_name, Some("HAILCAST_DIAM_MAX"));
+        for (name, tempo, own_option) in [("HAIL_MAXK1", "max_hail_diameter_sfc_acc", "hail_maxk1"), ("HAIL_MAX2D", "max_hail_diameter_column_acc", "hail_max2d")] {
+            let row = row_of(name);
+            assert_eq!((row.units, row.mpas_name), ("m", Some(name)), "{name}: hex's own words, in m, first");
+            assert_eq!(alternate_carriers(name), &[(tempo, 0.001_f32), (own_option, 1.0_f32)], "{name}: TEMPO's mm words times 0.001, then the option's m word");
+            for set in ["full", "surface", "mpassit"] {
+                assert!(field_set_allows(set, row), "{name} rides the {set} set");
+            }
+        }
+        for name in PEAK_FIELDS {
+            assert_eq!(remap_class(name), RemapClass::Nearest, "{name} keeps its peak");
+        }
+        assert!(alternate_carriers("T2").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod field_set_target_tests {
+    use super::*;
+
+    /// No field set writes two rows to one WRF name: the frame writer refuses a duplicate variable, so a second row
+    /// for a name stops every conversion of that set whose history carries both carriers.
+    #[test]
+    fn no_field_set_writes_two_rows_to_one_name() {
+        for set in ["full", "surface", "mpassit", RECORD_FIELD_SET] {
+            let mut seen = std::collections::BTreeMap::new();
+            for row in FIELD_MAP.iter().filter(|row| field_set_allows(set, row)) {
+                if let Some(first) = seen.insert(row.wrf_name, row.mpas_name) {
+                    panic!("{set} writes {} twice: from {:?} and {:?}", row.wrf_name, first, row.mpas_name);
+                }
+            }
+        }
+    }
+
+    /// MPASSIT / RRFS UPP: REFD_MAX is the hourly maximum 1 km reflectivity; the column maximum is REFC.
+    #[test]
+    fn the_mpassit_set_takes_refd_max_from_the_1_km_hourly_maximum() {
+        let rows: Vec<_> = FIELD_MAP.iter().filter(|row| field_set_allows("mpassit", row)).collect();
+        let refd: Vec<_> = rows.iter().filter(|row| row.wrf_name == "REFD_MAX").map(|row| row.mpas_name).collect();
+        assert_eq!(refd, vec![Some("refl10cm_1km_max")]);
+        let refc: Vec<_> = rows.iter().filter(|row| row.wrf_name == "REFC").map(|row| row.mpas_name).collect();
+        assert_eq!(refc, vec![Some("refl10cm_max")]);
+        // the other sets keep what they had
+        let full: Vec<_> = FIELD_MAP.iter().filter(|row| field_set_allows("full", row) && row.wrf_name == "REFD_MAX")
+            .map(|row| row.mpas_name).collect();
+        assert_eq!(full, vec![Some("refl10cm_max")]);
+    }
+}
+
+#[cfg(test)]
+mod snowfall_depth_unit_tests {
+    use super::*;
+
+    /// hex 0.7.6 release walk (8 Dec 2026): the RRFS-MPAS RUC `snowfallac` is metres of snow and SNOWFALLAC is mm,
+    /// so the row's own carrier is read times 1000; every other row's own carrier is read as it stands.
+    #[test]
+    fn the_ruc_snowfall_depth_reaches_the_frame_in_mm() {
+        let row = FIELD_MAP.iter().find(|m| m.wrf_name == "SNOWFALLAC").expect("SNOWFALLAC row");
+        assert_eq!(row.units, "mm");
+        assert_eq!(carrier_factor("SNOWFALLAC", row.mpas_name.expect("carrier")), 1000.0);
+        for row in FIELD_MAP.iter().filter(|m| m.wrf_name != "SNOWFALLAC") {
+            if let Some(name) = row.mpas_name {
+                assert_eq!(carrier_factor(row.wrf_name, name), 1.0, "{} from {name}", row.wrf_name);
+            }
+        }
     }
 }

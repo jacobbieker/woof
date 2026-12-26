@@ -43,7 +43,7 @@ def replay(request, out):
                    if (directory/name).is_file()}
         completed = status == 0 and set(outputs) == set(request['expected_outputs'])
         row = dict(exit_status=status, completed=completed, outputs=outputs, argv=argv,
-                   host=os.uname().nodename, cpu_affinity=sorted(os.sched_getaffinity(0)))
+                   host=os.uname().nodename, cpu_affinity=sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))))
         results.append(row)
         (directory / 'MANIFEST.json').write_text(json.dumps(row, indent=2) + '\n')
         if not completed:

@@ -460,7 +460,8 @@ def _run_render(command: Sequence[str], *,
     # render mid-organisation (above); it was never meant to let a render
     # outlive a forecast killed by pid.  No preexec_fn (D-03): Python run
     # in the forked child printed CuPy finalizer tracebacks.
-    process = subprocess.Popen(
+    from woof.io.netcdf_serialization import start_process   # a render thread's, beside the history write
+    process = start_process(
         list(command), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, errors="replace", cwd=str(_stage_cwd()),
         env=environment, **(_own_group_options() if own_group else {}))
@@ -942,11 +943,19 @@ class FirstProducts:
             # 3 km CONUS run (77 to 82 s against 14 s).
             if context and not self._requests_windows():
                 context = []
+            # The run's colour scales are held in the render folder, not
+            # this scratch (woof.colour_scales): the first frame sets them
+            # for every later one; a resumed run's start with the scales the
+            # run held before its checkpoint.
+            from woof.colour_scales import run_hold
+            hold = run_hold(self._plan)
             command = render_command(
-                {**self._plan, "render": scratch}, [frame], context_frames=context)
+                {**self._plan, "render": scratch, "scale_hold": hold}, [frame],
+                context_frames=context)
             if len(subprocess.list2cmdline(command)) > COMMAND_LINE_BUDGET:
                 command = render_command(
-                    {**self._plan, "render": scratch}, [frame], context_frames=context,
+                    {**self._plan, "render": scratch, "scale_hold": hold}, [frame],
+                    context_frames=context,
                     inputs_file=scratch / "restart-render-inputs.json")
             completed = (self._runner(command, own_group=True)
                          if self._own_group else self._runner(command))

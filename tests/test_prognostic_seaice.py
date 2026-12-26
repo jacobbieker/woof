@@ -8,11 +8,10 @@ from woof.ocean.seaice import validate
 def config(**kw):
     d=dict(seaice_prognostic=True, seaice_initial_thickness=1.,
            seaice_new_ice_thickness=.5, seaice_ocean_heat_flux=2., sf_surface_physics=2,
-           # WRF 4.7.1's prescribed-ice settings (1.1.6), at their defaults.
+           # RunConfig defaults that initialize's prescribed() reads (noah_fractional_seaice).
            fractional_seaice=0, seaice_albedo_opt=0, seaice_thickness_opt=0,
-           seaice_snowdepth_opt=0, seaice_albedo_default=.65,
-           seaice_thickness_default=3., seaice_snowdepth_min=.001,
-           seaice_snowdepth_max=1.e10)
+           seaice_snowdepth_opt=0, seaice_albedo_default=.65, seaice_thickness_default=3.,
+           seaice_snowdepth_min=.001, seaice_snowdepth_max=1.e10)
     return SimpleNamespace(**(d|kw))
 
 @pytest.fixture

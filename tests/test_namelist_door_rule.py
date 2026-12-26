@@ -253,24 +253,111 @@ def _with_chem(body: str) -> str:
     return INPUT_TEXT + "&chem\n" + body + "/\n"
 
 
-def test_gocart_simple_maps_and_the_chem_law_names_what_it_lacks(tmp_path):
+def test_gocart_simple_maps_with_the_oxidant_source_its_sulfur_rows_read(tmp_path):
     # chem_opt = 300 is WOOF's gocart_simple set (its set file says so), and
-    # the importer hands it the oxidant source its sulfur rows read.  That set
-    # cannot run on this line -- no species row carries the background OH,
-    # H2O2 and NO3 fields -- so the chem law every config door loads through
-    # refuses it with that breakage, instead of the importer running the
-    # forecast with no chemistry as it did until 2026-10-12.
+    # the importer hands it the oxidant source its sulfur rows read: the
+    # prescribed background OH, H2O2 and NO3 rows (species/gocart_oxidants.json)
+    # fill from it, so the chem law every config door loads through admits it.
     from woof.namelist_chem import _sources_for
     assert "cams-oxidants" in _sources_for("gocart_simple", {"emiss_opt": 0})
     assert "edgar-v81" not in _sources_for("gocart_simple", {"emiss_opt": 0})
     assert "edgar-v81" in _sources_for("gocart_simple", {"emiss_opt": 1})
-    with pytest.raises(ValueError) as caught:
+    text, _ = _import(tmp_path, _with_chem(
+        " chem_opt = 300, 300,\n chem_conv_tr = 0, 0,\n"
+        " aer_ra_feedback = 0, 0,\n dust_opt = 1,\n seas_opt = 1,\n"
+        " gas_drydep_opt = 1, 1,\n aer_drydep_opt = 1, 1,\n"))
+    shared = tomllib.loads(text)["shared"]
+    assert shared["chem_sets"] == "gocart_simple"
+    assert "cams-oxidants" in shared["chem_sources"]
+
+
+def test_gocart_simple_with_emiss_opt_6_maps_onto_the_inventory_rows(tmp_path):
+    # emiss_opt = 6 (gocart_ecptec) is the GOCART_SIMPLE block of
+    # emissions_driver that emission.inventory runs: the door enables each
+    # inventory row's first source (edgar-v81) once, beside the oxidants.
+    from woof.experiment import build_experiment
+    from woof.namelist_chem import _sources_for
+    assert _sources_for("gocart_simple", {"emiss_opt": 6}) == (
+        "edgar-v81", "cams-oxidants")
+    text, report = _import(tmp_path, _with_chem(
+        " chem_opt = 300, 300,\n emiss_opt = 6, 6,\n emiss_inpt_opt = 1, 1,\n"
+        " kemit = 1,\n chem_conv_tr = 0, 0,\n aer_ra_feedback = 0, 0,\n"
+        " dust_opt = 1,\n seas_opt = 1,\n gas_drydep_opt = 1, 1,\n"
+        " aer_drydep_opt = 1, 1,\n"))
+    shared = tomllib.loads(text)["shared"]
+    assert shared["chem_sets"] == "gocart_simple"
+    assert shared["chem_sources"] == "edgar-v81,cams-oxidants"
+    assert "emiss_opt" in {row.key for row in report.fixed}
+    experiment = build_experiment(tomllib.loads(text), source="gocart namelist")
+    assert all(domain.run.chem_sets == "gocart_simple"
+               for domain in experiment.domains)
+
+
+@pytest.mark.parametrize("chem_opt,value,why", [
+    (300, 5, "only 6, emission.inventory"),
+    (300, 3, "only 6, emission.inventory"),
+    (1, 6, "only 3, emission.radm2"),
+    (401, 6, "'dust' does not run"),
+])
+def test_emiss_opt_values_a_set_does_not_run_are_refused(tmp_path, chem_opt,
+                                                         value, why):
+    with pytest.raises(NamelistRefusal) as caught:
         _import(tmp_path, _with_chem(
-            " chem_opt = 300, 300,\n chem_conv_tr = 0, 0,\n"
-            " aer_ra_feedback = 0, 0,\n dust_opt = 1,\n seas_opt = 1,\n"
-            " gas_drydep_opt = 1, 1,\n aer_drydep_opt = 1, 1,\n"))
-    assert "chem.sulfur" in str(caught.value)
-    assert "SO2 would never oxidize" in str(caught.value)
+            f" chem_opt = {chem_opt}, {chem_opt},\n emiss_opt = {value}, {value},\n"
+            " chem_conv_tr = 0, 0,\n dust_opt = 1,\n"))
+    assert why in str(caught.value)
+
+
+def test_hex_emiss_opt_6_enables_what_the_wrf_door_enables():
+    from woof.hex import chem_wrf
+    from woof.namelist_chem import _sources_for
+    assert (chem_wrf.chem_sources("gocart_simple", {"emiss_opt": 6})
+            == _sources_for("gocart_simple", {"emiss_opt": 6}))
+    with pytest.raises(ValueError, match="answers \\[6\\]"):
+        chem_wrf.chem_sources("gocart_simple", {"emiss_opt": 3})
+    with pytest.raises(ValueError, match="answers \\[3\\]"):
+        chem_wrf.chem_sources("radm2", {"emiss_opt": 6})
+
+
+def test_chem_conv_tr_1_under_kain_fritsch_is_refused_as_wrf_refuses_it(tmp_path):
+    # WRF 4.8.1 stops a chem run with chem_conv_tr = 1 and cu_diag = 0
+    # (chemics_init.F:406), which check_a_mundo sets for Kain-Fritsch.
+    from woof.experiment import build_experiment
+    with pytest.raises((ValueError, NamelistRefusal), match="requires cu_diag=1"):
+        text, _ = _import(tmp_path, _with_chem(
+            " chem_opt = 300, 300,\n chem_conv_tr = 1, 1,\n"))
+        build_experiment(tomllib.loads(text), source="ctrans namelist")
+
+
+def test_chem_conv_tr_1_under_grell_devenyi_imports_wrfs_transport(tmp_path):
+    # WRF's defaults chem_conv_tr = conv_tr_wetscav = conv_tr_aqchem = 1 on
+    # GOCART_SIMPLE (AQCHEM reads nothing there) under Grell-Devenyi: the
+    # namelist carries the three switches and the experiment admits
+    # convection.grell.
+    from woof.experiment import build_experiment
+    gd = INPUT_TEXT.replace(" cu_physics = 1, 0,", " cu_physics = 93, 93,")
+    assert gd != INPUT_TEXT
+    text, _ = _import(tmp_path, gd + "&chem\n chem_opt = 300, 300,\n chem_conv_tr = 1, 1,\n"
+                      " conv_tr_wetscav = 1, 1,\n conv_tr_aqchem = 1, 1,\n/\n")
+    shared = tomllib.loads(text)["shared"]
+    assert shared["chem_conv_tr"] == 1 and shared["conv_tr_wetscav"] == 1
+    run = build_experiment(tomllib.loads(text), source="ctrans namelist").domains[0].run
+    assert run.chem_conv_tr == 1 and run.conv_tr_aqchem == 1 and run.cu_physics == 93
+
+
+def test_chem_conv_tr_1_on_radm2sorg_names_aqchem(tmp_path):
+    # conv_tr_aqchem = 1 (WRF's default) runs AQCHEM in the RADM2SORG
+    # updrafts, which is not ported: the chem law names it.
+    from dataclasses import replace
+    from woof.config import ConfigurationRefused, validate_chem_config
+    from woof.experiment import build_experiment
+    text, _ = _import(tmp_path, _with_chem(
+        " chem_opt = 401, 401,\n chem_conv_tr = 0, 0,\n dust_opt = 1,\n"))
+    run = build_experiment(tomllib.loads(text), source="dust").domains[0].run
+    gd = replace(run, chem_sets="radm2sorg", dust_opt=0, cu_physics=93, chem_conv_tr=1)
+    with pytest.raises(ConfigurationRefused, match="AQCHEM"):
+        validate_chem_config(gd)
+    validate_chem_config(replace(gd, conv_tr_aqchem=0))
 
 
 def test_dust_only_maps_onto_woofs_dust_set(tmp_path):
@@ -335,6 +422,53 @@ def test_radm2sorg_refuses_switch_values_it_does_not_run(tmp_path, key, value, w
     with pytest.raises(NamelistRefusal) as caught:
         _import(tmp_path, _with_chem(body))
     assert why in str(caught.value)
+
+
+@pytest.mark.parametrize("chem_opt,chem_set", [(1, "radm2"), (2, "radm2sorg")])
+def test_radm2_packages_carry_the_guenther_biogenics(tmp_path, chem_opt, chem_set):
+    # bio_emiss_opt = 1 (GUNTHER1) and its cadence bioemdt are carried as
+    # written; the chem law admits them with the RADM2 rows.
+    from woof.experiment import build_experiment
+    body = RADM2SORG_CHEM.replace("chem_opt = 2, 2", f"chem_opt = {chem_opt}, {chem_opt}")
+    body = body.replace(" bio_emiss_opt = 0, 0,\n",
+                        " bio_emiss_opt = 1, 1,\n bioemdt = 30., 30.,\n ne_area = 41,\n")
+    if chem_opt == 1:
+        body = body.replace(" aer_drydep_opt = 1, 1,\n", "")
+    text, _ = _import(tmp_path, _with_chem(body))
+    shared = tomllib.loads(text)["shared"]
+    assert shared["chem_sets"] == chem_set
+    assert shared["bio_emiss_opt"] == 1 and shared["bioemdt"] == 30.0
+    experiment = build_experiment(tomllib.loads(text), source="radm2 biogenic namelist")
+    assert all(domain.run.bio_emiss_opt == 1 and domain.run.bioemdt == 30.0
+               for domain in experiment.domains)
+
+
+@pytest.mark.parametrize("edit,why", [
+    ((" bio_emiss_opt = 0, 0,\n", " bio_emiss_opt = 3, 3,\n"), "MEGAN"),
+    ((" bio_emiss_opt = 0, 0,\n", " bio_emiss_opt = 2, 2,\n"), "BEIS"),
+    ((" emiss_inpt_opt = 1, 1,\n", " emiss_inpt_opt = 3, 3,\n bio_emiss_opt = 1,\n"),
+     "emiss_inpt_opt"),
+])
+def test_biogenic_values_woof_does_not_run_are_refused(tmp_path, edit, why):
+    from woof.config import ConfigurationRefused
+    from woof.experiment import build_experiment
+    body = RADM2SORG_CHEM.replace(*edit)
+    if "emiss_inpt_opt = 3" in body:
+        body = body.replace(" bio_emiss_opt = 0, 0,\n", "")
+    with pytest.raises((NamelistRefusal, ConfigurationRefused)) as caught:
+        text, _ = _import(tmp_path, _with_chem(body))
+        build_experiment(tomllib.loads(text), source="refused")
+    assert why in str(caught.value)
+
+
+def test_gocart_refuses_the_guenther_biogenics(tmp_path):
+    from woof.config import ConfigurationRefused
+    from woof.experiment import build_experiment
+    with pytest.raises(ConfigurationRefused, match="emission.biogenic"):
+        text, _ = _import(tmp_path, _with_chem(
+            " chem_opt = 300, 300,\n chem_conv_tr = 0, 0,\n dust_opt = 1,\n"
+            " seas_opt = 1,\n bio_emiss_opt = 1,\n"))
+        build_experiment(tomllib.loads(text), source="gocart biogenic")
 
 
 def test_radm2_set_keeps_gocart_and_cams_namelists_unchanged():

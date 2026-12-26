@@ -81,7 +81,6 @@ def test_fixture_covers_the_branches(precision):
 
 @pytest.mark.parametrize("overrides, knob", [
     ({"config_time_integrator": "RK4"}, "config_time_integrator"),
-    ({"config_use_freq_filtered_thickness": True}, "config_use_freq_filtered_thickness"),
     # CVMix is real(8) throughout: refused at RKIND 4 (it runs at 8, test_mpas_ocean_split_step_cvmix_parity.py)
     ({"config_use_cvmix": True}, "config_use_cvmix"),
     ({"config_use_cvmix": True, "config_use_cvmix_kpp": True, "config_cvmix_kpp_EkmanOBL": True},
@@ -94,6 +93,7 @@ def test_what_the_step_does_not_carry_is_refused_by_name(overrides, knob):
     ss.check_config(case["config"], "r4", mesh)
     ss.check_config(dict(case["config"], config_land_ice_flux_mode="coupled"), "r4", mesh)  # ported (land_ice_v842)
     ss.check_config(dict(case["config"], config_use_standardGM=True), "r4", mesh)  # ported (gm_v842)
+    ss.check_config(dict(case["config"], config_use_freq_filtered_thickness=True), "r4", mesh)  # ported (z-tilde)
     with pytest.raises(ConfigurationRefusal, match=knob):
         ss.check_config(dict(case["config"], **overrides), "r4", mesh)
     # nested halo extents run (tests/test_mpas_ocean_forward_parity.py holds them)
@@ -111,13 +111,19 @@ def test_cvmix_runs_in_the_step_at_rkind_8_with_its_own_refusals():
         ss.check_config(dict(config, config_cvmix_kpp_EkmanOBL=True), "r8", mesh)
 
 
-def test_the_sphere_at_rkind_8_needs_the_glibc_opt_in(monkeypatch):
+def test_the_sphere_at_rkind_8_exact_mode_needs_the_glibc_opt_in(monkeypatch):
     from woof.hex.mpas_ocean import split_step_v842 as ss
     case = next(c for c in oo.cases("r8") if c["config"]["mesh:on_a_sphere"])
     monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "0")
-    with pytest.raises(ConfigurationRefusal, match="on_a_sphere"):
-        ss.check_config(case["config"], "r8", case["pools"]["mesh"])
-    ss.check_config(case["config"], "r4", case["pools"]["mesh"])
+    exact = {**case["config"], "config_physics_mode": "exact"}
+    with pytest.raises(ConfigurationRefusal, match="WOOF_GLIBC239_LIBM64=1") as refusal:
+        ss.check_config(exact, "r8", case["pools"]["mesh"])
+    assert refusal.value.knob == "config_physics_mode" and "word-exact" in str(refusal.value)
+    # corrected mode runs it without the opt-in, on the correctly rounded cos and sin
+    ss.check_config({**case["config"], "config_physics_mode": "correct"}, "r8", case["pools"]["mesh"])
+    ss.check_config(exact, "r4", case["pools"]["mesh"])
+    source = ss.module_source("r8")   # the correctly rounded cos/sin are prepended, the opt-in's header is not
+    assert "wcr_sin(double" in source and "#define WOOF_GLIBC239_TRIG64" not in source
 
 
 @requires_gpu

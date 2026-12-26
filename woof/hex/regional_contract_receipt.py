@@ -21,8 +21,8 @@ This module closes the first gap locally and labels the second:
 * :func:`regional_preflight` measures the class key off the grid/static/init
   files exactly as the regional forecast opener does at run time and runs
   :func:`~woof.hex.cuda_backend.regional_admission.require_regional_anchor`,
-  so ``woof hex forecast --preflight`` reports the regional verdict before
-  the dycore starts.
+  so ``woof hex forecast --preflight`` reports the regional answer before
+  the dycore starts (a warning there: the forecast runs on).
 
 Everything here is orchestration: the only arithmetic is a min, a max and a
 digest over arrays the file already holds.

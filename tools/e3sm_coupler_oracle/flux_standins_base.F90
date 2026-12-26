@@ -5,9 +5,8 @@
 ! None of them does arithmetic.  shr_sys_abort stops the oracle (status 7)
 ! with its message; the logs are the standard error; seq_flds_mod holds the
 ! four coupling switches the flux reads (set by the driver), and
-! seq_infodata_mod the infodata fields; shr_orb_mod names the orbital
-! routines seq_flux_mct's use statement imports and the albedo (not cut)
-! calls.
+! seq_infodata_mod the infodata fields. shr_orb_mod (the albedo's orbital
+! branch) is E3SM's own, compiled verbatim over these and shr_log_mod.
 
 module shr_sys_mod
   implicit none
@@ -116,33 +115,3 @@ contains
     if (present(flux_max_iteration)) flux_max_iteration = infodata % flux_max_iteration
   end subroutine seq_infodata_GetData
 end module seq_infodata_mod
-
-! named by seq_flux_mct's use statement; only the ocean albedo's orbital
-! branch (nextsw_cday >= -0.5 without flux_albav) calls them, which the
-! oracle never runs: each stops
-module shr_orb_mod
-  use shr_kind_mod, only: r8 => SHR_KIND_R8
-  implicit none
-  private
-  public :: shr_orb_params, shr_orb_cosz, shr_orb_decl
-contains
-  subroutine shr_orb_params()
-    error stop 9
-  end subroutine shr_orb_params
-
-  real(r8) pure function shr_orb_cosz(jday, lat, lon, declin, dt_avg, uniform_angle)
-    real(r8), intent(in) :: jday, lat, lon, declin
-    real(r8), optional, intent(in) :: dt_avg
-    logical, optional, intent(in) :: uniform_angle
-    shr_orb_cosz = 0.0_r8
-    error stop 9
-  end function shr_orb_cosz
-
-  subroutine shr_orb_decl(calday, eccen, mvelpp, lambm0, obliqr, delta, eccf)
-    real(r8), intent(in) :: calday, eccen, mvelpp, lambm0, obliqr
-    real(r8), intent(out) :: delta, eccf
-    delta = 0.0_r8
-    eccf = 0.0_r8
-    error stop 9
-  end subroutine shr_orb_decl
-end module shr_orb_mod

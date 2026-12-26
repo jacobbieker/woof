@@ -2,6 +2,7 @@
 import os
 import re
 from pathlib import Path
+import shutil
 import struct
 import tempfile
 import time
@@ -22,22 +23,15 @@ def placement():
 
 
 class RustAbiTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        # TSLIST_TEST_SCRATCH keeps the files for inspection; otherwise a
-        # temporary directory removed after the class.
-        cls._scratch = None
-        if not os.environ.get("TSLIST_TEST_SCRATCH"):
-            cls._scratch = tempfile.TemporaryDirectory(prefix="tslist-abi-")
-
-    @classmethod
-    def tearDownClass(cls):
-        if cls._scratch is not None:
-            cls._scratch.cleanup()
-
     def directory(self, name):
-        root = (self._scratch.name if self._scratch is not None
-                else os.environ["TSLIST_TEST_SCRATCH"])
+        # TSLIST_TEST_SCRATCH still chooses where the files go (an oracle
+        # build points it at its own scratch); without it each test gets a
+        # directory of its own under the system temporary folder, removed
+        # afterwards, so a plain pytest run exercises the ABI too.
+        root = os.environ.get("TSLIST_TEST_SCRATCH")
+        if root is None:
+            root = tempfile.mkdtemp(prefix="tslist-abi-")
+            self.addCleanup(shutil.rmtree, root, True)
         path = Path(root) / f"{name}-{time.time_ns()}"
         path.mkdir(parents=True)
         return path
@@ -174,9 +168,11 @@ class NativeGoAdmissionTest(unittest.TestCase):
             with self.subTest(flags=flags):
                 args = parser.parse_args(["--wrfinput", "/absent/native-input", *flags])
                 # Admission must fail before trying to read that directory,
-                # naming the flag it would otherwise drop.
+                # and the refusal names the option it would have dropped
+                # (woof.wrfinput_go.validate_controls).
                 with self.assertRaisesRegex(
-                        GoRefusal, "WRF inputs do not consume " + re.escape(flags[0])):
+                        GoRefusal, "WRF inputs do not consume " + flags[0] + "; "
+                        "launching would ignore the requested setting"):
                     _go_wrfinput(args)
 
 

@@ -27,11 +27,46 @@ typedef int f64_i32;
 #define F64_FN static inline
 // The operations themselves are called, not inlined: inlined at every use
 // they make large fp64 units (CLM lake) take tens of minutes to compile.
-#define F64_OP static __attribute__((noinline))
+// Each operation's body (F64_OP, name_body) is inlined into one out-of-line
+// copy (name_call), and `name` is the entry that calls it.  An operand the
+// compiler knows to be a constant is passed through memory (F64_K,
+// f64_opaque): Apple's Metal compiler miscompiles an out-of-line call whose
+// operands are all constants -- a later use of one of those constants in
+// the caller reads the call's result instead (`a = 2.0 * 9.81; ... 9.81 /
+// dn` divided 19.62, in woof.ad's smag2d wrf_smag_hd_w_bwd_stage1_pretau;
+// `exp(2.0); ... 2.0 / dn` the same).  The constants may be the caller's
+// literals, ones the compiler propagated into an out-of-line function, or
+// ones it folds only after __builtin_constant_p is decided (`(double)(1 <<
+// 20) * 9.81`), hence every constant operand and not only all-constant
+// calls.  Through memory an operand is a variable one, which compiles right.
+// tests/test_metal_f64_constant_operands.py.
+#define F64_OP static inline __attribute__((always_inline))
 static inline int f64_clz64(f64_u64 x) { return int(metal::clz(x)); }
 static inline f64_u64 f64_mulhi(f64_u64 a, f64_u64 b) { return metal::mulhi(a, b); }
 static inline float f64_bits_to_f32(f64_u32 u) { return as_type<float>(u); }
 static inline f64_u32 f64_f32_to_bits(float f) { return as_type<f64_u32>(f); }
+static inline __attribute__((always_inline)) f64_u64 f64_opaque(f64_u64 x) {
+  volatile f64_u64 t = x;
+  return t;
+}
+#define F64_K(x) (__builtin_constant_p(x) ? f64_opaque(x) : (x))
+#define F64_ENTRY1(name)                                                                     \
+  static __attribute__((noinline)) f64_u64 name##_call(f64_u64 a) { return name##_body(a); } \
+  static inline __attribute__((always_inline)) f64_u64 name(f64_u64 a) { return name##_call(F64_K(a)); }
+#define F64_ENTRY2(name)                                                                     \
+  static __attribute__((noinline)) f64_u64 name##_call(f64_u64 a, f64_u64 b) {               \
+    return name##_body(a, b);                                                                \
+  }                                                                                          \
+  static inline __attribute__((always_inline)) f64_u64 name(f64_u64 a, f64_u64 b) {         \
+    return name##_call(F64_K(a), F64_K(b));                                                  \
+  }
+#define F64_ENTRY3(name)                                                                     \
+  static __attribute__((noinline)) f64_u64 name##_call(f64_u64 a, f64_u64 b, f64_u64 c) {    \
+    return name##_body(a, b, c);                                                             \
+  }                                                                                          \
+  static inline __attribute__((always_inline)) f64_u64 name(f64_u64 a, f64_u64 b, f64_u64 c) { \
+    return name##_call(F64_K(a), F64_K(b), F64_K(c));                                        \
+  }
 #else
 #include <cstdint>
 #include <cstring>
@@ -41,6 +76,10 @@ typedef uint32_t f64_u32;
 typedef int32_t f64_i32;
 #define F64_FN static inline
 #define F64_OP static inline
+#define F64_ENTRY1(name) static inline f64_u64 name(f64_u64 a) { return name##_body(a); }
+#define F64_ENTRY2(name) static inline f64_u64 name(f64_u64 a, f64_u64 b) { return name##_body(a, b); }
+#define F64_ENTRY3(name) \
+  static inline f64_u64 name(f64_u64 a, f64_u64 b, f64_u64 c) { return name##_body(a, b, c); }
 static inline int f64_clz64(f64_u64 x) { return x ? __builtin_clzll(x) : 64; }
 static inline f64_u64 f64_mulhi(f64_u64 a, f64_u64 b) {
   return (f64_u64)(((unsigned __int128)a * b) >> 64);
@@ -136,7 +175,7 @@ F64_FN f64_i32 f64_norm_subnormal_shift(f64_u64 frac) { return f64_clz64(frac) -
 
 // ------------------------------------------------------------ arithmetic
 
-F64_OP f64_u64 f64_add_mags(f64_u64 a, f64_u64 b, f64_u64 sign) {
+F64_OP f64_u64 f64_add_mags_body(f64_u64 a, f64_u64 b, f64_u64 sign) {
   f64_i32 ea = F64_EXP(a), eb = F64_EXP(b);
   f64_u64 ma = F64_FRAC(a), mb = F64_FRAC(b);
   f64_i32 diff = ea - eb, ez;
@@ -164,8 +203,9 @@ F64_OP f64_u64 f64_add_mags(f64_u64 a, f64_u64 b, f64_u64 sign) {
   }
   return f64_round_pack(sign, ez, mz);
 }
+F64_ENTRY3(f64_add_mags)
 
-F64_OP f64_u64 f64_sub_mags(f64_u64 a, f64_u64 b, f64_u64 sign) {
+F64_OP f64_u64 f64_sub_mags_body(f64_u64 a, f64_u64 b, f64_u64 sign) {
   f64_i32 ea = F64_EXP(a), eb = F64_EXP(b);
   f64_u64 ma = F64_FRAC(a), mb = F64_FRAC(b);
   f64_i32 diff = ea - eb;
@@ -199,6 +239,7 @@ F64_OP f64_u64 f64_sub_mags(f64_u64 a, f64_u64 b, f64_u64 sign) {
   }
   return f64_norm_round_pack(sign, ez - 1, mz);
 }
+F64_ENTRY3(f64_sub_mags)
 
 F64_FN f64_u64 f64_add(f64_u64 a, f64_u64 b) {
   return F64_SIGN(a) == F64_SIGN(b) ? f64_add_mags(a, b, F64_SIGN(a)) : f64_sub_mags(a, b, F64_SIGN(a));
@@ -207,7 +248,7 @@ F64_FN f64_u64 f64_sub(f64_u64 a, f64_u64 b) {
   return F64_SIGN(a) == F64_SIGN(b) ? f64_sub_mags(a, b, F64_SIGN(a)) : f64_add_mags(a, b, F64_SIGN(a));
 }
 
-F64_OP f64_u64 f64_mul(f64_u64 a, f64_u64 b) {
+F64_OP f64_u64 f64_mul_body(f64_u64 a, f64_u64 b) {
   f64_u64 sign = F64_SIGN(a) ^ F64_SIGN(b);
   f64_i32 ea = F64_EXP(a), eb = F64_EXP(b);
   f64_u64 ma = F64_FRAC(a), mb = F64_FRAC(b);
@@ -235,8 +276,9 @@ F64_OP f64_u64 f64_mul(f64_u64 a, f64_u64 b) {
   if (mz < 0x4000000000000000UL) { --ez; mz <<= 1; }
   return f64_round_pack(sign, ez, mz);
 }
+F64_ENTRY2(f64_mul)
 
-F64_OP f64_u64 f64_div(f64_u64 a, f64_u64 b) {
+F64_OP f64_u64 f64_div_body(f64_u64 a, f64_u64 b) {
   f64_u64 sign = F64_SIGN(a) ^ F64_SIGN(b);
   f64_i32 ea = F64_EXP(a), eb = F64_EXP(b);
   f64_u64 ma = F64_FRAC(a), mb = F64_FRAC(b);
@@ -267,8 +309,9 @@ F64_OP f64_u64 f64_div(f64_u64 a, f64_u64 b) {
   }
   return f64_round_pack(sign, ez, q | (f64_u64)(rem != 0));
 }
+F64_ENTRY2(f64_div)
 
-F64_OP f64_u64 f64_sqrt(f64_u64 a) {
+F64_OP f64_u64 f64_sqrt_body(f64_u64 a) {
   f64_u64 sign = F64_SIGN(a);
   f64_i32 ea = F64_EXP(a);
   f64_u64 ma = F64_FRAC(a);
@@ -300,9 +343,10 @@ F64_OP f64_u64 f64_sqrt(f64_u64 a) {
   f64_i32 ez = (e >> 1) + 0x3FE;
   return f64_round_pack(0, ez, r | (f64_u64)((rem.hi | rem.lo) != 0));
 }
+F64_ENTRY1(f64_sqrt)
 
 // Fused multiply-add, one rounding.
-F64_OP f64_u64 f64_fma(f64_u64 a, f64_u64 b, f64_u64 c) {
+F64_OP f64_u64 f64_fma_body(f64_u64 a, f64_u64 b, f64_u64 c) {
   f64_u64 sp = F64_SIGN(a) ^ F64_SIGN(b), sc = F64_SIGN(c);
   f64_i32 ea = F64_EXP(a), eb = F64_EXP(b), ec = F64_EXP(c);
   f64_u64 ma = F64_FRAC(a), mb = F64_FRAC(b), mc = F64_FRAC(c);
@@ -360,6 +404,7 @@ F64_OP f64_u64 f64_fma(f64_u64 a, f64_u64 b, f64_u64 c) {
   else sig = r.lo << (62 - msb);
   return f64_round_pack(sign, E + msb + 0x3FF - 1, sig);
 }
+F64_ENTRY3(f64_fma)
 
 // ------------------------------------------------------------ conversions
 

@@ -102,7 +102,9 @@ def test_gas_reference_kernel_retains_base_source():
     end = source.index('// END rrtmgp_gas_optics_reference', begin)
     frozen = source[begin:end].replace("rrtmgp_gas_optics_reference(",
                                       "rrtmgp_gas_optics(")
-    assert hashlib.sha256(frozen.encode()).hexdigest() == "aa1a307eb1c730e3bcb8a959285733268897c500c3bcba3c58eff0884fde3830"
+    # RE-PINNED for 3.0.8 (04): rrtmgp_gas.cu reference-kernel region moved by the differentiation-tool
+    # hooks; forward output identity: OPT-IN-FOLDS-2026-11-25/FOLD-kernels-two-arch.md. Was aa1a307e.
+    assert hashlib.sha256(frozen.encode()).hexdigest() == "04030c7ab826466f7bcf09a529f541bb8c10f7ae57018687b13b4ac25409fcfc"
 
 
 def test_profile_concatenation_matches_retained_expressions():
@@ -186,8 +188,8 @@ def test_seeded_radiation_gas_arrays_match_frozen_base(monkeypatch):
     original = kernels.get_kernel
     reference = original("rrtmgp_gas", "rrtmgp_gas_optics_reference")
     checked = []
-    def lookup(module, entry):
-        fun = original(module, entry)
+    def lookup(module, entry, *shape):
+        fun = original(module, entry, *shape)
         if entry != "rrtmgp_gas_optics": return fun
         def launch(grid, block, args, **kw):
             fun(grid, block, args, **kw)

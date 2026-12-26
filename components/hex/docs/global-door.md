@@ -33,23 +33,42 @@ cached grid and static.
 
 ## Rows
 
-| row | mesh | cells | physics |
-|---|---|---|---|
-| `global-120km` | x1.40962 | 40,962 | MPAS (default): convection_permitting |
-| `global-60km` | x1.163842 | 163,842 | MPAS: convection_permitting |
-| `global-30km` | x1.655362 | 655,362 | MPAS: convection_permitting |
-| `global-15km` | x1.2621442 | 2,621,442 | MPAS: convection_permitting |
-| `global-*-morrison` | as above | | the Morrison suite: Morrison, Grell-Freitas, YSU, revised MM5, Noah, RRTMGP |
+| row | mesh | cells | physics of a plain run | `--physics-row mpas` |
+|---|---|---|---|---|
+| `global-120km` | x1.40962 | 40,962 | `gfs_v17` | MPAS: convection_permitting |
+| `global-60km` | x1.163842 | 163,842 | `gfs_v17` | MPAS: convection_permitting |
+| `global-30km` | x1.655362 | 655,362 | `gfs_v17` | MPAS: convection_permitting |
+| `global-15km` | x1.2621442 | 2,621,442 | `gfs_v17` | MPAS: convection_permitting |
+| `global-10km` | x1.5898242 | 5,898,242 | `gfs_v17` | MPAS: convection_permitting |
+| `global-*-morrison` (120, 60, 30, 15 and 10 km) | as above | | the Morrison suite: Morrison, Grell-Freitas, YSU, revised MM5, Noah, RRTMGP | |
+| `global-120km-high-top` | x1.40962 | 40,962 | 80 layers to 50 km (about 1 hPa); `woof hex global` runs it with `gfs_v17` and RRTMG radiation, `woof hex s2s` with ArWen physics (docs/s2s-high-top.md) | |
 
-The `mpas` arm is the hex default (0.4.6): MPAS-A's own suite for the mesh, from
-`src/hexcore/data/profiles/physics-default.v1.json`, at the forecast door's own
-step for that suite. `--physics-row arwen` runs ArWen physics (the arm every
-row ran before 0.4.6, with its long-step cap).
+Since 0.7.5 a plain run (no suite, namelist or physics option and no `--physics-row`, on a row whose physics names
+no overrides) from a source with a `gfs_v17` start, `gfs` (the default source) among them, runs GFS v17 physics
+(`gfs_v17`, docs/gfs-v17.md) with its binary64 column state; its first line names the suite and the way back.
+`GPUWM_FWD_SPEED=1` (experimental) runs it in binary32, faster and with less card memory. `--physics-row mpas` runs
+the row's `mpas` arm, MPAS-A's own suite for the mesh from `woof/hex/data/profiles/physics-default.v1.json` (the
+default before `gfs_v17`), at the forecast door's own step for that suite. `--physics-row arwen` runs WOOF-ArWen
+physics (the arm every row ran before 0.4.6, with its long-step cap). `woof hex global --list` prints each row's
+arm (`physics=mpas` for the plain rows), not the `gfs_v17` default a plain run takes.
+
+A suite whose init has its own producer (`hrrrv5`, `rrfs_*`: RUC on nine soil levels and the suite's own static),
+named with `--forecast-arg=--physics-suite=SUITE`, is named to the init too, with `--geog` when given (with none,
+init-source stages the geography it reads); its start is written to `init/SUITE/`, beside the row's own.
+
+On the `mpas` arm the history's `q2` and `qsfc` can be negative over high snow
+and sea ice, as in native MPAS-A v8.4.2, whose Noah land surface writes `qsfc`
+and whose surface diagnostics write `q2` with no floor. Correct and exact modes
+give the same cells (120 km globe, hours 1 and 2: `q2` below 0 in 40 to 58 of
+40,962 cells, minimum -5.7e-4 kg/kg; `qsfc` in 312 to 423, minimum -1.5e-3).
 
 `--physics-row` swaps the physics arm of any row. A new resolution, mesh or
 physics arm is a row in the table, not a code path.
 
 ## Step
+
+This section is about the MPAS and WOOF-ArWen arms (`--physics-row`); the `gfs_v17` default's settings are in
+docs/gfs-v17.md.
 
 A row runs at the mesh's own step (MPAS's 6 s per km, rounded down to divide
 the 30 min radiation interval: 600 s at 120 km, 360 s at 60 km, 180 s at
@@ -81,6 +100,17 @@ WOOF-ArWen column steps TEMPO once over the whole model step where MPAS-A
 sub-steps its microphysics. The cap goes when the engine names the fix
 (`max_dt_retired_by_engine`). MPAS-A's own suites run TEMPO on the MPAS
 route and are not capped.
+
+A history interval (`--history-every-minutes`) must be a whole number of the
+step the forecast door will run. The global door reads that step from the
+flags it hands the forecast door (`woof.hex.global_door.forecast_door_step`):
+the suite's radiation interval (`gfs_v17`: 720 s at 120 km, 360 s at 60 km,
+90 s at 15 km), the YSU and Grell-Freitas caps, TEMPO's 150 s cap on an
+WOOF-route suite (`tempo_edmf`, `rrfs_v2_tempo_candidate`, or
+`--physics config_microp_scheme=mp_tempo`), and an explicit `--dt`. An
+interval that is not a whole number of steps is refused before any stage,
+naming the step; the plan's `step` records it, with `forecast_door` saying
+which cap set it when it differs from the global door's own.
 
 Why: at long steps YSU puts single layers at the boundary-layer top that are
 5 to 25 K hotter than the layers above and below. On the 120 km globe over
@@ -132,6 +162,17 @@ workspace to offer.
 
 ## Measured
 
+The plain `global-120km` command runs `gfs_v17` in binary64: one forecast hour held 19,169 MiB at its peak on one
+card, a 32 GB card class (README, five-minute quickstart). On a 16 GB RTX 5070 Ti (8 Dec 2026) the door refuses it
+before the forecast (it needs 20,002.4 MiB free; the card had 15,610.5). That card takes `GPUWM_FWD_SPEED=1` or
+`WOOF_GFS_V17_FP32_POOL=1` (the binary32 state; the door asks 13,120.8 MiB free, 13,112 from gpuwm 3.0.18, and a
+6 h `GPUWM_FWD_SPEED=1` run reached 11,872 MiB on the card), or `--physics-row mpas`, which runs the MPAS suite
+measured below. On that host (31 GB of memory) the 6 h binary32 run was stopped twice by the host's out-of-memory
+killer; a 24 h binary32 run with the coupled ocean completed there.
+
+The figures below were measured on 0.4 to 0.6 builds, when the bare command ran MPAS `convection_permitting` (now
+`--physics-row mpas`).
+
 `global-120km`, GFS 2026-10-11 12Z, 24 h, one RTX 5070 Ti (16 GB): mesh 2 s,
 static 59 s, init 92 s, forecast 263 s door time (144 steps of 600 s), products
 24 s, export 5 s; 7.5 minutes for the whole command. The door's predicted peak
@@ -168,6 +209,23 @@ on the window, filed as `<out>/<view>/<valid-day>/`, through the same
 `export-receipt.json`. `--remap product` (default) interpolates the state
 linearly and remaps accumulations conservatively.
 
+Several windows can share one `--out`, one command each, for example the
+parents of two WOOF-ArWen domains:
+
+```
+woof hex export RUN/forecast --out RUN/export --window region-latlon:46.5,-121.25,2900,2600 --view west
+woof hex export RUN/forecast --out RUN/export --window region-latlon:43.3,-83.25,2900,2500 --view east
+```
+
+The first window keeps the names a single export has: `export-receipt.json`
+and the column store `columns/`. Every other view's are named for it:
+`export-receipt.east.json` and `columns.east/`. Each receipt's `window`,
+`view` and `columns.out` name its own window, folder and store. A window given
+no `--view` whose default folder (`region`, `global`) another window already
+holds is filed under that name with `-w2` added (then `-w3` ...). A `--view`
+named for a folder that holds another window's frames is refused unless
+`--overwrite` replaces them.
+
 On a variable-resolution mesh (a zoom globe), `--window global` writes each
 region at the detail the model has there, the way WRF writes a parent and its
 nests: `wrfout_d01` is the whole sphere at the outer mesh's spacing (0.75
@@ -189,6 +247,20 @@ of converting them again. The zoom-globe door (`mesh-plan --run`) starts that
 follower itself when `WOOF_HEX_EXPORT_LIVE` holds the export's flags as a JSON
 list, e.g. `["--out", "RUN/export", "--window", "global", "--field-set", "surface"]`.
 
+## An ensemble's own maps
+
+`woof hex global --members SPEC` draws each member's maps. The maps of the ensemble (mean, spread, chance, postage
+stamps and the rest) are a second command, `woof hex products --ensemble RUN`, or one flag on the first:
+
+    woof hex global --row global-60km --source gefs --cycle 2026-12-15T12 --hours 6 --members 1-5 \
+        --ensemble-percentiles --work-dir RUN
+
+`--ensemble-percentiles` (experimental, off by default) draws the ensemble maps after the members' own stages, into
+`RUN/ensemble-products`, with the 10th, 25th, 50th, 75th and 90th percentiles of precipitation, 10 m wind and gust. The
+percentiles need gpuwm 3.0.16 and at least five members; if either is missing the command says so before a member runs
+and draws the other maps. If the maps step fails, the members' forecasts and maps stay, the last line says why, and the
+exit code is the step's. `--stage products` draws them again from finished forecasts.
+
 ## Every cycle: `--cycle latest` and `woof hex global-cycle`
 
 `--cycle latest` picks the init source's newest cycle that is due, from the
@@ -203,8 +275,9 @@ A newer cycle that posted early is taken. The plan records the choice under
     woof hex global-cycle --row global-60km --store STORE            # the latest cycle, once (cron)
     woof hex global-cycle --row global-60km --store STORE --forever  # each cycle as it posts
 
-The driver runs `woof hex global` for each cycle in its own process, into
-the parent store:
+The driver runs `woof hex global` for each cycle in its own process, with the
+flags it was given, into the parent store. `--work-dir`, `--lead-hours`,
+`--from-last-hour` and `--staged` belong to one run and are refused:
 
 | Path | What |
 |---|---|

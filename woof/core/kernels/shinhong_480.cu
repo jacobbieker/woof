@@ -23,7 +23,11 @@
 //   * optional kinetic-energy dissipation heating
 //     (shinhong_ke_dissipation, default .false.) (:1529-1543);
 //   * the scale-aware length is dx2d (= dx, module_physics_init.F
-//     compute_2d_dx_area), not sqrt(dx*dy);
+//     compute_2d_dx_area), not sqrt(dx*dy).  The scheme takes it per
+//     column (dxmeter(its:ite), :222); compiled with SHINHONG_CELL_DX the
+//     kernel reads it per column too (dx_column[col], one value per cell
+//     on a hex mesh), otherwise one dx for every column as WRF's driver
+//     fills it;
 //   * the surface drag splits by the bulk Richardson number,
 //     ad(1) = 1 + tau0*hvalue + ctopo*tau0*(1-hvalue) (:1424-1428), and the
 //     sea-surface current enters the first-level wind (:1430-1431);
@@ -50,6 +54,33 @@
 #define SH8_NONLOCAL 1
 #define SH8_SCU 2
 #define SH8_DISSIP 4
+#ifdef SHINHONG_CELL_DX
+#define SH8_DX_PARAM const real *__restrict__ dx_column
+#define SH8_DX_ARG dx_column
+#define SH8_DXMETER(col) (dx_column[(col)])
+#else
+#define SH8_DX_PARAM real dx
+#define SH8_DX_ARG dx
+#define SH8_DXMETER(col) (dx)
+#endif
+// shinhong_version = "wrf_481": WRF v4.8.1 bl_shinhong.F90 (MMM physics
+// 20261118, sha256 see woof/core/shinhong_generations.py).  4.8.1 revises
+// the stratocumulus-top search and its velocity scales (S.-Y. Hong,
+// 08-15-2026) and touches the shared path too; each change is spelled
+// below where it lands under `g481`:
+//   * thlix = thx - xlv*qc/cp - 2.834e6*qi/cp (the condensate terms are no
+//     longer divided by pi), thlvx = thlix*tvcon, thermalli = thlvx(1);
+//   * the scu search runs twice, after the thermal-excess search (on
+//     thlvx, scaled by thlvx(1)) and after the stable-layer search (scaled
+//     by thlix(1)), as a continuation of the bulk-Richardson search, and no
+//     longer sets pblflg;
+//   * csfac's wstar test is abs(wstar) > qmin (1e-15);
+//   * the pu/pq scaling of hgamu/hgamv/hgamq moves after the entrainment
+//     block, so it scales the scu-recomputed gammas too;
+//   * entfrac = cent*fent*min(1 + 5*ust3/max(wstar3,qmin), 2);
+//   * with the counter-gradient flux (shinhong_nonlocal_flux = .false.)
+//     mf(k) = hvalue*xkzh(k) feeds the TKE production.
+#define SH8_WRF481 8
 
 // MAX/MIN as the referee's gfortran 13 -O2 code evaluates them, measured in
 // the referee container on NaN and signed-zero operands.  Against a
@@ -64,6 +95,10 @@ __device__ __forceinline__ real sh8_maxc(real x, real c) {
 }
 __device__ __forceinline__ real sh8_minc(real x, real c) {
     return (c < x) ? c : x;
+}
+// MIN(x,c) where the referee's code returns c for a NaN x (minss c, x).
+__device__ __forceinline__ real sh8_minn(real x, real c) {
+    return (x < c) ? x : c;
 }
 __device__ __forceinline__ real sh8_max(real a, real b) { return a > b ? a : b; }
 __device__ __forceinline__ real sh8_min(real a, real b) { return a < b ? a : b; }
@@ -137,7 +172,7 @@ void shinhong480_column_body(
         real *dqi, real *exch_h, real *exch_m, real *tke_out, real *el,
         real *hpbl_out, int *kpbl_out, real *wstar_out,
         real *delta_out, real *u10_out, real *v10_out,
-        real dt, real dx, int flags,
+        real dt, SH8_DX_PARAM, int flags,
         int nz, int ny, int nx, real *ws, int wskp, int col0,
         const real *ctopo, const real *ctopo2) {
     int col = col0 + blockDim.x * blockIdx.x + threadIdx.x;
@@ -149,6 +184,7 @@ void shinhong480_column_body(
     const bool if_nonlocal = (flags & SH8_NONLOCAL) != 0;
     const bool if_scu = (flags & SH8_SCU) != 0;
     const bool if_dissip = (flags & SH8_DISSIP) != 0;
+    const bool g481 = (flags & SH8_WRF481) != 0;
 
     // Parameters (:79-130).
     const real xkzminm = 0.1f, xkzminh = 0.01f, xkzmax = 1000.0f;
@@ -226,8 +262,12 @@ void shinhong480_column_body(
 
     // thx, thlix, qci (:360-368); thvx (:369-374).  thlix (scu only) is
     // formed where it is read, from the same words.
-#define SH8_THLIX(k) __fdiv_rn(SH_TX(k) - XLV * SH_QCX(k) / CP \
-                               - 2.834e6f * SH_QIX(k) / CP, SH_PI2DX(k))
+#define SH8_THLIX480(k) __fdiv_rn(SH_TX(k) - XLV * SH_QCX(k) / CP \
+                                  - 2.834e6f * SH_QIX(k) / CP, SH_PI2DX(k))
+#define SH8_THLIX481(k) (SH_THX(k) - XLV * SH_QCX(k) / CP \
+                         - 2.834e6f * SH_QIX(k) / CP)
+#define SH8_THLIX(k) (g481 ? SH8_THLIX481(k) : SH8_THLIX480(k))
+#define SH8_THLVX(k) (SH8_THLIX481(k) * (1.0f + ep1 * SH_QVX(k)))
 #define SH8_QCI(k) (SH_QCX(k) + SH_QIX(k))
     for (int k = 1; k <= kte; ++k) {
         real tvcon = 1.0f + ep1 * SH_QVX(k);
@@ -237,7 +277,7 @@ void shinhong480_column_body(
     real rhox = psfcv / (RD * SH_TX(1) * tvcon);
     real govrth = G / SH_THX(1);
 #define SH8_RHOX2(k) (SH_P2DX(k) / (RD * SH_TX(k) * (1.0f + ep1 * SH_QVX(k))))
-    const real dxy = dx;                         // :392-396 dxy = dxmeter
+    const real dxy = SH8_DXMETER(col);           // :392-396 dxy = dxmeter
 
     zq[1] = 0.0f;                                // :411-420
     for (int k = 1; k <= kte; ++k)
@@ -275,7 +315,7 @@ void shinhong480_column_body(
     real hpbl = zq[1];
     real zl1 = za[1];
     real thermal = thvx[1];
-    real thermalli = SH8_THLIX(1);
+    real thermalli = g481 ? SH8_THLVX(1) : SH8_THLIX480(1);
     bool pblflg = true;
     bool sfcflg = true;
     real sflux = __fdiv_rn(hfxv / rhox, CP) + qfxv / rhox * ep1 * SH_THX(1);
@@ -372,7 +412,24 @@ void shinhong480_column_body(
         }
     }
     // ---- stratocumulus-top search (:647-668) ----
-    if (if_scu) {
+    if (if_scu && g481) {                        // 4.8.1 :858-879
+        if (pblflg) {
+            stable = false;
+            brup = brdn;
+        }
+        const real thlvx1 = SH8_THLVX(1);
+        for (int k = 2; k <= klpbl; ++k) {
+            if (!stable && k >= kpbl) {
+                brdn = brup;
+                real spdk2 = sh8_maxc(SH_UX(k) * SH_UX(k)
+                                     + SH_VX(k) * SH_VX(k), 1.0f);
+                brup = (SH8_THLVX(k) - thermalli) * (G * za[k] / thlvx1)
+                     / spdk2;
+                kpbl = k;
+                stable = brup > brcr;
+            }
+        }
+    } else if (if_scu) {
         int kcld = kpbl;
         bool definebrup = false;
         real thlix1 = SH8_THLIX(1);
@@ -406,7 +463,7 @@ void shinhong480_column_body(
         if (hpbl < zq[2]) kpbl = 1;
         if (kpbl <= 1) pblflg = false;
         real csfac;
-        if (wstar != 0.0f) {
+        if (g481 ? fabsf(wstar) > 1.0e-15f : wstar != 0.0f) {
             real uwst = fabsf(ustv / wstar - 0.5f);
             real uwstx = -80.0f * uwst + 14.0f;
 #ifdef GPUWM_WRF_EXACT
@@ -448,6 +505,24 @@ void shinhong480_column_body(
             stable = brup > brcr;
         }
     }
+    if (if_scu && g481) {                        // 4.8.1 :949-969
+        if (!sfcflg && hpbl < zq[2]) {
+            stable = false;
+            brup = brdn;
+        }
+        const real thlix1 = SH8_THLIX481(1);
+        for (int k = 2; k <= klpbl; ++k) {
+            if (!stable && k >= kpbl) {
+                brdn = brup;
+                real spdk2 = sh8_maxc(SH_UX(k) * SH_UX(k)
+                                     + SH_VX(k) * SH_VX(k), 1.0f);
+                brup = (SH8_THLVX(k) - thermalli) * (G * za[k] / thlix1)
+                     / spdk2;
+                kpbl = k;
+                stable = brup > brcr;
+            }
+        }
+    }
     if (!sfcflg && hpbl < zq[2]) {
         int k = kpbl;
         real brint;
@@ -462,7 +537,7 @@ void shinhong480_column_body(
     // ---- scale dependency (:742-751) ----
     real pu1 = sh_pu(dxy, cslen);
     real pq1 = sh_pq(dxy, cslen);
-    if (pblflg) {
+    if (pblflg && !g481) {
         hgamu = hgamu * pu1;
         hgamv = hgamv * pu1;
         hgamq = hgamq * pq1;
@@ -566,10 +641,22 @@ void shinhong480_column_body(
         if (if_nonlocal) {
             delta_sh = (mltop - entfracn1) * hpbl;
             deltaoh = delta_sh / hpbl;
-            entfrac = cent * fent * sh8_minc(wm3 / wstar3, 2.0f);
+            if (g481) {                          // 4.8.1 :1113-1114
+                real hv = 1.0f + 5.0f * ust3 / sh8_maxc(wstar3, 1.0e-15f);
+                entfrac = cent * fent * sh8_minc(hv, 2.0f);
+            } else {
+                entfrac = cent * fent * sh8_minc(wm3 / wstar3, 2.0f);
+            }
         }
         real delb = govrth * d3 * hpbl;
         delta = sh8_minc(d1 * hpbl + d2 * wm2 / delb, 100.0f);
+    }
+    if (pblflg && g481) {                        // 4.8.1 :1092-1102
+        pu1 = sh_pu(dxy, cslen);
+        pq1 = sh_pq(dxy, cslen);
+        hgamu = hgamu * pu1;
+        hgamv = hgamv * pu1;
+        hgamq = hgamq * pq1;
     }
 
     for (int k = 1; k <= klpbl; ++k) {           // :851-863
@@ -625,7 +712,12 @@ void shinhong480_column_body(
             xkzh[k] = xkzh[k] + xkzminh;
             xkzq[k] = xkzq[k] + xkzminh;
             xkzm[k] = sh8_minc(xkzm[k], xkzmax);
-            xkzh[k] = sh8_minc(xkzh[k], xkzmax);
+            // 4.8.1's object evaluates this MIN with the operands the other
+            // way round (bl_shinhong.F90 :1172): a NaN xkzh (a surface
+            // stress that underflows ust**3 to zero, so prfac2 = 0/0)
+            // leaves xkzmax, where 4.8.0's object keeps the NaN.
+            xkzh[k] = g481 ? sh8_minn(xkzh[k], xkzmax)
+                           : sh8_minc(xkzh[k], xkzmax);
             xkzq[k] = sh8_minc(xkzq[k], xkzmax);
         }
     }
@@ -721,8 +813,10 @@ void shinhong480_column_body(
             real hvalue;
             if (if_nonlocal)
                 hvalue = mf[k] / xkzh[k];
-            else
+            else {
                 hvalue = hgamt / hpbl + hfxpbl * zfacent[k] / xkzh[k];
+                if (g481) mf[k] = hvalue * xkzh[k];   // 4.8.1 :1292
+            }
             real dsdzt = tem1 * (-(hvalue * pth1));
             r1[k] = r1[k] + dtodsd * dsdzt;
             r1[k + 1] = SH_THX(k + 1) - 300.0f - dtodsu * dsdzt;
@@ -1022,6 +1116,9 @@ void shinhong480_column_body(
     (void)kcloud;
 }
 #undef SH8_THLIX
+#undef SH8_THLIX480
+#undef SH8_THLIX481
+#undef SH8_THLVX
 #undef SH8_QCI
 #undef SH8_RHOX2
 
@@ -1035,13 +1132,13 @@ void shinhong480_column_body(
     const real *voce, real *du, real *dv, real *dtheta, real *dqv, \
     real *dqc, real *dqi, real *exch_h, real *exch_m, real *tke_out, \
     real *el, real *hpbl_out, int *kpbl_out, real *wstar_out, \
-    real *delta_out, real *u10_out, real *v10_out, real dt, real dx, \
+    real *delta_out, real *u10_out, real *v10_out, real dt, SH8_DX_PARAM, \
     int flags, int nz, int ny, int nx, real *ws, int wskp, int col0
 #define SH8_ARGS u, v, theta, qv, qc, qi, p, p_interface, exner, dz, tke, \
     rthraten, psfc, znt, ust, hfx, qfx, wspd, br, psim, psih, xland, u10, \
     v10, corf, uoce, voce, du, dv, dtheta, dqv, dqc, dqi, exch_h, exch_m, \
     tke_out, el, hpbl_out, kpbl_out, wstar_out, delta_out, u10_out, \
-    v10_out, dt, dx, flags, nz, ny, nx, ws, wskp, col0
+    v10_out, dt, SH8_DX_ARG, flags, nz, ny, nx, ws, wskp, col0
 
 // topo_wind = 0: ctopo = ctopo2 = 1, WRF's arrays when the option is off.
 extern "C" __global__

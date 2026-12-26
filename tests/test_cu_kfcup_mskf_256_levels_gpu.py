@@ -153,9 +153,11 @@ def _mskf_run(nz, ncol=NCOL, rank=0):
 def test_mskf_contract_and_message_agree():
     from woof.core import mskf
     from woof.physics_vertical_contract import MSKF_VERTICAL_LEVEL_BOUNDS
-    assert MSKF_VERTICAL_LEVEL_BOUNDS == (8, DEEP)
-    assert mskf.VERTICAL_LEVEL_BOUNDS == (8, DEEP)
-    assert "256" in mskf.MSKF_STATUS_MESSAGES[64]
+    # 1.2.4: no fixed ceiling; a deeper column compiles its own MSKF_KMAX.
+    assert MSKF_VERTICAL_LEVEL_BOUNDS == (8, None)
+    assert mskf.VERTICAL_LEVEL_BOUNDS == (8, None)
+    assert mskf.mskf_level_defines(DEEP) == (("MSKF_KMAX", DEEP),)
+    assert "nz" in mskf.MSKF_STATUS_MESSAGES[64]
     src = open(os.path.join(_ROOT, "woof/core/kernels/mskf.cu")).read()
     assert f"#define MSKF_KMAX {DEEP}\n" in src
 

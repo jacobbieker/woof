@@ -154,7 +154,14 @@ _CAMPAIGN_KEYS_BOUND_FINGERPRINT = (
 #: below) at their defaults while the ocean is off.  So a default run keeps
 #: the 2.9.3 bytes and the anchor is the pre-campaign anchor again; the
 #: test below proves the keys are absent and that an active value binds.
-_ANCHOR_FINGERPRINT = _PRE_CAPABILITY_KEYS_FINGERPRINT
+#: ... until four default-on correct-mode keys (CORRECT_MODE_DEFAULT_RUN_KEYS
+#: below) landed in the run identity after it, each echoing its resolved value
+#: because the payload cannot tell a resolved default from a chosen one.  They
+#: are the ONLY move: tolerating them recovers _PRE_CAPABILITY_KEYS_FINGERPRINT
+#: byte for byte (the tests below do exactly that), so this is the rebind of
+#: 2026-12-13, attributed key by key to the commits named below.
+_ANCHOR_FINGERPRINT = (
+    "d2c397a830166d26b254644304dd630035623db4876e48e55bb68cfb65a18fae")
 
 #: development branch's PWP controls, absent while sf_ocean_physics = 0.
 SLAB_OCEAN_RUN_KEYS = ("ocean_levels", "ocean_analysis",
@@ -178,6 +185,31 @@ CAPABILITY_CAMPAIGN_RUN_KEYS = {
     "seaice_new_ice_thickness": "7047f0c9bd7 lane/cap-seaice",
     "seaice_ocean_heat_flux": "7047f0c9bd7 lane/cap-seaice",
 }
+
+
+#: Correct-mode / generation keys added to the run identity after the anchor
+#: of _PRE_CAPABILITY_KEYS_FINGERPRINT, by the commit that added each.
+CORRECT_MODE_DEFAULT_RUN_KEYS = {
+    "diff_metrics_seam_slope": "f681cf7c3 FQ12",
+    "mu_relax_generation": "350a63746 WRF 4.8.1 P1b",
+    "pd_adv_west_courant": "4801054e8 FQ13",
+    "diff_6th_rate_per_second": "b6cc523c6 FQ20 (#1167)",
+}
+
+
+def without_the_correct_mode_default_keys(monkeypatch, exp):
+    """Drop the four default-on keys from the identity payload.
+
+    The same mechanism as ``_without_the_tiedtke_key``: widen
+    RESTART_TOLERATED_RUN_FIELDS so the writer itself produces the payload
+    every anchor carried before the keys existed.
+    """
+    import woof.core.model as model
+
+    assert not set(CORRECT_MODE_DEFAULT_RUN_KEYS) & set(
+        model.RESTART_TOLERATED_RUN_FIELDS)
+    monkeypatch.setattr(model, "RESTART_TOLERATED_RUN_FIELDS", (
+        *model.RESTART_TOLERATED_RUN_FIELDS, *CORRECT_MODE_DEFAULT_RUN_KEYS))
 
 
 def without_the_capability_campaign_keys(monkeypatch, exp):
@@ -319,6 +351,7 @@ def test_the_capability_campaign_keys_leave_the_anchor_at_their_defaults(
     for domain in restart_identity_payload(exp)["domains"]:
         assert not named & set(domain["run"]), named & set(domain["run"])
     # Tolerating them as well changes nothing: they were the only move.
+    without_the_correct_mode_default_keys(monkeypatch, exp)
     without_the_capability_campaign_keys(monkeypatch, exp)
     assert experiment_fingerprint(
         exp, _stability_anchor_catalog()) == _PRE_CAPABILITY_KEYS_FINGERPRINT
@@ -340,6 +373,7 @@ def test_the_anchor_moved_for_the_moist_cq_default_flip_and_nothing_else(
 
     exp = _under_the_anchor_clock(load_scaffold())
     _without_the_later_eta_key(monkeypatch, exp)
+    without_the_correct_mode_default_keys(monkeypatch, exp)
     without_the_capability_campaign_keys(monkeypatch, exp)
     historical = _before_the_moist_cq_default_flip(exp)
     assert experiment_fingerprint(
@@ -399,6 +433,7 @@ def test_the_anchor_moved_for_the_unscoped_cumulus_key_and_nothing_else(
     assert all(
         domain.run.ntiedtke_tiedtke_closure is False for domain in exp.domains)
     _without_the_later_eta_key(monkeypatch, exp)
+    without_the_correct_mode_default_keys(monkeypatch, exp)
     without_the_capability_campaign_keys(monkeypatch, exp)
     _without_the_tiedtke_key(monkeypatch)
     assert experiment_fingerprint(
@@ -431,6 +466,7 @@ def test_the_anchor_moved_for_the_sase_default_flip_and_nothing_else(
             domain.run, sase_additive_dissipation=False))
         for domain in exp.domains))
     _without_the_later_eta_key(monkeypatch, exp)
+    without_the_correct_mode_default_keys(monkeypatch, exp)
     without_the_capability_campaign_keys(monkeypatch, exp)
     _without_the_tiedtke_key(monkeypatch)
     assert experiment_fingerprint(

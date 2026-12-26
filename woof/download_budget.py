@@ -61,7 +61,7 @@ REQUEST_KEYS = ("source", "cycle", "hours", "area", "point", "radius_km",
                 "cadence", "forecast_start_hour", "source_root",
                 "era5_provider", "era5_product", "member", "mode",
                 "transport", "p_top_pa", "all_levels", "out",
-                "source_parameters")
+                "source_parameters", "earth2_ic_source")
 
 
 def table_path() -> Path:
@@ -187,7 +187,11 @@ def _cycle(request: Mapping[str, Any], source: str) -> datetime | None:
         return raw.replace(tzinfo=None)
     from woof import fetch
 
-    return fetch.parse_cycle(str(raw)[:13], source)
+    # A minute cycle (an Earth-2 analysis, or an Earth-2 forecast from one)
+    # keeps its minute, where [:13] read 07:40 as 07:00.
+    ic_source = request.get("earth2_ic_source")
+    return fetch.parse_cycle(fetch.cycle_key(raw), source,
+                             **({"ic_source": ic_source} if ic_source else {}))
 
 
 def _int(request: Mapping[str, Any], key: str, default: int | None) -> int | None:
@@ -272,8 +276,9 @@ def _planned_objects(source: str, request: Mapping[str, Any], row: Mapping[str, 
         for when in stand_ins:
             try:
                 # A route whose object names carry a selector (HAFS's
-                # storm ID) is resolved with the request's own, as the
-                # fetch is; without it every such request was refused.
+                # storm id) is resolved with the request's own, as the
+                # fetch is; without it every such request was refused
+                # (jacobbieker/woof#190).
                 plan = fetch_routes.resolve_request(
                     source, cycle=when, hours=hours, cadence=cadence,
                     start_hour=start, member=request.get("member"),
@@ -346,9 +351,8 @@ def _objects_for_selectors(source: str, request: Mapping[str, Any],
     sizes under each.  ``objects_when`` lists the measured sizes per
     selector value; the first entry whose selectors all match the
     request's resolved ones (defaults included) prices it, and ``objects``
-    otherwise.
+    otherwise.  From jacobbieker/woof#190.
     """
-
     overrides = row.get("objects_when") or ()
     if overrides:
         from woof import fetch_routes

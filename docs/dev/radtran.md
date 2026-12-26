@@ -315,6 +315,25 @@ woof's integral moves by ≤2e-6 when its size-parameter step is halved.
 
 ## Not done / limitations
 
+* **Two-stream Lambert surface** (`rte_solver twostr`): the default surface
+  condition is libRadtran twostr's, I⁺ = 2Aμ₁I⁻ with μ₁ = 1/√3. It reflects
+  2/√3·A·F, not A·F, which is about 15% too much, but it is what uvspec does:
+  woof matches uvspec twostr to ≤3.6e-7. `twostream_lambert flux` (woof only,
+  off by default) takes I⁺ = AI⁻ and reflects A·F exactly
+  (`tests/test_radtran_twostream_lambert.py` gates the energy balance). Its
+  departure from uvspec twostr is measured at eup 1.4e-1 / 1.4e-1 / 1.6e-1 /
+  1.4e-1 and edn 3.2e-2 / 6.2e-3 / 3.5e-2 / 9.4e-3 on twostr_clear /
+  twostr_sph85 / twostr_wc / twostr_wc_thin. It cannot be written as uvspec
+  input.
+* **Conservative-scattering limit**: the single-scattering albedo is capped
+  at 1 − 1e-9 (`RT_DITHER`), so the order-N eigenvalue problem keeps a
+  nonzero root. Near ssa = 1, the accuracy is about ε/`RT_DITHER`: ~3e-7 at
+  ssa = 0.999999 and ~1e-6 at ssa = 1. A smaller cap does not help. With
+  1e-12, conservative Rayleigh departs from uvspec by 2.2e-4 (edn) instead of
+  1.4e-8, while the energy residual at ssa = 1 falls from 2e-9 to 1e-11. An
+  exact conservative branch (the k = 0 eigenpair handled analytically) is not
+  implemented (user decision 2026-12-20: keep 1e-9).
+
 * **OPAC aerosol**:
   * WRF's `aer_opt` 1/2 fields (Tegen climatology, user AOD) are not mapped;
     only Thompson's numbers and the OPAC mixtures are.

@@ -12,7 +12,7 @@
 //! each one reads as a harmless simplification:
 //!
 //! * the coordinate comparison is EXACT float equality, never a
-//!   tolerance: an epsilon would accept grids the Python engine refuses;
+//!   tolerance — an epsilon would accept grids the Python engine refuses;
 //! * `np.mod(x, 360.0)` is floor-modulo, which is `f64::rem_euclid`, not
 //!   `%`;
 //! * both joins count the missing cells of the SUBSET they take, never
@@ -59,8 +59,9 @@ pub const TERRAIN_TIME_ALIGNMENTS: [&str; 2] = ["valid_time_exact", "cycle_invar
 
 /// The DECLARED clocks a cross-source binding can run on
 /// (`mapped_composition._BOUND_TIME_ALIGNMENTS`).
-pub const BOUND_TIME_ALIGNMENTS: [&str; 5] = [
+pub const BOUND_TIME_ALIGNMENTS: [&str; 6] = [
     "cycle_invariant_broadcast",
+    "static_broadcast",
     "source_cycle_analysis_broadcast",
     "source_cycle_analysis_select_broadcast",
     "source_cycle_window_start_broadcast",
@@ -314,17 +315,142 @@ fn take_subset(
     latitude: &[usize],
     longitude: &[usize],
 ) -> Result<ArrayD<f64>> {
-    let position = |name: &str| -> Result<usize> {
-        axes.iter().position(|axis| axis == name).ok_or_else(|| {
-            frame_invalid(format!(
-                "a borrowed field declares axes {} with no '{name}' axis to \
-                 subset along",
-                python_list_repr(axes)
-            ))
-        })
-    };
-    let result = values.select(Axis(position("y")?), latitude);
-    Ok(result.select(Axis(position("x")?), longitude))
+    take_subset_levels(values, axes, latitude, longitude, None)
+}
+
+/// `take_subset(values, axes, latitude, longitude)` and then, when
+/// `levels` names an axis, `.select(Axis(axis), levels)`: the same values
+/// in the same C order, gathered in one pass with the rows on every core.
+/// Breakage it prevents: a REFS member composed with its companion's
+/// condensate copied each 3 km CONUS companion field three times over its
+/// whole grid (`select` along y, then x, then the levels) to keep some
+/// levels of it, about 20 s of every valid time on one core.
+fn take_subset_levels(
+    values: &ArrayD<f64>,
+    axes: &[String],
+    latitude: &[usize],
+    longitude: &[usize],
+    levels: Option<(usize, &[usize])>,
+) -> Result<ArrayD<f64>> {
+    let gather = SubsetGather::new(values, axes, latitude, longitude, levels)?;
+    let source = values.as_standard_layout();
+    let flat = source.as_slice().expect("a standard-layout array is one slice");
+    let mut out = vec![0.0f64; gather.len()];
+    if gather.inner > 0 && !out.is_empty() {
+        crate::threads::install(|| {
+            use rayon::prelude::*;
+            out.par_chunks_mut(gather.inner).enumerate().for_each(|(row, destination)| {
+                gather.row(flat, row, destination);
+            });
+        });
+    }
+    Ok(ArrayD::from_shape_vec(ndarray::IxDyn(&gather.shape), out)
+        .expect("the gathered values fill the subset shape"))
+}
+
+/// [`array_digest`] of `take_subset_levels(..)`, streamed row by row: the
+/// same identity without holding the subset.
+fn subset_digest(
+    values: &ArrayD<f64>,
+    axes: &[String],
+    latitude: &[usize],
+    longitude: &[usize],
+    levels: Option<(usize, &[usize])>,
+) -> Result<String> {
+    let gather = SubsetGather::new(values, axes, latitude, longitude, levels)?;
+    let source = values.as_standard_layout();
+    let flat = source.as_slice().expect("a standard-layout array is one slice");
+    let mut digest = crate::digest::ArraySha256::new(&gather.shape);
+    let mut buffer = vec![0.0f64; gather.inner];
+    if gather.inner > 0 {
+        for row in 0..gather.len() / gather.inner {
+            gather.row(flat, row, &mut buffer);
+            digest.update(&buffer);
+        }
+    }
+    Ok(digest.finish())
+}
+
+/// The index list of every axis of a subset, and how to gather one
+/// innermost row of it from the source's standard-layout values.
+struct SubsetGather {
+    lists: Vec<Vec<usize>>,
+    shape: Vec<usize>,
+    strides: Vec<usize>,
+    inner: usize,
+    inner_start: Option<usize>,
+}
+
+impl SubsetGather {
+    fn new(
+        values: &ArrayD<f64>,
+        axes: &[String],
+        latitude: &[usize],
+        longitude: &[usize],
+        levels: Option<(usize, &[usize])>,
+    ) -> Result<Self> {
+        let position = |name: &str| -> Result<usize> {
+            axes.iter().position(|axis| axis == name).ok_or_else(|| {
+                frame_invalid(format!(
+                    "a borrowed field declares axes {} with no '{name}' axis to \
+                     subset along",
+                    python_list_repr(axes)
+                ))
+            })
+        };
+        let y = position("y")?;
+        let x = position("x")?;
+        let source_shape = values.shape();
+        let lists: Vec<Vec<usize>> = source_shape.iter().enumerate().map(|(axis, &extent)| {
+            let list: Vec<usize> = if axis == y {
+                latitude.to_vec()
+            } else if axis == x {
+                longitude.to_vec()
+            } else if let Some((_, chosen)) = levels.filter(|(level_axis, _)| *level_axis == axis) {
+                chosen.to_vec()
+            } else {
+                (0..extent).collect()
+            };
+            // `select` panics on an index past the axis: so does this.
+            assert!(list.iter().all(|index| *index < extent),
+                    "subset index out of bounds on axis {axis} of extent {extent}");
+            list
+        }).collect();
+        let shape: Vec<usize> = lists.iter().map(Vec::len).collect();
+        let mut strides = vec![1usize; source_shape.len()];
+        for axis in (0..source_shape.len().saturating_sub(1)).rev() {
+            strides[axis] = strides[axis + 1] * source_shape[axis + 1];
+        }
+        let last = lists.last().map_or(&[][..], Vec::as_slice);
+        let inner = last.len();
+        let inner_start = (!last.is_empty() && last.windows(2).all(|pair| pair[1] == pair[0] + 1))
+            .then(|| last[0]);
+        Ok(SubsetGather { lists, shape, strides, inner, inner_start })
+    }
+
+    fn len(&self) -> usize {
+        self.shape.iter().product()
+    }
+
+    /// Innermost row `row` (C order over the outer axes) into `destination`.
+    fn row(&self, flat: &[f64], row: usize, destination: &mut [f64]) {
+        let outer = self.shape.len() - 1;
+        let mut rest = row;
+        let mut base = 0usize;
+        for axis in (0..outer).rev() {
+            let index = rest % self.shape[axis];
+            rest /= self.shape[axis];
+            base += self.lists[axis][index] * self.strides[axis];
+        }
+        match self.inner_start {
+            Some(start) => destination.copy_from_slice(&flat[base + start..base + start + self.inner]),
+            None => {
+                for (slot, index) in destination.iter_mut().zip(&self.lists[outer]) {
+                    *slot = flat[base + index];
+                }
+            }
+        }
+    }
 }
 
 /// The refusal [`take_subset`] makes, without taking the subset: the
@@ -860,6 +986,11 @@ struct CompanionPlan {
     ascending: bool,
     chosen: BTreeMap<(String, NaiveDateTime), crate::assemble::DirectKey>,
     extension_bytes: u64,
+    /// Fields the companion lends whole on the composed ladder (the
+    /// primary publishes none of them), and for each composed level the
+    /// companion level it is taken from.
+    lent_columns: Vec<String>,
+    lent_levels: Vec<usize>,
 }
 
 /// `mapped_composition.companion_ladder`: the composed ladder, the
@@ -1008,8 +1139,8 @@ fn apply_companion(
             }
             _ => (plan.latitude_indices.as_slice(), plan.longitude_indices.as_slice()),
         };
-        let slab = take_subset(&value.values, &value.axes, latitude, longitude)?
-            .select(Axis(axis), &companion.above);
+        let slab = take_subset_levels(&value.values, &value.axes, latitude, longitude,
+                                      Some((axis, &companion.above)))?;
         let joined = if companion.ascending {
             ndarray::concatenate(Axis(axis), &[slab.view(), own.values.view()])
         } else {
@@ -1039,6 +1170,47 @@ fn apply_companion(
             references,
         };
         slice.direct.insert(entry, joined_value);
+    }
+    // The lent columns: the companion's own values at every composed
+    // level, over the whole primary grid (they are not among the fields a
+    // decode window was granted for, so the frame publishes them whole).
+    for name in &companion.lent_columns {
+        let donor_key = companion.chosen.get(&(name.clone(), key.0)).ok_or_else(|| {
+            frame_invalid(format!(
+                "contributing source binding {quoted} lacks {} at primary \
+                 valid time(s) [{}]",
+                crate::refusal::python_repr(name),
+                naive_repr(key.0)
+            ))
+        })?;
+        let value = donor.direct.get(donor_key).ok_or_else(|| {
+            frame_invalid(format!(
+                "the contributing source no longer carries {} at {}",
+                crate::refusal::python_repr(name),
+                naive_isoformat(donor_key.0)
+            ))
+        })?;
+        let axis = value
+            .axes
+            .iter()
+            .position(|axis| axis == "vertical")
+            .expect("a lent column was planned on its vertical axis");
+        let column = take_subset_levels(&value.values, &value.axes, &plan.latitude_indices,
+                                        &plan.longitude_indices, Some((axis, &companion.lent_levels)))?;
+        let missing_count = crate::array::contiguous(&column).iter().filter(|item| item.is_nan()).count();
+        slice.direct.insert(
+            (key.0, key.1.clone(), name.clone()),
+            DirectValue {
+                name: name.clone(),
+                valid_time: key.0,
+                member: key.1.clone(),
+                source_cycle: value.source_cycle,
+                axes: value.axes.clone(),
+                values: column,
+                missing_count,
+                references: value.references.clone(),
+            },
+        );
     }
     slice.vertical_values = companion.composed.clone();
     Ok(())
@@ -1140,10 +1312,14 @@ pub fn plan_bound_fields(
         )));
     }
     let donor_member = donor_members.into_iter().next().expect("one donor member");
+    // A companion's stacked fields and its lent columns: both ride the
+    // composed ladder, so neither is borrowed on the donor's own one.
     let extended: Vec<String> = binding
         .companion
         .as_ref()
-        .map_or_else(Vec::new, |companion| companion.fields.clone());
+        .map_or_else(Vec::new, |companion| {
+            companion.fields.iter().chain(companion.lent_columns.iter()).cloned().collect()
+        });
     // Python's `sorted(..., key=(is not None, str))`: an absent member
     // first, then the declared ones by name.
     let primary_members: Vec<Option<String>> = primary
@@ -1163,7 +1339,15 @@ pub fn plan_bound_fields(
         .flatten()
         .filter(|member| Some(*member) != donor_member.as_ref())
         .collect();
-    if binding.companion.is_none() && donor_member.is_some() && !other.is_empty() {
+    // A cycle-invariant static (one record broadcast to every time: the
+    // GEFS reforecast's land mask, whose GRIB2 says member 1) carries no
+    // trajectory, so it lends under any member; refusing it stopped every
+    // control-member (c00) reforecast preparation.
+    let static_broadcast =
+        alignment == "cycle_invariant_broadcast" || alignment == "static_broadcast";
+    if binding.companion.is_none() && donor_member.is_some() && !other.is_empty()
+        && !static_broadcast
+    {
         return Err(frame_invalid(format!(
             "contributing source binding {quoted} decoded member {} under \
              primary member {}; borrowing another member's fields would mix \
@@ -1361,7 +1545,17 @@ pub fn plan_bound_fields(
                     )));
                 }
                 let (analysis_time, entry) = supplied.iter().next().expect("one record");
-                if *analysis_time != primary_cycles[0] {
+                // A minute analysis (an Earth-2 data-assimilation row at 07:40) borrows the
+                // hourly donor's whole hour at or before it (woof.earth2_run._donor records
+                // the offset as valid_offset_minutes); any other cycle stays exact.
+                let minute_floor = {
+                    use chrono::Timelike;
+                    let cycle = primary_cycles[0];
+                    (cycle.minute() != 0 || cycle.second() != 0 || cycle.nanosecond() != 0)
+                        .then(|| cycle.with_minute(0).and_then(|t| t.with_second(0)).and_then(|t| t.with_nanosecond(0)))
+                        .flatten()
+                };
+                if *analysis_time != primary_cycles[0] && Some(*analysis_time) != minute_floor {
                     return Err(frame_invalid(format!(
                         "contributing source binding {quoted} supplies {} at {}, \
                          which is not the primary source cycle {}; a hybrid \
@@ -1372,6 +1566,24 @@ pub fn plan_bound_fields(
                         naive_isoformat(primary_cycles[0])
                     )));
                 }
+                Some(*entry)
+            }
+            // A donor tied to no forecast cycle at all -- a reanalysis's
+            // fixed-field file, such as NARR's rr-fixed.grb (dated 1979) --
+            // lends its ONE record to every valid time of the series,
+            // whatever cycles the primary times come from.  THE BREAKAGE
+            // THIS PREVENTS: an analysis series has one source cycle per
+            // valid time, so the cycle-invariant broadcast refused NARR's
+            // terrain and land mask as "mixed primary source cycles".
+            "static_broadcast" => {
+                if supplied.len() != 1 {
+                    return Err(frame_invalid(format!(
+                        "contributing source binding {quoted} supplies {} at {}                          valid times; a static broadcast takes exactly one record",
+                        crate::refusal::python_repr(name),
+                        supplied.len()
+                    )));
+                }
+                let (_valid_time, entry) = supplied.iter().next().expect("one record");
                 Some(*entry)
             }
             _ => {
@@ -1587,6 +1799,9 @@ fn plan_companion(
         companion_ladder(primary.vertical_values, &donor.vertical_values, binding_name)?;
     let mut chosen: BTreeMap<(String, NaiveDateTime), crate::assemble::DirectKey> = BTreeMap::new();
     let mut slab_hashes: BTreeMap<String, String> = BTreeMap::new();
+    // The slab digests are taken once every refusal below has had its
+    // turn, all fields at once, each streamed from its donor array.
+    let mut deferred_slabs: Vec<(&str, &DirectValue, usize)> = Vec::new();
     let mut extension_bytes: u64 = 0;
     let cells = (primary.latitude.len() as u64) * (primary.longitude.len() as u64);
     for name in &declared.fields {
@@ -1628,19 +1843,100 @@ fn plan_companion(
                             crate::refusal::python_repr(name)
                         ))
                     })?;
-                let slab = take_subset(&value.values, &value.axes, latitude_indices, longitude_indices)?
-                    .select(Axis(axis), &above);
-                slab_hashes.insert(name.clone(), array_digest(&slab));
+                check_subset_axes(&value.axes)?;
+                deferred_slabs.push((name.as_str(), value, axis));
+                slab_hashes.insert(name.clone(), String::new());
             }
             chosen.insert((name.clone(), key.0), (*entry).clone());
         }
         extension_bytes = extension_bytes
             .saturating_add(cells.saturating_mul(above.len() as u64).saturating_mul(16));
     }
+    // A lent column is taken whole at every composed level, each from the
+    // companion's own record at that exact level: the companion's ladder
+    // must carry every level of the composed column (no interpolation).
+    let lent_levels: Vec<usize> = if declared.lent_columns.is_empty() {
+        Vec::new()
+    } else {
+        composed
+            .iter()
+            .map(|level| {
+                donor.vertical_values.iter().position(|own| own == level).ok_or_else(|| {
+                    frame_invalid(format!(
+                        "contributing source binding {quoted} lends {} on the composed \
+                         column, but its own ladder has no level {level}; a lent column \
+                         is taken level for level, never interpolated",
+                        python_list_repr(&declared.lent_columns)
+                    ))
+                })
+            })
+            .collect::<Result<Vec<usize>>>()?
+    };
+    let mut lent_hashes: BTreeMap<String, String> = BTreeMap::new();
+    let mut deferred_lent: Vec<(&str, &DirectValue, usize)> = Vec::new();
+    for name in &declared.lent_columns {
+        let supplied: BTreeMap<NaiveDateTime, (&crate::assemble::DirectKey, &DirectValue)> = donor
+            .direct
+            .iter()
+            .filter(|(entry, _)| entry.2 == *name)
+            .map(|(entry, value)| (entry.0, (entry, value)))
+            .collect();
+        for key in keys {
+            let Some((entry, value)) = supplied.get(&key.0) else {
+                return Err(frame_invalid(format!(
+                    "contributing source binding {quoted} lacks {} at primary \
+                     valid time(s) [{}]",
+                    crate::refusal::python_repr(name),
+                    naive_repr(key.0)
+                )));
+            };
+            if value.source_cycle != primary.source_cycles[key] {
+                return Err(frame_invalid(format!(
+                    "contributing source binding {quoted} lends {} from cycle {} \
+                     under primary cycle {}; a lent column comes from the same run \
+                     as the stacked levels",
+                    crate::refusal::python_repr(name),
+                    naive_isoformat(value.source_cycle),
+                    naive_isoformat(primary.source_cycles[key])
+                )));
+            }
+            if !lent_hashes.contains_key(name) {
+                let axis = value.axes.iter().position(|axis| axis == "vertical").ok_or_else(|| {
+                    frame_invalid(format!(
+                        "contributing source binding {quoted} lends {}, which has no \
+                         vertical axis",
+                        crate::refusal::python_repr(name)
+                    ))
+                })?;
+                check_subset_axes(&value.axes)?;
+                deferred_lent.push((name.as_str(), value, axis));
+                lent_hashes.insert(name.clone(), String::new());
+            }
+            chosen.insert((name.clone(), key.0), (*entry).clone());
+        }
+        extension_bytes = extension_bytes
+            .saturating_add(cells.saturating_mul(composed.len() as u64).saturating_mul(16));
+    }
+    let jobs: Vec<(bool, &str, &DirectValue, usize, &[usize])> = deferred_slabs.iter()
+        .map(|(name, value, axis)| (false, *name, *value, *axis, above.as_slice()))
+        .chain(deferred_lent.iter()
+            .map(|(name, value, axis)| (true, *name, *value, *axis, lent_levels.as_slice())))
+        .collect();
+    let digests: Vec<Result<String>> = crate::threads::install(|| {
+        use rayon::prelude::*;
+        jobs.par_iter().map(|(_lent, _name, value, axis, levels)| {
+            subset_digest(&value.values, &value.axes, latitude_indices, longitude_indices,
+                          Some((*axis, *levels)))
+        }).collect()
+    });
+    for ((lent, name, _value, _axis, _levels), digest) in jobs.iter().zip(crate::threads::in_order(digests)?) {
+        let hashes = if *lent { &mut lent_hashes } else { &mut slab_hashes };
+        hashes.insert((*name).to_owned(), digest);
+    }
     let real: Vec<&String> = primary_members.iter().flatten().collect();
     let mut fields = declared.fields.clone();
     fields.sort();
-    let receipt = json!({
+    let mut receipt = json!({
         "vertical_extension": declared.vertical_extension,
         "fields": fields,
         "primary_member": if real.len() == 1 { Some(real[0].clone()) } else { None },
@@ -1650,6 +1946,15 @@ fn plan_companion(
         "composed_levels": composed,
         "companion_slab_sha256": slab_hashes,
     });
+    if !declared.lent_columns.is_empty() {
+        // Present only when columns are lent, so every companion receipt
+        // written before lent columns existed is unchanged.
+        let mut lent = declared.lent_columns.clone();
+        lent.sort();
+        receipt["lent_columns"] = json!(lent);
+        receipt["lent_column_levels"] = json!(lent_levels.iter().map(|index| donor.vertical_values[*index]).collect::<Vec<f64>>());
+        receipt["lent_column_sha256"] = json!(lent_hashes);
+    }
     Ok((
         CompanionPlan {
             binding: binding_name.to_owned(),
@@ -1660,6 +1965,8 @@ fn plan_companion(
             ascending,
             chosen,
             extension_bytes,
+            lent_columns: declared.lent_columns.clone(),
+            lent_levels,
         },
         receipt,
     ))
@@ -1736,6 +2043,46 @@ mod tests {
                 assert_eq!(outcome.expect(name), expected, "{name}");
             }
         }
+    }
+
+    #[test]
+    fn a_one_pass_subset_is_the_select_chain_and_digests_the_same() {
+        // The companion slab and lent-column digests are receipts: the
+        // one-pass gather must give the bytes, and so the digests, of the
+        // `select` chain it replaces, for contiguous and scattered indices,
+        // and for a source held in another memory order.
+        let values = ArrayD::from_shape_vec(
+            ndarray::IxDyn(&[5, 7, 9]), (0..315).map(|v| f64::from(v) * 0.5 - 3.0).collect()).unwrap();
+        let axes = vec!["vertical".to_owned(), "y".to_owned(), "x".to_owned()];
+        let cases: Vec<(Vec<usize>, Vec<usize>, Vec<usize>)> = vec![
+            (vec![1, 2, 3], (0..9).collect(), vec![0, 3, 4]),
+            (vec![0, 2, 6], vec![8, 1, 4], vec![4, 1]),
+            ((0..7).collect(), (2..6).collect(), (0..5).collect()),
+        ];
+        for (latitude, longitude, levels) in cases {
+            let chain = values.select(Axis(1), &latitude).select(Axis(2), &longitude).select(Axis(0), &levels);
+            let one = take_subset_levels(&values, &axes, &latitude, &longitude, Some((0, &levels))).unwrap();
+            assert_eq!(one, chain);
+            assert_eq!(
+                subset_digest(&values, &axes, &latitude, &longitude, Some((0, &levels))).unwrap(),
+                array_digest(&chain));
+            let plain = values.select(Axis(1), &latitude).select(Axis(2), &longitude);
+            assert_eq!(take_subset(&values, &axes, &latitude, &longitude).unwrap(), plain);
+        }
+        let transposed = values.clone().reversed_axes();
+        let transposed_axes = vec!["x".to_owned(), "y".to_owned(), "vertical".to_owned()];
+        let chain = transposed.select(Axis(1), &[1, 3]).select(Axis(0), &[2, 0]).select(Axis(2), &[1]);
+        assert_eq!(
+            take_subset_levels(&transposed, &transposed_axes, &[1, 3], &[2, 0], Some((2, &[1][..]))).unwrap(),
+            chain);
+        assert_eq!(
+            subset_digest(&transposed, &transposed_axes, &[1, 3], &[2, 0], Some((2, &[1][..]))).unwrap(),
+            array_digest(&chain));
+        let surface = values.index_axis(Axis(0), 2).to_owned().into_dyn();
+        let surface_axes = vec!["y".to_owned(), "x".to_owned()];
+        assert_eq!(take_subset(&surface, &surface_axes, &[6, 0], &[3, 4, 5]).unwrap(),
+                   surface.select(Axis(0), &[6, 0]).select(Axis(1), &[3, 4, 5]));
+        assert!(take_subset(&surface, &["y".to_owned()], &[0], &[0]).is_err());
     }
 
     #[test]
@@ -2096,6 +2443,30 @@ mod tests {
     }
 
     #[test]
+    fn a_minute_analysis_takes_the_whole_hour_donor_and_nothing_else() {
+        // An Earth-2 analysis at 07:40 borrows the hourly donor at 07:00 (woof.earth2_run._donor);
+        // HealDA's float time axis lands a few nanoseconds past the minute.
+        let floor = at("2026-11-05 07:00:00");
+        for start in [floor + chrono::Duration::minutes(40),
+                      floor + chrono::Duration::minutes(40) + chrono::Duration::nanoseconds(4800)] {
+            let cycles = BTreeMap::from([((start, None), start)]);
+            let names = BTreeSet::from(["surface_pressure".to_owned()]);
+            let header = PrimaryHeader {
+                latitude: &[10.0, 11.0], longitude: &[0.0, 1.0],
+                vertical_values: &[], source_cycles: &cycles, direct_names: &names,
+            };
+            let rule = binding("source_cycle_analysis_broadcast");
+            let donor = collection(&[10.0, 11.0], &[0.0, 1.0], vec![field(floor, "land_fraction", grid(2, 2))]);
+            assert!(plan_bound_fields(&header, &donor, &rule).is_ok());
+            for wrong in [floor - chrono::Duration::hours(1), floor + chrono::Duration::hours(1)] {
+                let donor = collection(&[10.0, 11.0], &[0.0, 1.0], vec![field(wrong, "land_fraction", grid(2, 2))]);
+                let refusal = plan_bound_fields(&header, &donor, &rule).err().unwrap();
+                assert!(refusal.message.contains("not the primary source cycle"), "{refusal}");
+            }
+        }
+    }
+
+    #[test]
     fn a_bound_field_crosses_the_seam_and_keeps_a_stable_missing_cell() {
         let time = at("2026-08-17 00:00:00");
         let later = at("2026-08-17 03:00:00");
@@ -2156,6 +2527,7 @@ mod tests {
             companion: Some(crate::compose::Companion {
                 vertical_extension: "above_primary_top".into(),
                 fields: vec!["air_temperature".into()],
+                lent_columns: Vec::new(),
             }),
             fields: vec![],
             ..binding("valid_time_exact")
@@ -2300,6 +2672,64 @@ mod tests {
     }
 
     #[test]
+    fn a_cycle_invariant_static_lends_under_any_member() {
+        let time = at("2026-10-05 12:00:00");
+        let cycles = BTreeMap::from([((time, Some("0".to_owned())), time)]);
+        let names = BTreeSet::new();
+        let header = PrimaryHeader {
+            latitude: &[10.0, 11.0],
+            longitude: &[0.0, 1.0, 2.0],
+            vertical_values: &[],
+            source_cycles: &cycles,
+            direct_names: &names,
+        };
+        let mut record = field(time, "land_fraction", grid(2, 3));
+        record.member = Some("1".into());
+        let mut donor = collection(&[10.0, 11.0], &[0.0, 1.0, 2.0], vec![]);
+        donor.direct.insert((time, Some("1".into()), "land_fraction".into()), record);
+        donor.source_cycles.insert((time, Some("1".into())), time);
+        assert!(plan_bound_fields(&header, &donor, &binding("cycle_invariant_broadcast")).is_ok());
+        assert!(plan_bound_fields(&header, &donor, &binding("valid_time_exact")).is_err());
+    }
+
+    #[test]
+    fn a_static_file_lends_to_every_time_of_an_analysis_series() {
+        // NARR: each analysis is its own cycle (12Z and 15Z), and terrain and
+        // the land mask come from one fixed-field record dated 1979.
+        let first = at("2012-03-02 12:00:00");
+        let second = at("2012-03-02 15:00:00");
+        let fixed = at("1979-11-08 00:00:00");
+        let cycles = BTreeMap::from([((first, None), first), ((second, None), second)]);
+        let names = BTreeSet::new();
+        let header = PrimaryHeader {
+            latitude: &[10.0, 11.0],
+            longitude: &[0.0, 1.0, 2.0],
+            vertical_values: &[],
+            source_cycles: &cycles,
+            direct_names: &names,
+        };
+        let mut donor = collection(&[10.0, 11.0], &[0.0, 1.0, 2.0], vec![]);
+        donor.direct.insert((fixed, None, "land_fraction".into()), field(fixed, "land_fraction", grid(2, 3)));
+        donor.source_cycles.insert((fixed, None), fixed);
+        assert!(plan_bound_fields(&header, &donor, &binding("static_broadcast")).is_ok());
+        // The cycle-invariant clock still refuses a broadcast over two cycles.
+        let refusal = match plan_bound_fields(&header, &donor, &binding("cycle_invariant_broadcast")) {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("accepted"),
+        };
+        assert!(refusal.message.contains("mixed primary source cycles"), "{}", refusal.message);
+        // A static broadcast takes exactly one record.
+        let later = at("1980-01-01 00:00:00");
+        donor.direct.insert((later, None, "land_fraction".into()), field(later, "land_fraction", grid(2, 3)));
+        donor.source_cycles.insert((later, None), later);
+        let refusal = match plan_bound_fields(&header, &donor, &binding("static_broadcast")) {
+            Err(refusal) => refusal,
+            Ok(_) => panic!("accepted"),
+        };
+        assert!(refusal.message.contains("exactly one record"), "{}", refusal.message);
+    }
+
+    #[test]
     fn a_datetime_list_is_spelled_the_way_python_repr_spells_it() {
         let value =
             NaiveDateTime::parse_from_str("2026-08-17 06:00:00", "%Y-%m-%d %H:%M:%S").unwrap();
@@ -2330,6 +2760,20 @@ pub fn register_projected_subset(
         }
         return Err(frame_invalid(
             "projected composition needs both sources on one declared rotated lattice"));
+    }
+    if p.family != d.family {
+        return Err(frame_invalid(format!(
+            "projected composition needs both sources on one projection family; \
+             the primary is {} and the donor {}", p.family, d.family)));
+    }
+    if p.is_polar() || p.is_mercator() {
+        // One declared polar or Mercator grid shared by both: the exact
+        // subset join needs no registration.  Any other pair is not joined.
+        if p.parameters == d.parameters {
+            return Ok(());
+        }
+        return Err(frame_invalid(format!(
+            "projected composition needs both {} sources on one declared grid", p.family)));
     }
     let (Some(p), Some(d)) = (p.parameters, d.parameters) else {
         return Err(frame_invalid("projected composition needs both sources on a declared Lambert grid"));

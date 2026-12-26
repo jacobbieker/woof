@@ -82,7 +82,7 @@ class PhysicsBackendRow:
     """
 
     #: The capability this row names.  Never a case name, a programme, a site
-    #: or a customer (project law): a row is what the physics DOES.
+    #: or a user (project law): a row is what the physics DOES.
     name: str
     #: The hex adapter module that binds the batch and owns the call contract.
     adapter_module: str
@@ -453,6 +453,12 @@ def register_synthesized_row(row: PhysicsBackendRow) -> PhysicsBackendRow:
 
 def synthesized_row_names() -> tuple[str, ...]:
     return tuple(sorted(_SYNTHESIZED_ROWS))
+
+
+def synthesized_rows() -> Mapping[str, PhysicsBackendRow]:
+    """The rows :func:`register_synthesized_row` added in this process, by name, in registration order."""
+
+    return MappingProxyType(dict(_SYNTHESIZED_ROWS))
 
 
 def registered_backend_names() -> tuple[str, ...]:

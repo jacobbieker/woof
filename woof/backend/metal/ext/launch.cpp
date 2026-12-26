@@ -206,9 +206,11 @@ static MTL::CompileOptions* compile_options(int math_mode) {
 // whole as before.
 // The library and archive directories are set from Python (ext.load) while
 // prefetch threads may already compile without the GIL; read them as copies.
-static std::mutex g_dirs_mutex;
-static std::string g_library_dir;
-static std::string g_archive_dir;
+// What a compile touches is never destroyed: a prefetch thread's compile can
+// still run while the process exits (stop_building).
+static std::mutex& g_dirs_mutex = *new std::mutex;
+static std::string& g_library_dir = *new std::string;
+static std::string& g_archive_dir = *new std::string;
 static std::string library_dir() {
   std::lock_guard<std::mutex> lock(g_dirs_mutex);
   return g_library_dir;
@@ -221,9 +223,15 @@ static void set_dir(std::string& dir, const std::string& path) {
   std::lock_guard<std::mutex> lock(g_dirs_mutex);
   dir = path;
 }
-static std::mutex g_split_mutex;
-static std::unordered_map<std::string, std::pair<std::string, std::string>> g_splits;
-static std::unordered_map<std::string, NS::SharedPtr<MTL::DynamicLibrary>> g_dylibs;
+static std::mutex& g_split_mutex = *new std::mutex;
+static auto& g_splits = *new std::unordered_map<std::string, std::pair<std::string, std::string>>;
+static auto& g_dylibs = *new std::unordered_map<std::string, NS::SharedPtr<MTL::DynamicLibrary>>;
+
+// The device compiles use, kept past MLX's own teardown.
+static MTL::Device* compile_device() {
+  static MTL::Device* device = mx::metal::device(mx::Device::gpu).mtl_device()->retain();
+  return device;
+}
 
 static std::string device_tag(MTL::Device* device) {
   std::string tag = "gpu";
@@ -345,7 +353,7 @@ struct BuildCache {
 // (LibraryOptimizationLevelSize was measured slower to compile: nssl2's
 // fused unit took 991 s against 772 s at the default level.)
 static MTL::Library* library_for(const std::string& library_key, const std::string& source, int math_mode) {
-  static BuildCache<MTL::Library> cache;
+  static auto& cache = *new BuildCache<MTL::Library>;
   auto slot = cache.slot(library_key);
   if (auto* ready = slot->ready.load()) return ready;
   std::lock_guard<std::mutex> lock(slot->building);
@@ -355,7 +363,7 @@ static MTL::Library* library_for(const std::string& library_key, const std::stri
     throw std::runtime_error("[woof.backend.metal] no library built for " + library_key);
   }
   auto pool = NS::AutoreleasePool::alloc()->init();
-  auto* device = mx::metal::device(mx::Device::gpu).mtl_device();
+  auto* device = compile_device();
   std::pair<std::string, std::string> split;
   {
     std::lock_guard<std::mutex> split_lock(g_split_mutex);
@@ -418,7 +426,7 @@ static std::string archive_path(const std::string& library_key, const std::strin
 // One archive written at a time per process: the compile prefetch builds
 // pipelines on several threads, and Metal's archive serializer is not
 // documented as reentrant.
-static std::mutex g_serialize_mutex;
+static std::mutex& g_serialize_mutex = *new std::mutex;
 
 static MTL::BinaryArchive* open_archive(MTL::Device* device, const std::string& path) {
   auto* desc = MTL::BinaryArchiveDescriptor::alloc()->init();
@@ -441,13 +449,13 @@ static MTL::ComputePipelineState* pipeline_from(MTL::Device* device, MTL::Comput
 
 static MTL::ComputePipelineState* pipeline_for(MTL::Library* lib, const std::string& library_key,
                                                const std::string& kernel) {
-  static BuildCache<MTL::ComputePipelineState> cache;
+  static auto& cache = *new BuildCache<MTL::ComputePipelineState>;
   auto slot = cache.slot(library_key + "\x1f" + kernel);
   if (auto* ready = slot->ready.load()) return ready;
   std::lock_guard<std::mutex> lock(slot->building);
   if (auto* ready = slot->ready.load()) return ready;
   auto pool = NS::AutoreleasePool::alloc()->init();
-  auto* device = mx::metal::device(mx::Device::gpu).mtl_device();
+  auto* device = compile_device();
   auto* fn = lib->newFunction(NS::String::string(kernel.c_str(), NS::UTF8StringEncoding));
   if (fn == nullptr) {
     pool->release();
@@ -658,10 +666,12 @@ class LaunchTranslated : public mx::Primitive {
     auto [gx, gy, gz] = groups_;
     auto [tx, ty, tz] = threads_;
     enc.dispatch_threadgroups(MTL::Size(gx, gy, gz), MTL::Size(tx, ty, tz));
-    enc.end_encoding(/* wait_in_flight = */ true);
+    // The completion handler must be added before the buffer is committed,
+    // and end_encoding may commit it.
     if (g_gpu_times) {
       time_command_buffer(enc.get_command_buffer(), time_key_);
     }
+    enc.end_encoding(/* wait_in_flight = */ true);
   }
 
   const char* name() const override {
@@ -764,13 +774,48 @@ std::vector<int> compile(
     const std::string& source,
     const std::vector<std::string>& kernels,
     int math_mode) {
-  auto& d = mx::metal::device(mx::Device::gpu);
   auto* lib = library_for(library_key, source, math_mode);
   std::vector<int> limits;
   for (const auto& k : kernels) {
     limits.push_back(int(pipeline_for(lib, library_key, k)->maxTotalThreadsPerThreadgroup()));
   }
   return limits;
+}
+
+// The compile prefetch's stop.  Apple's compiler takes no cancel, and one
+// library can take minutes, so a compile still running at exit is left behind:
+// nothing it touches is destroyed (above), and its thread never returns to an
+// interpreter that has gone.  An archive being written is finished first.
+static std::atomic<bool> g_stop_building{false};
+
+void stop_building() { g_stop_building.store(true); }
+
+static void finish_archive_at_exit() {
+  g_stop_building.store(true);
+  g_serialize_mutex.lock();      // kept: no archive write starts after this
+}
+
+// compile() for a prefetch thread: false when stopped before the last kernel.
+bool build_ahead(const std::string& library_key, const std::string& source,
+                 const std::vector<std::string>& kernels, int math_mode) {
+  // registered after MLX's device exists, so it runs before that is destroyed
+  static const int registered = (compile_device(), std::atexit(finish_archive_at_exit));
+  (void)registered;
+  auto leave = [] { while (g_stop_building.load()) pause(); };
+  bool whole = false;
+  try {
+    if (!g_stop_building.load()) {
+      auto* lib = library_for(library_key, source, math_mode);
+      size_t built = 0;
+      while (built < kernels.size() && !g_stop_building.load()) pipeline_for(lib, library_key, kernels[built++]);
+      whole = built == kernels.size();
+    }
+  } catch (...) {
+    leave();
+    throw;
+  }
+  leave();
+  return whole;
 }
 
 // The GPU address of an evaluated array's first element: what CUDA code
@@ -834,10 +879,34 @@ std::vector<mx::array> pending_launches(const std::vector<mx::array>& arrays) {
 }
 
 // Count the GPU interval of the default GPU stream's current (uncommitted)
-// command buffer under ``key``.
-void time_current_buffer(const std::string& key) {
+// command buffer under ``key``.  MLX keeps pointing at a buffer it committed
+// (a synchronize leaves it so) until the next encode opens a new one, and a
+// completion handler cannot be added to a committed buffer (Metal aborts), so
+// then nothing is attached and the spent buffer's address is returned for
+// time_finished_buffer; 0 when the handler was added.
+std::uintptr_t time_current_buffer(const std::string& key) {
   auto stream = mx::default_stream(mx::Device::gpu);
-  time_command_buffer(mx::metal::get_command_encoder(stream).get_command_buffer(), key);
+  auto* buffer = mx::metal::get_command_encoder(stream).get_command_buffer();
+  if (buffer == nullptr) return 0;
+  if (buffer->status() != MTL::CommandBufferStatusNotEnqueued) {
+    return reinterpret_cast<std::uintptr_t>(buffer);
+  }
+  time_command_buffer(buffer, key);
+  return 0;
+}
+
+// After a synchronize: count under ``key`` the default GPU stream's current
+// command buffer if it is another than ``spent`` (time_current_buffer's
+// return) and has completed.
+void time_finished_buffer(const std::string& key, std::uintptr_t spent) {
+  auto stream = mx::default_stream(mx::Device::gpu);
+  auto* buffer = mx::metal::get_command_encoder(stream).get_command_buffer();
+  if (buffer == nullptr || reinterpret_cast<std::uintptr_t>(buffer) == spent) return;
+  if (buffer->status() != MTL::CommandBufferStatusCompleted) return;
+  double start = buffer->GPUStartTime(), end = buffer->GPUEndTime();
+  count_gpu_time(key, end - start);
+  std::lock_guard<std::mutex> lock(g_gpu_times_mutex);
+  add_busy(start, end);
 }
 
 }  // namespace
@@ -875,6 +944,9 @@ NB_MODULE(_woof_metal_launch, m) {
   // without the GIL: prefetch threads compile units while Python runs on
   m.def("compile", &compile, nb::arg("library_key"), nb::arg("source"),
         nb::arg("kernels"), nb::arg("math_mode") = 0, nb::call_guard<nb::gil_scoped_release>());
+  m.def("build_ahead", &build_ahead, nb::arg("library_key"), nb::arg("source"),
+        nb::arg("kernels"), nb::arg("math_mode") = 0, nb::call_guard<nb::gil_scoped_release>());
+  m.def("stop_building", &stop_building);
   m.def("gpu_times", []() {
           std::lock_guard<std::mutex> lock(g_gpu_times_mutex);
           std::vector<std::tuple<std::string, uint64_t, double, double, double>> rows;
@@ -906,6 +978,7 @@ NB_MODULE(_woof_metal_launch, m) {
   m.def("gpu_times_isolated", []() { return g_isolate; });
   m.def("launch_inputs", &launch_inputs, nb::arg("out"));
   m.def("time_current_buffer", &time_current_buffer, nb::arg("key"));
+  m.def("time_finished_buffer", &time_finished_buffer, nb::arg("key"), nb::arg("spent"));
   m.def("any_unscheduled", &any_unscheduled, nb::arg("arrays"));
   m.def("pending_launches", &pending_launches, nb::arg("arrays"));
 }

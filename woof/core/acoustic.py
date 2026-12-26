@@ -47,10 +47,19 @@ def _w_phi_launch(state, nz: int, ny: int, nx: int):
     """The w''-phi'' solve's (kernel, grid, block) for this state: the
     level-parallel entry on the fast mapped path, else the column kernel."""
     if state.has_msf and not WRF_EXACT:
-        # The entry's shared RHS rows are WPHI_MAX_LEV x 32 floats: the two
-        # lower tiers fit every device's 32 KB threadgroup memory, the top
-        # tier (257 levels, 32.9 KB) does not, so a column that deep keeps
-        # the column kernel.
+        # The entry's shared RHS rows are WPHI_MAX_LEV x 32 floats: the
+        # tiers to 193 levels fit every device's 32 KB threadgroup memory,
+        # the 257 tier (32.9 KB) does not, so a column that deep keeps the
+        # column kernel; the deeper tiers leave the entry out.
+        if ACOUSTIC_KPAR_ENABLED:
+            from woof.physics_vertical_contract import (
+                ACOUSTIC_KPAR_BREAKAGE, ACOUSTIC_KPAR_LABEL,
+                ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS, outside_vertical_bounds,
+                refuse_vertical_levels)
+            if outside_vertical_bounds(nz, ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS):
+                raise refuse_vertical_levels(
+                    ACOUSTIC_KPAR_LABEL, ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS,
+                    nz, breakage=ACOUSTIC_KPAR_BREAKAGE)
         if ACOUSTIC_KPAR_ENABLED and wphi_level_tier(nz) * 32 * 4 <= 32768:
             kernel = _w_phi_kernel("advance_w_phi_msf_kpar", nz, ny, nx)
             return kernel, ((ny * nx + 31) // 32,), _W_PHI_KPAR_BLOCK
@@ -80,7 +89,12 @@ def prepare_upper_wind_limiter(state, cfg, dtau):
             np.int32(_mass_w_boundary_zone(cfg)), np.int32(cfg.nz),
             np.int32(cfg.ny), np.int32(cfg.nx))
     grid = ((cfg.ny * cfg.nx + _THREADS - 1) // _THREADS,)
-    return lambda: kernel(grid, (_THREADS,), args)
+
+    def launch() -> None:
+        kernel(grid, (_THREADS,), args)
+
+    launch.graph_operands = (kernel, grid, (_THREADS,), *args)
+    return launch
 
 
 #: Strict mode: WRF's grid%muts through one acoustic loop (see
@@ -455,7 +469,12 @@ def acoustic_substep_explicit(state: DomainState, cfg: RunConfig,
 #: the below-ceiling kernel identical by construction rather than by
 #: measurement.  Higher tiers exist only to admit deeper columns; they are
 #: coarse on purpose, so a sweep over nz does not compile a module per nz.
-WPHI_LEVEL_TIERS = (129, 193, 257)
+#:
+#: 385 through 1025 lift the old 256-level ceiling (refusal audit row 25,
+#: 3.0.18).  The bound sizes one FP32 column, so the deepest tier costs
+#: 4,128 B a thread (about 0.8 GiB of local-memory backing store on a
+#: 170-SM card): the in-thread solve was never what limited depth.
+WPHI_LEVEL_TIERS = (129, 193, 257, 385, 513, 769, 1025)
 
 #: The tier compiled with no define injected (the literal in acoustic.cu).
 UNSPECIALIZED_WPHI_LEVEL_TIER = WPHI_LEVEL_TIERS[0]
@@ -629,7 +648,11 @@ def prepare_acoustic_substep_launch(state: DomainState, cfg: RunConfig,
     else:
         mu_name = "advance_mu_th"
         mu_map_args = ()
-    mu_kernel = get_kernel("acoustic", mu_name, (nz, ny, nx))
+    from woof.core import arwen_plus_acoustic as _arwen_plus
+    if mu_name == "advance_mu_th_msf" and _arwen_plus.enabled():
+        mu_kernel = _arwen_plus.get_acoustic_kernel(mu_name)
+    else:
+        mu_kernel = get_kernel("acoustic", mu_name, (nz, ny, nx))
     mu_args = (
         state.u_pp, state.v_pp, state.u, state.v,
         state.mup, state.mu_pp, mu_old, state.rmu_t,
@@ -705,7 +728,11 @@ def prepare_acoustic_substep_launch(state: DomainState, cfg: RunConfig,
     if frame_kernel is not None:
         frame_launch = _frame_ring_launch(state, cfg, dtau_arg, c2a, nz, ny, nx)
         if frame_launch is None:
-            frame_launch = lambda: frame_kernel(column_grid, block, frame_args)
+            def frame_launch() -> None:
+                frame_kernel(column_grid, block, frame_args)
+
+            frame_launch.graph_operands = (frame_kernel, column_grid, block,
+                                           *frame_args)
 
     radiative_x = cfg.open_x and not _boundary_forced(cfg)
     radiative_y = cfg.open_y and not _boundary_forced(cfg)
@@ -734,6 +761,27 @@ def prepare_acoustic_substep_launch(state: DomainState, cfg: RunConfig,
             # proven against, so they are always a correct substep; say
             # once why this process runs them.
             _warn_separate_substep(str(refusal))
+
+    # GPUWM_DYCORE_FAST_ACOUSTIC=1 (experimental, opt-in, value-changing;
+    # woof/core/dycore_fast.py): the two column kernels become their _fast
+    # forms.  Asked first, so strict numerics refuses the switch by name.
+    fast_mu = fast_w = None
+    from woof.core import dycore_fast
+    if (dycore_fast.acoustic_enabled() and state.has_msf and not WRF_EXACT
+            and joined_column is None and exact_frame_kernel is None
+            and not (radiative_x or radiative_y)):
+        rf_cache = state.scratch((ny, nx), "acoustic_dmdt_rf_cache")
+        # The ten trailing scalars (rdx .. spec_zone) follow the cache pair; the
+        # fork's (rmu_relax, mu_relax) pair sits in the head, as the _fast kernel takes it.
+        head, tail = mu_args[:-10], mu_args[-10:]
+        fast_grid = ((ny * nx + _FAST_COLUMN_THREADS - 1) // _FAST_COLUMN_THREADS,)
+        fast_block = (_FAST_COLUMN_THREADS,)
+        fast_kernel = (_arwen_plus.get_acoustic_kernel if _arwen_plus.enabled()
+                       else lambda name: get_kernel("acoustic", name))
+        fast_mu = (fast_kernel("advance_mu_th_msf_fast"),
+                   head + (rf_cache, np.int32(1)) + tail,
+                   head + (rf_cache, np.int32(0)) + tail)
+        fast_w = fast_kernel("advance_w_phi_msf_fast")
 
     def launch(*, first: bool) -> None:
         if radiative_x:
@@ -766,6 +814,16 @@ def prepare_acoustic_substep_launch(state: DomainState, cfg: RunConfig,
             if frame_after_column:
                 frame_launch()
             return
+        if fast_mu is not None:
+            # The first substep of a stage forms the reference divergence;
+            # the later ones read it back.
+            fast_mu[0](fast_grid, fast_block, fast_mu[1] if first else fast_mu[2])
+            fast_w(fast_grid, fast_block, w_args)
+            if upper_wind_limiter is not None:
+                upper_wind_limiter()
+            if frame_launch is not None:
+                frame_launch()
+            return
         mu_kernel(column_grid, block, mu_args)
         if exact_frame_kernel is not None:
             exact_frame_kernel(column_grid, block, exact_frame_args)
@@ -780,7 +838,45 @@ def prepare_acoustic_substep_launch(state: DomainState, cfg: RunConfig,
         + (("sumflux",) if joined_written.get("ru_m") is not None else ()))
     launch.joined = (joined_uv is not None, joined_column is not None)
     launch.joined_written = joined_written
+    # Everything this substep hands a kernel (WOOF_ACOUSTIC_GRAPH, opt-in:
+    # woof.core.dycore._replay_acoustic_graph keys its captured graph on
+    # these and recaptures when any of them changes).  None where the
+    # substep also runs CuPy array statements, whose temporaries a captured
+    # graph would keep pointing at: the radiative open-boundary faces.
+    if radiative_x or radiative_y:
+        launch.graph_operands = None
+    else:
+        operands = [block, uv_grid, column_grid, w_grid, w_block]
+        if joined_uv is not None:
+            operands += [joined_uv[0], *joined_uv[1], *joined_uv[2]]
+        else:
+            operands += [uv_kernel, *uv_first_args, *uv_later_args]
+        if joined_column is not None:
+            operands += [joined_column[0], *joined_column[1], *joined_column[2]]
+            if frame_after_column:
+                operands += [*frame_launch.graph_operands]
+        elif fast_mu is not None:
+            operands += [fast_grid, fast_block, fast_mu[0], *fast_mu[1], *fast_mu[2],
+                         fast_w, *w_args]
+            if upper_wind_limiter is not None:
+                operands += [*upper_wind_limiter.graph_operands]
+            if frame_launch is not None:
+                operands += [*frame_launch.graph_operands]
+        else:
+            operands += [mu_kernel, *mu_args, w_kernel, *w_args]
+            if exact_frame_kernel is not None:
+                operands += [exact_frame_kernel, *exact_frame_args]
+            if upper_wind_limiter is not None:
+                operands += [*upper_wind_limiter.graph_operands]
+            if frame_launch is not None:
+                operands += [*frame_launch.graph_operands]
+        launch.graph_operands = tuple(operands)
     return launch
+
+
+#: The _fast column kernels' block (advance_w_phi_msf_fast declares
+#: __launch_bounds__(128, 6)).
+_FAST_COLUMN_THREADS = 128
 
 
 #: advance_frame_phi_w_ring's block: ring columns x level lanes (the
@@ -809,7 +905,12 @@ def _frame_ring_launch(state, cfg, dtau_arg, c2a, nz, ny, nx):
         np.int32(_frame_takes_table_w(cfg)),
         np.int32(nz), np.int32(ny), np.int32(nx),
     )
-    return lambda: kernel(grid, _FRAME_RING_BLOCK, args)
+
+    def launch() -> None:
+        kernel(grid, _FRAME_RING_BLOCK, args)
+
+    launch.graph_operands = (kernel, grid, _FRAME_RING_BLOCK, *args)
+    return launch
 
 
 _SEPARATE_SUBSTEP_WARNED: set = set()

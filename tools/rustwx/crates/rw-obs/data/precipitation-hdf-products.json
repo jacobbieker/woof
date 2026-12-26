@@ -42,6 +42,75 @@
         "title": "CPC Unified Gauge-Based Analysis of Daily Precipitation over CONUS RT at PSD",
         "Comments": "Preciptation is accumulated from 12z of previous day to 12z of day stored"
       }
+    },
+    {
+      "name": "cmorph-cdr-v1-8km-30min",
+      "source": "noaa-cdr-cmorph",
+      "reference": "https://www.ncei.noaa.gov/products/climate-data-records/precipitation-cmorph",
+      "value_variable": "cmorph",
+      "value_units": "mm/hr",
+      "value_axes": "time,lat,lon",
+      "latitude_variable": "lat",
+      "longitude_variable": "lon",
+      "time_bounds_variable": "time_bounds",
+      "time_bounds_last_included_tick_seconds": 1,
+      "time_units": "seconds since 1970-01-01 00:00:00 0:00",
+      "time_origin": "1970-01-01T00:00:00Z",
+      "accumulation_seconds": 1800,
+      "required_root_attributes": {
+        "title": "NOAA Climate Data Record (CDR) of CPC Morphing Technique (CMORPH) High-Resolution Global Precipitation Estimates",
+        "product_version": "Version 1.0",
+        "time_coverage_resolution": "PT30M"
+      },
+      "archive": "https://noaa-cdr-precip-cmorph-pds.s3.amazonaws.com",
+      "object_template": "data/30min/8km/%Y/%m/%d/CMORPH_V1.0_ADJ_8km-30min_%Y%m%d%H.nc",
+      "object_seconds": 3600
+    },
+    {
+      "name": "cmorph-cdr-v1-0.25deg-hourly",
+      "source": "noaa-cdr-cmorph",
+      "reference": "https://www.ncei.noaa.gov/products/climate-data-records/precipitation-cmorph",
+      "value_variable": "cmorph",
+      "value_units": "mm/hr",
+      "value_axes": "time,lat,lon",
+      "latitude_variable": "lat",
+      "longitude_variable": "lon",
+      "time_bounds_variable": "time_bounds",
+      "time_bounds_last_included_tick_seconds": 1,
+      "time_units": "seconds since 1970-01-01 00:00:00 0:00",
+      "time_origin": "1970-01-01T00:00:00Z",
+      "accumulation_seconds": 3600,
+      "required_root_attributes": {
+        "title": "NOAA Climate Data Record (CDR) of CPC Morphing Technique (CMORPH) High-Resolution Global Precipitation Estimates",
+        "product_version": "Version 1.0",
+        "time_coverage_resolution": "PT1H"
+      },
+      "archive": "https://noaa-cdr-precip-cmorph-pds.s3.amazonaws.com",
+      "object_template": "data/hourly/0.25deg/%Y/%m/%d/CMORPH_V1.0_ADJ_0.25deg-HLY_%Y%m%d%H.nc",
+      "object_seconds": 3600
+    },
+    {
+      "name": "cmorph-cdr-v1-0.25deg-daily",
+      "source": "noaa-cdr-cmorph",
+      "reference": "https://www.ncei.noaa.gov/products/climate-data-records/precipitation-cmorph",
+      "value_variable": "cmorph",
+      "value_units": "mm/day",
+      "value_axes": "time,lat,lon",
+      "latitude_variable": "lat",
+      "longitude_variable": "lon",
+      "time_bounds_variable": "time_bounds",
+      "time_bounds_last_included_tick_seconds": 1,
+      "time_units": "seconds since 1970-01-01 00:00:00 0:00",
+      "time_origin": "1970-01-01T00:00:00Z",
+      "accumulation_seconds": 86400,
+      "required_root_attributes": {
+        "title": "NOAA Climate Data Record (CDR) of CPC Morphing Technique (CMORPH) High-Resolution Global Precipitation Estimates",
+        "product_version": "Version 1.0",
+        "time_coverage_resolution": "P1D"
+      },
+      "archive": "https://noaa-cdr-precip-cmorph-pds.s3.amazonaws.com",
+      "object_template": "data/daily/0.25deg/%Y/%m/CMORPH_V1.0_ADJ_0.25deg-DLY_00Z_%Y%m%d.nc",
+      "object_seconds": 86400
     }
   ]
 }

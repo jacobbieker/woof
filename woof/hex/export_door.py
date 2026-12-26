@@ -4,7 +4,7 @@ Until this door the only way a hex history became a regular latitude-longitude
 NetCDF file was inside ``render``: the converter wrote the frames into the
 render scratch, the renderer rendered them, and the scratch was removed.  A user who
 wanted the numbers -- to feed another model, to score with their own tool, to
-open in any NetCDF reader -- had no command for it (woof global has had
+open in any NetCDF reader -- had no command for it (gpuwm-global has had
 ``export`` since 0.1).
 
 What it does, and nothing more: it runs the same Rust converter the render
@@ -45,6 +45,21 @@ history unchanged) instead of converting them again.  The doors start that
 follower themselves when ``WOOF_HEX_EXPORT_LIVE`` names the export
 (:func:`live_export_command`).
 
+Several windows can be exported into one ``--out``, one command each.  The
+first keeps the names a single export has (``export-receipt.json``,
+``columns/``); every other view's receipt and column store are named for it
+(``export-receipt.<view>.json``, ``columns.<view>/``, :func:`receipt_names`),
+and a window given no ``--view`` whose default folder another window already
+holds is filed as ``<view>-w2`` (``-w3`` ...; :func:`own_views`).  THE
+BREAKAGE THIS PREVENTS (the public packages end to end, woof hex 0.7.11, a
+60 km gfs_v17 globe exported onto two WOOF-ArWen parent windows, ``--view west``
+then ``--view east``, 18 Dec 2026): the second window's receipt replaced the
+first's, and its column store kept the first window's files (a store file is
+named by domain and valid time only), so the receipt left behind named the
+east window and the west window's soundings.  Two windows on one default view
+fared worse: the second replaced the first's frames, because frames listed in
+``export-ready.jsonl`` were replaceable whichever window had listed them.
+
 ``--grib2`` and ``--earth2 PROFILE`` file the same frames in the WRF path's other
 export formats.  The frames just delivered are WRF-named, so the door hands them
 to the WRF path's own writers unchanged (``woof.grib2_export``, the ``rw_grib2export``
@@ -69,9 +84,12 @@ from typing import Any
 
 from . import render_door
 from .errors import MpasPortError
+from .start_credit import RECORD_KEY, asks, init_record, run_record
 
 RECEIPT_NAME = "export-receipt.json"
 RECEIPT_SCHEMA = "gpuwm-hex.export/v1"
+#: The column store folder of the folder's first export; another view's is ``columns.<view>`` (:func:`receipt_names`).
+COLUMNS_NAME = "columns"
 
 
 class ExportDoorError(MpasPortError):
@@ -265,6 +283,28 @@ def export_plan(window: str, mesh, view: str | None = None) -> list[dict[str, An
 
     single = [{"domain": 1, "view": view or render_door.default_view(window),
                "window": render_door.converter_window(window), "spacing_km": None, "why": None}]
+    if window == "mesh" and mesh is not None:
+        # Separate fine regions: one grid each (the largest keeps the folder `mesh`, the refined-core view's; the
+        # others `mesh-2`, `mesh-3`, the products door's refined-core-2, -3), never one box over all of them and the
+        # coarse cells between. THE BREAKAGE THIS PREVENTS (render-anywhere item 4, hex 0.6.2): the site's 3D pack of
+        # Singapore and Sabah was 729 x 355 columns at 3 km over 2,000 km, mostly 20-32 km sea, and of the Cape and
+        # the Southern Ocean one 169 x 471 box; no 3D view showed either region on its own.
+        from .fine_regions import separate_regions, wide_window
+
+        regions = separate_regions(mesh)
+        wide = wide_window(mesh) if regions is None else None
+        if wide is not None:
+            # One fine region too wide for the converter's projected window: the lat-lon box the products door's
+            # refined-core view draws (fine_regions.wide_window), never the converter's refusal.
+            return [{"domain": 1, "view": view or "mesh", "window": wide[0], "spacing_km": None, "grid_km": None,
+                     "points": None, "why": wide[1]}]
+        if regions is not None:
+            return [{"domain": number, "view": (view or "mesh") if number == 1 else f"{view or 'mesh'}-{number}",
+                     "window": region["window"], "spacing_km": region["finest_km"], "grid_km": None, "points": None,
+                     "why": f"fine region {number} of {len(regions)} ({region['cells']} cells, "
+                            f"{region['width_km']:.0f} x {region['height_km']:.0f} km at {region['lat']:.2f}, "
+                            f"{region['lon']:.2f})"}
+                    for number, region in enumerate(regions, start=1)]
     if window != "global" or view or mesh is None:
         return single
     cells = _mesh_cells(mesh)
@@ -398,13 +438,143 @@ def _reusable(rows: list[dict[str, Any]], entry: dict[str, Any], *, field_set: s
     return found
 
 
+def _read_receipt(path: Path) -> dict[str, Any] | None:
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return document if isinstance(document, dict) else None
+
+
+def receipt_names(out: Path, view: str) -> tuple[str, str]:
+    """(receipt file, column store folder) of the export filed under ``view`` in ``out``.
+
+    The folder's first export, and any export run again under the view ``export-receipt.json`` names, keep the names a
+    single export has always had: ``export-receipt.json`` and ``columns/``. Any other view's are named for it:
+    ``export-receipt.<view>.json`` and ``columns.<view>/`` (a view is lower-case letters, digits and ``-``, so the name
+    is a plain file name). A view that already has its own named receipt keeps it. See the module notes for the
+    breakage."""
+
+    named = f"export-receipt.{view}.json", f"{COLUMNS_NAME}.{view}"
+    if (out / named[0]).is_file():
+        return named
+    first = _read_receipt(out / RECEIPT_NAME)
+    if first is None or first.get("view") in (None, view):
+        return RECEIPT_NAME, COLUMNS_NAME
+    return named
+
+
+def _held_views(out: Path) -> dict[str, set[str]]:
+    """{view: the converter windows filed under it} in ``out``: from the frames every export and follower listed
+    ready (``export-ready.jsonl``) and from every export receipt there."""
+
+    held: dict[str, set[str]] = {}
+    for row in _ready_rows(out):
+        if row.get("view") and row.get("window"):
+            held.setdefault(str(row["view"]), set()).add(str(row["window"]))
+    for path in sorted(Path(out).glob("export-receipt*.json")):
+        document = _read_receipt(path) or {}
+        for entry in [document, *(document.get("stack") or [])]:
+            if isinstance(entry, dict) and entry.get("view") and entry.get("window"):
+                held.setdefault(str(entry["view"]), set()).add(str(entry["window"]))
+    return held
+
+
+def own_views(out: Path, plan: list[dict[str, Any]], *, named: bool) -> list[dict[str, Any]]:
+    """The plan with every grid in a folder of ``out`` no other window holds.
+
+    A view asked for by name (``--view``) is kept as asked: another window's frames in it are refused unless
+    ``--overwrite`` (:func:`_convert_and_file`). A default view another window already holds -- two
+    ``region-latlon:`` windows exported into one ``--out``, both ``region`` -- is filed as ``<view>-w2`` (``-w3`` ...),
+    the first such name no other window holds, every grid of the plan alike, so an export run again finds its own
+    folders. See the module notes for the breakage."""
+
+    if named:
+        return plan
+    held = _held_views(out)
+
+    def free(suffix: str) -> bool:
+        return all(held.get(entry["view"] + suffix, set()) <= {entry["window"]} for entry in plan)
+
+    if free(""):
+        return plan
+    number = 2
+    while not free(f"-w{number}"):
+        number += 1
+    return [{**entry, "view": f"{entry['view']}-w{number}"} for entry in plan]
+
+
+def seaice_without_gaps(frame: Path) -> int:
+    """Fill non-finite SEAICE cells left by the Rust converter's sea-ice remap (``rw_mpas_convert``, owned on the
+    converter side): land cells (``LANDMASK >= 0.5``) are set to 0 as WRF writes land, while water gaps are filled
+    from the nearest valid water SEAICE cell rather than zeroed beside coastal sea ice. Returns the number of cells
+    filled.
+
+    THE BREAKAGE THIS PREVENTS (0.7.5 / 0.7.6 review): ``rw_mpas_convert`` left NaN SEAICE on land and on coastal
+    water cells without a sea-ice remap donor, including Ross and Weddell Sea cells adjacent to 0.89-1.0 sea ice;
+    zeroing all NaNs wrote open water next to full sea ice."""
+    import netCDF4
+    import numpy as np
+    from scipy.ndimage import distance_transform_edt
+
+    try:
+        ds = netCDF4.Dataset(frame, "r+")
+    except OSError:        # not a netCDF file this reader opens (a converter stand-in): filed as the converter wrote it
+        return 0
+    with ds:
+        if "SEAICE" not in ds.variables:
+            return 0
+        variable = ds["SEAICE"]
+        variable.set_auto_mask(False)
+        values = np.asarray(variable[:])
+        gaps = ~np.isfinite(values)
+        count = int(gaps.sum())
+        if not count:
+            return 0
+        values = values.copy()
+        if "LANDMASK" in ds.variables:
+            lm_var = ds["LANDMASK"]
+            lm_var.set_auto_mask(False)
+            land = np.broadcast_to(np.asarray(lm_var[:]) >= 0.5, values.shape)
+            values[gaps & land] = 0
+            water_gaps = gaps & ~land
+            if water_gaps.any():
+                if values.ndim == 2:
+                    slices = ((values, land, water_gaps),)
+                else:
+                    slices = ((values[t], land[t], water_gaps[t]) for t in range(values.shape[0]))
+                for vals_2d, land_2d, wgap_2d in slices:
+                    if not wgap_2d.any():
+                        continue
+                    valid_water = np.isfinite(vals_2d) & ~land_2d
+                    if valid_water.any():
+                        idx = distance_transform_edt(~valid_water, return_distances=False, return_indices=True)
+                        vals_2d[wgap_2d] = vals_2d[idx[0][wgap_2d], idx[1][wgap_2d]]
+                    else:
+                        vals_2d[wgap_2d] = 0
+        else:
+            values[gaps] = 0
+        variable[:] = values
+    return count
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1 << 22), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def _convert_and_file(entry: dict[str, Any], histories: list[Path], *, args, mesh: Path, init,
                       start: str | None, scratch: Path, out: Path, remap: str, convert_exe: Path,
                       jobs: int, replaceable: frozenset = frozenset()) -> tuple[list[dict[str, Any]], dict, list[str]]:
     """Convert ``histories`` onto one grid of the plan and file each frame as ``<out>/<view>/<day>/wrfout_dNN_*``
     (a rename: scratch sits beside ``--out``). A frame already there is replaced only with ``--overwrite`` or when it
-    is one a follower wrote (``replaceable``: its history changed since). Returns the delivered rows (each with the
-    history it came from), the converter's report and its command."""
+    is one this grid listed ready before (``replaceable``: a follower's or an earlier export's, its history changed
+    since); another window's frame never is. Returns the delivered rows (each with the history it came from), the
+    converter's report and its command."""
 
     scratch = Path(scratch) / f"d{entry['domain']:02d}"
     shutil.rmtree(scratch, ignore_errors=True)
@@ -425,7 +595,8 @@ def _convert_and_file(entry: dict[str, Any], histories: list[Path], *, args, mes
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.exists():
             if not args.overwrite and str(target) not in replaceable:
-                raise ExportDoorError(f"{target} exists; pass --overwrite to replace it")
+                raise ExportDoorError(f"{target} exists; pass --overwrite to replace it, or give this window a "
+                                      f"--view of its own")
             target.unlink()
         shutil.move(str(frame), str(target))
         try:
@@ -435,10 +606,13 @@ def _convert_and_file(entry: dict[str, Any], histories: list[Path], *, args, mes
         history = by_valid.get(valid) if valid is not None else None
         if history is None and len(histories) == 1:
             history = histories[0]
+        filled = seaice_without_gaps(target)
+        sha256 = source.get("output_sha256") if not filled else _sha256(target)
         rows.append({"frame": str(target), "bytes": target.stat().st_size, "domain": entry["domain"],
-                     "view": entry["view"], "window": entry["window"], "sha256": source.get("output_sha256"),
+                     "view": entry["view"], "window": entry["window"], "sha256": sha256,
                      "valid_time": source.get("valid_time"), "history": str(history) if history else None,
-                     "history_identity": _history_identity(history) if history else None})
+                     "history_identity": _history_identity(history) if history else None,
+                     **({"seaice_gaps_set_to_0": filled} if filled else {})})
     if not args.keep_scratch:
         shutil.rmtree(scratch, ignore_errors=True)
     return rows, report, command
@@ -478,10 +652,19 @@ def run_follow(args: argparse.Namespace) -> int:
         raise ExportDoorError("--follow needs --follow-frames N, the number of history frames the forecast writes")
     forecast_dir = Path(args.forecast_dir)
     mesh, init = Path(args.mesh), Path(args.init)
+    from . import refine_nests
+
+    # An adapting run (woof hex amr): the frames of every segment, each read with the grid and init that wrote it.
+    adapting, window = refine_nests.run_record(forecast_dir), args.window
+    if adapting is not None:
+        if "dx_min_km" not in adapting:
+            raise ExportDoorError(f"{forecast_dir / refine_nests.RUN_NAME} was written before nests ran beside [hex_amr]: it "
+                                  "does not name the run's finest spacing (dx_min_km)")
+        window = _fixed_window(window, float(adapting["dx_min_km"]))
     out = Path(args.out) if args.out else forecast_dir / "export"
     scratch_root = Path(args.scratch) if args.scratch else out.parent / (out.name + ".export-scratch")
     render_door.refuse_scratch_inside_out(scratch_root, out)
-    plan = export_plan(args.window, mesh, args.view)
+    plan = own_views(out, export_plan(window, mesh, args.view), named=bool(args.view))
     remap = render_door.resolve_remap(args.remap, composite=False)
     convert_exe = render_door.resolve_convert_exe(args.convert_exe)
     out.mkdir(parents=True, exist_ok=True)
@@ -506,7 +689,8 @@ def run_follow(args: argparse.Namespace) -> int:
     converted: set[str] = set()
     while exported < args.follow_frames:
         pending, listed = [], set()
-        for p in _history_ready_paths(_history_folder(forecast_dir)):
+        for p in ([path for _, path in refine_nests.closed_frames(forecast_dir)] if adapting is not None
+                  else _history_ready_paths(_history_folder(forecast_dir))):
             if _same_file(p) in converted or _same_file(p) in listed or _before(p, follow_from):
                 continue
             listed.add(_same_file(p))
@@ -515,6 +699,8 @@ def run_follow(args: argparse.Namespace) -> int:
                 continue
             pending.append(p)
         pending = pending[: args.follow_frames - exported]
+        if adapting is not None and pending:
+            (mesh, init), pending = refine_nests.by_mesh(pending)[0]   # the next mesh's frames are the next pass's
         if not pending:
             if time.monotonic() - last_progress > quiet_limit:
                 raise ExportDoorError(
@@ -557,12 +743,29 @@ def run_follow(args: argparse.Namespace) -> int:
         "frames": done, "bytes": int(sum(row["bytes"] for row in done)),
         "seconds": round(time.monotonic() - started, 3),
     }
-    (out / RECEIPT_NAME).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    receipt_name, _columns = receipt_names(out, plan[0]["view"])
+    (out / receipt_name).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if not args.keep_scratch:
         shutil.rmtree(scratch_root, ignore_errors=True)
     print(f"EXPORT follow done frames={exported} files={len(done)} bytes={value['bytes']} "
           f"seconds={value['seconds']}", flush=True)
     return 0
+
+
+def _fixed_window(window: str, dx_min_km: float) -> str:
+    """The window an adapting parent's frames are exported on: one grid for the whole run, at the finest spacing its mesh
+    may reach.  A window without a spacing of its own takes the mesh's, so a consumer's boundary frames changed grid when
+    the mesh did."""
+
+    if window.startswith("latlon:") or window.startswith("global-"):
+        return window
+    if not window.startswith("region-latlon:"):
+        raise ExportDoorError(f"--follow --window {window}: the parent changes its mesh as it runs, and this window's grid "
+                              "follows the mesh; give region-latlon:LAT,LON,WIDTH_KM,HEIGHT_KM")
+    lat, lon, width, height = (float(v) for v in window.split(":", 1)[1].split(","))
+    half_lat = 0.5 * height / KM_PER_DEGREE
+    half_lon = 0.5 * width / KM_PER_DEGREE / math.cos(math.radians(min(abs(lat) + half_lat, 89.0)))
+    return _latlon_box(lat - half_lat, lat + half_lat, lon - half_lon, lon + half_lon, stack_spacing_degrees(dx_min_km))[0]
 
 
 def _on_grid(path: Path, anchor: _dt.datetime, every_s: float) -> bool:
@@ -668,7 +871,8 @@ def run_export(args: argparse.Namespace) -> int:
         raise ExportDoorError("no --out: with --history there is no forecast folder to file the export beside")
     scratch = Path(args.scratch) if args.scratch else out.parent / (out.name + ".export-scratch")
     render_door.refuse_scratch_inside_out(scratch, out)
-    plan = export_plan(args.window, mesh, args.view)
+    plan = own_views(out, export_plan(args.window, mesh, args.view), named=bool(args.view))
+    receipt_name, columns_name = receipt_names(out, plan[0]["view"])
     remap = render_door.resolve_remap(args.remap, composite=False)
     convert_exe = render_door.resolve_convert_exe(args.convert_exe)
     print(f"EXPORT frames={len(histories)} window={plan[0]['window']} grids={len(plan)} remap={remap} out={out}",
@@ -676,19 +880,27 @@ def run_export(args: argparse.Namespace) -> int:
     for entry in plan:
         if entry.get("why"):
             print(f"EXPORT GRID d{entry['domain']:02d} {entry['view']} {entry['window']}: {entry['why']}", flush=True)
+    # The receipt this export replaces, read before anything is filed: its column store is this export's only when
+    # it was written for the same grid.
+    replaced = _read_receipt(out / receipt_name)
     ready = _ready_rows(out)
-    followed = frozenset(str(row.get("frame")) for row in ready if row.get("frame"))
     delivered: list[dict[str, Any]] = []
     converters: list[dict[str, Any]] = []
+    fresh: list[Path] = []
     for entry in plan:
         reuse = _reusable(ready, entry, field_set=args.field_set, remap=remap, nc_format=args.nc_format)
         taken = [reuse[_same_file(h)] for h in histories if _same_file(h) in reuse]
         todo = [h for h in histories if _same_file(h) not in reuse]
+        # Frames this grid listed ready before (a follower's, an earlier export's) are replaced without --overwrite;
+        # another window's frame in the same folder is not (the module notes).
+        followed = frozenset(str(row.get("frame")) for row in ready
+                             if row.get("frame") and row.get("window") == entry["window"])
         rows: list[dict[str, Any]] = []
         if todo:
             rows, report, command = _convert_and_file(
                 entry, todo, args=args, mesh=mesh, init=init, start=start, scratch=scratch, out=out,
                 remap=remap, convert_exe=convert_exe, jobs=max(1, int(args.jobs)), replaceable=followed)
+            fresh += [Path(row["frame"]) for row in rows]
             if not rows:
                 raise ExportDoorError("rw_mpas_convert finished and wrote no frame; nothing was exported")
             converters.append({"domain": entry["domain"], "command": command, "report": report})
@@ -713,6 +925,8 @@ def run_export(args: argparse.Namespace) -> int:
         "histories": [str(p) for p in histories],
         "mesh": str(mesh),
         "init": str(init) if init else None,
+        # What the start's licence asks of whoever uses these numbers (woof.hex.start_credit); absent when nothing.
+        **({RECORD_KEY: credit} if (credit := asks(init_record(init) or run_record(histories, forecast_dir))) else {}),
         "simulation_start": start,
         "window": plan[0]["window"],
         "view": plan[0]["view"],
@@ -728,21 +942,36 @@ def run_export(args: argparse.Namespace) -> int:
         "seconds": round(time.monotonic() - started, 3),
     }
     # The any-point column store, every output hour (column_store.py): from the frames just delivered, one store per
-    # domain of the stack (<out>/columns/dNN/).
-    from .column_store import write as write_columns, write_series
-    value["columns"] = write_columns([Path(row["frame"]) for row in delivered], out / "columns",
-                                     field_set=args.field_set)
+    # domain of the stack (<out>/columns/dNN/; another view's <out>/columns.<view>/dNN/, receipt_names).
+    from .column_store import stored, write as write_columns, write_series
+    columns = out / columns_name
+    if replaced is not None and replaced.get("window") != plan[0]["window"]:
+        # Another window's store, under a view this export took over with --overwrite: none of it is this export's.
+        shutil.rmtree(columns, ignore_errors=True)
+    for frame in fresh:
+        # A store file is named by domain and valid time only, so one left from before this frame was converted
+        # again would be kept in place of the frame's own columns.
+        old = stored(frame, columns)
+        if old is not None:
+            old.unlink()
+    value["columns"] = write_columns([Path(row["frame"]) for row in delivered], columns, field_set=args.field_set)
     # The export is finished: each grid's point-forecast series from the store just written.
-    value["columns"]["series"] = write_series(out / "columns")
+    value["columns"]["series"] = write_series(columns)
     out.mkdir(parents=True, exist_ok=True)
     formats = export_formats(args, [Path(row["frame"]) for row in delivered], out)
     if formats:
         value["formats"] = formats
-    (out / RECEIPT_NAME).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (out / receipt_name).write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if not args.keep_scratch:
         shutil.rmtree(scratch, ignore_errors=True)
-    print(f"EXPORT done frames={len(delivered)} bytes={value['bytes']} receipt={out / RECEIPT_NAME} "
+    print(f"EXPORT done frames={len(delivered)} bytes={value['bytes']} receipt={out / receipt_name} "
           f"seconds={value['seconds']}", flush=True)
+    from .column_store import missing_line
+    missing = missing_line(value["columns"])
+    if missing:
+        # The frames are delivered; the hours without a sounding fail the export, named (column_store.write).
+        print(f"EXPORT {missing}", flush=True)
+        return 1
     return 0
 
 
@@ -800,7 +1029,11 @@ class LiveExport:
         try:
             self.log.parent.mkdir(parents=True, exist_ok=True)
             with self.log.open("w", encoding="utf-8") as stream:
-                self.proc = subprocess.Popen(self.argv, stdout=stream, stderr=subprocess.STDOUT)
+                # No visible card: the export is CPU work, and a door gives its card back when the forecast ends
+                # while this follower may still be converting the last frames (woof.hex.card_lease).
+                from .card_lease import CPU_ONLY
+                self.proc = subprocess.Popen(self.argv, stdout=stream, stderr=subprocess.STDOUT,
+                                             env={**os.environ, **CPU_ONLY})
             self.began = time.monotonic()
             print(f"STAGE live export beside the forecast (log {self.log})", flush=True)
         except OSError as error:
@@ -838,7 +1071,10 @@ def add_export_arguments(parser: argparse.ArgumentParser) -> None:
                         help="history frames, instead of a forecast folder")
     parser.add_argument("--mesh", default=None, metavar="FILE", help="the run's grid (default: the receipt's)")
     parser.add_argument("--init", default=None, metavar="FILE", help="the run's init (default: the receipt's)")
-    parser.add_argument("--out", default=None, metavar="DIR", help="default: <RUN_DIR>/export")
+    parser.add_argument("--out", default=None, metavar="DIR",
+                        help="default: <RUN_DIR>/export. Several windows can share one --out: the first keeps "
+                             "export-receipt.json and columns/, every other view's are export-receipt.VIEW.json "
+                             "and columns.VIEW/")
     parser.add_argument("--window", default="global", type=render_door.window_argument,
                         help="global (the sphere at the mesh's spacing; on a variable-resolution mesh a stack "
                              "of grids, each band of the mesh at its own spacing: wrfout_d01 the sphere at the "
@@ -847,7 +1083,8 @@ def add_export_arguments(parser: argparse.ArgumentParser) -> None:
                              "lat-lon box at any latitude: the window a WOOF-ArWen domain takes as its parent, "
                              "with --field-set full) or lambert:... (default global)")
     parser.add_argument("--view", default=None, metavar="NAME",
-                        help="folder name under --out (default: the window's view name)")
+                        help="folder name under --out (default: the window's view name; when another window "
+                             "in --out already holds that folder, the name with -w2, -w3 ...)")
     parser.add_argument("--field-set", default="full", choices=("full", "surface"))
     parser.add_argument("--remap", default="product", choices=("product", "nearest"),
                         help="product: linear state, conservative accumulations (default); nearest: "

@@ -391,16 +391,18 @@ def test_the_production_launchers_compile_to_the_field_not_the_ceiling():
     assert not [row for row in requested if row[1] == "kf"]
 
 
-def test_the_ceiling_is_still_refused_above_the_compiled_bound():
-    """Specializing downward must not turn the ceiling into a silent
-    truncation: nz past the unspecialized bound is an error, not a clamp."""
+def test_past_the_unspecialized_bound_compiles_at_nz_and_is_priced():
+    """Refusal audit, 3 Dec 2026: nz past the unspecialized bound is neither
+    clamped nor refused; it compiles at nz and preflight prices it per level."""
     from woof.core import kf as kfmod
     from woof.core import refl as reflmod
 
-    with pytest.raises(ValueError, match="KF requires 8 <= nz <= 256"):
-        kfmod.kernel_capacity(257)
-    with pytest.raises(ValueError, match="exceeds REFL_KMAX=256"):
-        reflmod.kernel_capacity(257)
+    assert kfmod.kernel_capacity(129) == 129
+    assert reflmod.kernel_capacity(300) == 300
+    spec = pf.LEVEL_SPECIALIZED_KERNEL_FRAMES["refl"]
+    assert spec.frame_bytes(300) == 72 * 300
+    with pytest.raises(ValueError, match="CHEM_NZ"):
+        pf.LEVEL_SPECIALIZED_KERNEL_FRAMES["chem_vertmx"].frame_bytes(257)
 
 
 # ---------------------------------------------------------------------------
@@ -540,6 +542,15 @@ def test_the_rrtmgp_rte_layer_frames_are_what_preflight_prices():
             int(_rte_kernel("rrtmgp_lw_noscat", nz + lw_upper)
                 .attributes["local_size_bytes"]))
         assert compiled <= pf.rrtmgp_rte_frame_bytes(nz, p_top), (nz, p_top)
+    # Above 256 levels the paired solvers are priced too.
+    for nz, p_top in ((257, 100.0), (512, 5000.0), (1024, 100.0)):
+        lw_upper, sw_upper = rrtmgp_above_model_layer_counts(p_top)
+        for name, layers, one in (
+                ("rrtmgp_sw_2stream_pair", nz + sw_upper, "longwave"),
+                ("rrtmgp_lw_noscat_pair", nz + lw_upper, "shortwave")):
+            compiled = int(_rte_kernel(name, layers).attributes["local_size_bytes"])
+            assert compiled <= pf.rrtmgp_rte_frame_bytes(
+                nz, p_top, **{one: False}), (name, nz, compiled)
 
 
 def test_hail_frames_bound_the_actual_production_image():

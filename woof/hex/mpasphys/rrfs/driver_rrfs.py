@@ -9,6 +9,8 @@ from __future__ import annotations
 from woof.hex import numerics as _hex_numerics
 
 from dataclasses import dataclass, field, replace as _replace
+from fractions import Fraction
+import os
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping
 
@@ -28,6 +30,7 @@ StepFlags = shared.StepFlags
 NativeCalendarState = shared.NativeCalendarState
 SCHEMA = "mpas-port.physics-driver-rrfs/v1"
 TABLE_KEY = "mpasphys_rrfs"
+MYNN_CADENCE = "GPUWM_HEX_MYNN_CADENCE_SECONDS"
 
 
 def specification(config=None, *, table_key=TABLE_KEY) -> Mapping[str, Any]:
@@ -110,7 +113,14 @@ def stage_native_initialization_namelist(source, directory):
             if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
                 raise ValueError('native initialization namelist already differs: ' + str(target))
     else:
-        shutil.copyfile(source, target)
+        # Whole or absent, never half written: same-host rank threads stage into one directory, and a thread
+        # that found the file while another was still copying it read a short file as a different namelist
+        # ("already differs"; two rank threads of the 5,548-cell 30 km mesh on one card).
+        import os
+        import threading
+        partial = target.with_name(f'.{target.name}.{os.getpid()}.{threading.get_ident()}')
+        shutil.copyfile(source, partial)
+        os.replace(partial, target)
     return digest
 
 
@@ -210,6 +220,49 @@ def prepare_native_layout(layout) -> None:
                 if group:
                     layout.indices[pool, group + '_start'] = -1
                     layout.indices[pool, group + '_end'] = -1
+    refusal = chemistry_count_refusal(layout)
+    if refusal is not None:
+        raise ValueError(refusal)
+
+
+def chemistry_count_refusal(layout) -> str | None:
+    """The refusal for a run whose ``num_chem`` is not the number of chemistry scalars its packages allocate.
+
+    The fork sizes its chemistry work arrays by the namelist's ``num_chem`` (mpas_atmphys_driver_smoke.F:161-169,
+    ``chem_p(ims:ime,kms:kme,jms:jme,1:num_chem)``) and points ``chem`` at the Registry's chemistry rows
+    (``scalars(chemistry_start:chemistry_end,:,:)``, :514-520), while each species index comes from the Registry
+    (``p_smoke_fine = index_smoke_fine - chemistry_start + 1``).  Chemistry is on with config_smoke_scheme = 'on',
+    config_dust_scheme = 'on' or config_anthro_scheme not 'off' (framework_init_rrfs.physics_run_init, the fork's
+    do_chemistry).  With ``num_chem`` below the species count the fork writes past ``chem_p``; above it, it reads
+    and writes past the chemistry rows of ``scalars``.  Neither has a defined result, and the device port binds
+    the same extents.  THE BREAKAGE THIS PREVENTS (RRFSx 44c0849 + SMOKE 5d2c71e2, smoke and dust on, num_chem
+    left at its Registry default 0, 1,057-cell 12 km case, gfortran 15.2 native build): module_add_emiss_burn.F90:78
+    wrote chem(:,:,:,1) past an upper bound of 0 and the native run aborted on a corrupted heap at step 3.
+    """
+    configs = layout.configs
+    chemistry = (str(configs.get('config_smoke_scheme', 'off')).strip() == 'on'
+                 or str(configs.get('config_dust_scheme', 'off')).strip() == 'on'
+                 or str(configs.get('config_anthro_scheme', 'off')).strip() != 'off')
+    if not chemistry:
+        return None
+    start = int(layout.indices.get(('state', 'chemistry_start'), -1))
+    end = int(layout.indices.get(('state', 'chemistry_end'), -1))
+    species = end - start + 1 if start > 0 and end >= start else 0
+    num_chem = int(configs.get('num_chem', 0))
+    if num_chem == species:
+        return None
+    on = ', '.join(f"{key} = '{str(configs.get(key, 'off')).strip()}'"
+                   for key in ('config_smoke_scheme', 'config_dust_scheme', 'config_anthro_scheme')
+                   if str(configs.get(key, 'off')).strip() != 'off')
+    cause = ('the fork writes species past its chemistry arrays (with num_chem = 0, module_add_emiss_burn.F90:78 '
+             'writes chem(:,:,:,1) past an upper bound of 0: the native run corrupts its heap and aborts)'
+             if num_chem < species else
+             "the fork reads and writes past the Registry's chemistry rows of scalars "
+             '(mpas_atmphys_driver_smoke.F:514-520,925-930)')
+    return (f'&chemistry num_chem = {num_chem} with {on}: this run allocates {species} chemistry scalar'
+            f"{'' if species == 1 else 's'} (smoke_fine with smoke, dust_fine and dust_coarse with dust, unspc_fine "
+            f'with anthropogenic aerosol) and the fork sizes its chemistry arrays by num_chem, so {cause}; '
+            f'such a run has no defined result. Set num_chem = {species} in &chemistry')
 
 
 def _condition(options: Mapping[str, Any], row: Mapping[str, Any]) -> bool:
@@ -237,6 +290,14 @@ class CorrectionInventoryGap:
 @dataclass(frozen=True)
 class DriverConfig(shared.DriverConfig):
     _table_key: str = field(default=TABLE_KEY, kw_only=True)
+    mynn_cadence_seconds: Fraction | None = field(default=None, kw_only=True)
+
+    @property
+    def held_mynn_rates(self) -> tuple[str, ...]:
+        """Cell rates that a checkpoint must preserve between MYNN calls."""
+        if self.mynn_cadence_seconds is None:
+            return ()
+        return (*_PBL_COMMON_TEND, *_PBL_NUMBER_TEND)
 
     @property
     def native_registry_prepare(self) -> str:
@@ -356,6 +417,10 @@ class DriverConfig(shared.DriverConfig):
         if getattr(self, "closure", None):
             # The surface or boundary-layer closure (rrfs/closures), only when one is on.
             result["closure"] = dict(self.closure)
+        if self.mynn_cadence_seconds is not None:
+            result["mynn_cadence_seconds"] = str(self.mynn_cadence_seconds)
+        if self.spp is not None:
+            result["spp"] = dict(schemes=list(self.spp.schemes))
         if self.mode != "exact":
             result.update(physics_mode=self.mode, corrections=sorted(self.corrections),
                           correct_skip=sorted(self.correct_skip), correct_mode=self.correct_mode_record())
@@ -435,6 +500,8 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
     if groups.get(wrfsolar_eps.GROUP):
         raise ValueError(f"&{wrfsolar_eps.GROUP} (WRF-Solar EPS) is not available on the RRFS fork "
                          "route; it is an MPAS-A v8.4.2 suite-route option")
+    from .. import spp_v842 as spp
+    spp_options = spp.resolve_rrfs(groups, mode)
     from .. import solar_diagnostics_v842 as solar
     if solar.resolve(groups):
         raise ValueError(f"&{solar.GROUP} {solar.OPTION} is not available on the RRFS fork route; "
@@ -630,6 +697,28 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
                           MappingProxyType(chosen), mode=mode, corrections=corrections, correct_skip=skip,
                           gaps=gaps, service_backends=MappingProxyType(chosen_services),
                           mynn_version=mynn_version, _table_key=table_key)
+    if spp_options is not None:
+        config = _replace(config, spp=spp_options)
+        spp.check_rrfs(config)
+    requested = os.environ.get(MYNN_CADENCE)
+    if requested:
+        try:
+            cadence = Fraction(requested)
+        except (ValueError, ZeroDivisionError) as error:
+            raise ValueError(f"{MYNN_CADENCE} requires positive seconds") from error
+        if cadence <= 0:
+            raise ValueError(f"{MYNN_CADENCE} requires positive seconds")
+        if (suite != "hrrrv5" or mode != "correct" or not config.active("pbl")
+                or not config.active("surface_layer") or not config.driver_physics or not config.moist_physics
+                or selectors["pbl"] != "bl_mynnedmf" or chosen["pbl"] != Backend.HEX_CUDA
+                or (config.active("gwdo") and chosen["gwdo"] != Backend.HEX_CUDA)
+                or config.active("ngw") or config.active("smoke") or options.get("config_dust_scheme", "off") != "off"
+                or options.get("config_anthro_scheme", "off") != "off" or options.get("do_sppt", False)):
+            raise ValueError(f"{MYNN_CADENCE} requires correct-mode hrrrv5 with CUDA MYNN, "
+                             "no chemistry, non-orographic drag, or in-place stochastic tendencies")
+        if shared.interval_seconds(options["config_pbl_interval"]) is not None:
+            raise ValueError(f"{MYNN_CADENCE} requires config_pbl_interval='none' for the surface and land timestep")
+        config = _replace(config, mynn_cadence_seconds=cadence)
     if library:
         return config
     return _replace(config, cpu_slots=shared.cpu_slot_record(config, table_key, cpu_reasons, explicit))
@@ -727,6 +816,18 @@ class PhysicsManager(shared.PhysicsManager):
         super().__init__(config, dt, streams=streams)
         self.scheme_dt["gwdo"] = self.scheme_dt["pbl"]
         self.scheme_dt["ngw"] = self.scheme_dt["pbl"]
+        cadence = config.mynn_cadence_seconds
+        if cadence is not None:
+            if cadence < self.dt or cadence % self.dt:
+                raise ValueError(f"{MYNN_CADENCE}={cadence} s must be a whole number of {self.dt} s steps")
+            self.alarms["mynn"] = shared.Alarm(cadence, Fraction(0))
+            self.scheme_dt["pbl"] = self.scheme_dt["gwdo"] = cadence
+
+    def advance(self, time_seconds: float) -> StepFlags:
+        flags = super().advance(time_seconds)
+        if self.config.mynn_cadence_seconds is not None:
+            self.pbl_due = self._ring("mynn", self.last_time)
+        return flags
 
     def native_timestep_state(self) -> Mapping[str, int | float]:
         """Clock metadata; MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_manager.F:737-762.
@@ -907,6 +1008,9 @@ class PhysicsDriver(shared.PhysicsDriver):
         if not self._initialized or self._pending is not None or itimestep < 1:
             raise RuntimeError("physics step requires initialization and no pending step")
         c = self.config
+        if (c.mynn_cadence_seconds is not None
+                and 'MPAS_to_physics' not in getattr(self.hooks, 'resident_operations', ())):
+            raise ValueError('MYNN cadence requires resident CUDA physics pools to hold rates between calls')
         flags = self.manager.advance(time_seconds) if c.moist_physics else StepFlags()
         self.calls = []
         self._pending = itimestep, time_seconds, flags, pools
@@ -973,11 +1077,13 @@ class PhysicsDriver(shared.PhysicsDriver):
             glue("allocate_smoke")
             run("smoke")
             glue("deallocate_smoke")
-        if c.active("pbl") and c.active("surface_layer"):
+        # Drag updates the boundary-layer momentum rates in place. Hold the
+        # combined rates in the resident pool through the intervening steps.
+        if self.manager.pbl_due and c.active("pbl") and c.active("surface_layer"):
             glue("allocate_pbl")
             run("pbl")
             glue("deallocate_pbl")
-        if c.active("gwdo"):
+        if self.manager.pbl_due and c.active("gwdo"):
             glue("allocate_gwdo")
             separate_ngw = c.active("ngw") and not c.native_embedded("ngw")
             if separate_ngw:
@@ -1104,34 +1210,81 @@ class StrictPhysicsKernelCache(KernelCache):
         # CuPy RawModule appends --ftz=true (p5's measured FTZ defect).
         # Reuse f4's strict-cache pattern locally until its module lands.
         module_key = validate_module_key(module_key)
-        if module_key == 'hexcore.cuda_physics_prep_v841':
+        from ...turbo_controls import fwd_speed_enabled as _fwd_strict_cache
+        _fast_phys = bool(_fwd_strict_cache())
+        if module_key in ('hexcore.cuda_physics_prep_v841', 'hexcore.cuda_winds_cell_v841') and not _fast_phys:
             # The shared carriers (wind reconstruction, interface pressure) call sinf/cosf/logf/expf. The fork
             # build takes them from GNU libm, as v8.4.2 does (mpas_vector_reconstruction.F:303-323;
             # mpas_atmphys_interface.F:504-519), so they bind to the same GNU single-precision words the
             # v8.4.2 carrier cache uses. With CUDA's own sinf/cosf, uReconstructZonal/Meridional differed from
             # native in the last places at 732 of 2562 x1.2562 cells from the first step.
-            source = bind_common_carrier_math(source)
-        extra = (*options, '--fmad=false', '--ftz=false', '--prec-div=true', '--prec-sqrt=true')
-        requested = _hex_numerics.options((*self.base_options, *extra))
+            bound = bind_common_carrier_math(source)
+            from ...metal_lane import installed as _metal_lane
+            if _metal_lane():
+                # The checker kernel compares the producers' words: keep the bound text uncontracted on Metal
+                # too, as the v8.4.2 carrier cache does (compile_v842.py). Without it validate_prep_v841_f32
+                # refused the hrrrv5 (WOOF-RDA fast engine) forecast's first step on Metal.
+                from woof.backend.metal.loader import uncontracted_derivative
+                uncontracted_derivative(source, bound)
+            source = bound
+        if _fast_phys:
+            extra = (*options, '--fmad=true', '--ftz=true', '--prec-div=false', '--prec-sqrt=false')
+            requested = (*self.base_options, *extra)
+            manifest_key = validate_module_key(f'{module_key}.fwd_speed')
+        else:
+            extra = (*options, '--fmad=false', '--ftz=false', '--prec-div=true', '--prec-sqrt=true')
+            requested = _hex_numerics.options((*self.base_options, *extra))
+            manifest_key = module_key
         compiled_key = self._module_key(source, extra)
         key = f'{compiled_key}:{name}'
         manifest = self._compile_manifest
-        manifest.declare_module(module_key, source=source, requested_options=requested,
+        manifest.declare_module(manifest_key, source=source, requested_options=requested,
                                 module_cache_key=compiled_key)
         kernel = self._kernels.get(key)
         if kernel is None:
             module = self._modules.get(compiled_key)
             if module is None:
-                with NvrtcCompileCapture() as capture:
-                    image, _ = compiler.compile_using_nvrtc(source, options=requested, cache_in_memory=True)
-                manifest.record_effective_compile(module_key, capture.evidence(
-                    hashlib.sha256(source.encode()).hexdigest()))
-                module = function.Module()
-                module.load(image)
+                image = None
+                _cache_file = None
+                if _fast_phys:
+                    import os as _os
+                    from pathlib import Path as _Path
+                    _cdir = _Path(_os.environ.get('XDG_CACHE_HOME', str(_Path.home() / '.cache'))) / 'woof hex' / 'strict-phys-cache'
+                    _cache_file = _cdir / f'{compiled_key}.cubin'
+                    if _cache_file.exists():
+                        try:
+                            image = _cache_file.read_bytes()
+                        except OSError:
+                            image = None
+                if image is not None:
+                    module = function.Module()
+                    try:
+                        module.load(image)
+                    except Exception:
+                        image = None
+                        try:
+                            _cache_file.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                if image is None:
+                    with NvrtcCompileCapture() as capture:
+                        image, _ = compiler.compile_using_nvrtc(source, options=requested, cache_in_memory=True)
+                    manifest.record_effective_compile(manifest_key, capture.evidence(
+                        hashlib.sha256(source.encode()).hexdigest()))
+                    if _cache_file is not None:
+                        try:
+                            _cache_file.parent.mkdir(parents=True, exist_ok=True)
+                            _tmp = _cache_file.with_suffix(f'.tmp.{_os.getpid()}')
+                            _tmp.write_bytes(image)
+                            _tmp.replace(_cache_file)
+                        except OSError:
+                            pass
+                    module = function.Module()
+                    module.load(image)
                 self._modules[compiled_key] = module
             kernel = module.get_function(name)
             self._kernels[key] = kernel
-        manifest.record_kernel(module_key, name)
+        manifest.record_kernel(manifest_key, name)
         return self._observe(key, kernel, name, module_key)
 
 
@@ -2806,7 +2959,7 @@ class ResidentDriverPreparation:
         plan.build()
         p.commit()
 
-    def run(self):
+    def _run_eager(self):
         if self.pack is not None:
             self.pack()
         for kernel, args in zip(self.kernels, (self.mass_args, self.interface_args)):
@@ -2814,6 +2967,40 @@ class ResidentDriverPreparation:
         for source, target in self.clamps:
             self.glue.cp.maximum(self.glue.cp.float32(0), source, out=target)
         self.plan()
+
+    def run(self):
+        from ...turbo_controls import fwd_speed_enabled as _fwd_prep_g
+        if not _fwd_prep_g():
+            self._run_eager()
+            return
+        g = getattr(self, '_prep_graph', None)
+        if g is not None:
+            g.launch(stream=self.glue.cp.cuda.get_current_stream())
+            return
+        if not getattr(self, '_prep_warmed', False):
+            self._run_eager()
+            self._prep_warmed = True
+            return
+        cp = self.glue.cp
+        cap = cp.cuda.Stream(non_blocking=True)
+        try:
+            with cap:
+                cap.begin_capture()
+                try:
+                    self._run_eager()
+                except BaseException:
+                    try:
+                        cap.end_capture()
+                    except BaseException:
+                        pass
+                    raise
+                g = cap.end_capture()
+            self._prep_graph = g
+            self._prep_cap_stream = cap
+            g.launch(stream=cp.cuda.get_current_stream())
+        except Exception:
+            self._prep_graph = None
+            self._run_eager()
 
 
 def resident_prepare(glue, call):
@@ -2830,6 +3017,105 @@ def resident_prepare(glue, call):
         prepared = glue._driver_preparation = ResidentDriverPreparation(glue, call)
     glue.provider.level = 1
     prepared.run()
+
+
+_STRIDED_RK_SOURCE = None
+
+
+def _strided_rk_source() -> str:
+    """Strided copies of mpas_rk_cells_v842_f32 and mpas_rk_edges_v842_f32 for padded regional outputs.
+
+    THE BREAKAGE THIS PREVENTS (0.7.5 / 0.7.6 hrrrv5 3 km oscillation): ResidentDriverTendencies allocates
+    padded (nlev, ncells + 1) and (nlev, nedges + 1) outputs when glue.padded_dynamics_sources is True so the
+    single-process regional dycore can borrow them without copying. woof/hex/cuda_physics_v841.py is byte-pinned
+    at 0.7.1 for woof/ad/gfs_v17/PINS.json, so its mpas_rk_cells_v842_f32 and mpas_rk_edges_v842_f32 accept
+    only unstrided (ncells / nedges) outputs and silently ignore trailing stride arguments. Writing unstrided
+    rows into (ncells + 1) buffers shifted every physics tendency at level k by k cells (and every scalar species
+    by nlev * s + k cells), turning MYNN PBL diffusion into an out-of-phase 2*dz vertical oscillation that
+    stopped every 3 km regional hrrrv5 run at step 27-28.
+    """
+    global _STRIDED_RK_SOURCE
+    if _STRIDED_RK_SOURCE is None:
+        from ...cuda_fp32 import CUDA_FTZ_HELPERS
+        _STRIDED_RK_SOURCE = CUDA_FTZ_HELPERS + r"""
+extern "C" __global__ void mpas_rk_cells_strided_v842_f32(
+    const int nlev, const int ncells, const int nsolve, const int nspecies,
+    const int pbl, const int cu, const int lw, const int sw,
+    const int *pbl_indices, const int *cu_indices,
+    const float rvord, const float *mass, const float *theta_m,
+    const float *qv, const float *const *rates,
+    float *out_theta, float *out_q, float *out_rho, const int out_ncells)
+{
+    const int i = blockDim.x * blockIdx.x + threadIdx.x;
+    if (i >= nlev * ncells || i % ncells >= nsolve) return;
+    const int k = i / ncells;
+    const int c = i - k * ncells;
+    const long long out_i = (long long)k * (long long)out_ncells + (long long)c;
+    const long long out_plane = (long long)nlev * (long long)out_ncells;
+    float th = 0.0f;
+    if (pbl) {
+        th = mpas_add(th, mpas_mul(rates[0][i], mass[i]));
+        for (int s = 0; s < 8; ++s) {
+            const int species = pbl_indices[s];
+            if (species >= 0) {
+                const long long si = (long long)species * out_plane + out_i;
+                out_q[si] = mpas_add(out_q[si], mpas_mul(rates[1+s][i], mass[i]));
+            }
+        }
+    }
+    if (cu) {
+        th = mpas_add(th, mpas_mul(rates[9][i], mass[i]));
+        for (int s = 0; s < 5; ++s) {
+            const int species = cu_indices[s];
+            if (species >= 0) {
+                const long long si = (long long)species * out_plane + out_i;
+                out_q[si] = mpas_add(out_q[si], mpas_mul(rates[10+s][i], mass[i]));
+            }
+        }
+    }
+    if (lw) th = mpas_add(th, mpas_mul(rates[15][i], mass[i]));
+    if (sw) th = mpas_add(th, mpas_mul(rates[16][i], mass[i]));
+    const float coeff = mpas_add(1.0f, mpas_mul(rvord, qv[i]));
+    const float vapor = out_q[(long long)pbl_indices[0] * out_plane + out_i];
+    const float coupled = mpas_add(mpas_mul(coeff, th),
+        mpas_div(mpas_mul(mpas_mul(rvord, theta_m[i]), vapor), coeff));
+    out_theta[out_i] = mpas_add(0.0f, coupled);
+    out_rho[out_i] = 0.0f;
+}
+
+extern "C" __global__ void mpas_rk_edges_strided_v842_f32(
+    const int nlev, const int nedges, const int nsolve,
+    const int pbl, const int cu_momentum, const int first,
+    const float *mass_edge, const float *pbl_edge, const float *cu_edge,
+    float *out_u, float *tend_u_phys, const int out_nedges)
+{
+    const int i = blockDim.x * blockIdx.x + threadIdx.x;
+    if (i >= nlev * nedges) return;
+    if (first) {
+        if (pbl) tend_u_phys[i] = pbl_edge[i];
+        if (cu_momentum) tend_u_phys[i] = mpas_add(tend_u_phys[i], cu_edge[i]);
+    }
+    const int k = i / nedges;
+    const int e = i - k * nedges;
+    if (e >= nsolve) return;
+    float u = 0.0f;
+    if (pbl) u = mpas_add(u, mpas_mul(pbl_edge[i], mass_edge[i]));
+    if (cu_momentum) u = mpas_add(u, mpas_mul(cu_edge[i], mass_edge[i]));
+    const long long out_i = (long long)k * (long long)out_nedges + (long long)e;
+    out_u[out_i] = u;
+}
+"""
+    return _STRIDED_RK_SOURCE
+
+
+def _launch_strided_rk(cache, name: str, count: int, args: tuple) -> None:
+    if count <= 0:
+        return
+    kernel = cache.raw_kernel(name, _strided_rk_source(),
+                              module_key="hexcore.mpasphys.rrfs.rk_strided")
+    threads = 256
+    blocks = (int(count) + threads - 1) // threads
+    kernel((blocks,), (threads,), args)
 
 
 class ResidentDriverTendencies:
@@ -2852,10 +3138,6 @@ class ResidentDriverTendencies:
         mass_edge = p.field('diag', 'rho_edge')
         theta = p.field('state', 'theta_m')
         scalars = p.field('state', 'scalars')
-        rates = {row['pool_name']: p.field('tend_physics', row['pool_name'])
-                 for row in glue.session.layout.fields if row['pool'] == 'tend_physics'
-                 and (row['pool_name'].endswith('ten') or row['pool_name'] in ('rthratenlw', 'rthratensw'))}
-        rates.update(glue.local_rates)
         cfg, names = a.selectors, a.scalar_names
         pbl = cfg['config_pbl_scheme'] != 'off'
         cu_scheme = cfg['config_convection_scheme']
@@ -2893,6 +3175,21 @@ class ResidentDriverTendencies:
             required.add('rthratenlw')
         if sw:
             required.add('rthratensw')
+        projections = (
+            (pbl, 'physics:blten', 'rublten', 'rvblten', a.pbl_edge),
+            (cu_scheme in ('cu_tiedtke', 'cu_ntiedtke'),
+             'physics:cuten', 'rucuten', 'rvcuten', a.convection_edge),
+        )
+        used_rates = required | {name for active, _, zonal, meridional, _ in projections
+                                 if active for name in (zonal, meridional)}
+        # A first lookup uploads the native field for the rest of the run.
+        # Bind only rates read by this assembler. Other schemes and streams
+        # retain their own access to the independently initialized fields.
+        rates = {row['pool_name']: p.field('tend_physics', row['pool_name'])
+                 for row in glue.session.layout.fields
+                 if row['pool'] == 'tend_physics' and row['pool_name'] in used_rates
+                 and row['pool_name'] not in glue.local_rates}
+        rates.update(glue.local_rates)
         missing = required-set(rates)
         if missing:
             raise ValueError(f'MPAS coupling missing tendencies {sorted(missing)}')
@@ -2906,42 +3203,69 @@ class ResidentDriverTendencies:
                                                    qv_index=names.index('qv'))
         self.external_targets = {}
         self.external_plan = None
+        self.external_pack_plan = None
+        self.external_local_u = None
+        self.external_local_v = None
         if self.external is not None:
             if not pbl:
                 raise ValueError('the external tendency slot joins the boundary-layer rates (rthblten, rqvblten, '
                                  'rublten, rvblten), and this run has config_pbl_scheme off')
             self.external_plan = CopyPlan('rrfs.external_tendency')
             for field, rate_name in external_tendency.RATE_OF.items():
-                scratch = cp.empty_like(rates[rate_name])
-                self.external_plan.copy(scratch, rates[rate_name])
+                # Always copy the owned (nz, nCellsSolve) scheme rate; on a partitioned rank rates['rublten']/['rvblten']
+                # point at full-extent local_rates (nz, nCells) while p.field('tend_physics', ...) is owned (nz, nCellsSolve).
+                owned_rate = p.field('tend_physics', rate_name) if (glue.halo is not None and rate_name in glue.local_rates) else rates[rate_name]
+                scratch = cp.empty_like(owned_rate)
+                self.external_plan.copy(scratch, owned_rate)
                 self.external_targets[field] = scratch
             by_rate = {rate_name: self.external_targets[field]
                        for field, rate_name in external_tendency.RATE_OF.items()}
             table_arrays = [by_rate.get(name, array) for name, array in zip(rate_names, table_arrays)]
             self.external_plan.build()
+            if glue.halo is not None:
+                # Partitioned rank: pack owned (rublten+ext_u, rvblten+ext_v) into dedicated full-extent scratch buffers
+                # and exchange their halo BEFORE edge projection so seam edges see both ranks' wind corrections.
+                self.external_local_u = cp.zeros_like(rates['rublten'])
+                self.external_local_v = cp.zeros_like(rates['rvblten'])
+                self.external_pack_plan = CopyPlan('rrfs.external_tendency.halo_pack')
+                self.external_pack_plan.copy(self.external_local_u[:, :glue.ncells], self.external_targets['u'])
+                self.external_pack_plan.copy(self.external_local_v[:, :glue.ncells], self.external_targets['v'])
+                self.external_pack_plan.build()
         from ...cuda_backend.containers import require_resident_array
         for name, array in zip(rate_names, table_arrays):
             require_resident_array(name, array, dtype=np.float32, shape=mass.shape)
         self.table_arrays = table_arrays
         table = cp.asarray(np.array([array.data.ptr for array in table_arrays], dtype=np.uint64))
-        self.result = CudaMpasStageSourcesV842(cp.empty_like(mass), cp.empty_like(mass_edge),
-                                             cp.empty_like(mass), p.field('tend', 'scalars_tend'))
+        self._table_ptrs = tuple(int(array.data.ptr) for array in table_arrays)
+        self.table = table
+        if glue.padded_dynamics_sources:
+            # Match the dycore stride at the producer so staging can borrow
+            # these allocations. The Registry holds just the physical cells.
+            def with_garbage(value):
+                return cp.empty((*value.shape[:-1], value.shape[-1] + 1), dtype=value.dtype)
+
+            self.result = CudaMpasStageSourcesV842(with_garbage(mass), with_garbage(mass_edge),
+                                                 with_garbage(mass), with_garbage(scalars))
+            p.adopt_tendency('scalars_tend', self.result.scalars, padded=True)
+        else:
+            self.result = CudaMpasStageSourcesV842(cp.empty_like(mass), cp.empty_like(mass_edge),
+                                                 cp.empty_like(mass), p.field('tend', 'scalars_tend'))
         out = self.result
         for value in (out.rho, out.rho_u, out.rho_theta, out.scalars):
             plan.fill(value, 0)
         self.projections = []
         self.groups = []
         g = a.geometry
-        for active, group, zonal, meridional, target in (
-                (pbl, 'physics:blten', 'rublten', 'rvblten', a.pbl_edge),
-                (cu_scheme in ('cu_tiedtke', 'cu_ntiedtke'),
-                 'physics:cuten', 'rucuten', 'rvcuten', a.convection_edge)):
+        for active, group, zonal, meridional, target in projections:
             if not active:
                 continue
             self.groups.append(group)
             inputs = [rates[zonal], rates[meridional]]
             if self.external is not None and group == 'physics:blten':
-                inputs = [self.external_targets['u'], self.external_targets['v']]
+                if self.external_pack_plan is not None:
+                    inputs = [self.external_local_u, self.external_local_v]
+                else:
+                    inputs = [self.external_targets['u'], self.external_targets['v']]
             if a.regional_garbage:
                 padded = []
                 for value in inputs:
@@ -2960,33 +3284,150 @@ class ResidentDriverTendencies:
         nz, nc = mass.shape
         ne = mass_edge.shape[1]
         from ...cuda_physics_prep_v841 import RV_OVER_RD_F32
-        self.cell_args = (np.int32(nz), np.int32(nc), np.int32(glue.ncells), np.int32(len(names)),
+        self._strided_cells = int(out.scalars.shape[-1]) != int(nc)
+        self._strided_edges = int(out.rho_u.shape[-1]) != int(ne)
+        cell_base = (np.int32(nz), np.int32(nc), np.int32(glue.ncells), np.int32(len(names)),
             np.int32(pbl), np.int32(cu), np.int32(lw), np.int32(sw), pbl_index, cu_index,
             RV_OVER_RD_F32, mass, theta, scalars[names.index('qv')], table,
             out.rho_theta, out.scalars, out.rho)
-        self.edge_args = (np.int32(nz), np.int32(ne), np.int32(glue.dimensions['nEdgesSolve']),
+        self.cell_args = (*cell_base, np.int32(out.scalars.shape[-1])) if self._strided_cells else cell_base
+        edge_base = (np.int32(nz), np.int32(ne), np.int32(glue.dimensions['nEdgesSolve']),
             np.int32(pbl), np.int32(cu_scheme in ('cu_tiedtke', 'cu_ntiedtke')), np.int32(1),
             mass_edge, a.pbl_edge, a.convection_edge, out.rho_u, a.tend_u_phys)
+        self.edge_args = (*edge_base, np.int32(out.rho_u.shape[-1])) if self._strided_edges else edge_base
         self.counts = nz*nc, nz*ne
         plan.build()
         p.commit()
 
-    def run(self, call):
+    def _binding_signature(self):
+        def _ptrs(seq):
+            return tuple(int(a.data.ptr) for a in seq if hasattr(a, 'data') and hasattr(a.data, 'ptr'))
+        plan_dev = getattr(self.plan, '_device', None)
+        plan_ptr = int(plan_dev.data.ptr) if (plan_dev is not None and hasattr(plan_dev, 'data')) else id(self.plan)
+        plan_keep = _ptrs(getattr(self.plan, '_keep', ()))
+        return (
+            plan_ptr,
+            plan_keep,
+            _ptrs(getattr(self, 'table_arrays', ())),
+            tuple(_ptrs(args) for args in getattr(self, 'projections', ())),
+            _ptrs(getattr(self, 'cell_args', ())),
+            _ptrs(getattr(self, 'edge_args', ())),
+        )
+
+    def _sync_table_if_rebound(self):
+        arrays = getattr(self, 'table_arrays', None)
+        prev_ptrs = getattr(self, '_table_ptrs', None)
+        if not arrays or prev_ptrs is None:
+            return False
+        cp = getattr(getattr(self, 'glue', None), 'cp', None)
+        if cp is None or not hasattr(cp, 'asarray'):
+            return False
+        cur_ptrs = tuple(int(a.data.ptr) for a in arrays if hasattr(a, 'data') and hasattr(a.data, 'ptr'))
+        if len(cur_ptrs) != len(arrays) or cur_ptrs == prev_ptrs:
+            return False
+        import numpy as np
+        table = cp.asarray(np.array(cur_ptrs, dtype=np.uint64))
+        old_table = getattr(self, 'table', None)
+        self.table = table
+        self._table_ptrs = cur_ptrs
+        cell_args = getattr(self, 'cell_args', None)
+        if cell_args is not None:
+            if old_table is not None:
+                self.cell_args = tuple(table if a is old_table else a for a in cell_args)
+            elif len(cell_args) > 14:
+                self.cell_args = cell_args[:14] + (table,) + cell_args[15:]
+        return True
+
+    def _run_core_eager(self):
+        self._sync_table_if_rebound()
         from ...cuda_physics_v841 import _launch, _mpas_v842_launch
+        g = self.glue
+        self.plan()
+        for args in self.projections:
+            _launch(g.cache, 'project_edges_v841_f32', g.assembler.geometry.n_edges, args)
+        if self._strided_cells:
+            _launch_strided_rk(g.cache, 'mpas_rk_cells_strided_v842_f32', self.counts[0], self.cell_args)
+        else:
+            _mpas_v842_launch(g.cache, 'mpas_rk_cells_v842_f32', self.counts[0], self.cell_args)
+        if self._strided_edges:
+            _launch_strided_rk(g.cache, 'mpas_rk_edges_strided_v842_f32', self.counts[1], self.edge_args)
+        else:
+            _mpas_v842_launch(g.cache, 'mpas_rk_edges_v842_f32', self.counts[1], self.edge_args)
+
+    def run(self, call):
         if (call.pools['rk_step'], call.pools['dynamics_substep']) != (1, 1):
             raise RuntimeError('resident RRFS sources must be assembled before the first RK stage')
         g = self.glue
+        if self.external is not None and self.external_pack_plan is not None:
+            # Partitioned rank with an external tendency: the owned (rublten+ext_u, rvblten+ext_v) are packed into
+            # full-extent scratch and their halo exchanged BEFORE edge projection, so seam edges see both ranks'
+            # wind corrections; the other groups exchange as before.
+            self.external_plan()
+            self.external.add(self.external_targets, dt=getattr(call, 'dt', None),
+                              time_seconds=getattr(call, 'time_seconds', None))
+            self.external_pack_plan()
+            g.halo.exchange('physics:blten', [
+                ('physics/rublten', self.external_local_u, 'cell'),
+                ('physics/rvblten', self.external_local_v, 'cell'),
+            ])
+            for group in self.groups:
+                if group != 'physics:blten':
+                    g.assembler.exchange_halo_group(group)
+            self._run_core_eager()
+            return self.result
         for group in self.groups:
             g.assembler.exchange_halo_group(group)
         if self.external is not None:
             self.external_plan()
             self.external.add(self.external_targets, dt=getattr(call, 'dt', None),
                               time_seconds=getattr(call, 'time_seconds', None))
-        self.plan()
-        for args in self.projections:
-            _launch(g.cache, 'project_edges_v841_f32', g.assembler.geometry.n_edges, args)
-        _mpas_v842_launch(g.cache, 'mpas_rk_cells_v842_f32', self.counts[0], self.cell_args)
-        _mpas_v842_launch(g.cache, 'mpas_rk_edges_v842_f32', self.counts[1], self.edge_args)
+            self._run_core_eager()
+            return self.result
+        from ...turbo_controls import fwd_speed_enabled as _fwd_tend_g
+        if not _fwd_tend_g():
+            self._run_core_eager()
+            return self.result
+        self._sync_table_if_rebound()
+        sig = self._binding_signature()
+        if getattr(self, '_tend_graph_sig', None) != sig:
+            self._tend_graph = None
+            self._tend_graph_sig = None
+            if getattr(self, '_tend_capture_failed_sig', None) != sig:
+                self._tend_capture_failed_sig = None
+        if getattr(self, '_tend_capture_failed_sig', None) == sig:
+            self._run_core_eager()
+            return self.result
+        graph = getattr(self, '_tend_graph', None)
+        if graph is not None:
+            graph.launch(stream=g.cp.cuda.get_current_stream())
+            return self.result
+        if getattr(self, '_tend_warmed_sig', None) != sig:
+            self._run_core_eager()
+            self._tend_warmed_sig = sig
+            return self.result
+        cp = g.cp
+        try:
+            cap = cp.cuda.Stream(non_blocking=True)
+            with cap:
+                cap.begin_capture()
+                try:
+                    self._run_core_eager()
+                except BaseException:
+                    try:
+                        cap.end_capture()
+                    except BaseException:
+                        pass
+                    raise
+                graph = cap.end_capture()
+            self._tend_graph = graph
+            self._tend_graph_sig = sig
+            self._tend_cap_stream = cap
+            graph.launch(stream=cp.cuda.get_current_stream())
+        except Exception:
+            self._tend_graph = None
+            self._tend_graph_sig = None
+            self._tend_capture_failed_sig = sig
+            self._run_core_eager()
         return self.result
 
 
@@ -3013,6 +3454,95 @@ def resident_transport_copy_source():
         unsigned int* dst; const unsigned int* src;
         long long count, n1, n2, n3, d0, d1, d2, d3, s0, s1, s2, s3;
         switch (blockIdx.y) {''' + '\n'.join(cases) + r''' default: return; }
+        for (long long e=(long long)blockIdx.x*blockDim.x+threadIdx.x; e<count;
+             e+=(long long)gridDim.x*blockDim.x) {
+            long long r=e;
+            const long long i3=r%n3; r/=n3;
+            const long long i2=r%n2; r/=n2;
+            const long long i1=r%n1; r/=n1;
+            dst[r*d0+i1*d1+i2*d2+i3*d3] = src[r*s0+i1*s1+i2*s2+i3*s3];
+        }
+    }'''
+
+
+def resident_transport_copy_fast_source():
+    """Fast vectorized uint4 + 2D-row + 32-bit index post-transport copy (0-ULP identical, GPUWM_FWD_SPEED=1)."""
+    arguments, cases = [], []
+    for op in range(12):
+        arguments += [f'unsigned int* dst_arg{op}', f'const unsigned int* src_arg{op}']
+        arguments += [f'long long {name}{op}' for name in
+                      ('count', 'n1_', 'n2_', 'n3_', 'd0_', 'd1_', 'd2_', 'd3_',
+                       's0_', 's1_', 's2_', 's3_')]
+        cases.append(f'case {op}: dst=dst_arg{op}; src=src_arg{op}; count=count{op}; ' +
+            ' '.join(f'{name}={name}_{op};' for name in
+                     ('n1', 'n2', 'n3', 'd0', 'd1', 'd2', 'd3', 's0', 's1', 's2', 's3')) + ' break;')
+    return r'''extern "C" __global__ void rrfs_post_transport_copy_fast(''' + ', '.join(arguments) + r''') {
+        unsigned int* dst; const unsigned int* src;
+        long long count, n1, n2, n3, d0, d1, d2, d3, s0, s1, s2, s3;
+        switch (blockIdx.y) {''' + '\n'.join(cases) + r''' default: return; }
+        // Case 1: 1D contiguous (including flattened multi-D contiguous arrays) -> 128-bit uint4!
+        if (d3 == 1 && s3 == 1 && (n3 == count || (n2 * n3 == count && d2 == n3 && s2 == n3)
+                || (n1 * n2 * n3 == count && d2 == n3 && s2 == n3 && d1 == n2 * n3 && s1 == n2 * n3))) {
+            if (((((unsigned long long)dst) | ((unsigned long long)src)) & 15ULL) == 0ULL && count >= 4) {
+                const long long n4 = count >> 2;
+                uint4* dst4 = (uint4*)dst;
+                const uint4* src4 = (const uint4*)src;
+                for (long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x; e < n4;
+                     e += (long long)gridDim.x * blockDim.x) {
+                    dst4[e] = src4[e];
+                }
+                const long long tail = n4 << 2;
+                const long long tid = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+                if (tail + tid < count) dst[tail + tid] = src[tail + tid];
+                return;
+            }
+            for (long long e = (long long)blockIdx.x * blockDim.x + threadIdx.x; e < count;
+                 e += (long long)gridDim.x * blockDim.x) {
+                dst[e] = src[e];
+            }
+            return;
+        }
+        // Case 2: 2D strided-row (e.g. regional (nlev, nCellsSolve) from (nlev, nCellsSolve+1)): 1 uint32 div!
+        if (n1 == 1 && n2 * n3 == count && d3 == 1 && s3 == 1 && count <= 2147483647LL && n3 <= 2147483647LL) {
+            const unsigned int ucount = (unsigned int)count;
+            const unsigned int un3 = (unsigned int)n3;
+            for (unsigned int e = blockIdx.x * blockDim.x + threadIdx.x; e < ucount;
+                 e += gridDim.x * blockDim.x) {
+                const unsigned int i2 = e / un3;
+                const unsigned int i3 = e - i2 * un3;
+                dst[(long long)i2 * d2 + i3] = src[(long long)i2 * s2 + i3];
+            }
+            return;
+        }
+        // Case 3: 3D strided-row (e.g. regional scalars (ntracers, nlev, nCellsSolve) from (..., nCellsSolve+1)):
+        // collapse (s, k) into a single outer row when d1 == n2*d2 and s1 == n2*s2 -> 1 uint32 div!
+        if (n1 * n2 * n3 == count && d3 == 1 && s3 == 1 && d1 == n2 * d2 && s1 == n2 * s2
+            && count <= 2147483647LL && n3 <= 2147483647LL) {
+            const unsigned int ucount = (unsigned int)count;
+            const unsigned int un3 = (unsigned int)n3;
+            for (unsigned int e = blockIdx.x * blockDim.x + threadIdx.x; e < ucount;
+                 e += gridDim.x * blockDim.x) {
+                const unsigned int row = e / un3;
+                const unsigned int i3 = e - row * un3;
+                dst[(long long)row * d2 + i3] = src[(long long)row * s2 + i3];
+            }
+            return;
+        }
+        // Case 4: General 32-bit index fallback when count fits in uint32 (avoids 3x int64 divs).
+        if (count <= 2147483647LL) {
+            const unsigned int ucount = (unsigned int)count;
+            const unsigned int un1 = (unsigned int)n1, un2 = (unsigned int)n2, un3 = (unsigned int)n3;
+            for (unsigned int e = blockIdx.x * blockDim.x + threadIdx.x; e < ucount;
+                 e += gridDim.x * blockDim.x) {
+                unsigned int r = e;
+                const unsigned int i3 = r % un3; r /= un3;
+                const unsigned int i2 = r % un2; r /= un2;
+                const unsigned int i1 = r % un1; r /= un1;
+                dst[(long long)r*d0+(long long)i1*d1+(long long)i2*d2+(long long)i3*d3] =
+                    src[(long long)r*s0+(long long)i1*s1+(long long)i2*s2+(long long)i3*s3];
+            }
+            return;
+        }
         for (long long e=(long long)blockIdx.x*blockDim.x+threadIdx.x; e<count;
              e+=(long long)gridDim.x*blockDim.x) {
             long long r=e;
@@ -3090,8 +3620,11 @@ def resident_prepare_transport(coupling, atmosphere):
     finally:
         p.level = old
     # Layout metadata persists independently of source pointer rotation.
-    key = tuple((dst.shape, dst.strides, src.strides, dst.dtype, src.dtype)
-                for dst, src in copies)
+    from ...turbo_controls import fwd_speed_enabled as _fwd_tr_copy
+    _fast_tr_copy = bool(_fwd_tr_copy())
+    base_key = tuple((dst.shape, dst.strides, src.strides, dst.dtype, src.dtype)
+                     for dst, src in copies)
+    key = ('fast', base_key) if _fast_tr_copy else base_key
     held_copy = getattr(coupling, '_rrfs_transport_copy', None)
     if held_copy is None or held_copy[0] != key:
         metadata = []
@@ -3110,8 +3643,12 @@ def resident_prepare_transport(coupling, atmosphere):
             metadata.append(tuple(np.int64(v) for v in
                 (dst.size, *sizes[1:], *(ds[k] for k in order), *(ss[k] for k in order))))
             largest = max(largest, dst.size)
-        copy_kernel = coupling.physics_cache.raw_kernel('rrfs_post_transport_copy',
-            resident_transport_copy_source(), module_key='hexcore.mpasphys.rrfs.transport_copy')
+        if _fast_tr_copy:
+            copy_kernel = coupling.physics_cache.raw_kernel('rrfs_post_transport_copy_fast',
+                resident_transport_copy_fast_source(), module_key='hexcore.mpasphys.rrfs.transport_copy_fast')
+        else:
+            copy_kernel = coupling.physics_cache.raw_kernel('rrfs_post_transport_copy',
+                resident_transport_copy_source(), module_key='hexcore.mpasphys.rrfs.transport_copy')
         grid = (max(1, min(1024, (largest+255)//256)), 12)
         held_copy = coupling._rrfs_transport_copy = (key, metadata, copy_kernel, grid)
     _, metadata, copy_kernel, grid = held_copy

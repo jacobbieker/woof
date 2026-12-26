@@ -25,17 +25,17 @@ ROOT = Path(__file__).resolve().parents[1]
 ORACLE = ROOT / "tests/data/oracles/gfl_wrf480_strict239"
 
 
-def _replay(cp, gfl, tile=1, order=None):
+def _replay(cp, gfl, tile=1, order=None, files=("pre", "post_native_crgamma", "post_native_glibc239"), oracle=ORACLE):
     """Run the captured call (its 72 columns repeated ``tile`` times, or the captured columns ``order`` lists, in
     that order); return got, want, ncol, the oracle."""
     sys.path.insert(0, str(ROOT / "tools/gfl_873b414"))
     from replay_gfl import read_pre, read_post, LEVEL_IN, SURF_IN, SURF_INOUT, INT_INOUT, LEVEL_INOUT
     from woof import wrf_exact
 
-    d, a, shape = read_pre(ORACLE / "pre.bin")
+    d, a, shape = read_pre(oracle / f"{files[0]}.bin")
     ni, nk, nj = shape
-    want_cr = read_post(ORACLE / "post_native_crgamma.bin", shape)
-    want_glibc = read_post(ORACLE / "post_native_glibc239.bin", shape)
+    want_cr = read_post(oracle / f"{files[1]}.bin", shape)
+    want_glibc = read_post(oracle / f"{files[2]}.bin", shape)
     ncol = ni
 
     def lev(x):
@@ -171,3 +171,33 @@ def test_gfl_pool_entries_return_so_more_columns_spill_than_entries(monkeypatch)
         assert np.array_equal(got[n].view(np.uint32), want[n][..., order].view(np.uint32)), n
 
 
+@pytest.mark.gpu
+@pytest.mark.parametrize("levels", (95, 400))
+def test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows(levels):
+    """Six captured columns on thin layers, where module_cu_gfl_deep.F90:5395 overflows and WRF carries NaN on.
+
+    The breakage it prevents: gf_max and gf_min kept a NaN first operand where the referee's
+    maxss/minss return the second, so columns WRF leaves finite came back NaN (two of these six
+    at 95 levels). A NaN equals any NaN here; every other word is compared bit for bit.
+    """
+    cp = pytest.importorskip("cupy")
+    from woof.core import gfl_873b414 as gfl
+
+    got, want, *_ = _replay(cp, gfl, oracle=ORACLE.with_name("gfl_wrf480_overflow"),
+                            files=(f"pre_{levels}", f"post_{levels}_crgamma", f"post_{levels}_glibc239"))
+    for n in got:
+        x, y = got[n], want[n]
+        same = x.view(np.uint32) == y.view(np.uint32)
+        if x.dtype.kind == "f":
+            same |= np.isnan(x) & np.isnan(y)
+        assert same.all(), (n, np.argwhere(~same)[:4].tolist())
+    assert bool(np.isnan(want["rthcuten"]).any()) == (levels == 400)
+
+
+@pytest.mark.gpu
+def test_the_native_words_hold_in_fast_numerics():
+    """Fast is the production default and the battery pins strict: the same words, NaN columns included, in a fast child."""
+    pytest.importorskip("cupy")
+    from _numerics_child import run
+    run(__file__, ["test_gfl_replays_the_native_wrf480_columns_word_for_word",
+                   "test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows"], "fast", "0")

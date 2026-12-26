@@ -17,37 +17,17 @@ on a small periodic case with a ridge (3-D base state).
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from _grad_backends import BACKENDS
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _has_cuda() -> bool:
-    try:
-        import cupy  # noqa: F401
-        return bool(getattr(cupy, "__woof_facade__", False)) is False and \
-            cupy.cuda.runtime.getDeviceCount() > 0
-    except Exception:
-        return False
-
-
-def _has_metal() -> bool:
-    try:
-        import mlx.core as mx
-        return bool(mx.metal.is_available())
-    except Exception:
-        return False
-
-
-HAVE_CXX = any(shutil.which(c) for c in ("clang++", "g++", "c++"))
-BACKENDS = [pytest.param("host", marks=pytest.mark.skipif(not HAVE_CXX, reason="no C++ compiler")),
-            pytest.param("cuda", marks=pytest.mark.skipif(not _has_cuda(), reason="no CUDA card")),
-            pytest.param("mlx", marks=pytest.mark.skipif(not _has_metal(), reason="no Metal"))]
 NO_MLX = [b for b in BACKENDS if b.values[0] != "mlx"]
 
 STRICT = dict(GPUWM_WRF_EXACT="1", WOOF_WRF_EXACT_DIAGNOSTICS="1",
@@ -63,7 +43,9 @@ VARIANTS = [dict(), dict(hybrid_opt=2), dict(w_damping=1),
             dict(hypsometric_opt=2, top_lid=False),
             dict(h_mom_adv_order=3, h_sca_adv_order=4, v_mom_adv_order=5),
             dict(time_step_sound=6, smdiv=0.2), dict(_rot=1), dict(_msf=1),
-            dict(_msf=1, _rot=1, hybrid_opt=2, w_damping=1)]
+            dict(_msf=1, _rot=1, hybrid_opt=2, w_damping=1),
+            # WRF 4.7.1's mass update (no third term; the default is 4.8.1's)
+            dict(mu_relax_generation="wrf_471")]
 # Moist states (qv, qc and qr, mp_physics 0, moist_adv_opt 0): alone and
 # with every option branch above; then moist_adv_opt 1 (the positive-
 # definite final stage, ``_pd``), alone, with every branch and v order 2.

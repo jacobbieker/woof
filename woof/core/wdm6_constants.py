@@ -67,7 +67,10 @@ WDM6_BLOCK = 32
 WDM6_TILE_BLOCKS_PER_SM = 16
 #: The deepest column the kernel admits -- a REFUSAL CEILING that sizes
 #: nothing, because the workspace extent is the runtime ``nz``.
-WDM6_MAX_LEVELS = 256
+WDM6_MAX_LEVELS = 1024
+#: The ceiling the unspecialized ``kernels/wdm6.cu`` compiles.  A deeper
+#: column compiles the same statements with a raised ``WDM6_KMAX``.
+WDM6_SHIPPED_KMAX = 256
 #: Retained name for :data:`WDM6_MAX_LEVELS` (it used to be the deepest
 #: compiled tier, 80).
 WDM6_DEEP_KMAX = WDM6_MAX_LEVELS
@@ -93,6 +96,15 @@ def wdm6_workspace_floats(nz: int, columns: int) -> int:
     return blocks * WDM6WS_SLOTS * wdm6_workspace_extent(nz) * WDM6_BLOCK
 
 
+def wdm6_tile_limit(nz: int) -> int | None:
+    """Most columns one tile of a column deeper than
+    :data:`WDM6_SHIPPED_KMAX` may hold (a workspace near 2 GiB), or None."""
+    if int(nz) <= WDM6_SHIPPED_KMAX:
+        return None
+    per = WDM6WS_SLOTS * wdm6_workspace_extent(nz) * 4 * WDM6_BLOCK
+    return max(1, (2 << 30) // per) * WDM6_BLOCK
+
+
 #: The ``WDM6_KMAX`` ladder upstream's separate WDM7 unit
 #: (kernels/wdm7.cu over wdm_shared.cuh) compiles at, one thread per
 #: column with per-thread level arrays; WDM6 itself runs the column
@@ -101,15 +113,20 @@ def wdm6_workspace_floats(nz: int, columns: int) -> int:
 WDM6_SHALLOW_KMAX = 64
 WDM6_KERNEL_LEVEL_TIERS = (WDM6_SHALLOW_KMAX, 80, 128, 256)
 #: ``(minimum, maximum)`` levels the WDM7 unit admits.
-WDM7_VERTICAL_LEVEL_BOUNDS = (2, WDM6_KERNEL_LEVEL_TIERS[-1])
+WDM7_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 
 
 def wdm6_level_tier(nz: int) -> int:
     """Return the ``WDM6_KMAX`` tier the WDM7 unit compiles for ``nz``."""
     nz = int(nz)
-    if not 2 <= nz <= WDM6_KERNEL_LEVEL_TIERS[-1]:
+    minimum, maximum = WDM7_VERTICAL_LEVEL_BOUNDS
+    if not minimum <= nz <= maximum:
         raise ValueError(
-            f"WDM7 requires 2 <= nz <= {WDM6_KERNEL_LEVEL_TIERS[-1]}, got {nz}")
+            f"WDM7 requires {minimum} <= nz <= {maximum}, got {nz}")
+    if nz > WDM6_KERNEL_LEVEL_TIERS[-1]:
+        # The column workspace route (woof.core.column_workspace).
+        from woof.core.column_workspace import capacity
+        return capacity(nz)
     return next(tier for tier in WDM6_KERNEL_LEVEL_TIERS if nz <= tier)
 
 
@@ -122,7 +139,7 @@ WDM5_DEEP_KMAX = 256
 WDM5_KERNEL_LEVEL_TIERS = (WDM5_SHALLOW_KMAX, 80, 128, WDM5_DEEP_KMAX)
 #: ``(minimum, maximum)`` levels WDM5 admits: 2 (a layer above and below to
 #: sediment between) up to the deepest compiled tier.
-WDM5_VERTICAL_LEVEL_BOUNDS = (2, WDM5_DEEP_KMAX)
+WDM5_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 
 
 def wdm5_level_tier(nz: int) -> int:
@@ -132,6 +149,10 @@ def wdm5_level_tier(nz: int) -> int:
     if not minimum <= nz <= maximum:
         raise ValueError(
             f"WDM5 requires {minimum} <= nz <= {maximum}, got {nz}")
+    if nz > WDM5_DEEP_KMAX:
+        # The column workspace route (woof.core.column_workspace).
+        from woof.core.column_workspace import capacity
+        return capacity(nz)
     return next(tier for tier in WDM5_KERNEL_LEVEL_TIERS if nz <= tier)
 
 
@@ -369,7 +390,7 @@ def wrf_word(bits: int) -> float:
 
 __all__ = ["WDM7_VERTICAL_LEVEL_BOUNDS", "WDM5_DEEP_KMAX", "WDM5_KERNEL_LEVEL_TIERS", "WDM5_SHALLOW_KMAX", "WDM5_VERTICAL_LEVEL_BOUNDS",
            "WDM6Coefficients", "WDM6WS_SLOTS", "WDM6_BLOCK", "WDM6_DEEP_KMAX",
-           "WDM6_KERNEL_LEVEL_TIERS", "WDM6_MAX_LEVELS", "WDM6_NUMBER_SPECIES", "WDM6_SHALLOW_KMAX",
+           "WDM6_KERNEL_LEVEL_TIERS", "WDM6_MAX_LEVELS", "WDM6_SHIPPED_KMAX", "wdm6_tile_limit", "WDM6_NUMBER_SPECIES", "WDM6_SHALLOW_KMAX",
            "WDM6_TILE_BLOCKS_PER_SM", "WDM6_VERTICAL_LEVEL_BOUNDS", "WDM6_WRF_RIMED_WORDS", "WDM6_WRF_WORDS",
            "WDM7_HAIL_SPECIES", "WDM7_WRF_HAIL_WORDS", "WDM_HAIL_SCHEMES", "WDM_SCHEMES",
            "WDM_SCHEME_NAMES", "WdmScheme", "coefficients", "rimed_ice_constants",

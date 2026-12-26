@@ -286,7 +286,7 @@ def test_the_edge_projection_conserves_the_farm_momentum_on_a_regular_mesh():
 # the seam (GPU)
 
 
-def _seam(tmp_path, *, farm: bool, ncol=8):
+def _seam(tmp_path, *, farm: bool, ncol=8, induction=None):
     from tests import mpas_column_physics_cases as cases
     from woof.core import mpas_column_suite as suite
 
@@ -299,6 +299,8 @@ def _seam(tmp_path, *, farm: bool, ncol=8):
         path = _write(tmp_path / "farm.csv", rows)
         physics.update(wind_farm_scheme="fitch_wrf", wind_farms=str(path),
                        windfarm_tke_factor=0.25)
+        if induction is not None:
+            physics.update(windfarm_induction=induction)
     plan = suite.column_physics_plan(
         physics, n_levels=cases.NZ, dt=cases.DT, radiation_seconds=120.0,
         surface_pbl_seconds=cases.DT)
@@ -367,6 +369,45 @@ def test_the_seam_adds_exactly_the_cells_kernel_into_mynn_rates(tmp_path):
     p = cp.asnumpy(on._driver.fields["power"]).reshape(-1)
     assert p[2] > 0 and p[4] > p[2] * 1.5 and p[[0, 1, 3]].sum() == 0
     assert bool(cp.any(on._driver.fields["qke"] != qke_before))
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_seam_runs_wrf_48x_induction_when_asked(tmp_path):
+    """windfarm_induction = 1: the seam adds exactly the induction kernel's
+    drag and keeps WRF 4.8.x's THRUST beside POWER; 0 is the v4.7.1 run."""
+    import cupy as cp
+    from woof.core.windfarm_fitch import launch_fitch
+
+    off, _ = _seam(tmp_path, farm=False)
+    zero, _ = _seam(tmp_path, farm=True, induction=0)
+    on, area = _seam(tmp_path, farm=True, induction=1)
+    assert "thrust" not in zero._driver.fields
+    r_off, fields = _phase1(off)
+    r_zero, _ = _phase1(zero)
+    r_on, _ = _phase1(on)
+    nz, ncol = r_off.du.shape
+    du = r_off.du.reshape(nz, 1, ncol).copy()
+    dv = r_off.dv.reshape(nz, 1, ncol).copy()
+    qke = off._driver.fields["qke"].copy()
+    diagnostics = {}
+    power = launch_fitch(
+        fields["u"].reshape(nz, 1, ncol), fields["v"].reshape(nz, 1, ncol),
+        fields["z_interface"].reshape(nz + 1, 1, ncol),
+        on._driver.wind_farm.farm.layout, du, dv,
+        cell_area=cp.asarray(area), induction=1, qke=qke, dt=60.0,
+        tke_factor=0.25, diagnostics=diagnostics)
+    for got, want in ((r_on.du, du), (r_on.dv, dv),
+                      (on._driver.fields["qke"], qke),
+                      (on._driver.fields["power"], power),
+                      (on._driver.fields["thrust"], diagnostics["thrust"])):
+        assert np.array_equal(cp.asnumpy(got).reshape(-1).view(np.uint32),
+                              cp.asnumpy(want).reshape(-1).view(np.uint32))
+    p_on = cp.asnumpy(on._driver.fields["power"]).reshape(-1)
+    p_zero = cp.asnumpy(zero._driver.fields["power"]).reshape(-1)
+    assert (p_on >= p_zero).all() and (p_on > p_zero).any()
+    assert on._driver.wind_farm.receipt()["windfarm_induction"] == 1
+    assert "THRUST" in on._driver.wind_farm.history_fields()
 
 
 @requires_gpu
@@ -479,3 +520,291 @@ def test_the_power_window_reads_each_turbine_column_word_for_word(tmp_path):
     with netCDF4.Dataset(path) as ds:
         assert list(ds["grid_i"][:]) == [10] * 4 + [40] * 2 + [77] * 2
         assert ds["POWER_FARM"][...] > 0
+
+
+# ---------------------------------------------------------------------------
+# --wind-farms on a limited-area MPAS suite run
+
+
+def _regional_mesh(n=9, dx=3000.0):
+    """A limited-area patch: the outer ring of the n x n lattice is the
+    boundary zone (bdyMaskCell 1, then 2 one row in), the rest interior."""
+    from types import SimpleNamespace
+
+    lat, lon = _lattice(n, dx)
+    j, i = np.divmod(np.arange(n * n), n)
+    ring = np.minimum.reduce([i, j, n - 1 - i, n - 1 - j])
+    mask = np.where(ring == 0, 1, np.where(ring == 1, 2, 0)).astype(np.int32)
+    area = np.full(lat.size, dx * dx * math.sqrt(3) / 2)
+    return SimpleNamespace(arrays={"latCell": np.radians(lat), "lonCell": np.radians(lon),
+                                   "areaCell": area, "bdyMaskCell": mask})
+
+
+def test_the_regional_placement_is_the_woof_routes_on_the_same_cells():
+    """The MPAS suite route's regional placement and the WOOF route's
+    (interior_columns on the padded physics columns, as fitch_wrf and the
+    solar sites build it) put every interior point in the same cell and
+    refuse the same boundary and outside points."""
+    from woof.hex.solar_sites import placement_of
+    from woof.hex.wind_farm import regional_placement
+    from woof.windfarm.cells import CellPlacementRefused, place_on_cells
+
+    mesh = _regional_mesh()
+    n = mesh.arrays["latCell"].size
+    r2 = regional_placement(mesh, n)
+    r1 = placement_of(mesh, is_regional=True)
+    assert r1.interior.size == n + 1 and not r1.interior[-1]
+    assert np.array_equal(r2.interior, r1.interior[:n])
+    assert np.array_equal(r2.interior, mesh.arrays["bdyMaskCell"] == 0)
+    rng = np.random.default_rng(7)
+    inner = np.flatnonzero(r2.interior)
+    picks = rng.choice(inner, 20)
+    lat = np.degrees(mesh.arrays["latCell"][picks]) + rng.uniform(-3e-3, 3e-3, picks.size)
+    lon = np.degrees(mesh.arrays["lonCell"][picks]) + rng.uniform(-3e-3, 3e-3, picks.size)
+    names = [f"t{k}" for k in range(picks.size)]
+    want = place_on_cells(r1, lat, lon, names)     # 300 m of jitter on 3 km cells stays inside
+    assert np.array_equal(place_on_cells(r2, lat, lon, names), want)
+    edge = int(np.flatnonzero(mesh.arrays["bdyMaskCell"] == 2)[0])
+    point = ([np.degrees(mesh.arrays["latCell"][edge])], [np.degrees(mesh.arrays["lonCell"][edge])], ["edge"])
+    for placement in (r1, r2):
+        with pytest.raises(CellPlacementRefused, match="boundary columns: edge"):
+            place_on_cells(placement, *point)
+        with pytest.raises(CellPlacementRefused, match="outside this mesh: far"):
+            place_on_cells(placement, [10.0], [10.0], ["far"])
+
+
+def test_the_regional_placement_refuses_a_short_mesh():
+    from woof.hex.wind_farm import regional_placement
+
+    mesh = _regional_mesh()
+    with pytest.raises(ValueError, match="against nCellsSolve"):
+        regional_placement(mesh, mesh.arrays["latCell"].size + 1)
+    assert regional_placement(mesh, 10).interior.size == 10
+
+
+def test_the_region_door_refuses_what_the_forecast_would_before_anything_runs(tmp_path):
+    from woof.hex.wind_farm import regional_door_refusal
+
+    table = tmp_path / "farm.json"
+    table.write_text("{}")
+    mynn = ["--physics-suite=convection_permitting"]
+    assert regional_door_refusal(mynn) is None
+    assert regional_door_refusal([*mynn, "--wind-farms=off"]) is None
+    assert regional_door_refusal([*mynn, f"--wind-farms={table}"]) is None
+    assert "multi-card" in regional_door_refusal([*mynn, f"--wind-farms={table}"], ranks=True)
+    assert "multi-card" in regional_door_refusal([*mynn, f"--wind-farms={table}", "--samehost-devices=0,1"])
+    assert "no such turbine table" in regional_door_refusal([*mynn, f"--wind-farms={tmp_path / 'none.json'}"])
+    assert "require MYNN" in regional_door_refusal(
+        ["--physics-suite=mesoscale_reference", f"--wind-farms={table}"])
+    assert "WOOF-ArWen" in regional_door_refusal([f"--wind-farms={table}"])
+
+
+def _cell_table(path, mesh, cells):
+    import json
+
+    path.write_text(json.dumps(dict(
+        schema="gpuwm-wind-farm.v1", types={"example": dict(curve=[[0, .8, .4], [30, .8, .4]])},
+        turbines=[dict(id=f"t{k}", type="example", hub_height_m=100., rotor_diameter_m=120.,
+                       latitude=float(np.degrees(mesh.arrays["latCell"][c])),
+                       longitude=float(np.degrees(mesh.arrays["lonCell"][c])))
+                  for k, c in enumerate(cells)])))
+    return path
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_voronoi_farm_takes_the_regional_placement(tmp_path):
+    """With a placement the turbines stand where the host rule puts them, a
+    boundary turbine is refused by name, and the drag lands only there; the
+    GPU placement (no placement) agrees on interior points."""
+    from types import SimpleNamespace
+    import cupy as cp
+    from woof.core.wind_farm import attach_voronoi_wind_farm
+    from woof.hex.wind_farm import regional_placement
+    from woof.windfarm.cells import CellPlacementRefused
+
+    mesh = _regional_mesh()
+    a = mesh.arrays
+    n = a["latCell"].size
+    placement = regional_placement(mesh, n)
+    zi = cp.broadcast_to(cp.arange(41, dtype=cp.float32)[:, None] * 10, (41, n)).copy()
+    kw = dict(latitude=cp.asarray(a["latCell"], cp.float32), longitude=cp.asarray(a["lonCell"], cp.float32),
+              area=cp.asarray(a["areaCell"], cp.float32), z_interface=zi)
+    cells = [40, 30, 50]
+    cfg = SimpleNamespace(wind_farm_table=str(_cell_table(tmp_path / "in.json", mesh, cells)), dt=1.)
+    host = attach_voronoi_wind_farm(cfg, placement=placement, **kw)
+    gpu = attach_voronoi_wind_farm(cfg, **kw)
+    assert cp.asnumpy(host.col).tolist() == cells == cp.asnumpy(gpu.col).tolist()
+    atmosphere = dict(z_interface=zi, u=cp.full((40, n), 8, cp.float32), v=cp.zeros((40, n), cp.float32),
+                      rho=cp.full((40, n), 1.2, cp.float32))
+    fields = dict(qke=cp.ones((40, n), cp.float32), qke_adv=cp.ones((40, n), cp.float32))
+    rates = dict(du=cp.zeros((40, n), cp.float32), dv=cp.zeros((40, n), cp.float32))
+    host.apply_mynn(atmosphere, fields, rates)
+    touched = np.flatnonzero(cp.asnumpy(cp.any(rates["du"] != 0, axis=0)))
+    assert touched.tolist() == sorted(cells)
+    assert placement.interior[touched].all()
+    edge = int(np.flatnonzero(a["bdyMaskCell"] == 1)[0])
+    cfg = SimpleNamespace(wind_farm_table=str(_cell_table(tmp_path / "edge.json", mesh, [40, edge])), dt=1.)
+    with pytest.raises(CellPlacementRefused, match=r"boundary columns: t1 \(column"):
+        attach_voronoi_wind_farm(cfg, placement=placement, **kw)
+
+
+# ---------------------------------------------------------------------------
+# --wind-farms uswtdb cropped to a limited-area mesh
+
+
+def test_the_inventory_crop_keeps_exactly_what_placement_accepts():
+    """crop_to_cells keeps a point exactly when place_on_cells accepts it
+    alone: interior points kept, boundary-zone and beyond-the-cut points
+    dropped, a point near the edge between an interior and a boundary
+    centre judged as placement judges it."""
+    from woof.hex.wind_farm import regional_placement
+    from woof.windfarm.cells import CellPlacementRefused, crop_to_cells, place_on_cells
+
+    mesh = _regional_mesh()
+    a = mesh.arrays
+    placement = regional_placement(mesh, a["latCell"].size)
+    rng = np.random.default_rng(11)
+    lat0, lon0 = np.degrees(a["latCell"]), np.degrees(a["lonCell"])
+    span = lambda v: (v.min() - 0.05, v.max() + 0.05)                    # noqa: E731
+    lat = np.concatenate([rng.uniform(*span(lat0), 400), [10.0]])
+    lon = np.concatenate([rng.uniform(*span(lon0), 400), [10.0]])
+    # the midpoint of an interior centre and its nearest boundary centre: a point near the interior's edge
+    inner = int(np.flatnonzero(placement.interior)[0])
+    edge = int(np.argmin(np.where(placement.interior, np.inf, (lat0 - lat0[inner]) ** 2 + (lon0 - lon0[inner]) ** 2)))
+    lat = np.append(lat, (lat0[inner] + lat0[edge]) / 2)
+    lon = np.append(lon, (lon0[inner] + lon0[edge]) / 2)
+    keep, counts = crop_to_cells(placement, lat, lon)
+    accepted = []
+    for k in range(lat.size):
+        try:
+            place_on_cells(placement, [lat[k]], [lon[k]], [f"t{k}"])
+            accepted.append(True)
+        except CellPlacementRefused:
+            accepted.append(False)
+    assert keep.tolist() == accepted
+    assert 0 < counts["turbine_count"] < lat.size
+    assert counts == {"input_turbine_count": lat.size, "turbine_count": int(keep.sum()),
+                      "outside_domain_count": int((~keep).sum()),
+                      "beyond_mesh_count": counts["beyond_mesh_count"],
+                      "boundary_zone_count": counts["boundary_zone_count"]}
+    assert counts["beyond_mesh_count"] >= 1 and counts["boundary_zone_count"] >= 1
+    assert counts["beyond_mesh_count"] + counts["boundary_zone_count"] == counts["outside_domain_count"]
+    columns = place_on_cells(placement, lat[keep], lon[keep], [f"t{k}" for k in np.flatnonzero(keep)])
+    assert placement.interior[columns].all()
+
+
+def test_only_the_inventory_is_cropped():
+    from woof.hex.wind_farm import INVENTORY_CHOICES
+
+    assert INVENTORY_CHOICES == ("uswtdb",)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_voronoi_farm_crops_an_inventory_and_refuses_a_table(tmp_path):
+    """With crop the boundary and outside turbines are dropped and counted,
+    the kept ones placed as a trimmed table would be; without it the same
+    table is refused by name; a crop that keeps none gives no farm."""
+    import json
+    from types import SimpleNamespace
+    import cupy as cp
+    from woof.core.wind_farm import attach_voronoi_wind_farm
+    from woof.hex.wind_farm import WindFarm, regional_placement
+    from woof.windfarm.cells import CellPlacementRefused
+
+    mesh = _regional_mesh()
+    a = mesh.arrays
+    n = a["latCell"].size
+    placement = regional_placement(mesh, n)
+    zi = cp.broadcast_to(cp.arange(41, dtype=cp.float32)[:, None] * 10, (41, n)).copy()
+    kw = dict(latitude=cp.asarray(a["latCell"], cp.float32), longitude=cp.asarray(a["lonCell"], cp.float32),
+              area=cp.asarray(a["areaCell"], cp.float32), z_interface=zi)
+    edge = int(np.flatnonzero(a["bdyMaskCell"] == 1)[0])
+    table = _cell_table(tmp_path / "inv.json", mesh, [40, edge, 30])
+    rows = json.loads(table.read_text())
+    rows["turbines"].append(dict(rows["turbines"][0], id="far", latitude=10.0, longitude=10.0))
+    table.write_text(json.dumps(rows))
+    cfg = SimpleNamespace(wind_farm_table=str(table), dt=1.)
+    crop = {}
+    farm = attach_voronoi_wind_farm(cfg, placement=placement, crop=crop, **kw)
+    assert farm.ids == ["t0", "t2"] and cp.asnumpy(farm.col).tolist() == [40, 30]
+    assert crop == {"input_turbine_count": 4, "turbine_count": 2, "outside_domain_count": 2,
+                    "beyond_mesh_count": 1, "boundary_zone_count": 1}
+    trimmed = attach_voronoi_wind_farm(SimpleNamespace(
+        wind_farm_table=str(_cell_table(tmp_path / "trim.json", mesh, [40, 30])), dt=1.), placement=placement, **kw)
+    assert cp.asnumpy(trimmed.col).tolist() == cp.asnumpy(farm.col).tolist()
+    with pytest.raises(CellPlacementRefused, match="outside this mesh: far"):
+        attach_voronoi_wind_farm(cfg, placement=placement, **kw)
+    with pytest.raises(ValueError, match="needs the cells' placement"):
+        attach_voronoi_wind_farm(cfg, crop={}, **kw)
+    wind = WindFarm(str(table), dt=1., latitude=kw["latitude"], longitude=kw["longitude"], area=kw["area"],
+                    interfaces=zi, placement=placement, crop=True)
+    meta = json.loads(wind.metadata())
+    assert meta["turbine_count"] == 2 and meta["inventory_crop"]["outside_domain_count"] == 2
+    wind.write_metadata(tmp_path / "out")
+    assert json.loads((tmp_path / "out" / "wind-farms.json").read_text())["inventory_crop"] == crop
+    plain = WindFarm(str(_cell_table(tmp_path / "trim2.json", mesh, [40])), dt=1., latitude=kw["latitude"],
+                     longitude=kw["longitude"], area=kw["area"], interfaces=zi, placement=placement)
+    assert "inventory_crop" not in json.loads(plain.metadata())
+    none = WindFarm(str(_cell_table(tmp_path / "none.json", mesh, [edge])), dt=1., latitude=kw["latitude"],
+                    longitude=kw["longitude"], area=kw["area"], interfaces=zi, placement=placement, crop=True)
+    assert none.farm is None
+    meta = json.loads(none.metadata())
+    assert meta["enabled"] is False and meta["inventory_crop"]["turbine_count"] == 0
+
+
+def _native_session(mesh, tmp_path):
+    from types import SimpleNamespace
+
+    a = mesh.arrays
+    n = a["latCell"].size
+    zgrid = np.broadcast_to(np.arange(41, dtype=np.float32)[:, None] * 10, (41, n)).copy()
+    import cupy as cp   # the pools hold device arrays
+
+    fields = {name: cp.asarray(value) for name, value in
+              (("latCell", a["latCell"]), ("lonCell", a["lonCell"]), ("areaCell", a["areaCell"]), ("zgrid", zgrid))}
+    session = SimpleNamespace(
+        config=SimpleNamespace(selectors={"pbl": "bl_mynn"}, options={}),
+        device_pools=SimpleNamespace(field=lambda group, name: fields[name]),
+        layout=SimpleNamespace(dimensions={"nCellsSolve": n},
+                               configs={"config_apply_lbcs": True, "config_start_time": "2026-07-15_18:00:00"}))
+    output = SimpleNamespace(output=tmp_path / "out")
+    return session, output
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_regional_door_crops_uswtdb_and_refuses_the_same_rows_as_a_table(tmp_path, monkeypatch):
+    """attach_native on a limited-area run: --wind-farms uswtdb is cropped
+    (here to nothing: its turbines stand in the boundary zone and beyond the
+    cut) and the WIND_FARMS receipt carries the counts; the same rows given
+    as a TABLE are refused by name."""
+    import json
+    from types import SimpleNamespace
+    import woof.hex.wind_farm as wf
+    from woof.windfarm.cells import CellPlacementRefused
+
+    mesh = _regional_mesh()
+    edge = int(np.flatnonzero(mesh.arrays["bdyMaskCell"] == 2)[0])
+    table = _cell_table(tmp_path / "inv.json", mesh, [edge])
+    rows = json.loads(table.read_text())
+    rows["turbines"].append(dict(rows["turbines"][0], id="far", latitude=10.0, longitude=10.0))
+    table.write_text(json.dumps(rows))
+    years = []
+    real = wf.source_table
+    monkeypatch.setattr(wf, "source_table", lambda choice, *, year=0: (
+        years.append(year) or str(table)) if choice == "uswtdb" else real(choice, year=year))
+    session, output = _native_session(mesh, tmp_path)
+    farm = wf.attach_native(SimpleNamespace(wind_farms="uswtdb"), session, mesh, output,
+                            dt=10., resident=True, coupling=None)
+    assert years == [2026] and farm.farm is None and session.device_pools.wind_farm is None
+    receipt = json.loads(output.extra_history_attrs["WIND_FARMS"])
+    assert receipt["enabled"] is False
+    assert receipt["inventory_crop"] == {"input_turbine_count": 2, "turbine_count": 0, "outside_domain_count": 2,
+                                         "beyond_mesh_count": 1, "boundary_zone_count": 1}
+    assert output.extra_history() == {}
+    session, output = _native_session(mesh, tmp_path)
+    with pytest.raises(CellPlacementRefused, match="outside this mesh: far"):
+        wf.attach_native(SimpleNamespace(wind_farms=str(table)), session, mesh, output,
+                         dt=10., resident=True, coupling=None)

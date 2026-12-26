@@ -13,8 +13,8 @@
 ! then its adjoint, A_SMAG2D_KM.  xkmh and xkhh start at their cold zero.
 !
 ! Input (stream, native binary64/int32): nx, ny, nz, flags (bit 0
-! periodic_x, 1 periodic_y, 2 specified, 3 TL only: the AD outputs are
-! 0), mode; rdx, rdy, cf1, cf2, cf3,
+! periodic_x, 1 periodic_y, 2 specified, 3 TL only (stock WRFPLUS on a
+! periodic y; unused with the tape patch): the AD outputs are 0), mode; rdx, rdy, cf1, cf2, cf3,
 ! dx, dy, c_s; then on (-3:nx+4, 1:nz+1, -3:ny+4):
 !   mode 1: u, ud, v, vd, ph, phd, phb, w, and the defor11, defor22,
 !           defor12 adjoint seeds; on (-3:nx+4, -3:ny+4) msfu, msfv, msft;

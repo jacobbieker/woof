@@ -38,7 +38,7 @@ import sys
 import threading
 import time
 from types import MappingProxyType
-from typing import Any
+from typing import Any, Sequence
 
 OUT_OF_BAND_BYTES = 1 << 20
 _ALIGN = 64
@@ -64,6 +64,11 @@ def memfd(name: str, size: int) -> int:
     memfd, not ``/dev/shm``: containers often give ``/dev/shm`` 64 MB, far below one history frame.
     """
     create = getattr(os, "memfd_create", None)
+    if create is None and not sys.platform.startswith("linux"):
+        # macOS (the mlx/Metal backend) has no memfd: say so by name instead of an AttributeError from dlsym.
+        raise RuntimeError(
+            f"woof hex: rank processes share frames and halos through Linux memfd_create, which {sys.platform} "
+            "does not have; on a Mac (one Metal device) run with one rank (no --ranks / --halo process / p2p)")
     if create is not None:
         fd = create(name, getattr(os, "MFD_CLOEXEC", 1))
     else:
@@ -546,6 +551,18 @@ def child_visible_devices(device: int) -> str:
     return entries[int(device)]
 
 
+def child_visible_devices_with_peers(device: int, peer_devices: Sequence[int] = ()) -> str:
+    """CUDA_VISIBLE_DEVICES placing ``device`` first (child ordinal 0) followed by distinct authorized peers."""
+    tokens = [child_visible_devices(int(device))]
+    seen = {tokens[0]}
+    for peer_dev in peer_devices:
+        tok = child_visible_devices(int(peer_dev))
+        if tok not in seen:
+            seen.add(tok)
+            tokens.append(tok)
+    return ",".join(tokens)
+
+
 class RankProcesses:
     """Start ranks 1..N-1 as child processes, give each its links, and stop everyone when one fails.
 
@@ -574,6 +591,7 @@ class RankProcesses:
         self.finished = False
         self._lock = threading.Lock()
         self._on_failure = []
+        self._on_pre_kill = []
         self._watchers = []
         #: Seconds rank 0 has after a child's failure to reach :meth:`rank0_responded`; None never ends the process.
         self.rank0_grace: float | None = RANK0_FAILURE_GRACE_SECONDS
@@ -582,12 +600,20 @@ class RankProcesses:
         self.step_links: dict[int, Link] = {}
         self.output_links: dict[int, Link] = {}
         self.halo_sockets: dict[int, socket.socket] = {}   # rank 0's ends, by peer
+        #: Rank 0's end of each same-host child's frame data link (woof.hex.frame_transport), by rank.
+        self.data_sockets: dict[int, socket.socket] = {}
         self.halo_flags: dict[int, int] = {}                # rank 0's flag fds, by peer
         #: A SharedObjects memfd every child inherits (set before start()), or None.
         self.shared_fd: int | None = None
+        #: Optional per-rank extra parent card ordinals exposed after the rank's own card for opt-in PIX P2P.
+        self.peer_visibility: dict[int, list[int]] = {}
 
     def on_failure(self, callback) -> None:
         self._on_failure.append(callback)
+
+    def on_pre_kill(self, callback) -> None:
+        """Register a callback run before killing surviving children (used by opt-in P2P IPC quiesce)."""
+        self._on_pre_kill.append(callback)
 
     def rank0_responded(self) -> None:
         """Rank 0's own thread reached an abort point or left its rank work: a child's failure need not end it."""
@@ -645,7 +671,14 @@ class RankProcesses:
                 specs[rank][kind] = child_end.fileno()
                 child_fds[rank].append(child_end.fileno())
                 closers.append(child_end)
-        pairs = sorted({(min(rank, peer), max(rank, peer)) for rank, peers in self.neighbours.items() for peer in peers})
+            if self.connect is None:
+                # The frame data link: segment descriptors one way, returned leases the other (frame_transport).
+                parent_end, child_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
+                self.data_sockets[rank] = parent_end
+                specs[rank]["data"] = child_end.fileno()
+                child_fds[rank].append(child_end.fileno())
+                closers.append(child_end)
+        pairs =sorted({(min(rank, peer), max(rank, peer)) for rank, peers in self.neighbours.items() for peer in peers})
         for low, high in pairs:
             low_end, high_end = socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM)
             flags = memfd(f"hex-halo-flags-{low}-{high}", 4096)
@@ -668,8 +701,11 @@ class RankProcesses:
             for rank in self.ranks:
                 environment = dict(os.environ)
                 from woof.gpu_smi import is_amd
-                visibility = "HIP_VISIBLE_DEVICES" if is_amd() else "CUDA_VISIBLE_DEVICES"
-                environment[visibility] = child_visible_devices(self.devices[rank])
+                amd = is_amd()
+                visibility = "HIP_VISIBLE_DEVICES" if amd else "CUDA_VISIBLE_DEVICES"
+                extra_peers = () if amd else tuple(self.peer_visibility.get(rank) or ())
+                environment[visibility] = (child_visible_devices_with_peers(self.devices[rank], extra_peers)
+                                           if extra_peers else child_visible_devices(self.devices[rank]))
                 environment["WOOF_HEX_RANK_PROCESS"] = str(rank)
                 if store is not None:
                     environment[KERNEL_STORE_ENVIRONMENT] = store
@@ -714,6 +750,19 @@ class RankProcesses:
         # consume a round, which let a live peer's card write its next round number over the released flag; rank 0's
         # card then waited on a round nobody would write, and a module load (which synchronizes the context) hung
         # rank 0 until it was killed by hand.  A reaped process's card work is gone, so the release holds.
+        pre_kill_ok = True
+        for callback in self._on_pre_kill:
+            try:
+                if callback(self.failure) is False:
+                    pre_kill_ok = False
+            except Exception:
+                pre_kill_ok = False
+        if not pre_kill_ok:
+            # Rank 0 could not drain/close live P2P IPC imports: terminate rank 0 FIRST
+            # (PR_SET_PDEATHSIG then terminates children) rather than killing exporters
+            # while rank 0's CUDA context still holds live imports!
+            self._exit_now()
+            return
         self._stop_others(rank)
         for callback in self._on_failure:
             try:
@@ -749,7 +798,7 @@ class RankProcesses:
     def close(self) -> None:
         for link in (*self.step_links.values(), *self.output_links.values(), *self.request_links.values()):
             link.close()
-        for sock in self.halo_sockets.values():
+        for sock in (*self.halo_sockets.values(), *self.data_sockets.values()):
             try:
                 sock.close()
             except OSError:

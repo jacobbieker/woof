@@ -150,7 +150,7 @@ def _parent_cfg(**kw) -> RunConfig:
 
 
 def _init(cfg, coord, base, case: Case, x_origin: float, y_origin: float,
-          *, cells: int = 1):
+          *, cells: int = 1, seed=None):
     """The case's state on ``cfg``'s grid, the theta' on ABSOLUTE
     coordinates (the domain's own origin added back):
     ``woof.core.state.init_theta_perturbation``, or for a moist case
@@ -158,7 +158,10 @@ def _init(cfg, coord, base, case: Case, x_origin: float, y_origin: float,
 
     ``cells`` > 1 (a coarser grid) takes each cell's theta' as the mean of
     the finest grid's ``cells x cells`` sub-cell values -- the coarse grid
-    starts as the restriction of the fine field (WRF's initial feedback)."""
+    starts as the restriction of the fine field (WRF's initial feedback).
+
+    ``seed``: noise of 1e-7 m/s in u (each value -1, 0 or 1 times that), for
+    the scatter of the resting cases."""
     sub = (np.arange(cells) + 0.5) / cells - 0.5
 
     def thp(xc, z):
@@ -181,6 +184,10 @@ def _init(cfg, coord, base, case: Case, x_origin: float, y_origin: float,
         from woof.core.state import init_theta_perturbation
         s = init_theta_perturbation(cfg, coord, base, thp)
     s.u[...] = case.u0
+    if seed is not None:
+        import cupy as cp
+        draw = np.random.default_rng(seed).integers(-1, 2, s.u.shape)
+        s.u[...] = cp.asarray(np.float32(case.u0) + (draw * np.float32(1e-7)).astype(np.float32))
     return s
 
 
@@ -241,11 +248,12 @@ def _set_map_factors(state, cfg, map_factor, x0: float, y0: float) -> None:
                            msfv=map_factor(xm[None, :], yv[:, None]))
 
 
-def build_chain(case_name: str, *, band_overrides=None, map_factor=None):
+def build_chain(case_name: str, *, band_overrides=None, map_factor=None, seed=None):
     """``(nests, root_only, allfine)``: the coupled chain (coarse to fine),
     and factories for the two references.  ``band_overrides`` (a dict, or
     one dict per band) replaces band fields.  ``map_factor(x, y)`` (absolute
-    metres) gives every grid map factors (the references keep none)."""
+    metres) gives every grid map factors (the references keep none).
+    ``seed``: :func:`_init`'s noise, in every grid."""
     from woof.core.grid import make_base_state, make_vertical_coord
     from woof.core.partial_nest import truncated_vertical_coord, validate_band_chain
     from woof.core.partial_nest_dyn import truncate_state
@@ -263,7 +271,7 @@ def build_chain(case_name: str, *, band_overrides=None, map_factor=None):
     validate_band_chain(bands, rcfg, coord)
     ratios = [b.parent_grid_ratio for b in bands]
     total = int(np.prod(ratios))
-    root = _init(rcfg, coord, base, case, 0.0, 0.0, cells=total)
+    root = _init(rcfg, coord, base, case, 0.0, 0.0, cells=total, seed=seed)
     if map_factor is not None:
         _set_map_factors(root, rcfg, map_factor, 0.0, 0.0)
     _attach_physics(root, rcfg)
@@ -276,7 +284,7 @@ def build_chain(case_name: str, *, band_overrides=None, map_factor=None):
         cfull_cfg = child_config(pcfg, band, nz=rcfg.nz)
         x0 += (band.i_parent_start - 1) * pcfg.dx
         y0 += (band.j_parent_start - 1) * pcfg.dy
-        cfull = _init(cfull_cfg, coord, base, case, x0, y0, cells=cells)
+        cfull = _init(cfull_cfg, coord, base, case, x0, y0, cells=cells, seed=seed)
         if map_factor is not None:
             _set_map_factors(cfull, cfull_cfg, map_factor, x0, y0)
         child, ccfg = truncate_state(cfull, cfull_cfg, band.k_top, coord=coord)
@@ -289,7 +297,7 @@ def build_chain(case_name: str, *, band_overrides=None, map_factor=None):
         pcoord = truncated_vertical_coord(coord, band.k_top)
 
     def root_only():
-        s = _init(rcfg, coord, base, case, 0.0, 0.0, cells=total)
+        s = _init(rcfg, coord, base, case, 0.0, 0.0, cells=total, seed=seed)
         _attach_physics(s, rcfg)
         return s, rcfg
 
@@ -297,7 +305,7 @@ def build_chain(case_name: str, *, band_overrides=None, map_factor=None):
         fcfg = dataclasses.replace(rcfg, nx=rcfg.nx * total, ny=rcfg.ny * total,
                                    dx=rcfg.dx / total, dy=rcfg.dy / total,
                                    dt=float(nests[-1].ccfg.dt))
-        s = _init(fcfg, coord, base, case, 0.0, 0.0)
+        s = _init(fcfg, coord, base, case, 0.0, 0.0, seed=seed)
         _attach_physics(s, fcfg)
         return s, fcfg
 
@@ -352,7 +360,7 @@ def _footprint(nests):
 
 def run_case(case_name: str, *, seconds: float | None = None,
              band_overrides=None, references: bool = True,
-             disabled=(), configure=None, timing: bool = True) -> dict:
+             disabled=(), configure=None, timing: bool = True, seed=None) -> dict:
     """Run one case three ways and measure it (module docstring)."""
     import cupy as cp
     from woof.core import dycore
@@ -362,7 +370,8 @@ def run_case(case_name: str, *, seconds: float | None = None,
     g = CHAIN_GEOMETRY if case.chain else GEOMETRY
 
     def fresh():
-        nests, root_only, allfine = build_chain(case_name, band_overrides=band_overrides)
+        nests, root_only, allfine = build_chain(case_name, band_overrides=band_overrides,
+                                                  seed=seed)
         for n in nests:
             n.disabled = set(disabled)
             if configure is not None:
@@ -498,3 +507,118 @@ def run_case(case_name: str, *, seconds: float | None = None,
         out["wall_split_s"] = {key: sum(n.stats[key] for n in nests2) for key in
                                ("parent_seconds", "child_seconds", "coupling_seconds")}
     return out
+
+
+# ---------------------------------------------------------------------------
+# An urban LES band (2026-12-11, docs/dev/URBAN-LES-SPEED.md "partial-depth
+# LES nest"): a 40 m periodic root over a synthetic block city and a 10 m
+# band (ratio 4) to an interface near 1.5 km, with km_opt 2 (1.5-order TKE,
+# diff_opt 2, isotropic) and obstacle_opt 1 on both grids and a constant
+# surface heat flux driving a convective boundary layer.  No site data.
+# ---------------------------------------------------------------------------
+
+#: Root 24 x 24 at 40 m (dt 0.3 s), 40 tanh-stretched levels to 4 km
+#: (etac 0.8); band 4:1 over root cells 7..18 (48 x 48 at 10 m, dt 0.075 s)
+#: to the first pure-pressure level at or above eta ``eta``.
+URBAN_GEOMETRY = dict(px=24, py=24, nz=40, dx=40.0, ztop=4000.0, dt=0.3,
+                      dt_fract=(3, 10), stretch=3.0, etac=0.8, eta=0.66,
+                      ratio=4, ipos=7, jpos=7, cx=12, cy=12)
+#: Blocks of URBAN_BLOCK_M on an URBAN_PITCH_M pitch, heights cycling.
+URBAN_BLOCK_M, URBAN_PITCH_M = 20.0, 40.0
+URBAN_HEIGHTS_M = (12.0, 30.0, 20.0, 45.0)
+#: The LES selectors both grids run (WRF em_les's closure and filter; the
+#: urban suite's acoustic settings).
+URBAN_PHYSICS = dict(km_opt=2, diff_opt=2, mix_isotropic=1, damp_opt=0,
+                     w_damping=1, diff_6th_opt=2, diff_6th_factor=0.06,
+                     epssm=0.5, time_step_sound=6, isfflx=0,
+                     tke_heat_flux=0.1, tke_drag_coefficient=0.0013,
+                     obstacle_opt=1)
+
+
+def urban_morphology(nx: int, ny: int, dx: float, x0: float, y0: float):
+    """The block city on a grid whose origin is ``(x0, y0)`` (root metres)."""
+    from woof.static.buildings import CartesianGrid, aggregate, block_raster
+    blocks, n = [], 0
+    lx = URBAN_GEOMETRY["px"] * URBAN_GEOMETRY["dx"]
+    ly = URBAN_GEOMETRY["py"] * URBAN_GEOMETRY["dx"]
+    y = 0.5 * (URBAN_PITCH_M - URBAN_BLOCK_M)
+    while y + URBAN_BLOCK_M <= ly:
+        x = 0.5 * (URBAN_PITCH_M - URBAN_BLOCK_M)
+        while x + URBAN_BLOCK_M <= lx:
+            h = URBAN_HEIGHTS_M[n % len(URBAN_HEIGHTS_M)]
+            n += 1
+            bx0, bx1, by0, by1 = x - x0, x + URBAN_BLOCK_M - x0, y - y0, y + URBAN_BLOCK_M - y0
+            if bx1 > 0 and by1 > 0 and bx0 < nx * dx and by0 < ny * dx:
+                blocks.append((max(bx0, 0.0), min(bx1, nx * dx),
+                               max(by0, 0.0), min(by1, ny * dx), h))
+            x += URBAN_PITCH_M
+        y += URBAN_PITCH_M
+    raster = block_raster(nx, ny, dx, dx, blocks, resolution=dx / 4.0)
+    return aggregate([raster], CartesianGrid(nx, ny, dx, dx))
+
+
+def build_urban_les(*, seed: int = 20261211, band_overrides=None,
+                    physics=None, child_physics=None):
+    """``(nest, allfine)``: the urban LES band (``URBAN_GEOMETRY``) built and
+    coupled, and a factory for the full-depth 10 m reference over the whole
+    root.  ``physics`` overrides ``URBAN_PHYSICS`` on every grid (moist =
+    True gives every grid a moist sounding); ``child_physics`` overrides the
+    band (and the reference) only, e.g. a Kessler leaf (mp_physics = 1)
+    under a Thompson root."""
+    from woof.core import obstacles
+    from woof.core.grid import make_base_state, make_vertical_coord
+    from woof.core.partial_nest import validate_band_chain
+    from woof.core.partial_nest_dyn import truncate_state
+    from woof.core.partial_nest_run import PartialNest, child_config
+    g = URBAN_GEOMETRY
+    phys = dict(URBAN_PHYSICS, **(physics or {}))
+    sounding = lambda z: 300.0 + 0.003 * np.maximum(np.asarray(z) - 500.0, 0.0)
+    rng = np.random.default_rng(seed)
+    noise = rng.standard_normal((g["py"] * g["ratio"], g["px"] * g["ratio"]))
+
+    def thp(x, y, z):
+        # 0.2 K of fine-grid noise in the lowest 100 m (one draw on the 10 m
+        # grid, block-averaged onto coarser cells by _init's cells).
+        i = np.clip((np.asarray(x) / (g["dx"] / g["ratio"])).astype(int), 0, noise.shape[1] - 1)
+        j = np.clip((np.asarray(y) / (g["dx"] / g["ratio"])).astype(int), 0, noise.shape[0] - 1)
+        return 0.2 * noise[j, i] * (np.asarray(z) < 100.0)
+
+    # A moist tree (``physics`` moist = True) takes a dry-ish boundary layer:
+    # 8 g/kg at the ground, e-folding over 2 km.
+    qv = ((lambda z: 0.008 * np.exp(-np.asarray(z, np.float64) / 2000.0))
+          if phys.get("moist") else None)
+    case = Case("urban_les", sounding, thp, 3.0, 0.0, qv=qv, physics=phys)
+    rcfg = _root_cfg(dict(GEOMETRY, px=g["px"], py=g["py"], nz=g["nz"], dx=g["dx"],
+                          ztop=g["ztop"], dt=float(np.float32(g["dt"])), etac=g["etac"],
+                          diff_6th_opt=phys["diff_6th_opt"]), case)
+    coord = make_vertical_coord(g["nz"], stretch=g["stretch"], hybrid_opt=2, etac=g["etac"])
+    base = make_base_state(coord, sounding, p_surf=rcfg.p_surf, ztop=rcfg.ztop)
+    band = PartialNestBand(k_top=interface_level(coord, g["eta"]),
+                           parent_grid_ratio=g["ratio"], parent_time_step_ratio=g["ratio"],
+                           i_parent_start=g["ipos"], j_parent_start=g["jpos"],
+                           nx=g["cx"] * g["ratio"], ny=g["cy"] * g["ratio"])
+    if band_overrides:
+        band = dataclasses.replace(band, **band_overrides)
+    validate_band_chain([band], rcfg, coord)
+    root = _init(rcfg, coord, base, case, 0.0, 0.0, cells=g["ratio"])
+    obstacles.attach(root, rcfg, urban_morphology(rcfg.nx, rcfg.ny, rcfg.dx, 0.0, 0.0))
+    _attach_physics(root, rcfg)
+    cfull_cfg = child_config(rcfg, band, nz=rcfg.nz, **(child_physics or {}))
+    x0, y0 = (band.i_parent_start - 1) * rcfg.dx, (band.j_parent_start - 1) * rcfg.dy
+    cfull = _init(cfull_cfg, coord, base, case, x0, y0)
+    child, ccfg = truncate_state(cfull, cfull_cfg, band.k_top, coord=coord)
+    del cfull
+    obstacles.attach(child, ccfg, urban_morphology(ccfg.nx, ccfg.ny, ccfg.dx, x0, y0))
+    nest = PartialNest(root, rcfg, coord, child, ccfg, band)
+    _attach_child_physics(nest)
+
+    def allfine():
+        fcfg = dataclasses.replace(rcfg, nx=rcfg.nx * g["ratio"], ny=rcfg.ny * g["ratio"],
+                                   dx=rcfg.dx / g["ratio"], dy=rcfg.dy / g["ratio"],
+                                   dt=float(ccfg.dt), **(child_physics or {}))
+        s = _init(fcfg, coord, base, case, 0.0, 0.0)
+        obstacles.attach(s, fcfg, urban_morphology(fcfg.nx, fcfg.ny, fcfg.dx, 0.0, 0.0))
+        _attach_physics(s, fcfg)
+        return s, fcfg
+
+    return nest, allfine

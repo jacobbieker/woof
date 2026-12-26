@@ -266,6 +266,41 @@ def cuda_configuration_payload(config: DryDycoreConfig) -> dict[str, Any]:
 
     return {field.name: getattr(config, field.name) for field in fields(config)}
 
+#: The v8.4.1 template's component names by the selector that picks each slot, with the template's own selector.
+#: A run whose selector is the template's keeps the template's name (default receipts unchanged); any other names
+#: what it selected.
+_V841_TEMPLATE_SLOTS: dict[str, tuple[str, str]] = {
+    "legacy_rrtmg_lw": ("config_radt_lw_scheme", "rrtmg_lw"),
+    "legacy_rrtmg_sw": ("config_radt_sw_scheme", "rrtmg_sw"),
+    "cld_fraction": ("config_radt_cld_scheme", "cld_fraction"),
+    "sf_monin_obukhov_rev": ("config_sfclayer_scheme", "sf_monin_obukhov_rev"),
+    "sf_noahmp": ("config_lsm_scheme", "sf_noahmp"),
+    "bl_ysu": ("config_pbl_scheme", "bl_ysu"),
+    "cu_grell_freitas": ("config_convection_scheme", "cu_grell_freitas"),
+    "mp_wsm6_post_rk": ("config_microp_scheme", "mp_wsm6"),
+}
+
+
+def _v841_ran_components(config: DryDycoreConfig, names: tuple[str, ...]) -> tuple[str, ...]:
+    """The step receipt's ``physics_components``: the template's names, each replaced by the run's own selector.
+
+    THE BREAKAGE THIS PREVENTS (60 km tempo_edmf, 30 Nov 2026): the receipt listed the v8.4.1 template
+    (legacy_rrtmg_lw, bl_ysu, cu_grell_freitas, mp_wsm6_post_rk, ...) while the column aggregate ran RRTMGP,
+    sat-MEDMF, scale-aware SAS and TEMPO, so a reader of the receipt was told a run it did not make."""
+    ran = []
+    for name in names:
+        slot = _V841_TEMPLATE_SLOTS.get(name)
+        if slot is None:
+            ran.append(name)
+            continue
+        selected = str(getattr(config, slot[0], slot[1]) or slot[1])
+        if selected == slot[1]:
+            ran.append(name)
+        elif selected != "off":
+            ran.append(selected)
+    return tuple(ran)
+
+
 def _v841_physics_receipt_lane(
     config: DryDycoreConfig,
     execution_provenance: "CudaPhaseOneExecutionProvenanceV841",
@@ -310,12 +345,17 @@ def _v841_physics_receipt_lane(
             raise ValueError(
                 "GWD-off full-physics config requires exact GWD-off execution provenance"
             )
+        # No hex GWDO lane ran. A drag the run selected (config_gwdo_scheme, e.g. bl_ugwp_gwdo on tempo_edmf) runs
+        # inside the column aggregate, and the receipt names it there (60 km tempo_edmf, 30 Nov 2026: it said "off"
+        # while the GSL drag ran).
+        aggregate_drag = str(getattr(config, "config_gwdo_scheme", "off") or "off")
         return {
             "candidate_evidence": CUDA_V841_PHYSICS_IMPLEMENTED_EVIDENCE,
             "committed_evidence": CUDA_V841_PHYSICS_COMMITTED_EVIDENCE,
             "authority_nonclaims": CUDA_V841_PHYSICS_AUTHORITY_NONCLAIMS,
-            "physics_components": components(CUDA_V841_PHYSICS_COMPONENTS),
-            "gwd_scheme": "off",
+            "physics_components": _v841_ran_components(config, components(CUDA_V841_PHYSICS_COMPONENTS))
+            + (() if aggregate_drag == "off" else (aggregate_drag,)),
+            "gwd_scheme": aggregate_drag,
             "gwd_evidence": None,
         }
 
@@ -330,7 +370,7 @@ def _v841_physics_receipt_lane(
         "candidate_evidence": CUDA_V841_PHYSICS_GWDO_IMPLEMENTED_EVIDENCE,
         "committed_evidence": CUDA_V841_PHYSICS_GWDO_COMMITTED_EVIDENCE,
         "authority_nonclaims": CUDA_V841_PHYSICS_GWDO_AUTHORITY_NONCLAIMS,
-        "physics_components": components(CUDA_V841_PHYSICS_GWDO_COMPONENTS),
+        "physics_components": _v841_ran_components(config, components(CUDA_V841_PHYSICS_GWDO_COMPONENTS)),
         "gwd_scheme": execution_provenance.gwd_selector,
         "gwd_evidence": {
             "composition_owner": execution_provenance.gwdo_composer,
@@ -3115,18 +3155,15 @@ class CudaDryDycoreDriver:
                     "V841DryDycoreConfig(source_release='v8.4.1')",
                 )
             if config.config_dynamics_split_steps != 3:
-                # A missing code path, not missing evidence: the v8.4.1 CUDA
-                # dynamics subcycle is written for three subcycles per scalar
-                # transport step and stops at its first call with "v8.4.1
-                # CUDA subcycle requires the outer split-three schedule".
-                raise ConfigurationRefusal(
-                    "config_dynamics_split_steps",
-                    config.config_dynamics_split_steps,
-                    "the v8.4.1 CUDA dynamics subcycle is implemented for three "
-                    "subcycles per transport step only (MPAS-A's default, "
-                    "Registry.xml:109) and would stop at its first call",
-                    "config_dynamics_split_steps=3",
-                )
+                # 0.7.3: any positive count runs, with one line.  The subcycle loops over the count, the schedule
+                # (RKSchedule.from_mpas) and the flux averages take it; the refusal guarded only its own twin check
+                # in the subcycle, which now admits any count.  MPAS-A's default is three (Registry.xml:109).
+                if int(config.config_dynamics_split_steps) < 1:
+                    raise ConfigurationRefusal(
+                        "config_dynamics_split_steps", config.config_dynamics_split_steps,
+                        "a dynamics split count is a positive whole number", "config_dynamics_split_steps=3")
+                print(f"woof hex: config_dynamics_split_steps={config.config_dynamics_split_steps} (MPAS-A's default "
+                      "is 3)", flush=True)
             if not config.config_split_dynamics_transport:
                 raise ConfigurationRefusal(
                     "config_split_dynamics_transport",
@@ -4096,6 +4133,32 @@ class CudaDryDycoreDriver:
             source.vertical_velocity,
         )
 
+    def _eddy_sponge_bands_v841(self):
+        """The eddy sponge's latitude bands, built once (woof.hex.cuda_upper_damping_v841.EddyZonalBands).
+
+        A zonal mean needs the whole globe: a limited-area run is refused, and so is a split mesh whose exchanger
+        carries no host reduction of the per-band sums (each rank would damp toward its own part's mean).
+        """
+        bands = getattr(self, "_eddy_bands_v841", None)
+        if bands is not None:
+            return bands
+        if self.regional_v841 is not None:
+            raise ConfigurationRefusal("config_rayleigh_damp_eddy_levels", self.config.config_rayleigh_damp_eddy_levels,
+                "the eddy sponge relaxes toward the zonal mean, which a limited-area mesh does not hold",
+                "config_rayleigh_damp_eddy_levels=0 on a regional run")
+        reducer, owned = None, None
+        if self.halo_exchanger_v841 is not None:
+            reducer = getattr(self.halo_exchanger_v841, "allreduce_band_sums", None)
+            extents = self._rank_owned_extents_v841()
+            if reducer is None or extents is None:
+                raise ConfigurationRefusal("config_rayleigh_damp_eddy_levels", self.config.config_rayleigh_damp_eddy_levels,
+                    "the eddy sponge's zonal means need every rank's edges, and this split mesh's exchanger carries "
+                    "no reduction of them", "one card, or config_rayleigh_damp_eddy_levels=0")
+            owned = extents[1]
+        from .cuda_upper_damping_v841 import EddyZonalBands
+        self._eddy_bands_v841 = EddyZonalBands(self.atmosphere.mesh, cp=self.cp, owned_edges=owned, reducer=reducer)
+        return self._eddy_bands_v841
+
     def _rank_owned_extents_v841(self) -> tuple[int, int] | None:
         """``(owned cells, owned edges)`` on a rank of a split mesh; None on one card and on LTS classes."""
         tables = getattr(self.halo_exchanger_v841, "tables", None)
@@ -4107,7 +4170,7 @@ class CudaDryDycoreDriver:
         """The word the local-extent kernels set: the step's own on one card, a scratch word on a rank.
 
         THE BREAKAGE THIS PREVENTS (hex 1 km, 300 km core, Oklahoma, 399,875 cells, four cards, GFS 2026-10-31 12Z;
-        run_37b3a1671fb8a034, 5 of 5): a rank advances every local column, and the columns of its outermost halo ring
+        the recorded run, 5 of 5): a rank advances every local column, and the columns of its outermost halo ring
         are missing edges and neighbours, so what it computes there is garbage until the owner's words arrive. At the
         third stage of step 1 that garbage held rho as low as -0.089 and NaN exner in 32 columns of rank 3's ring 3
         and in no other column of the rank, and the validation word refused a healthy forecast that one card runs
@@ -4125,6 +4188,9 @@ class CudaDryDycoreDriver:
 
     def _validate_recovered_stage_v841(self, state: Any, saved: Any, flag: Any) -> None:
         """The recovered-state test over what this rank owns (all of it on one card), before the halo round."""
+        from .turbo_controls import should_validate as _should_validate
+        if not _should_validate():
+            return
         extents = self._rank_owned_extents_v841()
         if self.regional_v841 is not None:
             # The same test, term for term, over the elements native solves: the shared kernel is launched over the
@@ -4147,6 +4213,9 @@ class CudaDryDycoreDriver:
 
     def _validate_finite_scalars_v841(self, scalars: Any, flag: Any) -> None:
         """The finite-scalars test over the columns this rank owns (all of them on one card)."""
+        from .turbo_controls import should_validate as _should_validate
+        if not _should_validate():
+            return
         extents = self._rank_owned_extents_v841()
         if extents is None:
             accumulate_finite_array_cuda_v841(scalars, invalid_flag=flag, kernel_cache=self.cache)
@@ -4204,8 +4273,8 @@ class CudaDryDycoreDriver:
                 n_cells=self.ncells,
                 n_edges=self.nedges,
             )
-        if schedule.full_timestep != outer_dt or schedule.dynamics_splits != 3:
-            raise ValueError("v8.4.1 CUDA subcycle requires the outer split-three schedule")
+        if schedule.full_timestep != outer_dt or schedule.dynamics_splits < 1:
+            raise ValueError("v8.4.1 CUDA subcycle requires the outer schedule and a positive split count")
         # Memory lane (WOOF_HEX_MEM_ACOUSTIC, default on): every working array
         # below is released at its last reader instead of at the end of the
         # stage or the subcycle.  No arithmetic launch moves or changes; the
@@ -4462,6 +4531,12 @@ class CudaDryDycoreDriver:
                     days=getattr(self.config,"config_rayleigh_damp_u_timescale_days",5.0),
                     solved=None if self.regional_v841 is None else self.regional_v841.n_edges_solve,
                     cache=self.cache)
+            eddy_levels=int(getattr(self.config,"config_rayleigh_damp_eddy_levels",0) or 0)
+            if eddy_levels>0:
+                from .cuda_upper_damping_v841 import apply_rayleigh_eddy_cuda
+                apply_rayleigh_eddy_cuda(tend_ru,diagnostics.h_edge,current_diag.normal_velocity,
+                    diagnostics.tangential_velocity,bands=self._eddy_sponge_bands_v841(),levels=eddy_levels,
+                    days=float(self.config.config_rayleigh_damp_eddy_timescale_days))
             if short_lifetimes:
                 # The stage's solve diagnostics are last read by the momentum
                 # tendency and the Rayleigh damping just above (h_edge,
@@ -4531,6 +4606,13 @@ class CudaDryDycoreDriver:
                     self._add(tend_rt, saved_euler_theta)
             elif physics_tendencies is not None:
                 self._add(tend_rt, physics_tendencies.rho_theta)
+            if self.obstacles is not None and self.obstacles.heat is not None:
+                # woof.hex.obstacles obstacle_heat_opt = 1: the surfaces'
+                # sensible heat after the stage's dynamics, mixing and
+                # physics (rthdynten above stays the dynamics alone).
+                self.obstacles.apply_heat(
+                    tend_rt, current_state, current_diag,
+                    self.atmosphere.vertical.zz, dt=final_stage.large_timestep)
             tend_rw = self._w_tendency(
                 current_state, current_diag.vertical_velocity
             )
@@ -4590,6 +4672,30 @@ class CudaDryDycoreDriver:
             )
             # Only cached_v survives this stage's diagnostic solve inputs.
             diagnostics = None
+            # A driver whose acoustic momentum update the local-time-step interface taps
+            # (cuda_fullstep_lts_scalars.tap_acoustic_momentum) keeps the separate damping and the tapped kernel.
+            from .turbo_controls import fused_damp_ru_multi_enabled as _fused_damp_ru_multi
+            # GPUWM_HEX_FUSED_DAMP_RU_MULTI=1 (experimental, off): the fused pair also on several ranks.
+            _fuse_damp_ru_multi = self.halo_exchanger_v841 is not None and _fused_damp_ru_multi()
+            _fuse_damp_ru = (
+                not getattr(self, "lts_acoustic_tapped", False)
+                and (self.halo_exchanger_v841 is None or _fuse_damp_ru_multi)
+                and damping_reference_in_state
+                and os.environ.get("WOOF_HEX_FUSED_DAMP_RU", "1") != "0"
+                and (
+                    (self.regional_v841 is None and advance_acoustic_step_cuda_v841 is _acoustic_v841_module.advance_acoustic_step_cuda_v841)
+                    or self.regional_v841 is not None
+                )
+            )
+            _fuse_damp_ru_multi = _fuse_damp_ru_multi and _fuse_damp_ru
+            _fused_damp_spec = None
+            if _fuse_damp_ru:
+                _len_disp = float(self.config.config_len_disp)
+                _dlen = float(self.horizontal.mesh.nominal_min_dc) if _len_disp == 0.0 else _len_disp
+                _dbase = np.float32(2.0) * np.float32(float(self.config.config_smdiv)) * np.float32(_dlen)
+                _dcoeff = np.float32(_dbase * (np.float32(1.0) / np.float32(float(stage.acoustic_timestep))))
+                _dsolve = self.horizontal.ncells if self.regional_v841 is None else int(self.regional_v841.n_cells_solve)
+                _fused_damp_spec = (saved_diag.theta_m, self.horizontal.mesh.spec_zone_mask_edge, float(_dcoeff), _dsolve)
             for small_step in range(1, stage.acoustic_steps + 1):
                 # native mpas_atm_time_integration.F:3959 / :3968 -- the damping
                 # reference is zeroed on the first sub-step and otherwise holds
@@ -4622,6 +4728,7 @@ class CudaDryDycoreDriver:
                         rdzw=self.atmosphere.vertical.rdzw,
                         in_place=True,
                         kernel_cache=self.cache,
+                        **({"fused_damp": _fused_damp_spec} if _fuse_damp_ru and small_step > 1 else {}),
                     )
                 else:
                     # The same substep with L5's three specified-zone-aware
@@ -4645,6 +4752,7 @@ class CudaDryDycoreDriver:
                         fzm=self.atmosphere.vertical.fzm,
                         fzp=self.atmosphere.vertical.fzp,
                         rdzw=self.atmosphere.vertical.rdzw,
+                        **({"fused_damp": _fused_damp_spec} if _fuse_damp_ru and small_step > 1 else {}),
                     )
                 if damping_reference_in_state:
                     rtheta_pp_old = acoustic.rtheta_pp_old
@@ -4657,7 +4765,7 @@ class CudaDryDycoreDriver:
                     # K=2 cone).  ru_p moves in the same frame so the peer
                     # damps owner-truth momentum.
                     interior_work = None
-                    if interior_mask is not None:
+                    if interior_mask is not None and not (_fuse_damp_ru_multi and small_step < stage.acoustic_steps):
                         def interior_work():
                             self.horizontal.divergence_damping_3d(
                                 acoustic.ru_p, saved_diag.theta_m,
@@ -4681,6 +4789,8 @@ class CudaDryDycoreDriver:
                 # the strength (Registry.xml:264 default 0.1) and a zero
                 # coefficient is the only way to switch the term off, which is
                 # exactly how native behaves.
+                if _fuse_damp_ru and small_step < stage.acoustic_steps:
+                    continue
                 acoustic.ru_p = self.horizontal.divergence_damping_3d(
                     acoustic.ru_p,
                     saved_diag.theta_m,
@@ -5200,6 +5310,7 @@ class CudaDryDycoreDriver:
             # --undriven-species-boundary wrf-flow-dependent: the sign of WRF's ru_m (ruAvg here).
             self.regional_v841.undriven_mass_flux = split_flux_u
         scalar_stage_timesteps = None
+        gf_rate_arrays = None
         if (
             self.config.config_scalar_advection
             and current.scalars.shape[0] > 0
@@ -5209,6 +5320,9 @@ class CudaDryDycoreDriver:
             scalar_source = self._scalar_eddy_source(outer_saved.scalars,
                 None if physics_tendencies is None else physics_tendencies.scalars)
             scalar_stage = cp.array(outer_saved.scalars, copy=True)
+            budget = getattr(getattr(physics_post_transport_callback, "__self__", None), "budget", None)
+            if budget is not None:
+                budget.transport_start(outer_saved, current, split_flux_u, self.regional_v841)
             for stage in scalar_schedule.stages:
                 if self.halo_exchanger_v841 is not None:
                     # Round D: the six-species stage block becomes owner truth
@@ -5262,6 +5376,8 @@ class CudaDryDycoreDriver:
                             **({} if scalar_source is None else {"scalar_tendency": scalar_source}),
                         )
                         scalar_stage = transported.scalars
+                        if budget is not None:
+                            budget.snapshot("preadjust", current, scalar_stage)
                         self.regional_v841.bdy_adjust_scalars(scalar_stage, stage.stage)
                         self._validate_finite_scalars_v841(scalar_stage, validation_flag)
                         continue
@@ -5288,6 +5404,8 @@ class CudaDryDycoreDriver:
                         validation_flag=column_flag,
                         scalar_tendency=scalar_source,
                     )
+                    if budget is not None and stage.stage == 3:
+                        budget.snapshot("preadjust", current, scalar_stage)
                     self.regional_v841.bdy_adjust_scalars(
                         scalar_stage, stage.stage
                     )
@@ -5338,11 +5456,19 @@ class CudaDryDycoreDriver:
                 # into held tendencies whose ring-1 values owned cut edges
                 # consume -- the measured step-12 divergence of the first
                 # cross-node run.
+                if budget is not None:
+                    budget.snapshot("prehalo", current, scalar_stage)
                 self.halo_exchanger_v841.round_transport(scalar_stage)
             current.scalars = scalar_stage
             scalar_stage_timesteps = tuple(
                 stage.large_timestep for stage in scalar_schedule.stages
             )
+            if full_physics:
+                from .moisture_forcing_v841 import transport_rates
+
+                gf_rate_arrays = transport_rates(
+                    self, outer=outer_saved, transported=scalar_stage, source=scalar_source, theta_m=carried.theta_m,
+                    modified_theta_rate=final_modified_theta_dynamics_rate, dt=outer_dt, flag=column_flag)
         if physics_post_transport_callback is not None:
             # Native unclamped transport handoff, dry-theta recovery, clamp,
             # microphysics and returned diagnostics; time_integration.F:2770-2816.
@@ -5376,8 +5502,7 @@ class CudaDryDycoreDriver:
             )
             self.regional_v841.advance_clock(outer_dt)
 
-        gf_rate_arrays = None
-        if full_physics:
+        if full_physics and gf_rate_arrays is None:
             if final_modified_theta_dynamics_rate is None:
                 raise RuntimeError(
                     "full-physics split loop did not capture final RK dynamics heating"
@@ -5436,9 +5561,22 @@ class CudaDryDycoreDriver:
             validation_value = 0
             validation_seconds = 0.0
         else:
-            validation_started = time.perf_counter()
-            validation_value = int(cp.asnumpy(validation_flag)[0])
-            validation_seconds = time.perf_counter() - validation_started
+            from .turbo_controls import defer_validation_word as _defer_word
+            if _defer_word(
+                validation_flag,
+                site="hexcore.dycore_step_validation",
+                message=(
+                    "v8.4.1 CUDA validation flag refused the outer step before publish: "
+                    f"time_seconds={float(outer_saved.time_seconds)}"
+                ),
+                error_cls=FloatingPointError,
+            ):
+                validation_value = 0
+                validation_seconds = 0.0
+            else:
+                validation_started = time.perf_counter()
+                validation_value = int(cp.asnumpy(validation_flag)[0])
+                validation_seconds = time.perf_counter() - validation_started
         if validation_value != 0:
             invalid_ranges = {}
             for name in ("rho", "rho_theta", "rho_u", "scalars"):

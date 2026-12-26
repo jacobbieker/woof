@@ -10,6 +10,14 @@
 //   src/core_ocean/shared/mpas_ocn_tracer_surface_flux_to_tend.F (ocn_tracer_surface_flux_tend)
 //   src/core_ocean/shared/mpas_ocn_tracer_short_wave_absorption_jerlov.F
 //     (ocn_tracer_short_wave_absorption_jerlov_tend, ocn_get_jerlov_fraction)
+//   src/core_ocean/shared/mpas_ocn_tracer_short_wave_absorption_variable.F
+//     (ocn_tracer_short_wave_absorption_variable_tend, ocn_get_os00_coeffs,
+//     ocn_get_variable_sw_fraction: ohlmann00)
+//   src/core_ocean/shared/mpas_ocn_tracer_surface_restoring.F
+//   src/core_ocean/shared/mpas_ocn_tracer_interior_restoring.F
+//   src/core_ocean/shared/mpas_ocn_tracer_exponential_decay.F
+//   src/core_ocean/shared/mpas_ocn_tracer_ideal_age.F
+//   src/core_ocean/shared/mpas_ocn_tracer_TTD.F
 //   src/core_ocean/shared/mpas_ocn_diagnostics.F (ocn_compute_KPP_input_fields)
 //   src/core_ocean/shared/mpas_ocn_tracer_nonlocalflux.F (ocn_tracer_nonlocalflux_tend)
 // Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
@@ -19,9 +27,10 @@
 //
 // One source for both precisions (RKIND 4 unless MPAS_RKIND8 is defined).
 // Every operation is an explicit round-to-nearest intrinsic in the Fortran's
-// evaluation order (gfortran -O0 -ffp-contract=off). Jerlov's exp is glibc's
-// expf (gfk_exp, glibc_flt32.cuh) at RKIND 4 and exp (glibc_exp,
-// glibc_flt64.cuh) at RKIND 8, prepended by tend_tracer_v842.module_source.
+// evaluation order (gfortran -O0 -ffp-contract=off). The exp of Jerlov,
+// ohlmann00 and the exponential decay is glibc's expf (gfk_exp,
+// glibc_flt32.cuh) at RKIND 4 and exp (glibc_exp, glibc_flt64.cuh) at RKIND
+// 8, prepended by tend_tracer_v842.module_source.
 // Fortran MIN/MAX are chosen on the words as integer selects.
 //
 // Layout: tracers(nTracers, nVertLevels, nCells+1) is
@@ -248,4 +257,151 @@ extern "C" __global__ void ocn_tt_nonlocal_flux_v842(
         const rk bottom = M(sf[i], f[nGroup]);
         t[i] = A(t[i], S(C(0.0), bottom));
     }
+}
+
+// ohlmann00: ocn_get_os00_coeffs (Ohlmann and Siegel 2000), cloudy above a
+// cloud fraction of 0.1
+__device__ __forceinline__ void os00_coeffs(rk chl, rk zenith, rk cloud, rk *a, rk *kv) {
+    if (cloud > C(0.1)) {
+        a[0] = A(A(M(C(0.026), chl), M(C(0.112), cloud)), C(0.366));
+        a[1] = A(A(-M(C(0.009), chl), M(C(0.034), cloud)), C(0.207));
+        a[2] = A(S(-M(C(0.015), chl), M(C(0.006), cloud)), C(0.188));
+        a[3] = A(S(-M(C(0.003), chl), M(C(0.131), cloud)), C(0.169));
+        kv[0] = A(S(M(C(0.063), chl), M(C(0.015), cloud)), C(0.082));
+        kv[1] = A(S(M(C(0.278), chl), M(C(0.562), cloud)), C(1.02));
+        kv[2] = A(S(M(C(3.91), chl), M(C(12.91), cloud)), C(16.62));
+        kv[3] = A(S(M(C(16.64), chl), M(C(478.28), cloud)), C(736.56));
+    } else {
+        a[0] = A(S(M(C(0.033), chl), M(C(0.025), zenith)), C(0.419));
+        a[1] = A(S(-M(C(0.010), chl), M(C(0.007), zenith)), C(0.231));
+        a[2] = A(S(-M(C(0.019), chl), M(C(0.003), zenith)), C(0.195));
+        a[3] = A(S(-M(C(0.006), chl), M(C(0.004), zenith)), C(0.154));
+        kv[0] = A(A(M(C(0.066), chl), M(C(0.006), zenith)), C(0.066));
+        kv[1] = A(S(M(C(0.396), chl), M(C(0.027), zenith)), C(0.866));
+        kv[2] = A(S(M(C(7.68), chl), M(C(2.49), zenith)), C(17.81));
+        kv[3] = A(A(M(C(51.27), chl), M(C(13.14), zenith)), C(665.19));
+    }
+}
+
+// ocn_get_variable_sw_fraction: the four bands summed in order
+__device__ __forceinline__ rk variable_sw_fraction(rk depth, const rk *a, const rk *kv) {
+    if (-depth < C(-200.0)) return C(0.0);
+    rk weight = C(0.0);
+    for (int k = 0; k < 4; ++k) weight = A(weight, M(a[k], EXP(-M(depth, kv[k]))));
+    return weight;
+}
+
+// ocn_tracer_short_wave_absorption_variable_tend (ohlmann00), cells
+// 1..nCellsArray(3): the cloud ratio from the penetrative flux against the
+// clear-sky radiation, then the weights down the column as Jerlov's
+extern "C" __global__ void ocn_tt_ohlmann_v842(
+    rk *tend, rk *penetrativeTemperatureFluxOBL, rk *weights, const rk *penetrativeTemperatureFlux,
+    const rk *layerThickness, const rk *chlorophyllData, const rk *zenithAngle, const rk *clearSkyRadiation,
+    const int *maxLevelCell, int nCells, int nl, int nTracers, int indexT, rk hfluxFactor, rk buoyancyDepth)
+{
+    const int iCell = tt_thread();
+    if (iCell >= nCells) return;
+    const int top = maxLevelCell[iCell];
+    rk *w = weights + iCell * (nl + 1);
+    w[0] = C(1.0);
+    rk cloudRatio = tt_min(C(1.0), S(C(1.0), D(penetrativeTemperatureFlux[iCell],
+                                               M(hfluxFactor, A(C(1.0E-15), clearSkyRadiation[iCell])))));
+    cloudRatio = tt_max(C(0.0), cloudRatio);
+    rk a[4], kv[4];
+    os00_coeffs(chlorophyllData[iCell], zenithAngle[iCell], cloudRatio, a, kv);
+    rk depth = C(0.0);
+    for (int k = 0; k < top; ++k) {
+        depth = A(depth, layerThickness[iCell * nl + k]);
+        w[k + 1] = variable_sw_fraction(depth, a, kv);
+        const int at = (iCell * nl + k) * nTracers + indexT - 1;
+        tend[at] = A(tend[at], M(penetrativeTemperatureFlux[iCell], S(w[k], w[k + 1])));
+    }
+    depth = C(0.0);
+    int kf = 1;
+    for (kf = 1; kf <= top; ++kf) {
+        depth = A(depth, layerThickness[iCell * nl + kf - 1]);
+        if (depth > buoyancyDepth) break;
+    }
+    const int depLev = (kf == 1 || kf == top) ? 2 : kf;   // as Jerlov's
+    penetrativeTemperatureFluxOBL[iCell] = M(penetrativeTemperatureFlux[iCell], w[depLev - 1]);
+}
+
+// ocn_tracer_surface_restoring_compute, cells 1..nCells (the mesh's count):
+// the top layer restored toward the value at the piston velocity. The active
+// tracers' salinity under config_use_surface_salinity_monthly_restoring
+// (salinityIndex > 0) adds the constant piston velocity times the value,
+// which ocn_get_surfaceSalinityData fills with the clipped difference from
+// the climatology.
+extern "C" __global__ void ocn_tt_surface_restoring_v842(
+    rk *surfaceFlux, const rk *tracers, const rk *pistonVelocity, const rk *restoringValue, int nCells, int nl,
+    int nTracers, int salinityIndex, rk constantPistonVelocity)
+{
+    const int iCell = tt_thread();
+    if (iCell >= nCells) return;
+    for (int i = 0; i < nTracers; ++i) {
+        const int f = iCell * nTracers + i;
+        const rk t1 = tracers[(iCell * nl) * nTracers + i];
+        if (i + 1 == salinityIndex)
+            surfaceFlux[f] = A(surfaceFlux[f], M(constantPistonVelocity, restoringValue[f]));
+        else
+            surfaceFlux[f] = S(surfaceFlux[f], M(pistonVelocity[f], S(t1, restoringValue[f])));
+    }
+}
+
+// ocn_tracer_interior_restoring_compute, cells 1..nCells, levels 1..maxLevelCell:
+// tend - h*(tracer - value)*rate
+extern "C" __global__ void ocn_tt_interior_restoring_v842(
+    rk *tend, const rk *tracers, const rk *rate, const rk *value, const rk *layerThickness,
+    const int *maxLevelCell, int nCells, int nl, int nTracers)
+{
+    const int iCell = tt_thread();
+    if (iCell >= nCells) return;
+    for (int k = 0; k < maxLevelCell[iCell]; ++k)
+        for (int i = 0; i < nTracers; ++i) {
+            const int at = (iCell * nl + k) * nTracers + i;
+            tend[at] = S(tend[at], M(M(layerThickness[iCell * nl + k], S(tracers[at], value[at])), rate[at]));
+        }
+}
+
+// ocn_tracer_exponential_decay_compute, cells 1..nCells, levels
+// 1..maxLevelCell: tend - h*tracer*exp(-rate) (useRate 0, v8.4.2), or
+// tend - h*tracer*rate (useRate 1, woof_exponential_decay = 'rate')
+extern "C" __global__ void ocn_tt_exponential_decay_v842(
+    rk *tend, const rk *tracers, const rk *decayRate, const rk *layerThickness, const int *maxLevelCell,
+    int nCells, int nl, int nTracers, int useRate)
+{
+    const int iCell = tt_thread();
+    if (iCell >= nCells) return;
+    for (int k = 0; k < maxLevelCell[iCell]; ++k)
+        for (int i = 0; i < nTracers; ++i) {
+            const int at = (iCell * nl + k) * nTracers + i;
+            const rk factor = useRate ? decayRate[i] : EXP(-decayRate[i]);
+            tend[at] = S(tend[at], M(M(layerThickness[iCell * nl + k], tracers[at]), factor));
+        }
+}
+
+// ocn_tracer_ideal_age_compute, cells 1..nCells, levels 1..maxLevelCell: the
+// tracers times the mask at every level (surfaceOnly 0, v8.4.2) or at the
+// top level only (surfaceOnly 1, woof_ideal_age_mask = 'surface'), and the
+// tendency plus h*1
+extern "C" __global__ void ocn_tt_ideal_age_v842(
+    rk *tracers, rk *tend, const rk *idealAgeMask, const rk *layerThickness, const int *maxLevelCell, int nCells,
+    int nl, int nTracers, int surfaceOnly)
+{
+    const int iCell = tt_thread();
+    if (iCell >= nCells) return;
+    for (int k = 0; k < maxLevelCell[iCell]; ++k)
+        for (int i = 0; i < nTracers; ++i) {
+            const int at = (iCell * nl + k) * nTracers + i;
+            if (!surfaceOnly || k == 0) tracers[at] = M(idealAgeMask[iCell * nTracers + i], tracers[at]);
+            tend[at] = A(tend[at], M(layerThickness[iCell * nl + k], C(1.0)));
+        }
+}
+
+// ocn_tracer_TTD_compute, cells 1..nCells: the top layer set to the mask
+extern "C" __global__ void ocn_tt_ttd_v842(rk *tracers, const rk *ttdMask, int nCells, int nl, int nTracers)
+{
+    const int iCell = tt_thread();
+    if (iCell >= nCells) return;
+    for (int i = 0; i < nTracers; ++i) tracers[(iCell * nl) * nTracers + i] = ttdMask[iCell * nTracers + i];
 }

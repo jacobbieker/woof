@@ -350,6 +350,8 @@ def test_partitioned_lts_and_moving_runs_are_refused():
     with pytest.raises(NotImplementedError, match="moving region"):
         hex_seat.refuse_unsupported(physics_map=object())
     hex_seat.refuse_unsupported(moving=SimpleNamespace(fixed_mesh=True))
+    # --checkpoint-hours and --restart-from on one card carry an execution that divides nothing
+    hex_seat.refuse_unsupported(execution=SimpleNamespace(single_card=True), moving=SimpleNamespace(fixed_mesh=True))
 
 
 def test_carried_identity_is_checked_on_resume(tmp_path):

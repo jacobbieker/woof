@@ -557,6 +557,11 @@ VERIFY_ORACLE_TREES: tuple[str, ...] = (
     "gecros/oracle",
     "gfs_pbl/oracle",
     "keps/oracle",
+    # 3.0.8: the k-epsilon PBL's native WRF 4.7.1 captures (tools/keps_wrf471_oracle,
+    # tests/test_keps_wrf471_parity.py); nothing on a forecast path reads them.
+    # 2,430,964 compressed bytes: the woof manylinux wheel measured 100,242,130
+    # bytes with them, over the 100,000,000-byte per-file limit.
+    "keps/wrf471",
     "lake/oracle",
     "mrf/oracle",
     "mynn/oracle",
@@ -588,6 +593,13 @@ VERIFY_ORACLE_TREES: tuple[str, ...] = (
     "ysu/oracle",
 )
 
+
+#: ``woof``-relative trees kept in the repository and out of every wheel: the opt-in ``--nn`` stand-in
+#: artefacts (woof/nn/artefacts, about 18 MB of weights), which a run names by path.  Kept in step with
+#: the root pyproject.toml's ``"woof.nn"`` exclude-package-data entry by tests/test_package_data_coverage.py.
+REPO_ONLY_TREES: tuple[str, ...] = (
+    "nn/artefacts",
+)
 
 def _is_verify_oracle(relative: str) -> bool:
     posix = relative.replace("\\", "/").strip("/")
@@ -651,7 +663,7 @@ __all__ = ["COMPANION_BASEMAP", "COMPANION_DISTRIBUTION", "COMPANION_PACKAGE",
            "COMPANION_TREES", "CompanionDataMissing",
            "companion_basemap_dir", "companion_install_command",
            "companion_reinstall_command", "companion_root", "data_path",
-           "package_data_root", "require_companion_member",
+           "package_data_root", "REPO_ONLY_TREES", "require_companion_member",
            "rrtmgp_data_dir", "require_verify_oracle", "thompson_table_dir",
            "VERIFY_ORACLE_DISTRIBUTION", "VERIFY_ORACLE_PACKAGE",
            "VERIFY_ORACLE_SUBDIR", "VERIFY_ORACLE_TREES",

@@ -1898,8 +1898,8 @@ def load_mapping(
         derived = isinstance(field.get("derivation"), str) and bool(field["derivation"])
         if not isinstance(field.get("optional", False), bool):
             raise ValueError(f"fields.{name}.optional must be true or false")
-        if field.get("optional") and (source_format != "netcdf" or not direct):
-            raise ValueError(f"fields.{name}.optional requires a directly selected NetCDF field")
+        if field.get("optional") and (source_format not in {"netcdf", "grib2"} or not direct):
+            raise ValueError(f"fields.{name}.optional requires a directly selected NetCDF or GRIB2 field")
         provider = field.get("provider")
         if provider is not None:
             # The third provider shape: the field's canonical contract is
@@ -4136,6 +4136,24 @@ def _decode_netcdf(mapping: Mapping[str, object], files: Sequence[Path]) -> _Dec
     )
 
 
+def _record_places(records) -> str:
+    """The messages a refusal is about: "field 12 of A and field 40 of B"."""
+
+    places = [f"field {record.index} of {record.source}" for record in records]
+    if not places:
+        return "no message"
+    if len(places) == 1:
+        return places[0]
+    return ", ".join(places[:-1]) + " and " + places[-1]
+
+
+def _reference_files(references) -> str:
+    """The distinct files ``<path>:<record index>`` references came from."""
+
+    files = sorted({str(reference).rsplit(":", 1)[0] for reference in references})
+    return ", ".join(files) if files else "no file"
+
+
 @dataclass(frozen=True)
 class _GribRecord:
     source: Path
@@ -4427,12 +4445,21 @@ def _build_grib2_tools() -> tuple[Path, Path]:
 
 GRID_FAMILY_REGULAR = "regular_latitude_longitude"
 GRID_FAMILY_LAMBERT = "lambert_conformal"
+#: A polar-stereographic grid (GRIB2 GDT 3.20, HRRR Alaska), declared with
+#: the Lambert parameter set: latin1 = latin2 is its true latitude (LaD).
+GRID_FAMILY_POLAR = "polar_stereographic"
+#: A Mercator grid (GRIB2 GDT 3.10, RRFS Hawaii and Puerto Rico), declared
+#: with the Lambert parameter set: latin1 = latin2 is its true latitude
+#: (LaD), dx_m = dy_m its one spacing (Di = Dj) and lov its orientation of
+#: the grid, which is 0 (the i direction along the equator).
+GRID_FAMILY_MERCATOR = "mercator"
 #: GRIB2 GDT 3.1, a regular lattice in a rotated spherical frame (ECCC's
 #: HRDPS and RDPS).  Projected like Lambert: canonical axes are distances
 #: along the lattice in PROJECTED_AXIS_UNIT_M units, never degrees.
 GRID_FAMILY_ROTATED = "rotated_latitude_longitude"
 #: Every declared family whose axes are plane distances.
-PROJECTED_GRID_FAMILIES = (GRID_FAMILY_LAMBERT, GRID_FAMILY_ROTATED)
+PROJECTED_GRID_FAMILIES = (GRID_FAMILY_LAMBERT, GRID_FAMILY_ROTATED,
+                           GRID_FAMILY_POLAR, GRID_FAMILY_MERCATOR)
 
 _ROTATED_PARAMETER_KEYS = frozenset({
     "lat1", "lon1", "dlat_deg", "dlon_deg", "nx", "ny",
@@ -4541,15 +4568,27 @@ def _validate_grid_declaration(
         return {"family": GRID_FAMILY_REGULAR, "wind_basis": "earth_relative"}
     if family == GRID_FAMILY_ROTATED:
         return _validate_rotated_declaration(grid, source_format)
-    if family != GRID_FAMILY_LAMBERT:
+    if family not in (GRID_FAMILY_LAMBERT, GRID_FAMILY_POLAR,
+                      GRID_FAMILY_MERCATOR):
         raise ValueError(
             f"unsupported mapping.grid.family {family!r}; supported: "
             f"{GRID_FAMILY_REGULAR}, {GRID_FAMILY_LAMBERT}, "
-            f"{GRID_FAMILY_ROTATED}"
+            f"{GRID_FAMILY_ROTATED}, {GRID_FAMILY_POLAR}, "
+            f"{GRID_FAMILY_MERCATOR}"
         )
-    if source_format not in {"grib2", "netcdf"}:
+    if family == GRID_FAMILY_POLAR and source_format != "grib2":
         raise ValueError(
-            f"mapping.grid.family {GRID_FAMILY_LAMBERT!r} requires GRIB2 or NetCDF"
+            f"mapping.grid.family {GRID_FAMILY_POLAR!r} requires GRIB2 "
+            "(Grid Definition Template 3.20)")
+    if family == GRID_FAMILY_MERCATOR and source_format != "grib2":
+        raise ValueError(
+            f"mapping.grid.family {GRID_FAMILY_MERCATOR!r} requires GRIB2 "
+            "(Grid Definition Template 3.10)")
+    # GRIB1 joined when the Rust engine learned GRIB1 grid type 3 (NARR,
+    # AWIPS grid 221); it checks each object against this declaration.
+    if source_format not in {"grib1", "grib2", "netcdf"}:
+        raise ValueError(
+            f"mapping.grid.family {GRID_FAMILY_LAMBERT!r} requires GRIB1, GRIB2 or NetCDF"
         )
     wind_basis = grid.get("wind_basis")
     if wind_basis not in {"earth_relative", "grid_relative_with_rotation"}:
@@ -4601,10 +4640,28 @@ def _validate_grid_declaration(
             f"{span_units * PROJECTED_AXIS_UNIT_M / 1000.0:.0f} km; the "
             "projected-axis representation covers grids below 18,000 km"
         )
+    if family == GRID_FAMILY_POLAR and (
+            parameters["latin1"] != parameters["latin2"]
+            or parameters["latin1"] == 0.0):
+        raise ValueError(
+            "a polar_stereographic grid declares its true latitude (GRIB2 "
+            "LaD) as latin1 = latin2, away from the equator")
+    # The Rust engine's model.rs states the same refusal: WPS's Mercator
+    # has one spacing and no grid rotation, so any other declaration would
+    # place points where the bytes are not.
+    if family == GRID_FAMILY_MERCATOR and (
+            parameters["latin1"] != parameters["latin2"]
+            or parameters["dx_m"] != parameters["dy_m"]
+            or parameters["lov"] != 0.0
+            or abs(parameters["latin1"]) >= 90.0):
+        raise ValueError(
+            "a mercator grid declares its true latitude (GRIB2 LaD) as "
+            "latin1 = latin2 off the poles, one spacing dx_m = dy_m and its "
+            "orientation lov = 0")
     published = _validate_published_first_points(
         grid.get("published_first_points"), parameters)
     return {
-        "family": GRID_FAMILY_LAMBERT,
+        "family": family,
         "wind_basis": wind_basis,
         "parameters": parameters,
         **({"same_grid_pairing": same_grid_pairing}
@@ -4696,7 +4753,74 @@ def declared_projected_source_grid(projection: Mapping[str, object]):
         from woof.static.rotated_latlon import RotatedLatLonGrid
 
         return RotatedLatLonGrid.from_parameters(parameters)
+    if family == GRID_FAMILY_POLAR:
+        return declared_polar_source_grid(parameters)
+    if family == GRID_FAMILY_MERCATOR:
+        return declared_mercator_source_grid(parameters)
     raise ValueError(f"no declared projected source grid for family {family!r}")
+
+
+def declared_mercator_source_grid(parameters: Mapping[str, object]):
+    """A :class:`woof.static.projection.MercatorGrid` for a DECLARED
+    Mercator source (GRIB2 GDT 3.10), its first point at (1, 1).
+
+    The same reconciliation as :func:`declared_lambert_source_grid`: the
+    declared spacing is scaled by ``R_WPS / earth_radius_m``, which leaves
+    the Mercator geometry (angular) the GRIB sphere's.  ``latin1`` is the
+    true latitude (LaD).  The Rust engine's ``mercator.rs`` is the same
+    transcription.
+    """
+
+    from woof.static.lambert import EARTH_RADIUS_M
+    from woof.static.projection import MercatorGrid
+
+    nx = int(parameters["nx"])
+    ny = int(parameters["ny"])
+    scale = EARTH_RADIUS_M / float(parameters["earth_radius_m"])
+    return MercatorGrid(
+        ref_lat=float(parameters["lat1"]),
+        ref_lon=_wrap180(float(parameters["lon1"])),
+        truelat1=float(parameters["latin1"]),
+        truelat2=float(parameters["latin2"]),
+        stand_lon=_wrap180(float(parameters["lon1"])),
+        dx=float(parameters["dx_m"]) * scale,
+        dy=float(parameters["dy_m"]) * scale,
+        e_we=nx + 1,
+        e_sn=ny + 1,
+        known_x=1.0,
+        known_y=1.0,
+    )
+
+
+def declared_polar_source_grid(parameters: Mapping[str, object]):
+    """A :class:`woof.static.projection.PolarStereoGrid` for a DECLARED
+    polar-stereographic source (GRIB2 GDT 3.20), its first point at (1, 1).
+
+    The same reconciliation as :func:`declared_lambert_source_grid`: the
+    declared spacing is scaled by ``R_WPS / earth_radius_m``.  ``latin1``
+    is the true latitude (LaD), ``lov`` the orientation longitude (LoV).
+    The Rust engine's ``polar.rs`` is the same transcription.
+    """
+
+    from woof.static.lambert import EARTH_RADIUS_M
+    from woof.static.projection import PolarStereoGrid
+
+    nx = int(parameters["nx"])
+    ny = int(parameters["ny"])
+    scale = EARTH_RADIUS_M / float(parameters["earth_radius_m"])
+    return PolarStereoGrid(
+        ref_lat=float(parameters["lat1"]),
+        ref_lon=_wrap180(float(parameters["lon1"])),
+        truelat1=float(parameters["latin1"]),
+        truelat2=float(parameters["latin2"]),
+        stand_lon=_wrap180(float(parameters["lov"])),
+        dx=float(parameters["dx_m"]) * scale,
+        dy=float(parameters["dy_m"]) * scale,
+        e_we=nx + 1,
+        e_sn=ny + 1,
+        known_x=1.0,
+        known_y=1.0,
+    )
 
 
 def _validate_published_first_points(
@@ -5037,7 +5161,8 @@ def _grib2_inventory(source: Path, executable: Path) -> list[dict[str, str]]:
 
 
 def _regular_latlon_frame(
-    row: Mapping[str, str], raw: np.ndarray,
+    row: Mapping[str, str], raw: np.ndarray, *,
+    index: int | None = None, source: object = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """One canonical ascending-latitude frame from a regular GDT-0 record.
 
@@ -5062,6 +5187,7 @@ def _regular_latlon_frame(
             "north-to-south, normalized at decode), or a mapping.grid "
             "declaration for a supported projected family; got GDT "
             f"{gdt} scan mode 0x{scan:02x}"
+            + (f" in field {index} of {source}" if source is not None else "")
         )
     nx = int(row["nx"])
     ny = int(row["ny"])
@@ -5169,6 +5295,11 @@ def _grib2_records(
             )
             nx = int(row["nx"])
             ny = int(row["ny"])
+            if declared_family in (GRID_FAMILY_POLAR, GRID_FAMILY_MERCATOR):
+                raise ValueError(
+                    "the Python mapped engine does not decode a "
+                    f"{declared_family} record; decode this source with "
+                    "the default Rust engine (unset GPUWM_MAPPED_ENGINE)")
             if declared_family == GRID_FAMILY_ROTATED:
                 # The inventory/dump TSV this workaround engine reads has no
                 # GDT 3.1 pole columns, so it cannot prove a record sits on
@@ -5193,13 +5324,17 @@ def _grib2_records(
                 values = np.fromfile(dump / detail["filename"], dtype="<f8")
                 if values.size != nx * ny:
                     raise ValueError(
-                        f"GRIB2 field {index} decoded count differs from grid")
+                        f"GRIB2 field {index} in {source} decoded count "
+                        f"{values.size} differs from grid {nx}x{ny}")
                 values = values.reshape(ny, nx).copy()
             else:
                 raw = np.fromfile(dump / detail["filename"], dtype="<f8")
                 if raw.size != nx * ny:
-                    raise ValueError(f"GRIB2 field {index} decoded count differs from grid")
-                latitude, longitude, values = _regular_latlon_frame(row, raw)
+                    raise ValueError(
+                        f"GRIB2 field {index} in {source} decoded count "
+                        f"{raw.size} differs from grid {nx}x{ny}")
+                latitude, longitude, values = _regular_latlon_frame(
+                    row, raw, index=index, source=source)
             second_type = int(row["second_level_type"])
             second_value = float(row["second_level_value"])
             reference = datetime.fromisoformat(row["reference_time"])
@@ -5740,7 +5875,9 @@ def _assemble_grib(
             if len(chosen) > 1 and repeated_last:
                 chosen = chosen[-1:]
             if len(chosen) != 1:
-                raise ValueError(f"duplicate GRIB messages for scalar field {field_name} at {valid_time}")
+                raise ValueError(
+                    f"duplicate GRIB messages for scalar field {field_name} at {valid_time}: "
+                    f"{_record_places(chosen)}")
             used = chosen
             values = scaled(chosen[0], best)
             materialized_axes = source_axes
@@ -5757,7 +5894,8 @@ def _assemble_grib(
                     continue
                 if record.level_value in by_level and not repeated_last:
                     raise ValueError(
-                        f"duplicate {field_name} GRIB level {record.level_value} at {valid_time}"
+                        f"duplicate {field_name} GRIB level {record.level_value} at {valid_time}: "
+                        f"{_record_places([by_level[record.level_value], record])}"
                     )
                 by_level[record.level_value] = record
                 level_rank[record.level_value] = rank
@@ -5786,8 +5924,10 @@ def _assemble_grib(
             # reject policy, whose NaN can mean nothing but "absent".
             completes = field_name in completed and policy["kind"] == "reject"
             if (missing and not completes) or extra:
+                files = ", ".join(sorted({str(record.source) for record in group}))
                 raise ValueError(
-                    f"{field_name} vertical coverage mismatch; missing={missing}, extra={extra}"
+                    f"{field_name} vertical coverage mismatch; missing={missing}, extra={extra}; "
+                    f"its records at {valid_time} come from {files}"
                 )
             absent_levels = len(missing)
             plane = next(iter(by_level.values())).values.shape
@@ -5825,7 +5965,8 @@ def _assemble_grib(
                 if selector_index in by_selector:
                     raise ValueError(
                         f"duplicate {field_name} GRIB soil selector "
-                        f"{selector_index} at {valid_time}"
+                        f"{selector_index} at {valid_time}: "
+                        f"{_record_places([by_selector[selector_index], record])}"
                     )
                 by_selector[selector_index] = record
             missing_selectors = sorted(set(range(len(selectors))) - set(by_selector))
@@ -5986,6 +6127,10 @@ def _apply_landmask_water_missing(
     Cells below the 0.5 land threshold become missing exactly as a
     bitmap would have made them, and the land/water-aware repair chain
     downstream runs unchanged.
+
+    ``landmask_zero_water`` is the other water rule: a water cell holds
+    zero (snow water over the sea), and a land cell with no value is
+    refused by name.
     """
 
     masked_names = sorted(
@@ -6020,15 +6165,23 @@ def _apply_landmask_water_missing(
         for name in present:
             value = result[by_name[name]]
             masked = np.asarray(value.values, dtype=np.float64).copy()
-            if mapping["fields"][name]["missing"]["kind"] == "landmask_zero_water":
-                raise ValueError("landmask_zero_water requires the native mapped engine")
-            masked[..., water] = np.nan
+            zero_water = (mapping["fields"][name]["missing"]["kind"]
+                          == "landmask_zero_water")
+            masked[..., water] = 0.0 if zero_water else np.nan
+            references = value.references
+            if zero_water:
+                if not np.isfinite(masked).all():
+                    raise ValueError(f"{name} has missing land values under "
+                                     "landmask_zero_water")
+                references = (*references,
+                              "missing_policy:landmask_zero_water:"
+                              "land_fraction_threshold_0.5")
             result[by_name[name]] = _DirectValue(
                 name=value.name, valid_time=value.valid_time,
                 member=value.member, source_cycle=value.source_cycle,
                 axes=value.axes, values=masked,
                 missing_count=int(np.isnan(masked).sum()),
-                references=value.references,
+                references=references,
             )
     return result
 
@@ -7362,9 +7515,16 @@ def _materialize_frames(
                         progress = True
             if not progress:
                 if pending:
+                    files = _reference_files(
+                        reference
+                        for (time_value, member_value, _), direct
+                        in collection.direct.items()
+                        if time_value == valid_time and member_value == member
+                        for reference in direct.references)
                     raise ValueError(
                         "derived fields have missing dependencies or a cycle: "
                         + ", ".join(sorted(pending))
+                        + f"; the fields read for that time came from {files}"
                     )
                 # What is left is a completion whose operands this source
                 # does not carry: the frame lacks that field, and says so
@@ -7384,7 +7544,14 @@ def _materialize_frames(
         }
         missing = sorted(required_names - set(available))
         if missing:
-            raise ValueError(f"mapped frame at {valid_time} lacks required fields {missing}")
+            files = _reference_files(
+                reference
+                for (time_value, member_value, _), direct in collection.direct.items()
+                if time_value == valid_time and member_value == member
+                for reference in direct.references)
+            raise ValueError(
+                f"mapped frame at {valid_time} lacks required fields {missing}; "
+                f"the fields read for that time came from {files}")
         for name in finite_required:
             if not np.isfinite(available[name].values).all():
                 raise ValueError(f"required mapped field {name} is not finite at {valid_time}")
@@ -8476,21 +8643,180 @@ REGULAR_SNAPSHOT_LEGACY_NAMES = {
 }
 
 
-def _regular_snapshot_field_items(frame, pressure, *, soil_land_repair,
+#: The land/sea/ice code FV3 keeps in ``slmsk`` (0 water, 1 land, 2 water
+#: under ice).  NOAA's post-processor writes that mask into the GRIB2
+#: ``LAND`` record (discipline 2, category 0, parameter 0) as it stands,
+#: so an FV3 product -- RRFS among them -- carries 2.0 there wherever a
+#: lake or the sea has frozen, and nothing in the record says so.
+#: Measured on RRFS 25 Nov 2026: 1-3 cells per lead (Lake Winnipeg, Upper
+#: Red Lake, Mille Lacs, Lac Seul, two Quebec lakes) from f007 of the 12Z
+#: cycle, each a water cell of the lead before, with ICEC 0 at every one.
+#:
+#: The code is one physics step older than the ice field beside it.  FV3
+#: sets ``slmsk`` in GFS_surface_composites_pre, from the ice fraction at
+#: the START of the surface step (2 where a lake's ``cice >= min_lakeice``,
+#: 0.15); the CLM lake model then steps the lake and writes the new
+#: fraction to ``fice`` (clm_lake.f90: ``fice = lake_icefrac``, reset to 0
+#: below ``min_lakeice``), and the post-processor writes ``fice`` as ICEC.
+#: So a cell coded 2 with ICEC 0 lost its ice in the step before output,
+#: and a water cell (0) with ICEC >= 0.15 gained it then; both are lakes at
+#: the freezing point.  ICEC is the newer state and the one read.
+LAND_MASK_ICE_CODE = 2.0
+
+
+def read_land_sea_ice_codes(land, sea_ice=None):
+    """Read a land/sea/ice code mask as land fraction plus sea ice.
+
+    Returns ``(land, sea_ice, ice_cells)``.  When ``land`` is a code mask
+    -- every finite value is 0, 1 or 2 within packing head-room, and it
+    holds both land (1) and ice (2) -- the ice cells become water (0);
+    otherwise ``land`` comes back unchanged and ``ice_cells`` is 0, so a
+    field that is really out of range still meets the land-fraction
+    guard.  The breakage this prevents: the mask code 2 read as a land
+    fraction of 2, refused by that guard, which stopped every RRFS start
+    whose forcing times include a frozen lake anywhere in the CONUS frame,
+    whatever the region (25 Nov 2026).
+
+    ``sea_ice`` comes back as the source gave it.  The code is the ice
+    state at the start of the source model's last physics step and the ice
+    field the state at its end (LAND_MASK_ICE_CODE), so the ice field
+    decides how much ice a coded cell holds; a source with no ice field
+    (``None``) leaves the cell open water, which is all it can say.  (The
+    fix of 25 Nov raised a coded cell to 0.15 ice: RRFS's own ICEC is 0
+    there, and under ``fractional_seaice = 1`` that put ice on water RRFS
+    had just opened.)  A mask with no 1 in it is not read: a 0/1 mask
+    doubled by a wrong unit factor is 0/2, and reading that as ice would
+    turn all land into frozen sea.
+    """
+
+    from woof.ingest.quantization import bound_tolerance
+
+    land = np.asarray(land, dtype=np.float64)
+    finite = np.isfinite(land)
+    tolerance = bound_tolerance(LAND_MASK_ICE_CODE, LAND_MASK_ICE_CODE)
+    ice = finite & (np.abs(land - LAND_MASK_ICE_CODE) <= tolerance)
+    if not ice.any():
+        return land, sea_ice, 0
+    codes = (np.abs(land - 0.0) <= tolerance) | (np.abs(land - 1.0) <= tolerance) | ice
+    has_land = bool((finite & (np.abs(land - 1.0) <= tolerance)).any())
+    if not bool(codes[finite].all()) or not has_land:
+        return land, sea_ice, 0
+    decoded = np.where(ice, 0.0, land)
+    return decoded, sea_ice, int(np.count_nonzero(ice))
+
+
+def _describe_source_cells(frame, cells) -> str:
+    """Where ``cells`` (a y/x mask) sit: count, first cell and its lat/lon."""
+
+    cells = np.asarray(cells, dtype=bool)
+    count = int(np.count_nonzero(cells))
+    if count == 0:
+        return "no cell"
+    y_index, x_index = (int(value[0]) for value in np.nonzero(cells))
+    ny, nx = cells.shape
+    place = f"cell (y={y_index}, x={x_index}) of the {ny} x {nx} source grid"
+    try:
+        grid = frame.header.grid
+        if grid.projection == "regular_latitude_longitude":
+            lat = float(frame.latitude[y_index])
+            lon = float(frame.longitude[x_index])
+        else:
+            parameters = dict(grid.parameters)
+            unit = float(parameters.get("axis_unit_m", PROJECTED_AXIS_UNIT_M))
+            i = float(frame.longitude[x_index]) * unit / float(parameters["dx_m"]) + 1.0
+            j = float(frame.latitude[y_index]) * unit / float(parameters["dy_m"]) + 1.0
+            source = declared_projected_source_grid(
+                {"family": grid.projection, "parameters": parameters})
+            lat, lon = (float(np.asarray(value)) for value in source.ij_to_latlon(i, j))
+        if lon > 180.0:
+            lon -= 360.0
+        place += f", lat {lat:.2f} lon {lon:.2f}"
+    except Exception:  # the location is a courtesy; the refusal stands without it
+        pass
+    return f"{count} cell(s), first at {place}"
+
+
+def _frame_label(frame) -> str:
+    """Source id, cycle and valid time, as far as the frame states them."""
+
+    header = getattr(frame, "header", None)
+    parts = [str(getattr(header, "source_id", "mapped source"))]
+    for label, name in (("cycle", "source_cycle"), ("valid", "valid_time")):
+        value = getattr(frame, name, None)
+        if value is not None:
+            parts.append(f"{label} {value.isoformat()}Z")
+    return ", ".join(parts)
+
+
+def _admit_frame_land_fraction(frame, source_land):
+    """The land-fraction guard, naming the source record and the place."""
+
+    try:
+        return admit_bounded(
+            source_land, name="land fraction", minimum=0.0, maximum=1.0,
+            subject="mapped")
+    except ValueError as exc:
+        field = frame.fields["land_fraction"]
+        records = ", ".join(field.source_references) or "no record named"
+        outside = np.isfinite(source_land) & (
+            (source_land < 0.0) | (source_land > 1.0))
+        raise ValueError(
+            f"{exc}. Source field land_fraction from {records} "
+            f"(source {_frame_label(frame)}): "
+            f"{_describe_source_cells(frame, outside)}"
+        ) from None
+
+
+def _regular_snapshot_field_items(frame, pressure, *, snow_water_factor=1.0, soil_land_repair,
                                   initialize_absent_hydrometeors):
     """Yield unchanged join arithmetic while retaining only its active inputs."""
     canonical = frame.fields
+    # A land/sea/ice code mask is read as what it is before anything packs
+    # LANDSEA or SEAICE from it (read_land_sea_ice_codes).
+    decoded_surface: dict[str, np.ndarray] = {}
+    if "land_fraction" in canonical:
+        # The source's sea ice is packed as it came: the code does not
+        # change how much ice a cell holds (LAND_MASK_ICE_CODE).
+        land_values, _, ice_cells = read_land_sea_ice_codes(
+            canonical["land_fraction"].values)
+        if ice_cells:
+            decoded_surface["land_fraction"] = land_values
+            warn(
+                f"{_frame_label(frame)}: land_fraction carries the "
+                f"land/sea/ice mask code 2 at {ice_cells} cell(s); read as "
+                "water, with the source's own sea ice"
+                + ("" if "sea_ice_fraction" in canonical
+                   else " (the source maps no sea ice, so open water)"),
+                why=("FV3 products write their slmsk code (0 water, 1 land, "
+                     "2 ice-covered water) into the GRIB2 LAND record; it "
+                     "is the ice state one model step before the ice field "
+                     "(ICEC) written beside it."),
+            )
+        del land_values
     pressure_shape = pressure.shape
     legacy_names = REGULAR_SNAPSHOT_LEGACY_NAMES
     for name, legacy in legacy_names.items():
         if name not in canonical:
             continue
         values = (pressure if name == "air_pressure" else
+                  decoded_surface[name] if name in decoded_surface else
                   np.asarray(canonical[name].values, dtype=np.float64))
         if name == "air_pressure":
             pressure = None
+        elif name == "snow_water_equivalent" and snow_water_factor != 1.0:
+            values = values * snow_water_factor
         yield legacy, values
         del values
+    if ("snow_density" in canonical and "snow_depth" not in canonical
+            and "snow_water_equivalent" in canonical):
+        # ECMWF publishes snow water and snow density; their quotient is its
+        # own depth.  A source with neither depth nor density is left to
+        # real.exe's 200 kg m-3 (woof/ingest/soil.py).
+        from woof.ingest.snow_placement import snow_depth_from_density
+        if canonical["snow_density"].units != "kg m-3":
+            raise ValueError("snow_density must carry kg m-3")
+        yield "SNOWH", snow_depth_from_density(
+            canonical["snow_water_equivalent"].values, canonical["snow_density"].values)
     from woof.ingest.analyzed_numbers import CANONICAL_NUMBER_FIELDS
     for name, legacy in CANONICAL_NUMBER_FIELDS.items():
         if name in canonical:
@@ -8516,7 +8842,8 @@ def _regular_snapshot_field_items(frame, pressure, *, soil_land_repair,
             "mapped soil temperature/moisture must share soil/y/x shape"
         )
     source_land = np.asarray(
-        canonical["land_fraction"].values, dtype=np.float64,
+        decoded_surface.get("land_fraction", canonical["land_fraction"].values),
+        dtype=np.float64,
     )
     if source_land.shape != soil_t.shape[1:] \
             or not np.isfinite(source_land).all():
@@ -8526,10 +8853,11 @@ def _regular_snapshot_field_items(frame, pressure, *, soil_land_repair,
     # A fraction, and now checked as one.  Finiteness alone let a
     # mis-scaled unit transform deliver 2.0 here, which the >= 0.5
     # threshold below reads as land without complaint; a value that
-    # merely kisses 0 or 1 is decode rounding and clamps.
-    source_land, _ = admit_bounded(
-        source_land, name="land fraction", minimum=0.0, maximum=1.0,
-        subject="mapped")
+    # merely kisses 0 or 1 is decode rounding and clamps.  The mask code
+    # 2 (ice-covered water) was read above and never reaches here; a 2
+    # that is not part of a code mask still does, and is refused with the
+    # record and the place named.
+    source_land, _ = _admit_frame_land_fraction(frame, source_land)
     terrestrial = source_land >= 0.5
     if soil_land_repair is not None:
         if str(soil_land_repair.get("kind")) \
@@ -8575,6 +8903,7 @@ def mapped_frames_to_regular_snapshots(
     initialize_absent_hydrometeors: bool = False,
     atmospheric_window=None,
     full_snapshot_factory=None,
+    snow_water_factor: float = 1.0,
 ) -> tuple[Era5Snapshot, ...]:
     """Translate canonical frames to the existing regular-source join ABI.
 
@@ -8603,6 +8932,10 @@ def mapped_frames_to_regular_snapshots(
     (VERTICAL_VELOCITY_LEGACY_NAMES); the initializer turns either into
     the start state's W.  A frame carrying neither leaves W to the
     initializer's zero policy.
+
+    ``snow_water_factor`` multiplies the snow water, and nothing else: 2 for
+    NCEP's global field (woof.ingest.snow_placement.gfs_snow_factor).  A
+    depth the source publishes beside it stays as published.
 
     A canonical field the regular join has no consumer for
     (REGULAR_JOIN_DROPPED_FIELDS, empty today) is not refused.  It is
@@ -8645,7 +8978,8 @@ def mapped_frames_to_regular_snapshots(
         else:
             levels_hpa = np.median(pressure, axis=(1, 2)) / 100.0
         field_items = _regular_snapshot_field_items(
-            frame, pressure, soil_land_repair=soil_land_repair,
+            frame, pressure, snow_water_factor=snow_water_factor,
+            soil_land_repair=soil_land_repair,
             initialize_absent_hydrometeors=initialize_absent_hydrometeors)
         del pressure
         grid_descriptor = frame.header.grid
@@ -8657,13 +8991,17 @@ def mapped_frames_to_regular_snapshots(
             }
         snapshot_class = Era5Snapshot
         snapshot_options = {}
+        from woof.ingest.snow_placement import placed_by_height
+        if ("snow_water_equivalent" in canonical
+                and placed_by_height(frame.header.initialization_policies)):
+            snapshot_options["snow_placement"] = str(frame.header.source_id)
         if atmospheric_window is not None:
             from woof.ingest.atmospheric_window import (
                 ATMOSPHERIC_FIELDS, WindowedAtmosphericSnapshot,
             )
             snapshot_class = WindowedAtmosphericSnapshot
-            snapshot_options = {"window": atmospheric_window,
-                                "full_factory": full_snapshot_factory}
+            snapshot_options.update(window=atmospheric_window,
+                                    full_factory=full_snapshot_factory)
 
             def windowed_items(items):
                 for name, values in items:

@@ -10,13 +10,14 @@ from __future__ import annotations
 import base64
 import concurrent.futures
 import hashlib
+import json
 import lzma
 import multiprocessing
 import time
 
 from woof.kernel_aot import (ARCHITECTURES, Pack, compiler_identity, local_options,
-                              recipe, source_hash)
-from woof.kernel_pack import read, write
+                              portable_options, recipe, source_hash)
+from woof.kernel_pack import binding, holds_image, read, write
 
 _HEADER_SNAPSHOTS = {}
 
@@ -66,10 +67,22 @@ def compile_entry(row, arch):
                 raise ValueError("AOT filename target changed")
             return "-arch=sm_" + target, "cubin"
         compiler._get_arch_for_options_for_nvrtc = explicit
+        # A unit marked to keep subnormals (woof.cuda_subnormals) is named as
+        # the hooked run-time route names it: CuPy's key preprocesses an empty
+        # program with the same options, which NVRTC 12 refuses unhooked
+        # ("--ftz (-ftz) defined more than once").
+        from woof.cuda_subnormals import install, retained
+        install(compiler)
         try:
-            filename = cached_program_filename(row, options, target)
+            with retained(row["source"]):
+                filename = cached_program_filename(row, options, target)
         finally:
             compiler._get_arch_for_options_for_nvrtc = selector
+    # The final options NVRTC gets at run time: a marked unit has CuPy's appended
+    # -ftz=true replaced there, as the compile plan's workers do; without it no
+    # image of the regional adjoint's diff6/Smagorinsky units could be built.
+    from woof.kernel_plan import _retain_subnormals
+    options = _retain_subnormals(row["source"], options)
     arguments = dict(source=row["source"], options=options, arch=target, filename=filename,
                      name_expressions=metadata.get("name_expressions"),
                      cache_in_memory=False, method=None)
@@ -86,12 +99,25 @@ def compile_entry(row, arch):
     return {**shipped, "arch": arch, "cubin_sha256": hashlib.sha256(blob).hexdigest(),
             "cubin_xz_base64": base64.b64encode(lzma.compress(blob)).decode("ascii"),
             "name_mapping": mapping, "nvrtc_banner": nvrtc_banner(),
-            "effective_compile": {"options": list(options), "filename": filename},
+            # The diagnostic copy of the final options names the site-packages
+            # root by token, as the image inputs do: written raw, it shipped the
+            # build venv's absolute path (a home directory) inside the wheel.
+            "effective_compile": {"options": portable_options(options), "filename": filename},
             "compile_seconds": timing["seconds"]}
 
 
 def _compile_job(job):
     return compile_entry(*job)
+
+
+def _request_identity(row):
+    """A request on one architecture, the same whatever order its compile metadata's keys come in.
+
+    A base pack's rows are read back from JSON written with sorted keys, while a fresh recipe's metadata keeps the order it
+    was built in, so str() of the two never matched: a request recompiled because its headers changed (the regional
+    adjoint's ysu, noah and sfclay column units after item 30, 3.0.16) kept its stale base row beside the new one, the
+    loader took the first, refused it on its header tree, and the run compiled the unit."""
+    return (row["module_key"], tuple(row["options"]), row["arch"], json.dumps(row.get("compile_request"), sort_keys=True))
 
 
 def build(output, recipes, *, architectures=ARCHITECTURES, workers=None, base_pack=None):
@@ -117,12 +143,16 @@ def build(output, recipes, *, architectures=ARCHITECTURES, workers=None, base_pa
         for arch in architectures:
             existing = None
             if selected is not None:
-                existing, _ = selected.select(row["module_key"], row["source"], row["options"],
+                # As the run asks: the recipe's options are portable (@SITE@), and a header tree is read
+                # under the local roots.  With the portable spelling every request with include roots
+                # missed its base image and compiled again beside it (3.0.8: 264 duplicate rows).
+                existing, _ = selected.select(row["module_key"], row["source"], local_options(row["options"]),
                                               arch, metadata=row.get("compile_request"))
             if existing is None:
                 jobs.append((row, arch))
             else:
-                if selected.image(existing) is None:
+                # A row naming a shipped pack's image (SHARED_IMAGE) is checked where that pack is loaded beside it.
+                if holds_image(existing) and selected.image(existing) is None:
                     raise ValueError("base pack image failed its digest")
                 reused += 1
     from woof.ingest.preparation_workers import cpu_budget
@@ -138,7 +168,11 @@ def build(output, recipes, *, architectures=ARCHITECTURES, workers=None, base_pa
         with concurrent.futures.ProcessPoolExecutor(
                 count, mp_context=multiprocessing.get_context("spawn")) as pool:
             compiled = list(pool.map(_compile_job, jobs, chunksize=1))
-    write(output, identity, [*retained, *compiled])
+    # A request compiled here replaces any base row of the same request (its image no longer selects).
+    fresh = {_request_identity(row) for row in compiled}
+    retained = [row for row in retained if _request_identity(row) not in fresh]
+    # Bound to the NVRTC build, not the CuPy release (woof.kernel_pack.binding): one file holds the rows of both.
+    write(output, binding(identity), [*retained, *compiled])
     return {"modules": len(rows), "entries": len(retained) + len(compiled),
             "compiled": len(compiled), "reused": reused, "architectures": list(architectures),
             "workers": count, "wall_seconds": time.perf_counter() - started}

@@ -7,7 +7,10 @@ an old configuration from being relabelled by changing receipt text.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
+from functools import lru_cache
+import hashlib
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -49,10 +52,13 @@ V841_GWDO_COMPOSITION_PHASE = "before_held_tendency_coupling"
 V841_GWDO_RESULT_MODULE = "woof.hex.cuda_gwdo_v841"
 V841_GWDO_RESULT_CLASS = "CudaYsuGwdoResultV841"
 
-V841_ARWEN_BUILD_COMMIT = "fa35bfbdeb4a33a1121852fad930bb3841302856"
+#: The measured pin of the phase-one sources: the engine commit and bytes the frozen column lane was proven on.
+#: The names V841_ARWEN_BUILD_COMMIT and V841_ARWEN_SOURCE_MANIFEST resolve to the tree the run imports
+#: (module __getattr__ below, arwen_phase_one_identity), so every importer records what ran.
+V841_ARWEN_PINNED_BUILD_COMMIT = "fa35bfbdeb4a33a1121852fad930bb3841302856"
 V841_ARWEN_AGGREGATE_FACTORY = "woof.core.mpas_column_batch.run_mpas_column_batch"
 V841_ARWEN_PHASE1_ORCHESTRATION = "woof.core.physics.PhysicsDriver.compute"
-V841_ARWEN_SOURCE_MANIFEST = (
+V841_ARWEN_PINNED_SOURCE_MANIFEST = (
     (
         "woof/core/mpas_column_batch.py",
         "4da7cfbe3e12e201a2c3ab50909355f43ef2704dc839601ba889fe547f8df941",
@@ -79,6 +85,69 @@ V841_ARWEN_SOURCE_MANIFEST = (
     ),
 )
 V841_ARWEN_H_DIABATIC_APPLIED = False
+
+
+def arwen_phase_one_identity() -> tuple[str, tuple[tuple[str, str], ...]]:
+    """(engine build, phase-one source manifest) of the woof tree this process runs phase one from.
+
+    THE BREAKAGE THIS PREVENTS (woof hex 0.7.1 seal, 3 Dec 2026, the WOOF-ArWen route on gpuwm 3.0.9 from PyPI): every
+    step receipt's phase_one_execution_provenance and phase1_source_manifest named woof commit fa35bfbd (10 Aug)
+    and that tree's source hashes, while the same run's arwen_pre_kernel_cache_pin recorded the 3.0.9 files that
+    ran.  The manifest is now the bytes of the tree the process imports, path for path (V841_ARWEN_PINNED_SOURCE_MANIFEST
+    names the paths and the measured pin).  The build is the pinned commit only when every byte is the pin's;
+    otherwise it is what the engine pin records for that tree (an admitted row's commit, or
+    engine_pin.UNMEASURED_BUILD_COMMIT), the arwen_commit the pre-kernel pin writes.  With no woof importable
+    (a CPU test tree) the measured pin is returned."""
+
+    root = _gpuwm_root()
+    if root is None:
+        return V841_ARWEN_PINNED_BUILD_COMMIT, V841_ARWEN_PINNED_SOURCE_MANIFEST
+    return _phase_one_identity_at(str(root))
+
+
+def _gpuwm_root() -> Path | None:
+    import importlib.util
+    import sys
+
+    module = sys.modules.get("woof")
+    origin = getattr(module, "__file__", None) if module is not None else None
+    if origin is None:
+        try:
+            spec = importlib.util.find_spec("woof")
+        except (ImportError, ValueError):
+            return None
+        origin = None if spec is None else spec.origin
+    return None if origin is None else Path(origin).resolve().parent.parent
+
+
+def __getattr__(name: str):
+    """V841_ARWEN_BUILD_COMMIT and V841_ARWEN_SOURCE_MANIFEST are the identity of the tree this process imports
+    (arwen_phase_one_identity), read where each importer reads them, so the step provenance, the configuration and
+    the driver's comparison of the two all name the bytes that ran."""
+
+    if name == "V841_ARWEN_BUILD_COMMIT":
+        return arwen_phase_one_identity()[0]
+    if name == "V841_ARWEN_SOURCE_MANIFEST":
+        return arwen_phase_one_identity()[1]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+@lru_cache(maxsize=8)
+def _phase_one_identity_at(root: str) -> tuple[str, tuple[tuple[str, str], ...]]:
+    base = Path(root)
+    found = []
+    for relative, _pinned in V841_ARWEN_PINNED_SOURCE_MANIFEST:
+        try:
+            digest = hashlib.sha256((base / relative).read_bytes()).hexdigest()
+        except OSError:
+            digest = "absent"
+        found.append((relative, digest))
+    manifest = tuple(found)
+    if manifest == V841_ARWEN_PINNED_SOURCE_MANIFEST:
+        return V841_ARWEN_PINNED_BUILD_COMMIT, manifest
+    from .engine_pin import identity_of, inspect_seam
+
+    return identity_of(inspect_seam(base)).build_commit, manifest
 
 
 def _refuse(knob: str, value: object, reason: str, declaration: str) -> None:
@@ -358,10 +427,11 @@ class V841MpasColumnPhysicsConfig(V841DryDycoreConfig):
     #: ``cumulus_scheme``.  See :mod:`woof.hex.convection_admission`.
     config_cudt_seconds: float | None = 120.0
 
-    phase1_arwen_commit: str = V841_ARWEN_BUILD_COMMIT
+    phase1_arwen_commit: str = field(default_factory=lambda: arwen_phase_one_identity()[0])
     phase1_aggregate_factory: str = V841_ARWEN_AGGREGATE_FACTORY
     phase1_orchestration: str = V841_ARWEN_PHASE1_ORCHESTRATION
-    phase1_source_manifest: tuple[tuple[str, str], ...] = V841_ARWEN_SOURCE_MANIFEST
+    phase1_source_manifest: tuple[tuple[str, str], ...] = field(
+        default_factory=lambda: arwen_phase_one_identity()[1])
     phase1_h_diabatic_applied: bool = V841_ARWEN_H_DIABATIC_APPLIED
 
     def validate(self, *, les_dissipation=None) -> None:
@@ -563,11 +633,12 @@ class V841MpasColumnPhysicsConfig(V841DryDycoreConfig):
         # The phase-one identity fields name the engine build and the factory
         # the seam executes; another value would make the receipt name code
         # this run does not execute.
+        found_commit, found_manifest = arwen_phase_one_identity()
         identity = {
-            "phase1_arwen_commit": V841_ARWEN_BUILD_COMMIT,
+            "phase1_arwen_commit": found_commit,
             "phase1_aggregate_factory": V841_ARWEN_AGGREGATE_FACTORY,
             "phase1_orchestration": V841_ARWEN_PHASE1_ORCHESTRATION,
-            "phase1_source_manifest": V841_ARWEN_SOURCE_MANIFEST,
+            "phase1_source_manifest": found_manifest,
             "phase1_h_diabatic_applied": V841_ARWEN_H_DIABATIC_APPLIED,
         }
         for knob, executed in identity.items():
@@ -734,11 +805,34 @@ def _upper_configuration(name, base):
         days=self.config_rayleigh_damp_u_timescale_days
         if not np.isfinite(days) or days<=0:
             _refuse("config_rayleigh_damp_u_timescale_days",days,"the Rayleigh coefficient divides by a positive timescale","a finite positive timescale")
+        # The eddy sponge (cuda_upper_damping_v841.apply_rayleigh_eddy_cuda): off at 0 levels, the default.
+        eddy=self.config_rayleigh_damp_eddy_levels
+        if type(eddy) is not int or eddy<0:
+            _refuse("config_rayleigh_damp_eddy_levels",eddy,"the eddy sponge's level count is a nonnegative integer (0 is off)","0, or the number of top levels to damp")
+        reference=self.config_rayleigh_damp_eddy_reference
+        if reference not in ("zonal_mean","boundary"):
+            _refuse("config_rayleigh_damp_eddy_reference",reference,"the eddy sponge relaxes toward the zonal mean or toward the driving boundary wind","'zonal_mean' (global meshes) or 'boundary' (limited-area meshes)")
+        eddy_days=self.config_rayleigh_damp_eddy_timescale_days
+        if not np.isfinite(eddy_days) or eddy_days<=0:
+            _refuse("config_rayleigh_damp_eddy_timescale_days",eddy_days,"the eddy sponge's coefficient divides by a positive timescale","a finite positive timescale")
+    def __post_init__(self):
+        if self.config_rayleigh_damp_eddy_reference=="boundary":
+            # Installed only when asked: the option lives outside the regional kernel set (eddy_boundary_form.py).
+            from .eddy_boundary_form import install
+            install()
+    def __reduce__(self):
+        # A frozen slots dataclass is unpickled without its constructor, which installs the option above.
+        from dataclasses import fields
+        from functools import partial
+        return partial(type(self),**{f.name:getattr(self,f.name) for f in fields(self) if f.init}),()
     return make_dataclass(name,[
         ("config_number_cam_damping_levels",int,4),
         ("config_number_rayleigh_damp_u_levels",int,6),
-        ("config_rayleigh_damp_u_timescale_days",float,5.0)],
-        bases=(base,),namespace={"__module__":__name__,"validate":validate},frozen=True,slots=True)
+        ("config_rayleigh_damp_u_timescale_days",float,5.0),
+        ("config_rayleigh_damp_eddy_levels",int,0),
+        ("config_rayleigh_damp_eddy_timescale_days",float,1.0),
+        ("config_rayleigh_damp_eddy_reference",str,"zonal_mean")],
+        bases=(base,),namespace={"__module__":__name__,"validate":validate,"__post_init__":__post_init__,"__reduce__":__reduce__},frozen=True,slots=True)
 
 
 V841UpperDampingDryConfig=_upper_configuration("V841UpperDampingDryConfig",V841DryDycoreConfig)
@@ -751,6 +845,9 @@ __all__ = [
     "V823_SOURCE_RELEASE",
     "V841_ARWEN_AGGREGATE_FACTORY",
     "V841_ARWEN_BUILD_COMMIT",
+    "V841_ARWEN_PINNED_BUILD_COMMIT",
+    "V841_ARWEN_PINNED_SOURCE_MANIFEST",
+    "arwen_phase_one_identity",
     "V841_ARWEN_H_DIABATIC_APPLIED",
     "V841_ARWEN_PHASE1_ORCHESTRATION",
     "V841_ARWEN_SOURCE_MANIFEST",

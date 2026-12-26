@@ -33,7 +33,7 @@ import tomllib
 
 TABLE = Path(__file__).with_name("data") / "output_formats.json"
 ABI_MARKER = ("rw_icechunk --request REQUEST.json schema=icechunk-output.request/v1 "
-              "modes=run,append,finalize progress=jsonl native-arrays=v1 names=woof.icechunk-names/v1")
+              "modes=run,append,finalize progress=jsonl native-arrays=v1 names=woof.icechunk-names/v1 run-config=woof.run-config/v1")
 
 
 def table():
@@ -158,19 +158,12 @@ def export_policy_from_table(block, *, source="<config>") -> ExportPolicy:
 def _config_document(config):
     """The TOML document at CONFIG, or None when there is none to read.
 
-    A multi-run child reads the configuration it was started with from the
-    captured payload (woof.config_authority), never from the source path,
-    which may have changed since the capture."""
+    Read through :func:`_config_payload`, so a multi-run child reads the
+    captured configuration it was started with (woof.config_authority)."""
     if not config or Path(config).suffix != ".toml":
         return None
-    from woof.config_authority import CONFIG_SOURCE_ENV, read_config_authority
-    bound = os.environ.get(CONFIG_SOURCE_ENV)
-    if bound and Path(bound).expanduser().resolve() == Path(config).expanduser().resolve():
-        return tomllib.loads(read_config_authority(config).payload.decode("utf-8"))
-    if not Path(config).is_file():
-        return None
-    with Path(config).open("rb") as stream:
-        return tomllib.load(stream)
+    payload = _config_payload(config)
+    return None if payload is None else tomllib.loads(payload.decode("utf-8"))
 
 
 def _output_block(arguments):
@@ -207,6 +200,22 @@ def add_arguments(parser):
                              "the disk runs low (same as [output] icechunk_delete_after_commit)")
 
 
+def _config_payload(config):
+    """The bytes of ``config`` that this process is bound to.
+
+    A multi-run child is bound to a captured copy of its config: the original
+    may be edited after capture, and every other loader reads the capture
+    (``woof.config_authority``).  This one read the original, so an edited
+    ``[output]`` block reached a run that had captured another.
+    """
+    from woof.config_authority import CONFIG_SOURCE_ENV, read_config_authority
+    bound = os.environ.get(CONFIG_SOURCE_ENV)
+    if bound and Path(bound).expanduser().resolve() == Path(config).expanduser().resolve():
+        return read_config_authority(config).payload
+    path = Path(config)
+    return path.read_bytes() if path.is_file() else None
+
+
 def options(arguments):
     config = (getattr(arguments, "output_config", None) or getattr(arguments, "config", None) or getattr(arguments, "experiment_config", None))
     block = {}
@@ -233,12 +242,16 @@ def options(arguments):
     return rows, store
 
 
-def writer_request(row, mode, store, inputs):
-    """The writer's request: a new store gets ERA5-style names (woof.io.icechunk_names)."""
+def writer_request(row, mode, store, inputs, run_config=None):
+    """The writer's request: a new store gets ERA5-style names (woof.io.icechunk_names)
+    and records the run's resolved configuration (``run_config``, woof.io.run_config)."""
     from woof.io.icechunk_names import request_names
-    return {"schema": row["request_schema"], "mode": mode, "store": store,
-            "inputs": [str(p) for p in inputs], "chunks": row["chunks"],
-            "names": request_names()}
+    request = {"schema": row["request_schema"], "mode": mode, "store": store,
+               "inputs": [str(p) for p in inputs], "chunks": row["chunks"],
+               "names": request_names()}
+    if run_config is not None:
+        request["run_config"] = run_config
+    return request
 
 
 def writer_launch(row, command):
@@ -249,8 +262,8 @@ def writer_launch(row, command):
     """
     policy = row.get("scheduling", {})
     cpu_count = getattr(os, "process_cpu_count", os.cpu_count)() or 1
-    if hasattr(os, "sched_getaffinity"):
-        cpu_count = min(cpu_count, len(os.sched_getaffinity(0)))
+    from woof.hex.cpu_budget import affinity_cpus
+    cpu_count = min(cpu_count, affinity_cpus())
     limit = max(1, int(cpu_count * policy.get("cpu_fraction", 0.5)))
     environment = os.environ.copy()
     for variable in ("RAYON_NUM_THREADS", "TOKIO_WORKER_THREADS"):
@@ -279,8 +292,9 @@ class HistoryOutputs:
     path existing by itself is insufficient. Failed exports are surfaced at
     close and preserved in the receipt, never converted to successful runs.
     """
-    def __init__(self, root, rows, store=None, *, engine="woof", policy=None):
+    def __init__(self, root, rows, store=None, *, engine="woof", policy=None, run_config=None):
         self.root = Path(root).resolve()
+        self.run_config = run_config
         self.rows = [(r, require_binary(r)) for r in rows if r["writer"]]
         self.store = store
         self.engine = engine
@@ -362,13 +376,14 @@ class HistoryOutputs:
     def _invoke(self, row, binary, store, inputs, mode):
         receipt_dir = self.root / "output-formats"
         receipt_dir.mkdir(parents=True, exist_ok=True)
-        request = writer_request(row, mode, store, inputs)
+        from woof.io.netcdf_serialization import run_process   # this writer's thread runs beside history writes
+        request = writer_request(row, mode, store, inputs, self._config_for(inputs))
         with tempfile.TemporaryDirectory(prefix="request-", dir=receipt_dir) as directory:
             path = Path(directory) / "request.json"
             path.write_text(json.dumps(request), encoding="utf-8")
             started = time.monotonic()
             command, launch = writer_launch(row, [str(binary), "--request", str(path)])
-            result = subprocess.run(command, capture_output=True, text=True, **launch)
+            result = run_process(command, capture_output=True, text=True, **launch)
             for line in result.stdout.splitlines():
                 event = json.loads(line)
                 event["format"] = row["id"]
@@ -379,6 +394,15 @@ class HistoryOutputs:
                 raise RuntimeError(f"{row['writer']} failed: {result.stderr.strip()}")
             self.events.append({"event": "stage", "format": row["id"],
                                 "wall_seconds": time.monotonic()-started, "mode": mode})
+
+    def _config_for(self, inputs):
+        """The run's configuration for this store; an ensemble member's store adds its own
+        seed and perturbation record (woof.io.run_config.member_record)."""
+        if self.run_config is None or not inputs:
+            return None  # finalize writes no frame: the store keeps what it holds
+        from woof.io import run_config
+        member = run_config.member_record(Path(inputs[0]), self.root)
+        return run_config.with_member(self.run_config, member)
 
     @staticmethod
     def _grid_id(path):
@@ -517,8 +541,9 @@ def command_scope(arguments, *, engine="woof"):
     if inherited and root.is_relative_to(Path(inherited)):
         yield None
         return
-    with HistoryOutputs(root, rows, store, engine=engine,
-                        policy=export_policy(arguments)) as scope:
+    from woof.io import run_config
+    with HistoryOutputs(root, rows, store, engine=engine, policy=export_policy(arguments),
+                        run_config=run_config.for_scope(arguments, engine=engine)) as scope:
         os.environ["WOOF_OUTPUT_SCOPE_ROOT"] = str(root)
         try:
             yield scope

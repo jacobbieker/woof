@@ -90,6 +90,7 @@ from typing import Any, Callable, Mapping, Sequence
 import numpy as np
 
 from .errors import MpasPortError
+from .netcdf_lock import NETCDF
 
 INTERMEDIATE_SCHEMA = "gpuwm-hex.intermediate/v1"
 WPS_VERSION = 5
@@ -402,7 +403,7 @@ def _mesh_point_degrees(path: Path, location: str) -> tuple[np.ndarray, np.ndarr
     from netCDF4 import Dataset
 
     try:
-        with Dataset(Path(path)) as dataset:
+        with NETCDF, Dataset(Path(path)) as dataset:
             lat = np.degrees(np.asarray(dataset.variables["lat" + location][:], dtype=np.float64))
             lon = np.degrees(np.asarray(dataset.variables["lon" + location][:], dtype=np.float64)) % 360.0
     except (OSError, KeyError) as error:
@@ -437,21 +438,25 @@ def target_from_mesh(
     narrowed by hand, left 1,750 of the cut's cells outside the intermediate.  Those cells interpolated
     nothing, and case 7 stopped on "temperature extrapolation above the first-guess column top" and "1528
     nonpositive soil temperatures".  The box here is asymmetric: each side keeps the margin where the source
-    has ground and gives it up where it does not, and the door refuses, by count, a mesh whose own cells the
-    source does not cover.
+    has ground and gives it up where it does not, and the door refuses, by count, a mesh whose own cells and
+    edges the source does not cover.
+
+    THE EDGES (21 Nov 2026, a 30 km hrrrv5 region from HRRR 2024-04-27T00): a limited-area mesh's outermost edges,
+    the outer face of its specified zone, lie half a ring cell past the outermost cell centres, and the init and
+    the boundaries interpolate u at them.  A box that misses them leaves u = 1e30 there (seven east edges of that
+    region, 120,714 nonfinite words when the boundary contract was minted).  A packaged source's box always
+    counted the edges; the projected road (HRRR) counted cells only, so its box missed them wherever it was
+    trimmed to the source or the ring cells are wider than twice the margin.  Every road counts both.
     """
 
     if not spacing_deg > 0.0:
         raise IntermediateRefusal(f"--spacing-deg {spacing_deg} is not positive")
     lat, lon = mesh_cell_degrees(grid)
     counts = {"cells": int(lat.size)}
-    if row is None:
-        # Packaged exports authenticate both cell and edge stencils. Outer
-        # edges can extend beyond a cell-only box on coarse regional meshes.
-        edge_lat, edge_lon = _mesh_point_degrees(grid, "Edge")
-        counts["edges"] = int(edge_lat.size)
-        lat = np.concatenate((lat, edge_lat))
-        lon = np.concatenate((lon, edge_lon))
+    edge_lat, edge_lon = _mesh_point_degrees(grid, "Edge")
+    counts["edges"] = int(edge_lat.size)
+    lat = np.concatenate((lat, edge_lat))
+    lon = np.concatenate((lon, edge_lon))
     centre, relative = _relative_longitudes(lon)
     stencil = STENCIL_POINTS * spacing_deg
     lat_margin = float(margin_km) / KM_PER_DEG
@@ -467,7 +472,7 @@ def target_from_mesh(
                           dlat=spacing_deg, dlon=spacing_deg,
                           nx=int(round((east_rel - west_rel) / spacing_deg)) + 1,
                           ny=int(round((north - south) / spacing_deg)) + 1)
-    # The box the cells themselves need: every cell with its interpolation stencil.
+    # The box the mesh itself needs: every cell and edge with its interpolation stencil.
     need = {"south": float(lat.min()) - stencil, "north": float(lat.max()) + stencil,
             "west_rel": float(relative.min()) - stencil, "east_rel": float(relative.max()) + stencil,
             "centre": centre}
@@ -479,21 +484,23 @@ def target_from_mesh(
     except IntermediateRefusal as refusal:
         source_grid, x0, x1, y0, y1 = _source_window_limits(row)
         x, y = _native_positions(source_grid, lat, lon)
-        beyond = int(((x < x0) | (x > x1) | (y < y0) | (y > y1)).sum())
-        if not beyond:
+        beyond = ((x < x0) | (x > x1) | (y < y0) | (y > y1))
+        if not beyond.any():
             raise
         raise IntermediateRefusal(
-            f"{beyond} of the {lat.size} cells of {grid} lie outside what {row.name} can interpolate (its "
-            f"native grid less the decoder's halo); an init over them would read no meteorology there.  Cut the "
-            f"mesh inside {row.description or row.name}") from refusal
-    outside = cells_outside(target, lat, lon)
-    if outside:
+            f"{_points_text(beyond, counts)} of {grid} lie outside what {row.name} can interpolate (its "
+            f"native grid less the decoder's halo); an init over them would read no meteorology there and the "
+            f"boundaries would carry u = 1e30 on those edges.  Cut the mesh inside "
+            f"{row.description or row.name}") from refusal
+    outside = cells_outside_mask(target, lat, lon)
+    if outside.any():
         raise IntermediateRefusal(
-            f"{outside} of the {lat.size} cells of {grid} lie outside what {row.name} can interpolate (its "
+            f"{_points_text(outside, counts)} of {grid} lie outside what {row.name} can interpolate (its "
             f"native grid less the decoder's halo); an init over them would read no meteorology there "
-            f"(case 7 stops on temperature extrapolation or nonpositive soil temperatures).  Cut the mesh "
-            f"inside {row.description or row.name}")
-    basis = {"from_grid": str(grid), "cells": int(lat.size),
+            f"(case 7 stops on temperature extrapolation or nonpositive soil temperatures) and the boundaries "
+            f"would carry u = 1e30 on those edges.  Cut the mesh inside {row.description or row.name}")
+    basis = {"from_grid": str(grid), **counts,
+             # The reach of the cells and edges together (the edges' outer face is the mesh's outline).
              "cells_deg": {"south": float(lat.min()), "north": float(lat.max()),
                            "west": west_longitude(centre + float(relative.min())),
                            "east": west_longitude(centre + float(relative.max()))},
@@ -501,16 +508,31 @@ def target_from_mesh(
     return target, basis
 
 
-def cells_outside(target: LatLonTarget, lat: np.ndarray, lon: np.ndarray, *,
-                  stencil_points: int = STENCIL_POINTS) -> int:
-    """How many cells lack ``stencil_points`` target points on every side of them inside the box."""
+def _points_text(mask: np.ndarray, counts: Mapping[str, int]) -> str:
+    """'N of the C cells and M of the E edges' for a mask over cells followed by edges."""
+
+    cells = int(counts["cells"])
+    return (f"{int(mask[:cells].sum())} of the {cells} cells and {int(mask[cells:].sum())} of the "
+            f"{int(counts.get('edges', 0))} edges")
+
+
+def cells_outside_mask(target: LatLonTarget, lat: np.ndarray, lon: np.ndarray, *,
+                       stencil_points: int = STENCIL_POINTS) -> np.ndarray:
+    """Which points lack ``stencil_points`` target points on every side of them inside the box."""
 
     x = ((lon - target.west) % 360.0) / target.dlon
     y = (lat - target.south) / target.dlat
     eps = 1e-9
     inside = ((x >= stencil_points - eps) & (x <= target.nx - 1 - stencil_points + eps)
               & (y >= stencil_points - eps) & (y <= target.ny - 1 - stencil_points + eps))
-    return int((~inside).sum())
+    return ~inside
+
+
+def cells_outside(target: LatLonTarget, lat: np.ndarray, lon: np.ndarray, *,
+                  stencil_points: int = STENCIL_POINTS) -> int:
+    """How many cells lack ``stencil_points`` target points on every side of them inside the box."""
+
+    return int(cells_outside_mask(target, lat, lon, stencil_points=stencil_points).sum())
 
 
 def mesh_cells_outside_met(met: Path, mesh: Path) -> dict[str, Any] | None:
@@ -1328,8 +1350,8 @@ def _text(value: str, width: int) -> bytes:
     return raw.ljust(width, b" ")
 
 
-def _record(payload: bytes) -> bytes:
-    marker = struct.pack(">i", len(payload))
+def _record(payload: bytes, endian: str = ">") -> bytes:
+    marker = struct.pack(f"{endian}i", len(payload))
     return marker + payload + marker
 
 
@@ -1345,8 +1367,13 @@ def wps_record_bytes(
     target: LatLonTarget,
     values: np.ndarray,
     earth_radius_km: float = 6371.229,
+    endian: str = ">",
 ) -> bytes:
-    """One WPS version-5 field group on a regular lat-lon grid, big-endian."""
+    """One WPS version-5 field group on a regular lat-lon grid, big-endian (``endian="<"``: little-endian, for
+    records appended to a little-endian file; a WPS file has one byte order throughout)."""
+
+    if endian not in (">", "<"):
+        raise IntermediateRefusal(f"byte order {endian!r} is not > or <")
 
     values = np.asarray(values, dtype=np.float32)
     if values.shape != (target.ny, target.nx):
@@ -1360,25 +1387,25 @@ def wps_record_bytes(
             f"this door refuses to write"
         )
     header = (
-        _text(hdate, 24) + struct.pack(">f", float(xfcst)) + _text(map_source, 32)
+        _text(hdate, 24) + struct.pack(f"{endian}f", float(xfcst)) + _text(map_source, 32)
         + _text(field_name, 9) + _text(units, 25) + _text(description, 46)
-        + struct.pack(">f", float(level)) + struct.pack(">iii", target.nx, target.ny, 0)
+        + struct.pack(f"{endian}f", float(level)) + struct.pack(f"{endian}iii", target.nx, target.ny, 0)
     )
     projection = (
         _text("SWCORNER", 8)
-        + struct.pack(">fffff", float(target.south), float(target.west),
+        + struct.pack(f"{endian}fffff", float(target.south), float(target.west),
                       float(target.dlat), float(target.dlon), float(earth_radius_km))
     )
     # The record is x-fastest (Fortran ``(nx, ny)``), which is exactly the
     # C-order byte stream of the row-major ``(ny, nx)`` slab; the reader
     # reshapes it as ``(nx, ny), order="F"`` and gets this array's transpose.
-    slab = np.ascontiguousarray(values, dtype=">f4").tobytes(order="C")
+    slab = np.ascontiguousarray(values, dtype=f"{endian}f4").tobytes(order="C")
     return (
-        _record(struct.pack(">i", WPS_VERSION))
-        + _record(header)
-        + _record(projection)
-        + _record(struct.pack(">i", 0))
-        + _record(slab)
+        _record(struct.pack(f"{endian}i", WPS_VERSION), endian)
+        + _record(header, endian)
+        + _record(projection, endian)
+        + _record(struct.pack(f"{endian}i", 0), endian)
+        + _record(slab, endian)
     )
 
 
@@ -1437,6 +1464,9 @@ class IntermediateRequest:
     #: One of SOIL_SETS: the interpolated layers, or the source's own nodes (soil_set_for_suite).
     soil_set: str = "layers"
     physics_suite: str | None = None
+    #: The hours whose MET files are written (None: every hour of ``hours``).  The native decoder takes a series of two
+    #: or more leads; a start that reads one hour decodes the series and regrids and writes only the hour it reads.
+    write_hours: tuple[int, ...] | None = None
 
 
 _LEDGER_WARNED: set[str] = set()
@@ -1665,6 +1695,11 @@ def build_intermediates(request: IntermediateRequest, *, log: Callable[[str], No
                     attrs["decode_s"] = time.perf_counter() - started
                     decoded_hours.append({"native": str(native), "native_during_consume": str(staging),
                                           "seconds": attrs["decode_s"], "inputs": [inputs]})
+                    if request.write_hours is not None and hour not in request.write_hours:
+                        # Decoded for the series; no MET file is regridded or written for an hour the caller does
+                        # not read (the blended start reads its start hour alone: 18-24 s of regrid and 2.3 GB).
+                        _ledger_emit(ledger, "prep.intermediate.hour", "end", {**attrs, "status": "not written"})
+                        continue
                     snapshot = decoded_window_files(row, staging, request.cycle, hour, window)
                     valid = request.cycle + timedelta(hours=hour)
                     path = out_dir / f"{request.prefix}:{valid:%Y-%m-%d_%H}"
@@ -1736,6 +1771,7 @@ def build_intermediates(request: IntermediateRequest, *, log: Callable[[str], No
         },
         "soil_set": request.soil_set,
         "physics_suite": request.physics_suite,
+        **({"written_hours": list(request.write_hours)} if request.write_hours is not None else {}),
         "levels": {
             "count": row.levels + 1,
             "convention": "level-indexed hybrid slabs (xlvl 1..N) with the 3-D PRESSURE "
@@ -1777,10 +1813,11 @@ def _intermediate_sources() -> tuple[str, ...]:
     NetCDF rows :mod:`woof.hex.metoffice_intermediate` reads itself."""
 
     from .met_intermediate_door import GLOBAL_SOURCES, ICON_SOURCES
+    from .aifs_dynamical_intermediate import AIFS_DYNAMICAL_SOURCES
     from .metoffice_intermediate import METOFFICE_SOURCES
 
     return tuple(dict.fromkeys((*SOURCE_ROWS, *GLOBAL_SOURCES, *ICON_SOURCES,
-                                *METOFFICE_SOURCES)))
+                                *METOFFICE_SOURCES, *AIFS_DYNAMICAL_SOURCES)))
 
 
 INTERMEDIATE_SOURCES = _intermediate_sources()
@@ -1876,6 +1913,9 @@ def add_intermediate_parser(commands: Any) -> None:
                              "analysis time)")
     parser.add_argument("--vtable", type=Path, default=None, metavar="FILE",
                         help="global sources: a Vtable overriding the packaged one")
+    parser.add_argument("--write-hours", default=None, metavar="SPEC",
+                        help="of --hours, the hours whose MET files are written (default: every hour); the decoder "
+                             "still reads the whole --hours series")
     parser.add_argument("--from-plan", type=Path, default=None, metavar="JSON",
                         help="derive the target box from a mesh-plan --point receipt's cull region")
     parser.add_argument("--physics-suite", default=None, metavar="SUITE",
@@ -1902,9 +1942,55 @@ def add_intermediate_parser(commands: Any) -> None:
                         help="decoder workers, 1..13 (default 4; for met-office-global, "
                              "concurrent supplement decodes)")
     parser.add_argument("--source-parameters", help="table-declared KEY=VALUE selectors")
+    parser.add_argument("--member", type=int, default=None, metavar="N",
+                        help="the member of an ensemble row (rrfs-ens: 1-5, NOAA's m001..m005), fetched by its tag "
+                             "and sealed into the compose")
+    parser.add_argument("--lead-hours", type=int, default=0, metavar="L",
+                        help="the series starts at lead L of --cycle (a time-lagged start); --hours must then run "
+                             "from L (default 0)")
+    parser.add_argument("--start-condensate", choices=("source", "companion"), default="source",
+                        help="source: the row's own condensate as published (a REFS member has none: it starts dry); "
+                             "companion: the row's declared companion lends its cloud and precipitation "
+                             "(experimental; rrfs-ens only)")
+    parser.add_argument("--source-cache", type=Path, default=None, metavar="DIR",
+                        help="a fetch cache for companion objects shared between members of one cycle and lead")
     from woof.storm_merge import add_arguments
     add_arguments(parser)
     parser.set_defaults(handler=run_intermediate)
+
+
+def _packaged_extras(arguments: argparse.Namespace) -> dict[str, Any]:
+    """The member, start lead, condensate and cache words, as build_packaged_intermediates takes them; only those given,
+    so a call without them is the call it was."""
+    extras: dict[str, Any] = {}
+    if getattr(arguments, "member", None) is not None:
+        extras["member"] = int(arguments.member)
+    if int(getattr(arguments, "lead_hours", 0) or 0):
+        extras["lead_hours"] = int(arguments.lead_hours)
+    if (getattr(arguments, "start_condensate", None) or "source") != "source":
+        extras["condensate"] = arguments.start_condensate
+    if getattr(arguments, "source_cache", None) is not None:
+        extras["source_cache"] = Path(arguments.source_cache)
+    return extras
+
+
+def _refuse_member_words_off_their_road(arguments: argparse.Namespace, row: dict[str, Any]) -> None:
+    """The native and composition roads read no member and no companion; a start lead must be where the series starts.
+
+    THE BREAKAGE THIS PREVENTS: a word the road cannot carry would be dropped and the receipt would describe a start
+    that was not built (member 3 written as the control, a dry start called wet, a lagged start from lead 0)."""
+    if getattr(arguments, "member", None) is not None and row.get("members") is None:
+        raise IntermediateRefusal(f"--member {arguments.member}: {row['id']} declares no members, so the member "
+                                  "would be ignored")
+    if (getattr(arguments, "start_condensate", None) or "source") == "companion":
+        raise IntermediateRefusal(f"--start-condensate companion: {row['id']} has no companion that carries cloud "
+                                  "and precipitation")
+    lead = int(getattr(arguments, "lead_hours", 0) or 0)
+    if lead:
+        first = parse_hours(arguments.hours)[0]
+        if first != lead:
+            raise IntermediateRefusal(f"--lead-hours {lead}: the series must start at lead {lead}, but --hours "
+                                      f"{arguments.hours!r} starts at {first}; write --hours {lead}-N")
 
 
 def request_from_arguments(arguments: argparse.Namespace) -> IntermediateRequest:
@@ -1949,12 +2035,17 @@ def request_from_arguments(arguments: argparse.Namespace) -> IntermediateRequest
     if arguments.workers is None:
         arguments.workers = 4
     target, basis = _target_from_arguments(arguments, row)
+    hours = parse_hours(arguments.hours)
+    write = getattr(arguments, "write_hours", None)
+    write_hours = None if write in (None, "") else parse_hours(write)
+    if write_hours is not None and not set(write_hours) <= set(hours):
+        raise IntermediateRefusal(f"--write-hours {write!r} names hours outside --hours {arguments.hours!r}")
     return IntermediateRequest(
         source=row, grib_dir=arguments.grib_dir, cycle=parse_cycle(arguments.cycle),
         hours=parse_hours(arguments.hours), target=target, out_dir=arguments.out_dir,
         decoder=arguments.decoder, workers=int(arguments.workers), prefix=str(arguments.prefix),
         target_basis=basis, soil_set=soil_set_for_suite(row, getattr(arguments, "physics_suite", None)),
-        physics_suite=getattr(arguments, "physics_suite", None),
+        physics_suite=getattr(arguments, "physics_suite", None), write_hours=write_hours,
     )
 
 
@@ -1978,6 +2069,10 @@ def _target_from_arguments(arguments: argparse.Namespace,
                            row: SourceRow | None = None) -> tuple[LatLonTarget, dict[str, Any]]:
     """The box both roads write, from a mesh's cells, a plan's cull region or a point and reach.  A projected
     row (``row``) trims a mesh box to what its decoder can carry; the packaged road takes the mesh box as is."""
+    if arguments.spacing_deg is None:
+        # The mapped-composition road (--source gfs for an RRFS start) reaches here without the HRRR road's
+        # resolution of the default, and crashed comparing None with 0.0.
+        arguments.spacing_deg = DEFAULT_SPACING_DEG
     given = [flag for flag, value in (("--from-plan", arguments.from_plan), ("--point", arguments.point),
                                       ("--grid", getattr(arguments, "grid", None))) if value is not None]
     if len(given) > 1:
@@ -2016,6 +2111,22 @@ def _target_from_arguments(arguments: argparse.Namespace,
     return target, basis
 
 
+def _takes_the_mapped_road(key: str, arguments: argparse.Namespace) -> bool:
+    """Is this a boxed request for a global source whose limited-area table row composes through the mapped engine?"""
+    from .met_intermediate_door import GLOBAL_SOURCES
+
+    if GLOBAL_SOURCES[key].layout == "field-files":
+        return False
+    if not any(getattr(arguments, name, None) is not None for name in ("grid", "from_plan", "point")):
+        return False
+    from .init_sources import load_table, resolve_source
+    try:
+        row = resolve_source(load_table(), key, coverage="limited_area")
+    except Exception:
+        return False
+    return row.get("intermediate", {}).get("backend") == "mapped-composition"
+
+
 def run_intermediate(arguments: argparse.Namespace) -> int:
     from .met_intermediate_door import (
         GLOBAL_SOURCES,
@@ -2027,8 +2138,19 @@ def run_intermediate(arguments: argparse.Namespace) -> int:
     from .metoffice_intermediate import METOFFICE_SOURCES, run_metoffice_intermediate
 
     key = str(arguments.source).strip().lower()
+    from .aifs_dynamical_intermediate import AIFS_DYNAMICAL_SOURCES, run_aifs_dynamical_intermediate
+
+    if key in AIFS_DYNAMICAL_SOURCES:
+        return run_aifs_dynamical_intermediate(arguments)
     if key in ICON_SOURCES:
         return run_icon_intermediate(arguments)
+    if key in GLOBAL_SOURCES and _takes_the_mapped_road(key, arguments):
+        # A boxed start (--grid, --from-plan, --point) of a source whose limited-area row composes through the
+        # mapped engine (an RRFS start's GFS boundaries) is the mapped road's; run_global_intermediate would refuse
+        # the box because it writes the source on its own uniform grid.
+        from .init_sources import load_table, resolve_source
+        from .mapped_intermediate import run as run_mapped
+        return run_mapped(arguments, resolve_source(load_table(), key, coverage="limited_area"))
     if key in GLOBAL_SOURCES:
         return run_global_intermediate(arguments)
     if key in METOFFICE_SOURCES:
@@ -2052,7 +2174,8 @@ def run_intermediate(arguments: argparse.Namespace) -> int:
             source=str(arguments.source), grib_dir=arguments.grib_dir, cycle=parse_cycle(arguments.cycle),
             hours=parse_hours(arguments.hours), target=target, out_dir=arguments.out_dir,
             workers=int(arguments.workers), prefix=str(arguments.prefix), target_basis=basis,
-            physics_suite=getattr(arguments, "physics_suite", None))
+            physics_suite=getattr(arguments, "physics_suite", None),
+            **_packaged_extras(arguments))
         print(json.dumps({"files": [item["path"] for item in receipt["files"]], "target": receipt["target"],
                           "levels": receipt["levels"]}, indent=2))
         return 0
@@ -2064,6 +2187,7 @@ def run_intermediate(arguments: argparse.Namespace) -> int:
         return run_wrfout_intermediate(arguments)
     from .init_sources import load_table, resolve_source
     row = resolve_source(load_table(), arguments.source, coverage="limited_area")
+    _refuse_member_words_off_their_road(arguments, row)
     if row.get("intermediate", {}).get("backend") == "mapped-composition":
         from .mapped_intermediate import run
         return run(arguments, row)
@@ -2140,15 +2264,19 @@ def add_lbc_parser(commands: Any) -> None:
     parser.add_argument("--oned-underflow", choices=("preserve", "reproduce-ifx-ftz"), default="preserve")
     parser.add_argument("--physics-mode", choices=("correct", "exact"), default="correct",
                         help="correct (default): boundary winds extrapolate like the initial conditions "
-                             "(IN4) and every boundary file must carry its valid time (IN5); exact: "
+                             "(IN4), every boundary file must carry its valid time (IN5) and first-guess "
+                             "relative humidity below 0 is read as 0 (IN6); exact: "
                              "native init_atmosphere v8.4.2 case 9.  An rw_mpas_lbc without "
-                             "--physics-mode writes case 9 and the door receipt names IN4/IN5 as gaps")
+                             "--physics-mode writes case 9 and the door receipt names IN4-IN6 as gaps")
     parser.add_argument("--lbc-exe", type=Path, default=None, metavar="FILE")
     parser.add_argument("--workers", type=int, default=None, metavar="N",
                         help="rw_mpas_lbc processes writing boundary times at once (default: one per time, "
                              "bounded by CPUs, 16 and half the available host memory)")
     parser.add_argument("--stream", action="store_true",
                         help="publish each hash-checked LBC hour as its MET marker lands")
+    parser.add_argument("--stream-interval-hours", type=int, default=1, metavar="H",
+                        help="with --stream: hours between the series' boundary times (default 1; 3 for a source "
+                             "whose boundary times are 3 h apart)")
     producer = parser.add_argument_group(
         "suites with their own producer (RRFS-MPAS: hrrrv5, rrfs_*)",
         "the producer's case 9 writes the boundaries, on the grid and fields of its own case-7 init (--grid)")
@@ -2158,6 +2286,8 @@ def add_lbc_parser(commands: Any) -> None:
                           help="source pin set of the suite route whose producer writes the boundaries")
     from .mpasphys.rrfs.cold_start_rrfs import add_boundary_recipe_argument
     add_boundary_recipe_argument(producer)
+    from .mpasphys.rrfs.cold_start_rrfs import add_aerosol_inputs_argument
+    add_aerosol_inputs_argument(producer)
     producer.add_argument("--rrfs-worker", type=Path, default=None,
                           help="rw_mpas_init_v831 (default $WOOF_HEX_RW_MPAS_INIT_V831, then the engine ladder)")
     producer.add_argument("--wif-climatology", type=Path, default=None,
@@ -2196,6 +2326,10 @@ def _run_producer_lbc(arguments: argparse.Namespace, producer, grid: Path) -> in
 
     from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, run_rrfs_lbc
 
+    if getattr(arguments, "stream", False):
+        # Each hour as its intermediate is published (woof.hex.lead_stream), beside the forecast.
+        from .lbc_producer import run_producer_stream
+        return run_producer_stream(arguments, producer, grid)
     start = datetime.strptime(arguments.start_time, "%Y-%m-%d_%H:%M:%S")
     stop = datetime.strptime(arguments.stop_time, "%Y-%m-%d_%H:%M:%S")
     times = [(t, p) for t, p in intermediate_valid_times(arguments.met_dir) if start <= t <= stop]
@@ -2203,21 +2337,38 @@ def _run_producer_lbc(arguments: argparse.Namespace, producer, grid: Path) -> in
         raise IntermediateRefusal(
             f"the intermediates in {arguments.met_dir} do not cover {arguments.start_time}..{arguments.stop_time} "
             "at both ends; a boundary series with a missing end freezes the boundary there without saying so")
+    # The producer's case 9 reads its row's own switch (use_spechumd true: SPECHUMD, else RH).
+    refusal = first_guess_moisture_refusal([path for _, path in times], "yes")
+    if refusal:
+        raise IntermediateRefusal(refusal)
     out_dir = Path(arguments.out_dir).expanduser().absolute()
     try:
         record = run_rrfs_lbc(producer, init=grid, intervals=[(f"{t:%Y-%m-%d_%H:%M:%S}", p) for t, p in times],
                               nfglevels=int(arguments.nfglevels), out_dir=out_dir,
                               worker=getattr(arguments, "rrfs_worker", None),
                               wif_climatology=getattr(arguments, "wif_climatology", None),
-                              recipe=getattr(arguments, "boundary_recipe", None))
+                              recipe=getattr(arguments, "boundary_recipe", None),
+                              aerosol=getattr(arguments, "aerosol_inputs", None),
+                              physics_mode=getattr(arguments, "physics_mode", None))
     except RrfsInitError as error:
         raise IntermediateRefusal(str(error)) from error
     files = [Path(path) for path in record["files"]]
+    refusal = dry_boundary_refusal(files)
+    if refusal:
+        raise IntermediateRefusal(refusal)
     door_receipt = {
         "schema": "gpuwm-hex.lbc-door/v1", "route": "init-producer case 9",
         "physics_suite": arguments.physics_suite, "grid": str(grid), **record,
         **_boundary_digests(times, files),
     }
+    # A streaming producer returns after the first two hours and writes the rest in the background: the receipt names
+    # the whole schedule and says the series is not complete yet (regional_door.finish_boundary_series completes it).
+    from .lbc_stream import file_name as _lbc_file_name, series_document
+    schedule = series_document(out_dir)
+    if schedule is not None:
+        scheduled = [str(out_dir / _lbc_file_name(when)) for when in schedule["valid_times"]]
+        door_receipt["series"] = {"path": str(out_dir / "lbc-series.json"), "scheduled": scheduled,
+                                  "ready_at_return": len(files), "complete": len(files) >= len(scheduled)}
     (out_dir / "lbc-door-receipt.json").write_text(
         json.dumps(door_receipt, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8", newline="\n")
     print(json.dumps({"files": [str(p) for p in files], "seconds": record["seconds"],
@@ -2242,6 +2393,78 @@ def _boundary_digests(times, files) -> dict[str, list[dict[str, Any]]]:
             "files": [{"path": str(p), "bytes": p.stat().st_size, "sha256": digests[p]} for p in files]}
 
 
+#: Why a first guess must carry the moisture field its switch reads, and a boundary series never be dry (cited by both
+#: refusals below). The engine forms qv from SPECHUMD under --use-spechumd yes (falling back to RH when SPECHUMD is
+#: absent or all zero) and from RH under no, with nothing to say when that field is missing.
+DRY_FIRST_GUESS_DEFECT = (
+    "THE BREAKAGE THIS PREVENTS (woof hex 0.4.12 to 0.6.1 and the 0.7.0 candidate, found 29 Nov 2026, "
+    "`woof hex regional --point 46.25,-93.65 "
+    "--source rrfs --cycle 2026-11-25T18 --hours 3`): the GFS boundary files carried SPECHUMD and no RH while the "
+    "boundaries were built with --use-spechumd no, so every lbc_qv was 0 and the boundary zone dried out "
+    "(Minneapolis 2 m dewpoint 17 -> -93 F in 3 h)")
+
+
+def first_guess_moisture_refusal(mets: Sequence[Path], use_spechumd: str) -> str | None:
+    """Why ``mets`` cannot give qv under ``--use-spechumd use_spechumd``, or None.
+
+    Under ``no`` the engine reads RH only; under ``yes`` SPECHUMD, else RH. A file without the field the switch reads
+    gives qv = 0 everywhere (DRY_FIRST_GUESS_DEFECT); this reads the record headers only, never the values."""
+    from .errors import MpasPortError
+    from .wps_intermediate import WpsIntermediateReader
+
+    for met in mets:
+        try:
+            with WpsIntermediateReader(Path(met)) as reader:
+                names = {field.field for field in reader.iter_fields(load_values=False)}
+        except (MpasPortError, OSError, ValueError):
+            continue  # not a readable intermediate: the engine that reads it refuses it by its own words
+        refusal = moisture_switch_refusal(met, names, use_spechumd)
+        if refusal:
+            return refusal
+    return None
+
+
+def moisture_switch_refusal(met: Any, names: Any, use_spechumd: str | None) -> str | None:
+    """Why the switch ``--use-spechumd use_spechumd`` reads no moisture from an intermediate holding the fields
+    ``names`` although it carries some, or None: under ``no`` with SPECHUMD and no RH. (``yes`` falls back to RH; a
+    boundary series with no moisture at all is refused once written, by :func:`dry_boundary_refusal`.)"""
+    names = set(names)
+    if use_spechumd == "no" and "RH" not in names and "SPECHUMD" in names:
+        return (f"{met} carries SPECHUMD and no RH, and --use-spechumd no forms water vapour from RH only: every qv "
+                f"would be 0; the source row's first guess for this road must say use_spechumd yes. "
+                f"{DRY_FIRST_GUESS_DEFECT}")
+    return None
+
+
+def dry_boundary_refusal(files: Sequence[Path]) -> str | None:
+    """Why the written boundary files cannot be used: one whose ``lbc_qv`` is 0 at every cell and level, or None.
+
+    Each such file is renamed ``<name>.dry-refused`` so no forecast reads it (DRY_FIRST_GUESS_DEFECT)."""
+    from netCDF4 import Dataset
+    import numpy as np
+
+    dry = []
+    for path in files:
+        try:
+            with NETCDF, Dataset(path) as dataset:
+                if "lbc_qv" not in dataset.variables:
+                    continue
+                values = np.asarray(dataset.variables["lbc_qv"][:], dtype=np.float64)
+        except OSError:
+            continue  # not a readable netCDF file: the forecast's own boundary reader refuses it
+        # Every value exactly 0: a moist series may hold a few tiny negative values on its outer ring (an RRFS
+        # preset run held down to -0.027 g/kg in 0.044 % of them at hour 0), and those are not this defect.
+        if values.size and not np.any(values):
+            dry.append(Path(path))
+    if not dry:
+        return None
+    for path in dry:
+        path.replace(path.with_name(path.name + ".dry-refused"))
+    return (f"{len(dry)} of {len(files)} boundary files have lbc_qv = 0 at every cell and level "
+            f"({', '.join(p.name for p in dry)}; renamed .dry-refused): a forecast from them dries its boundary zone. "
+            f"{DRY_FIRST_GUESS_DEFECT}")
+
+
 def run_lbc(arguments: argparse.Namespace) -> int:
     from .cycle.chain import resolve_lbc_engine
     from .cycle.errors import CycleRefusal
@@ -2258,9 +2481,10 @@ def run_lbc(arguments: argparse.Namespace) -> int:
             raise IntermediateRefusal(str(error)) from error
         if producer is not None:
             return _run_producer_lbc(arguments, producer, grid)
-    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, require_boundary_producer
+    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, require_aerosol_producer, require_boundary_producer
     try:
         require_boundary_producer(getattr(arguments, "boundary_recipe", None), None)
+        require_aerosol_producer(getattr(arguments, "aerosol_inputs", None), None)
     except RrfsInitError as error:
         raise IntermediateRefusal(str(error)) from error
     try:
@@ -2290,8 +2514,11 @@ def run_lbc(arguments: argparse.Namespace) -> int:
             f"--fg-interval-seconds is one number"
         )
     interval = gaps.pop()
+    refusal = first_guess_moisture_refusal([path for _, path in times], arguments.use_spechumd)
+    if refusal:
+        raise IntermediateRefusal(refusal)
     from .lbc_producer import lbc_physics_mode
-    physics, correct_record = lbc_physics_mode(engine, getattr(arguments, "physics_mode", "exact"))
+    physics, correct_record = lbc_physics_mode(engine, getattr(arguments, "physics_mode", "correct"))
     out_dir = Path(arguments.out_dir).expanduser().absolute()
     out_dir.mkdir(parents=True, exist_ok=True)
     receipt = out_dir / "lbc-receipt.json"
@@ -2363,9 +2590,15 @@ def run_lbc(arguments: argparse.Namespace) -> int:
             part_out.rmdir()
         receipt.write_text(json.dumps({"schema": "gpuwm-hex.lbc-engine-parts/v1", "parts": engine_receipts},
                                       indent=2) + "\n", encoding="utf-8", newline="\n")
+    if correct_record:
+        from .lbc_producer import engine_receipts_of, settle_lbc_record
+        correct_record = settle_lbc_record(correct_record, engine_receipts_of(receipt))
     files = sorted(out_dir.glob("lbc.*.nc"))
     if not files:
         raise IntermediateRefusal(f"rw_mpas_lbc exited 0 and wrote no lbc.*.nc into {out_dir}")
+    refusal = dry_boundary_refusal(files)
+    if refusal:
+        raise IntermediateRefusal(refusal)
     door_receipt = {
         "schema": "gpuwm-hex.lbc-door/v1",
         "engine": str(engine), "engine_sha256": sha256_file(engine),

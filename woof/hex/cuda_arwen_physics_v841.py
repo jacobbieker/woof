@@ -59,6 +59,8 @@ import numpy as np
 
 from . import pbl_admission as _pbl_admission
 from . import engine_pin
+from . import numerics as hex_numerics
+from . import other_build
 from .diagnostic_export import diagnostic_export
 from .cuda_backend.containers import require_resident_array
 from .cuda_backend.runtime import KernelCache
@@ -92,12 +94,12 @@ from .cuda_physics_v841 import (
 #: the engine where v2 named the engine's earlier name; no field, check or
 #: arithmetic moved.  v2 is read back as WOOF_1_0_0_CONTRACT_IDS below.
 CUDA_ARWEN_PHYSICS_V841_SCHEMA = "mpas-port.cuda-woof-physics-v841/v3"
-ARWEN_BUILD_COMMIT = "4726b689c6db142577eca3968a1f74256e3c057f"
+ARWEN_BUILD_COMMIT = "724766dafff50777128d79bc2004f4654ec474ff"
 MPAS_SEAM_CONTRACT_SHA256 = (
     "5c629e23be2af20c0b1660d262443c415256126b812493f6681590bf07aff92a"
 )
 MPAS_SEAM_CONTRACT_SURFACE_SHA256 = (
-    "649e5483357fa2748ab9b111dd3ecc974015a4bcbf4b5c0126f093798877108a"
+    "232fb8265c0cd3532e298e03035f3e6c37e3f39fa7df69f5769a50469be2075e"
 )
 ARWEN_GLACIER_COMPOSED_TU_SHA256 = (
     "8b0589436845fbec04711b14b8f2a865062f018ad3108df969fe38749e4c78f1"
@@ -109,37 +111,37 @@ ARWEN_GLACIER_COMPOSED_TU_SHA256 = (
 ARWEN_SOURCE_MANIFEST: Mapping[str, str] = MappingProxyType(
     {
         "woof/core/mpas_column_batch.py": (
-            "f17c08bde1023fea39c3452fa88e7a19ada3ee9a56b47028c2103e3adab86125"
+            "5c0f765534421ef98dbbe22b14271d35df62e5111de78795de2e612a3ed936d9"
         ),
         "woof/core/physics.py": (
-            "1550a56a13b31172e43874586b84194e994359bbb3ea72fe034d94cd0b03b9fe"
+            "a80ff1e744aec04944524b3a0b3ed8fe4ec9dcc59800a017f7707381288ffe1a"
         ),
         "woof/core/microphysics.py": (
-            "388f2018fa52e3b0d00523d55264221d239ad1251185fcb1f0d03f27cc2abb29"
+            "082144b1a614f97553636872237af991c2fb87cbddb77a9c681b992192449c65"
         ),
         "woof/core/gf.py": (
-            "f4dd01070dfb8cf60760bc6190d3382e7bb47e721f00f12db60aa7192de014c4"
+            "37e2943505821aae4df340c9ce173480c2a5ae9ea9ed79820cf01a2c43673449"
         ),
         "woof/core/kernels/gf.cu": (
-            "120dc7e606dae18cece64e1d1af899ec8930de339e82943dcab3457c9115532d"
+            "175afaface8b72a55f4267e0dd7a4d4268eb8a520f283433979142538f6066d4"
         ),
         "woof/core/rrtmg_legacy.py": (
-            "8026dfe218e405c36f9ada1bc4713d97d0c19ee4966e87a9d7d7b1b9d9a4b1d3"
+            "59917da2e320239f7d5cdc7fd447bfbc410d0b28175686628e4854cea8bf0c8b"
         ),
         "woof/core/noahmp_runtime.py": (
-            "a25f24c8acc070908a83c1fbc75b4e61727b676962b86c90ed8816af6365cc97"
+            "a55f8d576ba60a0dc1e198a2341e59c86e3b009c28089ed05fae1e07aafb8162"
         ),
         "woof/core/noahmp_glacier.py": (
             "5b94145bc7122a2f6dd59ada85260cde9ae5fe2c038b16d65fe75328b795ae88"
         ),
         "woof/core/noahmp_glacier_gpu.py": (
-            "81fe20b1fda560bc220c4a880639ee7fa1d5129a2fef1869cbb7c65e6a4057d0"
+            "3ccd7c2152cf2999f5c572322a01af68627468004078f4cef79348ce10f89537"
         ),
         "woof/core/noahmp_kernel_sources.py": (
-            "6aff082a02f4ed5883e6c7086c712e30324d79fe8b2dbe9a16665051a564b708"
+            "d56ec1ee92d44721920d06b489f7c76a8a90f33e3735b2f636bbb82661f92035"
         ),
         "woof/core/kernels/__init__.py": (
-            "cd5533e48c6b7c898aa49da76f480561c0983b1e616e5709d4f036de4a734d50"
+            "4ec90c7f4b3f57770b1b1366b109d4814e0961258780db2bade89be6ca016ca2"
         ),
         "woof/core/kernels/noahmp_leaves.cu": (
             "4a3b6ce94993ab1c7055de39880e1209b54527751dcda07f26aa4b4a612f3497"
@@ -148,10 +150,10 @@ ARWEN_SOURCE_MANIFEST: Mapping[str, str] = MappingProxyType(
             "14c6e57f2a2df7926a05101c89f2a6778b150ce68af58c78996e288bda8cd954"
         ),
         "woof/config.py": (
-            "66bd34317bb62c0a9336a148a3d5819f666d779b291288ddccbb65e7b061fccc"
+            "893b7fa57cd754e0190fdb734425d6c8efdaba3c7a4a1ed3ae66f85c8f4704c6"
         ),
         "woof/io/restart.py": (
-            "90c820a8cde4450d88371b50cc05791f265b3a6028c4de90f790b13283024ef4"
+            "4df63c8e0201953c8daa3b71ffa589c45872cde97961029b7f781f2a2c81a84d"
         ),
         "docs/mpas-seam.md": (
             "4b734d8ebdf0686fe6bb40dd699c56dce6ae3460d32969c9056a1846b48f739e"
@@ -176,6 +178,15 @@ _GLACIER_CUDA_PROVENANCES = frozenset({
     "noahmp-glacier/resident-cuda",
 })
 _ISICE_TABLE = 15
+
+
+def _glacier_is_cuda(label) -> bool:
+    """Whether an engine's glacier execution label names a CUDA path (0.7.3: any noahmp-glacier label that is not a
+    host or CPU path; until 0.7.3 only the two listed labels were, and a renamed label stopped every run)."""
+    if label in _GLACIER_CUDA_PROVENANCES:
+        return True
+    text = str(label or "").lower()
+    return text.startswith("noahmp-glacier") and not any(word in text for word in ("host", "cpu", "fortran"))
 
 _LIMITATIONS = (
     "fa35 exposes one phase-one pressure family: MPAS supplies moist-hydrostatic "
@@ -226,6 +237,9 @@ _ARWEN_EXPORT_KEYS = {
     "coszr": "diag/radiation_coszen",
 }
 _SOIL_DIAGNOSTIC_FIELDS = frozenset(("smois", "tslb"))
+#: GFS's latent heat of vaporization (physcons con_hvap, J kg-1): the GFS v17 host's latent heat flux is
+#: con_hvap times its surface moisture flux (woof.core.gfs_v17_ocean_coupler uses the same constant).
+_GFS_V17_HVAP = 2.5e6
 _GWDO_SURFACE_FIELDS = ("dusfcg", "dvsfcg")
 _GWDO_LEVEL_FIELDS = (
     "dtaux3d",
@@ -234,6 +248,38 @@ _GWDO_LEVEL_FIELDS = (
     "rvbldiff",
 )
 _GWDO_DIAGNOSTIC_FIELDS = (*_GWDO_SURFACE_FIELDS, *_GWDO_LEVEL_FIELDS)
+
+
+def gfs_v17_history_frame(seam: Any) -> bool:
+    """True when ``seam`` runs the GFS v17 physics group, whose history frames take ``apply_gfs_v17_history_frame``."""
+
+    return bool(getattr(seam, "gfs_physics_group", False))
+
+
+def apply_gfs_v17_history_frame(seam: Any, selected: dict[str, Any], gwdo: dict[str, Any], cp: Any, *,
+                                mpas_gwdo_ran: bool = False) -> bool:
+    """The gfs_v17 history-frame rule, the one place every backend's diagnostic_snapshot takes it from.
+
+    THE BREAKAGE THIS PREVENTS (woof hex 0.7.6 user walk, 60 and 120 km global gfs_v17 from GFS, binary64 and
+    binary32 GFS state alike): the GFS v17 host publishes hfx and lh into the seam but no moisture flux, so every
+    gfs_v17 cuda-history frame wrote qfx = 0 in every cell while lh averaged 80-99 W/m2; and with no MPAS GWDO under
+    gfs_v17 (its drag is the GFS host's own UGWP) the frame wrote dusfcg, dvsfcg, dtaux3d, dtauy3d, rubldiff and
+    rvbldiff as zeros named for a drag the suite does apply.  The rule first sat only in the frozen backend's
+    snapshot, which the column-suite backend (every gfs_v17 row) overrides, so no gfs_v17 frame took it.
+
+    On a gfs_v17 seam the frame's qfx is the host's own relation, lh / con_hvap (kg m-2 s-1), formed from the lh
+    the frame writes, and the six MPAS drag diagnostics are left out.  Only these frame fields change; no model
+    state is read back.  Any other seam is returned untouched.  Returns whether the rule applied.
+    """
+
+    if not gfs_v17_history_frame(seam):
+        return False
+    if "lh" in selected:
+        selected["qfx"] = (selected["lh"] * np.float32(1.0 / _GFS_V17_HVAP)).astype(cp.float32)
+    if not mpas_gwdo_ran:
+        for name in _GWDO_DIAGNOSTIC_FIELDS:
+            gwdo.pop(name, None)
+    return True
 
 _CONSTRUCTOR_ARRAY_FIELDS = (
     "latitude_deg",
@@ -369,7 +415,15 @@ def _cadence_steps(name: str, seconds: float, dt: float) -> int:
     """Mirror frozen Arwen v2's pure-host exact integer cadence refusal."""
 
     ratio = seconds / dt
-    rounded = int(round(ratio))
+    rounded = math.floor(ratio + 0.5)           # WRF's NINT, as the engine's counter: round() takes 2.5 steps to 2
+    if name == "radiation_seconds" and (rounded < 1 or abs(ratio - rounded) > 1.0e-9 * max(ratio, 1.0)):
+        # Radiation an interval dt does not divide runs at WRF's MAX(NINT(interval/dt), 1) steps: the engine's own
+        # counter (woof.core.mpas_column_batch._cadence_steps) does so from gpuwm 3.0.11; before, it refused it
+        # after the card was reserved, so this mirror refused it first.  Surface/PBL and cumulus stay exact.
+        print(f"woof hex: {name}={seconds:g} s is not a whole number of dt={dt:g} s steps; radiation runs every "
+              f"{max(rounded, 1)} step{'' if max(rounded, 1) == 1 else 's'} ({max(rounded, 1) * dt:g} s), WRF's "
+              "MAX(NINT(interval/dt), 1), as the engine's counter does from woof 3.0.11", flush=True)
+        return max(rounded, 1)
     if rounded < 1 or abs(ratio - rounded) > 1.0e-9 * max(ratio, 1.0):
         raise ValueError(
             f"{name}={seconds} s is not a positive integer multiple of "
@@ -909,6 +963,14 @@ def restart_identity_matches(
     return identity == dict(expected)
 
 
+def adapter_contract_of(identity: Mapping[str, Any]) -> str:
+    """The adapter contract digest of this build's contract text with ``identity``'s engine digests in it."""
+
+    return _json_digest({**_ADAPTER_AUTHORITY, "engine_commit": identity.get("arwen_commit"),
+                         "engine_sources": dict(identity.get("arwen_source_manifest") or {}),
+                         "glacier_composed_tu_sha256": identity.get("glacier_composed_tu_sha256")})
+
+
 def _verify_checkout_root(root: Path) -> engine_pin.EngineIdentity:
     """Say which engine ``root`` is: a measured row's, or the tree as found.
 
@@ -1272,6 +1334,12 @@ def _plain_census(raw: Mapping[str, Any]) -> dict[str, Any]:
     return plain
 
 
+def _no_cuda_device(error: BaseException) -> bool:
+    """Whether ``error`` is the CUDA runtime saying this process sees no device (cudaErrorNoDevice)."""
+    text = f"{type(error).__name__}: {error}"
+    return "cudaErrorNoDevice" in text or "no CUDA-capable device" in text
+
+
 class PersistentTwoPhaseCudaPhysicsBackendV841:
     """Transactional frozen-v2 Arwen aggregate implementing the MPAS protocol."""
 
@@ -1321,7 +1389,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         self._arwen_root = root
         from .cuda_arwen_helper_scope_v2 import bind_arwen_helpers_v2
         self._helper_scope = bind_arwen_helpers_v2(root)
-        self._rollback_snapshot = rollback_snapshot
+        from .turbo_controls import no_rollback_enabled as _no_rollback_enabled
+        self._rollback_snapshot = False if _no_rollback_enabled() else rollback_snapshot
         self._seam = self._new_seam()
         self._phase = "boundary"
         self._boundary_snapshot: Mapping[str, Any] | None = None
@@ -1516,29 +1585,55 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
     def noahmp_routing_census(self) -> dict[str, Any]:
         """Independent pre-LSM layout counts, including evolving ice routing.
 
-        Extends the executed-layout fix from ec819d5 to uncoupled sea ice.
         The surface service retains the preceding call through held steps and
-        analysis alarms. Without that service, Noah-MP's byte-checked layout
-        cache is the authority. Neither path reads device arrays.
+        analysis alarms. With woof's prognostic sea ice and no service, the
+        step's converted classification is the authority
+        (woof.hex.engine_ice_crossing); otherwise the init classification is.
+        None of these reads device arrays. Noah-MP's host layout cache
+        (``noahmp_params._surface_layout_cache``) is not read: the engine's
+        device-resident layout, always taken since gpuwm 2.9.14, never builds
+        it, so the branch that read it (ec819d5) never ran on a real forecast.
         """
         service = getattr(self, "_surface_updates", None)
-        driver = getattr(self._seam, "_driver", None)
-        cached = getattr(getattr(driver, "noahmp_params", None), "_surface_layout_cache", None)
+        live = getattr(self, "_engine_ice_census", None)
+        if live is not None and service is None:
+            # woof's prognostic sea ice evolves XICE on this seam; the step's
+            # converted pre-physics classification is the layout Noah-MP must
+            # execute (woof.hex.engine_ice_crossing).
+            expected = dict(live)
+            if expected["glacier"]:
+                expected["glacier_path"] = _GLACIER_CUDA_PROVENANCE
+            return expected
         classification = (dict(self._constructor.expected_surface_classification())
                           if service is None else dict(service.physics_classification or service.classification))
-        expected = (dict(cached[2]["census"]) if cached is not None and service is None else {
+        expected = {
             "land": classification["sflx_land_columns"],
             "water": classification["open_water_columns"],
             "sea_ice": classification["sea_ice_columns"],
             "glacier": classification["glacier_columns"],
-        })
+        }
         if expected["glacier"]:
             expected["glacier_path"] = _GLACIER_CUDA_PROVENANCE
         return expected
 
+    def _engine_ice_step(self, step: int | None = None) -> None:
+        """Convert this step's sea-ice crossings of woof's prognostic ice; record the census Noah-MP must run.
+
+        Installed by the suite backend's seam build when that ice owner is live (woof.hex.engine_ice_crossing);
+        a backend without it keeps the init classification as the authority, exactly as before.
+        """
+        crossings = getattr(self, "_engine_ice", None)
+        if crossings is None:
+            return
+        self._engine_ice_census = crossings.step(self._seam, step=step)
+
     def _validate_noahmp_census(
         self, *, require: bool
     ) -> Mapping[str, Any] | None:
+        if getattr(self._seam, "gfs_physics_group", False):
+            # gfs_v17's GFS physics group runs GFS v17's own Noah-MP (noahmpdrv) inside phase one; the row's
+            # WRF Noah-MP never runs, so there is no WRF routing census to check.
+            return {"gfs_physics_group": "noahmpdrv (GFS v17 Noah-MP) in phase one"}
         raw = getattr(self._seam, "last_noahmp_census", None)
         if raw is None:
             if require:
@@ -1554,7 +1649,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         # 2026-11-10T10:21Z): accepting the 3.0 label here but publishing it raw
         # stopped every ArWen-route forecast at step 1 with "NoahMP
         # census/provenance changed: glacier_path".
-        if normalized.get("glacier_path") in _GLACIER_CUDA_PROVENANCES:
+        if _glacier_is_cuda(normalized.get("glacier_path")):
             normalized["glacier_path"] = _GLACIER_CUDA_PROVENANCE
             # gpuwm 3.0 names its glacier path even when no column is glacier;
             # 2.9.x named it only for glacier columns, and so does every check
@@ -1629,6 +1724,9 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                 "coupling_kernel_sha256": CUDA_PHYSICS_V841_KERNEL_SHA256,
             },
             "constructor": dict(self._constructor.receipt()),
+            # The radiation chunk width this seam runs (woof.hex.radiation_chunk_v841): the
+            # forecast door does not relay the seam's stdout, so the run's own receipt names it.
+            "radiation_chunk": dict(getattr(self, "radiation_chunk_receipt", None) or {}),
             "sea_ice_energy": {"implementation": "MPAS-A v8.4.2 Noah seaice GPU",
                 "enabled": self._seam._driver.noahmp_params is not None,
                 "cadence_seconds": self._seam._driver.bldt_seconds,
@@ -1762,7 +1860,75 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             }
         return {**prior, "phase": "automatic_rollback", "rollback": armed_text}
 
+    def _get_health_ledger(self) -> Any:
+        from .turbo_controls import (
+            defer_health_ledger_enabled,
+            no_rollback_enabled,
+            phase_health_ledger_enabled,
+            set_step_ledger,
+        )
+        if not (defer_health_ledger_enabled() or no_rollback_enabled()):
+            set_step_ledger(None)
+            if not phase_health_ledger_enabled():
+                return None
+            # Phase mode: the ledger is handed to the ArWen phases only (deferring around run_phase1/run_phase2)
+            # and drained before each phase returns; the dycore's own words keep their immediate reads.
+            ledger = getattr(self, "_health_ledger", None)
+            if ledger is None:
+                try:
+                    from woof.core.health_ledger import HealthLedger
+                    ledger = HealthLedger(capacity=128, label="hexcore-arwen-phase")
+                except ImportError:
+                    # A process without cupy has no card and no health word to defer (CPU tests over a
+                    # stand-in seam): the phases read immediately, as without the ledger.
+                    return None
+                except Exception as error:
+                    # The same for a process that has cupy and no CUDA device (CUDA_VISIBLE_DEVICES empty).
+                    # THE BREAKAGE THIS PREVENTS: with cupy installed and no card visible, a rollback or a refusal
+                    # over a stand-in seam stopped on cudaErrorNoDevice from the ledger's allocation instead of
+                    # its own named reason.  Any other failure of the ledger is raised as it is.
+                    if not _no_cuda_device(error):
+                        raise
+                    return None
+                self._health_ledger = ledger
+            return ledger
+        ledger = getattr(self, "_health_ledger", None)
+        if ledger is None:
+            try:
+                from woof.core.health_ledger import HealthLedger
+                ledger = HealthLedger(capacity=128, label="hexcore-arwen")
+            except Exception:
+                ledger = None
+            self._health_ledger = ledger
+        set_step_ledger(ledger)
+        return ledger
+
+    def _poll_or_drain_health_ledger(self, *, drain: bool) -> None:
+        ledger = getattr(self, "_health_ledger", None)
+        if ledger is None:
+            return
+        if drain:
+            ledger.drain()
+        else:
+            ledger.poll()
+
+    def _clear_health_ledger_on_abort(self) -> None:
+        ledger = getattr(self, "_health_ledger", None)
+        if ledger is None:
+            return
+        try:
+            pending = getattr(ledger, "_pending", None)
+            if pending is not None:
+                pending[0].synchronize()
+                ledger._pending = None
+        except Exception:
+            pass
+        self._health_ledger = None
+        from .turbo_controls import set_step_ledger
+        set_step_ledger(None)
+
     def _restore_boundary(self, snapshot: Mapping[str, Any]) -> None:
+        self._clear_health_ledger_on_abort()
         if snapshot is _ROLLBACK_NOT_ARMED:
             # Nothing to restore from.  The seam has run part of the refused
             # step, so it is retired rather than reused: the phase below is
@@ -1909,9 +2075,35 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             )
         )
         self._pending_gwdo_result = None
+        from .turbo_controls import (
+            current_step_context as _cur_step_ctx,
+            defer_health_ledger_enabled as _defer_hl,
+            phase_health_ledger_enabled as _phase_hl,
+            set_step_context as _set_step_ctx,
+        )
+        _ctx_step, _ctx_hist = _cur_step_ctx()
+        _begin_step_num = int(self._seam.step_index) + 1
+        _set_step_ctx(_begin_step_num, is_history=(_ctx_hist if _ctx_step == _begin_step_num else False))
+        _step_ledger = self._get_health_ledger()
+        # Opt-in non-orographic gravity-wave drag (woof.hex.arwen_ngw, config_ngw_scheme); None unless a run asked
+        # for it, and then nothing below differs from a run without it.
+        ngw_drag = getattr(self, "_ngw_drag", None)
+        # Opt-in GFS v17 drag (woof.hex.arwen_gfs_drag, gfs_v17_drag); None unless a run asked for it.
+        gfs_drag = getattr(self, "_gfs_v17_drag", None)
         try:
+            if ngw_drag is not None:
+                ngw_drag.before_phase1(self._seam, start)
+            if gfs_drag is not None:
+                gfs_drag.before_phase1(self._seam, start)
+            if _begin_step_num == 1 and getattr(self._seam, "_gfs_group", False):
+                # gfs_v17's drag coordinate from the vertical grid, not from this start's mean over every column
+                # (woof.hex.gfs_v17_drag_coordinate): registered before the host's kdt-1 phase one reads it.
+                from . import gfs_v17_drag_coordinate
+                gfs_v17_drag_coordinate.register(atmosphere.vertical.rdzw, self._constructor.n_columns)
             if getattr(self, "_surface_updates", None) is not None:
                 self._surface_updates.advance(start, dt)
+            else:
+                self._engine_ice_step(_begin_step_num)
             prepared = prepare_mpas_to_phys_cuda_v841(
                 atmosphere,
                 scalar_names=scalar_names,
@@ -1925,9 +2117,15 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                 dynamics_tendencies, start=start, dt=dt
             )
             try:
+                if _step_ledger is not None and (_defer_hl() or _phase_hl()):
+                    from woof.core.health_ledger import deferring as _hl_deferring
+                    _hl_ctx = _hl_deferring(_step_ledger)
+                else:
+                    from contextlib import nullcontext as _nullctx
+                    _hl_ctx = _nullctx()
                 with self._helper_scope.phase1(
                         n_columns=self._constructor.n_columns,
-                        n_levels=self._constructor.n_levels):
+                        n_levels=self._constructor.n_levels), _hl_ctx:
                     output = self._seam.run_phase1(
                         dt=dt,
                         u=prepared.u_p,
@@ -1949,6 +2147,9 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                         rthdynten=rthdynten,
                         rqvdynten=rqvdynten,
                     )
+                if _step_ledger is not None and _phase_hl() and not _defer_hl():
+                    # Phase mode: every word this phase recorded, read once, before the phase is accepted.
+                    _step_ledger.drain()
             except FloatingPointError as error:
                 # The sealed seam refuses by scheme and by field, but it has
                 # no way to say WHICH column produced it: it is handed the
@@ -1970,6 +2171,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                 wave_rho_air = __import__("cupy").ascontiguousarray(
                     prepared.rho_dry[0] * (np.float32(1) + prepared.species_p["qv"][0]))
             self._les_columns = SimpleNamespace(u_p=prepared.u_p, v_p=prepared.v_p, wave_rho_air=wave_rho_air)
+            self._publish_gfs_v17_surface_pressure(prepared.pres2_hyd_p)
             self._validate_phase1_output(output, time_seconds=start)
             surface_classification = self._validate_surface_classification()
             noahmp_census = self._validate_noahmp_census(require=True)
@@ -2021,10 +2223,23 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                         raw_dv_is_gwdo_output=(dv is gwdo.rvblten),
                     )
                 )
+            dtheta = output.dtheta
+            if ngw_drag is not None:
+                # After the orographic drag, as MPAS adds UGWP's non-stationary rates to the PBL+GWDO tendencies
+                # (mpas_atmphys_driver_gwdo.F:648-683): u, v and dry-theta rates of the same columns.
+                du, dv, dtheta = ngw_drag.apply(
+                    prepared, du=du, dv=dv, dtheta=dtheta, dt=dt, start_seconds=start,
+                    vertical=atmosphere.vertical, lat_cell=self._prep_geometry.lat_cell)
+            if gfs_drag is not None:
+                # GFS v17 calls ugwpv1_gsldrag after satmedmfvdifq (GFS_GWD_generic_post applies it with the
+                # PBL's sums): u, v and the drag's heating as a dry-theta rate, on the step-start columns.
+                du, dv, dtheta = gfs_drag.apply(
+                    prepared, du=du, dv=dv, dtheta=dtheta, dt=dt, start_seconds=start,
+                    vertical=atmosphere.vertical, lat_cell=self._prep_geometry.lat_cell, seam=self._seam)
             raw = CudaRawColumnPhysicsV841(
                 du=du,
                 dv=dv,
-                dtheta=output.dtheta,
+                dtheta=dtheta,
                 dscalars={
                     "qv": output.dqv,
                     "qc": output.dqc,
@@ -2073,6 +2288,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                     "receipt": None if gwdo_receipt is None else dict(gwdo_receipt),
                 },
                 "execution_provenance": execution_provenance.receipt(),
+                **({} if ngw_drag is None else {"ngw": ngw_drag.receipt()}),
+                **({} if gfs_drag is None else {"gfs_v17_drag": gfs_drag.receipt()}),
             }
             return raw
         except Exception:
@@ -2090,6 +2307,10 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         fluxes = self._seam.surface_fluxes_device()
         for target, source in (("ustm", "ust"), ("hfx", "hfx"), ("qfx", "qfx")):
             les.set(target, fluxes[source])
+        if getattr(les, "closure_model", None) == "sms_3dtke":
+            # SMS-3DTKE (woof.hex.sms3dtke_frame) also reads br, rmol and wspd.
+            from woof.hex.sms3dtke_frame import SURFACE_FIELDS
+            les.set_closure_surface(self._seam.surface_fields_device(SURFACE_FIELDS))
         les.counts["arwen_surface_flux_bindings"] += 1
 
     def computes_reflectivity(self) -> bool:
@@ -2215,6 +2436,43 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             result[name] = cp.array(value, copy=True, order="C")
         return result
 
+    def _publish_gfs_v17_surface_pressure(self, pressure_interface: Any) -> None:
+        """Give the seam's ``psfc`` the surface pressure this step's gfs_v17 phase one read, as the WRF surface
+        driver refreshes PSFC from P8W(kts) on every other suite (woof.core.physics, surface call).
+
+        THE BREAKAGE THIS PREVENTS (published woof hex 0.7.0 to 0.7.5): the GFS v17 group never writes the
+        seam's ``psfc`` (the engine publishes t2, q2, u10, v10 and the rest from its pool, but no surface
+        pressure), so every gfs_v17 history frame after the start frame wrote ``psfc`` as the seam's
+        construction value, 100,000 Pa in every cell (120 km, GFS 6 Dec 2026 18Z, hour 1: minimum = maximum =
+        100000.0 while ``surface_pressure`` ran from 51,616 to 104,215 Pa), and the ArWen-route wave forcing
+        read the same constant. Every other suite is untouched: its surface driver writes ``psfc`` itself."""
+        if not getattr(self._seam, "gfs_physics_group", False):
+            return
+        fields = getattr(getattr(self._seam, "_driver", None), "fields", None) or {}
+        target = fields.get("psfc")
+        if target is None:
+            return
+        target[...] = pressure_interface[0].reshape(target.shape).astype(target.dtype, copy=False)
+
+    def _step_coupled_ocean_gfs_v17(self, surface: Mapping[str, Any], dt: float) -> None:
+        """The coupled ocean's window sums for a gfs_v17 step (woof.hex.ocean_coupled.CoupledOcean.step_gfs_v17), once
+        both phases are done (phase one's surface fluxes, phase two's precipitation) and before the step commits.
+        On every other suite the Noah-MP sea-ice hook steps it, as before; with no coupled ocean nothing runs."""
+        service = getattr(self, "_surface_updates", None)
+        ocean = getattr(service, "ocean", None) if service is not None else None
+        if ocean is None or not hasattr(ocean, "step_gfs_v17") or not getattr(self._seam, "gfs_physics_group", False):
+            return
+        import cupy as cp
+        n = self._constructor.n_columns
+        rain = surface.get("rainncv")
+        total = cp.zeros(n, dtype=cp.float64) if rain is None else rain.reshape(-1).astype(cp.float64)
+        gfs_host = getattr(self._seam, "_gfs_host", None)
+        convective = None if gfs_host is None else gfs_host.f.get(
+            "lwe_thickness_of_convective_precipitation_amount_on_dynamics_timestep")
+        if convective is not None:      # metres of water over the step -> kg m-2
+            total = total + cp.maximum(cp.nan_to_num(convective.reshape(-1).astype(cp.float64)), 0.0) * 1000.0
+        ocean.step_gfs_v17(self._seam, float(dt), total)
+
     def finish_step(
         self,
         *,
@@ -2254,15 +2512,36 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             )
             raise
         cp = __import__("cupy")
+        from .turbo_controls import (
+            current_step_context as _cur_step_ctx,
+            defer_health_ledger_enabled as _defer_hl,
+            no_rollback_enabled as _no_rb,
+            phase_health_ledger_enabled as _phase_hl,
+            set_step_context as _set_step_ctx,
+        )
+        _ctx_step, _ctx_hist = _cur_step_ctx()
+        _fin_step_num = int(self._seam.step_index)
+        _set_step_ctx(
+            _fin_step_num,
+            is_history=(bool(refl_10cm_due) or (_ctx_hist if _ctx_step == _fin_step_num else False)),
+        )
+        self._last_step_refl_10cm_due = bool(refl_10cm_due)
+        _step_ledger = self._get_health_ledger()
+        _skip_rb = _no_rb()
         # WSM6 receives zero-copy scalar aliases.  This device backup is the
         # transaction guard that restores the unpublished MPAS candidate if
         # adaptation/diagnostic validation fails after the in-place call.
-        scalar_backup = cp.array(atmosphere.state.scalars, copy=True, order="C")
+        scalar_backup = None if _skip_rb else cp.array(atmosphere.state.scalars, copy=True, order="C")
         self._pending_lagged_diabatic_theta = None
         try:
             # SG2: native mpas_atmphys_interface.F:909 saves theta_m -- the
             # value the preparation divides into th_p -- before the call.
-            theta_m_before = cp.array(atmosphere.saved.theta_m, copy=True, order="C")
+            # atmosphere.saved.theta_m is unmodified across phase-two prep/microphysics.
+            theta_m_before = (
+                atmosphere.saved.theta_m
+                if _skip_rb
+                else cp.array(atmosphere.saved.theta_m, copy=True, order="C")
+            )
             prepared = prepare_mpas_to_phys_cuda_v841(
                 atmosphere,
                 scalar_names=scalar_names,
@@ -2305,7 +2584,15 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             if getattr(self._seam, "phase2_takes_winds", False):
                 phase2_kwargs["u"] = prepared.u_p
                 phase2_kwargs["v"] = prepared.v_p
-            receipt = self._seam.run_phase2(**phase2_kwargs)
+            if _step_ledger is not None and (_defer_hl() or _phase_hl()):
+                from woof.core.health_ledger import deferring as _hl_deferring
+                with _hl_deferring(_step_ledger):
+                    receipt = self._seam.run_phase2(**phase2_kwargs)
+                if not _defer_hl():
+                    # Phase mode: one read of this phase's words, inside the phase-two transaction.
+                    _step_ledger.drain()
+            else:
+                receipt = self._seam.run_phase2(**phase2_kwargs)
             if float(self._seam.elapsed_seconds) != endpoint:
                 raise ValueError("WOOF-ArWen phase two did not advance to the MPAS endpoint")
             staged_refl = None
@@ -2358,6 +2645,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                 n_vert_levels=self._constructor.n_levels,
                 n_cells=self._constructor.n_columns,
             )
+            self._step_coupled_ocean_gfs_v17(surface, dt)
             # Include endpoint analyses in committed history, while record I/O
             # and conversion can still roll back with the unfinished step.
             if getattr(self, "_surface_updates", None) is not None:
@@ -2404,8 +2692,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                 },
                 "copies": {
                     **prior.get("copies", {}),
-                    "candidate_scalar_transaction_backup_d2d_bytes": int(
-                        scalar_backup.nbytes
+                    "candidate_scalar_transaction_backup_d2d_bytes": (
+                        0 if scalar_backup is None else int(scalar_backup.nbytes)
                     ),
                     "effective_radius_snapshot_d2d_bytes": int(
                         sum(value.nbytes for value in radii.values())
@@ -2434,7 +2722,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             self._pending_lagged_diabatic_theta = None
             scalar_restore_error = None
             try:
-                atmosphere.state.scalars[...] = scalar_backup
+                if scalar_backup is not None:
+                    atmosphere.state.scalars[...] = scalar_backup
             except Exception as error:
                 scalar_restore_error = error
             prior = self._last_receipt
@@ -2463,7 +2752,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         self._pending_lagged_diabatic_theta = None
         if self._phase == "finished":
             try:
-                self._candidate_scalar_target[...] = self._candidate_scalar_backup
+                if self._candidate_scalar_backup is not None:
+                    self._candidate_scalar_target[...] = self._candidate_scalar_backup
             except Exception as error:
                 scalar_restore_error = error
         prior = self._last_receipt
@@ -2488,7 +2778,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             raise RuntimeError("commit_step requires a finished-unpublished transaction")
         if (
             self._candidate_scalar_target is None
-            or self._candidate_scalar_backup is None
+            or (getattr(self, "_rollback_snapshot", True) and self._candidate_scalar_backup is None)
         ):
             snapshot = self._boundary_snapshot
             self._restore_boundary(snapshot)
@@ -2512,6 +2802,10 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             self._surface_updates.commit()
         if getattr(self, "wave_binding", None) is not None:
             self.wave_binding.after_arwen_step(self)
+        _drain_now = bool(getattr(self, "_last_step_refl_10cm_due", False))
+        from .turbo_controls import current_step_context as _cur_step_ctx
+        _drain_now = _drain_now or bool(_cur_step_ctx()[1])
+        self._poll_or_drain_health_ledger(drain=_drain_now)
         prior = self._last_receipt
         self._phase = "boundary"
         self._boundary_snapshot = None
@@ -2564,12 +2858,58 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             )
         return self._committed_refl10cm
 
+    def _surface_service_history(self, surface: dict[str, Any], cp: Any) -> None:
+        """The surface service's history fields (SST, skin SST, deep soil, waves, ocean), added to ``surface``.
+
+        Shared by the frozen and the suite backends' snapshots, so a surface service (a surface series, or
+        ``--ocean-mode prognostic`` or ``pwp``) writes the same history on either route.
+        """
+        if getattr(self, "_surface_updates", None) is not None:
+            surface.update({name: self._surface_updates.owned[name].copy()
+                            for name in ("sst", "sstsk")})
+            surface["tmn"] = cp.array(self._seam._driver.fields["tmn"].reshape(-1), copy=True)
+            ocean = getattr(self._surface_updates, "ocean", None)
+            waves = getattr(self._surface_updates, "waves", None)
+            if waves is not None:
+                surface.update(waves.history())
+                # The enclosing snapshot reads step_receipt after this history
+                # export. Refresh its cached wave counters here so the final
+                # interval is represented without a new step synchronization.
+                self._last_receipt = {
+                    **self._last_receipt,
+                    "surface_update": self._surface_updates.receipt(),
+                }
+            if ocean is not None and hasattr(ocean, "history"):
+                surface.update(ocean.history())
+            elif ocean is not None:
+                surface.update({"ocean_"+key: ocean.array(key).copy() for key in
+                    ("depth", "volume", "area", "ice_temp", "snow_water", "melt", "basal",
+                     "net_flux", "energy", "entrainment", "residual", "initial_sst", "initial_ice")})
+                if "ocean_pwp_diagnostics" in self._surface_updates.owned:
+                    surface["ocean_pwp_mixing_failures"] = ocean.array("pwp_diagnostics")[:,2].copy()
+                    import os
+                    if os.environ.get('WOOF_TC_OCEAN_DIAGNOSTICS') == '1':
+                        from .ocean_tc import history_fields
+                        surface.update(history_fields(ocean))
+                    columns = ocean.array("pwp_columns")
+                    surface["ocean_pwp_active"] = ocean.array("pwp_diagnostics")[:,3].copy()
+                    surface["ocean_temperature"] = cp.ascontiguousarray(columns[:,0,:].T)
+                    surface["ocean_salinity"] = cp.ascontiguousarray(columns[:,1,:].T)
+                    bottoms = (cp.arange(columns.shape[2], dtype=cp.float32)+1)*ocean.options["pwp"]["layer_m"]
+                    surface["ocean_layer_bottom"] = cp.broadcast_to(bottoms[:,None], (columns.shape[2], columns.shape[0])).copy()
+
     def history_diagnostic_snapshot(self):
         """Resident history fields; caller queues their copies before the next step.
 
         The frame hashes these fields after its transfer event, so this path
         omits duplicate per-field host hashes and the host/device round trip.
         """
+        from .store_history import arwen_requested_fields
+        requested = [name for name in arwen_requested_fields() if name.startswith("cldfrac")]
+        if requested:
+            raise ValueError(f"--history-field {', '.join(requested)}: this physics row runs the frozen engine lane, "
+                             "which exports no cloud fraction; the column-suite rows (--physics-suite, e.g. "
+                             "tempo_edmf) write it")
         return self.diagnostic_snapshot(selective=True, resident=True)
 
     def diagnostic_snapshot(self, *, selective=False, resident=False) -> CudaArwenDiagnosticSnapshotV841:
@@ -2579,6 +2919,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             raise RuntimeError(
                 "diagnostic_snapshot is legal only at a committed boundary"
             )
+        self._poll_or_drain_health_ledger(drain=True)
         self._private_binding_guard()
         names = (*_REQUIRED_ARWEN_EXPORT_FIELDS, *_OPTIONAL_ARWEN_EXPORT_FIELDS)
         exported, export_inventory = diagnostic_export(self._seam, names, selective=selective, resident=resident)
@@ -2690,6 +3031,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                     copy=True,
                     order="C",
                 )
+        apply_gfs_v17_history_frame(self._seam, selected, gwdo, cp,
+                                    mpas_gwdo_ran=self._last_gwdo_result is not None)
 
         surface = {
             name: selected[name]
@@ -2697,37 +3040,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             if name in selected and name not in _SOIL_DIAGNOSTIC_FIELDS
         }
         surface.update(history_cumulus_rain_rate(self, self._seam, precipitation["rainc"], cp))
-        if getattr(self, "_surface_updates", None) is not None:
-            surface.update({name: self._surface_updates.owned[name].copy()
-                            for name in ("sst", "sstsk")})
-            surface["tmn"] = cp.array(self._seam._driver.fields["tmn"].reshape(-1), copy=True)
-            ocean = getattr(self._surface_updates, "ocean", None)
-            waves = getattr(self._surface_updates, "waves", None)
-            if waves is not None:
-                surface.update(waves.history())
-                # The enclosing snapshot reads step_receipt after this history
-                # export. Refresh its cached wave counters here so the final
-                # interval is represented without a new step synchronization.
-                self._last_receipt = {
-                    **self._last_receipt,
-                    "surface_update": self._surface_updates.receipt(),
-                }
-            if ocean is not None:
-                surface.update({"ocean_"+key: ocean.array(key).copy() for key in
-                    ("depth", "volume", "area", "ice_temp", "snow_water", "melt", "basal",
-                     "net_flux", "energy", "entrainment", "residual", "initial_sst", "initial_ice")})
-                if "ocean_pwp_diagnostics" in self._surface_updates.owned:
-                    surface["ocean_pwp_mixing_failures"] = ocean.array("pwp_diagnostics")[:,2].copy()
-                    import os
-                    if os.environ.get('WOOF_TC_OCEAN_DIAGNOSTICS') == '1':
-                        from .ocean_tc import history_fields
-                        surface.update(history_fields(ocean))
-                    columns = ocean.array("pwp_columns")
-                    surface["ocean_pwp_active"] = ocean.array("pwp_diagnostics")[:,3].copy()
-                    surface["ocean_temperature"] = cp.ascontiguousarray(columns[:,0,:].T)
-                    surface["ocean_salinity"] = cp.ascontiguousarray(columns[:,1,:].T)
-                    bottoms = (cp.arange(columns.shape[2], dtype=cp.float32)+1)*ocean.options["pwp"]["layer_m"]
-                    surface["ocean_layer_bottom"] = cp.broadcast_to(bottoms[:,None], (columns.shape[2], columns.shape[0])).copy()
+        self._surface_service_history(surface, cp)
         soil = {
             name: selected[name]
             for name in names
@@ -2806,12 +3119,29 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             ),
         }
 
+    def gfs_v17_interface_pressure(self, atmosphere: Any, scalar_names: Sequence[str]) -> Any:
+        """The interface pressure (levels + 1, local columns) the seam's gfs_v17 host reads at the coming step's
+        phase one, prepared from ``atmosphere`` exactly as ``begin_step`` prepares it; None when the seam runs no
+        gfs_v17 group. Nothing it prepares is kept. Same-host ranks gather it before step 1
+        (``samehost_forecast_v841._gfs_v17_whole_mesh``)."""
+        if not getattr(self._seam, "_gfs_group", False):
+            return None
+        if self._phase != "boundary":
+            raise RuntimeError("the gfs_v17 interface pressure is read at a clean step boundary only")
+        prepared = prepare_mpas_to_phys_cuda_v841(
+            atmosphere, scalar_names=scalar_names, geometry=self._prep_geometry,
+            kernel_cache=self._kernel_cache, post_rk_wsm6=False)
+        return prepared.pres2_hyd_p
+
     def restart_state(self) -> Mapping[str, Any]:
         if self._phase != "boundary":
             raise RuntimeError("restart_state is legal only at a step boundary")
+        self._poll_or_drain_health_ledger(drain=True)
         carry = self._lagged_diabatic_theta
         return {
             "schema": CUDA_ARWEN_PHYSICS_V841_SCHEMA,
+            "numerics": hex_numerics.mode(),
+            **({"other_builds": other_build.history()} if other_build.history() else {}),
             **({"surface_updates": self._surface_updates.state()}
                if getattr(self, "_surface_updates", None) is not None else {}),
             **({"waves": self.wave_binding.service.snapshot()}
@@ -2839,7 +3169,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         # "lagged_heating" key and resumes with no carry for its first step
         # (recorded as restored_from_restart False); one that has it must
         # carry a plane of this backend's shape.
-        if not isinstance(payload, Mapping) or set(payload) - {"lagged_heating", "surface_updates", "waves"} != expected_keys:
+        if not isinstance(payload, Mapping) or set(payload) - {"lagged_heating", "surface_updates", "waves", "numerics", "other_builds"} != expected_keys:
             raise ValueError(
                 "backend restart payload must contain "
                 "schema/identity/seam/adapter (and optionally lagged_heating) exactly"
@@ -2861,9 +3191,14 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         if payload["schema"] not in (
             CUDA_ARWEN_PHYSICS_V841_SCHEMA, WOOF_1_0_0_CONTRACT_IDS["schema"]
         ):
+            if str(payload["schema"]).startswith("mpas-port.cuda-suite-physics"):
+                raise ValueError(other_build.other_backend(payload["identity"], run_is_suite=False))
             raise ValueError("backend restart schema mismatch")
         if not restart_identity_matches(payload["schema"], payload["identity"], expected):
-            raise ValueError("backend restart identity mismatch")
+            other_build.admit(payload["identity"], expected, contract=adapter_contract_of,
+                              physics_mode=getattr(self._constructor, "physics_mode", "exact"))
+            other_build.check_numerics(payload.get("numerics"), hex_numerics.mode())
+        other_build.remember(payload.get("other_builds"))
         adapter = payload["adapter"]
         if not isinstance(adapter, Mapping) or set(adapter) != {
             "gwdo_calls",
@@ -2932,6 +3267,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
 
 
 __all__ = [
+    "apply_gfs_v17_history_frame",
+    "gfs_v17_history_frame",
     "ARWEN_BUILD_COMMIT",
     "ARWEN_GLACIER_COMPOSED_TU_SHA256",
     "ARWEN_SOURCE_MANIFEST",

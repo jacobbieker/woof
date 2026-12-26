@@ -104,6 +104,24 @@ def _component_route_receipt(route):
     return json.loads(json.dumps(route, default=scalar))
 
 
+def _member_card_free_bytes(card):
+    """The free bytes a member's legacy RRTMG call can widen into: the card's.
+
+    Each live member is charged its whole one-member envelope
+    (``pack_members``), and a member's legacy RRTMG call takes two or four
+    waves where the card has the room (``rrtmg_legacy.legacy_wide_chunk_width``)
+    and its pool keeps the blocks.  Priced at one wave, the HRRR suite at
+    316 x 306 x 49 read 15.85 GiB a member on a 96 GB card where one member
+    alone held 19.2-22.4 GiB (gpuwm 2.9.13, RTX PRO 6000, 26 Nov 2026), so five
+    were packed where four fit.  Priced at the card's free bytes, a member is
+    charged the width it can take; ``None`` (no reading) keeps one wave.
+    """
+    free = getattr(card, "available_bytes", None)
+    if isinstance(free, bool) or not isinstance(free, int) or free <= 0:
+        return None
+    return int(free)
+
+
 def _prepared_component_route_plan(member_inputs, *, card, collector, array_module,
                                    device_profile=None, stochastic_provider=None):
     """Price a genuine parent/nest component wave before any runner starts."""
@@ -129,7 +147,8 @@ def _prepared_component_route_plan(member_inputs, *, card, collector, array_modu
             for member, prepared in member_inputs.items():
                 estimate = estimate_experiment(prepared.experiment,
                     forcing_interval_seconds=prepared.boundary_interval_seconds,
-                    profile=device_profile, vram_gib=int(total) / (1024 ** 3))
+                    profile=device_profile, vram_gib=int(total) / (1024 ** 3),
+                    card_free_bytes=_member_card_free_bytes(card))
                 estimates.append((estimate, prepared.experiment))
                 forecast_bytes[member] = ordinary_memory_model_from_estimate(estimate,
                     inventory_id="original-forecast-before-component-runners").required_bytes(1)
@@ -159,6 +178,79 @@ def _prepared_component_route_plan(member_inputs, *, card, collector, array_modu
     return (decision, None) if decision.eligible else (None, decision.ordinary_reason)
 
 
+def products_experimental(render_products=None):
+    """True when the products carry the ``experimental`` keyword (``--products all,experimental``).
+
+    The one switch for 3.0.15's experimental maps: the renderer's experimental rows (rustwx-products
+    plot_design::EXPERIMENTAL_ROWS) and the ensemble's winter types (batch_products.EXPERIMENTAL_THRESHOLDS).
+    """
+    from woof.rustwx import EXPERIMENTAL_KEYWORD, product_spec_terms
+    if isinstance(render_products, (list, tuple)):
+        render_products = ",".join(str(value) for value in render_products)
+    return any(term.strip().casefold() == EXPERIMENTAL_KEYWORD
+               for term in product_spec_terms(str(render_products or "")))
+
+
+#: The host switch for the ensemble percentile maps, beside the `percentile` products keyword: on, 1 or true (any
+#: case) turns them on at every level of batch_products.PERCENTILE_LEVELS; a comma list of some of those levels (for
+#: example 10,50,90) turns them on at those levels only; anything else, or unset, leaves them off. A host that sets it
+#: never touches a single-run product list, so no renderer build that lacks the keyword can be handed it.
+PERCENTILES_ENV = "WOOF_ENSEMBLE_PERCENTILES"
+
+
+def percentile_levels():
+    """The percentile levels the host switch asks for (:data:`PERCENTILES_ENV`): every level of
+    batch_products.PERCENTILE_LEVELS for on, 1 or true; the listed ones, in the table's order, for a comma list of
+    table levels (``10,50,90``); None when it is unset, off, or names a level the table does not have (no partial
+    reading of a mistyped list)."""
+    import os
+    from woof.ensemble.batch_products import PERCENTILE_LEVELS
+    value = os.environ.get(PERCENTILES_ENV, "").strip().casefold()
+    if value in ("on", "1", "true"):
+        return tuple(PERCENTILE_LEVELS)
+    try:
+        asked = {float(term) for term in value.split(",") if term.strip()}
+    except ValueError:
+        return None
+    if not asked or not asked <= set(PERCENTILE_LEVELS):
+        return None
+    return tuple(level for level in PERCENTILE_LEVELS if level in asked)
+
+
+def products_percentile(render_products=None):
+    """True when the ensemble percentile maps are asked for: the products carry the ``percentile`` keyword
+    (``--products all,percentile``) or WOOF_ENSEMBLE_PERCENTILES is on; False when no ensemble map is drawn
+    (:func:`ensemble_maps_off`).
+
+    Experimental, opt-in: the ensemble percentile maps (batch_products.PERCENTILE_LEVELS: the 10th, 25th, 50th, 75th
+    and 90th percentiles across members of the rain windows, the rain total, 10 m wind and gust). The single run draws
+    nothing for it (rustwx.single_run_products takes it out of the single-run renderer's list).
+    """
+    import os
+    from woof.rustwx import PERCENTILE_KEYWORD, product_spec_terms
+    if isinstance(render_products, (list, tuple)):
+        render_products = ",".join(str(value) for value in render_products)
+    if ensemble_maps_off(render_products):
+        return False
+    if percentile_levels() is not None:
+        return True
+    return any(term.strip().casefold() == PERCENTILE_KEYWORD
+               for term in product_spec_terms(str(render_products or "")))
+
+
+def ensemble_maps_off(render_products=None):
+    """True when this process draws none of its own ensemble maps.
+
+    Two switches say it, and both reach the collector as no map kinds (render_products empty): the door's
+    `--products none` (door.production_run_scope) and WOOF_ENSEMBLE_MAPS=none (a roster's processes).  With a
+    member pool the collector then settles each hour without a product worker
+    (HeadlineDiagnosticCollector._schedule_product); without one it still writes the aggregate frame.
+    """
+    import os
+    return any(str(value or "").strip().lower() == "none"
+               for value in (render_products, os.environ.get("WOOF_ENSEMBLE_MAPS")))
+
+
 class PreparedEnsembleSession:
     """The worker and source-provider interface, independent of a CLI route.
 
@@ -180,8 +272,10 @@ class PreparedEnsembleSession:
                  cards=None, device_scope=None, renderer=None, member_roster=None,
                  stochastic_provider=None, array_module=None,
                  card_bootstrap_factory=None, source_execution=None,
-                 identical_members=None, restart_roster=None):
+                 identical_members=None, restart_roster=None, render_products=None):
         self.request = EnsembleRequest.from_mapping(request)
+        #: The door's --products (`none` draws no ensemble map either: ensemble_maps_off).
+        self.render_products = render_products
         if identical_members is not None and (
                 not isinstance(identical_members, str) or not identical_members.strip()):
             raise ValueError("identical_members states, in words, why this engine gate "
@@ -341,6 +435,10 @@ class PreparedEnsembleSession:
         from woof.ensemble.wrfsolar_eps_members import bind_member_inputs
         member_inputs_by_id = {member: bind_member_inputs(prepared, self.member_order.index(member))
                                for member, prepared in member_inputs_by_id.items()}
+        if self.restart_roster is None:
+            from woof.prepared_single_domain_forecast import refuse_start_without_ring_numbers
+            for prepared in member_inputs_by_id.values():
+                refuse_start_without_ring_numbers(prepared)
         # Native selectors belong to each original member configuration. An
         # automatic owner preserves off variants while owning active variants.
         if self.stochastic_provider is None and any(
@@ -360,6 +458,9 @@ class PreparedEnsembleSession:
             for member, prepared in member_inputs_by_id.items()
             if id(prepared) in self._stochastic_authorities})
         self._remember_member_land_layouts(member_inputs_by_id)
+        branch = self._branch = None
+        if self.request.branch_at_hours is not None:
+            branch = self._branch = self._branch_plan(exp, member_inputs_by_id, out)
         from woof.ensemble.calibration_admission import random_warnings
         warnings = random_warnings(perturbation=self.request.perturbation,
                                    stochastic=self.request.stochastic)
@@ -378,6 +479,18 @@ class PreparedEnsembleSession:
         resumed, resume_rows = None, {}
         if runner_options.get("restart") is not None:
             raise ValueError("an ensemble needs --restart-roster, because one checkpoint cannot identify every member")
+        adaptive = None
+        if self.request.adaptive is not None:
+            # Opt-in only: woof.ensemble.adaptive. Without the table nothing
+            # below changes its plan, packing or products.
+            if self.restart_roster is not None:
+                raise ValueError("[ensemble.adaptive] runs cannot continue from a restart roster: "
+                                 "the roster names the planned members, not the ones the rule kept")
+            if self.source_execution is not None or self.native_executor is not None:
+                raise ValueError("[ensemble.adaptive] needs ordinary member waves; posted source "
+                                 "executions and native member packs run every member together")
+            from woof.ensemble.adaptive import AdaptiveMembers
+            adaptive = AdaptiveMembers(self.request)
         if checkpoint_members:
             from woof.ensemble import restart_roster
             identities = restart_roster.identity_record(self.request, self.member_order,
@@ -437,6 +550,20 @@ class PreparedEnsembleSession:
                 member_order=self.member_order,
                 member_metadata=metadata,
                 retain_member_diagnostics=self.request.retain_member_diagnostics,
+                **({"member_pool": Path(out) / "member-pool"} if getattr(self.request, "member_pool", False) else {}),
+                # WOOF_ENSEMBLE_MAPS=none: the run's member pool and columns are kept (without a pool, its reductions
+                # and products too), its own
+                # ensemble maps are not drawn. THE BREAKAGE THIS PREVENTS (the eight-card cycle, 11 Dec 2026): each
+                # two-member process of a storm-scale roster drew its own 389 ensemble map families every hour
+                # (142,102 pictures nobody reads; the pooled collector draws the ensemble's maps from every member),
+                # holding the box's CPUs at a load of 130 to 150 while the members stepped.
+                # The door's --products none says the same (ensemble_maps_off); with a member pool each hour is then
+                # settled without a product worker (HeadlineDiagnosticCollector._schedule_product). THE BREAKAGE THIS
+                # PREVENTS (12 Dec 2026): `woof run --member-pool --products none` drew 500 or more maps of its one
+                # member every hour.
+                **({"render_products": ()} if ensemble_maps_off(getattr(self, "render_products", None)) else {}),
+                **({"experimental": True} if products_experimental(getattr(self, "render_products", None)) else {}),
+                **({"percentile": True} if products_percentile(getattr(self, "render_products", None)) else {}),
                 columns_end_time=exp.start_time + timedelta(seconds=float(exp.run_seconds)),
                 **({"resume": True} if resumed is not None else {}))
         if self.request.cyclone_products and 'common_grid' in self.request.cyclone_products:
@@ -466,6 +593,9 @@ class PreparedEnsembleSession:
         variants = tuple(prepared for _, prepared in variant_members)
         nextgen = [settings is not None and settings.get("enabled") is True
                    for settings in hydro_settings.values()]
+        if branch is not None and any(nextgen):
+            raise ValueError("[ensemble] branch_at_hours does not cover NextGen hydro in this version: "
+                             "its reach output before h would hold the control only")
         if any(nextgen) or self.request.hydro is not None:
             if not all(nextgen):
                 raise ValueError("NextGen ensemble products require hydro enabled for every member")
@@ -473,6 +603,10 @@ class PreparedEnsembleSession:
             if not isinstance(self.collector, NextGenCollector):
                 self.collector = NextGenCollector(self.collector, self.member_order,
                     options=self.request.hydro, array_module=self.array_module)
+        if adaptive is not None and (any(nextgen) or not callable(
+                getattr(self.collector, "adopt_member_prefix", None))):
+            raise ValueError("[ensemble.adaptive] needs the ensemble diagnostic collector, which can "
+                             "publish the completed prefix of the roster (NextGen products cannot)")
         if resumed is not None:
             restore = getattr(self.collector, "restore_resume", None)
             if not callable(restore):
@@ -538,7 +672,8 @@ class PreparedEnsembleSession:
                                 with member_settings_scope(prepared, inherited_settings=hydro_settings[member]):
                                     estimates.append((estimate_experiment(prepared.experiment,
                                         forcing_interval_seconds=prepared.boundary_interval_seconds,
-                                        profile=profile, vram_gib=card.total_bytes / (1024 ** 3)), prepared.experiment))
+                                        profile=profile, vram_gib=card.total_bytes / (1024 ** 3),
+                                        card_free_bytes=_member_card_free_bytes(card)), prepared.experiment))
                         estimate, forecast_exp = estimates[0]
                         priced, external, margin = ordinary_ensemble_memory_model(estimate, forecast_exp, self.collector,
                             inventory_id=f"ordinary-ensemble-device-{card.device_id}",
@@ -642,8 +777,12 @@ class PreparedEnsembleSession:
                     cp.cuda.get_current_stream().synchronize()
                     cp.get_default_memory_pool().free_all_blocks()
         from woof.ensemble.packing_policy import ordinary_member_policy
-        ordinary_cap, cap_policy = ordinary_member_policy(self.request, concurrent=concurrent_ordinary)
-        packing = pack_members(self.request.members, tuple(cards), model, batched=native,
+        from woof.backend import active as _active_backend
+        from woof.ensemble.packing_policy import member_columns
+        ordinary_cap, cap_policy = ordinary_member_policy(self.request, concurrent=concurrent_ordinary,
+            columns=member_columns(prepared.experiment for prepared in member_inputs_by_id.values()),
+            backend=_active_backend())
+        packing_options = dict(batched=native,
             concurrent_ordinary=concurrent_ordinary,
             max_ordinary_members_per_device=ordinary_cap,
             reason=("qualified native member executor" if native else
@@ -652,6 +791,12 @@ class PreparedEnsembleSession:
                     "simulated radar retains original member volume writers and live native consumers"
                     if has_radar else
                     "ordinary runner preserves this configuration and each member clock"))
+        adaptive_checkpoints = None
+        if adaptive is None:
+            packing = pack_members(self.request.members, tuple(cards), model, **packing_options)
+        else:
+            from woof.ensemble.packing import pack_member_waves
+            packing, adaptive_checkpoints = pack_member_waves(adaptive.sizes, tuple(cards), model, **packing_options)
         component_plans, component_rows = {}, []
         component_candidate = (not checkpoint_members and self.request.members > 1 and self.native_executor is None and
             original_source and not has_radar and ordinary_cuda_available and concurrent_ordinary)
@@ -730,6 +875,10 @@ class PreparedEnsembleSession:
                 manifest["time_step_policy"] = "original per-member adaptive clocks; native components join only ready compatible groups"
         if warnings:
             manifest["warnings"] = warnings
+        if adaptive is not None:
+            manifest["adaptive_members"] = adaptive.receipt()
+        if branch is not None:
+            manifest["ensemble_branch"] = branch.receipt()
         if self._initial_receipts or self.request.perturbation is not None and is_initial_perturbation(self.request.perturbation):
             manifest["initial_perturbations"] = []
         provenance_directories = set()
@@ -847,7 +996,8 @@ class PreparedEnsembleSession:
         if (not any(nextgen) and not checkpoint_members and not has_radar and self.source_execution is None and self.native_executor is None and hasattr(inputs, "execution_plan")
                 and self.cards is None and self.memory_model is None
                 and not component_plans
-                and not (original_reasons and ordinary_cuda_available)):
+                and not (original_reasons and ordinary_cuda_available)
+                and adaptive is None):
             from woof.ensemble.prepared_execution import make_automatic_prepared_executor
             automatic = make_automatic_prepared_executor(admitted_runner, request=resolved_request,
                 collector=self.collector, output_directory=out, member_roster=self.member_roster,
@@ -1018,7 +1168,7 @@ class PreparedEnsembleSession:
                         # collector lock and stop every other member's frame
                         # submissions for the whole backlog. A finished
                         # member must not fail the run on this
-                        # (run_4a75cc2fe19d92f7, 6 h HRRR WoFS with a 1 km
+                        # (the recorded run, 6 h HRRR WoFS with a 1 km
                         # nest, 2026-10-28).
                         reason = "product drain exceeded bounded checkpoint hold"
                         manifest.setdefault("ensemble_checkpoint_deferrals", []).append(
@@ -1033,6 +1183,23 @@ class PreparedEnsembleSession:
             return record
 
         def execute_admitted(batch):
+            # Whatever ends the control's admitted work (an error before its
+            # runner, or a return on any path) releases the branches waiting
+            # on its checkpoint at h; control_finished is a no-op once kept.
+            control_member = batch.member_indices[0]
+            control = (branch is not None and batch.execution_mode != "member_batched"
+                       and branch.controls(control_member))
+            try:
+                result = execute_admitted_member(batch)
+            except BaseException as error:
+                if control:
+                    branch.member_finished(control_member, error)
+                raise
+            if control:
+                branch.member_finished(control_member)
+            return result
+
+        def execute_admitted_member(batch):
             member_inputs = capture = member_out = overlay = None
             with scope(batch.device_id):
                 if batch.execution_mode == "member_batched":
@@ -1051,7 +1218,9 @@ class PreparedEnsembleSession:
                         return resume["result"]
                     member_inputs = member_inputs_by_id[member]
                     member_inputs, overlay = ordinary_inputs(member_inputs, batch, member=member)
-                    initialize = self._initialization_callback(member)
+                    # A branched ensemble's control runs unperturbed and its
+                    # members are perturbed once at h, after restore, never at t0.
+                    initialize = None if branch is not None else self._initialization_callback(member)
                     if any(nextgen):
                         previous_initialize = initialize
                         def initialize(**kwargs):
@@ -1073,7 +1242,10 @@ class PreparedEnsembleSession:
                         initialize_callback=initialize,
                         resuming=self.restart_roster is not None,
                         restart_pending=resume.get("status") == "pending",
-                        provenance=(self.request.provenance[member] if self.request.provenance else None))
+                        provenance=(self.request.provenance[member] if self.request.provenance else None),
+                        restored_callback=(None if branch is None or not branch.is_branched(member) else
+                            self._branch_callback(branch, member)),
+                        branch_run=branch is not None)
                     options = dict(runner_options)
                     options["first_products"] = None
                     member_progress = progress_adapter.callback_for_member(member)
@@ -1081,11 +1253,17 @@ class PreparedEnsembleSession:
                         from woof.ensemble.restart_roster import CheckpointProgress
                         member_progress = CheckpointProgress(member_progress, collector=self.collector,
                             root=out, manifest_lock=manifest_lock)
+                    if branch is not None:
+                        member_progress = branch.progress_for(member, member_progress)
                     options[progress_key] = member_progress
                     member_out = out / "members" / f"member-{member:04d}"
                     if resume.get("status") == "checkpoint":
                         from woof.ensemble.restart_roster import resolve_file
                         options["restart"] = resolve_file(out, resume["checkpoint"])
+                    if branch is not None and branch.is_branched(member):
+                        # Waits for the control's checkpoint at h; a failed or
+                        # stopped run releases the wait with its own error.
+                        options["restart"] = branch.wait_for_parent(member, run_control)
                     if first_result is not None and member == first_result.first_member_id:
                         result = first_result.report
                     else:
@@ -1098,7 +1276,11 @@ class PreparedEnsembleSession:
                                 member_out, member=member, card=batch.device_id):
                             if self.source_execution is None:
                                 with member_settings_scope(member_inputs, inherited_settings=hydro_settings[member]):
-                                    result = runner(member_inputs, output_directory=member_out, **options)
+                                    if branch is None:
+                                        result = runner(member_inputs, output_directory=member_out, **options)
+                                    else:
+                                        result = self._run_branch_member(branch, member, runner,
+                                            member_inputs, member_out, options)
                             else:
                                 def forecast(actual_inputs):
                                     nonlocal overlay
@@ -1169,12 +1351,40 @@ class PreparedEnsembleSession:
                 manifest["packing"] = first_result.report["admission"]["packing"]
                 results = ()
                 completed_records = first_result.report["member_results"]
+            elif adaptive is not None:
+                from woof.ensemble.execution import execute_adaptive_waves
+
+                def adaptive_check(members_done):
+                    stop = adaptive.check(self.collector, self.member_order, members_done)
+                    row = adaptive.checks[-1]
+                    import sys
+                    if row["rule_holds"] is None:
+                        said = f"{row['decision']}: {row['reason']}"
+                    else:
+                        said = (f"rule {'holds' if row['rule_holds'] else 'does not hold'} ({row['decision']}): " +
+                                "; ".join(f"{c['criterion']} {c['field']} = {c['value']} (<= {c['tolerance']})"
+                                          for c in row["criteria"]))
+                    print(f"ensemble adaptive: {members_done} of {self.request.members} members, {said}",
+                          file=sys.stderr, flush=True)
+                    with manifest_lock:
+                        manifest["adaptive_members"] = adaptive.receipt(self.member_order)
+                        _atomic_json(out / "ensemble-run.json", manifest)
+                    return stop
+                results, members_done = execute_adaptive_waves(packing, execute,
+                    checkpoints=adaptive_checkpoints, check=adaptive_check, control=run_control)
+                if members_done < self.request.members:
+                    self.collector.adopt_member_prefix(self.member_order[:members_done])
+                manifest["adaptive_members"] = adaptive.receipt(self.member_order)
+                completed_records = [{"packing": batch.receipt(), "result": result}
+                                     for batch, result in results]
             else:
                 results = execute_member_packing(packing, execute, control=run_control)
                 completed_records = [{"packing": batch.receipt(), "result": result}
                                      for batch, result in results]
             publish_member_provenance()
             products_started = time.monotonic()
+            if branch is not None:
+                branch.suppress_control_only_frames(self.collector)
             products = self.collector.finish_run()
             self.collector.require_complete()
             if self.source_execution is not None:
@@ -1195,6 +1405,8 @@ class PreparedEnsembleSession:
             manifest["surface_perturbations"] = [self._surface_receipts[member]
                 for member in self.member_order if member in self._surface_receipts]
             manifest["surface_realization_inventory"] = surface_inventory()
+            if branch is not None:
+                manifest["ensemble_branch"] = branch.receipt()
             if any(nextgen):
                 manifest["nextgen"] = self.collector.nextgen_points.receipt()
                 manifest["nextgen"]["resident_inventory"] = self.collector.resident_inventory.receipt()
@@ -1210,6 +1422,13 @@ class PreparedEnsembleSession:
                 products["cyclone"] = render_roster(out, self.request.trajectories,
                     self.request.cyclone_products, member_order=self.member_order,
                     history_ledger=self.collector.history_ledger)
+            if self.request.calibration is not None:
+                # Opt-in only: woof.ensemble.calibration reads the finished raw
+                # products and writes calibrated companions beside them.
+                from woof.ensemble.calibration import calibrate_run
+                manifest["ensemble_calibration"] = calibrate_run(out, products, self.request.calibration,
+                    grid_spacing_m={f"d{domain.grid_id:02d}": getattr(domain.run, "dx", None)
+                                    for domain in getattr(exp, "domains", ())})
             manifest["timing_seconds"] = self._timing_seconds(started_monotonic, products_started)
             _atomic_json(out / "ensemble-run.json", manifest)
             self.last_manifest = manifest
@@ -1255,6 +1474,9 @@ class PreparedEnsembleSession:
                 manifest["initial_perturbations"] = [self._initial_receipts[member]
                     for member in self.member_order if member in self._initial_receipts]
             manifest["surface_realization_inventory"] = surface_inventory()
+            if branch is not None:
+                branch.control_finished(error)
+                manifest["ensemble_branch"] = branch.receipt()
             _atomic_json(out / "ensemble-run.json", manifest)
             if checkpoint_members:
                 from woof.ensemble.restart_roster import seal
@@ -1276,6 +1498,46 @@ class PreparedEnsembleSession:
                         _atomic_json(out / "ensemble-run.json", manifest)
                         error.add_note(note)
             raise
+
+    def _branch_plan(self, exp, member_inputs_by_id, out):
+        """Admit [ensemble] branch_at_hours for this session, or refuse it by name."""
+        if self.restart_roster is not None:
+            raise ValueError("[ensemble] branch_at_hours cannot resume from a restart roster in this "
+                             "version; rerun the branched ensemble from its start")
+        if (self.native_executor is not None or self.source_execution is not None
+                or self.member_roster is not None or self.stochastic_provider is not None):
+            raise ValueError("[ensemble] branch_at_hours runs ordinary members restored from one control; "
+                             "this session binds a native executor, a source owner, a member roster or "
+                             "stochastic physics")
+        roots = {str(getattr(prepared, "prepared_root", id(prepared)))
+                 for prepared in member_inputs_by_id.values()}
+        if len(roots) > 1:
+            raise ValueError("[ensemble] branch_at_hours needs one shared prepared source: the members "
+                             "continue on the control's boundary trajectory after h")
+        from woof.ensemble.branching import BranchPlan, BranchTree
+        if self.request.branch_fanout is not None and len(self.request.branch_fanout) > 1:
+            return BranchTree(self.request, exp, member_order=self.member_order, root=out)
+        return BranchPlan(self.request, exp, member_order=self.member_order, root=out)
+
+    def _branch_callback(self, branch, member):
+        from woof.ensemble.member_variants import member_surface_options
+        seed = self._member_seed(member)
+        def record(row):
+            self._surface_receipts[member] = row
+        return branch.restored_callback(member, perturbation=member_surface_options(self.request, member),
+            seed=seed, record=record, array_module=self.array_module)
+
+    @staticmethod
+    def _run_branch_member(branch, member, runner, member_inputs, member_out, options):
+        """The control releases the branches; a branch proves its perturbation landed."""
+        try:
+            result = runner(member_inputs, output_directory=member_out, **options)
+        except BaseException as error:
+            branch.member_finished(member, error)
+            raise
+        branch.member_finished(member)
+        branch.require_applied(member)
+        return result
 
     def _timing_seconds(self, started, products_started):
         """Where this run's wall went, as stage_timing.timing_coverage reads it.

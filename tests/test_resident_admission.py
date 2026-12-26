@@ -334,6 +334,10 @@ def test_the_prepared_single_domain_door_refuses_a_resident_reload_first(
     Priced at the retained interval count the cache carries, state and
     physics together.  Red on the head: the restore is reached.
     """
+    # The door refusing is the question here; a card this close to fitting
+    # would take the Smagorinsky ladder instead (test_the_next_forecast...).
+    from woof.core import preflight
+    monkeypatch.setattr(preflight, "fit_resident_smag_rung", lambda *a: None)
     exp = _cyclone("off")
     need = _envelope(exp, forcing_intervals=24)
     _stand_in_card(monkeypatch, need - 1)
@@ -384,6 +388,26 @@ def test_the_prepared_tree_door_refuses_a_resident_tree_first(
     assert refused.value.need_bytes == need
 
 
+def test_the_next_forecast_starts_again_at_the_full_smagorinsky_rung():
+    """A rung pinned for one forecast does not narrow the next one."""
+    from woof.core import streaming
+    from woof.core.smag_rows import smag_rung
+
+    full = smag_rung()
+    exp = _cyclone("off")
+    need = _envelope(exp)
+
+    def admit(vram):
+        return streaming.admit_resident_road(
+            exp, None, machine=SimpleNamespace(vram_bytes=vram,
+                                               device_profile=None))
+
+    assert "smag_rows_per_launch" in admit(need - 1)
+    assert smag_rung() != full
+    assert "smag_rows_per_launch" not in admit(need)
+    assert smag_rung() == full
+
+
 def test_the_run_door_admits_state_and_physics_before_the_fetch(
         tmp_path, monkeypatch):
     """``woof run`` with no ``[tiles]``: the forecast is priced first.
@@ -396,6 +420,10 @@ def test_the_run_door_admits_state_and_physics_before_the_fetch(
     from woof import runtime
     import woof.ingest.preflight as ingest_preflight
 
+    # The door refusing is the question here; a card this close to fitting
+    # would take the Smagorinsky ladder instead (test_the_next_forecast...).
+    from woof.core import preflight
+    monkeypatch.setattr(preflight, "fit_resident_smag_rung", lambda *a: None)
     exp = _cyclone("off")
     need = _envelope(exp)
     card = _stand_in_card(monkeypatch, need - 1)
@@ -484,7 +512,9 @@ def test_a_pinned_tiling_that_cannot_fit_is_refused_naming_one_that_does():
     text = str(refused.value)
     assert "[tiles] pins a 896x992 tiling" in text
     assert "928x1024x55 compute windows" in text
-    assert "declared [tiles] vram_budget_bytes of 24.00 GiB" in text
+    assert "effective budget of 24.00 GiB" in text
+    assert f"[tiles] vram_budget_bytes = {24 * GIB}" in text
+    assert "card free 24.00 GiB" in text
     assert "CUDA out-of-memory" in text
     assert "The largest tile that fits with 2 buffer(s) is" in text
     assert refused.value.resource == "vram"
@@ -759,6 +789,10 @@ def test_the_override_lets_every_resident_door_reach_its_constructor(
         _Sentinel, _drive_the_runner_to_its_decision)
 
     _override(monkeypatch)
+    # The override is the question here; a card one byte short would take the
+    # Smagorinsky ladder instead (test_the_next_forecast...).
+    from woof.core import preflight
+    monkeypatch.setattr(preflight, "fit_resident_smag_rung", lambda *a: None)
 
     exp = _cyclone("off")
     _stand_in_card(monkeypatch, _envelope(exp, forcing_intervals=24) - 1)
@@ -831,11 +865,16 @@ def test_an_envelope_refusal_names_the_override_and_says_expected(
     assert "--no-memory-gate" in text and MEMORY_GATE_OVERRIDE_ENV in text
 
 
-def test_the_override_skips_a_pinned_tiling_price_too(monkeypatch):
-    """The pinned budget keeps the planner's headroom back: skippable."""
-    cfg, pinned, decision = _pinned_reference()
+def test_the_override_skips_only_an_undeclared_pinned_price(monkeypatch):
+    """The override can spend card headroom within the user's limit."""
     machine = ap.Machine(24 * GIB, 256 * GIB)
     _override(monkeypatch)
+    cfg, pinned, decision = _pinned_reference()
+    with pytest.raises(ap.CannotPlan) as refused:
+        st.admit_pinned_road(cfg, pinned, decision, machine=machine)
+    assert refused.value.detail["budget_bytes"] == 24 * GIB
+    assert "--no-memory-gate" not in str(refused.value)
+    cfg, pinned, decision = _pinned_reference(vram_budget_bytes=None)
     admitted = st.admit_pinned_road(cfg, pinned, decision, machine=machine)
     assert admitted["overridden"] is True
     assert admitted["need_bytes"] > admitted["budget_bytes"]
@@ -877,7 +916,7 @@ def test_the_tree_door_prices_the_tables_the_run_holds(tmp_path, monkeypatch):
     # instead of refusing when only the card refused it resident
     # (tests/test_external_door_streams.py); keep the refusal here so the
     # priced envelope is read off it.
-    monkeypatch.setattr(tree, "_external_door_streams", lambda *a: None)
+    monkeypatch.setattr(tree, "_external_door_streams", lambda *a, **kw: None)
     with pytest.raises(MemoryError, match=REFUSAL) as refused:
         tree.run_prepared_tree(inputs, output_directory=tmp_path,
                                io_mode="none", initialization=initialization)
@@ -1011,7 +1050,7 @@ def test_the_wrf_input_doors_reach_their_admission_on_their_own_bundles(
             monkeypatch, tmp_path / f"{index}", exp, door, boundaries)
         # One byte short is priced by the refusal; X12's streamed fallback
         # for these doors is tests/test_external_door_streams.py.
-        monkeypatch.setattr(tree, "_external_door_streams", lambda *a: None)
+        monkeypatch.setattr(tree, "_external_door_streams", lambda *a, **kw: None)
         outdir = tmp_path / f"{index}" / "out"
         outdir.mkdir()
         if free < held:
@@ -1102,6 +1141,10 @@ def test_the_prepared_doors_price_the_masses_a_mapped_cache_carries(
     """
     from woof.boundary_fields import source_boundary_species
 
+    # The door refusing is the question here; a card this close to fitting
+    # would take the Smagorinsky ladder instead (test_the_next_forecast...).
+    from woof.core import preflight
+    monkeypatch.setattr(preflight, "fit_resident_smag_rung", lambda *a: None)
     assert source_boundary_species("mapped") == ()
     exp = _cyclone("off")
     need = _envelope(exp, forcing_intervals=24, boundary_species=MASSES)
@@ -1143,6 +1186,10 @@ def test_a_cache_sealed_with_water_vapour_edges_is_priced_on_them(
     """
     from woof.boundary_fields import source_boundary_species
 
+    # The door refusing is the question here; a card this close to fitting
+    # would take the Smagorinsky ladder instead (test_the_next_forecast...).
+    from woof.core import preflight
+    monkeypatch.setattr(preflight, "fit_resident_smag_rung", lambda *a: None)
     assert source_boundary_species("hrrr")
     exp = _cyclone("off")
     vapour = _envelope(exp, forcing_intervals=24)

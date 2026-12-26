@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from conftest import requires_gpu
+from conftest import requires_gpu, requires_netcdf_bridge
 
 pytestmark = [pytest.mark.gpu, requires_gpu]
 
@@ -113,6 +113,7 @@ def _atmospheric_models():
     return result
 
 
+@requires_netcdf_bridge
 def test_route_worker_concurrent_stock_dycore_mynn_ruc_rte_matches_standalone_members():
     import cupy as cp
     from woof.core.model import execute_experiment

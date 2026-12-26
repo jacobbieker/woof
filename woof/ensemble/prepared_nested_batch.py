@@ -579,6 +579,13 @@ class ResidentNestedEdgeFactory:
             parent.synchronize_from_originals()
             child.synchronize_from_originals()
             edge.force(parent_clocks=[node.parent.clock for node in nodes], child_clocks=[node.clock for node in nodes])
+            if edge._wrf_exact:
+                # Exact mode's FORCE couples and uncouples both domains in
+                # place ((x*m)*(1/m), nest_round_trip); the members' own
+                # states take those words, as the standalone FORCE leaves them.
+                round_tripped = tuple(_STATE_NAMES.get(name, name) for name in self.fields[gid] if name != "mu")
+                child.copy_mutations_to_originals(round_tripped)
+                parent.copy_mutations_to_originals(round_tripped)
         elif kind == "feedback_commit":
             if edge.feedback:
                 for node in nodes:
@@ -591,9 +598,15 @@ class ResidentNestedEdgeFactory:
                 edge.feedback_prepare(parent_clocks=[node.parent.clock for node in nodes], child_clocks=[node.clock for node in nodes])
                 edge.feedback_commit()
                 parent.copy_mutations_to_originals(tuple(_STATE_NAMES.get(name, name) for name in self.fields[gid]))
+                # The rest of the original commit (trajectories, scheme surfaces,
+                # exact mode's base state, Registry surface and physics rows) runs
+                # on each member's own state in the replay
+                # (NestCoupler.feedback_commit_beside_packed_edge).
         elif kind == "feedback_finalize":
             edge.feedback_finalize()
-            if edge.feedback:
+            # Exact mode re-diagnoses nothing after feedback; the bank's p/al/alt
+            # would overwrite the members' own base-state refresh.
+            if edge.feedback and not edge._wrf_exact:
                 parent.copy_mutations_to_originals(("p", "al", "alt"))
         else:
             raise ValueError("resident edge factory received a non-edge operation")
@@ -957,6 +970,9 @@ def _replay_edge_metadata(node, edge, kind, slot):
             if candidate is not node or kind != "feedback_commit":
                 raise ValueError("packed feedback metadata replay differs from the original child")
             if original.feedback:
+                # The packed edge wrote the prognostics; the original coupler
+                # writes every other feedback row on this member.
+                original.feedback_commit_beside_packed_edge(node, start=start)
                 original.feedback_count += 1
                 original.last_feedback_ticks = int(node.clock.ticks)
 

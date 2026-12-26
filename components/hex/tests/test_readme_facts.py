@@ -17,6 +17,7 @@ from woof.hex import assets
 
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
+HRRRV5 = ROOT / "docs/differentiable/hrrrv5-reference.md"
 FRONT = ROOT.parent / "README.md"
 # (Recast WOOF) these facts are gpuwm-hex's own PyPI page and declaration; woof.hex ships inside recast-woof,
 # whose README and pyproject say its own release and engine, so this tree carries no components/hex/pyproject.toml
@@ -41,8 +42,8 @@ def test_the_long_description_names_this_version_and_engine_range():
     assert f"(`{ENGINE}`)" in text
 
 
-def test_the_long_description_names_every_pinned_pack_and_release():
-    text = " ".join(README.read_text(encoding="utf-8").split())
+def test_the_kernel_reference_names_every_pinned_pack_and_release():
+    text = " ".join((ROOT / "docs/kernel-packs.md").read_text(encoding="utf-8").split())
     section = text[text.index("### Kernel packs"):text.index("### The import namespace")]
     for version, tag, _ in _packs():
         assert ".".join(map(str, version)) in section, version
@@ -61,14 +62,14 @@ def test_the_long_description_has_no_relative_links():
     assert pinned == {("recastsystems", f"v{VERSION}")}, pinned
 
 
-def test_the_cu13_extra_cannot_resolve_an_nvrtc_without_a_pack():
-    """A pack is bound to its NVRTC library bytes, so the ceiling is the newest pack's exact version: a
-    ``<13.(N+1)`` cap would let a later 13.N patch release resolve and miss the pack (0.4.12's 13.5.37)."""
+def test_the_cu13_extra_sets_no_nvrtc_ceiling_of_its_own():
+    """0.7.3: no hex-side NVRTC ceiling (it was the newest pack's exact version).  An NVRTC newer than every pack
+    compiles its kernels on first use, a slower first run, not a failure; the engine's own extra, pulled with the
+    same name, still bounds the pair's CUDA stack."""
     extra = DECLARATION["project"]["optional-dependencies"]["gpu-cu13"]
-    caps = [re.search(r"<=(13\.\d+\.\d+)", r) for r in extra if r.startswith("nvidia-cuda-nvrtc")]
-    assert caps and caps[0], f"gpu-cu13 must cap NVRTC at the newest pinned CUDA 13 pack: {extra}"
-    newest = max((row for version, _, row in _packs() if version[0] == 13), key=lambda row: tuple(row["compiler"]["nvrtc"]))
-    assert newest["compiler"]["nvrtc_package"] == f"nvidia-cuda-nvrtc=={caps[0].group(1)}", (newest["compiler"], extra)
+    nvrtc = [r for r in extra if r.startswith("nvidia-cuda-nvrtc")]
+    assert nvrtc and "<" not in nvrtc[0], extra
+    assert "recast-woof[gpu-cu13]" in extra
 
 
 def test_each_gpu_extra_pulls_the_engine_extra_of_the_same_name():
@@ -85,15 +86,15 @@ def test_the_repository_front_page_states_this_version():
     if not FRONT.is_file():
         pytest.skip("the repository front page is not part of an installed or sdist tree")
     text = FRONT.read_text(encoding="utf-8")
-    assert f"woof hex {VERSION} ports the whole model" in text
-    assert f"## What {VERSION} claims" in text
+    assert f"woof hex {VERSION} requires woof" in text
+    assert f"**New in {VERSION}:**" in text and "tree/docs/gfs-v17.md" in text
     assert f"(`{ENGINE}`)" in text
     assert not re.search(r"woof hex 0\.\d+\.\d+ ports", text.replace(f"woof hex {VERSION} ports", ""))
 
 
 @pytest.mark.parametrize("page", ["README.md", "docs/global-door.md", "docs/manual/10-whats-new-0.4.md"])
 def test_no_page_offers_the_retired_spectral_package(page):
-    assert "woof global" not in (ROOT / page).read_text(encoding="utf-8")
+    assert "gpuwm-global" not in (ROOT / page).read_text(encoding="utf-8")
 
 
 def _figures(text):
@@ -112,7 +113,7 @@ def test_the_fast_against_exact_figures_are_the_ones_the_command_prints():
 
     from woof.hex import ad_doors
 
-    text = README.read_text(encoding="utf-8")
+    text = HRRRV5.read_text(encoding="utf-8")
     row_name = re.search(r"woof hex sensitivity --row (\S+) --steps (\d+) ", text)
     assert row_name, "the README's 3 km example command"
     row = ad_doors.load_table()["rows"][row_name.group(1)]
@@ -138,7 +139,7 @@ def test_the_pages_name_every_test_direction_adjoint_test_runs():
     directions = (ad_doors.load_table()["doors"]["adjoint-test"].get("directions") or {}).get("order")
     if not directions:
         pytest.skip("the table of this tree names no test directions: its adjoint-test runs the bump alone")
-    for page in (README, ROOT / "docs" / "differentiable" / "README.md"):
+    for page in (HRRRV5, ROOT / "docs" / "differentiable" / "README.md"):
         text = page.read_text(encoding="utf-8")
         missing = [name for name in directions if f"`{name}`" not in text]
         assert not missing, (page.name, missing)
@@ -185,3 +186,59 @@ def test_the_source_package_carries_the_changelog_this_file_reads():
     manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8").splitlines()
     assert "include CHANGELOG.md" in manifest
     assert (ROOT / "CHANGELOG.md").is_file()
+
+
+def _as_front_page(text):
+    """The long description with its pinned links written relative to the repository root, as the front page has them."""
+    text = re.sub(r"https://github\.com/recastsystems/gpuwm-hex/blob/v[^/]+/tree/", "tree/", text)
+    return re.sub(r"https://raw\.githubusercontent\.com/recastsystems/gpuwm-hex/v[^/]+/tree/", "tree/", text)
+
+
+def test_the_repository_front_page_is_the_long_description():
+    """THE BREAKAGE (0.7.6 walk, 2026-12-08): two commits edited only tree/README.md, so the GitHub front page lacked
+    the REFS start, the regional ensemble, the exact-mode fix, the 24 GB forward-speed route and the coupled-ocean
+    guide that the PyPI page carried.  The front page is the long description with relative links."""
+    if not FRONT.is_file():
+        pytest.skip("the repository front page is not part of an installed or sdist tree")
+    assert FRONT.read_text(encoding="utf-8") == _as_front_page(README.read_text(encoding="utf-8"))
+
+
+def test_zoom_roster_documents_donor_and_selector_requirements():
+    guide = (ROOT / "docs/zoom-roster.md").read_text(encoding="utf-8")
+    assert "REFS cannot supply a global donor" in guide
+    assert "woof 3.0.14" in guide and "woof.ensemble.roster.select_members" in guide
+    assert "--from-last-hour" in guide
+
+
+def test_release_distinguishes_inside_and_outside_and_water_cells():
+    entry = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("\n## 0.7.7\n", 1)[1].split("\n## ", 1)[0]
+    assert "hrrr-gefs --outside-member" in entry
+    assert "refs-gefs --member" in entry
+    assert "without an inside member" in entry
+    for page in (README, FRONT):
+        if page.is_file() and "New in 0.7.7:" in page.read_text(encoding="utf-8"):
+            line = next(x for x in page.read_text(encoding="utf-8").splitlines() if "New in 0.7.7:" in x)
+            assert "inland open water" in line and "ocean" in line
+            assert "anywhere" not in line
+
+
+def test_public_option_index_matches_parser():
+    import argparse
+    from woof.hex.cli import build_parser
+
+    def entries(parser, prefix):
+        flags = sorted(flag for a in parser._actions for flag in a.option_strings if flag not in ("-h", "--help"))
+        if flags:
+            yield prefix, flags
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for key, child in sorted(action.choices.items()):
+                    yield from entries(child, f"{prefix} {key}")
+
+    index = ROOT / "docs/cli-options.md"
+    assert index.is_file()
+    actual = {}
+    for block in index.read_text(encoding="utf-8").split("\n## ")[1:]:
+        name, flags = block.strip().split("\n", 1)
+        actual[name.strip("`")] = re.findall(r"`(-[^ `]+)`", flags)
+    assert actual == dict(entries(build_parser(), "woof hex"))

@@ -103,6 +103,13 @@ def _cause(stderr: str) -> str:
     return named[-1] if named else rows[-1] if rows else ""
 
 
+class RendererUnavailable(FileNotFoundError):
+    """No sounding renderer on this install: not built, not staged, and not fetched on demand.
+
+    A ``FileNotFoundError``, as before, so every caller that caught that still does. The live column store tells it
+    apart from a write that failed (:mod:`woof.live_columns`): with no renderer there is no store to complete."""
+
+
 def binary() -> Path:
     found = find_binary()
     if found is None:
@@ -113,7 +120,7 @@ def binary() -> Path:
         from woof.bridges import (RUSTWX_CRATE_RELATIVE, artifact_remedy, executable_name,
                                    on_demand_failure, rustwx_build_hint)
         failure = on_demand_failure("rw_soundings")
-        raise FileNotFoundError(
+        raise RendererUnavailable(
             "the sounding renderer (rw_soundings) is not built or not found"
             + (f"; {failure}" if failure else "") + ".\n"
             + artifact_remedy(env_var=ENV, filename=executable_name("rw_soundings"),
@@ -151,6 +158,10 @@ def inventory(run: Path, *, domain=None) -> list[dict]:
     files = [run] if run.is_file() else sorted(run.rglob("wrfout*"))
     files = [p for p in files if p.is_file() and (p.name.startswith("wrfout") and
              p.suffix not in {".json", ".partial", ".tmp", ".lock"} or p.suffix in (".rws", ".wcol"))]
+    if run.is_dir():
+        # A resumed run writes the frames after its checkpoint again in its own segment folder.
+        from woof.stage_reuse import drop_superseded_frames
+        files = drop_superseded_frames(run, files)
     if not files and run.is_dir():
         files = sorted(run.rglob("*.rws"))
     if not files and run.is_dir():
@@ -262,14 +273,15 @@ def write_columns(run, out, *, domain=None, threads=None, tile=16, every_minutes
                     **({"domain": str(as_domain)} if as_domain is not None else {})} for row in sources]
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    from woof.io.netcdf_serialization import run_process   # a product thread's, beside history writes
     request = {"sources": sources, "out": str(out.resolve()), "tile": tile, "exact": bool(exact),
                **({"threads": threads} if threads else {})}
     with tempfile.TemporaryDirectory(prefix="gpuwm-columns-") as temporary:
         path = Path(temporary) / "request.json"
         path.write_text(json.dumps(request), encoding="utf-8")
         try:
-            result = subprocess.run([str(exe), "--columns", str(path)], capture_output=True, text=True,
-                                    timeout=timeout)
+            result = run_process([str(exe), "--columns", str(path)], capture_output=True, text=True,
+                                 timeout=timeout)
         except subprocess.TimeoutExpired:  # subprocess.run has killed and reaped the writer
             raise RuntimeError(f"column store not written: rw_soundings --columns did not finish in {timeout:g} s; "
                                "it was stopped") from None

@@ -64,6 +64,7 @@ from pathlib import Path
 
 import numpy as np
 
+from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 
 from .tend_v842 import COMPILE_OPTIONS, _precision_of, launch_options
@@ -128,8 +129,29 @@ def _refuse(knob: str, value, reason: str, declaration: str) -> None:
     raise ConfigurationRefusal(knob=knob, value=value, reason=reason, declaration=declaration)
 
 
+#: CVMix options v8.4.2 only initialises (mpas_ocn_vmix_cvmix.F:958-970 hold "put tidal mixing /
+#: double diffusion here" placeholders): on, they change nothing. Exact mode keeps that word for
+#: word; correct mode (the default) refuses them by name (decision D10 of the MPAS-Ocean plan).
+NO_OP_OPTIONS = {
+    "config_use_cvmix_tidal_mixing": "CVMix tidal mixing",
+    "config_use_cvmix_double_diffusion": "CVMix double diffusion",
+}
+
+
+def check_no_op_options(configs: dict) -> None:
+    """Correct mode refuses an option v8.4.2 accepts and ignores; exact mode keeps the no-op."""
+    for knob, what in NO_OP_OPTIONS.items():
+        if configs.get(knob, False) and quirk_corrections.all_on(configs):
+            _refuse(knob, True,
+                    f"{what} is only initialised in MPAS-Ocean v8.4.2 (mpas_ocn_vmix_cvmix.F holds a placeholder), "
+                    "so turning it on changes nothing; the run would silently lack the mixing it asked for. "
+                    "Exact mode (config_physics_mode = 'exact') keeps the upstream no-op",
+                    f"{knob} = .false., or config_physics_mode = 'exact'")
+
+
 def check_config(configs: dict, precision: str | None = None) -> None:
     """Refuse, by name, the CVMix options this port does not carry (``config_use_cvmix`` on)."""
+    check_no_op_options(configs)
     if configs.get("config_use_cvmix_kpp", False) and not configs.get("config_use_cvmix", False):
         _refuse("config_use_cvmix_kpp", True,
                 "config_use_cvmix_kpp is on with config_use_cvmix off: MPAS-Ocean v8.4.2 silently ignores the KPP "
@@ -143,6 +165,11 @@ def check_config(configs: dict, precision: str | None = None) -> None:
                 "CVMix at RKIND 4: mpas_ocn_vmix_cvmix.F does not compile in MPAS's single-precision build "
                 "(CVMix is real(8) throughout), so there is no v8.4.2 behaviour to hold it to",
                 "config_use_cvmix = .false. at RKIND 4, or run RKIND 8 (float64 arrays)")
+    for knob, default in (("config_cvmix_prandtl_number", 1.0), ("config_cvmix_kpp_stop_OBL_search", 100.0)):
+        if float(configs.get(knob, default)) != default:
+            _refuse(knob, configs[knob],
+                    f"the port's CVMix takes the Registry default ({default}) and does not read this option",
+                    f"{knob} = {default}")
     if configs.get("config_use_cvmix_shear", False):
         scheme = configs.get("config_cvmix_shear_mixing_scheme", "PP")
         if scheme not in SHEAR_SCHEMES:
@@ -188,8 +215,8 @@ def check_config(configs: dict, precision: str | None = None) -> None:
                 "0 < config_cvmix_kpp_surface_layer_extent <= 1")
 
 
-def _parameters(configs: dict):
-    import cupy as cp
+def parameter_words(configs: dict) -> tuple[np.ndarray, np.ndarray]:
+    """The kernels' ``rp`` and ``ip`` words (cvmix_v842.cu's enums, up to RP_N and IP_N)."""
     c = configs.get
     rp = np.array([
         c("config_cvmix_kpp_surface_layer_extent", 0.1), c("config_cvmix_kpp_criticalBulkRichardsonNumber", 0.25),
@@ -207,7 +234,7 @@ def _parameters(configs: dict):
         int(bool(c("config_cvmix_kpp_MonObOBL", False))),
         int(c("config_cvmix_kpp_matching", "SimpleShapes") == "MatchBoth"), shear,
         int(bool(c("config_use_cvmix_convection", False))), int(c("config_cvmix_num_ri_smooth_loops", 2))], np.int32)
-    return cp.asarray(rp), cp.asarray(ip)
+    return rp, ip
 
 
 def coefs_build(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, configs: dict) -> None:
@@ -236,7 +263,7 @@ def coefs_build(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, co
             visc, i32(cells[2]), i32(nl + 1), np.float64(configs.get("config_cvmix_background_viscosity", 1.0e-4))))
         vmix_v842._launch(precision, "ocn_vmix_add_const_v842", n, (
             diff, i32(cells[2]), i32(nl + 1), np.float64(configs.get("config_cvmix_background_diffusion", 1.0e-5))))
-    rp, ip = _parameters(configs)
+    rp, ip = (cp.asarray(words) for words in parameter_words(configs))
     work = cp.zeros(max(cells[2], 1) * _work_arrays() * (nl + 2), dtype=np.float64)
     bld = d["boundaryLayerDepth"]
     if configs.get("config_use_cvmix_kpp", False):

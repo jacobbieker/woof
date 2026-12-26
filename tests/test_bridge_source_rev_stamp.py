@@ -303,6 +303,10 @@ _STAMP_SOURCES = {
     # 3.0 TC fold: the storm-merge, vitals, RMW-score, frames and MET-TC
     # verification bridges each stamp their entry point.
     "tc_frames_io": ("src/lib.rs", 'env!("GPUWM_BRIDGE_SOURCE_REV")'),
+    # 3.0.14: the opt-in NCEP suite programs stamp their entry points.
+    "rw_rrfs_upp": "crates/rw-grib2export/src/bin/rw_rrfs_upp.rs",
+    "rw_ncep_products": "crates/rw-ncep-products/src/main.rs",
+    "rw_href": "crates/rw-href/src/main.rs",
     "rw_storm_merge": ("src/main.rs", 'env!("GPUWM_BRIDGE_SOURCE_REV")'),
     "rw_tc_vitals": ("src/main.rs", 'env!("GPUWM_BRIDGE_SOURCE_REV")'),
     "rw_tc_rmw_score": ("src/rmw_score.rs", 'env!("GPUWM_BRIDGE_SOURCE_REV")'),
@@ -339,6 +343,8 @@ _STAMP_SOURCES = {
     # The ensemble reducer the AQ line bundled: same crate, same build.rs
     # stamp; its entry point black_boxes SOURCE_REV_STAMP in main.
     "rw_ensbatch": "crates/rw-wrfbatch/src/bin/ensbatch.rs",
+    # The NBM snow-to-liquid ratio step (3.0.14 site rows): same crate, same build.rs stamp.
+    "rw_nbm_slr": ("crates/rw-wrfbatch/src/bin/nbm_slr.rs", 'env!("GPUWM_BRIDGE_SOURCE_REV")'),
     # Fixed-ladder probability maps (WOOF severe ML); same crate, same build.rs stamp.
     "rw_probgrid": "crates/rw-wrfbatch/src/bin/probgrid.rs",
     "rw_verify": "crates/rw-wrfbatch/src/bin/verify.rs",

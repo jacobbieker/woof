@@ -9,7 +9,10 @@ inside, in the runtime.
 :func:`load_column_model` picks the runner: ``backend = "auto"`` follows
 woof's own backend (``torch`` under CUDA, ``mlx`` under the MLX facade,
 ``numpy`` on a host-only run); a backend the artefact's format cannot run
-on is refused by name rather than converted.
+on is refused by name rather than converted.  ``backend = "cupy"`` runs an
+``mlp-npz`` artefact as CuPy GEMMs on woof's own device arrays, for a CUDA
+interpreter without torch; ``auto`` takes it under CUDA for an ``mlp-npz``
+artefact when torch is not installed, so the model stays on the card.
 
 PyTorch is an optional extra (``recast-woof[nn-torch]``), never a base
 dependency.  Its version floor is the Earth2 door's pinned torch
@@ -32,7 +35,7 @@ import numpy as np
 from woof.nn import bridge
 from woof.nn.manifest import ColumnModelManifest, ManifestError, load_manifest, mlp_layers
 
-BACKENDS = ("auto", "torch", "mlx", "numpy")
+BACKENDS = ("auto", "torch", "mlx", "numpy", "cupy")
 
 
 class ModelUnavailable(RuntimeError):
@@ -101,6 +104,73 @@ class NumpyColumnModel:
                 h = self._act(h)
         y = (h * self._out[1] + self._out[0]).astype(np.float32, copy=False)
         return bridge.array_module(x).asarray(y) if device else y
+
+
+class CupyColumnModel:
+    """CuPy runner (``mlp-npz`` only): the MLP as GEMMs on woof's CUDA
+    arrays, float32, no extra dependency.  A NumPy input is copied to the
+    device and its result back; a CuPy input stays on the device.  ``device``
+    is ``None`` (the current CUDA device), ``"cuda"`` or ``"cuda:N"``."""
+
+    def __init__(self, manifest: ColumnModelManifest, *, device: str | None = None):
+        if manifest.format != "mlp-npz":
+            raise ModelUnavailable(f"the cupy runner reads mlp-npz artefacts, not {manifest.format}")
+        self._ordinal = _cuda_ordinal(device)
+        try:
+            import cupy
+        except ImportError:
+            raise ModelUnavailable("CuPy is not installed in this interpreter") from None
+        self.manifest = manifest
+        self.backend = "cupy"
+        self._cp = cupy
+        with self._on_device():
+            self._load(manifest)
+
+    def _on_device(self):
+        import contextlib
+        return contextlib.nullcontext() if self._ordinal is None else self._cp.cuda.Device(self._ordinal)
+
+    def _load(self, manifest: ColumnModelManifest) -> None:
+        cupy = self._cp
+        self._layers = [(cupy.asarray(w), cupy.asarray(b)[:, None]) for w, b in mlp_layers(manifest)]
+        name = manifest.architecture["activation"]
+        if name == "relu":
+            self._act = lambda h: cupy.maximum(h, cupy.float32(0))
+        elif name == "tanh":
+            self._act = cupy.tanh
+        elif name == "silu":
+            self._act = lambda h: h / (cupy.float32(1) + cupy.exp(-h))
+        else:
+            c = np.float32(np.sqrt(2.0 / np.pi))
+            self._act = lambda h: cupy.float32(0.5) * h * (cupy.float32(1) + cupy.tanh(
+                c * (h + cupy.float32(0.044715) * h ** 3)))
+        m = manifest
+        f32 = cupy.float32
+        self._in = (cupy.asarray(m.input_mean, f32)[:, None], cupy.asarray(m.input_std, f32)[:, None])
+        self._out = (cupy.asarray(m.output_mean, f32)[:, None], cupy.asarray(m.output_std, f32)[:, None])
+
+    def __call__(self, x):
+        cp = self._cp
+        host = isinstance(x, np.ndarray)
+        with self._on_device():
+            h = (cp.asarray(x, dtype=cp.float32) - self._in[0]) / self._in[1]
+            for index, (w, b) in enumerate(self._layers):
+                h = w @ h + b
+                if index < len(self._layers) - 1:
+                    h = self._act(h)
+            y = h * self._out[1] + self._out[0]
+        return y.get() if host else y
+
+
+def _cuda_ordinal(device: str | None) -> int | None:
+    """The CUDA device a CuPy runner is asked for: ``None`` (current), ``"cuda"`` or ``"cuda:N"``; any other
+    device is refused rather than silently ignored."""
+    if device is None or str(device) == "cuda":
+        return None
+    name, _, index = str(device).partition(":")
+    if name == "cuda" and index.isdigit():
+        return int(index)
+    raise ModelUnavailable(f"the cupy runner runs on a CUDA device, not {device!r}")
 
 
 class TorchColumnModel:
@@ -259,6 +329,29 @@ def default_backend() -> str:
     return "numpy"
 
 
+def _torch_importable() -> bool:
+    """PyTorch imports here: an installed but broken torch (a missing CUDA library, an ABI mismatch) counts as
+    absent, so ``auto`` takes the CuPy runner instead of failing at load."""
+    import importlib.util
+    if importlib.util.find_spec("torch") is None:
+        return False
+    try:
+        import torch  # noqa: F401
+    except Exception:  # noqa: BLE001 - any import failure means the torch runner cannot run
+        return False
+    return True
+
+
+def torchless_auto_backend(device: str | None) -> str:
+    """The runner ``auto`` takes for an mlp-npz artefact when CUDA is the backend but PyTorch is not usable (it is
+    an optional extra): CuPy keeps the model on the card; a ``device`` other than a CUDA one runs on the host."""
+    try:
+        _cuda_ordinal(device)
+    except ModelUnavailable:
+        return "numpy"
+    return "cupy"
+
+
 def load_column_model(source: str | Path | ColumnModelManifest, *, backend: str = "auto",
                       device: str | None = None) -> ColumnModel:
     """Load an artefact and return the runner for ``backend``."""
@@ -267,8 +360,12 @@ def load_column_model(source: str | Path | ColumnModelManifest, *, backend: str 
         raise ValueError(f"backend must be one of {BACKENDS}; got {backend!r}")
     if backend == "auto":
         backend = default_backend()
+        if backend == "torch" and manifest.format == "mlp-npz" and not _torch_importable():
+            backend = torchless_auto_backend(device)
     if backend == "torch":
         return TorchColumnModel(manifest, device=device)
     if backend == "mlx":
         return MlxColumnModel(manifest)
+    if backend == "cupy":
+        return CupyColumnModel(manifest, device=device)
     return NumpyColumnModel(manifest)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import io
 import os
 from pathlib import Path
@@ -12,7 +13,7 @@ import threading
 import time
 
 from woof.explain import explain_enabled, split
-from woof.command_output import AdapterOutputError, DiagnosticLog, text_chunks
+from woof.command_output import AdapterOutputError, AdvisoryLines, DiagnosticLog, text_chunks
 from woof.thread_output import current_stream, redirect_output
 # From the render layout, which the standalone preparation wheel stages,
 # and at import rather than inside forecast_command: that call runs while
@@ -21,6 +22,26 @@ from woof.render_layout import DEFAULT_RENDER_PRODUCTS
 
 HEARTBEAT_SECONDS = 20.0
 TAIL_SIZE = 32768
+
+#: Set while a chain hosts this preparation (``woof go``, ``woof run-plan``):
+#: the chain goes on to the forecast itself, or, under ``--prepare-only``,
+#: names the next command from its one shared place
+#: (``woof.go_cli._prepare_only_finished``).  The preparer's own
+#: ``woof sim`` handoff line then said a second, different next step (3.0.8
+#: usability round: the ICON route printed it and the GFS route printed none).
+_HOSTED = contextvars.ContextVar("gpuwm_prep_hosted", default=False)
+
+
+class hosted_by_chain:
+    """Run a preparation as one stage of a chain (see :data:`_HOSTED`)."""
+
+    def __enter__(self):
+        self._token = _HOSTED.set(True)
+        return self
+
+    def __exit__(self, *_exc):
+        _HOSTED.reset(self._token)
+        return False
 
 
 def failure_summary(diagnostic):
@@ -189,6 +210,7 @@ def _run_preparation(args, launch):
         def __init__(self, destination, channel, log):
             self.destination, self.channel, self.log = destination, channel, log
             self.pending = ""
+            self.advisories = AdvisoryLines()
 
         def write(self, text):
             steps = []
@@ -212,8 +234,10 @@ def _run_preparation(args, launch):
                         message = None if record is None else progress.event(record)
                         if message is not None:
                             print(f"prep: {message}", file=terminal, flush=True)
-                        elif record is None and line.lstrip().lower().startswith(("warning:", "note:")):
-                            print(split(line.strip())[0], file=errors, flush=True)
+                        elif record is None:
+                            said = self.advisories.shown(line)
+                            if said is not None:
+                                print(split(said)[0], file=errors, flush=True)
                     self.pending = self.pending[-TAIL_SIZE:]
             # The preparer is its own program, so its steps reached no
             # listener in this process: a run that hosts this preparation
@@ -275,5 +299,6 @@ def _run_preparation(args, launch):
             print(f"prep: cannot start the forecast: {reason}\nDetails: {log_path}",
                   file=errors)
         else:
-            print(f"Run the forecast:\n  {command}", file=terminal)
+            if not _HOSTED.get():
+                print(f"Run the forecast:\n  {command}", file=terminal)
     return code

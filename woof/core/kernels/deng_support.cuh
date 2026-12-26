@@ -2,16 +2,16 @@
 
 template<class T> struct DengArray {
  T* data;int stride,l1,h1,l2=1,h2=1,l3=1,h3=1;
- __device__ T& operator()(int i) const{return data[(i-l1)*stride];}
- __device__ T& operator()(int i,int j) const{return data[((i-l1)+(h1-l1+1)*(j-l2))*stride];}
- __device__ T& operator()(int i,int j,int k) const{return data[((i-l1)+(h1-l1+1)*((j-l2)+(h2-l2+1)*(k-l3)))*stride];}
+ __device__ T& operator()(int i) const{return data[(size_t)(i-l1)*stride];}
+ __device__ T& operator()(int i,int j) const{return data[(size_t)((i-l1)+(h1-l1+1)*(j-l2))*stride];}
+ __device__ T& operator()(int i,int j,int k) const{return data[(size_t)((i-l1)+(h1-l1+1)*((j-l2)+(h2-l2+1)*(k-l3)))*stride];}
 };
 struct DengArena {
  float* data;int stride,used,limit;int* status;
  template<class T> __device__ DengArray<T> make(int n,int l1,int h1,int l2=1,int h2=1,int l3=1,int h3=1){
   int offset=used;used+=n;
   if(used>limit){atomicMax(status,99999);asm("trap;");}
-  return {reinterpret_cast<T*>(data+offset*stride),stride,l1,h1,l2,h2,l3,h3};
+  return {reinterpret_cast<T*>(data+(size_t)offset*stride),stride,l1,h1,l2,h2,l3,h3};
  }
 };
 struct DengFrame {

@@ -396,6 +396,10 @@ _V841_DYCORE_BINDINGS: Mapping[str, _KnobBinding] = MappingProxyType(
         "config_number_cam_damping_levels",
         "config_number_rayleigh_damp_u_levels",
         "config_rayleigh_damp_u_timescale_days",
+        # hex's eddy sponge (cuda_upper_damping_v841.apply_rayleigh_eddy_cuda), not an MPAS-A option
+        "config_rayleigh_damp_eddy_levels",
+        "config_rayleigh_damp_eddy_timescale_days",
+        "config_rayleigh_damp_eddy_reference",
     )
     | _bindings("development", "config_gpu_aware_mpi")
 )
@@ -514,9 +518,10 @@ def dry_dycore_config_from_namelist(
     admitted_groups = frozenset(binding.group for binding in bindings.values())
     parsed = parse_fortran_namelist(text)
     if source_release == "v8.4.1" and any(
-        key in assignments for assignments in parsed.values() for key in (
+        key in {str(name).casefold() for name in assignments} for assignments in parsed.values() for key in (
             "config_number_cam_damping_levels","config_number_rayleigh_damp_u_levels",
-            "config_rayleigh_damp_u_timescale_days")):
+            "config_rayleigh_damp_u_timescale_days","config_rayleigh_damp_eddy_levels",
+            "config_rayleigh_damp_eddy_timescale_days","config_rayleigh_damp_eddy_reference")):
         from .config_v841 import V841UpperDampingDryConfig
         config_type = V841UpperDampingDryConfig
     values: dict[str, object] = {}

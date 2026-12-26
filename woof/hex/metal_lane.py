@@ -202,6 +202,9 @@ def install() -> bool:
     # the preparation module imports first)
     from woof.backend.metal import loader
     loader.uncontracted_source(module="woof.hex.cuda_physics_prep_v841", attribute="_CUDA_SOURCE")
+    # The once-per-cell wind reconstruction (WOOF_HEX_WINDS_CELL_CHECK, on by default) writes the words the
+    # preparation's per-level kernel would, so it must round as that kernel does: uncontracted too.
+    loader.uncontracted_source(module="woof.hex.cuda_winds_cell_v841", attribute="_CUDA_SOURCE")
     _INSTALLED = True
     return True
 

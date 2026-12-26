@@ -20,6 +20,9 @@ from dataclasses import dataclass
 import numpy as np
 
 EARTH_RADIUS_M = 6_371_229.0  # rw-mpas mesh/geom.rs EARTH_RADIUS_M
+#: The opt-in acute seam finish's dvEdge/dcEdge floor (the geometry-2 template's 3 km core holds 0.081 on the
+#: moving48 corridor, measured 2026-12-20).
+SEAM_FINISH_TARGET = 0.08
 
 
 def unit_from_deg(lat, lon):
@@ -33,15 +36,42 @@ def arc(points, centre):
     return np.arctan2(np.linalg.norm(cross, axis=-1), points @ centre)
 
 
-def spec_spacing_m(spec, points):
-    """rw-mpas PreparedSpec::spacing_m for cap regions (metres)."""
+def _ramp(generator):
+    return generator is not None and int(generator.get('geometry', 1)) == 2
+
+
+def _field_spacing_m(spec, points, generator):
+    """The generator's field for any region kind and either geometry, through mesh_ask.field_spacing_km (the
+    field the plan's census counts), at unit-vector points (metres)."""
+    from . import mesh_ask
+    regions = []
+    for region in spec.get('regions', []):
+        if 'transition_km' not in region:
+            region = dict(region, transition_km=float(region['transition_cells']) * float(region['spacing_km']))
+        regions.append(region)
+    lat = np.degrees(np.arcsin(np.clip(points[:, 2], -1.0, 1.0)))
+    lon = np.degrees(np.arctan2(points[:, 1], points[:, 0]))
+    asked = dict(spec=dict(spec, regions=regions), generator=dict(generator or {'geometry': 1}))
+    return 1000.0 * np.asarray(mesh_ask.field_spacing_km(asked, lat, lon), dtype=np.float64).reshape(len(points))
+
+
+def spec_spacing_m(spec, points, generator=None):
+    """The spacing (metres) the generator relaxes ``spec`` to at unit-vector points.
+
+    ``generator`` is the case's mesh-block ``generator`` ({"geometry": 2, ...}) or None (geometry 1).  Geometry 1
+    with cap regions only is rw-mpas PreparedSpec::spacing_m's tanh blend, evaluated here as it always was.  Any
+    other request (geometry 2's ramp, a polygon or box region such as a static zone) is evaluated through
+    :func:`woof.hex.mesh_ask.field_spacing_km`.  THE BREAKAGE THIS PREVENTS: a geometry 2 member (the moving case's
+    default since 0.6.2) was rebuilt in the frozen far field against the tanh blend, whose spacing reaches the
+    background a few ramp widths past the cap, while the generator's ramp grows by one rate per cell for
+    thousands of km; and a static zone (a polygon) stopped the builder with "evaluates cap regions only"."""
     points = np.asarray(points, dtype=np.float64)
+    if _ramp(generator) or any(r['shape'].get('kind') != 'cap' for r in spec.get('regions', [])):
+        return _field_spacing_m(spec, np.atleast_2d(points), generator)
     back = 1.0 / (float(spec['background_km']) * 1000.0)
     inv = np.full(points.shape[0], back)
     for region in spec.get('regions', []):
         shape = region['shape']
-        if shape.get('kind') != 'cap':
-            raise ValueError(f"moving-zone spacing evaluates cap regions only, not {shape.get('kind')!r}")
         centre = unit_from_deg(*shape['center_deg'])
         radius = float(shape['radius_km']) * 1000.0 / EARTH_RADIUS_M
         if 'transition_km' in region:
@@ -60,12 +90,22 @@ def spec_finest_m(spec):
                         [float(r['spacing_km']) for r in spec.get('regions', [])])
 
 
-def spec_density(spec, points):
-    return (spec_finest_m(spec) / spec_spacing_m(spec, points)) ** 4
+def spec_density(spec, points, generator=None):
+    return (spec_finest_m(spec) / spec_spacing_m(spec, points, generator)) ** 4
 
 
 def spec_anchor(spec):
-    """Centre of the finest cap: the point the move rotation carries."""
+    """The point the move rotation carries: the centre of the finest region marked ``"moving": true`` (a case with
+    static zones marks the regions about its centre), else of the finest cap (every spec without static zones).
+
+    THE BREAKAGE THIS PREVENTS: with a static zone as fine as the following core, "the finest cap" could be the
+    static zone (a cap drawn by the user), and every move would be rotated about the wrong point."""
+    marked = [r for r in spec.get('regions', []) if r.get('moving')]
+    if marked:
+        finest = min(marked, key=lambda r: float(r['spacing_km']))
+        if finest['shape'].get('kind') != 'cap':
+            raise ValueError('the moving region of a moving-zone spec is a cap about the region centre')
+        return unit_from_deg(*finest['shape']['center_deg'])
     regions = [r for r in spec.get('regions', []) if r['shape'].get('kind') == 'cap']
     if not regions:
         raise ValueError('moving-zone spec has no cap region to anchor the move')
@@ -97,7 +137,7 @@ def _stereographic(points, centre):
     return np.stack((2 * (points @ e1) / denominator, 2 * (points @ e2) / denominator), axis=-1)
 
 
-def _voronoi_centroids(points, free, spec):
+def _voronoi_centroids(points, free, spec, generator=None):
     """Density-weighted Voronoi centroids of `points[free]` (chordal sub-triangle quadrature)."""
     from scipy.spatial import Delaunay
     centre = _unit(points[free].mean(axis=0))
@@ -118,7 +158,7 @@ def _voronoi_centroids(points, free, spec):
         for x, y in ((mq, circum), (circum, mr)):
             area = 0.5 * orient * np.einsum('ij,ij->i', np.cross(x - p, y - p), _unit(p + x + y))
             g = (p + x + y) / 3.0
-            w = spec_density(spec, _unit(g)) * area
+            w = spec_density(spec, _unit(g), generator) * area
             weight += np.bincount(owner, weights=w, minlength=count)
             for axis in range(3):
                 moment[:, axis] += np.bincount(owner, weights=w * g[:, axis], minlength=count)
@@ -177,7 +217,7 @@ def _quad_flags(points, free, floor):
                 low_coordination=np.flatnonzero(near & (degree < 5)), area=area)
 
 
-def _apply_surgery(points, free, origin, flags, spec, memory=None):
+def _apply_surgery(points, free, origin, flags, spec, memory=None, generator=None):
     """Count edits on near-cocircular quads (after rw-mpas mesh/surgery.rs S1/S2, simplified):
     overdense quads (local fill ratio < 1) lose their most crowded band generator, underdense
     quads gain one at the midpoint of their long diagonal. Only band generators are removed."""
@@ -193,7 +233,7 @@ def _apply_surgery(points, free, origin, flags, spec, memory=None):
         if not movable:
             continue
         centre = _unit(points[list(quad)].mean(axis=0))
-        h = float(spec_spacing_m(spec, centre[None, :])[0]) / EARTH_RADIUS_M
+        h = float(spec_spacing_m(spec, centre[None, :], generator)[0]) / EARTH_RADIUS_M
         if any(np.linalg.norm(centre - other) < 3 * h for other in claimed):
             continue
         claimed.append(centre)
@@ -201,7 +241,7 @@ def _apply_surgery(points, free, origin, flags, spec, memory=None):
             delete.add(quad[0])
             continue
         # Local fill ratio phi = mean(A_c / A_target) over the quad's cells (rw-mpas surgery.rs).
-        h_cells = spec_spacing_m(spec, points[list(quad)]) / EARTH_RADIUS_M
+        h_cells = spec_spacing_m(spec, points[list(quad)], generator) / EARTH_RADIUS_M
         ratios = flags['area'][list(quad)] / (np.sqrt(3) / 2 * h_cells ** 2)
         kind = 'delete' if ratios.mean() < 1.0 else 'insert'
         if memory is not None:
@@ -234,6 +274,83 @@ def _apply_surgery(points, free, origin, flags, spec, memory=None):
                                       released_carried=released), np.asarray(claimed)
 
 
+def _close_angle(points, free, a, b, c, goal):
+    """Bring the angle at `a` of triangle (a, b, c) down to `goal` by the smallest first-order step of its free
+    corners (rw-mpas mesh/polish.rs close_angle, fixed corners held). Returns whether a corner moved."""
+    p = points[[a, b, c]]
+    u, w = p[1] - p[0], p[2] - p[0]
+    lu, lw = np.linalg.norm(u), np.linalg.norm(w)
+    if lu <= 0 or lw <= 0:
+        return False
+    uh, wh = u / lu, w / lw
+    cos = float(np.clip(uh @ wh, -1.0, 1.0))
+    sin = float(np.sqrt(max(0.0, 1.0 - cos * cos)))
+    theta = float(np.arctan2(sin, cos))
+    if theta <= goal or sin < 1e-9:
+        return False
+    g = np.zeros((3, 3))
+    g[1] = -(wh - uh * cos) / (sin * lu)
+    g[2] = -(uh - wh * cos) / (sin * lw)
+    g[0] = -(g[1] + g[2])
+    corners = np.array([a, b, c])
+    move = free[corners]
+    g2 = float(np.sum(g[move] ** 2))
+    if g2 <= 0:
+        return False
+    points[corners[move]] = _unit(p[move] - (theta - goal) / g2 * g[move])
+    return True
+
+
+def _seam_edges(points, free, centre):
+    """Delaunay edges (i, j) with their facing corners (k, l) and dvEdge/dcEdge, for quads touching the seam."""
+    from scipy.spatial import Delaunay
+    tri = Delaunay(_stereographic(points, centre))
+    simplices, neighbours = tri.simplices, tri.neighbors
+    circum = _circumcentres(points, simplices)
+    every = np.arange(len(simplices))
+    quads, qs = [], []
+    for m in range(3):
+        u = neighbours[:, m]
+        ok = u > every
+        t, u = every[ok], u[ok]
+        i, j, k = simplices[t, (m + 1) % 3], simplices[t, (m + 2) % 3], simplices[t, m]
+        o = simplices[u].sum(axis=1) - i - j
+        q = np.linalg.norm(circum[t] - circum[u], axis=1) / np.linalg.norm(points[i] - points[j], axis=1)
+        touch = free[i] | free[j] | free[k] | free[o]
+        quads.append(np.stack((i, j, k, o), axis=1)[touch])
+        qs.append(q[touch])
+    return np.concatenate(quads), np.concatenate(qs)
+
+
+def _finish_acute(points, free, *, target=SEAM_FINISH_TARGET, margin=1.15, max_rounds=50):
+    """The acute seam finish, in place: every seam edge with dvEdge/dcEdge under `target` has the two angles
+    facing it closed to arccot(margin * target) by the smallest step of their free corners
+    (:func:`_close_angle`); the triangulation is rebuilt and looked at again until no edge is under `target`.
+    An edge's ratio is half the sum of the cotangents of the angles facing it, so closing both lifts it to
+    margin * target. Fixed generators never move. Returns the report (raises if `max_rounds` do not do it)."""
+    centre = _unit(points[free].mean(axis=0))
+    goal = float(np.arctan(1.0 / (margin * target)))
+    original = points.copy()
+    history = []
+    for done in range(int(max_rounds) + 1):
+        quads, qs = _seam_edges(points, free, centre)
+        low = np.flatnonzero(qs < target)
+        history.append(dict(edges_under_target=int(len(low)), min_q=float(qs.min())))
+        if not len(low):
+            break
+        if done == int(max_rounds):
+            raise ValueError(f'the acute seam finish left {history[-1]["edges_under_target"]} edges under dv/dc '
+                             f'{target:g} (min {history[-1]["min_q"]:.3g}) after {max_rounds} rounds')
+        for index in low[np.argsort(qs[low])]:
+            i, j, k, o = (int(v) for v in quads[index])
+            _close_angle(points, free, k, i, j, goal)
+            _close_angle(points, free, o, i, j, goal)
+    moved = np.flatnonzero(np.any(points != original, axis=1))
+    return dict(target=float(target), margin=float(margin), rounds=len(history) - 1,
+                edges_under_target_before=history[0]['edges_under_target'], min_q_before=history[0]['min_q'],
+                min_q_after=history[-1]['min_q'], cells_moved=int(len(moved)))
+
+
 @dataclass
 class MemberCentres:
     centres: np.ndarray        # (n, 3) unit vectors, carried cells first in source order
@@ -246,13 +363,17 @@ def build_member_centres(prev_centres, prev_density, cells_on_cell, n_edges_on_c
                          spacing_tolerance=5e-3, halo_rings=2, fixed_rings=3, tolerance=1e-3,
                          sweeps=800, min_sweeps=40, omega=1.4, quality_floor=0.04,
                          surgery_rounds=20, surgery_sweeps=8, admission_floor=0.02,
-                         progress=None):
-    """Generator points of the next member: unchanged outside the changed band."""
+                         progress=None, generator=None):
+    """Generator points of the next member: unchanged outside the changed band.
+
+    ``generator`` is the case's mesh-block generator (None: geometry 1), so the band is found and relaxed against
+    the field the members were generated with."""
     began = time.perf_counter()
-    prev = _unit(np.asarray(prev_centres, dtype=np.float64))
+    raw = np.asarray(prev_centres, dtype=np.float64)
+    prev = _unit(raw)
     n = len(prev)
-    h_old = spec_spacing_m(prev_spec, prev)
-    h_new = spec_spacing_m(new_spec, prev)
+    h_old = spec_spacing_m(prev_spec, prev, generator)
+    h_new = spec_spacing_m(new_spec, prev, generator)
     changed = np.abs(h_new / h_old - 1.0) > spacing_tolerance
     neighbours = np.asarray(cells_on_cell, dtype=np.int64)
     counts = np.asarray(n_edges_on_cell, dtype=np.int64)
@@ -283,7 +404,7 @@ def build_member_centres(prev_centres, prev_density, cells_on_cell, n_edges_on_c
     fixed_ids = np.flatnonzero(fixed | ~band)
     fixed_tree = cKDTree(prev[fixed_ids])
     distance, _ = fixed_tree.query(seeds)
-    h_seed = spec_spacing_m(new_spec, seeds) / EARTH_RADIUS_M
+    h_seed = spec_spacing_m(new_spec, seeds, generator) / EARTH_RADIUS_M
     seeds = seeds[distance > 0.35 * h_seed]
     expected_ratio = float(np.mean((h_old[band] / h_new[band]) ** 2))
     # The rotation overlaps fixed generators on the trailing seam (dropped above) and opens holes
@@ -295,7 +416,7 @@ def build_member_centres(prev_centres, prev_density, cells_on_cell, n_edges_on_c
         occupied = cKDTree(np.concatenate((seeds, prev[fixed_ids]), axis=0))
         candidates = prev[band]
         gap, _ = occupied.query(candidates)
-        h_candidate = spec_spacing_m(new_spec, candidates) / EARTH_RADIUS_M
+        h_candidate = spec_spacing_m(new_spec, candidates, generator) / EARTH_RADIUS_M
         score = gap / h_candidate
         chosen = []
         for index in np.argsort(-score):
@@ -314,7 +435,7 @@ def build_member_centres(prev_centres, prev_density, cells_on_cell, n_edges_on_c
     old_points = np.concatenate((prev[band], prev[fixed]), axis=0)
     old_free = np.zeros(len(old_points), dtype=bool)
     old_free[:int(band.sum())] = True
-    baseline_delta = np.linalg.norm(_voronoi_centroids(old_points, old_free, prev_spec) - prev[band], axis=1) / (
+    baseline_delta = np.linalg.norm(_voronoi_centroids(old_points, old_free, prev_spec, generator) - prev[band], axis=1) / (
         h_old[band] / EARTH_RADIUS_M)
     baseline = float(baseline_delta.mean())
     baseline_max = float(baseline_delta.max())
@@ -332,8 +453,8 @@ def build_member_centres(prev_centres, prev_density, cells_on_cell, n_edges_on_c
 
     def relax(points, free, minimum):
         for sweep in range(int(sweeps)):
-            h_free = spec_spacing_m(new_spec, points[free]) / EARTH_RADIUS_M
-            centroid = _voronoi_centroids(points, free, new_spec)
+            h_free = spec_spacing_m(new_spec, points[free], generator) / EARTH_RADIUS_M
+            centroid = _voronoi_centroids(points, free, new_spec, generator)
             current = points[free]
             delta = np.linalg.norm(centroid - current, axis=1) / h_free
             history.append((float(delta.mean()), float(delta.max())))
@@ -364,28 +485,31 @@ def build_member_centres(prev_centres, prev_density, cells_on_cell, n_edges_on_c
         if round_index == int(surgery_rounds):
             raise ValueError(f'changed-band surgery left {len(flags["q"])} near-cocircular quads '
                              f'(min dv/dc {flags["min_q"]:.3g}) after {surgery_rounds} rounds')
-        points, free, origin, edits, sites = _apply_surgery(points, free, origin, flags, new_spec, memory)
+        points, free, origin, edits, sites = _apply_surgery(points, free, origin, flags, new_spec, memory, generator)
         for index in edits['released_carried']:
             band[index] = True
         surgery[-1].update(edits)
         if len(sites):
             # Local polish (plain Lloyd) of band generators within four spacings of an edit.
             near_distance, _ = cKDTree(sites).query(points)
-            h_points = spec_spacing_m(new_spec, points) / EARTH_RADIUS_M
+            h_points = spec_spacing_m(new_spec, points, generator) / EARTH_RADIUS_M
             local = free & (near_distance < 4 * h_points)
             for _ in range(int(surgery_sweeps)):
-                points[local] = _voronoi_centroids(points, local, new_spec)
+                points[local] = _voronoi_centroids(points, local, new_spec, generator)
     keep = np.flatnonzero(~band)
     new_points = points[free]
-    h_free = spec_spacing_m(new_spec, new_points) / EARTH_RADIUS_M
+    h_free = spec_spacing_m(new_spec, new_points, generator) / EARTH_RADIUS_M
     # Spatially coherent order for the regenerated generators.
     lat = np.arcsin(np.clip(new_points[:, 2], -1, 1))
     lon = np.arctan2(new_points[:, 1], new_points[:, 0])
     order = np.lexsort((lon, np.round(lat / (np.median(h_free) * 8))))
     new_points = new_points[order]
-    centres = np.concatenate((prev[keep], new_points), axis=0)
+    # Carried generators are the previous member's own words, not their renormalised copy: a generator's unit vector
+    # is within an ulp of length 1, and renormalising moved 4,383 of 12,507 carried cells of a static zone by up to
+    # 3.3e-16 (E4 proof member, 10 Dec 2026), so "carried unchanged" was true to 1e-10 and not to the byte.
+    centres = np.concatenate((raw[keep], new_points), axis=0)
     density = np.concatenate((np.asarray(prev_density, dtype=np.float64)[keep],
-                              spec_density(new_spec, new_points)))
+                              spec_density(new_spec, new_points, generator)))
     receipt = dict(
         method='frozen-far-field member: previous generators kept outside the changed band; band seeded by '
                'the anchor rotation and Lloyd-relaxed against the new spec with outside generators fixed',
@@ -402,6 +526,8 @@ def build_member_centres(prev_centres, prev_density, cells_on_cell, n_edges_on_c
         previous_band_max_delta_over_h=baseline_max, surgery=surgery, quality_floor=quality_floor,
         band_spacing_km_min=float(h_new[band].min() / 1000), band_spacing_km_max=float(h_new[band].max() / 1000),
         seconds=time.perf_counter() - began)
+    if generator is not None:
+        receipt['spacing_field'] = dict(generator=dict(generator), evaluated_by='hexcore.mesh_ask.field_spacing_km')
     return MemberCentres(centres, density, keep, receipt)
 
 
@@ -434,7 +560,7 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
                         inner_radius_km, outer_radius_km, fixed_spacing_km, guard_rows=4,
                         tolerance=2e-3, max_tolerance=2e-2, accept_tolerance=1e-2, sweeps=300, min_sweeps=10,
                         omega=1.4, quality_floor=0.04, surgery_rounds=20, surgery_sweeps=8,
-                        admission_floor=0.02, progress=None):
+                        admission_floor=0.02, seam_finish=None, progress=None):
     """Generator points of a member stitched from two generator meshes.
 
     FRAME is the generator's mesh of the fixed corridor rings alone (no fine region); TEMPLATE is the
@@ -445,7 +571,11 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
     them, which lies wholly in the fixed ring's uniform spacing. No member is built from another
     member, so edge quality cannot degrade along a chain, and every member shares the frame's far
     field exactly.
+    With `seam_finish='acute'` (opt-in) the seam generators then get the acute finish
+    (:func:`_finish_acute`); the default leaves them where the surgery put them.
     """
+    if seam_finish not in (None, 'acute'):
+        raise ValueError(f"seam_finish is None or 'acute', not {seam_finish!r}")
     began = time.perf_counter()
     from scipy.spatial import cKDTree
     frame = _unit(np.asarray(frame_centres, dtype=np.float64))
@@ -527,6 +657,18 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
             local = free & (near_distance < 4 * h_points)
             for _ in range(int(surgery_sweeps)):
                 points[local] = _voronoi_centroids(points, local, member_spec)
+    finish = None
+    if seam_finish == 'acute':
+        finish = _finish_acute(points, free)
+        flags = _quad_flags(points, free, quality_floor)
+        if progress is not None:
+            progress(dict(seam_finish=finish))
+        if len(flags['low_coordination']):
+            raise ValueError(f'the acute seam finish left {len(flags["low_coordination"])} under-coordinated '
+                             f'seam generators')
+        if flags['min_q'] < quality_floor:
+            raise ValueError(f'the acute seam finish left a seam edge at dv/dc {flags["min_q"]:.3g}, under the '
+                             f'quality floor {quality_floor:g}')
     insert_keep = np.ones(len(insert), dtype=bool)
     insert_keep[released_insert] = False
     frame_keep = np.ones(len(keep), dtype=bool)
@@ -551,13 +693,16 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
         relaxation_max_delta_over_h=history[-1][1], relaxation_tolerance=tolerance,
         relaxation_accepted_above_tolerance=accepted_loose, omega=omega, surgery=surgery,
         quality_floor=quality_floor, seconds=time.perf_counter() - began)
+    if finish is not None:
+        receipt['seam_finish'] = finish
     return MemberCentres(centres, density, np.arange(int(frame_keep.sum())), receipt)
 
 
 def write_centres(path, member, template_grid, *, spec=None):
     """Write the --from-centres request in the template's netCDF data model."""
     from netCDF4 import Dataset
-    with Dataset(template_grid) as source, Dataset(path, 'w', format=source.data_model) as out:
+    from .netcdf_lock import NETCDF
+    with NETCDF, Dataset(template_grid) as source, Dataset(path, 'w', format=source.data_model) as out:
         out.createDimension('nCells', len(member.centres))
         for index, name in enumerate(('xCell', 'yCell', 'zCell')):
             variable = out.createVariable(name, 'f8', ('nCells',))
@@ -581,7 +726,8 @@ def write_centres(path, member, template_grid, *, spec=None):
 
 def _grid_topology(path):
     from netCDF4 import Dataset
-    with Dataset(path) as ds:
+    from .netcdf_lock import NETCDF
+    with NETCDF, Dataset(path) as ds:
         centres = np.stack([np.asarray(ds.variables[k][:], dtype=np.float64) for k in ('xCell', 'yCell', 'zCell')], -1)
         out = dict(centres=_unit(centres),
                    area=np.asarray(ds.variables['areaCell'][:], dtype=np.float64),
@@ -597,8 +743,9 @@ def _grid_topology(path):
 def _cell_fields(path, n_cells, names=None):
     """Every per-cell variable of a static/init file (first dimension nCells, optionally after Time)."""
     from netCDF4 import Dataset
+    from .netcdf_lock import NETCDF
     fields = {}
-    with Dataset(path) as ds:
+    with NETCDF, Dataset(path) as ds:
         for name, variable in ds.variables.items():
             if names is not None and name not in names:
                 continue
@@ -641,7 +788,11 @@ class ZoneMap:
 
     @classmethod
     def build(cls, source_grid, target_grid, *, source_static=None, target_static=None,
-              source_init=None, target_init=None, zgrid_tolerance_m=1e-3, progress=None):
+              source_init=None, target_init=None, zgrid_tolerance_m=1e-3, progress=None, area_rtol=1e-8,
+              area_ulps=None):
+        """``area_ulps`` (None: the relative test ``area_rtol``) admits a carried cell when its two declared areas
+        differ by at most that many ulps of the unit sphere (float64 epsilon times R^2, R^2 the global mesh's total
+        area over 4 pi): the absolute rounding of a polygon area, the same for a 3 km cell as for a 96 km one."""
         from scipy.spatial import cKDTree
         from .moving_remap import SphericalCells, ConservativeMap
         began = time.perf_counter()
@@ -670,7 +821,13 @@ class ZoneMap:
         same[ids] &= s['counts'][src] == t['counts'][ids]
         same[ids] &= np.all(np.sort(neighbour_t, axis=1) == np.sort(neighbour_s, axis=1), axis=1)
         # Generator and --from-centres members agree on areas to ~1e-9 (rounding); the model holds FP32.
-        same[ids] &= np.abs(t['area'][ids] / s['area'][src] - 1) < 1e-8
+        # (area_ulps: the whole-domain carry operator, moving_members.build_carry_operator, admits the absolute
+        # rounding of a polygon area, a few ulps of the unit sphere, which is up to 3.3e-9 of a 3 km cell.)
+        if area_ulps is None:
+            same[ids] &= np.abs(t['area'][ids] / s['area'][src] - 1) < area_rtol
+        else:
+            ulp = np.finfo(np.float64).eps * float(s['area'].sum()) / (4.0 * np.pi)
+            same[ids] &= np.abs(t['area'][ids] - s['area'][src]) <= area_ulps * ulp
         geometry_identical = int(same.sum())
         # Same polygon: the state is the same polygon mean. A changed vertical coordinate
         # (terrain smoothing reaches a few rings past the band) makes the column a COLUMN
@@ -756,6 +913,11 @@ class ZoneMap:
             zone_operator=zone_map.receipt, seconds=time.perf_counter() - began,
             source_grid=str(source_grid), target_grid=str(target_grid),
             source_sha256=source_cells.fingerprint(), target_sha256=target_cells.fingerprint())
+        if area_ulps is not None:
+            ulp = np.finfo(np.float64).eps * float(s['area'].sum()) / (4.0 * np.pi)
+            gap = np.abs(t['area'][carried_t] - s['area'][carried_s]) / ulp
+            receipt.update(carried_area_ulps=float(area_ulps),
+                           carried_area_difference_ulps_max=float(gap.max()) if len(gap) else 0.0)
         return cls(carried_t, carried_s, zone_t, zone_s, e_t, e_s, sign, zone_map, ns, nt,
                    len(s['cells_on_edge']), len(cot), receipt, column_t, column_s)
 

@@ -20,45 +20,27 @@ Each probe runs in a child process, as in test_grad_wrfplus_diffusion.
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from _grad_backends import BACKENDS
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/data/wrfplus/hdiff.npz"
 
-
-def _has_cuda() -> bool:
-    try:
-        import cupy  # noqa: F401
-        return bool(getattr(cupy, "__woof_facade__", False)) is False and \
-            cupy.cuda.runtime.getDeviceCount() > 0
-    except Exception:
-        return False
-
-
-def _has_metal() -> bool:
-    try:
-        import mlx.core as mx
-        return bool(mx.metal.is_available())
-    except Exception:
-        return False
-
-
-HAVE_CXX = any(shutil.which(c) for c in ("clang++", "g++", "c++"))
-BACKENDS = [pytest.param("host", marks=pytest.mark.skipif(not HAVE_CXX, reason="no C++ compiler")),
-            pytest.param("cuda", marks=pytest.mark.skipif(not _has_cuda(), reason="no CUDA card")),
-            pytest.param("mlx", marks=pytest.mark.skipif(not _has_metal(), reason="no Metal"))]
 
 ROWS = ("u", "v", "w", "t", "s")
 # Periodic, bounded (both axes, one), short columns, single-cell and
 # three-cell lines (periodic self-reads, one interior point).
 CONFIGS = [dict(), dict(boundary_x=1, boundary_y=1), dict(boundary_x=1), dict(boundary_y=1),
            dict(nz=2, ny=1, nx=2), dict(nz=3, ny=3, nx=1, boundary_y=1),
-           dict(nz=2, ny=3, nx=3, boundary_x=1, boundary_y=1)]
+           dict(nz=2, ny=3, nx=3, boundary_x=1, boundary_y=1),
+           # WRF 4.8.1's v row with the column mass (diffusion_generation)
+           dict(v_mass=1), dict(boundary_x=1, boundary_y=1, v_mass=1),
+           dict(nz=3, ny=3, nx=1, boundary_y=1, v_mass=1)]
 
 STRICT_ENV = {"GPUWM_WRF_EXACT": "1", "WOOF_WRF_EXACT_DIAGNOSTICS": "1",
               "WOOF_WRF_EXACT_ADVECTION": "1", "GPUWM_WRF_EXACT_DIFFUSION": "1",
@@ -241,7 +223,8 @@ def primal(g, tr):
     dycore.launch_coordinate_horizontal(
         tr["field"], tr["xk"], tr["mut"], tr["c1"], tr["c2"], tr["msft"], tr["msfu"],
         tr["msfv"], dx, dy, tend, stagger=STAG[g.row], boundary_x=bool(g.boundary_x),
-        boundary_y=bool(g.boundary_y), theta_initial=tr["base"] if g.perturb else None)
+        boundary_y=bool(g.boundary_y), theta_initial=tr["base"] if g.perturb else None,
+        v_mass=bool(g.v_mass))
     return tend
 for row in {ROWS!r}:
     for i, over in enumerate({CONFIGS!r}):
@@ -270,6 +253,6 @@ def test_geometry_rejects_unported_options():
     non-positive or non-finite spacings are refused, not run."""
     from woof.grad.wrfplus import cases as C
     for over in (dict(row="q"), dict(nx=0), dict(boundary_y=2), dict(rdx=0.0),
-                 dict(rdy=float("inf"))):
+                 dict(rdy=float("inf")), dict(v_mass=2)):
         with pytest.raises(ValueError):
             C.hd_geometry(**over).validate()

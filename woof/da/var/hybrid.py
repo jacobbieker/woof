@@ -21,8 +21,12 @@ The arithmetic follows WRFDA 4.7.1 in operation order (``da_setup_be_regional``'
 alpha block, ``da_get_alpha_vertloc``, ``da_setup_flow_predictors``,
 ``da_transform_vtovv``/``da_vertical_transform`` for alpha,
 ``da_calc_flow_dependence_xa(_adj)``, ``da_add_xa``), for the default
-``alphacv_method = 2`` (xa space), regional, single resolution, 3D-Var (no
-4DEnVar time levels), no hydrometeor perturbations.
+``alphacv_method = 2`` (xa space), regional, single resolution.  With
+``alpha_hydrometeors`` (opt-in, on ``cloud_cv_options`` 2 or 3) the members'
+qcloud .. qgraup perturbations join: ``xa%qcw`` .. ``xa%qgr`` get the same
+``sum_n alpha_n o x'_n``.  4DEnVar (``use_4denvar``, one ensemble per FGAT
+time slot) is :mod:`woof.da.var.envar4d`, built on :meth:`HybridReferenceU.split`
+and :meth:`HybridReferenceU.combine`.
 
 Three tiers, as for the static ``U`` (:mod:`woof.da.var.cost`):
 :class:`HybridReferenceU` (NumPy binary64) and :class:`HybridDeviceU`
@@ -47,6 +51,8 @@ from pathlib import Path
 import numpy as np
 
 from woof.da.var import reference as ref
+from woof.da.var.be_dat import HYDRO_KEYS
+from woof.da.var.transforms import XA_KEYS
 
 __all__ = [
     "AlphaB",
@@ -76,6 +82,8 @@ BASE_PRES = 100000.0
 #: ``da_setup_flow_predictors``: file names and real kind per ``ep_format``
 EP_FORMATS = {1: (("u", "v", "t", "q", "ps"), "f8"), 11: (("U", "V", "T", "QVAPOR", "PSFC"), "f4")}
 FIELDS = ("u", "v", "t", "q", "ps")
+#: The hydrometeors' files (``alpha_hydrometeors``), in HYDRO_KEYS' order.
+EP_HYDRO = {1: ("qcloud", "qrain", "qice", "qsnow", "qgraup"), 11: ("QCLOUD", "QRAIN", "QICE", "QSNOW", "QGRAUP")}
 
 
 @dataclass(frozen=True)
@@ -109,17 +117,28 @@ class HybridConfig:
             raise ValueError(f"je_factor must be > 0 (got {self.je_factor})")
 
     def check_options(self) -> None:
-        """The options this port implements (everything but the weights)."""
+        """The options this port implements (everything but the weights).
+
+        ``use_4denvar`` bins the ensemble by FGAT's time slots
+        (:mod:`woof.da.var.envar4d`); with one slot it is 3DEnVar, as WRFDA's
+        ``num_fgat_time = 1``.
+        """
         for key, bad in (
             ("alphacv_method = 1 (vp space)", self.alphacv_method != 2),
-            ("alpha_hydrometeors", self.alpha_hydrometeors),
             ("anal_type_hybrid_dual_res", self.anal_type_hybrid_dual_res),
-            ("use_4denvar", self.use_4denvar),
         ):
             if bad:
                 raise NotImplementedError(f"woof var hybrid: {key} is not implemented")
         if self.alpha_vertloc_opt not in (0, 1, 2):
             raise ValueError(f"alpha_vertloc_opt must be 0, 1 or 2 (got {self.alpha_vertloc_opt})")
+
+    def ensemble(self, ep: "Ensemble") -> "Ensemble":
+        """``ep`` as ``alpha_hydrometeors`` has it: the hydrometeors needed, or left out."""
+        if not self.alpha_hydrometeors:
+            return dataclasses.replace(ep, hydro=()) if ep.hydro else ep
+        if not ep.hydro:
+            raise ValueError("alpha_hydrometeors needs the ensemble's qcw, qrn, qci, qsn and qgr perturbations")
+        return ep
 
 
 def jb_factor_for(ne: int, je_factor: float) -> float:
@@ -138,7 +157,9 @@ def drop_static(b):
     jy, kz = b.jy, b.kz
     zero = tuple(BeSub(s.name, 0, np.zeros((jy, 0)), np.zeros((jy, kz, 0)), np.zeros(0), np.zeros(0),
                        np.zeros((kz, 0)), np.zeros(0)) for s in b.v)
-    return dataclasses.replace(b, v=zero)
+    hydro = tuple(BeSub(s.name, 0, np.zeros((jy, 0)), np.zeros((jy, kz, 0)), np.zeros(0), np.zeros(0),
+                        np.zeros((kz, 0)), np.zeros(0)) for s in b.hydro)
+    return dataclasses.replace(b, v=zero, hydro=hydro)
 
 
 # ------------------------------------------------------------ vertical localisation
@@ -328,6 +349,8 @@ class Ensemble:
     t: object
     q: object
     ps: object
+    #: qcw, qrn, qci, qsn, qgr (nx, ny, nz, ne), kg/kg, for ``alpha_hydrometeors``; or none
+    hydro: tuple = ()
 
     @property
     def ne(self) -> int:
@@ -340,6 +363,10 @@ class Ensemble:
     def arrays(self):
         return (self.u, self.v, self.t, self.q, self.ps)
 
+    def mapped(self, f) -> "Ensemble":
+        """The ensemble with ``f`` applied to every array."""
+        return Ensemble(*(f(a) for a in self.arrays()), hydro=tuple(f(a) for a in self.hydro))
+
     def __post_init__(self):
         # the device kernels index ep by these shapes: a mismatch would read out of bounds
         shape = tuple(int(n) for n in np.shape(self.u))
@@ -351,6 +378,8 @@ class Ensemble:
         want = shape[:2] + shape[3:]
         if tuple(int(n) for n in np.shape(self.ps)) != want:
             raise ValueError(f"ensemble ps is {np.shape(self.ps)}, want {want} (nx, ny, ne)")
+        if len(self.hydro) not in (0, 5) or any(tuple(int(n) for n in np.shape(a)) != shape for a in self.hydro):
+            raise ValueError(f"the ensemble's hydrometeors must be five arrays {shape} (qcw, qrn, qci, qsn, qgr)")
         if shape[3] < 2:
             raise ValueError(f"the ensemble needs at least 2 members (got {shape[3]})")
 
@@ -359,7 +388,8 @@ class Ensemble:
         """``ep = (1/sqrt(ne-1)) * x'`` from unscaled perturbation stacks.
 
         ``perts`` maps u, v, t, q to (ne, nx, ny, nz) and ps to (ne, nx, ny)
-        arrays (NumPy or CuPy): an ``ep`` file's contents, member by member.
+        arrays (NumPy or CuPy): an ``ep`` file's contents, member by member;
+        qcw, qrn, qci, qsn and qgr, as ``t``, for ``alpha_hydrometeors``.
         """
         xp = _xp(perts["u"])
         ne = int(perts["u"].shape[0])
@@ -367,10 +397,10 @@ class Ensemble:
             raise ValueError(f"the ensemble needs at least 2 members (got {ne}; ep is scaled by 1/sqrt(ne-1))")
         scale = 1.0 / np.sqrt(float(ne - 1))
         out = {}
-        for k in FIELDS:
+        for k in _fields(perts):
             a = xp.asarray(perts[k], dtype=xp.float64)
             out[k] = xp.ascontiguousarray(xp.moveaxis(scale * a, 0, -1))
-        return cls(**out)
+        return cls(*(out[k] for k in FIELDS), hydro=tuple(out[k] for k in HYDRO_KEYS if k in out))
 
     @classmethod
     def from_members(cls, members: dict) -> "Ensemble":
@@ -381,7 +411,7 @@ class Ensemble:
         """
         xp = _xp(members["u"])
         perts = {}
-        for k in FIELDS:
+        for k in _fields(members):
             a = xp.asarray(members[k], dtype=xp.float64)
             acc = a[0].copy()
             for n in range(1, a.shape[0]):
@@ -389,6 +419,14 @@ class Ensemble:
             mean = acc / float(a.shape[0])
             perts[k] = a - mean[None]
         return cls.from_perturbations(perts)
+
+
+def _fields(d: dict) -> tuple:
+    """:data:`FIELDS`, then the hydrometeors if ``d`` has them (all five or none)."""
+    have = [k for k in HYDRO_KEYS if k in d]
+    if have and len(have) != 5:
+        raise ValueError(f"the ensemble's hydrometeors are {have}: alpha_hydrometeors needs all of {HYDRO_KEYS}")
+    return FIELDS + tuple(have)
 
 
 def _xp(a):
@@ -399,7 +437,7 @@ def _xp(a):
     return np
 
 
-def ep_paths(directory, ne: int, ep_format: int = 1) -> list:
+def ep_paths(directory, ne: int, ep_format: int = 1, *, hydrometeors: bool = False) -> list:
     """The ``ep`` files :func:`read_ep` reads, in its order.
 
     Raises ValueError for a missing directory or file, naming the first.
@@ -409,7 +447,8 @@ def ep_paths(directory, ne: int, ep_format: int = 1) -> list:
     directory = Path(directory)
     if not directory.is_dir():
         raise ValueError(f"{directory} is not a directory")
-    out = [directory / f"{name}.e{n:03d}" for n in range(1, ne + 1) for name in EP_FORMATS[ep_format][0]]
+    out = [directory / f"{name}.e{n:03d}" for n in range(1, ne + 1)
+           for name in EP_FORMATS[ep_format][0] + (EP_HYDRO[ep_format] if hydrometeors else ())]
     missing = [f for f in out if not f.is_file()]
     if missing:
         raise ValueError(f"{directory} has {len(out) - len(missing)} of the {len(out)} ep files for {ne} members "
@@ -422,7 +461,7 @@ def perturbations_sha256(perts: dict) -> str:
     import hashlib
 
     h = hashlib.sha256()
-    for k in FIELDS:
+    for k in _fields(perts):
         a = np.ascontiguousarray(perts[k], dtype="<f8")
         h.update(f"{k}{a.shape}".encode())
         h.update(a.tobytes())
@@ -433,7 +472,9 @@ def wrf_times(path) -> list:
     """A WRF file's ``Times`` records as strings (its ``START_DATE`` if it has none)."""
     import netCDF4
 
-    with netCDF4.Dataset(Path(path)) as nc:
+    from woof.io.netcdf_serialization import netcdf4_session
+
+    with netcdf4_session(), netCDF4.Dataset(Path(path)) as nc:
         nc.set_auto_mask(False)
         if "Times" in nc.variables:
             v = nc.variables["Times"]
@@ -442,14 +483,17 @@ def wrf_times(path) -> list:
         return [str(nc.getncattr("START_DATE"))]
 
 
-def read_ep(directory, ne: int, ep_format: int = 1, shape=None) -> dict:
-    """WRFDA's ``ep`` files (``<dir>/<var>.e001`` ...) as unscaled stacks for :meth:`Ensemble.from_perturbations`."""
+def read_ep(directory, ne: int, ep_format: int = 1, shape=None, *, hydrometeors: bool = False) -> dict:
+    """WRFDA's ``ep`` files (``<dir>/<var>.e001`` ...) as unscaled stacks for :meth:`Ensemble.from_perturbations`;
+    ``hydrometeors``: the qcloud .. qgraup files too (``alpha_hydrometeors``)."""
     if ep_format not in EP_FORMATS:
         raise NotImplementedError(f"woof var hybrid: ep_format = {ep_format} is not implemented (1 and 11 are)")
     names, kind = EP_FORMATS[ep_format]
-    out = {k: [] for k in FIELDS}
+    fields = FIELDS + (HYDRO_KEYS if hydrometeors else ())
+    names = names + (EP_HYDRO[ep_format] if hydrometeors else ())
+    out = {k: [] for k in fields}
     for n in range(1, ne + 1):
-        for key, name in zip(FIELDS, names):
+        for key, name in zip(fields, names):
             end, recs = _records((Path(directory) / f"{name}.e{n:03d}").read_bytes())
             ni, nj, nk = struct.unpack(end + "3i", recs[0][:12])
             if key == "ps":
@@ -462,26 +506,28 @@ def read_ep(directory, ne: int, ep_format: int = 1, shape=None) -> dict:
     return {k: np.stack(v) for k, v in out.items()}
 
 
-def member_fields(path, time_index=0) -> dict:
+def member_fields(path, time_index=0, *, hydrometeors: bool = False) -> dict:
     """One member's u, v, t, q, ps as ``gen_be_ep2`` builds them (the full state, not a perturbation).
 
     ``u`` and ``v`` averaged to mass points, ``t`` from ``theta = 300 + T`` and
     ``p = PB + P`` (``da_get_trh``), ``q = QVAPOR / (1 + QVAPOR)``, ``PSFC``;
     (nx, ny, nz) and (nx, ny), the layout of :class:`Ensemble`.
+    ``hydrometeors``: ``QCLOUD`` .. ``QGRAUP`` as ``qcw`` .. ``qgr`` too.
     """
     from woof.da.var import gen_be as gb
 
-    f = gb.read_wrf_history(Path(path), int(time_index))
+    f = gb.read_wrf_history(Path(path), int(time_index), extra=EP_HYDRO[11] if hydrometeors else ())
     big_u, big_v = f["U"], f["V"]
     dim1, dim2 = big_u.shape[0] - 1, big_v.shape[1] - 1
     theta = gb.T0 + f["T"]
     pres = f["PB"] + f["P"]
     x = f["QVAPOR"]
     return {"u": 0.5 * (big_u[0:dim1] + big_u[1:dim1 + 1]), "v": 0.5 * (big_v[:, 0:dim2] + big_v[:, 1:dim2 + 1]),
-            "t": theta * np.power(pres / gb.BASE_PRES, gb.KAPPA), "q": x / (1.0 + x), "ps": f["PSFC"].copy()}
+            "t": theta * np.power(pres / gb.BASE_PRES, gb.KAPPA), "q": x / (1.0 + x), "ps": f["PSFC"].copy(),
+            **({k: f[n] for k, n in zip(HYDRO_KEYS, EP_HYDRO[11])} if hydrometeors else {})}
 
 
-def ep_from_wrf(paths, *, time_index=0) -> dict:
+def ep_from_wrf(paths, *, time_index=0, hydrometeors: bool = False) -> dict:
     """``gen_be_ep2``: unscaled perturbations of WRF history files about their mean.
 
     ``paths`` are the members' history files (``wrfout``, or a woof history
@@ -494,8 +540,8 @@ def ep_from_wrf(paths, *, time_index=0) -> dict:
     one for all members or one per member (``gen_be_ep2`` reads the first,
     ``da_get_field.inc`` 47-50).  Returns the stacks
     :meth:`Ensemble.from_perturbations` takes, as :func:`read_ep` does.
-    Hydrometeor perturbations (``mp_physics > 0``) are not read
-    (``alpha_hydrometeors`` is not implemented).
+    ``hydrometeors``: the perturbations of ``QCLOUD`` .. ``QGRAUP`` too (all
+    five must be in every file), for ``alpha_hydrometeors``.
     """
     paths = [Path(x) for x in paths]
     if len(paths) < 2:
@@ -506,18 +552,19 @@ def ep_from_wrf(paths, *, time_index=0) -> dict:
     members = []
     shape = None
     for path, index in zip(paths, indices):
-        m = member_fields(path, index)
+        m = member_fields(path, index, hydrometeors=hydrometeors)
         if shape is None:
             shape = m["t"].shape
         elif m["t"].shape != shape:
             raise ValueError(f"{path.name} is {m['t'].shape}, the first member {shape}")
         members.append(m)
-    mean = {k: np.zeros_like(members[0][k]) for k in FIELDS}
+    fields = _fields(members[0])
+    mean = {k: np.zeros_like(members[0][k]) for k in fields}
     for n, m in enumerate(members, start=1):
         inv = 1.0 / float(n)
-        for k in FIELDS:
+        for k in fields:
             mean[k] = (float(n - 1) * mean[k] + m[k]) * inv
-    return {k: np.stack([m[k] - mean[k] for m in members]) for k in FIELDS}
+    return {k: np.stack([m[k] - mean[k] for m in members]) for k in fields}
 
 
 def write_ep(directory, perts: dict, ep_format: int = 1, endian: str = ">") -> None:
@@ -525,11 +572,13 @@ def write_ep(directory, perts: dict, ep_format: int = 1, endian: str = ">") -> N
     if ep_format not in EP_FORMATS:
         raise NotImplementedError(f"woof var hybrid: ep_format = {ep_format} is not implemented (1 and 11 are)")
     names, kind = EP_FORMATS[ep_format]
+    fields = _fields(perts)
+    names = names + (EP_HYDRO[ep_format] if len(fields) > len(FIELDS) else ())
     d = Path(directory)
     d.mkdir(parents=True, exist_ok=True)
     ne = int(np.shape(perts["u"])[0])
     for n in range(ne):
-        for key, name in zip(FIELDS, names):
+        for key, name in zip(fields, names):
             a = np.asarray(perts[key][n], dtype=np.float64)
             nk = 1 if key == "ps" else a.shape[2]
             head = _record(struct.pack(endian + "3i", a.shape[0], a.shape[1], nk), endian)
@@ -554,6 +603,11 @@ def flow_xa(alpha_vp, ep: Ensemble) -> dict:
         out["t"] = out["t"] + an * e["t"][..., n]
         out["q"] = out["q"] + an * e["q"][..., n]
         out["psfc"] = out["psfc"] + a[:, :, 0, n] * e["ps"][..., n]
+    for k, x in zip(HYDRO_KEYS, ep.hydro):
+        acc = np.zeros((nx, ny, nz))
+        for n in range(ne):
+            acc = acc + a[..., n] * np.asarray(x)[..., n]
+        out[k] = acc
     return out
 
 
@@ -563,6 +617,11 @@ def flow_xa_adj(xa: dict, ep: Ensemble) -> np.ndarray:
     nx, ny, nz, ne = e["u"].shape
     out = np.zeros((nx, ny, nz, ne))
     for n in range(ne):
+        if ep.hydro:   # first, gr to cw
+            acc = np.zeros((nx, ny, nz))
+            for k, x in zip(HYDRO_KEYS[::-1], ep.hydro[::-1]):
+                acc = acc + np.asarray(x)[..., n] * xa[k]
+            out[..., n] = out[..., n] + acc
         out[:, :, 0, n] = out[:, :, 0, n] + e["ps"][..., n] * xa["psfc"]
         acc = np.zeros((nx, ny, nz))
         acc = acc + e["q"][..., n] * xa["q"]
@@ -574,7 +633,7 @@ def flow_xa_adj(xa: dict, ep: Ensemble) -> np.ndarray:
 
 
 class _HybridLayout:
-    """The control vector: the static blocks v1..v5, then alpha (nx, ny, mz, ne) in Fortran order."""
+    """The control vector: the static blocks v1..v5 (then v6..v10 with ``cloud_cv_options``), then alpha (nx, ny, mz, ne) in Fortran order."""
 
     def _layout(self, b, alpha: AlphaB, ep: "Ensemble", nx: int, ny: int, nz: int, jb_factor: float):
         if ep.shape != (nx, ny, nz) or ep.ne != alpha.ne:
@@ -590,7 +649,11 @@ class _HybridLayout:
         self.alpha = alpha
         self.jb_factor = float(jb_factor)
         self.b = b if jb_factor > 0.0 else drop_static(b)
-        self.static_mz = tuple(int(s.mz) for s in self.b.v[:5])
+        if ep.hydro and not b.hydro:   # da_solve.inc:240 stops on option 1; with 0 the increments would be dropped
+            raise ValueError("alpha_hydrometeors needs cloud_cv_options 2 or 3")
+        self.static_mz = tuple(int(s.mz) for s in tuple(self.b.v[:5]) + self.b.hydro)   # v1..v5, v6..v10
+        self.hydro_keys = tuple(self.b.hydro_keys)
+        self.xa_keys = XA_KEYS + self.hydro_keys
         self.cv_mz = self.static_mz + (alpha.mz, alpha.ne)  # WRFDA's be%cv_mz
         self.cv_size_jb = nx * ny * sum(self.static_mz)
         self.cv_size_je = nx * ny * alpha.mz * alpha.ne
@@ -614,7 +677,7 @@ class HybridReferenceU(_HybridLayout):
     def __init__(self, b, alpha: AlphaB, ep: Ensemble, xb: dict, jb_factor: float):
         nx, ny = (int(n) for n in np.shape(xb["grid_box_area"]))
         self._layout(b, alpha, ep, nx, ny, int(b.kz), jb_factor)
-        self.ep = Ensemble(*(np.asarray(_host(a), dtype=np.float64) for a in ep.arrays()))
+        self.ep = ep.mapped(lambda a: np.asarray(_host(a), dtype=np.float64))
         self.xb = xb
 
     def _alpha_vv(self, cva):
@@ -624,7 +687,10 @@ class HybridReferenceU(_HybridLayout):
             vv[..., n] = ref.transform_through_rf(vv[..., n], a.rf_alpha, self.xb["grid_box_area"], a.rf_passes)
         return vv
 
-    def apply(self, cv, stages: bool = False) -> dict:
+    def split(self, cv):
+        """``da_transform_vtox`` without the ensemble: the static ``xa`` (no
+        ``xtoxa``; zero with ``jb_factor <= 0``), and ``vp%alpha`` with
+        ``vv%alpha`` (``vtovv``'s recursive filter, ``vvtovp``)."""
         cv = np.asarray(_host(cv), dtype=np.float64)
         if cv.size != self.cv_size:
             raise ValueError(f"cv has {cv.size} values; the hybrid's is {self.cv_size}")
@@ -632,24 +698,39 @@ class HybridReferenceU(_HybridLayout):
         if jb > 0:
             xa = ref.transform_u(cv[:jb], self.b, self.xb, with_xtoxa=False)["xa"]
         else:
-            xa = {k: np.zeros((nx, ny, nz)) for k in ("u", "v", "t", "q")}
+            xa = {k: np.zeros((nx, ny, nz)) for k in ("u", "v", "t", "q") + self.hydro_keys}
             xa["psfc"] = np.zeros((nx, ny))
         a = self.alpha
         vv = self._alpha_vv(cv[jb:])
         vp = np.stack([ref.vvtovp(a.evec, a.val, vv[..., n], nz) for n in range(a.ne)], axis=-1)
-        ens = flow_xa(vp, self.ep)
-        for k in ("u", "v", "t", "q", "psfc"):
-            xa[k] = xa[k] + ens[k]
-        xa = ref.xtoxa(xa, self.xb, self.xb["c1h"], self.xb["c2h"])
+        return xa, vp, vv
+
+    def combine(self, static: dict, vp, ep: "Ensemble | None" = None) -> tuple:
+        """``da_transform_vpatox``, ``da_add_xa`` and ``da_transform_xtoxa``: ``(xa, xa_ens)``.
+
+        ``ep`` is one time slot's perturbations (4DEnVar's ``ep`` at
+        ``nobwin``); the constructor's by default.  ``static`` is not changed
+        (4DEnVar's ``xa_static``).
+        """
+        ens = flow_xa(vp, self.ep if ep is None else ep)
+        xa = dict(static)
+        for k in ens:
+            xa[k] = static[k] + ens[k]
+        return ref.xtoxa(xa, self.xb, self.xb["c1h"], self.xb["c2h"]), ens
+
+    def apply(self, cv, stages: bool = False) -> dict:
+        static, vp, vv = self.split(cv)
+        xa, ens = self.combine(static, vp)
         out = {"xa": xa}
         if stages:
             out.update(alpha_vv=vv, alpha_vp=vp, xa_ens=ens)
         return out
 
-    def adjoint(self, xa: dict, stages: bool = False) -> dict:
+    def adjoint(self, xa: dict, stages: bool = False, ep: "Ensemble | None" = None) -> dict:
+        """``U^T``; ``ep`` as :meth:`combine`'s (one slot's ``da_transform_vpatox_adj``)."""
         xa = {k: np.asarray(_host(v), dtype=np.float64) for k, v in xa.items()}
         xa1 = ref.xtoxa_adj(xa, self.xb, self.xb["c1h"], self.xb["c2h"])
-        avp = flow_xa_adj(xa1, self.ep)
+        avp = flow_xa_adj(xa1, self.ep if ep is None else ep)
         parts = []
         if self.cv_size_jb > 0:
             parts.append(ref.transform_u_adj(xa1, self.b, self.xb, with_xtoxa=False)["cv"])
@@ -691,7 +772,7 @@ class HybridDeviceU(_HybridLayout):
         self.precision = precision
         self.dtype = self.static.dtype
         dev = lambda a: cp.ascontiguousarray(cp.asarray(a, dtype=self.dtype))  # noqa: E731
-        self.ep = tuple(dev(a) for a in ep.arrays())
+        self.ep = self.device_ep(ep)
         self.aval = dev(alpha.val)
         self.aevec = dev(alpha.evec)
         self.arf = dev(np.tile(np.asarray(alpha.rf_alpha)[: alpha.mz], alpha.ne))
@@ -719,7 +800,16 @@ class HybridDeviceU(_HybridLayout):
         e, v = self.aevec, self.aval
         return self._i(self.nx, self.ny, self.nz, self.alpha.mz, self.alpha.ne, e.shape[1], e.shape[2], v.shape[1])
 
-    def apply(self, cv, stages: bool = False) -> dict:
+    def device_ep(self, ep: "Ensemble") -> tuple:
+        """One time slot's perturbations as this tier's device arrays (4DEnVar's ``ep`` at ``nobwin``),
+        the hydrometeors' (``alpha_hydrometeors``) after the first five."""
+        import cupy as cp
+
+        return tuple(cp.ascontiguousarray(cp.asarray(a, dtype=self.dtype)) for a in ep.arrays() + tuple(ep.hydro))
+
+    def split(self, cv, stages: bool = False):
+        """:meth:`HybridReferenceU.split` on the device: ``(static xa, vp%alpha, out)``, ``out`` the
+        alpha stages with ``stages``."""
         import cupy as cp
 
         nx, ny, nz, jb = self.nx, self.ny, self.nz, self.cv_size_jb
@@ -729,7 +819,7 @@ class HybridDeviceU(_HybridLayout):
         if jb > 0:
             xa = self.static.apply(cv[:jb], with_xtoxa=False)["xa"]
         else:
-            xa = {k: self.static._zeros(nx, ny, nz) for k in ("u", "v", "t", "q")}
+            xa = {k: self.static._zeros(nx, ny, nz) for k in ("u", "v", "t", "q") + self.hydro_keys}
             xa["psfc"] = self.static._zeros(nx, ny)
         a = self.alpha
         mzn = a.mz * a.ne
@@ -739,25 +829,45 @@ class HybridDeviceU(_HybridLayout):
         vp = self.static._zeros(nx, ny, nz, a.ne)
         self._launch("var_alpha_vvtovp", vp.size, self.aevec, self.aval, vv, vp, *self._evec_args())
         out = {"alpha_vv": vv.copy(), "alpha_vp": vp.copy()} if stages else {}
-        self._launch("var_flow_xa", nx * ny * nz, vp, *self.ep, xa["u"], xa["v"], xa["t"], xa["q"], xa["psfc"],
-                     *self._i(nx, ny, nz, a.ne))
+        return xa, vp, out
+
+    def combine(self, static: dict, vp, ep: tuple | None = None) -> dict:
+        """``da_transform_vpatox``, ``da_add_xa`` and ``da_transform_xtoxa`` on the device: ``xa``.
+
+        ``ep`` is one slot's :meth:`device_ep` (the constructor's by
+        default); ``static`` is not changed (4DEnVar's ``xa_static``).
+        """
+        xa = {k: static[k].copy() for k in ("u", "v", "t", "q", "psfc") + self.hydro_keys}
+        ep = self.ep if ep is None else ep
+        self._launch("var_flow_xa", self.nx * self.ny * self.nz, vp, *ep[:5], xa["u"],
+                     xa["v"], xa["t"], xa["q"], xa["psfc"], *self._i(self.nx, self.ny, self.nz, self.alpha.ne))
+        for k, e in zip(HYDRO_KEYS, ep[5:]):
+            self._launch("var_flow_q", self.nx * self.ny * self.nz, vp, e, xa[k], *self._i(self.alpha.ne),
+                         np.int64(self.nx * self.ny * self.nz))
         self.static._xtoxa(xa)
-        out["xa"] = xa
+        return xa
+
+    def apply(self, cv, stages: bool = False) -> dict:
+        static, vp, out = self.split(cv, stages)
+        out["xa"] = self.combine(static, vp)
         return out
 
-    def adjoint(self, xa: dict, stages: bool = False) -> dict:
+    def adjoint(self, xa: dict, stages: bool = False, ep: tuple | None = None) -> dict:
+        """``U^T``; ``ep`` as :meth:`combine`'s (one slot's ``da_transform_vpatox_adj``)."""
         import cupy as cp
 
-        from woof.da.var.transforms import XA_KEYS
-
         nx, ny, nz = self.nx, self.ny, self.nz
-        a = {k: cp.array(xa[k], dtype=self.dtype, copy=True, order="C") for k in XA_KEYS}
+        a = {k: cp.array(xa[k], dtype=self.dtype, copy=True, order="C") for k in self.xa_keys}
         a["psfc"] = cp.ascontiguousarray(a["psfc"].reshape(nx, ny))
         self.static._xtoxa_adj(a)
         al = self.alpha
         avp = self.static._zeros(nx, ny, nz, al.ne)
-        self._launch("var_flow_xa_adj", avp.size, avp, *self.ep, a["u"], a["v"], a["t"], a["q"], a["psfc"],
-                     *self._i(nx, ny, nz, al.ne))
+        ep = self.ep if ep is None else ep
+        if len(ep) > 5:
+            self._launch("var_flow_q_adj", avp.size, avp, *ep[5:], *(a[k] for k in HYDRO_KEYS), *self._i(al.ne),
+                         np.int64(avp.size))
+        self._launch("var_flow_xa_adj", avp.size, avp, *ep[:5], a["u"], a["v"], a["t"], a["q"], a["psfc"],
+                     *self._i(nx, ny, nz, al.ne, 1 if len(ep) > 5 else 0))
         parts = []
         if self.cv_size_jb > 0:
             parts.append(self.static.adjoint(a, with_xtoxa=False)["cv"])
@@ -788,6 +898,7 @@ def hybrid_cost(b, xb: dict, obs, ep: Ensemble, config: HybridConfig, *, tier: s
     from woof.da.var.cost import VarCost
 
     config.check()
+    ep = config.ensemble(ep)
     nx, ny = (int(n) for n in np.shape(xb["grid_box_area"]))
     jb_factor = jb_factor_for(ep.ne, config.je_factor)
     alpha = setup_alpha(ep.ne, jy=ny, kz=int(b.kz), ds=float(xb["ds"]), config=config, rf_passes=b.rf_passes,

@@ -1,0 +1,8 @@
+{
+  "schema": "gpuwm.chem.set.v1",
+  "name": "anthro_pm",
+  "description": "Anthropogenic primary PM: GOCART's unspeciated P25 and P10 rows fed by an annual inventory (chem_sources edgar-v81, or the download-free synthetic-anthro) through emission.inventory, with dry deposition, vertical mixing, large-scale washout and optics; no oxidant source or keyed download. Combine with gocart_primary for the inventory's BC and OC (and dust, sea salt) and with smoke for fire PM2.5.",
+  "wrf_chem_opt": null,
+  "wrf_tracer_opt": null,
+  "provenance": "WOOF subset of chem_opt=300 (the P25/P10 rows of registry.chem:4022 and the emiss_opt = 6 block, chem/emissions_driver.F:1597-1619) for urban PM2.5 without the sulfur rows (docs/dev/URBAN-AEROSOL-PLAN.md P1a)"
+}

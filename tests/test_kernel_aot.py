@@ -10,6 +10,12 @@ import pytest
 from woof.kernel_aot import Pack, source_hash
 
 
+def _needs_real_nvrtc():
+    from woof.kernel_aot import _facade_backend
+    if _facade_backend():
+        pytest.skip("needs real CuPy and NVRTC (the Metal and host backends front cupy with a facade that compiles no CUDA)")
+
+
 def row(arch="sm_120"):
     blob = b"\x7fELFtest-image"
     return {"module_key": "hexcore.test", "source": "source", "arch": arch,
@@ -296,6 +302,7 @@ def test_unit_pack_families_merge_mskf_beside_gfdl(tmp_path, monkeypatch, primar
 def test_mskf_catalog_is_the_forecast_loader_request(tmp_path):
     """The pack key is the exact request woof.core.mskf hands NVRTC, both tiers."""
     pytest.importorskip('cupy')
+    _needs_real_nvrtc()
     import importlib.util
     import subprocess
     import sys
@@ -337,6 +344,7 @@ def test_shipped_unit_packs_hold_every_current_loader_request(tmp_path):
     shipped architecture, in every compiler's file.
     """
     pytest.importorskip('cupy')
+    _needs_real_nvrtc()
     import importlib.util
     import subprocess
     import sys
@@ -349,8 +357,15 @@ def test_shipped_unit_packs_hold_every_current_loader_request(tmp_path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     directory = aot.DEFAULT_PACK.parent / 'kernel-packs'
+    # Either companion may hold a unit pack (the loader looks in both; 3.0.18 put the GFDL packs in the startup one).
+    try:
+        from gpuwm_kernels_startup import data_path as startup_data
+        folders = (directory, startup_data() / 'kernel-packs')
+    except ModuleNotFoundError:
+        folders = (directory, root / 'gpuwm-kernels-startup' / 'gpuwm_kernels_startup' / 'data' / 'kernel-packs')
     missing = []
-    for family in aot.UNIT_PACK_FAMILIES:
+    # The families this tool builds; firstrun is built from recorded runs (tools/build_firstrun_pack.py).
+    for family in sorted(module.FAMILIES):
         wanted = {}
         for label, settings in module.CATALOGS:
             out = tmp_path / f'{family}-{label}.json.xz'
@@ -363,7 +378,7 @@ def test_shipped_unit_packs_hold_every_current_loader_request(tmp_path):
                 request = aot.recipe(entry)
                 wanted[(request['module_key'], tuple(request['options']))] = (
                     label, request['compile_request'])
-        files = sorted(directory.glob(family + '-*.json.xz'))
+        files = sorted({path for folder in folders for path in folder.glob(family + '-*.json.xz')})
         assert files, f'no shipped {family} unit pack'
         for path in files:
             held = {(r['module_key'], tuple(r['options']), r['arch'],
@@ -432,3 +447,120 @@ def test_a_facade_backend_skips_the_pack_without_a_compiler_warning(monkeypatch,
     assert not [w for w in recwarn if "could not be measured" in str(w.message)]
     monkeypatch.setenv("WOOF_BACKEND", "cuda")
     assert Pack().reason == "compiler_identity_unavailable"
+
+
+def test_a_base_pack_image_is_reused_under_the_local_include_roots(tmp_path, monkeypatch):
+    """The builder's --base-pack asked the base with the recipe's portable options (``-I@SITE@...``), so every request
+    with include roots missed its image and compiled again beside it: 264 duplicate rows, 20 of them with other bytes
+    than the image they doubled (3.0.8 round 4).  It asks as the run does, and a compiled request replaces its base row."""
+    from woof import kernel_aot_build as build_module
+    site = str(tmp_path / 'site')
+    recipe_row = {"module_key": "cupy.cache.x", "source": "src", "options": ["-I@SITE@/cupy/_core/include"],
+                  "compile_request": {"backend": "nvrtc"}}
+    asked, written = [], []
+
+    class Base:
+        reason = None
+
+        def __init__(self, *args, **kwargs):
+            self.rows = [dict(recipe_row, arch=arch, cubin_sha256=arch) for arch in ("sm_89", "sm_120")]
+
+        def select(self, module_key, source, options, arch, metadata=None):
+            asked.append(list(options))
+            local = options == ["-I" + site + "/cupy/_core/include"]
+            return (next(row for row in self.rows if row["arch"] == arch) if local and arch == "sm_89" else None,
+                    None if local else "header_tree_mismatch")
+
+        def image(self, row):
+            return b"\x7fELF"
+
+    monkeypatch.setattr(build_module, "Pack", Base)
+    monkeypatch.setattr(build_module, "compiler_identity", lambda: {"test": 1})
+    monkeypatch.setattr(build_module, "read", lambda catalog, identity: [{"entry": 1}])
+    monkeypatch.setattr(build_module, "recipe", lambda entry: dict(recipe_row))
+    monkeypatch.setattr(build_module, "local_options", lambda options: [o.replace("@SITE@", site) for o in options])
+    monkeypatch.setattr(build_module, "_compile_job", lambda job: dict(job[0], arch=job[1], cubin_sha256="new"))
+    monkeypatch.setattr(build_module, "write", lambda output, identity, rows: written.extend(rows))
+    import concurrent.futures
+    monkeypatch.setattr(concurrent.futures, "ProcessPoolExecutor",
+                        lambda count, mp_context=None: concurrent.futures.ThreadPoolExecutor(count))
+    result = build_module.build(tmp_path / 'out.json.xz', [tmp_path / 'catalog.json'], architectures=("sm_89", "sm_120"),
+                                workers=1, base_pack=tmp_path / 'base.json.xz')
+    assert all(options == ["-I" + site + "/cupy/_core/include"] for options in asked)
+    assert result["reused"] == 1 and result["compiled"] == 1
+    assert sorted((row["arch"], row["cubin_sha256"]) for row in written) == [("sm_120", "new"), ("sm_89", "sm_89")]
+
+
+def test_sm86_supplement_serves_an_ampere_card_beside_the_shipped_architectures(tmp_path, monkeypatch):
+    """The shipped packs hold sm_89/90/100/120; the sm86 unit pack adds sm_86 rows for the recorded DA-lane requests
+    and changes nothing for the other architectures or for another compiler."""
+    from woof import kernel_aot as aot
+    from woof.kernel_pack import write
+    identity = {'nvrtc': [13, 4], 'build': 'exact-bytes'}
+    monkeypatch.setattr(aot, 'DEFAULT_PACK', tmp_path/'kernel-pack.json')
+    monkeypatch.delenv('WOOF_AOT', raising=False)
+    monkeypatch.delenv('WOOF_AOT_PACK', raising=False)
+    write(aot.DEFAULT_PACK, identity, [row('sm_120')])
+    assert Pack(identity=identity).select('hexcore.test', 'source', ['--fmad=false'], 'sm_86') == (None, 'architecture_mismatch')
+    write(aot.unit_pack_path('sm86', identity), identity, [row('sm_86')])
+    held = Pack(identity=identity)
+    assert held.reason is None and "sm_86" in aot.EXTRA_ARCHITECTURES and "sm_86" not in aot.ARCHITECTURES
+    assert held.select('hexcore.test', 'source', ['--fmad=false'], 'sm_86')[1] is None
+    assert held.select('hexcore.test', 'source', ['--fmad=false'], 'sm_120')[1] is None
+    assert held.select('hexcore.test', 'changed', ['--fmad=false'], 'sm_86') == (None, 'source_hash_mismatch')
+    assert held.select('hexcore.test', 'source', ['--fmad=false'], 'sm_80') == (None, 'architecture_mismatch')
+    # another compiler's sm_86 images are never substituted
+    assert Pack(identity={**identity, 'build': 'changed'}).reason is not None
+
+
+def test_the_sm86_packs_stay_inside_the_wheels_size_budget():
+    """The fork's wheel carries the sm86 supplements (woof/data/kernel-packs); the 1.2.7 wheel measured
+    89,232,465 B against PyPI's 100,000,000 B file limit, so they may take 6,000,000 B together and the wheel stays
+    well under the cap (tools/battery/wheel_size.py measures the built wheel)."""
+    from pathlib import Path
+    folder = Path(__file__).resolve().parents[1] / "woof" / "data" / "kernel-packs"
+    assert sum(p.stat().st_size for p in folder.glob("sm86*.json.xz")) <= 6_000_000
+
+
+def test_the_sm86_pack_resolves_from_the_fork_data_folder(tmp_path):
+    from woof import kernel_aot as aot
+    identity = {"nvrtc": [13, 4], "build": "no-such"}
+    path = aot.unit_pack_path("sm86", identity)
+    assert path.name.startswith("sm86-") and path.name.endswith(".json.xz")
+
+
+def test_a_recompiled_request_replaces_its_base_row_whatever_its_metadata_key_order(tmp_path, monkeypatch):
+    """3.0.16: the regional adjoint's column units kept their source while their headers changed, so the builder compiled
+    them again beside the base pack's rows.  The base rows' metadata came back from JSON with sorted keys and the fresh
+    rows' did not, the stale row stayed in front, and the loader refused it on its header tree at every first run."""
+    from woof import kernel_aot_build as build_module
+    recipe_row = {"module_key": "cupy.cache.x", "source": "src", "options": ["-O3"],
+                  "compile_request": {"extra_source": "sha256:h", "backend": "nvrtc"}}
+    written = []
+
+    class Base:
+        reason = None
+
+        def __init__(self, *args, **kwargs):
+            self.rows = [dict(recipe_row, arch="sm_120", cubin_sha256="stale",
+                              compile_request={"backend": "nvrtc", "extra_source": "sha256:h"})]
+
+        def select(self, *args, **kwargs):
+            return None, "header_tree_mismatch"
+
+        def image(self, row):
+            return b"ELF"
+
+    monkeypatch.setattr(build_module, "Pack", Base)
+    monkeypatch.setattr(build_module, "compiler_identity", lambda: {"test": 1})
+    monkeypatch.setattr(build_module, "read", lambda catalog, identity: [{"entry": 1}])
+    monkeypatch.setattr(build_module, "recipe", lambda entry: dict(recipe_row))
+    monkeypatch.setattr(build_module, "_compile_job", lambda job: dict(job[0], arch=job[1], cubin_sha256="new"))
+    monkeypatch.setattr(build_module, "write", lambda output, identity, rows: written.extend(rows))
+    import concurrent.futures
+    monkeypatch.setattr(concurrent.futures, "ProcessPoolExecutor",
+                        lambda count, mp_context=None: concurrent.futures.ThreadPoolExecutor(count))
+    build_module.build(tmp_path / "out.json.xz", [tmp_path / "catalog.json"], architectures=("sm_120",), workers=1,
+                       base_pack=tmp_path / "base.json.xz")
+    assert [row["cubin_sha256"] for row in written] == ["new"]
+

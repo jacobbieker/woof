@@ -31,7 +31,7 @@ from woof.runplan import (EVENTS_FILENAME, EventStream, execute_plan,
 from test_runplan import _staged_plan
 
 
-CYCLE = "2026-08-18T06"
+CYCLE = "2026-08-18T00"
 
 
 def _write(path: Path, payload) -> None:
@@ -41,20 +41,20 @@ def _write(path: Path, payload) -> None:
 
 def _schedule(out: Path, leads=(0, 1, 2)) -> None:
     _write(out / "posting" / "schedule.json", {
-        "schema": "gpuwm.posting-schedule.v1", "source": "icon-eu",
+        "schema": "gpuwm.posting-schedule.v1", "source": "gem-gdps",
         "cycle": CYCLE, "table_sha256": "7" * 64,
-        "start_needs": [{"role": "analysis", "source": "icon-eu", "lead": 0}],
+        "start_needs": [{"role": "analysis", "source": "gem-gdps", "lead": 0}],
         "leads": [{"lead": lead, "state": "scheduled",
-                   "valid_time": f"2026-08-18T{6 + lead:02d}:00:00Z",
-                   "expected_at": "2026-08-18T08:45:00Z",
-                   "late_at": "2026-08-18T09:45:00Z", "last_answer": None}
+                   "valid_time": f"2026-08-18T{lead:02d}:00:00Z",
+                   "expected_at": "2026-08-18T03:45:00Z",
+                   "late_at": "2026-08-18T04:45:00Z", "last_answer": None}
                   for lead in leads]})
 
 
 def _handoff(out: Path, argv, *, posted=True, unbound=()) -> None:
     document = {
         "schema": fetch_routes.PREP_ARGUMENTS_SCHEMA,
-        "source": "icon-eu", "prep_source": "icon-eu", "cycle": CYCLE,
+        "source": "gem-gdps", "prep_source": "gem-gdps", "cycle": CYCLE,
         "argv": list(argv), "unbound_supplement_roles": list(unbound),
         "member": None, "member_set": None,
     }
@@ -73,7 +73,7 @@ def _run(tmp_path, monkeypatch, *, fetch, prep, forecast=None):
 
     def resolve_bundle(prepared_root):
         return {"document": Path(prepared_root) / "proof.json",
-                "schema": "probe", "source": "icon-eu",
+                "schema": "probe", "source": "gem-gdps",
                 "layout": "single", "domains": 1, "payload": {}}
 
     def sim_command(bundle, **kw):
@@ -81,7 +81,17 @@ def _run(tmp_path, monkeypatch, *, fetch, prep, forecast=None):
         return ["python", "-m", "runner", "--source", bundle["source"],
                 "--outdir", str(kw["outdir"])]
 
-    monkeypatch.setattr(runplan, "_run_fetch", fetch)
+    def naming_its_folder(arguments, run_dir, **options):
+        # The fetch names the folder it chose before it schedules anything.
+        from woof import fetch_folder
+
+        out = Path(arguments[arguments.index("--out") + 1])
+        asked = fetch_folder.CHOSEN.get()
+        fetch_folder.write_note(asked.note, fetch_folder.Settled(
+            folder=out, key="r", asked=out))
+        return fetch(arguments, run_dir, **options)
+
+    monkeypatch.setattr(runplan, "_run_fetch", naming_its_folder)
     monkeypatch.setattr(runplan, "_run_prep", prep)
     monkeypatch.setattr(runplan, "_staged_forecast", forecast or (
         lambda argv, *, layout, observer: staged.append(("forecast", argv))))
@@ -91,7 +101,11 @@ def _run(tmp_path, monkeypatch, *, fetch, prep, forecast=None):
                         lambda plan, **kw: staged.append(("render", {})))
     geog = tmp_path / "GEOG"
     geog.mkdir(exist_ok=True)
+    # The shared staged plan starts from ICON-EU, which normalizes its window
+    # whole (DWD's native grid) and so does not prepare as posted; these
+    # tests drive a source that does.
     plan = load_plan(_staged_plan(tmp_path, tmp_path / "run",
+                                  intent={"source": "gem-gdps", "cycle": CYCLE},
                                   run_options={"geog_root": str(geog),
                                                "render_products": "none"}))
     plan.run_dir.mkdir(parents=True, exist_ok=True)
@@ -107,7 +121,7 @@ def test_the_staged_chain_prepares_beside_an_as_posted_fetch(
     later leads move, with --as-posted and the seal's manifest beside the
     fetched files, while the fetch is still running."""
 
-    argv = ["--source", "icon-eu", "--input-list", "inputs.txt",
+    argv = ["--source", "gem-gdps", "--input-list", "inputs.txt",
             "--supplement", "surface=invariant.grib2",
             "--author-input-manifest", "inputs.json"]
     preparing = threading.Event()
@@ -120,7 +134,7 @@ def test_the_staged_chain_prepares_beside_an_as_posted_fetch(
         # The later leads move only once the preparation has started.
         seen["overlap"] = preparing.wait(20)
         seen["fetch_ended"] = time.monotonic()
-        return {"source": "icon-eu"}
+        return {"source": "gem-gdps"}
 
     def prep(arguments):
         seen["prepare"] = list(arguments)
@@ -158,14 +172,14 @@ def test_a_window_the_fetch_finds_whole_is_prepared_whole(
     """A fetch that schedules no wait (its window here whole) ends first,
     and the preparation binds the whole window as before."""
 
-    argv = ["--source", "icon-eu", "--input-list", "inputs.txt",
+    argv = ["--source", "gem-gdps", "--input-list", "inputs.txt",
             "--author-input-manifest", "inputs.json"]
     seen = {}
 
     def fetch(arguments, run_dir, **_kwargs):
         out = Path(arguments[arguments.index("--out") + 1])
         _handoff(out, argv, posted=False)
-        return {"source": "icon-eu"}
+        return {"source": "gem-gdps"}
 
     def prep(arguments):
         seen["prepare"] = list(arguments)
@@ -189,7 +203,7 @@ def test_a_preparation_that_fails_beside_the_fetch_stops_it(
     ends at its next wait, and failed.json tells a preparation still
     waiting on a marker that no more will come."""
 
-    argv = ["--source", "icon-eu", "--input-list", "inputs.txt",
+    argv = ["--source", "gem-gdps", "--input-list", "inputs.txt",
             "--author-input-manifest", "inputs.json"]
     seen = {}
 
@@ -222,7 +236,7 @@ def test_a_posted_handoff_naming_no_manifest_is_refused_and_its_fetch_stopped(
     and would read a window still posting as whole; the run is refused
     before it prepares, and the fetch is not left downloading."""
 
-    argv = ["--source", "icon-eu", "--input-list", "inputs.txt"]
+    argv = ["--source", "gem-gdps", "--input-list", "inputs.txt"]
     seen = {}
 
     def fetch(arguments, run_dir, **_kwargs):
@@ -255,7 +269,7 @@ def test_a_refused_posted_handoff_stops_its_fetch_and_posting_relay(
 
     from woof import chain_events
 
-    argv = ["--source", "icon-eu", "--input-list", "inputs.txt",
+    argv = ["--source", "gem-gdps", "--input-list", "inputs.txt",
             "--author-input-manifest", "inputs.json"]
     if broken == "non_string_argument":
         argv[3] = 7
@@ -337,7 +351,7 @@ def test_the_chain_names_what_keeps_it_whole_window_first():
     assert "whole cycle" in runplan._staged_beside_refusal(
         {"source": "hrrr-prs", "as_posted": False}, one)
     # A domain tree prepares as posted too: its head prepares every child
-    # under the input plan (WOOF run_9498bc66b5fdd08c waited 14.5 min in
+    # under the input plan (a recorded run waited 14.5 min in
     # fetch for the 06Z cycle's last lead before this guard was retired).
     assert runplan._staged_beside_refusal(
         {"source": "hrrr-prs"}, tree) is None
@@ -345,11 +359,14 @@ def test_the_chain_names_what_keeps_it_whole_window_first():
         {"source": "gefs"}, one)
     assert "normalizes" in runplan._staged_beside_refusal(
         {"source": "icon-global"}, one)
-    # A separate initial analysis (the HRRR recipe's initial_source) is
-    # checked against the whole window, so the chain fetches it whole first
-    # instead of reaching the preparation's as-posted refusal.
-    assert "separate initial analysis" in runplan._staged_beside_refusal(
-        {"source": "rap-native"}, one, separate_initial=True)
+    # A separate initial analysis (the HRRR recipe's initial_source, the
+    # storm-scale ensemble's HRRR start under GFS or ECMWF edges) prepares as
+    # posted: it is joined before the preparation, which starts on it and the
+    # window's start needs rather than on the window's last lead.
+    assert runplan._staged_beside_refusal(
+        {"source": "rap-native"}, one, separate_initial=True) is None
+    assert runplan._staged_beside_refusal(
+        {"source": "gfs-pressure"}, one, separate_initial=True) is None
     assert runplan._staged_beside_refusal(
         {"source": "rap-native"}, one, separate_initial=False) is None
 
@@ -437,8 +454,11 @@ def test_a_source_that_normalizes_its_inputs_whole_does_not_prepare_as_posted():
 def test_the_sources_that_prepare_as_they_post_are_the_rolling_rows():
     # The CHANGELOG's as-posted row names these doors' sources; the rest say
     # why they wait for the whole window, and in their row's own words.
-    for source in ("gfs", "hrrr", "hrrr-prs", "rap", "rrfs", "icon-eu", "gem-gdps"):
+    for source in ("gfs", "hrrr", "hrrr-prs", "rap", "rrfs", "gem-gdps"):
         assert source_cli.prepares_as_posted(source), source
+    # ICON-EU is published on its native grid only (DWD's v1 tree): like ICON
+    # global and ICON-D2 it normalizes its window whole before the decode.
+    assert "normalizes every input file" in source_cli.as_posted_refusal("icon-eu")
     assert ("does not post lead by lead (its posting shape is whole_cycle)"
             in source_cli.as_posted_refusal("aifs"))
     assert ("its posting shape is donor_gated"
@@ -527,7 +547,7 @@ def test_a_lead_past_its_budget_ends_the_staged_chain_with_75(
     that record in its own process; the run says source_behind with the
     lead and exits 75 (DESIGN A136 3.6), not 1 for a failed stage."""
 
-    argv = ["--source", "icon-eu", "--input-list", "inputs.txt",
+    argv = ["--source", "gem-gdps", "--input-list", "inputs.txt",
             "--author-input-manifest", "inputs.json"]
     gate = threading.Event()
 
@@ -537,12 +557,12 @@ def test_a_lead_past_its_budget_ends_the_staged_chain_with_75(
         _handoff(out, argv)
         assert gate.wait(20)
         _write(out / "posting" / "failed.json", {
-            "code": "source_behind", "source": "icon-eu", "cycle": CYCLE,
-            "lead": 2, "valid_time": "2026-08-18T08:00:00Z",
-            "expected_at": "2026-08-18T08:45:00Z",
-            "late_at": "2026-08-18T09:45:00Z", "late_after_minutes": 60,
+            "code": "source_behind", "source": "gem-gdps", "cycle": CYCLE,
+            "lead": 2, "valid_time": "2026-08-18T02:00:00Z",
+            "expected_at": "2026-08-18T03:45:00Z",
+            "late_at": "2026-08-18T04:45:00Z", "late_after_minutes": 60,
             "heard": True, "last_answer": "not_posted",
-            "message": "icon-eu f002 has not posted"})
+            "message": "gem-gdps f002 has not posted"})
         raise runplan.StageExitError("fetch", 75)
 
     def prep(arguments):
@@ -583,7 +603,7 @@ def test_a_forecast_failure_before_a_later_lead_keeps_its_failure(
     from test_boundary_stream import (
         PROOF_HEAD, _chained_tree, _frames, _snapshots, _times)
 
-    argv = ["--source", "icon-eu", "--input-list", "inputs.txt",
+    argv = ["--source", "gem-gdps", "--input-list", "inputs.txt",
             "--author-input-manifest", "inputs.json"]
     held = threading.Event()
     fetch_finished = threading.Event()
@@ -592,7 +612,7 @@ def test_a_forecast_failure_before_a_later_lead_keeps_its_failure(
     message = ("forecast became unstable before the later lead"
                if first_failure == "forecast"
                else "prepared head binding failed before the later lead")
-    timeout_message = "icon-eu f002 has not posted"
+    timeout_message = "gem-gdps f002 has not posted"
 
     def hold(root, worker, error):
         # The real chain calls this only after its forecast callback raised.
@@ -610,14 +630,14 @@ def test_a_forecast_failure_before_a_later_lead_keeps_its_failure(
             if later_fetch == "success":
                 for lead in (0, 1, 2):
                     _write(out / "posting" / f"f{lead:03d}.json", {})
-                return {"source": "icon-eu"}
+                return {"source": "gem-gdps"}
             if later_fetch == "source_behind":
                 _write(out / "posting" / "failed.json", {
-                    "code": "source_behind", "source": "icon-eu",
+                    "code": "source_behind", "source": "gem-gdps",
                     "cycle": CYCLE, "lead": 2,
-                    "valid_time": "2026-08-18T08:00:00Z",
-                    "expected_at": "2026-08-18T08:45:00Z",
-                    "late_at": "2026-08-18T09:45:00Z",
+                    "valid_time": "2026-08-18T02:00:00Z",
+                    "expected_at": "2026-08-18T03:45:00Z",
+                    "late_at": "2026-08-18T04:45:00Z",
                     "late_after_minutes": 60,
                     "heard": True, "last_answer": "not_posted",
                     "message": timeout_message})
@@ -658,7 +678,7 @@ def test_a_forecast_failure_before_a_later_lead_keeps_its_failure(
             seen["first_failure"] = time.monotonic()
             raise ValueError(message)
         return {"document": Path(root) / "boundary-stream" / "head.json",
-                "root": Path(root), "schema": "probe", "source": "icon-eu",
+                "root": Path(root), "schema": "probe", "source": "gem-gdps",
                 "layout": "single", "domains": 1, "payload": {}}
 
     monkeypatch.setattr(boundary_stream, "_stop_for_failed_forecast", hold)

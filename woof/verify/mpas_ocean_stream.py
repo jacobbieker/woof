@@ -12,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 
 from woof.verify.mpas_ocean_tend_oracle import PRECISIONS
+from woof.verify.measure_common import word_mismatches
 
 STRKIND = 512
 #: oracle_stream.F90 reads pool names this wide
@@ -27,13 +28,17 @@ def shape(case: dict, fortran_shape: tuple) -> tuple[int, ...]:
     sizes = {"C1": d["nCells"] + 1, "E1": d["nEdges"] + 1, "V1": d.get("nVertices", 0) + 1, "L": d["nVertLevels"],
              "LP1": d["nVertLevels"] + 1, "T": d.get("nTracers", 0), "ME": d.get("maxEdges", 0),
              "ME2": d.get("maxEdges2", 0), "VD": d.get("vertexDegree", 0), "NA": d.get("nAdvectionCells", 0),
-             "NCAT": d.get("nCategories", 0), "NIL": d.get("nIceLayers", 0), "NSL": d.get("nSnowLayers", 0)}
+             "TD": d.get("nTracersDebug", 0), "NCAT": d.get("nCategories", 0), "NIL": d.get("nIceLayers", 0), "NSL": d.get("nSnowLayers", 0),
+             "NX": d.get("nxTopo", 0), "NY": d.get("nyTopo", 0)}
     return tuple(sizes[s] if isinstance(s, str) else s for s in reversed(fortran_shape))
 
 
 #: Registry structs whose names are longer than the stream's pool field, as
 #: the stream spells them (the driver files the pool under its full name)
-POOL_ALIASES = {"alternative_atmos_forcing": "alternative_atmos_forcin"}
+POOL_ALIASES = {"alternative_atmos_forcing": "alternative_atmos_forcin",
+                "tracersSurfaceRestoringFields": "tracersSurfaceRestoringF",
+                "tracersInteriorRestoringFields": "tracersInteriorRestoring",
+                "tracersExponentialDecayFields": "tracersExponentialDecayF"}
 
 
 def _text(value: str, width: int) -> bytes:
@@ -98,15 +103,6 @@ def read_outputs(fields, raw: bytes, case: dict) -> dict[str, np.ndarray]:
     if off != len(raw):
         raise ValueError(f"oracle output: {len(raw) - off} trailing bytes")
     return out
-
-
-def word_mismatches(a: np.ndarray, b: np.ndarray) -> int:
-    """Words that differ as bit patterns (so -0.0 != 0.0), real or integer."""
-    a, b = np.ascontiguousarray(a), np.ascontiguousarray(b)
-    if a.shape != b.shape or a.dtype.itemsize != b.dtype.itemsize:
-        return int(max(a.size, b.size))
-    word = np.dtype(f"u{a.dtype.itemsize}")
-    return int(np.count_nonzero(a.view(word) != b.view(word)))
 
 
 def on_device(fields, case: dict) -> dict[str, dict]:

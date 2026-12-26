@@ -176,6 +176,11 @@ def validate(mode: Any, correct_skip: Iterable[str] | None = ()) -> tuple[str, t
         raise CorrectModeRefusal(
             "physics.correct_skip is set while physics.mode = 'exact', which "
             "applies no correction; name the skip list on a correct-mode arm")
+    from woof.core import mac_native_libm
+    try:
+        mac_native_libm.refuse_exact_mode(mode)     # WOOF_MAC_NATIVE_LIBM=1 is not word-exact
+    except mac_native_libm.NativeLibmRefusal as error:
+        raise CorrectModeRefusal(str(error)) from error
     return mode, tuple(skip)
 
 

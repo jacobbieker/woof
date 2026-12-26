@@ -157,6 +157,8 @@ def launch_sfclay(u, v, t, qv, p, dz8w, psfc, tsk, pblh, mavail, xland,
                              "float32 surface arrays")
     n = int(np.prod(shape))
     blocks = (n + _TPB - 1) // _TPB
+    if dx_field is None and getattr(dx, "ndim", 0):
+        dx_field = dx  # one spacing per column (RunConfig.physics_cell_dx)
     if dx_field is not None:
         if dx_field.shape != shape or dx_field.dtype != DTYPE or not dx_field.flags.c_contiguous:
             raise ValueError("dx_field must be a contiguous float32 surface plane")

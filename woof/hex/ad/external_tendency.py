@@ -30,7 +30,8 @@ Two sources:
   of the model step [t_k, t_k + dt] of this run; ``state`` the engine's fields at the step start, see ``StateView``).
   The engine synchronises its stream before the call and the device after it. ``save=path`` keeps every step's
   arrays on the host and writes them as a table (``write_table``) so a recording replays exactly that forecast.
-- ``WOOF_HEX_EXTERNAL_TENDENCY=table.npz``: per field a float32 ``(nsteps, nz, ncol)`` array. Each field's table is
+- ``WOOF_HEX_EXTERNAL_TENDENCY=table.npz``: per field a float32 ``(nsteps, nz, ncol)`` array, or a
+  time-independent ``(nz, ncol)`` array reused at every step. Each field's table is
   ONE device allocation uploaded once, at the first step; step k's launch points at slice k. This is the form a
   recording uses: a callback is never run inside a traced process (its own kernels have no derivative row and would
   refuse the seal). After a window's reverse, the table allocation's cotangent IS dJ/d ext, every step at once, in
@@ -53,18 +54,38 @@ KIND = "external_tendency_f32"
 MODULE_KEY = "hexcore.ad.external_tendency"
 ENV_TABLE = "WOOF_HEX_EXTERNAL_TENDENCY"
 ENV_RECEIPT = "WOOF_HEX_EXTERNAL_TENDENCY_RECEIPT"
-FIELDS = ("theta", "qv", "u", "v")
+CORE_FIELDS = ("theta", "qv", "u", "v")
+TRACER_FIELDS = ("qc", "qr", "qi", "qs", "qg", "ni", "nr", "sgs_tke", "o3mr")
+FIELDS = CORE_FIELDS + TRACER_FIELDS
 RATE_OF = {"theta": "rthblten", "qv": "rqvblten", "u": "rublten", "v": "rvblten"}
+TRACER_RATE_OF = {
+    "qc": "rqcblten", "qr": "rqrcuten", "qi": "rqiblten", "qs": "rqsblten",
+    "qg": "rqgblten", "ni": "rniblten", "nr": "rnrblten",
+    "sgs_tke": "rtkeblten", "o3mr": "ro3mrblten",
+}
+ALL_RATE_OF = {**RATE_OF, **TRACER_RATE_OF}
 
-#: A zero word of ext leaves tend untouched, so a zero tendency keeps a -0 tendency word: bit for bit the run without
-#: the slot (woof.hex.iau_forcing's hex_iau_axpy does the same). The derivative is the identity add either way.
+#: t - (0 - x) is t + x for every x that is not zero (0 - x is -x exactly, and a - (-b) is the same rounding as a + b),
+#: and for x = +0 or -0 it is t - (+0), which is t to the bit (a -0 tendency word included; NaN and subnormal words
+#: below): a zero ext word leaves tend's value untouched, so a zero table is the run without the slot
+#: (woof.hex.iau_forcing's hex_iau_axpy keeps the same values).  The form has no branch on ext, so the derivative rule
+#: the generator makes from this text
+#: (tools/ad/gen_external_tendency_rule.py) is the identity add at every word, zero words of ext included.  The
+#: earlier form, ``if (x != 0.0f) tend[i] = tend[i] + x``, left a word it skipped unread; a rule made from it carries
+#: no tangent of ext through a zero word and passes no gradient to tend there, while a physics tendency is exactly
+#: zero over much of the globe.  As the kernel cache builds it (CuPy's RawModule adds -ftz=true, so subnormals are
+#: flushed to the zero of their sign), the two forms' words differ only where the earlier form skipped the add (ext
+#: zero or subnormal) over a tend word that is a NaN (now the card's canonical NaN) or subnormal (now the zero of its
+#: sign, the value every flushing operation reads it as); tests/test_ad_external_tendency_rule.py reads every binary32
+#: class.  The gfs_v17 window adds into zeroed tendencies, where the words are the same.
 SOURCE = r'''
 extern "C" __global__ void external_tendency_f32(const int n, const float *ext, float *tend)
 {
     const int i = blockDim.x * blockIdx.x + threadIdx.x;
     if (i >= n) return;
     const float x = ext[i];
-    if (x != 0.0f) tend[i] = tend[i] + x;
+    const float t = tend[i];
+    tend[i] = t - (0.0f - x);
 }
 '''
 THREADS = 128
@@ -96,7 +117,7 @@ class _Installed:
 _INSTALLED: _Installed | None = None
 
 
-def install(callback: Callback, *, fields: tuple[str, ...] = FIELDS, save: str | None = None) -> None:
+def install(callback: Callback, *, fields: tuple[str, ...] = CORE_FIELDS, save: str | None = None) -> None:
     """Install CALLBACK for the forecasts this process builds from now on (see the module text)."""
     global _INSTALLED
     bad = [f for f in fields if f not in FIELDS]
@@ -169,6 +190,36 @@ def _as_device(cp: Any, value: Any, name: str, shape: tuple[int, int]) -> Any:
     return array
 
 
+def _partition_info(provider: Any) -> dict[str, Any] | None:
+    """Return rank partition metadata (rank, cell_l2g owned slice) when PROVIDER belongs to a partitioned rank."""
+    session = getattr(provider, "session", None)
+    if session is None:
+        return None
+    glue = getattr(session, "resident_glue", None)
+    halo = getattr(glue, "halo", None)
+    execution = getattr(halo, "execution", None)
+    part = getattr(execution, "partition", None) if execution is not None else getattr(session, "partition", None)
+    if part is None:
+        return None
+    l2g = getattr(part, "cell_l2g", None)
+    n_own = getattr(part, "n_owned_cells", None)
+    rank = getattr(execution, "rank", None) if execution is not None else getattr(part, "rank", None)
+    if l2g is None or n_own is None:
+        return None
+    return {"rank": int(rank) if rank is not None else None,
+            "n_owned_cells": int(n_own),
+            "owned_l2g": np.asarray(l2g[:int(n_own)], dtype=np.int64)}
+
+
+def refuse_without_pbl(pbl_on: bool | None) -> None:
+    """THE BREAKAGE THIS PREVENTS: the coupling kernels (mpas_rk_cells_v842_f32, mpas_rk_edges_v842_f32) read the
+    boundary-layer rates only when the boundary-layer scheme is on; with it off the slot's adds would be dropped and
+    a trained correction would silently do nothing."""
+    if pbl_on is False:
+        raise ValueError("the external tendency slot joins the boundary-layer rates (rthblten, rqvblten, rublten, "
+                         "rvblten), and this run has config_pbl_scheme off: the coupling would drop the added tendency")
+
+
 class Slot:
     """One assembler's slot: the targets (scratch rate copies) and, per step, the adds."""
 
@@ -177,6 +228,10 @@ class Slot:
         self.cp, self.cache, self.shape = cp, cache, (int(shape[0]), int(shape[1]))
         self.provider, self.dt, self.qv_index = provider, dt, qv_index
         self.time_seconds: float | None = None
+        # Partitioned ranks are supported: wind adds land on owned (nz, nCellsSolve) scratch copies and exchange halos
+        # before edge projection (driver_rrfs.ResidentDriverTendencies, resident_v842, resident_rrfs).
+        self._rank_info = _partition_info(provider)
+        self._local_callback = None
         self.source = _active_source()
         self.k = 0
         self.launches = 0
@@ -192,17 +247,33 @@ class Slot:
             self.fields = _INSTALLED.fields
         self._receipt()
 
+    def _slice_global_if_partitioned(self, arr: Any, path: str, name: str, on_device: bool) -> Any:
+        if arr.ndim in (2, 3) and tuple(arr.shape[-2:]) == self.shape:
+            return arr
+        info = self._rank_info
+        if (info is not None and arr.ndim in (2, 3) and int(arr.shape[-2]) == self.shape[0]
+                and int(info["n_owned_cells"]) == self.shape[1]):
+            l2g = info["owned_l2g"]
+            if l2g.size == self.shape[1] and int(l2g.max()) < int(arr.shape[-1]) and int(l2g.min()) >= 0:
+                if on_device:
+                    idx = self.cp.asarray(l2g)
+                    return self.cp.ascontiguousarray(arr[..., idx])
+                return np.ascontiguousarray(arr[..., l2g], dtype=np.float32)
+        raise ValueError(f"{ENV_TABLE}={path}: {name} has shape {tuple(arr.shape)}, not (nsteps, nz, "
+                         f"ncol) with (nz, ncol) = {self.shape}")
+
     def _load_table(self, path: str) -> None:
+        if "{rank}" in path and self._rank_info is not None and self._rank_info["rank"] is not None:
+            path = path.replace("{rank}", str(self._rank_info["rank"]))
         loaded = _PRELOADED.get(path)
         if loaded is not None:
+            sliced = {}
             for name, table in loaded.items():
-                if table.ndim != 3 or tuple(table.shape[1:]) != self.shape:
-                    raise ValueError(f"{ENV_TABLE}={path}: {name} has shape {tuple(table.shape)}, not (nsteps, nz, "
-                                     f"ncol) with (nz, ncol) = {self.shape}")
-            steps = {t.shape[0] for t in loaded.values()}
-            if len(steps) != 1:
+                sliced[name] = self._slice_global_if_partitioned(table, path, name, on_device=True)
+            steps = {t.shape[0] for t in sliced.values() if t.ndim == 3}
+            if len(steps) > 1:
                 raise ValueError(f"{ENV_TABLE}={path}: fields cover different step counts")
-            self.tables, self.nsteps = dict(loaded), steps.pop()
+            self.tables, self.nsteps = sliced, next(iter(steps), None)
             return
         with np.load(path) as data:
             unknown = sorted(set(data.files) - set(FIELDS))
@@ -212,13 +283,11 @@ class Slot:
                 if name not in data.files:
                     continue
                 host = np.ascontiguousarray(data[name], dtype=np.float32)
-                if host.ndim != 3 or tuple(host.shape[1:]) != self.shape:
-                    raise ValueError(f"{ENV_TABLE}={path}: {name} has shape {host.shape}, not (nsteps, nz, ncol) "
-                                     f"with (nz, ncol) = {self.shape}")
-                if self.nsteps is None:
+                host = self._slice_global_if_partitioned(host, path, name, on_device=False)
+                if host.ndim == 3:
+                    if self.nsteps is not None and host.shape[0] != self.nsteps:
+                        raise ValueError(f"{ENV_TABLE}={path}: fields cover different step counts")
                     self.nsteps = host.shape[0]
-                elif host.shape[0] != self.nsteps:
-                    raise ValueError(f"{ENV_TABLE}={path}: fields cover different step counts")
                 # One allocation per field, uploaded once; step k's launch points at slice k.
                 self.tables[name] = self.cp.asarray(host)
         if not self.tables:
@@ -260,9 +329,18 @@ class Slot:
             out["state"] = {n: {"ptr": int(a.data.ptr), "bytes": int(a.nbytes), "shape": list(a.shape)}
                             for n, a in self.state().items()}
         out["pid"] = os.getpid()
+        if self._rank_info is not None:
+            out["rank"] = self._rank_info["rank"]
+            out["n_owned_cells"] = self._rank_info["n_owned_cells"]
         self.receipt = out
         path = os.environ.get(ENV_RECEIPT)
         if path:
+            if self.provider is not None and os.environ.get("WOOF_HEX_EXTERNAL_STATION_BINDING") == "1":
+                out["diagnostic_device_addresses"] = {
+                    name: int(self.provider.field(pool, name).data.ptr)
+                    for pool, name in (("diag_physics","t2m"), ("diag_physics","q2"), ("diag","surface_pressure"))
+                }
+                out["n_cells"] = self.shape[1]
             # One line per forecast process: a recording runs the forecast several times (warm, A, B), and the plan is
             # sealed from A, so every process's pointers are kept (allocation_ids maps them to the plan's ids).
             with open(path, "a", encoding="utf-8") as stream:
@@ -272,17 +350,22 @@ class Slot:
         """{field: device array (nz, ncol)} for step self.k; absent fields are left out."""
         cp, k = self.cp, self.k
         if self.source == "table":
-            if k >= self.nsteps:
+            if self.nsteps is not None and k >= self.nsteps:
                 raise RuntimeError(f"{ENV_TABLE}: the table covers {self.nsteps} steps and step {k} was asked for; "
                                    "the run is longer than its external tendency")
-            return {n: t[k] for n, t in self.tables.items()}
+            return {n: t[k] if t.ndim == 3 else t for n, t in self.tables.items()}
         hook = _INSTALLED
         stream = cp.cuda.get_current_stream()
         stream.synchronize()
         view = StateView(self.state(), ncol=self.shape[1], nz=self.shape[0], k=k, dt=self.dt,
                          time_seconds=self.time_seconds,
                          stream_ptr=int(stream.ptr))
-        returned = hook.callback(k, view) or {}
+        # Rank threads share the installation, never a network's device tensors. Bind on
+        # first use, after the driver resolved its clock and selected the rank's device.
+        if self._local_callback is None:
+            bind = getattr(hook.callback, "bind_partition", None)
+            self._local_callback = bind(self._rank_info) if bind else hook.callback
+        returned = self._local_callback(k, view) or {}
         cp.cuda.Device().synchronize()
         unknown = sorted(set(returned) - set(hook.fields))
         if unknown:
@@ -325,7 +408,7 @@ def preload(cp: Any) -> None:
     step 1, so a window can replace its words from boundary 0 (``--x0-dir`` dense blocks) and one recording made with
     a zero table serves every training iteration (19 Nov). Unset: nothing happens."""
     path = os.environ.get(ENV_TABLE)
-    if not path or path in _PRELOADED:
+    if not path or "{rank}" in path or path in _PRELOADED:
         return
     with np.load(path) as data:
         unknown = sorted(set(data.files) - set(FIELDS))
@@ -383,11 +466,14 @@ _UNSET = object()
 
 def rates_for(owner: Any, rates: dict[str, Any], *, cp: Any, cache: Any, mass: Any, provider: Any = None,
               qv_index: int | None = None, dt: float | None = None,
-              time_seconds: float | None = None) -> dict[str, Any]:
+              time_seconds: float | None = None, pbl_on: bool | None = None) -> dict[str, Any]:
     """The assembler route's entry: OWNER's slot (built at its first step and kept on it), then substitute_rates.
-    No external tendency: RATES itself, and nothing is built."""
+    No external tendency: RATES itself, and nothing is built. PBL_ON: whether the coupling reads the boundary-layer
+    rates (the assembler's config_pbl_scheme != 'off'); False with a slot refuses (refuse_without_pbl)."""
     slot = getattr(owner, "_external_tendency_slot", _UNSET)
     if slot is _UNSET:
+        if _active_source() is not None:
+            refuse_without_pbl(pbl_on)
         slot = slot_for(cp=cp, cache=cache, shape=tuple(mass.shape), provider=provider, qv_index=qv_index)
         owner._external_tendency_slot = slot
     return substitute_rates(slot, rates, cp, dt=dt, time_seconds=time_seconds)
@@ -401,7 +487,7 @@ def substitute_rates(slot: Slot | None, rates: dict[str, Any], cp: Any, *, dt: f
         return rates
     out = dict(rates)
     targets = {}
-    for name in FIELDS:
+    for name in CORE_FIELDS:
         rate = rates.get(RATE_OF[name])
         if rate is None:
             raise ValueError(f"the external tendency slot joins {RATE_OF[name]}, which this physics route does not "
@@ -410,5 +496,96 @@ def substitute_rates(slot: Slot | None, rates: dict[str, Any], cp: Any, *, dt: f
             raise ValueError(f"{RATE_OF[name]} is {tuple(rate.shape)}, the slot {slot.shape}: this route's rate "
                              "arrays are not the solve-cell width the slot is defined on")
         out[RATE_OF[name]] = targets[name] = rate.copy()
+    for name in slot.fields:
+        if name in CORE_FIELDS:
+            continue
+        rname = TRACER_RATE_OF.get(name)
+        if rname and rname in rates:
+            rate = rates[rname]
+            if tuple(rate.shape) != slot.shape:
+                raise ValueError(f"{rname} is {tuple(rate.shape)}, the slot {slot.shape}: tracer rate width mismatch")
+            out[rname] = targets[name] = rate.copy()
     slot.add(targets, dt=dt, time_seconds=time_seconds)
     return out
+
+
+def raw_physics_for(
+    owner: Any,
+    *,
+    cp: Any,
+    cache: Any,
+    shape: tuple[int, int],
+    scalar_names: tuple[str, ...] | list[str],
+    time_seconds: float,
+    dt: float | None = None,
+    provider: Any = None,
+    qv_index: int | None = None,
+) -> Any:
+    """Column-route entry: replay all gfs_v17 tendencies (theta, u, v + every carried tracer) through
+    ``external_tendency_f32`` (window rule ``R::Axpy { c: 1 }``) into a :class:`CudaRawColumnPhysicsV841`.
+
+    When no external tendency table or callback is installed, returns ``None`` so ordinary column-route
+    forecasts execute unchanged.  When active, launches ONLY ``external_tendency_f32`` (replacing all
+    uncovered physics kernels), enabling exact dynamics recording and coupled TL/AD replay."""
+    slot = getattr(owner, "_external_tendency_slot", _UNSET)
+    if slot is _UNSET:
+        slot = slot_for(cp=cp, cache=cache, shape=shape, provider=provider, dt=dt, qv_index=qv_index)
+        owner._external_tendency_slot = slot
+    if slot is None:
+        return None
+    from ..cuda_physics_v841 import CudaPhaseOneExecutionProvenanceV841, CudaRawColumnPhysicsV841
+    du = cp.zeros(shape, dtype=cp.float32)
+    dv = cp.zeros(shape, dtype=cp.float32)
+    dtheta = cp.zeros(shape, dtype=cp.float32)
+    dscalars = {name: cp.zeros(shape, dtype=cp.float32) for name in scalar_names if name in FIELDS}
+    targets: dict[str, Any] = {"u": du, "v": dv, "theta": dtheta, **dscalars}
+    slot.add(targets, dt=dt, time_seconds=time_seconds)
+    _ensure_gfs_v17_species_row(tuple(scalar_names))
+    return CudaRawColumnPhysicsV841(
+        du=du,
+        dv=dv,
+        dtheta=dtheta,
+        dscalars=dscalars,
+        time_seconds=float(time_seconds),
+        execution_provenance=CudaPhaseOneExecutionProvenanceV841.arwen_gwd_off(aggregate_executed=True),
+        scalar_names=tuple(scalar_names),
+    )
+
+
+def table_from_gfs_tendencies(steps_tendencies: list[Mapping[str, Any]]) -> dict[str, np.ndarray]:
+    """Pack per-step ``gfs_state.tendencies`` dicts (keys ``dtheta, du, dv, dqv, dqc, ...``) into an
+    external-tendency table dict (keys ``theta, u, v, qv, qc, ...``, float32 ``(nsteps, nz, ncol)``)."""
+    if not steps_tendencies:
+        raise ValueError("steps_tendencies is empty")
+    out: dict[str, list[np.ndarray]] = {}
+    for step_dict in steps_tendencies:
+        for field in FIELDS:
+            src_key = "d" + field if ("d" + field) in step_dict else field
+            if src_key in step_dict and step_dict[src_key] is not None:
+                arr = step_dict[src_key]
+                host = arr.get() if hasattr(arr, "get") else np.asarray(arr)
+                out.setdefault(field, []).append(np.ascontiguousarray(host, dtype=np.float32))
+    return {k: np.stack(v, axis=0).astype(np.float32, copy=False) for k, v in out.items()}
+
+
+def _ensure_gfs_v17_species_row(scalar_names: tuple[str, ...]) -> str:
+    from dataclasses import replace
+    from .. import species_row as SR
+    if scalar_names in SR._EXTENDED_ROWS:
+        return SR._EXTENDED_ROWS[scalar_names].scheme_name
+    base = SR.species_row_for_names(scalar_names)
+    if base.names() == scalar_names:
+        return base.scheme_name
+    extras = []
+    for nm in scalar_names[len(base.names()):]:
+        extras.append(SR.SpeciesDeclaration(
+            name=nm, species_class="energy" if nm == "sgs_tke" else "aerosol_mass",
+            transported=True, history_name=nm,
+            description=f"GFS v17 prognostic tracer {nm}",
+            declared_extra=True,
+        ))
+    alias = f"{base.scheme_name}+{'+'.join(scalar_names[len(base.names()):])}"
+    ext_row = replace(base.with_extras(species=tuple(extras)), scheme_name=alias)
+    SR._EXTENDED_ROWS[scalar_names] = ext_row
+    SR._EXTENDED_SCHEMES[alias] = ext_row
+    return alias

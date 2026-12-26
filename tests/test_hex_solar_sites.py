@@ -129,13 +129,14 @@ def test_bad_values_are_refused(key, value, words):
         _resolve(suite, overrides)
 
 
-def test_unwired_launch_modes_and_the_mpas_route_are_refused():
+def test_unwired_launch_modes_and_an_mpas_namelist_are_refused():
     from woof.hex.solar_sites import mpas_route_refusal, refuse_unwired
 
     refuse_unwired({}, "a same-host rank run")
     with pytest.raises(NotImplementedError, match="solar_sites.*same-host"):
         refuse_unwired({"solar": {"solar_sites": "/x.csv"}}, "a same-host rank run")
     assert mpas_route_refusal(["config_pbl_scheme"]) is None
+    # In a namelist nothing would read them; on --physics that route takes them (tests/test_hex_solar_sites_v842.py).
     assert "solar_history" in mpas_route_refusal(["solar_history"])
 
 

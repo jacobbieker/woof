@@ -62,14 +62,14 @@ template<class T> struct TkArray {
         // cloud top reaches level three. Preserve the original linear
         // offset, including the preceding slab word; strict sentinel
         // witnesses measure these writes rather than discarding them.
-        return data[index * stride];
+        return data[(long long)index * stride];
     }
     __device__ T& operator()(int i) const { return at(i - 1); }
     __device__ T& operator()(int i, int k) const {
         return at((k - 1) * first + i - 1);
     }
     __device__ TkArray<T> slice(int i) const {
-        return {data + (i - 1) * stride, stride, first, count - i + 1, status};
+        return {data + (long long)(i - 1) * stride, stride, first, count - i + 1, status};
     }
 };
 template<class A, class B> struct TkSame { static constexpr bool value = false; };
@@ -88,15 +88,15 @@ struct TkArena {
     bool force_continue;
     template<class T> __device__ TkArray<T> take(int n, int first = 1) {
         if constexpr (TkSame<T, float>::value) {
-            TkArray<T> a = {f + nf * stride, stride, first, n, status};
+            TkArray<T> a = {f + (long long)nf * stride, stride, first, n, status};
             nf += n;
             return a;
         } else if constexpr (TkSame<T, int>::value) {
-            TkArray<T> a = {i + ni * stride, stride, first, n, status};
+            TkArray<T> a = {i + (long long)ni * stride, stride, first, n, status};
             ni += n;
             return a;
         } else {
-            TkArray<T> a = {b + nb * stride, stride, first, n, status};
+            TkArray<T> a = {b + (long long)nb * stride, stride, first, n, status};
             nb += n;
             return a;
         }

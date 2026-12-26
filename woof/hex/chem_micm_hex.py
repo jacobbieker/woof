@@ -25,9 +25,13 @@ interval every cell is one TUV-x column on the host: the model's interface heigh
 0.2095 of air, O3 from the mechanism's O3, and above the model top (to 120 km, ~3 km layers) the US Standard
 Atmosphere 1976 temperature, air falling off with a 7 km scale height from the top layer, and a fixed ozone
 profile; the solar zenith angle from the same solar geometry (cos SZA unclamped) and TUV-x's Earth-Sun distance
-factor for the date.  Each layer's rate is the mean of its two edges'.  The calculation runs in binary64 numpy
-on the host, in batches of columns: about 15 s per thousand cells of ~90 TUV-x layers on an M3 Max, once per
-chemistry interval, so large meshes want a long ``chemistry_interval`` (a device port is future work).
+factor for the date.  Each layer's rate is the mean of its two edges'.  In the corrected (default) mode on
+CUDA and Metal the calculation runs on the device (woof.chem_tuvx_device: the same binary64 expressions as
+translated kernels, the columns tiled by free device memory; the words differ from the host route's only through
+the libm, user decision 2026-12-17).  Exact mode (``physics_mode = "exact"``, or strict numerics), the host
+backend, ``WOOF_TUVX_HOST=1`` or the tuvx block's ``"route": "host"`` keep the host route: binary64 numpy in
+batches of columns, glibc's words (the TUV-x oracle's) on Linux, about 15 s per thousand cells of ~90 TUV-x
+layers on an M3 Max.
 With the run's ``solar_ssi_opt = 1`` (woof.spacewx.solar_spectrum) the day's solar spectrum scales TUV-x's
 extraterrestrial flux per wavelength bin, at the interval's start (``HexMicmChemistry.solar_factor``).
 
@@ -52,7 +56,11 @@ MODE = "micm"
 GAS_R = 8.314462618
 KEYS = frozenset(("micm_file", "chemistry_interval", "relative_tolerance", "absolute_tolerance",
                   "photolysis", "rate_parameters", "initial_mass_mixing_ratio", "tuvx"))
-TUVX_KEYS = frozenset(("config", "reactions", "data"))
+TUVX_KEYS = frozenset(("config", "reactions", "data", "route"))
+#: the tuvx block's ``route``: ``auto`` (the device in the corrected mode on CUDA and Metal) or ``host``
+TUVX_ROUTES = ("auto", "host")
+#: ``WOOF_TUVX_HOST=1`` keeps TUV-x on the host route whatever the block says
+TUVX_HOST_ENV = "WOOF_TUVX_HOST"
 #: Species molecular-weight keys: MechanismConfiguration's, then CheMPAS-A's comment property.
 MOLAR_MASS_KEYS = ("molecular weight [kg mol-1]", "__molar mass")
 _UNITS = {}
@@ -157,8 +165,11 @@ def _load_tuvx(path, block):
     if unknown:
         raise ValueError(f"micm tuvx.reactions names {unknown}, not reactions of {config_path} ({known})")
     data = block.get("data")
+    route = block.get("route", "auto")
+    if route not in TUVX_ROUTES:
+        raise ValueError(f"micm tuvx.route is one of {list(TUVX_ROUTES)}, not {route!r}")
     return {"config": str(config_path), "config_sha256": hashlib.sha256(config_path.read_bytes()).hexdigest(),
-            "reactions": dict(reactions),
+            "reactions": dict(reactions), "route": route,
             "data": None if data is None else str((Path(path).parent / data).resolve())}
 
 
@@ -208,7 +219,7 @@ class HexMicmChemistry:
     """MICM on hex grid points (see module docstring)."""
 
     def __init__(self, path, raw, digest, *, nlev, ncells, offset, start_time, dt, lat_deg=None, lon_deg=None,
-                 solar=None):
+                 solar=None, physics_mode=None):
         import cupy as cp
         self.path, self.raw, self.digest = Path(path), raw, digest
         self.mech, self.rows, self.settings = load(path, raw)
@@ -228,6 +239,9 @@ class HexMicmChemistry:
         self.provider_receipt = None
         self.last_status = None
         self._tuvx = None
+        self._tuvx_device = None
+        #: the run's physics mode (None: the hex default, corrected); exact keeps TUV-x on the host route
+        self.physics_mode = physics_mode
         #: solar_ssi_opt (woof.spacewx.solar_spectrum): the run's config (solar_ssi_opt, solar_ssi_source,
         #: run_seconds) when the day's spectrum scales TUV-x's extraterrestrial flux, else None.
         self.solar = solar if solar is not None and int(getattr(solar, "solar_ssi_opt", 0) or 0) else None
@@ -275,6 +289,32 @@ class HexMicmChemistry:
             self._tuvx = chem_tuvx.Tuvx(json.loads(Path(tuvx["config"]).read_text()), root=root)
         return self._tuvx
 
+    def tuvx_route(self):
+        """``(route, reason)``: ``device`` in the corrected mode on CUDA and Metal unless the host route is asked
+        (``WOOF_TUVX_HOST=1``, the tuvx block's ``"route": "host"``); exact mode and strict numerics keep the
+        host route (glibc's words, the TUV-x oracle's), as do other backends."""
+        import os
+        from woof import determinism
+        from woof.backend import active
+        if os.environ.get(TUVX_HOST_ENV, "").strip() == "1":
+            return "host", f"{TUVX_HOST_ENV}=1"
+        if self.settings["tuvx"].get("route", "auto") == "host":
+            return "host", "tuvx.route = host"
+        if str(self.physics_mode or "").strip().lower() == "exact":
+            return "host", "exact mode"
+        forced = determinism._forced_by(os.environ)
+        if forced is not None:
+            return "host", f"strict numerics ({forced})"
+        if active() not in ("cuda", "mlx"):
+            return "host", f"backend {active()}"
+        return "device", "corrected mode on " + {"cuda": "CUDA", "mlx": "Metal"}[active()]
+
+    def tuvx_device(self):
+        if self._tuvx_device is None:
+            from woof.chem_tuvx_device import DeviceTuvx
+            self._tuvx_device = DeviceTuvx(self.tuvx_core())
+        return self._tuvx_device
+
     def tuvx_rates(self, when, cosz, columns, conc):
         """``{TUV-x reaction: rates (nlev, ncells), s-1}`` at layer mid-points (see the module docstring)."""
         import cupy as cp
@@ -282,6 +322,8 @@ class HexMicmChemistry:
         if columns is None or conc is None:
             raise RuntimeError("micm TUV-x photolysis needs the step's columns and concentrations")
         n, nc = self.nlev, self.ncells
+        if self.tuvx_route()[0] == "device":
+            return self._tuvx_rates_device(when, cosz, columns, conc)
         host = lambda a: np.asarray(cp.asnumpy(a), dtype=np.float64)  # noqa: E731
         z = host(columns["z_interface"]).reshape(n + 1, nc)
         o3 = host(conc[:, self.mech.species.index("O3")]).reshape(n, nc)
@@ -296,6 +338,28 @@ class HexMicmChemistry:
         for start in range(0, nc, TUVX_BATCH):
             part = slice(start, min(nc, start + TUVX_BATCH))
             rates = core.run(*(a[part] for a in inputs), sza[part], esd, etf_factor)
+            for name, edge in rates.items():
+                out[name][:, part] = (0.5 * (edge[:, :n] + edge[:, 1:n + 1])).T
+        return out
+
+    def _tuvx_rates_device(self, when, cosz, columns, conc):
+        """tuvx_rates on the device (woof.chem_tuvx_device): the columns completed there, then tiles of columns
+        by free device memory; the rates stay on the device."""
+        import cupy as cp
+        from woof import chem_tuvx
+        from woof.chem_tuvx_device import hex_columns, tile_columns
+        n, nc = self.nlev, self.ncells
+        *inputs, sza = hex_columns(columns["z_interface"].reshape(n + 1, nc), columns["temperature"].reshape(n, nc),
+                                   columns["pressure"].reshape(n, nc), conc, self.mech.species.index("O3"), cosz)
+        hour = when.hour + when.minute / 60.0 + when.second / 3600.0
+        esd = chem_tuvx.earth_sun_distance(when.year, when.month, when.day, hour)
+        device = self.tuvx_device()
+        etf = device.etf(self.solar_factor(when))
+        out = {name: cp.empty((n, nc), dtype=cp.float64) for name in device.reactions}
+        tile = tile_columns(nc, inputs[0].shape[1], device.nbin)
+        for start in range(0, nc, tile):
+            part = slice(start, min(nc, start + tile))
+            rates = device.run(*(a[part] for a in inputs), sza[part], esd, etf=etf)
             for name, edge in rates.items():
                 out[name][:, part] = (0.5 * (edge[:, :n] + edge[:, 1:n + 1])).T
         return out
@@ -341,7 +405,10 @@ class HexMicmChemistry:
         out, status, _steps = solve(self.mech, conc, temperature=T, pressure=P, air_density=P / (GAS_R * T),
                                     params=params, time_step=chem_dt, rtol=self.settings["rtol"],
                                     atol=self.settings["atol"])
-        bad = int(cp.count_nonzero(status != 2))
+        # one word, read now or (a deferring health ledger active) at its drain
+        from woof.core.health_ledger import read_status
+        word = cp.count_nonzero(status != 2).astype(cp.int32).reshape(1)
+        bad = read_status(word, site="chem-micm", describe=_micm_not_converged)
         if bad:
             raise FloatingPointError(f"MICM did not converge at {bad} hex grid points "
                                      f"(states {sorted(set(cp.asnumpy(status).tolist()))})")
@@ -370,7 +437,9 @@ class HexMicmChemistry:
                 "rows": [{"name": r.name, "species": r.species, "molar_mass": r.molar_mass} for r in self.rows],
                 "products": list(product_names(self.rows)), "committed_steps": self.steps,
                 "solver": "MICM three-stage Rosenbrock, one grid point per solve (woof.chem_micm)",
-                "photolysis": self.settings["photolysis"], "rate_parameters": self.settings["constants"]}
+                "photolysis": self.settings["photolysis"], "rate_parameters": self.settings["constants"],
+                **({"tuvx_route": dict(zip(("route", "reason"), self.tuvx_route()))}
+                   if "tuvx" in self.settings else {})}
 
     def restart_payload(self):
         return {"mode": MODE, "config_sha256": self.digest, "steps": self.steps,
@@ -451,7 +520,7 @@ def build_column_backend(row, config, *, constructor, prep_geometry, kernel_cach
         made = HexMicmChemistry(
             path, raw, digest, nlev=constructor.n_levels, ncells=constructor.n_columns,
             offset=len(species_row.species) - len(declare(path, raw)), start_time=seam._start_time,
-            dt=float(seam._cfg.dt), solar=seam._cfg)
+            dt=float(seam._cfg.dt), solar=seam._cfg, physics_mode=getattr(constructor, "physics_mode", None))
         made.species_row = species_row
         return made
 
@@ -487,3 +556,7 @@ def seed(runtime, scalars):
                          "initial_mass_mixing_ratio")
     for i, r in enumerate(runtime.rows):
         rows[i] = np.float32(runtime.settings["initial"].get(r.species, 0.0))
+
+
+def _micm_not_converged(flags):
+    raise FloatingPointError("MICM did not converge at one or more hex grid points")

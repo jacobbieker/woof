@@ -38,6 +38,21 @@ is in:
 - **Mass budget.** The uniform interface residual is added to the
   interface `rw` as a face-flux correction.
 
+## Moist dycore
+
+With `config_moist_physics` on the parent and the child, the band runs the
+moist dycore with no column physics. The child forms its own `qtot`, `cqw`
+and `cqu` from its qv below the interface. `cqw` is an interior-face
+coefficient (MPAS sets it for `k = 2..nVertLevels`, WRF's `calc_cq` for
+`k = kts+1..kde-1`), and the interface row of the implicit w solve is taken
+from the parent. So nothing at the interface reads the parent's `qtot`: the
+parent's moisture above enters through its `theta_m` (in `coftz` at the
+interface and the interface theta flux) and through qv's interface flux.
+WRF's partial-depth child takes its moisture above the same way. The dry
+band is unchanged word for word. `humid_bubble` in
+`woof/verify/hex_partial_nest_envelope.py` measures the moist band against
+the full-depth moist run.
+
 ## Namelist
 
 The band is configured by the WOOF-only group `&woof_partial_nest`, read by
@@ -66,7 +81,9 @@ exactly as before.
 - column physics (`config_physics_suite`): the band's radiation would need
   the extended column, and no hex seam carries a column taller than the
   dycore's;
-- `config_moist_physics` (moist acoustic coefficients at the interface);
+- `config_moist_physics` on one side of the interface only, and a moist band
+  carrying any scalar but qv (the regional moist coefficients load qv alone,
+  a global parent loads every carried species);
 - upper u Rayleigh damping, CAM damping, and a w-damping layer below the
   interface;
 - the monotonic or positive-definite scalar transport;

@@ -17,6 +17,7 @@ rather than with a bare list.
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -372,6 +373,27 @@ def test_every_release_machinery_gate_is_listed(entry: str) -> None:
         "between the tag and PyPI, where there is no cheap way back")
 
 
+DOC_ANCHORS = "tests/test_doc_anchors.py"
+
+
+def test_the_documentation_anchor_check_is_listed() -> None:
+    """Earned by 3.0.16 (16 Dec 2026).
+
+    Five citations in docs/manual/02-dynamics-grids-nesting.md sent a
+    reader to the wrong rows of docs/public/CONFIGURATION.md at a commit
+    that had passed Stage 1, both GPU passes and the cut.  The file that
+    finds such a citation was on the fastfix 'always' list only, which no
+    release gate runs, so the records' end check found them after the green
+    pass and moved the final commit.  On Stage 1 a moved anchor stops the cut
+    that would ship it.
+    """
+
+    assert DOC_ANCHORS in _entries(), (
+        f"{DOC_ANCHORS} is not in tools/battery/stage1_files.txt.  It is the "
+        "only check that a public manual citation still lands on the row its "
+        "sentence names, and no other release gate runs it")
+
+
 # The per-case half of the exclusion rule above.  A listed file survives the
 # export, but a case inside it can still read a file the export drops: dry
 # cut 4 of 2.8.0 ran Stage 1 at the exported commit and seven cases failed
@@ -467,3 +489,58 @@ def test_sfire_cpu_contracts_remain_on_stage1() -> None:
     }
     missing = sorted(required - set(_entries()))
     assert not missing, (f"{missing} have no required SFIRE battery leg")
+
+
+def _leaves_no_cpu_case(path: Path) -> bool:
+    """Whether the CPU legs' marker expression deselects every test the module defines."""
+    from conftest import _cupy_scope
+
+    if not re.search(rb"cupy|gpu|slow|network", path.read_bytes()):
+        return False
+
+    def marked(node) -> bool:
+        # A mark applied directly, or a list of them; a mark on one parametrized case leaves the others.
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return any(marked(item) for item in node.elts)
+        name = ast.unparse(node.func if isinstance(node, ast.Call) else node)
+        return bool(re.search(r"(^|\.)(requires_gpu|mark\.(gpu|slow|network))$", name))
+
+    whole, functions = _cupy_scope(str(path))
+    if whole:
+        return True
+    tests = []
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if (isinstance(node, ast.Assign) and marked(node.value)
+                and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in node.targets)):
+            return True
+        inside = isinstance(node, ast.ClassDef) and node.name.startswith("Test")
+        for test in node.body if inside else [node]:
+            if isinstance(test, (ast.FunctionDef, ast.AsyncFunctionDef)) and test.name.startswith("test"):
+                decorators = test.decorator_list + (node.decorator_list if inside else [])
+                tests.append(test.name in functions or any(marked(d) for d in decorators))
+    return bool(tests) and all(tests)
+
+
+def test_every_cpu_listed_file_keeps_a_case_on_the_cpu_leg() -> None:
+    """A shared helper that imports cupy marks its whole file gpu, host tests included."""
+    entries = {line.strip() for name in ("stage1_files.txt", "always_files.txt")
+               for line in (MANIFEST.with_name(name)).read_text(encoding="utf-8").splitlines()
+               if line.strip() and not line.lstrip().startswith("#")}
+    silent = sorted(entry for entry in entries if _leaves_no_cpu_case(MANIFEST.parents[2] / entry))
+    assert not silent, ("CPU-listed files with no case left on the CPU leg (pass cp into the helper that imports "
+                        "cupy, or move the file to gpu_shard_files.txt): " + ", ".join(silent))
+
+
+def test_the_cpu_case_check_sees_a_helper_that_imports_cupy(tmp_path: Path) -> None:
+    host = "def test_host(): pass\n"
+    for body, silent in (
+            (host, False),
+            ("def _case():\n    import cupy\n" + host, True),
+            ("def test_card():\n    import cupy\n" + host, False),
+            ("def test_card():\n    import cupy\n", True),
+            ("import pytest\n@pytest.mark.parametrize('b', ['host', pytest.param('card', marks=pytest.mark.gpu)])\n"
+             "def test_both(b): pass\n", False),
+            ("import pytest\npytestmark = [pytest.mark.gpu]\n" + host, True)):
+        path = tmp_path / f"test_{abs(hash(body))}.py"
+        path.write_text(body, encoding="utf-8")
+        assert _leaves_no_cpu_case(path) is silent, body

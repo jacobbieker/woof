@@ -6284,6 +6284,24 @@ NO_CUPY_COLUMN_INCLUDES = ('-I@SITE@/cupy/_core/include/cupy/_cccl/cub', '-I@SIT
                            '-I@SITE@/nvidia/cuda_runtime/include')
 
 
+def _upload_descriptor(cp, descriptor):
+    """The packed argument descriptors on the device.
+
+    CUDA takes the structured array as is. The facade backends (Metal, host)
+    hold plain numeric dtypes only, so they take its bytes: the kernels read
+    the same 72-byte records through the same pointer."""
+    from woof import backend
+    if backend.requested() in backend.FACADE_BACKENDS:
+        return cp.asarray(np.ascontiguousarray(descriptor).view(np.uint8))
+    return cp.asarray(descriptor)
+
+
+def _download_descriptor(device_descriptor):
+    """The device descriptors back as structured records (see _upload_descriptor)."""
+    host = device_descriptor.get()
+    return host if host.dtype == _ARGUMENT_DTYPE else host.view(_ARGUMENT_DTYPE)
+
+
 def _single_lane_plumes():
     """The column routine without the plume's level workers: on AMD (one
     wave64 holds the master and its workers, so a partial-wave barrier can
@@ -6292,11 +6310,13 @@ def _single_lane_plumes():
     lanes gone; Metal has no counted barrier, and its threadgroup barrier
     needs every thread of the group.  A spinning one between the master's
     and the workers' SIMD groups relies on scheduling Metal does not
-    promise.  The single-lane routine keeps native arithmetic and loop
-    order (smoke_columns.source)."""
+    promise.  The host backend (WOOF_BACKEND=host) has no <cuda/barrier>
+    either.  The single-lane routine keeps native arithmetic and loop
+    order (smoke_columns.source); tests/test_rrfs_smoke_device_words_gpu.py
+    holds it to CUDA's words."""
     from woof.hip_backend import requested
     from woof import backend
-    return requested() == 'hip' or backend.requested() == 'mlx'
+    return requested() == 'hip' or backend.requested() in backend.FACADE_BACKENDS
 
 
 def cuda_options(*, columns=False):
@@ -6317,11 +6337,12 @@ def cuda_options(*, columns=False):
         return CUDA_OPTIONS + NO_CUPY_COLUMN_INCLUDES
     from pathlib import Path
     import cupy
-    from cupy._core import core
+    from woof.hex.cuda_backend.cupy_compat import cupy_include_options
     site = Path(cupy.__file__).resolve().parent.parent
     # Raw NVRTC does not add CuPy's header paths. Keep only paths supplied by
     # the installed environment, so a system toolkit cannot become required.
-    includes = tuple(str(option) for option in core.assemble_cupy_compiler_options(())
+    # CuPy 14.3 no longer returns them from assemble_cupy_compiler_options (cupy_compat.cupy_include_options).
+    includes = tuple(str(option) for option in cupy_include_options()
                      if str(option).startswith('-I')
                      and Path(str(option)[2:]).resolve().is_relative_to(site))
     if not any((Path(option[2:]) / 'cuda/barrier').is_file() for option in includes):
@@ -6593,7 +6614,7 @@ class SmokeState:
                 descriptor['fvalue'][index] = value
             else:
                 descriptor['ivalue'][index] = value
-        device_descriptor = cp.asarray(descriptor)
+        device_descriptor = _upload_descriptor(cp, descriptor)
         if self.columns:
             # Column tiles in order; a tile runs every phase before the next
             # tile reuses its slots (the phases share a column's scratch).
@@ -6724,7 +6745,7 @@ class SmokeState:
             member = 'fvalue' if kind == 'float' else 'ivalue'
             if action == 'load':
                 descriptor[member][0] = scalar[()]
-        device_descriptor = cp.asarray(descriptor)
+        device_descriptor = _upload_descriptor(cp, descriptor)
         status = cp.empty(1, dtype=cp.int32)
         self._function('sd_capture_storage')((1,), (1,), (
             self._state, np.int32(_STORAGE_SLOTS[label]), np.int32(action == 'export'),
@@ -6735,7 +6756,7 @@ class SmokeState:
             if action == 'load':
                 self._storage_buffers[label] = value
             return value
-        row = device_descriptor.get()[0]
+        row = _download_descriptor(device_descriptor)[0]
         return np.asarray(row['fvalue' if kind == 'float' else 'ivalue'], dtype=dtype)
 
     def advance(self, arguments: dict, *, lower_bounds: dict | None = None,

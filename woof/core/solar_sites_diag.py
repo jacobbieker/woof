@@ -172,6 +172,12 @@ class _Series:
                 self._buffer[n, k] = source[self.sj, self.si]
         self.steps.append((float(start_s), float(dt)))
 
+    def load(self, steps, samples) -> None:
+        while self._capacity < len(steps):
+            self._grow()
+        self._buffer[:len(steps)] = self.xp.asarray(samples)
+        self.steps = [(float(s), float(d)) for s, d in steps]
+
     def host(self) -> np.ndarray:
         n = len(self.steps)
         if n == 0:
@@ -214,6 +220,8 @@ class SolarSitesDiagnostic:
         self.series = None
         if sampled is not None:
             self._bind(sampled)
+        #: What GHI/DNI/DHI are between radiation calls, where the route's differ from WRF's.
+        self.irradiance_source = None
         self.window_s = 0.0
         self.window_steps = 0
         #: Per-system panel-snow state carried from window to window.
@@ -282,6 +290,30 @@ class SolarSitesDiagnostic:
         self.window_s = 0.0
         self.window_steps = 0
         return path
+
+    # -- a checkpoint -----------------------------------------------------------
+
+    def restart_state(self) -> dict:
+        """The open window's samples and the snow carried between windows, on the host."""
+        samples = None if self.series is None else self.series.host()
+        return {"names": self.names, "samples": samples,
+                "steps": [] if self.series is None else list(self.series.steps),
+                "swint_opt": self.swint_opt, "window_s": self.window_s, "window_steps": self.window_steps,
+                "snow_state": list(self.snow_state),
+                "last_snownc": None if self.last_snownc is None else self.last_snownc.copy()}
+
+    def restore(self, saved) -> None:
+        """Continue the window of :meth:`restart_state`, taken with the same sites."""
+        if saved["steps"]:
+            core = {row[0] for row in CORE_FIELDS}
+            self._bind({name for name in saved["names"] if name not in core})
+            with self._device():
+                self.series.load(saved["steps"], saved["samples"])
+            self.swint_opt = int(saved["swint_opt"])
+        self.window_s, self.window_steps = float(saved["window_s"]), int(saved["window_steps"])
+        self.snow_state = list(saved["snow_state"])
+        last = saved["last_snownc"]
+        self.last_snownc = None if last is None else np.array(last)
 
     def refuse_publisher(self, reason: str) -> None:
         from woof.explain import layered
@@ -486,8 +518,9 @@ def write_solar_sidecar(diagnostic: SolarSitesDiagnostic, *, valid_time,
                 "window_seconds": seconds,
                 "swint_opt": np.int32(diagnostic.swint_opt),
                 "irradiance_between_radiation_calls": (
-                    "swint fit every step" if diagnostic.swint_opt == 1 else
-                    "held from the last radiation call"),
+                    diagnostic.irradiance_source or
+                    ("swint fit every step" if diagnostic.swint_opt == 1 else
+                     "held from the last radiation call")),
                 "sites_source": str(diagnostic.request.source or ""),
                 "sites_outside_domain": ",".join(diagnostic.outside),
                 "pv_methods": "; ".join(f"{k}={v}" for k, v in

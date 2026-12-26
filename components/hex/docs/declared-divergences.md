@@ -376,6 +376,15 @@ The rule now has three bands:
 - 3 to 20 km, Grell-Freitas (unchanged);
 - 20 km and coarser, New Tiedtke (`woof.hex.convection_admission.NTIEDTKE_AT_OR_ABOVE_M`).
 
+**2026-12-15: P3 and ISHMAEL at 3 km on regional meshes.** On a limited-area mesh whose finest cell is under 4 km,
+P3 and ISHMAEL (mp 50 to 53 and 55) take no cumulus scheme under `auto`, where the second band would run Grell-Freitas.
+HRRR and RRFS run no convection scheme at 3 km. With P3, Grell-Freitas made false bands of echo and a weak stratiform
+shield: in Oklahoma on 6 May 2024 (3 km core graded to 7.7 km, HRRR start, 3 h, against MRMS) FSS at 20 dBZ was 0.56
+with it and 0.69 without (HRRR's own forecast 0.76); in Iowa on 15 July 2024 both were 0.82. The finest cell decides
+for the whole mesh, so a graded region's rim cells run without convection too. Thompson, the default suite, global
+meshes and zoom globes keep the bands above; `--convection gf` runs Grell-Freitas
+(`woof.hex.convection_admission.EXPLICIT_ICE_CONVECTION_OFF_BELOW_M`).
+
 20 km is where the registered rows change timestep. Every row at 20 km or
 coarser declares dt 120 s, and that is the one timestep the new
 `dt_key(120.0, "ntiedtke")` anchor admits. So no finer row loses an
@@ -876,6 +885,48 @@ while step 1 runs; the receipt's `f000_reflectivity` names it. An IAU start
 shows the background it starts from. Exact mode writes native's zero.
 
 ---
+
+## 6. Nudging reads the ice call's regime over thick sea ice (RP10, 2026-12-22)
+
+This corrects a WRF and MPAS defect, so here correct mode goes beyond both.
+
+**The defect.** With fractional sea ice the surface layer runs once over the ice and once over open water. Where ice
+covers at least half the cell, these layers then put back the regime saved before the ice call:
+
+- MPAS v8.4.2, every surface layer: `mpas_atmphys_driver_sfclayer.F` lines 506 (save) and 731 (restore).
+- WRF 4.8.1, old and revised MM5: `phys/module_surface_driver.F` lines 6197 and 6365, 6632 and 6796.
+
+A cold start begins the regime at 0 and nothing sets it there. A cell that freezes during the run keeps the regime
+from before the ice reached half. WRF's Pleim-Xiu layer keeps the ice call's value instead (line 7097, "Just take the
+land values").
+
+**What it does to nudging.** Surface analysis nudging scales the 10 m wind analysis to the lowest level only in regime 4
+(`module_fdda_psufddagd.F`, from line 963), so with 0 it leaves that out. Observation nudging stops WRF
+(`module_fddaobs_driver.F` line 542).
+
+**The correction.** In correct mode, surface analysis nudging and observation nudging on the MPAS suite route read the
+regime the surface layer computed in its ice call. The `regime` output field and exact mode are unchanged, and
+`--physics-correct-skip RP10` turns it off. The run record names it under `correct_mode_nudging`.
+
+**WRF with MYNN is a different case, not covered here.** WRF 4.8.1 passes no regime to its MYNN layer (calls from line
+2431), so it stays 0 in every cell, with or without ice. MPAS's MYNN does set it, and hex follows MPAS.
+
+**Check.** `tests/test_hex_ice_regime.py` compares the ice call's regime and the wind tendencies with WRF 4.8.1's own
+revised MM5 layer and SFDDAGD, given that regime (`tools/ice_regime_wrf481_oracle`), word for word. Stock WRF gives no
+reference for the whole forecast, because it has the defect.
+
+**Size of the change.** Global 120 km, 20 December, 2 h, `guv_sfc = 3e-4`, analysis winds raised by 2 m/s, lowest level at
+23 m, 1,518 thick-ice cells, surface analysis nudging alone. With the correction against without it, over thick ice:
+
+| Field | rms | largest |
+|---|---|---|
+| Lowest-level zonal wind (m/s) | 0.029 | 0.18 |
+| Lowest-level meridional wind (m/s) | 0.037 | 0.21 |
+| Lowest-level potential temperature (K) | 0.018 | 0.17 |
+
+Elsewhere the lowest-level wind differs by less than 0.005 m/s rms (largest 0.25), carried there by the model's dynamics.
+With the correction skipped, and in exact mode, the run with both kinds of nudging matches the code before it word for
+word. Not run end to end: the MM5 surface layers (checked on columns) and the RRFS suite.
 
 ## What the receipts carry
 

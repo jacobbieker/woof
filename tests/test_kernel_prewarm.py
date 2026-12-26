@@ -31,7 +31,11 @@ def test_ncar_conus_namelist_warms_smag2d_and_diff_opt1():
     assert kernel_prewarm.modules_for(_experiment()) == ("smag2d", "diff_opt1")
 
 
-def test_diff_opt2_and_sixth_order():
+def test_diff_opt2_and_sixth_order(monkeypatch):
+    monkeypatch.delenv("GPUWM_SMAG_W_STRESS_CACHE", raising=False)
+    assert kernel_prewarm.modules_for(_experiment(diff_opt=2, diff_6th_opt=2)) == (
+        "smag2d", "smag2d_wfaces", "diff6")
+    monkeypatch.setenv("GPUWM_SMAG_W_STRESS_CACHE", "0")
     assert kernel_prewarm.modules_for(_experiment(diff_opt=2, diff_6th_opt=2)) == (
         "smag2d", "diff6")
 
@@ -112,16 +116,169 @@ def test_every_warmed_unit_is_a_diffusion_route_unit():
     assert set(kernel_prewarm.DIFFUSION_ROUTE_MODULES) <= set(kernels._DIFFUSION_MODULES)
 
 
-def test_a_failed_compile_is_recorded_not_raised(monkeypatch):
+def test_a_failed_compile_is_recorded_and_printed_not_raised(monkeypatch, capsys):
+    from woof import kernel_plan
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
     _fake_cupy(monkeypatch)
     from woof.core import kernels
 
+    class CompileException(Exception):
+        pass
+
     def boom(name):
-        raise RuntimeError("nvrtc said no")
+        raise CompileException("nvrtc said no")
 
     monkeypatch.setattr(kernels, "_load_diffusion_module", boom)
     receipt = kernel_prewarm.Prewarm(("smag2d",)).start().join(30)
-    assert receipt["errors"]["smag2d"] == "RuntimeError: nvrtc said no"
+    assert receipt["errors"]["smag2d"] == "CompileException: nvrtc said no"
+    said = capsys.readouterr().err
+    assert said.startswith(kernel_plan.WARM_UP_FAILURE + " smag2d: CompileException: nvrtc said no"), said
+
+
+def test_a_static_warm_up_names_the_kernel_it_could_not_build(monkeypatch, capsys):
+    """Breakage it prevents: a kernel the card's compiler refuses failed quietly in the warm-up and
+    ended the run at step 1; a loader that only lacks its table says nothing."""
+    from woof import kernel_plan
+
+    class CompileError(RuntimeError):
+        pass
+
+    def thompson(name):
+        raise CompileError("[woof.backend.metal] cannot build the pipeline of ice_256:\nXPC_ERROR")
+
+    def rcon(name):
+        raise FileNotFoundError("no table")
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    monkeypatch.setitem(kernel_plan._state, "installed", True)
+    for call in (thompson, thompson, rcon):
+        assert kernel_plan.ahead(call, "unit") == "failed"
+    said = capsys.readouterr().err.splitlines()
+    assert len(said) == 1 and "could not build thompson unit: CompileError: " in said[0]
+    assert "ice_256: | XPC_ERROR" in said[0]
+
+
+def test_go_repeats_the_kernels_its_pre_warm_child_could_not_build(tmp_path, capsys):
+    from woof import go_cli, kernel_plan
+
+    line = f"{kernel_plan.WARM_UP_FAILURE} thompson: CompileError: refused."
+    (tmp_path / "kernel-prewarm.log").write_text(f"kernel-prewarm: noah 1.0 s\n{line}\n", encoding="utf-8")
+    go_cli._repeat_kernel_failures({"root": tmp_path})
+    said = capsys.readouterr().out
+    assert said == line + "\n"
+    from woof.command_output import AdvisoryLines
+    assert AdvisoryLines().shown(line) == line, "the launch output keeps the line off the terminal"
+    go_cli._repeat_kernel_failures({"root": tmp_path / "absent"})
+
+
+@pytest.mark.parametrize("ending", [0, 1, "timeout"])
+def test_go_repeats_them_however_the_child_ended(monkeypatch, tmp_path, capsys, ending):
+    import subprocess
+    import time
+    from woof import go_cli, kernel_plan
+
+    class Child:
+        def wait(self, timeout=None):
+            if ending == "timeout":
+                raise subprocess.TimeoutExpired("prewarm", timeout)
+            return ending
+
+    line = f"{kernel_plan.WARM_UP_FAILURE} thompson: CompileError: refused."
+    (tmp_path / "kernel-prewarm.log").write_text(line + "\n", encoding="utf-8")
+    monkeypatch.setattr(go_cli, "_stop_kernel_prewarm", lambda process: None)
+    monkeypatch.setattr(go_cli, "_kernel_prewarm_status", lambda *args, **kwargs: None)
+    with open(tmp_path / "log", "w") as log:
+        monkeypatch.setitem(go_cli._KERNEL_PREWARM, str(tmp_path), (Child(), log, time.monotonic()))
+        go_cli._join_kernel_prewarm({"root": tmp_path})
+    assert capsys.readouterr().out.count(line) == 1
+
+
+def test_a_closed_pool_says_nothing_and_one_failure_prints_once(monkeypatch, capsys):
+    import concurrent.futures
+    from woof import kernel_plan
+    from woof.backend.translate import TranslationError
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    for error in (concurrent.futures.CancelledError(),
+                  RuntimeError("cannot schedule new futures after shutdown")):
+        kernel_plan.report_warm_up_failure("a", error, compiling=True)
+    assert capsys.readouterr().err == ""
+    # The compile request names the kernel; the loader's own retry adds nothing.
+    kernel_plan.report_warm_up_failure("ice_col", ValueError("/tmp/x1/k.cu(3): error: no"), compiling=True)
+    kernel_plan.report_warm_up_failure("static thompson", type("CompileException", (Exception,), {})(
+        "/tmp/x2/k.cu(3): error: no"))
+    kernel_plan.report_warm_up_failure("noah unit", TranslationError("no such construct"))
+    said = capsys.readouterr().err.splitlines()
+    assert ["ice_col" in said[0], "noah unit" in said[1], len(said)] == [True, True, 2]
+
+
+def test_the_metal_prefetch_names_a_unit_it_could_not_build(monkeypatch, tmp_path, capsys):
+    import queue
+    from woof import kernel_plan
+    from woof.backend.metal import loader, prefetch
+
+    def refuse(name, *args, **kwargs):
+        if name == "setting":
+            raise ValueError("this setting is refused in exact mode")
+        raise loader.CompileError("[woof.backend.metal] refused")
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    monkeypatch.setattr(loader, "translate_unit", refuse)
+    monkeypatch.setitem(prefetch._state, "failed", 0)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / f"{prefetch._digest('x')}.cu").write_text("x", encoding="utf-8")
+    rows = [{"name": "thompson", "source": prefetch._digest("x"), "options": [], "kernels": []},
+            {"name": "noah", "source": "absent", "options": [], "kernels": []},
+            {"name": "setting", "source": prefetch._digest("x"), "options": [], "kernels": []}]
+    prefetch._translate(rows, tmp_path, queue.Queue(), 1)
+    said = capsys.readouterr().err
+    assert prefetch.status()["failed"] == 3 and "could not build thompson" in said
+    assert "noah" not in said and "setting" not in said
+
+
+def test_a_pool_compile_that_fails_is_named_and_a_broken_pool_is_not(monkeypatch, capsys):
+    import concurrent.futures.process
+    from woof import kernel_plan
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    source = 'extern "C" __global__ void ice_col(int n) {}'
+    for error in (concurrent.futures.process.BrokenProcessPool("gone"), RuntimeError("refused")):
+        record = {"pool_failed": 0, "last_done": 0.0}
+        done = concurrent.futures.Future()
+        proxy = kernel_plan._ProcessCompileFuture(done, record, source=source)
+        done.set_exception(error)
+        proxy.completed(done)
+        assert proxy.exception() is error and record["pool_failed"] == 1
+    said = capsys.readouterr().err.splitlines()
+    assert len(said) == 1 and "could not build ice_col: RuntimeError: refused" in said[0]
+
+
+def test_a_failure_line_that_cannot_be_written_raises_nothing(monkeypatch):
+    from woof import kernel_plan
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    monkeypatch.setattr(sys, "stderr", None)
+    kernel_plan.report_warm_up_failure("ice_col", RuntimeError("refused"), compiling=True)
+
+
+def test_a_generated_unit_is_named_by_its_kernels():
+    from woof.kernel_plan import kernel_names
+
+    assert kernel_names('extern "C" __global__ void a_col(int n) {} extern "C" __global__  void b(') == "a_col, b"
+    assert kernel_names("int x;") == "a generated kernel"
+    assert kernel_names("__global__ __launch_bounds__(64, 8) void c( __global__ M471_LAUNCH void d(") == "c, d"
+
+
+def test_a_second_kernel_that_fails_differently_is_not_dropped(monkeypatch, capsys):
+    from woof import kernel_plan
+
+    monkeypatch.setattr(kernel_plan, "_reported", set())
+    for error in ("k.cu(3): error: no", "k.cu(9): error: too deep", "k.cu(3): error: no"):
+        kernel_plan.report_warm_up_failure("ice_col", RuntimeError(error), compiling=True)
+    kernel_plan.report_warm_up_failure("ice_col", type("CompileException", (Exception,), {})("again"))
+    said = capsys.readouterr().err.splitlines()
+    assert len(said) == 2 and "error: no" in said[0] and "too deep" in said[1]
 
 
 def test_more_than_one_visible_card_is_not_warmed(monkeypatch):
@@ -246,6 +403,24 @@ def test_the_forecast_column_is_open_so_the_helicity_diagnostic_runs(monkeypatch
     assert cfg.nwp_diagnostics == 1 and _supported_boundary_geometry(cfg)
     assert not cfg.specified and cfg.open_x and cfg.open_y
     assert (cfg.nx, cfg.ny) == (warm_kernels._NX, warm_kernels._NY)
+
+
+@pytest.mark.parametrize("selector,window", [(1, dict(dfi_fwdstop_seconds=450)),
+                                             (2, dict(dfi_bckstop_seconds=-1200, dfi_fwdstop_seconds=1200)),
+                                             (3, dict(dfi_bckstop_seconds=-1200, dfi_fwdstop_seconds=600))])
+def test_forecast_column_of_a_filtered_run_runs_no_filter(selector, window):
+    """The pre-warm of every dfi_opt run stopped here: the two-step column's
+    end came before the filter's window ("DFI forward window extends beyond
+    the configured model end time")."""
+    from woof.config import RunConfig, validate_run_config
+    from woof.warm_kernels import forecast_column_config
+
+    run = validate_run_config(RunConfig(
+        nx=40, ny=32, nz=49, dx=3000., dy=3000., ztop=20000.,
+        dt=15., run_seconds=10800., dfi_opt=selector, **window))
+    column = forecast_column_config(run)
+    assert column.dfi_opt == 0 and column.run_seconds == 30.
+    assert run.dfi_opt == selector
 
 
 def test_forecast_column_keeps_the_native_nwp_averaging_window():
@@ -399,7 +574,15 @@ def test_parallel_plan_covers_selected_physics_and_code_dependent_shapes():
         assert ("acoustic", dims) in tiers
         columns = (("GPUWM_SHAPE_NZ", cfg.nz), ("GPUWM_SHAPE_NY", 1),
                    ("GPUWM_SHAPE_NX", cfg.ny * cfg.nx))
-        assert ("mynn_pbl", (("MYNN_GSD41", 1),) + columns) in tiers
+        shaped = ("mynn_pbl", (("MYNN_GSD41", 1),) + columns)
+        # A column count whose 80 x (nz + 1) plume offsets pass int32 keeps
+        # the generic MYNN tier asserted above: NVRTC 12.9 segfaults on the
+        # shaped one (kernel_shape._COLUMN_VECTORS; full CONUS is 1.9 M
+        # columns, the crash starts at 536,871 at nz = 49).
+        if 80 * (cfg.nz + 1) * cfg.ny * cfg.nx > 2147483647:
+            assert shaped not in tiers
+        else:
+            assert shaped in tiers
 
 
 def test_hrrr_recipe_prewarm_receipt_says_first_step_ready(monkeypatch):
@@ -619,7 +802,7 @@ def test_hydro_routing_units_are_in_the_static_plan_unless_hydro_is_off(monkeypa
 
 
 def test_les_nest_column_drops_inflow_perturbation():
-    # WOOF 2026-11-10, run_c8297bf7540c928d: a five-domain 9 km -> 40 m ladder
+    # WOOF 2026-11-10, the recorded run: a five-domain 9 km -> 40 m ladder
     # whose 120 m and 40 m LES nests carry inflow_perturbation failed the
     # whole pre-warm ("inflow_perturbation is a nest-boundary mechanism ...
     # requires nested=true"), so no domain's kernels were warmed.  The column

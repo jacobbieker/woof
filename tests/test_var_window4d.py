@@ -79,7 +79,8 @@ class FakeWindow:
     width 2, coupled-field shapes) that add into ``thp``'s first column
     each step, and the constants :func:`window4d.lbc_tl` reads."""
 
-    def __init__(self, nx, ny, nz, nsteps, dtype=np.float64, every=1, halo=False, moist=False, lbc=False):
+    def __init__(self, nx, ny, nz, nsteps, dtype=np.float64, every=1, halo=False, moist=False, lbc=False,
+                 intervals=None):
         mass, two = (nz, ny, nx), (ny, nx)
         shapes = {"u": (nz, ny, nx + 1), "v": (nz, ny + 1, nx), "w": (nz + 1, ny, nx), "php": (nz + 1, ny, nx),
                   "thp": mass, "p": mass, "al": mass, "alt": mass, "p_pert": mass, "mup": two, "muts": two,
@@ -108,6 +109,14 @@ class FakeWindow:
                     params += [f"lbc_{f}_{side}", f"lbc_{f}_{side}_t"]
             self.params = tuple(params)
             self.lbc_seconds = 600.0
+        # ``intervals``: (each step's interval, the intervals' lengths), Window(intervals="many")
+        self.step_interval = (0,) * nsteps
+        self.later_params = ()
+        if intervals is not None:
+            self.step_interval, self.interval_seconds = intervals
+            self.lbc_seconds = self.interval_seconds[0]
+            self.later_params = tuple(f"{n}@{j}" for j in range(1, len(self.interval_seconds)) for n in self.params)
+            self._start.update({n: self._start[n.split("@")[0]] + 1.0 for n in self.later_params})
         self.nsteps = nsteps
         self.every = every
         self._checkpoints = None
@@ -158,38 +167,60 @@ class FakeWindow:
         a["p_pert"] = a["p_pert"] + 0.3 * a["p"]
         return {n: v + 0.1 * np.roll(v, -1, axis=-1) for n, v in a.items()}
 
-    def _push(self, dx, tables):
+    def _served(self, k):
+        """Step ``k``'s names of ``params``."""
+        m = self.step_interval[k]
+        return [n if m == 0 else f"{n}@{m}" for n in self.params]
+
+    def _push(self, dx, tables, k):
         """The tables' share of a step: table ``j`` adds ``0.01 (j + 1) sum``
         into thp's first column."""
-        for j, n in enumerate(self.params):
+        for j, n in enumerate(self._served(k)):
             if n in tables:
                 dx["thp"][..., 0] += 0.01 * (j + 1) * float(np.sum(tables[n]))
 
-    def tl(self, dx0, save_at=(), *, partial=False):
-        assert partial and set(dx0) <= set(self._names) | set(self.params)
-        for n in set(dx0) & set(self.params):
+    def tl(self, dx0, save_at=(), *, partial=False, accumulate=None):
+        assert partial and set(dx0) <= set(self._names) | set(self.params + self.later_params)
+        for n in set(dx0) & set(self.params + self.later_params):
             assert dx0[n].shape == self._start[n].shape, n
         self.last_dx0 = dx0
         dx = {n: np.array(dx0[n]) if n in dx0 else np.zeros_like(self._start[n]) for n in self._names}
         out = {0: dx} if 0 in save_at else {}
+        acc = None
+        if accumulate is not None:   # Window.tl's accumulate: sum_k coef[k] dx_k
+            coef, names = accumulate
+            assert len(coef) == self.nsteps + 1
+            acc = {n: coef[0] * dx[n] for n in names}
         for k in range(self.nsteps):
             dx = self._step(dx)
-            self._push(dx, dx0)
+            self._push(dx, dx0, k)
+            if acc is not None:
+                for n in acc:
+                    acc[n] = acc[n] + coef[k + 1] * dx[n]
             if k + 1 in save_at or k + 1 == self.nsteps:
                 out[k + 1] = dx
+        if acc is not None:
+            out["acc"] = acc
         return out
 
-    def ad(self, ax_final, forcing):
+    def ad(self, ax_final, forcing, accumulated=None):
+        if accumulated is not None:   # Window.ad's accumulated: coef[k] a at every state k
+            coef, fields = accumulated
+            forcing = {k: dict(v) for k, v in forcing.items()}
+            for k in range(self.nsteps + 1):
+                f = forcing.setdefault(k, {n: np.zeros_like(self._start[n]) for n in self._names})
+                for n, v in fields.items():
+                    f[n] = f[n] + coef[k] * v
         assert ax_final is None and self._checkpoints is not None
         for f in forcing.values():
             assert set(f) == set(self._names)
             assert all(f[n].shape == self._start[n].shape for n in self._names)
         ax = {n: np.array(v) for n, v in forcing.get(self.nsteps, {}).items()} or \
             {n: np.zeros_like(self._start[n]) for n in self._names}
-        at = {n: np.zeros_like(self._start[n]) for n in self.params}
+        at = {n: np.zeros_like(self._start[n]) for n in self.params + self.later_params}
         for k in reversed(range(self.nsteps)):
             s = float(np.sum(ax["thp"][..., 0]))
-            for j, n in enumerate(self.params):
+            for j, n in enumerate(self._served(k)):
                 at[n] += 0.01 * (j + 1) * s
             ax = self._step_ad(ax)
             if k in forcing:
@@ -339,6 +370,128 @@ def test_fake_window_lbc_dot_product(moist, halo):
         model.add_boundary_increment({"lbc_w_west": inc["lbc_u_west"]})
 
 
+@pytest.mark.parametrize("qv", [False, True])
+def test_lbc_end_tl_ad_dot_product(qv):
+    """var4d_lbc's end: lbc_end_ad is lbc_end_tl's transpose
+    (da_transfer_xatowrftl_lbc and da_transfer_xatowrftl_adj_lbc), and with
+    lbc_tl the tendency is (end - start) / seconds."""
+    rng = np.random.default_rng(24)
+    base, consts, g, fields = _lbc_case(rng, qv=qv)
+    base_end = {k: v * 1.1 + 0.05 for k, v in base.items()}
+    g_end = {k: rng.standard_normal(v.shape) for k, v in base.items()}
+    t = w4.lbc_end_tl(g_end, base_end, consts, fields, 3, 21600.0)
+    assert set(t) == {f"lbc_{f}_{s}_t" for f in fields for s in w4._SIDES}
+    start = w4.lbc_tl(g, base, consts, fields, 3, 21600.0)
+    zero = w4.lbc_tl({k: 0.0 * v for k, v in g_end.items()}, base_end, consts, fields, 3, 21600.0)
+    assert not any(np.any(v) for v in zero.values())
+    for n, v in t.items():   # the end's coupling is the start's form about the end state
+        value = w4.lbc_tl(g_end, base_end, consts, fields, 3, 21600.0)[n[:-2]]
+        np.testing.assert_allclose(v * 21600.0, value, rtol=1e-14, atol=1e-300)
+        np.testing.assert_allclose((start[n] + v) * 21600.0, value - start[n[:-2]], rtol=1e-12, atol=1e-12)
+    a = {n: rng.standard_normal(v.shape) for n, v in start.items()}
+    ga = w4.lbc_end_ad(a, base_end, consts, fields, 3, 21600.0)
+    lhs = sum(float(np.sum(t[n] * a[n])) for n in t)
+    rhs = sum(float(np.sum(g_end[k] * ga[k])) for k in ga)
+    assert abs(lhs) > 1e-3
+    assert lhs == pytest.approx(rhs, rel=1e-12)
+
+
+@pytest.mark.parametrize("moist", [False, True])
+def test_fake_window_var4d_lbc_dot_product(moist):
+    """var4d_lbc on a specified window: ``tl(g0, n, g_end)`` puts the end's
+    share in the tendency tables (``boundary_increment(g0, g_end)``), ``ad``
+    returns the end's adjoint under ``"end"`` (no ``ph_2``: WRFDA's end
+    ``g_ph`` is zero), and start and end together are a transpose."""
+    nx, ny, nz, sps = 5, 4, 3, 2
+    win = FakeWindow(nx, ny, nz, 2 * sps, halo=True, moist=moist, lbc=True)
+    model = w4.WindowModel(win, sps, to_device=np.asarray, to_host=np.asarray)
+    assert not model.var4d_lbc
+    rng = np.random.default_rng(25)
+    end = {"U": 1.0 + rng.random((nx + 1, ny, nz)), "V": rng.random((nx, ny + 1, nz)),
+           "T": rng.random((nx, ny, nz)), "PH": rng.random((nx, ny, nz + 1)), "MU": 30.0 * rng.random((nx, ny)),
+           "QVAPOR": 1e-2 * rng.random((nx, ny, nz))}
+    model.set_lbc_end(end)
+    assert model.var4d_lbc
+    g0 = _tl_state(rng, nx, ny, nz)
+    ge = _tl_state(rng, nx, ny, nz)
+    fs = [_tl_state(rng, nx, ny, nz) for _ in range(3)]
+    gs = model.tl(g0, 3, g_end=ge)
+    inc = model.boundary_increment(g0, ge)
+    for n, v in inc.items():
+        np.testing.assert_array_equal(win.last_dx0[n], v)
+    plain = model.boundary_increment(g0)
+    for n in inc:   # the values are the start's; the end moves the tendencies only
+        if n.endswith("_t"):
+            assert not np.array_equal(inc[n], plain[n]), n
+        else:
+            np.testing.assert_array_equal(inc[n], plain[n])
+    # the end's g_ph is WRFDA's zero whatever g_end says
+    ge0 = dict(ge, ph_2=np.zeros_like(ge["ph_2"]))
+    for n, v in model.boundary_increment(g0, ge0).items():
+        np.testing.assert_array_equal(v, inc[n])
+    a = model.ad(fs)
+    assert set(a["end"]) == {"u_2", "v_2", "t_2", "mu_2"} | ({"qv"} if moist else set())
+    lhs = sum(_dot(g, f) for g, f in zip(gs, fs))
+    rhs = _dot(g0, a) + sum(float(np.sum(ge[k] * v)) for k, v in a["end"].items())
+    assert abs(lhs) > 1.0
+    assert lhs == pytest.approx(rhs, rel=1e-12)
+    model.set_lbc_end(None)
+    assert "end" not in model.ad(fs)
+    with pytest.raises(ValueError, match="g_end without var4d_lbc"):
+        model.tl(g0, 3, g_end=ge)
+    with pytest.raises(ValueError, match="lacks"):
+        model.set_lbc_end({"U": end["U"]})
+    with pytest.raises(ValueError, match="is .* the window's"):
+        model.set_lbc_end(dict(end, T=end["T"][:-1]))
+    fixed = w4.WindowModel(win, sps, to_device=np.asarray, to_host=np.asarray, lbc="fixed")
+    with pytest.raises(ValueError, match="does not perturb them"):
+        fixed.set_lbc_end(end)
+    win.lbc_span = (0.0, 300.0)   # a window that ends inside the 600 s interval
+    with pytest.raises(ValueError, match="the window to be that interval"):
+        model.set_lbc_end(end)
+    win.lbc_span = (0.0, 600.0)
+    model.set_lbc_end(end)
+
+
+def test_var4d_lbc_over_several_intervals_dot_product():
+    """A window over three boundary intervals (woof's own; WRFDA stops): the
+    start fills the first interval's tables and decays to zero at its end, the
+    end's share is the last interval's tendencies over that interval's length,
+    the middle one's stay; start and end together are a transpose, and the
+    span check takes the intervals' total."""
+    nx, ny, nz = 5, 4, 3
+    win = FakeWindow(nx, ny, nz, 4, halo=True, moist=True, lbc=True, intervals=((0, 0, 1, 2), (600.0, 300.0, 200.0)))
+    model = w4.WindowModel(win, 2, to_device=np.asarray, to_host=np.asarray)
+    rng = np.random.default_rng(26)
+    end = {"U": 1.0 + rng.random((nx + 1, ny, nz)), "V": rng.random((nx, ny + 1, nz)),
+           "T": rng.random((nx, ny, nz)), "PH": rng.random((nx, ny, nz + 1)), "MU": 30.0 * rng.random((nx, ny)),
+           "QVAPOR": 1e-2 * rng.random((nx, ny, nz))}
+    win.lbc_span = (0.0, 600.0)
+    with pytest.raises(ValueError, match="the window to be that interval"):
+        model.set_lbc_end(end)
+    win.lbc_span = (0.0, 1100.0)
+    model.set_lbc_end(end)
+    g0, ge = _tl_state(rng, nx, ny, nz), _tl_state(rng, nx, ny, nz)
+    plain, inc = model.boundary_increment(g0), model.boundary_increment(g0, ge)
+    assert set(inc) - set(plain) == {n + "@2" for n in win.params if n.endswith("_t")}
+    for n, v in plain.items():
+        np.testing.assert_array_equal(inc[n], v)
+        if n.endswith("_t"):   # value + 600 s of tendency is zero: the next record is unperturbed
+            np.testing.assert_allclose(plain[n[:-2]] + 600.0 * v, 0.0, atol=1e-12 * np.abs(plain[n[:-2]]).max())
+    ref = w4.lbc_end_tl(dict(model._lbc_state(ge), php=np.zeros((nz + 1, ny, nx))), model._lbc_end,
+                        model._lbc_args()[1], model._lbc_fields, 2, 200.0)
+    for n, v in ref.items():
+        np.testing.assert_array_equal(inc[n + "@2"], v)
+    fs = [_tl_state(rng, nx, ny, nz) for _ in range(3)]
+    gs, a = model.tl(g0, 3, g_end=ge), model.ad(fs)
+    lhs = sum(_dot(g, f) for g, f in zip(gs, fs))
+    rhs = _dot(g0, a) + sum(float(np.sum(ge[k] * v)) for k, v in a["end"].items())
+    assert abs(lhs) > 1.0 and lhs == pytest.approx(rhs, rel=1e-12)
+    before = win._start["lbc_u_west_t@2"].copy()
+    model.add_boundary_increment(inc)
+    np.testing.assert_array_equal(win._start["lbc_u_west_t@2"], before + inc["lbc_u_west_t@2"])
+
+
 def test_lbc_refusals():
     model, dims = _fake()
     assert model.lbc is None and model.boundary_increment(_tl_state(np.random.default_rng(0), *dims)) == {}
@@ -363,6 +516,60 @@ def test_moist_window_advects_qv_and_starts_qc_qr_at_zero():
     p0, t0, q0 = (w4.to_window(g0[k]) for k in ("p", "t_2", "qv"))
     th1 = r(t0) + 0.05 * r(p0)
     np.testing.assert_allclose(g1["qv"], w4.from_window(r(q0) + 0.07 * th1), rtol=1e-14)
+
+
+class _CloudWindow(FakeWindow):
+    """A moist window with microphysics: qc and qr feed theta and qv."""
+
+    physics = "wrfplus"
+
+    @classmethod
+    def _step(cls, d):
+        d = FakeWindow._step(d)
+        d["thp"] = d["thp"] + 0.3 * d["qc"] - 0.2 * d["qr"]
+        d["qv"] = d["qv"] + 0.6 * d["qr"]
+        return d
+
+    @classmethod
+    def _step_ad(cls, a):
+        a = dict(a)
+        a["qr"] = a["qr"] + 0.6 * a["qv"] - 0.2 * a["thp"]
+        a["qc"] = a["qc"] + 0.3 * a["thp"]
+        return FakeWindow._step_ad(a)
+
+
+def test_hydrometeors_start_the_window_with_cloud_cv_options():
+    """The TL state's qc and qr (cloud_cv_options 2 or 3) start the window's, a species it lacks (qi) moves
+    nothing, and the adjoint returns theirs only when asked (FourDObsTerm asks)."""
+    model = w4.WindowModel(_CloudWindow(5, 4, 3, 4, moist=True), 2, to_device=np.asarray, to_host=np.asarray)
+    rng = np.random.default_rng(12)
+    g0 = _tl_state(rng, 5, 4, 3)
+    cloud = {k: rng.normal(size=(5, 4, 3)) for k in ("qc", "qr", "qi")}
+    f = [_tl_state(rng, 5, 4, 3) for _ in range(3)]
+    plain = model.tl(g0, 3)
+    gs = model.tl({**g0, **cloud}, 3)
+    assert np.any(gs[1]["t_2"] != plain[1]["t_2"]) and "qi" not in model.window.last_dx0
+    assert not {"qc", "qr"} & set(model.ad(f))
+    model.hydro_adjoint = True
+    a = model.ad(f)
+    lhs = sum(_dot(g, x) for g, x in zip(gs, f))
+    rhs = _dot(g0, a) + sum(float(np.sum(cloud[k] * a[k])) for k in ("qc", "qr"))
+    assert abs(lhs) > 1.0 and lhs == pytest.approx(rhs, rel=1e-12) and set(a) == set(g0) | {"qc", "qr"}
+    # with radar the slots hand qc and qr back, and take their forcing (hydro_slots)
+    assert not {"qc", "qr"} & set(gs[1])
+    model.hydro_slots = True
+    gs = model.tl({**g0, **cloud}, 3)
+    f = [{**x, **{k: rng.normal(size=(5, 4, 3)) for k in ("qc", "qr")}} for x in f]
+    b = model.ad(f)
+    lhs = sum(_dot(g, x) + sum(float(np.sum(g[k] * x[k])) for k in ("qc", "qr")) for g, x in zip(gs, f))
+    rhs = _dot(g0, b) + sum(float(np.sum(cloud[k] * b[k])) for k in ("qc", "qr"))
+    assert lhs == pytest.approx(rhs, rel=1e-12) and np.any(b["qr"] != a["qr"])
+    # WRFPLUS without microphysics has g_qv only
+    dry = w4.WindowModel(FakeWindow(5, 4, 3, 4, moist=True), 2, to_device=np.asarray, to_host=np.asarray)
+    assert dry.hydro == ()
+    no_mp = _CloudWindow(5, 4, 3, 4, moist=True)
+    no_mp.mp_physics = 0
+    assert w4.WindowModel(no_mp, 2, to_device=np.asarray, to_host=np.asarray).hydro == ()
 
 
 def test_slot_zero_is_wrfda_start_and_qv_persists():
@@ -527,6 +734,29 @@ def test_checkpoint_policy():
         with pytest.raises(ValueError, match=msg):
             w4.WindowModel(FakeWindow(nx, ny, nz, 4), 2, to_device=np.asarray, to_host=np.asarray,
                            checkpoint=bad)
+
+
+def test_slot_steps_dot_product():
+    """Slots at uneven states (``slot_steps``, an adaptive window's): the TL's
+    slots are the window's at those states and the adjoint its transpose."""
+    nx, ny, nz = 5, 4, 3
+    win = FakeWindow(nx, ny, nz, 7, moist=True)
+    win.step_seconds = (10.0, 20.0, 30.0, 6.0, 9.0, 7.0, 8.0)
+    m = w4.WindowModel(win, None, slot_steps=(0, 2, 3, 7), checkpoint="slot", to_device=np.asarray, to_host=np.asarray)
+    assert m.sps == 1 and m._slots(4) == [0, 2, 3, 7] and m.slot_seconds == (0.0, 30.0, 60.0, 90.0)
+    rng = np.random.default_rng(3)
+    g0 = _tl_state(rng, nx, ny, nz)
+    fs = [_tl_state(rng, nx, ny, nz) for _ in range(4)]
+    slots = m.tl(g0, 4)
+    lhs = sum(_dot(g, f) for g, f in zip(slots, fs))
+    assert abs(lhs) > 1.0 and lhs == pytest.approx(_dot(g0, m.ad(fs)), rel=1e-12)
+    with pytest.raises(ValueError, match="slot_steps name 4"):
+        m.tl(g0, 3)
+    for bad in ((0, 2, 2, 7), (1, 3, 7), (0, 3, 6)):
+        with pytest.raises(ValueError, match="must ascend from 0"):
+            w4.WindowModel(win, None, slot_steps=bad, to_device=np.asarray, to_host=np.asarray)
+    with pytest.raises(ValueError, match="steps_per_slot=None"):
+        w4.WindowModel(win, 1, slot_steps=(0, 7), to_device=np.asarray, to_host=np.asarray)
 
 
 def test_relinearise_from_start():

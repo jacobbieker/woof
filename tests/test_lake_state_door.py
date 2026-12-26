@@ -46,7 +46,7 @@ def test_a_row_without_a_download_needs_its_file_and_records_it(tmp_path):
     import tomllib
     from woof.ingest.lake_state import select_lake_state, source_rows
     offline = [rid for rid, row in source_rows().items()
-               if any('url' not in field for field in row['field'])]
+               if any('url' not in field for field in row.get('field', ()))]
     assert offline, 'the table carries a row read from a local file'
     row = offline[0]
     with pytest.raises(ValueError, match='--lake-state-path FILE'):
@@ -415,17 +415,29 @@ def test_the_wrfinput_door_prints_a_lake_plan_line_and_its_dry_run_carries_it(tm
     monkeypatch.setattr(lakes, 'coordinate_coverage', _box_count)
     _supervised_reading_files(monkeypatch)
     names = dict(latitude='XLAT', longitude='XLONG')
-    south = _input_file(tmp_path / 'wrfinput_d01', (0, 1), **names)
-    across = _input_file(tmp_path / 'wrfinput_d02', (1, 2), **names)
+    south = _input_file(tmp_path / 'wrfinput_d01', (0, 1), lakemask_rows=(0, 1), **names)
+    across = _input_file(tmp_path / 'wrfinput_d02', (1, 2), lakemask_rows=(1, 2), **names)
 
-    def resolved(paths, **more):
-        return SimpleNamespace(experiment=_auto_experiment(*paths), wrfinput_paths=paths, grid_ids=tuple(paths),
+    def resolved(paths, *, sf_lake_physics=1, **more):
+        return SimpleNamespace(experiment=_auto_experiment(*paths, sf_lake_physics=sf_lake_physics),
+                               wrfinput_paths=paths, grid_ids=tuple(paths),
                                namelist_input=tmp_path / 'namelist.input', lake_state_note=None, **more)
     monkeypatch.setattr(wrfinput_door, 'resolve_wrfinput_run', lambda *a, **kw: resolved({1: south}))
     assert run_wrf_forecast(tmp_path / 'wrf', tmp_path / 'out', render_products='none') == 0
     out = capsys.readouterr().out
     assert 'woof run --wrfinput: ' + OUTSIDE + '\n' in out
     assert out.count('lake state:') == 1
+    # With the lake model off the door runs the file's own lakes, whatever its land use names.
+    monkeypatch.setattr(wrfinput_door, 'resolve_wrfinput_run',
+                        lambda *a, **kw: resolved({1: across}, sf_lake_physics=0))
+    assert run_wrf_forecast(tmp_path / 'wrf', tmp_path / 'out1', render_products='none') == 0
+    out = capsys.readouterr().out
+    assert lakes.AS_WRITTEN in out and 'asks glsea' not in out
+    named = resolved({1: across}, sf_lake_physics=0)
+    named.experiment.domains[0].run.lake_state_source = 'era5-land'
+    line, = lakes.input_plan_sentences(named.experiment, {1: across}, latitude='XLAT', longitude='XLONG',
+                                       lake_mask_record='LAKEMASK')
+    assert line.startswith('lake state: forcing (lake_state_source = "era5-land"; ') and lakes.AS_WRITTEN in line
     # A WRF warm start restores its lakes from the wrfrst files: no request is named.
     monkeypatch.setattr(wrfinput_door, 'resolve_wrfinput_run',
                         lambda *a, **kw: resolved({1: south}, restart_paths={1: tmp_path / 'wrfrst_d01'}))
@@ -477,6 +489,7 @@ def test_gpuwm_go_carries_the_choice_on_its_wrf_input_routes(tmp_path, monkeypat
     assert go_main(_go_args(str(met), '--lake-state', 'forcing')) == 0
     assert commands[-1][:2] == ['run', '--met-em']
     assert commands[-1][commands[-1].index('--lake-state') + 1] == 'forcing'
-    # The CONFIG route reads its own lake_state_source key.
-    with pytest.raises(GoRefusal, match='WRF-input execution'):
-        go_main(_go_args('forecast.toml', '--lake-state', 'forcing'))
+    # The CONFIG route reads its own lake_state_source key: the flag is written into every
+    # [[domain]] there (go_cli._at_flag_lake_state; tests/test_lake_ice_door.py), not refused.
+    from woof.wrfinput_go import refuse_unrouted_go_controls
+    refuse_unrouted_go_controls(_go_args('forecast.toml', '--lake-state', 'forcing'))

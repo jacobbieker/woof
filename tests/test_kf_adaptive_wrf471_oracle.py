@@ -96,25 +96,25 @@ def test_the_driver_matches_wrf_over_a_varying_step():
     dts, words = case.read_case(CASE)
     oracle = case.read_oracle(ORACLE)
     cfg, state = case.build_case()
-    woof = case.run_woof(cfg, state, words, dts, oracle["run_param"])
+    ours = case.run_gpuwm(cfg, state, words, dts, oracle["run_param"])
 
-    np.testing.assert_array_equal(woof["run_param"], oracle["run_param"])
+    np.testing.assert_array_equal(ours["run_param"], oracle["run_param"])
     # The NCA timer is integral seconds of DT words: exact on every step.
-    np.testing.assert_array_equal(woof["nca"], oracle["nca"])
+    np.testing.assert_array_equal(ours["nca"], oracle["nca"])
     if WRF_EXACT:
         # Strict arithmetic: the rain words are WRF's, step for step.
         for name in ("rainc", "pratec", "raincv"):
-            np.testing.assert_array_equal(woof[name], oracle[name],
+            np.testing.assert_array_equal(ours[name], oracle[name],
                                           err_msg=name)
         tolerance = 2.5e-7      # the held rates' mass couple/decouple
     else:
         tolerance = 2.0e-5      # the KF kernel's default arithmetic
     for name in ("rainc", "pratec", "raincv", "rth", "rqv", "rth_rk"):
         scale = max(float(np.abs(oracle[name]).max()), 1.0e-30)
-        error = float(np.abs(woof[name] - oracle[name]).max()) / scale
+        error = float(np.abs(ours[name] - oracle[name]).max()) / scale
         assert error <= tolerance, (name, error)
     # Expiry is a discrete decision: where WRF holds zero, so does woof.
-    np.testing.assert_array_equal(woof["rth"] == 0.0, oracle["rth"] == 0.0)
+    np.testing.assert_array_equal(ours["rth"] == 0.0, oracle["rth"] == 0.0)
 
 
 @pytest.mark.parametrize("cu_physics", [2, 14])

@@ -11,11 +11,15 @@ import time
 
 def main(request):
     start=time.monotonic()
+    # Keep Torch's and CuPy's own allocators (Earth2Studio 1.x installs RMM on import), as under 0.19.
+    os.environ.setdefault("EARTH2STUDIO_DISABLE_RMM", "1")
     import numpy as np
     import torch
     import torch.nn.functional as F
     import cupy as cp
     from earth2studio.models.dx import TCTrackerWuDuan, TCTrackerVitart
+    from earth2studio.utils.coords import coord_array
+    from earth2studio.utils.cupy import from_torch
     from datetime import datetime
     r=json.loads(Path(request).read_text());config=r['config'];member=r['member']
     torch.set_num_threads(os.cpu_count() or 1)
@@ -35,8 +39,9 @@ def main(request):
     cls=TCTrackerWuDuan if r['backend']=='wuduan' else TCTrackerVitart
     kw=config['constructor']
     tracker=cls(**kw).to('cuda');tracker.reset_path_buffer()
-    coords=tracker.input_coords();coords['batch']=np.array([0])
-    fields=list(coords['variable'])
+    # Earth2Studio 1.x: a labelled DataArray signature on the 0.25 degree lattice.
+    fields=[str(v) for v in tracker.input_coords().coords['variable'].values]
+    coords=coord_array(('batch','variable','lat','lon'),{'batch':np.array([0]),'variable':np.array(fields)},grid='latlon-0.25deg')
     if set(fields)!=set(config['fields']):raise ValueError('tracker field list differs from authority')
     state={};counters=[];edge_bytime=[];rejected=[0]
     original=tracker._find_centers
@@ -91,10 +96,10 @@ def main(request):
             plane=torch.from_numpy(raw).to('cuda')
             x[0,vi,iy[:,None],ix[None,:]]=torch.nan_to_num(plane)
         stages.append(dict(stage='gpu_stage_frame',valid=frame['valid'],seconds=time.monotonic()-ts,parallelism='GPU + native float buffer reads'))
-        ts=time.monotonic();output,_=tracker(x,coords)
+        ts=time.monotonic();output=tracker(from_torch(x,coords)).data
         # One bounded result copy per completed valid time, also completes the
         # tracker call. No profiling synchronization is added to the algorithm.
-        values=output[0].detach().cpu().numpy()
+        values=np.asarray(output.get() if hasattr(output,'get') else output)[0]
         edge=mask&~interior;ey,ex=torch.where(edge)
         edgelat=latglobal[ey];edgelon=longlobal[ex]
         flags={}

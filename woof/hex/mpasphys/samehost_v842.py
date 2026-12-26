@@ -168,6 +168,29 @@ class RankHalo:
                     transport='same-host device copies')
 
 
+def _resident_device(dycore):
+    """The device ordinal, as this process numbers it, that holds the rank's dycore state."""
+    array = getattr(getattr(getattr(dycore, 'atmosphere', None), 'state', None), 'scalars', None)
+    device = getattr(getattr(array, 'device', None), 'id', None)
+    return int(device) if device is not None else int(dycore.cp.cuda.runtime.getDevice())
+
+
+def keep_pool_on_dedicated_rank_card(devices, rank, device):
+    """Fast mode: a limited-area rank alone on its card keeps its idle pool blocks down to the pressure floor.
+
+    device_memory_release, "FAST MODE, ONE LIMITED-AREA RANK ALONE ON ITS CARD".  ``devices`` is the run's rank-to-card
+    list, ``device`` the rank's card as this process numbers it.  Held per card, so rank threads that share a card with
+    another rank keep the default rules in the same process.  Returns whether it applied.  Without GPUWM_FWD_SPEED=1
+    the release object is not touched.
+    """
+    from ..turbo_controls import fwd_speed_enabled
+    devices = list(devices or ())
+    if len(devices) < 2 or devices.count(devices[rank]) != 1 or not fwd_speed_enabled():
+        return False
+    from ..device_memory_release import process_release
+    return process_release().keep_on_dedicated_rank_card(device=device)
+
+
 class SameHostRankExecution(RankExecution):
     """RankExecution with the device transport shared by all rank threads."""
 
@@ -203,12 +226,49 @@ class SameHostRankExecution(RankExecution):
 
     def bind_dycore(self, dycore):
         from ..partition_overlap_v841 import interior_edges
-        from ..partition_samehost_v841 import SameHostHaloExchanger
+        from ..partition_samehost_v841 import SameHostHaloExchanger, halo_opt_enabled
+        from ..turbo_controls import fast_dycore_enabled, fwd_speed_enabled
         self.transport = self.shared_transport
-        sequence = round_sequence(dycore.config, dycore.atmosphere.state.scalars.shape[0],
-                                  regional=dycore.regional_v841 is not None)
-        self.exchanger = SameHostHaloExchanger(self.tables[self.rank], self.transport,
-                                               expected_sequence=sequence)
+        n_species = int(dycore.atmosphere.state.scalars.shape[0])
+        is_regional = dycore.regional_v841 is not None
+        # B2: native MPAS installs fast dycore methods under fwd_speed_enabled() (runtime_v842),
+        # so require BOTH fwd_speed_enabled() and fast_dycore_enabled() before shortening the schedule.
+        # M1: also verify no outer scalar group mutates owned scalars between A/init and dynamics.
+        has_outer_scalar_writers = bool(getattr(self, 'outer_scalar_groups', None))
+        opt_active = (
+            halo_opt_enabled()
+            and fwd_speed_enabled()
+            and fast_dycore_enabled()
+            and not is_regional
+            and getattr(dycore.config, 'dycore_variant', None) is None
+            and int(getattr(dycore.config, 'config_dynamics_split_steps', 3)) == 3
+            and bool(getattr(dycore.config, 'config_scalar_advection', True))
+            and n_species > 0
+            and not bool(getattr(dycore.config, 'config_scalar_eddy_mix', False))
+        )
+        # MPAS post_transport wrapper issues Round P immediately before any halo scalar reader,
+        # and initialized() exchanges all start-level fields before step 1.
+        skip_d1 = opt_active and not has_outer_scalar_writers
+        skip_final_d = opt_active
+        trim_round_b = opt_active
+        # The limiter width the door chose once for every rank (memory_admission.admit), so all ranks agree.
+        sequence = round_sequence(
+            dycore.config,
+            n_species,
+            regional=is_regional,
+            width=getattr(self, 'limiter_species_per_pass', None),
+            skip_d1=skip_d1,
+            skip_final_d=skip_final_d,
+        )
+        self.exchanger = SameHostHaloExchanger(
+            self.tables[self.rank],
+            self.transport,
+            expected_sequence=sequence,
+            skip_d1=skip_d1,
+            skip_final_d=skip_final_d,
+            trim_round_b=trim_round_b,
+        )
+        self.exchanger.scalar_comm = self.comm
         mask = interior_edges(self.inputs[0].arrays['cellsOnEdge'],
                               n_owned_cells=self.partition.n_owned_cells,
                               n_owned_edges=self.partition.n_owned_edges)
@@ -217,6 +277,8 @@ class SameHostRankExecution(RankExecution):
             raise ValueError('local device has fewer edges than the partition; prevents incomplete damping')
         self.exchanger.interior_edge_mask = dycore.cp.asarray(np.pad(mask, (0, extent - mask.size)))
         dycore.halo_exchanger_v841 = self.exchanger
+        if getattr(dycore, 'les_dissipation', None) is not None:
+            dycore.les_dissipation.bind_halo(self.physics_halo, self.partition.n_owned_cells)
         if dycore.regional_v841 is not None:
             # A limited-area rank: native exchanges 'dynamics:scalars' between each stage's transport and
             # atm_bdy_adjust_scalars (MPAS-A atm_srk3; MPAS-Model-rrfs atm_srk3:1408-1422,1559-1574), whose relaxation
@@ -225,6 +287,7 @@ class SameHostRankExecution(RankExecution):
             # expects it.
             from ..drivers.samehost_forecast_v841 import _exchange_before_scalar_boundary_adjust
             _exchange_before_scalar_boundary_adjust(dycore.regional_v841, self.exchanger)
+            keep_pool_on_dedicated_rank_card(self.devices, self.rank, _resident_device(dycore))
 
     def bind_coupling(self, coupling):
         super().bind_coupling(coupling)
@@ -400,13 +463,34 @@ class SameHostRankExecution(RankExecution):
                 if comm is None:
                     raise RuntimeError('same-host frame output needs the ranks\' output communicator '
                                        '(run_samehost_ranks sets execution.output_comm)')
+                began = time.perf_counter()
                 snapshots = comm.gather(local, root=0)
+                self._assembly_note('gather_seconds', time.perf_counter() - began)
                 result = {}   # peers encode nothing (_encode below)
                 if execution.rank == 0:
-                    result = assemble_snapshot(snapshots, execution.partitions, self.rows,
-                                               execution.global_layout)
+                    began = time.perf_counter()
+                    # The global frame is assembled straight into the files rw_mpas_stream reads
+                    # (restart_v842.FrameStore names the copy this removes); ordinary memory when the
+                    # handoff root has no room.
+                    from ..restart_v842 import FrameStore
+                    from .streams_output_v842 import _frame_words_bytes
+                    need = sum(_frame_words_bytes(snapshot) for snapshot in snapshots)
+                    store = self._hold_frame_store(FrameStore.create(need))
+                    try:
+                        result = _FrameWords(assemble_snapshot(
+                            snapshots, execution.partitions, self.rows, execution.global_layout,
+                            allocate=None if store is None else store.empty))
+                    except BaseException:
+                        self._drop_frame_store(store)
+                        raise
+                    result.store = store
+                    self._frame_bytes = max(self._frame_bytes, _frame_words_bytes(result))
+                    self._assembly_note('scatter_seconds', time.perf_counter() - began)
+                    self._assembly_note('frame_map_bytes', 0 if store is None else need)
                 # Peers keep their pinned snapshot storage until rank 0 copied it.
+                began = time.perf_counter()
                 comm.Barrier()
+                self._assembly_note('barrier_seconds', time.perf_counter() - began)
                 return result
 
             # Correct mode's f000 frame is completed from every rank's first call (runtime_v842).
@@ -444,12 +528,21 @@ class SameHostRankExecution(RankExecution):
                 # ranks with "takes 5 positional arguments but 6 were given".
                 if execution.rank != 0:
                     return []
-                return super()._encode(jobs, snapshot, when, step, *extra, **options)
+                try:
+                    return super()._encode(jobs, snapshot, when, step, *extra, **options)
+                finally:
+                    # The frame's file maps go once its files are written (or refused).
+                    self._drop_frame_store(getattr(snapshot, 'store', None))
 
         return GatheredPhysicsStreams
 
 
-def assemble_snapshot(snapshots, partitions, rows, global_layout, *, workers=None):
+class _FrameWords(dict):
+    """An assembled frame that knows the ``FrameStore`` holding its words (None: ordinary memory)."""
+    store = None
+
+
+def assemble_snapshot(snapshots, partitions, rows, global_layout, *, workers=None, allocate=None):
     """Owner words of every rank in global order; native dummy storage excluded.
 
     Fields are assembled concurrently (each into its own global array; numpy's take and scatter release the
@@ -457,10 +550,13 @@ def assemble_snapshot(snapshots, partitions, rows, global_layout, *, workers=Non
     PREVENTS: one host thread copied and scattered every word of a frame while every rank waited, so a 60 km
     MPAS-suite frame on 2 cards stalled the step 1.55 s (0.31 s on one card), 1.54x the WOOF-ArWen route's
     2-card mean step (MPAS-ROUTE-SPEED-2026-10-24).  The words written are the serial assembly's.  ``workers=1`` keeps
-    the serial assembly.
+    the serial assembly.  ``allocate(shape, dtype)`` supplies each assembled field's storage (``np.empty`` when
+    None; ``restart_v842.FrameStore.empty`` puts the words where the stream bridge reads them).
     """
     from ..output import HistoryField
     first = snapshots[0]
+    if allocate is None:
+        allocate = np.empty
 
     def one(name):
         item = first[name]
@@ -483,7 +579,7 @@ def assemble_snapshot(snapshots, partitions, rows, global_layout, *, workers=Non
         values = np.asarray(item.values)
         shape = list(values.shape)
         shape[axis] = global_layout.dimensions[entity]
-        out = np.empty(shape, dtype=values.dtype)
+        out = allocate(shape, values.dtype)
         seen = np.zeros(shape[axis], dtype=np.bool_)
         row, _ = rows[name]
         referent = _REFERENCES.get(row['name']) if row['pool'] == 'mesh' else None
@@ -650,7 +746,7 @@ def run_samehost_ranks(arguments, config, layout, payload, streams, start, stop,
     from .. import multihost
     session = multihost.current()
     executor, reason = executor_choice(arguments)
-    halo = halo_choice(arguments, session, executor)
+    halo = halo_choice(arguments, session, executor, devices=devices)
     fingerprint = None if session is None else inputs_fingerprint(arguments, layout, configs_before)
     nccl_uid = None
     distributor = None
@@ -659,9 +755,13 @@ def run_samehost_ranks(arguments, config, layout, payload, streams, start, stop,
         partitions, plan, nccl_uid = receive_plan(session, fingerprint)
         session.plan = plan
     else:
-        partitions = request_options(arguments, request)['layouts']
+        options = request_options(arguments, request)
+        partitions = options['layouts']
+        # build_all(partitions), already built once while the layouts were loaded and verified
+        # (samehost_forecast_v841._layouts_and_tables): the same frozen tables, not a second pass.
+        tables = options.get('tables')
         if session is not None:
-            tables = build_all(partitions)
+            tables = build_all(partitions) if tables is None else tables
             plan = multihost.plan_ranks(session.hosts, tables)
             session.plan = plan
         if halo == 'nccl':
@@ -972,8 +1072,12 @@ def executor_choice(arguments):
     return 'threads', why
 
 
-def halo_choice(arguments, session, executor):
-    """'nccl' (NCCL point-to-point, any number of hosts) or 'process' (shared host memory, one host)."""
+def halo_choice(arguments, session, executor, devices=None):
+    """'nccl' (NCCL point-to-point, any number of hosts) or 'process' (shared host memory, one host).
+
+    ``auto`` on process ranks on CUDA is woof.hex.samehost_auto's rule (NCCL on peer-connected cards with NCCL
+    installed, else the shared host buffer, said in one line): the WOOF-ArWen route resolves the same way.
+    """
     requested = requested_transport(arguments)
     if session is not None:
         if requested in ('peer', 'staged'):
@@ -984,7 +1088,18 @@ def halo_choice(arguments, session, executor):
         if executor != 'processes':
             raise ValueError('--samehost-transport nccl needs one process per card')
         return 'nccl'
+    if requested == 'auto' and executor == 'processes' and devices is not None and not _hip():
+        from ..samehost_auto import resolve_process_transport
+        return 'nccl' if resolve_process_transport(devices)[0] == 'nccl' else 'process'
     return 'process'
+
+
+def _hip():
+    try:
+        import cupy
+        return bool(cupy.cuda.runtime.is_hip)
+    except Exception:
+        return False
 
 
 def inputs_fingerprint(arguments, layout, configs):
@@ -1142,6 +1257,8 @@ def _run_rank_threads(arguments, config, layout, streams, start, stop, dt, steps
             transport=transport, global_layout=layout, devices=devices)
         execution.analysis_receipt = analysis_receipt
         execution.output_comm = output_comms[rank]
+        from ..speed_words import handed_width
+        execution.limiter_species_per_pass = handed_width(getattr(arguments, 'native_memory_admission', None))
         rank_moving = None
         try:
             if getattr(arguments, 'jedi_background', False):

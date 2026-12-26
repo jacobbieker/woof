@@ -1,0 +1,38 @@
+{
+ "comment": "WRFDA 4.8.1 oracle receipts (tools/wrfda_oracle, VER=4.8.1). Sections mirror tests/data/wrfda471/manifest.json; only the lanes rerun at 4.8.1 are here.",
+ "fgat": {
+  "comment": "WRFDA 4.8.1 FGAT (num_fgat_time=7) on the testdata's 4D-Var observations (ob/20080205HH/obNN.ascii, 12-18Z hourly), tools/wrfda_oracle/run_fgat.sh at VER=4.8.1: first guesses fg01 (the testdata's 12Z wrfinput) and fg02-fg07 (WRF 4.8.1 em_real from it, 13-18Z, write_input; they differ from 4.7.1's, so the slots' innovations differ too); analysis_date 15Z (fg = fg04), window 12Z-18Z, the tutorial namelist otherwise (max_ext_its=1, ntmax=50, orthonorm_gradient, cv_options=5, check_max_iv). WRFDA's var/ is code-identical to 4.7.1's (docs/dev/WRFDA-4DVAR-PLAN.md 4D.6.A0). pb /mnt/NVME2/woof-work/scratch/wrfda/run/fgat-481/da (the 4.8.1 dump build).",
+  "window": {
+   "analysis_date": "2008-02-05_15:00:00",
+   "time_window_min": "2008-02-05_12:00:00",
+   "time_window_max": "2008-02-05_18:00:00"
+  },
+  "files_sha256": {
+   "fg": "fb5fe10134e14a7fb70373e15e0b0451af14b19b34fda6f2c86aac6e11684dcb",
+   "fg01": "c635a24b45b3df11dc47e322b0b2f3abcb36fdea87acbfb3548686037bdf6705",
+   "fg02": "b9e0e2eaee3a704ac1da69239d5d6c5f79705d06fa6d4c20f0923a227b443be5",
+   "fg03": "d36b49a3c533cbcf288c573ac431ae1f0f79cad6de882d283d233f43e42bc696",
+   "fg04": "fb5fe10134e14a7fb70373e15e0b0451af14b19b34fda6f2c86aac6e11684dcb",
+   "fg05": "61bf9e11c66920fab76743c8494bae592e24bbdbc0643a94bf5bc6f57931ca97",
+   "fg06": "3be7a5d080e14433ae1e8c17bbe085fa26672f74beddb54d6d89609f94aeab4b",
+   "fg07": "f50cfb1bedbab73bc1b2eaabf59b08b991332063568de79ce99ed64ac6eb99b0",
+   "ob01.ascii": "ceb36eea03e7151e970e6ae7ff87ebdae1259f343cb7226ede0a86ec50753159",
+   "ob02.ascii": "e44df1fef3c471f9e3f7865f9d38eb537e365be68b5dbc1af10b3955196d1618",
+   "ob03.ascii": "2a4e199ef4fac74ee045d95a400bff8885b591d4a3cf70ae8d88c0c0a074a967",
+   "ob04.ascii": "c99529ecf6c4114321c14a67b9723de10b4921e8d0822b747d000e11f525cbcf",
+   "ob05.ascii": "13880221f1232060b4ce418244df022dfabfd3e73705d71f64d48f61f4fb1161",
+   "ob06.ascii": "4f8d93f9ffab55b0434ff73bdf7d46e8e1d9fde6ce5998c975d5bfc42529800b",
+   "ob07.ascii": "f2b93b3ec23207b5d57549ee7c97a7d02472c985a261c210035b44a3c611c20c"
+  },
+  "iv_dump_comment": "woof_iv.bin's bytes are not pinned (uninitialised k/dz/dzm slots differ run to run); iv_dump_digest pins its initialised arrays (tests/test_var_obs_wrfda.iv_digest), and the run's own files.sha256 must list this woof_iv.bin and the pinned inputs.",
+  "iv_dump_digest": "41b7721a8163a6a83ee8190b2fd6c6f1f50000c3e366077921b42ad0448e84e0",
+  "xb_dump_sha256": "9a8ea944adbad92b8f4845f1d96f285d241f19f81d5ebd77eb3951d964b59658",
+  "final_dump_sha256": "ae36fbbe808153181b3c52adf74bc0a2d3a0f77f7c5ea26ec84ee87e3f24eeed",
+  "j0": "5.727732933635128D+04",
+  "g0": "1.605449370065416D+03",
+  "iterations": 31,
+  "j_final": "3.759832182258034D+04",
+  "g_final": "1.425607916468322D+01",
+  "nobs": 69151
+ }
+}

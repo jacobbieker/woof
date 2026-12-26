@@ -9,8 +9,12 @@ import subprocess
 from woof.core.mynn480_gpu import source, DATA
 
 p=argparse.ArgumentParser();p.add_argument('--nz',type=int,default=49)
-p.add_argument('--arch',default='sm_120');p.add_argument('--nvcc',default='/usr/local/cuda/bin/nvcc');p.add_argument('--out',type=Path,default=DATA/'images')
-a=p.parse_args();a.out.mkdir(parents=True,exist_ok=True)
+p.add_argument('--arch',default='sm_120');p.add_argument('--nvcc',default=None);p.add_argument('--out',type=Path,default=DATA/'images')
+a=p.parse_args()
+if a.nvcc is None:
+ from woof.cuda_toolkit import require_nvcc
+ a.nvcc=require_nvcc()
+a.out.mkdir(parents=True,exist_ok=True)
 text=source(a.nz);digest=sha256(text.encode()).hexdigest()
 def build(exact):
  mode='strict' if exact else 'fast'

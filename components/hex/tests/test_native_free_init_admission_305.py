@@ -220,7 +220,7 @@ def test_unsafe_timestep_refuses_with_numbers_and_no_auto_shrink() -> None:
     message = str(caught.value)
     assert "min(dcEdge)=8000" in message
     assert "requested dt=120" in message
-    assert "advective Courant estimate U_max*dt/min(dcEdge)" in message
+    assert "advective Courant estimate U_max*dt/min(dcEdge)" not in message   # a line since 0.7.3
     assert "acoustic Courant c_max*dtau/min(dcEdge)" in message
     assert "2/sqrt(6)" in message
     assert "will not auto-shrink" in message
@@ -496,15 +496,15 @@ def test_the_bind_refuses_an_unstable_or_unschedulable_step_by_name(
         binding_mod.bind_mesh(
             proof, binding_mod.NATIVE_MESH_NAME,
             grid=native_mesh_pair.grid, static=native_mesh_pair.static,
-            dt_seconds=300.0, log=lambda *a, **k: None,
+            dt_seconds=1800.0, log=lambda *a, **k: None,
         )
-    assert "advective Courant" in str(caught.value)
-    with pytest.raises(binding_mod.MeshBindingMismatch) as caught:
-        binding_mod.bind_mesh(
-            proof, binding_mod.NATIVE_MESH_NAME,
-            grid=native_mesh_pair.grid, static=native_mesh_pair.static,
-            dt_seconds=140.0, log=lambda *a, **k: None,
-        )
-    message = str(caught.value)
-    assert "radiation_seconds=1800 s is not a positive integer multiple" in message
-    assert "is 120 s" in message
+    assert "acoustic Courant" in str(caught.value)   # 0.7.3: the advective estimate alone is a line
+    # gpuwm 3.0.11: dt 140 s with 1800 s radiation is no longer refused; radiation runs every NINT(1800/140) = 13
+    # steps, with one line (the bind goes on to the files)
+    from woof.hex import dt_admission
+    assert dt_admission.cadence_steps("radiation_seconds", 1800.0, 140.0) == 13
+    # A half goes up, as NINT and the engine's counter do: MPAS-A's own 720 s with 1800 s is 2.5 steps, so 3. Python's
+    # round() gave 2, and the printed line named an interval the engine did not run (0.7.8 release check).
+    from woof.hex.cuda_arwen_physics_v841 import _cadence_steps
+    for steps in (dt_admission.cadence_steps, _cadence_steps):
+        assert steps("radiation_seconds", 1800.0, 720.0) == 3 and steps("radiation_seconds", 1800.0, 360.0) == 5

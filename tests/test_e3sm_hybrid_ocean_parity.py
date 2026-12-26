@@ -70,6 +70,36 @@ def test_fixture_covers_the_branches():
     assert cases["hybrid_frazil_land_ice_mpas_constants"]["hybrid"]["constants"] == "mpas"
 
 
+def test_the_r4_oracle_is_the_hybrid_at_single_precision():
+    """The RKIND 4 fixture: its inputs are the pinned ones, its words binary32,
+    and what the coupler receives within single precision's reach of r8."""
+    recorded = dict(reversed(line.split()) for line in
+                    (oracle.FIXTURE_DIR / "inputs-r4.sha256").read_text(encoding="utf-8").splitlines())
+    cases = oracle.cases("r4")
+    assert recorded == {case["name"]: oracle.input_digest(case) for case in cases}
+    r4, r8 = oracle.load_fixture("r4"), oracle.load_fixture()
+    assert {name: sorted(out) for name, out in r4.items()} == {name: sorted(out) for name, out in r8.items()}
+    # frazil forms where a small difference passes zero: its rate keeps two digits, not six
+    loose = {"Fioo_frazil": 0.3}
+    # the first window starts level, so the surface's height and slopes are r4 rounding of the depth (m, m/m)
+    floor = {"So_ssh": 2.0e-4, "So_dhdx": 1.0e-7, "So_dhdy": 1.0e-7}
+    for case in cases:
+        name = case["name"]
+        for w in range(case["hybrid"]["windows"] + 1):
+            a, b = r4[name][f"o2x/{w}"], r8[name][f"o2x/{w}"]
+            assert a.dtype == np.float32 and np.isfinite(a).all()
+            for i, field in enumerate(oracle.O2X_FIELDS):
+                scale = np.abs(b[:, i]).max()
+                bound = max(loose.get(field, 1.0e-4) * scale, floor.get(field, 0.0))
+                assert np.abs(a[:, i] - b[:, i]).max() <= bound, (name, w, field)
+        for key, value in r4[name].items():
+            want = np.float32 if r8[name][key].dtype == np.float64 else r8[name][key].dtype
+            assert value.dtype == want, (name, key)
+            if value.dtype == np.float32:  # non-finite only where r8 holds the 1e34 fill's products
+                bad = ~np.isfinite(value)
+                assert (np.abs(r8[name][key][bad]) > 1.0e28).all(), (name, key)
+
+
 @requires_gpu
 def test_gpu_matches_the_hybrid_oracle_word_for_word():
     report = oracle.measure()
@@ -197,5 +227,7 @@ def test_the_accepted_configurations_pass():
 def test_the_default_path_does_not_build_the_hybrid():
     hits = [p for p in (ROOT / "woof").rglob("*.py")
             if "HybridOcean(" in p.read_text(encoding="utf-8") and p.name != "hybrid_ocean.py"
-            and "verify" not in p.parts]
+            and "verify" not in p.parts
+            # the opt-in --ocean-mode mpas-ocean (X1); its tests hold that the default path imports none of it
+            and p.relative_to(ROOT).as_posix() != "woof/hex/coupled/hex_atmosphere.py"]
     assert hits == []
