@@ -2851,6 +2851,7 @@ tests/test_chem_ctrans_wrf481_parity.py
 tests/test_chem_wesely_wrf481_clock.py
 tests/test_cr_trig64.py
 tests/test_cumulus_cell_dx_gpu.py
+tests/test_eclipse_composed_radiation.py
 tests/test_ensemble_branch_nest_gpu.py
 tests/test_ensemble_wind_components.py
 tests/test_gf_convtrans_diag.py
@@ -2860,6 +2861,7 @@ tests/test_hex_dfi_gpu.py
 tests/test_hex_fire_patch_crown_gpu.py
 tests/test_hex_fire_patch_gpu.py
 tests/test_hex_fire_patch_smoke_gpu.py
+tests/test_hex_flood_binding.py
 tests/test_hex_flood_crest_gpu.py
 tests/test_hex_flood_crest_parity.py
 tests/test_hex_flood_diffusive_wave_gpu.py
@@ -2867,7 +2869,6 @@ tests/test_hex_flood_diffusive_wave_parity.py
 tests/test_hex_flood_hand_gpu.py
 tests/test_hex_flood_hand_parity.py
 tests/test_hex_flood_local_inertial_gpu.py
-tests/test_hex_flood_binding.py
 tests/test_hex_flood_local_inertial_parity.py
 tests/test_hex_ice_regime.py
 tests/test_hex_lam_eddy_sponge.py
@@ -2884,6 +2885,7 @@ tests/test_mpas_ocean_deriv_two_parity.py
 tests/test_mpas_ocean_split_step_dry_parity.py
 tests/test_mpas_ocean_units_parity.py
 tests/test_nest_held.py
+tests/test_noahmp_dvic_corrections.py
 tests/test_partial_nest_fall.py
 tests/test_partial_nest_memory.py
 tests/test_physics_cell_dx_gpu.py
@@ -2891,11 +2893,15 @@ tests/test_radtran_refusals.py
 tests/test_rda_4dvar_short_gpu.py
 tests/test_route_host_transfers_gpu.py
 tests/test_rrtmgp_fast_form.py
+tests/test_rtm_crtm_allsky.py
+tests/test_ruiz_arias_split.py
 tests/test_shinhong_cell_dx_gpu.py
+tests/test_tempo_v305.py
 tests/test_torch_gate_words.py
 tests/test_var_cloud_cv.py
 tests/test_var_radar.py
 tests/test_windfarm_fitch_cells_480.py
+tests/test_wrfchem_pnnl_mosaic_parity.py
 tests/test_wrfsolar_eps_tke_bounds.py
 
 # SHARD 1 (3.0.20): the fast default: binary32 kernels, and Thompson's CUDA graphs across nested domains and step lengths.

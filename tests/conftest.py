@@ -161,6 +161,28 @@ def _nvrtc_frames_measurable() -> bool:
         return False
 
 
+def _records_graphs() -> bool:
+    from woof import backend
+    return backend.active() != "host"
+
+
+#: The CPU backend launches every step directly (tests/test_host_records_no_graph.py).
+requires_graphs = pytest.mark.skipif(not _records_graphs(), reason="WOOF_BACKEND=host records no CUDA graph")
+
+
+def _skip_for_the_tests_own_recording(error):
+    """A test that starts a graph recording itself skips on the CPU backend; one started by product code fails it."""
+    if type(error).__name__ != "GraphCaptureUnsupported":
+        return
+    frames, tb = [], error.__traceback__
+    while tb is not None:
+        frames.append(tb.tb_frame.f_code.co_filename)
+        tb = tb.tb_next
+    callers = [name for name in frames if pathlib.Path(name).parent.name != "hostfacade"]
+    if pathlib.Path(callers[-1]).name.startswith("test_"):
+        pytest.skip("WOOF_BACKEND=host records no CUDA graph")
+
+
 #: NVRTC local frames (``local_size_bytes``) and the CUDA stack limit exist
 #: only on CUDA; the Metal facade reports 0, so a frame assertion has
 #: nothing to compare there.
@@ -632,6 +654,7 @@ def pytest_runtest_call(item):
         return (yield)
     except BaseException as error:
         _skip_for_the_absent_cupy(item, error)
+        _skip_for_the_tests_own_recording(error)
         raise
 
 

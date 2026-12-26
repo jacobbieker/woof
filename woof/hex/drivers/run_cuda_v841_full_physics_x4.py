@@ -923,6 +923,9 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # Re-derived for the merge of the fork onto WOOF 1.2.0: digest of the merged file.
     # Re-frozen 2026-12-15 (a radiation interval the timestep does not divide runs at WRF's nearest whole step): this
     # proof's interval divides its timestep, so its steps are unmoved. No card run of this proof.
+    # Re-frozen 2026-12-23 (each cell's own spacing for the surface gust and MYNN): in exact mode, this proof's
+    # default, both keep the mesh's one spacing and its steps are unmoved. In correct mode a graded mesh's gust
+    # changes. No card run of this proof.
     # Re-frozen 2026-12-24 (refresh_les keys on the LES frame's closure_model for SMS-3DTKE, #1846): this proof runs
     # config_les_model='none' and never calls refresh_les, so its steps are unmoved. No card run of this proof.
     # Re-frozen 2026-12-24 (an NSSL run's first frame shows the start's storms): the frame-0 reflectivity of NSSL alone

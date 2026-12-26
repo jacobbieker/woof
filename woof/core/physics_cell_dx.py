@@ -7,9 +7,11 @@ driver's ``gf_dx_column``, metres).  Their kernels then compile with
 their own define (``TD_DX_COLUMN``, ``MYNN_SFCLAY_DX2D``, ...); without it
 each unit is the program it was.
 
-* unset (the default): the orographic drag, the MM5, revised MM5 and MYNN
-  surface layers and the MYNN PBL read each cell's spacing wherever the
-  columns differ from ``dx``, in correct and exact mode;
+* unset (the default): the orographic drag reads each cell's spacing wherever
+  the columns differ from ``dx``, in correct and exact mode; so do the MM5,
+  revised MM5, MYNN and Pleim-Xiu surface layers and the MYNN PBL, except that
+  the hex route keeps the one ``dx`` for them in exact mode and beside
+  ``pbl3d_opt = 1``;
 * ``false``: one spacing for every cell, the rule before 2026-12-23;
 * ``true``: every selected scheme it serves.  Refused where there is none.
 
@@ -100,6 +102,12 @@ def _say_kept() -> None:
           "run goes on with it (physics_cell_dx = true on a new run reads each cell's own)", flush=True)
 
 
+@functools.cache
+def say_schemes_kept() -> None:
+    print("note: this checkpoint's surface gust and MYNN read the mesh's finest grid spacing in every cell, and "
+          "the forecast goes on with it; a new forecast reads each cell's own (physics_cell_dx)", flush=True)
+
+
 def resume_drag(seam, identity) -> None:
     """Give the resuming ``seam`` the drag spacing rule its checkpoint was made with.
 
@@ -123,28 +131,76 @@ def resume_drag(seam, identity) -> None:
     getattr(seam, "_identity", {}).pop(DRAG_KEY, None)
 
 
+def scheme_spacing(cfg, correct: bool) -> str | None:
+    """:func:`drag_spacing` for the surface layer's gust and MYNN on the hex route; None where neither runs.
+
+    Unset, it is per cell in correct mode (``correct``), and one spacing in
+    exact mode and beside ``pbl3d_opt = 1``, whose TKE step reads one ``dx``."""
+    if _own_physics(cfg) or not any(
+            key != "gwd_opt" and int(getattr(cfg, key, 0) or 0) == number for key, number in SERVED):
+        return None
+    value = getattr(cfg, "physics_cell_dx", None)
+    if value is None:
+        value = bool(correct) and not int(getattr(cfg, "pbl3d_opt", 0) or 0)
+    return "per cell" if value else "one"
+
+
+#: The identity entry of a checkpoint that says which rule its gust and MYNN followed.
+SCHEME_KEY = "gust_and_mynn_spacing"
+
+
+def scheme_spacing_of(identity, cfg, now: str | None, differ: bool) -> str | None:
+    """The rule a run that goes on from a checkpoint with ``identity`` follows: the checkpoint's.
+
+    ``now`` is this run's own.  A named ``physics_cell_dx`` that says otherwise
+    is refused, and so is a per-cell checkpoint in a run without that rule.  An
+    identity without :data:`SCHEME_KEY` ran one spacing unless the key was true."""
+    if now is None:
+        return None
+    value = getattr(cfg, "physics_cell_dx", None)
+    then = identity.get(SCHEME_KEY, "per cell" if value else "one")
+    if value is None and then == "one":
+        return then
+    if not differ or then == now:
+        return now
+    raise ValueError(
+        f"this checkpoint's surface gust and MYNN read {_WORDS[then]}, and this run's would read {_WORDS[now]}, so "
+        "they would change in the middle of the forecast. Go on with the physics_cell_dx and the physics mode the "
+        "checkpoint was written with.")
+
+
 def physics_dx(cfg, driver, shape):
-    """``cfg.dx``, or with ``physics_cell_dx = true`` the driver's ``[ny, nx]`` column spacing."""
-    if not getattr(cfg, "physics_cell_dx", None):
-        return cfg.dx
+    """The gust's and MYNN's ``dx``: ``cfg.dx``, or the driver's ``[ny, nx]`` column spacing.
+
+    ``driver.scheme_column_dx`` (the hex backend's :func:`scheme_spacing`) decides; None leaves it to the key."""
+    per_cell = getattr(driver, "scheme_column_dx", None)
+    if per_cell is None:
+        per_cell = getattr(cfg, "physics_cell_dx", None)
+    return _column_dx(driver, shape) if per_cell else cfg.dx
+
+
+def _column_dx(driver, shape):
     from woof.core.cumulus_cell_dx import driver_column
     return driver_column(driver, shape, "physics_cell_dx")
 
 
 def cell_dx(cfg, driver, shape):
-    """The spacing a scheme of :data:`SERVED` reads (PhysicsDriver.cell_spacing).
+    """The spacing a surface layer or MYNN reads (PhysicsDriver.cell_spacing).
 
-    Unset, a host whose cells differ gives each column its own, as MPAS does; ``true`` asks for it by name
-    (:func:`physics_dx`) and ``false`` keeps ``cfg.dx``."""
-    if getattr(cfg, "physics_cell_dx", None) is not None:
-        return physics_dx(cfg, driver, shape)
-    if (not getattr(driver, "column_dx_differs", False)
-            or getattr(driver, "drag_keeps_one_spacing", False)):
-        return cfg.dx
-    from woof.core.cumulus_cell_dx import driver_column
-    return driver_column(driver, shape, "physics_cell_dx")
+    The hex backend's rule (:func:`scheme_spacing`) or a named ``physics_cell_dx`` decides, as in
+    :func:`physics_dx`.  With neither, a host whose cells differ gives each column its own, as MPAS does."""
+    if (getattr(driver, "scheme_column_dx", None) is None and getattr(cfg, "physics_cell_dx", None) is None
+            and getattr(driver, "column_dx_differs", False)
+            and not getattr(driver, "drag_keeps_one_spacing", False)):
+        return _column_dx(driver, shape)
+    return physics_dx(cfg, driver, shape)
 
 
 def drag_dx(cfg, driver, shape):
-    """The orographic drag's ``dx`` (:func:`cell_dx`)."""
-    return cell_dx(cfg, driver, shape)
+    """The orographic drag's ``dx``: the column spacing with the key true, and by default where it varies."""
+    if getattr(cfg, "physics_cell_dx", None):
+        return _column_dx(driver, shape)
+    if (drag_spacing(cfg) == "per cell" and getattr(driver, "column_dx_differs", False)
+            and not getattr(driver, "drag_keeps_one_spacing", False)):
+        return _column_dx(driver, shape)
+    return cfg.dx

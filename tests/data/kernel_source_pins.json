@@ -522,7 +522,7 @@
   "modules": {
     "acm2pbl": "9a0e956cab344f83f2df9bea0a9d06202eebb146388a3429d39cac0343c8c41e",
     "afwa_buoyancy": "723bf51131ebde5a89fb8b3b98603181b72a5fb6e13786f84ff11c5fe616fd3d",
-    "afwa_diagnostics": "8d03be4b8e781db7857044fcb7f501723fcecc405e2c3bdaa1591cbc3ecd6c4a",
+    "afwa_diagnostics": "41d5ee52411d01308cc6e4db3ad2c806bdb6f32a3683a0b593ebd65a5bc1674b",
     "afwa_severe": "cfdef0a7e6f812ec37f438313d40c692b398f999997b595c990590e4094ede28",
     "avgflx": "318d5ad7a5a969c42cb4be59403817e123927370f7ad65be1fe6a59ba5185611",
     "bmj": "3f4695153f27e9340f5ada6d931781695a25412d722c20efd860fad79b6758a6",

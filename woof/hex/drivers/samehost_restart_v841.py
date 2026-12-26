@@ -32,12 +32,28 @@ def _configuration(config):
     return values
 
 
+def _without_mavail(receipt):
+    """The constructor receipt as the same run has it without LANDUSE.TBL's MAVAIL, so a checkpoint reaches the ranks'
+    backends under either rule: they go on with its rule or refuse it by name (``_with_mavail``)."""
+    audit = dict(receipt.get("sealed_host_contract_audit") or {})
+    before = audit.pop("identity_sha256_without_mavail", None)
+    if before is None:
+        return receipt
+    audit["identity_sha256"] = before
+    audit["surface_inputs"] = [name for name in audit["surface_inputs"] if name != "mavail"]
+    audit["host_array_bytes"] -= 4 * int(audit["n_columns"])      # its float32 array
+    given = receipt["surface_inputs"]
+    return {**receipt, "sealed_host_contract_audit": audit, "surface_inputs": {
+        **given, "inputs": {name: item for name, item in given["inputs"].items() if name != "mavail"},
+        "required": [item for item in given["required"] if item.get("keyword") != "mavail"]}}
+
+
 def identity(*, host, grid_sha256, layouts_sha256, part_sha256, with_paths=False):
     """What a rank checkpoint must share with the run that resumes it. ``with_paths`` is the digest before the
     path fields were left out, which :func:`validate` still accepts from a checkpoint written then."""
     from woof.hex.stochastic import StochasticConfig
     stochastic = StochasticConfig.parse(host.get("stochastic"))
-    receipt = dict(host.get("constructor_receipt", {}))
+    receipt = _without_mavail(dict(host.get("constructor_receipt", {})))
     if not with_paths:
         for name in _PATH_FIELDS:
             receipt.pop(name, None)

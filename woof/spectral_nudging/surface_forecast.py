@@ -236,9 +236,13 @@ class SurfaceForecast:
             self.clock.set(np.asarray([state.elapsed_seconds,*self._live_tail()],np.float64))
             for name,value in zip(self.carried,saved):getattr(state,name)[...]=value
             self.stream.synchronize()
-            self.stream.begin_capture()
-            try:self.record()
-            finally:self.graph=self.stream.end_capture()
+            from woof.hip_backend import DirectSteps, supports_graphs
+            if supports_graphs():
+                self.stream.begin_capture()
+                try:self.record()
+                finally:self.graph=self.stream.end_capture()
+            else:
+                self.graph=DirectSteps(self.record)
         self.steps=0
         state._surface_fdda_owner=self
 

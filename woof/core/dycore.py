@@ -4876,6 +4876,9 @@ def _replay_acoustic_graph(state, stage, nsub, acoustic, emdiv, sumflux):
     from woof.core import launch_observer
     if launch_observer.OBSERVER is not None:
         return False
+    from woof.hip_backend import supports_graphs
+    if not supports_graphs():
+        return False
     stream = cp.cuda.get_current_stream()
     if stream.ptr and stream.is_capturing():
         return False

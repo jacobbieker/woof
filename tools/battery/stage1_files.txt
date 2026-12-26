@@ -5469,3 +5469,9 @@ tests/test_weno_everywhere_doors.py
 tests/test_weno_scalar_wrf471_parity.py
 tests/test_lake_snow_start.py
 tests/test_kernel_companion_terms.py
+# Host tests of the hex regional nudging door, the hex variational Desroziers
+# and VarQC diagnostics and the WRF 4.8 TEMPO namelist keys.
+tests/test_hex_regional_nudging.py
+tests/test_hex_var_desroziers.py
+tests/test_hex_var_varqc_families.py
+tests/test_namelist_tempo_wrf48.py

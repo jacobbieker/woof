@@ -1261,7 +1261,8 @@ class NestCoupler:
         rings = held[1]
         operands = self._force_operands(node, kinds, rings, cdt_buf)
         entry = getattr(self, "_force_graph", None)
-        if operands is None or entry is None or entry[0] != operands[0]:
+        from woof.hip_backend import supports_graphs
+        if operands is None or entry is None or entry[0] != operands[0] or not supports_graphs():
             # A new operand set: eager, which loads every kernel and arena
             # slot before any capture.
             self._force_resident_eager(node, kinds, fields, cdt_buf, rings)

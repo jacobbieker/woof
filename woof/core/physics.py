@@ -196,7 +196,6 @@ from woof.core.sf_gfs import (GFS_SEA_CARRIERS, GFS_SFCLAY_OUTPUTS,
                                launch_gfs_sfclay)
 
 from woof.core.physics_inventory import PX_SFCLAY_SEA, PX_SFCLAY_STATE
-from woof.core.physics_cell_dx import physics_dx
 from woof.core.pxsfclay import launch_pxsfclay, launch_pxsfclay_seaice
 from woof.core.shinhong import (SHINHONG_PASSENGER_OUTPUTS,
                                  SHINHONG_TKE_FLOOR,
@@ -2941,6 +2940,8 @@ class PhysicsDriver:
         self.column_dx_differs = False
         # A resumed run whose checkpoint read one spacing everywhere goes on with it.
         self.drag_keeps_one_spacing = False
+        # Whether the gust and MYNN read them; None: as physics_cell_dx says.
+        self.scheme_column_dx = None
         # gf_active_column optionally marks the columns the Grell-Freitas
         # adapter runs in ([ny, nx], bool; static, like gf_dx_column);
         # None runs every column.
@@ -5501,12 +5502,12 @@ class PhysicsDriver:
         elif int(cfg.sf_surface_physics) == 7 and cfg.fractional_seaice:
             ice_params = self.pxlsm_params
         if ice_params is None:
-            launch_pxsfclay(inputs, state, dx=physics_dx(cfg, self, f["pblh"].shape), itimestep=itimestep)
+            launch_pxsfclay(inputs, state, dx=self.cell_spacing(cfg), itimestep=itimestep)
             return
         sea = {name: f[f"{name}_sea"] for name in PX_SFCLAY_SEA}
         launch_pxsfclay_seaice(
             inputs, state, sea, xice=f["xice"], sst=f["tsk_sea"],
-            dx=physics_dx(cfg, self, f["pblh"].shape), itimestep=itimestep,
+            dx=self.cell_spacing(cfg), itimestep=itimestep,
             xice_threshold=float(ice_params.xice_threshold),
             tice2tsk_if2cold=False)
 

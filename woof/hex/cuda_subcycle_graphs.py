@@ -160,7 +160,7 @@ def graphs_enabled(cells: int | None = None) -> bool:
         capture = True
     if not capture:
         if os.environ.get("WOOF_HEX_CUDA_GRAPHS") == "1":
-            raise RuntimeError("CuPy ROCm has no stream capture; use WOOF_HEX_CUDA_GRAPHS=0")
+            raise RuntimeError("this backend records no graph (CuPy ROCm, WOOF_BACKEND=host); use WOOF_HEX_CUDA_GRAPHS=0")
         return False
     value = os.environ.get("WOOF_HEX_CUDA_GRAPHS", "auto")
     if value != "auto":

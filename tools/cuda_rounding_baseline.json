@@ -896,14 +896,6 @@
    {
     "call_sha256": "6bfdd1f90460d9bc801a6a9ee68556a262661c26d7de6219ab39922f58d5311d",
     "constructor": "RawModule",
-    "factory": "attach",
-    "factory_sha256": "2d0a9552ae974757c9b09c18e889994ac1927ca580dfb8b7eef115e38af41619",
-    "file": "woof/fddaobs/forecast.py",
-    "status": "unresolved"
-   },
-   {
-    "call_sha256": "6bfdd1f90460d9bc801a6a9ee68556a262661c26d7de6219ab39922f58d5311d",
-    "constructor": "RawModule",
     "factory": "frame_module",
     "factory_sha256": "63853b95adc1f0a8ba3721d6fdfd6953d3244211ad5251c450d7434eff87aa1c",
     "file": "woof/fddaobs/forecast.py",
@@ -2494,14 +2486,6 @@
     "status": "unresolved"
    },
    {
-    "call_sha256": "f7aa9962a47b3c6029abf24949a0cd3d0672abc9dbd45ffe0aa165347c019d26",
-    "constructor": "compile_using_nvrtc",
-    "factory": "_module",
-    "factory_sha256": "9a1a25fded1ba8658b5e333ccd20a3d2ec6c155e47999d7c02318bdb5a2a658a",
-    "file": "woof/core/wsm_family.py",
-    "status": "unresolved"
-   },
-   {
     "call_sha256": "fa151dc03be81234fca01f66c281955d935597210d33dc4b8ac5472efeca24db",
     "constructor": "compile_using_nvrtc",
     "factory": "_module",
@@ -3011,6 +2995,30 @@
     "factory": "_kernels",
     "factory_sha256": "33e08bdf4497223c53189af482c646100bf15c7ee80658c7462394c32fd187bc",
     "file": "woof/ensemble/severe.py",
+    "status": "unresolved"
+   },
+   {
+    "call_sha256": "6bfdd1f90460d9bc801a6a9ee68556a262661c26d7de6219ab39922f58d5311d",
+    "constructor": "RawModule",
+    "factory": "attach",
+    "factory_sha256": "e6345851f2d2e7c4a8cb53b21b32849655c996e36d8a4e109e967155b526c430",
+    "file": "woof/fddaobs/forecast.py",
+    "status": "unresolved"
+   },
+   {
+    "call_sha256": "7b7f32832ef7a1301b719482b727902be09b5066e983383c7e2bc4b4213915cd",
+    "constructor": "RawModule",
+    "factory": "__init__",
+    "factory_sha256": "a4dab30c657a340a717e8bc30d2c82066155670e33046a9b998e42da73f8d684",
+    "file": "woof/spectral_nudging/surface_forecast.py",
+    "status": "unresolved"
+   },
+   {
+    "call_sha256": "f7aa9962a47b3c6029abf24949a0cd3d0672abc9dbd45ffe0aa165347c019d26",
+    "constructor": "compile_using_nvrtc",
+    "factory": "_module",
+    "factory_sha256": "6d6f94e840dcef721fd78b22e0fa34aa3e8053f996b5ea052199ec4a0b4ed3e8",
+    "file": "woof/core/wsm_family.py",
     "status": "unresolved"
    }
   ],
@@ -3598,14 +3606,6 @@
    {
     "file": "woof/ad/regional/families/rrtmgp_rad/rrtmgp_rte_ad.cu",
     "sha256": "e39e743987a3c7012be317af81ca4357982844da11ab04d0fc8d43173b764821"
-   },
-   {
-    "file": "woof/ad/regional/families/thompson_mp/generated/thompson_ad_generated.cu",
-    "sha256": "457dc8c3ae1b4591858f7b978d217899a368022f36e4739791208b83492cea89"
-   },
-   {
-    "file": "woof/ad/regional/families/thompson_mp/generated/thompson_ad_generated_closed.cu",
-    "sha256": "2e165a33353e28c556338b3c7fe6e5309202516778a0b26907770d2e0db40f6d"
    },
    {
     "file": "woof/ad/regional/families/thompson_mp/thompson_ad_support.cuh",
@@ -6490,6 +6490,18 @@
    {
     "file": "woof/table_kernels/thompson_tables.cuh",
     "sha256": "8aaebfeedade5ea853e221028ef82a7d7930fa3e8c30f927286c5e8153c2e075"
+   },
+   {
+    "file": "woof/ad/regional/families/thompson_mp/generated/thompson_ad_generated.cu",
+    "sha256": "16e143d0324e18849487690d1d2b3819d8090b7f7c94c9c408aae9b48b082b86"
+   },
+   {
+    "file": "woof/ad/regional/families/thompson_mp/generated/thompson_ad_generated_closed.cu",
+    "sha256": "67baea4914342f8f0ebd44608d6028661ecba33274dd39873b608affaeff8fa3"
+   },
+   {
+    "file": "woof/core/kernels/afwa_turbulence.cu",
+    "sha256": "2802a3a895b2ca018408a84391cd250983367c55a37408cc2eb28beb5917e633"
    }
   ],
   "python_compiler_files": [
@@ -6658,10 +6670,6 @@
     "sha256": "6e14092bb638ee5bb00a3c69e060b51599b1b38f7bd08cdd0bffcb853bcb6e7b"
    },
    {
-    "file": "woof/backend/translate/__init__.py",
-    "sha256": "a80f8aefd46392ec971a0ad849ee3e8cc0e6c755d85a63c809673da8227aafb7"
-   },
-   {
     "file": "woof/chem_micm.py",
     "sha256": "f1ff567cb0b2733f638ebf006ee6dda1b1abfeea8d81d1922d1d83b730a06b49"
    },
@@ -6720,10 +6728,6 @@
    {
     "file": "woof/core/diagnostics.py",
     "sha256": "332c1fdd9cab806a70daac3573609be0941fa23aad6facc8d840d6c26f6b0ef2"
-   },
-   {
-    "file": "woof/core/dycore.py",
-    "sha256": "0798210f981199da7fe7cb22b680071414796f84c41c6e0e68a7c0f595c80ccc"
    },
    {
     "file": "woof/core/fed_numbers.py",
@@ -6794,14 +6798,6 @@
     "sha256": "7f5f3612caa1773b41ad5ff0868a39309ecf495585539ac04ff6b9f6b35b7fd5"
    },
    {
-    "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "00203b1cf7913095df7beb8af367e0ab73690ad399db5fea0d01df530d1f3e5c"
-   },
-   {
-    "file": "woof/core/kernels/__init__.py",
-    "sha256": "791dfe51eb39a554b29fc0260e534bebdce098d0dffc74b7f94e835e0adccffd"
-   },
-   {
     "file": "woof/core/kernels/no_ftz.py",
     "sha256": "b3fc42baf28a29c2976bb5709a05f956ef778810da4a1c10025b357efceeffa7"
    },
@@ -6812,10 +6808,6 @@
    {
     "file": "woof/core/level_wind_diag.py",
     "sha256": "c2c0804f101a9e4d0caadbcf0bd4b424ac54ea948ac3bc552a99ffce42bb2a73"
-   },
-   {
-    "file": "woof/core/microphysics.py",
-    "sha256": "6cdfd342d3296b1b241d633499aef62079498dffa5d84584a0c6bb3aa0bd72d6"
    },
    {
     "file": "woof/core/microphysics_aerosol.py",
@@ -6836,10 +6828,6 @@
    {
     "file": "woof/core/mrf.py",
     "sha256": "18d8fe84bfe5aa7f426e6efc8faa4f9fee50cc8d32e2b8c882598bbc8d7789b6"
-   },
-   {
-    "file": "woof/core/mynn471_gpu.py",
-    "sha256": "eeab97c0e882188c2336a7232694bec4ffcc90090bfe7fcd9429810dbfb5b6bb"
    },
    {
     "file": "woof/core/mynn480_gpu.py",
@@ -6898,10 +6886,6 @@
     "sha256": "6fbe1178c01b793828ba65c9472681df4e8a978d584853be64bda16ce08d1d8e"
    },
    {
-    "file": "woof/core/noahmp_runtime.py",
-    "sha256": "04aab52fb977b5eda6a38cab9e499471a69ca37a5c9bf5e98eebbc4fde669939"
-   },
-   {
     "file": "woof/core/noahmp_slab_libm.py",
     "sha256": "68b8d49778e2e8aff2bc2e34f4696f8e3561b746fac36c32eacf24d3c816bef1"
    },
@@ -6934,16 +6918,8 @@
     "sha256": "b4592aed480387281bb72ef341dfd764a3d6af3f70a0d5c1537d3b04da0abdd9"
    },
    {
-    "file": "woof/core/physics.py",
-    "sha256": "080c5b9eed3836200d3e76c4e67cec4185ef49901bb2735ea8c39d66547a1dc8"
-   },
-   {
     "file": "woof/core/physics_fast.py",
     "sha256": "12227bad9d71d60e28b750857619cdc5e9d331ccbfee368c76bfda9bc76a7f12"
-   },
-   {
-    "file": "woof/core/preflight.py",
-    "sha256": "e33320425dd04d41c36f983bacb8f1f44279c942c192f7e359711fc10bdd69bf"
    },
    {
     "file": "woof/core/refl.py",
@@ -6956,10 +6932,6 @@
    {
     "file": "woof/core/ring_frame.py",
     "sha256": "fac1b92663fc4a0a9c9b988c07c00d398d4c921742825a788213b56bdcfa0724"
-   },
-   {
-    "file": "woof/core/rk3_graph.py",
-    "sha256": "c29753f6b03ffe1e33277ea3578178dbfa6bf6ee2e40874cc8dd68dc052fc997"
    },
    {
     "file": "woof/core/rrtm_lw.py",
@@ -7090,10 +7062,6 @@
     "sha256": "e276db78a13bd989046e2f44ee0fb81d017da3d88204675e28b6ff08110c6188"
    },
    {
-    "file": "woof/core/wsm_family.py",
-    "sha256": "031046a52421798be334175c8d3c0a216cceab8a57ab25ddc41894075c05d826"
-   },
-   {
     "file": "woof/da/fixed_order_gemm.py",
     "sha256": "d72f29d153b71f6ea07785869709cfcd647197ccced80420f005416cd76239c9"
    },
@@ -7172,10 +7140,6 @@
    {
     "file": "woof/ensemble/visibility.py",
     "sha256": "2f45c21916c5109d3163f0a1b364b27c7df28b94e14ad2167b61cef3bbfd9f04"
-   },
-   {
-    "file": "woof/fddaobs/forecast.py",
-    "sha256": "03f214665de6f9969283adf10f87e5dfd9b5b48e45c0e6ae9ca2dfac3aa6c813"
    },
    {
     "file": "woof/fire/_device.py",
@@ -7876,6 +7840,62 @@
    {
     "file": "woof/verify/advect_oracle.py",
     "sha256": "c2aa037e5a2629e1e51a20ec712f9bdce0d56d8e7ea60ee3ca7c5b648d0477b9"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "e4c45c0710d55aedb01c9f253599d0a938697f01ac101f1504349778a0f49c6c"
+   },
+   {
+    "file": "woof/core/dycore.py",
+    "sha256": "e0d6da6588fc41ee15f9ba1e027a3e0777368fc6bf01f5175cada35a1bc187ca"
+   },
+   {
+    "file": "woof/core/gfs_radiation_fast.py",
+    "sha256": "ff1cc3e894a8f25a70d750e056cc9938bea6467d5f783cc779ea4b124ec5484f"
+   },
+   {
+    "file": "woof/core/kernel_frame_recordings.py",
+    "sha256": "dad8731c7b065ebb56487a7347830c3d3467db82f60cb279b31962c4c3194cf3"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "72cb86fcccb9130e86c84caaea4823f5e0468c3cf5cf428476ee441e7cedbc5a"
+   },
+   {
+    "file": "woof/core/microphysics.py",
+    "sha256": "0c12cc6fd3d6398b2ae1ea9cf2b49b6f158ac0e4da4533b06418ee5f3b86977f"
+   },
+   {
+    "file": "woof/core/mynn471_gpu.py",
+    "sha256": "b9eddd293102d9ed20dd35d270afa791531f405f7a89388b474db93c6077a6fb"
+   },
+   {
+    "file": "woof/core/noahmp_runtime.py",
+    "sha256": "8a105a4f5817421f8c1f3b9f85f58f2c2feb3e3fffa3a5e617b886d5714ebb7f"
+   },
+   {
+    "file": "woof/core/physics.py",
+    "sha256": "d0374a3e18c6f6524eaccb76e355a41cd98e23e316c6d8c586c93fca583ef1f8"
+   },
+   {
+    "file": "woof/core/preflight.py",
+    "sha256": "25ebcef82abce3363dcade3bb590e02fc4463d2b1b8f8c1971a96143de3a86ac"
+   },
+   {
+    "file": "woof/core/rk3_graph.py",
+    "sha256": "80eca7db9c4149d502b2141d0fdbe4c4f95e9059473015c85ce7daf499912be4"
+   },
+   {
+    "file": "woof/core/wsm_family.py",
+    "sha256": "bb584ebb7494e1b3a96fef8dff02cf3824f5834e3a350e8cb959cae5ba6bdb52"
+   },
+   {
+    "file": "woof/fddaobs/forecast.py",
+    "sha256": "d2eb1f909e8d6ae3dd70412ae66ca47ea1b67348dc82e610bb18694d53d1fbbd"
+   },
+   {
+    "file": "woof/spectral_nudging/surface_forecast.py",
+    "sha256": "67414752f65d52e36f1a2a714102482cd001585dacd554e093d07444b123d42b"
    }
   ],
   "python_cuda_literals": [
@@ -7957,6 +7977,10 @@
    },
    {
     "file": "woof/ad/gfs_v17/analytical/tempo325_ad_fast.py",
+    "sha256": "41344a9af53561b820cb369bdba9abae736dd213d4039c5d8599fef063475fd5"
+   },
+   {
+    "file": "woof/ad/gfs_v17/analytical/tempo325_ad_fast.py",
     "sha256": "b690a6b6eb68481056168c4dbcc8bc314edd6f603c3ca17ff80037835551e0fe"
    },
    {
@@ -7966,10 +7990,6 @@
    {
     "file": "woof/ad/gfs_v17/analytical/tempo325_ad_fast.py",
     "sha256": "cc7043016a6241799ea4d964aff3f5f4fd0bf11649b9eebdf304be6abf679791"
-   },
-   {
-    "file": "woof/ad/gfs_v17/analytical/tempo325_ad_fast.py",
-    "sha256": "f2b4cf4f8551c10c21b956751177d8c61e89910e3a1038b86eceffb1721df9f2"
    },
    {
     "file": "woof/ad/gfs_v17/analytical/tempo325_ad_fast.py",
@@ -8057,6 +8077,22 @@
    },
    {
     "file": "woof/ad/reach.py",
+    "sha256": "0dea47724568543123b2d39af5618d0ea9016639aca093604864f3635b2a88b5"
+   },
+   {
+    "file": "woof/ad/reach.py",
+    "sha256": "33b77f2ca1921d2f805ee6e3791f6b6d17869c3e0a904ea6ce9b0bf900505627"
+   },
+   {
+    "file": "woof/ad/reach.py",
+    "sha256": "685775f008d1c5d5182aa341b1b703dd2bc6a6b92b256c698658f2a2a5d74b7d"
+   },
+   {
+    "file": "woof/ad/reach.py",
+    "sha256": "6faa41c03b93776eadf4a8c01d23691b27d3c2f23156d8d384a674bb0355da11"
+   },
+   {
+    "file": "woof/ad/reach.py",
     "sha256": "6faa41c03b93776eadf4a8c01d23691b27d3c2f23156d8d384a674bb0355da11"
    },
    {
@@ -8108,10 +8144,6 @@
     "sha256": "b0e699cb7abb428592f7b4e25b99658ae465d67cbc7003d078c373c165ee35fe"
    },
    {
-    "file": "woof/ad/regional/warm.py",
-    "sha256": "bbd35e05ea555579c619fcd0a829c379a7df9c3af46ba145f7f5268b5d1c1556"
-   },
-   {
     "file": "woof/ad/samf_host_probe.py",
     "sha256": "bc59ae712e9f7b8cffc900d9d946401425837571fd757a04144d8849cd67dd0f"
    },
@@ -8138,6 +8170,142 @@
    {
     "file": "woof/ad/tempo_gfs/generate.py",
     "sha256": "cc7043016a6241799ea4d964aff3f5f4fd0bf11649b9eebdf304be6abf679791"
+   },
+   {
+    "file": "woof/backend/_elementwise_source.py",
+    "sha256": "126819c122e8957029943dedc0e682d11ad0e7ab9f6a58326ef30aa67c002206"
+   },
+   {
+    "file": "woof/backend/_elementwise_source.py",
+    "sha256": "126819c122e8957029943dedc0e682d11ad0e7ab9f6a58326ef30aa67c002206"
+   },
+   {
+    "file": "woof/backend/_elementwise_source.py",
+    "sha256": "126819c122e8957029943dedc0e682d11ad0e7ab9f6a58326ef30aa67c002206"
+   },
+   {
+    "file": "woof/backend/_elementwise_source.py",
+    "sha256": "d300827e73c302eee4aee9f28843fd537e5a565a1e463fabeb7880c5408161ae"
+   },
+   {
+    "file": "woof/backend/facade/_f64sum.py",
+    "sha256": "d719c56d7bc369e6a85ad0357b4e91960a2a137bf9bc6e091675e10166a97230"
+   },
+   {
+    "file": "woof/backend/facade/_indexglue.py",
+    "sha256": "04a44bd2af709655ffda3f6d02674c19ae116e209a98a6fb1831323fb7fbfbd4"
+   },
+   {
+    "file": "woof/backend/facade/_indexglue.py",
+    "sha256": "0b5fbae8f9b6d8a97e274672a316911d2cc569ec8e4f6eddfcb0d5b77542e712"
+   },
+   {
+    "file": "woof/backend/facade/_indexglue.py",
+    "sha256": "125dec1a5f468335f3b992e86f2a178adc60cfce8d373a6ddbb872a83f6a4dd1"
+   },
+   {
+    "file": "woof/backend/facade/_indexglue.py",
+    "sha256": "a05e82565b0ef821ee82d4d929c42d691abc3f6522e6f5f52f2cbb91898d4ea9"
+   },
+   {
+    "file": "woof/backend/facade/_indexglue.py",
+    "sha256": "c0a57fc3d14a1c3de8cff71cda9d37b230bc1ecbd3cb0b54e8312ca269c24905"
+   },
+   {
+    "file": "woof/backend/host/loader.py",
+    "sha256": "87cf8eb09a6787526bdc8446a76383298fd5f57b6fd4f7b6abaf65d0e2074267"
+   },
+   {
+    "file": "woof/backend/host/loader.py",
+    "sha256": "c77cee97ba0ad9608c3c9d1762c2b61d55cdc2eb84394d812cf560d2025064ae"
+   },
+   {
+    "file": "woof/backend/host/loader.py",
+    "sha256": "e15272fa6e0ff425f2e4e96f6cbbd5e3641a68fa5eb766718d53c52441af989e"
+   },
+   {
+    "file": "woof/backend/metal/workarounds.py",
+    "sha256": "60b42b15e0bbd22162ba83ffa161fbcee3b41c056684835455579563ef1bdbf7"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "09760bdad708b8841b2ae328ff0db241d6ec55bb1b20e15292ff6246858955ea"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "0ca0ca9769d27d8a39d5f8883635f3ecac13a70d948a2dfd62d9e46627c6dd6a"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "0dea47724568543123b2d39af5618d0ea9016639aca093604864f3635b2a88b5"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "1c741fc72f9825c842ccacedf5de36b3c40e8d314597ff69e527a14bb95f9543"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "2ddabde39a5045daec7ae2bf2aba08c363e63b40ca02735332e2c69ef08a0d79"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "56d2e1d201ea51624abecfd488900fcb1d2e942d9dd50ad59e4dec6a062e7e2a"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "81987962543494921c9a18abc85b9787488b80e25d2516b1ac4110eac1b51a1b"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "81987962543494921c9a18abc85b9787488b80e25d2516b1ac4110eac1b51a1b"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "81987962543494921c9a18abc85b9787488b80e25d2516b1ac4110eac1b51a1b"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "97c9feb0c39c946455d6812804a5ad28d02e57497f5913c570a777ce1aa4c6b9"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "eefde56b5c6b93071a1652b876947dd9ba3efe33e1ace86adf2cc91233f0c1e1"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "eefde56b5c6b93071a1652b876947dd9ba3efe33e1ace86adf2cc91233f0c1e1"
+   },
+   {
+    "file": "woof/backend/translate/__init__.py",
+    "sha256": "fa665a819807c597363e98b5b3b6544edb5ea0a52c649dd8d3dd239ce983320b"
+   },
+   {
+    "file": "woof/chem_micm.py",
+    "sha256": "4c37f4d6f8b195bd99d3fd7fea5c3c7120f5f0716249f7b65712f0dd03396694"
+   },
+   {
+    "file": "woof/chem_micm.py",
+    "sha256": "6483f526aea4ff21d47b7d7fd4287004a3a7871b8b8881c18071bc0025f5af3f"
+   },
+   {
+    "file": "woof/chem_micm.py",
+    "sha256": "8fcc4413203106a8b0c97b7aa7e12a247ac0c28036ae747daf6d9336138982a7"
+   },
+   {
+    "file": "woof/chem_micm.py",
+    "sha256": "93d3265cbee8451e3fba86c4230f5a4110c3b02e2e089b2ced40bc815244b2dc"
+   },
+   {
+    "file": "woof/chem_micm.py",
+    "sha256": "b3ebb22687e347152971b4184ef471af714263f05d9c942ef1eddf62db07a7f0"
+   },
+   {
+    "file": "woof/chem_micm.py",
+    "sha256": "b9b6deb0a28f22160641568a34e1b5bb53ad4bbfec37711b796fabb0561b4209"
+   },
+   {
+    "file": "woof/chem_micm.py",
+    "sha256": "dc7469778444d3aef67886e1f5e126cfb298680304b5b0c1d9f266bbd0f89b34"
    },
    {
     "file": "woof/core/acoustic_fusion.py",
@@ -8173,7 +8341,7 @@
    },
    {
     "file": "woof/core/arwen_plus_acoustic.py",
-    "sha256": "4e27f8eb58570ad40ac670ec8a330b3e3c4815b102ed60ebcd92c6781c5a2ce9"
+    "sha256": "453a728e0ffdeb3ba365f5522207f137494a9329b6b1da57df66c4ff169e9cad"
    },
    {
     "file": "woof/core/arwen_plus_acoustic.py",
@@ -8189,7 +8357,7 @@
    },
    {
     "file": "woof/core/arwen_plus_mixing.py",
-    "sha256": "7d21032e808b78cbbd3dea176e760eb4ef67a2447ac62b30cfaab3fc65ca1074"
+    "sha256": "e413ec27fdde5b8fa382240ef3c9946433726084b6bf71759ff7229a15a81878"
    },
    {
     "file": "woof/core/arwen_plus_mynn.py",
@@ -8209,7 +8377,7 @@
    },
    {
     "file": "woof/core/arwen_plus_rk3_slow.py",
-    "sha256": "6521f15ae7570d7a9c3247a460b718feb7cba728bf4065a7479229a274c18c8a"
+    "sha256": "9ca9d36036691dc9649b722907b384545bfdf6fca17b10928729eda8172399e2"
    },
    {
     "file": "woof/core/arwen_plus_tempo.py",
@@ -8217,7 +8385,7 @@
    },
    {
     "file": "woof/core/arwen_plus_tempo.py",
-    "sha256": "f3238dd76ff1cba21d8b023c4824116afb5028a502075d871cd1ea41dda72789"
+    "sha256": "f867962d00c81f564e716ed71f96dd87b2f48d41bf9eb2f72b0f9d9bf9df2743"
    },
    {
     "file": "woof/core/cam3_fast.py",
@@ -8253,11 +8421,23 @@
    },
    {
     "file": "woof/core/column_workspace.py",
-    "sha256": "7d6dfce105212596e9a100f33381bf4353ec87d5a80103c2d29f74093c27d30e"
+    "sha256": "721f900c9960b74d0b6416fb070d8de8f893ea9b17318f189b8f346e158f3eec"
+   },
+   {
+    "file": "woof/core/column_workspace.py",
+    "sha256": "76862583b0ea630787949fafd3975baea7be8e3592945e47f98925500019082d"
+   },
+   {
+    "file": "woof/core/column_workspace.py",
+    "sha256": "a86b77dafdb1e83f820c6f2e26efe95c2c34a84c65e9e47d36c44e30f9d1e2a1"
    },
    {
     "file": "woof/core/column_workspace.py",
     "sha256": "b7726d8826f88ed009d754610e9e873f5cd1b7e11177283bd09fa1f56d6b1412"
+   },
+   {
+    "file": "woof/core/cr_cbrt.py",
+    "sha256": "ecf7a5662279698e651fd77c8e2293d424b6713ecfd2c7d7abce3cf911c9745e"
    },
    {
     "file": "woof/core/cumulus_clock.py",
@@ -8329,15 +8509,11 @@
    },
    {
     "file": "woof/core/gfl_873b414.py",
-    "sha256": "1060c8654f508e6a7f5cdc8369086922cee3977feb42a5e722ce9f463fd801ea"
-   },
-   {
-    "file": "woof/core/gfl_873b414.py",
     "sha256": "14a88963bed7834004d474add7bebcba0c9ebfa4e15533978eee905d7c5427e9"
    },
    {
     "file": "woof/core/gfl_873b414.py",
-    "sha256": "96e386d197e0a534f97e51ad3fee81653929f7fa3d171b8105dc555ba0c53d48"
+    "sha256": "a72e535c042cd2b844426f4ae3249f9e3b939940d1960d5741a8eeb07504d95d"
    },
    {
     "file": "woof/core/gfl_873b414.py",
@@ -8345,11 +8521,19 @@
    },
    {
     "file": "woof/core/gfl_873b414.py",
+    "sha256": "cde161204b413bf92159acd15464b2f6e41cd5c0767da1588badef2eeb43a41e"
+   },
+   {
+    "file": "woof/core/gfl_873b414.py",
     "sha256": "db334af323efebf5b2730088edccfb7e1640d682aff3bc6319fd7faba6271c53"
    },
    {
     "file": "woof/core/gfl_lanes.py",
-    "sha256": "8ac9e6ca0e8d6488f6b5da7092d58ba9c16ec4639b980cd9a6018f35a96527cd"
+    "sha256": "51e750bd472452e2a578995c1e300a2684b889f852b16aad93982b64040bc35e"
+   },
+   {
+    "file": "woof/core/gfl_lanes.py",
+    "sha256": "632129c483482236cf2be90f69d27584fd7c413503c101827ea0e39b0c65c1c7"
    },
    {
     "file": "woof/core/gfl_lanes.py",
@@ -8357,11 +8541,11 @@
    },
    {
     "file": "woof/core/gfl_lanes.py",
-    "sha256": "9c6e21b5bf8f6c68ab35da916ba9f69b5d6b64b2b4b19363ce2002cb64abb23a"
+    "sha256": "c07db58b7a48483a23857bc025594080b469010fd7ce5c445691ada9eaf37d23"
    },
    {
     "file": "woof/core/gfl_lanes.py",
-    "sha256": "c07db58b7a48483a23857bc025594080b469010fd7ce5c445691ada9eaf37d23"
+    "sha256": "e4cd07cadee056dfa4cd8270581b9eafbf783a85f3da526dbe3c9b223ac7ca5f"
    },
    {
     "file": "woof/core/gfs_radiation_fast.py",
@@ -8473,6 +8657,10 @@
    },
    {
     "file": "woof/core/gfs_v17_fast_kernels.py",
+    "sha256": "b1fac747c773351e57714aeac3109158c836418b641d54d01c963e98e0c0f1aa"
+   },
+   {
+    "file": "woof/core/gfs_v17_fast_kernels.py",
     "sha256": "bd0f378dd82e35fc5e497b3e58e7db6967d4887d91308a19b3d0a3e1c0901c05"
    },
    {
@@ -8490,10 +8678,6 @@
    {
     "file": "woof/core/gfs_v17_fast_kernels.py",
     "sha256": "d72ff88bb275460438c6f80f00a2dcd47353925eb26f7fa345b76b74fd2eea98"
-   },
-   {
-    "file": "woof/core/gfs_v17_fast_kernels.py",
-    "sha256": "db14eea1edfd478e37693b36c4fe7c9fc2417dbf316d09ede7b333002183e858"
    },
    {
     "file": "woof/core/gfs_v17_fast_kernels.py",
@@ -8585,35 +8769,27 @@
    },
    {
     "file": "woof/core/gfs_v17_pool_f32.py",
-    "sha256": "9a12119e3bf9556aa1072557ecca38ce31b69cdfede286ff26a29dee2791abef"
+    "sha256": "189a58456feb10ce517098896e7ddc424415a63283d79f4077753ef69e20f088"
    },
    {
     "file": "woof/core/gfs_v17_pool_f32.py",
-    "sha256": "d7f2044d8d9ae152275379c43e2c615593af81feb3a7ffc90add2a84203fe596"
+    "sha256": "bd25db780a0d08984f1a088ab4d4585820c71d4dfcb0f8060a374094bed09665"
    },
    {
-    "file": "woof/core/hail_fast.py",
-    "sha256": "4c3aacedf2d208b11ab631a556e8a542a52d8d1c99c0b006181291b6948b5f25"
+    "file": "woof/core/glibc239_gpu.py",
+    "sha256": "040b156767a1b19c3a842ac365ac72ca681691a51bea67d6f9dfe3737ee412a1"
    },
    {
-    "file": "woof/core/hail_fast.py",
-    "sha256": "4e283f765463468a63bfc6250323dea25cc1a463065fb84a4d1bf6158f79ccc1"
+    "file": "woof/core/health_ledger.py",
+    "sha256": "2d569e567dc0c58b8909ae66b52cfa361a23ba363bb03ac75f293c47c5a93750"
    },
    {
-    "file": "woof/core/hail_fast.py",
-    "sha256": "9c18c36011e65aba82e4bd8ca48a7e807405070457b68cd68678bb406699228a"
+    "file": "woof/core/health_ledger.py",
+    "sha256": "461aa8bdafa1080490a0dd40ec9d4e3d668e12175fe448d819e8dfb99828a17b"
    },
    {
-    "file": "woof/core/hail_fast.py",
-    "sha256": "b6e4f24ce4a02d36b2a0bb63dbee7b1df01adab0eb12016e2944e913905ca939"
-   },
-   {
-    "file": "woof/core/ice_size.py",
-    "sha256": "458512f413748ea8dedb3e88fa13f34f6b2cd5823d16b649e0809ed7653f57fb"
-   },
-   {
-    "file": "woof/core/ice_size.py",
-    "sha256": "bc882321a48bb5fe3d15f1e9fccb1631b6dad4e49f478761aff0322f93fc376f"
+    "file": "woof/core/hub_wind_diag.py",
+    "sha256": "45f98e7fcfee78de66dbedc3dd2e15ead06f506f763e23fa2fcd078939c2a9c0"
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
@@ -8629,6 +8805,10 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
+    "sha256": "0e5b99414ce0e9c0d620837ea333631c4f52dd706bbee5eee577e788e1570633"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
     "sha256": "444fe130d3c3c7f975928377a213f7e164783bcb39bcd44762bc18de82e20000"
    },
    {
@@ -8640,8 +8820,44 @@
     "sha256": "8c5126984c1be5464390ffa5891298fc3596069a04969bb5b671ba5357492842"
    },
    {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "8f4b61b467bb8650a77f15498d35910b6ee847ef77d815cf9e4e42373c29f082"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "8f4b61b467bb8650a77f15498d35910b6ee847ef77d815cf9e4e42373c29f082"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "9d4fc492fa21bce77e1a9e5ef2f115dd4d5a95ca5b7016b5adc0b6cdb0a2d9af"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "9d4fc492fa21bce77e1a9e5ef2f115dd4d5a95ca5b7016b5adc0b6cdb0a2d9af"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "efb2b422421fec2425c95e7a8f07f822df71a4983de38667d51e74fd5364325d"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "efb2b422421fec2425c95e7a8f07f822df71a4983de38667d51e74fd5364325d"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "fa250e8bd7a0b37e5e3f028a49fbf8a341a8229c420eac7b258ae375a2aa0360"
+   },
+   {
+    "file": "woof/core/kernels/__init__.py",
+    "sha256": "fa250e8bd7a0b37e5e3f028a49fbf8a341a8229c420eac7b258ae375a2aa0360"
+   },
+   {
     "file": "woof/core/lbc_nest_units.py",
     "sha256": "d9f101aa9f40800f472da38c5d250e909106d7d7f92d6e743add4b700cd3271c"
+   },
+   {
+    "file": "woof/core/level_wind_diag.py",
+    "sha256": "c992bdeed1e3ccb6454f0cc7055df417989f05eab1563ac460eb88827a3fd05d"
    },
    {
     "file": "woof/core/microphysics.py",
@@ -8649,11 +8865,7 @@
    },
    {
     "file": "woof/core/microphysics_aerosol.py",
-    "sha256": "12dd27bacab2fd98ab6ff4af1dc4e449b2ab4c02dbd3c096bf5f4d226be648a9"
-   },
-   {
-    "file": "woof/core/microphysics_transition.py",
-    "sha256": "af6bcb1d2273564bfbaf6976f252ef7efe1a925f332a77badb6fdac318c00908"
+    "sha256": "d521fb514c9ddd1e240ae7d493728fa814293e59db9b798f70127e2e7af0aa2c"
    },
    {
     "file": "woof/core/mynn471_gpu.py",
@@ -8670,6 +8882,10 @@
    {
     "file": "woof/core/mynn471_gpu.py",
     "sha256": "efacbcdfb5b79ac81510990356bd89d2329f6479e189943dcbe0353fd8f2010d"
+   },
+   {
+    "file": "woof/core/mynn471_gpu.py",
+    "sha256": "f5cacd08e5dfd9ddf8fda1cadcd45f409fcc7c5c166801dd876d54ebe7a874f7"
    },
    {
     "file": "woof/core/mynn471_gpu.py",
@@ -8728,6 +8944,18 @@
     "sha256": "b6b6707d62ab288756166fd9b0c6fbb0edd9ffd9f2ec02bcade25f7cdec69f69"
    },
    {
+    "file": "woof/core/noahmp_runtime.py",
+    "sha256": "1c7423ae67b22d9138dc038d0e09f56ecf83173cd263f9a4d115d52a3da9cc0a"
+   },
+   {
+    "file": "woof/core/noahmp_runtime.py",
+    "sha256": "a437ebe3307fb10ff1fd23b43f01fdbf88e9be4271bf1d25d177d3ba245c0c93"
+   },
+   {
+    "file": "woof/core/noahmp_runtime.py",
+    "sha256": "c677a82ef2925a1bed9bcf5fc6d79505981f3f923ad1c19b694a7390cbbc96d9"
+   },
+   {
     "file": "woof/core/noahmp_slab_libm.py",
     "sha256": "291cd52ecada8efdd86f357dcb47095f2d232957b39d48c4377aecccdf522c53"
    },
@@ -8765,6 +8993,10 @@
    },
    {
     "file": "woof/core/noahmp_slab_libm.py",
+    "sha256": "aadb7084ff7f47c7c951ce6fa44d5532e0a3b9ef21c9de16bf9249457c159edd"
+   },
+   {
+    "file": "woof/core/noahmp_slab_libm.py",
     "sha256": "fadda72219eeee6f483df887d12d03806c866e029f3354a77439cc56276a6c0a"
    },
    {
@@ -8774,6 +9006,10 @@
    {
     "file": "woof/core/noahmp_snow_tinit.py",
     "sha256": "83f7942327134cc0c0e0b3a2ed8bca95807efc6e8cea8f1f420d8fb7307bf7a7"
+   },
+   {
+    "file": "woof/core/noahmp_surface_device.py",
+    "sha256": "7c8d5b68550a76978738198bf52ae3c103175fbd9bfec2db358ccd5434ae6b34"
    },
    {
     "file": "woof/core/nssl1_coefficients.py",
@@ -8801,7 +9037,11 @@
    },
    {
     "file": "woof/core/regional_speed.py",
-    "sha256": "2045cd1700cc8be6fe897d6d1e03fc988dd21e07f40c6a26fb7b92a4d3070e22"
+    "sha256": "107938fd9cb661bfc1192ec67e5899097f5deb73676301ae249200aa779ab333"
+   },
+   {
+    "file": "woof/core/regional_speed.py",
+    "sha256": "1408db17198da814505593678e38a93668e065448be8ac07b63a094f55c75cc5"
    },
    {
     "file": "woof/core/regional_speed.py",
@@ -8822,10 +9062,6 @@
    {
     "file": "woof/core/regional_speed.py",
     "sha256": "5fa247496db35e0f8b482b17bc493f0def3df9df9354445da55a0c1774bf9d5d"
-   },
-   {
-    "file": "woof/core/regional_speed.py",
-    "sha256": "65aca1170daef549883afa6209755a7eef9c890fa7ab4703e5ce0ac0ef460716"
    },
    {
     "file": "woof/core/regional_speed.py",
@@ -8965,11 +9201,7 @@
    },
    {
     "file": "woof/core/ruc_tier.py",
-    "sha256": "82090f04700b9705fa84877ebbf1d6e205dd5f54ddde11b0929df3f4b1667a3e"
-   },
-   {
-    "file": "woof/core/ruc_tier.py",
-    "sha256": "892e211ccdfa148508c17db9c8488a49b958312ddbe697d33a837de7f4c234d3"
+    "sha256": "907bffaa4b630ee4cb7b3a405b85850b608d21754d72043ea892450d21f92bfb"
    },
    {
     "file": "woof/core/ruc_tier.py",
@@ -9012,10 +9244,6 @@
     "sha256": "55c812da5404d207d0c49bd95dc8c15be594718a5501d1ee96529a4de99beb38"
    },
    {
-    "file": "woof/core/start_surface.py",
-    "sha256": "018b5529c88425cea904edd4b2cfee3151a6c39efb1475dbf7f1df95c5171d25"
-   },
-   {
     "file": "woof/core/storm_tracking.py",
     "sha256": "9037184027a87a0a1f605efbb42b15d4beea61d7d558c4cc345d04ad366ec7f9"
    },
@@ -9029,7 +9257,7 @@
    },
    {
     "file": "woof/core/tempo_gfs_fast.py",
-    "sha256": "fa86dc7ea3c135e474eca6447b842a3dc90d9bd39dd209c29b89200752b282c1"
+    "sha256": "15dfb9972492327d96d7cf36f086a0da112f1a179b336f2b810d623d9124d59a"
    },
    {
     "file": "woof/core/tempo_mixed.py",
@@ -9053,15 +9281,7 @@
    },
    {
     "file": "woof/core/tempo_runtime.py",
-    "sha256": "19c1634ae4c299ef4cd0ce18e161ceacee8c4712d19125f6932e178fcce51fd6"
-   },
-   {
-    "file": "woof/core/tempo_runtime.py",
-    "sha256": "25e2673b96ba983bd672ea058b6a149a9d09ec0a49b63e173d230a59eefff8ee"
-   },
-   {
-    "file": "woof/core/tempo_runtime.py",
-    "sha256": "667dba98dba66b915f493556030d06bc2537d26226f06c963ece77e348ee22e8"
+    "sha256": "281db975ad92a2c9ff16f04e16eb50d91bf9b4f05530dbe3e6a8d1f68e587393"
    },
    {
     "file": "woof/core/tendency_coupling.py",
@@ -9089,19 +9309,47 @@
    },
    {
     "file": "woof/core/thompson_fast_pow.py",
-    "sha256": "da9d59e6f06e7aa878ddd1f4b1db1d2b3039e03cf2d447e1d73eb3eacc4884ca"
+    "sha256": "ebb658f6a4738825ecbda4c9d45bf48d9db3b85b67fddc3c62e52a3e308efa73"
    },
    {
     "file": "woof/core/thompson_smooth_entry.py",
     "sha256": "dcdecc5b52462b2f40cd3f31f5c6fcb3d9257ac210d4736fb35b92054b1c3801"
    },
    {
+    "file": "woof/core/windfarm_power_diag.py",
+    "sha256": "0aec1f57891d81a60eae352ee02617945091da801a3caa1c29d7e7d12ff006b5"
+   },
+   {
+    "file": "woof/da/fixed_order_gemm.py",
+    "sha256": "bcabc9bdba7b2c9b963dd5fa43c76d5f34e8766edb6906373a3d2ab965db4a49"
+   },
+   {
+    "file": "woof/da/hydrometeor_analysis.py",
+    "sha256": "4c46644ff59ee55f2dd942955e086a4197243024d46b2d35da07702dcdf66131"
+   },
+   {
+    "file": "woof/da/letkf_device.py",
+    "sha256": "e5453c7ad013db9248f5ee4de65270ee1e014e9f35ef13540cf4fa8aba54005f"
+   },
+   {
     "file": "woof/da/radar_tten.py",
-    "sha256": "23692f2f0e1f733ea276c1810cad86df37c176db494e301dc58a49be199e4cec"
+    "sha256": "9e5dbe6f9975afa901f44162a09b9493a12aabaa8a4261b9ec591970df8b8e7b"
+   },
+   {
+    "file": "woof/da/var/radiance_device.py",
+    "sha256": "0c2f4b34d4a55c513c135ef507b07c64c401cddeccb2ff8e3b9403ebcbcb8468"
    },
    {
     "file": "woof/doctor.py",
     "sha256": "38a12a42f4ae4a4b12d7787ece51de2586481e8c2e45b37b12cf717813790eef"
+   },
+   {
+    "file": "woof/doctor.py",
+    "sha256": "8bbc4b6e76ede6f6a7c91efcdf82afd1286f6a138c8fccf843147dbf0dff9e42"
+   },
+   {
+    "file": "woof/ensemble/batch_acoustic_fusion.py",
+    "sha256": "af01fd4273be18a84cbdd2a190387ab6d7e0d47705591ab93a3449145eb15177"
    },
    {
     "file": "woof/ensemble/batch_fluxes.py",
@@ -9177,7 +9425,7 @@
    },
    {
     "file": "woof/ensemble/batch_product_output.py",
-    "sha256": "d2f6427ae1480f79039437d43806d2448ae5eb520b9d8d900e1c30eb82874127"
+    "sha256": "a0b10b1c539c685d17092e62d3d7b25c7785dfc98234ac2d87e9b8a9bac372e7"
    },
    {
     "file": "woof/ensemble/batch_product_output.py",
@@ -9185,11 +9433,11 @@
    },
    {
     "file": "woof/ensemble/batch_products.py",
-    "sha256": "2c21f02e8d43e850808b7504103993276026581f3b583857ae59b0d95a5dfe58"
+    "sha256": "1c0e694b12d86a13c5dc750eaefa7d9d00da7946ebf256c4930f6309c4ce99df"
    },
    {
     "file": "woof/ensemble/batch_products.py",
-    "sha256": "9058a844d3f41690cfff86002ecde54a7f80455a88bae7ab193acc3687c036cb"
+    "sha256": "6fb01ff6e3953730f47ed0f4cd9f04216e4a5beb75a64471bd0ac8c898198f4e"
    },
    {
     "file": "woof/ensemble/batch_products.py",
@@ -9201,7 +9449,7 @@
    },
    {
     "file": "woof/ensemble/batch_products.py",
-    "sha256": "ca3f2f044c7bbdccd157ffa1afa2c8a653e0df8106297f87d638ba4bd0113664"
+    "sha256": "fdc7c4fe24dfea4f0a667745798d3e4a9e97404583a8eef6569edd7e7088b75c"
    },
    {
     "file": "woof/ensemble/batch_ruc.py",
@@ -9221,7 +9469,7 @@
    },
    {
     "file": "woof/ensemble/gust.py",
-    "sha256": "858ecccef8bfa93e426c82773a70f4509ba2d99d613cfc4df641f68ebb12b213"
+    "sha256": "67bcdc4b9e207e3622f23e34e5b376e74b8c1ba57ed5984166809bd812a7e913"
    },
    {
     "file": "woof/ensemble/nextgen_points.py",
@@ -9232,14 +9480,6 @@
     "sha256": "171a81f81ec8a761f6de3876dbbab65232e3955fb3191df9e9d62db83ab59d18"
    },
    {
-    "file": "woof/ensemble/severe.py",
-    "sha256": "63d10b736ec6672da08db2f7a7ccede82da9effc29500f289d891d58528d603f"
-   },
-   {
-    "file": "woof/ensemble/severe.py",
-    "sha256": "8414982515541e99edb4e0ef342f93cd415ff2f49716f184118400713d1db1e5"
-   },
-   {
     "file": "woof/ensemble/surface_recipe.py",
     "sha256": "081e71e28e5a4afd23e226e3418ce1c3c5b400e9d520ca3f22f208909e35e6db"
    },
@@ -9248,72 +9488,12 @@
     "sha256": "e2969ab50e4af5e6654e0a9cea308ad8e22c3ff5651ee211cc8e2447e270db1c"
    },
    {
-    "file": "woof/fp32.py",
-    "sha256": "26b608a7d86d695255ce4aa6dd8c5315a459cb1db5b650bb9156a56051c57b42"
-   },
-   {
-    "file": "woof/fp32.py",
-    "sha256": "90dc14e1d807afcf69bd1b2885c34c664cba4f3f761a25516418011c62cd56a3"
-   },
-   {
-    "file": "woof/fp32.py",
-    "sha256": "90dc14e1d807afcf69bd1b2885c34c664cba4f3f761a25516418011c62cd56a3"
-   },
-   {
-    "file": "woof/fp32.py",
-    "sha256": "f124e5c8b15cd3451af6285035d120b08dbf101ff329b23e419fff1c9ff77272"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "00e2e77960ced519587375761b6eb086b97f1eba4116595829b31af9d9a466f2"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "0dea47724568543123b2d39af5618d0ea9016639aca093604864f3635b2a88b5"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "179ee43412382009fefcd950f466e139d73630e55ac30d05529a73b2ecbf474d"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "563cf93bda0416facd027adc3d7f9f7c0b4d9450f7fcdc280ac74b51e327d58f"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "7f1764356cebeb26d24bbe0c3a67b6427e10c2300eb6008845764812b8a5b429"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "8f67e7d44941389285fdddc650f8a28fa44fbcb25c26fef448d9f1a5e97e4b4b"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "aac2bb7efd3d5e2e49f859692a2d1abb849b52e0baff8a0194dc3122fc80410a"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "aac2bb7efd3d5e2e49f859692a2d1abb849b52e0baff8a0194dc3122fc80410a"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "aac2bb7efd3d5e2e49f859692a2d1abb849b52e0baff8a0194dc3122fc80410a"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "aac2bb7efd3d5e2e49f859692a2d1abb849b52e0baff8a0194dc3122fc80410a"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "aac2bb7efd3d5e2e49f859692a2d1abb849b52e0baff8a0194dc3122fc80410a"
-   },
-   {
-    "file": "woof/fp32_source.py",
-    "sha256": "bac583220d4a26c6adec8006a76a9f00a673ebab5321448d01c9a0fe80053946"
-   },
-   {
     "file": "woof/gfs_v17_start.py",
     "sha256": "c614957317542a270cc37fe662543cee1a4829123da3296036b6cb0369052113"
+   },
+   {
+    "file": "woof/globe/ocean_dyn/exchange.py",
+    "sha256": "f5464ce131837f6da5f463ebd40ea97be2e6abaa0445bb42895ddbfc9fd6b0b8"
    },
    {
     "file": "woof/hip_doctor.py",
@@ -9338,6 +9518,10 @@
    {
     "file": "woof/hydro/output.py",
     "sha256": "4e6579d248eab7adc7b36e9a3f5e5df568072a16019cbee687437d50f055b6f8"
+   },
+   {
+    "file": "woof/kernel_plan.py",
+    "sha256": "14ce913f111e3b80baa4b9c3dc3e332783fa7914a9616a5b394e4152c1bc8235"
    },
    {
     "file": "woof/knobs/physics.py",
@@ -38051,6 +38235,51 @@
     ]
    },
    "source_sha256": "d88ebaad7e2d42f68772eb96662528d35400e47c93c8b97eb6f4ea10fb22eba0"
+  },
+  "kernels:afwa_turbulence": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "e26277616b64c1b700c0c71103b82269d363dfc5945c8e27615820d792ea1d4f"
   }
  }
 }

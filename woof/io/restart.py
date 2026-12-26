@@ -1843,7 +1843,8 @@ DRIVER_REBUILT_ATTRS = frozenset({
     # Dynamics forcing is integrator-owned: the restart-carried state pair
     # on ARW, or buffers refilled before phase 1 on MPAS. Column spacing is
     # static constructor input. Raw PBL forcing is serialized above.
-    "gf_rthdynten", "gf_rqvdynten", "gf_dx_column", "column_dx_differs", "drag_keeps_one_spacing", "gf_active_column",
+    "gf_rthdynten", "gf_rqvdynten", "gf_dx_column", "column_dx_differs", "drag_keeps_one_spacing", "scheme_column_dx",
+    "gf_active_column",
     # The Shin-Hong passenger-repair advisory latch (task #206): a
     # print-once flag, not state.  Rebuilt False at driver init, so a
     # resumed run that needs the repair says so once again -- an

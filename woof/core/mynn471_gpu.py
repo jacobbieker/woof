@@ -402,7 +402,8 @@ def driver(values,*,initflag,delt,scratch=None,closure=2.6,**options):
     phases=PHASES if len(kernels)>1 else (-1,)
     threads=32 if exact else 128
     launch_args=(np.int32(n),slabs['f32'],slabs['i32'],arena)
-    if len(kernels)>1 and scratch is not None:
+    from woof.hip_backend import supports_graphs
+    if len(kernels)>1 and scratch is not None and supports_graphs():
         owner=getattr(scratch,'_mynn471_graph_owner',scratch)
         graphs=getattr(owner,'_mynn471_graphs',None)
         if graphs is None:

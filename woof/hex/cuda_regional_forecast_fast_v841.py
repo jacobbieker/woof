@@ -391,7 +391,8 @@ def install_fast_native_dycore(dycore: Any) -> None:
     _want_graphs = (_graph_env not in ("0", "off", "false", "no")) and not (
         _graph_env == "auto" and _ncells > 250_000
     )
-    if _want_graphs:
+    from woof.hip_backend import supports_graphs
+    if _want_graphs and supports_graphs():
         from .cuda_subcycle_graphs import attach_subcycle_graphs
 
         attach_subcycle_graphs(dycore)
@@ -399,4 +400,5 @@ def install_fast_native_dycore(dycore: Any) -> None:
         from .turbo_controls import fast_part_not_taken
         fast_part_not_taken("the replayed dynamics graph", (
             f"WOOF_HEX_CUDA_GRAPHS={_graph_env}" if _graph_env in ("0", "off", "false", "no") else
+            "this backend records no graph" if _want_graphs else
             f"{_ncells:,} cells: above 250,000 its fixed inputs take over 10 GiB and the card is already busy throughout"))

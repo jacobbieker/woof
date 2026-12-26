@@ -222,11 +222,11 @@ def module_key(unit: str, kmax_define: str, tier: int,
 
 @module_cache(maxsize=None)
 def _module(unit: str, kmax_define: str, tier: int, device: int,
-            extra_define: str = "", fast_f32: bool = False):
+            extra_define: str = "", fast_f32: bool = False, measured: bool = False):
     import cupy as cp
     from cupy.cuda import compiler
     from woof.certify.kernel_manifest import record_module
-    from woof.core.kernels import module_source_int_defines
+    from woof.core.kernels import BAND_FALL_DEFINE, module_source_int_defines
     from woof.kernel_compile_notice import observe_module_compile
 
     key = module_key(unit, kmax_define, tier, extra_define)
@@ -236,12 +236,15 @@ def _module(unit: str, kmax_define: str, tier: int, device: int,
     # (WSM6_FAST_F32) compiled with contraction, under its own key.
     if fast_f32:
         key = key + ":fast_f32"
+    if measured:
+        key = key + ":band_fall"
     from woof.core import column_workspace
     defines = (column_workspace.unit_defines(unit, tier)
                if column_workspace.uses_workspace(tier, unit) else
                ((kmax_define, int(tier)),)) + (
         ((extra_define, 1),) if extra_define else ()) + (
-        (("WSM6_FAST_F32", 1),) if fast_f32 else ())
+        (("WSM6_FAST_F32", 1),) if fast_f32 else ()) + (
+        ((BAND_FALL_DEFINE, 1),) if measured else ())
     source = module_source_int_defines(unit, defines)
     opts = ("-std=c++17", "--ftz=false") if fast_f32 else ("-std=c++17", "--fmad=false", "--ftz=false")
     with cp.cuda.Device(device), observe_module_compile(key):
@@ -254,7 +257,7 @@ def _module(unit: str, kmax_define: str, tier: int, device: int,
 
 
 def _function(r: FamilyRow, symbol: str, nz: int,
-              conservative_surface: bool = False):
+              conservative_surface: bool = False, measured: bool = False):
     import cupy as cp
     from woof.core import regional_speed
     tier = level_tier(r.mp_physics, nz)
@@ -263,7 +266,7 @@ def _function(r: FamilyRow, symbol: str, nz: int,
     extra = r.conservative_surface_define if conservative_surface else ""
     fast_f32 = regional_speed.fast_libm_enabled()
     return _module(r.unit, r.kmax_define, tier,
-                   cp.cuda.runtime.getDevice(), extra, fast_f32).get_function(symbol)
+                   cp.cuda.runtime.getDevice(), extra, fast_f32, measured).get_function(symbol)
 
 
 @lru_cache(maxsize=None)
@@ -289,7 +292,7 @@ def _check(fields: dict, shape, dtype=np.float32) -> None:
 
 def launch_column(mp_physics: int, *, theta, qv, species: dict, rho, pii,
                   pressure, dz, surface: dict, effc, effi, effs,
-                  dt: float, conservative_surface: bool = False) -> None:
+                  dt: float, conservative_surface: bool = False, fallout=None) -> None:
     """One call of the scheme over contiguous float32 ``(nz, ny, nx)`` fields.
 
     ``species`` maps every name in the row's ``kernel_species`` to its
@@ -298,6 +301,7 @@ def launch_column(mp_physics: int, *, theta, qv, species: dict, rho, pii,
     ``conservative_surface`` is correct-mode finding WB5 (the row's
     ``conservative_surface`` key): the unit compiled with the row's macro.
     False is the matched WRF arithmetic.
+    ``fallout``: :func:`woof.core.partial_nest_fall.inline_arrays`.
     """
     import cupy as cp
     if not isinstance(conservative_surface, bool):
@@ -322,9 +326,9 @@ def launch_column(mp_physics: int, *, theta, qv, species: dict, rho, pii,
             + (rho, pressure, pii, dz)
             + tuple(surface[n] for n in surface_names)
             + (effc, effi, effs, coef, np.float32(dt),
-               np.int32(nz), np.int32(ny), np.int32(nx)))
+               np.int32(nz), np.int32(ny), np.int32(nx)) + tuple(fallout or ()))
     from woof.core.column_workspace import launch_columns
-    launch_columns(_function(r, r.column_kernel, nz, conservative_surface),
+    launch_columns(_function(r, r.column_kernel, nz, conservative_surface, fallout is not None),
                    r.unit, nz, ny * nx, args, block=_COLUMN_TPB)
 
 
@@ -424,6 +428,7 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
     geopotential), then the scheme call, then REFL_10CM from th*pii when
     output is due, then moist_physics_finish.
     """
+    from woof.core import partial_nest_fall
     from woof.core.microphysics import save_pre_mp_theta
 
     r = row(cfg.mp_physics)
@@ -451,7 +456,9 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
                   rho=rho, pii=pii, pressure=state.p, dz=dz, surface=surface,
                   effc=state.effc, effi=state.effi, effs=state.effs, dt=dt,
                   conservative_surface=bool(r.conservative_surface_key) and bool(
-                      getattr(cfg, r.conservative_surface_key, False)))
+                      getattr(cfg, r.conservative_surface_key, False)),
+                  fallout=partial_nest_fall.inline_arrays(state))
+    partial_nest_fall.after_inline(state)
     if refl_10cm_due:
         from woof.core.refl import stash_refl_10cm
         refl_t = state.scratch((nz, ny, nx), "refl_t")

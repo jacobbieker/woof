@@ -196,6 +196,10 @@ def run(config_path):
                 if when>=end-1e-6:break
             dt=min(step,end-when,output_times[frame]-when,times[fi+1]-when,btimes[bi+1]-when)
             if dt<=0:raise RuntimeError("prepared scheduling did not advance")
+            from woof.hip_backend import supports_graphs
+            if not supports_graphs():
+                model.step(dt);when+=dt
+                continue
             if dt not in graphs:
                 # One asynchronous graph per actual interval. All fields, clocks,
                 # endpoint storage and output buffers keep stable device addresses.
