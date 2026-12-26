@@ -19,6 +19,9 @@ def read_config(path):
     cfg.setdefault('solvers',['waves','surge']);cfg.setdefault('interval_seconds',60.)
     if not isinstance(cfg['solvers'],list) or not cfg['solvers'] or len(set(cfg['solvers']))!=len(cfg['solvers']):raise ValueError("ocean solvers must be a nonempty unique list")
     if set(cfg['solvers'])-rows()['solvers'].keys():raise ValueError("unknown ocean solver row")
+    if 'surge' in cfg['solvers']:
+        from woof.ocean.surge.device import require_cuda
+        require_cuda()  # before anything is prepared; solvers = ["waves"] runs on Metal
     if not math.isfinite(cfg['interval_seconds']) or cfg['interval_seconds']<=0:raise ValueError("ocean interval_seconds must be positive and finite")
     cfg['prepared']=str((path.parent/cfg['prepared']).resolve())
     return cfg

@@ -2,6 +2,7 @@
 import pytest
 
 from woof import backend
+from woof.ocean import door
 from woof.ocean.surge import device, driver
 
 
@@ -13,6 +14,12 @@ def test_a_backend_without_nvcc_is_refused_by_name(monkeypatch, tmp_path, name, 
     with pytest.raises(RuntimeError, match=f"storm surge.*not on {words}"):
         driver.run(tmp_path / "missing.toml", tmp_path / "out")
     assert not (tmp_path / "out").exists()
+    coupled = tmp_path / "ocean.toml"
+    coupled.write_text('prepared = "here"\n')   # waves and surge are the default pair
+    with pytest.raises(RuntimeError, match=f"storm surge.*not on {words}"):
+        door.read_config(coupled)
+    coupled.write_text('prepared = "here"\nsolvers = ["waves"]\n')
+    assert door.read_config(coupled)["solvers"] == ["waves"]
 
 
 def test_cuda_is_not_refused(monkeypatch):

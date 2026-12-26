@@ -7,8 +7,8 @@ Two identical 1-card runs (x1.40962 120 km, waves on, 3 h) differed in 4,863,958
 386,196,279 atmosphere words. ``kernels/wave_ordered.cu`` gives every output word one owner thread and one
 summation order: the same bits on every run, and on processes and threads alike when their forcing is the same.
 
-The kernels and ``OrderedDia`` are byte-for-byte the code woof carries from its next release
-(``woof/ocean/waves/ordered.cu`` and ``ordered.py``). ``install`` is the bridge until hex's engine floor has
+The kernels and ``OrderedDia`` are the code woof carries (``woof/ocean/waves/ordered.cu`` and ``ordered.py``)
+without its branches for Metal. ``install`` is the bridge until hex's engine floor has
 them: a solver whose woof already orders its reductions (``solver.ordered_reductions``) is left alone; an
 older solver gets the ordered kernels in its kernel table, with no other change to its code or state.
 """

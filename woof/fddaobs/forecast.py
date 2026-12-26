@@ -242,12 +242,14 @@ def receipt(state):
         return None
     if int(owner['error'].get()[0]):
         raise RuntimeError('WRF fddaobs_driver STOP 6: surface-layer regime must be 1, 2, 3 or 4')
+    from woof import backend
+    timed=backend.active() not in backend.FACADE_BACKENDS  # only CUDA kernels can read a clock
     sums=owner['timer_sum'].get()
     counts=owner['timer_count'].get()
     return dict(identity=state._fddaobs_identity,observations=owner['metadata'],
         completed_steps=int(state.fddaobs_clock.get()[0]),
         stages=[dict(name=name,calls=int(counts[i]),total_ns=int(sums[i]),
-                     mean_ms=float(sums[i])/float(counts[i])/1.e6 if counts[i] else None)
+                     mean_ms=float(sums[i])/float(counts[i])/1.e6 if timed and counts[i] else None)
                 for i,name in enumerate(owner['labels'])])
 
 
