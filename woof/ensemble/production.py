@@ -282,7 +282,7 @@ class PreparedEnsembleSession:
                              "runs copies of one forecast")
         self.identical_members = identical_members
         self.restart_roster = None if restart_roster is None else Path(restart_roster)
-        self._recorded_runs, self._recorded_said = None, set()
+        self._recorded_runs, self._recorded_said, self._recorded_kept = None, set(), {}
         self.output_directory = Path(output_directory)
         self.collector = collector
         self.input_provider = input_provider
@@ -1734,6 +1734,14 @@ class PreparedEnsembleSession:
             inputs.experiment, stored, str(self.restart_roster), self._recorded_said)
         if experiment is inputs.experiment:
             return inputs
+        # Members that shared an experiment still share one: admission counts variants by object.
+        runs = [dc.run for dc in experiment.domains]
+        for original, shared in self._recorded_kept.setdefault(id(inputs.experiment), []):
+            if original is inputs.experiment and [dc.run for dc in shared.domains] == runs:
+                experiment = shared
+                break
+        else:
+            self._recorded_kept[id(inputs.experiment)].append((inputs.experiment, experiment))
         kept = replace(inputs, experiment=experiment)
         # The stochastic owner is known by the inputs object.
         if id(inputs) in self._stochastic_input_bindings:

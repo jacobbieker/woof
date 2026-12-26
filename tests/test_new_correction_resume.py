@@ -24,7 +24,13 @@ def _header(monkeypatch, experiment, door):
     from woof.io import restart
     from woof.prepared_domain_tree_forecast import sealed_extension_identity_components
     identity = restart_identity_payload(experiment)
-    header = {"run": {"experiment_fingerprint_components": {"experiment_identity": identity}},
+    configs = {int(d["grid_id"]): d["run"] for d in identity["domains"]}
+    if door == "tree":                            # a nested `woof run`: no components, one file per domain
+        monkeypatch.setattr(restart, "tree_restart_members", lambda path: {gid: gid for gid in configs})
+        monkeypatch.setattr(restart, "read_restart_header", lambda path: {
+            "config": configs[path if path in configs else 1], "domain_ids": sorted(configs)})
+        return
+    header = {"prepared": {"experiment_fingerprint_components": {"experiment_identity": identity}},
               "sealed": {"experiment_fingerprint_components": sealed_extension_identity_components(experiment, {})},
               "single": {"config": identity["domains"][0]["run"]}}[door]
     monkeypatch.setattr(restart, "read_restart_header", lambda path: header)
@@ -42,7 +48,7 @@ def test_every_kept_key_is_an_on_by_default_correction():
     assert all(getattr(RunConfig, key) is True for key in RESUME_KEPT_KEYS)
 
 
-@pytest.mark.parametrize("door", ("run", "sealed", "single"))
+@pytest.mark.parametrize("door", ("prepared", "sealed", "single", "tree"))
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
 def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatch, key, door):
     from woof import explain
@@ -125,7 +131,7 @@ def test_an_older_ensemble_roster_resumes_every_member_without_the_correction(tm
         prepared_head_sha256: str = "head"
         boundary_interval_seconds: int = 3600
 
-    said = []
+    said, objects = [], []
     monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
     unset, off, on = (Inputs(replace(_loaded(tmp_path, key, value)[1], restart_interval_s=1800.0))
                       for value in ("", f"{key} = false", f"{key} = true"))
@@ -141,6 +147,7 @@ def test_an_older_ensemble_roster_resumes_every_member_without_the_correction(tm
             if i == stop:
                 raise KeyboardInterrupt
             seen[i] = [getattr(dc.run, key) for dc in got.experiment.domains]
+            objects.append(got.experiment)
             collector.submit(member_id=i)
             return {"status": "PASS"}
         if stop is None:
@@ -156,8 +163,10 @@ def test_an_older_ensemble_roster_resumes_every_member_without_the_correction(tm
     with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
         run(on, roster)
     said.clear()
+    objects.clear()
     assert run(unset, roster) == {1: [False, False], 2: [False, False]}
     assert len(said) == 2 and key in said[0] and "stays without it" in said[0]      # once per domain
+    assert objects[0] is objects[1]                # admission counts variants by object
 
 
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
@@ -214,6 +223,10 @@ def test_woof_go_does_not_call_the_newer_default_a_changed_setting(tmp_path, key
         domain["run"].pop(key, None)
     config, _ = _loaded(tmp_path, key)
     assert _setting_differences(config, recorded) == []
+    # `woof go --restart` then loads the run's own copy, so a key this file sets must be refused here.
+    config, _ = _loaded(tmp_path, key, f"{key} = true")
+    changed = _setting_differences(config, recorded)
+    assert len(changed) == len(off.domains) and all(key in line for line in changed)
 
 
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
