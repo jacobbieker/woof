@@ -158,10 +158,10 @@ def test_the_docs_list_every_correction():
     readme = (ROOT / "docs" / "public" / "FORK.md").read_text(encoding="utf-8")
     config = (ROOT / "docs" / "public" / "CONFIGURATION.md").read_text(encoding="utf-8")
     start = readme.index("woof_quirk_corrections")
-    # the window spans the umbrella's paragraphs: 6600 characters, as the MPAS-Seaice and Noah-MP lists grow
-    umbrella_readme = readme[start:start + 6600]
+    # the window spans the umbrella's paragraphs: 7000 characters, as the WRF and MPAS-Seaice lists grow
+    umbrella_readme = readme[start:start + 7000]
     start = config.index("`woof_quirk_corrections` (default")
-    umbrella_config = config[start:start + 6600]
+    umbrella_config = config[start:start + 7000]
     for c in qc.CORRECTIONS:
         name = "--undriven-species-boundary" if c.key == "undriven_species_boundary" else c.key
         for text in (umbrella_readme, umbrella_config):
@@ -184,6 +184,7 @@ _WRF_SCHEMES = {
     "thompson_rain_snow_closure": dict(mp_physics=8, moist=True),
     "rrtmg_lw_model_top": dict(ra_physics=4, ra_rrtmg_variant="rrtmg_legacy"),
     "thompson_lamc_updated_rc": dict(mp_physics=28, moist=True),
+    "thompson_warm_rime_to_rain": dict(mp_physics=8, moist=True),
     "noah_land_ice_rain_runoff": dict(sf_surface_physics=2, bl_pbl_physics=1, sf_sfclay_physics=1),
     "noah_snow_series_conductivity": dict(sf_surface_physics=2, bl_pbl_physics=1, sf_sfclay_physics=1),
     "kf_capped_downdraft_rain_floor": dict(cu_physics=1, moist=True),

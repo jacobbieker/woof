@@ -2728,6 +2728,7 @@ tests/test_strict_relax_fold_wrf471.py
 tests/test_thetam_ext_wrf471_parity.py
 tests/test_thompson_lamc_updated_rc.py
 tests/test_thompson_rain_snow_closure.py
+tests/test_thompson_warm_rime_to_rain.py
 tests/test_tslist_solar_gpu.py
 tests/test_tslist_stations_written.py
 tests/test_udm_wrf481_oracle.py

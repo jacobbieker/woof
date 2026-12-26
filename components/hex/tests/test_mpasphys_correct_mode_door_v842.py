@@ -88,10 +88,10 @@ def test_a_bare_mpas_suite_door_run_resolves_correct_and_lists_the_gaps(tmp_path
     physics = run_door(door_arguments(tmp_path, "--physics-suite", "convection_permitting"))
     assert physics["physics_mode"] == "correct"
     block = physics["correct_mode"]
-    # Every slot runs its GPU port by default, so the GPU MYNN (RP1, RP7, RP9), Thompson (OB1, WB1, WB3, FQ5), MYNN
+    # Every slot runs its GPU port by default, so the GPU MYNN (RP1, RP7, RP9), Thompson (OB1, WB1, WB3, FQ5, FQ26), MYNN
     # surface layer (FQ3, FQ10), Noah (FQ4, FQ8, FQ9) and RRTMG longwave (FQ6) apply their fixes.
     assert block["mode"] == "correct" and block["applied"] == sorted(
-        ["OB1", "RP1", "RP7", "RP9", "WB1", "WB3", "FQ3", "FQ4", "FQ5", "FQ6", "FQ8", "FQ9", "FQ10"])
+        ["OB1", "RP1", "RP7", "RP9", "WB1", "WB3", "FQ3", "FQ4", "FQ5", "FQ6", "FQ8", "FQ9", "FQ10", "FQ26"])
     gaps = {(g["finding"], g["slot"]): g for g in block["gaps"]}
     # RP3 lives in the surface layer and sea ice; the GPU sea ice does not carry it, so RP3 is not applied.
     assert set(gaps) == {("RP3", "seaice")}

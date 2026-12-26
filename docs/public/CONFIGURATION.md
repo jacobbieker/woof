@@ -433,7 +433,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
-    nest_keeps_parent_ice
+    nest_keeps_parent_ice  thompson_warm_rime_to_rain
     woof_quirk_corrections  mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt
     obstacle_file  obstacle_solid_fraction  obstacle_relax_factor
     obstacle_drag_coefficient  obstacle_wall_z0  obstacle_heat_opt
@@ -773,6 +773,17 @@ With `true` it is added once; every other species is the same either way.
 Off, and in exact mode, the add is WRF's. It is not a WRF namelist key;
 set it in `[shared]`.
 
+`thompson_warm_rime_to_rain` (default `true` in correct mode, `false` in
+exact mode or with the correction umbrella off; finding FQ26) is a
+correction to Thompson's riming at or above 0 C (`mp_physics = 8`, `28` or
+`38`, every `thompson_version`), per domain on the same terms. WRF lets
+snow and graupel collect cloud water at every temperature, books what they
+collect above 0 C as snow and graupel with no freezing heat, and then melts
+it with Lf cooling. WRF's own `dt > 120 s` branch sends that water to rain
+instead. With `true` the branch is taken at every `dt` (the hail-aware
+scheme also drops the rime volume that went with the mass); off, and in
+exact mode, it is WRF's word for word. It is not a WRF namelist key; set it
+in the TOML.
 `noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
 `noahmp_dvic_i0_moisture_floor` (default `true` in correct mode, `false` in
 exact mode or with the correction umbrella off; findings FQ28, FQ29 and
@@ -922,7 +933,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   (`diff_6th_opt = 1` or `2`), `wdm7_rain_fall_conserves_water = true`
   (`mp_physics = 26`, `wdm7_version = "wrf_481"`),
   `nest_keeps_parent_ice = true` (`mp_physics = 1` or `4` on a nest),
-  `bioemi_ket_added_once = true` (`bio_emiss_opt = 1`) and
+  `bioemi_ket_added_once = true` (`bio_emiss_opt = 1`),
+  `thompson_warm_rime_to_rain = true` (`mp_physics = 8`, `28` or `38`),
   `noahmp_dvic_defined_start = true`,
   `noahmp_dvic_capacity_base_floor = true` and
   `noahmp_dvic_i0_moisture_floor = true` (all `sf_surface_physics = 4`
@@ -1642,6 +1654,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `wdm7_rain_fall_conserves_water` | WDM7 (`mp_physics = 26`, `wdm7_version = "wrf_481"`) | FQ21 | the rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by what that level still holds and loses the rest |
 | `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`), or WSM5 nest (`mp_physics = 4`) under a parent with graupel or hail | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
 | `bioemi_ket_added_once` | WRF-Chem simple Guenther biogenics (`bio_emiss_opt = 1`, RADM2 and RADM2SORG) | FQ23 | the biogenic ket flux is added once, where WRF's `add_biogenics` adds it in its common block and again in its CRIMECH block |
+| `thompson_warm_rime_to_rain` | Thompson (`mp_physics = 8, 28, 38`) | FQ26 | cloud water snow and graupel collect at or above 0 C goes to rain (WRF's `dt > 120 s` branch at every `dt`), not to frozen mass that then melts with Lf cooling it never released |
 | `noahmp_dvic_defined_start` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ28 | the depth the first saturation-excess call reads starts at `MIN(I_MAX - I_0, DP)`, the sibling branch's value, where WRF reads an unassigned local (the port: a NaN, so always the third iteration) |
 | `noahmp_dvic_capacity_base_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ29 | the third iteration's infiltration-curve base is floored at 0, the routine's own other branch, where a negative base gives the column a NaN surface runoff |
 | `noahmp_dvic_i0_moisture_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ31 | the top-layer moisture the infiltration capacity `I_0` is computed from is floored at 0, the floor the routine sets after infiltrating, where a soil substep's negative moisture gives a negative base, a NaN `I_0` and a NaN runoff |

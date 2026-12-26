@@ -1182,8 +1182,8 @@ dicts).
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
   `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
   `bioemi_ket_added_once`, `noahmp_dvic_defined_start`,
-  `noahmp_dvic_capacity_base_floor` and `noahmp_dvic_i0_moisture_floor`
-  (WRF route);
+  `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor` and
+  `thompson_warm_rime_to_rain` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1360,6 +1360,20 @@ dicts).
   and again in its CRIMECH-only block, whose guard RADM2 passes too. The
   option adds it once; off (exact mode) it is WRF's double add, word for
   word (finding FQ23). No other species changes.
+- `thompson_warm_rime_to_rain` (Thompson, `mp_physics = 8`, `28` or `38`,
+  WRF route). WRF lets snow and graupel collect cloud water at every
+  temperature (`module_mp_thompson.F:2403-2439`). At or above 0 C that water
+  stays liquid, but WRF books it as snow and graupel with no freezing heat
+  (the warm temperature tendency, `:3176-3180`, has no riming term) and
+  then melts it with Lf cooling, so the melting layer is cooled by Lf times
+  the collected mass with nothing to balance it. WRF's own branch for
+  `dt > 120 s` (`:2836-2844`) sends that water to rain. The option takes
+  that branch at every `dt`, and the hail-aware scheme's rime volume goes
+  with the mass. The melt boost from the collected water's warmth
+  (`:2787`) stays. Off (exact mode) it is WRF's, word for word (finding
+  FQ26). RCON (`mp_physics = 29`) carries the same branch and is not
+  corrected. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
+  `mp_thompson_aerosols`) takes the same correction under the same id.
 - `noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
   `noahmp_dvic_i0_moisture_floor` (Noah-MP's dynamic VIC surface runoff,
   `sf_surface_physics = 4` with `opt_run = 8`, WRF route; findings FQ28,

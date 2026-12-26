@@ -1018,7 +1018,8 @@ BASELINE_PINNED: dict[str, str] = {
     # RE-PINNED 2026-11-23 (FQ5 thompson_rain_snow_closure): #ifdef THOMPSON_RAIN_SNOW_CLOSURE blocks only; without the define the unit's program is unchanged (tests/test_thompson_rain_snow_closure.py).
     # RE-PINNED 2026-11-23 (FQ7 thompson_lamc_updated_rc): #ifdef THOMPSON_LAMC_UPDATED_RC block only; without the define the unit's program is unchanged (tests/test_thompson_lamc_updated_rc.py).
     "thompson_aerosol_warm":
-        '6339fdd602cdf97b86ac2219e90c7d8ef7880872bf11d69c672633ff8767b467',
+        # RE-PINNED 2026-12-26 (FQ26 thompson_warm_rime_to_rain): #ifdef THOMPSON_WARM_RIME_TO_RAIN block only; without the define the unit's program is unchanged (tests/test_thompson_warm_rime_to_rain.py strips it to the previous pin). Previously 6339fdd6.
+        '9ab91732a31fbc5f4918e60247fc6387626e23ff58aa93f759db67e926ac14ea',
     # 02cfd5301 feat(les): km_opt=2 restart carrier, lateral-boundary arm, TKE budget
     "tke_budget":
         "c7f6dc37f15b25fccbea50deef0c6d595c08b2ee4762f14eef169b654d54fccb",
@@ -1622,9 +1623,11 @@ BASELINE_PINNED: dict[str, str] = {
     "rrtmgp_rte_default": 'e7d7172caaa805472fe5cbfe3e83d03b26a725afc57a214a385fc771cc8c1b09',
     # RE-PINNED 2026-11-23 (FQ5 thompson_rain_snow_closure): #ifdef THOMPSON_RAIN_SNOW_CLOSURE blocks only; without the define the unit's program is unchanged (tests/test_thompson_rain_snow_closure.py).
     # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
-    "thompson_classic": 'fb2b28c86cbda0092a0dfb63b0de363de3e1da5a22c53dbba7aab1a967790582',
+    # RE-PINNED 2026-12-26 (FQ26 thompson_warm_rime_to_rain): #ifdef THOMPSON_WARM_RIME_TO_RAIN block only; without the define the unit's program is unchanged (tests/test_thompson_warm_rime_to_rain.py strips it to the previous pin). Previously fb2b28c8.
+    "thompson_classic": '5aef115fd73489e4f464926f17b2ebbabe1b83f8df07bbbd8979d7b364f625bb',
     # RE-PINNED 2026-11-23 (FQ7 thompson_lamc_updated_rc): #ifdef THOMPSON_LAMC_UPDATED_RC block only; without the define the unit's program is unchanged (tests/test_thompson_lamc_updated_rc.py).
-    "thompson_fork": "3f3c7f12faa3f42d125b442c6ee72906c70baf642e55c66ca9a7c1f3f2fed4be",
+    # RE-PINNED 2026-12-26 (FQ26 thompson_warm_rime_to_rain): #ifdef THOMPSON_WARM_RIME_TO_RAIN block only; without the define the unit's program is unchanged (tests/test_thompson_warm_rime_to_rain.py strips it to the previous pin). Previously 3f3c7f12.
+    "thompson_fork": "c31f98a4fb3e447dc359b71a7d41eb360d1b60f6b1b677a9ab0741e2c4011c1e",
     "ysu_default": 'd48445d9aec8429df80e99cffea6b36c6ba54edf3037325b74ac254472fd699c',
     # feat/live-vertical-nesting: WRF v4.7.1 vertical grid nesting
     # (vert_refine_method = 2), the vertical interpolation and the
@@ -1730,7 +1733,8 @@ PINNED_HEADERS = {
     # Existing fork radar transcription, reused unchanged by the initial helper.
     # RE-PINNED 2026-11-23 (FQ5 thompson_rain_snow_closure): #ifdef THOMPSON_RAIN_SNOW_CLOSURE blocks only; without the define the unit's program is unchanged (tests/test_thompson_rain_snow_closure.py).
     # RE-PINNED 2026-11-23 (FQ7 thompson_lamc_updated_rc): #ifdef THOMPSON_LAMC_UPDATED_RC block only; without the define the unit's program is unchanged (tests/test_thompson_lamc_updated_rc.py).
-    "thompson_fork.cu": "3f3c7f12faa3f42d125b442c6ee72906c70baf642e55c66ca9a7c1f3f2fed4be",
+    # RE-PINNED 2026-12-26 (FQ26 thompson_warm_rime_to_rain): #ifdef THOMPSON_WARM_RIME_TO_RAIN block only; without the define the unit's program is unchanged (tests/test_thompson_warm_rime_to_rain.py strips it to the previous pin). Previously 3f3c7f12.
+    "thompson_fork.cu": "c31f98a4fb3e447dc359b71a7d41eb360d1b60f6b1b677a9ab0741e2c4011c1e",
 
     # New Goddard band and sounding tables (lane ra5-goddard), prepended to
     # the goddard unit only (kernels._EXTRA_HEADERS).
@@ -1751,7 +1755,8 @@ PINNED_HEADERS = {
     # 2.8.9 cut's export whitespace check refused them). Only line-end bytes
     # changed; every statement and table literal is the same.
     # RE-PINNED 2026-11-23 (FQ5 thompson_rain_snow_closure): #ifdef THOMPSON_RAIN_SNOW_CLOSURE blocks only; without the define the unit's program is unchanged (tests/test_thompson_rain_snow_closure.py).
-    "thompson_column_generated.cuh": "739a44fb3c4826ab031a516d4194884b8ca67ca837b8aef1a98d36737da30c2a",
+    # RE-PINNED 2026-12-26 (FQ26 thompson_warm_rime_to_rain): #ifdef THOMPSON_WARM_RIME_TO_RAIN block only; without the define the unit's program is unchanged (tests/test_thompson_warm_rime_to_rain.py strips it to the previous pin). Previously 739a44fb.
+    "thompson_column_generated.cuh": "265d10b6722ce64b15ebe9b3783651a803a50ba911e021f0b7e7f5d00342c4c0",
 
     "urban_ucm480_support.cuh": "6b5db2885a7e00d5c8ec65f7e3857efc9cf30c2264c9e5512020373e891089d6",
     "urban_ucm480.cuh": "bcb062c9ad2854e54ae2205ad898f26aa6153a8144729491577a631ebcc5cfaa",
