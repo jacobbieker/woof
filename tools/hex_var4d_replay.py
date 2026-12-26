@@ -150,6 +150,8 @@ def main(argv=None) -> None:
         g0 = {k: 1e-3 * size[k] * rng.standard_normal(s0[k].shape) for k in W.PROGNOSTIC}
         f = {k: rng.standard_normal(s0[k].shape) / size[k] for k in W.PROGNOSTIC}
     else:
+        # the reverse restarts every step from the stored states
+        run.steps = [{**own, **{k: ref[f"step/{s}/{k}"] for k in W.PROGNOSTIC}} for s, own in enumerate(run.steps)]
         g0, f = ({k: ref[f"{what}/{k}"] for k in W.PROGNOSTIC} for what in ("g0", "f"))
     rec = {"what": a.what, "backend": backend.active(), "numerics": numerics.mode(), "cells": geom.n_cells,
            "levels": geom.n_levels, "steps": a.steps}
@@ -170,6 +172,7 @@ def main(argv=None) -> None:
     if ref is None:
         np.savez(a.file, log=np.array(json.dumps(launches.log)), steps=a.steps, dt=a.dt,
                  **{"b" + h: v for h, v in launches.blobs.items()},
+                 **{f"step/{s}/{k}": g[k] for s, g in enumerate(run.steps) for k in W.PROGNOSTIC},
                  **{f"{what}/{k}": x[k] for what, x in (("g0", g0), ("f", f), ("tl", tl), ("ad", ad)) for k in x})
         rec["megabytes"] = a.file.stat().st_size / 1e6
     else:
