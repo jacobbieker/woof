@@ -6669,9 +6669,9 @@
       "slot": "driver",
       "scheme": null,
       "backend": null,
-      "reason": "fork native-defect correction inventory has not been qualified",
+      "reason": "the MPAS v8.4.2 RP/OB/WB findings have not been qualified on the fork (its FQ findings on byte-identical scheme text are applied: woof.hex.mpasphys.rrfs.fork_corrections)",
       "owner": "hex RRFS fork physics ports (their correction inventory)",
-      "breakage": "Applying v8.4.2 corrections without fork source and replay qualification would change the pinned v8.3.1/GSL behavior."
+      "breakage": "Applying the remaining v8.4.2 corrections without fork source and replay qualification would change the pinned v8.3.1/GSL behavior."
     }
   },
   "experimental_profiles": {
@@ -11651,9 +11651,9 @@
       "slot": "driver",
       "scheme": null,
       "backend": null,
-      "reason": "fork native-defect correction inventory has not been qualified",
+      "reason": "the MPAS v8.4.2 RP/OB/WB findings have not been qualified on the fork (its FQ findings on byte-identical scheme text are applied: woof.hex.mpasphys.rrfs.fork_corrections)",
       "owner": "hex RRFS fork physics ports (their correction inventory)",
-      "breakage": "Applying v8.4.2 corrections without fork source and replay qualification would change the pinned v8.3.1/GSL behavior."
+      "breakage": "Applying the remaining v8.4.2 corrections without fork source and replay qualification would change the pinned v8.3.1/GSL behavior."
     },
     "route_default": ["hrrrv5"],
     "resolver_arguments": {
