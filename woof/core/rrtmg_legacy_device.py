@@ -76,7 +76,10 @@ def gpu_preflight(force=False):
                          np.maximum(x[4], x[5]),
                          np.minimum(x[4], x[5])], np.float32)
     actual = cp.asnumpy(y).view(np.uint32)
-    if not np.array_equal(actual, expected.view(np.uint32)):
+    # max(0, -0) and min(0, -0) may be either zero: NumPy's maximum gives -0 on
+    # x86 and +0 on ARM, so only the magnitude of those two words is checked.
+    magnitude = np.array([-1, -1, -1, 0x7FFFFFFF, 0x7FFFFFFF], np.int32).view(np.uint32)
+    if not np.array_equal(actual & magnitude, expected.view(np.uint32) & magnitude):
         raise RuntimeError("legacy prep preflight failed: uint32 got %r want %r"
                            % (actual.tolist(), expected.view(np.uint32).tolist()))
     _PREFLIGHTED.add(device)

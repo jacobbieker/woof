@@ -6615,7 +6615,7 @@
    },
    {
     "file": "woof/core/rrtmg_legacy_device.py",
-    "sha256": "59556a39e0eb05941029467dffd5e58ebeeab34ae1f9ac2703735472603b806a"
+    "sha256": "58f0cf944633bf45d31853a4be35588bc4b0e4e327e6e47cd3c9569bffc2cbc8"
    },
    {
     "file": "woof/core/rrtmg_lw.py",
