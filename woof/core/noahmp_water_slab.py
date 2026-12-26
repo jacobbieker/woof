@@ -216,10 +216,10 @@ _SELECTED_MODULES = {}
 
 def _dvic_findings(findings, opt_run) -> tuple[str, ...]:
     """``findings`` as the sorted tuple the module caches key on; refused
-    off DYNAMIC_VIC (opt_run = 8) or outside FQ28/FQ29."""
+    off DYNAMIC_VIC (opt_run = 8) or outside FQ28/FQ29/FQ31."""
     from woof.core.noahmp_kernel_sources import DVIC_TEXT_CORRECTIONS
     if isinstance(findings, str) or not all(isinstance(f, str) for f in findings):
-        raise ValueError("dvic_corrections must be a sequence of finding ids (FQ28, FQ29)")
+        raise ValueError("dvic_corrections must be a sequence of finding ids (FQ28, FQ29, FQ31)")
     out = tuple(sorted(set(findings)))
     if set(out) - set(DVIC_TEXT_CORRECTIONS):
         raise ValueError(f"DYNAMIC_VIC has no correct-mode text for {sorted(set(out) - set(DVIC_TEXT_CORRECTIONS))}")
@@ -248,7 +248,8 @@ def evaluate_water_slab(fields: dict, n: int, *, opt_inf=1, opt_run=3, opt_infdv
     ``k_water`` is untouched.
 
     ``dvic_corrections`` (``opt_run = 8`` only) names the correct-mode
-    findings FQ28 (DYNAMIC_VIC's defined YD start) and FQ29 (RR2's floored
+    findings FQ28 (DYNAMIC_VIC's defined YD start), FQ31 (its floored I_0
+    moisture) and FQ29 (RR2's floored
     infiltration-curve base) the selected or split unit is compiled with
     (noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS).  Empty compiles the unit
     every other run compiles.

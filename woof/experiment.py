@@ -342,6 +342,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # The Thompson cloud slope from the updated mass (FQ7), on the same
     # terms: a [shared] value reaches the mp_physics = 28, 38 domains only.
     "thompson_lamc_updated_rc",
+    # Thompson's warm rime to rain (FQ26), on the same terms as FQ5: a
+    # [shared] value reaches the mp_physics = 8, 28, 38 domains only.
+    "thompson_warm_rime_to_rain",
     # The Noah land-ice rain runoff (FQ8), on the same terms as FQ4: a
     # [shared] value reaches the sf_surface_physics = 2 domains only.
     "noah_land_ice_rain_runoff",
@@ -5337,6 +5340,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("mp_physics", RunConfig.mp_physics) not in THOMPSON_RAIN_SNOW_MP
                 and "thompson_rain_snow_closure" not in dom):
             kw["thompson_rain_snow_closure"] = False
+        if (tree_runs_thompson
+                and kw.get("mp_physics", RunConfig.mp_physics) not in THOMPSON_RAIN_SNOW_MP
+                and "thompson_warm_rime_to_rain" not in dom):
+            kw["thompson_warm_rime_to_rain"] = False
         if (tree_runs_rrtmg_lw
                 and not _runs_rrtmg_lw_legacy(
                     lambda name, default: kw.get(name, default))
@@ -6786,8 +6793,10 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("wdm7_rain_fall_conserves_water", False),
                           ("nest_keeps_parent_ice", False),
                           ("bioemi_ket_added_once", False),
+                          ("thompson_warm_rime_to_rain", False),
                           ("noahmp_dvic_defined_start", False),
                           ("noahmp_dvic_capacity_base_floor", False),
+                          ("noahmp_dvic_i0_moisture_floor", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)

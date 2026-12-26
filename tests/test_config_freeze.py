@@ -373,9 +373,16 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert groundwater.kw_only and groundwater.default == 30.0
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
-    # Noah-MP dynamic VIC's defined YD start and floored RR2 base (findings
-    # FQ28, FQ29), appended.
+    # Noah-MP dynamic VIC's defined YD start, floored RR2 base and floored
+    # I_0 moisture (findings FQ28, FQ29, FQ31), appended.
     from woof import correct_mode as _cm24
+    # Thompson's warm rime to rain (finding FQ26), appended after them.
+    assert names.pop() == "thompson_warm_rime_to_rain"
+    assert RunConfig.__dataclass_fields__["thompson_warm_rime_to_rain"].default is _cm24.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["thompson_warm_rime_to_rain"].kw_only
+    assert names.pop() == "noahmp_dvic_i0_moisture_floor"
+    assert RunConfig.__dataclass_fields__["noahmp_dvic_i0_moisture_floor"].default is _cm24.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["noahmp_dvic_i0_moisture_floor"].kw_only
     assert names.pop() == "noahmp_dvic_capacity_base_floor"
     assert RunConfig.__dataclass_fields__["noahmp_dvic_capacity_base_floor"].default is _cm24.CORRECT_KEYS_DEFAULT
     assert RunConfig.__dataclass_fields__["noahmp_dvic_capacity_base_floor"].kw_only
@@ -1278,7 +1285,10 @@ def _check_frozen_defaults(actual):
     assert actual.pop("vinterp_ground_floor") is False
     # The AFWA turbulence diagnostics, output only, appended off.
     assert actual.pop("afwa_turb_opt") == 0
-    # Noah-MP dynamic VIC's defined YD start and floored RR2 base (FQ28, FQ29).
+    # Thompson's warm rime to rain (FQ26).
+    assert actual.pop("thompson_warm_rime_to_rain") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # Noah-MP dynamic VIC's defined YD start, floored RR2 base and floored I_0 moisture (FQ28, FQ29, FQ31).
+    assert actual.pop("noahmp_dvic_i0_moisture_floor") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     assert actual.pop("noahmp_dvic_defined_start") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     assert actual.pop("noahmp_dvic_capacity_base_floor") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # The biogenic ket added once (FQ23).

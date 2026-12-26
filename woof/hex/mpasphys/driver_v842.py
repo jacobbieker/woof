@@ -127,6 +127,15 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
              "breakage": "under dynamic VIC (iopt_runsrf = 8) and heavy inflow, Noah-MP's infiltration excess turns "
                          "NaN where the inflow left after saturation excess exceeds the largest point capacity, and "
                          "the cell then runs off all its inflow"},
+    # RP12: the same routine's infiltration capacity WaterDepthInit (RunoffSurfaceDynamicVicMod.F90, first set before
+    # the infiltration call and recomputed after each update) raises the top layers' relative moisture WaterDepthTop/WaterDepthSatTop to
+    # 1/(1+InfilFacDynVic).  A soil substep can leave WaterDepthTop negative (a very dry cell under light rain): a
+    # negative base, a NaN from powf, and a NaN runoff.  Correct mode floors the moisture the capacity is computed
+    # from at 0, the floor the routine itself puts on WaterDepthTop after infiltrating.
+    "RP12": {"slots": {"land_surface": ("sf_noahmp",)},
+             "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
+             "breakage": "under dynamic VIC (iopt_runsrf = 8), a cell whose top-layer moisture a soil substep left "
+                         "negative gets a NaN infiltration capacity and runoff"},
     # RP4: refused at resolution, see resolve_namelist (native correct mode refuses it too).
     "RP4": {"slots": {}, "owners": {},
             "breakage": "config_mynn_tkeadvect resets TKE to the never-advected qke_adv every call"},
@@ -286,6 +295,13 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
             "breakage": "after the cloud-water update the aerosol-aware Thompson forms the cloud slope from the "
                         "entry cloud mass, so its size clamps and the cloud number it rediagnoses answer a mass "
                         "the cloud no longer holds"},
+    "FQ26": {"slots": {"microphysics": ("mp_thompson", "mp_thompson_aerosols")},
+             "owners": {"microphysics": {"mp_thompson": "hex Thompson microphysics port (mp_thompson)",
+                                         "mp_thompson_aerosols": "hex aerosol-aware Thompson microphysics port "
+                                                                 "(mp_thompson_aerosols)"}},
+             "breakage": "at or above 0 C Thompson books the cloud water snow and graupel collect as frozen mass with "
+                         "no freezing heat, then melts it with Lf cooling; its own dt > 120 s branch sends that "
+                         "water to rain, and correct mode takes that branch at every dt"},
     "FQ8": {"slots": {"land_surface": ("sf_noah",)},
             "owners": {"land_surface": "hex Noah land-surface port (sf_noah)"},
             "breakage": "Noah's glacial arm keeps liquid rain on land ice and never books it, so it leaves the "
@@ -810,10 +826,11 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("RP4")
     if on("land_surface") and selectors["land_surface"] == "sf_noahmp":
         # Dynamic VIC runs only under config_noahmp_iopt_runsrf = 8 (SoilWaterMainMod.F90:150,169), a
-        # &physics_lsm_noahmp option this resolver does not read (Noah-MP's init does), so both findings follow
+        # &physics_lsm_noahmp option this resolver does not read (Noah-MP's init does), so all three findings follow
         # the scheme: their text sits in RunoffSurfaceDynamicVic and leaves every other option's words unchanged.
         active.add("OB6")
         active.add("RP11")
+        active.add("RP12")
     if interval_seconds(options.get("config_pbl_interval", "none")) is not None and (
             on("pbl") or on("surface_layer") or on("land_surface")):
         active.add("RP6")
@@ -832,7 +849,7 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
     if on("land_surface") and selectors["land_surface"] == "sf_noah":
         active.update(("FQ4", "FQ8", "FQ9"))
     if on("microphysics") and selectors["microphysics"] in ("mp_thompson", "mp_thompson_aerosols"):
-        active.add("FQ5")
+        active.update(("FQ5", "FQ26"))
         if selectors["microphysics"] == "mp_thompson_aerosols":
             active.add("FQ7")
     if on("radiation_lw") and selectors["radiation_lw"] == "rrtmg_lw":
