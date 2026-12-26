@@ -1368,6 +1368,11 @@ class RadiationResult:
     # a word, so a producer may carry it separately.
     rthraten_total: cp.ndarray | None = None
     spectral_surface: dict[str, cp.ndarray] | None = None
+    # SOLCON, the solar constant this call ran with (radconst's
+    # eccentricity-corrected value).  Returned by the shortwave schemes for
+    # which WRF's driver applies the Ruiz-Arias direct/diffuse split
+    # (woof.core.ruiz_arias), which reads it beside COSZEN.
+    solcon: float | None = None
 
 
 @dataclass
@@ -2518,8 +2523,16 @@ class PhysicsDriver:
     urban_coupler = None
     _urban_cfg = None
     surface_energy_diag = False
-    #: Whether the last radiation call handed over SWDDIR/SWDDIF itself.
+    #: Whether history publishes the last radiation call's SWDDIR/SWDDIF/
+    #: SWDDNI: the scheme handed them over itself, or the driver's
+    #: Ruiz-Arias split made them for Dudhia/GSFC
+    #: (woof.core.ruiz_arias.split_history_default).
     _swdd_from_scheme = False
+    #: Whether the last radiation call's SWDDIR/SWDDIF/SWDDNI came from the
+    #: driver's Ruiz-Arias split (woof.core.ruiz_arias): every call of a
+    #: split scheme, or on an urban run only for an opt-in consumer
+    #: (:meth:`PhysicsDriver._ruiz_arias_wanted`).
+    _swdd_from_split = False
 
     def __init__(self, state: DomainState, cfg: RunConfig,
                  fields: dict[str, cp.ndarray], sfclay_result: SFClayResult,
@@ -2764,8 +2777,10 @@ class PhysicsDriver:
         self.radiation_active = bool(
             self.ra_lw_physics or self.ra_sw_physics)
         # History output is a consumer of native direct/diffuse radiation.
-        # Allocate for every SW scheme. Schemes without a split leave it absent
-        # from history and the solar door records an Erbs decomposition.
+        # Allocate for every SW scheme. Dudhia and GSFC publish the driver's
+        # Ruiz-Arias split (woof.core.ruiz_arias.split_history_default);
+        # other schemes without a split leave it absent from history and the
+        # solar door records an Erbs decomposition.
         if self.ra_sw_physics:
             for name in ("swddir", "swddif", "swddni"):
                 if name not in self.fields:
@@ -3023,6 +3038,7 @@ class PhysicsDriver:
         self.urban_coupler = None
         self._urban_cfg = None
         self._swdd_from_scheme = False
+        self._swdd_from_split = False
         #: THE SURFACE-RADIATION CARRIER CONTRACT
         #: (:mod:`woof.core.radiation_carriers`).  Always present, never
         #: opt-in: it is the authority that stands between a land-surface
@@ -3631,6 +3647,38 @@ class PhysicsDriver:
                 self._swdd_from_scheme = True
             else:
                 self._swdd_from_scheme = False
+        self._swdd_from_split = False
+        if self._ruiz_arias_wanted(state, cfg) and not (
+                # A wrapper that hands back no call geometry (e.g. a
+                # learned substitute) publishes no split; an opt-in
+                # consumer still refuses it below.
+                (result.coszen is None or result.solcon is None)
+                and not self._ruiz_arias_consumer(state, cfg)):
+            # WRF's driver fills SWDDIR/SWDDIF/SWDDNI for a shortwave scheme
+            # with no direct beam of its own by the Ruiz-Arias split, right
+            # after the call and before swint_opt = 1's fit
+            # (module_radiation_driver.F:2882-2938).  Run only for a consumer
+            # that reads them: history (split_history_default), swint_opt = 1,
+            # tslist solar_diagnostics = 1 or [output] solar_sites.
+            from woof.core.ruiz_arias import ruiz_arias_split
+            if result.coszen is None or result.solcon is None:
+                raise ValueError(
+                    "the Ruiz-Arias direct/diffuse split reads the radiation "
+                    "call's COSZEN and SOLCON, and this shortwave scheme "
+                    "returned none")
+            solcon = float(result.solcon)
+            variability = getattr(self, "solar_variability", None)
+            if variability is not None:
+                # SWDOWN above carries the TSI(t)/reference factor; the
+                # clearness index divides it by the same top-of-atmosphere.
+                solcon *= float(np.float32(variability.last_factor))
+            ruiz_arias_split(
+                self.fields["swdown"],
+                _checked_array(result.coszen, (ny, nx), "radiation COSZEN"),
+                state.ht, solcon=solcon,
+                swddir=self.fields["swddir"], swddif=self.fields["swddif"],
+                swddni=self.fields["swddni"])
+            self._swdd_from_split = True
         if self._swdd_from_scheme and result.coszen is not None:
             # Native horizontal beam / the producer's own zenith cosine.
             # Keep the actual scheme split; never call a decomposition native.
@@ -3649,6 +3697,15 @@ class PhysicsDriver:
                     and "SWDDNI" in result.flux_diagnostics):
                 self.fields["swddni"][...] = _checked_array(
                     result.flux_diagnostics["SWDDNI"], (ny,nx), "radiation SWDDNI")
+        if self._swdd_from_split:
+            # WRF 4.8.1 writes the split's SWDDIR/SWDDIF/SWDDNI to history
+            # for Dudhia and GSFC; history publishes them on the producer
+            # latch the native splits use, so restart and the streamed frame
+            # plan carry them the same way.  An urban run keeps its own split
+            # and its history set (woof.core.ruiz_arias.split_history_default).
+            from woof.core.ruiz_arias import split_history_default
+            if split_history_default(cfg):
+                self._swdd_from_scheme = True
         if getattr(self, "column_surface_params", None) is not None and self.ra_sw_physics == 4:
             if result.spectral_surface is None:
                 raise ValueError("the column land surface needs SWVISDIR, SWVISDIF, "
@@ -3689,8 +3746,9 @@ class PhysicsDriver:
                 albedo=radiation_fields["albedo"],
                 coszen=_checked_array(result.coszen, (ny, nx),
                                       "radiation COSZEN"),
-                swddir=(None if result.swddir is None else _checked_array(
-                    result.swddir, (ny, nx), "radiation SWDDIR")),
+                swddir=(self.fields["swddir"] if self._swdd_from_split
+                        else None if result.swddir is None else _checked_array(
+                            result.swddir, (ny, nx), "radiation SWDDIR")),
                 elapsed_seconds=float(state.elapsed_seconds))
             self._swdd_from_scheme = True
         # CARRIER CONTRACT.  Stamped HERE rather than at the consumer
@@ -3770,6 +3828,40 @@ class PhysicsDriver:
         if eclipse is not None and not getattr(self.radiation_callable,"native_eclipse",False):
             eclipse.capture(self)
             eclipse.apply(self, state, cfg)
+
+    def _ruiz_arias_wanted(self, state, cfg) -> bool:
+        """Whether this radiation call runs WRF's Ruiz-Arias split.
+
+        Only for a shortwave scheme the split applies to
+        (:data:`woof.core.ruiz_arias.RUIZ_ARIAS_SW_SCHEMES`): on every call
+        when history publishes it
+        (:func:`woof.core.ruiz_arias.split_history_default`), otherwise
+        (an urban run) only for an opt-in consumer
+        (:meth:`_ruiz_arias_consumer`).
+        """
+        from woof.core.ruiz_arias import (RUIZ_ARIAS_SW_SCHEMES,
+                                          split_history_default)
+        if (int(getattr(self, "ra_sw_physics", 0) or 0)
+                not in RUIZ_ARIAS_SW_SCHEMES
+                or "swddir" not in self.fields):
+            return False
+        return (split_history_default(cfg)
+                or self._ruiz_arias_consumer(state, cfg))
+
+    def _ruiz_arias_consumer(self, state, cfg) -> bool:
+        """Whether an opt-in consumer reads the split: ``swint_opt = 1``
+        (its fit is anchored on SWDDIR), tslist WRF-Solar output
+        (``solar_diagnostics = 1``) or an ``[output] solar_sites`` window
+        on this domain."""
+        if int(getattr(cfg, "swint_opt", 0) or 0) == 1:
+            return True
+        from woof.core import tslist
+        if (tslist.enabled(cfg)
+                and int(getattr(cfg, "solar_diagnostics", 0) or 0) == 1):
+            return True
+        from woof.core import interval_diagnostics
+        from woof.core.solar_sites_diag import DIAGNOSTIC_NAME
+        return interval_diagnostics.get(state, DIAGNOSTIC_NAME) is not None
 
     def _capture_surface_solar(self, result: RadiationResult,
                                ny: int, nx: int) -> None:
@@ -8469,7 +8561,8 @@ class PhysicsDriver:
                         self.urban_coupler.update_solar(
                             now, solar_period_seconds(cfg, self.radt_seconds))
                         if ("swddir" in self.fields
-                                and not self._swdd_from_scheme):
+                                and not self._swdd_from_scheme
+                                and not self._swdd_from_split):
                             self.urban_coupler.split_shortwave(
                                 self.fields, ht=self.state.ht)
                     elif self.urban.solar.model_time is None:
@@ -8568,6 +8661,11 @@ class PhysicsDriver:
                 wrf_hydro = getattr(self, "wrf_hydro", None)
                 if wrf_hydro is not None:
                     wrf_hydro.exchange(self.fields)
+                # Opt-in flood and river routing on hex (woof.hex.flood_hex,
+                # --flood-routing): reads the LSM's runoff, writes nothing back.
+                flood_routing = getattr(self, "flood_routing", None)
+                if flood_routing is not None:
+                    flood_routing.exchange(self.fields)
                 self.call_counts["noah"] += 1
                 if topo_save is not None:
                     self.topo_shortwave.after_land(topo_save)
@@ -10253,6 +10351,16 @@ def initialize_physics(
         if getattr(cfg, "noahmp_melt_reset_esat", False):
             # Correct-mode SN1 (woof/correct_mode.py).
             selected_options["melt_reset_esat"] = True
+        from woof.quirk_corrections import run_reads as _run_reads
+        from woof.correct_mode import FINDING_BY_KEY as _finding_by_key
+        _dvic = tuple(_finding_by_key[key] for key in ("noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
+                                                         "noahmp_dvic_i0_moisture_floor")
+                      if _run_reads(cfg, key))
+        if _dvic:
+            # Correct-mode FQ28/FQ29/FQ31 (woof/correct_mode.py): DYNAMIC_VIC's
+            # defined YD start, floored RR2 base and floored I_0 moisture,
+            # read under opt_run = 8.
+            selected_options["dvic_corrections"] = _dvic
         if getattr(cfg, "noahmp_wetland", 0):
             selected_options["wetland"] = int(cfg.noahmp_wetland)
         noahmp_params = (NoahmpRuntimeParameters(dataset_identifier=landuse_dataset,

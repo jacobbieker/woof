@@ -142,6 +142,7 @@ __all__ = [
     "logf",
     "logf_array",
     "log10f",
+    "log10f_array",
     "expf",
     "expf_array",
     "powf",
@@ -505,6 +506,37 @@ def log10f(x) -> np.float32:
     value = _asfloat(hx)
     z = F(F(y * _LOG10_2LO) + F(_IVLN10 * logf(value)))
     return F(z + F(y * _LOG10_2HI))
+
+
+def log10f_array(x) -> np.ndarray:
+    """:func:`log10f` over a NumPy array, the same bits element for element.
+
+    The normal positive path of :func:`log10f` in float32 array arithmetic,
+    operation for operation (each product and sum rounded once to binary32;
+    NumPy never contracts them), with :func:`logf_array` for the reduced
+    argument.  Zero, negative, subnormal, infinite and NaN elements go
+    through :func:`log10f` itself.
+
+    Written for convert_emiss's ``log10(.01*pb)`` over a whole grid
+    (:mod:`woof.chem_gocart_bg`).
+    """
+    value = np.ascontiguousarray(np.asarray(x, dtype=np.float32))
+    flat = value.reshape(-1)
+    out = np.empty(flat.shape, dtype=np.float32)
+    hx = flat.view(np.uint32)
+    normal = (hx >= np.uint32(0x00800000)) & (hx < np.uint32(0x7F800000))
+    bits = hx[normal]
+    k = (bits >> np.uint32(23)).astype(np.int32) - 127
+    i = (k < 0).astype(np.int32)
+    reduced = ((bits & np.uint32(0x007FFFFF))
+               | ((np.uint32(0x7F) - i.astype(np.uint32)) << np.uint32(23)))
+    y = (k + i).astype(np.float32)
+    logs = logf_array(reduced.view(np.float32))
+    z = (y * _LOG10_2LO) + (_IVLN10 * logs)
+    out[normal] = z + (y * _LOG10_2HI)
+    for position in np.flatnonzero(~normal):
+        out[position] = log10f(flat[position])
+    return out.reshape(value.shape)
 
 
 def _exp2_core(xd: float, shift: float, poly, sign_bias: int) -> float:

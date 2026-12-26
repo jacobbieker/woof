@@ -88,8 +88,10 @@ def test_a_bare_mpas_suite_door_run_resolves_correct_and_lists_the_gaps(tmp_path
     physics = run_door(door_arguments(tmp_path, "--physics-suite", "convection_permitting"))
     assert physics["physics_mode"] == "correct"
     block = physics["correct_mode"]
-    # Every slot runs its GPU port by default, so the GPU MYNN (RP1, RP7, RP9) and Thompson (OB1, WB1, WB3) apply their fixes.
-    assert block["mode"] == "correct" and block["applied"] == ["OB1", "RP1", "RP7", "RP9", "WB1", "WB3"]
+    # Every slot runs its GPU port by default, so the GPU MYNN (RP1, RP7, RP9), Thompson (OB1, WB1, WB3, FQ5, FQ26), MYNN
+    # surface layer (FQ3, FQ10), Noah (FQ4, FQ8, FQ9) and RRTMG longwave (FQ6) apply their fixes.
+    assert block["mode"] == "correct" and block["applied"] == sorted(
+        ["OB1", "RP1", "RP7", "RP9", "WB1", "WB3", "FQ3", "FQ4", "FQ5", "FQ6", "FQ8", "FQ9", "FQ10", "FQ26"])
     gaps = {(g["finding"], g["slot"]): g for g in block["gaps"]}
     # RP3 lives in the surface layer and sea ice; the GPU sea ice does not carry it, so RP3 is not applied.
     assert set(gaps) == {("RP3", "seaice")}
@@ -123,7 +125,22 @@ def test_a_bare_mpas_suite_runs_every_slot_on_the_gpu(tmp_path, native_preflight
     assert mode_lines(capsys.readouterr().err) == []
 
 
-def test_a_slot_without_a_gpu_port_runs_native_and_says_so(tmp_path, native_preflight, capsys):
+def test_cam_radiation_runs_on_the_gpu_by_default(tmp_path, native_preflight, capsys):
+    physics = run_door(door_arguments(tmp_path, "--physics-suite", "mesoscale_reference", "--physics-mode",
+                                      "exact", "--physics", "config_radt_lw_scheme='cam_lw'",
+                                      "--physics", "config_radt_sw_scheme='cam_sw'"))
+    assert physics["backends"]["radiation_lw"] == physics["backends"]["radiation_sw"] == "hex-cuda"
+    assert "cpu_slots" not in physics
+    assert "PHYSICS ON CPU" not in capsys.readouterr().err
+
+
+def test_a_slot_without_a_gpu_port_runs_native_and_says_so(tmp_path, native_preflight, capsys, monkeypatch):
+    # Every MPAS v8.4.2 scheme has a GPU port now; stand in for a release without the CAM one.
+    from woof.hex.mpasphys import driver_v842
+    original = driver_v842.gpu_port_absence
+    monkeypatch.setattr(driver_v842, "gpu_port_absence", lambda row, slot, scheme: (
+        f"this release has no GPU slot for {scheme}" if scheme in ("cam_lw", "cam_sw")
+        else original(row, slot, scheme)))
     physics = run_door(door_arguments(tmp_path, "--physics-suite", "mesoscale_reference", "--physics-mode",
                                       "exact", "--physics", "config_radt_lw_scheme='cam_lw'",
                                       "--physics", "config_radt_sw_scheme='cam_sw'"))
@@ -165,8 +182,9 @@ def test_a_named_correct_mode_and_skip_reach_the_route(tmp_path, native_prefligh
     physics = run_door(door_arguments(tmp_path, "--physics-suite", "mesoscale_reference",
                                       "--physics-mode", "correct", "--physics-correct-skip", "RP3",
                                       "--physics-correct-skip", "WB3,WB5"))
-    assert physics["correct_mode"] == {"mode": "correct", "applied": [], "skipped": ["RP3", "WB3", "WB5"],
-                                       "gaps": []}
+    # The GPU YSU (FQ2), Noah (FQ4, FQ8, FQ9) and RRTMG longwave (FQ6) apply the WRF-route findings they carry.
+    assert physics["correct_mode"] == {"mode": "correct", "applied": ["FQ2", "FQ4", "FQ6", "FQ8", "FQ9"],
+                                       "skipped": ["RP3", "WB3", "WB5"], "gaps": []}
     assert "CORRECT MODE: named gaps" not in capsys.readouterr().err
 
 

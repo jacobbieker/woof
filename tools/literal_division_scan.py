@@ -90,7 +90,7 @@ FTZ_FALSE_SOURCES = frozenset({
     "gsfcgce4ice_aux.cu", "qnsepbl.cu", "sas.cu",
     "sstskin.cu", "temf.cu",
     # Existing no-FTZ port routes, now inventoried by the source gate.
-    "gsfcsw.cu", "gsfcsw_fast.cuh", "ishmael.cu", "kfcup.cu", "km5.cu",
+    "gsfcsw.cu", "gsfcsw_fast.cuh", "ishmael.cu", "kfcup.cu", "km5.cu", "km5_hex.cu",
     # 3.0.0 port units on direct no-FTZ routes in every mode, each tied to
     # its route by test_3_0_port_source_exceptions_keep_non_ftz_routes:
     # pxsfclay, mskf and mskf_aerosol_replay through compile_noftz_module;
@@ -111,6 +111,9 @@ FTZ_FALSE_SOURCES = frozenset({
     # v4.8.1 block into ntu.cu and appends this parallel layout, on the same
     # direct NVRTC --ftz=false route as ntu.cu.
     "ntu_wrf481.cuh", "ntu_parallel_wrf481.cuh",
+    # AFWA turbulence (afwa_turb_opt): kernels' no-FTZ, no-FMAD, IEEE-division
+    # module sets in every mode.
+    "afwa_turbulence.cu",
 })
 
 _NUMBER = r"(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?"

@@ -78,8 +78,9 @@ def fields_of(mp: int) -> tuple:
 
 #: Schemes whose own column kernel sums the fallout, in :func:`fields_of`'s order.
 INLINE = (2, 3, 4, 6, 7, 13, 14, 16, 24, 26, 97)
-#: Carried when the key is set, and not by default: no storm budget yet.
-NOT_BY_DEFAULT = (2, 3, 4, 7, 9, 13, 14, 16, 18, 24, 26, 97)
+#: Carried when the key is set, and not by default: a storm's water budget does
+#: not close with them.
+NOT_BY_DEFAULT = (3, 4, 9, 13, 14, 18)
 #: The parent-state attribute that holds that kernel's arrays.
 INLINE_ATTR = "_mp_fall_inline"
 #: Set on a band's state: its scheme must keep, and drop, what is in its top levels.
@@ -87,7 +88,13 @@ OPEN_TOP_ATTR = "_mp_fall_open_top"
 
 #: Measured without the fallout, as a share of the rain at the ground: a 2 h
 #: supercell and a second storm (two-way, 1 km / 333 m, interface at 8.6 km).
-LOST_IN_STORMS = {6: ("WSM6", "77% and 185%")}
+LOST_IN_STORMS = {
+    3: ("WSM3", "9% and 355%"), 4: ("WSM5", "6% and 191%"), 6: ("WSM6", "77% and 185%"),
+    14: ("WDM5", "a gain of 16% and a loss of 1052%"),
+    16: ("WDM6", "19% and 196%"), 24: ("WSM7", "24% and 61%"), 26: ("WDM7", "23% and 111%"),
+    2: ("Lin", "29% and 67%"), 7: ("Goddard", "29% and 82%"), 97: ("Goddard (97)", "20% and 188%"),
+    9: ("Milbrandt-Yau", "a gain of 16% and a loss of 78%"), 13: ("SBU-YLin", "13% and 297%"),
+    18: ("NSSL two-moment", "14% and 46%")}
 
 _TWO_LEVELS = ("carry_fallout with mp_physics {}: two bands with different k_top share columns "
                "of one parent, and its kernel measures at one level per column")
@@ -109,6 +116,11 @@ def refuse(pcfg, ccfg) -> None:
         raise PartialNestRefused(
             "carry_fallout with thompson_version = 'wrf_39_noaa' and mp_physics 28: its "
             "rain and ice fall in place and are not measured")
+    if (pair[0] == 26 and getattr(pcfg, "wdm7_version", None) == "wrf_481"
+            and getattr(pcfg, "wdm7_rain_fall_conserves_water", True) is not True):
+        raise PartialNestRefused(
+            "carry_fallout with wdm7_rain_fall_conserves_water = false: WRF 4.8.1's WDM7 "
+            "destroys rain as it falls, and the band would get it as fallout")
     if pair[0] == 8:
         from woof.thompson_generations import CLASSIC_GENERATIONS
         version = getattr(pcfg, "thompson_version", "wrf_461")

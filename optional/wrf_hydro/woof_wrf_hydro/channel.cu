@@ -262,8 +262,14 @@ void ch_lateral(const int* __restrict__ start, const int* __restrict__ pix,
 // the lake.  WRF 4.8.1 (wrf481 = 1): the commit skips TYPEL = 1, so QLINK(k,2)
 // keeps the outflow; it is held in tmp here (no other reach reads QLINK(k,2)
 // before the commit, as under MPP_LAND, where upstream flows come from gQLINK).
+// mode is 0 for WRF 4.7.1's drive_CHANNEL, 1 for 4.8.1's and 2 for
+// drive_CHANNEL_RSL (UDMP_OPT = 1, the same in both trees with diversions
+// off, module_channel_routing.F90 :1963-2046 in 4.8.1): there a TYPEL = 2
+// reach gathers no upstream flow, only upstream flows above zero are summed,
+// a reservoir's run() writes its outflow into tmpQLINK, and every reach but
+// TYPEL = 2 is committed.
 extern "C" __global__
-void ch_reach(int option, int wrf481, const int* __restrict__ ustart, const int* __restrict__ ups,
+void ch_reach(int option, int mode, const int* __restrict__ ustart, const int* __restrict__ ups,
               const float* __restrict__ qlink1, const float* __restrict__ qlink2,
               const float* __restrict__ qlateral, const int* __restrict__ typel,
               const float* __restrict__ musk, const float* __restrict__ musx,
@@ -279,15 +285,26 @@ void ch_reach(int option, int wrf481, const int* __restrict__ ustart, const int*
               float* __restrict__ qlakei, float* __restrict__ qlakeo,
               int nlakes, int* __restrict__ res_ri, float* __restrict__ res_rf,
               const float* __restrict__ res_tab, const float* __restrict__ res_obs_q,
-              const int* __restrict__ res_obs_lb, int res_nev, int nlinksl)
+              const int* __restrict__ res_obs_lb, int res_nev, int nlinksl,
+              const float* __restrict__ nudge, const int* __restrict__ gaged, int nudging,
+              const int* __restrict__ div_kind, const float* __restrict__ div_val,
+              const float* __restrict__ div_dst, int diverting)
 {
     int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= nlinksl) return;
     float quc = 0.0f, qup = 0.0f;
-    for (int p = ustart[k]; p < ustart[k + 1]; ++p) {
-        int m = ups[p];
-        quc = __fadd_rn(quc, qlink2[m]);
-        qup = __fadd_rn(qup, qlink1[m]);
+    if (mode != 2) {
+        for (int p = ustart[k]; p < ustart[k + 1]; ++p) {
+            int m = ups[p];
+            quc = __fadd_rn(quc, qlink2[m]);
+            qup = __fadd_rn(qup, qlink1[m]);
+        }
+    } else if (typel[k] != 2) {
+        for (int p = ustart[k]; p < ustart[k + 1]; ++p) {
+            int m = ups[p];
+            if (qlink2[m] > 0.0f) quc = __fadd_rn(quc, qlink2[m]);
+            if (qlink1[m] > 0.0f) qup = __fadd_rn(qup, qlink1[m]);
+        }
     }
     tmp[k] = 0.0f;
     if (typel[k] == 1) {                     // a reservoir (:831-841)
@@ -304,7 +321,7 @@ void ch_reach(int option, int wrf481, const int* __restrict__ ustart, const int*
             resht[l] = H;
             qlakeo[l] = qo;
             qlakei[l] = quc;
-            if (wrf481) tmp[k] = qo;
+            if (mode != 0) tmp[k] = qo;
         }
         return;
     }
@@ -312,8 +329,32 @@ void ch_reach(int option, int wrf481, const int* __restrict__ ustart, const int*
         tmp[k] = mc_musking(qup, __fadd_rn(quc, qlateral[k]), qlink1[k], dtrt, musk[k], musx[k]);
     } else {
         float qdc = tmp[k], v = velocity[k], ql = qloss[k], d = hlink[k];
+        float q1 = qlink1[k];
         int nonconv = 0;
-        int e = mc_cunge(qdc, v, ql, qup, quc, qlink1[k], qlateral[k], dtrt, so[k], chanlen[k],
+        if (diverting) {
+            // drive_CHANNEL_RSL :2015-2045 (WRF 4.8.1): calculate_diversion on the
+            // upstream inflow (woof_wrf_hydro.diversions solved it per reach)
+            float src = div_kind[k] == 1 ? div_val[k]
+                      : div_kind[k] == 2 ? __fmul_rn(quc, div_val[k]) : 0.0f;
+            if (src != 0.0f) {
+                quc = fmaxf(0.0f, __fsub_rn(quc, src));
+                qup = fmaxf(0.0f, __fsub_rn(qup, src));
+            }
+            float dst = div_dst[k];
+            if (dst != 0.0f) {
+                qup = dst;
+                quc = dst;
+                qdc = dst;                   // tmpQLINK(k,2); SUBMUSKINGCUNGE overwrites it
+                if (isnan(q1)) q1 = dst;     // QLINK(k,1); QLINK(k,2)'s repair is ch_commit's
+            }
+        }
+        if (nudging && gaged[k]) {
+            // drive_CHANNEL_RSL :2004: nudge_apply_upstream_muskingumCunge, the
+            // reach's own last nudge added to its upstream inflows
+            qup = __fadd_rn(qup, nudge[k]);
+            quc = __fadd_rn(quc, nudge[k]);
+        }
+        int e = mc_cunge(qdc, v, ql, qup, quc, q1, qlateral[k], dtrt, so[k], chanlen[k],
                          mannn[k], chsslp[k], bw[k], tw[k], tw_cc[k], n_cc[k], d, channk[k], nonconv);
         if (e) atomicOr(err, e);
         if (nonconv) atomicOr(err, 4);
@@ -328,17 +369,24 @@ void ch_reach(int option, int wrf481, const int* __restrict__ ustart, const int*
 // but TYPEL = 2 takes tmpQLINK (a reservoir reach's zero).  WRF 4.8.1: every
 // reach but TYPEL = 1 takes it, and a reservoir reach keeps what run() wrote
 // (its outflow, held in tmp; a TYPEL = 1 reach without a lake keeps its flow).
+// drive_CHANNEL_RSL (mode 2): every reach but TYPEL = 2 takes tmpQLINK, which
+// holds a reservoir's outflow there.
 extern "C" __global__
-void ch_commit(int wrf481, const int* __restrict__ typel, const int* __restrict__ lake_of,
+void ch_commit(int mode, const int* __restrict__ typel, const int* __restrict__ lake_of,
                const float* __restrict__ tmp, float* __restrict__ qlink1,
-               float* __restrict__ qlink2, int nlinksl)
+               float* __restrict__ qlink2, int nlinksl, const float* __restrict__ div_dst,
+               int diverting)
 {
     int k = blockIdx.x * blockDim.x + threadIdx.x;
     if (k >= nlinksl) return;
-    if (wrf481) {
+    if (mode == 1) {
         if (typel[k] != 1 || lake_of[k] >= 0) qlink2[k] = tmp[k];
     } else if (typel[k] != 2) {
         qlink2[k] = tmp[k];
+    } else if (diverting && div_dst[k] != 0.0f && isnan(qlink2[k])) {
+        // a diversion's destination reach inside a lake (TYPEL = 2, never
+        // committed) keeps the NaN repair drive_CHANNEL_RSL made to QLINK(k,2)
+        qlink2[k] = div_dst[k];
     }
     qlink1[k] = qlink2[k];
 }

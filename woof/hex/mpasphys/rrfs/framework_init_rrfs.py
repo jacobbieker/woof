@@ -23,6 +23,16 @@ from ..framework_init_v842 import FrameworkInitialization
 
 FORK = 'MPAS-Model-rrfs 1d6e370e'
 
+#: config_lsm_scheme -> its init on the ported RRFS framework, for a land surface an opt-in package carries
+#: (register_land_surface_init, called when the package loads); none in woof itself.
+LAND_SURFACE_INITIALIZERS = {}
+
+
+def register_land_surface_init(scheme, initializer):
+    """``initializer(framework_initialization)`` runs ``scheme``'s land-surface init where the fork's
+    mpas_atmphys_init.F:409-414 calls it; an opt-in package registers it when the licence gate loads it."""
+    LAND_SURFACE_INITIALIZERS[scheme] = initializer
+
 # Scheme initializers this module does not port yet. Each names the state a forecast would otherwise run without.
 GAPS = {
     'ruc_tables': 'RUC RUCLSM_SOILVEGPARM (mpas_atmphys_lsm_rucinit.F:148-174) fills module_ruc_land tables '
@@ -323,6 +333,14 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
             self.initialize_ruc()
         if c['config_lsm_scheme'].strip() == 'sf_noah':
             self.initialize_noah()
+        if c['config_lsm_scheme'].strip() == 'sf_noahmp':
+            # init.F:412-413 init_lsm_noahmp.  THE BREAKAGE THIS PREVENTS: a land surface without its init would
+            # step from unset state; its port is an opt-in package's (registered when the licence gate loads it).
+            initializer = LAND_SURFACE_INITIALIZERS.get('sf_noahmp')
+            if initializer is None:
+                raise ValueError("sf_noahmp has no init on the ported RRFS framework: its port is the optional "
+                                 "package optional/noahmp_v5, loaded by --licence-opt-in ucar-noahmp")
+            initializer(self)
         if c.get('config_gwdo_scheme', 'off').strip() == 'bl_ugwp_gwdo':
             self.check_orographic_statistics()
             if c.get('config_ngw_scheme', False):

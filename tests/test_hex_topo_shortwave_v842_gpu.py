@@ -174,3 +174,49 @@ def test_a_shadowed_cell_receives_only_its_diffuse_part():
     np.testing.assert_allclose(gsw[lit_flat], flat[lit_flat], rtol=2.5e-7)
     service.restore(call)
     np.testing.assert_array_equal(cp.asnumpy(provider.diag["gsw"][:nc]), flat)
+
+
+@requires_gpu
+def test_a_checkpoint_carries_the_held_call_and_a_resume_adjusts_bit_for_bit():
+    import pickle
+
+    import cupy as cp
+
+    mesh, x, y = _mesh(0.9, 0.3, rows=15, cols=15)
+    nc = mesh.latCell.size
+    height = np.where(y < y.min() + 4000.0, 2600.0, 600.0 + 0.1 * x)
+    time_seconds, radt = 39600.0, 1800.0
+    settings = dict(topo_shading=1, shadlen=40000.0)
+    straight = _Provider(cp, mesh, height, halo=3, time_seconds=time_seconds, radt_seconds=radt, julian=355.5)
+    service = _service(straight, mesh, **settings)
+    call = SimpleNamespace(time_seconds=time_seconds)
+    service.radiation(call)
+    # sealed between steps, through the carrier's pickle
+    state = pickle.loads(pickle.dumps(service.restart_state()))
+    assert state["settings"] == {"slope_rad": 1, **settings}
+    assert sorted(state["held"]) == ["coszen", "declin", "diffuse_frac", "hrang", "shadowmask"]
+    assert all(isinstance(state["held"][k], np.ndarray) for k in service.HELD_ARRAYS)
+    assert (state["held"]["shadowmask"] == 1).any()
+    # the resumed run: a new session on the same cells, its next surface step before any shortwave call
+    resumed = _Provider(cp, mesh, height, halo=3, time_seconds=time_seconds, radt_seconds=radt, julian=355.5)
+    after = _service(resumed, mesh, **settings)
+    with pytest.raises(RuntimeError, match="before any shortwave call"):
+        after.adjust(call)
+    assert after.restore_state(state) == {"restored": True, "cells": nc}
+    later = SimpleNamespace(time_seconds=time_seconds + 300.0)
+    service.adjust(later)
+    after.adjust(later)
+    for name in ("swdnb", "gsw"):
+        a, b = cp.asnumpy(straight.diag[name]), cp.asnumpy(resumed.diag[name])
+        assert (a.view(np.uint32) == b.view(np.uint32)).all(), name
+        assert not np.array_equal(a[:nc], straight.flat[name][:nc]), name
+    service.restore(later)
+    after.restore(later)
+    with pytest.raises(RuntimeError, match="still adjusted"):
+        after.save = object()
+        after.restart_state()
+    after.save = None
+    # a carrier sized for other cells is refused by name
+    state["held"]["hrang"] = state["held"]["hrang"][:-1]
+    with pytest.raises(ValueError, match="held hrang"):
+        after.restore_state(state)

@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 and FQ16-FQ22 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29 and FQ31 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -203,7 +203,8 @@ FQ18 WRF's AFWA precipitation type (afwa_ptype_opt = 1) writes its cloud-top
      that is not a saturated continuation, so a cold column with a dry layer
      under a saturated top can type as freezing rain where the evident
      reading gives snow.  The key keeps the evident intent, rh > 80 and not
-     already saturated (``afwa_ptype_cloud_top_intent``).
+     already saturated (``afwa_ptype_cloud_top_intent``); a column with no
+     level above 80% RH keeps WRF's literal cloud top.
 FQ19 WRF's RRTM longwave (ra_lw_physics = 1) under a scheme without F_QI
      (WSM3, Eta Ferrier) moves cloud below 273.15 K out of QC to radiate it
      as ice, then overwrites the ice column with QI3D whatever F_QI is
@@ -235,6 +236,47 @@ FQ22 A two-way Kessler nest (mp_physics = 1) in a Thompson parent has no ice
      mp_physics).  The key leaves the parent what the nest lacks and holds the
      parent's microphysics on the fed-back columns
      (``nest_keeps_parent_ice``, woof.core.nest_held).
+FQ23 WRF-Chem's add_biogenics (bio_emiss_opt = 1, GUNTHER1) adds RADM2's
+     biogenic ket flux twice: once in its common block
+     (chem/module_emissions_anthropogenics.F:325) and again in the
+     CRIMECH-only block (:351-353), whose guard ``p_ket >=
+     param_first_scalar`` RADM2 also passes.  The key adds it once
+     (``bioemi_ket_added_once``, woof.core.chem_bioemi).
+FQ26 Thompson (mp_physics = 8, 28, 38) lets snow and graupel collect cloud
+     water at every temperature (module_mp_thompson.F:2403-2439).  At or
+     above 0 C that water stays liquid, but WRF books it as snow and graupel
+     with no freezing heat (the warm temperature tendency, :3176-3180, has
+     no riming term) and then melts it with Lf cooling, so the melting layer
+     is cooled by Lf times the collected mass with nothing to balance it.
+     WRF's own adaptive-step branch (:2836-2844, dt > 120 s) moves that
+     water to rain; the key takes the branch at every dt, and the
+     hail-aware scheme's rime volume goes with the mass
+     (``thompson_warm_rime_to_rain``).
+FQ28 Noah-MP's dynamic VIC runoff (sf_surface_physics = 4, opt_run = 8,
+     DYNAMIC_VIC) passes the unassigned YD to RR1 (module_sf_noahmplsm.F:8263
+     and :8343, Noah-MP 848f54ad) on both branches where the inflow exceeds
+     the point infiltration capacity, and RR1's result picks the iteration.
+     The port keeps a quiet NaN there, which always takes iteration 3;
+     gfortran keeps a leftover stack word.  The key starts YD at
+     MIN(I_MAX - I_0, DP), the value the sibling branch sets before the same
+     call (``noahmp_dvic_defined_start``,
+     woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS).  The Noah-MP
+     v5.0 opt-in package's OB6 is the same correction.
+FQ29 In the same routine's iteration 3, RR2 (:8445) raises VIC's
+     infiltration-curve base 1 - (DP - R1)/(FMAX*DT) to BB+1 where the
+     inflow left after saturation excess exceeds the largest point
+     capacity: a negative base, a NaN from powf, and a NaN surface runoff.
+     The key floors the base at 0, the routine's own other branch (:8447)
+     (``noahmp_dvic_capacity_base_floor``).  The Noah-MP v5.0 opt-in
+     package's RP11 is the same correction.
+FQ31 The same routine's infiltration capacity I_0 (:8205, :8233) raises
+     the top layers' relative moisture TOP_MOIST/TOP_MAX_MOIST to
+     1/(1+BDVIC).  A soil substep can leave TOP_MOIST negative (a very dry
+     column under light rain): a negative base, a NaN I_0 and a NaN runoff.
+     The key floors the moisture I_0 is computed from at 0, the floor the
+     routine puts on TOP_MOIST after its infiltration (:8321, :8392)
+     (``noahmp_dvic_i0_moisture_floor``).  The Noah-MP v5.0 opt-in
+     package's RP12 is the same correction.
 
 MY2  MYNN's vertical transport loses or makes column water on three of its
      four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
@@ -640,6 +682,56 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("mp_physics", (1, 4)),),
     ),
     Correction(
+        finding="FQ23",
+        keys=("bioemi_ket_added_once",),
+        summary=(
+            "WRF-Chem's simple Guenther biogenics add RADM2's ket flux once, "
+            "where WRF's add_biogenics adds it in its common block and again "
+            "in its CRIMECH block"),
+        carriers=(("bio_emiss_opt", (1,)),),
+    ),
+    Correction(
+        finding="FQ26",
+        keys=("thompson_warm_rime_to_rain",),
+        summary=(
+            "Thompson's snow and graupel collecting cloud water at or above "
+            "0 C send it to rain, as WRF's dt > 120 s branch does, instead "
+            "of frozen mass that then melts with Lf cooling it never "
+            "released"),
+        carriers=(("mp_physics", (8, 28, 38)),),
+    ),
+    Correction(
+        finding="FQ28",
+        keys=("noahmp_dvic_defined_start",),
+        summary=(
+            "Noah-MP's dynamic VIC runoff (opt_run = 8) starts the depth it "
+            "hands its first saturation-excess call at MIN(I_MAX - I_0, DP), "
+            "the value the sibling branch sets, where WRF reads an unassigned "
+            "local there and the port a quiet NaN"),
+        carriers=(("sf_surface_physics", (4,)),),
+    ),
+    Correction(
+        finding="FQ29",
+        keys=("noahmp_dvic_capacity_base_floor",),
+        summary=(
+            "Noah-MP's dynamic VIC runoff (opt_run = 8) floors its iteration-3 "
+            "infiltration-curve base at 0, the routine's own other branch, "
+            "where WRF raises a negative base to BB+1 and the column's surface "
+            "runoff turns NaN"),
+        carriers=(("sf_surface_physics", (4,)),),
+    ),
+    Correction(
+        finding="FQ31",
+        keys=("noahmp_dvic_i0_moisture_floor",),
+        summary=(
+            "Noah-MP's dynamic VIC runoff (opt_run = 8) floors the top-layer "
+            "moisture its infiltration capacity I_0 is computed from at 0, the "
+            "floor the routine sets after infiltrating, where WRF raises a "
+            "negative relative moisture to a fractional power and the column's "
+            "runoff turns NaN"),
+        carriers=(("sf_surface_physics", (4,)),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -773,6 +865,16 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     # FQ22: a Kessler or WSM5 nest (KEY_READ_WHEN); inert unless the nest
     # feeds back to a parent whose ice it cannot hold.
     "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
+    # FQ23: the simple Guenther biogenics (bio_emiss_opt = 1, RADM2 sets).
+    "bioemi_ket_added_once": ("bio_emiss_opt", (1,)),
+    # FQ26: the Thompson schemes FQ5 corrects (classic, aerosol, hail).
+    "thompson_warm_rime_to_rain": ("mp_physics", (8, 28, 38)),
+    # FQ28: Noah-MP's DYNAMIC_VIC (read under opt_run = 8, KEY_READ_WHEN).
+    "noahmp_dvic_defined_start": ("sf_surface_physics", (4,)),
+    # FQ29: Noah-MP's RR2, likewise.
+    "noahmp_dvic_capacity_base_floor": ("sf_surface_physics", (4,)),
+    # FQ31: Noah-MP's DYNAMIC_VIC I_0, likewise.
+    "noahmp_dvic_i0_moisture_floor": ("sf_surface_physics", (4,)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.
@@ -910,9 +1012,21 @@ def _nest_keeps_parent_ice_read(values: Mapping) -> bool:
     return bool(view.nested) and bool(view.moist)
 
 
+def _dvic_read(values: Mapping) -> bool:
+    """FQ28, FQ29 and FQ31 are read where Noah-MP runs DYNAMIC_VIC: opt_run = 8."""
+    view = _FieldView(values)
+    try:
+        return int(view.opt_run) == 8
+    except (TypeError, ValueError):
+        return True
+
+
 #: Key -> predicate over the selection: a key read only where the predicate
 #: holds, inside its :data:`KEY_SCOPE` scheme.
 KEY_READ_WHEN = {"nest_keeps_parent_ice": _nest_keeps_parent_ice_read,
+                 "noahmp_dvic_defined_start": _dvic_read,
+                 "noahmp_dvic_capacity_base_floor": _dvic_read,
+                 "noahmp_dvic_i0_moisture_floor": _dvic_read,
                  "diff_metrics_seam_slope": _diff_metrics_seam_read,
                  "pd_adv_west_courant": _pd_west_courant_read,
                  "eps_deng_w_factor": _eps_deng_read,
@@ -956,8 +1070,8 @@ SCOPE_SELECTORS: tuple[str, ...] = tuple(dict.fromkeys(
     + [selector for selector, _ in KEY_UNREAD.values()]
     # the aggregate radiation selection stands for ra_lw_physics = -1
     + ["ra_physics"]
-    # FQ12's, FQ13's, FQ16's and FQ17's read predicates (KEY_READ_WHEN)
-    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist"]))
+    # FQ12's, FQ13's, FQ16's, FQ17's, FQ28's, FQ29's and FQ31's read predicates (KEY_READ_WHEN)
+    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist", "opt_run"]))
 
 
 def launch_values(cfg) -> dict:

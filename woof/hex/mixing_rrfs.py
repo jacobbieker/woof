@@ -15,6 +15,10 @@ class RRFSMixingConfig(V841MixingConfig):
     config_v_mom_eddy_visc2: float=0.0
     config_v_theta_eddy_visc2: float=0.0
     config_mix_full: bool=True
+    # Correction FQ30 (correct mode; woof extension, not a Registry option): under 2d_fixed, momentum is mixed
+    # at config_h_mom_eddy_visc2 instead of the theta value native MPAS uses for both.  Set only by
+    # config_rrfs.RRFSFixedMomentumDycoreConfig; False (native) everywhere else.
+    fixed_momentum_viscosity: bool=False
 
     # MPAS-Model-rrfs/src/core_atmosphere/Registry.xml:148-321 at 1d6e370e.
     def validate(self):

@@ -14,6 +14,7 @@ from __future__ import annotations
 import numpy as np
 
 from woof.hex.cuda_arwen_physics_v841 import InitialReflectivityViewV841, nonfinite_initial_reflectivity
+from generic_seam_marks import needs_generic_seam
 
 NZ, NCOL = 3, 4
 
@@ -114,3 +115,57 @@ def test_rows_without_the_leading_triple_append_cold_planes_after_their_init_spe
         assert not state.scalars[len(source):].any()
         assert receipt["source_present"] == list(source)
         assert receipt["source_absent"] == list(row[len(source):])
+
+
+# ---------------------------------------------------------------------------
+# MAD-WRF on the column route (woof.hex.madwrf_column)
+# ---------------------------------------------------------------------------
+
+def _resolve(overrides, **kwargs):
+    from woof.hex.physics_suites import resolve_physics
+
+    return resolve_physics("arwen_mpas_column", dict(overrides), **kwargs)
+
+
+@needs_generic_seam
+def test_madwrf_opt_2_resolves_with_its_tracers_and_its_refusals_name_themselves():
+    import pytest
+    from woof.hex.physics_suites import PhysicsSelectionRefusal
+
+    for mp in (96, 6):
+        resolved = _resolve({"mp_physics": mp, "madwrf_opt": 2}, nominal_dx_m=480000.0)
+        assert resolved.engine_physics["madwrf_opt"] == 2
+        assert resolved.column_profile["species"][-3:] == ["tr_qc", "tr_qi", "tr_qs"]
+    with pytest.raises(PhysicsSelectionRefusal, match="madwrf_opt=2.*limited-area"):
+        _resolve({"mp_physics": 96, "madwrf_opt": 2}, nominal_dx_m=480000.0, limited_area=True)
+    with pytest.raises(PhysicsSelectionRefusal, match="madwrf_cldinit=1.*real.exe"):
+        _resolve({"mp_physics": 6, "madwrf_cldinit": 1}, nominal_dx_m=480000.0)
+    # madwrf_opt=1 is WRF's: mp_physics=96 with use_mp_re=0 (check_a_mundo), refused by WRF's own words without.
+    with pytest.raises(PhysicsSelectionRefusal, match="use_mp_re=0"):
+        _resolve({"mp_physics": 96, "madwrf_opt": 1}, nominal_dx_m=480000.0)
+    resolved = _resolve({"mp_physics": 96, "madwrf_opt": 1, "use_mp_re": 0}, nominal_dx_m=480000.0)
+    assert resolved.column_profile["species"] == ["qv", "qc", "qi", "qs"]
+    # MAD-WRF on a limited-area mesh, where the resolution rule picks Grell-Freitas, is no longer refused.
+    _resolve({"mp_physics": 96, "madwrf_opt": 1, "use_mp_re": 0}, nominal_dx_m=12000.0, limited_area=True)
+
+
+def test_mad_wrf_tracers_start_at_the_starting_waters():
+    from types import SimpleNamespace
+
+    import pytest
+    from woof.hex import madwrf_column
+
+    names = ("qv", "qc", "qi", "qs", "tr_qc", "tr_qi", "tr_qs")
+    block = np.arange(len(names) * NZ * NCOL, dtype=np.float32).reshape(len(names), NZ, NCOL)
+    state = SimpleNamespace(scalars=block.copy())
+    assert madwrf_column.initialize_tracers(state, names, {"madwrf_opt": 1}) == {}
+    assert np.array_equal(state.scalars, block)
+    receipt = madwrf_column.initialize_tracers(state, names, {"madwrf_opt": 2}, source_names=("qv", "qc", "tr_qs"))
+    assert receipt["madwrf_tracers"]["set_from_waters"] == ["tr_qc", "tr_qi"]
+    assert receipt["madwrf_tracers"]["kept_from_init"] == ["tr_qs"]
+    assert np.array_equal(state.scalars[4], block[1]) and np.array_equal(state.scalars[5], block[2])
+    assert np.array_equal(state.scalars[6], block[6])
+    with pytest.raises(ValueError, match="tr_qc"):
+        madwrf_column.initialize_tracers(state, names[:4], {"madwrf_opt": 2})
+    # Every backend runs it (CUDA, and Metal through the translator): only the limited area refuses.
+    assert madwrf_column.refusals({"madwrf_opt": 2}, limited_area=False) == []

@@ -2659,6 +2659,9 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     "chem_ftuv": 288,
     "chem_modal_optics": 96,
     "chem_radm2_emiss": 0,
+    "chem_ctrans_grell": 0,
+    # University of Cologne dust (dust_opt = 4): qf03's per-cell size arrays.
+    "chem_dust_uoc": 2720,
     # WRF-Chem's Wesely gas dry deposition (development branch): 0 B on sm_120 and
     # sm_89 at NVRTC 13.4.92 (read 2026-09-30, RTX 5090 and RTX 4090).
     "chem_drydep_wesely": 0,
@@ -2810,6 +2813,7 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     "milbrandt2_zet": 0,
     "mono_advection": 0,
     "morrison": 5120,
+    "morrison_refl_dry": 0,  # one point per thread, no local array
     "microphysics_validation": 0,
     "wsm5": 7072,  # sm_120, NVRTC 12.9.86, unflushed WSM5_KMAX=80, 2026-10-08.
     # MYJ.  0 B since 2026-10-12, on every compiler that could re-read it
@@ -3253,6 +3257,9 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     'gsfcgce_refl': 13056,
     'km5': 0,
     'km5_geometry': 0,
+    'km5_hex': 0,
+    # AFWA turbulence: 0 B fast and strict on sm_86 (kernel_frame_recordings, 2026-12-24).
+    'afwa_turbulence': 0,
     'mrf': 0,
     'mrf_validation': 0,
     'temf_sfclay': 0,
@@ -4079,9 +4086,23 @@ CHAINED_TRANSLATION_UNIT_FRAMES: dict[str, ChainedTranslationUnitFrame] = {
     # tests/test_p3_cuda_gpu.py::test_the_composed_unit_compiles_to_the_frame_it_is_priced_at
     # read 72 B per thread with the multi-category kernels in the unit, so
     # the 64 B row under-priced every P3 run.
+    #
+    # Re-read 2026-12-23 from the cubins' own stack sizes, all 34 kernels, in
+    # the strict, default (fast) and pinned-native builds.  376 B is the widest
+    # of them all: 12.8.93 on sm_100, strict and fast alike.  Fast needs up to
+    # 120 B on sm_86 and sm_89 (112 B from 12.9.86 on).  Strict, whose 96 B the
+    # A6000 (sm_86, NVRTC 13.4.92) driver reads too:
+    #
+    #   NVRTC     sm_75  sm_86  sm_89  sm_100  sm_120
+    #   12.8.93      80    104    104     376     264
+    #   12.9.86      80     96     96      72      72
+    #   13.0.88      80     96     96      72      72
+    #   13.4.92      80     96     96      72      64
+    #
+    # Below the 1,024 B default stack: no P3 estimate moves with this row.
     "p3_composed": ChainedTranslationUnitFrame(
         module="p3_composed",
-        max_local_size_bytes=72,
+        max_local_size_bytes=376,
         covers=frozenset({"p3"})),
     # BEP+BEM (sf_urban_physics = 3): glibc_flt32.cuh + glibc_trig_flt32.cuh
     # + urban_bem.cuh + urban_bep_bem.cu compiled by woof/core/urban_bem.py
@@ -4363,8 +4384,9 @@ _MICROPHYSICS_KERNEL_MODULES: dict[int, tuple[str, ...]] = {
     # its own diagnostics kernel and only stashes the array
     # (woof/core/milbrandt2.py:291-296), so no refl kernel is ever loaded.
     9: ("milbrandt2", "microphysics_validation"),
-    10: ("morrison", "microphysics_validation"),
-    40: ("morrison_aero", "morrison_aero_refl", "microphysics_validation"),
+    10: ("morrison", "morrison_refl_dry", "microphysics_validation"),
+    40: ("morrison_aero", "morrison_aero_refl", "morrison_refl_dry",
+         "microphysics_validation"),
     # WDM6 launches ONE column kernel plus the shared moisture validation
     # pass; its cold half is transcribed inside wdm6.cu rather than shared
     # with wsm6.cu, so mp=16 never loads the WSM6 translation unit.
@@ -5079,6 +5101,8 @@ def domain_kernel_modules(dc: DomainConfig, *,
         modules.add("afwa_buoyancy")
     if dc.run.afwa_severe_opt:
         modules.update(("afwa_severe", "uh_diag"))
+    if dc.run.afwa_diag_opt and getattr(dc.run, "afwa_turb_opt", 0):
+        modules.add("afwa_turbulence")
     from woof.core.gsd_initial_reflectivity import enabled as gsd_initial_enabled
     if gsd_initial_enabled(dc.run):
         modules.add("gsd_initial_reflectivity")
@@ -9468,10 +9492,11 @@ SCRATCH_SLOT_LIFETIME_AUDIT = (
     ScratchSlotLifetime(("afwa_rho", "afwa_dz", "afwa_t1", "afwa_z1", "afwa_zero",
                          "afwa_temperature", "afwa_z", "afwa_u", "afwa_v", "afwa_ze",
                          "afwa_theta", "afwa_bad_status", "afwa_buoy_w", "afwa_buoy_dtv",
-                         "afwa_buoy_b", "afwa_buoy_meta"), "carrying",
+                         "afwa_buoy_b", "afwa_buoy_meta", "afwa_d11", "afwa_d22", "afwa_d12"), "carrying",
         "woof/core/afwa_diagnostics.py:capture_atmosphere,prepare_microphysics,update",
         "Held physics temperature and pre-microphysics density/thickness "
-        "are domain-owned until the post-microphysics AFWA driver reads them; "
+        "are domain-owned until the post-microphysics AFWA driver reads them "
+        "(as are the start-of-step deformation tensors of afwa_turb_opt); "
         "the constant zero plane has no per-call producer"),
     ScratchSlotLifetime(("level_*",), "carrying",
         "woof/core/level_output.py:capture_atmosphere,compute; woof/io/level_output.py",

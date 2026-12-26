@@ -10,7 +10,8 @@ reasons in the table).
 
 ArWen physics stays selectable and unchanged: ``--physics-suite arwen_mpas_column`` takes the road a bare run took
 before 0.4.6, byte for byte (``forecast_door.resolve_door_physics``).  Any other hex suite, a ``--physics
-KEY=VALUE`` override (except a service backend selector, :func:`service_backend_keys`), an explicit ``--convection`` scheme or an explicit ``--physics-backend`` row names physics
+KEY=VALUE`` override (except a service backend selector, :func:`service_backend_keys`, or a WRF add-on option
+that stacks on any suite, :data:`WRF_ADDON_KEYS`), an explicit ``--convection`` scheme or an explicit ``--physics-backend`` row names physics
 on its own and is never overridden by this default.
 
 Regional cold-start doors also supply a context to ``ensure``. First-match recipe rows
@@ -109,8 +110,10 @@ def _unwrap(items: Iterable[Any]) -> list[str]:
 #: 2026-11-14): such a namelist counted as naming physics, so no suite was added; with no config_physics_suite the
 #: run took the WOOF route, whose importer refuses ``&diagnostics``, and a region (``woof hex regional
 #: --forecast-arg=--physics-namelist=F``) or a bare ``woof hex forecast --physics-namelist F`` could not turn on a
-#: severe-weather diagnostic without also restating the suite.
-ROUTE_ONLY_GROUPS = ("diagnostics",)
+#: severe-weather diagnostic without also restating the suite.  ``&spp`` (WOOF's SPP group, mpasphys.spp_v842) is
+#: one too: it perturbs whichever MYNN the suite runs and chooses no scheme, so ``&spp`` alone keeps the default suite
+#: (and spp_v842.check refuses it, by name, on a suite whose PBL is not MYNN).
+ROUTE_ONLY_GROUPS = ("diagnostics", "spp")
 
 
 def namelist_names_physics(path: Any) -> bool:
@@ -165,13 +168,28 @@ def service_backend_keys() -> frozenset[str]:
 #: counts only keys the default route's service rows list.  On a run that names no lake service they are refused
 #: by name at configuration, never read as physics.
 LAKE_SERVICE_KEYS = frozenset({"lake_state_source", "lake_state_path", "lake_state_accept_licence"})
+#: WRF ``&physics`` options that the MPAS suite route lays on top of whatever suite runs, choosing none of its schemes
+#: (user decision 2026-12-23): slope_rad / topo_shading / shadlen (mpasphys.topo_shortwave_v842.KEYS), ra_sw_eclipse /
+#: ghg_input (mpasphys.wrf_radiation_v842.KEYS), swint_opt / couple_farms (mpasphys.swint_v842.KEYS, the WRF
+#: spellings of the swint/FARMS services whose backend selectors already name no physics), the RRTMG aerosol keys
+#: aer_opt and its aer_* knobs (mpasphys.aerosol_rad_v842.KEYS) and solar_tsi_opt with its source and mode
+#: (mpasphys.solar_forcing_v842.TSI_KEYS).  ``--physics slope_rad=1`` alone keeps the default MPAS suite, as a service
+#: selector does; beside any other physics choice nothing changes.  HRRR's alb_sol is not one: it needs
+#: config_sfc_albedo, a scheme setting the default suite does not carry, so it still names physics.
+WRF_ADDON_KEYS = frozenset({"slope_rad", "topo_shading", "shadlen", "ra_sw_eclipse", "ghg_input",
+                            "swint_opt", "couple_farms",
+                            "aer_opt", "aer_type", "aer_aod550_opt", "aer_angexp_opt", "aer_ssa_opt", "aer_asy_opt",
+                            "aer_auxinput15_interval", "aer_aod550_val", "aer_angexp_val", "aer_ssa_val",
+                            "aer_asy_val", "aer_auxinput15",
+                            "solar_tsi_opt", "solar_tsi_source", "solar_tsi_mode"})
 
 
 def override_names_physics(text: Any) -> bool:
-    """Whether one ``--physics KEY=VALUE`` override names physics: every key but a service backend selector does."""
+    """Whether one ``--physics KEY=VALUE`` override names physics: every key but a service backend selector, a lake
+    service key and a WRF add-on option (:data:`WRF_ADDON_KEYS`) does."""
     key = str(text).split("=", 1)[0].strip().casefold()
     # The CLM lake service's initial-state keys ride on it the same way (clm_lake_v842.KEYS): they choose no scheme.
-    return key not in service_backend_keys() and key not in LAKE_SERVICE_KEYS
+    return key not in service_backend_keys() and key not in LAKE_SERVICE_KEYS and key not in WRF_ADDON_KEYS
 
 
 def _flag_value(items: Sequence[str], index: int) -> str:

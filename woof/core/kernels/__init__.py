@@ -50,6 +50,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "shcu_nscv": ("glibc_flt32.cuh",),
     "tc_mixing": ("glibc_flt32.cuh", "smag2d.cu"),
     "km5": ("glibc_flt32.cuh", "km5_math.cuh"),
+    "km5_hex": ("glibc_flt32.cuh", "km5_math.cuh", "km5.cu"),
     "km5_geometry": ("glibc_flt32.cuh", "smag2d.cu"),
     "sfs_output": ("glibc_flt32.cuh", "smag2d.cu"),
 
@@ -83,6 +84,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "afwa_buoyancy": ("glibc_flt32.cuh",),
     "afwa_severe": ("glibc_flt32.cuh",),
     "afwa_diagnostics": ("glibc_flt32.cuh", "log10_flt32.cuh"),
+    "afwa_turbulence": ("glibc_trig_flt32.cuh",),
     "nwp_windows": ("glibc_flt32.cuh",),
     "native_surface_diagnostics": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh"),
     "nwp_hail": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh", "glibc_flt64.cuh", "nwp_hail_bins.cuh"),
@@ -171,6 +173,10 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "thompson_cold_start": ("glibc_flt32.cuh", "portable_libm64.cuh"),
     "chem_prep": ("glibc_flt32.cuh",),
     "chem_dust": ("glibc_flt32.cuh",),
+    # University of Cologne dust (dust_opt = 4), graded word for word against
+    # the WRF v4.8.1 oracle (tests/test_chem_uoc_dust_wrf481_parity.py):
+    # glibc's binary64 exp/log/pow and float32 powf.
+    "chem_dust_uoc": ("glibc_flt32.cuh", "glibc_flt64.cuh"),
     "chem_seasalt": ("glibc_flt32.cuh",),
     "chem_rrtmgp_aerosol": ("glibc_flt32.cuh",),
     "chem_sulfur": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh"),
@@ -259,6 +265,8 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # WRF-Chem Wesely gas dry deposition: rc/depvel read exp, log and pow,
     # and glibc's float forms are what the gfortran column oracle ran.
     "chem_drydep_wesely": ("glibc_flt32.cuh",),
+    "chem_bioemi": ("glibc_flt32.cuh",),
+    "chem_ctrans_grell": ("glibc_flt32.cuh",),
     # New Tiedtke: scale_fac reads log(dxref/dx), and glibc's logf is not
     # CUDA's.  Prep stage only so far; cumastrn will add exp and pow.
     "ntiedtke": ("glibc_flt32.cuh",),
@@ -1097,7 +1105,11 @@ _NO_FMAD_MODULES = frozenset({"gfs_photochem", "deng", "thompson_collision", "so
                               "radtran_disort",
                               "mynn_dmp_sibling", "wsm6", "kessler", "myjpbl",
                               "milbrandt2", "milbrandt2_zet", "wdm6",
-                              "wdm6_refl", "wsm3", "wsm6r", "noah", "pxlsm", "mskf", "mskf_aerosol_replay", "cumulus_feedback", "cumulus_aerosol"})
+                              "wdm6_refl", "wsm3", "wsm6r", "noah", "pxlsm", "mskf", "mskf_aerosol_replay", "cumulus_feedback", "cumulus_aerosol",
+                              # the words of uncontracted array arithmetic (woof.core.refl)
+                              "morrison_refl_dry",
+                              # WRF 4.8.1 AFWA turbulence (tools/afwa_turb_wrf481_oracle), as gfortran -O0
+                              "afwa_turbulence"})
 
 
 #: Modules whose strict-replay (``GPUWM_WRF_EXACT``) build, and only that
@@ -1152,7 +1164,7 @@ _NO_FTZ_MODULES = frozenset({"deng", "grims", "shcu_nscv", "wind_mav", "wind_leg
                              "aer_opt2", "oml", "kf_old", "clwrf", "fogdes",
                              "farms_wrf471", "cldfra3_wrf471", "solar_diag",
                              "theta_m", "theta_m_cumulus", "wrfsolar_eps",
-                             "sms3dtke"}) | _SOLAR_NO_FTZ_MODULES
+                             "sms3dtke", "afwa_turbulence"}) | _SOLAR_NO_FTZ_MODULES
 
 # The exact chain's strict intake contracts (GPUWM_WRF_EXACT=1): these units
 # also compile without contraction in a strict process.  A default process
@@ -1184,7 +1196,7 @@ _PORT_IEEE_DIVISION_MODULES = _GFDLETA_MODULES | frozenset({
     'pxsfclay', 'ssib', 'trajectory', 'tslist', 'wrf_stock_aer3',
     # New port quotients retain IEEE division through direct NVRTC.
     'gfs_photochem',
-    'afwa_diagnostics', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs',
+    'afwa_diagnostics', 'afwa_turbulence', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs',
 })
 
 
@@ -1196,7 +1208,8 @@ def module_options(name: str) -> tuple[str, ...]:
         return (("-std=c++17", "--fmad=false", "--ftz=false") if is_strict()
                 else ("-std=c++17", "--fmad=true", "--ftz=false"))
     if name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags", "noah_seaice_options", "noah_fractional", "sfclay_dx2d",
-                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss"):
+                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss",
+                "chem_bioemi", "chem_ctrans_grell"):
         return ("-std=c++17", "--fmad=false", "--ftz=false")
     if name == "eeps":
         from woof.wrf_exact import ENABLED
@@ -1312,7 +1325,7 @@ def module_options(name: str) -> tuple[str, ...]:
             else ("-std=c++17",))
 
 
-_DIFFUSION_MODULES = frozenset(("smag2d", "sfs_output", "km5", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam",
+_DIFFUSION_MODULES = frozenset(("smag2d", "sfs_output", "km5", "km5_hex", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam",
                                 "smag2d_theta_m",
                                 "smag2d_uv_faces", "smag2d_tke_faces", "smag2d_wfaces",
                                 "smag2d_vd_s_multi"))
@@ -1725,7 +1738,8 @@ def load_module(name: str):
         return compile_noftz_module(name, src, f"{MODULE_KEY_ROOT}:{name}")
     options = module_options(name)
     if name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags", "noah_seaice_options", "noah_fractional", "sfclay_dx2d",
-                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss"):
+                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss",
+                "chem_bioemi", "chem_ctrans_grell"):
         return _load_module_preserving_subnormals(name, src, options)
 
     if name in ("camzm", "cammgmp", "uwshcu"):
@@ -1800,8 +1814,9 @@ def load_module_int_defines(
         return compile_noftz_module(name, src, f"{MODULE_KEY_ROOT}:{name}[{tier}]")
     if name in _DIFFUSION_MODULES:
         return _load_diffusion_module(name, normalized)
-    if name == "chem_ftuv":
-        # solar_ssi_opt's GPUWM_FTUV_ETF tier: the default module's options and
+    if name in ("chem_ftuv", "chem_bioemi"):
+        # solar_ssi_opt's GPUWM_FTUV_ETF tier and the biogenics'
+        # BIOEMI_KET_ONCE (finding FQ23): the default module's options and
         # direct NVRTC route (no FMA contraction, subnormals kept).
         tier = ",".join(f"{key}={value}" for key, value in normalized)
         return _load_module_preserving_subnormals(

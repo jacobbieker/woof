@@ -135,6 +135,13 @@ def test_what_is_not_measured_is_refused_by_name():
     from woof.core.partial_nest_fall import refuse
     with pytest.raises(PartialNestRefused, match="wrf_39_noaa"):
         refuse(*(NS(mp_physics=28, thompson_version="wrf_39_noaa"),) * 2)
+    for conserves in (True, False):
+        wdm7 = NS(mp_physics=26, wdm7_version="wrf_481", wdm7_rain_fall_conserves_water=conserves)
+        if conserves:
+            refuse(wdm7, wdm7)
+        else:
+            with pytest.raises(PartialNestRefused, match="wdm7_rain_fall_conserves_water = false"):
+                refuse(wdm7, wdm7)
     for pair in PAIRS.values():
         refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
     for pair in ((5, 5), (4, 6), (28, 8), (1, 8)):
@@ -198,11 +205,12 @@ def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
     for other in (beside, replace(first, carry_fallout=False), replace(first, k_top=band.k_top)):
         assert default_choice(band, wsm6, wsm6, (other,)) == (True, None)
     assert default_choice(band, thompson, thompson, (first,)) == (True, None)
-    for mp in (2, 3, 4, 7, 9, 13, 14, 16, 18, 24, 26, 97):
+    for mp in (3, 4, 9, 13, 14, 18):
         wdm = replace(thompson, mp_physics=mp)
         on, note = default_choice(band, wdm, wdm)
         assert not on and "carry_fallout = true turns it on" in note
-    for mp in (6, 10, 28, 38):
+        assert "not measured" not in note
+    for mp in (2, 6, 7, 10, 16, 24, 26, 28, 38, 97):
         scheme = replace(thompson, mp_physics=mp)
         assert default_choice(band, scheme, scheme) == (True, None)
     assert "from the parent too" not in default_choice(_band(feedback=0), ferrier, ferrier)[1]
@@ -618,7 +626,7 @@ def test_the_held_parent_keeps_its_words_below_the_interface():
     from woof.core.microphysics import apply as apply_microphysics
     from woof.core.nest_held import ATTR, window
     from woof.core.partial_nest_run import PartialNestCoupler
-    names = [n for n in WATER + ("ni", "nr", "thp")]
+    names = [n for n in WATER if n != "qh"] + ["ni", "nr", "thp"]      # Thompson 8 has no hail
     end, flux, start = {}, {}, {}
     for held in (False, True):
         nest = falling_band(8, 1, carry_fallout=True)

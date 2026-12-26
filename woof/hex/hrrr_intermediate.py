@@ -1350,8 +1350,8 @@ def _text(value: str, width: int) -> bytes:
     return raw.ljust(width, b" ")
 
 
-def _record(payload: bytes) -> bytes:
-    marker = struct.pack(">i", len(payload))
+def _record(payload: bytes, endian: str = ">") -> bytes:
+    marker = struct.pack(f"{endian}i", len(payload))
     return marker + payload + marker
 
 
@@ -1367,8 +1367,13 @@ def wps_record_bytes(
     target: LatLonTarget,
     values: np.ndarray,
     earth_radius_km: float = 6371.229,
+    endian: str = ">",
 ) -> bytes:
-    """One WPS version-5 field group on a regular lat-lon grid, big-endian."""
+    """One WPS version-5 field group on a regular lat-lon grid, big-endian (``endian="<"``: little-endian, for
+    records appended to a little-endian file; a WPS file has one byte order throughout)."""
+
+    if endian not in (">", "<"):
+        raise IntermediateRefusal(f"byte order {endian!r} is not > or <")
 
     values = np.asarray(values, dtype=np.float32)
     if values.shape != (target.ny, target.nx):
@@ -1382,25 +1387,25 @@ def wps_record_bytes(
             f"this door refuses to write"
         )
     header = (
-        _text(hdate, 24) + struct.pack(">f", float(xfcst)) + _text(map_source, 32)
+        _text(hdate, 24) + struct.pack(f"{endian}f", float(xfcst)) + _text(map_source, 32)
         + _text(field_name, 9) + _text(units, 25) + _text(description, 46)
-        + struct.pack(">f", float(level)) + struct.pack(">iii", target.nx, target.ny, 0)
+        + struct.pack(f"{endian}f", float(level)) + struct.pack(f"{endian}iii", target.nx, target.ny, 0)
     )
     projection = (
         _text("SWCORNER", 8)
-        + struct.pack(">fffff", float(target.south), float(target.west),
+        + struct.pack(f"{endian}fffff", float(target.south), float(target.west),
                       float(target.dlat), float(target.dlon), float(earth_radius_km))
     )
     # The record is x-fastest (Fortran ``(nx, ny)``), which is exactly the
     # C-order byte stream of the row-major ``(ny, nx)`` slab; the reader
     # reshapes it as ``(nx, ny), order="F"`` and gets this array's transpose.
-    slab = np.ascontiguousarray(values, dtype=">f4").tobytes(order="C")
+    slab = np.ascontiguousarray(values, dtype=f"{endian}f4").tobytes(order="C")
     return (
-        _record(struct.pack(">i", WPS_VERSION))
-        + _record(header)
-        + _record(projection)
-        + _record(struct.pack(">i", 0))
-        + _record(slab)
+        _record(struct.pack(f"{endian}i", WPS_VERSION), endian)
+        + _record(header, endian)
+        + _record(projection, endian)
+        + _record(struct.pack(f"{endian}i", 0), endian)
+        + _record(slab, endian)
     )
 
 
@@ -2281,6 +2286,8 @@ def add_lbc_parser(commands: Any) -> None:
                           help="source pin set of the suite route whose producer writes the boundaries")
     from .mpasphys.rrfs.cold_start_rrfs import add_boundary_recipe_argument
     add_boundary_recipe_argument(producer)
+    from .mpasphys.rrfs.cold_start_rrfs import add_aerosol_inputs_argument
+    add_aerosol_inputs_argument(producer)
     producer.add_argument("--rrfs-worker", type=Path, default=None,
                           help="rw_mpas_init_v831 (default $WOOF_HEX_RW_MPAS_INIT_V831, then the engine ladder)")
     producer.add_argument("--wif-climatology", type=Path, default=None,
@@ -2341,6 +2348,7 @@ def _run_producer_lbc(arguments: argparse.Namespace, producer, grid: Path) -> in
                               worker=getattr(arguments, "rrfs_worker", None),
                               wif_climatology=getattr(arguments, "wif_climatology", None),
                               recipe=getattr(arguments, "boundary_recipe", None),
+                              aerosol=getattr(arguments, "aerosol_inputs", None),
                               physics_mode=getattr(arguments, "physics_mode", None))
     except RrfsInitError as error:
         raise IntermediateRefusal(str(error)) from error
@@ -2473,9 +2481,10 @@ def run_lbc(arguments: argparse.Namespace) -> int:
             raise IntermediateRefusal(str(error)) from error
         if producer is not None:
             return _run_producer_lbc(arguments, producer, grid)
-    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, require_boundary_producer
+    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, require_aerosol_producer, require_boundary_producer
     try:
         require_boundary_producer(getattr(arguments, "boundary_recipe", None), None)
+        require_aerosol_producer(getattr(arguments, "aerosol_inputs", None), None)
     except RrfsInitError as error:
         raise IntermediateRefusal(str(error)) from error
     try:
