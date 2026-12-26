@@ -436,7 +436,22 @@ woof hex global --row ROW --cycle CYCLE --vertical-spec l127-v2 --forecast-arg=-
   | conls | 0.83 | = ss | 0.99 |
 
   The third column is MPAS-A's own file for its x1.40962 mesh, native / ours.
-  MPAS_X1_2562_TABLE
+
+  On x1.2562 (2,562 cells, 660 land) against MPAS-A v8.4.2 `init_atmosphere`'s
+  own file (`config_native_gwd_gsl_static`, its `topo_ugwp_2.5m` and
+  `topo_ugwp_30s`), land correlation and land mean MPAS-A / ours, for
+  `hex-ugwp-oro/3` and the `/1` it replaced:
+
+  | field | /3 | /1 |
+  |---|---|---|
+  | var2dls | 1.000 (281.2 / 281.3 m) | 0.82 (281.2 / 44.8 m) |
+  | conls | 0.991 | 0.39 |
+  | oa1ls-oa4ls | 0.998-1.000 | 0.08-0.19 |
+  | ol1ls-ol4ls | 0.995-1.000 | 0.12-0.23 |
+  | var2dss | 0.997 (62.0 / 58.7 m) | 0.997 |
+  | oa1ss-oa4ss | 0.78-0.83 | 0.77-0.82 |
+  | ol1ss-ol4ss | 0.83-0.91 | 0.82-0.90 |
+
   The large-scale fields at 12 km rest on 6-12 2.5' blocks per box, so a
   block's placement moves their counts there.
 * Aerosol-aware Thompson reads `freezeH2O.dat` and `qr_acr_qg_V4.dat`, which no
