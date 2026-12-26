@@ -2539,10 +2539,12 @@ _MY2_OPEN_TOP = (
      "            size_t o = (size_t)k * st;\n"
      "            size_t o1 = k + 1 < nz ? (size_t)(k + 1) * st : o;\n"
      # A level's loss is divided by the gap above it: at the top the gap that
-     # goes on with the stretching of the two below.
-     "            float idz1 = k + 1 < nz || k == 0 ? iDZ[o1] : iDZ[o] * iDZ[o] / iDZ[o - st];\n"),
-    ("                    * iDZ[o1];\n", "                    * idz1;\n"),
-    ("NX[o] * VVN[k]) * iDZ[o1];\n", "NX[o] * VVN[k]) * idz1;\n"),
+     # goes on with the stretching of the two below.  The closed fallout of
+     # upstream 1.2.13 divides by the level's own thickness and needs none.
+     "#ifdef MY2_CLOSED_FALL\n            float dtk = dtx;\n#else\n"
+     "            float dtk = k + 1 < nz || k == 0 ? dtx : dtx * (iDZ[o] / iDZ[o - st]);\n#endif\n"),
+    ("            QX[o] = QX[o] + dtx * iDE[o]\n", "            QX[o] = QX[o] + dtk * iDE[o]\n"),
+    ("            NX[o] = NX[o] + dtx\n", "            NX[o] = NX[o] + dtk\n"),
     ("NX[o] = fmaxf(epsN, NX[(size_t)kk * st]);",
      "NX[o] = fmaxf(epsN, kk < nz ? NX[(size_t)kk * st] : 0.0f);"),
     ("    int k = ktop_sedi;\n", "    int k = ktop_sedi + 1;\n"),
