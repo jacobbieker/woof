@@ -2332,6 +2332,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         fork_options={f.name:layout.configs[f.name] for f in config_fields(type(dycore_config))
                       if f.init and f.name in layout.configs}
         dycore_config=resolve_dycore_variant(NativeMpasDycoreConfigV842(**options),row,overrides=fork_options)
+        # Correction FQ30 (correct mode): the fork dycore's 2d_fixed mixes momentum at config_h_mom_eddy_visc2.
+        # MPAS-A's dycore refuses nonzero fixed coefficients, so only the fork's configuration can carry it.
+        from ..config_rrfs import FIXED_MOMENTUM_VISCOSITY_FINDING,with_fixed_momentum_viscosity
+        dycore_config=with_fixed_momentum_viscosity(dycore_config,
+            getattr(config,'mode','exact')=='correct'
+            and FIXED_MOMENTUM_VISCOSITY_FINDING not in getattr(config,'correct_skip',()))
         driver_type=dycore_driver_type(dycore_config)
         cache_type=dycore_kernel_cache_type(dycore_config)
         selected_signature=inspect.signature(driver_type._step_device_v841).parameters
@@ -2462,6 +2468,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                  physics=config.receipt(),steps_requested=steps,steps_completed=0,
                  native_library_sha256=None if ported_framework else hashlib.sha256(library.read_bytes()).hexdigest(),
                  framework='ported' if ported_framework else 'native referee',streams=[],stage_timings=timings)
+    if getattr(dycore_config,'fixed_momentum_viscosity',False):
+        # Correction FQ30 (dycore): named in the receipt beside correct_mode_nudging (RP10).
+        receipt['correct_mode_dycore']=['FQ30']
+        print(json.dumps({'correct_mode_dycore':['FQ30']}),flush=True)
     table_roots=([] if ported_framework else
         native_table_roots(layout.source,config,getattr(arguments,'native_physics_tables',None)))
     receipt['table_sha256']={}

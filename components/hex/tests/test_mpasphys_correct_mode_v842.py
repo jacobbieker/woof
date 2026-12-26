@@ -369,10 +369,10 @@ def test_every_correction_names_its_breakage():
     assert {k for k, row in CORRECTIONS_V842.items() if row['slots'] or k == 'RP4'} == {
         'OB1', 'OB2', 'OB5', 'OB6', 'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'RP11', 'WB1', 'WB3', 'WB5'}
     assert {k for k, row in CORRECTIONS_V842.items() if 'hex_route' in row} == {
-        'RP10', 'WB4', 'WB5', 'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8'}
+        'RP10', 'WB4', 'WB5', 'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8', 'FQ30'}
     assert set(CORRECTIONS_V842) == {'OB1', 'OB2', 'OB5', 'OB6', 'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'RP10', 'RP11',
                                      'WB1', 'WB3', 'WB4', 'WB5',
-                                     'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8'}
+                                     'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8', 'FQ30'}
     assert all(row['breakage'] for row in CORRECTIONS_V842.values())
     assert Backend.NATIVE_CPU.value == 'native-cpu'
 
