@@ -3282,6 +3282,15 @@ class RunConfig:
     # finding FQ29: on by default, off in physics.mode = 'exact'.
     noahmp_dvic_capacity_base_floor: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: Appended (keyword-only).  TEMPO's aerosol-aware and hail-aware switches (WRF v4.8's
+    #: tempo_aerosolaware / tempo_hailaware).  On is woof's TEMPO as it has
+    #: always run; the WRF namelist door writes WRF's values (both 0 unless the
+    #: namelist sets them) for mp_physics = 88.  Off, the column runs without
+    #: prognostic cloud-droplet number and aerosols (aerosol-aware) or without
+    #: graupel number and volume (hail-aware), and those state fields are left
+    #: as they are.  Read by named microphysics TEMPO only.
+    tempo_aerosolaware: bool = _config_field(default=True, kw_only=True)
+    tempo_hailaware: bool = _config_field(default=True, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -11593,6 +11602,16 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             f"tempo_version must be one of {list(_TEMPO_VERSIONS)}, got "
             f"{cfg.tempo_version!r}: another name would run a TEMPO "
             "generation nobody selected")
+    for option in ("tempo_aerosolaware", "tempo_hailaware"):
+        if type(getattr(cfg, option)) is not bool:
+            raise ValueError(f"{option} must be logical; a string would switch TEMPO's "
+                             "prognostic aerosol or hail fields on while the file says off")
+        if not getattr(cfg, option) and cfg.mp_physics != 900:
+            raise ValueError(f"{option} = false selects TEMPO behaviour but "
+                             f"mp_physics={cfg.mp_physics} does not execute it")
+    if not cfg.tempo_aerosolaware and (cfg.tempo_ml_for_bl_nc or cfg.tempo_precision == "mixed"):
+        raise ValueError("tempo_aerosolaware = false is proven with neither tempo_ml_for_bl_nc nor "
+                         "tempo_precision = 'mixed'; drop one of them")
     if type(cfg.tempo_hailhyperaware) is not bool:
         raise ValueError("tempo_hailhyperaware must be logical; a string would "
                          "switch the hail category on while the file says off")

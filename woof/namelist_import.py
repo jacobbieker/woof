@@ -814,8 +814,17 @@ _MP_MAP = {
     # mapping"), so TEMPO could not start from HRRR at all.  WRF v4.7+
     # carries TEMPO as mp_physics = 88 behind a different namelist
     # surface (tempo_aerosolaware / tempo_hailaware); that interface is
-    # not this row and is not claimed by it.
+    # the 88 row below, not this one.
     900: (900, "none (woof TEMPO id; no WRF selector)", "TEMPO"),
+    # WRF v4.8 TEMPO (Registry.EM_COMMON:3095, package tempo): woof's TEMPO
+    # (WOOF id 900) at the generation WRF v4.8.1 compiles, tempo_v3.0.5
+    # (phys/TEMPO 881614f, woof/core/kernels/tempo305), with WRF's
+    # tempo_aerosolaware / tempo_hailaware (both 0 by default) and WRF's
+    # driver order (surface emission before the call, SR = TEMPO's frozen
+    # fraction).  A TRANSLATION, not a substitution: the scheme, its
+    # generation and its switches are the ones wrf.exe runs; only the id
+    # is woof's.
+    88: (900, "TEMPO", "TEMPO"),
 }
 
 #: WRF's aerosol-aware-Thompson namelist surface, section -> key -> what
@@ -5129,7 +5138,8 @@ def _translate_namelists_read(wps: dict, inp: dict, *, wps_path: Path,
 
     mp_wrf, mp_mapped = _mapped("mp_physics", _MP_MAP)
     mp_physics, wrf_name, gp_name = mp_mapped[0]
-    if mp_physics != mp_wrf[0]:
+    wrf_tempo = mp_wrf[0] == 88
+    if mp_physics != mp_wrf[0] and not wrf_tempo:
         substitutions.append(Substitution(
             key="mp_physics", wrf_value=mp_wrf[0], wrf_name=wrf_name,
             gpuwm_key="mp_physics", gpuwm_value=mp_physics,
@@ -5181,6 +5191,22 @@ def _translate_namelists_read(wps: dict, inp: dict, *, wps_path: Path,
                    "must be 0 (graupel, WRF WSM6 default) or 1 (hail).")
     # Recorded where inert, so a supplied value never vanishes unexplained
     # (the 2026-10-12 door audit found both consumed with no record).
+    # WRF v4.8 TEMPO switches (Registry.EM_COMMON:2447-2448, scalar,
+    # default 0), read by module_physics_init.F:4775-4780 and
+    # module_microphysics_driver.F under mp_physics = 88 only.
+    tempo_switches: dict[str, bool] = {}
+    for _tempo_key in ("tempo_aerosolaware", "tempo_hailaware"):
+        _tempo_raw = ph.take(_tempo_key)
+        _tempo_value = 0 if _tempo_raw is None else int(_tempo_raw[0])
+        if not wrf_tempo:
+            drop("physics", _tempo_key, _tempo_raw,
+                 "read only by WRF v4.8 TEMPO (mp_physics = 88); "
+                 f"mp_physics = {mp_wrf[0]} does not read it")
+            continue
+        if _tempo_value not in (0, 1):
+            raise _err("physics", _tempo_key, _tempo_value,
+                       "must be 0 (off, the WRF default) or 1 (on).")
+        tempo_switches[_tempo_key] = bool(_tempo_value)
     if hail_opt_supplied and mp_physics not in (6, 16):
         drop("physics", "hail_opt", [wsm6_hail_opt],
              "read only by WSM6 and WDM6 (module_physics_init.F:4487, "
@@ -8721,6 +8747,13 @@ def _translate_namelists_read(wps: dict, inp: dict, *, wps_path: Path,
         lines.append(f'ra_rrtmg_variant = "{RRTMG_VARIANT_RTE_RRTMGP}"')
     if mp_physics == 6:
         lines.append(f"wsm6_hail_opt = {wsm6_hail_opt}")
+    if wrf_tempo:
+        lines.append('tempo_version = "v3.0.5"')
+        for _tempo_key, _tempo_on in tempo_switches.items():
+            lines.append(f"{_tempo_key} = {_fmt(_tempo_on)}")
+        # WRF's driver adds the surface emission before tempo_run (only
+        # with the aerosol package, which the adapter honours).
+        lines.append("tempo_surface_emission_before = true")
     for _gce_key, _gce_value in gsfcgce_switches.items():
         lines.append(f"{_gce_key} = {_gce_value}")
     for key, value in sorted(nssl_coefficients.items()):

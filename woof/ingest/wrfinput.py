@@ -730,6 +730,11 @@ SUPPORTED_MICROPHYSICS: Mapping[int, str] = MappingProxyType({
     # (QNCLOUD/QNRAIN/QNICE/QNWFA/QNIFA) was refused at the start state
     # under mp_physics = "tempo", so TEMPO could not start from HRRR/RAP.
     900: "TEMPO (woof id; aerosol- and hail-aware)",
+    # WRF v4.8 TEMPO (Registry.EM_COMMON:3095): woof's TEMPO at tempo_v3.0.5
+    # with WRF's tempo_aerosolaware / tempo_hailaware (the namelist door's
+    # mp_physics = 88 row).  The packages are optional, so the inventory is
+    # the run's (active_moisture_inventory).
+    88: "TEMPO (WRF v4.8)",
 })
 
 #: ``mp_physics`` values that are real WRF v4.6.1 packages this port does
@@ -1145,6 +1150,13 @@ def active_moisture_inventory(cfg) -> tuple[frozenset[str], frozenset[str]]:
         by_state = {state: wrf for wrf, state in MOISTURE_MAP.items()}
         species = (named.ice_mass_species + named.moment_species
                    + named.aerosol_species)
+        # WRF v4.8 TEMPO's optional packages (Registry.EM_COMMON:3118-3119): without
+        # tempo_aerosol the file carries no QNCLOUD/QNWFA/QNIFA, without tempo_hail no
+        # QNGRAUPEL/QVGRAUPEL.  On (woof's TEMPO) the inventory is unchanged.
+        if not getattr(cfg, "tempo_aerosolaware", True):
+            species = tuple(s for s in species if s not in ("nc",) + named.aerosol_species)
+        if not getattr(cfg, "tempo_hailaware", True):
+            species = tuple(s for s in species if s not in ("ng", "volg"))
         required = frozenset(BASE_MOISTURE_WRFINPUT + tuple(
             by_state[name] for name in species if name in by_state))
         return required, required
