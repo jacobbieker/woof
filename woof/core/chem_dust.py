@@ -228,8 +228,10 @@ def launch_dust_uoc(species, emissions, *, soilctop, erod, smois, ust,
         raise ValueError("wr must hold 12 air-dry soil moistures")
     if int(imod) not in (1, 2, 3):
         raise ValueError("imod must be 1, 2 or 3 (Shao 2001, 2004, 2011)")
-    if bool(cp.any(smois < 0)):
-        raise ValueError("negative soil moisture: WRF's h_c stops the run")
+    erodible = (erod[0] + erod[1] + erod[2]) > 0
+    if bool(cp.any((smois < 0) & erodible)):
+        raise ValueError("negative soil moisture on an erodible cell: WRF's "
+                         "h_c stops the run there")
     nc = nx * ny
     top = cp.ascontiguousarray(soilctop[:12])
     blocks = ((nc + 127) // 128,)
@@ -277,15 +279,18 @@ ALLOCATES = (
     ChemAllocation("afwa_dustloft", "2d", restart="rebuild",
                    output_name="AFWA_DUSTLOFT", units="m s-1",
                    description="AFWA dust lofting potential (-99 masked)"),
-    # UoC diagnostics (Registry/registry.chem:203-205, restart and history):
-    # serialized because a cell that does not assign one keeps the previous
-    # cell's value, as WRF's driver locals do.
-    ChemAllocation("uoc_ust_t", "2d", output_name="UST_T", units="m s-1",
+    # UoC diagnostics (Registry/registry.chem:203-205), rewritten every step
+    # (a cell that assigns none takes the previous cell's value of the same
+    # step); zero under the other dust schemes.
+    ChemAllocation("uoc_ust_t", "2d", restart="rebuild", output_name="UST_T",
+                   units="m s-1",
                    description="UoC minimum threshold friction velocity "
                                "(-9999 where nothing is erodible)"),
-    ChemAllocation("uoc_rough_cor", "2d", output_name="ROUGH_COR", units="1",
+    ChemAllocation("uoc_rough_cor", "2d", restart="rebuild",
+                   output_name="ROUGH_COR", units="1",
                    description="UoC roughness-element threshold correction"),
-    ChemAllocation("uoc_smois_cor", "2d", output_name="SMOIS_COR", units="1",
+    ChemAllocation("uoc_smois_cor", "2d", restart="rebuild",
+                   output_name="SMOIS_COR", units="1",
                    description="UoC soil-moisture threshold correction"),
 )
 
