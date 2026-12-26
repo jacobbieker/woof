@@ -1110,6 +1110,13 @@ class Translator:
         self._do_labels: list = []
         #: end labels of the enclosing DOs (None for END DO), innermost last
         self._do_ends: list = []
+        #: forward GO TOs (MSL has no goto): labels whose jump may have been taken and not yet reached, every
+        #: label given a flag in this routine, labels already emitted, and the labels each enclosing loop's body
+        #: holds (innermost last)
+        self._pending: list = []
+        self._flags: list = []
+        self._seen_labels: set = set()
+        self._loop_labels: list = []
         #: routines whose CALL only prints (no effect on any variable): emitted as a comment
         self.ignored_calls: set = set()
         #: every local variable starts at zero, as gfortran's -finit-local-zero makes it (for sources that read
@@ -1550,7 +1557,12 @@ class Translator:
             self.fatal_used = True
             self._restore = "mod.ws_d = f2cu_wsd0; mod.ws_i = f2cu_wsi0; " + (
                 "mod.ws_f = f2cu_wsf0; " if floats else "")
-        out += self._block(em, r, r.body, 1)
+        self._pending, self._flags, self._seen_labels = [], [], set()
+        body = self._block(em, r, r.body, 1)
+        if self._pending:
+            raise NotImplementedError(f"{r.name}: GO TO {self._pending} never reaches its label")
+        out += [f"    bool f2cu_go_{label} = false;" for label in self._flags]
+        out += body
         if self._restore:
             out.append(f"    {self._restore.strip()}")
         if r.kind is not None:
@@ -1594,17 +1606,47 @@ class Translator:
                     inner = [(inner[0][0], None, inner[0][2])] + inner[1:]
                     out.append(f"{ind}for (;;) {{ // {n}: label {label} ... GO TO {label}")
                     self._do_labels.append(None)
+                    self._loop_labels.append({lb for _n, lb, _s in inner if lb is not None} | {label})
                     try:
                         out += self._block(em, r, inner, depth + 1)
                     finally:
                         self._do_labels.pop()
+                        self._loop_labels.pop()
                     out.append(f"{ind}}}")
                     i = tail + 1
                     continue
+            resume = []
+            if label is not None:
+                self._seen_labels.add(label)
+                if label in self._pending:
+                    # a forward GO TO's label: control resumes here whether or not the jump was taken, and the
+                    # flag is down again for the next pass (a label inside a loop)
+                    self._pending.remove(label)
+                    resume = [f"{ind}f2cu_go_{label} = false; // {n}: label {label}"]
+            guard = [f"f2cu_go_{p}" for p in self._pending]
             consumed, code = self._statement(em, r, stmts, i, depth)
-            out += code
+            if guard:
+                # statements a forward GO TO skips: run only while none of the pending jumps was taken
+                code = [f"{ind}if (!({' || '.join(guard)})) {{"] + ["    " + c for c in code] + [f"{ind}}}"]
+                resume = [f"{ind}if (!({' || '.join(guard)})) {{"] + ["    " + c for c in resume] + [f"{ind}}}"] \
+                    if resume else []
+            out += resume + code
             i += consumed
         return out
+
+    def _forward_goto(self, label, n, ind):
+        """GO TO a later label: set its flag (the statements up to the label are guarded by it, see _block) and,
+        from inside a DO whose body does not hold the label, leave that one loop."""
+        if label not in self._flags:
+            self._flags.append(label)
+        if label not in self._pending:
+            self._pending.append(label)
+        code = [f"{ind}f2cu_go_{label} = true; // {n}: GO TO {label}"]
+        if self._loop_labels and label not in self._loop_labels[-1]:
+            if len(self._loop_labels) > 1 and label not in self._loop_labels[-2]:
+                raise NotImplementedError(f"GO TO {label} at {n} leaves more than one loop")
+            code.append(f"{ind}break; // {n}: out of the loop, to {label}")
+        return code
 
     @staticmethod
     def _find_goto(stmts, start, label):
@@ -1654,10 +1696,12 @@ class Translator:
                 k = self._close_paren(low, low.index("("))
                 head = f"{ind}while ({em.emit(parse_expr(stmt[low.index('(') + 1:k]))[0]}) {{ // {n}"
             self._do_labels.append(None)
+            self._loop_labels.append({lb for _n, lb, _s in stmts[i + 1:j] if lb is not None})
             try:
                 return j - i + 1, [head] + self._block(em, r, stmts[i + 1:j], depth + 1) + [f"{ind}}}"]
             finally:
                 self._do_labels.pop()
+                self._loop_labels.pop()
         if low in ("exit", "cycle"):
             return 1, [f"{ind}{'break' if low == 'exit' else 'continue'}; // {n}"]
         m = re.match(r"^select\s*case\s*\((.*)\)$", low)
@@ -1726,11 +1770,13 @@ class Translator:
                 cycles = end_label is not None and re.fullmatch(r"continue", stmts[j][2].lower().strip())
             self._do_labels.append(end_label if cycles else None)
             self._do_ends.append(end_label)
+            self._loop_labels.append({lb for _n, lb, _s in body if lb is not None})
             try:
                 out += self._block(em, r, body, depth + 1)
             finally:
                 self._do_labels.pop()
                 self._do_ends.pop()
+                self._loop_labels.pop()
             out.append(f"{ind}}} }}")
             # Shared-label termination (DO 100 j ... DO 100 i ... 100 CONTINUE)
             consumed = j - i + 1
@@ -1765,6 +1811,8 @@ class Translator:
         m = re.match(r"^go\s*to\s+(\d+)$", low)
         if m and self._do_labels and self._do_labels[-1] == int(m.group(1)):
             return 1, [f"{ind}continue; // {n}: GO TO {m.group(1)}, the DO's terminal"]
+        if m and int(m.group(1)) not in self._seen_labels:
+            return 1, self._forward_goto(int(m.group(1)), n, ind)
         if m:
             raise NotImplementedError(f"GO TO {m.group(1)} at {n} outside the loop pattern")
         if low.startswith("call "):
@@ -1798,7 +1846,10 @@ class Translator:
                 v = em.scope.ensure(name)
             if v.kind == "char":
                 return 1, [f"{ind}// {n}: character assignment omitted"]
-            if v.data is not None:
+            # a module variable with an initial value is a struct field (unless module_data_constants): its
+            # initial value is the caller's to set, and assigning it is fine
+            module_field = not self.module_data_constants and self.module.vars.get(name) is v
+            if v.data is not None and not module_field:
                 raise NotImplementedError(f"{name} is DATA-initialised (implicitly SAVEd) "
                                           f"and assigned at {n}")
             rnode = parse_expr(rhs)
