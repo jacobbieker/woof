@@ -2244,7 +2244,9 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   Observation nudging runs on both the WOOF column route and the MPAS
   v8.4.2 suite route (R2, one card; hex checkpoints resume it, a native MPAS
   restart file alone does not), which reads WRF's PBL
-  and surface-layer inputs from the suite's own fields;
+  and surface-layer inputs from the suite's own fields. Grid, spectral and
+  surface analysis nudging run on Metal and on the CPU backend as well as on
+  CUDA, on WRF grids and on the hex mesh;
 - WRF's solar eclipse and CAMtr greenhouse gases on the MPAS v8.4.2 suite
   route's RRTMG (R2, opt-in, `woof.hex.mpasphys.wrf_radiation_v842`):
   `--physics ra_sw_eclipse=1` sets each column's solar input to
