@@ -60,26 +60,48 @@ def test_exact_mode_and_the_skip_leave_the_dimming_off():
     assert correct_mode.resolve("correct", ["FQ32"]).settings[KEY] is False
 
 
+#: Per-scheme settings the scheme itself requires (RRTMG-K: WRF's O3DATA
+#: profile ozone and a microphysics with cloud species).
+_SCHEME = {3: {}, 7: {}, 14: dict(o3input=2), 99: {}}
+
+
 def _radiate(cp, sw, *, on, eclipse=1):
-    """One radiation call; ``cp`` is the device module the test imported."""
-    from test_eclipse_composed_radiation import START
-    from test_physics_driver import _base_config
+    """One radiation call at Dallas inside the 2024-04-08 eclipse window, on
+    the small full-physics state of test_restart._physics_state (Morrison,
+    SFCLAY/Noah/YSU, mixed land/water, a cloud layer).  ``cp`` is the device
+    module the test imported."""
+    from test_eclipse_composed_radiation import LAT, LON, START
+    from woof.config import RunConfig
     from woof.core.grid import make_base_state, make_vertical_coord
     from woof.core.moist import init_moist_balanced
     from woof.core.physics import _prepare_atmosphere, initialize_physics
-    from test_eclipse_composed_radiation import LAT, LON
+    from woof.core.state import adopt_wrf_theta_carrier
 
-    cfg = _base_config(ra_physics=0, ra_lw_physics=sw, ra_sw_physics=sw,
-                       ra_sw_eclipse=eclipse, sf_surface_physics=2,
-                       sf_sfclay_physics=91, bl_pbl_physics=1, run_seconds=600.0,
-                       **{KEY: on})
+    cfg = RunConfig(nx=6, ny=4, nz=16, dx=2000.0, dy=2000.0, ztop=16000.0,
+                    dt=10.0, run_seconds=600.0, time_step_sound=4, moist=True,
+                    mp_physics=10, sf_sfclay_physics=1, sf_surface_physics=2,
+                    bl_pbl_physics=1, cu_physics=0, ra_physics=0,
+                    ra_lw_physics=sw, ra_sw_physics=sw, ra_sw_eclipse=eclipse,
+                    **_SCHEME[sw], **{KEY: on})
     coord = make_vertical_coord(cfg.nz)
-    base = make_base_state(coord, lambda z: 298.0 + 0.004 * np.asarray(z),
+    base = make_base_state(coord, lambda z: 298.0 + 0.004 * np.asarray(z, np.float64),
                            p_surf=cfg.p_surf, ztop=cfg.ztop)
     state = init_moist_balanced(cfg, coord, base,
-                                lambda z: 0.010 * np.exp(-np.asarray(z, np.float64) / 2400.0))
+                                lambda z: 0.011 * np.exp(-np.asarray(z, np.float64) / 2400.0))
+    state.qc[2:6] = cp.float32(4.e-4)
+    adopt_wrf_theta_carrier(state)
+    landmask = np.ones((cfg.ny, cfg.nx), np.float64)
+    landmask[:, -1] = 0.0
+    tsk = np.where(landmask == 1.0, 299.0, 296.0)
+    soil_t = np.stack([tsk - 0.5, tsk - 1.0, tsk - 1.5, tsk - 2.0])
+    soil_m = np.full((4, cfg.ny, cfg.nx), 0.31)
+    soil_m[:, landmask == 0.0] = 1.0
     driver = initialize_physics(
-        state, cfg, radiation_start_time=START,
+        state, cfg, landmask=landmask, tsk=tsk, soil_temperature=soil_t,
+        soil_moisture=soil_m, liquid_moisture=soil_m,
+        ivgtyp=np.where(landmask, 10, 17), isltyp=np.where(landmask, 6, 14),
+        vegfra=55.0, tmn=286.0, swdown=450.0, glw=310.0, pblh=700.0,
+        radiation_start_time=START,
         radiation_latitude=np.full((cfg.ny, cfg.nx), LAT),
         radiation_longitude=np.full((cfg.ny, cfg.nx), LON))
     obscur = None
@@ -88,9 +110,11 @@ def _radiate(cp, sw, *, on, eclipse=1):
         assert not getattr(driver.radiation_callable, "native_eclipse", False)
         driver.eclipse.update(state, cfg, driver.radiation_callable)
         obscur = cp.asnumpy(driver.eclipse.geometry.obscuration).copy()
+    else:
+        assert driver.eclipse is None
     driver._run_radiation(_prepare_atmosphere(state), state, cfg)
-    names = ("swdown", "gsw", "swddir", "swddif", "swupt", "swdnt", "swupb",
-             "swdnb", "swuptc", "swdntc", "swupbc", "swdnbc")
+    names = ("swdown", "gsw", "swddir", "swddif", "swddni", "rswtoa", "swupt",
+             "swdnt", "swupb", "swdnb", "swuptc", "swdntc", "swupbc", "swdnbc")
     out = {name: cp.asnumpy(driver.fields[name]).copy()
            for name in names if name in driver.fields}
     out["rthratensw"] = cp.asnumpy(driver.rthratensw).copy()
