@@ -425,10 +425,15 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
     if resume_drag is not None:
         for source in sources:
             resume_drag(source['identity'])
+    # ... with the spacing rule its gust and MYNN had
+    scheme_rule=getattr(backend,'_scheme_rule_of',None)
+    if scheme_rule is not None and sources:
+        backend._follow_scheme_rule(scheme_rule(sources[0]['identity']))
     # ... and with the moisture availability rule its land surface had.
     adopt=getattr(backend,'_adopt_mavail',None)
     table_mavail=bool(adopt is not None and sources and adopt(sources[0]))
-    of_columns={'constructor_identity_sha256','constructor_identity_without_mavail','moisture_availability'}
+    of_columns={'constructor_identity_sha256','constructor_identity_without_mavail','moisture_availability',
+                'gust_and_mynn_spacing'}
     fresh=backend.restart_state()
     from .other_build import remember
     for source in sources:

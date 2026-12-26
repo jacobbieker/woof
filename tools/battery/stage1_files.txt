@@ -5198,3 +5198,9 @@ tests/test_hex_noahmp_v5_optin.py
 tests/test_metal_strict_inline_policy.py
 tests/test_var_radar_file.py
 tests/test_wrf_hydro_lastobs_diversions.py
+# Host tests of the hex regional nudging door, the hex variational Desroziers
+# and VarQC diagnostics and the WRF 4.8 TEMPO namelist keys.
+tests/test_hex_regional_nudging.py
+tests/test_hex_var_desroziers.py
+tests/test_hex_var_varqc_families.py
+tests/test_namelist_tempo_wrf48.py

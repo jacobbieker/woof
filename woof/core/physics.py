@@ -2888,6 +2888,8 @@ class PhysicsDriver:
         self.gf_dx_column: cp.ndarray | None = None
         # Whether any of them is not cfg.dx (woof.core.physics_cell_dx).
         self.column_dx_differs = False
+        # Whether the gust and MYNN read them; None: as physics_cell_dx says.
+        self.scheme_column_dx = None
         # gf_active_column optionally marks the columns the Grell-Freitas
         # adapter runs in ([ny, nx], bool; static, like gf_dx_column);
         # None runs every column.
@@ -6624,7 +6626,7 @@ class PhysicsDriver:
                 qke=f["qke_adv"] if cfg.bl_mynn_tkeadvect else f["qke"])
         out = mynn_pbl_step(
             atmosphere, f, w=self.state.w,
-            dx=physics_dx(cfg, self, f["pblh"].shape) if cfg.physics_cell_dx else cfg.dx,
+            dx=physics_dx(cfg, self, f["pblh"].shape),
             delt=self.bldt_seconds, itimestep=itimestep,
             mp_physics=cfg.mp_physics,
             qn_scalars=qn_scalars,
