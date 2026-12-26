@@ -146,6 +146,14 @@ def identity_record(request, member_order, member_inputs, seeds):
     return {"schema": CONTRACT, "request": selected, "member_order": list(member_order), "members": rows}
 
 
+def recorded_runs(path):
+    """{member_id: {grid_id: RunConfig document}} as the roster ``path`` recorded them."""
+    record = json.loads(Path(path).read_text(encoding="utf-8"))
+    return {row["member_id"]: {int(domain["grid_id"]): domain["run"]
+                               for domain in (row.get("experiment") or {}).get("domains", ())}
+            for row in (record.get("identities") or {}).get("members", ())}
+
+
 def _matches(path, item):
     return path.is_file() and path.stat().st_size == item["bytes"] and digest_file(path) == item["sha256"]
 
