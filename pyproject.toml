@@ -403,6 +403,12 @@ PYTHONPATH = "$PIXI_PROJECT_ROOT/woof/backend/startup"
 [tool.pixi.feature.gpu.target.osx-arm64-macos-14-0.dependencies]
 netcdf4 = ">=1.6"
 
+# Linux takes netCDF4 from its PyPI wheel (which carries a private libnetcdf), so
+# conda's libnetcdf is listed for `pixi run build-bridges`: rw_mpas_physics_pool and
+# rw_mpas_stream link against $CONDA_PREFIX/lib/libnetcdf (tools/build_hex_helpers.sh).
+[tool.pixi.feature.gpu.target.linux-64.dependencies]
+libnetcdf = "*"
+
 [tool.pixi.feature.gpu.target.osx-arm64-macos-14-0.pypi-dependencies]
 # nanobind 3.x carries internals ABI v22, the one mlx 0.32 is built with;
 # woof.backend.metal.ext must share it to pass mx.array across.
