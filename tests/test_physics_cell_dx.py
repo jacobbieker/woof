@@ -310,3 +310,22 @@ def test_a_checkpoint_that_contradicts_the_run_is_refused_by_name(extra, identit
 
 def test_an_older_opt_in_checkpoint_was_per_cell():
     assert _scheme_backend(physics_cell_dx=True)._scheme_rule_of({}) == "per cell"
+
+
+@pytest.mark.parametrize("keeps_one", [False, True])
+def test_the_drag_follows_its_own_rule_and_not_the_gusts(keeps_one):
+    """THE BREAKAGE THIS PREVENTS: a resumed forecast whose gust keeps one spacing, and every exact-mode run, had its
+    drag read the finest spacing in every cell, 0.2 m/s off the wind over mountains in an hour."""
+    from woof.core.physics import PhysicsDriver
+    seen, plane = {}, np.zeros((1, 4), np.float32)
+    column = np.array([[60e3, 90e3, 120e3, 240e3]], np.float32)
+    driver = types.SimpleNamespace(
+        fields=dict.fromkeys(("pblh", "kpbl", "xland", "br"), plane), sase_active=False, bldt_seconds=300.0,
+        state=types.SimpleNamespace(sina=plane, cosa=plane), gf_dx_column=column, column_dx_differs=True,
+        scheme_column_dx=False, drag_keeps_one_spacing=keeps_one)
+    driver.cell_spacing = lambda cfg: PhysicsDriver.cell_spacing(driver, cfg)
+    cfg = _cfg(physics_cell_dx=None)
+    drag = types.SimpleNamespace(gwd_opt=1, apply_gwd=lambda *args, **words: seen.update(words))
+    PhysicsDriver._apply_gwd(driver, drag, cfg, {"du": plane, "dv": plane}, {})
+    assert driver.cell_spacing(cfg) == cfg.dx
+    np.testing.assert_array_equal(seen["dx"], cfg.dx if keeps_one else column)

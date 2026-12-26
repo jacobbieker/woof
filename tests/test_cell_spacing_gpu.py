@@ -79,13 +79,13 @@ def test_the_driver_hands_the_hosts_plane_to_the_drag():
     seen = {}
     drag = SimpleNamespace(gwd_opt=3, apply_gwd=lambda *a, **k: seen.update(k))
     driver = SimpleNamespace(fields=f, sase_active=False, state=SimpleNamespace(sina=None, cosa=None), bldt_seconds=18.0,
-                             gf_dx_column=plane)
+                             gf_dx_column=plane, column_dx_differs=True)
     driver.cell_spacing = lambda cfg: PhysicsDriver.cell_spacing(driver, cfg)
-    cfg = SimpleNamespace(dx=3000.0, spp_pbl=0)
+    cfg = SimpleNamespace(dx=3000.0, spp_pbl=0, gwd_opt=3)
     rates = {k: cp.zeros((4, 1, 2), cp.float32) for k in ("du", "dv")}
     PhysicsDriver._apply_gwd(driver, drag, cfg, rates, {})
     assert seen["dx"] is plane
-    del driver.gf_dx_column
+    del driver.gf_dx_column, driver.column_dx_differs
     PhysicsDriver._apply_gwd(driver, drag, cfg, rates, {})
     assert seen["dx"] == 3000.0
 
