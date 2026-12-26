@@ -19,10 +19,10 @@ from woof.hex.mpasphys.forecast_v842 import split_physics_mode
 MESO_FQ = (('FQ2', 'pbl', 'bl_ysu'), ('FQ4', 'land_surface', 'sf_noah'), ('FQ6', 'radiation_lw', 'rrtmg_lw'),
            ('FQ8', 'land_surface', 'sf_noah'), ('FQ9', 'land_surface', 'sf_noah'))
 #: The WRF-route findings the MPAS v8.4.2 schemes carry (FQ1 does not: MPAS ships the older Grell-Freitas).
-FQ_IDS = ('FQ2', 'FQ3', 'FQ4', 'FQ5', 'FQ6', 'FQ7', 'FQ8', 'FQ9', 'FQ10', 'FQ11')
+FQ_IDS = ('FQ2', 'FQ3', 'FQ4', 'FQ5', 'FQ6', 'FQ7', 'FQ8', 'FQ9', 'FQ10', 'FQ11', 'FQ26')
 MESO_FQ_SKIP = ','.join(f for f, _, _ in MESO_FQ)
-#: The convection_permitting suite's: MYNN surface layer (FQ3, FQ10), Thompson (FQ5), Noah and RRTMG longwave.
-PERMIT_FQ_SKIP = 'FQ3,FQ4,FQ5,FQ6,FQ8,FQ9,FQ10'
+#: The convection_permitting suite's: MYNN surface layer (FQ3, FQ10), Thompson (FQ5, FQ26), Noah and RRTMG longwave.
+PERMIT_FQ_SKIP = 'FQ3,FQ4,FQ5,FQ6,FQ8,FQ9,FQ10,FQ26'
 
 
 def deck(suite='mesoscale_reference', mode=None, skip=None, **options):
@@ -385,10 +385,10 @@ def test_every_correction_names_its_breakage():
         'OB1', 'OB2', 'OB5', 'OB6', 'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'RP11', 'RP12', 'WB1', 'WB3', 'WB5',
         *FQ_IDS}
     assert {k for k, row in CORRECTIONS_V842.items() if 'hex_route' in row} == {
-        'RP10', 'WB4', 'WB5', 'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8', 'FQ30'}
+        'RP10', 'WB4', 'WB5', 'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8', 'FQ30', 'FQ18'}
     assert set(CORRECTIONS_V842) == {'OB1', 'OB2', 'OB5', 'OB6', 'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'RP10', 'RP11', 'RP12',
                                      'WB1', 'WB3', 'WB4', 'WB5',
-                                     'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8', *FQ_IDS, 'FQ30'}
+                                     'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8', *FQ_IDS, 'FQ30', 'FQ18'}
     assert all(row['breakage'] for row in CORRECTIONS_V842.values())
     assert Backend.NATIVE_CPU.value == 'native-cpu'
 

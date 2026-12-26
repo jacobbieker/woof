@@ -172,6 +172,13 @@ def _runtime(cfg, nz: int):
         raise ValueError(f"{micro_w30.ENV}=1 does not cover tempo_profile = \"gfs_v17\": that profile runs "
                          "NOAA's TEMPO and its own fused kernel; unset one of them")
     blob_path = os.environ.get("WOOF_TEMPO_BLOB", "").strip()
+    # tempo_hailaware = false (the WRF v4.8 door's mp_physics = 88 default): tempo_init without
+    # hail awareness, a runtime of its own; on, the key and the runtime are the published ones.
+    hail = bool(getattr(cfg, "tempo_hailaware", True))
+    nohail = () if hail else ("no-hailaware",)
+    if not hail and (blob_path or w30):
+        raise ValueError("tempo_hailaware = false runs TEMPO's own init on the pinned tables; "
+                         "WOOF_TEMPO_BLOB and WOOF_MICRO_W30 do not cover it")
     if gfs:
         # tempo_profile = "gfs_v17": tempo_init without hail awareness, then the GFS physical constants
         # (woof.core.tempo_profile; woof.core.tempo_runtime.with_gfs_host_constants).
@@ -202,16 +209,17 @@ def _runtime(cfg, nz: int):
         from woof.core import arwen_plus_tempo
         if arwen_plus_tempo.enabled(version, mixed) and not w30:
             dry, runtime_class = ("arwen-plus",), arwen_plus_tempo.ArwenPlusTempoRuntime
-    default_key = ("tables", str(tempo_table_root()), nz, version, mixed) + dry + w30
+    default_key = ("tables", str(tempo_table_root()), nz, version, mixed) + dry + w30 + nohail
     cached = _RUNTIME.get(default_key)
     if cached is not None:
         return cached
     root = ensure_tempo_tables()
-    key = ("tables", str(root), nz, version, mixed) + dry + w30
+    key = ("tables", str(root), nz, version, mixed) + dry + w30 + nohail
     if key not in _RUNTIME:
         with micro_w30.tempo_headers(version):
             _RUNTIME[key] = runtime_class(table_dir=root, nz_max=nz, max_work_bytes=work,
-                                          version=version, precision=precision)
+                                          version=version, precision=precision,
+                                          **({} if hail else {"hailaware": False}))
     return _RUNTIME[key]
 
 
@@ -311,6 +319,12 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False) -> Microphysics
             slot.fill(0)
             fields[key] = slot
         emission = None
+    aerosolaware = bool(getattr(cfg, "tempo_aerosolaware", True))
+    hailaware = bool(getattr(cfg, "tempo_hailaware", True))
+    if not aerosolaware:
+        # WRF v4.8 (module_microphysics_driver.F): without the tempo_aerosol package qnwfa is absent,
+        # so no surface emission is added, and the column reads neither nc, nwfa nor nifa.
+        emission = None
     ml = bool(cfg.tempo_ml_for_bl_nc) and not gfs
     pbl = getattr(getattr(state, "physics", None), "fields", {})
     # Sedimentation over a long step (woof.core.tempo_substep, experimental, opt-in): with
@@ -319,6 +333,7 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False) -> Microphysics
     from woof.core.tempo_substep import decfl as _decfl, sedi_semi_flag
     semi = sedi_semi_flag(float(dt), cfg)
     tcfg = TempoConfig(refl10cm=bool(refl_10cm_due), ml_for_bl_nc=ml,
+                      aerosolaware=aerosolaware, hailaware=hailaware,
                       surface_emission_before=bool(cfg.tempo_surface_emission_before),
                       hailhyperaware=bool(getattr(cfg, "tempo_hailhyperaware", True)),
                       rain_snow_limiter=getattr(cfg, "tempo_rain_snow_limiter", None),
@@ -413,15 +428,23 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False) -> Microphysics
     ice = sfc["ice_liquid_equiv_precip"]
     snow = sfc["snow_liquid_equiv_precip"]
     graupel = sfc["graupel_liquid_equiv_precip"]
-    total = rain + ice + snow + graupel
+    wrf48 = getattr(cfg, "tempo_version", "") == "v3.0.5"
+    if wrf48:
+        # The WRF v4.8 TEMPO driver (module_microphysics_driver.F): SNOWNCV = ice + snow,
+        # RAINNCV = rain + SNOWNCV + GRAUPELNCV in that order, SR = TEMPO's frozen fraction.
+        snowncv[...] = ice + snow
+        total = rain + snowncv + graupel
+    else:
+        total = rain + ice + snow + graupel
+        snowncv[...] = snow + ice
     rainncv[...] = total
-    snowncv[...] = snow + ice
     graupelncv[...] = graupel
     rainnc += rainncv
     snownc += snowncv
     graupelnc += graupelncv
-    if gfs:
-        # GFS v17: sr is TEMPO's frozen fraction of the last inner call (mp_tempo.F90:589).
+    if gfs or wrf48:
+        # GFS v17: sr is TEMPO's frozen fraction of the last inner call (mp_tempo.F90:589); the
+        # WRF v4.8 driver writes it as well.
         sr[...] = sfc["frozen_fraction"]
     else:
         sr[...] = (snow + ice + graupel) / (total + 1.0e-12)

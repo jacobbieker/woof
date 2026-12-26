@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13, FQ16-FQ23, FQ28, FQ29 and FQ31 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29 and FQ31 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -203,7 +203,8 @@ FQ18 WRF's AFWA precipitation type (afwa_ptype_opt = 1) writes its cloud-top
      that is not a saturated continuation, so a cold column with a dry layer
      under a saturated top can type as freezing rain where the evident
      reading gives snow.  The key keeps the evident intent, rh > 80 and not
-     already saturated (``afwa_ptype_cloud_top_intent``).
+     already saturated (``afwa_ptype_cloud_top_intent``); a column with no
+     level above 80% RH keeps WRF's literal cloud top.
 FQ19 WRF's RRTM longwave (ra_lw_physics = 1) under a scheme without F_QI
      (WSM3, Eta Ferrier) moves cloud below 273.15 K out of QC to radiate it
      as ice, then overwrites the ice column with QI3D whatever F_QI is
@@ -241,6 +242,16 @@ FQ23 WRF-Chem's add_biogenics (bio_emiss_opt = 1, GUNTHER1) adds RADM2's
      CRIMECH-only block (:351-353), whose guard ``p_ket >=
      param_first_scalar`` RADM2 also passes.  The key adds it once
      (``bioemi_ket_added_once``, woof.core.chem_bioemi).
+FQ26 Thompson (mp_physics = 8, 28, 38) lets snow and graupel collect cloud
+     water at every temperature (module_mp_thompson.F:2403-2439).  At or
+     above 0 C that water stays liquid, but WRF books it as snow and graupel
+     with no freezing heat (the warm temperature tendency, :3176-3180, has
+     no riming term) and then melts it with Lf cooling, so the melting layer
+     is cooled by Lf times the collected mass with nothing to balance it.
+     WRF's own adaptive-step branch (:2836-2844, dt > 120 s) moves that
+     water to rain; the key takes the branch at every dt, and the
+     hail-aware scheme's rime volume goes with the mass
+     (``thompson_warm_rime_to_rain``).
 FQ28 Noah-MP's dynamic VIC runoff (sf_surface_physics = 4, opt_run = 8,
      DYNAMIC_VIC) passes the unassigned YD to RR1 (module_sf_noahmplsm.F:8263
      and :8343, Noah-MP 848f54ad) on both branches where the inflow exceeds
@@ -680,6 +691,16 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("bio_emiss_opt", (1,)),),
     ),
     Correction(
+        finding="FQ26",
+        keys=("thompson_warm_rime_to_rain",),
+        summary=(
+            "Thompson's snow and graupel collecting cloud water at or above "
+            "0 C send it to rain, as WRF's dt > 120 s branch does, instead "
+            "of frozen mass that then melts with Lf cooling it never "
+            "released"),
+        carriers=(("mp_physics", (8, 28, 38)),),
+    ),
+    Correction(
         finding="FQ28",
         keys=("noahmp_dvic_defined_start",),
         summary=(
@@ -846,6 +867,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
     # FQ23: the simple Guenther biogenics (bio_emiss_opt = 1, RADM2 sets).
     "bioemi_ket_added_once": ("bio_emiss_opt", (1,)),
+    # FQ26: the Thompson schemes FQ5 corrects (classic, aerosol, hail).
+    "thompson_warm_rime_to_rain": ("mp_physics", (8, 28, 38)),
     # FQ28: Noah-MP's DYNAMIC_VIC (read under opt_run = 8, KEY_READ_WHEN).
     "noahmp_dvic_defined_start": ("sf_surface_physics", (4,)),
     # FQ29: Noah-MP's RR2, likewise.

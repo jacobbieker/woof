@@ -1182,8 +1182,8 @@ dicts).
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
   `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
   `bioemi_ket_added_once`, `noahmp_dvic_defined_start`,
-  `noahmp_dvic_capacity_base_floor` and `noahmp_dvic_i0_moisture_floor`
-  (WRF route);
+  `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor` and
+  `thompson_warm_rime_to_rain` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1330,9 +1330,13 @@ dicts).
   re-taken at every level that is not a saturated continuation, so a
   cold column with a dry layer under a saturated top types as freezing
   rain. The option keeps the evident intent, rh > 80 and not already
-  saturated (snow for that column); off (exact mode) it is WRF's
-  reading word for word (finding FQ18). The hex AFWA diagnostics stay on
-  WRF's reading.
+  saturated (snow for that column); a cold precipitating column with no
+  level above 80% RH has no such top and keeps WRF's literal one (before,
+  its precipitation-type accumulators turned NaN for the rest of the run);
+  off (exact mode) it is WRF's reading word for word (finding FQ18). The hex AFWA diagnostics on the
+  MPAS v8.4.2 suite route apply the same correction under the run's
+  `config_physics_mode` (`--physics-mode`): on in correct mode unless
+  `--physics-correct-skip FQ18` names it, WRF's reading in exact mode.
 - `rrtm_lw_cold_cloud_ice` (`ra_lw_physics = 1`, WRF route). Under a
   scheme without cloud ice (WSM3, Eta Ferrier) WRF's RRTM longwave moves
   cloud below 273.15 K out of the liquid column to radiate it as ice,
@@ -1360,6 +1364,20 @@ dicts).
   and again in its CRIMECH-only block, whose guard RADM2 passes too. The
   option adds it once; off (exact mode) it is WRF's double add, word for
   word (finding FQ23). No other species changes.
+- `thompson_warm_rime_to_rain` (Thompson, `mp_physics = 8`, `28` or `38`,
+  WRF route). WRF lets snow and graupel collect cloud water at every
+  temperature (`module_mp_thompson.F:2403-2439`). At or above 0 C that water
+  stays liquid, but WRF books it as snow and graupel with no freezing heat
+  (the warm temperature tendency, `:3176-3180`, has no riming term) and
+  then melts it with Lf cooling, so the melting layer is cooled by Lf times
+  the collected mass with nothing to balance it. WRF's own branch for
+  `dt > 120 s` (`:2836-2844`) sends that water to rain. The option takes
+  that branch at every `dt`, and the hail-aware scheme's rime volume goes
+  with the mass. The melt boost from the collected water's warmth
+  (`:2787`) stays. Off (exact mode) it is WRF's, word for word (finding
+  FQ26). RCON (`mp_physics = 29`) carries the same branch and is not
+  corrected. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
+  `mp_thompson_aerosols`) takes the same correction under the same id.
 - `noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
   `noahmp_dvic_i0_moisture_floor` (Noah-MP's dynamic VIC surface runoff,
   `sf_surface_physics = 4` with `opt_run = 8`, WRF route; findings FQ28,
@@ -1542,8 +1560,33 @@ where the port says so:
   path, checks its sources byte for byte against a WRF 4.8.1 tree. WRF
   itself compiles TEMPO in single precision, so a wrf.exe run is not word-exact
   against this binary64 column. `tempo_precision = "mixed"` is refused with v3.0.5.
-  This is the TEMPO generation the WRF door's `mp_physics = 88` will map to;
-  that mapping, with `tempo_aerosolaware` and `tempo_hailaware`, is a later change;
+  The WRF namelist door maps WRF 4.8's `mp_physics = 88` to it: woof's TEMPO
+  (id 900) at `tempo_version = "v3.0.5"`, with WRF's `tempo_aerosolaware` and
+  `tempo_hailaware` (RunConfig keys of the same names; WRF's default is 0 for
+  both, woof's own TEMPO keeps both on) and WRF's driver order (surface
+  emission before the call, `SR` = TEMPO's frozen fraction; any run at
+  `tempo_version = "v3.0.5"` now writes SR and RAINNCV that way). A wrfinput that
+  real.exe wrote for 88 restores through the WRF-input door, without the
+  number and aerosol fields of the packages that are off; its zero
+  `QVGRAUPEL` is accepted and the graupel volume is formed on the first call.
+  With a switch off, the column is TEMPO's documented non-aware column, word for
+  word with TEMPO 881614f's Fortran on the 127 oracle columns
+  (`TEMPO_ORACLE_AWARE=off`). WRF 4.8.1 itself runs those configurations
+  through undefined behaviour: its microphysics driver passes `nc`, `nwfa`,
+  `nifa`, `ng` and `qb` to TEMPO whether or not their packages exist, so the
+  absent ones alias the unused scalar slot 1 and TEMPO treats them as present
+  (prognostic cloud number from that slot), and with the aerosol package off
+  the surface emission reads the 1x1 `qnwfa2d` dummy at every point. Exact
+  mode therefore refuses `mp_physics = 88` with either switch off, by name;
+  correct mode runs it. On a 9 km 101x81x50 case (1 h, `tools/wrf481_tempo88`)
+  the first three steps agree with wrf.exe to rounding (after one step T differs
+  by at most 1.6e-7 of its range), but wrf.exe forms rain from about 0.01 g/kg
+  of cloud within four steps through that slot's near-zero cloud number while
+  the documented column forms none in the hour (wrf.exe 11.9 mm summed RAINNC,
+  0.17 mm at most). Separately, WRF compiles TEMPO in single precision and
+  woof runs it in binary64: on the 127 oracle columns with both switches off
+  the two builds differ in surface rain by 0.2 to 1.4 % and in temperature by
+  up to 0.9 % of a level's value;
 - RRTMG-K (`ra_lw_physics = ra_sw_physics = 14`, only as the pair), held
   bit for bit to compiled WRF 4.7.1 on oracle columns. It reuses the
   legacy RRTMG kernels and ports only K's differences. `aer_opt`,
@@ -2151,8 +2194,9 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   non-WRF opt-in `config_afwa_icing_thompson_aerosols`, which runs WRF's
   droplet-number icing on `mp_thompson_aerosols`' `nc` and is marked
   non-WRF in the receipt; turbulence with a WOOF mesh deformation), CLWRF, and
-  RASM and surface-energy reductions. `afwa_ptype` keeps its intended
-  logic rather than WRF's literal operator precedence; the module
+  RASM and surface-energy reductions. `afwa_ptype` takes the cloud top
+  on its evident intent in correct mode (correction FQ18, skippable) and
+  on WRF's literal operator precedence in exact mode; the module
   documents the difference;
 - severe weather on the MPAS v8.4.2 suite route (R2): lightning
   (`lightning_option = 1, 2, 3, 11`, flash counts, rates and LPI; PR92 on
@@ -3478,8 +3522,46 @@ FQ1 (Grell-Freitas) is not in MPAS's older GF (its deep rain already nets
 the downdraft evaporation), and FQ12, FQ13, FQ17, FQ20 and FQ22 are WRF
 dynamics or nesting findings with no MPAS-suite counterpart. FQ16 (Deng's
 w factor) already follows `config_physics_mode` on hex. FQ18 (the AFWA
-precipitation-type cloud top) is in the hex AFWA diagnostics, which stay
-on WRF's reading: they are not a physics slot and take no correction yet.
+precipitation-type cloud top) is in the hex AFWA diagnostics, which are
+not a physics slot: the driver hands them the run's physics mode and
+skip list, so correct mode types the cloud top on the evident intent (the
+WRF route's `afwa_ptype_cloud_top_intent`, the same kernel switch) and
+exact mode keeps WRF's reading word for word. The receipt's
+`afwa_diagnostics` block names `correct_mode: ["FQ18"]` when it is
+applied; exact-mode receipts are unchanged.
+
+### The same findings on the RRFS fork route
+
+The RRFS fork (pins 1d6e370e and 44c0849) carries MPAS v8.4.2's own text for
+YSU and the MYNN surface layer (`physics_mmm` is MMM-physics a4baf7f3, the
+v8.4.2 tag) and for Noah, Thompson and RRTMG longwave (`physics_wrf`, byte
+for byte), and its slots run the shared v8.4.2 ports. Correct mode (the
+default) applies the findings those texts carry, under the same ids, as rows
+of the fork's correction table (`woof.hex.mpasphys.rrfs.fork_corrections`,
+skip with `--physics-correct-skip`); exact mode applies none and stays word
+for word the fork's.
+
+| Fork row | Slot / scheme | Findings |
+|---|---|---|
+| 1d6e370e | `bl_ysu` | FQ2 |
+| 1d6e370e, 44c0849 | `sf_mynn` | FQ3, FQ10 |
+| 1d6e370e | `sf_noah` | FQ4, FQ8, FQ9 |
+| 1d6e370e | `mp_thompson` | FQ5, FQ26 |
+| 1d6e370e, 44c0849 | `rrtmg_lw` | FQ6 |
+
+RRTMG longwave runs in every RRFS suite, hrrrv5 included, so FQ6 changes the
+default RRFS results. Not applied: FQ7 (no aerosol-aware Thompson on the
+fork rows), FQ11 (no Kain-Fritsch), and the fork's own schemes, which are
+different texts: MYNN-SFC v6.0.0 (`sf_mynnsfclay`) already starts `psih2` at
+`zt/L` and has no Q2 cap; TEMPO and MYNN-EDMF carry their own rows.
+
+On x1.2562 (GFS 2026-12-20 00Z, dt 300 s, 1 h, CUDA) exact mode is 0
+differing words against main for rrfs_convection_permitting and
+rrfs_mesoscale_reference. Correct mode against main after 1 h (max / rms):
+convection_permitting T2 1.85 / 0.12 K, HFX 12 / 0.33 W m-2, PBLH 62 / 2.1 m,
+OLR 11 / 0.44 W m-2, skin T 3.4 K; mesoscale_reference T2 2.7 / 0.14 K, HFX
+13 / 0.60 W m-2, PBLH 218 / 8.3 m, OLR 22 / 2.1 W m-2. Metal applies the same
+findings, and its correct-minus-exact change matches CUDA's.
 
 ### Hex reads outside an allocation: refusals and zeroed scratch (W09)
 
@@ -3583,7 +3665,22 @@ runs WRF-Chem's subgrid convective transport of every species of the
 package (`grelldrvct`, with `conv_tr_wetscav` updraft wet scavenging), word
 for word against WRF v4.8.1, on the WRF route and the hex `wrf_chem` block
 (under Grell-Devenyi and Grell 3D, the schemes WRF runs it under, closed on
-convtrans_prep's averaged rain; `conv_tr_aqchem = 0` on RADM2SORG). Anthropogenic emissions (`emiss_opt = 3`)
+convtrans_prep's averaged rain; `conv_tr_aqchem = 0` on RADM2SORG). Opt-in
+`dust_opt = 4` runs the University of Cologne dust scheme (Shao; WRF v4.8.1
+`module_uoc_dust.F`, `module_qf03.F`, `module_soilpsd.F`, public domain) with
+`dust_schme` 1, 2 (WRF's default) or 3 (Shao 2001, 2004, 2011), word for word
+against a WRF v4.8.1 oracle on CUDA, Metal and the CPU backend, on the WRF
+route and the hex `wrf_chem` block. It needs no new data: the top-soil texture
+fractions are the run's own SOILCTOP (on hex, each cell's dominant soil
+category), the size distributions are the scheme's own coefficients, EROD is
+the `chem-dust` geography, and the air-dry soil moisture is the land scheme's
+DRYSMC as WRF hands it (Noah: SOILPARM.TBL STAS; RUC: STAS-RUC; Noah-MP: 0,
+since WRF never fills Noah's table under Noah-MP; others: the scheme's own
+table). UST_T, ROUGH_COR and SMOIS_COR are written, with WRF's carry of the
+previous cell's value where a cell assigns none. Two WRF behaviours kept as
+WRF has them: the soil moisture clipped to 1 is clipped for the scheme only
+(WRF also writes the clip into the land state), and the first cell's carried
+diagnostic, undefined in WRF, keeps its previous value. Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
 arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports
@@ -7642,15 +7739,21 @@ and `SWDOWNC`/`SWDDNIC` are MISSING unless `swint_opt = 2`.
 WRF 4.8.1's radiation driver fills `SWDDIR`, `SWDDIF` and `SWDDNI` for a
 shortwave scheme with no direct beam of its own from the empirical
 Ruiz-Arias et al. (2010) diffuse fraction
-(`module_radiation_driver.F:2882-2914`). The WRF route runs it for Dudhia
-(`ra_sw_physics = 1`) and GSFC (2) when something reads it:
-`swint_opt = 1` (its fit is anchored on `SWDDIR`), tslist
-`solar_diagnostics = 1`, and `[output] solar_sites`. BEP+BEM uses the same
-expression (`woof/core/ruiz_arias.py`). Graded against WRF 4.8.1's own
+(`module_radiation_driver.F:2882-2914`). The WRF route runs it on every
+radiation call for Dudhia (`ra_sw_physics = 1`) and GSFC (2), and history
+carries `SWDDIR`, `SWDDIF` and `SWDDNI` for both, as WRF writes them. It
+also feeds `swint_opt = 1` (its fit is anchored on `SWDDIR`), tslist
+`solar_diagnostics = 1`, and `[output] solar_sites`. Every other history
+field and every prognostic word is unchanged; restart and streamed output
+carry the three fields like RRTMG's. An urban run (`sf_urban_physics > 0`)
+keeps the urban coupler's own split, so BEP+BEM's words do not move; there
+the driver runs the split only for those consumers and history carries
+none of the three. CLWRF's `SUNSHINE` (`output_diagnostics = 1`) still
+reads a zero `SWDDNI` for Dudhia and GSFC unless one of those consumers is
+on. BEP+BEM uses the same expression (`woof/core/ruiz_arias.py`). Graded against WRF 4.8.1's own
 statements, cut unchanged and built with WRF's GNU flags
 (`tools/ruiz_arias_wrf481_oracle`): within a few float32 spacings of
-`SWDOWN`, the backend's `exp`/`pow`/`asin` against glibc's. Runs without
-those consumers, and their history, are unchanged. `swint_opt = 1` with
+`SWDOWN`, the backend's `exp`/`pow`/`asin` against glibc's. `swint_opt = 1` with
 CAM, GFDL and the other non-RRTMG schemes stays refused.
 
 ### Station-file checks

@@ -1790,10 +1790,13 @@ def cumulus_state_layout(cfg):
 
 
 def solar_split_history_expected(cfg):
-    """Schemes with a native surface split, or the model's SW interpolation."""
+    """Schemes with a native surface split, the model's SW interpolation, or
+    the driver's Ruiz-Arias split for Dudhia/GSFC (as WRF 4.8.1 writes it)."""
     from woof.config import radiation_scheme_ids
+    from woof.core.ruiz_arias import split_history_default
     shortwave = radiation_scheme_ids(cfg)[1]
-    return bool(shortwave and (shortwave in (4, 5) or cfg.swint_opt == 1))
+    return bool(shortwave and (shortwave in (4, 5) or cfg.swint_opt == 1
+                               or split_history_default(cfg)))
 def registered_ice_mass_for_radiation(state):
     """WRF module_radiation_driver.F:1284-1304, in package order.
 

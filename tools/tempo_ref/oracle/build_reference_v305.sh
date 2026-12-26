@@ -10,6 +10,10 @@
 # byte-identical to that WRF tree's TEMPO.  Then as build_reference.sh: tempo_init
 # on the pinned tables, the init dump (tempo_blob.bin), the column set
 # (make_columns.py) and ref_out.bin.
+# TEMPO_ORACLE_AWARE=off builds WRF v4.8's default configuration instead
+# (mp_physics = 88, tempo_aerosolaware = tempo_hailaware = 0): tempo_init
+# with both flags off and tempo_run without nc, nwfa, nifa, ng and qb, as
+# module_microphysics_driver.F passes them when their packages are absent.
 set -euo pipefail
 WORK=${1:?usage: build_reference_v305.sh WORK_DIR TABLE_DIR [WRF_TEMPO_SRC]}
 TABLES=${2:?usage: build_reference_v305.sh WORK_DIR TABLE_DIR [WRF_TEMPO_SRC]}
@@ -40,7 +44,15 @@ for f in machine module_mp_tempo_cfgs module_mp_tempo_params module_mp_tempo_ml 
   gfortran $FCFLAGS -J build TEMPO/src/$f.F90 -o build/$f.o
 done
 gfortran $FCFLAGS -J build -I build "$HERE/../tempo_ref_driver.F90" -o build/tempo_ref_driver.o
-gfortran $FCFLAGS -J build -I build "$HERE/tempo_oracle_driver.F90" -o build/tempo_oracle_driver.o
+DRIVER="$HERE/tempo_oracle_driver.F90"
+if [ "${TEMPO_ORACLE_AWARE:-on}" = off ]; then
+  sed -e 's/call tempo_init(tempo_cfgs=cfgs)/call tempo_init(aerosolaware_flag=.false., hailaware_flag=.false., tempo_cfgs=cfgs)/' \
+      -e '/nc=nc, nwfa=nwfa, nifa=nifa, ng=ng, qb=qb, &/d' "$HERE/tempo_oracle_driver.F90" > build/tempo_oracle_driver_off.F90
+  grep -q "aerosolaware_flag=.false." build/tempo_oracle_driver_off.F90
+  ! grep -q "nc=nc, nwfa" build/tempo_oracle_driver_off.F90
+  DRIVER=build/tempo_oracle_driver_off.F90
+fi
+gfortran $FCFLAGS -J build -I build "$DRIVER" -o build/tempo_oracle_driver.o
 LIBOBJ=$(ls build/*.o | grep -v -e tempo_ref_driver.o -e tempo_oracle_driver.o)
 gfortran -o build/tempo_ref_driver build/tempo_ref_driver.o $LIBOBJ
 gfortran -o build/tempo_oracle_driver build/tempo_oracle_driver.o $LIBOBJ

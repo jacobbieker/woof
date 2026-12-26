@@ -23,10 +23,12 @@ three stay zero.  SWDDIR then feeds ``swint_opt = 1``'s fit
 WRF-Solar time series and the solar-site window.
 
 This is the one place woof evaluates the split on the WRF route's fields:
-BEP+BEM (``UrbanCoupler.split_shortwave``) and the physics driver's opt-in
-consumers (``swint_opt = 1``, tslist ``solar_diagnostics = 1`` and
-``[output] solar_sites`` with a scheme in :data:`RUIZ_ARIAS_SW_SCHEMES`)
-call :func:`ruiz_arias_split`.  It is float32 elementwise CuPy, so the
+BEP+BEM (``UrbanCoupler.split_shortwave``) and the physics driver
+call :func:`ruiz_arias_split`.  The driver runs it on every radiation call
+of a scheme in :data:`RUIZ_ARIAS_SW_SCHEMES` and publishes SWDDIR, SWDDIF
+and SWDDNI in history (:func:`split_history_default`); on an urban run it
+runs only for an opt-in consumer (``swint_opt = 1``, tslist
+``solar_diagnostics = 1``, ``[output] solar_sites``).  It is float32 elementwise CuPy, so the
 CUDA, Metal (the CuPy facade) and host roads evaluate the same expression.
 """
 from __future__ import annotations
@@ -37,6 +39,22 @@ from __future__ import annotations
 #: set too, but its adapter returns the interval-mean CZMEAN, not the
 #: driver's call-time cosine the split reads, so it is not admitted here.
 RUIZ_ARIAS_SW_SCHEMES = (1, 2)
+
+
+def split_history_default(cfg) -> bool:
+    """Whether the split runs on every radiation call and its SWDDIR,
+    SWDDIF and SWDDNI are published in history, as WRF 4.8.1 writes them.
+
+    True for a shortwave scheme in :data:`RUIZ_ARIAS_SW_SCHEMES` without an
+    urban canopy model.  An urban run (``sf_urban_physics > 0``) keeps the
+    urban coupler's own split (``UrbanCoupler.split_shortwave``, on the
+    coupler's solar geometry), so BEP+BEM's words do not move; there the
+    driver's split runs only for an opt-in consumer and history carries
+    none of the three, as before.
+    """
+    from woof.config import radiation_scheme_ids
+    return (radiation_scheme_ids(cfg)[1] in RUIZ_ARIAS_SW_SCHEMES
+            and int(getattr(cfg, "sf_urban_physics", 0) or 0) == 0)
 
 
 def ruiz_arias_split(swdown, coszen, ht, *, solcon: float, swddir, swddif,
@@ -73,4 +91,4 @@ def ruiz_arias_split(swdown, coszen, ht, *, solcon: float, swddir, swddif,
                                f4(0.0))
 
 
-__all__ = ["RUIZ_ARIAS_SW_SCHEMES", "ruiz_arias_split"]
+__all__ = ["RUIZ_ARIAS_SW_SCHEMES", "ruiz_arias_split", "split_history_default"]
