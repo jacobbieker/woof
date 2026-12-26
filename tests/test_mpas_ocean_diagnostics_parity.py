@@ -22,7 +22,7 @@ THE BREAKAGES THESE PREVENT
 4. A port that "fixes" v8.4.2: the transport and GM-bolus vertical
    velocities start from the words below the column, the surface velocity
    copy runs over the cell count, KPP weighs by FRACTION, the sentinels are
-   the single-precision -1e34, and layerThicknessEdge reads a boundary edge's
+   -1e34 at the default real, and layerThicknessEdge reads a boundary edge's
    missing cell before its sentinel is written.
 5. A gate that cannot fail. Mutating one evaluation order must produce
    mismatches.
@@ -64,7 +64,8 @@ def test_fixture_covers_the_branches(precision):
         assert {c[key] for c in configs} == {True, False}, key
     assert {c["config_land_ice_flux_mode"] for c in configs} == {"off", "pressure_only"}
     assert any(c["config_apvm_scale_factor"] > 0 for c in configs)
-    sentinel = np.float32(-1e34).astype(oo.PRECISIONS[precision])
+    real = oo.PRECISIONS[precision]  # MPAS's double build promotes the default-real literals
+    sentinel = real(-1e34)
     kpp_inside = kpp_below = 0
     for name, out in fixture.items():
         case = cases[name]
@@ -73,7 +74,7 @@ def test_fixture_covers_the_branches(precision):
         pools = case["pools"]
         assert all(np.isfinite(v).all() for k, v in out.items()
                    if k.startswith("diagnostics/") and "normalized" not in k)
-        # the sentinels: the single-precision -1e34, widened
+        # the sentinels
         assert (out["state/layerThickness"][nc] == sentinel).all()
         assert (out["state/normalVelocity"][ne] == sentinel).all()
         # a boundary edge's thickness reads its missing cell before the sentinel is written
@@ -90,8 +91,8 @@ def test_fixture_covers_the_branches(precision):
         assert (out["diagnostics/vertTransportVelocityTop"][rows, mlc[:cells2]] == prior[rows, mlc[:cells2]]).all()
         if case["config"]["config_use_cvmix_kpp"]:
             depth = out["diagnostics/indexSurfaceLayerDepth"][: int(pools["mesh"]["nCellsArray"][0])]
-            kpp_inside += int((depth != np.float32(-9.e30)).sum())
-            kpp_below += int((depth == np.float32(-9.e30)).sum())
+            kpp_inside += int((depth != real(-9.e30)).sum())
+            kpp_below += int((depth == real(-9.e30)).sum())
         elif case["config"]["config_apvm_scale_factor"] == 0:
             # the surface velocity copy runs over nCellsArray(4) edges, not nEdges
             nvsl = out["diagnostics/normalVelocitySurfaceLayer"]
@@ -101,6 +102,29 @@ def test_fixture_covers_the_branches(precision):
             frac = pools["forcing"]["landIceFraction"][:nc]
             assert (out["forcing/landIceMask"][:nc] == (frac >= 0.5)).all()
     assert kpp_inside > 0 and kpp_below > 0
+
+
+@requires_gpu
+@pytest.mark.parametrize("case_name", ["zmid_linear", "montgomery_jm_rk4_kpp_deep"])
+def test_the_unpromoted_build_writes_the_binary32_fills(case_name):
+    """``build:default_real_8`` off (the routines compiled without MPAS's promotion): the fills are the binary32
+    literals widened and every other word is the promoted build's (the normalised
+    vorticities, which divide by a fill, are not compared)."""
+    from woof.hex.mpas_ocean.vmix_v842 import DEFAULT_REAL_8
+    case = next(c for c in oo.cases("r8") if c["name"] == case_name)
+    got = oo.run_gpu(dict(case, config={**case["config"], DEFAULT_REAL_8: False}))
+    fills = 0
+    for name, want in oo.load_fixture("r8")[case_name].items():
+        if "normalized" in name:
+            continue
+        want = want.copy()
+        # layerThicknessEdge's fill is an RKIND literal, so no build changes it
+        for fill in () if name == "diagnostics/layerThicknessEdge" else (-1e34, -9.e30):
+            at = want == fill
+            fills += int(at.sum())
+            want[at] = np.float32(fill)
+        assert oo.word_mismatches(got[name], want) == 0, name
+    assert fills
 
 
 def test_unported_options_are_refused_by_name():
@@ -135,9 +159,11 @@ def test_gpu_matches_the_v842_oracle_word_for_word(precision):
      "jts_jm_apvm_kpp_land_ice", "diagnostics/tracersSurfaceLayerValue", BOTH),
     ("M(M(diag_fraction(rSurfaceLayer), u[kp - 1]), h[kp - 1])", "M(M(S(rSurfaceLayer, (rk)whole), u[kp - 1]), h[kp - 1])",
      "jts_jm_apvm_kpp_land_ice", "diagnostics/normalVelocitySurfaceLayer", BOTH),
-    # the sentinel as an RKIND literal: RKIND 8 widens the binary32 -1e34
-    ("#define SENTINEL_DEFAULT ((rk)-1e34f)", "#define SENTINEL_DEFAULT C(-1e34)", "zmid_linear",
+    # the sentinels as binary32 literals widened, without the double build's promotion
+    ("#define SENTINEL_DEFAULT C(-1e34)", "#define SENTINEL_DEFAULT ((rk)-1e34f)", "zmid_linear",
      "state/layerThickness", ("r8",)),
+    ("#define NO_SURFACE_LAYER C(-9.e30)", "#define NO_SURFACE_LAYER ((rk)-9.e30f)", "montgomery_jm_rk4_kpp_deep",
+     "diagnostics/indexSurfaceLayerDepth", ("r8",)),
     # the vertex kinetic energy's square regrouped
     ("ke = A(ke, M(r_tmp, M(u, u)));", "ke = A(ke, M(M(r_tmp, u), u));", "montgomery_jm_rk4_kpp_deep",
      "diagnostics/kineticEnergyCell", BOTH),

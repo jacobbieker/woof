@@ -312,7 +312,7 @@ def run_gpu(case: dict) -> dict[str, np.ndarray]:
 
     dev = _stream.on_device(FIELDS, case)
     dg.diagnostic_solve(dt=case["dt"], mesh=dev["mesh"], state=dev["state"], tracers=dev["tracers"],
-                        diagnostics=dev["diagnostics"], forcing=dev["forcing"], configs=case["config"])
+                        diagnostics=dev["diagnostics"], forcing=dev["forcing"], configs=_stream.run_configs(case))
     return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name in ARRAYS
             if dev[pool][name] is not None}
 

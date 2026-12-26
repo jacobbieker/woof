@@ -158,7 +158,8 @@ def test_the_debug_tracers_are_mixed_on_their_own_surface_flux():
     flux = dict(dev["tracersSurfaceFlux"])
     flux["debugTracersSurfaceFlux"] = flux["debugTracersSurfaceFlux"] * 2.0
     vm.vmix_implicit(dt=case["dt"], mesh=dev["mesh"], state=dev["state"], tracers=dev["tracers"],
-                     diagnostics=dev["diagnostics"], configs=case["config"], tracers_surface_flux=flux)
+                     diagnostics=dev["diagnostics"], configs=oo._stream.run_configs(case),
+                     tracers_surface_flux=flux)
     ref = oo.load_fixture("r8")["tanh_nonlocal_implicit_debug"]
     import cupy as cp
     assert oo.word_mismatches(cp.asnumpy(dev["tracers"]["debugTracers"]), ref[DEBUG]) > 0

@@ -39,3 +39,8 @@ word-identically.
 
 `tests/test_mpas_ocean_vmix_tanh_parity.py` runs
 `woof.hex.mpas_ocean.vmix_v842`, and every word must be bit-identical.
+
+RKIND 8 was rebuilt on 2026-12-23 (pb) with `-fdefault-real-8 -fdefault-double-8`, `FFLAGS_PROMOTION` of the MPAS
+Makefile's `PRECISION=double`; the first build left them out. The fills `-1e34` and `-9.e30` are default-real literals,
+so they were binary32 words widened. 5,929 of 107,240 words changed: 4,587 fills, 1,342 sums over a fill, 0 words of the
+normalised vorticities, which divide by a fill thickness, and no other. RKIND 4 is unchanged.

@@ -109,7 +109,7 @@ def load_fixture(precision: str) -> dict[str, dict[str, np.ndarray]]:
 def exact_configs(case: dict) -> dict:
     """The case's configs with exact mode as the fallback (the oracle is v8.4.2's words);
     a mode or correction key the case sets itself wins. Not part of the input bytes."""
-    return {"config_physics_mode": "exact", **case["config"]}
+    return {"config_physics_mode": "exact", **_stream.run_configs(case)}
 
 
 def run_gpu(case: dict) -> dict[str, np.ndarray]:

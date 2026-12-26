@@ -233,7 +233,7 @@ def run_gpu(case: dict, *, mutate=None) -> dict[str, np.ndarray]:
     given = {(pool, name): dev[pool][name] for pool, name, kind, _ in fields
              if kind in (REAL, _stream.INT) and dev[pool][name] is not None}
     h = case["hybrid"]
-    ocean = HybridOcean(pools=dev, configs=case["config"], x2o_fields=X2O_FIELDS, o2x_fields=O2X_FIELDS,
+    ocean = HybridOcean(pools=dev, configs=_stream.run_configs(case), x2o_fields=X2O_FIELDS, o2x_fields=O2X_FIELDS,
                         ocn_cpl_dt=h["ocn_cpl_dt"], constants=h["constants"])
     if mutate is not None:
         mutate(ocean)

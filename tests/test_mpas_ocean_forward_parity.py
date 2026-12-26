@@ -112,14 +112,14 @@ def test_a_restart_continues_the_run_bitwise(tmp_path, precision):
     from woof.verify import mpas_ocean_stream as stream
     case = next(c for c in oo.cases(precision) if c["config"]["oracle_n_steps"] >= 3)
     n = int(case["config"]["oracle_n_steps"])
-    dev = stream.on_device(oo.FIELDS, case)
-    clock = fw.cold_start(pools=dev, configs=case["config"])
-    fw.advance(pools=dev, configs=case["config"], clock=clock, n_steps=1)
+    dev, configs = stream.on_device(oo.FIELDS, case), stream.run_configs(case)
+    clock = fw.cold_start(pools=dev, configs=configs)
+    fw.advance(pools=dev, configs=configs, clock=clock, n_steps=1)
     fw.write_restart(tmp_path / "restart.npz", pools=dev, clock=clock)
-    pools, clock = fw.read_restart(tmp_path / "restart.npz", like=dev, configs=case["config"])
+    pools, clock = fw.read_restart(tmp_path / "restart.npz", like=dev, configs=configs)
     del dev
     assert clock.now - clock.start == clock.step and pools["diagnostics"]["xtime"] == clock.time_stamp
-    fw.advance(pools=pools, configs=case["config"], clock=clock, n_steps=n - 1)
+    fw.advance(pools=pools, configs=configs, clock=clock, n_steps=n - 1)
     want = oo.load_fixture(precision)[case["name"]]
     two_level = {(p, name) for p, names in fw.TWO_LEVEL.items() for name in names}
     bad = {}

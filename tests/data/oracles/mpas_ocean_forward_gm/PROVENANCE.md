@@ -34,3 +34,9 @@ GM's `huge` scratch fill on the outermost computed halo edges), with
 
 `tests/test_mpas_ocean_forward_gm_parity.py` and `woof hex ocean verify` run
 `woof.hex.mpas_ocean.forward_v842`, and every word must be bit-identical.
+
+RKIND 8 was rebuilt on 2026-12-23 (pb) with `-fdefault-real-8 -fdefault-double-8`, `FFLAGS_PROMOTION` of the MPAS
+Makefile's `PRECISION=double`; the first build left them out. The fills `-1e34` and `-9.e30` are default-real literals,
+so they were binary32 words widened. 3,655 of 178,827 words changed: 1,192 fills, 911 sums over a fill, 1,552 words of the
+normalised vorticities, which divide by a fill thickness, and no other. 278 of the sums
+(`activeTracerVertMixTendency`) went from about 1e24, two unequal fills subtracted, to 0. RKIND 4 is unchanged.
