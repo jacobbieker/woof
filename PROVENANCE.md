@@ -1842,6 +1842,16 @@ PNG it writes carries an `experimental` stamp.
     3.6 as for mm/h.
   - CREST-C3: a linear channel cell's depth includes the overland water that arrived this step, where EF5 reads
     it after zeroing it.
+  - CREST-C4: the kinematic cell equation is solved to convergence (float64 Newton with bisection on
+    `[0, rhs / (dt/dx)]`, stopping when the step or the bracket is below 2^-40 of its upper end). EF5's `KWRoute::RouteInt` stops at
+    `fabs(resError) < 0.01` (m of depth on a hillslope cell, m2 of area on a channel cell) or after 10 iterations
+    and clamps a Newton step below 0 to 0, where the residual is the right-hand side. So a step that brings less
+    than 0.01 of water to a cell (4 mm in 5 minutes is 50 mm/h) either ends at q = 0, when Newton overshoots
+    below 0, and the water is lost, or keeps the linearised first estimate, when that already passes the test,
+    and passes the water straight through with no storage. Other solves can be off by up to 0.01. On a synthetic
+    12-cell chain over 200 five-minute steps: at 5 and 50 mm/h EF5 routes and stores none of the runoff; at
+    0.5 mm/h it passes it straight through and its routed plus stored volume is 9 % (hillslope) to 58 % (channel)
+    above the inflow. Correct mode keeps the volume to 2e-7 (the test bound is 1e-5).
 - Kept as EF5 does it, in both modes: a routing fraction keeps its previous value when a walk crosses no time
   (EF5 leaves it unwritten). A basin larger than its flow accumulation is refused, where EF5 writes past its node
   vector.
@@ -1867,3 +1877,55 @@ PNG it writes carries an `experimental` stamp.
   `docs/public/FORK.md`. Exact mode has none and refuses the inputs C1 and
   C3 exist for.
 
+## HAND and HAND inundation (woof.hex.flood.hand, opt-in, 2026-12-25)
+
+- Upstream: HyDROSLab/EF5 at d71621b948c9e13c4d74c4cd69e11bdf6c09c50a, public domain (the Unlicense,
+  `woof/hex/flood/EF5-NOTICE.txt`): `SimpleInundation` (HAND from the D8 flow path, depth by power law).
+  NOAA-OWP/inundation-mapping at afce9e4e44ec800767c308cf331f5d25662dbe35, Apache-2.0
+  (`woof/hex/flood/OWP-INUNDATION-LICENSE.txt`): the numeric core of `tools/inundation.py`
+  (`__subset_hydroTable_to_forecast`'s `np.interp` stage and `_fast_inundate`'s depth rule). Ported as
+  `woof/hex/flood/hand.py` and `hand.cu`. TauDEM was not read or used.
+- Oracles: `tools/flood_oracle/hand/build_hand.sh` compiles the pinned EF5 sources unmodified with
+  `hand_harness.cpp` (CarveBasin, KWRoute's channel flag, SimpleInundation), and copies FIM's two functions verbatim
+  out of the pinned file (sha256 checked) into the build directory, where they run under `python -I`. Built on
+  x86-64: AMD Ryzen 9 5950X, g++ (GCC) 16.2.1, glibc 2.44, -O0 with no -march (an -O2 build gives byte-identical
+  dumps), Python 3.14.11, numpy 2.5.5, pandas 3.1.1. Fixtures, digests and the libm report are in
+  `tests/fixtures/flood/hand/`. All grids, parameters, rating curves and discharges are synthetic.
+- libm: SimpleInundation's one call is `powf` (gimple dump); the kernel uses `gfk_pow_fma`, the transcription of
+  the MIT-licensed Arm optimized-routines code glibc runs on an FMA CPU. No LGPL or NVIDIA-derived code.
+  `np.interp` is evaluated as numpy's x86-64 build does it, with two roundings; numpy's arm64 build fuses that step
+  into an FMA, so its words can differ in the last place.
+- NaN words follow x86-64 SSE (an operand's NaN is passed on, quieted; an invalid operation gives 0xffc00000),
+  so a NaN depth or stage has the oracle's bits on every device.
+- Exact mode is the upstream words, 0 ULP: HAND, the drainage node, six EF5 depth fields per grid, and every FIM
+  stage and depth for five forecasts per grid, on three grids, on the host build and on the device. The drainage
+  walk is integer pointer jumping. There are no atomics.
+- Corrections (correct mode, the default):
+  - HAND-C1: a node whose flow path reaches a non-channel outlet has no drainage (index -1, HAND NaN, depth 0),
+    where EF5 measures it from the outlet.
+  - HAND-C2: a negative channel discharge counts as none in the power law, where EF5's powf gives NaN.
+  - HAND-C3: a NaN discharge gives no stage on a one-point rating curve, where `np.interp` returns the point's
+    stage.
+- Not ported: EF5's `VCInundation` (a volume-filling method, not HAND), EF5's distributed parameter grids,
+  FIM's int16 millimetre rasters, raster I/O, HUC windows and mosaicking.
+
+## Local-inertial 2-D floodplain routing (opt-in, 2026-12-25)
+
+- **Source**: none. This is woof's own code, written from the published
+  equations: Bates, Horritt and Fewtrell (2010), J. Hydrol. 387, 33-45,
+  eqs. (3) (continuity, p. 34), (11) (momentum, p. 35) and (14) (the
+  adaptive step, p. 36); de Almeida, Bates, Freer and Souvignet (2012), WRR
+  48, W05528 (the q-centred theta weighting); Hunter et al. (2005), Adv.
+  Water Resour. 28, 975-991 (background on adaptive steps only). No
+  LISFLOOD-FP or other GPL source was opened, read or ported. Code:
+  `woof/hex/flood/local_inertial.py` and `local_inertial.cu`.
+- **Reference**: `HostReference` in the same module, in NumPy, with the
+  kernel's operation order. `tools/flood_oracle/local_inertial/gen_cases.py`
+  writes five synthetic rasters and the reference's words to
+  `tests/fixtures/flood/local_inertial/` (no site or event data).
+- **Arithmetic**: float32 or float64, one IEEE rounding per operation,
+  no contraction, subnormals kept. `h^(7/3)` is `(h*h)*cbrt(h)` in
+  binary64 with woof's CORE-MATH cbrt (`cr_cbrt_flt64.cuh`, MIT), rounded
+  once.
+- **Deviations** (correct mode, the default): CI1 and CI2, as listed in
+  `docs/public/FORK.md`. Exact mode has none.

@@ -1465,7 +1465,8 @@ class RunConfig:
     tempo_surface_emission_before: bool = False
     #: TEMPO generation (named microphysics TEMPO only).  ``v3.2.5`` is the
     #: latest NCAR/TEMPO release (c62699f) and the default; ``v3.0.3`` is
-    #: the RRFS v2 pin (9adf9ef) the bitwise claims are proven against.  A
+    #: the RRFS v2 pin (9adf9ef) the bitwise claims are proven against;
+    #: ``v3.0.5`` (opt-in) is the TEMPO WRF v4.8.1 carries (881614f).  A
     #: checkpoint header without the key ran v3.0.3 (ECHO_ABSENT_RUN_VALUES).
     #: Keyword-only, so the positional constructor is unchanged.
     tempo_version: str = _config_field(default="v3.2.5", kw_only=True)
@@ -2114,6 +2115,10 @@ class RunConfig:
     #: Canopy base height (m) for fire_crown = 1 when no CANOPY_BASE_HEIGHT plane is admitted.
     fire_crown_cbh: float = 0.0
     fire_smoke: bool = False
+    #: Fire-nest sizing check before the first fire step (woof.sfire_nest_sizing): "warn", "refuse" or "off".
+    fire_nest_check: str = "warn"
+    #: Wind bound (m/s) for that check; 0 reads the starting atmosphere's fastest lowest-level wind.
+    fire_nest_check_wind: float = 0.0
     # Ocean door TOML; empty preserves uncoupled configurations.
     ocean_config: str = ""
     waves: str = "off"
@@ -3254,6 +3259,29 @@ class RunConfig:
     #: layers) and low-level turbulence diagnostics (woof.core.afwa_diagnostics).
     #: Output only, off by default; appended last, keyword-only.
     afwa_turb_opt: int = _config_field(default=0, kw_only=True)
+    # Correction of a WRF quirk, appended.  Noah-MP's dynamic VIC runoff
+    # (opt_run = 8, DYNAMIC_VIC, module_sf_noahmplsm.F:8133-8404 at
+    # Noah-MP 848f54ad) passes the unassigned local YD to RR1 (:8263, :8343)
+    # on both branches where the inflow exceeds the point infiltration
+    # capacity, and RR1's result picks the iteration; the port keeps a quiet
+    # NaN there, gfortran a leftover stack word.  True starts YD at
+    # MIN(I_MAX - I_0, DP), the value the sibling branch sets before the same
+    # call (woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS); False
+    # is the port's exact words.  Read where sf_surface_physics = 4 and
+    # opt_run = 8.  Correct-mode finding FQ28: on by default, off in
+    # physics.mode = 'exact'.
+    noahmp_dvic_defined_start: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  In the same routine's iteration 3,
+    # RR2 (module_sf_noahmplsm.F:8445) raises VIC's infiltration-curve base
+    # 1 - (DP - R1)/(FMAX*DT) to BB+1 past the curve's domain: a negative
+    # base, a NaN from powf, and a NaN surface runoff for the column.  True
+    # floors the base at 0 (every point infiltrates at capacity), the
+    # routine's own other branch (:8447); False is the port's exact words.
+    # Read where sf_surface_physics = 4 and opt_run = 8.  Correct-mode
+    # finding FQ29: on by default, off in physics.mode = 'exact'.
+    noahmp_dvic_capacity_base_floor: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -3566,7 +3594,8 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "noah_snow_series_conductivity, mynn_sfclay_q2_land_cap, "
     "kf_capped_downdraft_rain_floor, "
     "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice, "
-    "bioemi_ket_added_once); otherwise "
+    "bioemi_ket_added_once, noahmp_dvic_defined_start, "
+    "noahmp_dvic_capacity_base_floor); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -6129,6 +6158,8 @@ def validate_radiation_driver_options(cfg: RunConfig) -> None:
       fit rewrites SWDOWN, SWDDIR, SWDDIF, SWDDNI and GSW on every step,
       and with ``ra_sw_physics = 0`` it would overwrite a declared or
       externally supplied SWDOWN with the fit of a flux nothing computed.
+      Its SWDDIR comes from RRTMG (4) or, for Dudhia (1) and GSFC (2), from
+      the driver's Ruiz-Arias split (woof.core.ruiz_arias).
     * ``aer_opt`` is 0, 1, 2 or 3. 1 is the root-domain six-type climatology and 2 the user AOD path, both for legacy RRTMG shortwave.  3 is the Thompson-coupled branch, which WRF
       gates on the water-friendly aerosol package being present
       (``F_QNWFA``) and on RRTMG shortwave; it is transcribed for the
@@ -6258,13 +6289,15 @@ def validate_radiation_driver_options(cfg: RunConfig) -> None:
             "GSW on every step and would overwrite a declared or external "
             "SWDOWN with the fit of a flux nothing computed")
     if swint == 1 and int(sw) != 4:
-        raise ConfigurationRefused(
-            f"swint_opt=1 is wired for the RRTMG shortwave (ra_sw_physics=4), "
-            "which hands the fit its surface direct beam SWDDIR; with "
-            f"ra_sw_physics={int(sw)} WRF first forms SWDDIR by the "
-            "Ruiz-Arias split (module_radiation_driver.F:2329-2360), which "
-            "is not wired ahead of the fit here, so the direct-beam fit "
-            "would run on a zero SWDDIR")
+        from woof.core.ruiz_arias import RUIZ_ARIAS_SW_SCHEMES
+        if int(sw) not in RUIZ_ARIAS_SW_SCHEMES:
+            raise ConfigurationRefused(
+                f"swint_opt=1 is wired for the RRTMG shortwave (ra_sw_physics"
+                "=4), which hands the fit its surface direct beam SWDDIR, and "
+                "for Dudhia (1) and GSFC (2), whose SWDDIR WRF's driver forms "
+                "by the Ruiz-Arias split (module_radiation_driver.F:2882-2914)"
+                f"; with ra_sw_physics={int(sw)} no SWDDIR reaches the fit "
+                "here, so the direct-beam fit would run on a zero SWDDIR")
     if aer == 3:
         if not carries_aerosol_numbers(cfg.mp_physics):
             raise ValueError(
@@ -11157,6 +11190,10 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("nest_keeps_parent_ice must be true or false")
     if type(cfg.bioemi_ket_added_once) is not bool:
         raise ConfigurationRefused("bioemi_ket_added_once must be true or false")
+    if type(cfg.noahmp_dvic_defined_start) is not bool:
+        raise ConfigurationRefused("noahmp_dvic_defined_start must be true or false")
+    if type(cfg.noahmp_dvic_capacity_base_floor) is not bool:
+        raise ConfigurationRefused("noahmp_dvic_capacity_base_floor must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11165,7 +11202,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.
@@ -11554,7 +11591,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         if getattr(cfg, option) and cfg.mp_physics != 900:
             raise ValueError(f"{option} selects TEMPO behavior but mp_physics={cfg.mp_physics} does not execute it")
     # woof.core.tempo_runtime.TEMPO_VERSIONS (that module imports CuPy).
-    _TEMPO_VERSIONS = ("v3.2.5", "v3.0.3")
+    _TEMPO_VERSIONS = ("v3.2.5", "v3.0.3", "v3.0.5")
     if cfg.tempo_version not in _TEMPO_VERSIONS:
         raise ValueError(
             f"tempo_version must be one of {list(_TEMPO_VERSIONS)}, got "
@@ -11563,10 +11600,10 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     if type(cfg.tempo_hailhyperaware) is not bool:
         raise ValueError("tempo_hailhyperaware must be logical; a string would "
                          "switch the hail category on while the file says off")
-    if not cfg.tempo_hailhyperaware and cfg.tempo_version == "v3.0.3":
+    if not cfg.tempo_hailhyperaware and cfg.tempo_version in ("v3.0.3", "v3.0.5"):
         raise ValueError(
             "tempo_hailhyperaware = false selects a v3.2.x switch but "
-            "tempo_version = \"v3.0.3\" has no hail category to switch off; "
+            f"tempo_version = \"{cfg.tempo_version}\" has no hail category to switch off; "
             "it would be recorded and never read")
     if cfg.tempo_rain_snow_limiter not in ("auto", "closed", "closed-reclosure", "upstream"):
         raise ValueError(
@@ -11581,6 +11618,10 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ValueError(
             f"tempo_precision must be one of ['auto', 'mixed'], got {cfg.tempo_precision!r}: "
             "another name would run a column nobody selected")
+    if cfg.tempo_precision == "mixed" and cfg.tempo_version == "v3.0.5":
+        raise ValueError(
+            "tempo_precision = 'mixed' is not proven for tempo_version = \"v3.0.5\" (its source transform "
+            "is checked against v3.0.3 and v3.2.5 only); run v3.0.5 with tempo_precision = 'auto'")
     if cfg.tempo_precision != "auto" and cfg.mp_physics != 900:
         raise ValueError(
             f"tempo_precision = {cfg.tempo_precision!r} selects TEMPO's arithmetic but "

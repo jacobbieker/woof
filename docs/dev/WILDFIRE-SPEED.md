@@ -208,6 +208,13 @@ and nest relocation has no fire support yet. This is the
 Recommendation: (1) now, (2) as the operational fallback, and (4) only if
 fires routinely outrun a sized nest.
 
+Status: (1) is implemented (`woof/sfire_nest_sizing.py`, `fire_nest_check`,
+`fire_nest_check_wind`; docs/public/FORK.md "Fire-nest sizing check before
+the run"). The coupled fire checks the nest when it builds the fire grid. It
+warns by default and refuses before the first step with `"refuse"`, naming
+the nest size the fire needs. The wind is the starting lowest-level wind
+unless `fire_nest_check_wind` states the forecast's maximum.
+
 ## Other levers looked at and set aside
 
 - **History and output:** 0.4 s per frame, about 1 % at 15 min cadence.

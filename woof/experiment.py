@@ -6786,6 +6786,8 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("wdm7_rain_fall_conserves_water", False),
                           ("nest_keeps_parent_ice", False),
                           ("bioemi_ket_added_once", False),
+                          ("noahmp_dvic_defined_start", False),
+                          ("noahmp_dvic_capacity_base_floor", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)

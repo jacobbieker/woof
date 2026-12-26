@@ -7,6 +7,25 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex RRFS fork dycore: correction FQ30 (correct mode, the default). Under `config_horiz_mixing = '2d_fixed'`,
+  u and w are now mixed at `config_h_mom_eddy_visc2`, which MPAS reads and never uses: it mixes momentum at
+  `config_h_theta_eddy_visc2`. Exact mode and `--physics-correct-skip FQ30` keep MPAS's words. Default runs
+  (`2d_smagorinsky`, both values 0) do not change.
+- `woof.hex.flood.crest` kinematic routing, correct mode (the default): new correction CREST-C4 solves each
+  cell's kinematic-wave equation to convergence. EF5 stops at an absolute residual of 0.01 (m or m2) after at
+  most 10 iterations, so runoff under about 1 cm per step was either routed as no flow and lost (5 or 50 mm/h on
+  5-minute steps) or passed straight through with no storage (0.5 mm/h). Correct-mode kinematic discharge changes; exact mode is EF5's words as before. Opt-in scheme, so no
+  default forecast changes.
+- SFIRE: a fire-nest sizing check before the first fire step. It bounds how far the fire can spread by the end of
+  the forecast (WRF's `fire_ros` head-fire rate on the fuel map at the wind bound and the steepest slope, times the
+  time from ignition) and, when that reaches the `fire_boundary_guard` band, names the nest size the fire needs.
+  New keys `fire_nest_check` (`"warn"` by default, `"refuse"`, `"off"`) and `fire_nest_check_wind` (m/s; 0 reads
+  the starting wind). Before, such a run died mid-run with `FireBoundaryReached`. It reads only: no run's words
+  change.
+- New opt-in `woof.hex.flood.hand`: HAND on the D8 network and HAND inundation depth on the device (CUDA and
+  Metal), by EF5's power law (EF5 d71621b9) or FIM's rating curves (NOAA-OWP/inundation-mapping afce9e4e).
+  Word-exact against both in exact mode. Corrections HAND-C1 to HAND-C3 are on in correct mode, the default. No
+  default change.
 - New opt-in `woof.hex.flood.crest`: EF5's CREST water balance with kinematic-wave and linear-reservoir routing
   on the device (CUDA and Metal), on the shared D8 network `woof.hex.flood.d8`. Word-exact against EF5 d71621b9 in
   exact mode. Corrections CREST-C1 to CREST-C3 are on in correct mode, the default. No default change.
@@ -31,6 +50,16 @@ releases and is kept as upstream wrote it.
 - WRF-Chem `chem_conv_tr = 1` (WRF's default) with `cu_physics = 0` on `radm2`, `radm2sorg`, `gocart_simple` and `dust` is
   now refused by name, on the WRF route and the hex `wrf_chem` block. WRF 4.8.1 stops that run (`chem_conv_tr=1 requires
   cu_diag=1`, chemics_init.F:406); woof accepted it and the transport silently did nothing. Set `chem_conv_tr = 0`.
+- New corrections `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor` (correct-mode FQ28 and FQ29,
+  default on; off in exact mode). Noah-MP's dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) handed an
+  unassigned depth to its first saturation-excess call wherever the inflow exceeds the point infiltration capacity
+  (the port kept a NaN there, which always took the routine's third iteration), and that iteration raised a negative
+  infiltration-curve base to a power, which gave the column a NaN surface runoff. FQ28 starts the depth at
+  `MIN(I_MAX - I_0, DP)`, the value the routine's sibling branch sets; FQ29 floors the base at 0, the routine's own
+  other branch. These are the corrections the Noah-MP v5.0 opt-in package makes (its OB6 and RP11). **This changes
+  `opt_run = 8` results** (no other option compiles or runs different words): on 600,000 constructed heavy-inflow
+  columns the routine gave a NaN runoff in 26% of them, and none with both corrections. Exact mode keeps the port's
+  words; `--physics-correct-skip FQ28,FQ29` turns them off.
 - New correction `bioemi_ket_added_once` (correct-mode FQ23, default on; off in exact mode). WRF-Chem's
   `add_biogenics` (`bio_emiss_opt = 1`) adds RADM2's biogenic ketone (`ket`) flux twice: in its common block and
   again in its CRIMECH-only block, whose guard RADM2 also passes. It is now added once. `bio_emiss_opt = 1` results

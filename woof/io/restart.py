@@ -1581,6 +1581,12 @@ DRIVER_CHECKPOINT_ONLY_ATTRS = frozenset({"olr", "cldfra", "radiation_flux_diagn
 DRIVER_HELD_FORCING_ATTRS = frozenset({"gf_rthblten", "gf_rqvblten"})
 
 DRIVER_REBUILT_ATTRS = frozenset({
+    # Whether this radiation call's SWDDIR/SWDDIF/SWDDNI came from the
+    # driver's Ruiz-Arias split (woof.core.ruiz_arias): set by every
+    # radiation call before anything reads it (the urban split on the same
+    # step); initialize_physics starts it False.  The split fields
+    # themselves ride ``fields``.
+    "_swdd_from_split",
     # WRF v4.8.0 MYNN-SFC call-site scratch (woof.core.mynnsfc_b66187f):
     # the constant dx2d, absent-optional scratch, pointer tables and the
     # surface driver's own call-local CQS, which mynnsfc_driver overwrites
@@ -3820,6 +3826,13 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("bioemi_ket_added_once", False) is False:
         values.pop("bioemi_ket_added_once", None)
+    # DYNAMIC_VIC's defined YD start (FQ28): absent while off, which every
+    # earlier header ran.
+    if values.get("noahmp_dvic_defined_start", False) is False:
+        values.pop("noahmp_dvic_defined_start", None)
+    # RR2's floored infiltration-curve base (FQ29): likewise.
+    if values.get("noahmp_dvic_capacity_base_floor", False) is False:
+        values.pop("noahmp_dvic_capacity_base_floor", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -6330,6 +6343,8 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'wdm7_rain_fall_conserves_water': False,
     'nest_keeps_parent_ice': False,
     'bioemi_ket_added_once': False,
+    'noahmp_dvic_defined_start': False,
+    'noahmp_dvic_capacity_base_floor': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7170,6 +7185,8 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "wdm7_rain_fall_conserves_water": False,
                           "nest_keeps_parent_ice": False,
                           "bioemi_ket_added_once": False,
+                          "noahmp_dvic_defined_start": False,
+                          "noahmp_dvic_capacity_base_floor": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,

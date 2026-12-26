@@ -1,8 +1,9 @@
 """TEMPO microphysics adapter (scheme name "tempo").
 
 TEMPO (NCAR/TEMPO; Apache-2.0; ``tempo_version`` selects the generation:
-``v3.2.5``, the latest release and the default, or ``v3.0.3``, the RRFS v2
-pin the bitwise claims are proven against) is the successor of Thompson
+``v3.2.5``, the latest release and the default, ``v3.0.3``, the RRFS v2
+pin the bitwise claims are proven against, or ``v3.0.5``, the TEMPO WRF
+v4.8.1 carries) is the successor of Thompson
 microphysics: aerosol-aware (prognostic nc, nwfa,
 nifa) and hail-aware (prognostic graupel number ``ng`` and graupel volume
 ``volg``).  The column physics runs on the GPU through
@@ -328,9 +329,10 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False) -> Microphysics
                           rain_snow_limiter=getattr(cfg, "tempo_rain_snow_limiter", None),
                           semi_sedi=GFS_V17_SEMI_FLAG, semi_sedi_decfl=0)
     global _FIRST_CALL
-    if rt.version == "v3.0.3":
+    if rt.version in ("v3.0.3", "v3.0.5"):
         # Match TEMPO main's module SAVE flag across domains and nz-specific
-        # runtime modules. Its first column seeds inside float64 column physics.
+        # runtime modules. Its first column seeds inside float64 column physics
+        # (v3.0.5 keeps v3.0.3's SAVE first_call_main).
         rt.first_call = getattr(state, "tempo_first_call", _FIRST_CALL)
     else:
         # v3.2.5 tempo_run: is_first_step = (itimestep == 1), every column

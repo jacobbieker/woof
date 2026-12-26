@@ -55,6 +55,13 @@ Two modes.  ``mode="exact"`` reproduces EF5's words (built with g++ on x86-64, t
   though it is mm/s; correct uses ``area x 1000``.
 * CREST-C3: linear routing adds a channel cell's arriving overland water to its depth after that water was
   zeroed, so the term is always 0; correct uses the water that arrived this step.
+* CREST-C4: the kinematic cell equation, ``(dt/dx) q + alpha q^beta = (dt/dx) q_in + alpha q_prev^beta +
+  dt lateral``, is solved to convergence.  EF5's Newton iteration stops at an absolute residual of 0.01 (m of
+  depth on a hillslope cell, m2 of area on a channel cell) or after 10 iterations, and clamps a step below 0 to
+  0, where the residual is the right-hand side: a step that brings less than 0.01 of water to a cell then ends
+  at q = 0 and the water is lost, and any other solve may be off by up to 0.01.  Correct brackets the root in
+  ``[0, rhs / (dt/dx)]`` and runs Newton with bisection in float64 until the step or the bracket
+  is below 2^-40 of the bracket's upper end.
 
 Not ported, refused by name: the snow17 snow model, the SAC-SMA, HyMOD and HP water balances, dams, and
 calibration (DREAM, ARS).  Also not ported (no argument reaches them): EF5's parameter-grid multipliers (every
@@ -81,7 +88,9 @@ CREST_PARAMS = ("wm", "b", "im", "ke", "fc", "iwu")
 KINEMATIC_PARAMS = ("under", "leaki", "th", "isu", "alpha", "beta", "alpha0")
 LINEAR_PARAMS = ("coem", "river", "under", "leako", "leaki", "th", "iso", "isu")
 ROUTING = {"kinematic": "kinematic", "kw": "kinematic", "linear": "linear", "lr": "linear"}
-MODES = {"exact": 0, "correct": 1}
+#: The correction bits the kernels read (``mode`` in crest.cu): C1-C3 share bit 1, C4 is bit 2.
+_FIX = {"C1": 1, "C2": 1, "C3": 1, "C4": 2}
+MODES = {"exact": 0, "correct": _FIX["C1"] | _FIX["C4"]}
 #: EF5 options this port does not carry.
 REFUSED = {
     "snow17": "the snow17 snow model",
@@ -320,9 +329,9 @@ class Crest:
         for lv in range(len(self.level_ptr) - 1):
             start, count = self.level_ptr[lv], self.level_ptr[lv + 1] - self.level_ptr[lv]
             k["kw_level"](_blocks(count), (_THREADS,), (
-                np.int32(count), np.int32(start), self.level_nodes, self.children_ptr, self.children, self.channel,
-                self.seconds, self.hor_len, self.fast_flow, self.slow_flow, p["alpha"], p["alpha0"], p["beta"],
-                self.pq, self.po, self.in_if, self.in_ff))
+                np.int32(count), np.int32(start), self._mode, self.level_nodes, self.children_ptr, self.children,
+                self.channel, self.seconds, self.hor_len, self.fast_flow, self.slow_flow, p["alpha"], p["alpha0"],
+                p["beta"], self.pq, self.po, self.in_if, self.in_ff))
         k["kw_finish"](b, (_THREADS,), (nn, self._mode, self.channel, self.hor_len, self.area, self.fast_flow,
                                         self.slow_flow, self.in_if, self.in_ff, self.ir, self.discharge))
 
