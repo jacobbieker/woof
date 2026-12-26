@@ -14,6 +14,10 @@ from woof.experiment import load_experiment
 from woof.namelist_import import import_namelists
 
 from test_namelist_import import INPUT_TEXT, _pair
+from woof import wrf_exact as _wrf_exact
+
+# A strict-numerics process resolves the import to exact mode, which refuses a switch off by name.
+_STRICT = pytest.mark.skipif(_wrf_exact.ENABLED, reason="exact mode refuses tempo switches off (tested below)")
 
 
 def _import(tmp_path, extra="", mp="88, 88"):
@@ -25,6 +29,7 @@ def _import(tmp_path, extra="", mp="88, 88"):
     return text, report, load_experiment(out).root.run
 
 
+@_STRICT
 def test_mp88_maps_to_tempo_v305_with_wrf_defaults(tmp_path):
     text, report, cfg = _import(tmp_path)
     assert cfg.mp_physics == 900 and cfg.tempo_version == "v3.0.5"
@@ -33,7 +38,7 @@ def test_mp88_maps_to_tempo_v305_with_wrf_defaults(tmp_path):
     assert not any(item.key == "mp_physics" for item in report.substitutions)
 
 
-@pytest.mark.parametrize("aero,hail", [(1, 0), (0, 1), (1, 1)])
+@pytest.mark.parametrize("aero,hail", [pytest.param(1, 0, marks=_STRICT), pytest.param(0, 1, marks=_STRICT), (1, 1)])
 def test_mp88_switches_follow_the_namelist(tmp_path, aero, hail):
     _, _, cfg = _import(tmp_path, f" tempo_aerosolaware = {aero},\n tempo_hailaware = {hail},\n")
     assert (cfg.tempo_aerosolaware, cfg.tempo_hailaware) == (bool(aero), bool(hail))
