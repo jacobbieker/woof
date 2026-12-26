@@ -138,6 +138,7 @@ def test_the_dms_process_fills_dms_0_once_and_emits(tmp_path, monkeypatch):
     phys = {k: dev(f[k].T) for k in ("tsk", "xland", "u10", "v10")}
     cfg = SimpleNamespace(dmsemis_opt=1, chem_sources="", dx=float(f["dx"]))
     ctx = ChemContext(state, cfg, table, prep=prep, physics_fields=phys, diag=diag)
+    assert chem_dms.requires(SimpleNamespace(dmsemis_opt=0)) == ()
     chem_dms.init(ctx)
     chem_dms.step(ctx, float(f["dt"]), 1)
     assert bool(cp.all(diag["dms_0"] == np.float32(2.5)))
@@ -148,6 +149,7 @@ def test_the_dms_process_fills_dms_0_once_and_emits(tmp_path, monkeypatch):
                         v_phy=prep["v_phy"], dz8w=prep["dz8w"], p8w=prep["p8w"],
                         dx=float(f["dx"]), dt=float(f["dt"]))
     np.testing.assert_array_equal(cp.asnumpy(getattr(state, row.state_attr)), cp.asnumpy(want))
-    diag["dms_0"][...] = 7.0           # carried, not refilled
+    diag["dms_0"][...] = 7.0           # carried, not refilled (a restart's init)
+    chem_dms.init(ctx)
     chem_dms.step(ctx, float(f["dt"]), 2)
     assert bool(cp.all(diag["dms_0"] == 7.0))

@@ -6,7 +6,7 @@ transfer velocity with Saltzman et al. (1993)'s Schmidt number, added to the
 lowest level of the DMS row (``chem_dms_gocart``, word for word against a
 WRF v4.8.1 oracle, tests/test_chem_dms_wrf481_parity.py).
 
-``DMS_0`` is written once, at the first chem step, and carried by restarts,
+``DMS_0`` is written once, at the process's init, and carried by restarts,
 as WRF carries the field real.exe reads once.  Its source:
 
 * ``wrf-gocart-bg`` in ``chem_sources``: WRF-Chem's own route, record 1 of
@@ -67,6 +67,11 @@ GOCART_BG = "wrf-gocart-bg"
 
 def rows(table):
     return table.rows_for(KEY)
+
+
+def requires(cfg):
+    """What the process reads: nothing unless dmsemis_opt = 1 selects it."""
+    return REQUIRES if _active(cfg) else ()
 
 
 def _active(cfg) -> bool:
@@ -226,14 +231,17 @@ def init(ctx):
     if len(rows(ctx.table)) != 1:
         raise ValueError("dmsemis_opt=1 emits into one DMS row; this selection "
                          f"has {len(rows(ctx.table))}")
+    # DMS_0 is written once (before the first step, so a fetch or a bad file
+    # fails at the start) and carried by restarts.
+    import cupy as cp
+    if not bool(cp.any(ctx.diag["dms_0_ready"] > 0)):
+        _fill_dms_0(ctx)
 
 
 def step(ctx, dt, ktau):
     if not _active(ctx.cfg):
         return
     import cupy as cp
-    if not bool(cp.any(ctx.diag["dms_0_ready"] > 0)):
-        _fill_dms_0(ctx)
     (row,) = rows(ctx.table)
     c = lambda a: cp.ascontiguousarray(a)
     launch_dms(ctx.field(row), dms_0=ctx.diag["dms_0"], tsk=c(ctx.met("tsk")),
