@@ -3642,8 +3642,21 @@ default corrections add it once (`bioemi_ket_added_once`, FQ23) and exact
 mode keeps WRF's double add.
 The scheme needs USGS land use, and other datasets are refused, because
 WRF reads the class number through USGS tables whatever the dataset. It
-reads no input data. BEIS (2) and MEGAN (3, 4) need input datasets and
-are refused by name. Aerosol feedback on radiation
+reads no input data. With `bio_emiss_opt = 3` (opt-in) RADM2 and RADM2SORG
+add WRF-Chem's MEGAN v2.04 biogenic emissions instead (`module_bioemi_megan2.F`
+with its RADM2 conversion table, then `add_biogenics`): isoprene from the
+input's emission factor and the other 137 speciated MEGAN species from its
+plant-functional-type fractions, with MEGAN's temperature, light, leaf-area
+and leaf-age factors from `T2`, `swdown`, the latitude and the monthly LAI,
+temperature and shortwave, into 15 RADM2 rows. It is word for word against
+WRF v4.8.1 (6 cases, every month boundary kind and leaf-age branch). It reads
+the `wrfbiochemi_d<nn>` file NCAR ACOM's `bio_emiss.exe` writes for the run's
+grid, named by `bio_emiss_input`; WOOF neither ships nor fetches that data (it
+is distributed behind a registration form with no licence stated). A file for
+another grid is refused, and so is `bio_emiss_opt = 3` on the hex route (no
+tool writes the input on an MPAS mesh). BEIS 3.1.4 (2) is in the optional
+WRF-Chem package; MEGAN-CLM (4) needs WRF's CLM coupling and is refused by
+name. Aerosol feedback on radiation
 (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
 multimode aerosol activation uses a solver, both written clean-room from
 the published methods and checked black-box. `so2so4_qc_threshold` is an

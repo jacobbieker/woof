@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- RADM2/RADM2SORG: `bio_emiss_opt = 3` (WRF-Chem's MEGAN v2.04 biogenic emissions, opt-in) on the WRF route, word
+  for word against WRF v4.8.1 `module_bioemi_megan2.F` and `add_biogenics`. It reads the user's `wrfbiochemi_d<nn>`
+  file (from `bio_emiss.exe`) named by the new `bio_emiss_input`; WOOF neither ships nor fetches the data. The hex
+  route refuses it by name. Defaults are unchanged.
 - New correction `thompson_warm_rime_to_rain` (correct-mode FQ26, default on; off in exact mode). At or above 0 C
   Thompson's snow and graupel collect cloud water that stays liquid, but WRF books it as snow and graupel with no
   freezing heat and then melts it, cooling the melting layer by Lf times the collected mass. WRF's own branch for
