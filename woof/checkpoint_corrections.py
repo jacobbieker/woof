@@ -1,0 +1,125 @@
+"""A resume keeps off each correction that is newer than its checkpoint (woof.quirk_corrections.RESUME_KEPT_KEYS).
+
+Apart from woof.quirk_corrections, which the preparation package ships
+without the checkpoint reader these functions need."""
+from __future__ import annotations
+
+from woof.quirk_corrections import RESUME_KEPT_KEYS, run_scheme_active
+
+
+def _without_newer_corrections(run, stored, written, said, told=None):
+    """``run`` with each correction its checkpoint's echo ``stored`` lacks off."""
+    from dataclasses import replace
+
+    from woof.config import ConfigurationRefused
+    from woof.explain import warn
+    for key in RESUME_KEPT_KEYS:
+        if stored.get(key, False) or not getattr(run, key) or not run_scheme_active(key, run):
+            continue
+        if key in written:
+            raise ConfigurationRefused(
+                f"{said} was written without {key} and this configuration turns it on; set "
+                f"{key} = false, leave the key out, or start a new forecast")
+        line = f"{said} was written without {key} and the resumed run stays without it."
+        if told is None or line not in told:
+            warn(line)
+        if told is not None:
+            told.add(line)
+        run = replace(run, **{key: False})
+    return run
+
+
+def keep_checkpoint_corrections(experiment, restart):
+    """The experiment a resume runs: a correction in RESUME_KEPT_KEYS that is
+    on by default, or by ``woof_quirk_corrections = "all"``, stays off where
+    the checkpoint ran without it.  A configuration that names the key and
+    turns it on is refused."""
+    if restart is None or not any(
+            getattr(dc.run, key) and run_scheme_active(key, dc.run)
+            for dc in experiment.domains for key in RESUME_KEPT_KEYS):
+        return experiment
+    from pathlib import Path
+
+    from woof.io.restart import read_restart_header, tree_restart_members
+    try:
+        header = read_restart_header(Path(restart))
+        parts = header.get("experiment_fingerprint_components") or {}
+        # A sealed-extension leg stores its experiment under another name.
+        identity = parts.get("experiment_identity") or parts.get("experiment")
+        if identity:
+            stored = {int(d["grid_id"]): d["run"] for d in identity["domains"]}
+        elif len(experiment.domains) == 1:
+            stored = {experiment.domains[0].grid_id: header["config"]}
+        else:  # a nested `woof run`: each domain's file holds its own
+            stored = {gid: read_restart_header(member)["config"]
+                      for gid, member in tree_restart_members(restart).items()}
+            # A nest not born yet, or retired, has no file: it does as its nearest ancestor with one, where that
+            # ancestor runs the scheme (a domain that does not says nothing of the key).
+            by_id = {dc.grid_id: dc for dc in experiment.domains}
+            for dc in experiment.domains:
+                above = by_id.get(dc.parent_id)
+                while above is not None and above.grid_id not in stored:
+                    above = by_id.get(above.parent_id) if above.parent_id != above.grid_id else None
+                if dc.grid_id not in stored and above is not None:
+                    stored[dc.grid_id] = {**stored[above.grid_id], **{
+                        key: True for key in RESUME_KEPT_KEYS if not run_scheme_active(key, above.run)}}
+    except (OSError, ValueError, KeyError, TypeError):
+        # The restart guard reads the same file and names what is wrong.
+        return experiment
+    return keep_recorded_corrections(experiment, stored, str(restart))
+
+
+def keep_recorded_corrections(experiment, stored, said, told=None):
+    """``experiment`` with each correction in RESUME_KEPT_KEYS off where the
+    recorded run did not have it; the same object when nothing changes.
+    ``stored``: {grid_id: recorded RunConfig document}; ``said`` names the
+    record; ``told`` holds the lines already printed (an ensemble's members)."""
+    from dataclasses import replace
+    written = set(getattr(experiment, "set_corrections", ()))
+    domains = tuple(
+        dc if dc.grid_id not in stored else replace(dc, run=_without_newer_corrections(
+            dc.run, stored[dc.grid_id], {key for grid, key in written if grid == dc.grid_id},
+            f"domain grid_id = {dc.grid_id}: {said}", told))
+        for dc in experiment.domains)
+    if all(new.run is old.run for new, old in zip(domains, experiment.domains)):
+        return experiment
+    return replace(experiment, domains=domains)
+
+
+def _keys_set(text):
+    """Every key a TOML document sets, at any depth and in any spelling; of a
+    Fortran namelist, the names it assigns, in lower case."""
+    import re
+    import tomllib
+    try:
+        tables = [tomllib.loads(text)]
+    except tomllib.TOMLDecodeError:
+        return {name.lower() for name in re.findall(r"(?m)(?:^|,)[ \t]*(\w+)[ \t]*=", text)}
+    found = set()
+    while tables:
+        value = tables.pop()
+        if isinstance(value, dict):
+            found.update(value)
+            tables.extend(value.values())
+        elif isinstance(value, list):
+            tables.extend(value)
+    return found
+
+
+def keep_run_checkpoint_corrections(cfg, restart, config_path):
+    """:func:`keep_checkpoint_corrections` for the routes that run one
+    RunConfig from a file (``woof downscale --restart``, ``fire-ideal``)."""
+    if restart is None or not any(
+            getattr(cfg, key) and run_scheme_active(key, cfg) for key in RESUME_KEPT_KEYS):
+        return cfg
+    from pathlib import Path
+
+    from woof.io.restart import read_restart_header
+    try:
+        stored = read_restart_header(Path(restart))["config"]
+        text = Path(config_path).read_text(encoding="utf-8")
+    except (OSError, ValueError, KeyError, TypeError):
+        # The restart guard reads the same file and names what is wrong.
+        return cfg
+    written = {key for key in RESUME_KEPT_KEYS if key in _keys_set(text)}
+    return _without_newer_corrections(cfg, stored, written, str(restart))

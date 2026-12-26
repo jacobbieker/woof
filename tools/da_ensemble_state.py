@@ -458,7 +458,7 @@ def resumed_inputs(inputs, directory):
         return inputs
     from dataclasses import replace
 
-    from woof.quirk_corrections import keep_checkpoint_corrections
+    from woof.checkpoint_corrections import keep_checkpoint_corrections
     entry = read_manifest(Path(directory))["trajectories"].get(CONTROL)
     if entry is None:  # read_generation names what is missing
         return inputs
