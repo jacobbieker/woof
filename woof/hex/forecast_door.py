@@ -5717,6 +5717,7 @@ def run_forecast(arguments: argparse.Namespace) -> int:
     from .turbo_controls import apply_gfs_v17_fast_default
     from .wave_options import environment as wave_environment
     from woof.wrf_hydro_route import launch_scope as wrf_hydro_scope
+    from woof.flood_route import launch_scope as flood_routing_scope
     nn = getattr(arguments, "nn", None)
     if nn is not None:
         _refuse_nn_launch(arguments)
@@ -5743,6 +5744,8 @@ def run_forecast(arguments: argparse.Namespace) -> int:
                                                           gpu_exchange=getattr(arguments, "wrf_hydro_gpu_exchange",
                                                                                None),
                                                           version=getattr(arguments, "wrf_hydro_version", None)), \
+                flood_routing_scope(getattr(arguments, "flood_routing", None),
+                                    getattr(arguments, "flood_routing_output", None)), \
                 nn_scope, command_scope(arguments, engine="woof hex") as scope:
             result = training_smooth.run(arguments, _run_forecast_with_outputs)
             rc = scope.finish(result) if scope else result
@@ -5943,6 +5946,8 @@ def _run_forecast_with_ocean(arguments: argparse.Namespace) -> int:
         # refuses an ensemble for the same reason).
         from .wrf_hydro_hex import refuse_unwired
         refuse_unwired("a --members roster (the members would share one routing output directory)")
+        from .flood_hex import refuse_unwired as refuse_flood_routing
+        refuse_flood_routing("a --members roster (the members would share one routing output directory)")
         from .multi_member import run_members
         return run_members(arguments, sys.modules[__name__])
     triggers = getattr(arguments, "nest_triggers", None)
@@ -7928,6 +7933,10 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
     # woof.hex.mpasphys.wrf_hydro_v842 for Noah on the MPAS suite route).
     from woof.wrf_hydro_route import add_arguments as add_wrf_hydro_arguments
     add_wrf_hydro_arguments(parser)
+    # --flood-routing / --flood-routing-output: the opt-in flood and river routing of the hex land surface's runoff
+    # (woof.flood_route, woof.hex.flood_hex; WOOF route only).
+    from woof.flood_route import add_arguments as add_flood_routing_arguments
+    add_flood_routing_arguments(parser)
     # --nn NN.toml: the opt-in NN column seat on the MPAS route's held physics sources (woof.nn.hex_seat), exported
     # as WOOF_NN_CONFIG for the forecast's processes (woof.nn.launch.launch_scope).
     # Declared here, not by woof.nn.launch.add_arguments: parsing a forecast without --nn imports nothing from

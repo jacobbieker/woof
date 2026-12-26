@@ -18,8 +18,10 @@ the translation of its own tree (tools/translate.py --tree), through noahmp_v842
 * 44c0849 (row mpasphys_rrfs_44c0849): the v8.4.2 translation, kernels/noahmp_v5.cuh.  The fork's tree translates to
   the same routines word for word (``translate.py RRFS_44c0849 kernels/noahmp_v5.cuh --tree rrfs-44c0849
   --check-code``: its fromMPAS binds output_noahmp's t2m/q2m fields and never reads them, which numbers the pool enum
-  differently and changes no routine).  That row's resident glue admits only RUC selections (hrrrv5), and this
-  package adds none there: on 44c0849 sf_noahmp stays refused by the resident admission, by name.
+  differently and changes no routine).  That row's resident glue declares only RUC selections (hrrrv5 and its
+  named variants); this package adds each of them with sf_noahmp in sf_ruc's place.  The fork's driver_seaice and
+  atmphys_sfc_diagnostics are byte for byte 1d6e370e's, so its sf_noahmp sea ice is the same rrfs.noah_seaice, and
+  sf_mynnsfclay takes the land-surface flag as the fork passes it (flagc_lsm, mpas_atmphys_driver_sfclayer.F:1419).
 
 What runs, as the fork runs it: init_lsm_noahmp at physics_init (mpas_atmphys_init.F:409-414, after the surface
 layer's init) and driver_lsm_noahmp each land-surface step (mpas_atmphys_driver.F:315-320), then the fork's
@@ -27,7 +29,8 @@ driver_seaice sf_noahmp case (seaice_noah, rrfs.noah_seaice, as sf_noah's withou
 atmphys_sfc_diagnostics' sf_noahmp case (t2mxy, q2mxy; v8.4.2's, sfclay_mm5_v842.run_native_diagnostics).  The
 fork's noahmp_init stores the clock's time step as dtbl (noahmpinit.F:282), on every mode: the fork rows declare no
 correction for Noah-MP.  The resident targets this adds are the fork row's Noah targets with sf_noahmp in their
-place (the rest of each selection, and its sea ice and surface diagnostics, unchanged).
+place on 1d6e370e, and the 44c0849 row's RUC targets with sf_noahmp in theirs (the rest of each selection
+unchanged; its sea ice and surface diagnostics are the sf_noahmp cases of the fork's drivers).
 """
 from __future__ import annotations
 
@@ -38,8 +41,8 @@ from . import noahmp_v842 as binding
 SCHEME = "sf_noahmp"
 #: suite row -> the translation it runs (column.HEADERS)
 TREES = {"mpasphys_rrfs": "rrfs-1d6e370e", "mpasphys_rrfs_44c0849": "mpas-v842"}
-#: rows whose resident glue gains sf_noahmp: each of the row's sf_noah targets, with sf_noahmp in its place
-ADMITTED_ROWS = ("mpasphys_rrfs",)
+#: rows whose resident glue gains sf_noahmp -> the land surface of the row's targets it takes the place of
+ADMITTED_ROWS = {"mpasphys_rrfs": "sf_noah", "mpasphys_rrfs_44c0849": "sf_ruc"}
 
 #: the land-surface slot's post-LSM transaction (the table row's post_lsm_diagnostics)
 from woof.hex.mpasphys.sfclay_mm5_v842 import run_native_diagnostics  # noqa: E402,F401
@@ -74,9 +77,9 @@ def _register():
     from woof.hex.mpasphys.rrfs import framework_init_rrfs
     framework_init_rrfs.register_land_surface_init(SCHEME, initialize)
     table = load_table()
-    for key in ADMITTED_ROWS:
+    for key, replaced in ADMITTED_ROWS.items():
         for target in table[key].get("resident", {}).get("targets", ()):
-            if target.get("land_surface") == "sf_noah":
+            if target.get("land_surface") == replaced:
                 route_table.register_resident_target(key, dict(target, land_surface=SCHEME))
 
 

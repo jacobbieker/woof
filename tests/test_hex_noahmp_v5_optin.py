@@ -11,8 +11,10 @@ THE BREAKAGES THESE PREVENT
 5. sf_noahmp joins the resident land-surface slot (and its derived seaice row) and the ported framework's init
    when the package is not loaded: only the opted-in run's load registers them.  On the RRFS fork row
    (mpasphys_rrfs) the same: rrfs.noahmp, its init on the ported RRFS framework and its resident targets (the row's
-   Noah targets with sf_noahmp in their place) exist only after the opted-in load; the 44c0849 row's resident glue
-   still refuses sf_noahmp by name.
+   Noah targets with sf_noahmp in their place) exist only after the opted-in load.  On the default RRFS row
+   (mpasphys_rrfs_44c0849) the opted-in load adds each RUC target (hrrrv5 and its named variants) with sf_noahmp in
+   sf_ruc's place, and its sea ice runs the fork's sf_noahmp case on hex-cuda; without the load the row's resident
+   glue still refuses sf_noahmp by name.
 6. --wrf-hydro couples Noah-MP v5.0 on the MPAS v8.4.2 row only when the package loads (its -DWRF_HYDRO
    translation); without it the coupling refuses sf_noahmp by name as before, and an RRFS row stays refused.
 4. optional/noahmp_v5/LICENSE stops being UCAR's file byte for byte.
@@ -226,12 +228,44 @@ def test_the_rrfs_port_registers_only_when_the_package_loads():
                            for t in targets)
     assert ported_route_refusal(admitted) is None
     assert admitted.receipt()["licence_opt_in"][0]["component"] == "noahmp-v5-rrfs"
-    # 44c0849: the port loads (the same module), its resident glue admits no Noah-MP selection: refused by name
+    # 44c0849 (convection_permitting is no target there): the port loads (the same module), refused by name
     other = _rrfs_config("mpasphys_rrfs_44c0849")
     admitted = licence_gate.admit(other, _arguments("ucar-noahmp"), stream=io.StringIO(), environ={})
     assert port.tree_for(other) == "mpas-v842"
     from woof.hex.mpasphys.resident_v842 import _resident_gaps
-    assert "land_surface=sf_noahmp (needs sf_ruc)" in _resident_gaps(admitted)
+    assert _resident_gaps(admitted)
+
+
+def _hrrrv5_noahmp(table_key="mpasphys_rrfs_44c0849"):
+    from woof.hex.mpasphys.rrfs.driver_rrfs import resolve_namelist as resolve_rrfs
+    text = ("&physics\nconfig_physics_suite='hrrrv5'\nconfig_lsm_scheme='sf_noahmp'\n/\n"
+            "&hex_mpasphys\nconfig_lsm_backend='hex-cuda'\n/\n")
+    return resolve_rrfs(text, default_backend="hex-cuda", table_key=table_key)
+
+
+def test_hrrrv5_with_noahmp_runs_resident_on_the_default_rrfs_row_only_when_the_package_loads():
+    if not optin.present("noahmp_v5"):
+        pytest.skip("optional/ is only in a source checkout")
+    from woof.hex.mpasphys import route_table
+    from woof.hex.mpasphys.resident_v842 import _resident_gaps
+    from woof.hex.mpasphys.runtime_v842 import framework_only
+    config = _hrrrv5_noahmp()
+    if not framework_only(config):
+        pytest.skip("the ported RRFS framework is not in this distribution")
+    assert config.table_key == "mpasphys_rrfs_44c0849" and config.selectors["seaice"] == "sf_noahmp"
+    # the fork's driver_seaice sf_noahmp case runs on the device (the suite table's rrfs.noah_seaice entry)
+    assert str(config.backends["seaice"]) == "hex-cuda" and str(config.backends["land_surface"]) == "hex-cuda"
+    ruc = [dict(t) for t in route_table.resident_targets(config) if t.get("land_surface") == "sf_ruc"]
+    assert ruc and not any(t.get("land_surface") == "sf_noahmp" for t in route_table.resident_targets(config))
+    with pytest.raises(licence_gate.LicenceRefusal):
+        licence_gate.admit(config, _arguments(), environ={})
+    admitted = licence_gate.admit(config, _arguments("ucar-noahmp"), stream=io.StringIO(), environ={})
+    assert admitted.receipt()["licence_opt_in"][0]["component"] == "noahmp-v5-rrfs-44c0849"
+    noahmp = [dict(t) for t in route_table.resident_targets(config) if t.get("land_surface") == "sf_noahmp"]
+    assert sorted(map(sorted, (dict(t, land_surface="sf_ruc").items() for t in noahmp))) == \
+        sorted(map(sorted, (t.items() for t in ruc)))
+    assert _resident_gaps(admitted) == []
+    assert sys.modules["woof.hex.mpasphys.rrfs.noahmp"].tree_for(admitted) == "mpas-v842"
 
 
 def test_the_rrfs_fork_header_is_the_forks_translation():

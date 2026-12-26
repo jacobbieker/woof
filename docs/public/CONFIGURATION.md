@@ -397,7 +397,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 507,
+**Which keys a `[[domain]]` table may override.** Exactly these 509,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -518,7 +518,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     fire_lsm_band_ngp  fire_lsm_zcoupling  fire_lsm_zcoupling_ref  fire_tracer_smoke
     fire_viscosity_bg  fire_viscosity_band  fire_viscosity_ngp  fire_slope_factor
     fuel_crosswalk  sr_x  sr_y  fire_static  fire_fuel_namelist  fire_suppression
-    fire_crown  fire_crown_cbh  fire_smoke
+    fire_crown  fire_crown_cbh  fire_smoke  fire_nest_check  fire_nest_check_wind
 
 `woof go` accepts a stock WRF directory containing `namelist.input`,
 `wrfinput_d0N`, `wrfbdy_d01` and native turbine files. `windfarm_opt=1`
