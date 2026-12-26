@@ -3824,6 +3824,13 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("thompson_warm_rime_to_rain", False) is False:
         values.pop("thompson_warm_rime_to_rain", None)
+    # DYNAMIC_VIC's defined YD start (FQ28): absent while off, which every
+    # earlier header ran.
+    if values.get("noahmp_dvic_defined_start", False) is False:
+        values.pop("noahmp_dvic_defined_start", None)
+    # RR2's floored infiltration-curve base (FQ29): likewise.
+    if values.get("noahmp_dvic_capacity_base_floor", False) is False:
+        values.pop("noahmp_dvic_capacity_base_floor", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -6335,6 +6342,8 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'nest_keeps_parent_ice': False,
     'bioemi_ket_added_once': False,
     'thompson_warm_rime_to_rain': False,
+    'noahmp_dvic_defined_start': False,
+    'noahmp_dvic_capacity_base_floor': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7176,6 +7185,8 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "nest_keeps_parent_ice": False,
                           "bioemi_ket_added_once": False,
                           "thompson_warm_rime_to_rain": False,
+                          "noahmp_dvic_defined_start": False,
+                          "noahmp_dvic_capacity_base_floor": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,
