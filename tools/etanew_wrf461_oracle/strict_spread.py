@@ -36,8 +36,8 @@ def _moved(rng, a):
 
 def run(cols, seed=None):
     """Every output of every step, as arrays (step, column, level)."""
+    import woof.core.etanew as eta  # first: on Metal, woof provides cupy
     import cupy as cp
-    import woof.core.etanew as eta
 
     rng = np.random.default_rng(seed)
     index = {ic: j for j, ic in enumerate(cols)}
