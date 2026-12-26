@@ -2264,14 +2264,28 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   accumulated `rainc`, a binary32 rounding in the capped downdraft) is
   fixed by `kf_capped_downdraft_rain_floor`: a 5 km, 149-level summer
   case with it runs its hour on CUDA with KF-CuP called every step and
-  no negative `rainc`. The recorded row keeps the old case's outcome. A
-  generic-seam microphysics that reads coefficient tables (mp38's hail and
-  mp28 sets, ISHMAEL's, and the families `woof.tables` lists) has them staged
-  or is refused by name at the forecast door, not inside the first step. The Metal entries, KF-CuP's
-  128-level refusal among them, predate the WRF
-  4.8.0 sync: the case runs the default Grell-Freitas
-  (`gfl_873b414`), which is refused on Metal, so they refresh after the
-  GF Metal port lands.
+  no negative `rainc`. A generic-seam microphysics that reads coefficient
+  tables (mp38's hail and mp28 sets, ISHMAEL's, and the families
+  `woof.tables` lists) has them staged or is refused by name at the
+  forecast door, not inside the first step.
+  The first file's case (5,069 cells) no longer exists, so its stale
+  entries were re-run on the 149-level summer case below, each marked
+  with that `case` and graded against that case's baseline on the same
+  backend (`refresh` in the file; `replaced` keeps the old entry). On
+  Metal, WSM3, WSM5, WSM7, WDM5, WDM7, BouLac, QNSE (PBL and surface
+  layer), KF-CuP, Multiscale Kain-Fritsch, Fu-Liou-Gu, Grell-Freitas,
+  mp38, Eta (mp95), MAD-WRF (mp96) and `topo_wind=1` now run within the
+  baseline's budget tolerances, where the old entries were refused at
+  80 or 128 levels or by the pre-sync Grell-Freitas. On CUDA, KF-CuP,
+  mp38 (its hail set staged with `woof fetch-tables --schemes
+  thompson38`), Eta and MAD-WRF run, and the RUC, `topo_wind=1` and
+  SLUCM entries are the summer file's. CAM radiation is still refused
+  on Metal by name. SLUCM stops at the first step on both backends with
+  WRF's own canopy error (see below). Slab and Pleim-Xiu, run on inits
+  with their own soil levels (`option-matrix-summer-soil.json`), run
+  their hour on both backends, ungraded because the baseline has no
+  run on those inits. Land off, the surface-layer off and ideal-SCM rows
+  and SSiB stay refused by name for the case's four soil levels.
   On the variable-resolution case (`tools/hex_varres.py edi-vr`, a 3 km
   core graded to 20 km, 55 levels, 1 h) every row now has a CUDA and a
   Metal entry (`components/hex/evidence/option-matrix-varres.json`): 21
