@@ -78,7 +78,7 @@ def test_storm_columns_match_the_cuda_reference():
         axes = tuple(range(1, want.ndim)) if name in ("state", "surface", "diagnostics") else None
         scale = np.abs(want).max(axis=axes, keepdims=axes is not None)
         worst = np.max(np.abs(have - want) / np.maximum(scale, 1.0e-30))
-        assert worst <= (2.0e-5 if strict else 2.0e-2), (name, worst)
+        assert worst <= (2.0e-5 if strict else 2.0e-3), (name, worst)
 
 
 if __name__ == "__main__":

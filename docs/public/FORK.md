@@ -661,6 +661,14 @@ gap by name. Design and details:
 [docs/dev/mlx-backend.md](../dev/mlx-backend.md); limits are under
 "Limitations of the MLX backend" below.
 
+RRFS's NSSL two-moment microphysics runs on Metal. On 48 storm columns over
+four 15 s steps, strict numerics gives CUDA's words. In fast numerics the
+largest difference from CUDA is 1.1e-4 of a field's peak; moving every input
+by one rounding changes CUDA's own answer more in all but three surface rows,
+which differ by about 1e-6. Two of the scheme's speed stages (`sed` and
+`cond`) are left out on Metal. On CUDA, leaving them out makes the scheme
+about a third slower. No whole RRFS forecast with it has run on Metal.
+
 #### The GSL drag's orographic statistics from a source checkout
 
 A GSL drag run (`config_gwdo_scheme='bl_ugwp_gwdo'`: `rrfs_v2_dev`,
