@@ -635,7 +635,7 @@ def apply_run_corrections(kw: dict) -> dict:
 RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft",)
 
 
-def _without_newer_corrections(run, stored, written, said):
+def _without_newer_corrections(run, stored, written, said, told=None):
     """``run`` with each correction its checkpoint's echo ``stored`` lacks off."""
     from dataclasses import replace
 
@@ -648,7 +648,11 @@ def _without_newer_corrections(run, stored, written, said):
             raise ConfigurationRefused(
                 f"{said} was written without {key} and this configuration turns it on; set "
                 f"{key} = false, leave the key out, or start a new forecast")
-        warn(f"{said} was written without {key} and the resumed run stays without it.")
+        line = f"{said} was written without {key} and the resumed run stays without it."
+        if told is None or line not in told:
+            warn(line)
+        if told is not None:
+            told.add(line)
         run = replace(run, **{key: False})
     return run
 
@@ -662,7 +666,6 @@ def keep_checkpoint_corrections(experiment, restart):
             getattr(dc.run, key) and run_scheme_active(key, dc.run)
             for dc in experiment.domains for key in RESUME_KEPT_KEYS):
         return experiment
-    from dataclasses import replace
     from pathlib import Path
 
     from woof.io.restart import read_restart_header
@@ -680,12 +683,44 @@ def keep_checkpoint_corrections(experiment, restart):
     except (OSError, ValueError, KeyError, TypeError):
         # The restart guard reads the same file and names what is wrong.
         return experiment
+    return keep_recorded_corrections(experiment, stored, str(restart))
+
+
+def keep_recorded_corrections(experiment, stored, said, told=None):
+    """``experiment`` with each correction in RESUME_KEPT_KEYS off where the
+    recorded run did not have it; the same object when nothing changes.
+    ``stored``: {grid_id: recorded RunConfig document}; ``said`` names the
+    record; ``told`` holds the lines already printed (an ensemble's members)."""
+    from dataclasses import replace
     written = set(getattr(experiment, "set_corrections", ()))
-    return replace(experiment, domains=tuple(
+    domains = tuple(
         dc if dc.grid_id not in stored else replace(dc, run=_without_newer_corrections(
             dc.run, stored[dc.grid_id], {key for grid, key in written if grid == dc.grid_id},
-            f"domain grid_id = {dc.grid_id}: {restart}"))
-        for dc in experiment.domains))
+            f"domain grid_id = {dc.grid_id}: {said}", told))
+        for dc in experiment.domains)
+    if all(new.run is old.run for new, old in zip(domains, experiment.domains)):
+        return experiment
+    return replace(experiment, domains=domains)
+
+
+def _keys_set(text):
+    """Every key a TOML document sets, at any depth and in any spelling; of a
+    Fortran namelist, the lower-case names on its "key = value" lines."""
+    import re
+    import tomllib
+    try:
+        tables = [tomllib.loads(text)]
+    except tomllib.TOMLDecodeError:
+        return {name.lower() for name in re.findall(r"(?m)^[ \t]*(\w+)[ \t]*=", text)}
+    found = set()
+    while tables:
+        value = tables.pop()
+        if isinstance(value, dict):
+            found.update(value)
+            tables.extend(value.values())
+        elif isinstance(value, list):
+            tables.extend(value)
+    return found
 
 
 def keep_run_checkpoint_corrections(cfg, restart, config_path):
@@ -694,7 +729,6 @@ def keep_run_checkpoint_corrections(cfg, restart, config_path):
     if restart is None or not any(
             getattr(cfg, key) and run_scheme_active(key, cfg) for key in RESUME_KEPT_KEYS):
         return cfg
-    import re
     from pathlib import Path
 
     from woof.io.restart import read_restart_header
@@ -704,8 +738,7 @@ def keep_run_checkpoint_corrections(cfg, restart, config_path):
     except (OSError, ValueError, KeyError, TypeError):
         # The restart guard reads the same file and names what is wrong.
         return cfg
-    # TOML or Fortran namelist: a key is set on its own "key = value" line.
-    written = {key for key in RESUME_KEPT_KEYS if re.search(rf"(?mi)^[ \t]*{key}[ \t]*=", text)}
+    written = {key for key in RESUME_KEPT_KEYS if key in _keys_set(text)}
     return _without_newer_corrections(cfg, stored, written, str(restart))
 
 

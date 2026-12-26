@@ -95,12 +95,67 @@ def test_a_downscaled_child_resumes_without_the_correction(tmp_path, monkeypatch
     kept = keep_run_checkpoint_corrections(run, "c.npz", config)
     assert getattr(kept, key) is False and len(said) == 1
     restart._require_config_match(stored, kept, "c.npz")
-    config.write_text(f"[run]\n{key} = true\n")
-    with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
-        keep_run_checkpoint_corrections(run, "c.npz", config)
+    for text in (f"[run]\n{key} = true\n", f'[run]\n"{key}" = true\n', f"run.{key} = true\n",
+                 f"run = {{ {key} = true }}\n", f"&physics\n {key.upper()} = .true.,\n/\n"):
+        config.write_text(text)
+        with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
+            keep_run_checkpoint_corrections(run, "c.npz", config)
     assert keep_run_checkpoint_corrections(run, None, config) is run
     echo["config"] = dict(stored, **{key: True})
     assert keep_run_checkpoint_corrections(run, "c.npz", config) is run
+
+
+@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+def test_an_older_ensemble_roster_resumes_every_member_without_the_correction(tmp_path, monkeypatch, key):
+    """Also the members that had not started: the roster records what each one runs."""
+    from dataclasses import dataclass
+
+    import test_ensemble_restart_roster as fixture
+    from woof import explain
+    from woof.config import ConfigurationRefused
+    from woof.ensemble import restart_roster
+    from woof.ensemble.runtime_context import current_capture
+
+    @dataclass(frozen=True)
+    class Inputs:
+        experiment: object
+        source: str = "fixture"
+        prepared_head_sha256: str = "head"
+        boundary_interval_seconds: int = 3600
+
+    said = []
+    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    unset, off, on = (Inputs(replace(_loaded(tmp_path, key, value)[1], restart_interval_s=1800.0))
+                      for value in ("", f"{key} = false", f"{key} = true"))
+    out = tmp_path / "run"
+
+    def run(inputs, roster, stop=None):
+        collector, seen = fixture.Collector(out), {}
+        made = fixture.session(out, collector, roster)
+        made.input_provider = lambda **k: inputs
+
+        def member(got, **options):
+            i = current_capture().member_id
+            if i == stop:
+                raise KeyboardInterrupt
+            seen[i] = [getattr(dc.run, key) for dc in got.experiment.domains]
+            collector.submit(member_id=i)
+            return {"status": "PASS"}
+        if stop is None:
+            made.run_prepared(member, inputs)
+        else:
+            with pytest.raises(KeyboardInterrupt):
+                made.run_prepared(member, inputs)
+        return seen
+
+    run(off, None, stop=1)
+    roster = out / restart_roster.ROSTER
+    assert key not in roster.read_text()          # as every roster from before the key
+    with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
+        run(on, roster)
+    said.clear()
+    assert run(unset, roster) == {1: [False, False], 2: [False, False]}
+    assert len(said) == 2 and key in said[0] and "stays without it" in said[0]      # once per domain
 
 
 def test_both_single_domain_routes_keep_the_checkpoints_corrections():

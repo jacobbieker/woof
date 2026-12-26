@@ -282,6 +282,7 @@ class PreparedEnsembleSession:
                              "runs copies of one forecast")
         self.identical_members = identical_members
         self.restart_roster = None if restart_roster is None else Path(restart_roster)
+        self._recorded_runs, self._recorded_said = None, set()
         self.output_directory = Path(output_directory)
         self.collector = collector
         self.input_provider = input_provider
@@ -434,6 +435,8 @@ class PreparedEnsembleSession:
         # single-member run of the same TOML; woof.ensemble.wrfsolar_eps_members).
         from woof.ensemble.wrfsolar_eps_members import bind_member_inputs
         member_inputs_by_id = {member: bind_member_inputs(prepared, self.member_order.index(member))
+                               for member, prepared in member_inputs_by_id.items()}
+        member_inputs_by_id = {member: self._recorded_member_inputs(member, prepared)
                                for member, prepared in member_inputs_by_id.items()}
         if self.restart_roster is None:
             from woof.prepared_single_domain_forecast import refuse_start_without_ring_numbers
@@ -1284,7 +1287,8 @@ class PreparedEnsembleSession:
                             else:
                                 def forecast(actual_inputs):
                                     nonlocal overlay
-                                    actual_inputs = self._configured_member_inputs(actual_inputs)
+                                    actual_inputs = self._recorded_member_inputs(
+                                        member, self._configured_member_inputs(actual_inputs))
                                     authority = self._stochastic_authorities.get(id(actual_inputs))
                                     actual_inputs, overlay = ordinary_inputs(actual_inputs, batch, member=member)
                                     with manifest_lock:
@@ -1712,6 +1716,31 @@ class PreparedEnsembleSession:
         if authority is not None:
             self._stochastic_authorities[id(bound)] = authority
         return bound
+
+    def _recorded_member_inputs(self, member, inputs):
+        """``inputs`` as the restart roster recorded ``member``: a correction
+        newer than the roster stays off, also for a member with no checkpoint
+        yet (quirk_corrections.RESUME_KEPT_KEYS)."""
+        if self.restart_roster is None:
+            return inputs
+        if self._recorded_runs is None:
+            from woof.ensemble.restart_roster import recorded_runs
+            self._recorded_runs = recorded_runs(self.restart_roster)
+        stored = self._recorded_runs.get(member)
+        if not stored:
+            return inputs
+        from woof.quirk_corrections import keep_recorded_corrections
+        experiment = keep_recorded_corrections(
+            inputs.experiment, stored, str(self.restart_roster), self._recorded_said)
+        if experiment is inputs.experiment:
+            return inputs
+        kept = replace(inputs, experiment=experiment)
+        # The stochastic owner is known by the inputs object.
+        if id(inputs) in self._stochastic_input_bindings:
+            self._stochastic_input_bindings[id(kept)] = (kept, kept)
+        if id(inputs) in self._stochastic_authorities:
+            self._stochastic_authorities[id(kept)] = self._stochastic_authorities[id(inputs)]
+        return kept
 
     def run_experiment(self, runner, experiment, case_data, output_directory, **runner_options):
         """Reuse native source preparation around the original runtime door."""
