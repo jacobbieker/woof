@@ -205,6 +205,18 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                         "terrain are kept, so over high ground in daytime the lowest model levels start several "
                         "kelvin colder than the parent's own 2 m temperature (9 Feb 2026 Northern Cape, Upington: "
                         "27.0 C at 9 m against IFS 33.5 C and 36.3 C observed)"},
+    # FQ30 (dycore): under config_horiz_mixing = '2d_fixed' MPAS fills eddy_visc_horz with
+    # config_h_theta_eddy_visc2 (mpas_atm_time_integration.F:6354-6366, v8.4.2; the RRFS fork at 1d6e370e
+    # alike) and u_dissipation_3d / w_dissipation_3d read it, so config_h_mom_eddy_visc2 is read and never used.
+    # Only the RRFS fork dycore (mpas-v8.3.1-noaa) runs nonzero fixed coefficients; MPAS-A's refuses them.
+    "FQ30": {"slots": {}, "owners": {},
+             "hex_route": {"route": "dycore", "slot": "horizontal_mixing",
+                           "lives": "hexcore.cuda_horizontal_rrfs (config_rrfs.with_fixed_momentum_viscosity)",
+                           "owner": "hex RRFS fork dycore (woof.hex.cuda_horizontal_rrfs)",
+                           "what": "2d_fixed mixes momentum (u and w) at config_h_mom_eddy_visc2, as the "
+                                   "Registry documents; theta and scalars keep config_h_theta_eddy_visc2"},
+             "breakage": "with config_horiz_mixing = '2d_fixed', config_h_mom_eddy_visc2 is ignored: momentum is "
+                         "mixed at config_h_theta_eddy_visc2 (not at all when only the momentum value is set)"},
     # WB3 (cluster mpas-water-budget): precip_to_MPAS divides rho_p by (1+qv), but microphysics_from_MPAS
     # already made rho_p the DRY density (zz*rho_zz), so precipitable water is 0.6 % low on average.  Every
     # microphysics implementation computes the diagnostic, so every one must declare it.

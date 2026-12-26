@@ -2016,6 +2016,21 @@ same, and during one the heating, SWDOWN and GSW come from the dimmed
 SOLTOP (so a fully obscured sun returns SWRAD's night path). It still
 runs without chemistry. Other schemes are unchanged.
 
+The eclipse is applied once, inside the shortwave call, whichever
+longwave scheme the shortwave is paired with. A shortwave scheme that
+dims its own incoming solar flux (Dudhia's SOLTOP, legacy RRTMG's
+`SCON = SOLCON*(1-obscur)`) declares it, and a mixed LW/SW selection
+now takes that declaration from its shortwave scheme. Before, only a
+Dudhia shortwave was recognised inside a mixed selection, so legacy
+RRTMG shortwave (`ra_sw_physics = 4` with
+`ra_rrtmg_variant = "rrtmg_legacy"`) with a different
+`ra_lw_physics` (or none) was dimmed in its SCON and then again by the
+driver's after-the-call transmission, giving `(1-obscur)**2` where WRF
+gives `(1-obscur)`. Its words now equal the 4/4 pair's
+(`tests/test_eclipse_composed_radiation.py`). Shortwave schemes that do
+not dim natively (RTE+RRTMGP, the default `ra_rrtmg_variant`, among
+them) keep the after-the-call transmission, applied once.
+
 ## Hex (MPAS) model
 
 ### Hex (MPAS) parity with WRF's options
@@ -2524,6 +2539,30 @@ not name it runs exact, so replays of the fork stay word-exact.
   00Z forecast scored 12-18Z goes from FSS 0.222 to 0.303 (FCI BT <= 235 K,
   31 km) and from 0.491 to 0.479 (LI flashes, 35 km).
   Exact mode keeps the fork's numbers.
+
+### Hex `2d_fixed` momentum viscosity (FQ30, correct mode)
+
+MPAS-A v8.4.2 reads `config_h_mom_eddy_visc2` and never uses it. Under
+`config_horiz_mixing = '2d_fixed'` it fills `eddy_visc_horz` with
+`config_h_theta_eddy_visc2` (`mpas_atm_time_integration.F:6354-6366`), and
+`u_dissipation_3d` and `w_dissipation_3d` mix momentum with that field. The
+RRFS fork at 1d6e370e does the same. So the momentum value the Registry
+documents ("eddy viscosity for horizontal diffusion of momentum") has no
+effect, and a run that sets only the momentum value mixes nothing.
+- Correct mode (the default) mixes u and w at `config_h_mom_eddy_visc2`,
+  under the same CAM upper-level floor. Theta and the scalars keep
+  `config_h_theta_eddy_visc2`.
+- Exact mode, or `--physics-correct-skip FQ30`, keeps MPAS's arithmetic word
+  for word.
+- Where the correction acts: only on the RRFS fork dycore
+  (`mpas-v8.3.1-noaa`, the `mpasphys_rrfs` row), the one hex dycore that
+  runs nonzero fixed coefficients. The MPAS-A and NOAA v8.4.1 dycores refuse
+  them by name.
+- When words change: only for runs that choose `2d_fixed` and set the two
+  values differently. Every default run uses `2d_smagorinsky` with both
+  values 0, so its words do not change.
+- The forecast receipt names the correction as `correct_mode_dycore:
+  ["FQ30"]`.
 
 ### RRFS-producer smoke and dust from GEFS-Aerosols (opt-in)
 
