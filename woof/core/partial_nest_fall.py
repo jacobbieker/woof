@@ -86,7 +86,7 @@ NOT_BY_DEFAULT = (3, 4, 9, 13, 14, 18)
 UNSTABLE = {
     9: ("Milbrandt-Yau's hail and graupel can grow without limit at the band's top, where the "
         "updraft lifts back what fell in: a two-way test supercell stopped after 18 minutes with "
-        "1.2 kg of hail per kg of air.  Leave the key out, or use a full-depth nest"),
+        "1.2 kg of hail per kg of air"),
 }
 #: The parent-state attribute that holds that kernel's arrays.
 INLINE_ATTR = "_mp_fall_inline"
@@ -120,7 +120,8 @@ def refuse(pcfg, ccfg) -> None:
             "carried for Thompson (8, 28, 38), Morrison (10), NSSL (18), "
             "WSM (3, 4, 6, 24), WDM (14, 16, 26), Lin (2), Goddard (7, 97), SBU-YLin (13) or Kessler (1) in both, and for Kessler under Thompson (8)")
     if pair[0] in UNSTABLE:
-        raise PartialNestRefused(f"carry_fallout with mp_physics {pair[0]}: {UNSTABLE[pair[0]]}")
+        raise PartialNestRefused(f"carry_fallout with mp_physics {pair[0]}: {UNSTABLE[pair[0]]}.  "
+                                 "Leave the key out, or use a full-depth nest")
     if pair[0] in (28, 38) and getattr(pcfg, "thompson_version", "wrf_461") == "wrf_39_noaa":
         raise PartialNestRefused(
             "carry_fallout with thompson_version = 'wrf_39_noaa' and mp_physics 28: its "
@@ -172,6 +173,8 @@ def default_choice(band, pcfg, ccfg, siblings=()):
         refuse(pcfg, ccfg)
     except PartialNestRefused as error:
         why = str(error)
+    if pair[0] in UNSTABLE and pair[0] == pair[1]:
+        why = f"carry_fallout is refused with mp_physics {pair[0]}: {UNSTABLE[pair[0]]}"
     if why is None and pair[0] in NOT_BY_DEFAULT:
         why = (f"carry_fallout is not on by default with mp_physics {pair[0]}; "
                "carry_fallout = true turns it on")
@@ -219,6 +222,11 @@ def keep_checkpoint_fallout(experiment, restart):
         band, was = dc.partial_nest, stored.get(int(dc.grid_id))
         if band is not None and was is not None:
             kept = bool(was.get("carry_fallout", False))
+            if kept and int(dc.run.mp_physics) in UNSTABLE:
+                raise PartialNestRefused(
+                    f"domain grid_id = {dc.grid_id}: {restart} was written with carry_fallout = true, "
+                    f"which is now refused with mp_physics {int(dc.run.mp_physics)}: "
+                    f"{UNSTABLE[int(dc.run.mp_physics)]}.  It cannot be resumed; start a new forecast")
             if kept != bool(band.carry_fallout):
                 said = (f"domain grid_id = {dc.grid_id}: {restart} was written with "
                         f"carry_fallout = {str(kept).lower()}")

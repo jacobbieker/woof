@@ -157,7 +157,7 @@ def test_what_is_not_measured_is_refused_by_name():
             refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
 
 
-def test_milbrandt_yau_is_refused_with_the_reason(monkeypatch):
+def test_milbrandt_yau_is_refused_with_the_reason(tmp_path, monkeypatch):
     """Its two-way band made 1.2 kg/kg of hail at its top and stopped the run."""
     from types import SimpleNamespace as NS
     from woof.config import RunConfig
@@ -172,7 +172,18 @@ def test_milbrandt_yau_is_refused_with_the_reason(monkeypatch):
                    run_seconds=60.0, moist=True, mp_physics=9)
     if not _exact():
         on, note = fall.default_choice(_band(feedback=1), my, my)
-        assert not on and "without limit" in note and "turns it on" not in note
+        assert not on and "without limit" in note
+        assert "turns it on" not in note and "Leave the key out" not in note
+    # A checkpoint written with the key says that it cannot go on.
+    from woof.core.model import restart_identity_payload
+    from woof.io import restart
+    written = _loaded(tmp_path, "k_top = 21, carry_fallout = true", mp=9)
+    parts = {"experiment_identity": restart_identity_payload(written)}
+    monkeypatch.setattr(restart, "read_restart_header",
+                        lambda path: {"experiment_fingerprint_components": parts})
+    for asked in (written, _loaded(tmp_path, mp=9)):
+        with pytest.raises(PartialNestRefused, match="cannot be resumed; start a new forecast"):
+            fall.keep_checkpoint_fallout(asked, tmp_path / "c.npz")
 
 
 def _exact():

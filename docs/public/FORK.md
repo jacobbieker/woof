@@ -5879,13 +5879,14 @@ The other schemes in the same two storms, water error as a share of the rain:
 
 The second storm rains little with WSM3, WSM5, WDM5 and SBU-YLin (0.6e9 to 3.9e9 kg),
 so its shares are large there. In the supercell a band with one of the schemes
-that are off by default gains water with the key on. Milbrandt-Yau gains it in
-a full-depth nest too: WRF 4.8.1's own scheme makes that water.
+that are off by default gains water with the key on. Milbrandt-Yau gains water in
+a full-depth nest: WRF 4.8.1's own scheme makes that water.
 
 **Use a full-depth nest with Milbrandt-Yau in storms.** With the key, hail and
 graupel grew without limit at the band's top, where the updraft (40 m/s in the
 supercell) lifts back what fell in: 1.2 kg of hail per kg of air after 18
-minutes, and the run stopped. So `carry_fallout = true` is refused there.
+minutes, and the run stopped. So `carry_fallout = true` is refused there, and
+a checkpoint written with it cannot be resumed.
 Without the key the run finishes, but graupel peaks higher: at
 0.031 and 0.055 kg/kg in two runs of the supercell, against 0.012 in the
 full-depth nest.
