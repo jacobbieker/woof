@@ -1844,6 +1844,9 @@ DRIVER_REBUILT_ATTRS = frozenset({
     "bldt_seconds", "stepbl", "radt_minutes", "cudt_minutes",
     "stepra", "stepcu", "radt_seconds", "cudt_seconds",
     "rainc", "cu_nca", "cu_pratec", "cu_raincv", "cu_expiring",
+    # FQ27 (kf_convective_snow_ratio): aliases of the serialized scratch
+    # slots of the same names (SERIALIZED_SCRATCH_SLOTS), or None.
+    "cu_frzfrac", "cu_pending_conv", "cu_pending_frozen",
     "_cu_expiry_pending",
     "_cam_workspace", "shallow_tendencies",
     # Static GRIMS tables/grid and overwritten NSCV raw call outputs.

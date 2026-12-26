@@ -2874,6 +2874,35 @@ capped KF-eta columns WRF gives 0 and the floor moves no word. It is per
 domain, read only under `cu_physics = 1, 10, 11`, and not scored against
 observations.
 
+**Correction: `kf_convective_snow_ratio` (on in correct mode, finding FQ27).**
+WRF 4.7.1's Kain-Fritsch makes frozen precipitation in its updraft
+(`PPTICE`, `module_cu_kfeta.F:1313-1316`; KF-CuP and MSKF the same) and books
+its melting in the downdraft (`DTMELT`) only where cloud base is below the
+melting level, `LC < ML` (:1705-1724). Otherwise no melt is booked, so in
+KF's own heat budget the ice reaches the ground frozen; yet `PRATEC` and
+`RAINCV` carry it as liquid (:2504-2505), and Noah sets `FFROZP = SR`, the
+microphysics' snow ratio, for the whole of `RAINBL = RAINNCV + RAINCV`
+(`module_sf_noahdrv.F:858-866`, `module_surface_driver.F:1566`). Under a
+cold column whose microphysics makes no precipitation, KF's snow lands on
+Noah as rain. With the option on, `kf.cu`, `mskf.cu` and `kfcup.cu`
+(`KF_CONVECTIVE_SNOW_RATIO`) write each convecting column's frozen share,
+0 where KF melts it, else `PPTMLT/TRPPT` over `KLCL..LTOP` (formed where
+`TRPPT` is final; KF-CuP's ensemble weights its members' shares by their
+rain, as it combines `RAINCV`). The driver holds it with `PRATEC` over the
+`NCA` window, sums the convective rain it hands `RAINBL` and its frozen
+part between land-surface calls, and gives Noah (and its mosaic, UA and
+sea-ice arms) `SR = (SR*(RAINBL - RAINCV) + f_cu*RAINCV)/RAINBL` where KF
+rain arrived; elsewhere `SR` is the microphysics' word unchanged, and the
+`SR` history field always is. Without a scheme `SR` (`FRPCPN` false) Noah
+types all precipitation from the lowest-level temperature and nothing is
+blended. Read only under `cu_physics = 1, 10, 11` with
+`sf_surface_physics = 2`: RUC types convective precipitation by the
+lowest-level temperature itself and Noah-MP by its own `opt_snf` rule, and
+the hex MPAS Noah runs with `FRPCPN = .false.`, so none of them reads it.
+Without the define each unit is WRF's program byte for byte
+(`tests/test_kf_convective_snow_ratio.py` strips the blocks and checks the
+digests).
+
 **Correction: `gf_deep_rain_evaporation_booking` (on in correct mode, finding FQ1).** WRF
 4.6.1/4.7.1's `cup_output_ens_3d` (`module_cu_gf_deep.F`, lines 3330-3348)
 counts some deep water twice.

@@ -185,6 +185,7 @@ _WRF_SCHEMES = {
     "rrtmg_lw_model_top": dict(ra_physics=4, ra_rrtmg_variant="rrtmg_legacy"),
     "thompson_lamc_updated_rc": dict(mp_physics=28, moist=True),
     "thompson_warm_rime_to_rain": dict(mp_physics=8, moist=True),
+    "kf_convective_snow_ratio": dict(cu_physics=1, moist=True, sf_surface_physics=2, bl_pbl_physics=1, sf_sfclay_physics=1),
     "noah_land_ice_rain_runoff": dict(sf_surface_physics=2, bl_pbl_physics=1, sf_sfclay_physics=1),
     "noah_snow_series_conductivity": dict(sf_surface_physics=2, bl_pbl_physics=1, sf_sfclay_physics=1),
     "kf_capped_downdraft_rain_floor": dict(cu_physics=1, moist=True),

@@ -319,15 +319,19 @@ def static_jobs(experiment, *, columns: bool = False, hydro: bool = False) -> li
             # (woof.core.kf._kf_module).  Every KF-eta domain advances W0AVG
             # in the trigger-1 unit; a trigger-2/3 unit only where a domain
             # selects that trigger.
+            # FQ27 (on in correct mode under Noah): the convective snow
+            # ratio define after the floor's, on kf_column's unit.
             trigger = _KF_TRIGGERS[name]
-            floors = {_reads(dc.run, _KF_RAIN_FLOOR_KEY)
+            floors = {(_reads(dc.run, _KF_RAIN_FLOOR_KEY),
+                       trigger == 1 and _reads(dc.run, _KF_SNOW_RATIO_KEY))
                       for dc in getattr(experiment, "domains", ())
                       if int(getattr(dc.run, "cu_physics", 0)) == 1
                       and (trigger == 1
-                           or int(getattr(dc.run, "kfeta_trigger", 1)) == trigger)} or {False}
-            for floor in sorted(floors):
-                jobs.append((name + (_KF_RAIN_FLOOR_LABEL if floor else ""),
-                             _warm_kf, (trigger, floor)))
+                           or int(getattr(dc.run, "kfeta_trigger", 1)) == trigger)} or {(False, False)}
+            for floor, snow in sorted(floors):
+                jobs.append((name + (_KF_RAIN_FLOOR_LABEL if floor else "")
+                             + (_KF_SNOW_RATIO_LABEL if snow else ""),
+                             _warm_kf, (trigger, floor) + ((True,) if snow else ())))
         elif name == "mskf":
             from woof.core.kernels.no_ftz import load_module_no_ftz
 
@@ -337,11 +341,14 @@ def static_jobs(experiment, *, columns: bool = False, hydro: bool = False) -> li
             # FQ11 (on in correct mode) adds the capped-downdraft rain floor
             # define after the aerosol tier, as woof.core.mskf.launch_mskf
             # orders them.
-            from woof.core.kf import CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
+            from woof.core.kf import (CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES,
+                                       CONVECTIVE_SNOW_RATIO_DEFINES)
             tiers = {((("GPUWM_MSKF_NO_AEROSOL", 1),)
                       if int(getattr(dc.run, "aercu_opt", 0)) == 0 else ())
                      + (CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
                         if _reads(dc.run, _KF_RAIN_FLOOR_KEY) else ())
+                     + (CONVECTIVE_SNOW_RATIO_DEFINES
+                        if _reads(dc.run, _KF_SNOW_RATIO_KEY) else ())
                      for dc in experiment.domains
                      if int(getattr(dc.run, "cu_physics", 0)) == 11}
             for defines in sorted(tiers):
@@ -407,6 +414,10 @@ def _q2_land_cap(run) -> bool:
 #: mskf.cu compile its define where the key reaches the domain.
 _KF_RAIN_FLOOR_KEY = "kf_capped_downdraft_rain_floor"
 _KF_RAIN_FLOOR_LABEL = "[KF_CAPPED_DOWNDRAFT_RAIN_FLOOR=1]"
+#: RunConfig.kf_convective_snow_ratio (FQ27): the same three units compile
+#: its define, after FQ11's, where the key reaches the domain.
+_KF_SNOW_RATIO_KEY = "kf_convective_snow_ratio"
+_KF_SNOW_RATIO_LABEL = "[KF_CONVECTIVE_SNOW_RATIO=1]"
 
 
 #: Units launched with RunConfig.thompson_rain_snow_closure's define through
@@ -585,12 +596,17 @@ def _variant_jobs(experiment, modules):
                     tier = tier + WARM_RIME_TO_RAIN_DEFINES
                 if tier and tier != defines:
                     tiers.append(tier)
-            if name == "kfcup" and _reads(run, _KF_RAIN_FLOOR_KEY):
+            if name == "kfcup" and (_reads(run, _KF_RAIN_FLOOR_KEY)
+                                    or _reads(run, _KF_SNOW_RATIO_KEY)):
                 # FQ11 (on in correct mode): KF-CuP's column with the
-                # capped-downdraft rain floor define
+                # capped-downdraft rain floor define, and FQ27's after it
                 # (woof.core.kf.launch_kfcup_columns).
-                from woof.core.kf import CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
-                tiers.append(CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES)
+                from woof.core.kf import (CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES,
+                                          CONVECTIVE_SNOW_RATIO_DEFINES)
+                tiers.append((CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
+                              if _reads(run, _KF_RAIN_FLOOR_KEY) else ())
+                             + (CONVECTIVE_SNOW_RATIO_DEFINES
+                                if _reads(run, _KF_SNOW_RATIO_KEY) else ()))
             if name == "noah":
                 # FQ4, FQ8 and FQ9: the integer-define tier launch_noah compiles.
                 from woof.core.noah import noah_define_tier
@@ -724,11 +740,16 @@ def _warm_device_loader(name, *flags):
 _KF_TRIGGERS = {"kf": 1, "kf_trigger2": 2, "kf_trigger3": 3}
 
 
-def _warm_kf(trigger=1, rain_floor=False):
-    """KF runs on its own unflushed direct-NVRTC route, not load_module."""
+def _warm_kf(trigger=1, rain_floor=False, snow_ratio=False):
+    """KF runs on its own unflushed direct-NVRTC route, not load_module.
+    ``snow_ratio`` (FQ27) warms the key kf_column's launch builds
+    (woof.core.kf._kf_function: no deep guard, no per-column dx)."""
     import cupy as cp
     from woof.core.kf import _kf_module
 
+    if snow_ratio:
+        return _kf_module(cp.cuda.runtime.getDevice(), trigger, bool(rain_floor),
+                          None, False, True)
     return _kf_module(cp.cuda.runtime.getDevice(), trigger, bool(rain_floor))
 
 

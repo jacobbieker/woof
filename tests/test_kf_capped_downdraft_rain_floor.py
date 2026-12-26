@@ -163,7 +163,11 @@ def _without_cell_dx(text, unit):
 
 @pytest.mark.parametrize("unit", sorted(UNITS))
 def test_without_the_define_every_unit_is_wrfs_subtraction(unit):
-    text = _without_cell_dx((KERNELS / unit).read_text(encoding="utf-8"), unit)
+    # FQ27's blocks (tests/test_kf_convective_snow_ratio.py) are additions of
+    # their own; the digest is the source before either correction.
+    from test_kf_convective_snow_ratio import strip_snow_ratio
+    _, text = strip_snow_ratio((KERNELS / unit).read_text(encoding="utf-8"))
+    text = _without_cell_dx(text, unit)
     bare, floor, digest = UNITS[unit]
     bodies, stripped = _split_blocks(text)
     assert len(bodies) == 1, unit

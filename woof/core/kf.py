@@ -409,6 +409,21 @@ def convective_snow_ratio_due(cfg) -> bool:
     return run_reads(cfg, "kf_convective_snow_ratio")
 
 
+def convective_snow_ratio_blend(xp, sr, total, convective, frozen):
+    """The snow ratio of all of RAINBL (RunConfig.kf_convective_snow_ratio,
+    FQ27): ``(sr*(total - convective) + frozen) / total`` where KF rain
+    arrived (``convective > 0`` and ``total > 0``; ``convective`` is clipped
+    to ``total``), clipped to [0, 1]; ``sr``, the microphysics' word,
+    unchanged everywhere else.  ``frozen`` is KF's frozen share times its
+    rain, summed like ``convective``.  ``xp`` is the array module."""
+    dtype = sr.dtype.type
+    conv = xp.minimum(convective, total)
+    blend = (conv > dtype(0.0)) & (total > dtype(0.0))
+    safe = xp.where(blend, total, dtype(1.0))
+    mixed = (sr * (total - conv) + frozen) / safe
+    return xp.where(blend, xp.clip(mixed, dtype(0.0), dtype(1.0)), sr)
+
+
 def capped_downdraft_rain_floor_due(cfg) -> bool:
     """Whether RunConfig.kf_capped_downdraft_rain_floor (finding FQ11)
     reaches ``cfg``'s cumulus: on (correct mode's default) and read by the

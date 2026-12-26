@@ -217,6 +217,11 @@ MOVED = {
     "kf_capped_downdraft_rain_floor": (
         dict(cu_physics=1, moist=True, kf_capped_downdraft_rain_floor=False),
         {"kf_capped_downdraft_rain_floor"}),
+    # Correct-mode FQ27 (on by default): echoed where KF runs under Noah.
+    "kf_convective_snow_ratio": (
+        dict(cu_physics=1, moist=True, sf_surface_physics=2, bl_pbl_physics=1,
+             sf_sfclay_physics=1),
+        {"kf_convective_snow_ratio", "kf_capped_downdraft_rain_floor"}),
     # Correct-mode FQ12 (on by default): echoed where the mixing package
     # runs under diff_opt 1 or 2 on a periodic axis.
     "diff_metrics_seam_slope": (
@@ -492,6 +497,9 @@ DEFAULT_OFF = frozenset({
     # The Kain-Fritsch capped-downdraft rain floor (FQ11), absent while off
     # or while KF-eta, KF-CuP and MSKF do not run.
     "kf_capped_downdraft_rain_floor",
+    # KF's convective snow ratio for Noah (FQ27), absent while off or while
+    # no KF-family scheme runs under Noah.
+    "kf_convective_snow_ratio",
     # The diffusion-metrics seam correction (FQ12), absent while off or
     # while no mixing package runs on a periodic axis under diff_opt 1, 2.
     "diff_metrics_seam_slope",

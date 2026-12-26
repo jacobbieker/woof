@@ -28,9 +28,9 @@ from woof import correct_mode
 from woof.config import RunConfig, validate_run_config
 
 ROOT = Path(__file__).resolve().parents[1]
-#: the fork's quirk ledger on the WRF route (woof.quirk_corrections), FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29 and FQ31
+#: the fork's quirk ledger on the WRF route (woof.quirk_corrections), FQ1-FQ13, FQ16-FQ23, FQ26-FQ29 and FQ31
 _FQ = ("FQ1", "FQ2", "FQ3", "FQ4", "FQ5", "FQ6", "FQ7", "FQ8", "FQ9", "FQ10", "FQ11", "FQ12",
-       "FQ13", "FQ16", "FQ17", "FQ18", "FQ19", "FQ20", "FQ21", "FQ22", "FQ23", "FQ26", "FQ28", "FQ29", "FQ31")
+       "FQ13", "FQ16", "FQ17", "FQ18", "FQ19", "FQ20", "FQ21", "FQ22", "FQ23", "FQ26", "FQ27", "FQ28", "FQ29", "FQ31")
 _FQ_KEYS = ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner",
             "mynn_sfclay_psih_zolzt", "noah_smc_floor_booking",
             "thompson_rain_snow_closure", "rrtmg_lw_model_top",
@@ -49,6 +49,7 @@ _FQ_KEYS = ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner",
             "nest_keeps_parent_ice",
             "bioemi_ket_added_once",
             "thompson_warm_rime_to_rain",
+            "kf_convective_snow_ratio",
             "noahmp_dvic_defined_start",
             "noahmp_dvic_capacity_base_floor",
             "noahmp_dvic_i0_moisture_floor")

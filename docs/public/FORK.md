@@ -1182,8 +1182,8 @@ dicts).
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
   `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
   `bioemi_ket_added_once`, `noahmp_dvic_defined_start`,
-  `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor` and
-  `thompson_warm_rime_to_rain` (WRF route);
+  `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor`,
+  `thompson_warm_rime_to_rain` and `kf_convective_snow_ratio` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1360,6 +1360,22 @@ dicts).
   and again in its CRIMECH-only block, whose guard RADM2 passes too. The
   option adds it once; off (exact mode) it is WRF's double add, word for
   word (finding FQ23). No other species changes.
+- `kf_convective_snow_ratio` (Kain-Fritsch, `cu_physics = 1`, `10` or `11`,
+  under Noah, `sf_surface_physics = 2`, WRF route). KF makes frozen
+  precipitation in its updraft (`module_cu_kfeta.F:1313-1316`) and books its
+  melting in the downdraft only where cloud base is below the melting level,
+  `LC < ML` (`:1705-1724`); otherwise the ice reaches the ground frozen in
+  KF's own heat budget, yet `PRATEC`/`RAINCV` carry it as liquid
+  (`:2504-2505`) and Noah types all of `RAINBL` with the microphysics' snow
+  ratio alone (`module_sf_noahdrv.F:858-866`), so a cold column's
+  convective snow lands as rain. The option holds KF's frozen share with
+  `PRATEC` (0 where it melts, else `PPTMLT/TRPPT`) and gives Noah
+  `SR = (SR*(RAINBL - RAINCV) + f_cu*RAINCV)/RAINBL` where KF rain arrived,
+  the microphysics' `SR` unchanged elsewhere; the `SR` history field stays
+  the microphysics'. Off (exact mode) it is WRF's, word for word (finding
+  FQ27). RUC and Noah-MP type convective precipitation by their own rules
+  and do not read it; the hex MPAS Noah ignores `SR` (`FRPCPN` false), so
+  no hex route carries it.
 - `thompson_warm_rime_to_rain` (Thompson, `mp_physics = 8`, `28` or `38`,
   WRF route). WRF lets snow and graupel collect cloud water at every
   temperature (`module_mp_thompson.F:2403-2439`). At or above 0 C that water

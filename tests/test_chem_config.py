@@ -205,7 +205,8 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "cumulus_cell_dx", "nest_keeps_parent_ice", "physics_cell_dx",
             "bioemi_ket_added_once", "afwa_turb_opt",
             "noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
-            "noahmp_dvic_i0_moisture_floor", "thompson_warm_rime_to_rain"]
+            "noahmp_dvic_i0_moisture_floor", "thompson_warm_rime_to_rain",
+            "kf_convective_snow_ratio"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe

@@ -5895,13 +5895,11 @@ class PhysicsDriver:
         temperature, convective included, and nothing is blended."""
         if self.cu_frzfrac is None or not use_scheme_sr:
             return
+        from woof.core.kf import convective_snow_ratio_blend
         f = self.fields
-        total = f["rainbl"]
-        conv = cp.minimum(self.cu_pending_conv, total)
-        blend = (conv > DTYPE(0.0)) & (total > DTYPE(0.0))
-        safe = cp.where(blend, total, DTYPE(1.0))
-        mixed = (f["sr"] * (total - conv) + self.cu_pending_frozen) / safe
-        f["sr"][...] = cp.where(blend, cp.clip(mixed, DTYPE(0.0), DTYPE(1.0)), f["sr"])
+        f["sr"][...] = convective_snow_ratio_blend(
+            cp, f["sr"], f["rainbl"], self.cu_pending_conv,
+            self.cu_pending_frozen)
 
     def _clear_convective_snow_ratio(self) -> None:
         """FQ27: the land surface consumed RAINBL; its convective parts go too."""
