@@ -7,6 +7,18 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Chem `dust_opt = 4` (opt-in): the University of Cologne dust scheme (Shao 2001, 2004 and 2011 through
+  `dust_schme`, default 2), from WRF v4.8.1's public-domain `module_uoc_dust.F`, `module_qf03.F` and
+  `module_soilpsd.F`, word for word against a WRF v4.8.1 oracle (24 cases: every soil texture, three schemes, four
+  land-scheme air-dry tables, two steps). WRF route and hex `wrf_chem`, CUDA, Metal and CPU. Reads the run's
+  SOILCTOP (written at preparation for every dust run), EROD and the land scheme's DRYSMC; writes EDUST1-5,
+  UST_T, ROUGH_COR and SMOIS_COR. No default changes.
+- New correction `thompson_warm_rime_to_rain` (correct-mode FQ26, default on; off in exact mode). At or above 0 C
+  Thompson's snow and graupel collect cloud water that stays liquid, but WRF books it as snow and graupel with no
+  freezing heat and then melts it, cooling the melting layer by Lf times the collected mass. WRF's own branch for
+  `dt > 120 s` sends that water to rain; correct mode now does so at every `dt` (`mp_physics = 8`, `28`, `38`; the
+  hail-aware scheme's rime volume goes with the mass). Default results change for Thompson runs with `dt <= 120 s`
+  where snow or graupel meet cloud water above 0 C. Exact mode stays WRF's, word for word.
 - WRF-Chem GOCART sulfur: opt-in source `wrf-gocart-bg` reads WRF-Chem's own background oxidant file for
   `backg_oh`, `backg_h2o2` and `backg_no3` on the regional route, in place of `cams-oxidants`. The file is either
   prep_chem_sources' `-gocartBG.bin`, carried onto the run's levels as `chem/convert_emiss.F` does (word for word
@@ -64,6 +76,20 @@ releases and is kept as upstream wrote it.
 - WRF-Chem `chem_conv_tr = 1` (WRF's default) with `cu_physics = 0` on `radm2`, `radm2sorg`, `gocart_simple` and `dust` is
   now refused by name, on the WRF route and the hex `wrf_chem` block. WRF 4.8.1 stops that run (`chem_conv_tr=1 requires
   cu_diag=1`, chemics_init.F:406); woof accepted it and the transport silently did nothing. Set `chem_conv_tr = 0`.
+- Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`), **exact mode now gives gfortran's words where
+  the port's runoff was NaN.** WRF's routine, built with gfortran, ends with `MIN(RUNSRF, QINSUR)`, an x86 `minss` that
+  returns QINSUR for a NaN runoff (all inflow runs off), and its `**` is glibc's `powf`, which raises a negative base to
+  an integral power (`BB + 1 = 2` at `BBVIC = 1.0`) rather than giving a NaN. The port now does both (each MIN and MAX
+  in the routine takes the operand order of the gfortran build's assembly). On 600,000 constructed columns exact mode
+  differs from gfortran in 0 of 1.8 million words; it differed in the 102,867 columns whose runoff it gave as NaN, and
+  only those change. No other option's words change.
+- New correction `noahmp_dvic_i0_moisture_floor` (correct-mode FQ31, default on; off in exact mode). A soil substep can
+  leave Noah-MP's top-layer moisture negative in a very dry column under light rain, and dynamic VIC's infiltration
+  capacity `I_0` then raises a negative base to a fractional power (a NaN). The moisture `I_0` is computed from is
+  floored at 0, the floor the routine itself sets after infiltrating. **This changes `opt_run = 8` results** in such
+  columns (exact mode runs off all their inflow, as gfortran; with FQ31 78 % of it on average). The Noah-MP v5.0
+  opt-in package gets the same correction as RP12. `--physics-correct-skip FQ31` (WRF route) or `RP12` (v5.0) turns it
+  off.
 - New corrections `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor` (correct-mode FQ28 and FQ29,
   default on; off in exact mode). Noah-MP's dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) handed an
   unassigned depth to its first saturation-excess call wherever the inflow exceeds the point infiltration capacity

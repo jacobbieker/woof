@@ -4915,6 +4915,15 @@ _FQ7_OLD = ("lamc = tc_pow((tc_div(tc_mul(tc_mul(tc_mul(xnc,am_r),ccg[0+tc_sub(2
             "ocg1[0+tc_sub(nu_c,(1))*(1)]),rc[0+tc_sub(k,(kts))*(1)])),obmr);\n// MPAS module_mp_thompson.F:2714\n")
 
 
+#: FQ26 (the WRF route's thompson_warm_rime_to_rain): at or above 0 C snow and graupel collect cloud water that
+#: stays liquid (MPAS module_mp_thompson.F:2184 and the graupel rate after it), booked as frozen mass with no freezing heat and then melted
+#: with Lf cooling; MPAS's own long-step branch (:2558-2562, dt > 120 s) moves it to rain.  Correct mode takes that
+#: branch at every dt.
+_FQ26_OLD = "// MPAS module_mp_thompson.F:2558\nif((dt>120.f)) {\n"
+_FQ26_NEW = ("// MPAS module_mp_thompson.F:2558\n"
+             "// FQ26 (correct mode): the collected water goes to rain at every dt\nif((1)) {\n")
+
+
 def _fq_rules(text: str) -> dict:
     """FQ5/FQ7 rows for one composed text (each rate in the form that text uses)."""
     def cell(name):
@@ -4924,12 +4933,13 @@ def _fq_rules(text: str) -> dict:
                f"if(({temp}<t_0)) {{\n{prg} = (-(tc_add({prr},{prs})));\n"
                f"if(({prg}<0.)) {{\n{prs} = (-{prr});\n{prg} = 0.;\n}}\n}}\n")
     return {"FQ5": ((_FQ5_ANCHOR, _FQ5_ANCHOR + closure, 1),),
-            "FQ7": ((_FQ7_OLD, _FQ7_OLD.replace(f",rc{_LEVEL})),obmr);", ",xrc)),obmr);"), 1),)}
+            "FQ7": ((_FQ7_OLD, _FQ7_OLD.replace(f",rc{_LEVEL})),obmr);", ",xrc)),obmr);"), 1),),
+            "FQ26": ((_FQ26_OLD, _FQ26_NEW, 1),)}
 
 
 CORRECT_MODE_SOURCE = {**CORRECT_MODE_SOURCE, **_fq_rules("")}
 #: The findings the microphysics column kernel carries (WB3 acts only in the precipitation kernel).
-COLUMN_FINDINGS = ("OB1", "FQ5", "FQ7")
+COLUMN_FINDINGS = ("OB1", "FQ5", "FQ7", "FQ26")
 #: Exact mode (OB1 not applied): the upstream read stays and each overrun is counted in ``tc_oob_efr``
 #: (module global); launch_driver refuses a nonzero count through deferred_checks_v842.
 OOB_EFR_DECLARATION = "__device__ unsigned int tc_oob_efr[1];\n"

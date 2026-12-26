@@ -23,8 +23,8 @@ def changed(exact, corrected):
 
 @pytest.mark.parametrize('suite, extra, findings', [
     ('mesoscale_reference', {}, {'FQ2', 'FQ4', 'FQ6', 'FQ8', 'FQ9'}),
-    ('convection_permitting', {}, {'FQ3', 'FQ4', 'FQ5', 'FQ6', 'FQ8', 'FQ9', 'FQ10'}),
-    ('none', {'config_microp_scheme': 'mp_thompson_aerosols'}, {'FQ5', 'FQ7'}),
+    ('convection_permitting', {}, {'FQ3', 'FQ4', 'FQ5', 'FQ6', 'FQ8', 'FQ9', 'FQ10', 'FQ26'}),
+    ('none', {'config_microp_scheme': 'mp_thompson_aerosols'}, {'FQ5', 'FQ7', 'FQ26'}),
     ('none', {'config_convection_scheme': 'cu_kain_fritsch'}, {'FQ11'}),
 ])
 def test_each_suite_applies_the_fq_findings_its_gpu_schemes_carry(suite, extra, findings):
@@ -80,6 +80,10 @@ def test_thompson_fq5_fq7_compose_in_every_numerics_and_storage(numerics, worksp
     added, removed = changed(exact, source(('FQ7',)))
     assert len(removed) == 1 and removed[0].startswith('lamc = ') and ',rc[0+tc_sub(k,(kts))*(1)])),obmr);' in removed[0]
     assert added == [removed[0].replace(',rc[0+tc_sub(k,(kts))*(1)])),obmr);', ',xrc)),obmr);')]
+    # FQ26: MPAS's own dt > 120 s branch (riming at or above 0 C to rain) taken at every dt.
+    added, removed = changed(exact, source(('FQ26',)))
+    assert removed == ['if((dt>120.f)) {']
+    assert added == ['// FQ26 (correct mode): the collected water goes to rain at every dt', 'if((1)) {']
 
 
 def test_noah_fq4_fq8_fq9_change_exactly_their_statements():

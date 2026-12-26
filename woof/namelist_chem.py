@@ -94,7 +94,8 @@ def package_status(chem_opt: int) -> str:
 CARRIED_KEYS: dict[str, type] = {
     "chemdt": float, "kemit": int, "biomass_burn_opt": int,
     "plumerisefire_frq": int, "dust_opt": int, "seas_opt": int,
-    "dmsemis_opt": int, "wetscav_onoff": int, "chem_conv_tr": int,
+    "dmsemis_opt": int, "dust_schme": int, "wetscav_onoff": int,
+    "chem_conv_tr": int,
     "vertmix_onoff": int, "aer_ra_feedback": int, "aer_op_opt": int,
     "dust_alpha": float, "dust_gamma": float, "dust_smtune": float,
     "dust_ustune": float, "mynn_chem_vertmx": bool, "photdt": float,

@@ -3646,6 +3646,9 @@ def _drop_default_off_run_keys(values: dict) -> None:
         values.pop("tempo_hailhyperaware", None)
     if values.get("tempo_hailhyperaware", True) is True:
         values.pop("tempo_hailhyperaware", None)
+    for _aware in ("tempo_aerosolaware", "tempo_hailaware"):
+        if values.get(_aware, True) is True:
+            values.pop(_aware, None)
     # The TEMPO limiter echoes only when a run named one (absent = "auto").
     if values.get("tempo_rain_snow_limiter", "auto") == "auto":
         values.pop("tempo_rain_snow_limiter", None)
@@ -3826,6 +3829,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("bioemi_ket_added_once", False) is False:
         values.pop("bioemi_ket_added_once", None)
+    # Thompson's warm rime to rain (FQ26): absent while off, which every
+    # earlier header ran.
+    if values.get("thompson_warm_rime_to_rain", False) is False:
+        values.pop("thompson_warm_rime_to_rain", None)
     # DYNAMIC_VIC's defined YD start (FQ28): absent while off, which every
     # earlier header ran.
     if values.get("noahmp_dvic_defined_start", False) is False:
@@ -3833,6 +3840,9 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # RR2's floored infiltration-curve base (FQ29): likewise.
     if values.get("noahmp_dvic_capacity_base_floor", False) is False:
         values.pop("noahmp_dvic_capacity_base_floor", None)
+    # DYNAMIC_VIC's floored I_0 moisture (FQ31): likewise.
+    if values.get("noahmp_dvic_i0_moisture_floor", False) is False:
+        values.pop("noahmp_dvic_i0_moisture_floor", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -4046,7 +4056,10 @@ CHEM_FORK_RUN_DEFAULTS = {"simple_dir_fdb": 0, "enh_vermix": False,
                           "bio_emiss_opt": 0, "bioemdt": 0.0,
                           # The convective transport's updraft switches at
                           # WRF's defaults (every run before the keys).
-                          "conv_tr_wetscav": 1, "conv_tr_aqchem": 1}
+                          "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
+                          # The UoC dust model at WRF's default (every run
+                          # before the key).
+                          "dust_schme": 2}
 
 
 def _drop_inert_fire_block(values: dict) -> None:
@@ -6343,8 +6356,10 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'wdm7_rain_fall_conserves_water': False,
     'nest_keeps_parent_ice': False,
     'bioemi_ket_added_once': False,
+    'thompson_warm_rime_to_rain': False,
     'noahmp_dvic_defined_start': False,
     'noahmp_dvic_capacity_base_floor': False,
+    'noahmp_dvic_i0_moisture_floor': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -6865,6 +6880,9 @@ def _require_config_match(stored_config: dict, cfg, path, *,
         if key == "tempo_profile":
             stored = "" if stored is absent else stored
             live = "" if live is absent else live
+        if key in ("tempo_aerosolaware", "tempo_hailaware"):
+            stored = True if stored is absent else stored
+            live = True if live is absent else live
         if key in ("tempo_version", "tempo_hailhyperaware"):
             # Read by TEMPO alone; a header without the generation ran v3.0.3,
             # whose hail switch does not exist (absent = the default True).
@@ -7148,6 +7166,8 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "cu_gf_version": "wrf_461",
                           "tempo_version": "v3.0.3",
                           "tempo_hailhyperaware": True,
+                          "tempo_aerosolaware": True,
+                          "tempo_hailaware": True,
                           "tempo_rain_snow_limiter": "auto",
                           "satmedmf_precision": "double",
                           "satmedmf_options": "hr4",
@@ -7185,8 +7205,10 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "wdm7_rain_fall_conserves_water": False,
                           "nest_keeps_parent_ice": False,
                           "bioemi_ket_added_once": False,
+                          "thompson_warm_rime_to_rain": False,
                           "noahmp_dvic_defined_start": False,
                           "noahmp_dvic_capacity_base_floor": False,
+                          "noahmp_dvic_i0_moisture_floor": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,
@@ -8057,7 +8079,7 @@ LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "fire_diurnal_profile": "solar",
                            "bio_emiss_opt": 0, "bioemdt": 0.0,
                            "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
-                           "fire_crown": 0, "fire_crown_cbh": 0.0}
+                           "dust_schme": 2, "fire_crown": 0, "fire_crown_cbh": 0.0}
 
 
 def _identity_matches_under_current_rules(header, model) -> bool:

@@ -53,7 +53,10 @@ def test_tracer_set_is_admitted():
     (dict(chem_sets="tracer_test", chem_adv_opt=3), "not transcribed"),
     (dict(chem_sets="tracer_test", cu_physics=1), "requires cu_diag=1"),
     (dict(chem_sets="tracer_test", wetscav_onoff=1), "mechanism"),
-    (dict(chem_sets="tracer_test", dust_opt=4), "no dust would be"),
+    (dict(chem_sets="tracer_test", dust_opt=2), "no dust would be"),
+    (dict(chem_sets="tracer_test", dust_opt=4, dust_schme=5), "Shao 2011"),
+    (dict(chem_sets="tracer_test", dust_opt=4, sf_surface_physics=6),
+     "neither fills nor resets"),
     (dict(chem_sets="tracer_test", dmsemis_opt=1), "absent field"),
     (dict(chem_sets="tracer_test", mynn_chem_vertmx=True),
      "not in this build"),
@@ -64,7 +67,8 @@ def test_tracer_set_is_admitted():
     (dict(chem_sets="tracer_test", aer_ra_feedback=1),
      "optics nothing computes"),
 ], ids=["list", "bad-name", "unknown-set", "unknown-source",
-        "weno", "conv-tr", "aqueous", "uoc-dust", "dms", "mynn-chem",
+        "weno", "conv-tr", "aqueous", "dustran", "uoc-schme", "uoc-lsm",
+        "dms", "mynn-chem",
         "fire-mode", "mp-coupling", "ra-feedback"])
 def test_each_refusal_names_its_breakage(overrides, match):
     with pytest.raises(ValueError, match=match):
@@ -203,7 +207,9 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "rain_mix6_off", "relax_theta_inflow_only",
             "vinterp_ground_floor", "wdm7_rain_fall_conserves_water",
             "cumulus_cell_dx", "nest_keeps_parent_ice", "physics_cell_dx",
-            "bioemi_ket_added_once", "afwa_turb_opt"]
+            "bioemi_ket_added_once", "afwa_turb_opt",
+            "noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
+            "noahmp_dvic_i0_moisture_floor", "thompson_warm_rime_to_rain"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe
