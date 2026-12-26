@@ -1033,7 +1033,7 @@
     "call_sha256": "6f4b93a99c25509f9a760d1a193478b24be051deac9270a27b73ee7c2f13cbda",
     "constructor": "compile_using_nvrtc",
     "factory": "load_module",
-    "factory_sha256": "c83a87ec0069fbb0bc00a724026383b539189f24922da098f00f9ca2dfbda837",
+    "factory_sha256": "08d3313064b843a619f3d67e08c59f5a00303fb0612d678da80c91ccd85c8676",
     "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
@@ -2665,7 +2665,7 @@
     "call_sha256": "f3da1c0fd4188ed24512c77b878aeb315d7328c3b5ec71ed8ba1a4a7b47bed19",
     "constructor": "RawModule",
     "factory": "load_module",
-    "factory_sha256": "c83a87ec0069fbb0bc00a724026383b539189f24922da098f00f9ca2dfbda837",
+    "factory_sha256": "08d3313064b843a619f3d67e08c59f5a00303fb0612d678da80c91ccd85c8676",
     "file": "woof/core/kernels/__init__.py",
     "status": "unresolved"
    },
@@ -3586,6 +3586,10 @@
    {
     "file": "woof/core/kernels/chem_ledger.cu",
     "sha256": "b5d47493bc53b8ce243799b3513bbd6c8b42a22133a055587af36519e9a6528e"
+   },
+   {
+    "file": "woof/core/kernels/chem_megan.cu",
+    "sha256": "322cc9db62aa14936a0baf11ba83861af120e6fba01d80d0f3debb33516ca3e5"
    },
    {
     "file": "woof/core/kernels/chem_modal_optics.cu",
@@ -6411,7 +6415,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "791dfe51eb39a554b29fc0260e534bebdce098d0dffc74b7f94e835e0adccffd"
+    "sha256": "74bfb3f3484a2b0b42687997942eb97afaaf02e8726363714067ee4407c26f9f"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -13598,6 +13602,51 @@
     ]
    },
    "source_sha256": "2d7dcccc0ac8ae3e7be9bf723b176f9b048dd9b5ee36f44efbec77a4ecf31219"
+  },
+  "kernels:chem_megan": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "--fmad=false",
+     "--ftz=false",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "9680e3f5e59db9b8ec1928055c493e3e4f875aa741de07fc6bb5ac1486f66001"
   },
   "kernels:chem_modal_optics": {
    "assessment": "static_diagnostic_only",
