@@ -1,5 +1,5 @@
 #: The downdraft profile's scaling constant (module_cu_gfl_deep.F90:5395), and a finite one where it overflows
-#: (RunConfig.gf_thin_layer_downdraft, FQ23): the profile is then divided by its maximum, so its size cancels.
+#: (RunConfig.gf_thin_layer_downdraft, FQ33): the profile is then divided by its maximum, so its size cancels.
 _DOWNDRAFT_NORM = 'fzu = gf_tgamma (alpha2 + 4.0e+0f) / ((g_alpha2 * 6.0e+0f));'
 _DOWNDRAFT_NORM_THIN = (_DOWNDRAFT_NORM + ' if (!(fabsf(fzu.value) <= 3.4028234663852886e+38f)) '
     'fzu = alpha2 * (alpha2 + 1.0e+0f) * (alpha2 + 2.0e+0f) * (alpha2 + 3.0e+0f) / 6.0e+0f;')

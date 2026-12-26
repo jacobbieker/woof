@@ -202,7 +202,7 @@ def test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows(levels):
 @pytest.mark.gpu
 @pytest.mark.parametrize("levels", (49, 95, 400))
 def test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses(levels):
-    """RunConfig.gf_thin_layer_downdraft (FQ23): every column finite, and WRF's words in each column WRF finishes."""
+    """RunConfig.gf_thin_layer_downdraft (FQ33): every column finite, and WRF's words in each column WRF finishes."""
     cp = pytest.importorskip("cupy")
     from woof.core import gfl_873b414 as gfl
 
@@ -283,4 +283,21 @@ def test_the_native_words_hold_in_fast_numerics():
                    "test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows",
                    "test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses",
                    "test_the_grid_cloud_gives_the_words_of_wrf_handed_the_same_cloud",
-                   "test_the_grid_cloud_on_thin_layers"], "fast", "0")
+                   "test_the_grid_cloud_on_thin_layers"], "fast", "0",
+        timeout=7200)  # Apple's compiler takes up to an hour over this kernel when nothing is cached
+
+
+@pytest.mark.gpu
+def test_a_run_hands_the_correction_to_the_kernel(monkeypatch):
+    """The flag above is a launch argument: a run in correct mode passes it."""
+    pytest.importorskip("cupy")
+    from woof.core import gfl_873b414 as gfl
+    import test_gf_active_column_gpu as route
+    given, launch = [], gfl.launch_lane_columns
+
+    def seen(*args, **kwargs):
+        given.append(kwargs.get("thin_layer_downdraft"))
+        return launch(*args, **kwargs)
+    monkeypatch.setattr(gfl, "launch_lane_columns", seen)
+    route._run(monkeypatch, None)
+    assert given and set(given) == {True}

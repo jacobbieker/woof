@@ -1011,7 +1011,20 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
 - **The file.** WRFDA's `ob.radar` (`obNN.radar` per slot): radars with their positions, each with
   super-observation columns of height, radial velocity and reflectivity (value, QC flag, error). An error of
   0 or missing is read as 1.0, as in WRFDA. Reports outside `[time_window_min, time_window_max)` or the
-  domain are dropped. Nothing is thinned. Python: `radar_wrfda.read_ob_radar`, `write_ob_radar`.
+  domain are dropped. WRFDA thins nothing. Python: `radar_wrfda.read_ob_radar`, `write_ob_radar`.
+- **Making the file** (`woof var-radar-obs`). It averages woof's radar grid file
+  (`woof obs radar grid --grid-wrfout FIRST_GUESS`), over blocks of `--cells` model columns (default 3), and
+  writes `ob.radar` for one time (FGAT and 4D-Var: once per slot). `--mrms DIR` takes the reflectivity instead from the 33
+  levels of MRMS's 3-D mosaic in NOAA's public archive, fetched into `DIR` (about 33 MB a time). A radar volume that
+  starts more than 10 minutes from `--time` is refused. A level needs
+  observations in half its block (`--min-fraction`). Reflectivity is averaged as `Z`, echo-free cells counting
+  as zero, and a mean under `--min-dbz` (default 0) is written as echo-free. A velocity's error is its block's RMS error.
+  Python: `woof.da.var.radar_file`.
+
+  ```
+  woof obs radar grid --pack KTLX.pack --grid-wrfout fg --out radar.nc ...
+  woof var-radar-obs --first-guess fg --time 2026-05-20T21:00Z --radar-grid radar.nc --mrms mrms --out ob.radar
+  ```
 - **The operator.** `Vr = (u x + v y + (w - vt) z) / r` with `x`, `y` the grid distance from the radar times
   `ds`, `z` the height above the antenna, and the rain's fall speed
   `vt = 5.4 (ps/p)^0.4 qr^0.125 rho^0.125` (`qr` in g/kg, none up to 0.01; Sun and Crook 1997). The

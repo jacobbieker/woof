@@ -261,13 +261,28 @@ FROZEN_COMMIT_ORIGINAL = "789f61181fb0b198ace10775f3ea184eb5e786a3"
 #: define the file is byte-identical to cad801b7 (tests/
 #: test_thompson_rain_snow_closure.py strips the blocks).  Previously
 #: 499b6be6/d85d117f (429660 chars).
+#: RE-FROZEN 2026-12-26 (quirk pass, correct-mode FQ26,
+#: thompson_warm_rime_to_rain): one #ifdef THOMPSON_WARM_RIME_TO_RAIN block
+#: in the warm source network makes WRF's dt > 120 s riming move (cloud water
+#: snow and graupel collect at or above 0 C goes to rain) at every dt, ahead
+#: of the stock branch, which then adds zeros.  Without the define (exact
+#: mode) the file is byte-identical to the previous freeze:
+#: tests/test_thompson_warm_rime_to_rain.py strips the block and pins
+#: 0eab875d (and the same for every other Thompson unit), and NVRTC's PTX for
+#: every Thompson unit compiled without the define equals main's word for
+#: word (aero, NVRTC 13.4, compute_86).  With it, a melting-layer column
+#: holding snow and cloud water keeps the same water, holds the collected
+#: water as rain, and is warmer (that file's device test; docs/public/
+#: PHYSICS.md "Correction: thompson_warm_rime_to_rain").  Lines after the
+#: block moved by 11 (THOMPSON_CU_LITERAL_SITES).  Previously 0eab875d/
+#: 1bcf40d8 (430278 chars).
 THOMPSON_CU_SHA256 = (
-    '0eab875d9757311f1bbed3b66b28e067535e1eec8fd30bdbb93d8e05ee746042')
+    '1d9a02a2b513a1cb1d34a29c69518a714d5be878d1fb149c16ab9918b791d261')
 #: sha256 of ``_preamble() + thompson.cu`` -- the exact string nvrtc sees.
 #: THIS is the mp=8 numerics guarantee.
 THOMPSON_COMPILED_SOURCE_SHA256 = (
-    '1bcf40d8a40da3e754abd72fc2a6f2579caffa61c24856ccb46359b9592e2ca4')
-THOMPSON_COMPILED_SOURCE_LEN = 430278
+    '577aa4b7b8a797dd989b011c14cb5554276f4b157db3486f5c4d5506a7521385')
+THOMPSON_COMPILED_SOURCE_LEN = 430862
 
 COMMON_CUH_SHA256 = (
     "c78b17cb02ef67a2ad24d19e06e1129d7d5bcda74b972b38470fd33a6e58ff43")
@@ -338,8 +353,13 @@ CUDA_DEFINES_PIN = {
 #: Re-frozen 2026-12-20 for the upstream WOOF 1.2.10 merge: upstream's
 #: thompson.py plus the fork's FQ5/FQ7 helpers; the launch-inventory
 #: assertions below hold unchanged.  Was c2dabb12 (upstream), 02b16132 (main).
+#: RE-FROZEN 2026-12-26 (FQ26, thompson_warm_rime_to_rain): the warm source
+#: network launchers take warm_rime_to_rain and _closure_kernel composes its
+#: define after the closure's; WARM_RIME_TO_RAIN_DEFINES and
+#: warm_rime_to_rain_due join the module.  __all__ is unchanged; without the
+#: key no launch moved.  Previously b5a5b251.
 THOMPSON_PY_SHA256 = (
-    'b5a5b2519a68e0b4a31f01dbac67b79893fa2f74894db443ab0b3839c5a114aa')
+    'e7d4d2136451abe761783ce7622932f39166b0af935adb0bf1856db04caed164')
 
 #: ``woof/core/thompson.py::__all__`` verbatim, in declaration order.
 #: mp=28 launchers live in the new ``thompson_aerosol_*.py`` modules; not
@@ -435,7 +455,9 @@ THOMPSON_PY_ALL = (
 #: RE-FROZEN 2026-11-23 (FQ5 zero floor): five more lines in each of the
 #: first two blocks and in the third shift the sites below them; counts
 #: 14 / 7 / 3 / 3 and no site edited.
-THOMPSON_CU_LITERAL_SITES = {'100.0e6f': [416, 1136, 1265, 2572, 3446, 3513, 3762, 4452, 4732, 4855, 4987, 5407, 7687, 9686], '2730.0f': [416, 1136, 1265, 4732, 4855, 5407, 9686], '272.0f': [1142, 1273, 9694], 'cloud_number_bin = 65': [4660, 5073, 7769]}
+#: RE-PINNED 2026-12-26 (FQ26): the same sites, moved 11 lines by the warm
+#: network's #ifdef THOMPSON_WARM_RIME_TO_RAIN block (counts unchanged).
+THOMPSON_CU_LITERAL_SITES = {'100.0e6f': [416, 1136, 1265, 2572, 3446, 3513, 3762, 4463, 4743, 4866, 4998, 5418, 7698, 9697], '2730.0f': [416, 1136, 1265, 4743, 4866, 5418, 9697], '272.0f': [1142, 1273, 9705], 'cloud_number_bin = 65': [4671, 5084, 7780]}
 
 #: Every ``.cu`` translation unit present at the frozen commit, as
 #: ``name -> (file sha256, assembled-compile-string sha256)``.  Modules
@@ -2332,8 +2354,10 @@ FROZEN_MODULE_DIGESTS = {
         # reading at THOMPSON_CU_SHA256.
         # RE-FROZEN again 2026-11-23 (FQ5 zero floor), the reading at
         # THOMPSON_CU_SHA256.
-        '0eab875d9757311f1bbed3b66b28e067535e1eec8fd30bdbb93d8e05ee746042',
-        '1bcf40d8a40da3e754abd72fc2a6f2579caffa61c24856ccb46359b9592e2ca4'),
+        # RE-FROZEN 2026-12-26 for FQ26 (thompson_warm_rime_to_rain), the
+        # reading at THOMPSON_CU_SHA256.  Previously 0eab875d/1bcf40d8.
+        '1d9a02a2b513a1cb1d34a29c69518a714d5be878d1fb149c16ab9918b791d261',
+        '577aa4b7b8a797dd989b011c14cb5554276f4b157db3486f5c4d5506a7521385'),
     'uh_diag': (
         # RE-FROZEN 2026-11-28 for uh_edge_copies (one launch for the x-then-y
         # boundary copies of up to four running maxima).  Reading: an added
@@ -2940,6 +2964,11 @@ ADAPTER_CALLS_NO_REFL = (
      ), {
         'rain_snow_closure':
             'False',
+        # RE-PINNED for FQ26 (thompson_warm_rime_to_rain): the warm network
+        # takes the key too (False here: the recording cfg selects no
+        # scheme); see THOMPSON_CU_SHA256.
+        'warm_rime_to_rain':
+            'False',
     }),
     ('launch_adapter_masks', (
         'state.qr',
@@ -3235,6 +3264,11 @@ ADAPTER_CALLS_WITH_REFL = (
         '10.0',
      ), {
         'rain_snow_closure':
+            'False',
+        # RE-PINNED for FQ26 (thompson_warm_rime_to_rain): the warm network
+        # takes the key too (False here: the recording cfg selects no
+        # scheme); see THOMPSON_CU_SHA256.
+        'warm_rime_to_rain':
             'False',
     }),
     ('launch_adapter_masks', (

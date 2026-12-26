@@ -111,6 +111,13 @@ for stamp in 00:02 00:04; do
         echo "run a wrote no HYDRO_RST at ${stamp}" >&2; exit 8; }
 done
 cp "${build_dir}/a/HYDRO_RST.2020-01-01_00:02_DOMAIN1" "${build_dir}/b/"
+# temporalPersistence: HYDRO_rst_out also wrote nudgingLastObs.<date>.nc
+# (output_nudging_last_obs), which b's init_stream_nudging reads at 00:02
+lastobs=()
+if [[ -f "${build_dir}/a/nudgingLastObs.2020-01-01_00:02:00.nc" ]]; then
+    cp "${build_dir}/a/nudgingLastObs.2020-01-01_00:02:00.nc" "${build_dir}/b/"
+    lastobs=(restart-a-lastobs-0002.nc restart-a-lastobs-0004.nc restart-b-lastobs-0004.nc)
+fi
 run b
 [[ -f "${build_dir}/b/HYDRO_RST.2020-01-01_00:04_DOMAIN1" ]] || {
     echo "run b wrote no HYDRO_RST at 00:04" >&2; exit 8; }
@@ -119,11 +126,16 @@ cp a/HYDRO_RST.2020-01-01_00:02_DOMAIN1 restart-a-0002.nc
 cp a/HYDRO_RST.2020-01-01_00:04_DOMAIN1 restart-a-0004.nc
 cp b/HYDRO_RST.2020-01-01_00:04_DOMAIN1 restart-b-0004.nc
 cp b/restart-steps.csv restart-b-steps.csv
+if [[ ${#lastobs[@]} -gt 0 ]]; then
+    cp a/nudgingLastObs.2020-01-01_00:02:00.nc restart-a-lastobs-0002.nc
+    cp a/nudgingLastObs.2020-01-01_00:04:00.nc restart-a-lastobs-0004.nc
+    cp b/nudgingLastObs.2020-01-01_00:04:00.nc restart-b-lastobs-0004.nc
+fi
 (cd "${hydro}" && sha256sum "${sources[@]}") | sed "s#^\([0-9a-f]*\)  #\1  <${label}-checkout>/hydro/#" > restart-sha256sums.txt
 sha256sum "${script_dir}/restart_harness.F90" "${script_dir}/coupled_wrf_stubs.F90" \
     "${script_dir}/build_restart.sh" "${script_dir}/gen_restart_inputs.py" \
     "${script_dir}/gen_coupled_inputs.py" \
     a/coupled-inputs.txt a/hydro.namelist b/hydro.namelist \
-    restart-a-0002.nc restart-a-0004.nc restart-b-0004.nc restart-b-steps.csv \
+    restart-a-0002.nc restart-a-0004.nc restart-b-0004.nc restart-b-steps.csv "${lastobs[@]}" \
     | sed "s#${script_dir}/#<oracle-workspace>/optional/wrf_hydro/oracle/#" >> restart-sha256sums.txt
 echo "restart oracle built in ${build_dir}"

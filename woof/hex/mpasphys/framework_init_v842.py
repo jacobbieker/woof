@@ -77,6 +77,17 @@ def step_scalars(configs, dt):
     return values
 
 
+#: config_lsm_scheme -> its init on the ported framework, for a land surface an opt-in package carries
+#: (register_land_surface_init, called when the package loads); none in woof itself.
+LAND_SURFACE_INITIALIZERS = {}
+
+
+def register_land_surface_init(scheme, initializer):
+    """``initializer(framework_initialization)`` runs ``scheme``'s land-surface init where mpas_atmphys_init.F:418-424
+    calls it (after the microphysics' init); an opt-in package registers it when the licence gate loads it."""
+    LAND_SURFACE_INITIALIZERS[scheme] = initializer
+
+
 class FrameworkInitialization:
     def __init__(self, session):
         self.session, self.native = session, session.native
@@ -191,6 +202,12 @@ class FrameworkInitialization:
             l_camlw=False, l_acrain=False, l_acradt=False,
             xice_threshold=.02 if c['config_frac_seaice'] else .5)
         values.update(step_scalars(c, dt))
+        if 'cam_lw' in (c['config_radt_lw_scheme'], c['config_radt_sw_scheme']) or \
+                'cam_sw' in (c['config_radt_lw_scheme'], c['config_radt_sw_scheme']):
+            # manager.F:711-733: CAM's absorptivity extents and aerosol dimensions.
+            values.update(doabsems=False, cam_abs_dim1=int(d['cam_dim1']), cam_abs_dim2=d['nVertLevels']+1,
+                          num_aerosols=int(self.native._dimension_values['state', 'num_aerosols']),
+                          num_aerlevels=int(d['nAerLevels']))
         if c['config_lsm_scheme'] == 'sf_noah':
             values['sf_surface_physics'] = 2
         re = (c['config_microp_re'] and c['config_microp_scheme'] in
@@ -274,6 +291,18 @@ class FrameworkInitialization:
             self.initialize_thompson_aerosols()
         if c['config_lsm_scheme'] == 'sf_noah':
             self.initialize_noah()
+        elif c['config_lsm_scheme'] in LAND_SURFACE_INITIALIZERS:
+            LAND_SURFACE_INITIALIZERS[c['config_lsm_scheme']](self)
+        elif c['config_lsm_scheme'] == 'sf_noahmp':
+            # THE BREAKAGE THIS PREVENTS: a land surface without its init would step from unset state.
+            raise ValueError("sf_noahmp has no init on the ported framework: its port is the optional package "
+                             "optional/noahmp_v5, loaded by --licence-opt-in ucar-noahmp")
+        if 'cam_lw' in (c['config_radt_lw_scheme'], c['config_radt_sw_scheme']) or \
+                'cam_sw' in (c['config_radt_lw_scheme'], c['config_radt_sw_scheme']):
+            from .cam_rad_resident_v842 import selected as cam_selected, session_cam
+            if cam_selected(self.session.config):
+                # physics_init.F:425-450: camradinit once for cam_sw and/or cam_lw, after init_o3climatology.
+                session_cam(self.session.device_pools).initialize(self)
         # MYNN and SF_MYNN initialization constants are already bound in their
         # CUDA modules; RRTMG's resources include its CUDA initialization pass.
         self.native._initialized = True

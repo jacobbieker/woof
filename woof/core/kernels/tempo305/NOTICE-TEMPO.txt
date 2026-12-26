@@ -1,0 +1,28 @@
+The files in this directory are a C++/CUDA port of TEMPO
+(Thompson-Eidhammer Microphysics Parameterization for Operations),
+https://github.com/NCAR/TEMPO, commit 881614f68aa65de8f383d56139162049baf600fa
+(tag tempo_v3.0.5, the TEMPO that WRF v4.8.1 carries).
+
+Copyright 2026, NOAA, UCAR/NCAR CU/CIRES
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+Modifications: translated from Fortran to C++/CUDA for WOOF; all
+parameters and lookup tables are read from a flat float64 blob; Fortran
+optional arguments became nullable pointers; the module SAVE flag
+first_call_main is supplied by the caller.
+In check_over_depletion and the below-freezing rain-snow collection, the
+default "closed" limiters scale every part of a collection a limiter cuts
+(TempoCtx rain_snow_closed_flag); upstream scales one part only and creates
+water.  rain_snow_closed_flag = 0 (tempo_rain_snow_limiter = "upstream",
+the strict-numerics default) runs the code as upstream wrote it.

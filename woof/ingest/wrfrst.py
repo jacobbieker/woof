@@ -484,7 +484,9 @@ WRFRST_DISPOSITIONS: Mapping[str, Disposition] = MappingProxyType({
              "AFWA_ICE", "AFWA_FZRA", "AFWA_SNOWFALL", "VIL", "RADARVIL",
              "REFD", "REFD_COM", "ECHOTOP", "AFWA_VIS", "AFWA_VIS_DUST", "AFWA_VIS_ALPHA", "AFWA_CAPE", "AFWA_CIN", "AFWA_ZLFC", "AFWA_PLFC", "AFWA_LIDX", "AFWA_CAPE_MU", "AFWA_CIN_MU",
              "FZLEV", "ICINGTOP", "ICINGBOT", "QICING_LG", "QICING_SM",
-             "QICING_LG_MAX", "QICING_SM_MAX", "ICING_LG", "ICING_SM")),
+             "QICING_LG_MAX", "QICING_SM_MAX", "ICING_LG", "ICING_SM",
+             "AFWA_TURB", "AFWA_LLTURB", "AFWA_LLTURBLGT", "AFWA_LLTURBMDT", "AFWA_LLTURBSVR",
+             "AFWA_TLYRBOT", "AFWA_TLYRTOP")),
     **_rows(_READ, "native NWP history windows, continued from the restart "
             "(WRF 4.7.1 Registry.EM_COMMON:2081-2093, rh/rh02)",
             ("WSPD10MAX", "W_UP_MAX", "W_DN_MAX", "UP_HELI_MAX", "W_MEAN",
@@ -1193,6 +1195,8 @@ SCRATCH_SOURCES = MappingProxyType({
         'afwa_ice', 'afwa_fzra', 'afwa_snowfall', 'afwa_vis', 'afwa_vis_dust', 'afwa_vis_alpha','afwa_cape','afwa_cin','afwa_zlfc','afwa_plfc','afwa_lidx','afwa_cape_mu','afwa_cin_mu')},
     **{f'afwa_{k}': k.upper() for k in ('vil','radarvil','refd','refd_com','echotop',
         'fzlev','icingtop','icingbot','qicing_lg','qicing_sm','qicing_lg_max','qicing_sm_max','icing_lg','icing_sm')},
+    **{name: name.upper() for name in ('afwa_turb', 'afwa_llturb', 'afwa_llturblgt', 'afwa_llturbmdt',
+        'afwa_llturbsvr', 'afwa_tlyrbot', 'afwa_tlyrtop')},
 
     **{slot: row[0] for slot, row in CLWRF_HISTORY.items()},
     "clwrf_nsteps": "NSTEPS",
@@ -1312,6 +1316,9 @@ SCRATCH_REBUILT = MappingProxyType({
                  'afwa_rho', 'afwa_dz', 'afwa_t1', 'afwa_z1', 'afwa_zero', 'afwa_dust_mix',
                  'afwa_temperature', 'afwa_z', 'afwa_u', 'afwa_v', 'afwa_ze',
                  'afwa_theta', 'afwa_bad_status', 'afwa_buoy_w', 'afwa_buoy_dtv', 'afwa_buoy_b', 'afwa_buoy_meta')},
+    **{name: "AFWA turbulence deformation work, recomputed on every due "
+             "output step before the turbulence read" for name in (
+                 'afwa_d11', 'afwa_d22', 'afwa_d12')},
     "level_pl": "pressure-level outputs are not restart fields in WRF "
                 "(registry.diags h{23}); start_em calls PLD again, and the "
                 "level writer initializes them before any output or step",

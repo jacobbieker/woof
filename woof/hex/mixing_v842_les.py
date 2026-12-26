@@ -4270,11 +4270,23 @@ def validate_les_configuration(config, *, les_dissipation=None) -> tuple[int, in
         raise ConfigurationRefusal(knob, getattr(config, knob), reason, admitted)
     model = (les_model_from_string(config.config_les_model)
              if isinstance(config.config_les_model, str) else -1)
+    if config.config_les_model == "sms_3dtke":
+        # woof's SMS-3DTKE frame (woof.hex.sms3dtke_frame), not an MPAS-A selector.
+        # The run's mode is not on this config: the frame's construction sites refuse
+        # exact mode (runtime_v842, the full-physics driver, the door); this checks the rest.
+        from .sms3dtke_frame import refusal
+        problem = refusal(config, "correct")
+        if problem is not None:
+            refuse("config_les_model", problem, "config_pbl_scheme='off', config_les_surface 'none' or 'varying'")
+        model = 3
+        if les_dissipation is not None and getattr(les_dissipation, "closure_model", None) != "sms_3dtke":
+            refuse("config_les_model", "the connected LES frame does not run SMS-3DTKE",
+                   "woof.hex.sms3dtke_frame.resident_les_v842")
     surface = (les_surface_from_string(config.config_les_surface)
                if isinstance(config.config_les_surface, str) else -1)
     if model < 0:
         refuse("config_les_model", "unknown native LES model selector",
-               "none, 3d_smagorinsky, or prognostic_1.5_order")
+               "none, 3d_smagorinsky, prognostic_1.5_order, or woof's sms_3dtke")
     if surface < 0:
         refuse("config_les_surface", "unknown native LES surface selector",
                "none, specified, or varying")

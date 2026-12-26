@@ -312,6 +312,7 @@ def _apply_thompson_aerosol(
     from woof.config import THOMPSON_AEROSOL_FAMILY
     from woof.core.thompson_aerosol_launch import (
         hail_aware_scope, lamc_updated_rc_scope, rain_snow_closure_scope,
+        warm_rime_to_rain_scope,
         thompson_version_scope)
     version = getattr(cfg, "thompson_version", "wrf_461")
     # The family row decides hail awareness (mp_physics=38): WRF runs one
@@ -329,8 +330,12 @@ def _apply_thompson_aerosol(
     # RunConfig.thompson_lamc_updated_rc (FQ7).
     from woof.core.thompson import lamc_updated_rc_due
     lamc = lamc_updated_rc_due(cfg)
+    # RunConfig.thompson_warm_rime_to_rain (FQ26).
+    from woof.core.thompson import warm_rime_to_rain_due
+    rime = warm_rime_to_rain_due(cfg)
     with (thompson_version_scope(version), hail_aware_scope(hail),
-          rain_snow_closure_scope(closure), lamc_updated_rc_scope(lamc)):
+          rain_snow_closure_scope(closure), lamc_updated_rc_scope(lamc),
+          warm_rime_to_rain_scope(rime)):
         return _apply_thompson_aerosol_call(
             state, cfg, dt, refl_10cm_due=refl_10cm_due, version=version,
             hail=hail, effective_radii_due=effective_radii_due,
@@ -404,7 +409,8 @@ def _apply_thompson_fork_call(
     save_pre_mp_theta(state)
     refl = state.scratch((nz, ny, nx), "refl_10cm") if refl_10cm_due \
         else None
-    from woof.core.thompson import lamc_updated_rc_due, rain_snow_closure_due
+    from woof.core.thompson import (
+        lamc_updated_rc_due, rain_snow_closure_due, warm_rime_to_rain_due)
     # calc_refl10cm's melting-snow term: off on the fork's first step
     # (itimestep 1, :5374-5379) and wherever WOOF's state policy turns the
     # melting term off (woof.core.refl.refl_melting_for).
@@ -423,7 +429,8 @@ def _apply_thompson_fork_call(
         singular_fall=getattr(cfg, "thompson_fork_snow_fall",
                               "blend") == "wrf_39_noaa",
         rain_snow_closure=rain_snow_closure_due(cfg),
-        lamc_updated_rc=lamc_updated_rc_due(cfg))
+        lamc_updated_rc=lamc_updated_rc_due(cfg),
+        warm_rime_to_rain=warm_rime_to_rain_due(cfg))
     if refl_10cm_due:
         stash_refl_10cm(state, refl)
     moist_physics_finish(state, cfg, th, dt)
@@ -703,12 +710,15 @@ def _apply_thompson_aerosol_call(
     # the call below replayed as one CUDA graph (woof.core.physics_graph).  Its kernels read
     # the step from device memory: the units' module word, and _mp28_dt_dev_box for the working
     # values (one fused multiply-add each) and the cloud booking.
+    from woof.core import partial_nest_fall as _partial_nest_fall
     from woof.core import thompson_f32 as _tf32_mp28
     _mp28_dt_dev_box = [None]
     _use_mp28_graph = (
         _tf32_mp28.enabled()
         and (not refl_10cm_due)
         and (not bool(getattr(state, "use_theta_m", 0)))
+        # A band below reads the fallout between the launches (partial_nest_fall).
+        and not getattr(state, _partial_nest_fall.ATTR, ())
     )
     micro_columns = state.scratch((ny, nx), "mp_thompson_micro_columns")
     def _run_mp28_body():
@@ -1055,6 +1065,10 @@ def _apply_thompson_aerosol_call(
             cloud_before = cloud_column_water(
                 qcten, temperature, state.p, state.qv, dz,
                 out=(state.scratch(surface_shape, "mp_cloud_before_fast") if _mp28_dt_dev_box[0] is not None else None))
+        falling = {} if wrf39 else dict(
+            qc=qcten, nc=ncten, qi=qiten, ni=niten, qs=qsten, qg=qgten,
+            qr=qrten, nr=nrten, **(dict(ng=ngten, qvolg=qbten) if hail else {}))
+        _partial_nest_fall.before_tendencies(state, falling)
         launch_aa_cloud_sedimentation(
             state.qc, state.nc, ncten, temperature, state.p, state.qv,
             state.w[:-1], dz, dt,
@@ -1179,6 +1193,8 @@ def _apply_thompson_aerosol_call(
                 export_surface=True)
             launch_aa_surface_precipitation(
                 rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr)
+
+        _partial_nest_fall.after_tendencies(state, falling, dt, active=micro_columns)
 
         # ---- 11. number-conserving phase cleanup (:3943-3966) -----------------
         launch_aa_final_phase_cleanup(

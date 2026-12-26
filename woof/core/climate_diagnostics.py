@@ -65,6 +65,12 @@ def update(state, cfg, *, is_restart=False, curr_secs2=None):
     fields = getattr(state.physics, "fields", {})
     surface = tuple(fields.get(name, zero) for name in
                     ("t2", "q2", "tsk", "swdown", "swddni", "u10", "v10"))
+    if _history_only_split(state.physics, state, cfg):
+        # SUNSHINE keeps the zero SWDDNI it read before Dudhia/GSFC history
+        # published the driver's Ruiz-Arias split; an opt-in consumer of the
+        # split (swint_opt = 1, tslist solar rows, solar sites) feeds it the
+        # split as before.
+        surface = (*surface[:4], zero, *surface[5:])
     micro = getattr(state.physics, "microphysics", None)
     rainc = getattr(state.physics, "cu_raincv", None)
     rain = getattr(micro, "rainncv", None) if cfg.mp_physics else None
@@ -76,3 +82,14 @@ def update(state, cfg, *, is_restart=False, curr_secs2=None):
          np.float32(state.elapsed_seconds / 60.),
          np.float32(state.elapsed_seconds if curr_secs2 is None else curr_secs2),
          np.int32(cfg.diag_int), np.int32(cfg.wind_int), np.int32(is_restart)))
+
+
+def _history_only_split(physics, state, cfg) -> bool:
+    """Whether the driver's SWDDNI holds a Ruiz-Arias split that runs only
+    for history (no opt-in consumer of it)."""
+    consumer = getattr(physics, "_ruiz_arias_consumer", None)
+    if consumer is None:
+        return False
+    from woof.core.ruiz_arias import RUIZ_ARIAS_SW_SCHEMES, split_history_default
+    return (int(getattr(physics, "ra_sw_physics", 0) or 0) in RUIZ_ARIAS_SW_SCHEMES
+            and split_history_default(cfg) and not consumer(state, cfg))

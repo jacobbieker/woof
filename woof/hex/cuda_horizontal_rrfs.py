@@ -1287,6 +1287,16 @@ class CudaHorizontalRRFS(CudaHorizontal):
             from .cuda_upper_damping_v841 import apply_cam_floor_cuda
             apply_cam_floor_cuda(kdiff, length=length, coefficient=cfg.config_mpas_cam_coef,
                 levels=cam_damping_levels, solved=n_cells_solve, cache=self.kernel_cache)
+        # Native 2d_fixed mixes u and w with eddy_visc_horz, filled from the theta value, so
+        # config_h_mom_eddy_visc2 is never used.  Correction FQ30 (correct mode): momentum gets its own
+        # field at config_h_mom_eddy_visc2, under the same CAM floor; theta and scalars keep kdiff.
+        kdiff_momentum = kdiff
+        if cfg.config_horiz_mixing == '2d_fixed' and getattr(cfg, 'fixed_momentum_viscosity', False):
+            kdiff_momentum = cp.empty((self.nlev, self.ncells), dtype=cp.float32)
+            kdiff_momentum.fill(np.float32(cfg.config_h_mom_eddy_visc2))
+            if cfg.config_mpas_cam_coef > 0:
+                apply_cam_floor_cuda(kdiff_momentum, length=length, coefficient=cfg.config_mpas_cam_coef,
+                    levels=cam_damping_levels, solved=n_cells_solve, cache=self.kernel_cache)
         delsq_u = cp.empty_like(normal)
         tend_u = cp.zeros_like(normal) if initial_u_tendency is None else cp.array(
             self._edge_field("initial_u_tendency", initial_u_tendency), copy=True
@@ -1299,7 +1309,7 @@ class CudaHorizontalRRFS(CudaHorizontal):
                 edge_rho,
                 div,
                 vort,
-                kdiff,
+                kdiff_momentum,
                 del2,
                 self.mesh.cells_on_edge,
                 self.mesh.vertices_on_edge,
@@ -1424,7 +1434,7 @@ class CudaHorizontalRRFS(CudaHorizontal):
             (
                 vertical,
                 edge_rho,
-                kdiff,
+                kdiff_momentum,
                 del2,
                 self.mesh.edges_on_cell,
                 self.mesh.n_edges_on_cell,

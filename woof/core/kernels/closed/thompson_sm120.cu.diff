@@ -62,7 +62,7 @@
  __device__ __constant__ float thompson_sa[10] = {
      5.065339f, -0.062659f, -3.032362f, 0.029469f, -0.000285f,
      0.31255f, 0.000204f, 0.003199f, 0.0f, -0.015952f
-@@ -4162,31 +4217,70 @@
+@@ -4173,31 +4228,70 @@
      // paired collision transfers.  Number rates intentionally remain held
      // when a mass limiter scales its corresponding process.
  const double bdt=(double)dt/rho;
@@ -153,7 +153,7 @@
      autoconversion_rate *= a0; autoconversion_number_rate *= a0;
      rain_cloud_rate *= a1;
      snow_cloud_rate *= a2;
-@@ -4197,11 +4291,11 @@
+@@ -4208,11 +4302,11 @@
      graupel_vapor_rate *= a7; graupel_vapor_number_rate *= a7;
      rain_snow_rain_rate *= a8; rain_snow_snow_rate *= a8; rain_snow_graupel_rate *= a8; rain_snow_number_rate *= a8;
      rain_graupel_rain_rate *= a9; rain_graupel_graupel_rate *= a9; rain_graupel_number_rate *= a9; rain_graupel_rain_number_rate *= a9;
@@ -170,7 +170,7 @@
  
      // Preserve WRF's two independent post-conservation branch decisions.
      // Snow fallout blends with the rain velocity only for actual same-call
-@@ -7888,44 +7982,105 @@
+@@ -7899,44 +7993,105 @@
      const double sv=raw==0.0 ? 1.0 : (raw*sat<=0.0 ? 0.0 : (fabs(raw)>fabs(sat) ? sat/raw : 1.0));
      nucleation_rate *= sv; ice_rate *= sv; ice_to_snow_rate *= sv; snow_rate *= sv; graupel_rate *= sv; nucleation_number_rate *= sv; ice_number_rate *= sv;
      const double bdt=(double)dt/rho;
@@ -308,7 +308,7 @@
      rain_snow_rain_rate *= a0; rain_snow_category_rate *= a0; rain_snow_graupel_rate *= a0; rain_snow_number_rate *= a0;
      rain_graupel_rain_rate *= a1; rain_graupel_graupel_rate *= a1; rain_graupel_number_rate *= a1;
      rain_ice_rain_rate *= a2; rain_ice_ice_rate *= a2; rain_ice_graupel_rate *= a2; rain_ice_ice_number_rate *= a2; rain_ice_rain_number_rate *= a2;
-@@ -7946,12 +8101,12 @@
+@@ -7957,12 +8112,12 @@
      snow_graupel_conversion_rate *= a17; snow_graupel_conversion_number_rate *= a17;
      snow_hm_rate *= a18;
      graupel_hm_rate *= a19;

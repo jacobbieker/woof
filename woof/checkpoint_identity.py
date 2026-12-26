@@ -438,7 +438,11 @@ CONFIG_DIAGNOSTIC_FIELDS = frozenset(
      # The opt-in auroral oval history (woof.spacewx.aurora_history): AURORA_*
      # and MAG_* rows only, from the start's Kp and the frame's valid time
      # (tests/test_spacewx_aurora_history.py).
-     "spacewx_aurora_opt", "spacewx_kp_source"})
+     "spacewx_aurora_opt", "spacewx_kp_source",
+     # The SFIRE fire-nest sizing check (woof.sfire_nest_sizing): it reads
+     # the fire grid's static fields once before the first step and warns
+     # or refuses; it writes no word (tests/test_sfire_nest_sizing.py).
+     "fire_nest_check", "fire_nest_check_wind"})
 
 #: Versioned semantic identities.  These are deliberately explicit instead
 #: of inferred from scheme numbers: a trajectory-changing implementation or

@@ -213,6 +213,8 @@ def run_ideal(config, *, sounding, input_directory, outdir, namelist=False,
         if run_seconds is not None:
             changes["run_seconds"] = float(run_seconds)
         cfg = validate_run_config(replace(cfg, **changes), native_fire_ideal=True)
+    from woof.quirk_corrections import keep_run_checkpoint_corrections
+    cfg = keep_run_checkpoint_corrections(cfg, restart, config)
     if cfg.use_adaptive_time_step:
         raise ValueError(
             "fire-ideal uses the native fixed ideal clock; adaptive nested "
@@ -253,6 +255,9 @@ def run_ideal(config, *, sounding, input_directory, outdir, namelist=False,
                "configuration_sha256": _sha256(config),
                "native_input_metadata": parsed["_metadata"],
                "prepared_only": prepare_only, "completed": False, "restarted": restart is not None}
+    crown = driver.fire.setup_identity().get("crown") if hasattr(driver.fire, "setup_identity") else None
+    if crown is not None:
+        receipt["non_wrf"] = {"fire_crown": crown}
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "prepared-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     if prepare_only:

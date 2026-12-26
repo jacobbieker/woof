@@ -684,6 +684,53 @@ COMPILE_FAILURE_EXIT = 70
 _abort = os._exit
 
 
+#: What a printed warm-up failure starts with.  ``warning:`` is what the launch output shows on the
+#: terminal (woof.command_output.AdvisoryLines); woof.go_cli repeats its pre-warm child's lines.
+WARM_UP_FAILURE = "warning: the kernel warm-up could not build"
+_reported: set = set()
+
+
+def kernel_names(source: str) -> str:
+    """The first kernels a source defines, to name a unit that carries no name."""
+    names = re.findall(r"__global__\s+(?:\w+(?:\([^)]*\))?\s+){0,2}?void\s+(\w+)", source)
+    return ", ".join(names[:3]) + (", ..." if len(names) > 3 else "") if names else "a generated kernel"
+
+
+def report_warm_up_failure(name: str, error: BaseException, *, compiling: bool = False) -> None:
+    """Print, once per failure, which kernel a warm-up could not build and why.
+
+    A warm-up compiles beside the input read and never ends the run: the run
+    may not launch that kernel, and one it launches is compiled again, where a
+    failure stops it.  Unprinted, that stop was the first anyone heard of it.
+    Anything but a compile failure (an absent table, a refused setting) is the
+    run's to report and prints nothing; ``compiling`` says ``error`` came from
+    a compile request, whatever its type.  Never raises.
+    """
+    # A pool that died, or was closed with the job still waiting, says nothing about the kernel.
+    if isinstance(error, (concurrent.futures.BrokenExecutor, concurrent.futures.CancelledError)) \
+            or "cannot schedule new futures" in str(error) or not (compiling or _is_compile_failure(error)):
+        return
+    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+    # A loader that asks again for a refused compile is one failure: same words but the scratch file's name.
+    said = re.sub(r"/\S*/", "", " ".join(lines))
+    with _lock:
+        # Two compile requests of one name (a unit's other defines) that fail differently are two failures.
+        if (name, said) in _reported or (not compiling and (name in _reported or said in _reported)):
+            return
+        _reported.update((name, (name, said), said) if compiling else (name, (name, said)))
+    try:
+        sys.stderr.write(f"{WARM_UP_FAILURE} {name}: {type(error).__name__}: {' | '.join(lines[:3])[:600]}. "
+                         "The run builds it again if it needs it, and stops if that fails too.\n")
+        sys.stderr.flush()
+    except Exception:  # noqa: BLE001 - stderr closed, absent, or a log that refuses the line
+        pass
+
+
+def _is_compile_failure(error: BaseException) -> bool:
+    return "[woof.backend.metal]" in str(error) or any(
+        any(word in kind.__name__ for word in ("Compile", "NVRTC", "Translation")) for kind in type(error).__mro__)
+
+
 def _fail_fast_on_unrecoverable(error: BaseException) -> None:
     """End the process, non-zero, on a compile failure that cannot be cured.
 
@@ -799,8 +846,9 @@ def _workers() -> int:
 class _ProcessCompileFuture(concurrent.futures.Future):
     """The shared hex compiler proxy: cancellation must reach the real job."""
 
-    def __init__(self, pending, record, *, request_sha256=None, arch=None, key=None):
+    def __init__(self, pending, record, *, request_sha256=None, arch=None, key=None, source=""):
         super().__init__()
+        self.source = source
         self.pending = pending
         self.record = record
         self.request_sha256 = request_sha256
@@ -811,6 +859,7 @@ class _ProcessCompileFuture(concurrent.futures.Future):
         return self.pending.cancel() and super().cancel()
 
     def completed(self, pending):
+        source, self.source = self.source, ""   # the finished job stays in the table; its text need not
         if pending.cancelled():
             super().cancel()
             return
@@ -821,6 +870,7 @@ class _ProcessCompileFuture(concurrent.futures.Future):
                 self.record["pool_failed"] += 1
                 self.record["last_done"] = time.monotonic()
             self.set_exception(error)
+            report_warm_up_failure(kernel_names(source), error, compiling=True)
             return
         with _lock:
             record = self.record
@@ -901,7 +951,7 @@ def _submit_compile(arguments, arch, record, *, key=None):
         future = _ProcessCompileFuture(
             pending, record,
             request_sha256=(_key(arguments) if "compile_intervals" in record else None),
-            arch=str(arch), key=key)
+            arch=str(arch), key=key, source=arguments["source"])
         if key is not None:
             _flight[key] = future
     # A completed job invokes callbacks immediately. Publish its proxy first,
@@ -1014,10 +1064,11 @@ def start(device_id: int | None = None) -> dict[str, Any] | None:
                               arch if arguments["arch"] == "device" else arguments["arch"],
                               arguments["filename"], arguments["name_expressions"], None,
                               arguments["cache_in_memory"], None, arguments["method"])
-        except BaseException:
+        except BaseException as error:
             with _lock:
                 record["pool_failed"] += 1
                 record["last_done"] = time.monotonic()
+            report_warm_up_failure(kernel_names(arguments["source"]), error, compiling=True)
             raise
         with _lock:
             record["pool_compiled"] += 1
@@ -1134,7 +1185,9 @@ def ahead(call, *args: Any, **kwargs: Any) -> str:
         call(*args, **kwargs)
     except _Captured as request:
         captured = request
-    except Exception:
+    except Exception as error:
+        report_warm_up_failure(" ".join([getattr(call, "__name__", "a kernel"),
+                                         *[a for a in args if isinstance(a, str)]]), error)
         return "failed"
     finally:
         _capture.on = previous
@@ -1188,6 +1241,7 @@ def ahead(call, *args: Any, **kwargs: Any) -> str:
             if record is not None:
                 record["static_failed"] = record.get("static_failed", 0) + 1
         owner.set_exception(error)
+        report_warm_up_failure(kernel_names(arguments["source"]), error, compiling=True)
         return "failed"
     with _lock:
         _compiled_ahead(key, "static_compiles")   # before the result: a run's request joining it is credited

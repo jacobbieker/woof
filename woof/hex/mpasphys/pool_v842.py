@@ -130,6 +130,9 @@ def active_packages(config: DriverConfig, configs: Mapping[str, Any]) -> set[str
         packages.add("iau")
     if configs.get("config_les_model", "none") != "none":
         packages.add("les")
+    if configs.get("config_les_model", "none") == "sms_3dtke":
+        # SMS-3DTKE writes its PBL top level to the history kpbl field, which only PBL schemes allocate.
+        packages.add("sms_3dtke_pbl")
     if o["config_sfclayer_scheme"] != "off":
         packages.add("sfclayer")
     if o["config_gwdo_scheme"] == "bl_ugwp_gwdo":
@@ -261,6 +264,9 @@ class RegistryLayout:
             elif kind == "character" and not isinstance(value, str):
                 raise ValueError(f"{key} requires Registry character type")
         self.packages = active_packages(config, self.configs)
+        if "sms_3dtke_pbl" in self.packages:
+            for var in self.root.findall(".//var_struct[@name='diag_physics']/var[@name='kpbl']"):
+                var.set("packages", ";".join((*var.get("packages", "").split(";"), "sms_3dtke_pbl")))
         self.dimensions = dict(dimensions)
         pending = {d.get("name"): d.get("definition") for d in self.root.findall("./dims/dim")
                    if d.get("name") not in self.dimensions and d.get("definition")}

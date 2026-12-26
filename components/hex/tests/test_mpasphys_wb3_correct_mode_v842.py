@@ -16,7 +16,7 @@ import pytest
 from woof.hex.mpasphys import kessler_v842, thompson_v842, wsm6_v842
 from woof.hex.mpasphys.driver_v842 import CORRECTIONS_V842, correct_source, resolve_namelist, slot_corrections
 
-from test_mpasphys_correct_mode_v842 import deck
+from test_mpasphys_correct_mode_v842 import MESO_FQ_SKIP, deck
 
 OWNERS = CORRECTIONS_V842['WB3']['owners']['microphysics']
 
@@ -26,7 +26,7 @@ def gap_keys(config):
 
 
 def test_WB3_is_requested_for_active_microphysics_and_settles_per_implementation():
-    native = resolve_namelist(deck(mode='correct', skip='RP3,WB5'))                   # WSM6, native-cpu
+    native = resolve_namelist(deck(mode='correct', skip='RP3,WB5,' + MESO_FQ_SKIP))   # WSM6, native-cpu
     assert 'WB3' not in native.corrections
     assert gap_keys(native) == [('WB3', 'microphysics', 'mp_wsm6', 'native-cpu', OWNERS['mp_wsm6'])]
     for text, scheme in ((deck(mode='correct', skip='RP3'), 'mp_wsm6'),

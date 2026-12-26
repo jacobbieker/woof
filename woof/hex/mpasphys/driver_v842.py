@@ -108,6 +108,34 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     "OB5": {"slots": {"pbl": ("bl_mynn",)},
             "owners": {"pbl": _PBL_MYNN},
             "breakage": "the downdraft's first condensation call reads an unset cloud water as its first guess"},
+    # OB6 (W09 policy, a read of a word nothing wrote): Noah-MP v5.0's dynamic VIC (config_noahmp_iopt_runsrf = 8,
+    # RunoffSurfaceDynamicVicMod.F90:157 and :234) passes DepthYTmp to RunoffSatExcessDynamicVic before setting it,
+    # and that call's result picks the iteration.  Exact mode keeps the compiler's leftover word; correct mode starts
+    # it at the depth that fills the top layers to saturation, capped at the inflow (the optional Noah-MP v5.0
+    # port's column.TEXT_CORRECTIONS says why).
+    "OB6": {"slots": {"land_surface": ("sf_noahmp",)},
+            "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
+            "breakage": "under dynamic VIC (iopt_runsrf = 8) and heavy inflow, Noah-MP picks its runoff iteration "
+                        "from an unset depth (the compiler's leftover stack word: zero, the previous call's value or "
+                        "a NaN)"},
+    # RP11: in the same routine's iteration 3, RunoffInfilExcessDynamicVic (RunoffSurfaceExcessDynamicVicMod.F90:77-79)
+    # raises VIC's infiltration-curve base 1 - (inflow - saturation excess)/(max capacity) past its domain: a
+    # negative base, a NaN from powf, and the routine's final MIN then sends all inflow to runoff.  Correct mode
+    # floors the base at 0 (every point at capacity), the routine's own other branch at that point.
+    "RP11": {"slots": {"land_surface": ("sf_noahmp",)},
+             "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
+             "breakage": "under dynamic VIC (iopt_runsrf = 8) and heavy inflow, Noah-MP's infiltration excess turns "
+                         "NaN where the inflow left after saturation excess exceeds the largest point capacity, and "
+                         "the cell then runs off all its inflow"},
+    # RP12: the same routine's infiltration capacity WaterDepthInit (RunoffSurfaceDynamicVicMod.F90, first set before
+    # the infiltration call and recomputed after each update) raises the top layers' relative moisture WaterDepthTop/WaterDepthSatTop to
+    # 1/(1+InfilFacDynVic).  A soil substep can leave WaterDepthTop negative (a very dry cell under light rain): a
+    # negative base, a NaN from powf, and a NaN runoff.  Correct mode floors the moisture the capacity is computed
+    # from at 0, the floor the routine itself puts on WaterDepthTop after infiltrating.
+    "RP12": {"slots": {"land_surface": ("sf_noahmp",)},
+             "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
+             "breakage": "under dynamic VIC (iopt_runsrf = 8), a cell whose top-layer moisture a soil substep left "
+                         "negative gets a NaN infiltration capacity and runoff"},
     # RP4: refused at resolution, see resolve_namelist (native correct mode refuses it too).
     "RP4": {"slots": {}, "owners": {},
             "breakage": "config_mynn_tkeadvect resets TKE to the never-advected qke_adv every call"},
@@ -186,6 +214,31 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                         "terrain are kept, so over high ground in daytime the lowest model levels start several "
                         "kelvin colder than the parent's own 2 m temperature (9 Feb 2026 Northern Cape, Upington: "
                         "27.0 C at 9 m against IFS 33.5 C and 36.3 C observed)"},
+    # FQ30 (dycore): under config_horiz_mixing = '2d_fixed' MPAS fills eddy_visc_horz with
+    # config_h_theta_eddy_visc2 (mpas_atm_time_integration.F:6354-6366, v8.4.2; the RRFS fork at 1d6e370e
+    # alike) and u_dissipation_3d / w_dissipation_3d read it, so config_h_mom_eddy_visc2 is read and never used.
+    # Only the RRFS fork dycore (mpas-v8.3.1-noaa) runs nonzero fixed coefficients; MPAS-A's refuses them.
+    "FQ30": {"slots": {}, "owners": {},
+             "hex_route": {"route": "dycore", "slot": "horizontal_mixing",
+                           "lives": "hexcore.cuda_horizontal_rrfs (config_rrfs.with_fixed_momentum_viscosity)",
+                           "owner": "hex RRFS fork dycore (woof.hex.cuda_horizontal_rrfs)",
+                           "what": "2d_fixed mixes momentum (u and w) at config_h_mom_eddy_visc2, as the "
+                                   "Registry documents; theta and scalars keep config_h_theta_eddy_visc2"},
+             "breakage": "with config_horiz_mixing = '2d_fixed', config_h_mom_eddy_visc2 is ignored: momentum is "
+                         "mixed at config_h_theta_eddy_visc2 (not at all when only the momentum value is set)"},
+    # FQ18 (diagnostics): WRF's precip_type_diagnostics writes its cloud-top test as
+    # ``rh .gt. 80 .and. saturation .eqv. .false.`` (module_diag_afwa.F:1888, WRF 4.7.1), which Fortran reads as
+    # ``(rh .gt. 80 .and. saturation) .eqv. .false.``; the WRF route's correct-mode finding of the same id
+    # (woof.correct_mode, afwa_ptype_cloud_top_intent).  Read only under config_afwa_ptype_opt.
+    "FQ18": {"slots": {}, "owners": {},
+             "hex_route": {"route": "diagnostics", "slot": "afwa_ptype",
+                           "lives": "woof.hex.mpasdiag.afwa_diag_v842 (AfwaConfig.ptype_cloud_top_intent)",
+                           "owner": "hex AFWA diagnostics (woof.hex.mpasdiag.afwa_diag_v842)",
+                           "what": "AFWA precipitation type takes the cloud top at the first level from the top "
+                                   "above 80 % RH that is not already in the saturated layer"},
+             "breakage": "AFWA precipitation type re-takes the cloud top at every level that is not a saturated "
+                         "continuation, so a cold column with a dry layer under a saturated top can type as "
+                         "freezing rain where the evident reading gives snow"},
     # WB3 (cluster mpas-water-budget): precip_to_MPAS divides rho_p by (1+qv), but microphysics_from_MPAS
     # already made rho_p the DRY density (zz*rho_zz), so precipitable water is 0.6 % low on average.  Every
     # microphysics implementation computes the diagnostic, so every one must declare it.
@@ -224,6 +277,60 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     # OB2 (W09, hex-only): KF TPMIX2/TPMIX2DD (module_cu_kfeta.F:2404-2431, 2691-2713) index the flat TTAB/QSTAB/THE0K
     # lookup with IPTB/ITHTB unbounded; WRF prints a diagnostic and reads on.  Correct mode clamps IPTB to 1..219 and
     # ITHTB to 1..249; exact mode keeps the read and refuses once one leaves the 110423-word buffer.
+    # FQ2-FQ11: the WRF route's correct-mode findings of the same name (woof.correct_mode, docs/public/FORK.md),
+    # whose quirks the MPAS v8.4.2 schemes carry too.  One id per finding on every route.
+    "FQ2": {"slots": {"pbl": ("bl_ysu",)},
+            "owners": {"pbl": "hex YSU boundary-layer port (bl_ysu)"},
+            "breakage": "YSU adds the surface sensible heat flux to potential temperature as if it were a "
+                        "temperature flux, so the column gets HFX*pi(1) instead of HFX (4.5 % of the surface "
+                        "heating lost at 850 hPa, 14 % at 600 hPa)"},
+    "FQ3": {"slots": {"surface_layer": ("sf_mynn",)},
+            "owners": {"surface_layer": "hex MYNN surface-layer port (sf_mynn)"},
+            "breakage": "the MYNN surface layer integrates the 2 m and 10 m heat profile from z0/L while its log "
+                        "term and first-level psih start at the thermal roughness zt/L (T2, TH2 and Q2 move)"},
+    "FQ4": {"slots": {"land_surface": ("sf_noah",)},
+            "owners": {"land_surface": "hex Noah land-surface port (sf_noah)"},
+            "breakage": "Noah raises a soil layer that dries below 0.02 to 0.02 and books the water it adds "
+                        "nowhere, so dry columns gain water"},
+    "FQ5": {"slots": {"microphysics": ("mp_thompson", "mp_thompson_aerosols")},
+            "owners": {"microphysics": {"mp_thompson": "hex Thompson microphysics port (mp_thompson)",
+                                        "mp_thompson_aerosols": "hex aerosol-aware Thompson microphysics port "
+                                                                "(mp_thompson_aerosols)"}},
+            "breakage": "below 0 C Thompson limits the rain and snow losses of rain-snow collection but keeps the "
+                        "graupel gain at its unlimited value, so the exchange creates graupel (and its freezing "
+                        "heat) when rain or snow runs out"},
+    "FQ6": {"slots": {"radiation_lw": ("rrtmg_lw",)},
+            "owners": {"radiation_lw": "hex RRTMG longwave port (rrtmg_lw)"},
+            "breakage": "RRTMG longwave matches its standard profile above the model top in a loop that starts "
+                        "one interface too low, overwriting the model-top interface and top-layer temperatures"},
+    "FQ7": {"slots": {"microphysics": ("mp_thompson_aerosols",)},
+            "owners": {"microphysics": "hex aerosol-aware Thompson microphysics port (mp_thompson_aerosols)"},
+            "breakage": "after the cloud-water update the aerosol-aware Thompson forms the cloud slope from the "
+                        "entry cloud mass, so its size clamps and the cloud number it rediagnoses answer a mass "
+                        "the cloud no longer holds"},
+    "FQ26": {"slots": {"microphysics": ("mp_thompson", "mp_thompson_aerosols")},
+             "owners": {"microphysics": {"mp_thompson": "hex Thompson microphysics port (mp_thompson)",
+                                         "mp_thompson_aerosols": "hex aerosol-aware Thompson microphysics port "
+                                                                 "(mp_thompson_aerosols)"}},
+             "breakage": "at or above 0 C Thompson books the cloud water snow and graupel collect as frozen mass with "
+                         "no freezing heat, then melts it with Lf cooling; its own dt > 120 s branch sends that "
+                         "water to rain, and correct mode takes that branch at every dt"},
+    "FQ8": {"slots": {"land_surface": ("sf_noah",)},
+            "owners": {"land_surface": "hex Noah land-surface port (sf_noah)"},
+            "breakage": "Noah's glacial arm keeps liquid rain on land ice and never books it, so it leaves the "
+                        "water budget"},
+    "FQ9": {"slots": {"land_surface": ("sf_noah",)},
+            "owners": {"land_surface": "hex Noah land-surface port (sf_noah)"},
+            "breakage": "Noah computes the series snow-soil conductivity and never reads it; the soil heat flux "
+                        "blends the arithmetic mean, which overstates the conductivity of a thin snowpack"},
+    "FQ10": {"slots": {"surface_layer": ("sf_mynn",)},
+             "owners": {"surface_layer": "hex MYNN surface-layer port (sf_mynn)"},
+             "breakage": "the MYNN surface layer caps its 2 m mixing ratio at 1.05 times the lowest level at every "
+                         "point, water included, where WRF's surface driver caps over land only"},
+    "FQ11": {"slots": {"convection": ("cu_kain_fritsch",)},
+             "owners": {"convection": "hex Kain-Fritsch convection port (cu_kain_fritsch)"},
+             "breakage": "when Kain-Fritsch caps its downdraft, binary32 rounding can make the rain flux a few ulp "
+                         "negative, and RAINCV stays negative for the whole convective time window"},
     "OB2": {"slots": {"convection": ("cu_kain_fritsch",)},
             "owners": {"convection": "hex Kain-Fritsch convection port (cu_kain_fritsch)"},
             "breakage": "KF's saturation lookup reads the wrong table, or memory past the table buffer, where the "
@@ -653,6 +760,9 @@ class DriverConfig:
                 result["afwa_diagnostics"]["severe_ignore_qng_gate"] = True
             if o.icing_thompson_aerosols:
                 result["afwa_diagnostics"]["icing_thompson_aerosols"] = _afwa.ICING_RECEIPT
+            if o.ptype_cloud_top_intent:
+                # Correction FQ18 (correct mode); exact-mode receipts stay word for word what they were.
+                result["afwa_diagnostics"]["correct_mode"] = [_afwa.CLOUD_TOP_FINDING]
         if self.lightning_diagnostics is not None:
             result["lightning_diagnostics"] = self.lightning_diagnostics.receipt()
         if self.hailcast_diagnostics is not None:
@@ -730,6 +840,13 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("RP3")
     if on("pbl") and selectors["pbl"] == "bl_mynn" and options.get("config_mynn_tkeadvect", False):
         active.add("RP4")
+    if on("land_surface") and selectors["land_surface"] == "sf_noahmp":
+        # Dynamic VIC runs only under config_noahmp_iopt_runsrf = 8 (SoilWaterMainMod.F90:150,169), a
+        # &physics_lsm_noahmp option this resolver does not read (Noah-MP's init does), so all three findings follow
+        # the scheme: their text sits in RunoffSurfaceDynamicVic and leaves every other option's words unchanged.
+        active.add("OB6")
+        active.add("RP11")
+        active.add("RP12")
     if interval_seconds(options.get("config_pbl_interval", "none")) is not None and (
             on("pbl") or on("surface_layer") or on("land_surface")):
         active.add("RP6")
@@ -740,6 +857,19 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
             active.add("OB1")
     if on("convection") and selectors["convection"] == "cu_kain_fritsch":
         active.add("OB2")
+        active.add("FQ11")
+    if on("pbl") and selectors["pbl"] == "bl_ysu":
+        active.add("FQ2")
+    if on("surface_layer") and selectors["surface_layer"] == "sf_mynn":
+        active.update(("FQ3", "FQ10"))
+    if on("land_surface") and selectors["land_surface"] == "sf_noah":
+        active.update(("FQ4", "FQ8", "FQ9"))
+    if on("microphysics") and selectors["microphysics"] in ("mp_thompson", "mp_thompson_aerosols"):
+        active.update(("FQ5", "FQ26"))
+        if selectors["microphysics"] == "mp_thompson_aerosols":
+            active.add("FQ7")
+    if on("radiation_lw") and selectors["radiation_lw"] == "rrtmg_lw":
+        active.add("FQ6")
     if on("microphysics") and selectors["microphysics"] == "mp_wsm6":
         active.add("WB5")
     return frozenset(active - skip)
@@ -1041,7 +1171,8 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         if accs is not None:
             config = _replace(config, acc_diagnostics=accs)
         if afwa is not None:
-            config = _replace(config, afwa_diagnostics=afwa)
+            config = _replace(config, afwa_diagnostics=_afwa.with_physics_mode(afwa, config.mode,
+                                                                               config.correct_skip))
             _afwa.check(config)
         if lightning is not None:
             config = _replace(config, lightning_diagnostics=lightning)
@@ -1781,7 +1912,14 @@ class PhysicsDriver:
             run("surface_layer")
             glue("deallocate_sfclayer")
         if c.active("oml") and due:
+            # slope_rad: WRF's ocean driver (OML and PWP) runs inside the surface driver's slope bracket and reads
+            # the slope flux (module_surface_driver.F:4486-4506, between :1987 and :4575 in WRF 4.8.1); MPAS calls
+            # the OML before the land surface, so it takes a bracket of its own.
+            if topo:
+                glue("topo_sw_adjust")
             run("oml")
+            if topo:
+                glue("topo_sw_restore")
         if c.active("land_surface") and due:
             if window:
                 glue("open_surface_precipitation_window")

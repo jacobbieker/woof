@@ -79,24 +79,33 @@ def _solar_planes(state, cfg):
     from woof.config import radiation_scheme_ids
     from woof.core.farms import FARMS_FIELDS
     driver, f = state.physics, state.physics.fields
-    if radiation_scheme_ids(cfg)[1] != 4:
-        # WRF fills SWDDNI/SWDDIF for every other shortwave scheme with the
-        # driver's Ruiz-Arias split (module_radiation_driver.F:2884-2914),
-        # which this engine does not run; refuse rather than write zeros.
+    from woof.core.ruiz_arias import RUIZ_ARIAS_SW_SCHEMES
+    sw = radiation_scheme_ids(cfg)[1]
+    if sw != 4 and sw not in RUIZ_ARIAS_SW_SCHEMES:
+        # WRF fills SWDDNI/SWDDIF for Dudhia and GSFC with the driver's
+        # Ruiz-Arias split (module_radiation_driver.F:2882-2914; the physics
+        # driver runs it while this output is on); other schemes are not
+        # wired to hand either over.
         raise ValueError("tslist WRF-Solar output (solar_diagnostics = 1) needs "
-                         "ra_sw_physics = 4: other shortwave schemes take SWDDNI and "
-                         "SWDDIF from WRF's Ruiz-Arias split, which is not ported")
+                         "ra_sw_physics = 4 (RRTMG), 1 (Dudhia) or 2 (GSFC): "
+                         f"ra_sw_physics = {sw} hands over no SWDDNI or SWDDIF")
     from woof.core.solar_diagnostics import HISTORY
     # The diagnostics' persistent (ny, nx) slots (solar_diagnostics.update
     # writes them every step): the pointers the sampler binds stay valid.
     slots = {meta[0]: slot for slot, meta in HISTORY.items()}
     planes = [state.scratch((cfg.ny, cfg.nx), slots[name]) for name in SOLAR_DIAGNOSTIC_COLUMNS]
     planes.extend(f[name] for name in ("swdown", "swddni", "swddif"))
-    if driver.surface_swdownc is None or driver.surface_swddnic is None:
-        raise ValueError("tslist WRF-Solar output needs the shortwave's clear-sky "
-                         "SWDOWNC and SWDDNIC")
-    planes.extend((driver.surface_swdownc, driver.surface_swddnic))
-    if int(getattr(cfg, "swint_opt", 0) or 0) == 2:
+    farms = int(getattr(cfg, "swint_opt", 0) or 0) == 2
+    if sw != 4 and not farms:
+        # wrf_timeseries.F (4.8.1:519-544): clear sky only under RRTMG or
+        # FARMS, MISSING otherwise.
+        planes.extend([None, None])
+    else:
+        if driver.surface_swdownc is None or driver.surface_swddnic is None:
+            raise ValueError("tslist WRF-Solar output needs the shortwave's clear-sky "
+                             "SWDOWNC and SWDDNIC")
+        planes.extend((driver.surface_swdownc, driver.surface_swddnic))
+    if farms:
         planes.extend(f[name] for name in FARMS_FIELDS if name != "swddir2")
     else:
         planes.extend([None] * 5)

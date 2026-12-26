@@ -35,7 +35,7 @@ def _seam():
 
 def _raw(feedback):
     return {"schema": "gpuwm-hex.chemistry/v1",
-            "wrf_chem": {"chem_opt": 401, "dust_opt": 1, "aer_ra_feedback": feedback}}
+            "wrf_chem": {"chem_opt": 401, "dust_opt": 1, "aer_ra_feedback": feedback, "chem_conv_tr": 0}}
 
 
 def _phase1_columns(inputs):

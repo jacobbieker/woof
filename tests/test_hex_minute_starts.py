@@ -141,9 +141,14 @@ def test_the_start_series_asks_init_source_for_the_minute(tmp_path, monkeypatch)
     monkeypatch.setattr(door.subprocess, "run", run)
     result = door._stage_intermediate_from_table(SimpleNamespace(workers=1), start, _status())
     assert result["files"] == 1
-    (argv,) = calls
-    assert argv[argv.index("--cycle") + 1] == MINUTE
-    assert argv[argv.index("--lead-hours") + 1] == "0"
+    # The healda-v2 source is two stages: the forecast generation is acquired at the hour, and the decode stage asks
+    # for the minute.
+    acquire, decode = calls
+    assert acquire[acquire.index("--stop-after") + 1] == "acquire"
+    assert acquire[acquire.index("--cycle") + 1] == MINUTE.split(":")[0]
+    assert decode[decode.index("--stop-after") + 1] == "decode"
+    assert decode[decode.index("--cycle") + 1] == MINUTE
+    assert decode[decode.index("--lead-hours") + 1] == "0"
     receipt = json.loads((Path(start["paths"]["met"]) / "intermediate-receipt.json").read_text())
     assert receipt["cycle"] == MINUTE
     assert door._met_file(value).name == "MET:2026-11-05_07:40"

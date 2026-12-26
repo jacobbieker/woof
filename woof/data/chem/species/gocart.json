@@ -27,7 +27,8 @@
         "drydep.wesely",
         "mixing.vertmx",
         "emission.radm2",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -145,6 +146,11 @@
         "chem.radm2": [
           "radm2",
           "radm2sorg"
+        ],
+        "convection.grell": [
+          "radm2",
+          "radm2sorg",
+          "gocart_simple"
         ]
       }
     },
@@ -175,7 +181,8 @@
         "emission.radm2",
         "drydep.wesely",
         "chem.radm2",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -318,6 +325,11 @@
         "drydep.wesely": [
           "radm2",
           "radm2sorg"
+        ],
+        "convection.grell": [
+          "radm2",
+          "radm2sorg",
+          "gocart_simple"
         ]
       }
     },
@@ -337,7 +349,8 @@
       "molar_mass_g_mol": 62.13,
       "processes": [
         "chem.sulfur",
-        "mixing.vertmx"
+        "mixing.vertmx",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -361,7 +374,12 @@
       "mp_coupling": null,
       "exclusive_group": null,
       "provenance": "registry.chem:3610 row dms; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; no emission until a DMS seawater source row exists (dmsemis_opt refused); ddvel(dms) = 0 for GOCART_SIMPLE (chem/module_dep_simple.F:437)",
-      "sulfur_role": "dms"
+      "sulfur_role": "dms",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "msa",
@@ -380,7 +398,8 @@
       "processes": [
         "chem.sulfur",
         "drydep.gocart",
-        "mixing.vertmx"
+        "mixing.vertmx",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -418,7 +437,12 @@
       "mp_coupling": null,
       "exclusive_group": null,
       "provenance": "registry.chem:3610 row msa; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; aerosol deposition velocity (chem/module_gocart_drydep.F:117)",
-      "sulfur_role": "msa"
+      "sulfur_role": "msa",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "p25",
@@ -440,7 +464,8 @@
         "drydep.gocart",
         "mixing.vertmx",
         "wetdep.ls",
-        "optics.gocart"
+        "optics.gocart",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -487,7 +512,12 @@
       },
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); anthropogenic emission: the GOCART split of an annual inventory's PM (speciation/gocart.v1.json) through emission.inventory, WRF-Chem's emiss_opt = 6 block; also in the key-free anthro_pm set"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); anthropogenic emission: the GOCART split of an annual inventory's PM (speciation/gocart.v1.json) through emission.inventory, WRF-Chem's emiss_opt = 6 block; also in the key-free anthro_pm set",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "p10",
@@ -509,7 +539,8 @@
         "drydep.gocart",
         "mixing.vertmx",
         "wetdep.ls",
-        "optics.gocart"
+        "optics.gocart",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -544,7 +575,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); anthropogenic emission: the GOCART split of an annual inventory's PM (speciation/gocart.v1.json) through emission.inventory, WRF-Chem's emiss_opt = 6 block; also in the key-free anthro_pm set"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.5); anthropogenic emission: the GOCART split of an annual inventory's PM (speciation/gocart.v1.json) through emission.inventory, WRF-Chem's emiss_opt = 6 block; also in the key-free anthro_pm set",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "bc1",
@@ -567,7 +603,8 @@
         "aging.gocart",
         "drydep.gocart",
         "mixing.vertmx",
-        "optics.gocart"
+        "optics.gocart",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -665,7 +702,12 @@
       },
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (bc1 skipped); all anthropogenic BC enters bc1 (emissions_driver.F:1604-1605); chem/module_gocart_aerosols.F:155 (r1 = 4.63D-6 s-1, 2.5 d) and :70 (oc2 += 8*dBC2)"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (bc1 skipped); all anthropogenic BC enters bc1 (emissions_driver.F:1604-1605); chem/module_gocart_aerosols.F:155 (r1 = 4.63D-6 s-1, 2.5 d) and :70 (oc2 += 8*dBC2)",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "bc2",
@@ -688,7 +730,8 @@
         "drydep.gocart",
         "mixing.vertmx",
         "wetdep.ls",
-        "optics.gocart"
+        "optics.gocart",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -762,7 +805,12 @@
       },
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.8)"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.8)",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "oc1",
@@ -785,7 +833,8 @@
         "aging.gocart",
         "drydep.gocart",
         "mixing.vertmx",
-        "optics.gocart"
+        "optics.gocart",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -879,7 +928,12 @@
       },
       "mp_coupling": null,
       "exclusive_group": null,
-      "provenance": "registry.chem:3610 (WRF's long name says Black Carbon, a Registry typo); default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (oc1 skipped); chem/module_gocart_aerosols.F:155 (r1 = 4.63D-6 s-1, 2.5 d) and :70 (oc2 += 8*dBC2)"
+      "provenance": "registry.chem:3610 (WRF's long name says Black Carbon, a Registry typo); default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (oc1 skipped); chem/module_gocart_aerosols.F:155 (r1 = 4.63D-6 s-1, 2.5 d) and :70 (oc2 += 8*dBC2)",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "oc2",
@@ -903,7 +957,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -986,7 +1041,12 @@
         "mass_basis": "NOAA GSL get_niwfa uses MERRA organic matter; WRF-Chem OC is carbon, so restore the 1.8 particulate organic matter factor before number diagnosis."
       },
       "exclusive_group": null,
-      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.8)"
+      "provenance": "registry.chem:3610; default_inflow: bdy_chem_value_gocart, chem/module_input_chem_data.F:1267-1298; wetdep_ls_alpha: chem/module_wetdep_ls.F:39-46 (chem_opt >= 300) (0.8)",
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
+      }
     },
     {
       "name": "dust_1",
@@ -1012,7 +1072,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1114,6 +1175,12 @@
         "afwa_distr": 0.1074,
         "afwa_vis_coefficient": 1.47e-06,
         "from": "phys/module_data_gocart_dust.F:20-21, :28; chem/chemics_init.F:1742; chem/module_gocart_dust_afwa.F:357-361"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple",
+          "dust"
+        ]
       }
     },
     {
@@ -1140,7 +1207,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1234,6 +1302,12 @@
         "afwa_distr": 0.1012,
         "afwa_vis_coefficient": 7.877e-07,
         "from": "phys/module_data_gocart_dust.F:20-21, :28; chem/chemics_init.F:1742; chem/module_gocart_dust_afwa.F:357-361"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple",
+          "dust"
+        ]
       }
     },
     {
@@ -1260,7 +1334,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1354,6 +1429,12 @@
         "afwa_distr": 0.2078,
         "afwa_vis_coefficient": 4.623e-07,
         "from": "phys/module_data_gocart_dust.F:20-21, :28; chem/chemics_init.F:1742; chem/module_gocart_dust_afwa.F:357-361"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple",
+          "dust"
+        ]
       }
     },
     {
@@ -1380,7 +1461,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1474,6 +1556,12 @@
         "afwa_distr": 0.4817,
         "afwa_vis_coefficient": 2.429e-07,
         "from": "phys/module_data_gocart_dust.F:20-21, :28; chem/chemics_init.F:1742; chem/module_gocart_dust_afwa.F:357-361"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple",
+          "dust"
+        ]
       }
     },
     {
@@ -1500,7 +1588,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1594,6 +1683,12 @@
         "afwa_distr": 0.1019,
         "afwa_vis_coefficient": 1.387e-07,
         "from": "phys/module_data_gocart_dust.F:20-21, :28; chem/chemics_init.F:1742; chem/module_gocart_dust_afwa.F:357-361"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple",
+          "dust"
+        ]
       }
     },
     {
@@ -1619,7 +1714,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1718,6 +1814,11 @@
         "r_lo_um": 0.1,
         "r_hi_um": 0.5,
         "from": "chem/module_data_gocart_seas.F:2-3"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
       }
     },
     {
@@ -1743,7 +1844,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1834,6 +1936,11 @@
         "r_lo_um": 0.5,
         "r_hi_um": 1.5,
         "from": "chem/module_data_gocart_seas.F:2-3"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
       }
     },
     {
@@ -1859,7 +1966,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -1954,6 +2062,11 @@
         "r_lo_um": 1.5,
         "r_hi_um": 5.0,
         "from": "chem/module_data_gocart_seas.F:2-3"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
       }
     },
     {
@@ -1979,7 +2092,8 @@
         "mixing.vertmx",
         "wetdep.ls",
         "optics.gocart",
-        "coupling.thompson"
+        "coupling.thompson",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [
@@ -2070,6 +2184,11 @@
         "r_lo_um": 5.0,
         "r_hi_um": 10.0,
         "from": "chem/module_data_gocart_seas.F:2-3"
+      },
+      "process_sets": {
+        "convection.grell": [
+          "gocart_simple"
+        ]
       }
     }
   ]

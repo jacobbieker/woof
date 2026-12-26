@@ -85,6 +85,7 @@ def _member_with_real_output(tmp_path, monkeypatch, stop):
     monkeypatch.setattr(streaming, 'domain_field_max', lambda *a: 0.)
     monkeypatch.setattr(runtime, 'apply_single_domain_pbl_cadence', lambda *a: None)
     monkeypatch.setattr(runtime, 'trajectory_digest_enabled', lambda: False)
+    monkeypatch.setattr(runtime, 'dataclass_replace', lambda config, **changes: SimpleNamespace(**{**vars(config), **changes}))
     monkeypatch.setattr(runtime, '_metadata_frame', lambda *a: {})
     monkeypatch.setattr(runtime, '_global_wrf_attrs', lambda *a, **kw: {})
     monkeypatch.setattr(runtime, 'soil_layer_count', lambda *a: 4)

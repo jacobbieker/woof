@@ -171,27 +171,15 @@ class UrbanCoupler:
         2882-2914, Ruiz-Arias et al. 2010 with the Perez air-mass
         correction), on this radiation call's sun.  Zero where the sun is
         down, as the driver zeroes both before every call (:1724-1726).
+        The expression is :func:`woof.core.ruiz_arias.ruiz_arias_split`,
+        shared with the physics driver's opt-in consumers.
         """
-        import cupy as cp
+        from woof.core.ruiz_arias import ruiz_arias_split
 
-        f4 = cp.float32
         solar = self.state.solar
-        cosz = cp.asarray(solar.coszen, dtype=f4)
-        swdown = fields["swdown"]
-        day = cosz > f4(1.0e-3)
-        c = cp.where(day, cosz, f4(1.0))
-        ioh = f4(solar.solcon) * c
-        kt = swdown / cp.maximum(ioh, f4(1.0e-3))
-        airmass = cp.exp(-cp.asarray(ht, dtype=f4) / f4(8434.5)) / (
-            c + f4(0.50572) * cp.power(
-                cp.arcsin(c) * f4(57.295779513082323) + f4(6.07995),
-                f4(-1.6364)))
-        kt = kt / (f4(0.1) + f4(1.031) * cp.exp(
-            f4(-1.4) / (f4(0.9) + f4(9.4) / cp.maximum(airmass, f4(1.0e-3)))))
-        kd = f4(0.952) - f4(1.041) * cp.exp(-cp.exp(f4(2.300) - f4(4.702) * kt))
-        fields["swddif"][...] = cp.where(day, kd * swdown, f4(0.0))
-        fields["swddir"][...] = cp.where(day, (f4(1.0) - kd) * swdown,
-                                         f4(0.0))
+        ruiz_arias_split(fields["swdown"], solar.coszen, ht,
+                         solcon=solar.solcon, swddir=fields["swddir"],
+                         swddif=fields["swddif"])
 
     # -- the LSM handover --------------------------------------------------
     def noah_kernel_args(self) -> dict:

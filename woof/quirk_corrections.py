@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23 and FQ39
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29, FQ31, FQ33 and FQ39
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -189,6 +189,31 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "hail, with the parent's microphysics held on the columns it feeds back, where the zero of a species it "
         "lacks was written over the parent's",
         active=lambda get: int(get("mp_physics") or 0) in (1, 4) and bool(get("nested")) and bool(get("moist"))),
+    QuirkCorrection(
+        "bioemi_ket_added_once", "wrf", False, True, "bio_emiss_opt = 1 (RADM2, RADM2SORG)",
+        "WRF-Chem's simple Guenther biogenics add RADM2's ket flux once, where WRF's add_biogenics adds it in "
+        "its common block and again in its CRIMECH block",
+        active=lambda get: int(get("bio_emiss_opt") or 0) == 1),
+    QuirkCorrection(
+        "thompson_warm_rime_to_rain", "wrf", False, True, "mp_physics = 8, 28 or 38",
+        "Thompson's snow and graupel collecting cloud water at or above 0 C send it to rain (WRF's dt > 120 s "
+        "branch at every dt) instead of frozen mass that melts with Lf cooling it never released",
+        active=lambda get: int(get("mp_physics")) in (8, 28, 38)),
+    QuirkCorrection(
+        "noahmp_dvic_defined_start", "wrf", False, True, "sf_surface_physics = 4 with opt_run = 8",
+        "Noah-MP's dynamic VIC runoff starts the depth its first saturation-excess call reads at MIN(I_MAX - I_0, "
+        "DP), the value the sibling branch sets, where WRF reads an unassigned local",
+        active=lambda get: int(get("sf_surface_physics") or 0) == 4 and int(get("opt_run") or 3) == 8),
+    QuirkCorrection(
+        "noahmp_dvic_capacity_base_floor", "wrf", False, True, "sf_surface_physics = 4 with opt_run = 8",
+        "Noah-MP's dynamic VIC runoff floors its iteration-3 infiltration-curve base at 0, where WRF raises a "
+        "negative base and the column's surface runoff turns NaN",
+        active=lambda get: int(get("sf_surface_physics") or 0) == 4 and int(get("opt_run") or 3) == 8),
+    QuirkCorrection(
+        "noahmp_dvic_i0_moisture_floor", "wrf", False, True, "sf_surface_physics = 4 with opt_run = 8",
+        "Noah-MP's dynamic VIC runoff floors the top-layer moisture its infiltration capacity is computed from at 0, "
+        "where WRF raises a negative relative moisture to a fractional power and the column's runoff turns NaN",
+        active=lambda get: int(get("sf_surface_physics") or 0) == 4 and int(get("opt_run") or 3) == 8),
     QuirkCorrection(
         "gf_thin_layer_downdraft", "wrf", False, True, 'cu_physics = 3 with cu_gf_version = "gfl_873b414"',
         "Grell-Freitas scales the downdraft's profile with a constant that does not overflow where WRF's gamma "
@@ -615,10 +640,29 @@ def apply_run_corrections(kw: dict) -> dict:
 RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft", "gf_grid_cloud")
 
 
+def _without_newer_corrections(run, stored, written, said):
+    """``run`` with each correction its checkpoint's echo ``stored`` lacks off."""
+    from dataclasses import replace
+
+    from woof.config import ConfigurationRefused
+    from woof.explain import warn
+    for key in RESUME_KEPT_KEYS:
+        if stored.get(key, False) or not getattr(run, key) or not run_scheme_active(key, run):
+            continue
+        if key in written:
+            raise ConfigurationRefused(
+                f"{said} was written without {key} and this configuration turns it on; set "
+                f"{key} = false, leave the key out, or start a new forecast")
+        warn(f"{said} was written without {key} and the resumed run stays without it.")
+        run = replace(run, **{key: False})
+    return run
+
+
 def keep_checkpoint_corrections(experiment, restart):
     """The experiment a resume runs: a correction in RESUME_KEPT_KEYS that is
-    on by default stays off where the checkpoint ran without it.  A
-    configuration that turns it on itself is refused by name."""
+    on by default, or by ``woof_quirk_corrections = "all"``, stays off where
+    the checkpoint ran without it.  A configuration that names the key and
+    turns it on is refused."""
     if restart is None or not any(
             getattr(dc.run, key) and run_scheme_active(key, dc.run)
             for dc in experiment.domains for key in RESUME_KEPT_KEYS):
@@ -626,8 +670,6 @@ def keep_checkpoint_corrections(experiment, restart):
     from dataclasses import replace
     from pathlib import Path
 
-    from woof.config import ConfigurationRefused
-    from woof.explain import warn
     from woof.io.restart import read_restart_header
     try:
         header = read_restart_header(Path(restart))
@@ -646,21 +688,62 @@ def keep_checkpoint_corrections(experiment, restart):
     written = set(getattr(experiment, "set_corrections", ()))
     domains = []
     for dc in experiment.domains:
-        for key in RESUME_KEPT_KEYS:
-            if (dc.grid_id not in stored or stored[dc.grid_id].get(key, False)
-                    or not getattr(dc.run, key) or not run_scheme_active(key, dc.run)):
-                continue
-            said = f"domain grid_id = {dc.grid_id}: {restart} was written without {key}"
-            if (dc.grid_id, key) in written:
-                raise ConfigurationRefused(
-                    f"{said} and this configuration turns it on; set {key} = false, leave "
-                    "the key out, or start a new forecast")
-            warn(f"{said} and the resumed run stays without it.")
-            dc = replace(dc, run=replace(dc.run, **{key: False}))
+        if dc.grid_id in stored:
+            run = _without_newer_corrections(
+                dc.run, stored[dc.grid_id], {key for grid, key in written if grid == dc.grid_id},
+                f"domain grid_id = {dc.grid_id}: {restart}")
+            dc = dc if run is dc.run else replace(dc, run=run)
         domains.append(dc)
     if all(new is old for new, old in zip(domains, experiment.domains)):
         return experiment
     return replace(experiment, domains=tuple(domains))
+
+
+def keep_seam_checkpoint_corrections(seam, stored):
+    """:func:`keep_checkpoint_corrections` for a hex column engine, whose
+    checkpoint identity ``stored`` names its corrections by finding
+    (``physics_correct``) or by key (``physics``).  A hex run can only skip a
+    correction, never name one on, so nothing is refused here."""
+    from dataclasses import replace
+
+    from woof.correct_mode import CORRECTIONS
+    from woof.explain import warn
+    mine, off = seam._identity, []
+    for finding, key in ((c.finding, k) for c in CORRECTIONS for k in c.keys if k in RESUME_KEPT_KEYS):
+        ran, runs = stored.get("physics_correct"), mine.get("physics_correct")
+        if ran and runs and finding in runs and finding not in ran:
+            mine["physics_correct"] = [f for f in runs if f != finding]
+        elif (mine.get("physics", {}).get(key) is True
+              and isinstance(stored.get("physics"), dict) and key not in stored["physics"]):
+            mine["physics"] = {k: v for k, v in mine["physics"].items() if k != key}
+        else:
+            continue
+        if run_scheme_active(key, seam._cfg):
+            warn(f"the checkpoint was written without {key} and the resumed run stays without it.")
+        off.append(key)
+    if off:
+        seam._cfg = replace(seam._cfg, **dict.fromkeys(off, False))
+
+
+def keep_run_checkpoint_corrections(cfg, restart, config_path):
+    """:func:`keep_checkpoint_corrections` for the routes that run one
+    RunConfig from a file (``woof downscale --restart``, ``fire-ideal``)."""
+    if restart is None or not any(
+            getattr(cfg, key) and run_scheme_active(key, cfg) for key in RESUME_KEPT_KEYS):
+        return cfg
+    import re
+    from pathlib import Path
+
+    from woof.io.restart import read_restart_header
+    try:
+        stored = read_restart_header(Path(restart))["config"]
+        text = Path(config_path).read_text(encoding="utf-8")
+    except (OSError, ValueError, KeyError, TypeError):
+        # The restart guard reads the same file and names what is wrong.
+        return cfg
+    # TOML or Fortran namelist: a key is set on its own "key = value" line.
+    written = {key for key in RESUME_KEPT_KEYS if re.search(rf"(?mi)^[ \t]*{key}[ \t]*=", text)}
+    return _without_newer_corrections(cfg, stored, written, str(restart))
 
 
 def run_scheme_active(key: str, cfg, defaults=None) -> bool:

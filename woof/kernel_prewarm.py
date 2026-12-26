@@ -138,6 +138,8 @@ class Prewarm:
                         kernels._load_diffusion_module(name)
                     except Exception as error:  # noqa: BLE001 - step 1 reports it
                         self.errors[name] = f"{type(error).__name__}: {error}"
+                        from woof.kernel_plan import report_warm_up_failure
+                        report_warm_up_failure(name, error)
                     self.seconds[name] = round(time.perf_counter() - began, 3)
         except Exception as error:  # noqa: BLE001 - nothing here may fail a run
             self.errors["*"] = f"{type(error).__name__}: {error}"
@@ -292,20 +294,23 @@ def static_jobs(experiment, *, columns: bool = False, hydro: bool = False) -> li
             jobs.append((name, _warm_composed, (name,)))
         elif name in _DEVICE_LOADERS:
             if name == "thompson_fork_unit":
-                # FQ5 / FQ7: the fork column's (closure, lamc) variants the
-                # runs launch (thompson_fork._module(device, closure, lamc));
-                # the stock one (both off) is always warmed.
+                # FQ5 / FQ7 / FQ26: the fork column's (closure, lamc[, rime])
+                # variants the runs launch (thompson_fork._module(device,
+                # closure, lamc), with True appended when FQ26 is on); the
+                # stock one (all off) is always warmed.
                 variants = {(False, False)} | {
                     (bool(_reads(dc.run, "thompson_rain_snow_closure")),
                      bool(_reads(dc.run, "thompson_lamc_updated_rc")))
+                    + ((True,) if _reads(dc.run, "thompson_warm_rime_to_rain") else ())
                     for dc in getattr(experiment, "domains", ())
                     if hasattr(dc, "run")
                     and int(getattr(dc.run, "mp_physics", 0) or 0) == 28
                     and getattr(dc.run, "thompson_version", "") == "wrf_39_noaa"}
                 for flags in sorted(variants):
-                    jobs.append((name if flags == (False, False) else
-                                 f"{name}[closure={int(flags[0])},lamc={int(flags[1])}]",
-                                 _warm_device_loader, (name,) + flags))
+                    label = (name if flags == (False, False) else
+                             f"{name}[closure={int(flags[0])},lamc={int(flags[1])}"
+                             + (",rime=1" if len(flags) > 2 else "") + "]")
+                    jobs.append((label, _warm_device_loader, (name,) + flags))
             else:
                 jobs.append((name, _warm_device_loader, (name,)))
         elif name in _KF_TRIGGERS:
@@ -538,31 +543,47 @@ def _variant_jobs(experiment, modules):
                 tiers.append((("GF_KMAX", gf_kernel_capacity(int(run.nz))), ("GF_DEEP_EVAP_BOOKING", 1)))
             closure = _reads(run, "thompson_rain_snow_closure")
             lamc = _reads(run, "thompson_lamc_updated_rc")
+            rime = _reads(run, "thompson_warm_rime_to_rain")
             if name in AEROSOL_KERNEL_MODULES and _hail_aware(run):
                 # mp = 38 launches the hail image (thompson_aerosol_launch.
                 # _hail_module), never the plain unit: warm that one, with the
-                # FQ5 / FQ7 defines the run's launch composes on its units.
+                # FQ5 / FQ7 / FQ26 defines the run's launch composes on its units.
                 from woof.core.thompson_aerosol_launch import (
-                    CLOSURE_MODULES, _hail_module, hail_variant_tag)
+                    CLOSURE_MODULES, WARM_RIME_MODULES, _hail_module,
+                    hail_variant_tag)
                 flags = (bool(closure and name in CLOSURE_MODULES),
                          bool(lamc and name in LAMC_MODULES))
-                if (name, "hail", flags) not in seen:
-                    seen.add((name, "hail", flags))
-                    jobs.append((name + hail_variant_tag(*flags),
-                                 _hail_module.__wrapped__, (name,) + flags))
-            elif name in _THOMPSON_CLOSURE_UNITS and (closure or lamc):
+                warm_rime = bool(rime and name in WARM_RIME_MODULES)
+                if (name, "hail", flags, warm_rime) not in seen:
+                    seen.add((name, "hail", flags, warm_rime))
+                    jobs.append((name + hail_variant_tag(*flags, warm_rime),
+                                 _hail_module.__wrapped__,
+                                 (name,) + flags + (((), True) if warm_rime else ())))
+            elif name in _THOMPSON_CLOSURE_UNITS and (closure or lamc or rime):
                 # FQ5 (on in correct mode): the unit with the rain-snow
                 # closure define, after the generation defines as
                 # thompson_aerosol_launch.aerosol_kernel orders them.  FQ7: the
                 # warm unit composes the lamc define after it, and a run that
                 # reads both launches only that composed unit.
+                # FQ26: thompson.cu's warm network, thompson_classic's
+                # sources and the aerosol warm unit compose the warm-rime
+                # define last (thompson.cu's cold networks keep the closure
+                # tier alone, so that unit warms both).
                 from woof.core.thompson import (
-                    LAMC_UPDATED_RC_DEFINES, RAIN_SNOW_CLOSURE_DEFINES)
+                    LAMC_UPDATED_RC_DEFINES, RAIN_SNOW_CLOSURE_DEFINES,
+                    WARM_RIME_TO_RAIN_DEFINES)
+                from woof.core.thompson_aerosol_launch import WARM_RIME_MODULES
                 tier = ((defines if name in AEROSOL_KERNEL_MODULES else ())
                         + (RAIN_SNOW_CLOSURE_DEFINES if closure else ())
                         + (LAMC_UPDATED_RC_DEFINES
                            if lamc and name in LAMC_MODULES else ()))
-                if tier != defines:
+                rime_unit = rime and (name in WARM_RIME_MODULES
+                                      or name in ("thompson", "thompson_classic"))
+                if name == "thompson" and rime_unit and tier and tier != defines:
+                    tiers.append(tier)
+                if rime_unit:
+                    tier = tier + WARM_RIME_TO_RAIN_DEFINES
+                if tier and tier != defines:
                     tiers.append(tier)
             if name == "kfcup" and _reads(run, _KF_RAIN_FLOOR_KEY):
                 # FQ11 (on in correct mode): KF-CuP's column with the
@@ -1024,6 +1045,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             column_deferred = True  # a physics table not staged yet: after the static loads
         except Exception as error:  # noqa: BLE001 - the forecast owns refusals
             receipt["errors"]["forecast:column"] = f"{type(error).__name__}: {error}"
+            kernel_plan.report_warm_up_failure("forecast:column", error)
         if say is not None and not column_deferred:
             say(f"kernel-prewarm: forecast:column "
                 f"{'failed' if 'forecast:column' in receipt['errors'] else 'cached'} "
@@ -1035,8 +1057,10 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             receipt["loaded"] += 1
         except Exception as error:  # noqa: BLE001 - a module that refuses is the run's to report
             receipt["errors"][label] = f"{type(error).__name__}: {error}"
+            kernel_plan.report_warm_up_failure(label, error)
         if say is not None:
-            say(f"kernel-prewarm: {label} {time.perf_counter() - started:.1f} s")
+            say(f"kernel-prewarm: {label} {'failed ' if label in receipt['errors'] else ''}"
+                f"{time.perf_counter() - started:.1f} s")
     if prep_pool is not None:
         receipt["preparation"] = {"groups": len(prep_jobs), "loaded": 0}
         for label, future in prep_jobs.items():
@@ -1045,6 +1069,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
                 receipt["preparation"]["loaded"] += 1
             except Exception as error:  # noqa: BLE001 - preparation owns refusals
                 receipt["errors"][label] = f"{type(error).__name__}: {error}"
+                kernel_plan.report_warm_up_failure(label, error)
             if say is not None:
                 say(f"kernel-prewarm: {label} {'failed' if label in receipt['errors'] else 'cached'}")
         prep_pool.shutdown(wait=True)
@@ -1054,6 +1079,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             receipt["forecast_columns"] = warm_forecast_columns(experiment, reductions=False)
         except Exception as error:  # noqa: BLE001 - the forecast owns refusals
             receipt["errors"]["forecast:column"] = f"{type(error).__name__}: {error}"
+            kernel_plan.report_warm_up_failure("forecast:column", error)
         if say is not None:
             say(f"kernel-prewarm: forecast:column "
                 f"{'failed' if 'forecast:column' in receipt['errors'] else 'cached'} "
@@ -1063,6 +1089,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             reductions_job.result()
         except Exception as error:  # noqa: BLE001 - the forecast owns refusals
             receipt["errors"]["forecast:column-reductions"] = f"{type(error).__name__}: {error}"
+            kernel_plan.report_warm_up_failure("forecast:column-reductions", error)
         reductions_pool.shutdown(wait=True)
     # Dynamic array factories also use the process compiler: closing it after
     # static capture forced CuPy's first encounters back onto the main core.

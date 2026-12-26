@@ -214,7 +214,27 @@ def _unpack_slab(fout, iout, cp) -> dict:
 _SELECTED_MODULES = {}
 
 
-def evaluate_water_slab(fields: dict, n: int, *, opt_inf=1, opt_run=3, opt_infdv=0, soil_update_steps=1, calculate_soil=True, opt_tdrn=0, opt_irr=0, opt_snow_compact=1, opt_runsub=0, wetland=0, sfcheadrt=None) -> dict:
+def _dvic_findings(findings, opt_run) -> tuple[str, ...]:
+    """``findings`` as the sorted tuple the module caches key on; refused
+    off DYNAMIC_VIC (opt_run = 8) or outside FQ28/FQ29/FQ31."""
+    from woof.core.noahmp_kernel_sources import DVIC_TEXT_CORRECTIONS
+    if isinstance(findings, str) or not all(isinstance(f, str) for f in findings):
+        raise ValueError("dvic_corrections must be a sequence of finding ids (FQ28, FQ29, FQ31)")
+    out = tuple(sorted(set(findings)))
+    if set(out) - set(DVIC_TEXT_CORRECTIONS):
+        raise ValueError(f"DYNAMIC_VIC has no correct-mode text for {sorted(set(out) - set(DVIC_TEXT_CORRECTIONS))}")
+    if out and opt_run != 8:
+        raise ValueError(f"{'/'.join(out)} correct(s) DYNAMIC_VIC, which runs under opt_run = 8 only")
+    return out
+
+
+def _dvic_key(findings: tuple[str, ...]) -> str:
+    """The module-key suffix of a unit compiled with correct-mode DYNAMIC_VIC text."""
+    return ":dvic-" + "+".join(findings) if findings else ""
+
+
+def evaluate_water_slab(fields: dict, n: int, *, opt_inf=1, opt_run=3, opt_infdv=0, soil_update_steps=1, calculate_soil=True, opt_tdrn=0, opt_irr=0, opt_snow_compact=1, opt_runsub=0, wetland=0, sfcheadrt=None,
+                        dvic_corrections=()) -> dict:
     """Evaluate ``n`` land columns of WATER in one launch, slab in slab out.
 
     Returns every name in :data:`OUTPUT_NAMES`: the column state WRF mutates
@@ -226,6 +246,13 @@ def evaluate_water_slab(fields: dict, n: int, *, opt_inf=1, opt_run=3, opt_infdv
     the ponded head WRF-Hydro returns joins QINSUR (module_sf_noahmplsm.F
     :6173-6175).  It runs on the selected-options kernel, so the default
     ``k_water`` is untouched.
+
+    ``dvic_corrections`` (``opt_run = 8`` only) names the correct-mode
+    findings FQ28 (DYNAMIC_VIC's defined YD start), FQ31 (its floored I_0
+    moisture) and FQ29 (RR2's floored
+    infiltration-curve base) the selected or split unit is compiled with
+    (noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS).  Empty compiles the unit
+    every other run compiles.
     """
     import cupy as cp
 
@@ -240,6 +267,7 @@ def evaluate_water_slab(fields: dict, n: int, *, opt_inf=1, opt_run=3, opt_infdv
         raise ValueError("WATER opt_infdv must be 0,1,2,3")
     if opt_run==8 and opt_infdv==0:
         raise ValueError("RUN8 requires opt_infdv=1,2,3: native FSUR is unassigned at zero")
+    dvic_corrections = _dvic_findings(dvic_corrections, opt_run)
     if type(opt_tdrn) is not int or opt_tdrn not in (0,1,2):
         raise ValueError("WATER opt_tdrn must be 0,1,2")
     if type(opt_snow_compact) is not int or opt_snow_compact not in (1, 2):
@@ -271,7 +299,8 @@ def evaluate_water_slab(fields: dict, n: int, *, opt_inf=1, opt_run=3, opt_infdv
                              "path (opt_runsub != opt_run)")
         return _evaluate_split(fields, n, opt_inf=opt_inf, opt_run=opt_run, opt_runsub=opt_runsub,
                                opt_infdv=opt_infdv, soil_update_steps=soil_update_steps,
-                               calculate_soil=calculate_soil, opt_irr=opt_irr, opt_tdrn=opt_tdrn)
+                               calculate_soil=calculate_soil, opt_irr=opt_irr, opt_tdrn=opt_tdrn,
+                               dvic_corrections=dvic_corrections)
     par, fin, iin = pack_water_slab(fields, n)
     if opt_run == 8:
         selected_par=cp.empty((n,P_STRIDE+3),dtype=cp.float32)
@@ -356,11 +385,11 @@ def evaluate_water_slab(fields: dict, n: int, *, opt_inf=1, opt_run=3, opt_infdv
             from woof.core.noahmp_kernel_sources import compile_runtime_unit
             card = cp.cuda.runtime.getDevice()
             fast_libm = regional_speed.fast_libm_enabled()
-            skey = (card, fast_libm)
+            skey = (card, fast_libm, dvic_corrections)
             if skey not in _SELECTED_MODULES:
                 _SELECTED_MODULES[skey] = compile_runtime_unit(
-                    "noahmp_water", module_key="noahmp_water_selected",
-                    selected_options=True, fast_libm=fast_libm)
+                    "noahmp_water", module_key="noahmp_water_selected" + _dvic_key(dvic_corrections),
+                    selected_options=True, fast_libm=fast_libm, dvic_corrections=dvic_corrections)
             kernel = _SELECTED_MODULES[skey].get_function("k_water_wetland")
             extra = (np.int32(opt_inf), np.int32(opt_run), np.int32(opt_tdrn), np.int32(bool(opt_irr)), np.int32(opt_snow_compact))
         else:
@@ -368,11 +397,11 @@ def evaluate_water_slab(fields: dict, n: int, *, opt_inf=1, opt_run=3, opt_infdv
             from woof.core.noahmp_kernel_sources import compile_runtime_unit
             card = cp.cuda.runtime.getDevice()
             fast_libm = regional_speed.fast_libm_enabled()
-            skey = (card, fast_libm)
+            skey = (card, fast_libm, dvic_corrections)
             if skey not in _SELECTED_MODULES:
                 _SELECTED_MODULES[skey] = compile_runtime_unit(
-                    "noahmp_water", module_key="noahmp_water_selected",
-                    selected_options=True, fast_libm=fast_libm)
+                    "noahmp_water", module_key="noahmp_water_selected" + _dvic_key(dvic_corrections),
+                    selected_options=True, fast_libm=fast_libm, dvic_corrections=dvic_corrections)
             kernel = _SELECTED_MODULES[skey].get_function("k_water_selected")
             extra = (np.int32(opt_inf), np.int32(opt_run), np.int32(opt_infdv),np.int32(soil_update_steps),np.int32(calculate_soil),np.int32(opt_tdrn),np.int32(bool(opt_irr)),np.int32(opt_snow_compact),np.int32(hydro))
         blocks = (n + THREADS - 1) // THREADS
@@ -424,7 +453,7 @@ def _split_surface_tail(fields, n, srf, cp):
 
 
 def _evaluate_split(fields, n, *, opt_inf, opt_run, opt_runsub, opt_infdv, soil_update_steps,
-                    calculate_soil, opt_irr, opt_tdrn):
+                    calculate_soil, opt_irr, opt_tdrn, dvic_corrections=()):
     """WATER with separate surface/subsurface runoff options (opt_runsrf/opt_runsub).
 
     Re-implemented from published descriptions, not bitwise to upstream: the
@@ -475,11 +504,12 @@ def _evaluate_split(fields, n, *, opt_inf, opt_run, opt_runsub, opt_infdv, soil_
         from woof.core import regional_speed
         card = cp.cuda.runtime.getDevice()
         fast_libm = regional_speed.fast_libm_enabled()
-        key = (card, srf, sub, fast_libm)
+        key = (card, srf, sub, fast_libm, dvic_corrections)
         if key not in _SPLIT_MODULES:
             _SPLIT_MODULES[key] = compile_runtime_unit(
-                "noahmp_water", module_key=f"noahmp_water_split:{srf}:{sub}",
-                selected_options=True, runoff_split=(srf, sub), fast_libm=fast_libm)
+                "noahmp_water", module_key=f"noahmp_water_split:{srf}:{sub}" + _dvic_key(dvic_corrections),
+                selected_options=True, runoff_split=(srf, sub), fast_libm=fast_libm,
+                dvic_corrections=dvic_corrections)
         kernel = _SPLIT_MODULES[key].get_function("k_water_split")
         assert fout.flags.c_contiguous and iout.flags.c_contiguous
         kernel(((n + THREADS - 1) // THREADS,), (THREADS,),

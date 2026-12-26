@@ -133,10 +133,14 @@ def apply_generated(state, cfg, dt, *, refl_10cm_due=False):
     from woof.core import column_workspace
     capacity = column_workspace.capacity(nz)
     # RunConfig.thompson_rain_snow_closure (FQ5): the generated header's
-    # rain-snow closure block, compiled in by its define.
-    from woof.core.thompson import RAIN_SNOW_CLOSURE_DEFINES, rain_snow_closure_due
+    # rain-snow closure block, compiled in by its define;
+    # RunConfig.thompson_warm_rime_to_rain (FQ26) likewise its riming branch.
+    from woof.core.thompson import (
+        RAIN_SNOW_CLOSURE_DEFINES, WARM_RIME_TO_RAIN_DEFINES, rain_snow_closure_due,
+        warm_rime_to_rain_due)
     defines = ((() if capacity == 64 else column_workspace.unit_defines("thompson_column", nz))
-               + (RAIN_SNOW_CLOSURE_DEFINES if rain_snow_closure_due(cfg) else ()))
+               + (RAIN_SNOW_CLOSURE_DEFINES if rain_snow_closure_due(cfg) else ())
+               + (WARM_RIME_TO_RAIN_DEFINES if warm_rime_to_rain_due(cfg) else ()))
     kernel = (get_kernel("thompson_column", "thompson_column_step") if not defines
               else get_kernel_int_defines("thompson_column", "thompson_column_step", defines))
     if column_workspace.uses_workspace(nz):

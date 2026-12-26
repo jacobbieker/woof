@@ -43,7 +43,7 @@ def test_every_scheme_pointer_is_placed():
     assert not re.search(r'\bGFReal \* \w', source[source.index('void calc_cldfraction_monan'):source.index('gfl_column')])
     assert not re.search(r'\(char \*\) \w+ \+ \(unsigned long long\)', scheme)
     assert source.count('workspace.allocate_bytes (') == 4
-    assert 'GFRawP zuh2' in source
+    assert source.count('GFReal * zuh2') == 2 and 'GFRawP' not in source
 
 
 def test_every_field_reaches_the_scheme_in_its_own_place():

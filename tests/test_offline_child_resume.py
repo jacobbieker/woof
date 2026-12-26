@@ -226,7 +226,7 @@ def _admit(monkeypatch, tmp_path, header, *, mismatch=None, steps=240):
     path = _checkpoint(_stopped_child(tmp_path), 30)
     monkeypatch.setattr(restart, "read_restart_header", lambda p: header)
 
-    def config_match(stored, cfg, where):
+    def config_match(stored, cfg, where, **_):
         if mismatch is not None:
             raise restart.RestartMismatchError(mismatch)
 

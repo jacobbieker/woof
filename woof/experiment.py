@@ -342,6 +342,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # The Thompson cloud slope from the updated mass (FQ7), on the same
     # terms: a [shared] value reaches the mp_physics = 28, 38 domains only.
     "thompson_lamc_updated_rc",
+    # Thompson's warm rime to rain (FQ26), on the same terms as FQ5: a
+    # [shared] value reaches the mp_physics = 8, 28, 38 domains only.
+    "thompson_warm_rime_to_rain",
     # The Noah land-ice rain runoff (FQ8), on the same terms as FQ4: a
     # [shared] value reaches the sf_surface_physics = 2 domains only.
     "noah_land_ice_rain_runoff",
@@ -381,7 +384,7 @@ _DOMAIN_RUN_OVERRIDES = (
     # The ice a Kessler or WSM5 nest leaves its parent (FQ22), on the same
     # terms: a [shared] value reaches the mp_physics = 1 or 4 domains only.
     "nest_keeps_parent_ice",
-    # Grell-Freitas' thin-layer downdraft (FQ23), on the same terms: a
+    # Grell-Freitas' thin-layer downdraft (FQ33), on the same terms: a
     # [shared] value reaches the cu_physics == 3 domains only.
     "gf_thin_layer_downdraft",
     # The grid cloud Grell-Freitas reads (FQ39), likewise.
@@ -3904,7 +3907,7 @@ def validate_boundary_timing(
 
 def _partial_nest_band(dom: dict, *, grid_id, source, is_root, ratio, tratio,
                        i_start, j_start, run, parent, domain_start, start_time,
-                       spawn, follow, tiles):
+                       spawn, follow, tiles, siblings=()):
     """The ``partial_nest`` table of one ``[[domain]]`` as a
     :class:`woof.core.partial_nest.PartialNestBand` (the domain supplies its
     placement and extent), or ``None`` when absent.  The coordinate-level
@@ -3954,7 +3957,7 @@ def _partial_nest_band(dom: dict, *, grid_id, source, is_root, ratio, tratio,
         from dataclasses import replace
 
         from woof.core.partial_nest_fall import default_choice
-        on, note = default_choice(band, parent.run, run)
+        on, note = default_choice(band, parent.run, run, siblings)
         band = replace(band, carry_fallout=on)
         if note is not None:
             warn_once(f"band-fallout-lost-{grid_id}", f"domain grid_id = {grid_id}: {note}")
@@ -5354,6 +5357,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("mp_physics", RunConfig.mp_physics) not in THOMPSON_RAIN_SNOW_MP
                 and "thompson_rain_snow_closure" not in dom):
             kw["thompson_rain_snow_closure"] = False
+        if (tree_runs_thompson
+                and kw.get("mp_physics", RunConfig.mp_physics) not in THOMPSON_RAIN_SNOW_MP
+                and "thompson_warm_rime_to_rain" not in dom):
+            kw["thompson_warm_rime_to_rain"] = False
         if (tree_runs_rrtmg_lw
                 and not _runs_rrtmg_lw_legacy(
                     lambda name, default: kw.get(name, default))
@@ -5413,10 +5420,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             kw["diff_6th_rate_per_second"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
-        from woof.quirk_corrections import RESUME_KEPT_KEYS, UMBRELLA, apply_run_corrections
+        from woof.quirk_corrections import RESUME_KEPT_KEYS, apply_run_corrections
         set_corrections.extend(
             (grid_id, key) for key in RESUME_KEPT_KEYS
-            if key in dom or key in shared or kw.get(UMBRELLA) is not None)
+            if key in dom or key in shared)
         kw = apply_run_corrections(kw)
         # G3-only shared controls reach only G3 domains. Explicit domain
         # controls remain validated, so an off-scheme value is not discarded.
@@ -5575,7 +5582,9 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 ratio=ratio, tratio=tratio, i_start=i_start, j_start=j_start,
                 run=run, parent=None if is_root else by_id[parent_id],
                 domain_start=domain_start, start_time=start_time,
-                spawn=spawn_cfg, follow=follow_cfg, tiles=domain_tiles),
+                spawn=spawn_cfg, follow=follow_cfg, tiles=domain_tiles,
+                siblings=[d.partial_nest for d in domains
+                          if d.parent_id == parent_id and d.partial_nest is not None]),
             full_history_interval_s=full_history_interval_s,
             quicklook_output=quicklook_output)
         domains.append(dc)
@@ -6812,6 +6821,11 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("diff_6th_rate_per_second", False),
                           ("wdm7_rain_fall_conserves_water", False),
                           ("nest_keeps_parent_ice", False),
+                          ("bioemi_ket_added_once", False),
+                          ("thompson_warm_rime_to_rain", False),
+                          ("noahmp_dvic_defined_start", False),
+                          ("noahmp_dvic_capacity_base_floor", False),
+                          ("noahmp_dvic_i0_moisture_floor", False),
                           ("gf_thin_layer_downdraft", False),
                           ("gf_grid_cloud", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
@@ -6853,6 +6867,9 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
         run_document.pop("tempo_hailhyperaware", None)
     if run_document.get("tempo_hailhyperaware", True) is True:
         run_document.pop("tempo_hailhyperaware", None)
+    for _aware in ("tempo_aerosolaware", "tempo_hailaware"):
+        if run_document.get(_aware, True) is True:
+            run_document.pop(_aware, None)
     if run_document.get("tempo_rain_snow_limiter", "auto") == "auto":
         run_document.pop("tempo_rain_snow_limiter", None)
     for _key in ("satmedmf_precision", "gfs_sas_precision", "gfs_photochem_precision"):

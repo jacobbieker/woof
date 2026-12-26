@@ -1614,6 +1614,12 @@ class MpasColumnBatchPhysics:
         return {name: self._driver.fields[name].reshape(self._ncol)
                 for name in ("ust", "hfx", "qfx")}
 
+    def surface_fields_device(self, names) -> dict:
+        """Named resident surface-layer columns (``(ncol,)``) for an external closure."""
+        if self._pending_phase != _PHASE2:
+            raise RuntimeError("surface fields require completed phase one")
+        return {name: self._driver.fields[name].reshape(self._ncol) for name in names}
+
     @property
     def call_counts(self) -> dict:
         """Copy of the driver's per-scheme call counters."""
@@ -1723,6 +1729,9 @@ class MpasColumnBatchPhysics:
                 "restart payload must carry exactly "
                 f"{sorted(expected)}, got "
                 f"{sorted(payload) if isinstance(payload, dict) else payload!r}")
+        if isinstance(payload["identity"], dict):
+            from woof.quirk_corrections import keep_seam_checkpoint_corrections
+            keep_seam_checkpoint_corrections(self, payload["identity"])
         if payload["identity"] != self._identity:
             raise ValueError(
                 "restart payload identity does not match this seam's "

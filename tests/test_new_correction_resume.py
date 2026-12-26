@@ -3,7 +3,8 @@ from dataclasses import replace
 
 import pytest
 
-from woof.quirk_corrections import RESUME_KEPT_KEYS, keep_checkpoint_corrections
+from woof.quirk_corrections import (RESUME_KEPT_KEYS, keep_checkpoint_corrections,
+                                    keep_run_checkpoint_corrections)
 
 #: What runs each correction's scheme.
 _GRELL_FREITAS = "moist = true\nmp_physics = 8\ncu_physics = 3\ncudt_minutes = 0.0\nbl_pbl_physics = 1\nsf_sfclay_physics = 1\nsf_surface_physics = 2"
@@ -29,6 +30,12 @@ def _header(monkeypatch, experiment, door):
     monkeypatch.setattr(restart, "read_restart_header", lambda path: header)
 
 
+def _echo(run):
+    """The configuration a checkpoint of ``run`` carries."""
+    from dataclasses import asdict
+    return asdict(run)
+
+
 def test_every_kept_key_is_an_on_by_default_correction():
     from woof.config import RunConfig
     assert set(SCHEME) == set(RESUME_KEPT_KEYS)
@@ -43,9 +50,10 @@ def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatc
     from woof.core.model import restart_identity_payload
     said = []
     monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
-    unset, off, on = (_loaded(tmp_path, key, value)[1] for value in ("", f"{key} = false", f"{key} = true"))
+    unset, off, on, umbrella = (_loaded(tmp_path, key, value)[1] for value in (
+        "", f"{key} = false", f"{key} = true", 'woof_quirk_corrections = "all"'))
     if door == "single":                          # a header with no experiment identity is one domain's
-        unset, off, on = (replace(e, domains=e.domains[:1]) for e in (unset, off, on))
+        unset, off, on, umbrella = (replace(e, domains=e.domains[:1]) for e in (unset, off, on, umbrella))
     assert getattr(unset.domains[0].run, key) is True
     # Absent while off, as in every checkpoint from before the key.
     assert key not in restart_identity_payload(off)["domains"][0]["run"]
@@ -59,11 +67,50 @@ def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatc
     assert len(said) == len(unset.domains) and key in said[0] and "stays without it" in said[0]
     with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
         keep_checkpoint_corrections(on, tmp_path / "c.npz")
+    # "all" does not name the key: the file the older run was started with still resumes it.
+    kept = keep_checkpoint_corrections(umbrella, tmp_path / "c.npz")
+    assert not any(getattr(dc.run, key) for dc in kept.domains)
     assert keep_checkpoint_corrections(off, tmp_path / "c.npz") is off
 
     _header(monkeypatch, on, door)
     said.clear()
     assert keep_checkpoint_corrections(unset, tmp_path / "c.npz") == unset and not said
+
+
+@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+def test_a_downscaled_child_resumes_without_the_correction(tmp_path, monkeypatch, key):
+    """`woof downscale --restart` and `fire-ideal` run one RunConfig, held to the checkpoint's by the same comparison."""
+    from woof import explain
+    from woof.config import ConfigurationRefused
+    from woof.io import restart
+    run = _loaded(tmp_path, key)[1].domains[0].run
+    stored = {k: v for k, v in _echo(run).items() if k != key}
+    echo = {"config": stored}
+    monkeypatch.setattr(restart, "read_restart_header", lambda path: echo)
+    said = []
+    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    config = tmp_path / "child.toml"
+    config.write_text(f"[run]\n# {key} = true\n")
+    with pytest.raises(restart.RestartMismatchError, match=key):
+        restart._require_config_match(stored, run, "c.npz")
+    kept = keep_run_checkpoint_corrections(run, "c.npz", config)
+    assert getattr(kept, key) is False and len(said) == 1
+    restart._require_config_match(stored, kept, "c.npz")
+    config.write_text(f"[run]\n{key} = true\n")
+    with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
+        keep_run_checkpoint_corrections(run, "c.npz", config)
+    assert keep_run_checkpoint_corrections(run, None, config) is run
+    echo["config"] = dict(stored, **{key: True})
+    assert keep_run_checkpoint_corrections(run, "c.npz", config) is run
+
+
+def test_both_single_domain_routes_keep_the_checkpoints_corrections():
+    import inspect
+    from woof import fire_ideal, offline_child_run
+    for module, before in ((fire_ideal, "build_state("), (offline_child_run, "admit_child_checkpoint(")):
+        text = inspect.getsource(module)
+        call = text.index("cfg = keep_run_checkpoint_corrections(cfg,")
+        assert text.index(before, call) > call, module.__name__
 
 
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
@@ -96,12 +143,26 @@ def test_what_the_user_set_is_in_no_document(tmp_path):
     assert experiment_config_document(on) == experiment_config_document(replace(on, set_corrections=()))
 
 
-def test_a_hex_checkpoint_of_other_physics_is_refused_by_setting():
-    """The hex column route resumes only under the physics it was written with, and now says which setting differs."""
+@pytest.mark.parametrize("key,finding", (("gf_thin_layer_downdraft", "FQ33"), ("gf_grid_cloud", "FQ39")))
+@pytest.mark.parametrize("names", ("findings", "keys"))
+def test_an_older_hex_column_checkpoint_resumes_without_the_correction(tmp_path, monkeypatch, key, finding, names):
+    """The hex column engines name their corrections in the checkpoint's identity, two ways."""
     from types import SimpleNamespace
-    from woof.hex.cuda_arwen_physics_v841 import PersistentTwoPhaseCudaPhysicsBackendV841 as Backend
-    run = SimpleNamespace(_seam=SimpleNamespace(_identity={"physics": {"cu_physics": 3, "gf_grid_cloud": True}}))
-    said = Backend._restart_differences(
-        run, {"identity": {"a": 1, "b": 2}, "seam": {"identity": {"physics": {"cu_physics": 3}}}}, {"a": 1, "b": 3})
-    assert said == " (b); physics settings that differ: gf_grid_cloud: not recorded in the checkpoint, True in this run"
-    assert Backend._restart_differences(run, {"identity": None, "seam": None}, {"b": 3}) == " (b)"
+    from woof import explain
+    from woof.quirk_corrections import keep_seam_checkpoint_corrections
+    said = []
+    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    cfg = _loaded(tmp_path, key, f"{key} = true")[1].domains[0].run
+
+    def identity(on):
+        return ({"physics_correct": ["FQ1", finding, "WB1"] if on else ["FQ1", "WB1"]} if names == "findings"
+                else {"physics": {"cu_physics": 3, **({key: True} if on else {})}})
+    seam = SimpleNamespace(_cfg=cfg, _identity=identity(True))
+    keep_seam_checkpoint_corrections(seam, identity(False))
+    assert seam._identity == identity(False) and getattr(seam._cfg, key) is False
+    assert len(said) == 1 and f"written without {key}" in said[0]
+    # a checkpoint that ran it, and one of another mode, are left to the identity comparison
+    for stored in (identity(True), {}):
+        seam = SimpleNamespace(_cfg=cfg, _identity=identity(True))
+        keep_seam_checkpoint_corrections(seam, stored)
+        assert seam._cfg is cfg and seam._identity == identity(True)

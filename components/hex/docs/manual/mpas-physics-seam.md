@@ -214,7 +214,12 @@ domains (`woof/core/madwrf.py`).
 A selection of Noah-MP v5.0 runs only with `--licence-opt-in ucar-noahmp`
 (`woof.hex.licence_gate`); UGWP and the fork's NOAA GSL physics are not gated
 (US Government code). The library resolvers are not
-gated, so module replays are unchanged.
+gated, so module replays are unchanged. The hex-cuda port of Noah-MP v5.0 is in no
+distribution: a source checkout carries it as the optional package
+`optional/noahmp_v5` (UCAR's terms, `woof.optin`), which only that opt-in loads; the
+gate then registers its module as `woof.hex.mpasphys.<module>`, so the suite table's
+`cuda_entries` resolve to it (`HOLD_OPT_INS`). Without it, hex-cuda `sf_noahmp` is
+refused by name.
 
 Register a launcher with `registry.register(slot, mpas_scheme_name, 'hex-cuda',
 launcher)`. The callable accepts one immutable `SlotCall`: slot, scheme, backend,

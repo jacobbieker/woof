@@ -44,7 +44,8 @@ def test_rp3_exact_source_and_correct_declaration():
         'ca61a6eb6c0e6e4a664d6970fab180086fab90b984063ab4107ab6ebf3adb3ac')
     assert port._driver_source({'unrelated'}) == port._driver_source()
     assert 'float recovered=' in port._driver_source({'RP3'})
-    assert table_declarations('surface_layer','sf_mynn',Backend.HEX_CUDA) == {'RP3'}
+    # The slot also declares FQ3 and FQ10 (the scheme text, test_mpasphys_fq_correct_mode_v842).
+    assert table_declarations('surface_layer','sf_mynn',Backend.HEX_CUDA) == {'RP3','FQ3','FQ10'}
     config = resolve_namelist("&physics config_physics_suite='convection_permitting' /",
         backends={'surface_layer':'hex-cuda'}, physics_mode='correct')
     applied, gaps = settle_corrections(config, {'RP3'})
@@ -67,7 +68,7 @@ def test_registered_native_selector_and_slot_backend():
     assert config.backends['surface_layer']==Backend.HEX_CUDA
     registry=SlotRegistry()
     port.register_backend(registry)
-    assert registry.declared('surface_layer','sf_mynn',Backend.HEX_CUDA) == {'RP3'}
+    assert registry.declared('surface_layer','sf_mynn',Backend.HEX_CUDA) == {'RP3','FQ3','FQ10'}
     registry.require(config)
 
 
