@@ -4044,6 +4044,7 @@ CHEM_FORK_RUN_DEFAULTS = {"simple_dir_fdb": 0, "enh_vermix": False,
                           # WRF's biogenic switch at its default (none, every
                           # run before the key) and its cadence.
                           "bio_emiss_opt": 0, "bioemdt": 0.0,
+                          "bio_emiss_input": "",
                           # The convective transport's updraft switches at
                           # WRF's defaults (every run before the keys).
                           "conv_tr_wetscav": 1, "conv_tr_aqchem": 1}
@@ -8046,16 +8047,19 @@ def _terrain_clock_default_flip(stored, live, *, to="local_face") -> bool:
 #: inventory_temporal_profiles: its default, read for an absent key as the
 #: configuration match does, see CHEM_FORK_RUN_DEFAULTS).
 #: Chem process arrays (``chemdiag_<name>``) added to an existing set after
-#: its checkpoints existed, with the RunConfig switch, and its off value, that
-#: decides whether the process reads them.  emission.biogenic's e_bio joined
-#: the RADM2 sets with bio_emiss_opt (default 0, which reads nothing).
-LATE_CHEM_PROCESS_ARRAYS = {"chemdiag_bio_e_bio": ("bio_emiss_opt", 0)}
+#: its checkpoints existed, with the RunConfig switch, and the values of it
+#: under which the process reads them.  emission.biogenic's e_bio joined the
+#: RADM2 sets with bio_emiss_opt = 1, emission.megan's with bio_emiss_opt = 3
+#: (the default 0 reads neither).
+LATE_CHEM_PROCESS_ARRAYS = {"chemdiag_bio_e_bio": ("bio_emiss_opt", (1,)),
+                            "chemdiag_megan_e_bio": ("bio_emiss_opt", (3,))}
 
 
 LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "inventory_temporal_profiles": "edgar",
                            "fire_diurnal_profile": "solar",
                            "bio_emiss_opt": 0, "bioemdt": 0.0,
+                           "bio_emiss_input": "",
                            "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
                            "fire_crown": 0, "fire_crown_cbh": 0.0}
 
@@ -10702,9 +10706,9 @@ def _validate_restart(path, state, cfg, *,
     # with its switch on: a checkpoint written before it lacks it, and with
     # the switch off it keeps the zeros it was allocated with, which nothing
     # reads (LATE_CHEM_PROCESS_ARRAYS).
-    for name, (switch, off) in LATE_CHEM_PROCESS_ARRAYS.items():
+    for name, (switch, on) in LATE_CHEM_PROCESS_ARRAYS.items():
         if (name in expected_state and name not in stored_state
-                and getattr(cfg, switch, off) == off):
+                and getattr(cfg, switch, None) not in on):
             expected_state.discard(name)
     if set(stored_state) != expected_state:
         missing = expected_state - set(stored_state)

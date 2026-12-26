@@ -1,0 +1,15 @@
+n_spca_spc i4 0
+mg20_map i4 1 138
+spca_mwt f4 1 138
+ef f4 2 20 4
+ef_frac f4 2 138 4
+tdf_prm f4 1 20
+ldf_fct f4 1 20
+rho_fct f4 1 20
+anew f4 1 5
+agro f4 1 5
+amat f4 1 5
+aold f4 1 5
+p_of_megan2radm2 i4 1 165
+p_of_radm2 i4 1 165
+radm2_per_megan f4 1 165

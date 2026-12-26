@@ -1179,9 +1179,10 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The fire diurnal profile shapes the fire process's hourly emission at
     # forecast time (woof/core/chem_fire.py); preparation never reads it.
     "run.fire_diurnal_profile",
-    # bio_emiss_opt = 1 and bioemdt are read by the chem step's biogenic
-    # process only (woof/core/chem_bioemi.py); preparation never reads them.
-    "run.bio_emiss_opt", "run.bioemdt",
+    # bio_emiss_opt, bioemdt and bio_emiss_input are read by the chem step's
+    # biogenic processes only (woof/core/chem_bioemi.py, chem_megan.py);
+    # preparation never reads them.
+    "run.bio_emiss_opt", "run.bioemdt", "run.bio_emiss_input",
     # The convective chem transport's updraft switches are read by the chem
     # step only (woof/core/chem_ctrans.py); preparation never reads them.
     "run.conv_tr_wetscav", "run.conv_tr_aqchem",

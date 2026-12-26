@@ -2397,6 +2397,7 @@ tests/test_chem_modal_optics.py
 tests/test_chem_prep_wrf481_parity.py
 tests/test_chem_radm2_emiss_wrf471_parity.py
 tests/test_chem_bioemi_wrf481_parity.py
+tests/test_chem_megan_wrf481_parity.py
 tests/test_chem_gocart_bg_fill_gpu.py
 tests/test_chem_radm2_wrf471_parity.py
 tests/test_chem_radm2sorg_chain_gpu.py

@@ -100,6 +100,7 @@ CHEM_CHANGED_VALUES = {
     # WRF's simple Guenther biogenics on (default 0) and their cadence.
     "bio_emiss_opt": 1,
     "bioemdt": 30.0,
+    "bio_emiss_input": "/data/wrfbiochemi_d01",
     # The convective transport's updraft wet scavenging and aqueous
     # chemistry off (WRF's defaults are 1).
     "conv_tr_wetscav": 0,

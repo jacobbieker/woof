@@ -83,7 +83,7 @@ CHEM_STEP_ORDER = (
     "emission.sfire",
     "plumerise.freitas", "emission.fire", "emission.dust",
     "emission.seasalt", "emission.inventory", "emission.radm2",
-    "emission.biogenic",
+    "emission.biogenic", "emission.megan",
     "optics.gocart",
     "photolysis.ftuv",
     "drydep.wesely", "drydep.gocart", "drydep.sorgam",
