@@ -9938,6 +9938,27 @@ def _validate_blowing_snow(cfg) -> None:
          "Li-Pomeroy threshold; not WRF, written from papers (woof.core.blowing_snow).")
 
 
+#: Why exact mode cannot reproduce WRF v4.8.1's mp_physics = 88 with a TEMPO switch off.
+WRF48_SWITCH_OFF_EXACT_REFUSAL = (
+    "WRF v4.8.1 runs mp_physics = 88 with tempo_aerosolaware = 0 or tempo_hailaware = 0 through "
+    "undefined behaviour: module_microphysics_driver.F passes nc, nwfa, nifa (and ng, qb) to tempo_run "
+    "whether or not their packages exist, so the absent ones all alias scalar slot 1 "
+    "(solve_em.F QNC_CURR=scalar(ims,kms,jms,P_QNC) with P_QNC = 1) and TEMPO runs them as present "
+    "(prognostic cloud number from that slot), and with the aerosol package off the surface emission "
+    "reads grid%qnwfa2d, allocated 1x1, at every (i,j).  Exact mode cannot reproduce that word for "
+    "word; correct mode runs TEMPO's documented non-aware column (constant cloud number, no aerosol "
+    "or hail arguments).  Run correct mode, or set both switches to 1.")
+
+
+def refuse_wrf48_exact(cfg) -> None:
+    """Refuse an exact-mode WRF v4.8 TEMPO run whose switches WRF itself runs through undefined
+    behaviour (:data:`WRF48_SWITCH_OFF_EXACT_REFUSAL`)."""
+    from woof.correct_mode import exact_run
+    if (getattr(cfg, "tempo_version", "") == "v3.0.5" and exact_run()
+            and not (getattr(cfg, "tempo_aerosolaware", True) and getattr(cfg, "tempo_hailaware", True))):
+        raise ConfigurationRefused(WRF48_SWITCH_OFF_EXACT_REFUSAL)
+
+
 def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> RunConfig:
     """The RunConfig invariant battery, shared by BOTH loaders.
 
@@ -9951,6 +9972,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     """
     # an exact run keeps the host words of process-wide fast routes (woof.correct_mode.mark_exact_run)
     _correct_mode.mark_exact_run(_correct_mode.resolution_of(cfg).mode)
+    if cfg.mp_physics == 900:
+        refuse_wrf48_exact(cfg)
     from woof.dfi_control import validate_dfi
     validate_dfi(cfg)
 

@@ -5203,6 +5203,10 @@ def _translate_namelists_read(wps: dict, inp: dict, *, wps_path: Path,
                  "read only by WRF v4.8 TEMPO (mp_physics = 88); "
                  f"mp_physics = {mp_wrf[0]} does not read it")
             continue
+        if len(set(int(v) for v in _tempo_raw or [0])) > 1:
+            raise _err("physics", _tempo_key, list(_tempo_raw),
+                       "differs between domains; woof's TEMPO runs one setting "
+                       "for every domain.")
         if _tempo_value not in (0, 1):
             raise _err("physics", _tempo_key, _tempo_value,
                        "must be 0 (off, the WRF default) or 1 (on).")

@@ -57,3 +57,18 @@ def test_runconfig_defaults_unchanged_and_switches_need_tempo():
     validate_run_config(RunConfig(**tiny, mp_physics=900, tempo_aerosolaware=False, tempo_hailaware=False))
     with pytest.raises(ValueError, match="tempo_hailaware"):
         validate_run_config(RunConfig(**tiny, mp_physics=28, tempo_hailaware=False))
+
+
+def test_exact_mode_refuses_the_switches_wrf_runs_through_undefined_behaviour(monkeypatch):
+    from woof import correct_mode
+    from woof.config import refuse_wrf48_exact, ConfigurationRefused
+    tiny = dict(nx=8, ny=8, nz=10, dx=3000.0, dy=3000.0, ztop=20000.0, dt=18.0, run_seconds=0.0, moist=True)
+    off = RunConfig(**tiny, mp_physics=900, tempo_version="v3.0.5", tempo_aerosolaware=False,
+                    tempo_hailaware=True)
+    on = RunConfig(**tiny, mp_physics=900, tempo_version="v3.0.5")
+    monkeypatch.setenv(correct_mode.EXACT_RUN_ENV, "1")
+    with pytest.raises(ConfigurationRefused, match="undefined behaviour"):
+        refuse_wrf48_exact(off)
+    refuse_wrf48_exact(on)
+    monkeypatch.setenv(correct_mode.EXACT_RUN_ENV, "0")
+    refuse_wrf48_exact(off)

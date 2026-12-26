@@ -1103,6 +1103,10 @@ def _explicit_wrfinput_dimensions(
     return MappingProxyType(normalized)
 
 
+#: WRF v4.8 TEMPO (mp_physics = 88) inputs accepted only as real.exe writes them, all zero.
+TEMPO_ZERO_ONLY_WRFINPUT = ("QVGRAUPEL",)
+
+
 def active_moisture_inventory(cfg) -> tuple[frozenset[str], frozenset[str]]:
     """Return required/allowed wrfinput moisture names for ``cfg``.
 
@@ -1159,6 +1163,14 @@ def active_moisture_inventory(cfg) -> tuple[frozenset[str], frozenset[str]]:
             species = tuple(s for s in species if s not in ("ng", "volg"))
         required = frozenset(BASE_MOISTURE_WRFINPUT + tuple(
             by_state[name] for name in species if name in by_state))
+        if (getattr(cfg, "tempo_version", "") == "v3.0.5"
+                and getattr(cfg, "tempo_hailaware", True)):
+            # WRF v4.8 TEMPO's hail package (mp_physics = 88) writes QVGRAUPEL
+            # (L kg-1).  real.exe writes it as zero; the adapter forms the
+            # volume from graupel mass on the first call, as tempo_main does
+            # for zero graupel number and volume.  A non-zero start is
+            # refused where the file is read (TEMPO_ZERO_ONLY_WRFINPUT).
+            return required, required | frozenset(TEMPO_ZERO_ONLY_WRFINPUT)
         return required, required
     from woof.physics_registry import consumer_row_for_selector
     column = consumer_row_for_selector("microphysics", "column_kernel", mp_physics)
@@ -1554,6 +1566,14 @@ def read_wrfinput(path: str | Path, *, require_complete: bool = True,
             "wif_input_opt=1 with aer_init_opt=1 for the ported monthly "
             "climatology, or remove QNBCA from the supplied wrfinput.")
     present_moisture = set(raw) & ALL_MOISTURE_WRFINPUT
+    for _zero_only in TEMPO_ZERO_ONLY_WRFINPUT:
+        if (_zero_only in raw and _zero_only in allowed_moisture
+                and np.any(np.asarray(raw[_zero_only]) != 0)):
+            raise ConfigurationRefused(
+                f"{path} carries a non-zero {_zero_only}; WRF v4.8 TEMPO's graupel "
+                "volume is formed from graupel mass on the first call here, so a "
+                "cycled or analysed volume would be dropped.  Start from real.exe's "
+                "zero field.")
     extra_moisture = sorted(present_moisture - allowed_moisture)
     if extra_moisture:
         raise ConfigurationRefused(
