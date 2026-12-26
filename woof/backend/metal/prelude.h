@@ -22,6 +22,9 @@
 // narrowing conversion as a cast.
 #pragma once
 #include <metal_stdlib>
+#ifndef NULL
+#define NULL nullptr   // CUDA defines it (vendored CFE)
+#endif
 
 // F64_SOFT_H_TEXT
 
