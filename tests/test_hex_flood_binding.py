@@ -306,9 +306,9 @@ def test_hand_maps_crest_discharge_to_inundation(tmp_path, method):
         _write_tables(domain, _curves(1))
     config = read_config(_config(tmp_path, "crest", domain.name, hand=True, output_interval_minutes=15))
     seam, fields, cells = _seam(tmp_path, config)
-    # EF5's kinematic solve stops at an absolute residual of 0.01 (m per step), so a light rain routes no
-    # channel flow: drive a heavy one
-    _drive(seam, fields, cells, steps=6, most_mm=60.0)
+    # a light rain routes channel flow: CREST-C4 solves the kinematic cell equation to convergence (EF5's solve
+    # stops at an absolute residual of 0.01 and loses it)
+    _drive(seam, fields, cells, steps=6)
     layer = seam.scheme
     assert isinstance(layer, HandLayer) and layer.method == method
     depth = cp.asnumpy(layer.output_fields()["inundation_depth_m"])
