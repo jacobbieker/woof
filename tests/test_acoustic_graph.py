@@ -108,6 +108,10 @@ def test_graph_steps_are_word_for_word_the_plain_steps(monkeypatch):
     for step, (a, b) in enumerate(zip(plain, graph), 1):
         differing = [k for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)]
         assert not differing, f"step {step}: {differing}"
+    from woof.hip_backend import supports_graphs
+    if not supports_graphs():
+        assert all(not row for row in graph_cache)
+        return
     # Step 1 sees each stage's operands (eager), step 2 captures, then the
     # u_pp rebind at step 3 is a new signature (eager), step 4 captures it,
     # step 5 replays the same graphs.
