@@ -449,6 +449,24 @@ def read_generation(directory: Path, identity: EnsembleIdentity
     return restarts, pending, manifest
 
 
+def resumed_inputs(inputs, directory):
+    """``inputs`` for a cycle resumed from the generation at ``directory``:
+    a correction newer than the generation stays off in every trajectory
+    (woof.quirk_corrections.RESUME_KEPT_KEYS). The same object when
+    ``directory`` is None or nothing changes."""
+    if directory is None:
+        return inputs
+    from dataclasses import replace
+
+    from woof.quirk_corrections import keep_checkpoint_corrections
+    entry = read_manifest(Path(directory))["trajectories"].get(CONTROL)
+    if entry is None:  # read_generation names what is missing
+        return inputs
+    experiment = keep_checkpoint_corrections(
+        inputs.experiment, Path(directory) / entry["restart"] / entry["restart_root"])
+    return inputs if experiment is inputs.experiment else replace(inputs, experiment=experiment)
+
+
 def nested_trajectories(manifest: dict) -> list:
     """The trajectories whose restart set carries more than the root.
 

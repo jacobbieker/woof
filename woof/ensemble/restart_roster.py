@@ -149,8 +149,9 @@ def identity_record(request, member_order, member_inputs, seeds):
 def recorded_runs(path):
     """{member_id: {grid_id: RunConfig document}} as the roster ``path`` recorded them."""
     record = json.loads(Path(path).read_text(encoding="utf-8"))
-    return {row["member_id"]: {int(domain["grid_id"]): domain["run"]
-                               for domain in (row.get("experiment") or {}).get("domains", ())}
+    # A row lacking any of these is verify_roster's to refuse.
+    return {row.get("member_id"): {domain.get("grid_id"): domain.get("run") or {}
+                                   for domain in (row.get("experiment") or {}).get("domains", ())}
             for row in (record.get("identities") or {}).get("members", ())}
 
 
