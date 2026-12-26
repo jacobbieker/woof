@@ -75,6 +75,7 @@ from .physics_backend_admission import (
     resolve_backend,
 )
 from . import engine_pin
+from . import other_build
 from . import forecast_preset
 from . import history_selection as _history_selection
 from . import mpas_defaults
@@ -2575,6 +2576,14 @@ def resolve_request(
             "Rebuild the vertical with fewer levels (e.g. --vertical-spec "
             "preset:les) or select physics whose bound admits it"
         )
+    if physics is not None and getattr(physics, "turbulence", None) == "sms_3dtke":
+        # km_opt=5: WRF's SMS-3DTKE in the resident LES frame (woof.hex.sms3dtke_frame),
+        # mapped before the PBL decision so --pbl off sees its closure.
+        requested = str(getattr(arguments, "les_model", None) or "off")
+        if requested not in ("off", "sms_3dtke"):
+            raise _refuse(f"km_opt=5 selects SMS-3DTKE and --les-model {requested} names a second "
+                          "turbulence closure; drop one")
+        arguments.les_model = "sms_3dtke"
     les_model = str(getattr(arguments, "les_model", None) or "off")
     allow_gray = bool(getattr(arguments, "allow_pbl_off_gray_zone", False))
     pbl_decision = None
@@ -2903,6 +2912,10 @@ def resolve_request(
         raise _refuse("--iau-route selects how an increment enters; this run has none (--analysis with "
                       "--iau on, --iau-analysis or --iau-increment), so it would be accepted and never used")
     mode_fields = _physics_mode_fields(arguments, preset)
+    if les.get("les_model") == "sms_3dtke" and mode_fields["physics_mode"] == "exact":
+        raise _refuse("--les-model sms_3dtke (km_opt=5, SMS-3DTKE) is a woof extension: MPAS-A v8.4.2 has no "
+                      "SMS-3DTKE, so exact mode has nothing to be word-exact against.  Use --physics-mode correct "
+                      "(the default).")
     iau_route = None
     if has_increment:
         from .analysis_door import resolve_iau_route
@@ -3156,6 +3169,9 @@ LES_MODEL_NATIVE = {
     "off": "none",
     "3d_smagorinsky": "3d_smagorinsky",
     "prognostic_tke": "prognostic_1.5_order",
+    # WRF 4.8.1 km_opt=5 on the MPAS mesh: a woof extension, not MPAS-A
+    # (woof.hex.sms3dtke_frame); correct mode only.
+    "sms_3dtke": "sms_3dtke",
 }
 LES_MODEL_CHOICES = tuple(LES_MODEL_NATIVE)
 LES_SURFACE_CHOICES = ("none", "specified")
@@ -3216,13 +3232,20 @@ def les_flag_problem(
             "background filter); --horiz-mixing off has no such seam.  Use "
             "--horiz-mixing 2d_smagorinsky."
         )
+    if model == "sms_3dtke" and surface == "specified":
+        return (
+            "--les-model sms_3dtke takes ust, hfx, qfx, br, rmol and wspd from the "
+            "run's surface layer; --les-surface specified (and its flux and drag "
+            "flags) would be accepted and never applied.  Use --les-surface none "
+            "or varying."
+        )
     if surface != "specified" and (heat or moisture or drag):
         return (
             "--les-heat-flux, --les-moisture-flux and --les-drag-coefficient "
             "are read only by --les-surface specified."
         )
     if initial is not None:
-        if model != "prognostic_tke":
+        if model not in ("prognostic_tke", "sms_3dtke"):
             return (
                 "--les-initial-tke seeds the prognostic TKE and "
                 f"--les-model {model} carries none."
@@ -3620,18 +3643,30 @@ def resolve_orographic_statistics(arguments, physics, mesh, grid, collected, bac
         given = next((folder / f"{mesh}.ugwp_oro_data.nc" for folder in folders
                       if (folder / f"{mesh}.ugwp_oro_data.nc").is_file()),
                      folders[0] / f"{mesh}.ugwp_oro_data.nc")
-        if not given.is_file():
+        from .ugwp_oro import UgwpOroError, ensure, superseded
+        if not given.is_file() or superseded(given):
             # RRFS publishes this file for its own meshes only; every other mesh
-            # gets it built from the 30" terrain the static reads (hexcore.
+            # gets it built from the 30" terrain the static reads (woof.hex.
             # ugwp_oro), or fetched from the preparation store beside the
-            # static. A preflight only reports; the real bind builds it.
+            # static; a file an older method of ugwp_oro made is made anew.
+            # A preflight only reports; the real bind builds it.
             if collected is not None:
                 return Path(given).expanduser().absolute()
-            from .ugwp_oro import UgwpOroError, ensure
             try:
                 ensure(grid, given)
             except UgwpOroError as error:
                 raise _refuse(f"the GSL drag's orographic statistics for {mesh} could not be built: {error}")
+    else:
+        from .ugwp_oro import METHOD, superseded
+        if Path(given).expanduser().is_file() and superseded(Path(given).expanduser()):
+            # A named file an older woof made is never read as this method's statistics.
+            problem = (f"--orographic-statistics {given} was made by an older method of woof.hex.ugwp_oro "
+                       f"(this woof makes {METHOD}); remove it, or name none, and the mesh's statistics are "
+                       "made anew beside the grid")
+            if collected is None:
+                raise _refuse(problem)
+            collected.append(problem)
+            return None
     return _require_file(
         Path(given).expanduser().absolute(), "--orographic-statistics",
         "The GSL drag (config_gwdo_scheme='bl_ugwp_gwdo') reads the mesh's "
@@ -3984,6 +4019,24 @@ def suite_route_seat_refusal(arguments, environ: Mapping[str, str] | None = None
             f"regional runtime on the MPAS suite route; {where}, so it would be accepted and never applied")
 
 
+def suite_route_les_pbl_refusal(arguments) -> str | None:
+    """Why the MPAS suite route cannot carry this run's --les-model / --pbl off, or None.
+
+    The suite route reads its closure and PBL slot from the decoded namelist (runtime_v842), never
+    from these flags, so a run naming them would run the suite's PBL scheme and no LES closure.
+    """
+    flags = [flag for flag, on in (
+        (f"--les-model {getattr(arguments, 'les_model', 'off')}",
+         str(getattr(arguments, "les_model", None) or "off") != "off"),
+        ("--pbl off", str(getattr(arguments, "pbl", None) or "ysu") == "off")) if on]
+    if not flags:
+        return None
+    return (f"{' and '.join(flags)} {'act' if len(flags) > 1 else 'acts'} on the WOOF-ArWen route; the MPAS suite "
+            "route reads its closure and PBL scheme from the namelist, so it would be accepted and never applied.  "
+            "Name them in --physics-namelist (&nhyd_model config_les_model, &physics config_pbl_scheme = 'off'), "
+            "or select the WOOF-ArWen route (--physics km_opt=5 --pbl off, or --physics-suite arwen_*)")
+
+
 def suite_route_obs_nudging_refusal(arguments, environ: Mapping[str, str] | None = None) -> str | None:
     """Admit --obs-nudging on the MPAS suite route, or say why it cannot run there.
 
@@ -4104,6 +4157,8 @@ def _cycling_argv(arguments: Any) -> tuple[str, ...]:
     hours = getattr(arguments, "checkpoint_hours", None)
     if hours:
         argv += ["--checkpoint-hours", str(hours)]
+    if getattr(arguments, "restart_other_build", False):
+        argv.append("--restart-other-build")
     for flag, name in (("--restart-from", "restart_from"), ("--da-analysis", "da_analysis")):
         value = getattr(arguments, name, None)
         if value is not None:
@@ -5665,6 +5720,7 @@ def mpas_suite_lts_refusal(arguments: argparse.Namespace, environ=None) -> str |
 
 
 def run_forecast(arguments: argparse.Namespace) -> int:
+    other_build.select(getattr(arguments, "restart_other_build", False))
     if getattr(arguments, "mcica_seed_mode", None):
         # Read by woof.core.mcica_seed in this process and in any child it starts.
         os.environ["WOOF_MCICA_SEED_MODE"] = arguments.mcica_seed_mode
@@ -5673,6 +5729,7 @@ def run_forecast(arguments: argparse.Namespace) -> int:
     from .turbo_controls import apply_gfs_v17_fast_default
     from .wave_options import environment as wave_environment
     from woof.wrf_hydro_route import launch_scope as wrf_hydro_scope
+    from woof.flood_route import launch_scope as flood_routing_scope
     nn = getattr(arguments, "nn", None)
     if nn is not None:
         _refuse_nn_launch(arguments)
@@ -5699,6 +5756,8 @@ def run_forecast(arguments: argparse.Namespace) -> int:
                                                           gpu_exchange=getattr(arguments, "wrf_hydro_gpu_exchange",
                                                                                None),
                                                           version=getattr(arguments, "wrf_hydro_version", None)), \
+                flood_routing_scope(getattr(arguments, "flood_routing", None),
+                                    getattr(arguments, "flood_routing_output", None)), \
                 nn_scope, command_scope(arguments, engine="woof hex") as scope:
             result = training_smooth.run(arguments, _run_forecast_with_outputs)
             rc = scope.finish(result) if scope else result
@@ -5899,6 +5958,8 @@ def _run_forecast_with_ocean(arguments: argparse.Namespace) -> int:
         # refuses an ensemble for the same reason).
         from .wrf_hydro_hex import refuse_unwired
         refuse_unwired("a --members roster (the members would share one routing output directory)")
+        from .flood_hex import refuse_unwired as refuse_flood_routing
+        refuse_flood_routing("a --members roster (the members would share one routing output directory)")
         from .multi_member import run_members
         return run_members(arguments, sys.modules[__name__])
     triggers = getattr(arguments, "nest_triggers", None)
@@ -6912,9 +6973,19 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             arguments.obstacle_settings = _resolve_obstacles(arguments)
             # --fire-patch (woof.hex.fire_patch): a fire grid under a region of cells, in the same resident dycore.
             arguments.fire_patch_settings = _resolve_fire_patch(arguments)
+            if arguments.fire_patch_settings is not None or getattr(arguments, "chemistry_config", None) is not None:
+                # [fire] fire_smoke and the chemistry's SFIRE smoke row come as a pair (woof.hex.fire_patch).
+                from .fire_patch import smoke_pairing_refusal, smoke_rows
+                smoke_refusal = smoke_pairing_refusal(arguments.fire_patch_settings,
+                                                      smoke_rows(getattr(arguments, "chemistry_config", None)))
+                if smoke_refusal is not None:
+                    raise ValueError(smoke_refusal)
             seat_refusal = suite_route_seat_refusal(arguments)
             if seat_refusal is not None:
                 raise ValueError(seat_refusal)
+            les_pbl_refusal = suite_route_les_pbl_refusal(arguments)
+            if les_pbl_refusal is not None:
+                raise ValueError(les_pbl_refusal)
             # WRF observation nudging attaches at the suite runtime's IAU seat (runtime_v842,
             # woof.hex.obs_nudging.attach_v842); admitted here, before --hosts starts and before any preparation.
             obs_refusal = suite_route_obs_nudging_refusal(arguments)
@@ -7005,6 +7076,12 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                     local_timestep=bool(getattr(arguments, "local_timestep", False)),
                     fullstep_local_timestep=bool(getattr(arguments, "fullstep_local_timestep", False)),
                 )
+            # Upstream code under restricted terms (Noah-MP v5.0: UCAR forbids sale) runs only by an opt-in that names
+            # its terms (woof.hex.licence_gate).  No default selects it.  UGWP and the RRFS
+            # fork's NOAA GSL physics are not gated (treated as US Government code).  Admitted before the route's
+            # own refusals: an opted-in run's port (optional/noahmp_v5) registers its resident slot as it loads.
+            from . import licence_gate
+            native_config = licence_gate.admit(native_config, arguments)
             from .mpasphys.resident_v842 import ported_route_refusal
             from .mpasphys.forecast_v842 import named_library_route
             suite_refusal = ported_route_refusal(native_config)
@@ -7056,11 +7133,6 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             if getattr(arguments, "iau_window_seconds", None) is not None:
                 from .mpasphys.forecast_v842 import bind_door_iau
                 native_text = bind_door_iau(arguments, native_text)
-            # Upstream code under restricted terms (Noah-MP v5.0: UCAR forbids sale) runs only by an opt-in that names
-            # its terms (woof.hex.licence_gate).  No default selects it.  UGWP and the RRFS
-            # fork's NOAA GSL physics are not gated (treated as US Government code).
-            from . import licence_gate
-            native_config = licence_gate.admit(native_config, arguments)
             # A preflight reads the start whatever the card answers (the ArWen route's _run_preflight does the same).
             # THE BREAKAGE THIS PREVENTS (single-thread fixes, 30 Nov 2026, section 4 item 3; and the ce970daa start,
             # 3 Dec): on a host with no card the MPAS route's preflight stopped at the footprint row ("no CUDA-capable
@@ -7157,11 +7229,29 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                       "default physics) only; drop --fire-patch or run the MPAS suite")
     if any(getattr(arguments, key, None) for key in (
             "dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_bckstop_seconds", "dfi_fwdstop_seconds",
-            "dfi_savehydmeteors")):
-        # THE BREAKAGE THIS PREVENTS: this route never reads the filter flags, so the run would start from the
-        # unfiltered analysis under a request that asked for the filter.
-        raise _refuse("--dfi-opt (digital filter initialisation) runs on the MPAS suite route (the hex default "
-                      "physics) only; drop --dfi-opt or run the MPAS suite")
+            "dfi_savehydmeteors", "dfi_namelist")):
+        # --dfi-opt N on this route: the filter's legs, each a run of this route, then the forecast (woof.hex.dfi).
+        from .dfi import run_column_dfi
+        try:
+            return run_column_dfi(arguments, _run_column_route)
+        except ForecastDoorRefusal:
+            raise
+        except (ValueError, OSError) as error:
+            raise _refuse(str(error)) from error
+    return _run_column_route(arguments)
+
+
+def _writes_frames() -> bool:
+    """False only inside the digital filter's backward leg on the column route (woof.hex.dfi.column_leg)."""
+
+    from .dfi import column_leg
+    leg = column_leg()
+    return leg is None or leg.writes_frames
+
+
+def _run_column_route(arguments: argparse.Namespace) -> int:
+    """The column (WOOF-physics, ``--physics-suite arwen_*``) route of ``woof hex forecast``: one run."""
+
     started = time.monotonic()
     request = resolve_request(arguments)
     from .fullstep_lts_admission import forecast_moving_route, moving_route_refusal
@@ -7567,6 +7657,9 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
         run_default_products(request, history, arguments)
     elif command is not None:
         print("NEXT " + " ".join(command), flush=True)
+    elif rc == 0 and not _writes_frames():
+        # The digital filter's backward leg integrates the dycore alone and writes no frame (woof.hex.dfi).
+        pass
     elif rc == 0:
         print(
             "DOOR the driver exited 0 but wrote no history frame; the "
@@ -7852,6 +7945,10 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
     # woof.hex.mpasphys.wrf_hydro_v842 for Noah on the MPAS suite route).
     from woof.wrf_hydro_route import add_arguments as add_wrf_hydro_arguments
     add_wrf_hydro_arguments(parser)
+    # --flood-routing / --flood-routing-output: the opt-in flood and river routing of the hex land surface's runoff
+    # (woof.flood_route, woof.hex.flood_hex; WOOF route only).
+    from woof.flood_route import add_arguments as add_flood_routing_arguments
+    add_flood_routing_arguments(parser)
     # --nn NN.toml: the opt-in NN column seat on the MPAS route's held physics sources (woof.nn.hex_seat), exported
     # as WOOF_NN_CONFIG for the forecast's processes (woof.nn.launch.launch_scope).
     # Declared here, not by woof.nn.launch.add_arguments: parsing a forecast without --nn imports nothing from
@@ -8085,8 +8182,10 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
              "tendencies at the 2-D Smagorinsky mixing seam: "
              "'3d_smagorinsky' (diagnostic K from the 3-D strain and N^2) or "
              "'prognostic_tke' (native 'prognostic_1.5_order', K = c_k l "
-             "sqrt(e)). Needs --pbl off. The run and its history are "
-             "labelled les_model=... (default: off)")
+             "sqrt(e)), or 'sms_3dtke' (WRF 4.8.1 km_opt=5 SMS-3DTKE on the "
+             "MPAS mesh, a woof extension and not MPAS-A; correct mode only; "
+             "--physics km_opt=5 selects it). Needs --pbl off. The run and its "
+             "history are labelled les_model=... (default: off)")
     parser.add_argument(
         "--les-surface", choices=LES_SURFACE_CHOICES, default="none",
         help="config_les_surface. 'specified' applies --les-heat-flux, "
@@ -8226,11 +8325,13 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
              "the MPAS suite route, one CUDA card, fixed step: [fire_patch] centre_lat, centre_lon, nx, ny, dx "
              "(dy, z0) place the grid; [fire] holds WRF's &fire keys, ifire = 2.  The fire's heat and water "
              "enter the cells above it; the fire grid goes to fire-patch.nc at the history cadence and into "
-             "checkpoints, and a resume continues it")
+             "checkpoints, and a resume continues it.  [fire] fire_smoke = true (WRF's tracer_opt = 3) emits its "
+             "bulk smoke into the fire_smoke row of --chemistry-config's wrf_chem chem_sets = \"sfire_smoke\"")
     parser.add_argument(
         "--dfi-opt", type=int, choices=(0, 1, 2, 3), default=None, metavar="N",
         help="digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default), on the MPAS suite route "
-             "(one card, CUDA or Metal, fixed step, fresh start) with WRF's filter coefficients.  1 (DFL): a forward filter "
+             "and the column route (--physics-suite arwen_*; one card, CUDA or Metal, a fixed step over the filter "
+             "window, fresh start) with WRF's filter coefficients.  1 (DFL): a forward filter "
              "leg over --dfi-fwdstop-seconds, then the forecast from the filtered state at the window midpoint.  "
              "2 (DDFI) and 3 (TDFI), global meshes: an adiabatic dycore-only backward leg to "
              "--dfi-bckstop-seconds (TDFI filters it), a forward filter leg with physics, then the forecast from "
@@ -8252,7 +8353,18 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
              "window on the analysis); with --dfi-opt")
     parser.add_argument(
         "--dfi-savehydmeteors", type=int, choices=(0, 1), default=None, metavar="N",
-        help="WRF's dfi_savehydmeteors; 0 (default) filters every scalar, 1 is refused by name on hex")
+        help="WRF's dfi_savehydmeteors; 0 (default) filters every scalar; 1 filters water vapour only, keeps the "
+             "analysis's hydrometeors and other scalars and (DDFI, TDFI) restores saturation where the analysis "
+             "was saturated")
+    parser.add_argument(
+        "--dfi-namelist", type=Path, default=None, metavar="NAMELIST",
+        help="the filter's controls from a WRF namelist.input &dfi_control (dfi_opt, dfi_nfilter, "
+             "dfi_cutoff_seconds, dfi_savehydmeteors and the dfi_bckstop_*/dfi_fwdstop_* dates, read against "
+             "&time_control's start_* or, without them, this run's analysis); instead of the --dfi-* flags")
+    parser.add_argument(
+        "--restart-other-build", action=other_build.Allow,
+        help="with --restart-from, go on from a column-route checkpoint that another woof build wrote (off by "
+             "default; not in exact mode); results may differ from an uninterrupted run")
     parser.add_argument(
         "--restart-from", type=Path, default=None, metavar="PKL",
         help="resume from a checkpoint this run wrote; --start-time/--hours "

@@ -3590,8 +3590,34 @@ class _Rewriter:
     #: out-of-line build to CUDA's words.  The generated Noah tangent-linear
     #: and adjoint (woof.ad.regional pbl_sfclay_noah): fully inlined,
     #: noah_column_tl had not finished its cold Metal build after 75 minutes;
-    #: out of line it builds in about 6 s.
-    INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size"}
+    #: out of line it builds in about 6 s.  RRFS smoke-and-dust
+    #: (woof.hex.mpasphys.rrfs smoke graph, known by its first column phase
+    #: sd_run_smoke_phase_prepare, or by sd_run_mpas_smoke_driver in the
+    #: single-thread build): fully inlined, its column phases wrote NaN
+    #: into an input (qc_vis) and left the dust, anthropogenic, deposition
+    #: and visibility outputs wrong in every column, with or without
+    #: WOOF_METAL_SERIAL and WOOF_METAL_GFK_FAST=0; out of line every word
+    #: of components/hex/tests/test_rrfs_smoke_device_words_gpu.py is CUDA's.
+    #: MPAS v8.4.2 WSM6 (woof.hex.mpasphys.wsm6_v842 and the units that
+    #: embed its modules, known by the column kernel wsm6_columns, and the
+    #: reflectivity start unit by wsm6_start_radar), in both numerics modes.
+    #: Its radar maths is binary64 (soft-float or df64 on Metal) and, in
+    #: strict numerics, every operation is wrapped in a NaN test and a
+    #: round-to-nearest intrinsic.  Strict, fully inlined: the
+    #: mesoscale_reference forecast on x1.2562 was still building the
+    #: unit's pipelines after 45 minutes (5 h in one run); out of line each
+    #: strict unit builds cold in about 40 s on an M3 Max and the strict
+    #: water-budget gates (mpas_wb5_v842 whole columns, mpas_wb3_v842
+    #: writebacks) give every word of the native build.  Fast, fully
+    #: inlined: the column unit's library took 25-33 minutes cold and its
+    #: wsm6_columns pipeline then failed after another 25-43 minutes
+    #: (XPC_ERROR_CONNECTION_INTERRUPTED, three of three runs; the start
+    #: reflectivity unit the same); out of line each library builds in
+    #: about 5 s and each pipeline in under 2 s, and the words are the same
+    #: from process to process (docs/dev/mlx-backend.md).
+    INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size",
+                               "sd_run_smoke_phase_prepare": "size", "sd_run_mpas_smoke_driver": "size",
+                               "wsm6_columns": "size", "wsm6_start_radar": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23
@@ -3630,7 +3656,10 @@ class _Rewriter:
                                     ("wsm7_column", "WSM7_KMAX", 256): "size",
                                     ("wdm5_column", "WDM5_KMAX", 256): "size",
                                     ("wdm7_column", "WDM6_KMAX", 80): "size",
-                                    ("mfshconv_column", "QNSE_KMAX", 256): "size"}
+                                    ("mfshconv_column", "QNSE_KMAX", 256): "size",
+                                    ("thompson_ice_sediment_256", "THOMPSON_KMAX_GENERIC", 1024): "size",
+                                    ("thompson_aa_ice_sediment_accumulate_256",
+                                     "THOMPSON_AA_KMAX_GENERIC", 1024): "size"}
 
     def _unit_inline_policy(self) -> str:
         policy = self.INLINE_POLICY_BY_UNIT.get(self.unit.split("[", 1)[0], "")

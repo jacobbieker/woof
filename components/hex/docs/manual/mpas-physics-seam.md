@@ -214,7 +214,12 @@ domains (`woof/core/madwrf.py`).
 A selection of Noah-MP v5.0 runs only with `--licence-opt-in ucar-noahmp`
 (`woof.hex.licence_gate`); UGWP and the fork's NOAA GSL physics are not gated
 (US Government code). The library resolvers are not
-gated, so module replays are unchanged.
+gated, so module replays are unchanged. The hex-cuda port of Noah-MP v5.0 is in no
+distribution: a source checkout carries it as the optional package
+`optional/noahmp_v5` (UCAR's terms, `woof.optin`), which only that opt-in loads; the
+gate then registers its module as `woof.hex.mpasphys.<module>`, so the suite table's
+`cuda_entries` resolve to it (`HOLD_OPT_INS`). Without it, hex-cuda `sf_noahmp` is
+refused by name.
 
 Register a launcher with `registry.register(slot, mpas_scheme_name, 'hex-cuda',
 launcher)`. The callable accepts one immutable `SlotCall`: slot, scheme, backend,
@@ -556,7 +561,9 @@ One that is not bound comes from this install (`woof hex physics-resources
 build`, built on first use; docs/physics-resources.md). Every suite needs all
 three, the all-GPU ones too: the library hosts the pools, clock, streams and
 driver glue. The native library is test-only; the reader is the owned Rust
-`rw_mpas_physics_pool` ABI gpuwm-rw-mpas-physics-pool-v1. Stream field list files
+`rw_mpas_physics_pool` ABI gpuwm-rw-mpas-physics-pool-v1. When the first run
+fills an empty resource cache, the reader it names is checked and kept there, so
+later runs need not name it. Stream field list files
 resolve beside streams.atmosphere, or under --stream-list-directory. Native table
 directories can be supplied repeatedly through --native-physics-tables.
 

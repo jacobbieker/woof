@@ -482,6 +482,13 @@ def _cache_file_count(directory: Path) -> int:
     return count
 
 
+def _images_deleted() -> int:
+    """Images the direct route deleted here to stay within its size limit; they must not hide a compile."""
+    import sys
+    cache = sys.modules.get("woof.nvrtc_ptx_cache")
+    return 0 if cache is None else cache.images_deleted()
+
+
 @contextlib.contextmanager
 def observe_module_compile(module_key: str):
     """Around one module's compile: publish it if it really compiled.
@@ -508,13 +515,13 @@ def observe_module_compile(module_key: str):
     # top level published none of those compiles: on a cold cache the MM5
     # surface layer compiled for 110 s inside step 1 with no progress event.
     direct = directory / DIRECT_NVRTC_SUBDIR
-    before = _cache_file_count(directory) + _cache_file_count(direct)
+    before = _cache_file_count(directory) + _cache_file_count(direct) + _images_deleted()
     bridged = _bridge_counts()
     started = time.perf_counter()
     yield
     seconds = time.perf_counter() - started
     written = (_cache_file_count(directory) + _cache_file_count(direct)
-               - before)
+               + _images_deleted() - before)
     after = _bridge_counts() if bridged is not None else None
     if after is not None:
         # The image bridge (woof.kernel_aot) knows what this thread's requests

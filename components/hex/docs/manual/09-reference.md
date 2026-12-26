@@ -182,7 +182,9 @@ by omission.
   the fork's NOAA GSL physics with no opt-in: the project treats them as US
   Government code (2026-10-14; `NOTICE` sections 8 and 9).
   Withheld from the public distribution: the Noah-MP v5.0 CUDA port (UCAR
-  terms forbid sale). No default runs code that cannot be sold: a selection
+  terms forbid sale). It lives in the source repository only, as the optional
+  package `optional/noahmp_v5` under UCAR's terms, which no wheel, sdist,
+  container or release carries. No default runs code that cannot be sold: a selection
   of `config_lsm_scheme='sf_noahmp'` is refused unless the run names the
   terms with `--licence-opt-in ucar-noahmp` (`WOOF_HEX_LICENCE_OPT_IN`), and
   such a run says so on its console and in `physics.licence_opt_in`. The Noah-MP that runs by default is the WOOF-ArWen

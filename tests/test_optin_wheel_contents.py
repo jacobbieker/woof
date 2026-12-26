@@ -41,6 +41,9 @@ LICENCE_SENTENCES = {
     "gsi_lightning": "This version of the GNU Lesser General Public License incorporates the",
     "bump": "Integrated Contribution: means any or all modifications, corrections,",
     "gotm": "The licenses for most software are designed to take away your freedom to share and change it.",
+    # UCAR's Noah-MP terms; clause 1's no-sale sentence is quoted by NOTICE and the licence gate's table, so the
+    # sign is the grant sentence before it, which nothing shipped quotes
+    "noahmp_v5": "revise and copy the Noah-MP software, in both object and source code",
 }
 #: the GPL's own text ships beside zarr's binary parts, so GOTM is known by its copyright holder
 SIGNS = {**LICENCE_SENTENCES, "gotm": "GOTM-team"}

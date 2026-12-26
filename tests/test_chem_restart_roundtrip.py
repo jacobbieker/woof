@@ -97,6 +97,15 @@ CHEM_CHANGED_VALUES = {
     "inventory_temporal_profiles": "none",
     # The fire diurnal profile from geostationary FRP (default "solar").
     "fire_diurnal_profile": "geo_frp",
+    # WRF's simple Guenther biogenics on (default 0) and their cadence.
+    "bio_emiss_opt": 1,
+    "bioemdt": 30.0,
+    # The convective transport's updraft wet scavenging and aqueous
+    # chemistry off (WRF's defaults are 1).
+    "conv_tr_wetscav": 0,
+    "conv_tr_aqchem": 0,
+    # The UoC dust model Shao (2011) (WRF's default is 2).
+    "dust_schme": 3,
 }
 
 
@@ -261,3 +270,26 @@ def test_chem_restart_roundtrips_bit_exactly(monkeypatch, tmp_path):
                 == getattr(state, name).tobytes()), name
     # The restored species is still a view of the fresh state's arena.
     assert fresh.chem.stacked(fresh) is fresh.chem.arena
+
+
+@pytest.mark.parametrize("bio", [0, 1])
+def test_a_radm2_checkpoint_from_before_the_biogenic_array(bio, monkeypatch, tmp_path):
+    """A RADM2 checkpoint written before emission.biogenic existed carries no
+    chemdiag_bio_e_bio: it resumes with bio_emiss_opt = 0 (the array is never
+    read and keeps its zeros), and is refused with the switch on."""
+    cfg = _cfg(chem_sets="radm2")
+    source = _state(cfg, monkeypatch)
+    _seed_contract_state(source, 20261223)
+    delattr(source, "chemdiag_bio_e_bio")
+    path = restart.write_restart(tmp_path / "old-radm2.npz", source, cfg)
+    live = replace(cfg, bio_emiss_opt=bio)
+    fresh = _state(live, monkeypatch)
+    _seed_contract_state(fresh, 20261224)
+    fresh.chemdiag_bio_e_bio[...] = 0
+    if bio:
+        with pytest.raises(restart.RestartMismatchError, match="bio_emiss_opt"):
+            restart.restore_restart(path, fresh, live)
+        return
+    restart.restore_restart(path, fresh, live)
+    assert not fresh.chemdiag_bio_e_bio.any()
+    assert fresh.chem_iso.tobytes() == source.chem_iso.tobytes()

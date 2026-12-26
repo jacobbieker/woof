@@ -248,6 +248,9 @@ tests/test_libm_identity.py
 # Python spherical Voronoi mesh, its configuration refusals and the driver
 # argument checks.  The CUDA parity members import cupy and are marked gpu.
 tests/test_les_v841.py
+tests/test_hex_km5_cbl.py
+tests/test_sms3dtke_history.py
+tests/test_km5_column_admission.py
 tests/test_nvrtc_reciprocal_rewrite.py
 tests/test_vertical_artifact_met_state.py
 tests/test_vertical_provenance_overlap.py
@@ -675,6 +678,8 @@ tests/test_radshared_forecast_inventory_v842.py
 tests/test_radshared_owner_context_packets_v842.py
 # cam-rad
 tests/test_cam_rad_v842.py
+# cam-rad on the ported framework: descriptors, routing, capture layout, Metal refusal
+tests/test_cam_rad_resident_v842.py
 # rrtmg-sw: MPAS v8.4.2 complete shortwave module.
 tests/test_mpas_rrtmg_sw_provenance.py
 tests/test_mpas_rrtmg_sw_tables.py
@@ -740,6 +745,7 @@ tests/test_kain_fritsch_v842.py
 tests/test_mpas_ntiedtke_v842.py
 # gfl: exact native capture ownership and forecast image provenance
 tests/test_rrfs_gfl_forecast_sheets.py
+tests/test_rrfs_gfl_thin_layers_gpu.py
 # streams-restart: stream contracts and staged Rust bridge resolution.
 tests/test_streams_restart_v842.py
 # dycore-options: owned complete module and proof metadata tests.
@@ -1475,6 +1481,7 @@ tests/test_moving_durable_recovery.py
 tests/test_moving_host_publication.py
 tests/test_moving_member_retirement.py
 tests/test_moving_pwp_snapshot.py
+tests/test_moving_repeatable.py
 tests/test_moving_startup_member.py
 tests/test_mpas_longwave_memory_budget.py
 tests/test_ocean_snapshot_contract.py
@@ -2308,3 +2315,31 @@ tests/test_refine_transfer.py
 tests/test_fullstep_lts_readmission.py
 tests/test_fullstep_lts_interface_damping.py
 tests/test_mpas_lts_physics_step.py
+
+# Listed 2026-12-23: these were on no tier list, so no leg ran them.
+tests/test_bind_vertical_bound_engine_schemes.py
+tests/test_branch_ensemble.py
+tests/test_cell_map.py
+tests/test_coupled_ocean_wake_basin.py
+tests/test_frame_transport_release_reentry.py
+tests/test_frame_transport_return_reentry.py
+tests/test_ifs_0p1_ladder_top.py
+tests/test_ml_members.py
+tests/test_moving_corridor_seam_finish.py
+tests/test_mpasphys_ob1_thompson_efrw_v842.py
+tests/test_mpasphys_ob2_kf_table_clamp_v842.py
+tests/test_mpasphys_resident_cloudiness_v842.py
+tests/test_mpas_spp_v842.py
+tests/test_nest_triggers_bytes.py
+tests/test_parallel_buffer_views.py
+tests/test_preflight_predicts_run.py
+tests/test_rrfs_ruc_spp_lsm.py
+tests/test_stochastic_t1.py
+tests/test_stop_process_tree.py
+tests/test_sw_trisk.py
+
+# The RRFS producer opt-in --aerosol-inputs gefs-aerosols (no card; added by #1838 to no tier list).
+tests/test_rrfs_aerosol_inputs.py
+
+# GEFS-Aerosols fetch and conversion for --aerosol-inputs gefs-aerosols (no card; the live download test is WOOF_NETWORK_TESTS=1 gated and skips; added by #1843 to no tier list).
+tests/test_gefs_aerosols.py

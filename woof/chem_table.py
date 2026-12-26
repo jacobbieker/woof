@@ -83,6 +83,8 @@ CHEM_PROCESS_MODULES: Mapping[str, str] = MappingProxyType({
     "drydep.wesely": "woof.core.chem_drydep_gas",
     "mixing.vertmx": "woof.core.chem_vertmx",
     "emission.radm2": "woof.core.chem_radm2_emiss",
+    "emission.biogenic": "woof.core.chem_bioemi",
+    "convection.grell": "woof.core.chem_ctrans",
     "photolysis.ftuv": "woof.core.chem_ftuv",
     "drydep.sorgam": "woof.core.chem_sorgam_drydep",
     "chem.radm2": "woof.core.chem_radm2",

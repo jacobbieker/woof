@@ -1101,6 +1101,9 @@ def restart_identity_payload(exp) -> dict:
             run.pop("tempo_hailhyperaware", None)
         if run.get("tempo_hailhyperaware", True) is True:
             run.pop("tempo_hailhyperaware", None)
+        for _aware in ("tempo_aerosolaware", "tempo_hailaware"):
+            if run.get(_aware, True) is True:
+                run.pop(_aware, None)
         if run.get("tempo_rain_snow_limiter", "auto") == "auto":
             run.pop("tempo_rain_snow_limiter", None)
         for _key in ("satmedmf_precision", "gfs_sas_precision", "gfs_photochem_precision"):
