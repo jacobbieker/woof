@@ -125,7 +125,9 @@ in [FORK-CHANGELOG.md](../../FORK-CHANGELOG.md).
 
 Upstream now covers several things this section once listed as the fork's:
 storm-following nests and storm-following hex regions (with HAFS starts and
-storm merge), coupled ocean waves and storm surge, a GPU mixed-layer ocean
+storm merge), coupled ocean waves (CUDA, Metal and the CPU backend) and storm
+surge (CUDA and AMD only: Metal and the CPU backend refuse it by name), a GPU
+mixed-layer ocean
 and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
@@ -639,9 +641,11 @@ gap by name. Design and details:
 "Limitations of the MLX backend" below.
 
 A new kernel must translate to Metal, and that is checked without a Mac:
-`tests/test_metal_translation_gate.py` translates every kernel source woof
-ships (it needs `libclang`), and `tools/metal_translation_unlisted.txt` names
-the files it does not check, each with the reason. The first run found the
+`tests/test_metal_translation_gate.py` translates woof's kernel
+sources (it needs `libclang`), except those named with a reason in
+`tools/metal_translation_unlisted.txt`, mostly files that compile only with
+text their loader adds. It cannot see what only
+Apple's compiler refuses; that still takes a run on a Mac. The first run found the
 NextGen CFE runoff, SNICAR albedo with impurities (`opt_alb=3`), the vortex
 initialiser and the hex tropical-cyclone potential intensity stopping at the
 compiler; they translate now, and `tests/test_metal_reference_cases_gpu.py`
@@ -2251,10 +2255,13 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 - `aer_opt = 1, 2`, `w_damping`, grid and spectral analysis nudging, and
   WRF observation nudging (`obs_nudge_opt = 1`, `--obs-nudging`), with
   WRF's weights and great-circle radii found through a cell KD-tree.
-  Observation nudging runs on both the WOOF column route and the MPAS
+  Observation nudging runs on CUDA, Metal and the CPU backend, on WRF grids
+  (`woof/fddaobs`) as well as here, on both the WOOF column route and the MPAS
   v8.4.2 suite route (R2, one card; hex checkpoints resume it, a native MPAS
   restart file alone does not), which reads WRF's PBL
-  and surface-layer inputs from the suite's own fields;
+  and surface-layer inputs from the suite's own fields. Grid, spectral and
+  surface analysis nudging run on Metal and on the CPU backend as well as on
+  CUDA, on WRF grids and on the hex mesh;
 - WRF's solar eclipse and CAMtr greenhouse gases on the MPAS v8.4.2 suite
   route's RRTMG (R2, opt-in, `woof.hex.mpasphys.wrf_radiation_v842`):
   `--physics ra_sw_eclipse=1` sets each column's solar input to
@@ -2438,10 +2445,10 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   the baseline's Noah-MP. (An earlier version of this page said they evaporate 47 and
   38 times what Noah-MP does. That was wrong: the matrix took the mean of
   the first and last frame's flux, and the first step's is far too
-  large.) The hex route gives them no moisture availability, so both take
-  the default of 1. For slab that is a wet surface everywhere; whether it
-  explains Pleim-Xiu too is not shown. Treat both as not usable on hex
-  over land.
+  large.) The cause was their moisture availability, 1 (a wet surface) in
+  every cell. Each cell now takes its land type's own value
+  from LANDUSE.TBL, as on the WRF route; see "Land-type moisture for slab
+  and Pleim-Xiu on hex" below.
   Their failure of the matrix's water budget came from that estimate too.
   The matrix now sums evaporation over every step. No row in the evidence
   files had failed on water, so no verdict there turns into a pass;
@@ -4280,21 +4287,58 @@ the spacing, and WRF's, which this seam runs, does between 12 and 1 km.
 Each is one case, compared with MPAS's drag, not with observations.
 Details: [mpas-seam.md](../mpas-seam.md).
 
-### Per-cell spacing for the surface-layer gust on hex meshes (opt-in)
+### Land-type moisture for slab and Pleim-Xiu on hex (default change)
 
-`--physics physics_cell_dx=true` also gives the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface
-layers each cell's own spacing. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
+On the hex column route the slab (`sf_surface_physics = 1`) and Pleim-Xiu (`7`) land surfaces ran with a moisture
+availability of 1, a wet surface, in every cell. In correct and exact mode they now take each land type's own value
+from LANDUSE.TBL for the season, as WRF does, so before this an exact run with them was not WRF's. The values match
+WRF 4.8.1's own `landuse_init` word for word for every MODIS category, both seasons and both hemispheres, sea ice
+included; snow does not change them there either. WRF picks the season by the domain's centre latitude, hex by each
+cell's. In correct mode `--physics landuse_mavail=false` goes back; exact mode refuses it. Runs with other land
+surfaces do not change.
+
+First hour of a summer case (5 km, 149 levels, 3,531 cells, start 18 UTC, CUDA), mean over the mesh:
+
+| land surface | evaporation before | now |
+|---|---|---|
+| slab | 1.47 mm | 0.57 mm |
+| Pleim-Xiu | 2.36 mm | 0.68 mm |
+| Pleim-Xiu, `pxlsm_smois_init = 0` | not run | 0.32 mm |
+| Noah-MP, for comparison | 0.16 mm | 0.16 mm |
+
+Both still evaporate more than Noah-MP there. For Pleim-Xiu about two thirds of the excess comes from
+`pxlsm_smois_init = 1`, WRF's default, which replaces the init's soil moisture on the first step by one computed
+from the land type. Set it to 0 when the init has soil moisture you trust, such as GFS's or a land analysis. One
+case and one hour; not compared with observations.
+
+A checkpoint written before this goes on with its 1, in exact mode too, and says so in one line. Where its build's
+version or engine source files differ from this one's it also needs `--restart-other-build`, which exact mode refuses. A
+checkpoint that contradicts a named `landuse_mavail` is refused (on several cards without naming the key), and a run
+started with the key resumes with the same key.
+
+### Per-cell spacing for the surface-layer gust on hex meshes (on by default in correct mode, changes results)
+
+On a graded mesh in correct mode the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface layers reads
+each cell's own spacing on the column route, the plain `arwen_mpas_column` suite included.
+`--physics physics_cell_dx=false` gives the mesh's finest spacing everywhere, as before, and moves the orographic drag
+back too. The plain suite has no exact way back in correct mode: any `--physics` option puts it on the general column
+path, where `false` also gives one spacing to the drag, which read each cell's before. A checkpoint of the plain suite
+does not resume with the key. Exact mode and `pbl3d_opt = 1` keep one spacing. One spacing
+is what WRF passes these schemes, on its uniform grid; `physics_cell_dx=true` gives exact mode each cell's, as MPAS does. A checkpoint
+written before this comes from another woof build, so it needs `--restart-other-build` and correct mode. It then goes on
+with one spacing and says so in one line. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
 at 20 km), so on a mesh with 3 km cells it is otherwise 0 everywhere. MPAS v8.4.2 passes its surface layers each
-cell's spacing; Pleim-Xiu is not in MPAS. Unset, the gust reads the mesh's finest spacing, as before.
+cell's spacing; Pleim-Xiu is not in MPAS.
 In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of no cell size by more than 0.015 m/s.
 
-### Per-cell spacing for the MYNN boundary layer on hex meshes (opt-in)
+### Per-cell spacing for the MYNN boundary layer on hex meshes (on by default in correct mode, changes results)
 
-`--physics physics_cell_dx=true` also gives MYNN (`bl_pbl_physics = 5`) each cell's own spacing, as MPAS v8.4.2
+By the same rule and the same switch MYNN (`bl_pbl_physics = 5`) reads each cell's own spacing, as MPAS v8.4.2
 does: its scale-aware weights, plume widths and count, the 3 to 12 km taper of its mass flux, its TKE decay
-time and, in the `gsd_41` version, the length its subgrid cloud uses. Unset, it reads the mesh's finest spacing, so coarse cells get a fine cell's plumes. In the Rockies case
+time and, in the `gsd_41` version, the length its subgrid cloud uses. With one spacing, coarse cells get a fine cell's plumes. In the Rockies case
 above (6 h of a winter night, with little convection) MYNN and the gust together changed the mean 10 m wind of no cell size by more than
-0.002 m/s. Refused with `pbl3d_opt = 1`.
+0.002 m/s. With `pbl3d_opt = 1`, whose TKE step reads one spacing, MYNN and the gust keep one too, and
+`physics_cell_dx=true` is refused.
 
 A daytime case, 6 h from local noon in July on the same Rockies mesh (cells of 3.3-21.8 km), mean
 sensible heat flux 220-350 W/m2, a 1.7-2.6 km deep boundary layer and convective rain, shows no clear effect either. "Noise" is the same run with
@@ -4502,8 +4546,12 @@ friends). So far:
   exact mode). At RKIND 8 the run is MPAS's double build, which promotes
   the default real: the `-1e34` the vertical mixing writes below a
   column's bottom is binary64 (a default output change at RKIND 8 on land
-  levels only; the routine oracles, the hybrid ocean and the E3SM lane
-  keep the binary32 word widened, as the routines compile verbatim).
+  levels only; the E3SM lane keeps the binary32 word widened, since coupled
+  E3SM's build does not promote). `indexSurfaceLayerDepth`'s `-9.e30` (KPP's
+  surface layer deeper than the column) follows the same rule: a default
+  output change at RKIND 8 of 1.7e-9 relative in that fill. The output
+  carries the field when it holds the `diagnostics` struct, as the built-in
+  output does without a streams file.
   The compass standard cases (baroclinic channel 10 km, lock exchange
   0.5 km, overflow 10 km, internal waves 5 km, sea mount 6.7 km), built
   and initialised by v8.4.2's own init mode at their compass resolutions
@@ -4566,7 +4614,8 @@ friends). So far:
   step with edges that have no levels (both cells outside the mesh) and
   `mpas_initialize_deriv_two` on spherical meshes, both generated by v8.4.2's
   own routines (`tools/mpas_ocean_oracle`, `--piece split_step_dry` and
-  `--piece deriv_two`). Hex matches both word for word (RKIND 8 on a sphere needs
+  `--piece deriv_two`; the RKIND 8 oracles are built with MPAS's own
+  default-real promotion). Hex matches both word for word (RKIND 8 on a sphere needs
   `WOOF_GLIBC239_LIBM64=1`).
 - MPAS-Ocean mesh geography for straits and variable resolution
   (`woof.hex.mpas_ocean.geography`, plan S1; woof-original, no upstream
@@ -5793,10 +5842,12 @@ the parent's levels below, so that water is gone. With the key the parent's
 fallout through the interface enters the band's top level during the same
 parent step, species by species with the numbers (and, for 38, the graupel
 volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
-Morrison (10), WSM6 (6) or Kessler (1) in band and parent, and with Kessler under
+Morrison (10), WSM6 (6), WSM7 (24), WDM6 (16), WDM7 (26) or Kessler (1) in band and parent, and with Kessler under
 Thompson 8, where everything enters as rain and the band's top level gives up
-the heat of fusion. With any other scheme, and with Thompson 28's
-`thompson_version = "wrf_39_noaa"`, the default is off and `carry_fallout =
+the heat of fusion. WSM3 (3), WSM5 (4) and WDM5 (14) also take it
+when the key is set; the default is off there, and loading such a band says so. With any other scheme, with Thompson 28's
+`thompson_version = "wrf_39_noaa"`, and with WDM7's
+`wdm7_rain_fall_conserves_water = false` under `wdm7_version = "wrf_481"`, the default is off and `carry_fallout =
 true` is refused by name. **Use a full-depth nest for those schemes in
 storms**: loading such a band prints a warning with the size of the loss,
 which for a two-way WSM6 band, before WSM6 was supported, was 77% and 185% of
@@ -5823,6 +5874,16 @@ The other schemes in the same two storms, water error as a share of the rain:
 | aerosol-aware Thompson (28) | -17.6% / -2.2% / -0.4% | -31.7% / +0.8% / -0.9% |
 | hail-aware Thompson (38) | -36.4% / -0.2% / -0.1% | -79.4% / +0.9% / +1.4% |
 | WSM6 (6) | -77% / -2.4% / +0.5% | -185% / +2.2% / +2.8% |
+| WSM7 (24) | -23.9% / -1.9% / -0.1% | -61.2% / +1.0% / +0.5% |
+| WDM6 (16) | -19.4% / -0.9% / +0.5% | -196% / +6.0% / +5.1% |
+| WDM7 (26) | -22.7% / -0.04% / +0.2% | -111% / +3.4% / +3.0% |
+| WSM3 (3), off by default | -8.9% / +9.9% / +1.4% | -355% / -3.5% / +2.3% |
+| WSM5 (4), off by default | -5.6% / +4.6% / +0.7% | -191% / +5.6% / -8.8% |
+| WDM5 (14), off by default | +15.7% / +38.9% / +3.1% | -1052% / +98% / +42% |
+
+The second storm rains little with WSM3, WSM5 and WDM5 (0.6e9 to 3.9e9 kg), so its
+shares are large there. In the supercell a band with one of these three gains
+water with the key on.
 
 A WSM6 band also needs a change in its own call. WRF's WSM6 deletes what falls
 in the top two levels of a column: its remap looks for the level above and
@@ -5830,7 +5891,15 @@ stops one short. A full-depth column has nothing falling there; a band's top is
 inside the storm. With `carry_fallout` the band's call keeps that water. Every
 other WSM6 run, and a band without the key, keeps WRF's words. Of two WSM6
 bands with different `k_top` over the same parent columns only the first
-takes the fallout; the other warns when it is loaded.
+takes the fallout; the other warns when it is loaded. WDM5, WDM6 and WDM7
+delete the same water in their top two levels and get the same change with the
+key; WSM3, WSM5 and WSM7 do not delete it. Each of the seven sums its fallout
+in a kernel unit of its own, compiled only for a parent with such a band.
+
+No other scheme is supported in a partial-depth nest: rain and ice that fall
+through its top are lost. Among them are UDM (27), spectral bin (30), Jensen-Ishmael (55), NTU (56),
+CAM-MG (11), NSSL one-moment (19 and 21), Ferrier (5, 15 and 95). Use a
+full-depth nest with them.
 
 With Thompson 8, graupel is 98% of what falls through in the supercell, and 79% in the second
 storm (snow 20%). Its melting also cools the band, which a band without the

@@ -12,6 +12,34 @@ woof/fddaobs/forecast.cu  its loader adds Frame
 woof/fddaobs/theta_m.cu  its loader adds Frame
 woof/grad/wrfplus/kernels/diffusion.cu  its loader adds gfk_pow
 woof/grad/wrfplus/kernels/ducu.cu  needs the level count its loader defines
+woof/hex/ad/compiled/kernels/generated/mpas_acoustic_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_acoustic_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_acoustic_v841_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_acoustic_v841_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_couple_gen_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_couple_gen_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_driver_main_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_driver_main_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_driver_phys_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_driver_phys_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_dynamics_v841_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_dynamics_v841_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_external_tendency_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_external_tendency_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_horizontal_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_horizontal_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_horizontal_v841_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_horizontal_v841_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_mixing_v841_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_mixing_v841_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_prep_gen_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_prep_gen_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_recover_edge_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_recover_edge_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_recovery_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_recovery_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_transport_v841_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_transport_v841_tl.cu  its loader pairs it with its own reverse-mode headers
 woof/hex/ad/livetape/kernels/satmedmf_gfsv17_tempo_column_ad.cu  NOT PORTED: the reverse kernel reads __activemask
 woof/hex/ad/livetape/kernels/satmedmf_gfsv17_tempo_f32_column_ad.cu  NOT PORTED: a tape pointer whose memory the translator cannot tell
 woof/hex/ad/livetape/kernels/satmedmf_gfsv17_tempo_held_massflux_column_ad.cu  NOT PORTED: the reverse kernel reads __activemask

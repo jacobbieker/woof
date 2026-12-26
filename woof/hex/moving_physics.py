@@ -425,6 +425,15 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
     if resume_drag is not None:
         for source in sources:
             resume_drag(source['identity'])
+    # ... with the spacing rule its gust and MYNN had
+    scheme_rule=getattr(backend,'_scheme_rule_of',None)
+    if scheme_rule is not None and sources:
+        backend._follow_scheme_rule(scheme_rule(sources[0]['identity']))
+    # ... and with the moisture availability rule its land surface had.
+    adopt=getattr(backend,'_adopt_mavail',None)
+    table_mavail=bool(adopt is not None and sources and adopt(sources[0]))
+    of_columns={'constructor_identity_sha256','constructor_identity_without_mavail','moisture_availability',
+                'gust_and_mynn_spacing'}
     fresh=backend.restart_state()
     from .other_build import remember
     for source in sources:
@@ -433,8 +442,8 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
     # contract mismatch by manufacturing a fresh identity around old data.
     unnamed={'orographic_drag_spacing':'one'} if 'orographic_drag_spacing' in fresh['identity'] else {}
     for source in sources:
-        then={k:v for k,v in {**unnamed,**source['identity']}.items() if k!='constructor_identity_sha256'}
-        now={k:v for k,v in fresh['identity'].items() if k!='constructor_identity_sha256'}
+        then={k:v for k,v in {**unnamed,**source['identity']}.items() if k not in of_columns}
+        now={k:v for k,v in fresh['identity'].items() if k not in of_columns}
         if then != now:
             from .cuda_arwen_physics_v841 import adapter_contract_of
             from . import numerics, other_build
@@ -445,6 +454,9 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
         changed={'n_columns','dt','stepra','stepbl','stepcu','orographic_drag_spacing'}
         old_selection={k:v for k,v in source['seam']['identity'].items() if k not in changed}
         new_selection={k:v for k,v in fresh['seam']['identity'].items() if k not in changed}
+        for selection in (old_selection,new_selection):
+            if 'surface' in selection:
+                selection['surface']=[name for name in selection['surface'] if name!='mavail']
         if old_selection != new_selection:
             difference={key:{'source':old_selection.get(key),'target':new_selection.get(key)}
                         for key in old_selection.keys()|new_selection.keys()
@@ -537,7 +549,7 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
         if any(key in pair for pair in VECTOR_PAIRS):method='earth Cartesian overlap, target east/north projection'
         if hasattr(weights, 'layer_intensive') and (key in ATMOSPHERIC_FIELDS or key.startswith(ATMOSPHERIC_PREFIXES)):
             method += '; physical-height atmospheric interpolation'
-        if key in STATIC:
+        if key in STATIC or (table_mavail and key=='fields/mavail'):
             selected=fresh['seam']['arrays'][key]
             method='new geography constructor, persistent dynamical fields carried separately'
         if ice_fields is not None and key in ice_fields:

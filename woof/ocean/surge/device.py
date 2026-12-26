@@ -70,6 +70,7 @@ class DeviceSurgeSolver:
     """
 
     def __init__(self, grid, bathymetry, config):
+        require_cuda()
         import cupy as cp
         from woof.ocean.interface import SurgeOutputs, validate_fields
         self.cp = cp

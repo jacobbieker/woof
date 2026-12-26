@@ -532,6 +532,7 @@ class ActionSolver:
 
     def collect(self):
         """Explicit output-cadence barrier, validation and completed GPU timings."""
+        from woof import backend
         cp=self.cp;cp.cuda.get_current_stream().synchronize()
         if int(self.errors[0]):raise ValueError("wave input error: invalid partition reconstruction or expired boundary bracket")
         if not bool(cp.all(cp.isfinite(self.state))) or float(cp.min(self.state)) < -1e-8:
@@ -541,7 +542,9 @@ class ActionSolver:
         self.gpu_seconds={name:int(elapsed[j,1])*1e-9 for j,name in enumerate(self.stage_names)}
         self.time_seconds=float(self.device_clock[0]);actual_steps=int(self.device_steps[0])
         return {"steps":actual_steps,"time_seconds":self.time_seconds,"gpu_seconds":dict(self.gpu_seconds),
-                "timing_scope":"CUDA globaltimer stage wall totals, including every graph replay and shared-card stalls",
+                "timing_scope":("not measured: this backend's kernels have no clock"
+                                if backend.active() in backend.FACADE_BACKENDS else
+                                "CUDA globaltimer stage wall totals, including every graph replay and shared-card stalls"),
                 "enqueue_wall_seconds":dict(self.stage_wall),"nwet":self.nc,"nf":self.nf,"nd":self.nd,
                 "source_limiter_min":float(cp.min(self.source_limiter)),"dia_limiter_min":None,
                 "source_integration":"joint diagonal implicit; DIA derivative included; HJ increment and positivity limit",

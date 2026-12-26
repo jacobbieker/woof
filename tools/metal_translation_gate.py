@@ -13,7 +13,7 @@ Three lists make up "every":
   never compiles.
 
 ``tools/metal_translation_passed.json`` holds the digests of the units that
-translated when the record was last written, so the test
+translated, in fast and in strict numerics, when the record was last written, so the test
 (tests/test_metal_translation_gate.py) translates only what changed since.
 After a change of the translator itself, translate everything again::
 
@@ -28,6 +28,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 import hashlib
 import json
+from multiprocessing import get_context
 import os
 from pathlib import Path
 import re
@@ -37,6 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PASSED = Path(__file__).with_name("metal_translation_passed.json")
 UNLISTED = Path(__file__).with_name("metal_translation_unlisted.txt")
 INCLUDE_DIRS = ("woof/core/kernels", "woof/ad/headers", "woof/hex/ad/compiled/kernels/include")
+MODES = ("fast", "strict")
 _KERNEL = re.compile(r"(?<!define )__global__\s+(?:\w+\s+)*?(\w+)\s*\(")
 _BOUNDS = re.compile(r"__launch_bounds__\s*\([^)]*\)")
 
@@ -101,33 +103,44 @@ def standalone(files, root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...]
             for path, text in files.items() if path not in skip]
 
 
+def loaded_name(key: str) -> str:
+    """The module name the loader is given: it decides which units keep subnormals."""
+    name = key.split(":", 1)[-1]
+    return Path(name).stem if name.endswith(".cu") else name
+
+
 def record_digest(unit, root: Path = ROOT) -> str:
     """A unit's digest, the same wherever the tree is checked out."""
-    _, source, options = unit
-    return digest(source, [option.replace(str(root) + "/", "") for option in options])
+    key, source, options = unit
+    return digest(source, [loaded_name(key), *(option.replace(str(root) + "/", "") for option in options)])
+
+
+def _start_worker(mode: str) -> None:
+    os.environ["GPUWM_NUMERICS"] = mode      # read once per process, when woof is imported
 
 
 def translate_unit(unit) -> tuple[str, str | None]:
+    """What the Metal loader does before Apple's compiler: its workarounds, subnormal rule and binary64."""
     key, source, options = unit
-    from woof.backend import translate
+    from woof.backend.metal import loader
     try:
-        translate.translate(source, unit=re.sub(r"\W", "_", key)[:60],
-                            defines=[o[2:] for o in options if o.startswith("-D")],
-                            include_dirs=[o[2:] for o in options if o.startswith("-I")])
+        loader.translate_unit(loaded_name(key), source, options=options)
     except Exception as error:  # every refusal is a finding, whatever its class
         return key, f"{type(error).__name__}: {error}"
     return key, None
 
 
 def failures(units, workers: int, on_unit=lambda unit, error: None) -> dict[str, str]:
-    bad = {}
-    if not units:
-        return bad
-    with ProcessPoolExecutor(max(1, min(workers, len(units)))) as pool:
-        for unit, (key, error) in zip(units, pool.map(translate_unit, units)):
-            on_unit(unit, error)
-            if error is not None:
-                bad[key] = error
+    """The units that do not translate, in fast or in strict numerics, with the first error of each."""
+    units, bad = list(units), {}
+    for mode in MODES if units else ():
+        with ProcessPoolExecutor(max(1, min(workers, len(units))), mp_context=get_context("spawn"),
+                                 initializer=_start_worker, initargs=(mode,)) as pool:
+            for key, error in pool.map(translate_unit, units):
+                if error is not None:
+                    bad.setdefault(key, f"{mode}: {error}")
+    for unit in units:
+        on_unit(unit, bad.get(unit[0]))
     return bad
 
 

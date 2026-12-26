@@ -383,3 +383,8 @@ tests/test_cam_rad_v842_tables.py  its kernel case needs a CUDA device, a built 
 tests/test_nest_look_lts_metal.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (c0fae422a).
 tests/test_radtran_twostream_lambert.py  needs a host C++ compiler (clang++, g++ or c++) to build woof.radtran's host solver; any leg on a host with one runs it (c0b70ab4b).
 tests/test_netcdf_process_start_race.py  skips as a whole on Windows only: the race it tests needs the flock HDF5 takes on POSIX systems; every Linux and macOS leg runs it (23a11c848).
+
+# Module-level skips added with the 1.2.10 fork features (lists gate, 2026-12-26).
+tests/test_metal_strict_inline_policy.py  needs libclang (the pixi environment mlx carries it); it reads the Metal translator's inline policy on the host and needs no card (902158c27).
+tests/test_wrf_hydro_lastobs_diversions.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (967687481).
+tests/test_wrfchem_pnnl_mosaic_parity.py  needs the WRF-Chem PNNL opt-in (WOOF_ENABLE_WRFCHEM_PNNL=1 and the Battelle/PNNL-terms source under optional/wrfchem_pnnl, which no default build or wheel carries); a leg that opts in runs it (20efd2ecb).

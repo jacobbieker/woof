@@ -9,6 +9,16 @@ from .interface import OceanGrid, Bathymetry, validate_fields
 def rows():
     return json.loads(Path(__file__).with_name('rows.json').read_text())
 
+def refuse_without_cuda(path):
+    """Refuse a coupled run whose ocean file asks for storm surge where it cannot run; other faults wait for the reader."""
+    import tomllib
+    from woof import backend
+    if backend.active() in backend.FACADE_BACKENDS and Path(path).is_file():
+        doc=tomllib.loads(Path(path).read_text())
+        if 'external_ocean' not in doc and 'surge' in doc.get('ocean',doc).get('solvers',['waves','surge']):
+            from woof.ocean.surge.device import require_cuda
+            require_cuda()
+
 def read_config(path):
     import tomllib
     path=Path(path).resolve()
@@ -19,6 +29,9 @@ def read_config(path):
     cfg.setdefault('solvers',['waves','surge']);cfg.setdefault('interval_seconds',60.)
     if not isinstance(cfg['solvers'],list) or not cfg['solvers'] or len(set(cfg['solvers']))!=len(cfg['solvers']):raise ValueError("ocean solvers must be a nonempty unique list")
     if set(cfg['solvers'])-rows()['solvers'].keys():raise ValueError("unknown ocean solver row")
+    if 'surge' in cfg['solvers']:
+        from woof.ocean.surge.device import require_cuda
+        require_cuda()  # before anything is prepared; solvers = ["waves"] runs on Metal
     if not math.isfinite(cfg['interval_seconds']) or cfg['interval_seconds']<=0:raise ValueError("ocean interval_seconds must be positive and finite")
     cfg['prepared']=str((path.parent/cfg['prepared']).resolve())
     return cfg
