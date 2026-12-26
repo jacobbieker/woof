@@ -125,7 +125,9 @@ in [FORK-CHANGELOG.md](../../FORK-CHANGELOG.md).
 
 Upstream now covers several things this section once listed as the fork's:
 storm-following nests and storm-following hex regions (with HAFS starts and
-storm merge), coupled ocean waves and storm surge, a GPU mixed-layer ocean
+storm merge), coupled ocean waves (CUDA, Metal and the CPU backend) and storm
+surge (CUDA and AMD only: Metal and the CPU backend refuse it by name), a GPU
+mixed-layer ocean
 and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
@@ -2241,7 +2243,8 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 - `aer_opt = 1, 2`, `w_damping`, grid and spectral analysis nudging, and
   WRF observation nudging (`obs_nudge_opt = 1`, `--obs-nudging`), with
   WRF's weights and great-circle radii found through a cell KD-tree.
-  Observation nudging runs on both the WOOF column route and the MPAS
+  Observation nudging runs on CUDA, Metal and the CPU backend, on WRF grids
+  (`woof/fddaobs`) as well as here, on both the WOOF column route and the MPAS
   v8.4.2 suite route (R2, one card; hex checkpoints resume it, a native MPAS
   restart file alone does not), which reads WRF's PBL
   and surface-layer inputs from the suite's own fields;
