@@ -78,6 +78,11 @@ def _pad(value, shape, *, linear=False):
     return out
 
 
+def cp_contiguous(value):
+    import cupy as cp
+    return cp.ascontiguousarray(value, dtype=cp.float32)
+
+
 def fire_options(cfg):
     core_names = dict(upwinding="fire_upwinding", upwinding_reinit="fire_upwinding_reinit",
         upwind_split="fire_upwind_split", grows_only="fire_grows_only", advection="fire_advection",
@@ -297,6 +302,46 @@ class FireCoupler:
             self._setup["spotting"] = self.spotting.metadata()["options"]
         if suppression_plan is not None:
             self._setup["suppression"] = suppression_plan.identity()
+        crown = self._bind_crown(cfg, table)
+        if crown is not None:
+            self._setup["crown"] = crown.identity()
+        self.nest_sizing = None
+        if not static.get("_TILE_BUFFER"):
+            # A tile buffer's fire grid is a window of its owner's; the owner checks the whole nest.
+            self.nest_sizing = self._check_nest_size(cfg, state)
+
+    def _check_nest_size(self, cfg, state):
+        """Warn or refuse before the run if the fire can reach the boundary guard (woof.sfire_nest_sizing).
+
+        Reads static fields once and writes nothing: the run itself is unchanged.
+        """
+        from woof.sfire_nest_sizing import check_fire_nest, grid_nest_sizing, starting_wind_bound
+        mode = getattr(cfg, "fire_nest_check", "warn")
+        if mode == "off":
+            return None
+        stated = float(getattr(cfg, "fire_nest_check_wind", 0.0))
+        if stated > 0:
+            wind, source = stated, "fire_nest_check_wind"
+        else:
+            wind, source = starting_wind_bound(state), "the starting lowest-level wind (an estimate)"
+        unbounded = tuple(name for name, on in (
+            ("drying by the fuel-moisture model", cfg.fmoist_run or cfg.fmoist_interp),
+            ("suppression burnouts", self.grid.suppression is not None),
+            ("the crown fire", self.grid.crown is not None)) if on)
+        sizing = grid_nest_sizing(self.grid, t_end=float(cfg.run_seconds), wind=wind,
+                                  wind_source=source, sr=(self.sr_x, self.sr_y),
+                                  spotting=self.spotting is not None, unbounded=unbounded)
+        return check_fire_nest(sizing, mode)
+
+    def _bind_crown(self, cfg, table):
+        """Attach the opt-in crown fire (``fire_crown``, non-WRF) to the fire grid, if configured."""
+        if not int(getattr(cfg, "fire_crown", 0) or 0):
+            return None
+        from woof.core import sfire_crown
+        sfire_crown.refuse_exact_mode(cfg)
+        model = sfire_crown.CrownModel.from_config(
+            cfg, table, base_height_plane="canopy_base_height" in self.grid.data)
+        return self.grid.attach_crown(model)
 
     def _bind_suppression(self, cfg, static, coordinate_mode):
         """Attach the configured suppression plan (``fire_suppression``) to the fire grid, if any."""
@@ -386,6 +431,12 @@ class FireCoupler:
         _launch("sfire_feedback", d["grnhfx"].size,
             (*sums, d["grnhfx"], d["grnqfx"], d["grnhfx_fu"], d["grnqfx_fu"], d["avg_fuel_frac"],
              np.int32(d["grnhfx"].size), np.int32(self.sr_x * self.sr_y), np.float32(cfg.fire_atm_feedback)))
+        if self.grid.crown is not None:
+            # Non-WRF crown fire: WRF leaves CANHFX/CANQFX zero; summed as the surface fluxes are.
+            from woof.core.sfire_crown import coarse_canopy_fluxes
+            d["canhfx"], d["canqfx"] = (cp_contiguous(v) for v in coarse_canopy_fluxes(
+                g["fcanhfx"][interior], g["fcanqfx"][interior], self.sr_x, self.sr_y,
+                cfg.fire_atm_feedback))
         ny, nx = self.coarse_shape
         # fire_driver_wrf passes ide-1/jde-1; the exchange excludes both boundary rows.
         if feedback:
@@ -414,6 +465,9 @@ class FireCoupler:
             attrs["FIRE_OBSERVATION_RECEIPT"] = json.dumps(self._setup["observed_initialization"], sort_keys=True)
             attrs["FIRE_PYROCONVECTION_ENABLED"] = 1
             attrs["FIRE_COUPLING_MEANING"] = "sensible heat and water vapor feedback enabled; pyroCb occurrence is not implied"
+        if "crown" in self._setup:
+            attrs["FIRE_CROWN_MODEL"] = self._setup["crown"]["name"]
+            attrs["FIRE_CROWN_WRF"] = self._setup["crown"]["wrf"]
         if "moisture_surface_source" in self._setup:
             attrs["FIRE_MOISTURE_SURFACE_SOURCE"] = self._setup["moisture_surface_source"]
         if self.source_provenance:
@@ -446,6 +500,8 @@ class FireCoupler:
         for name in ("version", "dx", "dy", "domain", "tiles", "options", "table", "ignitions", "unit_x", "unit_y"):
             if g.get(name) != initial[name]:
                 raise ValueError(f"SFIRE restart {name} differs from immutable fire setup")
+        if g.get("crown") != initial.get("crown"):
+            raise ValueError("SFIRE restart crown-fire setting (fire_crown) differs from the configured one")
         for name in ("time_seconds", "moisture_lasttime", "moisture_nexttime", "last_cfl_bound"):
             if isinstance(g.get(name), bool) or not isinstance(g.get(name), (int, float)) or not math.isfinite(g[name]):
                 raise ValueError(f"SFIRE restart {name} must be a finite continuation clock")
@@ -517,6 +573,10 @@ class FireCoupler:
             import cupy as cp
             result["FMOIST_LASTTIME"] = cp.asarray(np.float32(self.grid.moisture_lasttime))
             result["FMOIST_NEXTTIME"] = cp.asarray(np.float32(self.grid.moisture_nexttime))
+        if self.grid.crown is not None:
+            from woof.io.sfire_schema import SFIRE_CROWN_FIELD_MAP
+            result.update({name: self.grid.data[key][self.grid.interior]
+                           for name, key in SFIRE_CROWN_FIELD_MAP.items()})
         if self.grid.suppression is not None:
             from woof.io.sfire_schema import SFIRE_SUPPRESSION_FIELD_MAP
             result.update({name: self.grid.data[key][self.grid.interior]

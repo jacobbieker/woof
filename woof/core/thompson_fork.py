@@ -100,11 +100,13 @@ MODULE_OPTIONS = ("-std=c++17", "--fmad=false", "--ftz=false")
 RAIN_SNOW_CLOSURE_PREFIX = "#define THOMPSON_RAIN_SNOW_CLOSURE 1\n"
 #: RunConfig.thompson_lamc_updated_rc (FQ7): the same, for its one block.
 LAMC_UPDATED_RC_PREFIX = "#define THOMPSON_LAMC_UPDATED_RC 1\n"
+#: RunConfig.thompson_warm_rime_to_rain (FQ26): the same, for its one block.
+WARM_RIME_TO_RAIN_PREFIX = "#define THOMPSON_WARM_RIME_TO_RAIN 1\n"
 
 
 @lru_cache(maxsize=None)
 def _module(device: int, rain_snow_closure: bool = False,
-            lamc_updated_rc: bool = False):
+            lamc_updated_rc: bool = False, warm_rime_to_rain: bool = False):
     import cupy as cp
     from woof import nvrtc_ptx_cache as compiler
     from woof.certify.kernel_manifest import record_module
@@ -119,6 +121,9 @@ def _module(device: int, rain_snow_closure: bool = False,
     if lamc_updated_rc:
         source = LAMC_UPDATED_RC_PREFIX + source
         key += "[THOMPSON_LAMC_UPDATED_RC=1]"
+    if warm_rime_to_rain:
+        source = WARM_RIME_TO_RAIN_PREFIX + source
+        key += "[THOMPSON_WARM_RIME_TO_RAIN=1]"
     with cp.cuda.Device(device), observe_module_compile(key):
         binary, _ = compiler.compile_using_nvrtc(
             source, ("-std=c++17", "--fmad=false", "--ftz=false"), None,
@@ -129,11 +134,14 @@ def _module(device: int, rain_snow_closure: bool = False,
     return module
 
 
-def _kernel(rain_snow_closure: bool = False, lamc_updated_rc: bool = False):
+def _kernel(rain_snow_closure: bool = False, lamc_updated_rc: bool = False,
+            warm_rime_to_rain: bool = False):
     import cupy as cp
-    # One cache key per variant: always the three positional arguments.
+    # One cache key per variant: always the three positional arguments, and
+    # the FQ26 flag a fourth only when on (the pre-warm's keys).
     return _module(cp.cuda.runtime.getDevice(), bool(rain_snow_closure),
-                   bool(lamc_updated_rc)).get_function(KERNEL)
+                   bool(lamc_updated_rc),
+                   *((True,) if warm_rime_to_rain else ())).get_function(KERNEL)
 
 
 def _tile(kernel, ncol: int) -> int:
@@ -158,7 +166,8 @@ def launch_thompson_fork_column(
         graupelncv, sr, refl, effc, effi, effs, table_owner, ccn_table,
         dt: float, *, first_time_step: bool, do_refl: bool,
         singular_fall: bool, rain_snow_closure: bool = False,
-        lamc_updated_rc: bool = False) -> None:
+        lamc_updated_rc: bool = False,
+        warm_rime_to_rain: bool = False) -> None:
     """One fork microphysics call over every column, in place.
 
     ``th``/``pii``/``p``/``dz`` and the species are (nz, ny, nx) float32;
@@ -172,6 +181,8 @@ def launch_thompson_fork_column(
     ``lamc_updated_rc`` (RunConfig.thompson_lamc_updated_rc, FQ7) likewise
     compiles the cloud slope lamc from the updated cloud mass; the two
     defines compose.
+    ``warm_rime_to_rain`` (RunConfig.thompson_warm_rime_to_rain, FQ26) takes
+    WRF's dt > 120 s riming branch at every dt.
     """
     import cupy as cp
 
@@ -205,7 +216,7 @@ def launch_thompson_fork_column(
                          "(7, 9, 7, 5, 4) Fortran-order array")
     tables.append(ccn_table)
     refl_arg = refl if do_refl else effc
-    kernel = _kernel(rain_snow_closure, lamc_updated_rc)
+    kernel = _kernel(rain_snow_closure, lamc_updated_rc, warm_rime_to_rain)
     threads = _tile(kernel, ncol)
     d_bytes, f_bytes, b_bytes = workspace_layout(nz, threads)
     arena = cp.empty(d_bytes + f_bytes + b_bytes, dtype=cp.uint8)

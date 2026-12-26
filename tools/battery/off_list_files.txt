@@ -323,7 +323,6 @@ tests/test_hex_subcycle_graph_keys.py  # fork-only test; runs on the fork legs, 
 tests/test_hex_suite_route_wdamp_inflow.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_surface_inputs.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_tke_edmf.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
-tests/test_hex_undriven_species_boundary.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_var_h1.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_var_h2a.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hex_var_h2b.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
@@ -410,6 +409,7 @@ tests/test_metal_facade_fast_transcendentals.py  # fork-only test; runs on the f
 tests/test_metal_facade_get_out.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_hex.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_index_glue.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_metal_facade_integer_math.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_inplace_arith.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_pending_drain.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_ready_uploads.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
@@ -503,6 +503,7 @@ tests/test_restart_no_shadowed_imports.py  # fork-only test; runs on the fork le
 tests/test_rrtmg_spectral_history.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_rtm_crtm.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_rtm_crtm_fci.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_rtm_crtm_allsky.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_run_config.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_runtime_estimate.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_saturation_bound_mean.py  # fork-only test; runs on the fork legs, on no upstream battery list yet

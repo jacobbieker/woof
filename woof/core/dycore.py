@@ -6954,7 +6954,7 @@ def nonfinite_field_survey(state, *, carriers=NONFINITE_SURVEY_CARRIERS) -> dict
         if getattr(array, "size", 0) == 0 or array.ndim == 0:
             continue
         surveyed.append(name)
-        xp = cp.get_array_module(array)
+        xp = np if cp is None else cp.get_array_module(array)   # host arrays where the install has no device module
         bad = xp.logical_not(xp.isfinite(array))
         count = int(bad.sum())
         if not count:
