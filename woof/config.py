@@ -3282,6 +3282,18 @@ class RunConfig:
     # finding FQ29: on by default, off in physics.mode = 'exact'.
     noahmp_dvic_capacity_base_floor: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  The same routine starts from
+    # I_0 = I_MAX*(1 - (1 - (TOP_MOIST/TOP_MAX_MOIST)**(1/(1+BDVIC))))
+    # (module_sf_noahmplsm.F:8205, :8233); a soil substep can leave the top
+    # layers' summed moisture TOP_MOIST negative (a very dry column under
+    # light rain), and the negative base gives a NaN I_0 and a NaN runoff.
+    # True floors the moisture used for I_0 at 0, the floor the routine sets
+    # on TOP_MOIST itself after its infiltration (:8321, :8392) before it recomputes
+    # I_0; False is the port's exact words.  Read where sf_surface_physics = 4
+    # and opt_run = 8.  Correct-mode finding FQ30: on by default, off in
+    # physics.mode = 'exact'.
+    noahmp_dvic_i0_moisture_floor: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -3595,7 +3607,7 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "kf_capped_downdraft_rain_floor, "
     "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice, "
     "bioemi_ket_added_once, noahmp_dvic_defined_start, "
-    "noahmp_dvic_capacity_base_floor); otherwise "
+    "noahmp_dvic_capacity_base_floor, noahmp_dvic_i0_moisture_floor); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -11190,6 +11202,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("noahmp_dvic_defined_start must be true or false")
     if type(cfg.noahmp_dvic_capacity_base_floor) is not bool:
         raise ConfigurationRefused("noahmp_dvic_capacity_base_floor must be true or false")
+    if type(cfg.noahmp_dvic_i0_moisture_floor) is not bool:
+        raise ConfigurationRefused("noahmp_dvic_i0_moisture_floor must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11198,7 +11212,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28-FQ30)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

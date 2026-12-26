@@ -236,7 +236,7 @@ def runtime_unit(name: str, *, kernel_dir: Path = KERNEL_DIR,
     A146 census gates the tree it scans, A193).
 
     ``dvic_corrections`` (selected ``noahmp_water`` only) names the
-    correct-mode findings, FQ28 and/or FQ29, whose text the dynamic VIC
+    correct-mode findings (FQ28, FQ29, FQ30) whose text the dynamic VIC
     runoff is compiled with (:data:`DVIC_TEXT_CORRECTIONS`); without them the
     unit is byte for byte the one every other run compiles.
 
@@ -414,7 +414,7 @@ def _selected_module_on(device, name, fast_libm=False):
 MELT_RESET_ESAT_DEFINE = "-DGPUWM_NOAHMP_MELT_RESET_ESAT=1"
 
 
-#: Correct-mode FQ28 and FQ29 (woof/correct_mode.py): the text rows
+#: Correct-mode FQ28, FQ29 and FQ30 (woof/correct_mode.py): the text rows
 #: ``(exact text, corrected text, count)`` substituted into the generated
 #: DYNAMIC_VIC of noahmp_water_options.cuh (module_sf_noahmplsm.F:8133-8452,
 #: Noah-MP 848f54ad) when the finding applies.  Exact mode, and every run
@@ -452,6 +452,19 @@ MELT_RESET_ESAT_DEFINE = "-DGPUWM_NOAHMP_MELT_RESET_ESAT=1"
 #: curve is continuous where it leaves its domain; words where the base is not
 #: negative are unchanged.  The Noah-MP v5.0 opt-in package's RP11 is the same
 #: correction.
+#:
+#: FQ30 (RunConfig ``noahmp_dvic_i0_moisture_floor``): the routine's
+#: infiltration capacity I_0 = I_MAX*(1 - (1 - (TOP_MOIST/TOP_MAX_MOIST)
+#: **(1/(1+BDVIC)))) (:8205, :8233) raises the top layers' relative moisture to
+#: a fractional power.  A soil substep can leave the summed top-layer moisture
+#: TOP_MOIST negative (a very dry column under light rain); the base is then
+#: negative, powf gives a NaN I_0, and the column's runoff is NaN.  Correct
+#: mode floors the moisture I_0 is computed from at 0 (an empty top layer:
+#: I_0 = 0), the floor the routine itself puts on TOP_MOIST after its
+#: infiltration (:8321, :8392) before it recomputes I_0 there.  TOP_MOIST
+#: itself, and so the water the step infiltrates, is untouched; words where
+#: TOP_MOIST is not negative are unchanged.  The Noah-MP v5.0 opt-in package's
+#: RP12 is the same correction.
 DVIC_TEXT_CORRECTIONS: dict[str, tuple[tuple[str, str, int], ...]] = {
     "FQ28": (
         ("    yd=__int_as_float(0x7fc00000);\n", "    yd=0.0f;\n", 1),
@@ -468,12 +481,16 @@ DVIC_TEXT_CORRECTIONS: dict[str, tuple[tuple[str, str, int], ...]] = {
     ),
     "FQ29": (
         ("    if((yd>=y0)) {\n"
-         "    r2=FSUB(FSUB(dp,r1),FMUL(FMUL(fmax,dt),FSUB(1.0f,runoff_powf(FSUB(1.0f,FDIV(FSUB(dp,r1),"
+         "    r2=FSUB(FSUB(dp,r1),FMUL(FMUL(fmax,dt),FSUB(1.0f,dvic_powf(FSUB(1.0f,FDIV(FSUB(dp,r1),"
          "FMUL(fmax,dt))),FADD(bb,1.0f)))));\n",
          "    if((yd>=y0)) {\n"
          "    float capacity_base=FSUB(1.0f,FDIV(FSUB(dp,r1),FMUL(fmax,dt)));\n"
          "    if((capacity_base<0.0f)) capacity_base=0.0f;\n"
-         "    r2=FSUB(FSUB(dp,r1),FMUL(FMUL(fmax,dt),FSUB(1.0f,runoff_powf(capacity_base,FADD(bb,1.0f)))));\n", 1),
+         "    r2=FSUB(FSUB(dp,r1),FMUL(FMUL(fmax,dt),FSUB(1.0f,dvic_powf(capacity_base,FADD(bb,1.0f)))));\n", 1),
+    ),
+    "FQ30": (
+        ("    i_0=FMUL(i_max,FSUB(1.0f,FSUB(1.0f,dvic_powf(FDIV(top_moist,top_max_moist),",
+         "    i_0=FMUL(i_max,FSUB(1.0f,FSUB(1.0f,dvic_powf(FDIV(f_max(top_moist,0.0f),top_max_moist),", 4),
     ),
 }
 

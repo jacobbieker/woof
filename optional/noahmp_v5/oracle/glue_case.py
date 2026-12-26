@@ -12,7 +12,7 @@ WOOF_NOAHMP_V5_CAPTURE=CAPTURE_DIR, so replay.py grades every call against MPAS'
 leave in diag_physics are drawn from fixed ranges.  ``--cells`` picks land, glacier, sea-ice, snow, urban and open-water
 cells in proportion, by a fixed rule, so a case is reproducible from the file alone.  ``--tree`` runs another tree's
 translation (woof_noahmp_v5.column.HEADERS, e.g. rrfs-1d6e370e), graded by the glue oracle built from that tree.
-``--correct`` compiles a correct-mode finding's text (column.TEXT_CORRECTIONS, e.g. OB6, RP11); its words then leave
+``--correct`` compiles a correct-mode finding's text (column.TEXT_CORRECTIONS, e.g. OB6, RP11, RP12); its words then leave
 MPAS's own where that finding acts, so such a capture is compared with the exact one, not replayed.
 """
 from __future__ import annotations
@@ -193,7 +193,7 @@ def main(argv=None):
     ap.add_argument("--rain-scale", type=float, default=1.0,
                     help="scale the drawn convective and grid-scale rain (heavy inflow: 10 saturates iopt_runsrf = 8)")
     ap.add_argument("--correct", action="append", default=[],
-                    help="a correct-mode finding to compile (woof_noahmp_v5.column.TEXT_CORRECTIONS: OB6, RP11)")
+                    help="a correct-mode finding to compile (woof_noahmp_v5.column.TEXT_CORRECTIONS: OB6, RP11, RP12)")
     a = ap.parse_args(argv)
     options = {k.replace("iopt_", ""): int(v) for k, v in (o.split("=") for o in a.option)}
     stops = run(a.init, a.capture, cells=a.cells, steps=a.steps, seed=a.seed, options=options,

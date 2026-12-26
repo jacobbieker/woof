@@ -1090,7 +1090,7 @@ class NoahmpRuntimeParameters:
             **({"atan_profile": atan_profile} if atan_profile != "glibc_2_39" else {}),
             # Correct-mode SN1; absent is WRF's arithmetic.
             **({"melt_reset_esat": True} if melt_reset_esat else {}),
-            # Correct-mode FQ28/FQ29 (opt_run = 8); absent is the port's exact words.
+            # Correct-mode FQ28/FQ29/FQ30 (opt_run = 8); absent is the port's exact words.
             **({"dvic_corrections": dvic_corrections} if dvic_corrections else {})))
         threshold = float(xice_threshold)
         if not np.isfinite(threshold) or not 0.0 <= threshold <= 1.0:

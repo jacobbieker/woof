@@ -98,6 +98,15 @@ def _shared(name: str) -> str:
 #: infiltrates at capacity: RunoffInfilExcess = WaterInSoilSfc - RunoffSatExcess - InfilRateMax*TimeStep, the
 #: routine's own other branch (:81), so the curve is continuous at the point it leaves its domain; words where the
 #: base is not negative are unchanged.
+#:
+#: RP12: the same routine's infiltration capacity WaterDepthInit = WaterDepthMax*(1 - (1 - (WaterDepthTop/
+#: WaterDepthSatTop)**(1/(1+InfilFacDynVic)))) raises the top layers' relative moisture to a fractional power.  A soil
+#: substep can leave the summed top-layer moisture WaterDepthTop negative (a very dry cell under light rain); the base
+#: is then negative, powf gives a NaN capacity, and the cell's runoff is NaN.  Correct mode floors the moisture the
+#: capacity is computed from at 0 (an empty top layer: WaterDepthInit = 0), the floor the routine itself puts on
+#: WaterDepthTop after infiltrating, before it recomputes the capacity there.  WaterDepthTop itself, and so the water
+#: the step infiltrates, is untouched; words where it is not negative are unchanged.  The WRF route's FQ30
+#: (woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS) is the same correction.
 TEXT_CORRECTIONS = {
     "RP11": (
         ("  if ((depthytmp >= depthyinit)) {\n"
@@ -112,6 +121,10 @@ TEXT_CORRECTIONS = {
          "    }\n"
          "    runoffinfilexcess = NMP_FSUB(NMP_FSUB(waterinsoilsfc, runoffsatexcess), NMP_FMUL(NMP_FMUL(infilratemax, "
          "timestep), NMP_FSUB(1.0f, NMP_POWF(nmp_capacitybase, NMP_FADD(infilexpb, 1.0f)))));\n", 1),
+    ),
+    "RP12": (
+        ("NMP_POWF(NMP_FDIV(waterdepthtop, waterdepthsattop), ",
+         "NMP_POWF(NMP_FDIV(nmp_max_float(waterdepthtop, 0.0f), waterdepthsattop), ", 6),
     ),
     "OB6": (
         ("\n  float depthytmp = depthytmpword;\n", "\n  float depthytmp = 0;\n", 1),

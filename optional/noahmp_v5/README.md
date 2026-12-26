@@ -86,13 +86,15 @@ oracle under gdb.  The translation carries that word (translate.py DYNAMIC_VIC_W
 negative NaN for powf of a negative base (noahmp_v5_math_device.cuh).  Reproduce with ``glue_case.py ... --option
 iopt_runsrf=8 --rain-scale 10`` (or ``--wrf-hydro``) and replay.py.
 
-That is exact mode.  Correct mode (woof's default on the suite route) applies two findings there, compiled as text
+That is exact mode.  Correct mode (woof's default on the suite route) applies three findings there, compiled as text
 substitutions of the translation (`woof_noahmp_v5/column.py` TEXT_CORRECTIONS, which gives the reasoning; the suite
-table's sf_noahmp entry declares them, and `--physics-correct-skip OB6,RP11` drops them).  OB6 starts DepthYTmp, before
+table's sf_noahmp entry declares them, and `--physics-correct-skip OB6,RP11,RP12` drops them).  OB6 starts DepthYTmp, before
 each of the two calls, at min(WaterDepthMax - WaterDepthInit, WaterInSoilSfc).  RP11 floors the base of iteration 3's
-infiltration curve at 0, so that powf never sees a negative base.  With both, no NaN arises in dynamic VIC, so the
-minss select and glibc's negative-base powf word are not reached in correct mode.  The RRFS fork route declares
-neither (its correct mode keeps the fork's words).  `glue_case.py --correct OB6 --correct RP11` runs a correct-mode
+infiltration curve at 0, so that powf never sees a negative base.  RP12 floors the top-layer moisture the infiltration
+capacity WaterDepthInit is computed from at 0 (a soil substep can leave it negative, a negative base there too; the WRF
+route's FQ30).  With all three, no NaN arises in dynamic VIC, so the minss select and glibc's negative-base powf word
+are not reached in correct mode.  The RRFS fork route declares
+neither (its correct mode keeps the fork's words).  `glue_case.py --correct OB6 --correct RP11 --correct RP12` runs a correct-mode
 case, and `tests/test_noahmp_v5_correct_mode.py` holds the device's words to the host build's
 (`tests/correct_mode_words.json`; regenerate with `WOOF_BACKEND=host python
 optional/noahmp_v5/tests/test_noahmp_v5_correct_mode.py`).
