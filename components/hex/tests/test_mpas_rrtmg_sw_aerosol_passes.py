@@ -3,8 +3,8 @@
 MPASShortwave.aerosol_optics runs mpas_sw_aerosol (module_ra_rrtmg_sw_aerosols.F:70-451) as a column pass, a
 (column, level) pass and a finish pass. Each output word must be the serial kernel's: every option combination
 the source defines (aod 1-2, exponent/ssa/asy 1-3, 2-D or 3-D optical depth, every diagnostic mask), both
-nl = nz + 1 and nl = nz, under the process's numerics mode (run once with WOOF_HEX_NUMERICS=fast and once
-with =strict). THE BREAKAGE THIS PREVENTS: a level-parallel aerosol pass that is faster but no longer the
+nl = nz + 1 and nl = nz, in strict numerics here and in fast numerics in a child process (the suite pins
+strict). THE BREAKAGE THIS PREVENTS: a level-parallel aerosol pass that is faster but no longer the
 audited serial arithmetic would silently move every aerosol-aware SW word (hrrrv5, mp_thompson_aerosols).
 
 Needs CUDA and the SW tables (the kernels share the table-bound compilation unit): MPAS_RRTMG_SW_PACKET names a
@@ -13,14 +13,15 @@ physics-resources packet (woof hex physics-resources) holding an "rrtmg_sw" entr
 import itertools
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 
-@pytest.fixture(scope="module")
-def engine(tmp_path_factory):
+def _engine(cache):
     packet = os.environ.get("MPAS_RRTMG_SW_PACKET")
     if not packet:
         pytest.skip("MPAS_RRTMG_SW_PACKET must name a physics-resources packet with an rrtmg_sw entry")
@@ -32,8 +33,13 @@ def engine(tmp_path_factory):
     from woof.hex.mpasphys.rrtmg_sw_v842 import load_shortwave_resources
     entry = json.loads(Path(packet).read_text())
     entry = dict(entry.get("rrtmg_sw", entry))
-    entry["cache_root"] = str(tmp_path_factory.mktemp("rrtmg-sw"))
+    entry["cache_root"] = str(cache)
     return load_shortwave_resources(entry, 0)
+
+
+@pytest.fixture(scope="module")
+def engine(tmp_path_factory):
+    return _engine(tmp_path_factory.mktemp("rrtmg-sw"))
 
 
 def _inputs(cp, nc, nz, seed):
@@ -113,3 +119,20 @@ def test_out_of_range_aod_still_refuses(engine):
     aod[5] = -1.0
     with pytest.raises(ValueError, match=r"native aod550 outside \[0,inf\]"):
         engine.aerosol_optics(*arrays, ht, kind, aod5502d=aod, aod5503d=aod3)
+
+
+def test_the_word_identity_holds_in_fast_numerics(tmp_path):
+    """The two tests above in a child that selects fast after conftest and asserts it."""
+    if not os.environ.get("MPAS_RRTMG_SW_PACKET"):
+        pytest.skip("MPAS_RRTMG_SW_PACKET must name a physics-resources packet with an rrtmg_sw entry")
+    if "1" in (os.environ.get("GPUWM_WRF_EXACT"), os.environ.get("WOOF_WRF_EXACT")):
+        pytest.skip("GPUWM_WRF_EXACT=1 is strict numerics")
+    pytest.importorskip("cupy")
+    here = Path(__file__).resolve()
+    code = ("import sys; from pathlib import Path; sys.path[:0] = sys.argv[1:3]; "
+            f"import conftest, {here.stem} as t; from _numerics_child import select; select('fast'); "
+            "e = t._engine(Path(sys.argv[3])); t.test_every_option_combination_is_word_identical(e); "
+            "t.test_aerosol_optics_defaults_match_the_serial_kernel(e)")
+    child = subprocess.run([sys.executable, "-c", code, str(here.parent), str(here.parents[3] / "tests"),
+                            str(tmp_path)], capture_output=True, text=True, timeout=1800)
+    assert child.returncode == 0, child.stdout[-4000:] + child.stderr[-4000:]

@@ -109,7 +109,8 @@ def capture_enabled() -> bool:
     capture.
     """
     import os
-    return os.environ.get(CAPTURE_ENV, '').strip().lower() in ('1', 'true', 'yes', 'on')
+    from woof.hip_backend import supports_graphs
+    return os.environ.get(CAPTURE_ENV, '').strip().lower() in ('1', 'true', 'yes', 'on') and supports_graphs()
 
 
 class CompiledModelPass:

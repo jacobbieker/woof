@@ -273,6 +273,9 @@ class DeviceDfiState:
 
     def capture_graph(self, operation, *, stream):
         """Capture after setup/compilation, retaining graph and all buffers."""
+        from woof.hip_backend import DirectSteps, supports_graphs
+        if not supports_graphs():
+            return DirectSteps(operation)
         with stream:
             stream.begin_capture()
             try:
