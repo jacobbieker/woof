@@ -108,3 +108,14 @@ for source in (doctor._CUBLAS_PAIRING_PROBE,doctor._NVRTC_HEADER_PROBE,doctor._E
     assert '--backend amd' in json.loads(output.getvalue())['cupy']
 probe.assert_not_called()
 ''')
+
+
+def test_the_requested_backend_is_the_installed_one_when_none_is_named(monkeypatch):
+    """THE BREAKAGE THIS PREVENTS: the Metal facade answers to the name ``cupy``, so ``woof doctor`` on a Mac took the
+    default for CUDA and reported a missing CuPy."""
+    from woof import backend
+    monkeypatch.delenv("WOOF_BACKEND", raising=False)
+    monkeypatch.setattr(backend, "_active", "mlx")
+    assert backend.requested() == "mlx"
+    monkeypatch.setenv("WOOF_BACKEND", "cuda")
+    assert backend.requested() == "cuda"
