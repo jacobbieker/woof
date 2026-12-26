@@ -2,7 +2,7 @@
 
 Breakage this prevents: a strict-numerics (WOOF_HEX_NUMERICS=strict) hex MPAS suite forecast with a WSM6 suite
 (mesoscale_reference) sat in Metal's compiler for 45 min to 5 h building the fully inlined WSM6 unit and never
-reached its first microphysics step; the fast unit (``-DHEX_NUMERICS_FAST=1``) took about 33 minutes cold.  The
+reached its first microphysics step; the fast unit (``-DHEX_NUMERICS_FAST=1``) never finished its cold build.  The
 translator builds a unit known by wsm6_columns or wsm6_start_radar with the size policy
 (Translator.INLINE_POLICY_BY_KERNEL) in both modes; other units keep the default (every function inlined).
 Translation only: needs clang (the mlx environment), no Metal device.
