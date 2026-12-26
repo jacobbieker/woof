@@ -885,6 +885,11 @@ SERIALIZED_SCRATCH_SLOTS = frozenset({
     # resume carries it; it exists only in a correct-mode Thompson run.
     "mp_cloudnc", "mp_cloudncv",
     "cu_rainc", "cu_nca", "cu_pratec", "cu_raincv",
+    # Correct mode, finding FQ27 (RunConfig.kf_convective_snow_ratio): KF's
+    # frozen share held with PRATEC and the convective rain (and its frozen
+    # part) handed to RAINBL since the last land-surface call; they exist
+    # only in a correct-mode KF run under Noah.
+    "cu_frzfrac", "cu_pending_conv", "cu_pending_frozen",
     "cu_rthcuten", "cu_rqvcuten", "cu_rqccuten", "cu_rqicuten",
     "cu_rqrcuten", "cu_rqscuten", "cu_rucuten", "cu_rvcuten",
     # WRF UP_HELI_MAX (Registry IO "rh02" -- the r is this row).  A running
@@ -903,6 +908,12 @@ SERIALIZED_SCRATCH_SLOTS = frozenset({
 #: the physics driver allocates exactly when the run books it; restore drops
 #: a stored pair the live run does not book (_apply_validated_restart).
 _THOMPSON_CLOUD_BOOKING_SLOTS = frozenset({"mp_cloudnc", "mp_cloudncv"})
+
+#: The FQ27 trio (woof.core.physics, RunConfig.kf_convective_snow_ratio),
+#: which the physics driver allocates exactly when the key is read; restore
+#: drops a stored trio the live run does not hold (_apply_validated_restart).
+_KF_SNOW_RATIO_SLOTS = frozenset({"cu_frzfrac", "cu_pending_conv",
+                                  "cu_pending_frozen"})
 
 
 def _refd_max_held(config) -> bool:
@@ -3830,6 +3841,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("thompson_warm_rime_to_rain", False) is False:
         values.pop("thompson_warm_rime_to_rain", None)
+    # KF's convective snow ratio for Noah (FQ27): absent while off, which
+    # every earlier header ran.
+    if values.get("kf_convective_snow_ratio", False) is False:
+        values.pop("kf_convective_snow_ratio", None)
     # DYNAMIC_VIC's defined YD start (FQ28): absent while off, which every
     # earlier header ran.
     if values.get("noahmp_dvic_defined_start", False) is False:
@@ -6351,6 +6366,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'nest_keeps_parent_ice': False,
     'bioemi_ket_added_once': False,
     'thompson_warm_rime_to_rain': False,
+    'kf_convective_snow_ratio': False,
     'noahmp_dvic_defined_start': False,
     'noahmp_dvic_capacity_base_floor': False,
     'noahmp_dvic_i0_moisture_floor': False,
@@ -7195,6 +7211,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "nest_keeps_parent_ice": False,
                           "bioemi_ket_added_once": False,
                           "thompson_warm_rime_to_rain": False,
+                          "kf_convective_snow_ratio": False,
                           "noahmp_dvic_defined_start": False,
                           "noahmp_dvic_capacity_base_floor": False,
                           "noahmp_dvic_i0_moisture_floor": False,
@@ -10971,6 +10988,10 @@ def _apply_validated_restart(validated: _ValidatedRestart,
                       f"{slot!r} but this run does not book settled cloud "
                       "(thompson_cloud_surface_booking off); the total is "
                       "dropped")
+                continue
+            if slot in _KF_SNOW_RATIO_SLOTS \
+                    and state.existing_scratch(slot) is None:
+                # FQ27: held only where kf_convective_snow_ratio is read.
                 continue
             state.scratch(host.shape, slot, dtype=host.dtype)[...] = asarray(host)
     note = held_reflectivity_absence_note(

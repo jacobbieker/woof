@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29 and FQ31 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23, FQ26-FQ29 and FQ31 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -251,6 +251,18 @@ FQ26 Thompson (mp_physics = 8, 28, 38) lets snow and graupel collect cloud
      water to rain; the key takes the branch at every dt, and the
      hail-aware scheme's rime volume goes with the mass
      (``thompson_warm_rime_to_rain``).
+FQ27 Kain-Fritsch (cu_physics = 1, 10, 11) makes frozen precipitation in
+     its updraft (module_cu_kfeta.F:1313-1316) and books its melting in the
+     downdraft only where cloud base is below the melting level, LC < ML
+     (:1705-1724); otherwise the ice reaches the ground frozen in KF's own
+     heat budget, yet PRATEC and RAINCV carry it as liquid (:2504-2505), and
+     Noah types all of RAINBL with the microphysics' snow ratio alone
+     (module_sf_noahdrv.F:858-866), so convective snow lands as rain.  The
+     key gives Noah (sf_surface_physics = 2) the frozen share of RAINBL:
+     SR*(RAINBL - RAINCV) + f_cu*RAINCV over RAINBL, f_cu = 0 where KF melts
+     it, else PPTMLT/TRPPT, held with PRATEC; the SR history field stays the
+     microphysics' (``kf_convective_snow_ratio``).  RUC and Noah-MP type
+     convective precipitation by their own rules and do not read it.
 FQ28 Noah-MP's dynamic VIC runoff (sf_surface_physics = 4, opt_run = 8,
      DYNAMIC_VIC) passes the unassigned YD to RR1 (module_sf_noahmplsm.F:8263
      and :8343, Noah-MP 848f54ad) on both branches where the inflow exceeds
@@ -700,6 +712,17 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("mp_physics", (8, 28, 38)),),
     ),
     Correction(
+        finding="FQ27",
+        keys=("kf_convective_snow_ratio",),
+        summary=(
+            "Kain-Fritsch's frozen convective precipitation reaches Noah as "
+            "snow: the snow ratio Noah reads is the frozen share of RAINBL, "
+            "KF's own share (0 where its downdraft melts it) weighted by its "
+            "rain, where WRF types all of RAINBL with the microphysics' "
+            "ratio"),
+        carriers=(("cu_physics", (1, 10, 11)),),
+    ),
+    Correction(
         finding="FQ28",
         keys=("noahmp_dvic_defined_start",),
         summary=(
@@ -868,6 +891,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "bioemi_ket_added_once": ("bio_emiss_opt", (1,)),
     # FQ26: the Thompson schemes FQ5 corrects (classic, aerosol, hail).
     "thompson_warm_rime_to_rain": ("mp_physics", (8, 28, 38)),
+    # FQ27: the KF family, under Noah (KEY_READ_WHEN).
+    "kf_convective_snow_ratio": ("cu_physics", (1, 10, 11)),
     # FQ28: Noah-MP's DYNAMIC_VIC (read under opt_run = 8, KEY_READ_WHEN).
     "noahmp_dvic_defined_start": ("sf_surface_physics", (4,)),
     # FQ29: Noah-MP's RR2, likewise.
@@ -1011,6 +1036,16 @@ def _nest_keeps_parent_ice_read(values: Mapping) -> bool:
     return bool(view.nested) and bool(view.moist)
 
 
+def _kf_snow_ratio_read(values: Mapping) -> bool:
+    """FQ27 is read where Noah types the precipitation by a snow ratio:
+    sf_surface_physics = 2 (Noah, its mosaic and UA forms)."""
+    view = _FieldView(values)
+    try:
+        return int(view.sf_surface_physics) == 2
+    except (TypeError, ValueError):
+        return True
+
+
 def _dvic_read(values: Mapping) -> bool:
     """FQ28, FQ29 and FQ31 are read where Noah-MP runs DYNAMIC_VIC: opt_run = 8."""
     view = _FieldView(values)
@@ -1023,6 +1058,7 @@ def _dvic_read(values: Mapping) -> bool:
 #: Key -> predicate over the selection: a key read only where the predicate
 #: holds, inside its :data:`KEY_SCOPE` scheme.
 KEY_READ_WHEN = {"nest_keeps_parent_ice": _nest_keeps_parent_ice_read,
+                 "kf_convective_snow_ratio": _kf_snow_ratio_read,
                  "noahmp_dvic_defined_start": _dvic_read,
                  "noahmp_dvic_capacity_base_floor": _dvic_read,
                  "noahmp_dvic_i0_moisture_floor": _dvic_read,
@@ -1069,8 +1105,9 @@ SCOPE_SELECTORS: tuple[str, ...] = tuple(dict.fromkeys(
     + [selector for selector, _ in KEY_UNREAD.values()]
     # the aggregate radiation selection stands for ra_lw_physics = -1
     + ["ra_physics"]
-    # FQ12's, FQ13's, FQ16's, FQ17's, FQ28's, FQ29's and FQ31's read predicates (KEY_READ_WHEN)
-    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist", "opt_run"]))
+    # FQ12's, FQ13's, FQ16's, FQ17's, FQ27's, FQ28's, FQ29's and FQ31's read predicates (KEY_READ_WHEN)
+    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist", "opt_run",
+                            "sf_surface_physics"]))
 
 
 def launch_values(cfg) -> dict:

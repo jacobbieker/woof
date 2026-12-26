@@ -716,6 +716,9 @@ class MskfColumnCumulus:
         self.w0avg=None
         self._history_state=None
         self._history_time=None
+        # RunConfig.kf_convective_snow_ratio (FQ27): the last call's frozen
+        # share of PRATEC per column (held columns keep theirs), or None.
+        self.convective_frozen_fraction=None
 
     def ensure_trigger_history(self, state):
         import cupy as cp
@@ -774,12 +777,23 @@ class MskfColumnCumulus:
         aerosol=getattr(state,'aerocu',None) if cfg.aercu_opt>0 else None
         # RunConfig.kf_capped_downdraft_rain_floor (FQ11).
         from woof.core.cumulus_cell_dx import scheme_dx
-        from woof.core.kf import capped_downdraft_rain_floor_due
+        from woof.core.kf import capped_downdraft_rain_floor_due, convective_snow_ratio_due
+        # RunConfig.kf_convective_snow_ratio (FQ27): the launcher writes the
+        # frozen share like PRATEC; the driver holds it where eligible.
+        frz=None
+        if convective_snow_ratio_due(cfg):
+            frz=self.convective_frozen_fraction
+            if frz is None or frz.shape!=self.w0avg.shape[1:]:
+                frz=cp.zeros(self.w0avg.shape[1:],cp.float32)
+            self.convective_frozen_fraction=frz
+        else:
+            self.convective_frozen_fraction=None
         self.module.raise_on_status(getattr(self.module,self.contract['launcher'])(
             inputs,outputs,dx=scheme_dx(cfg,state.physics,self.w0avg.shape[1:]),dt=_model_clock_dt(cfg),cudt_minutes=cfg.cudt_minutes,
             phase=phase,aercu_opt=cfg.aercu_opt,aercu_fct=cfg.aercu_fct,
             kf_edrates=cfg.kf_edrates,aerocu=aerosol,
-            rain_floor=capped_downdraft_rain_floor_due(cfg)))
+            rain_floor=capped_downdraft_rain_floor_due(cfg),
+            **({'frzfrac':frz} if frz is not None else {})))
         mapping=self.contract['result_mapping']
         values={name:outputs[source] for name,source in mapping.items()}
         for result_name,species in self.contract['optional_tendencies'].items():

@@ -418,6 +418,11 @@ struct KcParaArrays {
 struct KcParaOut {
     float raincv, nca, cutop, cubot, wlcl, updfra, wulcl, wact;
     int ishall;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    /* RunConfig.kf_convective_snow_ratio (correct-mode FQ27): the frozen
+     * share of raincv, written beside it. */
+    float frzfrac;
+#endif
 };
 
 /* ------------------------------------------------------------------------
@@ -926,6 +931,21 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
             }
         }
     }
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    /* RunConfig.kf_convective_snow_ratio (correct-mode FQ27): KF's frozen
+     * precipitation reaches the ground frozen in its own heat budget unless
+     * the downdraft melts it (LC < ML, module_cu_kfeta.F:1705-1724), yet
+     * RAINCV carries it as liquid (:2504-2505).  The frozen share is 0 where
+     * KF melts it, else PPTMLT/TRPPT over KLCL..LTOP, formed here where TRPPT
+     * is final and handed out with RAINCV. */
+    float frzfrac_sr;
+    {
+        float pptmlt_sr = 0.f;
+        for (int nk = KLCL; nk <= LTOP; ++nk) pptmlt_sr = pptmlt_sr + PPTICE(nk);
+        frzfrac_sr = (LC < ML || !(TRPPT > 0.f)) ? 0.f
+                     : fminf(fmaxf(pptmlt_sr / TRPPT, 0.f), 1.f);
+    }
+#endif
     for (NK = 1; NK <= K; ++NK) {
         if (NK >= LC) {
             if (NK == LC) {
@@ -1526,6 +1546,9 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
     }
     /* (the IPRNT diagnostics :3268-3402 write only to unit 98) */
     o.raincv = DT * PPTFLX * (1.f - FBFRC) / DXSQ;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    o.frzfrac = frzfrac_sr;
+#endif
     /* (moisture-budget check :3415-3449: diagnostic writes only; its ISTOP
      * is set after the only fatal test that reads ISTOP) */
     if (TADVEC < TIMEC) NIC = kc_nint(TADVEC / DT);
@@ -1567,6 +1590,9 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
         a.dqdt(k2) = (QG(k2) - Q0(k2)) / TIMEC;
     }
     o.raincv = DT * PPTFLX * (1.f - FBFRC) / DXSQ;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    o.frzfrac = frzfrac_sr;
+#endif
     if (ISHALL < 2) {
         o.cutop = (float)LTOP;
         o.cubot = (float)LCL;
@@ -1961,6 +1987,9 @@ __device__ void kc_column(
     float* __restrict__ held, int* __restrict__ iheld, float* __restrict__ lev_out,
     const KcTable& tb, float dt, float dx, int ntst, int numbins, float thbinsize, float rbinsize,
     float mindeepfreq, float minshallowfreq, int flags,
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    float* __restrict__ frzfrac_out,
+#endif
     float* __restrict__ ws_all, int* __restrict__ status_out, int nz, int ncol)
 {
     const int kts = 1, kte = nz;
@@ -2038,6 +2067,10 @@ __device__ void kc_column(
         DQDT(k) = 0.f; DQIDT(k) = 0.f; DQCDT(k) = 0.f; DQRDT(k) = 0.f; DQSDT(k) = 0.f; DTDT(k) = 0.f;
     }
     float raincv = 0.f;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    /* FQ27: the frozen share of raincv, combined as raincv is. */
+    float frzfrac = 0.f;
+#endif
     float cutop = (float)kts;
     float cubot = (float)(kte + 1);
     float nca = HELD(KCH_NCA);
@@ -2076,6 +2109,9 @@ __device__ void kc_column(
     KcParaOut po;
     po.raincv = raincv; po.nca = nca; po.cutop = cutop; po.cubot = cubot;
     po.wlcl = 0.f; po.updfra = 0.f; po.wulcl = 0.f; po.wact = 0.f; po.ishall = 0;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    po.frzfrac = 0.f;
+#endif
 
     if (sl.cupflag) {
         const int nb = numbins;
@@ -2099,6 +2135,9 @@ __device__ void kc_column(
         float nca_deep = 0.f, raincv_deep = 0.f, cubot_deep = 0.f, cutop_deep = 0.f;
         float updfra_deep = 0.f, wact_deep = 0.f, wulcl_deep = 0.f, wcloudbase_deep = 0.f;
         float nca_shall = 0.f;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+        float frzfrac_deep = 0.f, frozen_shall = 0.f;
+#endif
         int kupdrbot_deep = 0;
         pin.cupflag = true;
         for (int jpert = 1; jpert <= nb; ++jpert) {
@@ -2119,6 +2158,9 @@ __device__ void kc_column(
                         }
                         nca_deep = po.nca;
                         raincv_deep = po.raincv;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+                        frzfrac_deep = po.frzfrac;
+#endif
                         cubot_deep = po.cubot;
                         cutop_deep = po.cutop;
                         for (int k = kts; k <= kte; ++k) {
@@ -2161,6 +2203,9 @@ __device__ void kc_column(
                     }
                     nca_shall = po.nca;
                     raincv_shall = raincv_shall + po.raincv * fj;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+                    frozen_shall = frozen_shall + po.frzfrac * po.raincv * fj;
+#endif
                     cubot_shall = cubot_shall + Z1D(kc_nint(po.cubot)) * fj;
                     cutop_shall = cutop_shall + Z1D(kc_nint(po.cutop)) * fj;
                     for (int k = kts; k <= kte; ++k) {
@@ -2197,6 +2242,9 @@ __device__ void kc_column(
             }
             nca = nca_deep;
             raincv = raincv_deep;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+            frzfrac = frzfrac_deep;
+#endif
             cubot = cubot_deep;
             cutop = cutop_deep;
             for (int k = kts; k <= kte; ++k) {
@@ -2231,6 +2279,11 @@ __device__ void kc_column(
             }
             nca = nca_shall;
             raincv = raincv_shall / cumshallfreq;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+            /* the members' frozen rain, weighted as their rain is */
+            frzfrac = raincv > 0.f
+                ? fminf(fmaxf((frozen_shall / cumshallfreq) / raincv, 0.f), 1.f) : 0.f;
+#endif
             cubot_shall = cubot_shall / cumshallfreq;
             cutop_shall = cutop_shall / cumshallfreq;
             cubot = (float)(kc_find_index(cubot_shall, ZW1D, kte) - 1);
@@ -2315,6 +2368,9 @@ __device__ void kc_column(
         pin.cupflag = false;
         kc_para(tb, ws, pin, pa, po, &status);
         raincv = po.raincv; nca = po.nca; cutop = po.cutop; cubot = po.cubot;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+        frzfrac = po.frzfrac;
+#endif
     }
     HELD(KCH_SLOPESFC) = sl.slopesfc; HELD(KCH_SLOPEEZ) = sl.slopeez;
     HELD(KCH_SIGMASFC) = sl.sigmasfc; HELD(KCH_SIGMAEZ) = sl.sigmaez;
@@ -2322,6 +2378,10 @@ __device__ void kc_column(
     IHELD(KCF_CUPFLAG) = sl.cupflag ? 1 : 0;
     HELD(KCH_NCA) = nca;
     HELD(KCH_RAINCV) = raincv;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    /* held with RAINCV: a held column returns above and keeps its value */
+    frzfrac_out[col] = raincv > 0.f ? frzfrac : 0.f;
+#endif
     HELD(KCH_CUTOP) = cutop;
     HELD(KCH_CUBOT) = cubot;
 
@@ -2364,6 +2424,9 @@ extern "C" __global__ void kfcup_column(
 #endif
     int ntst, int numbins, float thbinsize, float rbinsize,
     float mindeepfreq, float minshallowfreq, int flags,
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    float* __restrict__ frzfrac_out,
+#endif
     float* __restrict__ ws_all, int* __restrict__ status_out,
     int nz, int ncol, int col0)
 {
@@ -2374,9 +2437,15 @@ extern "C" __global__ void kfcup_column(
     const float dx = dx_column[col];
 #endif
     KcTable tb{ttab, qstab, the0k, alu, plutop, rdpr, rdthk};
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    kc_column(col, lt, lev_in, sca_in, kpbl_in, held, iheld, lev_out, tb, dt, dx, ntst,
+              numbins, thbinsize, rbinsize, mindeepfreq, minshallowfreq, flags, frzfrac_out,
+              ws_all, status_out, nz, ncol);
+#else
     kc_column(col, lt, lev_in, sca_in, kpbl_in, held, iheld, lev_out, tb, dt, dx, ntst,
               numbins, thbinsize, rbinsize, mindeepfreq, minshallowfreq, flags, ws_all,
               status_out, nz, ncol);
+#endif
 }
 
 /* KF_cup_CPS: W0AVG update (:446-447). Explicit rounding preserves the

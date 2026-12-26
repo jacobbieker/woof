@@ -3238,7 +3238,25 @@ class PhysicsDriver:
                 + (("rucuten", "rvcuten") if cfg.cu_physics == 11 else ())}
             for array in self.cu_rates.values():
                 array[...] = 0.0
+        # RunConfig.kf_convective_snow_ratio (correct-mode FQ27): KF's frozen
+        # share of its held PRATEC (cu_frzfrac, held with it over the NCA
+        # window), and since the last land-surface call the convective rain
+        # handed to RAINBL and its frozen part.  Allocated only where the key
+        # is read (KF-eta, KF-CuP or MSKF under Noah), so every other run's
+        # state and checkpoint are unchanged.
+        from woof.core.kf import convective_snow_ratio_due
+        if cfg.cu_physics and convective_snow_ratio_due(cfg):
+            self.cu_frzfrac = state.scratch(surface_shape, "cu_frzfrac")
+            self.cu_frzfrac[...] = 0.0
+            self.cu_pending_conv = state.scratch(surface_shape, "cu_pending_conv")
+            self.cu_pending_conv[...] = 0.0
+            self.cu_pending_frozen = state.scratch(surface_shape, "cu_pending_frozen")
+            self.cu_pending_frozen[...] = 0.0
         else:
+            self.cu_frzfrac = None
+            self.cu_pending_conv = None
+            self.cu_pending_frozen = None
+        if not cfg.cu_physics:
             self.cu_nca = None
             self.cu_pratec = None
             self.cu_raincv = None
@@ -4106,6 +4124,12 @@ class PhysicsDriver:
             raise ValueError("cumulus RAINCV requires its producer's advance_rain_clock: "
                              "the PRATEC round trip would change its per-step rain word")
         cp.copyto(self.cu_raincv, raincv_new, where=eligible)
+        # RunConfig.kf_convective_snow_ratio (FQ27): the frozen share is held
+        # with PRATEC (KF-CuP's kernel writes the held array in place).
+        frozen_new = getattr(self.cumulus_callable, "convective_frozen_fraction", None)
+        if (self.cu_frzfrac is not None and frozen_new is not None
+                and frozen_new.data.ptr != self.cu_frzfrac.data.ptr):
+            cp.copyto(self.cu_frzfrac, frozen_new, where=eligible)
         # WRF assigns NCA only when a column triggers (2570, 2573); a
         # stale NCA on an eligible column is <= 0 by construction and the
         # scheme reports 0 for non-triggering columns, so the flat
@@ -4184,6 +4208,15 @@ class PhysicsDriver:
                     remainder, clock_dt - remainder) > 1.0e-6 * clock_dt):
                 return
         dt = DTYPE(clock_dt)
+        if self.cu_frzfrac is not None:
+            # RunConfig.kf_convective_snow_ratio (FQ27): the convective rain
+            # this advance hands RAINBL (below: max(PRATEC,0)*DT, or KF-CuP's
+            # held RAINCV word) and its frozen part, for the land surface's
+            # snow ratio.  Read before the advance; it changes neither.
+            conv = (self.cu_raincv if cfg.cu_physics == 10
+                    else cp.maximum(self.cu_pratec, DTYPE(0.0)) * dt)
+            self.cu_pending_conv += conv
+            self.cu_pending_frozen += self.cu_frzfrac * conv
         from woof.core.kf import kf_nca_contract
 
         # NINT(NCA/DT) .le. 1 under KFETASCHEME
@@ -5813,6 +5846,7 @@ class PhysicsDriver:
         # microphysics contract, then consumed exactly once by the next due
         # surface call.  Externally supplied rainbl remains additive.
         f["rainbl"] += self._pending_rainbl
+        self._blend_convective_snow_ratio(use_scheme_sr)
         if cfg.sf_surf_irr_scheme == 2:
             self.apply_irrigation(cfg, cfg.dt)
         from woof.core.noah_fractional_seaice import active, before_lsm, after_lsm
@@ -5842,6 +5876,38 @@ class PhysicsDriver:
         if active(cfg): after_lsm(f)
         f["rainbl"][...] = 0.0
         self._pending_rainbl[...] = 0.0
+        self._clear_convective_snow_ratio()
+
+    def _blend_convective_snow_ratio(self, use_scheme_sr: bool) -> None:
+        """RunConfig.kf_convective_snow_ratio (correct-mode FQ27): the snow
+        ratio Noah reads becomes the frozen share of all the precipitation
+        RAINBL now holds.
+
+        WRF's Noah takes FFROZP = SR, the microphysics' own ratio, for the
+        whole of RAINBL = RAINNCV + RAINCV (module_sf_noahdrv.F:858-866;
+        module_surface_driver.F:1566), so KF's convective snow lands as rain.
+        With the key, where KF rain arrived since the last call,
+        SR = (SR*(RAINBL - RAINCV) + f_cu*RAINCV) / RAINBL, f_cu being KF's
+        frozen share (woof.core.kf.CONVECTIVE_SNOW_RATIO_DEFINES); elsewhere
+        SR is the microphysics' word unchanged.  ``fields["sr"]`` only: the
+        SR history field stays the microphysics'.  Without a scheme SR
+        (frpcpn false) Noah types all precipitation from the lowest-level
+        temperature, convective included, and nothing is blended."""
+        if self.cu_frzfrac is None or not use_scheme_sr:
+            return
+        f = self.fields
+        total = f["rainbl"]
+        conv = cp.minimum(self.cu_pending_conv, total)
+        blend = (conv > DTYPE(0.0)) & (total > DTYPE(0.0))
+        safe = cp.where(blend, total, DTYPE(1.0))
+        mixed = (f["sr"] * (total - conv) + self.cu_pending_frozen) / safe
+        f["sr"][...] = cp.where(blend, cp.clip(mixed, DTYPE(0.0), DTYPE(1.0)), f["sr"])
+
+    def _clear_convective_snow_ratio(self) -> None:
+        """FQ27: the land surface consumed RAINBL; its convective parts go too."""
+        if self.cu_frzfrac is not None:
+            self.cu_pending_conv[...] = 0.0
+            self.cu_pending_frozen[...] = 0.0
 
     def _run_noah_seaice(self, cfg: RunConfig | None, frpcpn: bool, *,
                          xice_threshold: float) -> None:
@@ -5969,6 +6035,7 @@ class PhysicsDriver:
             # microphysics contract, then consumed exactly once by the next
             # due surface call.  Externally supplied rainbl remains additive.
             f["rainbl"] += self._pending_rainbl
+        self._blend_convective_snow_ratio(use_scheme_sr)
         from woof.core.noah_fractional_seaice import active, before_lsm, after_lsm
         if active(cfg): before_lsm(f, itimestep)
         if cfg.sf_surf_irr_scheme in (1, 2):
@@ -6019,6 +6086,7 @@ class PhysicsDriver:
         else:
             f["rainbl"][...] = 0.0
             self._pending_rainbl[...] = 0.0
+        self._clear_convective_snow_ratio()
 
     def _run_ruc(self, atmosphere: Mapping[str, cp.ndarray],
                  cfg: RunConfig, itimestep: int) -> None:

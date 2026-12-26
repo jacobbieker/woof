@@ -745,6 +745,11 @@ void mskf_column(
         float* uer_kf, float* der_kf, float* raincv, float* pratec,
         float* nca, float* cutop, float* cubot, float* ainc_frac,
         float* timec_kf, int* cu_act, int* status,
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+        /* RunConfig.kf_convective_snow_ratio (correct-mode FQ27): the
+         * column's frozen share of its convective precipitation. */
+        float* __restrict__ frzfrac_out,
+#endif
         const float* __restrict__ ttab,
         const float* __restrict__ qstab,
         const float* __restrict__ the0k,
@@ -836,6 +841,10 @@ void mskf_column(
     out.cutop[col] = (float)KTS;
     out.cubot[col] = (float)(KTE + 1);
     out.pratec[col] = 0.0f;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    float FRZFRAC = 0.0f;
+    frzfrac_out[col] = 0.0f;
+#endif
 
     /* workspace */
     float* fb = wsf + ms_lane_offset(MSKF_FSLOTS, ext);
@@ -1844,6 +1853,20 @@ TRPPT = ((TRPPT+PPTLIQ(KQ))+PPTICE(KQ));
         for (NK = 1; NK <= LTOP; ++NK) {
             if (T0(NK) > T00) ML = NK;
         }
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+        /* RunConfig.kf_convective_snow_ratio (correct-mode FQ27): KF's
+         * frozen precipitation reaches the ground frozen in its own heat
+         * budget unless the downdraft melts it (LC < ML, module_cu_kfeta.F:
+         * 1705-1724), yet PRATEC carries it as liquid (:2504-2505).  The
+         * frozen share is 0 where KF melts it, else PPTMLT/TRPPT over
+         * KLCL..LTOP, formed here where TRPPT is final. */
+        {
+            float PPTMLT_SR = 0.0f;
+            for (int nk = KLCL; nk <= LTOP; ++nk) PPTMLT_SR = PPTMLT_SR + PPTICE(nk);
+            FRZFRAC = (LC < ML || !(TRPPT > 0.0f)) ? 0.0f
+                      : fminf(fmaxf(PPTMLT_SR / TRPPT, 0.0f), 1.0f);
+        }
+#endif
         for (NK = 1; NK <= K; ++NK) {
             if (NK >= LC) {
                 if (NK == LC) {
@@ -2525,6 +2548,9 @@ THETEU(NK) = (A1KAY+THETEU(NK));
         if (cfg.kf_edrates == 1) out.timec_kf[col] = TIMEC;
         float PRATEC = PPTFLX * (1.0f - FBFRC) / DXSQ;
         out.pratec[col] = PRATEC;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+        frzfrac_out[col] = FRZFRAC;
+#endif
         out.raincv[col] = DT * PRATEC;
         if (TADVEC < TIMEC) NIC = ms_nint(TADVEC / DT);
         out.nca[col] = (float)NIC * DT;

@@ -548,6 +548,11 @@ void kf_column(
         float* __restrict__ cldfra_sh,
         float* __restrict__ qc_kf,
         float* __restrict__ qi_kf,
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+        /* RunConfig.kf_convective_snow_ratio (correct-mode FQ27): the
+         * column's frozen share of its convective precipitation. */
+        float* __restrict__ frzfrac_out,
+#endif
         float* __restrict__ ws,          // (blocks, KFWS_SLOTS, nz, LANES)
         float plutop, float rdpr, float rdthk,
 #ifdef CUMULUS_CELL_DX
@@ -710,6 +715,9 @@ void kf_column(
     /* KF_eta_PARA's outputs before any RETURN: DTDT.. = 0, RAINCV/PRATEC
      * = 0, CUTOP = KTS, CUBOT = KTE+1, NCA untouched (0 here). */
     float raincv = 0.0f, pratec = 0.0f, nca = 0.0f;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    float frzfrac = 0.0f;
+#endif
     float cutop = 1.0f, cubot = (float)(kx + 1);
     int ishall = 0;
     float abe = 0.0f, abeg = 0.0f, timec_kf = 0.0f;
@@ -1152,6 +1160,24 @@ void kf_column(
     }
     for (int nk = 1; nk <= ltop; ++nk)
         if (t0(nk) > t00) ml = nk;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    /* RunConfig.kf_convective_snow_ratio (correct-mode FQ27).  KF makes
+     * frozen precipitation PPTICE in its updraft (module_cu_kfeta.F:
+     * 1313-1316) and books its melting in the downdraft only where cloud
+     * base is below the melting level, LC < ML (:1705-1724); otherwise the
+     * ice reaches the ground frozen in KF's own heat budget, yet PRATEC and
+     * RAINCV carry it as liquid (:2504-2505) and the land surface takes
+     * its snow ratio from the microphysics alone (module_sf_noahdrv.F:
+     * 858-866).  The frozen share is 0 where KF melts it, else
+     * PPTMLT/TRPPT over KLCL..LTOP (TRPPT is final here; the downdraft's
+     * own PPTMLT exists only on the deep path). */
+    {
+        float pptmlt_sr = 0.0f;
+        for (int nk = klcl; nk <= ltop; ++nk) pptmlt_sr = pptmlt_sr + pptice(nk);
+        frzfrac = (lc < ml || !(trppt > 0.0f)) ? 0.0f
+                  : fminf(fmaxf(pptmlt_sr / trppt, 0.0f), 1.0f);
+    }
+#endif
     for (int nk = 1; nk <= k; ++nk) {
         if (nk >= lc) {
             if (nk == lc) {
@@ -1840,6 +1866,9 @@ void kf_column(
     cape_before[column] = convected ? abe : 0.0f;
     cape_after[column] = convected ? abeg : 0.0f;
     timec_out[column] = convected ? timec_kf : 0.0f;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    frzfrac_out[column] = convected ? frzfrac : 0.0f;
+#endif
 #undef KF_CLD
 }
 

@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29 and FQ31
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26-FQ29 and FQ31
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -199,6 +199,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "Thompson's snow and graupel collecting cloud water at or above 0 C send it to rain (WRF's dt > 120 s "
         "branch at every dt) instead of frozen mass that melts with Lf cooling it never released",
         active=lambda get: int(get("mp_physics")) in (8, 28, 38)),
+    QuirkCorrection(
+        "kf_convective_snow_ratio", "wrf", False, True, "cu_physics = 1, 10 or 11 with sf_surface_physics = 2",
+        "Kain-Fritsch's frozen convective precipitation reaches Noah as snow: Noah's snow ratio is the frozen share "
+        "of RAINBL, KF's own share (0 where its downdraft melts it) weighted by its rain",
+        active=lambda get: int(get("cu_physics") or 0) in (1, 10, 11) and int(get("sf_surface_physics") or 0) == 2),
     QuirkCorrection(
         "noahmp_dvic_defined_start", "wrf", False, True, "sf_surface_physics = 4 with opt_run = 8",
         "Noah-MP's dynamic VIC runoff starts the depth its first saturation-excess call reads at MIN(I_MAX - I_0, "

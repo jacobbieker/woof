@@ -345,6 +345,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # Thompson's warm rime to rain (FQ26), on the same terms as FQ5: a
     # [shared] value reaches the mp_physics = 8, 28, 38 domains only.
     "thompson_warm_rime_to_rain",
+    # KF's convective snow ratio for Noah (FQ27), on the same terms as FQ11:
+    # a [shared] value reaches the cu_physics = 1, 10, 11 domains only.
+    "kf_convective_snow_ratio",
     # The Noah land-ice rain runoff (FQ8), on the same terms as FQ4: a
     # [shared] value reaches the sf_surface_physics = 2 domains only.
     "noah_land_ice_rain_runoff",
@@ -5357,6 +5360,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("cu_physics", RunConfig.cu_physics) not in KF_CAPPED_DOWNDRAFT_CU
                 and "kf_capped_downdraft_rain_floor" not in dom):
             kw["kf_capped_downdraft_rain_floor"] = False
+        if (tree_runs_kf_capped
+                and kw.get("cu_physics", RunConfig.cu_physics) not in KF_CAPPED_DOWNDRAFT_CU
+                and "kf_convective_snow_ratio" not in dom):
+            kw["kf_convective_snow_ratio"] = False
         if (tree_runs_diff_metrics
                 and kw.get("diff_opt", RunConfig.diff_opt) not in (1, 2)
                 and "diff_metrics_seam_slope" not in dom):
@@ -6794,6 +6801,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("nest_keeps_parent_ice", False),
                           ("bioemi_ket_added_once", False),
                           ("thompson_warm_rime_to_rain", False),
+                          ("kf_convective_snow_ratio", False),
                           ("noahmp_dvic_defined_start", False),
                           ("noahmp_dvic_capacity_base_floor", False),
                           ("noahmp_dvic_i0_moisture_floor", False),

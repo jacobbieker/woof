@@ -391,6 +391,24 @@ KF_MODULE_KEY = "woof.core.kernels:kf"
 CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES = (("KF_CAPPED_DOWNDRAFT_RAIN_FLOOR", 1),)
 
 
+#: RunConfig.kf_convective_snow_ratio (finding FQ27): kf.cu, mskf.cu and
+#: kfcup.cu carry #ifdef blocks that write each convecting column's frozen
+#: share of its precipitation (0 where KF melts it in the downdraft, LC < ML,
+#: else PPTMLT/TRPPT), through one extra output the launchers pass only then.
+#: The physics driver holds it with PRATEC and blends it into the snow ratio
+#: the land surface reads.  Without the define each unit is unchanged.
+CONVECTIVE_SNOW_RATIO_DEFINES = (("KF_CONVECTIVE_SNOW_RATIO", 1),)
+
+
+def convective_snow_ratio_due(cfg) -> bool:
+    """Whether RunConfig.kf_convective_snow_ratio (finding FQ27) reaches
+    ``cfg``'s cumulus: on (correct mode's default), the selected scheme is
+    KF-eta, KF-CuP or MSKF (cu_physics = 1, 10, 11) and the land surface
+    reads a snow ratio (woof.correct_mode.KEY_READ_WHEN)."""
+    from woof.quirk_corrections import run_reads
+    return run_reads(cfg, "kf_convective_snow_ratio")
+
+
 def capped_downdraft_rain_floor_due(cfg) -> bool:
     """Whether RunConfig.kf_capped_downdraft_rain_floor (finding FQ11)
     reaches ``cfg``'s cumulus: on (correct mode's default) and read by the
@@ -400,11 +418,13 @@ def capped_downdraft_rain_floor_due(cfg) -> bool:
 
 
 @lru_cache(maxsize=None)
-def _kf_module(device, trigger=1, rain_floor=False, kmax=None, cell_dx=False):
+def _kf_module(device, trigger=1, rain_floor=False, kmax=None, cell_dx=False,
+               snow_ratio=False):
     """kernels/kf.cu for one device, compiled unflushed and uncontracted.
     ``rain_floor``: RunConfig.kf_capped_downdraft_rain_floor (FQ11), the
     unit compiled with its define.  ``cell_dx``: RunConfig.cumulus_cell_dx,
-    the column kernel reading one spacing per column."""
+    the column kernel reading one spacing per column.  ``snow_ratio``:
+    RunConfig.kf_convective_snow_ratio (FQ27), its define."""
     import cupy as cp
     from woof import nvrtc_ptx_cache as compiler
     from woof.certify.kernel_manifest import record_module
@@ -420,6 +440,11 @@ def _kf_module(device, trigger=1, rain_floor=False, kmax=None, cell_dx=False):
                          in CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES) + source
         key += "[" + ",".join(f"{name}={value}" for name, value
                               in CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES) + "]"
+    if snow_ratio:
+        source = "".join(f"#define {name} {value}\n" for name, value
+                         in CONVECTIVE_SNOW_RATIO_DEFINES) + source
+        key += "[" + ",".join(f"{name}={value}" for name, value
+                              in CONVECTIVE_SNOW_RATIO_DEFINES) + "]"
     if cell_dx:
         from woof.core.cumulus_cell_dx import CELL_DX_DEFINES
         for name, value in CELL_DX_DEFINES:
@@ -443,13 +468,16 @@ def _kf_module(device, trigger=1, rain_floor=False, kmax=None, cell_dx=False):
 
 
 def _kf_function(name: str, trigger=1, rain_floor=False, nz=None,
-                 cell_dx=False):
+                 cell_dx=False, snow_ratio=False):
     """One entry of kernels/kf.cu on the current device."""
     import cupy as cp
 
     kmax = int(nz) if nz is not None and int(nz) > _KMAX else None
+    # The FQ27 flag is a sixth positional argument only when on, so every
+    # earlier module cache key (and the pre-warm's) is unchanged.
     return _kf_module(cp.cuda.runtime.getDevice(), trigger,
-                      bool(rain_floor), kmax, bool(cell_dx)).get_function(name)
+                      bool(rain_floor), kmax, bool(cell_dx),
+                      *((True,) if snow_ratio else ())).get_function(name)
 
 
 def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
@@ -457,7 +485,7 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
               phase_mode: KFPhaseMode = KFPhaseMode.SEPARATE_ICE_SNOW,
               f_qr: bool = True, cloud_diagnostics: bool = False,
               trigger: int = 1, rqvften=None, tpart=None,
-              rain_floor: bool = False):
+              rain_floor: bool = False, snow_ratio: bool = False):
     """Run WRF KF (``KF_eta_PARA``) for a batch of FP32 device columns.
 
     The inputs are KF_eta_CPS's own: ``temperature`` (T), ``qv``,
@@ -481,6 +509,8 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
     CLDFRA_SH_KF, QC_KF and QI_KF as ``cldfra_dp``/``cldfra_sh``/
     ``qc_kf``/``qi_kf``.  ``rain_floor`` is RunConfig.
     kf_capped_downdraft_rain_floor (FQ11); the default is WRF's arithmetic.
+    ``snow_ratio`` is RunConfig.kf_convective_snow_ratio (FQ27): it also
+    returns ``frzfrac``, each convecting column's frozen share of PRATEC.
     ``dx`` is one number, or a float32 device array with one spacing per
     column (RunConfig.cumulus_cell_dx).
     """
@@ -529,6 +559,8 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
     else:
         dummy = cp.empty((1,), dtype=DTYPE)
         cloud = (dummy, dummy, dummy, dummy)
+    if snow_ratio:
+        out["frzfrac"] = cp.empty((ny, nx), dtype=DTYPE)
     table = load_kf_table()
     device_table = _device_table()
     if type(trigger) is not int or trigger not in (1, 2, 3):
@@ -538,7 +570,8 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
                                        rain_floor=rain_floor)
     ncol = ny * nx
     dx_arg, cell_dx = dx_argument(dx, ncol)
-    kernel = _kf_function("kf_column", trigger, rain_floor, nz, bool(cell_dx))
+    kernel = _kf_function("kf_column", trigger, rain_floor, nz, bool(cell_dx),
+                          snow_ratio=snow_ratio)
     # The column arrays live in a global workspace sized to the threads in
     # flight; columns go in tiles of `tile`, each launched with the same
     # one-thread-one-column mapping shifted by `col0`.
@@ -556,7 +589,7 @@ def launch_kf(u, v, temperature, qv, pressure, rho, exner, dz, w0avg, *,
             out["cutop"], out["cubot"], out["shall"],
             out["cape_before"], out["cape_after"], out["timec"],
             out["updraft_mass_flux"], out["downdraft_mass_flux"],
-            *cloud, ws,
+            *cloud, *((out["frzfrac"],) if snow_ratio else ()), ws,
             DTYPE(table.pressure_top), DTYPE(table.pressure_reciprocal),
             DTYPE(table.thetae_reciprocal), dx_arg, DTYPE(dt),
             DTYPE(cudt_minutes), np.int32(phase_mode),
@@ -1018,6 +1051,9 @@ class KainFritsch:
         self._history_state = None
         self._history_time = None
         self._driver_ref = None
+        # RunConfig.kf_convective_snow_ratio (FQ27): the last call's frozen
+        # share of PRATEC per column, or None when the key is off.
+        self.convective_frozen_fraction = None
 
     def bind_driver(self, driver) -> None:
         """The driver's NCA timer, for cu=99's per-column hold test.
@@ -1140,7 +1176,11 @@ class KainFritsch:
             trigger=cfg.kfeta_trigger, rqvften=getattr(state, "rqvften", None),
             f_qr=kf_has_rain_for_microphysics(cfg.mp_physics),
             cloud_diagnostics=cfg.cu_rad_feedback,
-            rain_floor=capped_downdraft_rain_floor_due(cfg))
+            rain_floor=capped_downdraft_rain_floor_due(cfg),
+            snow_ratio=convective_snow_ratio_due(cfg))
+        # RunConfig.kf_convective_snow_ratio (FQ27): the frozen share of this
+        # call's PRATEC, held by the driver where the column is eligible.
+        self.convective_frozen_fraction = result.get("frzfrac")
         from woof.core.physics import _NativeKFCumulusResult
 
         # PRATEC = PPTFLX*(1-FBFRC)/DXSQ in mm s-1 and NCA come straight
@@ -1257,10 +1297,13 @@ def kfcup_workspace_floats(nz: int, columns: int, numbins: int) -> int:
 
 def launch_kfcup_columns(buffers, *, dt, dx, ntst, numbins, thbinsize, rbinsize,
                          mindeepfreq, minshallowfreq, flags, workspace=None, status=None,
-                         rain_floor=False):
+                         rain_floor=False, frzfrac=None):
     """Run the complete CuP column on device, retaining all output words.
     ``rain_floor`` is RunConfig.kf_capped_downdraft_rain_floor (FQ11); the
-    default is WRF's arithmetic.  ``dx`` is one number or a float32 device
+    default is WRF's arithmetic.  ``frzfrac`` (RunConfig.
+    kf_convective_snow_ratio, FQ27): a (ncol,) float32 array held with
+    RAINCV; a column the call recomputes writes its frozen share, a held
+    one keeps its value.  None compiles the unit without the define.  ``dx`` is one number or a float32 device
     array, one per column."""
     import cupy as cp
     from woof.core.cumulus_cell_dx import dx_argument, is_column
@@ -1293,6 +1336,11 @@ def launch_kfcup_columns(buffers, *, dt, dx, ntst, numbins, thbinsize, rbinsize,
     dx_arg,defines=dx_argument(dx,ncol)
     if rain_floor:
         defines=CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES+defines
+    if frzfrac is not None:
+        if (not isinstance(frzfrac,cp.ndarray) or frzfrac.dtype!=np.float32
+                or frzfrac.size!=ncol or not frzfrac.flags.c_contiguous):
+            raise ValueError('KF-CuP frzfrac must be contiguous float32 with one word per column')
+        defines=defines+CONVECTIVE_SNOW_RATIO_DEFINES
     if defines:
         from woof.core.kernels import get_kernel_int_defines
         kernel=get_kernel_int_defines('kfcup','kfcup_column',defines)
@@ -1313,7 +1361,8 @@ def launch_kfcup_columns(buffers, *, dt, dx, ntst, numbins, thbinsize, rbinsize,
     args+=_device_table()+(DTYPE(table.pressure_top),DTYPE(table.pressure_reciprocal),
         DTYPE(table.thetae_reciprocal),DTYPE(dt),dx_arg,np.int32(ntst),
         np.int32(numbins),DTYPE(thbinsize),DTYPE(rbinsize),DTYPE(mindeepfreq),
-        DTYPE(minshallowfreq),np.int32(flags),ws,status,np.int32(nz),np.int32(ncol))
+        DTYPE(minshallowfreq),np.int32(flags),
+        *((frzfrac,) if frzfrac is not None else ()),ws,status,np.int32(nz),np.int32(ncol))
     for col0 in range(0,ncol,tile):
         kernel(((min(tile,ncol-col0)+31)//32,),(32,),args+(np.int32(col0),))
     from woof.core import health_ledger
@@ -1412,6 +1461,19 @@ class KFCumulusPotential(KainFritsch):
                 self.cup_levels[i]=self._driver.cu_rates[key]
         if 'cldfra_cup' in fields:
             self.cup_levels[KFCUP_LEVEL_OUTPUTS.index('cldfra_cup')]=fields['cldfra_cup']
+        # RunConfig.kf_convective_snow_ratio (FQ27): the driver's held frozen
+        # share, written in place where a column is recomputed (the kernel's
+        # own NCA hold keeps the others), as RAINCV is.
+        frzfrac=None
+        if convective_snow_ratio_due(cfg):
+            held_frz=getattr(self._driver,'cu_frzfrac',None)
+            if held_frz is None:
+                # A direct caller with no driver: the producer holds its own.
+                if getattr(self,'_own_frzfrac',None) is None or self._own_frzfrac.shape!=(ny,nx):
+                    self._own_frzfrac=cp.zeros((ny,nx),dtype=DTYPE)
+                held_frz=self._own_frzfrac
+            frzfrac=held_frz.reshape(-1)
+        self.convective_frozen_fraction=None if frzfrac is None else frzfrac.reshape(ny,nx)
         bins=getattr(cfg,'numbins',1)
         tile=min(ny*nx,32*int(cp.cuda.Device().attributes['MultiProcessorCount']))
         needed=kfcup_workspace_floats(nz,tile,bins)
@@ -1428,7 +1490,8 @@ class KFCumulusPotential(KainFritsch):
         launch_kfcup_columns(b,dt=dt,dx=scheme_dx(cfg,self._driver,(ny,nx)),
             ntst=max(int(np.floor(cfg.cudt_minutes*60/dt+0.5)),1),
             flags=flags,workspace=self._ws,status=self._cup_status,
-            rain_floor=capped_downdraft_rain_floor_due(cfg),**{k:getattr(cfg,k,v) for k,v in KFCUP_PARAMETER_DEFAULTS.items() if k!='shallowcu_forced_ra'})
+            rain_floor=capped_downdraft_rain_floor_due(cfg),
+            frzfrac=frzfrac,**{k:getattr(cfg,k,v) for k,v in KFCUP_PARAMETER_DEFAULTS.items() if k!='shallowcu_forced_ra'})
         from woof.core.physics import _NativeKFCumulusResult
         outputs={key:self.cup_levels[i].reshape(nz,ny,nx) for i,key in enumerate(KFCUP_LEVEL_OUTPUTS)}
         # Publish only to held driver fields. Radiation never receives a
