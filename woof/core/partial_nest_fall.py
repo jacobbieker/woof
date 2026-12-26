@@ -84,9 +84,8 @@ INLINE = (2, 3, 4, 6, 7, 13, 14, 16, 24, 26, 97)
 NOT_BY_DEFAULT = (3, 4, 9, 13, 14, 18)
 #: Measured and taken, and refused all the same, with the reason.
 UNSTABLE = {
-    9: ("Milbrandt-Yau's hail and graupel can grow without limit at the band's top, where the "
-        "updraft lifts back what fell in: a two-way test supercell stopped after 18 minutes with "
-        "1.2 kg of hail per kg of air"),
+    9: ("Milbrandt-Yau's hail and graupel can grow without limit at the band's top: a two-way "
+        "test supercell stopped after 18 minutes with 1.2 kg of hail per kg of air"),
 }
 #: The parent-state attribute that holds that kernel's arrays.
 INLINE_ATTR = "_mp_fall_inline"
