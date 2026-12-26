@@ -5400,6 +5400,26 @@
     "sha256": "bb7da58d5cb6c8e67357e3a0308c387224fc232c8fe00b9c0633d6f5180c9740"
    },
    {
+    "file": "woof/core/kernels/tempo305/tempo_cloud_ml.cuh",
+    "sha256": "8edd4c878ee3d530621c055e00f8fd3abd11faf5b38439cb75feb1b6544215f9"
+   },
+   {
+    "file": "woof/core/kernels/tempo305/tempo_column.cuh",
+    "sha256": "401a00c1cf5adb8c2544fe225a02bd57283c7aa144071cb03262032b953351bd"
+   },
+   {
+    "file": "woof/core/kernels/tempo305/tempo_common.cuh",
+    "sha256": "31c1dbb05593cb162b321c6b3ba536bf0315c3046f2f11aa114dd91bf2f99bcc"
+   },
+   {
+    "file": "woof/core/kernels/tempo305/tempo_diags.cuh",
+    "sha256": "e04ac90b3af6083b6f5d3f92fc9094faeca141a6aaf0e8874b9f509beff08d62"
+   },
+   {
+    "file": "woof/core/kernels/tempo305/tempo_processes.cuh",
+    "sha256": "41ee1a0221ec11d3697a116decbbe648d0bb380f27357eb4e279afdb86a128f7"
+   },
+   {
     "file": "woof/core/kernels/tempo325/tempo_cloud_ml.cuh",
     "sha256": "c75d39049836b1709d178d149b5ff6d60de6f51d9e41f0b1635401598573656a"
    },
@@ -6475,7 +6495,7 @@
    },
    {
     "file": "woof/core/noahmp_column_slab.py",
-    "sha256": "fab46a5f28bf1c64cd9461b5e69c1fe32e00f65afbe360330ae9ee729b77f976"
+    "sha256": "6505d47421089cf2a43ad3b29847164435540a3be40199d3f16848df54602cf0"
    },
    {
     "file": "woof/core/noahmp_energy_gpu.py",
@@ -6495,11 +6515,11 @@
    },
    {
     "file": "woof/core/noahmp_kernel_sources.py",
-    "sha256": "1bfe7af796901da970bd4cd8778b144902da0c24dac8425f4e8d8dcddd5c253b"
+    "sha256": "3c8034484223be5fb543ddcd5fd915e9645fbc0919bc9eb09ccdf320a7a40757"
    },
    {
     "file": "woof/core/noahmp_runtime.py",
-    "sha256": "9bf2af2c474e7ecbdc95ced4845fc0dd990e8e6436726c378581b4486318b454"
+    "sha256": "bd8ac2b4d96277e0fe51d140c9336e1808caf7e9c31e8c0ecf7be103e7abbe96"
    },
    {
     "file": "woof/core/noahmp_slab_libm.py",
@@ -6543,7 +6563,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "e60637794994d0403665d01c0fa85569e3f0a928fb7c9a650d17f4d56bfad410"
+    "sha256": "defde4f0e1e5c1a1cc51c8b7e823380e0ed532d987739b0d13936b065cbcf0d1"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -6643,7 +6663,7 @@
    },
    {
     "file": "woof/core/sfire_coupler.py",
-    "sha256": "2427c2190ab9d4bf4b6863903601923455828729964099b1e57ae0d522aa0a4c"
+    "sha256": "9d006e9f10a90118f979e3c1fb450ca470a5a820cf37aabed8bd126d30d746a1"
    },
    {
     "file": "woof/core/sfire_ideal.py",
@@ -6703,7 +6723,7 @@
    },
    {
     "file": "woof/core/tempo_runtime.py",
-    "sha256": "a771f238eb233f5bc06424b9dd06557a6971b558153b7c0f65d8f515aa174e1a"
+    "sha256": "71ee7af4ca0449b28d169ee6e20e02f715524b700e43f660ce11fca38498e0e8"
    },
    {
     "file": "woof/core/tendency_coupling.py",

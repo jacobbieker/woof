@@ -182,6 +182,10 @@ class FireRunFields:
     #: Canopy base height (m) for fire_crown = 1 when no CANOPY_BASE_HEIGHT plane is admitted.
     fire_crown_cbh: float = 0.0
     fire_smoke: bool = False
+    #: Fire-nest sizing check before the first fire step (woof.sfire_nest_sizing): "warn", "refuse" or "off".
+    fire_nest_check: str = "warn"
+    #: Wind bound (m/s) for that check; 0 reads the starting atmosphere's fastest lowest-level wind.
+    fire_nest_check_wind: float = 0.0
 
 
 FIRE_CONFIG_FIELDS = tuple(field.name for field in fields(FireRunFields))
@@ -226,6 +230,12 @@ def validate_fire_config(cfg):
         raise ValueError("fire_crown must be 0 (off, as WRF), 1 (Van Wagner 1977 crown initiation) or 2 (hfgl heat-flux threshold)")
     if not math.isfinite(cfg.fire_crown_cbh) or cfg.fire_crown_cbh < 0:
         raise ValueError("fire_crown_cbh must be a finite, nonnegative canopy base height in metres")
+    from woof.sfire_nest_sizing import FIRE_NEST_CHECK_MODES
+    if cfg.fire_nest_check not in FIRE_NEST_CHECK_MODES:
+        raise ValueError(f"fire_nest_check must be one of {', '.join(FIRE_NEST_CHECK_MODES)}")
+    if (isinstance(cfg.fire_nest_check_wind, bool) or not math.isfinite(cfg.fire_nest_check_wind)
+            or cfg.fire_nest_check_wind < 0):
+        raise ValueError("fire_nest_check_wind must be a finite, nonnegative wind speed in m/s (0 reads the starting wind)")
     if cfg.ifire == 2 and not cfg.moist:
         raise ValueError("SFIRE moisture flux needs moist=True so water enters a prognostic vapor field")
 
