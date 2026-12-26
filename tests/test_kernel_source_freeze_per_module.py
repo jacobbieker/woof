@@ -611,7 +611,7 @@ BASELINE_PINNED: dict[str, str] = {
         # Both changes are in: the digest is the merged text's.
         # FQ40: the closed fallout takes enough substeps for the speed of the hail (tests/test_milbrandt2.py);
         # the text without MY2_CLOSED_FALL is the old one.
-        "46b643a20d3f3a112bcfe6d4e6db11038f747440b234eea75a7702afc95b5717",
+        "e23ca48ab533ae6c720a4dadf80ca93d826f17d7e13b79866724336e9ec4303b",
     # 6933d5762 fix(physics): Milbrandt-Yau joins the radar operator -- the pure
     # Z block of mp_milbrandt2mom_main's final diagnostics
     # (module_mp_milbrandt2mom.F:3400-3466), lifted out of the byte-frozen

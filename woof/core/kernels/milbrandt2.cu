@@ -2206,6 +2206,11 @@ __device__ void my2_sedi_1D(
                                      * (1.0f + bfx + t2));
                 }
                 VVN[k] = VVQ[k] * ratio_Vn2Vq;
+#ifdef MY2_CLOSED_FALL
+                // Later passes find larger particles than the count above allowed for: a layer gives at most what it holds.
+                VVQ[k] = fmaxf(VVQ[k], -DZ[o] / dtx);
+                VVN[k] = fmaxf(VVN[k], -DZ[o] / dtx);
+#endif
             } else {
                 VVQ[k] = 0.0f;
                 VVN[k] = 0.0f;
