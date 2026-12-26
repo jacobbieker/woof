@@ -3294,6 +3294,19 @@ class RunConfig:
     # physics.mode = 'exact'.
     noahmp_dvic_i0_moisture_floor: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  Thompson's snow and graupel
+    # collect cloud water at every temperature (module_mp_thompson.F:
+    # 2403-2439); at or above 0 C the collected water stays liquid, yet WRF
+    # books it as snow and graupel with no freezing heat (the warm branch of
+    # the temperature tendency, :3176-3180, has no riming term) and then
+    # melts it with Lf cooling the column never got back.  WRF's own
+    # adaptive-step branch (:2836-2844, dt > 120 s) moves that water to rain
+    # instead.  True takes that branch at every dt (and the hail-aware
+    # scheme's rime volume goes with the mass); False is WRF's arithmetic
+    # word for word.  Read where mp_physics = 8, 28 or 38.  Correct-mode
+    # finding FQ26: on by default, off in physics.mode = 'exact'.
+    thompson_warm_rime_to_rain: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
     #: Appended (keyword-only).  TEMPO's aerosol-aware and hail-aware switches (WRF v4.8's
     #: tempo_aerosolaware / tempo_hailaware).  On is woof's TEMPO as it has
     #: always run; the WRF namelist door writes WRF's values (both 0 unless the
@@ -3616,7 +3629,8 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "kf_capped_downdraft_rain_floor, "
     "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice, "
     "bioemi_ket_added_once, noahmp_dvic_defined_start, "
-    "noahmp_dvic_capacity_base_floor, noahmp_dvic_i0_moisture_floor); otherwise "
+    "noahmp_dvic_capacity_base_floor, noahmp_dvic_i0_moisture_floor, "
+    "thompson_warm_rime_to_rain); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -11247,6 +11261,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("nest_keeps_parent_ice must be true or false")
     if type(cfg.bioemi_ket_added_once) is not bool:
         raise ConfigurationRefused("bioemi_ket_added_once must be true or false")
+    if type(cfg.thompson_warm_rime_to_rain) is not bool:
+        raise ConfigurationRefused("thompson_warm_rime_to_rain must be true or false")
     if type(cfg.noahmp_dvic_defined_start) is not bool:
         raise ConfigurationRefused("noahmp_dvic_defined_start must be true or false")
     if type(cfg.noahmp_dvic_capacity_base_floor) is not bool:
@@ -11261,7 +11277,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28, FQ29 and FQ31)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29 and FQ31)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

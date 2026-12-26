@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- New correction `thompson_warm_rime_to_rain` (correct-mode FQ26, default on; off in exact mode). At or above 0 C
+  Thompson's snow and graupel collect cloud water that stays liquid, but WRF books it as snow and graupel with no
+  freezing heat and then melts it, cooling the melting layer by Lf times the collected mass. WRF's own branch for
+  `dt > 120 s` sends that water to rain; correct mode now does so at every `dt` (`mp_physics = 8`, `28`, `38`; the
+  hail-aware scheme's rime volume goes with the mass). Default results change for Thompson runs with `dt <= 120 s`
+  where snow or graupel meet cloud water above 0 C. Exact mode stays WRF's, word for word.
 - WRF-Chem GOCART sulfur: opt-in source `wrf-gocart-bg` reads WRF-Chem's own background oxidant file for
   `backg_oh`, `backg_h2o2` and `backg_no3` on the regional route, in place of `cams-oxidants`. The file is either
   prep_chem_sources' `-gocartBG.bin`, carried onto the run's levels as `chem/convert_emiss.F` does (word for word
