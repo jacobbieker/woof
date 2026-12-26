@@ -9368,6 +9368,15 @@ def validate_chem_config(cfg) -> None:
             "the sulfur rows (chem.sulfur) need an oxidant source (OH, H2O2, "
             "NO3) in chem_sources, and none is enabled: SO2 would never "
             "oxidize and sulfate would be emission-only.")
+    oxidant_sources = [name for name in sources
+                       if catalog_sources[name].kind == "oxidant"]
+    if table.rows_for("chem.sulfur") and len(oxidant_sources) > 1:
+        raise ConfigurationRefused(
+            f"chem_sources enables {len(oxidant_sources)} oxidant sources "
+            f"{oxidant_sources}; the background OH, H2O2 and NO3 come from "
+            "one: name cams-oxidants (the CAMS start-day mean) or "
+            "wrf-gocart-bg (WRF-Chem's own wrfchemi_gocart_bg month), not "
+            "both.")
     if cfg.aer_ra_feedback != 0 and not (table.rows_for("optics.gocart")
                                           or table.rows_for("aerosol.sorgam")):
         raise ConfigurationRefused(
@@ -9533,11 +9542,15 @@ def validate_chem_config(cfg) -> None:
     # and the root's sealed forcing carries them as WRF-Chem's
     # have_bcs_chem rows.  Any other boundary source has no frame fill in
     # this build, so its rows would take their default inflow instead.
+    # WRF-Chem's own GOCART background file (wrf-gocart-bg) is the one
+    # user-file source with a start-frame fill (woof.chem_gocart_bg).
     boundary_sources = sorted({ref["source"] for row in table.rows
                                for ref in row.boundary
                                if ref["source"] in sources
                                and catalog_sources[ref["source"]].acquisition
-                               is None})
+                               is None
+                               and catalog_sources[ref["source"]].format
+                               != "wrf_gocart_bg"})
     if boundary_sources:
         raise ConfigurationRefused(
             f"chem_sources enables boundary source(s) {boundary_sources} for "

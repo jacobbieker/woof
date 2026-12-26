@@ -3631,6 +3631,19 @@ cams-oxidants --area S,W,N,E --start DAY_00Z --end DAY_21Z`. WRF reads
 GEOS-Chem monthly means from `wrfchemi_gocart_bg` instead. A run whose
 `chem_sources` lacks the oxidant source is refused by name. Both sets
 refused every run before; no other set changes.
+WRF-Chem's own oxidant file is an opt-in alternative on the regional route
+(`chem_sources = "wrf-gocart-bg"` in place of `cams-oxidants`; naming both
+is refused). Put exactly one file in `<chem source cache>/wrf-gocart-bg/`
+(`$WOOF_CHEM_SOURCE_CACHE` or `~/.woof/chem-sources`): prep_chem_sources'
+`<prefix>-gocartBG.bin` (or its `wrf_gocart_backg` link), or the
+`wrfchemi_gocart_bg_d01` that convert_emiss.exe writes from it. WOOF carries
+the first onto the run's levels as `chem/convert_emiss.F` does (linear in
+log10 pressure against its idealised base-state pressure), word for word
+with WRF v4.8.1 (`tools/chem_wrf481_oracle/gocart_bg`). It copies the second
+when its shape is the run's. As in WRF, the month is the one prep_chem_sources
+wrote, and it is held for the whole run with no time interpolation. The
+file's data carry no stated licence, so WOOF neither ships nor fetches them.
+The hex mesh refuses this source by name: the file is on a WRF grid.
 AFWA turbulence (`afwa_turb_opt`, opt-in) ports WRF 4.8.1
 `turbulence_diagnostics`. It writes the Knapp-Ellrod index on the seven AGL
 layers and the low-level turbulence index and probabilities, word for word with
