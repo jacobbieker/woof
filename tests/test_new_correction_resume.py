@@ -26,7 +26,9 @@ def _header(monkeypatch, experiment, door):
     from woof.prepared_domain_tree_forecast import sealed_extension_identity_components
     identity = restart_identity_payload(experiment)
     configs = {int(d["grid_id"]): d["run"] for d in identity["domains"]}
-    if door == "tree":                            # a nested `woof run`: no components, one file per domain
+    if door == "unborn":                          # the same, before its nest is born
+        del configs[2]
+    if door in ("tree", "unborn"):                # a nested `woof run`: no components, one file per domain
         monkeypatch.setattr(restart, "tree_restart_members", lambda path: {gid: gid for gid in configs})
         monkeypatch.setattr(restart, "read_restart_header", lambda path: {
             "config": configs[path if path in configs else 1], "domain_ids": sorted(configs)})
@@ -49,7 +51,7 @@ def test_every_kept_key_is_an_on_by_default_correction():
     assert all(getattr(RunConfig, key) is True for key in RESUME_KEPT_KEYS)
 
 
-@pytest.mark.parametrize("door", ("prepared", "sealed", "single", "tree"))
+@pytest.mark.parametrize("door", ("prepared", "sealed", "single", "tree", "unborn"))
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
 def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatch, key, door):
     from woof import explain
