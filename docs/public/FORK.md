@@ -1556,8 +1556,33 @@ where the port says so:
   path, checks its sources byte for byte against a WRF 4.8.1 tree. WRF
   itself compiles TEMPO in single precision, so a wrf.exe run is not word-exact
   against this binary64 column. `tempo_precision = "mixed"` is refused with v3.0.5.
-  This is the TEMPO generation the WRF door's `mp_physics = 88` will map to;
-  that mapping, with `tempo_aerosolaware` and `tempo_hailaware`, is a later change;
+  The WRF namelist door maps WRF 4.8's `mp_physics = 88` to it: woof's TEMPO
+  (id 900) at `tempo_version = "v3.0.5"`, with WRF's `tempo_aerosolaware` and
+  `tempo_hailaware` (RunConfig keys of the same names; WRF's default is 0 for
+  both, woof's own TEMPO keeps both on) and WRF's driver order (surface
+  emission before the call, `SR` = TEMPO's frozen fraction; any run at
+  `tempo_version = "v3.0.5"` now writes SR and RAINNCV that way). A wrfinput that
+  real.exe wrote for 88 restores through the WRF-input door, without the
+  number and aerosol fields of the packages that are off; its zero
+  `QVGRAUPEL` is accepted and the graupel volume is formed on the first call.
+  With a switch off, the column is TEMPO's documented non-aware column, word for
+  word with TEMPO 881614f's Fortran on the 127 oracle columns
+  (`TEMPO_ORACLE_AWARE=off`). WRF 4.8.1 itself runs those configurations
+  through undefined behaviour: its microphysics driver passes `nc`, `nwfa`,
+  `nifa`, `ng` and `qb` to TEMPO whether or not their packages exist, so the
+  absent ones alias the unused scalar slot 1 and TEMPO treats them as present
+  (prognostic cloud number from that slot), and with the aerosol package off
+  the surface emission reads the 1x1 `qnwfa2d` dummy at every point. Exact
+  mode therefore refuses `mp_physics = 88` with either switch off, by name;
+  correct mode runs it. On a 9 km 101x81x50 case (1 h, `tools/wrf481_tempo88`)
+  the first three steps agree with wrf.exe to rounding (after one step T differs
+  by at most 1.6e-7 of its range), but wrf.exe forms rain from about 0.01 g/kg
+  of cloud within four steps through that slot's near-zero cloud number while
+  the documented column forms none in the hour (wrf.exe 11.9 mm summed RAINNC,
+  0.17 mm at most). Separately, WRF compiles TEMPO in single precision and
+  woof runs it in binary64: on the 127 oracle columns with both switches off
+  the two builds differ in surface rain by 0.2 to 1.4 % and in temperature by
+  up to 0.9 % of a level's value;
 - RRTMG-K (`ra_lw_physics = ra_sw_physics = 14`, only as the pair), held
   bit for bit to compiled WRF 4.7.1 on oracle columns. It reuses the
   legacy RRTMG kernels and ports only K's differences. `aer_opt`,

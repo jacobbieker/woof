@@ -275,7 +275,9 @@ WRF480_ONLY_KEYS: dict[tuple[str, str], dict[str, str]] = {
                    "shinhong_ke_dissipation")},
     **{("physics", key): {
         "owner": "the TEMPO port",
-        "note": "WRF 4.8.0 TEMPO flag; read only with mp_physics = 88"}
+        "note": "WRF 4.8.0 TEMPO flag; read only with mp_physics = 88 "
+                "(woof's TEMPO at tempo_v3.0.5, RunConfig tempo_aerosolaware / "
+                "tempo_hailaware)"}
        for key in ("tempo_aerosolaware", "tempo_hailaware")},
     **{("physics", key): {
         "owner": "the dynamic-lightning port",
@@ -309,7 +311,7 @@ WRF480_ONLY_KEYS: dict[tuple[str, str], dict[str, str]] = {
 #: would have accepted a key wrf.exe 4.7.1 itself rejects.
 WRF480_PORTED_OWNERS = ("the MYNN surface-layer port", "the KIM form-drag port",
                         "the KIM gravity-wave drag port", "the Shin-Hong port",
-                        "the dynamic-lightning port")
+                        "the dynamic-lightning port", "the TEMPO port")
 WRF480_PORTED_KEYS: dict[tuple[str, str], dict[str, str]] = {
     key: WRF480_ONLY_KEYS.pop(key) for key in [
         key for key, row in WRF480_ONLY_KEYS.items()

@@ -6836,6 +6836,9 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
         run_document.pop("tempo_hailhyperaware", None)
     if run_document.get("tempo_hailhyperaware", True) is True:
         run_document.pop("tempo_hailhyperaware", None)
+    for _aware in ("tempo_aerosolaware", "tempo_hailaware"):
+        if run_document.get(_aware, True) is True:
+            run_document.pop(_aware, None)
     if run_document.get("tempo_rain_snow_limiter", "auto") == "auto":
         run_document.pop("tempo_rain_snow_limiter", None)
     for _key in ("satmedmf_precision", "gfs_sas_precision", "gfs_photochem_precision"):

@@ -376,6 +376,11 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # Noah-MP dynamic VIC's defined YD start, floored RR2 base and floored
     # I_0 moisture (findings FQ28, FQ29, FQ31), appended.
     from woof import correct_mode as _cm24
+    # WRF v4.8 TEMPO's aerosol- and hail-aware switches (the mp_physics = 88 door), appended on.
+    for name in ("tempo_hailaware", "tempo_aerosolaware"):
+        assert names.pop() == name
+        assert RunConfig.__dataclass_fields__[name].default is True
+        assert RunConfig.__dataclass_fields__[name].kw_only
     # Thompson's warm rime to rain (finding FQ26), appended after them.
     assert names.pop() == "thompson_warm_rime_to_rain"
     assert RunConfig.__dataclass_fields__["thompson_warm_rime_to_rain"].default is _cm24.CORRECT_KEYS_DEFAULT
@@ -1298,6 +1303,9 @@ def _check_frozen_defaults(actual):
     # WDM7's conserving rain fall (FQ21).
     assert actual.pop("wdm7_rain_fall_conserves_water") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     assert actual.pop("aercu_opt") == 0
+    # WRF v4.8 TEMPO's switches (the mp_physics = 88 door), on as woof's TEMPO always ran.
+    assert actual.pop("tempo_aerosolaware") is True
+    assert actual.pop("tempo_hailaware") is True
     # Derived marker (2582c065c99): whether h_sca_adv_order was left unset.
     actual.pop("_legacy_h_sca")
     """Check and remove reviewed additions for both frozen-config doors."""

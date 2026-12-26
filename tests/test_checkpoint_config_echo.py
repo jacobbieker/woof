@@ -728,6 +728,8 @@ DEFAULT_OFF = frozenset({
     # DYNAMIC_VIC's defined YD start, floored RR2 base and floored I_0
     # moisture (FQ28, FQ29, FQ31), absent unless opt_run = 8.
     "noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
+    # WRF v4.8 TEMPO's switches (mp_physics = 88 door), absent while on.
+    "tempo_aerosolaware", "tempo_hailaware",
     "noahmp_dvic_i0_moisture_floor",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",

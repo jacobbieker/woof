@@ -2003,6 +2003,8 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "tempo_decfl": "woof/core/tempo_substep.py, the semi-Lagrangian sub-step Courant limit",
     "tempo_profile": "woof/core/tempo_profile.py, one named TEMPO configuration (gfs_v17)",
     "tempo_hailhyperaware": "woof/core/tempo.py, TEMPO's hail-aware switch",
+    "tempo_aerosolaware": "woof/core/tempo.py, TEMPO's aerosol-aware switch (WRF v4.8)",
+    "tempo_hailaware": "woof/core/tempo.py, TEMPO's hail-aware switch (WRF v4.8)",
     "tempo_rain_snow_limiter": "woof/core/tempo.py, TEMPO's rain/snow limiter",
     # Noah-MP SNICAR light-absorbing particles (woof's deposition inputs):
     "snicar_lap_opt": "woof/core/noahmp_runtime.py, the SNICAR snow albedo",
