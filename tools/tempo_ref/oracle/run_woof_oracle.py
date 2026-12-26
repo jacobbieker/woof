@@ -214,7 +214,7 @@ def run(args):
                     prev = s["ref"][it - 1]
                     for n in UPDATED:
                         f[n][...] = cp.asarray(prev[n].T[:, None, :])
-                if args.version != "v3.0.3":
+                if args.version == "v3.2.5":
                     # v3.2.5 tempo_run: is_first_step = (itimestep == 1); the
                     # Fortran oracle restarts itimestep at 1 for every set.
                     rt.first_call = it == 0
@@ -352,7 +352,7 @@ def parse_args(argv=None):
                                         "running the GPU")
     ap.add_argument("--out", required=True)
     ap.add_argument("--mode", default="both", choices=("free", "replay", "both"))
-    ap.add_argument("--version", default="v3.0.3", choices=("v3.0.3", "v3.2.5"),
+    ap.add_argument("--version", default="v3.0.3", choices=("v3.0.3", "v3.2.5", "v3.0.5"),
                     help="TEMPO generation of the runtime and of the reference files")
     ap.add_argument("--strict", action="store_true",
                     help="refuse to run unless GPUWM_WRF_EXACT=1 is set")

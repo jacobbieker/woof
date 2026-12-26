@@ -1465,6 +1465,26 @@ where the port says so:
   [WIND-POWER-FORECASTING.md](WIND-POWER-FORECASTING.md);
 - coupled fire spread and smoke;
 - Morrison with CESM aerosol (`mp_physics = 40`, `aercu_opt = 0`);
+- TEMPO v3.0.5, the TEMPO that WRF v4.8.1 carries as `phys/TEMPO`
+  (NCAR/TEMPO 881614f, byte-identical to the 4.8.1 tree), as the opt-in
+  `tempo_version = "v3.0.5"` beside `"v3.2.5"` (the default, unchanged)
+  and `"v3.0.3"` (the RRFS v2 pin, unchanged).
+  `woof/core/kernels/tempo305` is the v3.0.3 port with the v3.0.4 and v3.0.5
+  column-physics changes applied and marked at each site: riming fall-speed
+  boost 0.014 (was 0.016), graupel melting ventilation 0.28 (was 0.2), a level
+  at exactly 100 % humidity no longer ends cloud condensation for the rest of
+  the column, explicit sedimentation keeps the call's first fall speeds through
+  its substeps and updates each level by its net flux, and the
+  melting-graupel reflectivity fraction is guarded against zero mass. Its
+  tempo_init state is v3.0.3's word for word. On the 127-column oracle set the two
+  Fortran generations differ in a third of all output words (surface rain
+  +3 to +4 %, graupel -6 to -10 %). `tools/tempo_ref/oracle/build_reference_v305.sh`
+  builds the referee (TEMPO's own gfortran flags, binary64) and, given the
+  path, checks its sources byte for byte against a WRF 4.8.1 tree. WRF
+  itself compiles TEMPO in single precision, so a wrf.exe run is not word-exact
+  against this binary64 column. `tempo_precision = "mixed"` is refused with v3.0.5.
+  This is the TEMPO generation the WRF door's `mp_physics = 88` will map to;
+  that mapping, with `tempo_aerosolaware` and `tempo_hailaware`, is a later change;
 - RRTMG-K (`ra_lw_physics = ra_sw_physics = 14`, only as the pair), held
   bit for bit to compiled WRF 4.7.1 on oracle columns. It reuses the
   legacy RRTMG kernels and ports only K's differences. `aer_opt`,
