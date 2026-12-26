@@ -1143,7 +1143,11 @@ def test_prior_atmosphere_header_can_enable_fire_without_dropping_moisture_or_gr
     from woof.sfire_config import FireRunFields
     from woof.ingest.prepared_cache import (
         SFIRE_PREPARATION_INERT_RUN_FIELDS, compare_prepared_domain_config)
-    assert SFIRE_PREPARATION_INERT_RUN_FIELDS == frozenset(f"run.{field.name}" for field in fields(FireRunFields))
+    from woof.checkpoint_identity import CONFIG_DIAGNOSTIC_FIELDS
+    # Fire fields that are diagnostic (fire_nest_check*) are inert through
+    # INERT_DIAGNOSTIC_IDENTITY_FIELDS instead; the two lists are disjoint.
+    assert SFIRE_PREPARATION_INERT_RUN_FIELDS == frozenset(
+        f"run.{field.name}" for field in fields(FireRunFields) if field.name not in CONFIG_DIAGNOSTIC_FIELDS)
     cached = _live_domain_identity()
     configured = deepcopy(cached)
     for key in SFIRE_PREPARATION_INERT_RUN_FIELDS:

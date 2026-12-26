@@ -49,6 +49,7 @@ specifics here.
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
   - [Chemistry on the hex mesh](#chemistry-on-the-hex-mesh)
   - [Crown fire (opt-in, non-WRF)](#crown-fire-opt-in-non-wrf)
+  - [Fire-nest sizing check before the run](#fire-nest-sizing-check-before-the-run)
   - [SFIRE on the hex mesh: a fire patch (in progress, opt-in)](#sfire-on-the-hex-mesh-a-fire-patch-in-progress-opt-in)
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
@@ -1171,8 +1172,9 @@ dicts).
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
-  `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice` and
-  `bioemi_ket_added_once` (WRF route);
+  `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
+  `bioemi_ket_added_once`, `noahmp_dvic_defined_start` and
+  `noahmp_dvic_capacity_base_floor` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1349,6 +1351,36 @@ dicts).
   and again in its CRIMECH-only block, whose guard RADM2 passes too. The
   option adds it once; off (exact mode) it is WRF's double add, word for
   word (finding FQ23). No other species changes.
+- `noahmp_dvic_defined_start` and `noahmp_dvic_capacity_base_floor`
+  (Noah-MP's dynamic VIC surface runoff, `sf_surface_physics = 4` with
+  `opt_run = 8`, WRF route; findings FQ28 and FQ29). Where the inflow
+  exceeds the point infiltration capacity, WRF's `DYNAMIC_VIC`
+  (`module_sf_noahmplsm.F:8263` and `:8343`, Noah-MP 848f54ad) hands its
+  first saturation-excess call a depth it never set, and that call picks the
+  iteration. The port keeps a NaN there, which always takes the third
+  iteration; the first key starts the depth at `MIN(I_MAX - I_0, DP)`, the
+  value the sibling branch sets before the same call. The third iteration's
+  `RR2` (`:8445`) raises `1 - (DP - R1)/(FMAX*DT)` to `BB + 1`; past the
+  curve's domain the base is negative and the column's surface runoff is
+  NaN. The second key floors the base at 0, the routine's own other branch
+  (`:8447`). They are the Noah-MP v5.0 opt-in package's OB6 and RP11 on the
+  WRF route's v4 port. The corrected text is substituted into the
+  `opt_run = 8` units only (`DVIC_TEXT_CORRECTIONS`,
+  `woof/core/noahmp_kernel_sources.py`); every other option, and exact mode,
+  compiles `noahmp_water_options.cuh` byte for byte. On 600,000 constructed
+  columns (13 soil classes, top layers wilting to saturated, inflow 1e-7 to
+  1e-2 m/s, steps of 10 s to 1 h, `opt_infdv = 1, 2, 3`), the routine gave a
+  NaN runoff in 157,902 of them in exact mode, 12,213 with the first key
+  alone, and none with both. Both keys reproduce gfortran 16.2 running the
+  pinned routine with the same two edits word for word (1.8 million words, 0
+  differ). The NaN column's runoff was NaN in exact mode; with the keys,
+  the columns that reached the unset depth infiltrate 3.6 to 4.6 % more of
+  their inflow on average (up to 75 % in a column). Separately, exact mode
+  differs from gfortran wherever the port's runoff is NaN: gfortran's final
+  `MIN(RUNSRF, QINSUR)` returns QINSUR for a NaN (all inflow runs off), the
+  port keeps the NaN. A third NaN source is not corrected: a soil step that
+  leaves the top layers below zero moisture makes `I_0` a negative base too
+  (`:8205`).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -1465,6 +1497,26 @@ where the port says so:
   [WIND-POWER-FORECASTING.md](WIND-POWER-FORECASTING.md);
 - coupled fire spread and smoke;
 - Morrison with CESM aerosol (`mp_physics = 40`, `aercu_opt = 0`);
+- TEMPO v3.0.5, the TEMPO that WRF v4.8.1 carries as `phys/TEMPO`
+  (NCAR/TEMPO 881614f, byte-identical to the 4.8.1 tree), as the opt-in
+  `tempo_version = "v3.0.5"` beside `"v3.2.5"` (the default, unchanged)
+  and `"v3.0.3"` (the RRFS v2 pin, unchanged).
+  `woof/core/kernels/tempo305` is the v3.0.3 port with the v3.0.4 and v3.0.5
+  column-physics changes applied and marked at each site: riming fall-speed
+  boost 0.014 (was 0.016), graupel melting ventilation 0.28 (was 0.2), a level
+  at exactly 100 % humidity no longer ends cloud condensation for the rest of
+  the column, explicit sedimentation keeps the call's first fall speeds through
+  its substeps and updates each level by its net flux, and the
+  melting-graupel reflectivity fraction is guarded against zero mass. Its
+  tempo_init state is v3.0.3's word for word. On the 127-column oracle set the two
+  Fortran generations differ in a third of all output words (surface rain
+  +3 to +4 %, graupel -6 to -10 %). `tools/tempo_ref/oracle/build_reference_v305.sh`
+  builds the referee (TEMPO's own gfortran flags, binary64) and, given the
+  path, checks its sources byte for byte against a WRF 4.8.1 tree. WRF
+  itself compiles TEMPO in single precision, so a wrf.exe run is not word-exact
+  against this binary64 column. `tempo_precision = "mixed"` is refused with v3.0.5.
+  This is the TEMPO generation the WRF door's `mp_physics = 88` will map to;
+  that mapping, with `tempo_aerosolaware` and `tempo_hailaware`, is a later change;
 - RRTMG-K (`ra_lw_physics = ra_sw_physics = 14`, only as the pair), held
   bit for bit to compiled WRF 4.7.1 on oracle columns. It reuses the
   legacy RRTMG kernels and ports only K's differences. `aer_opt`,
@@ -3619,6 +3671,36 @@ receipt.
 
 Details: [docs/fire-crown.md](../fire-crown.md).
 
+### Fire-nest sizing check before the run
+
+A burnt fire-mesh node inside the `fire_boundary_guard` band (8 fire cells by default) raises
+`FireBoundaryReached`, and the run stops wherever it has got to. Campaign runs were lost this way after nearly an
+hour of compute. The coupled fire (`ifire = 2`) now checks the nest when it builds the fire grid, before the
+first step (`woof/sfire_nest_sizing.py`):
+
+- **Rate of spread.** WRF v4.7.1's `fire_ros` head-fire rate, on the model's own per-node fuel coefficients
+  (the fuel map at its starting moisture), with the wind along the front at the wind bound and the domain's
+  steepest slope upslope. It is capped at 6 m/s as WRF caps it, and the fastest burnable node in the domain sets
+  the bound.
+- **Wind bound.** `fire_nest_check_wind` (m/s) when positive. Otherwise the starting atmosphere's fastest
+  lowest-level wind on the domain, with no reduction to `fire_wind_height`. If the forecast's wind strengthens,
+  state its maximum 10 m wind here.
+- **Reach.** The rate times the time from each ignition's start to `run_seconds` (or to `fire_const_time`),
+  measured beyond the ignition's radius around its line. For `fire_is_real_perim` it is measured beyond the
+  observed perimeter (`LFN_HIST`).
+- **Action.** If the reach touches the guard band, `fire_nest_check = "warn"` (the default) issues a
+  `FireNestSizeWarning` and the run continues. `"refuse"` raises `FireNestTooSmall` before the first step.
+  Either way the message gives the nest the fire needs, in atmospheric cells and km, and how many cells to add
+  on each side. `"off"` skips the check.
+
+The check only reads: it takes the fire grid's static fields once and writes nothing, so every run's words are
+unchanged whichever mode is set. The keys are diagnostic fields (`CONFIG_DIAGNOSTIC_FIELDS`), so a resume may
+change them. The bound does not cover firebrand spotting (`fs_firebrand_gen_lim > 0`, noted in the message) or
+fuel the moisture model dries after the start. It is host-only code, so it runs the same on CUDA, Metal and the
+host backend. Tests: `tests/test_sfire_nest_sizing.py`. They hold the bound to WRF's `fire_ros` port, check that a
+fire stopped short of its bound runs clean, and show that a coupled run which died mid-run with
+`FireBoundaryReached` is now refused before its first step.
+
 ### SFIRE on the hex mesh: a fire patch (in progress, opt-in)
 
 `woof.hex.fire_patch` puts a regular SFIRE fire grid under a region of hex
@@ -3821,9 +3903,11 @@ They are host-built networks with device kernels (CUDA and Metal), and nothing i
   routing, from HyDROSLab/EF5 d71621b9 (public domain, the Unlicense). It runs on the shared D8 network
   (`woof.hex.flood.d8.D8Grid`: EF5's basin carving, node order and geometry). Exact mode is word-exact against a
   g++ build of EF5 on synthetic grids. Correct mode, the default, carries CREST-C1 (linear routing writes a
-  discharge), CREST-C2 (the hillslope interflow discharge in mm/s, not mm/h) and CREST-C3 (a linear channel
-  cell's depth includes the water that reached it). Refused by name: snow17, SAC-SMA, HyMOD, HP, dams and
-  calibration (DREAM, ARS).
+  discharge), CREST-C2 (the hillslope interflow discharge in mm/s, not mm/h), CREST-C3 (a linear channel
+  cell's depth includes the water that reached it) and CREST-C4 (the kinematic cell equation solved to
+  convergence: EF5 stops its Newton solve at an absolute residual of 0.01 m, so a step that brings a cell less
+  than 1 cm of water, a few mm in 5 minutes, routes nothing and loses it; correct mode keeps the routed volume to
+  float rounding). Refused by name: snow17, SAC-SMA, HyMOD, HP, dams and calibration (DREAM, ARS).
 - Diffusive-wave channel routing on a reach network
   (`woof.hex.flood.diffusive_wave.DiffusiveWaveNetwork`): a port of
   `diffnw` from NOAA-OWP/t-route's `src/kernel/diffusive/diffusive.f90`
@@ -6054,6 +6138,16 @@ without `u10`/`v10` neutral ones.
 Hex var's full linear form (`woof.hex.var.fulltl`, opt-in `linearisation: full`): the minimisation uses
 the derivative of the nonlinear H(add_incr(x, dx)) about each observation's own slot, not UFO's held
 linear operators. No MPAS-JEDI counterpart; finite differences and dot products are its gates.
+Hex var's VarQC families (`woof.hex.var.filters`, opt-in `varqc:` on an obs space, exactly one family): `huber: delta`
+(as before), `andersson_jarvinen: {gross_error_probability: A, half_width: D}` (Gaussian plus flat mixture,
+Andersson and Jarvinen 1999; A = 0 is the Gaussian Jo) and `student_t: {nu: nu}` (core curvature (nu + 1) / nu, so Gaussian only as nu goes to infinity). Each reweights the error
+sigma / sqrt(w) every outer loop (IRLS, w floored at 1e-30) so the quadratic term has the robust norm's gradient,
+and the printed Jo is the robust norm. Without `varqc` nothing changes.
+Hex var's Desroziers diagnostics (`woof.hex.var.desroziers`, opt-in, Python API, host numpy): `classic` gives
+`<(O-A)(O-B)>` and `<(A-B)(O-B)>` against the specified R and H B H^T per obs space and variable (finer by channel,
+station or any `MetaData` variable; a missing key is refused by name), `randomised` the perturbed-observation trace,
+expected and actual Jo and error factor per group and in total, and `run_randomised` runs the second 3D-Var with
+the perturbed observations. The formulas are the WRFDA route's (`woof.da.var.desroziers`).
 Hex 4D-Var's window model (`woof.hex.var.window`, opt-in, Python API, CUDA, global meshes): the dry dynamical core
 over the time slots with its compiled binary64 tangent linear and adjoint, for the observation term above. No physics
 or horizontal mixing in the window and no external oracle; dot products and finite differences are its gates.
@@ -6156,6 +6250,27 @@ K error at most 5 %. The analysis differs from the CRTM one by 2-5 % of the
 increment RMS in u, v, t and psfc, and by 9-11 % in q. The emulator call is
 12-18 times faster than CRTM's K-matrix on 50,000 columns (pb). Gates,
 speeds and limits are in `docs/var.md` ("CRTM emulator").
+`woof.rtm.crtm_allsky` (opt-in, off by default) adds cloudy, all-sky
+infrared and visible radiances from CRTM's own CloudCoeff cloud optics.
+`python -m woof.rtm.crtm_build --add-cloudcoeff` fetches `CloudCoeff.bin`
+from CRTM v2.4.1's package, checks it against a pinned sha256, and
+rebuilds an older library so that it has the all-sky shim. The table is
+never committed or redistributed. `AllSkyOperator.simulate_allsky` takes
+per-species layer water paths, effective radii and cloud fraction
+(`woof.rtm.profiles.Clouds`, built from WRF or hex hydrometeors). It
+returns all-sky and clear-sky Tb, CRTM's total cloud cover and the
+K-matrix, including dBT/d(water path), d(radius) and d(cloud fraction).
+The radiative transfer is CRTM on the host. On CUDA or Metal,
+`take_columns` gathers the observed columns on the GPU and copies only
+those columns, so every backend gives the same words. Microwave cloud
+optics are refused. Two CRTM v2.4.1 findings are corrected by default:
+CS1, where a cloud fraction in [1e-12, 1e-6] runs the column as fully
+overcast, and CS2, where K reports a radius sensitivity beyond the
+table's 2-100 µm infrared radii, a range in which the forward model is
+flat. Exact mode applies neither correction. In exact mode the forward
+and K words equal those of a standalone CRTM driver
+(`tools/crtm_allsky_oracle`), with 0 differing. Existing clear-sky
+calls and outputs are unchanged.
 
 ### WIS2 observation reader (opt-in; in-situ families first)
 
@@ -7537,10 +7652,17 @@ carry none of the following. Each is off until selected:
   fork's glue oracle grades it the same way. It is admitted where the
   fork row's resident glue runs Noah (rrfs_convection_permitting and
   rrfs_mesoscale_reference with `config_lsm_scheme='sf_noahmp'`), with the
-  fork's Noah sea ice and surface diagnostics. The 44c0849 row's Noah-MP is
-  v8.4.2's routine for routine (the translator checks it), but that row's
-  resident glue admits only RUC selections, so sf_noahmp there stays refused
-  by name.
+  fork's Noah sea ice and surface diagnostics. On the default RRFS row
+  (`--physics-pin-set rrfs-44c0849`) the fork's Noah-MP is v8.4.2's routine
+  for routine (the translator checks it), and the opt-in admits hrrrv5 and
+  its named variants with `--physics config_lsm_scheme=sf_noahmp --physics
+  config_lsm_backend=hex-cuda` in sf_ruc's place (num_soil_layers = 4, a
+  4-layer Noah-style start), with the fork's sf_noahmp sea ice (its
+  driver_seaice is 1d6e370e's byte for byte) and surface diagnostics. Every
+  Noah-MP call of a 1 h hrrrv5 x1.2562 forecast, replayed through the
+  44c0849 tree's own glue and physics_noahmp compiled by gfortran at the
+  native flags, leaves every word equal. Without the opt-in sf_noahmp there
+  is refused by name, as before.
   With `--wrf-hydro` on the hex MPAS v8.4.2 suite route the same opt-in
   couples Noah-MP v5.0 to WRF-Hydro's routing as WRF couples its Noah-MP: the
   land-surface slot runs physics_noahmp's WRF_HYDRO side (translated with
