@@ -3826,6 +3826,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("bioemi_ket_added_once", False) is False:
         values.pop("bioemi_ket_added_once", None)
+    # Thompson's warm rime to rain (FQ26): absent while off, which every
+    # earlier header ran.
+    if values.get("thompson_warm_rime_to_rain", False) is False:
+        values.pop("thompson_warm_rime_to_rain", None)
     # DYNAMIC_VIC's defined YD start (FQ28): absent while off, which every
     # earlier header ran.
     if values.get("noahmp_dvic_defined_start", False) is False:
@@ -3833,6 +3837,9 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # RR2's floored infiltration-curve base (FQ29): likewise.
     if values.get("noahmp_dvic_capacity_base_floor", False) is False:
         values.pop("noahmp_dvic_capacity_base_floor", None)
+    # DYNAMIC_VIC's floored I_0 moisture (FQ31): likewise.
+    if values.get("noahmp_dvic_i0_moisture_floor", False) is False:
+        values.pop("noahmp_dvic_i0_moisture_floor", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -6343,8 +6350,10 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'wdm7_rain_fall_conserves_water': False,
     'nest_keeps_parent_ice': False,
     'bioemi_ket_added_once': False,
+    'thompson_warm_rime_to_rain': False,
     'noahmp_dvic_defined_start': False,
     'noahmp_dvic_capacity_base_floor': False,
+    'noahmp_dvic_i0_moisture_floor': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7185,8 +7194,10 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "wdm7_rain_fall_conserves_water": False,
                           "nest_keeps_parent_ice": False,
                           "bioemi_ket_added_once": False,
+                          "thompson_warm_rime_to_rain": False,
                           "noahmp_dvic_defined_start": False,
                           "noahmp_dvic_capacity_base_floor": False,
+                          "noahmp_dvic_i0_moisture_floor": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,
