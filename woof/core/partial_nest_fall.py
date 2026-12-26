@@ -13,12 +13,13 @@ enters the band's top level instead (on by default in correct mode for the pairs
   with the layers' dry mass.  Kessler has no separate pass: only its rain
   falls, so the flux is what qv + qc + qr lost there.
   Thompson 28 and 38 and Morrison drop rain and ice through tendencies, so
-  there it is what the pass took out of those.  WSM6 drops them inside its
-  one column kernel, which sums the loss itself in a unit compiled for a
-  parent with such a band only (``WSM6_FALL_LEVEL``).  The band's own WSM6
-  call runs a unit (``WSM6_OPEN_TOP``) that keeps what falls in its top two
-  levels: WRF's remap deletes it, which a column that reaches the model top
-  never notices.
+  there it is what the pass took out of those.  The WSM and WDM schemes drop
+  them inside one column kernel, which sums the loss itself in a unit compiled
+  for a parent with such a band only (``WSM6_FALL_LEVEL``,
+  ``BAND_FALL_LEVEL``).  The band's own WSM6, WDM5, WDM6 or WDM7 call runs a
+  unit (``WSM6_OPEN_TOP``, ``BAND_OPEN_TOP``) that keeps what falls in its top
+  two levels: WRF's remap deletes it, which a column that reaches the model
+  top never notices.
 * The parent steps first, so the flux of its step is known before the band's
   steps over the same interval: each of the ``parent_time_step_ratio`` steps
   starts by adding an equal part.  A parent cell's flux enters its child cells
@@ -50,9 +51,13 @@ ATTR = "_mp_fall_through"
 
 #: Species that fall, per scheme that can be measured, and their numbers.
 _ALL = ("qc", "qi", "qs", "qg", "qr")
-FALLING = {1: ("qr",), 6: ("qr", "qs", "qg", "qi"), 8: _ALL, 10: _ALL, 28: _ALL, 38: _ALL}
+FALLING = {1: ("qr",), 3: ("qr", "qc"), 4: ("qr", "qs", "qi"), 14: ("qr", "qs", "qi"),
+           6: ("qr", "qs", "qg", "qi"), 16: ("qr", "qs", "qg", "qi"),
+           24: ("qr", "qs", "qg", "qh", "qi"), 26: ("qr", "qs", "qg", "qh", "qi"),
+           8: _ALL, 10: _ALL, 28: _ALL, 38: _ALL}
 #: Morrison's droplet number is a constant of the scheme and does not fall.
-NUMBER_OF = {1: {}, 6: {}, 8: {"qi": "ni", "qr": "nr"},
+NUMBER_OF = {**{mp: {} for mp in (1, 3, 4, 6, 24)}, **{mp: {"qr": "nr"} for mp in (14, 16, 26)},
+             8: {"qi": "ni", "qr": "nr"},
              10: {"qi": "ni", "qs": "ns", "qg": "ng", "qr": "nr"},
              28: {"qc": "nc", "qi": "ni", "qr": "nr"},
              38: {"qc": "nc", "qi": "ni", "qg": "ng", "qr": "nr"}}
@@ -65,8 +70,11 @@ def fields_of(mp: int) -> tuple:
     return FALLING[mp] + tuple(NUMBER_OF[mp].values()) + CARRIED.get(mp, ())
 
 
-#: Schemes whose own column kernel sums the fallout, in FALLING's order.
-INLINE = (6,)
+#: Schemes whose own column kernel sums the fallout, in :func:`fields_of`'s order.
+INLINE = (3, 4, 6, 14, 16, 24, 26)
+#: Carried when the key is set, and not by default: a storm's water budget does
+#: not close with them.
+NOT_BY_DEFAULT = (3, 4, 14)
 #: The parent-state attribute that holds that kernel's arrays.
 INLINE_ATTR = "_mp_fall_inline"
 #: Set on a band's state when that kernel must keep what falls in its top levels.
@@ -74,7 +82,10 @@ OPEN_TOP_ATTR = "_mp_fall_open_top"
 
 #: Measured without the fallout, as a share of the rain at the ground: a 2 h
 #: supercell and a second storm (two-way, 1 km / 333 m, interface at 8.6 km).
-LOST_IN_STORMS = {6: ("WSM6", "77% and 185%")}
+LOST_IN_STORMS = {
+    3: ("WSM3", "9% and 355%"), 4: ("WSM5", "6% and 191%"), 6: ("WSM6", "77% and 185%"),
+    14: ("WDM5", "a gain of 16% and a loss of 1052%"),
+    16: ("WDM6", "19% and 196%"), 24: ("WSM7", "24% and 61%"), 26: ("WDM7", "23% and 111%")}
 
 _TWO_LEVELS = ("carry_fallout with mp_physics {}: two bands with different k_top share columns "
                "of one parent, and its kernel measures at one level per column")
@@ -87,15 +98,20 @@ LFUS = 2.834e6 - 2.5e6
 def refuse(pcfg, ccfg) -> None:
     """Refuse, by name, a pair whose fallout is not measured or not taken."""
     pair = (int(pcfg.mp_physics), int(ccfg.mp_physics))
-    if pair not in ((1, 1), (6, 6), (8, 8), (8, 1), (10, 10), (28, 28), (38, 38)):
+    if pair != (8, 1) and (pair[0] != pair[1] or pair[0] not in FALLING):
         raise PartialNestRefused(
             f"carry_fallout with mp_physics {pair[1]} in the band under {pair[0]}: "
-            "carried for Thompson (8, 28, 38), Morrison (10), WSM6 (6) or Kessler (1) in both, "
-            "and for Kessler under Thompson (8)")
+            "carried for Thompson (8, 28, 38), Morrison (10), WSM (3, 4, 6, 24), "
+            "WDM (14, 16, 26) or Kessler (1) in both, and for Kessler under Thompson (8)")
     if pair[0] in (28, 38) and getattr(pcfg, "thompson_version", "wrf_461") == "wrf_39_noaa":
         raise PartialNestRefused(
             "carry_fallout with thompson_version = 'wrf_39_noaa' and mp_physics 28: its "
             "rain and ice fall in place and are not measured")
+    if (pair[0] == 26 and getattr(pcfg, "wdm7_version", None) == "wrf_481"
+            and getattr(pcfg, "wdm7_rain_fall_conserves_water", True) is not True):
+        raise PartialNestRefused(
+            "carry_fallout with wdm7_rain_fall_conserves_water = false: WRF 4.8.1's WDM7 "
+            "destroys rain as it falls, and the band would get it as fallout")
     if pair[0] == 8:
         from woof.thompson_generations import CLASSIC_GENERATIONS
         version = getattr(pcfg, "thompson_version", "wrf_461")
@@ -138,6 +154,9 @@ def default_choice(band, pcfg, ccfg, siblings=()):
         refuse(pcfg, ccfg)
     except PartialNestRefused as error:
         why = str(error)
+    if why is None and pair[0] in NOT_BY_DEFAULT:
+        why = (f"carry_fallout is not on by default with mp_physics {pair[0]}; "
+               "carry_fallout = true turns it on")
     if why is None and pair[0] in INLINE and any(
             other.carry_fallout and int(other.k_top) != int(band.k_top)
             and _shares_columns(band, other) for other in siblings):
@@ -294,7 +313,7 @@ class FallThrough:
         """The flux from the kernel's sums, ``(species, ny, nx)``."""
         import cupy as cp
         self.left = self.ratio
-        for name, plane in zip(self.falling, fell):
+        for name, plane in zip(self.flux, fell):
             self.flux[name][...] = cp.maximum(plane[self.window[1:]], DTYPE(0.0))
 
     def before(self) -> None:
@@ -403,7 +422,7 @@ def _bind_inline(nest, fall) -> None:
         setattr(parent, INLINE_ATTR, (
             cp.full((ny, nx), nz, dtype=cp.int32),
             cp.asarray((c2h * np.abs(dnw))[:nz], dtype=DTYPE),
-            cp.zeros((len(fall.falling), ny, nx), dtype=DTYPE)))
+            cp.zeros((len(fall.flux), ny, nx), dtype=DTYPE)))
     level = inline_arrays(parent)[0]
     under = cp.asnumpy(level[fall.window[1:]])
     if ((under != nz) & (under != nest.k)).any():
