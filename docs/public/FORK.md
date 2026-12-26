@@ -7568,10 +7568,17 @@ carry none of the following. Each is off until selected:
   fork's glue oracle grades it the same way. It is admitted where the
   fork row's resident glue runs Noah (rrfs_convection_permitting and
   rrfs_mesoscale_reference with `config_lsm_scheme='sf_noahmp'`), with the
-  fork's Noah sea ice and surface diagnostics. The 44c0849 row's Noah-MP is
-  v8.4.2's routine for routine (the translator checks it), but that row's
-  resident glue admits only RUC selections, so sf_noahmp there stays refused
-  by name.
+  fork's Noah sea ice and surface diagnostics. On the default RRFS row
+  (`--physics-pin-set rrfs-44c0849`) the fork's Noah-MP is v8.4.2's routine
+  for routine (the translator checks it), and the opt-in admits hrrrv5 and
+  its named variants with `--physics config_lsm_scheme=sf_noahmp --physics
+  config_lsm_backend=hex-cuda` in sf_ruc's place (num_soil_layers = 4, a
+  4-layer Noah-style start), with the fork's sf_noahmp sea ice (its
+  driver_seaice is 1d6e370e's byte for byte) and surface diagnostics. Every
+  Noah-MP call of a 1 h hrrrv5 x1.2562 forecast, replayed through the
+  44c0849 tree's own glue and physics_noahmp compiled by gfortran at the
+  native flags, leaves every word equal. Without the opt-in sf_noahmp there
+  is refused by name, as before.
   With `--wrf-hydro` on the hex MPAS v8.4.2 suite route the same opt-in
   couples Noah-MP v5.0 to WRF-Hydro's routing as WRF couples its Noah-MP: the
   land-surface slot runs physics_noahmp's WRF_HYDRO side (translated with
