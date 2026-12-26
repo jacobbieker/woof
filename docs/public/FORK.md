@@ -1182,8 +1182,8 @@ dicts).
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
   `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
   `bioemi_ket_added_once`, `noahmp_dvic_defined_start`,
-  `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor` and
-  `thompson_warm_rime_to_rain` (WRF route);
+  `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor`,
+  `thompson_warm_rime_to_rain` and `gf_thin_layer_downdraft` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1426,6 +1426,16 @@ dicts).
   differed in the 102,867 columns the port left NaN; no other word moved.
   Every other `opt_run` keeps its words (WATER slab replays at `opt_run` 1-4,
   6 and 7 and the 3/8 runoff split are unchanged).
+- `gf_thin_layer_downdraft` (Grell-Freitas, `cu_physics = 3` with
+  `cu_gf_version = "gfl_873b414"`, WRF route). WRF's downdraft formula
+  overflows on thin layers and returns NaN: on 72 real columns, native 4.8.0
+  gave NaN in 3 at 400 and 512 evenly spaced levels and in 2 at 1,024. The
+  option replaces WRF's scaling constant only where that is not finite, so no
+  word changes in a column WRF finishes. The new constant is not WRF's, but
+  the profile is divided by its maximum afterwards: used in every column as a
+  test, it moved tendencies by about 2e-5 of the column's largest value at 49
+  levels and by up to 3e-4 on deep grids. Off (exact mode) it is WRF's
+  arithmetic (finding FQ33).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the

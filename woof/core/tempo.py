@@ -105,9 +105,13 @@ def adopt_checkpoint_generation(experiment, restart):
     so the prepared inputs stay bound.
 
     The boundary the checkpoint ran on is kept as well, for every scheme it
-    concerns (:func:`keep_checkpoint_boundary`).
+    concerns (:func:`keep_checkpoint_boundary`), and so are the corrections
+    newer than the checkpoint
+    (:func:`woof.quirk_corrections.keep_checkpoint_corrections`).
     """
-    experiment = keep_checkpoint_boundary(experiment, restart)
+    from woof.quirk_corrections import keep_checkpoint_corrections
+    experiment = keep_checkpoint_corrections(
+        keep_checkpoint_boundary(experiment, restart), restart)
     if restart is None or not any(
             int(getattr(dc.run, "mp_physics", 0) or 0) == 900
             for dc in experiment.domains):

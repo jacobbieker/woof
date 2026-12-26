@@ -105,7 +105,7 @@ def main():
         gfl._module.cache_clear()
         gfl._SCRATCH.clear()
         original = gfl._module
-        gfl._module = lambda dev, m=module: m
+        gfl._module = lambda dev, thin=False, m=module: m
         resident = cp.cuda.driver.occupancyMaxActiveBlocksPerMultiprocessor(kernel.ptr, gfl.LANES, 0)
 
         def run_gfl():

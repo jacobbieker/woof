@@ -201,6 +201,7 @@ _WRF_SCHEMES = {
     "noahmp_dvic_defined_start": dict(sf_surface_physics=4, opt_run=8, opt_infdv=1, bl_pbl_physics=1, sf_sfclay_physics=1),
     "noahmp_dvic_capacity_base_floor": dict(sf_surface_physics=4, opt_run=8, opt_infdv=1, bl_pbl_physics=1, sf_sfclay_physics=1),
     "noahmp_dvic_i0_moisture_floor": dict(sf_surface_physics=4, opt_run=8, opt_infdv=1, bl_pbl_physics=1, sf_sfclay_physics=1),
+    "gf_thin_layer_downdraft": dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1, moist=True, cudt_minutes=0),
     "eps_deng_w_factor": dict(nx=16, ny=16, shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
                               multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
 }
@@ -263,7 +264,7 @@ def test_the_default_is_correct_mode():
     assert qc.apply_run_corrections(kw) is kw
     run = validate_run_config(_base(bl_pbl_physics=1, sf_sfclay_physics=1, cu_physics=3, moist=True, cudt_minutes=0))
     assert qc.run_corrections_due(run) == (
-        ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner") if correct_mode.CORRECT_KEYS_DEFAULT else ())
+        ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner", "gf_thin_layer_downdraft") if correct_mode.CORRECT_KEYS_DEFAULT else ())
     for key in qc.keys("mpas_ocean") + qc.keys("mali"):
         assert qc.option({}, key) == qc.BY_KEY[key].corrected
         assert qc.option({qc.MODE_KEY: "exact"}, key) == qc.BY_KEY[key].exact

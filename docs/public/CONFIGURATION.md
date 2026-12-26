@@ -397,7 +397,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 509,
+**Which keys a `[[domain]]` table may override.** Exactly these 510,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -434,6 +434,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
     nest_keeps_parent_ice  thompson_warm_rime_to_rain
+    gf_thin_layer_downdraft
     woof_quirk_corrections  mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt
     obstacle_file  obstacle_solid_fraction  obstacle_relax_factor
     obstacle_drag_coefficient  obstacle_wall_z0  obstacle_heat_opt
@@ -808,6 +809,21 @@ routine built with gfortran, including where the runoff would be NaN: there
 gfortran's final `MIN(RUNSRF, QINSUR)` runs all the inflow off. They are not
 WRF namelist keys; set them in `[shared]`.
 
+`gf_thin_layer_downdraft` (default `true` in correct mode, `false` in exact
+mode or with the correction umbrella off; finding FQ33) is a correction to
+WRF's Grell-Freitas cumulus (`cu_physics = 3` with `cu_gf_version =
+"gfl_873b414"`), per domain on the same terms. WRF scales the downdraft's
+profile with a gamma function that overflows once the layers near the
+downdraft's start are thinner than about a tenth, in pressure, of the depth
+below it, and the column's tendencies are then NaN. With `true` a
+product that does not overflow takes its place, only in those columns; every
+other column keeps WRF's words. It is not WRF's constant, but the profile is
+divided by its maximum afterwards, so its size cancels to rounding. Used in
+every column as a test, it moved the tendencies of columns that WRF finishes by
+about 2e-5 of the column's largest value at 49 levels and by up to 3e-4 on
+grids of 256 to 1,024. Off, and in exact mode, the column is NaN as
+in WRF. It is not a WRF namelist key; set it in the TOML.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -936,9 +952,11 @@ likewise. In correct mode, or under `"all"`, these are on:
   `bioemi_ket_added_once = true` (`bio_emiss_opt = 1`),
   `thompson_warm_rime_to_rain = true` (`mp_physics = 8`, `28` or `38`),
   `noahmp_dvic_defined_start = true`,
-  `noahmp_dvic_capacity_base_floor = true` and
+  `noahmp_dvic_capacity_base_floor = true`,
   `noahmp_dvic_i0_moisture_floor = true` (all `sf_surface_physics = 4`
-  with `opt_run = 8`).
+  with `opt_run = 8`) and
+  `gf_thin_layer_downdraft = true` (`cu_physics = 3`,
+  `cu_gf_version = "gfl_873b414"`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1658,10 +1676,14 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `noahmp_dvic_defined_start` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ28 | the depth the first saturation-excess call reads starts at `MIN(I_MAX - I_0, DP)`, the sibling branch's value, where WRF reads an unassigned local (the port: a NaN, so always the third iteration) |
 | `noahmp_dvic_capacity_base_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ29 | the third iteration's infiltration-curve base is floored at 0, the routine's own other branch, where a negative base gives the column a NaN surface runoff |
 | `noahmp_dvic_i0_moisture_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ31 | the top-layer moisture the infiltration capacity `I_0` is computed from is floored at 0, the floor the routine sets after infiltrating, where a soil substep's negative moisture gives a negative base, a NaN `I_0` and a NaN runoff |
+| `gf_thin_layer_downdraft` | Grell-Freitas (`cu_physics = 3`, `cu_gf_version = "gfl_873b414"`) | FQ33 | Grell-Freitas scales the downdraft's profile with a constant that does not overflow where WRF's gamma function does and returns NaN tendencies on thin layers |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
-mismatch is refused, and the refusal names the key to set.
+mismatch is refused, and the refusal names the key to set. A checkpoint from
+before `gf_thin_layer_downdraft` existed resumes without the correction, with
+one line saying so, also under `woof_quirk_corrections = "all"`; a configuration
+that names the key and turns it on is refused.
 
 Data assimilation (`woof var`, docs/var.md) takes its WRFDA quirks as
 options, not `[shared]` keys. Hybrid 4D-Var (`--4dvar` with an ensemble,

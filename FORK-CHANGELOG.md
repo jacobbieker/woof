@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- New correction `gf_thin_layer_downdraft` (correct-mode FQ33, default on; off in exact mode). WRF's Grell-Freitas
+  cumulus (`cu_physics = 3`) returns NaN when the layers near its downdraft's start are thinner than about a tenth, in
+  pressure, of the depth below. A scaling constant that cannot overflow is now used in those columns.
+  Columns that WRF finishes keep every word: checked on nine grids of 72 real columns, 49 to 1,024 levels.
 - Metal: the default Grell-Freitas cumulus (`cu_physics = 3`; not `cu_gf_version = 'wrf_461'`) and the hex RRFS
   suites' copy of it now build in 3 to 4 minutes the first time they run. The first took 17 to 60 minutes before.
   No result changes.

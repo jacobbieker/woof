@@ -5614,6 +5614,7 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
     """
 
     from woof.experiment import experiment_config_document, load_experiment
+    from woof.quirk_corrections import RESUME_KEPT_KEYS
 
     try:
         launched = _json_document(experiment_config_document(load_experiment(config)))
@@ -5627,7 +5628,9 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
             if ran.get(key, absent) != now.get(key, absent)
             # The runner checks this against the checkpoint itself, which can differ
             # from the plan (partial_nest_fall.keep_checkpoint_fallout).
-            and not key.endswith(".partial_nest.carry_fallout")]
+            and not key.endswith(".partial_nest.carry_fallout")
+            # Likewise a correction newer than the run (quirk_corrections.keep_checkpoint_corrections).
+            and not (key not in ran and key.rpartition(".")[2] in RESUME_KEPT_KEYS)]
 
 
 def _bundle_authority_candidates(prepared: Path, plan: dict, options: dict,

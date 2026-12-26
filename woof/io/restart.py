@@ -3844,6 +3844,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # DYNAMIC_VIC's floored I_0 moisture (FQ31): likewise.
     if values.get("noahmp_dvic_i0_moisture_floor", False) is False:
         values.pop("noahmp_dvic_i0_moisture_floor", None)
+    # Grell-Freitas' thin-layer downdraft (FQ33): absent while off, which every
+    # earlier header ran.
+    if values.get("gf_thin_layer_downdraft", False) is False:
+        values.pop("gf_thin_layer_downdraft", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -6361,6 +6365,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'noahmp_dvic_defined_start': False,
     'noahmp_dvic_capacity_base_floor': False,
     'noahmp_dvic_i0_moisture_floor': False,
+    'gf_thin_layer_downdraft': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7210,6 +7215,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "noahmp_dvic_defined_start": False,
                           "noahmp_dvic_capacity_base_floor": False,
                           "noahmp_dvic_i0_moisture_floor": False,
+                          "gf_thin_layer_downdraft": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,

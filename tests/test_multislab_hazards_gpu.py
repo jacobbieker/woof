@@ -190,7 +190,7 @@ def test_gfl_column_counter_and_scratch_stream_ownership():
     from woof.core import gfl_873b414 as gfl
 
     device = cp.cuda.runtime.getDevice()
-    kernel = gfl._module(device).get_function("gfl_lane_columns")
+    kernel = gfl._module(device, False).get_function("gfl_lane_columns")
     capacity = gfl._share_bytes(51, 50)
     streams = [cp.cuda.Stream(non_blocking=True) for _ in range(2)]
     counters, scratch = [], []

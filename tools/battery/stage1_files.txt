@@ -5111,6 +5111,7 @@ tests/test_render_wind_arrows.py
 # 3.0.18: named profiles at preparation (prevents the export step refusing a run that is exactly a shipped profile
 # because the prepared identity left out one of its settings: mp40 aercu_opt, Grell-Devenyi cu_diag, mp38 tables).
 tests/test_named_profile_prepared_identity.py
+tests/test_new_correction_resume.py
 # 3.0.18: the fitted split cut (prevents a nest born beside its parents being refused, or stopped at its birth, while the
 # other card has the memory) at the cut rule and on the prepared-tree route.
 tests/test_split_cut_fits_parents.py

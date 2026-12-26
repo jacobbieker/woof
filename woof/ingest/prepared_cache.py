@@ -1334,6 +1334,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.noahmp_dvic_defined_start",
     "run.noahmp_dvic_capacity_base_floor",
     "run.noahmp_dvic_i0_moisture_floor",
+    # Grell-Freitas' thin-layer downdraft (FQ33): step-time physics;
+    # preparation never reads it.
+    "run.gf_thin_layer_downdraft",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",
