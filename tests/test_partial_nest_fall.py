@@ -639,7 +639,9 @@ def test_ice_in_the_top_level_falls_out_of_it(mp):
         slow, fast = FALL_SPEED[n]
         assert slow < speed.min() and speed.max() < fast, (n, speed.min(), speed.max())
         rain = _host(c._scratch["mp_rainnc"]) - rained
-        assert np.abs((_column_water(c) + rain - before) / before)[inner].max() < 2e-3, n
+        # Against what fell, not against the column: one step moves < 1 %.
+        lost = ((_column_water(c) + rain - before) / before)[inner] * amount / below
+        assert np.abs(lost).max() < 0.05, (n, np.abs(lost).max())
 
 
 @requires_gpu
