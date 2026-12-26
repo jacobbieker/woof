@@ -760,7 +760,7 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("RP4")
     if on("land_surface") and selectors["land_surface"] == "sf_noahmp":
         # Dynamic VIC runs only under config_noahmp_iopt_runsrf = 8 (SoilWaterMainMod.F90:150,169), a
-        # &physics_lsm_noahmp option this resolver does not read (Noah-MP's init does), so both findings follow
+        # &physics_lsm_noahmp option this resolver does not read (Noah-MP's init does), so all three findings follow
         # the scheme: their text sits in RunoffSurfaceDynamicVic and leaves every other option's words unchanged.
         active.add("OB6")
         active.add("RP11")

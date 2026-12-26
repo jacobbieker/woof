@@ -3,7 +3,7 @@
 with seeded atmospheric forcing (UCAR's Noah-MP terms, ../LICENSE).
 
     python glue_case.py INIT.nc CAPTURE_DIR [--cells 64] [--steps 3] [--seed 0] [--option iopt_x=v ...] [--tree T]
-                        [--correct OB6 --correct RP11]
+                        [--correct OB6 --correct RP11 --correct RP12]
     python replay.py nmp_glue_oracle CAPTURE_DIR
 
 runs the port (woof_noahmp_v5.noahmp_v842: init, then ``--steps`` land-surface steps) with
