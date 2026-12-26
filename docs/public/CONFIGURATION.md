@@ -2659,7 +2659,7 @@ chem_conv_tr = 0
 | key | values | what it does |
 |---|---|---|
 | `chem_sets` | `smoke`, `gocart_primary`, `dust`, `gocart_lite`, `gocart_simple`, `cams_aq`, comma separated | the transported species; empty is off |
-| `chem_sources` | `rave-3km`, `cams-global`, `cams-oxidants`, `hrrr-native-smoke` | where emissions and start and edge values come from; a smoke run whose `[fetch] source` is HRRR gets `hrrr-native-smoke` (HRRR-Smoke's own smoke as start and edge values) without naming it |
+| `chem_sources` | `rave-3km`, `cams-global`, `cams-oxidants`, `wrf-gocart-bg`, `hrrr-native-smoke` | where emissions and start and edge values come from; a smoke run whose `[fetch] source` is HRRR gets `hrrr-native-smoke` (HRRR-Smoke's own smoke as start and edge values) without naming it |
 | `fire_emission_mode` | `trailing_24h_dcycle` (default), `observed_hourly`, `daily_mean_dcycle` | how RAVE feeds the fires: by default each fire's mean over the 24 hours before the start, newest hour included, on a diurnal cycle (HRRR-Smoke's method); observed only for hindcasts |
 | `dust_opt`, `seas_opt` | 1 GOCART dust (3 AFWA), 1 GOCART sea salt | dust and sea-salt emission |
 | `wetscav_onoff` | -1 (the default when `smoke` is on) | large-scale rain washes species out; 0 turns it off |

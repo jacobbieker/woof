@@ -647,18 +647,25 @@ ol1-4 at large and small scale) made by `woof.hex.ugwp_oro` with the generator
 `rw_hex_ugwp_oro`. That generator came only in the Linux helper archive, so on
 a source checkout, every Mac among them, such a run stopped with
 "rw_hex_ugwp_oro is not installed". Its source is now in `rust/ugwp-oro`,
-copied byte for byte from gpuwm-hex 0.4.14 (Apache-2.0; its crates.io
+copied byte for byte from gpuwm-hex 0.8.0 (Apache-2.0; its crates.io
 dependencies are MIT/Apache-2.0, listed in `rust/PROVENANCE.md`), and
 `pixi run build-bridges` builds it. It is host code (Rust, every core): no
 GPU and no backend difference. A build from source writes the published
-Linux helper's words: 51,240 of 51,240 on the x1.2562 mesh, and
+0.8.0 Linux helper's words: 53,802 of 53,802 on the x1.2562 mesh, and
 `components/hex/tests/test_ugwp_oro.py` holds them on a synthetic terrain.
 It reads the 30-arc-second GMTED2010 terrain the static already reads
-(`topo_gmted2010_30s`, from `woof fetch-geog`); no new dataset. The method is
-unchanged (`hex-ugwp-oro/1`, documented in
-`components/hex/docs/physics-suites.md`); it is not MPAS-A v8.4.2's own
-`init_atmosphere` method, and on coarse meshes its large-scale set is weaker
-than MPAS-A's.
+(`topo_gmted2010_30s`, from `woof fetch-geog`); no new dataset (its 2.5'
+terrain is block means of the same 30" terrain).
+
+Since 2026-12-26 the method is `hex-ugwp-oro/3` (gpuwm-hex 0.8.0), aligned
+with MPAS-A v8.4.2's `mpas_gsl_oro_data_lg_scale.F`: the large-scale set comes
+from unfiltered 2.5' terrain less the terrain the grid resolves, and the file
+gains `elvmax` (21 fields). This changes default GSL drag results on every
+mesh whose statistics woof makes. Files the old method (`hex-ugwp-oro/1`) made
+are detected by the method their header records and made anew; one named with
+`--orographic-statistics` is refused. The generator states its method
+(`made_as`) and a program of another method is refused. Details and the
+comparison with MPAS-A's own file are in `components/hex/docs/physics-suites.md`.
 
 ### A host (CPU) backend
 
@@ -3627,8 +3634,9 @@ by default WRF's any-cloud rule applies. Where a WRF routine is not freely
 licensed, the default build uses a version written from the published
 method. The exact routine is either an explicit opt-in (the PNNL files
 under `optional/wrfchem_pnnl`: Abdul-Razzak-Ghan `activate` and the
-`mixactivate` column driver, bitwise against WRF v4.7.1,
-`WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
+`mixactivate` column driver, bitwise against WRF v4.7.1, and MOSAIC v1's
+aerosol box `mosaic`, bitwise against WRF v4.8.1 on CUDA and Metal; not yet
+bound to a forecast; `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
@@ -3646,6 +3654,19 @@ cams-oxidants --area S,W,N,E --start DAY_00Z --end DAY_21Z`. WRF reads
 GEOS-Chem monthly means from `wrfchemi_gocart_bg` instead. A run whose
 `chem_sources` lacks the oxidant source is refused by name. Both sets
 refused every run before; no other set changes.
+WRF-Chem's own oxidant file is an opt-in alternative on the regional route
+(`chem_sources = "wrf-gocart-bg"` in place of `cams-oxidants`; naming both
+is refused). Put exactly one file in `<chem source cache>/wrf-gocart-bg/`
+(`$WOOF_CHEM_SOURCE_CACHE` or `~/.woof/chem-sources`): prep_chem_sources'
+`<prefix>-gocartBG.bin` (or its `wrf_gocart_backg` link), or the
+`wrfchemi_gocart_bg_d01` that convert_emiss.exe writes from it. WOOF carries
+the first onto the run's levels as `chem/convert_emiss.F` does (linear in
+log10 pressure against its idealised base-state pressure), word for word
+with WRF v4.8.1 (`tools/chem_wrf481_oracle/gocart_bg`). It copies the second
+when its shape is the run's. As in WRF, the month is the one prep_chem_sources
+wrote, and it is held for the whole run with no time interpolation. The
+file's data carry no stated licence, so WOOF neither ships nor fetches them.
+The hex mesh refuses this source by name: the file is on a WRF grid.
 AFWA turbulence (`afwa_turb_opt`, opt-in) ports WRF 4.8.1
 `turbulence_diagnostics`. It writes the Knapp-Ellrod index on the seven AGL
 layers and the low-level turbulence index and probabilities, word for word with

@@ -13,6 +13,12 @@ releases and is kept as upstream wrote it.
   `dt > 120 s` sends that water to rain; correct mode now does so at every `dt` (`mp_physics = 8`, `28`, `38`; the
   hail-aware scheme's rime volume goes with the mass). Default results change for Thompson runs with `dt <= 120 s`
   where snow or graupel meet cloud water above 0 C. Exact mode stays WRF's, word for word.
+- WRF-Chem GOCART sulfur: opt-in source `wrf-gocart-bg` reads WRF-Chem's own background oxidant file for
+  `backg_oh`, `backg_h2o2` and `backg_no3` on the regional route, in place of `cams-oxidants`. The file is either
+  prep_chem_sources' `-gocartBG.bin`, carried onto the run's levels as `chem/convert_emiss.F` does (word for word
+  with WRF v4.8.1), or convert_emiss's `wrfchemi_gocart_bg_d01`. The user supplies the file; WOOF does not ship or
+  fetch it. It is filled once at the start and held, as real.exe holds it. Hex refuses the source by name.
+  `cams-oxidants` stays the default, so no default result changes.
 - Hex RRFS fork dycore: correction FQ30 (correct mode, the default). Under `config_horiz_mixing = '2d_fixed'`,
   u and w are now mixed at `config_h_mom_eddy_visc2`, which MPAS reads and never uses: it mixes momentum at
   `config_h_theta_eddy_visc2`. Exact mode and `--physics-correct-skip FQ30` keep MPAS's words. Default runs
