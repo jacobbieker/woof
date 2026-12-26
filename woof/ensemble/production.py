@@ -1729,7 +1729,7 @@ class PreparedEnsembleSession:
         stored = self._recorded_runs.get(member)
         if not stored:
             return inputs
-        from woof.quirk_corrections import keep_recorded_corrections
+        from woof.checkpoint_corrections import keep_recorded_corrections
         experiment = keep_recorded_corrections(
             inputs.experiment, stored, str(self.restart_roster), self._recorded_said)
         if experiment is inputs.experiment:

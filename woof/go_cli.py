@@ -5632,7 +5632,7 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
             # The runner checks this against the checkpoint itself, which can differ
             # from the plan (partial_nest_fall.keep_checkpoint_fallout).
             and not key.endswith(".partial_nest.carry_fallout")
-            # Likewise a correction newer than the run (quirk_corrections.keep_checkpoint_corrections),
+            # Likewise a correction newer than the run (checkpoint_corrections.keep_checkpoint_corrections),
             # unless this configuration names it: the run's own copy is what gets loaded.
             and not (key not in ran and key not in named
                      and key.rpartition(".")[2] in RESUME_KEPT_KEYS)]
