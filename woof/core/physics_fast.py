@@ -40,12 +40,17 @@ def unit_source(name: str, defines: tuple[tuple[str, int], ...] = ()) -> str:
     from woof.core import kernels, regional_speed
     files, switch = FAST_UNITS[name]
     fast_libm = switch == "fast_libm"
+    # The band tiers edit the composed fast text, after the diff.
+    plain = tuple(d for d in defines
+                  if d[0] not in (kernels.WSM6_FALL_DEFINE, kernels.WSM6_OPEN_TOP_DEFINE))
     if defines:
-        source = kernels.module_source_int_defines(name, tuple(defines), fast_libm=fast_libm)
+        source = kernels.module_source_int_defines(name, plain, fast_libm=fast_libm)
     else:
         source = kernels.module_source(name, fast_libm=fast_libm)
     for file_name in files:
         source = regional_speed.apply_fast_diff(file_name, source)
+    source = kernels.wsm6_open_top_text(
+        name, kernels.wsm6_fall_text(name, source, defines, fast=True), defines)
     if defines:
         # Prepend defines ahead of inlined support headers (e.g. tiedtke_support.cuh),
         # because module_source_int_defines inserts them only before the main .cu body.

@@ -26,7 +26,14 @@ opt-in          environment variable        licence
 ``gotm``        ``WOOF_ENABLE_GOTM=1``      GNU GPL v2 text, no version stated
                                             (copyleft for the whole program:
                                             GOTM's turbulence closures)
+``noahmp_v5``   ``--licence-opt-in          UCAR's Noah-MP terms (no sale or
+                ucar-noahmp``               transfer for a fee: Noah-MP v5.0)
 ==============  ==========================  ==================================
+
+``noahmp_v5`` has no switch of its own: the hex licence opt-in that a run
+already needs to select Noah-MP v5.0 (``--licence-opt-in ucar-noahmp``, or
+``ucar-noahmp`` in ``WOOF_HEX_LICENCE_OPT_IN``) is what enables it
+(:data:`LICENCE_TERMS`).
 
 ``WOOF_OPTIONAL_ROOT`` points at another ``optional/`` directory (an install
 whose checkout lives elsewhere); by default it is the one beside the package.
@@ -63,7 +70,14 @@ OPT_INS = {
     "gotm": ("WOOF_ENABLE_GOTM", "woof_gotm",
              "the GNU General Public License (GOTM), under which a program that "
              "loads it may be passed on to others only as GPL software as a whole"),
+    "noahmp_v5": ("WOOF_HEX_LICENCE_OPT_IN", "woof_noahmp_v5",
+                  "UCAR's Noah-MP terms, which forbid selling, licensing or transferring "
+                  "for a fee Noah-MP v5.0 or any work that contains it"),
 }
+
+#: opt-ins enabled by naming licence terms (woof.hex.licence_gate) instead of a switch of their own:
+#: name -> the terms id that, listed in the variable or named on the run, enables it
+LICENCE_TERMS = {"noahmp_v5": "ucar-noahmp"}
 
 
 class OptInUnavailable(NotImplementedError):
@@ -77,25 +91,49 @@ def optional_root() -> Path:
     return Path(__file__).resolve().parents[1] / "optional"
 
 
-def unavailable_reason(name: str) -> str | None:
-    """Why ``load(name)`` would refuse, or None when it would load."""
+def _enabled(name: str, licence_named: bool) -> bool:
+    variable = OPT_INS[name][0]
+    terms = LICENCE_TERMS.get(name)
+    if terms is None:
+        return os.environ.get(variable) == "1"
+    return licence_named or terms in {item.strip() for item in os.environ.get(variable, "").split(",")}
+
+
+def unavailable_reason(name: str, *, licence_named: bool = False) -> str | None:
+    """Why ``load(name)`` would refuse, or None when it would load.
+
+    ``licence_named``: the run named the opt-in's licence terms (``--licence-opt-in``); only for
+    :data:`LICENCE_TERMS` opt-ins, which have no switch of their own.
+    """
     if name not in OPT_INS:
         return f"{name!r} is not a WOOF opt-in; known: {sorted(OPT_INS)}"
     variable, package, licence = OPT_INS[name]
-    if os.environ.get(variable) != "1":
+    terms = LICENCE_TERMS.get(name)
+    if terms is not None and not _enabled(name, licence_named):
+        return (f"the {name} opt-in is off: it is under {licence}, so it is in no wheel and no "
+                f"default build; name the terms with --licence-opt-in {terms} (or {variable}={terms}) "
+                "in a source checkout to enable it")
+    if terms is None and not _enabled(name, licence_named):
         return (f"the {name} opt-in is off: it is under {licence}, so it is "
                 f"in no wheel and no default build; set {variable}=1 in a "
                 "source checkout to enable it")
     if not (optional_root() / name / package / "__init__.py").is_file():
-        return (f"{variable}=1 but {optional_root() / name} has no {package} "
+        switch = f"{variable}={terms}" if terms is not None else f"{variable}=1"
+        return (f"{switch} but {optional_root() / name} has no {package} "
                 "package; the opt-in source ships only in a source checkout "
                 "(set WOOF_OPTIONAL_ROOT to its optional/ directory)")
     return None
 
 
-def load(name: str) -> ModuleType:
+def present(name: str) -> bool:
+    """The opt-in's source tree is here (a source checkout), whether or not it is enabled."""
+    package = OPT_INS[name][1]
+    return (optional_root() / name / package / "__init__.py").is_file()
+
+
+def load(name: str, *, licence_named: bool = False) -> ModuleType:
     """Import and return the opt-in's package, or raise OptInUnavailable."""
-    reason = unavailable_reason(name)
+    reason = unavailable_reason(name, licence_named=licence_named)
     if reason is not None:
         raise OptInUnavailable(reason)
     _variable, package, _licence = OPT_INS[name]

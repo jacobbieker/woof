@@ -25,8 +25,11 @@ def comparator(tmp_path_factory):
     if not all(shutil.which(cmd) for cmd in ("rustc", "ncgen", "nc-config")):
         pytest.skip("requires Rust, libnetcdf development files and ncgen")
     exe = tmp_path_factory.mktemp("compiled") / "words"
+    # The development files can sit outside the linker's default search path (a conda or pixi prefix).
+    libdir = subprocess.run(["nc-config", "--libdir"], text=True, capture_output=True).stdout.strip()
+    search = ["-L", libdir, "-C", f"link-arg=-Wl,-rpath,{libdir}"] if libdir else []
     subprocess.run(["rustc", "--edition=2021", Path(__file__).with_name("restart_words.rs"),
-                    "-o", exe], check=True)
+                    *search, "-o", exe], check=True)
     return exe
 
 

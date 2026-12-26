@@ -713,8 +713,16 @@ def test_severe_option_products_follow_the_fields_the_run_carries(tmp_path):
 
 def _severe_fieldmap_rows():
     fieldmap = (Path(__file__).resolve().parents[3] / "tools/rustwx/crates/rw-mpas/src/fieldmap.rs").read_text()
-    return {mpas: (wrf, units) for wrf, mpas, units in re.findall(
+    rows = {mpas: (wrf, units) for wrf, mpas, units in re.findall(
         r'f\("([A-Z0-9_]+)", Some\("([a-z0-9_]+)"\), Rank::Surface, "([^"]*)".*SEVERE_OPTION\)', fieldmap)}
+    # One row per output name: the option's lower-case spelling of HAILCAST_DIAM_MAX / HAIL_MAXK1 / HAIL_MAX2D is an
+    # alternate carrier of that row (alternate_carriers, factor 1.0 = same unit), not a row of its own.
+    units = {wrf: unit for wrf, unit in re.findall(r'f\("([A-Z0-9_]+)", Some\("[A-Za-z0-9_]+"\), Rank::Surface, "([^"]*)"', fieldmap)}
+    carriers = fieldmap.split("pub fn alternate_carriers", 1)[1].split("_ => &[]", 1)[0]
+    for wrf, tuples in re.findall(r'"([A-Z0-9_]+)" => &\[(.*?)\],', carriers):
+        for mpas in re.findall(r'\("([a-z0-9_]+)", 1\.0\)', tuples):
+            rows[mpas] = (wrf, units[wrf])
+    return rows
 
 
 def test_every_severe_option_field_hex_writes_is_mapped_under_its_wrf_name():

@@ -1342,6 +1342,7 @@ tests/test_chem_inventory_wrf471_parity.py
 tests/test_chem_settling_wrf471_parity.py
 tests/test_chem_drydep_wrf471_parity.py
 tests/test_chem_dust_wrf471_parity.py
+tests/test_chem_uoc_dust_wrf481_parity.py
 tests/test_chem_afwa_wrf471_parity.py
 tests/test_chem_seasalt_wrf471_parity.py
 tests/test_chem_rrtmgp_aerosol_parity.py
@@ -1415,6 +1416,7 @@ tests/test_rrtmg_smoke_adapter_gpu.py
 tests/test_thompson_aerosol_adapter.py
 tests/test_sfire_atm_wrf471_parity.py
 tests/test_sfire_clock_gpu.py
+tests/test_sfire_crown.py
 tests/test_sfire_dated_perimeter_gpu.py
 tests/test_sfire_debug_runtime.py
 tests/test_sfire_driver_wrf471_parity.py
@@ -1425,6 +1427,7 @@ tests/test_sfire_ideal_landuse_wrf471_parity.py
 tests/test_sfire_moisture_driver_wrf471_parity.py
 tests/test_sfire_moisture_surface_wrf471_parity.py
 tests/test_sfire_negative_burn_gpu.py
+tests/test_sfire_nest_sizing.py
 tests/test_sfire_open_geopotential_wrf471_parity.py
 tests/test_sfire_ranked_gpu.py
 tests/test_sfire_preflight_price_gpu.py
@@ -2378,6 +2381,7 @@ tests/test_ad_tempo_gfs_record_divergence.py
 tests/test_advection_flux_block.py
 tests/test_advection_zero_first.py
 tests/test_afwa_vis_chem_dust.py
+tests/test_afwa_turbulence_wrf481.py
 tests/test_analysed_strict_checkpoint.py
 tests/test_async_checkpoints_gpu.py
 tests/test_batched_glue.py
@@ -2393,6 +2397,8 @@ tests/test_chem_micm_gpu.py
 tests/test_chem_modal_optics.py
 tests/test_chem_prep_wrf481_parity.py
 tests/test_chem_radm2_emiss_wrf471_parity.py
+tests/test_chem_bioemi_wrf481_parity.py
+tests/test_chem_gocart_bg_fill_gpu.py
 tests/test_chem_radm2_wrf471_parity.py
 tests/test_chem_radm2sorg_chain_gpu.py
 tests/test_chem_so2so4_qc_threshold.py
@@ -2723,6 +2729,7 @@ tests/test_strict_relax_fold_wrf471.py
 tests/test_thetam_ext_wrf471_parity.py
 tests/test_thompson_lamc_updated_rc.py
 tests/test_thompson_rain_snow_closure.py
+tests/test_thompson_warm_rime_to_rain.py
 tests/test_tslist_solar_gpu.py
 tests/test_tslist_stations_written.py
 tests/test_udm_wrf481_oracle.py
@@ -2793,20 +2800,37 @@ tests/test_wrfchem_pnnl_activate_parity.py
 # Recorded rows (python -m tools.battery.record_gpu_shard): files with a device case that no shard ran.
 tests/test_binary32_words.py
 tests/test_cam_rad_v842_tables.py
+tests/test_chem_ctrans_process_gpu.py
+tests/test_chem_ctrans_wrf481_parity.py
+tests/test_chem_wesely_wrf481_clock.py
 tests/test_cr_trig64.py
 tests/test_cumulus_cell_dx_gpu.py
 tests/test_ensemble_branch_nest_gpu.py
 tests/test_ensemble_wind_components.py
 tests/test_gf_convtrans_diag.py
 tests/test_hex_aerosol_rad_v842.py
+tests/test_hex_chem_ctrans_gpu.py
 tests/test_hex_dfi_gpu.py
+tests/test_hex_fire_patch_crown_gpu.py
 tests/test_hex_fire_patch_gpu.py
+tests/test_hex_fire_patch_smoke_gpu.py
+tests/test_hex_flood_crest_gpu.py
+tests/test_hex_flood_crest_parity.py
+tests/test_hex_flood_diffusive_wave_gpu.py
+tests/test_hex_flood_diffusive_wave_parity.py
+tests/test_hex_flood_hand_gpu.py
+tests/test_hex_flood_hand_parity.py
+tests/test_hex_flood_local_inertial_gpu.py
+tests/test_hex_flood_binding.py
+tests/test_hex_flood_local_inertial_parity.py
 tests/test_hex_ice_regime.py
 tests/test_hex_lam_eddy_sponge.py
 tests/test_hex_noah_wrf_hydro_v842_gpu.py
+tests/test_hex_rrfs_smoke_timed_inputs_gpu.py
 tests/test_hex_sfdda.py
 tests/test_hex_solar_forcing_v842.py
 tests/test_hex_swint_v842.py
+tests/test_hex_undriven_species_boundary.py
 tests/test_hex_var_window.py
 tests/test_hex_wrf_hydro_r2.py
 tests/test_lts_interface_damping_gpu.py

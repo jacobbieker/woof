@@ -9,7 +9,7 @@ def config(**kwargs):
                   dt=18., run_seconds=3600., moist=True,
                   chem_sets="gocart_primary", bl_pbl_physics=1,
                   sf_sfclay_physics=1, sf_surface_physics=2,
-                  ra_lw_physics=4, ra_sw_physics=4, aer_ra_feedback=1)
+                  ra_lw_physics=4, ra_sw_physics=4, aer_ra_feedback=1, chem_conv_tr=0)
     values.update(kwargs)
     return RunConfig(**values)
 

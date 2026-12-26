@@ -29,7 +29,7 @@ the staged inputs:
      "base_physics": {"config_gwdo_scheme": "off"},
      "env": {"WOOF_HEX_MESH_ROWS": "..."},
      "hours": 1,
-     "row_args": {"drag.gsl": ["--geog", "<WPS_GEOG>"]},
+     "row_args": {"<option>": ["--<forecast flag>", "<value>"]},
      "label": "a description without paths, for the results"}
 
 ``base_physics`` are ``--physics`` assignments every row carries (a row's own

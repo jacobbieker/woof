@@ -120,15 +120,16 @@ def route(request, monkeypatch):
     return request.param
 
 
+@pytest.mark.parametrize("tier", [384, 1024])  # Metal builds 1,024 out of line
 @pytest.mark.parametrize("species", SPECIES)
-def test_a_deeper_capacity_moves_no_bits(species, route, monkeypatch):
+def test_a_deeper_capacity_moves_no_bits(species, tier, route, monkeypatch):
     from woof.core import thompson as th
     from woof.core import thompson_deep as td
     host = _profile(200)
     shipped = _run(species, host)
-    # Send the same 200-level column through the 384 capacity.
+    # Send the same 200-level column through a deeper capacity.
     monkeypatch.setattr(th, "_KMAX", 128)
-    monkeypatch.setattr(td, "capacity", lambda nz: 384)
+    monkeypatch.setattr(td, "capacity", lambda nz: tier)
     deep = _run(species, host)
     for a, b in zip(shipped[0] + shipped[1], deep[0] + deep[1]):
         np.testing.assert_array_equal(a, b)
@@ -168,7 +169,8 @@ def test_a_deep_rain_column_conserves_its_water(route):
     np.testing.assert_allclose(before - after, landed, rtol=2.0e-5, atol=2.0e-7)
 
 
-def test_the_deep_aerosol_aware_rain_column_is_the_same_column_at_256_levels():
+@pytest.mark.parametrize("levels", [300, 800])  # the 384 and 1,024 capacities
+def test_the_deep_aerosol_aware_rain_column_is_the_same_column_at_256_levels(levels):
     import cupy as cp
     from woof.core.thompson_aerosol_sed import launch_aa_rain_sedimentation_accumulate
 
@@ -186,7 +188,7 @@ def test_the_deep_aerosol_aware_rain_column_is_the_same_column_at_256_levels():
         return [cp.asnumpy(a).view(np.uint32) for a in (qrten, nrten, rainnc, rainncv)]
 
     a = run(_profile(256))
-    b = run(_profile(300))
+    b = run(_profile(levels))
     for x, y in zip(a[:2], b[:2]):
         np.testing.assert_array_equal(x, y[:256])
         assert not np.any(y[256:])
@@ -223,7 +225,8 @@ def test_the_deep_frames_are_what_preflight_prices():
                 try:
                     readings.append(frame(get_kernel_int_defines(unit, f, ((define, cap),))))
                 except Exception as exc:  # a symbol another route compiles
-                    if "NOT_FOUND" not in str(exc) and "not found" not in str(exc):
+                    # CUDA's wording, CuPy's, Metal's
+                    if not any(said in str(exc) for said in ("NOT_FOUND", "not found", f"no kernel '{f}'")):
                         raise
             assert readings
             assert max(readings) <= pf.thompson_deep_frame_bytes(unit, cap), (unit, cap, max(readings))

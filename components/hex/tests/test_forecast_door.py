@@ -1493,6 +1493,17 @@ def test_les_without_pbl_off_is_refused_naming_the_flag(tmp_path: Path) -> None:
     assert "--pbl off" in str(caught.value)
 
 
+def test_km_opt_5_with_pbl_off_is_admitted_as_its_closure(tmp_path: Path) -> None:
+    # km_opt=5 names SMS-3DTKE before the PBL decision, so --pbl off at a
+    # gray-zone spacing is the closure's, not a refusal or a deferral.
+    arguments = _namespace(tmp_path, physics=["km_opt=5"], pbl="off")
+    request = door.resolve_request(arguments, registry=_registry())
+    assert request.les_model == "sms_3dtke"
+    assert request.pbl_decision["source"] == "les-closure"
+    argv = door.build_driver_argv(request)
+    assert argv[argv.index("--les-model") + 1] == "sms_3dtke"
+
+
 def test_les_with_pbl_off_reaches_the_driver_and_the_receipt(tmp_path: Path) -> None:
     arguments = _namespace(
         tmp_path, les_model="prognostic_tke", pbl="off", les_initial_tke=0.2,

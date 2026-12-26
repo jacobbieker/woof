@@ -84,7 +84,7 @@ def _cap():
 
 
 def _raw(epp):
-    return {"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": {"chem_sets": "radm2", **(EPP if epp else {})}}
+    return {"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": {"chem_sets": "radm2", "chem_conv_tr": 0, **(EPP if epp else {})}}
 
 
 def _woof_route(epp, area):

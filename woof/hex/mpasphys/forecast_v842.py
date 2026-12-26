@@ -1180,6 +1180,35 @@ def _in_defaults(element: Any) -> int:
     return 1 if 'true' in value.split(';') else 0
 
 
+def _default_streams_omit(row: dict, layout: Any, arguments: Any) -> dict | None:
+    """The route row's ``default_streams_omit``, plus its ``default_streams_omit_unsupported`` on a limited-area mesh
+    or a run of more than one rank.
+
+    The second names default-stream members the route computes on one rank of a closed mesh only (the RRFS 1d6e370e
+    PV block: woof.hex.mpasphys.rrfs.pv_output_rrfs refuses ranks and limited-area cuts by name).  THE BREAKAGE THIS
+    PREVENTS: with the PV block back in the 1d6e370e default output stream, every suite-named regional or multi-card
+    run with no deck would refuse at its first write, as all of them did before the interim omission.  A deck that
+    lists the fields is still refused by name.
+    """
+    omit = row.get('default_streams_omit')
+    unsupported = row.get('default_streams_omit_unsupported')
+    devices = getattr(arguments, 'samehost_devices', None)
+    if devices:
+        from ..drivers.samehost_forecast_v841 import device_list
+        ranks = len(device_list(devices))
+    else:
+        ranks = 1
+    if not unsupported or not (layout.configs.get('config_apply_lbcs', False) or ranks > 1):
+        return omit
+    merged = {stream: dict(spec, fields=list(spec['fields'])) for stream, spec in (omit or {}).items()}
+    for stream, spec in unsupported.items():
+        if stream == 'when':
+            continue
+        held = merged.setdefault(stream, dict(spec, fields=[]))
+        held['fields'] = held['fields'] + [name for name in spec['fields'] if name not in held['fields']]
+    return merged
+
+
 def write_default_streams(layout: Any, path: Path, *, history_minutes: float | None = None,
                           checkpoint_hours: Any = None, surface_interval: str | None = None,
                           omit: Mapping[str, Any] | None = None, bound_inputs=(), add_output=(),
@@ -1203,12 +1232,12 @@ def write_default_streams(layout: Any, path: Path, *, history_minutes: float | N
     that names its streams file is unchanged.
 
     ``omit`` is the route row's ``default_streams_omit`` (``{stream: {"fields": [...], "source": ...}}``): fields a
-    fork Registry lists in a default stream that the route computes no word for and the operational deck does not
-    write.  THE BREAKAGE IT PREVENTS (hrrrv5 hex region, 2026-10-29): the RRFS fork's Registry lists the PV
-    diagnostics (ertel_pv ... iLev_DT) in its default output stream, the RRFS route ports no mpas_pv_diagnostics, so
-    every suite-named hrrrv5 run with no deck refused at its first write ("MPAS output fields lack computed
-    authority"), while RRFS's own deck writes none of them.  A run that names its streams file is still held to
-    every field it lists.
+    fork Registry lists in a default stream that the operational deck does not write (the row's reason says why).
+    THE BREAKAGE IT PREVENTED (hrrrv5 hex region, 2026-10-29): the RRFS fork's Registry lists the PV diagnostics
+    (ertel_pv ... iLev_DT) in its default output stream, the RRFS route then ported no mpas_pv_diagnostics, so every
+    suite-named hrrrv5 run with no deck refused at its first write ("MPAS output fields lack computed authority").
+    The route now computes them (rrfs.pv_output_rrfs); the 44c0849 row still leaves them out, as its deck does.  A
+    run that names its streams file is held to every field it lists.
 
     A member whose Registry dimensions include one of length zero in this run is left out of every default stream:
     no NetCDF file holds a zero-length dimension other than the unlimited one.  THE BREAKAGE IT PREVENTS (same run):
@@ -1493,6 +1522,14 @@ def forecast_args_slot_refusal(flags: Any) -> str | None:
         return None
     if config is None:
         return None
+    from .. import licence_gate
+    try:
+        # as the forecast door: a gated selection is refused by its licence, or its opted-in port loads first
+        config = licence_gate.admit(config, arguments, stream=io.StringIO())
+    except licence_gate.LicenceRefusal as refusal:
+        return str(refusal)
+    except Exception:  # noqa: BLE001 - a port that cannot load: the forecast door decides, as for unread flags
+        return None
     from .resident_v842 import ported_route_refusal
     refusal = ported_route_refusal(config)
     if refusal is not None and not named_library_route(arguments, config):
@@ -1763,7 +1800,7 @@ def run_forecast(arguments: Any, config: Any, text: str) -> int:
                  if config.options['config_sst_update'] and 'surface' in bindings else {})
         streams_path = write_default_streams(layout, scratch/'streams.atmosphere',
                                              history_minutes=getattr(arguments,'history_every_minutes',None),
-                                             checkpoint_hours=None, omit=row.get('default_streams_omit'),
+                                             checkpoint_hours=None, omit=_default_streams_omit(row, layout, arguments),
                                              native_state_publication=bool(getattr(arguments, 'jedi_background', False)),
                                              bound_inputs=bindings, **timed,
                                              **({'add_output': tuple(arguments.history_field)}
@@ -1873,6 +1910,10 @@ def run_forecast(arguments: Any, config: Any, text: str) -> int:
         resolved.parent.mkdir(parents=True, exist_ok=True)
         resolved.write_text(text)
         arguments.resolved_physics_namelist = resolved
+    # Where native finds a recurring deck input stream's later files (timed_inputs_v842): the run directory, which
+    # is the deck's, then the init's, as deck_stream_inputs searches for the start-time ones.
+    arguments._timed_input_roots = tuple(dict.fromkeys(
+        Path(p).absolute().parent for p in (streams_path, getattr(arguments, 'init', None)) if p is not None))
     from .features_v842 import run_native_dynamics
     parallelism = {'device':'GPU plus Python framework' if library is None else 'GPU plus native CPU','cards':1,
                    'requested_omp_threads':int(os.environ.get('OMP_NUM_THREADS','1'))}

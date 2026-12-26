@@ -195,7 +195,9 @@ seas_opt = 1
 
 `gocart_primary` carries five dust bins, four sea-salt bins and the
 hydrophobic and hydrophilic black and organic carbon, with WRF-Chem's
-GOCART dust (`dust_opt = 1`) or AFWA dust (`dust_opt = 3`), GOCART sea salt,
+GOCART dust (`dust_opt = 1`), AFWA dust (`dust_opt = 3`) or University of
+Cologne dust (`dust_opt = 4`, Shao's size-resolved saltation and bombardment
+scheme with `dust_schme` 1-3), GOCART sea salt,
 gravitational settling, dry deposition and carbon aging, and computes the
 550 nm extinction and aerosol optical depth. `dust` carries the dust bins
 alone. The dust source needs three static datasets the default geography
@@ -209,7 +211,10 @@ woof fetch-geog --datasets chem-dust
 WRF-Chem's simple GOCART chemistry). They need background OH, H2O2 and NO3
 from the CAMS forecast (`chem_sources = "cams-oxidants"`, which needs the
 Atmosphere Data Store key below); without them the configuration is
-refused.
+refused. On the regional route, `chem_sources = "wrf-gocart-bg"` reads
+WRF-Chem's own file instead (prep_chem_sources' `-gocartBG.bin` or
+`wrfchemi_gocart_bg_d01`, which you supply in
+`<chem source cache>/wrf-gocart-bg/`); see FORK.md.
 
 ### Anthropogenic PM (urban PM2.5)
 
@@ -562,14 +567,30 @@ OpenAQ reader, in the seam variable `pm25_mass_concentration` (ug m-3).
   mass to option 4 RRTMG or RRTMGP radiation, including clear-sky fluxes.
   See [chemistry radiation feedback](../chem-radiation-feedback.md) for
   spectral assumptions, bulk-smoke composition and event qualification.
+- On the four WRF package sets (`radm2`, `radm2sorg`, `gocart_simple`, `dust`),
+  `chem_conv_tr = 1` (WRF's default) with no cumulus scheme (`cu_physics = 0`)
+  is refused by name, as WRF 4.8.1 stops that run (`chem_conv_tr=1 requires
+  cu_diag=1`): set `chem_conv_tr = 0`.
 - With a cumulus scheme on (grids coarser than about 4 km), set
-  `chem_conv_tr = 0`: convective transport of the species is not
-  transcribed, and leaving it at WRF's default 1 is refused.
+  `chem_conv_tr = 0` as WRF requires, except under Grell-Devenyi (93) and
+  Grell 3D (5, `cu_diag = 1`): there `chem_conv_tr = 1` (WRF's default) runs
+  WRF-Chem's convective transport (`grelldrvct`,
+  with its updraft wet scavenging, `conv_tr_wetscav`) on `radm2`,
+  `radm2sorg` (with `conv_tr_aqchem = 0`: the updraft aqueous chemistry is
+  not ported), `gocart_simple` and `dust`, word for word with WRF 4.8.1.
+  Grell-Freitas and KF-CuP move chem in their own WRF code, which is not
+  ported, and sets with no WRF package (`smoke`, `gocart_primary`, ...) have
+  nothing to transport: `chem_conv_tr = 0` there.
 - Anthropogenic emissions are annual means (no time profile).  A WRF-Chem
   namelist with `chem_opt = 300` and `emiss_opt = 6` imports with the
   GOCART inventory rows on their first source (`edgar-v81`).  Other
   `emiss_opt` values are refused on GOCART.  To use another inventory,
   name it in `chem_sources`.
+- Fire emission (`biomass_burn_opt` 1-5) runs only on the `smoke` set.  On
+  `gocart_simple`, `radm2` and `radm2sorg`, where WRF's `add_emis_burn`
+  would add the fire plume to the package's species, it is refused by name.
+  SORGAM sea salt (`seas_opt = 2` on `radm2sorg`, WRF's
+  `sorgam_seasalt_emiss`) is not ported and is refused likewise.
 - MYNN's own chem mixing (`mynn_chem_vertmx`) is refused; species mix
   through WRF-Chem's `vertmx` with any boundary-layer scheme.
 - Tile streaming is refused for chem runs.

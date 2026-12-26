@@ -31,9 +31,25 @@ ra_lw_physics > 0``), a land surface to hand the flux to, and here the RRTMG sho
 flux sets the diffuse fraction.  ``topo_shading = 1`` (or ``shadlen``) without ``slope_rad = 1`` is refused:
 WRF computes the mask only for the adjustment, so it would be accepted and never read.
 
-What the held fields have no carrier for yet: a checkpoint or restart (``--checkpoint-hours``,
-``--restart-from``, a native restart), a moving region, and a run split across ranks or LTS classes (the
-shadow march reads the whole mesh) are refused by name (:func:`refusal`).
+MPAS's ocean mixed layer (the OML slot, and the PWP columns that run in it) reads ``gsw`` too.  WRF calls its
+ocean driver inside the same bracket, after the land surface and before the restore
+(module_surface_driver.F:4486-4506 in WRF 4.8.1, between the adjustment at :1987 and the restore at :4575), so
+it reads the slope flux; MPAS calls the OML before the land surface, so the driver brackets the OML slot on its
+own (``topo_sw_adjust`` / ``topo_sw_restore`` around it) and it reads the same slope flux as in WRF.
+
+Limited-area meshes: one card owns every cell of a cull (the pools' garbage column comes after them), so the slope
+fit and the march run on those cells.  The fit uses the neighbours present at the outer ring, and the march ends
+at the boundary as WRF's ends at its domain edge: a cull's missing neighbours become ``OUTSIDE`` in the march's
+table (woof.hex.topo_shading), exactly as on the column route.
+
+Checkpoints: the held radiation call (diffuse fraction, zenith cosine, hour angle, declination, shadow mask) is
+what the surface reads between two shortwave calls, so a checkpoint carrier holds it (``topo_shortwave``,
+:meth:`TopoShortwaveService.restart_state`) and a resume puts it back (:func:`restore_carried`), as WRF's
+restart carries them in its state.  The slope statics are the mesh fit on the init's terrain, rebuilt the same on
+resume.  A resume whose slope settings differ from the checkpoint's, or that adds or drops slope_rad, is refused
+by name (:func:`resume_refusal`).  Still refused by name (:func:`refusal`): a native restart file with no
+continuation (exact mode), a moving region (its cells change), and a run split across ranks or LTS classes (the
+shadow march reads one card's mesh).
 """
 from __future__ import annotations
 
@@ -120,18 +136,72 @@ def refusal(arguments, config, layout, *, moving, execution) -> str | None:
     if not enabled(config):
         return None
     lead = "--physics slope_rad=1 on the MPAS suite route"
-    if layout.configs.get("config_do_restart"):
-        return (f"{lead}: a native-file restart has no carrier for the radiation call's sun, diffuse fraction and "
-                "shadow the surface reads between shortwave calls; run it from a cold start")
-    if moving is not None:
+    if layout.configs.get("config_do_restart") and getattr(moving, "carrier", None) is None:
+        # A resume from a carrier (--restart-from, or a correct-mode native restart's continuation) marks the layout
+        # as a restart itself (moving_v842.MovingRoute.mark_restart) and carries the held call; this is a native
+        # restart file with no carrier: exact mode, or a file another engine wrote.
+        return (f"{lead}: a native-file restart with no continuation beside it has no carrier for the radiation "
+                "call's sun, diffuse fraction and shadow the surface reads between shortwave calls; resume a "
+                "correct-mode continuation or --restart-from checkpoint, or run it from a cold start")
+    if moving is not None and not getattr(moving, "fixed_mesh", False):
+        # A checkpoint, restart or DA analysis on the run's own mesh carries the held call (restart_state); a move
+        # would put it on another member's cells.
         from .clm_lake_v842 import route_cause, route_remedy
-        return (f"{lead}: " + route_cause(moving).removesuffix(":") + " carries no slope state yet (the radiation "
-                "call's sun, diffuse fraction and shadow); " + route_remedy(moving) + ", or drop slope_rad")
+        return (f"{lead}: " + route_cause(moving).removesuffix(":") + " carries no slope state onto another mesh "
+                "(the radiation call's sun, diffuse fraction and shadow are per cell); " + route_remedy(moving)
+                + ", or drop slope_rad")
     from .features_v842 import splits_mesh
     if splits_mesh(execution) or getattr(arguments, "samehost_devices", None):
         return (f"{lead} with a same-host rank or LTS class: the slope fit and the shadow march read one card's "
                 "whole mesh")
     return None
+
+
+def _settings(block) -> dict[str, Any] | None:
+    if not block:
+        return None
+    return {key: block.get(key) for key in KEYS}
+
+
+def _describe(settings) -> str:
+    if settings is None:
+        return "without slope_rad"
+    text = "slope_rad=1"
+    if settings.get("topo_shading"):
+        text += f", topo_shading=1, shadlen={float(settings['shadlen']):g}"
+    return text
+
+
+def resume_refusal(carried_config: Mapping[str, Any] | None, config: Mapping[str, Any] | None) -> str | None:
+    """Why a resume cannot continue the checkpoint's slope settings, or None (checkpoint_v842.bind_inputs).
+
+    Both arguments are physics receipts (DriverConfig.receipt) as JSON: the checkpoint's and this run's.  The held
+    radiation call was made for the checkpoint's settings (a shadow mask exists only with topo_shading=1, for its
+    shadlen), so a resume that adds, drops or changes them would read a held state no straight run has."""
+    carried = _settings((carried_config or {}).get("topo_shortwave"))
+    ours = _settings((config or {}).get("topo_shortwave"))
+    if carried == ours:
+        return None
+    return (f"--physics slope_rad: the checkpoint ran {_describe(carried)} and this resume asks "
+            f"{_describe(ours)}; the held radiation call (sun, diffuse fraction, shadow) belongs to the "
+            "checkpoint's settings, so resume with the same slope_rad/topo_shading/shadlen")
+
+
+def restore_carried(session, carrier: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Put a checkpoint's held radiation call back on ``session`` (runtime_v842, on a resume), or refuse by name
+    when the carrier and this run disagree on slope_rad.  Returns the receipt row, or None when neither has it."""
+    service = getattr(session, "topo_shortwave", None)
+    carried = carrier.get("topo_shortwave")
+    if service is None and carried is None:
+        return None
+    if service is None:
+        raise ValueError(f"--physics slope_rad: the checkpoint ran {_describe(_settings(carried.get('settings')))}; "
+                         "this run does not, and would "
+                         "drop the held radiation call; resume with the same slope options")
+    if carried is None:
+        raise ValueError(f"--physics slope_rad: this run asks {_describe(service.settings)}, and the checkpoint "
+                         "carries no held radiation call (it was sealed without slope_rad); resume without it")
+    return service.restore_state(carried)
 
 
 class TopoShortwaveService:
@@ -173,8 +243,10 @@ class TopoShortwaveService:
         from woof.hex.cuda_physics_v841 import _mesh_value
         cells = int(np.asarray(_mesh_value(self.mesh, "latCell")).size)
         if cells != nc:
+            # A limited-area mesh on one card owns all its cells (nCellsSolve = nCells; the pools' garbage column
+            # comes after them), so this is a mesh split across cards or ranks.
             raise ValueError(f"slope_rad=1: the mesh has {cells} cells and this card owns {nc}; the slope fit and "
-                             "shadow march read one card's whole mesh (limited-area meshes are not carried yet)")
+                             "shadow march read one card's whole mesh, which a split run does not hold")
         mesh_pool, constants = provider["mesh"], provider["constants"]
         # The fit reads the host mesh and the pool's terrain: both must hold the cells in one order.
         host_lat = np.asarray(_mesh_value(self.mesh, "latCell"), dtype=np.float32).reshape(-1)
@@ -244,7 +316,8 @@ class TopoShortwaveService:
                                    "diffuse fraction")
             if self.save is not None:
                 raise RuntimeError("slope_rad=1: the surface shortwave is already adjusted")
-            s, h = self.statics, self.held
+            # A resumed run reaches its first surface step with the carried call and no statics yet.
+            s, h = self._ensure_statics(provider, cp, nc), self.held
             swdown, gsw = self._own(cp, diag["swdnb"], nc), self._own(cp, diag["gsw"], nc)
             save = adjust_surface_shortwave(
                 swdown, gsw, xlat=s["xlat"], coszen=h["coszen"], shadowmask=h["shadowmask"],
@@ -268,9 +341,54 @@ class TopoShortwaveService:
             diag["gsw"][:nc] = gsw
         return self._pools(call, body)
 
+    # -- checkpoints -----------------------------------------------------------------------------------------
+    #: The held radiation call's per-cell words, in the carrier's order.
+    HELD_ARRAYS = ("coszen", "hrang", "diffuse_frac", "shadowmask")
+
+    def restart_state(self) -> dict[str, Any]:
+        """The checkpoint carrier's ``topo_shortwave``: the settings and the held radiation call as host words.
+
+        Sealed between steps, so no adjustment is open (``save`` is None) and SWNORM, which only the restore
+        reads within one step, is not carried."""
+        if self.save is not None:
+            raise RuntimeError("slope_rad=1: a checkpoint was sealed with the surface shortwave still adjusted")
+        held = None
+        if self.held is not None:
+            # The pool views' array module (CuPy, or the Metal and host facades): host copies for the carrier.
+            cp = self.session.device_pools.cp
+            held = {name: np.array(cp.asnumpy(self.held[name]), copy=True) for name in self.HELD_ARRAYS}
+            held["declin"] = float(self.held["declin"])
+        return dict(settings=dict(self.settings), held=held)
+
+    def restore_state(self, state: Mapping[str, Any]) -> dict[str, Any]:
+        """Put a carrier's held radiation call back (:func:`restore_carried`); the statics are rebuilt on the first
+        call from the mesh and the init's terrain, as on a cold start."""
+        settings = _settings(state.get("settings"))
+        if settings != _settings(self.settings):
+            raise ValueError(f"--physics slope_rad: the checkpoint ran {_describe(settings)} and this resume asks "
+                             f"{_describe(self.settings)}")
+        held = state.get("held")
+        if held is None:
+            self.held = None
+            return dict(restored=False, reason="sealed before the first shortwave call")
+        cp = self.session.device_pools.cp
+        nc = int(self.session.device_pools.session.layout.dimensions["nCellsSolve"])
+        restored = {}
+        for name in self.HELD_ARRAYS:
+            value = np.asarray(held[name])
+            dtype = np.int32 if name == "shadowmask" else np.float32
+            if value.shape != (nc,) or value.dtype != dtype:
+                raise ValueError(f"--physics slope_rad: the checkpoint's held {name} is {value.dtype}{list(value.shape)}"
+                                 f", this run's owned cells take {np.dtype(dtype)}[{nc}]")
+            restored[name] = cp.asarray(np.ascontiguousarray(value))
+        restored["declin"] = float(held["declin"])
+        self.held = restored
+        return dict(restored=True, cells=nc)
+
     def callbacks(self):
         return {"topo_sw_radiation": self.radiation, "topo_sw_adjust": self.adjust,
                 "topo_sw_restore": self.restore}
 
 
-__all__ = ["KEYS", "OPERATIONS", "ORIGIN", "TopoShortwaveService", "configure", "enabled", "receipt", "refusal"]
+__all__ = ["KEYS", "OPERATIONS", "ORIGIN", "TopoShortwaveService", "configure", "enabled", "receipt", "refusal",
+           "restore_carried", "resume_refusal"]

@@ -170,7 +170,10 @@ def check_wrfinput_identity(identity: WrfinputIdentity, *, domain, vertical,
         ("ny", identity.dimensions["south_north"], cfg.ny),
         ("nz", identity.dimensions["bottom_top"], cfg.nz),
         ("soil_layers_stag", identity.dimensions["soil_layers_stag"], soil_layers),
-        ("MP_PHYSICS", attributes["MP_PHYSICS"], cfg.mp_physics),
+        # WRF v4.8 TEMPO (88) runs as woof's TEMPO id 900 at its v3.0.5 generation.
+        ("MP_PHYSICS", attributes["MP_PHYSICS"],
+         88 if (cfg.mp_physics == 900 and attributes["MP_PHYSICS"] == 88
+                and getattr(cfg, "tempo_version", "") == "v3.0.5") else cfg.mp_physics),
         ("SF_SURFACE_PHYSICS", attributes["SF_SURFACE_PHYSICS"], cfg.sf_surface_physics),
         ("HYBRID_OPT", effective_hybrid_opt(attributes), vertical.hybrid_opt),
         ("start_time", identity.start_time, start_time),

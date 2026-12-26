@@ -19,7 +19,7 @@ program gfl_replay_native
  read(unit) ims,ime,jms,jme,kms,kme,ids,ide,jds,jde,kds,kde,its,ite,jts,jte,kts,kte, itimestep,ichoice_deep,ishallow_g3
  read(unit) has_thf,has_qvf,has_gdc,has_gdc2
  read(unit) dt, dxcell, xlv, cp, g, r_v
- allocate(u(ims:ime,kms:kme,jms:jme),v,w,t,q,rho,p,pi,p8w,dz8w,rqvften,rthften,rthblten,rqvblten,rthraten, &
+ allocate(u(ims:ime,kms:kme,jms:jme)); allocate(v,w,t,q,rho,p,pi,p8w,dz8w,rqvften,rthften,rthblten,rqvblten,rthraten, &
           gdc,gdc2,rthcuten,rqvcuten,rqccuten,rqicuten,rucuten,rvcuten, mold=u)
  allocate(ht(ims:ime,jms:jme)); allocate(xland,hfx,qfx,gsw,htop,hbot,xmb_shallow,raincv,pratec, mold=ht)
  allocate(kpbl(ims:ime,jms:jme)); allocate(k22_shallow,kbcon_shallow,ktop_shallow, mold=kpbl)

@@ -1325,6 +1325,15 @@ class WrfoutWriter:
                 raise ValueError("fire level-function history time must contain one ignition time")
             self._ensure_dimension("i_lfn_history", 1)
             return ("Time", "i_lfn_history")
+        if name in ("AFWA_TURB", "AFWA_TLYRBOT", "AFWA_TLYRTOP"):
+            # WRF registry.afwa dimspec nt (constant=7, num_turb_layers), routed by NAME
+            # and created lazily: a run without afwa_turb_opt keeps its header.
+            from woof.core.afwa_diagnostics import TURB_LAYERS
+            expected = (TURB_LAYERS, ny, nx) if name == "AFWA_TURB" else (TURB_LAYERS,)
+            if tuple(shape) != expected:
+                raise ValueError(f"AFWA turbulence history {name} has shape {tuple(shape)}, expected {expected}")
+            self._ensure_dimension("num_turb_layers", TURB_LAYERS)
+            return ("Time", "num_turb_layers", *(("south_north", "west_east") if name == "AFWA_TURB" else ()))
         if name == "CROPTYPE":
             if tuple(shape)!=(5,ny,nx):raise ValueError("CROPTYPE needs the five native crop fractions")
             self._ensure_dimension("crop_types_stag",5)

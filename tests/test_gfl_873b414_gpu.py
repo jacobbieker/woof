@@ -199,7 +199,7 @@ def test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows(levels):
 @pytest.mark.gpu
 @pytest.mark.parametrize("levels", (49, 95, 400))
 def test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses(levels):
-    """RunConfig.gf_thin_layer_downdraft (FQ23): every column finite, and WRF's words in each column WRF finishes."""
+    """RunConfig.gf_thin_layer_downdraft (FQ33): every column finite, and WRF's words in each column WRF finishes."""
     cp = pytest.importorskip("cupy")
     from woof.core import gfl_873b414 as gfl
 
@@ -223,7 +223,8 @@ def test_the_native_words_hold_in_fast_numerics():
     from _numerics_child import run
     run(__file__, ["test_gfl_replays_the_native_wrf480_columns_word_for_word",
                    "test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows",
-                   "test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses"], "fast", "0")
+                   "test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses"], "fast", "0",
+        timeout=7200)  # Apple's compiler takes up to an hour over this kernel when nothing is cached
 
 
 @pytest.mark.gpu

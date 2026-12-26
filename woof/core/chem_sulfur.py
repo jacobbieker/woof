@@ -195,14 +195,23 @@ def _oxidant_refusal(table, enabled_sources):
                    if entry["source"] in enabled]
         source = (table.sources.get(entries[0]["source"])
                   if entries else None)
+        # A data-store source fills the row with its start-day daily mean;
+        # WRF-Chem's own file (wrf-gocart-bg, woof.chem_gocart_bg) with the
+        # one month prep_chem_sources wrote, held as real.exe holds it.
+        data_store = (source is not None and source.acquisition is not None
+                      and (source.time or {}).get("interpolation")
+                      == "daily_mean")
+        user_file = (source is not None and source.acquisition is None
+                     and getattr(source, "format", None) == "wrf_gocart_bg"
+                     and (source.time or {}).get("interpolation") == "hold")
         if (source is None or source.kind != "oxidant"
-                or source.acquisition is None
-                or (source.time or {}).get("interpolation") != "daily_mean"):
+                or not (data_store or user_file)):
             return (f"background oxidant {role!r} row {row.name!r} has no "
                     "enabled data-store oxidant source with daily-mean "
-                    "initialization: its allocated field would stay zero "
+                    "initialization (or WRF-Chem's own wrf-gocart-bg "
+                    "file): its allocated field would stay zero "
                     "or read an instantaneous frame instead of GOCART's "
-                    "prescribed daily mean")
+                    "prescribed mean")
     return None
 
 

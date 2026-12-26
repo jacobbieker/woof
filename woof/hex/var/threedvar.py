@@ -229,7 +229,7 @@ class HexThreeDVar:
         t, invvar, ydep = term or self._obs(state)
         jo, nobs = {}, {}
         for k, s, a, b in zip(t.names, t.spaces, t.offsets[:-1], t.offsets[1:]):
-            if s.huber:
+            if s.varqc:
                 jo[k] = s.jo_nonlinear()
             else:
                 g = ydep[a:b] * invvar[a:b]
@@ -269,8 +269,8 @@ class HexThreeDVar:
                 return pk.pack(term.ad(term.tl(pk.unpack(v)) * invvar))
 
             tol = tolerance[k] if np.ndim(tolerance) else tolerance
-            # the quadratic model's Jo at dx = 0 (with Huber VarQC, the reweighted one)
-            jojc = sum(ev.jo.values()) if not any(s.huber for s in term.spaces) else \
+            # the quadratic model's Jo at dx = 0 (with VarQC, the reweighted one)
+            jojc = sum(ev.jo.values()) if not any(s.varqc for s in term.spaces) else \
                 0.5 * float(np.dot(ydep, ydep * invvar))
             r = minimise_drpcg(B, HtRinvH, rhs, grad_jb, cost_j0jb, jojc, maxiter=int(n_in), tolerance=float(tol))
             if log is not None:

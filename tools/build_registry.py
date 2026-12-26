@@ -6047,6 +6047,15 @@ def _consumer_rows(registry: dict) -> None:
                  source="WRF v4.6.1 run/p3_lookupTable_2.dat-v5.3",
                  note="p3_init reads table 2 for ice-ice collection when nCat > 1 (module_mp_p3.F:474-519)")
     row["asset_requirements"].append(asset)
+    # This option is registered after _shallow_cumulus_constraints has run,
+    # so it states the UW refusal itself (mp_physics 52 is not in
+    # UW_SHALLOW_QI_MP_PHYSICS; validate_run_config refuses it).
+    from woof.config import UW_SHALLOW_QI_MP_PHYSICS
+    if 52 not in UW_SHALLOW_QI_MP_PHYSICS:
+        held = row.setdefault("constraints", {}).setdefault("refused_when", [])
+        rule = _uw_qi_carrier_rule()
+        if rule not in held:
+            held.append(rule)
     options["p3-mp52"] = row
     options["p3-mp50"].get("extensions", {}).get("unported_wrf_siblings", {}).pop("52", None)
     _VERTICAL_BOUND_SOURCES["microphysics"]["p3-mp52"] = ("P3 microphysics", "P3_VERTICAL_LEVEL_BOUNDS")
@@ -13739,6 +13748,15 @@ def _misc_udm_component(registry):
         "warnings": ["UDM retains WRF 4.7.1 initialized tables and native REAL kinds. Use legacy RRTMG; the native optional radius routine receives uninitialized density and is not qualified."]}
 
 
+def _uw_qi_carrier_rule() -> dict:
+    """The UW shallow-cumulus refusal on a microphysics scheme with no QI carrier."""
+    return {"settings": {"shcu_physics": [2]},
+            "reason": ("WRF UW shallow convection requires the QI carrier "
+                       "(module_shallowcu_driver.F:519-522)"),
+            "remedy_label": "Set shcu_physics=0.",
+            "remedy_settings": {"shcu_physics": 0}}
+
+
 def _shallow_cumulus_constraints(registry):
     """Publish validate_run_config's shcu_physics laws as refused_when rules.
 
@@ -13806,14 +13824,11 @@ def _shallow_cumulus_constraints(registry):
         rules += [{"settings": settings, "reason": why, **remedy}
                   for settings, why in carriers]
         _publish(option, rules)
-    uw = ("WRF UW shallow convection requires the QI carrier "
-          "(module_shallowcu_driver.F:519-522)")
     for option in registry["components"]["microphysics"]["options"].values():
         mp = option.get("selectors", {}).get("mp_physics")
         if (option.get("implemented") is True and mp is not None
                 and mp not in UW_SHALLOW_QI_MP_PHYSICS):
-            _publish(option, [
-                {"settings": {"shcu_physics": [2]}, "reason": uw, **remedy}])
+            _publish(option, [_uw_qi_carrier_rule()])
     _publish(registry["components"]["cumulus"]["options"]["new-sas"], [{
         "settings": {"shcu_physics": [4]},
         "reason": shallow_refusal(4, 1, 0, 96), **remedy}])

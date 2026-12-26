@@ -364,6 +364,26 @@ def _frames(source_row, files: dict[str, Path], variables: tuple[str, ...],
         return frames
 
 
+def _fill_user_oxidants(state, cfg, table, frame) -> list[dict]:
+    """The prescribed rows a user-file oxidant source fills (wrf-gocart-bg,
+    :mod:`woof.chem_gocart_bg`): on the start frame only, as real.exe reads
+    wrfchemi_gocart_bg once into wrfinput.  Nothing for any other source."""
+    if frame == "boundary":
+        return []
+    from woof.chem_gocart_bg import fill_initial, serves
+    enabled = _enabled(cfg)
+    receipts = []
+    for name in enabled:
+        source_row = table.sources.get(name)
+        if source_row is None or not serves(source_row):
+            continue
+        rows = boundary_rows(table, name, available=enabled, frame="initial")
+        if rows:
+            receipts.append(fill_initial(state, cfg, source_row=source_row,
+                                         rows=rows))
+    return receipts
+
+
 def fill_boundary_sources(state, cfg, *, valid_time, latlon, pressure,
                           cache_root: Path | None = None, backend=None,
                           frame=None) -> list[dict]:
@@ -378,8 +398,9 @@ def fill_boundary_sources(state, cfg, *, valid_time, latlon, pressure,
     if chem is None:
         return []
     sources = data_store_sources(chem.table, cfg)
+    user_receipts = _fill_user_oxidants(state, cfg, chem.table, frame)
     if not sources:
-        return []
+        return user_receipts
     if latlon is None or valid_time is None:
         raise ChemSourceUnavailable(
             "chem boundary sources need the frame's mass-point latitude/"
@@ -420,6 +441,7 @@ def fill_boundary_sources(state, cfg, *, valid_time, latlon, pressure,
         receipt["files"] = {group: str(p) for group, p in files.items()}
         receipt["files_cycle"] = None if cycle is None else cycle.isoformat()
         receipts.append(receipt)
+    receipts = [*user_receipts, *receipts]
     from woof.core.chem_mp_coupling import initialize_from_sources
     number_receipt = initialize_from_sources(state, cfg, receipts)
     if number_receipt is not None:

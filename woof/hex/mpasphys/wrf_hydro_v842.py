@@ -9,7 +9,10 @@ v8.4.2 suite route (R2) for Noah, the hex port of MPAS's ``physics_wrf`` Noah:
 
 * the land-surface slot runs WRF's ``-DWRF_HYDRO`` build of that Noah (woof.hex.mpasphys.noah_wrf_hydro_v842,
   graded word for word against WRF's ``-DWRF_HYDRO`` lsm by tests/test_hex_noah_wrf_hydro_v842_gpu.py) on
-  the coupling's planes (``noah_v842.bind_native_pools`` hands them over);
+  the coupling's planes (``noah_v842.bind_native_pools`` hands them over).  It is compiled as the default
+  build is: NVRTC on CUDA, and on Metal (``WOOF_BACKEND=mlx``) woof's CuPy facade translates the same unit to
+  Metal Shading Language (woof.hex.metal_lane, docs/dev/mlx-backend.md), so the slot's ``hex-cuda`` port and
+  this coupling run on either card;
 * right after the land-surface block (Noah, sea ice, the surface diagnostics; driver_v842.begin_step, glue
   ``wrf_hydro``), on the steps the land surface runs, the planes and the owned cells' SMOIS/SH2O cross to the
   routing domain's LSM grid and back through R1's conservative cell <-> grid exchange
@@ -20,8 +23,12 @@ The seam is built at the first land-surface call, from the pools as they stand t
 and soil class under each routing cell follow R1's rule); until the first exchange the planes are zero, as
 WRF-Hydro starts them.  The planes are cell rows of the owned cells (``nCellsSolve``).
 
-Refused by name (:func:`refusal`): a land surface other than Noah (Noah-MP's WRF_HYDRO hooks are on R1,
-``--physics-suite arwen_mpas_column``), MPAS's native Fortran land slot (it has no hook), config_pbl_interval
+Noah-MP v5.0 (``sf_noahmp``) couples the same way when its opt-in package loads (``--licence-opt-in ucar-noahmp``,
+optional/noahmp_v5 registers it, :func:`register_scheme`): its land-surface slot runs physics_noahmp's -DWRF_HYDRO
+translation and reads and writes WRF's Noah-MP planes (sfcheadrt in; infxsrt, soldrain, qtiledrain out).
+
+Refused by name (:func:`refusal`): a land surface other than Noah (and Noah-MP v5.0 with its package; Noah-MP's
+WRF_HYDRO hooks are otherwise on R1, ``--physics-suite arwen_mpas_column``), MPAS's native Fortran land slot (it has no hook), config_pbl_interval
 (the routing steps on the land surface's own step only when that is the dynamics step), native-file restarts,
 checkpoints and moving regions (the routing state is not carried), and same-host ranks, local time stepping
 and DA cycling (one card's owned cells).  Without ``--wrf-hydro`` nothing here runs and the route is the run
@@ -37,6 +44,19 @@ from types import SimpleNamespace
 OPERATION = "wrf_hydro"
 #: WRF's LSM with ported WRF_HYDRO hooks on this route: config_lsm_scheme -> WRF's sf_surface_physics
 SCHEMES = {"sf_noah": 2}
+#: config_lsm_scheme -> what the receipt says runs
+BUILDS = {"sf_noah": "sf_noah (WRF_HYDRO build)"}
+
+
+def register_scheme(scheme, lsm, build):
+    """Couple ``scheme`` (WRF's sf_surface_physics ``lsm``) too: an opt-in package's port, when the package loads.
+
+    woof.hex.licence_gate loads such a package only for a run that names its terms (Noah-MP v5.0,
+    optional/noahmp_v5: sf_noahmp with physics_noahmp's -DWRF_HYDRO translation on the MPAS v8.4.2 row); no
+    distribution carries one and nothing in woof calls this, so every other run couples Noah only, as before.
+    """
+    SCHEMES[scheme] = int(lsm)
+    BUILDS[scheme] = str(build)
 
 
 def refusal(arguments, config, layout, *, moving, execution) -> str | None:
@@ -48,10 +68,14 @@ def refusal(arguments, config, layout, *, moving, execution) -> str | None:
     if scheme not in SCHEMES:
         return (f"--wrf-hydro on the MPAS v8.4.2 suite route couples Noah (config_lsm_scheme = 'sf_noah') only; "
                 f"{scheme!r} carries no WRF_HYDRO hook here (Noah-MP's are on the hex WOOF route, "
-                "--physics-suite arwen_mpas_column)")
+                "--physics-suite arwen_mpas_column, and, with --licence-opt-in ucar-noahmp in a source checkout, "
+                "Noah-MP v5.0's on this route)")
+    if scheme != "sf_noah" and getattr(config, "table_key", "mpasphys_v842") != "mpasphys_v842":
+        return (f"--wrf-hydro with {scheme!r} couples MPAS v8.4.2's build of it (suite row mpasphys_v842); "
+                f"this run's row is {config.table_key}")
     if config.backends.get("land_surface") != Backend.HEX_CUDA:
-        return ("--wrf-hydro needs the land-surface slot on hex-cuda: the WRF_HYDRO Noah build is the CUDA port's "
-                f"(this run has {config.backends.get('land_surface')})")
+        return ("--wrf-hydro needs the land-surface slot on its GPU port (hex-cuda, on CUDA or Metal): the WRF_HYDRO "
+                f"Noah build is that port's (this run has {config.backends.get('land_surface')})")
     if interval_seconds(config.options.get("config_pbl_interval", "none")) is not None:
         return ("--wrf-hydro with config_pbl_interval is refused: WRF-Hydro routes on the land surface's step, "
                 "and this route couples it only where that is the dynamics step")
@@ -139,8 +163,8 @@ def attach(session, mesh, *, start, scheme, solve_cells=None) -> dict | None:
     if namelist is None:
         return None
     if getattr(session, "device_pools", None) is None:
-        raise RuntimeError("--wrf-hydro on the MPAS suite route runs on the CUDA device pool views; this session "
-                           "has none")
+        raise RuntimeError("--wrf-hydro on the MPAS suite route runs on the device pool views (CUDA or Metal); "
+                           "this session has none")
     from woof import optin
     optin.load("wrf_hydro")  # the opt-in's refusal, by name, before the first step
     from ..hydro_remap import mesh_cells
@@ -154,7 +178,7 @@ def attach(session, mesh, *, start, scheme, solve_cells=None) -> dict | None:
                               lsm=SCHEMES[scheme])
     session.wrf_hydro_service = service
     session.hooks.external.update(service.callbacks())
-    return {"namelist": namelist, "lsm": "sf_noah (WRF_HYDRO build)", "start": when.isoformat()}
+    return {"namelist": namelist, "lsm": BUILDS[scheme], "start": when.isoformat()}
 
 
 def enabled(session_or_hooks) -> bool:

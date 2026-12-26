@@ -285,7 +285,8 @@ class ResidentRadiationSlot:
             cldovrlp=overlap, idcor=idcor,
             has_reqc=int(flags['has_reqc']), has_reqi=int(flags['has_reqi']), has_reqs=int(flags['has_reqs']),
             o3input=o3input, pin=pin, ozone=ozone, retain_profiles=False,
-            time_seconds=call.time_seconds, mcica_seed=self.held_seed(config, call))
+            time_seconds=call.time_seconds, mcica_seed=self.held_seed(config, call),
+            corrections=rad.lw_corrections(call))
         copies = [(diag['olrtoa' if n == 'olr' else n][:nc], result[n]) for n in lw.FLUX_FIELDS]
         copies.append((p['tend_physics']['rthratenlw'][:, :nc], result['rthratenlw'].T))
         if o3vmr is not None:

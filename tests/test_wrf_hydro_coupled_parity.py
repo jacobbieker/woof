@@ -32,7 +32,10 @@ lake inflow, channel flow, head and volume, lake elevation and outflow,
 bucket level and outflow, DTCT; for gw2d the aquifer head, surface excess,
 soil and channel fluxes and the routing grid's soil moisture; for the
 reaches the Route_Link network nhdLakeMap left, the pixel -> reach map and
-each reach's flows, depth, lateral inflow, velocity and channel loss).  Every test skips, naming the opt-in rule,
+each reach's flows, depth, lateral inflow, velocity and channel loss; for the
+nudging builds the reaches' last nudges and, with temporal persistence --
+udmpprst, udmpbias, udmpbiasage, udmpbiascount -- every gauge's lastObs
+window; udmpdiv and udmpbiascount run WRF 4.8.1's diversions_file).  Every test skips, naming the opt-in rule,
 unless ``WOOF_ENABLE_WRF_HYDRO=1``.
 """
 
@@ -90,12 +93,15 @@ VARIANTS = {"": ("coupled-steps.csv", "coupled-sha256sums.txt", "coupled-static.
                         "coupled-reach-static.csv"),
             **{v: (f"coupled-{v}-steps.csv", f"coupled-{v}-sha256sums.txt",
                    f"coupled-{v}-static.csv") for v in ("udmp", "udmpmusk", "udmpsub", "udmp471",
-                                                        "udmpnudge", "udmpnudgemusk")}}
+                                                        "udmpnudge", "udmpnudgemusk", "udmpprst",
+                                                        "udmpbias", "udmpbiasage",
+                                                        "udmpbiascount", "udmpdiv")}}
 #: the WRF 4.8.1 builds: the synthetic case they share with a 4.7.1 variant
 WRF_481 = {"reach481": "reach", "musk481": "musk", "reachda481": "reachda"}
 #: UDMP_OPT = 1 (drive_CHANNEL_RSL, the same in both trees): WRF 4.8.1 builds,
 #: and "udmp471", "udmp" built from WRF 4.7.1's hydro/ and run with version wrf_471
-UDMP = ("udmp", "udmpmusk", "udmpsub", "udmpnudge", "udmpnudgemusk")
+UDMP = ("udmp", "udmpmusk", "udmpsub", "udmpnudge", "udmpnudgemusk", "udmpprst", "udmpbias",
+        "udmpbiasage", "udmpbiascount", "udmpdiv")
 UDMP_471 = {"udmp471": "udmp"}
 #: the variants run on the default tree (wrf_481); the rest pass version wrf_471
 DEFAULT_TREE = (*WRF_481, *UDMP)
@@ -266,21 +272,31 @@ def test_coupling_cycles_are_bitwise_against_wrf_hydro(tmp_path_factory, variant
         if c.gw2d is not None:
             got.update(gw_head=c.gw2d.ho, gw_excess=c.gw2d.excess, qsgwrt=c.gw2d.qsgwrt,
                        qgw_chanrt=c.gw2d.qgw_chanrt, smcrt=c.gt_out["smcrt"])
+        if c.nudging is not None:              # the WRF_HYDRO_NUDGING build's RT_DOMAIN%nudge
+            got.update(nudge=c.nudging.nudge)
+            if c.nudging.persist:              # and each gauge's lastObs window
+                got.update(lastobs_q=c.nudging.last_q, lastobs_mq=c.nudging.last_mq,
+                           lastobs_qc=c.nudging.last_qc, lastobs_time=c.nudging.last_time)
         assert {k for (m, k) in want if m == n} == set(got), n
         for name, arr in got.items():
             w = want[(n, name)]
             expect = np.array([w[i] for i in range(len(w))], np.int64).astype(np.int32)
-            have = np.ascontiguousarray(arr.get(), np.float32).ravel().view(np.int32)
+            if name == "lastobs_time":         # seconds after 2000-01-01, not bits
+                have = np.asarray(arr.get(), np.int32).ravel()
+            else:
+                have = np.ascontiguousarray(arr.get(), np.float32).ravel().view(np.int32)
             assert np.array_equal(have[:len(expect)], expect), (n, name)
 
 
 @pytest.mark.gpu
 @requires_gpu
-@pytest.mark.parametrize("variant", ["udmp", "udmpnudge"])
+@pytest.mark.parametrize("variant", ["udmp", "udmpnudge", "udmpbias", "udmpbiascount",
+                                     "udmpdiv"])
 def test_a_udmp_run_resumed_from_a_checkpoint_is_word_for_word(tmp_path_factory, variant):
     """A woof checkpoint of a UDMP_OPT = 1 run carries the NHD buckets, the
-    reaches' last nudges and the nudging observation window: two cycles,
-    checkpoint, two more equal four straight."""
+    reaches' last nudges and the nudging observation window, with temporal
+    persistence the lastObs window and t0Discharge, and the diversions'
+    gauge flows: two cycles, checkpoint, two more equal four straight."""
     import cupy as cp
 
     def drive(c, cycles):
@@ -302,7 +318,10 @@ def test_a_udmp_run_resumed_from_a_checkpoint_is_word_for_word(tmp_path_factory,
     drive(first, (1, 2))
     arrays = {k: v.get() for k, v in first.checkpoint_arrays().items()}
     meta = first.checkpoint_metadata()
-    assert ("nudge" in arrays) == (variant == "udmpnudge") and "z_nhd" in arrays
+    g = _gen()
+    assert ("nudge" in arrays) == (variant in g.NUDGE) and "z_nhd" in arrays
+    assert ("nudging_last_time" in arrays) == (variant in g.PERSIST)
+    assert ("diversion_kind" in arrays) == (variant in g.DIVERT)
     _, resumed = _coupled(tmp_path_factory, variant)
     resumed.validate_checkpoint(meta, arrays)
     resumed.restore_checkpoint(meta, arrays)

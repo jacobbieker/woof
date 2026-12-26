@@ -1,0 +1,8 @@
+compiler: GNU Fortran (conda-forge gcc 16.2.0-7) 16.2.0
+flags: -g -O2 -fPIC -fbounds-check
+libc: ldd (GNU libc) 2.44
+libm calls: pow 
+f63dc35b6634eeb1f97929705f69598c14885e7540fe4957633db661b478591b  <t-route-12a8eae>/src/kernel/diffusive/diffusive.f90
+5937a291149ff23e4b4c31e0dbf16ac31fd5b00004c432a38cda1df70aaaddc9  tools/flood_oracle/diffusive_wave/run_diffusive_wave.F90
+9166ee9c4bfd7c3b4541fc7874cdbfd75077ea22d2a350593c8c381aea0242dc  tools/flood_oracle/diffusive_wave/build.sh
+044d03a5558a75b387480c5f5eda2406b8622e98d4317043618924364eff32bd  tools/flood_oracle/diffusive_wave/gen_cases.py

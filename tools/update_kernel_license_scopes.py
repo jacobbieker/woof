@@ -58,6 +58,9 @@ FDLIBM_FILES: tuple[str, ...] = (
     # The TEMPO v3.2.5 generation (tempo_version = "v3.2.5") carries the same
     # tempo_device_log10 (e_log10.c), copied from tempo/tempo_common.cuh.
     "tempo325/tempo_common.cuh",
+    # The TEMPO v3.0.5 generation (tempo_version = "v3.0.5") carries the same
+    # tempo_device_log10 (e_log10.c), copied from tempo/tempo_common.cuh.
+    "tempo305/tempo_common.cuh",
     # The Rust libm transcription's log1p (log1p.rs, from s_log1p.c) and
     # glibc's s_log1pf.c (plm_log1p, plm_log1pf); the root NOTICE gives the
     # file its own paragraph and its header carries the Sun notices.

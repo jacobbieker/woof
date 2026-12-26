@@ -328,6 +328,13 @@ def shortwave_class(*, eot_day_offset=1.0, eot_second_sine=0.04089):
 
 #: Correct mode: the fork correction this module carries (woof.hex.mpasphys.rrfs.fork_corrections).
 CORRECTIONS = ("RC1",)
+#: Correct mode, longwave: the shared RRTMG LW port's FQ6 (the fork's module_ra_rrtmg_lw.F is MPAS v8.4.2's).
+LW_CORRECTIONS = ("FQ6",)
+
+
+def lw_corrections(call):
+    """The applied longwave findings of ``call`` (empty in exact mode, which runs the pinned text)."""
+    return tuple(sorted(set(getattr(call, "corrections", None) or ()) & set(LW_CORRECTIONS)))
 
 
 def cloud_step(call, pools):
@@ -577,7 +584,8 @@ def longwave_slot(call):
         has_reqc=int(flags["has_reqc"]),has_reqi=int(flags["has_reqi"]),has_reqs=int(flags["has_reqs"]),
         o3input=o3input,pin=pin,ozone=ozone,retain_profiles=False,time_seconds=call.time_seconds,
         # config_radt_mcica_seed = 'cell' only: the solve cells' global indices and the call's time step.
-        mcica_seed=_held_seed(config,lambda: pools["mesh"]["indexToCellID"][:nc],call.itimestep))
+        mcica_seed=_held_seed(config,lambda: pools["mesh"]["indexToCellID"][:nc],call.itimestep),
+        corrections=lw_corrections(call))
     out = lw.radiation_lw_to_mpas(result)
     for n in lw.FLUX_FIELDS:
         diag["olrtoa" if n=="olr" else n][:nc] = out[n]
@@ -598,4 +606,4 @@ def register_hex_cuda(registry):
         registry.register("cloudiness",scheme,"hex-cuda",cloudiness_slot,
                           corrections=CORRECTIONS if scheme == "cld_fraction_mynn" else ())
     registry.register("radiation_sw","rrtmg_sw","hex-cuda",shortwave_slot)
-    registry.register("radiation_lw","rrtmg_lw","hex-cuda",longwave_slot)
+    registry.register("radiation_lw","rrtmg_lw","hex-cuda",longwave_slot,corrections=LW_CORRECTIONS)

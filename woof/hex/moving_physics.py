@@ -419,17 +419,28 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
     if 'ice_complete_payload' not in mapped_cache:
         mapped_cache['ice_complete_payload'] = complete_source_ice(payload)
     payload = mapped_cache['ice_complete_payload']
-    fresh=backend.restart_state()
     sources=payload['backends']
+    # Before the target's own state is read: it goes on with the drag spacing rule the sources were made with.
+    resume_drag=getattr(backend,'_resume_drag_spacing',None)
+    if resume_drag is not None:
+        for source in sources:
+            resume_drag(source['identity'])
+    fresh=backend.restart_state()
+    from .other_build import remember
+    for source in sources:
+        remember(source.get('other_builds'))
     # Only the sealed column census changes. Never bypass an engine/physics
     # contract mismatch by manufacturing a fresh identity around old data.
-    check_drag=getattr(backend,'_check_drag_spacing',None)
+    unnamed={'orographic_drag_spacing':'one'} if 'orographic_drag_spacing' in fresh['identity'] else {}
     for source in sources:
-        if check_drag is not None:
-            check_drag(source['identity'])
-        if {k:v for k,v in source['identity'].items() if k!='constructor_identity_sha256'} != {
-                k:v for k,v in fresh['identity'].items() if k!='constructor_identity_sha256'}:
-            raise ValueError('remapped physics engine or contract changed')
+        then={k:v for k,v in {**unnamed,**source['identity']}.items() if k!='constructor_identity_sha256'}
+        now={k:v for k,v in fresh['identity'].items() if k!='constructor_identity_sha256'}
+        if then != now:
+            from .cuda_arwen_physics_v841 import adapter_contract_of
+            from . import numerics, other_build
+            other_build.admit(then,now,contract=adapter_contract_of,
+                  physics_mode=getattr(getattr(backend,'_constructor',None),'physics_mode','exact'))
+            other_build.check_numerics(source.get('numerics'),numerics.mode())
         # The drag's spacing was checked by its rule above; the seam names it only where its own columns differ.
         changed={'n_columns','dt','stepra','stepbl','stepcu','orographic_drag_spacing'}
         old_selection={k:v for k,v in source['seam']['identity'].items() if k not in changed}

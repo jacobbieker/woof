@@ -74,17 +74,20 @@ def coupling_shapes(run, parent, band, *, chained: bool = False) -> dict:
                 shape = _shape(kind, k, py, px)
                 out["smooth_" + kind] = shape if kind == "mu" else (k,) + shape[1:]
     if getattr(band, "carry_fallout", False) and nq:
-        from woof.core.partial_nest_fall import FALLING, NUMBER_OF
+        from woof.core.partial_nest_fall import FALLING, INLINE, fields_of
         mp, r = int(parent.mp_physics), int(band.parent_grid_ratio)
         above = (pz - k, ny // r, nx // r)
         fluxes = saved = 0
         if mp == 1:
             fluxes, saved = 1, 3
         elif mp in FALLING:
-            fluxes = saved = len(FALLING[mp]) + len(NUMBER_OF)
+            fluxes = len(fields_of(mp))
+            saved = 0 if mp in INLINE else fluxes
         out["fallout_saved"] = (saved,) + above
         out["fallout_flux"] = (fluxes,) + above[1:]
         out["fallout_work"] = (2,) + above
+        if mp in INLINE:
+            out["fallout_inline"] = (fluxes + 1, py, px)
     return out
 
 

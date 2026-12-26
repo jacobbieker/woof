@@ -13,7 +13,10 @@ its own 00:04 file.  The cases: the gridded network with a level-pool lake
 and the bucket (rst_typ 0 with GW_RESTART = 1; rst_typ 1 with RSTRT_SWC = 1,
 which keeps HYDRO_RST's soil in place of WRF's in the first call), Route_Link
 reaches (rst_typ 0 and 1), the 2-D aquifer (HEAD) and lake_option 3's
-hybrid reservoir; the reaches and the gridded case also from WRF 4.8.1.
+hybrid reservoir; the reaches and the gridded case also from WRF 4.8.1, with
+UDMP_OPT = 1, with nudging and with temporal and bias persistence
+(udmpbias-t0, whose runs also write nudgingLastObs files beside their
+HYDRO_RST files, and whose run b reads run a's 00:02 one).
 
 Graded: every variable, dimension and global attribute (but
 compiler_version) of the files the routing writes, against the Fortran's,
@@ -45,7 +48,11 @@ FIX = ORACLE / "fixtures" / "restart"
 #: fixture directory -> (gen_restart_inputs case, WRF-Hydro tree)
 CASES = {f"{case}-{v}": (case, f"wrf_{v}") for v, cases in (
     ("471", ("grid-t0", "grid-t1", "reach-t0", "reach-t1", "gw2d-t0", "da-t0")),
-    ("481", ("grid-t0", "reach-t0", "reach-t1", "udmp-t0", "udmpnudge-t1"))) for case in cases}
+    ("481", ("grid-t0", "reach-t0", "reach-t1", "udmp-t0", "udmpnudge-t1", "udmpbias-t0")))
+    for case in cases}
+#: the cases with temporal persistence: HYDRO_rst_out also writes nudgingLastObs files
+LASTOBS = ("udmpbias-t0-481",)
+LASTOBS_FILE = "nudgingLastObs.2020-01-01_{}:00.nc"
 START = datetime.datetime(2020, 1, 1)
 RESTART_AT = datetime.datetime(2020, 1, 1, 0, 2)
 RST = "HYDRO_RST.2020-01-01_{}_DOMAIN1"
@@ -68,8 +75,12 @@ def _sums(name):
 def test_fixtures_are_the_ones_the_build_hashed(tmp_path, name):
     case, version = CASES[name]
     sums = _sums(name)
+    lastobs = (("restart-a-lastobs-0002.nc", "restart-a-lastobs-0004.nc",
+                "restart-b-lastobs-0004.nc") if name in LASTOBS else ())
+    assert all(f in sums for f in lastobs) and (name in LASTOBS) == any(
+        "lastobs" in f for f in sums)
     for f in ("restart-a-0002.nc", "restart-a-0004.nc", "restart-b-0004.nc",
-              "restart-b-steps.csv"):
+              "restart-b-steps.csv", *lastobs):
         assert sums[f] == hashlib.sha256((FIX / name / f).read_bytes()).hexdigest(), f
     for f in ("restart_harness.F90", "coupled_wrf_stubs.F90", "build_restart.sh",
               "gen_restart_inputs.py", "gen_coupled_inputs.py"):
@@ -115,21 +126,29 @@ def _cycle(c, variant, n):
     return smois, sh2o, head
 
 
-def _same_file(got_path, want_path):
+def _same_file(got_path, want_path, data_model=False):
+    """Every dimension, variable (bytes, dtype, dimensions) and global
+    attribute but compiler_version; ``data_model``: the NetCDF format too."""
     import netCDF4
 
     with netCDF4.Dataset(str(got_path)) as got, netCDF4.Dataset(str(want_path)) as want:
         got.set_auto_maskandscale(False)
         want.set_auto_maskandscale(False)
+        if data_model:                  # and the variables' attributes
+            assert got.data_model == want.data_model
+            for name, v in want.variables.items():
+                assert v.ncattrs() == got[name].ncattrs(), name
+                for a in v.ncattrs():
+                    assert str(v.getncattr(a)) == str(got[name].getncattr(a)), (name, a)
         assert [(d.name, len(d), d.isunlimited()) for d in want.dimensions.values()] == \
                [(d.name, len(d), d.isunlimited()) for d in got.dimensions.values()]
         assert list(want.variables) == list(got.variables)
         for name, v in want.variables.items():
             assert v.dimensions == got[name].dimensions, name
             assert v.dtype == got[name].dtype, name
-            w = np.ascontiguousarray(v[...]).view(np.int32)
-            h = np.ascontiguousarray(got[name][...]).view(np.int32)
-            assert np.array_equal(w, h), (name, np.flatnonzero(w != h)[:5])
+            w, h = np.ascontiguousarray(v[...]), np.ascontiguousarray(got[name][...])
+            assert w.shape == h.shape and w.tobytes() == h.tobytes(), (
+                name, np.flatnonzero(w.reshape(-1) != h.reshape(-1))[:5])
         names = [a for a in want.ncattrs() if a != "compiler_version"]
         assert names == [a for a in got.ncattrs() if a != "compiler_version"]
         for a in names:
@@ -156,6 +175,15 @@ def test_the_routing_writes_wrf_hydros_restart_files(tmp_path, name):
         _same_file(out / RST.format(stamp), FIX / name / f)
     assert sorted(p.name for p in out.glob("HYDRO_RST.*")) == [RST.format("00:02"),
                                                                RST.format("00:04")]
+    # output_nudging_last_obs beside each HYDRO_RST (temporalPersistence only)
+    lastobs = sorted(p.name for p in out.glob("nudgingLastObs.*"))
+    if name in LASTOBS:
+        assert lastobs == [LASTOBS_FILE.format("00:02"), LASTOBS_FILE.format("00:04")]
+        for stamp, f in (("00:02", "restart-a-lastobs-0002.nc"),
+                         ("00:04", "restart-a-lastobs-0004.nc")):
+            _same_file(out / LASTOBS_FILE.format(stamp), FIX / name / f, data_model=True)
+    else:
+        assert lastobs == []
 
 
 @pytest.mark.gpu
@@ -168,6 +196,9 @@ def test_a_run_restarted_from_wrf_hydros_file_is_bitwise(tmp_path, name):
     _gen().write(tmp_path, case)
     variant = _gen().CASES[case][0]
     shutil.copy(FIX / name / "restart-a-0002.nc", tmp_path / "b" / RST.format("00:02"))
+    if name in LASTOBS:                 # init_stream_nudging reads run a's 00:02 lastObs file
+        shutil.copy(FIX / name / "restart-a-lastobs-0002.nc",
+                    tmp_path / "b" / LASTOBS_FILE.format("00:02"))
     out = tmp_path / "out-b"
     c = _coupled(tmp_path / "b", case, version, RESTART_AT, out)
     want = defaultdict(dict)
@@ -196,10 +227,21 @@ def test_a_run_restarted_from_wrf_hydros_file_is_bitwise(tmp_path, name):
         if c.gw2d is not None:
             got.update(gw_head=c.gw2d.ho, gw_excess=c.gw2d.excess, qsgwrt=c.gw2d.qsgwrt,
                        qgw_chanrt=c.gw2d.qgw_chanrt, smcrt=c.gt_out["smcrt"])
+        if c.nudging is not None:           # RT_DOMAIN%nudge, and the lastObs window
+            got.update(nudge=c.nudging.nudge)
+            if c.nudging.persist:
+                got.update(lastobs_q=c.nudging.last_q, lastobs_mq=c.nudging.last_mq,
+                           lastobs_qc=c.nudging.last_qc, lastobs_time=c.nudging.last_time)
         assert {k for (m, k) in want if m == n} == set(got), n
         for field, arr in got.items():
             w = want[(n, field)]
             expect = np.array([w[i] for i in range(len(w))], np.int64).astype(np.int32)
-            have = np.ascontiguousarray(arr.get(), np.float32).ravel().view(np.int32)
+            if field == "lastobs_time":     # seconds after 2000-01-01, not bits
+                have = np.asarray(arr.get(), np.int32).ravel()
+            else:
+                have = np.ascontiguousarray(arr.get(), np.float32).ravel().view(np.int32)
             assert np.array_equal(have[:len(expect)], expect), (n, field)
     _same_file(out / RST.format("00:04"), FIX / name / "restart-b-0004.nc")
+    if name in LASTOBS:
+        _same_file(out / LASTOBS_FILE.format("00:04"), FIX / name / "restart-b-lastobs-0004.nc",
+                   data_model=True)

@@ -25,3 +25,15 @@ Done so far: the opt-in door; `activate` (with `maxsat`), bitwise against its or
 column driver `mixactivate` (with `explmix`, `loadaer`, `cal_cldfra2`), one thread per column, bitwise on a
 modal and a sectional tile over two calls
 (`oracle/activate`, `woof_wrfchem_pnnl/activate.py`).
+
+MOSAIC (roadmap P11, WRF v4.8.1): MOSAIC v1's box `mosaic` (`chem/module_mosaic_therm.F`, the whole call tree:
+MESA phase state, ASTEM gas-particle transfer, SOA partitioning, n2o5_hetchem's uptake) runs one thread per
+grid box, bitwise against its oracle on 168 boxes of the 4-bin CBM-Z/MOSAIC packages (`oracle/mosaic`,
+`woof_wrfchem_pnnl/mosaic.py`, `tests/test_wrfchem_pnnl_mosaic_parity.py`). It needs no file of your own:
+
+```
+WOOF_ENABLE_WRFCHEM_PNNL=1 pixi run -e default python -m pytest tests/test_wrfchem_pnnl_mosaic_parity.py
+```
+
+Not bound to a forecast yet: the section regridding, coagulation and nucleation, the MOSAIC driver's mapping
+from the chem array, CBM-Z's gas phase and the `chem_opt` door follow (the roadmap's P11 rows).
