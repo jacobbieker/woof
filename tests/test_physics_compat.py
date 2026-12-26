@@ -509,7 +509,7 @@ def test_the_les_tree_suite_pairs_two_registered_templates():
             switches["cu_physics"]) == (8, 5, 5, 4, 0)
     assert (switches["ra_lw_physics"], switches["ra_sw_physics"]) == (4, 4)
     assert switches["ra_rrtmg_variant"] == "rte-rrtmgp"
-    assert switches["radt"] == 10.0
+    assert switches["radt"] == 12.0
 
 
 def test_the_les_tree_nest_columns_are_the_les_closure_and_per_domain():
@@ -611,7 +611,7 @@ def test_the_les_tree_loads_at_256_levels_under_a_relocating_nest(
     assert exp.vertical.p_top == p_top
     root, *nests = exp.domains
     assert (root.run.nz, root.run.bl_pbl_physics, root.run.km_opt,
-            root.run.radt) == (256, 5, 4, 10.0)
+            root.run.radt) == (256, 5, 4, 12.0)
     for nest in nests:
         run = nest.run
         assert (run.nz, run.bl_pbl_physics, run.km_opt, run.diff_opt,
@@ -627,9 +627,9 @@ def test_the_les_tree_loads_at_256_levels_under_a_relocating_nest(
 def test_the_relocation_refusals_still_fire_on_the_les_tree(tmp_path):
     """The control: the load above passed because the refusals had nothing
     to refuse, not because they were skipped."""
-    with pytest.raises(ValueError, match="slope_rad = 1"):
+    with pytest.raises(ValueError, match="sf_lake_physics = 1"):
         _load(tmp_path, _les_tree_text(relocation=_RELOCATION,
-                                       nest_extra="slope_rad = 1"))
+                                       nest_extra="sf_lake_physics = 1"))
 
 
 @pytest.mark.parametrize("root_dx_m, ratios, dims", (
@@ -673,6 +673,11 @@ def test_the_tree_runner_asserts_a_tree_suite_half_by_half(tmp_path):
         tree.root, tree.nest)
     assert [row["grid_id"] for row in receipt["validated_domains"]] == [
         1, 2, 3]
+    # The wizard's weaker filter inward is the suite's; a stronger one is not.
+    assert [row["diff_6th_factor"] for row in receipt["validated_domains"]] == [0.12, 0.10, 0.08]
+    with pytest.raises(ValueError, match="diff_6th_factor"):
+        validate_physics_profile(_load(tmp_path, _les_tree_text(nest_extra="diff_6th_factor = 0.2")),
+                                 source="gfs", profile=tree.tree_id)
     drifted = _load(tmp_path, _les_tree_text(nest_extra="radt = 10.0"))
     with pytest.raises(ValueError, match="d03"):
         validate_physics_profile(drifted, source="gfs",
@@ -697,7 +702,7 @@ def test_the_wizard_offers_the_tree_and_writes_its_nest_columns():
                             root_dx_m=1500.0, profile=tree.root,
                             cumulus_requested=True,
                             nest_physics=tree.nest_overrides())
-    assert tables[0]["radt"] == 10.0 and "km_opt" not in tables[0]
+    assert tables[0]["radt"] == 12.0 and "km_opt" not in tables[0]
     for table in tables[1:]:
         assert {key: table[key] for key in tree.nest_overrides()} == (
             tree.nest_overrides())

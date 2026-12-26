@@ -721,10 +721,8 @@ CONSTANT_K_PROFILE_ID = (
 )
 #: The root of the LES-nest tree suite (:data:`LES_NEST_TREE_PROFILE_ID`):
 #: :data:`MYNN_NOAHMP_RTE_RRTMGP_PROFILE_ID` with the microphysics moved to
-#: Thompson and radt 10, cumulus off.
-THOMPSON_MYNN_NOAHMP_RTE_RRTMGP_PROFILE_ID = (
-    "thompson-mp8-mynn-mynn-noahmp-rte-rrtmgp-v1"
-)
+#: Thompson, cumulus off.
+THOMPSON_MYNN_NOAHMP_RTE_RRTMGP_PROFILE_ID = THOMPSON_MYNN_NOAHMP_PROFILE_ID
 #: What every nest of that tree runs: the root above with the PBL off and
 #: the 1.5-order prognostic TKE closure (km_opt 2, diff_opt 2, isfflx 1)
 #: in its place, radt 5.
@@ -773,7 +771,6 @@ COMPOSITION_SUITE_PROFILE_IDS = (
     TKE_1_5_ORDER_PROFILE_ID,
     SMAGORINSKY_3D_PROFILE_ID,
     CONSTANT_K_PROFILE_ID,
-    THOMPSON_MYNN_NOAHMP_RTE_RRTMGP_PROFILE_ID,
     THOMPSON_LES_NOAHMP_RTE_RRTMGP_PROFILE_ID,
     "wsm6-ysu-mm5-ssib-rrtm-dudhia-v1",
 )
@@ -1080,7 +1077,7 @@ class TreePhysicsProfile:
 
 
 #: The LES-nest tree suite: a 1-2 km Thompson/MYNN/Noah-MP/RTE+RRTMGP root
-#: (radt 10) over 100-300 m nests that turn the PBL off and close the
+#: (radt 12) over 100-300 m nests that turn the PBL off and close the
 #: turbulence with the 1.5-order prognostic TKE (radt 5).  Built for deep
 #: columns (256 levels, dense near the surface and again at 15-25 km, p_top
 #: down to a few hundred Pa) under a relocating innermost nest.

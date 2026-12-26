@@ -4722,6 +4722,11 @@ def _validate_profile_switches(
         drift = {name: {"selected": compared[name],
                         "expected": canonical[name]}
                  for name in expected if compared[name] != canonical[name]}
+        # A nest's sixth-order filter is weaker than its parent's: `woof domain` writes 0.12, 0.10, 0.08, 0.06 inward
+        # (woof.domain_wizard.nest_diff6_factors), and its own file was refused under the suite's name.
+        if (domain is not exp.root and "diff_6th_factor" in drift
+                and 0.0 <= compared["diff_6th_factor"] < canonical["diff_6th_factor"]):
+            del drift["diff_6th_factor"]
         if drift or observed_radiation != expected_radiation:
             label = labels.get(profile, f"named {profile} profile")
             raise ValueError(
