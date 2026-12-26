@@ -9265,7 +9265,7 @@ def validate_chem_config(cfg) -> None:
             f"dust_opt={cfg.dust_opt}: only 1 (GOCART), 3 (AFWA) and 4 "
             "(University of Cologne) are transcribed; the others are not, "
             "so no dust would be emitted under the name of a scheme.")
-    if cfg.dust_schme not in (1, 2, 3):
+    if cfg.dust_opt == 4 and cfg.dust_schme not in (1, 2, 3):
         raise ConfigurationRefused(
             f"dust_schme={cfg.dust_schme}: the University of Cologne scheme "
             "carries 1 (Shao 2001), 2 (Shao 2004) and 3 (Shao 2011); WRF "

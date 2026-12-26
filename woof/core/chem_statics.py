@@ -55,7 +55,8 @@ DUST_STATIC_ALLOCATIONS = (
                                "carries zeros instead"),
     # The University of Cologne scheme (dust_opt = 4) reads the top-soil
     # texture fractions of categories 1-12 (WRF soil_top_cat = SOILCTOP,
-    # chem/module_uoc_dust.F:182-185); written only when it is selected.
+    # chem/module_uoc_dust.F:182-185); written for every dust run so one
+    # prepared state serves every dust_opt.
     *(ChemAllocation(f"dust_soilctop_{k}", "2d", units="1",
                      description=f"SOILCTOP category {k} (UoC dust)")
       for k in range(1, 13)),
