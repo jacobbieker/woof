@@ -58,8 +58,8 @@
       "ysu": 120
      },
      "outcome": "ungraded",
-     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: soil replay needs the recorded source analysis at <path>:2026-07-15_18; it has been removed",
-     "run": "2026-12-26, aero RTX 3070 (sm_86), main 0c9c8f59b",
+     "reason": "ran the hour (every step); ungraded because the baseline (Noah-MP) cannot run on this init (its soil replay needs the source analysis, which this case does not carry)",
+     "run": "2026-12-26, RTX 3070 (sm_86), main 0c9c8f59b",
      "sealed_physics": {
       "afwa_ptype_cloud_top_intent": true,
       "bioemi_ket_added_once": true,
@@ -149,7 +149,7 @@
       "ysu": 120
      },
      "outcome": "ungraded",
-     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: soil replay needs the recorded source analysis at <path>:2026-07-15_18; it has been removed",
+     "reason": "ran the hour (every step); ungraded because the baseline (Noah-MP) cannot run on this init (its soil replay needs the source analysis, which this case does not carry)",
      "run": "2026-12-26, Mac Metal, main 0c9c8f59b",
      "sealed_physics": {
       "afwa_ptype_cloud_top_intent": true,
@@ -248,8 +248,8 @@
       "ysu": 120
      },
      "outcome": "ungraded",
-     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: soil replay needs the recorded source analysis at <path>:2026-07-15_18; it has been removed",
-     "run": "2026-12-26, aero RTX 3070 (sm_86), main 0c9c8f59b",
+     "reason": "ran the hour (every step); ungraded because the baseline (Noah-MP) cannot run on this init (its soil replay needs the source analysis, which this case does not carry)",
+     "run": "2026-12-26, RTX 3070 (sm_86), main 0c9c8f59b",
      "sealed_physics": {
       "afwa_ptype_cloud_top_intent": true,
       "bioemi_ket_added_once": true,
@@ -339,7 +339,7 @@
       "ysu": 120
      },
      "outcome": "ungraded",
-     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: soil replay needs the recorded source analysis at <path>:2026-07-15_18; it has been removed",
+     "reason": "ran the hour (every step); ungraded because the baseline (Noah-MP) cannot run on this init (its soil replay needs the source analysis, which this case does not carry)",
      "run": "2026-12-26, Mac Metal, main 0c9c8f59b",
      "sealed_physics": {
       "afwa_ptype_cloud_top_intent": true,

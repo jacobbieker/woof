@@ -2264,10 +2264,10 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   accumulated `rainc`, a binary32 rounding in the capped downdraft) is
   fixed by `kf_capped_downdraft_rain_floor`: a 5 km, 149-level summer
   case with it runs its hour on CUDA with KF-CuP called every step and
-  no negative `rainc`. A
-  generic-seam microphysics that reads coefficient tables (mp38's hail and
-  mp28 sets, ISHMAEL's, and the families `woof.tables` lists) has them staged
-  or is refused by name at the forecast door, not inside the first step.
+  no negative `rainc`. A generic-seam microphysics that reads coefficient
+  tables (mp38's hail and mp28 sets, ISHMAEL's, and the families
+  `woof.tables` lists) has them staged or is refused by name at the
+  forecast door, not inside the first step.
   The first file's case (5,069 cells) no longer exists, so its stale
   entries were re-run on the 149-level summer case below, each marked
   with that `case` and graded against that case's baseline on the same
