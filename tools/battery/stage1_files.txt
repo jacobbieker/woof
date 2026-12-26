@@ -2477,6 +2477,7 @@ tests/test_chem_goes_aod.py
 
 tests/test_chem_current_engine.py
 tests/test_chem_sulfur_inputs.py
+tests/test_chem_gocart_bg_wrf481_parity.py
 tests/test_chem_history_layout.py
 tests/test_chem_emitted_config_bytes.py
 # Registered parameter binding, source isolation and default identity.
@@ -2606,6 +2607,7 @@ tests/test_sfire_ideal_inputs.py
 tests/test_sfire_namelist.py
 tests/test_sfire_native_input.py
 tests/test_sfire_negative_burn_gpu.py
+tests/test_sfire_nest_sizing.py
 tests/test_sfire_regime_receipt.py
 tests/test_sfire_restart_io.py
 tests/test_sfire_smoke.py
@@ -4195,6 +4197,7 @@ tests/test_heat_eval_arms.py
 tests/test_heat_eval_decide.py
 tests/test_heat_eval_families.py
 tests/test_held_zero_tendencies.py
+tests/test_hex_restart_other_build.py
 tests/test_hex_source_doc_route_parses.py
 tests/test_hf_fetch.py
 tests/test_hierarchy_ack_threading.py
@@ -5169,6 +5172,7 @@ tests/test_hex_fire_patch.py
 tests/test_hex_kf_start_state.py
 tests/test_hex_one_card_checkpoints.py
 tests/test_hex_regional_kernel_pin.py
+tests/test_hex_rrfs_smoke_timed_inputs.py
 tests/test_hex_var_4dvar.py
 tests/test_hex_var_fourd.py
 tests/test_hex_var_fulltl.py
@@ -5185,3 +5189,12 @@ tests/test_restart_seam_slope_absent.py
 tests/test_var_adaptive_forecast.py
 tests/test_weighted_scores.py
 tests/test_hex_topo_shortwave_v842.py
+tests/test_metal_workarounds.py
+tests/test_atan2f_cr.py
+tests/test_chem_f2cu_outputs_regenerate.py
+tests/test_hex_dfi_column.py
+tests/test_hex_dfi_wrf_parity.py
+tests/test_hex_noahmp_v5_optin.py
+tests/test_metal_strict_inline_policy.py
+tests/test_var_radar_file.py
+tests/test_wrf_hydro_lastobs_diversions.py

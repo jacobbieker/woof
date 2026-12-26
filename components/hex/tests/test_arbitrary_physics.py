@@ -197,12 +197,13 @@ def test_a_setting_only_woofs_dycore_reads_is_refused(engine_tree, override):
         ps.resolve_physics("arwen_mpas_column", {"km_opt": "4"}, engine_checkout=engine_tree)
 
 
-def test_km_opt_5_is_refused_by_name_on_mpas(engine_tree):
-    # SMS-3DTKE is WRF-only: MPAS-A v8.4.2 has no counterpart and the
-    # closure is built on WRF's C grid, so it is refused, not seamed.
-    with pytest.raises(ps.PhysicsSelectionRefusal, match="SMS-3DTKE") as caught:
-        ps.resolve_physics("arwen_mpas_column", {"km_opt": "5"}, engine_checkout=engine_tree)
-    assert [item.knob for item in caught.value.refusals] == ["km_opt"]
+def test_km_opt_5_resolves_to_the_sms3dtke_frame(engine_tree):
+    # A woof extension (docs/hex-km5.md): the resident LES frame, not an engine setting.
+    resolved = ps.resolve_physics("arwen_mpas_column", {"km_opt": "5"}, engine_checkout=engine_tree)
+    assert resolved.turbulence == "sms_3dtke"
+    assert "km_opt" not in resolved.settings
+    assert any("not an MPAS-A option" in note for note in resolved.notes)
+    assert ps.resolve_physics("arwen_mpas_column", {}, engine_checkout=engine_tree).turbulence is None
 
 
 # ---------------------------------------------------------------------------

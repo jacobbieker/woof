@@ -230,16 +230,24 @@ def run_producer_stream(arguments, producer, grid):
     shutil.rmtree(work, ignore_errors=True)
     key, row = producer
     row = dict(row, lbc=dict(row["lbc"], fg_interval_seconds=every))
+    from .mpasphys.rrfs.cold_start_rrfs import aerosol_inputs, attach_gefs_aerosols, gefs_aerosol_source
+    row, aerosol_record = aerosol_inputs(row, getattr(arguments, "aerosol_inputs", None))
+    aerosol_source = gefs_aerosol_source(aerosol_record, mesh=grid, times=names, work=work / "gefs-aerosols")
     recipe = getattr(arguments, "boundary_recipe", None)
     began = time.monotonic()
     chosen = record = worker = aerosols = None
-    mets, files, stages = [], [], []
+    mets, files, stages, published = [], [], [], []
     try:
         for hour, name in enumerate(names):
             met = wait_intermediate_hour(arguments.met_dir, datetime.strptime(name, FORMAT), hour)
             refusal = first_guess_moisture_refusal([met], "yes")
             if refusal:
                 raise IntermediateRefusal(refusal)
+            published.append((name, met))
+            try:
+                met = attach_gefs_aerosols(aerosol_source, name, met)
+            except RrfsInitError as error:
+                raise IntermediateRefusal(str(error)) from error
             mets.append((name, met))
             if hour == 0:
                 continue
@@ -280,14 +288,18 @@ def run_producer_stream(arguments, producer, grid):
             shutil.rmtree(staging)
             time_ledger.emit("prep.lbc.hour", "end", attrs={**attrs, "status": "complete"})
         intermediates = []
-        for name, met in mets:
+        for name, met in published:
             marker = json.loads(met.with_name(met.name + ".ready.json").read_text(encoding="utf-8"))
             intermediates.append({"valid_time": name, "path": str(met), "sha256": marker["sha256"]})
         receipt = {"schema": "gpuwm-hex.lbc-door/v1", "route": "init-producer case 9", "streamed": True,
                    "physics_suite": getattr(arguments, "physics_suite", None), "grid": str(grid),
                    "producer": {"key": key, "source_pin": chosen["source_pin"], "worker": str(worker),
                                 "worker_sha256": worker_sha256(worker), "abi": chosen["worker"]["abi"]},
-                   "boundary_recipe": record, "fg_interval_seconds": every, "stages": stages,
+                   "boundary_recipe": record,
+                   **({"aerosol_inputs": {**aerosol_record,
+                                          **({"conversion": aerosol_source.receipt()} if aerosol_source else {})}}
+                      if aerosol_record["name"] != "default" else {}),
+                   "fg_interval_seconds": every, "stages": stages,
                    "seconds": round(time.monotonic() - began, 3), "intermediates": intermediates,
                    "files": [{"path": item["path"], "bytes": item["bytes"], "sha256": item["sha256"]} for item in files],
                    "series": {"path": str(output / "lbc-series.json"),

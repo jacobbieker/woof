@@ -1,7 +1,7 @@
 {
   "schema": "gpuwm.chem.species.v1",
   "owner": "aq-gocart",
-  "description": "GOCART_SIMPLE's three prescribed background oxidants (WRF-Chem backg_oh, backg_h2o2, backg_no3), the inputs chem.sulfur oxidizes DMS and SO2 with. Prescribed rows: held daily means in mol mol-1 from the cams-oxidants source, never advected.",
+  "description": "GOCART_SIMPLE's three prescribed background oxidants (WRF-Chem backg_oh, backg_h2o2, backg_no3), the inputs chem.sulfur oxidizes DMS and SO2 with. Prescribed rows: held daily means in mol mol-1 from the cams-oxidants source (or, opt-in, WRF-Chem's own wrfchemi_gocart_bg month from the wrf-gocart-bg source), never advected.",
   "rows": [
     {
       "name": "backg_oh",
@@ -32,6 +32,18 @@
           "conversion": "kg_kg_moist_to_mol_mol_dry",
           "frames": "initial",
           "provenance": "CAMS OH mass mixing ratio per moist air, the mean of the start day's eight 3-hourly frames (cams-oxidants time.interpolation daily_mean), taken to dry air as q/(1-q_v) with the same frame's CAMS specific humidity and to a molar mixing ratio as q_dry * mwdry / M_i with mwdry = 28.966 g/mol (share/module_model_constants.F:34) and M_i = 17.007 g/mol (the RADM2 row's OH molar mass). Filled on the start frame only: WRF-Chem reads its background oxidants once, from wrfchemi_gocart_bg into wrfinput (main/real_em.F:542-546 and :572-576, med_read_wrf_chem_gocart_bg), and carries them unchanged."
+        },
+        {
+          "source": "wrf-gocart-bg",
+          "fields": [
+            "OH"
+          ],
+          "weights": [
+            1.0
+          ],
+          "conversion": "identity",
+          "frames": "initial",
+          "provenance": "Opt-in, in place of cams-oxidants: WRF-Chem's own BACKG_OH, the one month prep_chem_sources writes in <prefix>-gocartBG.bin, carried onto the run's levels as chem/convert_emiss.F:497-602 does (or copied from the wrfchemi_gocart_bg_d01 it writes), in v/v as module_gocart_chem.F reads it; filled once on the start frame as real.exe fills wrfinput (main/real_em.F:542-546) (woof/chem_gocart_bg.py)."
         }
       ],
       "provenance": "WRF-Chem 4.8.1 Registry state backg_oh (registry.chem:688, i08r: read from auxinput8 and kept in restarts; chem/module_gocart_chem.F is byte-identical in 4.7.1 and 4.8.1): a volume mixing ratio, not transported, scaled each chem step by the column's cos(SZA) over its daily sum, 86400/dt*cossza*backg_oh/tcosz (module_gocart_chem.F:110). CAMS stands in for the GEOS-Chem monthly means prep_chem_sources writes to wrfchemi_gocart_bg.",
@@ -66,6 +78,18 @@
           "conversion": "kg_kg_moist_to_mol_mol_dry",
           "frames": "initial",
           "provenance": "CAMS H2O2 mass mixing ratio per moist air, the mean of the start day's eight 3-hourly frames (cams-oxidants time.interpolation daily_mean), taken to dry air as q/(1-q_v) with the same frame's CAMS specific humidity and to a molar mixing ratio as q_dry * mwdry / M_i with mwdry = 28.966 g/mol (share/module_model_constants.F:34) and M_i = 34.014 g/mol (the RADM2 row's H2O2 molar mass). Filled on the start frame only: WRF-Chem reads its background oxidants once, from wrfchemi_gocart_bg into wrfinput (main/real_em.F:542-546 and :572-576, med_read_wrf_chem_gocart_bg), and carries them unchanged."
+        },
+        {
+          "source": "wrf-gocart-bg",
+          "fields": [
+            "H2O2"
+          ],
+          "weights": [
+            1.0
+          ],
+          "conversion": "identity",
+          "frames": "initial",
+          "provenance": "Opt-in, in place of cams-oxidants: WRF-Chem's own BACKG_H2O2, the one month prep_chem_sources writes in <prefix>-gocartBG.bin, carried onto the run's levels as chem/convert_emiss.F:497-602 does (or copied from the wrfchemi_gocart_bg_d01 it writes), in v/v as module_gocart_chem.F reads it; filled once on the start frame as real.exe fills wrfinput (main/real_em.F:542-546) (woof/chem_gocart_bg.py)."
         }
       ],
       "provenance": "WRF-Chem 4.8.1 Registry state backg_h2o2 (registry.chem:689, i08r: read from auxinput8 and kept in restarts; chem/module_gocart_chem.F is byte-identical in 4.7.1 and 4.8.1): a volume mixing ratio, not transported, read as is by the in-cloud SO2 oxidation, h2o2 = backg_h2o2 (module_gocart_chem.F:111) and chem_so2's cloud fraction limit (module_gocart_so2so4.F). CAMS stands in for the GEOS-Chem monthly means prep_chem_sources writes to wrfchemi_gocart_bg.",
@@ -100,6 +124,18 @@
           "conversion": "kg_kg_moist_to_mol_mol_dry",
           "frames": "initial",
           "provenance": "CAMS NO3 mass mixing ratio per moist air, the mean of the start day's eight 3-hourly frames (cams-oxidants time.interpolation daily_mean), taken to dry air as q/(1-q_v) with the same frame's CAMS specific humidity and to a molar mixing ratio as q_dry * mwdry / M_i with mwdry = 28.966 g/mol (share/module_model_constants.F:34) and M_i = 62.004 g/mol (the RADM2 row's NO3 molar mass). Filled on the start frame only: WRF-Chem reads its background oxidants once, from wrfchemi_gocart_bg into wrfinput (main/real_em.F:542-546 and :572-576, med_read_wrf_chem_gocart_bg), and carries them unchanged."
+        },
+        {
+          "source": "wrf-gocart-bg",
+          "fields": [
+            "NO3"
+          ],
+          "weights": [
+            1.0
+          ],
+          "conversion": "identity",
+          "frames": "initial",
+          "provenance": "Opt-in, in place of cams-oxidants: WRF-Chem's own BACKG_NO3, the one month prep_chem_sources writes in <prefix>-gocartBG.bin, carried onto the run's levels as chem/convert_emiss.F:497-602 does (or copied from the wrfchemi_gocart_bg_d01 it writes), in v/v as module_gocart_chem.F reads it; filled once on the start frame as real.exe fills wrfinput (main/real_em.F:542-546) (woof/chem_gocart_bg.py)."
         }
       ],
       "provenance": "WRF-Chem 4.8.1 Registry state backg_no3 (registry.chem:690, i08r: read from auxinput8 and kept in restarts; chem/module_gocart_chem.F is byte-identical in 4.7.1 and 4.8.1): a volume mixing ratio, not transported, night-time only, divided by the night fraction 1 - ttday/86400 (module_gocart_chem.F:112-123). CAMS stands in for the GEOS-Chem monthly means prep_chem_sources writes to wrfchemi_gocart_bg.",

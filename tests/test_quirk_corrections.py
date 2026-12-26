@@ -158,10 +158,10 @@ def test_the_docs_list_every_correction():
     readme = (ROOT / "docs" / "public" / "FORK.md").read_text(encoding="utf-8")
     config = (ROOT / "docs" / "public" / "CONFIGURATION.md").read_text(encoding="utf-8")
     start = readme.index("woof_quirk_corrections")
-    # the window spans the umbrella's paragraphs: 6400 characters, as the MPAS-Seaice list grows
-    umbrella_readme = readme[start:start + 6400]
+    # the window spans the umbrella's paragraphs: 7000 characters, as the WRF and MPAS-Seaice lists grow
+    umbrella_readme = readme[start:start + 7000]
     start = config.index("`woof_quirk_corrections` (default")
-    umbrella_config = config[start:start + 6400]
+    umbrella_config = config[start:start + 7000]
     for c in qc.CORRECTIONS:
         name = "--undriven-species-boundary" if c.key == "undriven_species_boundary" else c.key
         for text in (umbrella_readme, umbrella_config):
@@ -184,6 +184,7 @@ _WRF_SCHEMES = {
     "thompson_rain_snow_closure": dict(mp_physics=8, moist=True),
     "rrtmg_lw_model_top": dict(ra_physics=4, ra_rrtmg_variant="rrtmg_legacy"),
     "thompson_lamc_updated_rc": dict(mp_physics=28, moist=True),
+    "thompson_warm_rime_to_rain": dict(mp_physics=8, moist=True),
     "noah_land_ice_rain_runoff": dict(sf_surface_physics=2, bl_pbl_physics=1, sf_sfclay_physics=1),
     "noah_snow_series_conductivity": dict(sf_surface_physics=2, bl_pbl_physics=1, sf_sfclay_physics=1),
     "kf_capped_downdraft_rain_floor": dict(cu_physics=1, moist=True),
@@ -196,6 +197,10 @@ _WRF_SCHEMES = {
     "diff_6th_rate_per_second": dict(diff_6th_opt=2),
     "wdm7_rain_fall_conserves_water": dict(mp_physics=26, moist=True),
     "nest_keeps_parent_ice": dict(mp_physics=1, moist=True, nested=True),
+    "bioemi_ket_added_once": dict(chem_sets="radm2", chem_conv_tr=0, bio_emiss_opt=1, bl_pbl_physics=1, sf_sfclay_physics=1),
+    "noahmp_dvic_defined_start": dict(sf_surface_physics=4, opt_run=8, opt_infdv=1, bl_pbl_physics=1, sf_sfclay_physics=1),
+    "noahmp_dvic_capacity_base_floor": dict(sf_surface_physics=4, opt_run=8, opt_infdv=1, bl_pbl_physics=1, sf_sfclay_physics=1),
+    "noahmp_dvic_i0_moisture_floor": dict(sf_surface_physics=4, opt_run=8, opt_infdv=1, bl_pbl_physics=1, sf_sfclay_physics=1),
     "gf_thin_layer_downdraft": dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1, moist=True, cudt_minutes=0),
     "eps_deng_w_factor": dict(nx=16, ny=16, shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
                               multi_perturb=1, pert_deng=True, pert_deng_w=1.0),

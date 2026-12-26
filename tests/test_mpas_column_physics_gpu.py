@@ -234,13 +234,7 @@ def test_species_slack_refuses_both_ways():
 #: the sweep recorded.  A row leaves this table when its option runs; the
 #: test below fails if a listed option starts passing, so the table cannot
 #: go stale.
-NOT_YET = {
-    # NAMED GAP RCON-SPEED-01 (3.0.0): woof.config refuses mp_physics=29
-    # for every forecast, not only this seam, until a qualified speed
-    # handoff clears the measured 1.885x-MP28 microphysics stage.  Owner:
-    # the RCON speed lane; this row leaves with that guard.
-    "microphysics.rcon-mp29": "RCON-SPEED-01 speed refusal",
-}
+NOT_YET = {}
 
 
 def _absent_operator_tables(name) -> list:
@@ -300,6 +294,13 @@ def test_every_registry_option_runs_on_the_column_state(name):
         with pytest.raises(MissingTableAssets, match=absent[0]):
             cases.build_named(name)
         return
+    if name == "microphysics.rcon-mp29":
+        from woof.config import ConfigurationRefused
+        from woof.core.rcon import metal_refusal
+        if metal_refusal() is not None:
+            with pytest.raises(ConfigurationRefused, match="mp_physics=29"):
+                cases.run(cp, cases.build_named(name), 3)
+            return
     seam = cases.build_named(name)
     frames = cases.run(cp, seam, 3)
     assert not cases._finite(frames)
@@ -308,6 +309,42 @@ def test_every_registry_option_runs_on_the_column_state(name):
         else 0)
     assert set(seam.accumulated_precipitation()) == set(
         seam.plan.surface_accumulators) | {"RAINC"}
+
+
+@pytest.mark.parametrize("physics,pair", [
+    ({"bl_pbl_physics": 16}, ("pek_adv", "pep_adv")),
+    ({"bl_pbl_physics": 17}, ("keps_tke_adv", "keps_diss_adv", "keps_tpe_adv")),
+    ({"bl_pbl_physics": 5, "sf_sfclay_physics": 5, "bl_mynn_tkeadvect": True},
+     ("qke_adv",)),
+])
+def test_a_boundary_layer_hands_its_transported_tke_back(physics, pair):
+    """The scheme writes its transported TKE in place on the seam's copy of
+    the state.  The change must reach the caller as a rate; before, the
+    caller's array stayed at zero and the scheme restarted from its floor on
+    every step (a 5 km summer forecast with EEPS stopped after 34 minutes)."""
+    seam = cases.build(dict(suite.MPAS_DEFAULT_PHYSICS, **physics))
+    assert set(pair) <= set(seam.plan.species)
+    fields, species = cases.profile(cp, seam.plan)
+    theta, largest = fields["theta"].copy(), []
+    for _ in range(4):
+        result = seam.run_phase1(
+            dt=DT, u=fields["u"], v=fields["v"], theta=theta,
+            pressure=fields["pressure"],
+            pressure_interface=fields["pressure_interface"],
+            z_interface=fields["z_interface"], w=fields["w"],
+            rho_dry=fields["rho_dry"], species=species)
+        assert set(pair) <= set(result.scalar_rates)
+        for name in pair:
+            species[name] += cp.float32(DT) * result.scalar_rates[name]
+            wrote = cp.asnumpy(getattr(seam._state, name)).reshape(NZ, NCOL)
+            np.testing.assert_allclose(cp.asnumpy(species[name]), wrote,
+                                       rtol=1e-5, atol=1e-6 * abs(wrote).max())
+        largest.append(float(species[pair[0]].max()))
+        seam.run_phase2(
+            theta=theta, pressure=fields["pressure"],
+            z_interface=fields["z_interface"], w=fields["w"],
+            rho_dry=fields["rho_dry"], species=species)
+    assert largest[-1] > 0.0
 
 
 def _madwrf_species(seam, rng):

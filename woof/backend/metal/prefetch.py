@@ -151,14 +151,25 @@ def _translate(rows, root: Path, builds: queue.Queue, workers: int) -> None:
                 source = (root / "src" / f"{row['source']}.cu").read_text(encoding="utf-8")
                 if _digest(source) != row["source"]:
                     raise ValueError("stored source does not match its key")
+            except (OSError, ValueError):  # a damaged plan: nothing to build ahead
+                _state["failed"] += 1
+                continue
+            try:
                 unit = _with_nonce(translate_unit(row["name"], source, options=tuple(row["options"]),
                                                   name_expressions=tuple(row.get("name_expressions", ()))))
                 builds.put((f"woof:{row['name']}:{unit.key[:24]}", unit.msl, list(row["kernels"])))
-            except Exception:  # noqa: BLE001 -- the forecast's own load reports a failure
+            except Exception as error:  # noqa: BLE001 -- the forecast's own load stops on it
                 _state["failed"] += 1
+                # A setting the loader refuses is the run's to report, not a kernel that failed to build.
+                _report(row["name"], error, compiling=False)
     finally:
         for _ in range(workers):
             builds.put(None)
+
+
+def _report(name: str, error: Exception, compiling: bool = True) -> None:
+    from woof.kernel_plan import report_warm_up_failure
+    report_warm_up_failure(name, error, compiling=compiling)
 
 
 def _build(builds: queue.Queue) -> None:
@@ -175,8 +186,9 @@ def _build(builds: queue.Queue) -> None:
         try:
             if module.build_ahead(library_key, msl, kernels, MATH_MODE_SAFE):
                 _state["built"] += 1
-        except Exception:  # noqa: BLE001 -- the forecast's own compile reports a failure
+        except Exception as error:  # noqa: BLE001 -- the forecast's own compile stops on it
             _state["failed"] += 1
+            _report(library_key.split(":")[1], error)
 
 
 def _unit_id(name: str, source_digest: str, options, name_expressions=()) -> str:

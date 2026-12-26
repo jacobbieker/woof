@@ -69,6 +69,13 @@ _SEAICE_BOUND = ("seaice_prognostic", "seaice_initial_thickness",
 
 #: Every default-off field restart._drop_default_off_run_keys drops at its
 #: default, moved, as (overrides, the keys the echo must then carry).
+#: The default-off keys every Noah-MP row binds (sf_surface_physics = 4).
+_NOAHMP_KEPT = ("noahmp_melt_reset_esat", "noahmp_snow_age", "noahmp_snow_tinit", "seaice_initial_thickness",
+                "seaice_new_ice_thickness", "seaice_ocean_heat_flux", "seaice_prognostic")
+#: What a Noah-MP opt_run = 8 run echoes: its correct-mode FQ28, FQ29, FQ31 keys and the keys Noah-MP always binds.
+_DVIC_ECHO = {"noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor", "noahmp_dvic_i0_moisture_floor",
+              *_NOAHMP_KEPT}
+
 MOVED = {
     "umove": (dict(umove=12.0), {"umove"}),
     "vmove": (dict(vmove=-8.0), {"vmove"}),
@@ -77,8 +84,8 @@ MOVED = {
     "wind_int": (dict(wind_int=10), {"wind_int"}),
     # Thompson runs in these rows, so its FQ5 correction (on by default) is
     # bound too.
-    "thompson_version": (dict(mp_physics=28, moist=True, thompson_version="wrf_39_noaa"), {"thompson_version", "thompson_rain_snow_closure", "thompson_lamc_updated_rc"}),
-    "thompson_fork_snow_fall": (dict(mp_physics=28, moist=True, thompson_version="wrf_39_noaa", thompson_fork_snow_fall="wrf_39_noaa"), {"thompson_version", "thompson_fork_snow_fall", "thompson_rain_snow_closure", "thompson_lamc_updated_rc"}),
+    "thompson_version": (dict(mp_physics=28, moist=True, thompson_version="wrf_39_noaa"), {"thompson_version", "thompson_rain_snow_closure", "thompson_lamc_updated_rc", "thompson_warm_rime_to_rain"}),
+    "thompson_fork_snow_fall": (dict(mp_physics=28, moist=True, thompson_version="wrf_39_noaa", thompson_fork_snow_fall="wrf_39_noaa"), {"thompson_version", "thompson_fork_snow_fall", "thompson_rain_snow_closure", "thompson_lamc_updated_rc", "thompson_warm_rime_to_rain"}),
     "upper_wind_limiter_form": (dict(upper_wind_limiter_form="noaa_wrf39"),
                                 {"upper_wind_limiter_form"}),
     "adaptive_nest_lattice": (dict(adaptive_nest_lattice=True),
@@ -194,12 +201,13 @@ MOVED = {
     # Correct-mode FQ5 (on by default): echoed where Thompson runs.
     "thompson_rain_snow_closure": (
         dict(mp_physics=8),
-        {"thompson_rain_snow_closure"}),
+        {"thompson_rain_snow_closure", "thompson_warm_rime_to_rain"}),
     # Correct-mode FQ7 (on by default): echoed where the aerosol-aware
     # Thompson runs (mp_physics = 28, 38).
     "thompson_lamc_updated_rc": (
         dict(mp_physics=28, moist=True),
-        {"thompson_lamc_updated_rc", "thompson_rain_snow_closure"}),
+        {"thompson_lamc_updated_rc", "thompson_rain_snow_closure",
+         "thompson_warm_rime_to_rain"}),
     # Correct-mode FQ6 (on by default): echoed where the legacy RRTMG
     # longwave runs, whether it is named by ra_lw_physics or the aggregate.
     "rrtmg_lw_model_top": (
@@ -255,7 +263,23 @@ MOVED = {
         dict(mp_physics=1, moist=True, nested=True),
         {"nest_keeps_parent_ice", "nest_accumulation_archive",
          "mu_relax_generation", "pd_adv_west_courant"}),
-    # Correct-mode FQ23 (on by default).
+    # Correct-mode FQ23 (on by default): echoed where bio_emiss_opt = 1.
+    "bioemi_ket_added_once": (
+        dict(chem_sets="radm2", bio_emiss_opt=1),
+        {"bioemi_ket_added_once", "chem_prep_version"}),
+    # Correct-mode FQ28, FQ29 and FQ31 (on by default): echoed where Noah-MP
+    # runs opt_run = 8, with Noah-MP's and its sea ice's own default-off keys
+    # (absent at opt_run = 3, which binds the same set without these three).
+    "noahmp_dvic_defined_start": (
+        dict(sf_surface_physics=4, opt_run=8, opt_infdv=1),
+        _DVIC_ECHO),
+    "noahmp_dvic_capacity_base_floor": (
+        dict(sf_surface_physics=4, opt_run=8, opt_infdv=1),
+        _DVIC_ECHO),
+    "noahmp_dvic_i0_moisture_floor": (
+        dict(sf_surface_physics=4, opt_run=8, opt_infdv=1),
+        _DVIC_ECHO),
+    # Correct-mode FQ33 (on by default).
     "gf_thin_layer_downdraft": (
         dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1,
              cudt_minutes=0.0, moist=True),
@@ -347,13 +371,14 @@ MOVED = {
     "aer_opt": (dict(aer_opt=3, mp_physics=28, moist=True,
                      ra_physics=4, ra_rrtmg_variant="rrtmg_legacy"),
                 {"aer_opt", "thompson_rain_snow_closure", "thompson_lamc_updated_rc",
-                 "rrtmg_lw_model_top"}),
+                 "thompson_warm_rime_to_rain", "rrtmg_lw_model_top"}),
     "rrtmg_aer3_type_source": (
         dict(aer_opt=3, mp_physics=28, moist=True, ra_physics=4,
              ra_rrtmg_variant="rrtmg_legacy",
              rrtmg_aer3_type_source="landmask"),
         {"aer_opt", "rrtmg_aer3_type_source", "thompson_rain_snow_closure",
-         "thompson_lamc_updated_rc", "rrtmg_lw_model_top"}),
+         "thompson_lamc_updated_rc", "thompson_warm_rime_to_rain",
+         "rrtmg_lw_model_top"}),
     "alb_sol": (dict(alb_sol=1), {"alb_sol"}),
 }
 
@@ -521,6 +546,8 @@ DEFAULT_OFF = frozenset({
     # The Thompson rain-snow collection closure (FQ5), absent while
     # Thompson does not run.
     "thompson_rain_snow_closure",
+    # Thompson's warm rime to rain (FQ26), on the same terms.
+    "thompson_warm_rime_to_rain",
     # TEMPO's optional coupling arms, absent while off.
     "tempo_ml_for_bl_nc", "tempo_surface_emission_before",
     # The TEMPO generation and its hail switch, absent unless TEMPO runs
@@ -670,7 +697,7 @@ DEFAULT_OFF = frozenset({
     # snow and thickness, SNICAR, the TC surface and waves, UH layers): each
     # control is dropped from the echo while it holds its default, so pre-3.0
     # headers keep their identities (woof/io/restart.py configuration_echo).
-    '_legacy_h_sca', 'afwa_buoy_opt', 'afwa_severe_opt', 'diag_print',
+    '_legacy_h_sca', 'afwa_buoy_opt', 'afwa_severe_opt', 'afwa_turb_opt', 'diag_print',
     'grav_settling', 'irr_daily_amount', 'irr_end_julianday', 'irr_freq',
     'irr_num_hours', 'irr_ph', 'irr_start_hour', 'irr_start_julianday',
     'kfeta_trigger', 'madwrf_cldinit', 'madwrf_dt_nudge', 'madwrf_dt_relax',
@@ -704,7 +731,15 @@ DEFAULT_OFF = frozenset({
     "wdm7_rain_fall_conserves_water",
     # The ice a Kessler nest leaves its parent (FQ22), absent off a nest.
     "nest_keeps_parent_ice",
-    # Grell-Freitas' thin-layer downdraft (FQ23), absent unless cu_physics == 3.
+    # The biogenic ket added once (FQ23), absent unless bio_emiss_opt = 1.
+    "bioemi_ket_added_once",
+    # DYNAMIC_VIC's defined YD start, floored RR2 base and floored I_0
+    # moisture (FQ28, FQ29, FQ31), absent unless opt_run = 8.
+    "noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
+    # WRF v4.8 TEMPO's switches (mp_physics = 88 door), absent while on.
+    "tempo_aerosolaware", "tempo_hailaware",
+    "noahmp_dvic_i0_moisture_floor",
+    # Grell-Freitas' thin-layer downdraft (FQ33), absent unless cu_physics == 3.
     "gf_thin_layer_downdraft",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
@@ -986,6 +1021,7 @@ def test_chemistry_off_emitted_config_bytes_match_recovery_staging(
                        "hydrometeor_handover_numbers": False,
                        "thompson_rain_snow_closure": False,
                        "thompson_lamc_updated_rc": False,
+                       "thompson_warm_rime_to_rain": False,
                        **row["constructor"]})
     if inactive_nondefaults:
         cfg = dataclasses.replace(cfg, chem_adv_opt=2, kemit=17,
@@ -1063,11 +1099,16 @@ _NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking", "gf_thi
 #: MOVED rows that run RUC, whose checkpoint writer needs the RUC parameter
 #: bundle initialize_physics builds; the digest test still covers their echo.
 _NEEDS_RUC_BUNDLE = frozenset({"ruc_generation"})
+#: MOVED rows that run Noah-MP, whose checkpoint writer needs the Noah-MP
+#: parameter bundle initialize_physics builds; the digest test still covers
+#: their echo.
+_NEEDS_NOAHMP_BUNDLE = frozenset({"noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
+                                  "noahmp_dvic_i0_moisture_floor"})
 
 
 @pytest.mark.skipif(_wrf_exact.ENABLED, reason=_EXACT_REASON)
 @pytest.mark.parametrize("field", sorted(
-    set(MOVED) - _NEEDS_CUMULUS_CALLABLE - _NEEDS_RUC_BUNDLE))
+    set(MOVED) - _NEEDS_CUMULUS_CALLABLE - _NEEDS_RUC_BUNDLE - _NEEDS_NOAHMP_BUNDLE))
 def test_every_writer_echoes_a_moved_field_alike(monkeypatch, tmp_path, field):
     overrides, kept = MOVED[field]
     if overrides.get("obstacle_file"):

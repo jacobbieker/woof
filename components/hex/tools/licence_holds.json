@@ -9,6 +9,10 @@
       "upstream_tag": "MPAS-Model v8.4.2",
       "licence": "UCAR Noah-MP terms, physics_noahmp/LICENSE.txt sha256 bd58c64131e08711ea7eb436f7a9520187626e6dcd0550fd6947f3060697d212",
       "reason": "The terms say: 'You shall not sell, license or transfer for a fee the Software, or any work that in any manner contains the Software.' Apache-2.0 grants the right to sell, and the public distribution must stay sellable (2026-10-14), so the hex port of Noah-MP v5.0 and everything that carries or derives from it stay in private builds.",
+      "in_woof": "In the woof repository the port exists as an optional, non-distributed package: optional/noahmp_v5 (UCAR's LICENSE byte for byte, NOTICE.md, the ports and their tests), under UCAR's terms, not Apache-2.0. No wheel (recast-woof, metal-woof), sdist, container image or release snapshot carries optional/ (RELEASE-EXCLUDE.txt, deploy/Dockerfile.dockerignore; tests/test_optin_wheel_contents.py), and it loads only in a source checkout for a run that names --licence-opt-in ucar-noahmp (woof/optin.py, woof.hex.licence_gate.HOLD_OPT_INS). The paths below are the hex distribution's layout; woof_paths are the woof repository's.",
+      "woof_paths": [
+        "optional/noahmp_v5/"
+      ],
       "release_when": "never on the current terms: UCAR would have to grant terms that permit sale, or the terms change",
       "native_backend": "unaffected: config_lsm_backend='native-cpu' runs Noah-MP from the user's own MPAS build, and only with --licence-opt-in ucar-noahmp",
       "refusal": "the forecast door refuses config_lsm_scheme='sf_noahmp' on an MPAS suite without --licence-opt-in ucar-noahmp, naming the terms and the permissive WRF-lineage Noah-MP v4.x of the WOOF suite; with the opt-in it refuses the hex-cuda backend in a distribution without the port by naming this hold (hexcore.licence_gate)",

@@ -154,13 +154,14 @@ def _pressure(n=NZ):
     return (column[:, None] * jitter).astype(np.float32)
 
 
-def _wrf_fill(table, sources, pressure, valid, cache, frame):
-    """The WRF path's fill on the same cells as a (1, ncells) grid."""
+def _wrf_fill(table, sources, pressure, valid, cache, frame, cfg=None):
+    """The WRF path's fill on the same cells as a (1, ncells) grid.  ``cfg`` (the run's) carries the physics mode,
+    which decides how a source column's lowest levels are assembled; without one this is exact mode's."""
     from woof.chem_source_init import fill_boundary_sources
     state = SimpleNamespace(chem=SimpleNamespace(table=table))
     for row in table.rows:
         setattr(state, row.state_attr, np.zeros((pressure.shape[0], 1, NCOL), np.float32))
-    fill_boundary_sources(state, SimpleNamespace(chem_sources=",".join(sources)), valid_time=valid,
+    fill_boundary_sources(state, cfg or SimpleNamespace(chem_sources=",".join(sources)), valid_time=valid,
                           latlon=(LAT.reshape(1, NCOL), LON.reshape(1, NCOL)),
                           pressure=pressure.reshape(-1, 1, NCOL), cache_root=cache, backend=_backend(),
                           frame=frame)
@@ -215,7 +216,8 @@ def test_the_boundary_reader_adds_the_rows_and_keeps_the_met_words(cache):
     assert receipt["rows"] == list(reader.names) and len(receipt["frames"]) == 1
 
 
-def test_the_initial_fill_writes_the_hex_rows_as_the_wrf_path_fills_its_grid(cache):
+@pytest.mark.parametrize("mode", ["correct", "exact"])
+def test_the_initial_fill_writes_the_hex_rows_as_the_wrf_path_fills_its_grid(cache, mode):
     cp = pytest.importorskip("cupy")
     from woof.core import mpas_column_batch as mcb
     from woof.hex.chem_wrf import HexWrfChemistry
@@ -224,7 +226,7 @@ def test_the_initial_fill_writes_the_hex_rows_as_the_wrf_path_fills_its_grid(cac
         n_levels=NZ, n_columns=NCOL, dt=60.0, radiation_seconds=600.0, surface_pbl_seconds=60.0,
         start_time=start, latitude_deg=LAT, longitude_deg=LON, terrain_height_m=np.zeros(NCOL),
         z_interface_nominal_m=np.linspace(0.0, 16000.0, NZ + 1), p_top_pa=float(101325.0 * np.exp(-2.0)),
-        dx_m=15000.0, soil_moisture=0.2, vegfra=50.0, isltyp=4, ivgtyp=10)
+        dx_m=15000.0, soil_moisture=0.2, vegfra=50.0, isltyp=4, ivgtyp=10, physics_mode=mode)
     raw = _raw(chem_in_opt=1)
     runtime = HexWrfChemistry("chemistry.json", raw, "0" * 64, cfg=seam._cfg, area=np.full(NCOL, 2.0e8),
                               nlev=NZ, ncells=NCOL, offset=2, start_time=start, fnm=seam._state.fnm,
@@ -237,7 +239,9 @@ def test_the_initial_fill_writes_the_hex_rows_as_the_wrf_path_fills_its_grid(cac
                                     valid_time=valid, cache_root=cache, backend=_backend())
     assert [r["source"] for r in receipts] == ["cams-global"]
     assert bool(cp.all(scalars[0] == 7.0)) and bool(cp.all(scalars[1] == 0.0))
-    wrf = _wrf_fill(runtime.table, runtime.sources, pressure, valid, cache, "initial")
+    wrf = _wrf_fill(runtime.table, runtime.sources, pressure, valid, cache, "initial", cfg=runtime.cfg)
+    real_exe = _wrf_fill(runtime.table, runtime.sources, pressure, valid, cache, "initial")
+    assert np.array_equal(wrf.chem_o3, real_exe.chem_o3) == (mode == "exact")
     for i, row in enumerate(runtime.rows):
         got = cp.asnumpy(scalars[2 + i])
         assert np.array_equal(got, getattr(wrf, row.state_attr).reshape(NZ, NCOL)), row.name
@@ -292,7 +296,7 @@ def test_a_coupling_block_runs_beside_the_thompson_aerosol_row(tmp_path):
     from woof.hex import chem_transport
     from woof.hex.species_row import THOMPSON_AEROSOL_SPECIES_ROW
     raw = {"schema": "gpuwm-hex.chemistry/v1",
-           "wrf_chem": {"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
+           "wrf_chem": {"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
     assert chem_wrf.physics_row(raw) == "thompson_aero_column"
     assert chem_wrf.physics_row(_raw()) == "wsm6_column"
     path = tmp_path / "chemistry.json"
@@ -354,7 +358,7 @@ def test_the_coupled_start_diagnoses_the_numbers_from_the_source_composition(mon
         z_interface_nominal_m=np.linspace(0.0, 16000.0, NZ + 1), p_top_pa=float(101325.0 * np.exp(-2.0)),
         dx_m=15000.0, soil_moisture=0.2, vegfra=50.0, isltyp=4, ivgtyp=10, microphysics_scheme="thompson_aero")
     raw = {"schema": "gpuwm-hex.chemistry/v1",
-           "wrf_chem": {"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
+           "wrf_chem": {"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
     runtime = HexWrfChemistry("chemistry.json", raw, "0" * 64, cfg=seam._cfg, area=np.full(NCOL, 2.25e8),
                               nlev=NZ, ncells=NCOL, offset=11, start_time=start, fnm=seam._state.fnm,
                               fnp=seam._state.fnp, terrain=seam._state.ht)

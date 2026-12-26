@@ -7275,6 +7275,19 @@ def _hydro_fabric_pending() -> bool:
         return False
 
 
+def _repeat_kernel_failures(plan: dict) -> None:
+    """Print the kernels the pre-warm child could not build, from its log."""
+    from woof.kernel_plan import WARM_UP_FAILURE
+
+    try:
+        text = (Path(plan["root"]) / "kernel-prewarm.log").read_text(encoding="utf-8", errors="replace")
+    except (KeyError, OSError, TypeError):
+        return
+    for line in text.splitlines():
+        if line.startswith(WARM_UP_FAILURE):
+            print(line, flush=True)
+
+
 def _join_kernel_prewarm(plan: dict) -> None:
     """Wait (bounded) for the spawned kernel pre-warm of this run, then forget it."""
 
@@ -7295,10 +7308,12 @@ def _join_kernel_prewarm(plan: dict) -> None:
                                    f"({time.monotonic() - started:.0f} s in all); its stacks are in "
                                    "kernel-prewarm.log and the forecast compiles its plan on every core",
                                    wall_seconds=time.monotonic() - started)
+            _repeat_kernel_failures(plan)
             return
         _kernel_prewarm_status(plan, "finished" if code in (0, None) else "failed",
                                None if code in (0, None) else f"child exited {code}; see kernel-prewarm.log",
                                returncode=code, wall_seconds=time.monotonic() - started)
+        _repeat_kernel_failures(plan)   # a recorded kernel that failed does not fail the child
         if time.monotonic() - waited > 1.0:
             print(f"  .. waited {time.monotonic() - waited:.0f} s for the kernel pre-warm "
                   f"({time.monotonic() - started:.0f} s in all)", flush=True)

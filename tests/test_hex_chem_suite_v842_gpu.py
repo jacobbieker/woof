@@ -289,12 +289,14 @@ def test_a_restart_continues_bit_identically(tmp_path, monkeypatch):
                 == cp.asnumpy(getattr(straight.runtime.state, attr)).tobytes()), attr
 
 
+MICM = {"schema": "gpuwm-hex.chemistry/v1", "micm": {
+    "micm_file": str(MECHANISM), "initial_mass_mixing_ratio": {"O2": 0.231, "O3": 1e-6, "NO": 2e-9, "NO2": 5e-9},
+    "photolysis": {"jO2": {"j_max": 1e-11}, "jO3_O": {"j_max": 4e-4}, "jO3_O1D": {"j_max": 3e-5},
+                   "jNO2": {"j_max": 8e-3}}}}
+
+
 def test_micm_is_the_woof_routes_per_point_solve(tmp_path):
-    photolysis = {"jO2": {"j_max": 1e-11}, "jO3_O": {"j_max": 4e-4}, "jO3_O1D": {"j_max": 3e-5},
-                  "jNO2": {"j_max": 8e-3}}
-    raw = {"schema": "gpuwm-hex.chemistry/v1",
-           "micm": {"micm_file": str(MECHANISM), "photolysis": photolysis,
-                    "initial_mass_mixing_ratio": {"O2": 0.231, "O3": 1e-6, "NO": 2e-9, "NO2": 5e-9}}}
+    raw = MICM
     area = np.full(NCOL, 2.25e8)
     chem, dycore, session, holder = _suite(tmp_path, raw, area)
     ref = chem_micm_hex.HexMicmChemistry(tmp_path / "chemistry.json", raw, chem.digest, nlev=NZ, ncells=NCOL,
@@ -327,13 +329,13 @@ THOMPSON_AEROSOLS = {**CONFIGS, "config_microp_scheme": "mp_thompson_aerosols"}
 
 
 @pytest.mark.parametrize("block, message, registry, configs", [
-    ({"chem_opt": 401, "aer_ra_feedback": 1}, "aer_ra_feedback", REGISTRY, CONFIGS),
-    ({"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "this run has 'mp_wsm6'",
+    ({"chem_opt": 401, "chem_conv_tr": 0, "aer_ra_feedback": 1}, "aer_ra_feedback", REGISTRY, CONFIGS),
+    ({"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "this run has 'mp_wsm6'",
      (*REGISTRY, "nifa", "nwfa"), CONFIGS),
-    ({"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "and no .*nwfa",
+    ({"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}, "and no .*nwfa",
      REGISTRY, THOMPSON_AEROSOLS),
     # a source named by hand passes the shared refusal, but fills nothing when the start is not read from it
-    ({"chem_opt": 401, "chem_sources": "cams-global", "aerosol_mp_coupling": "diagnose"}, "needs chem_in_opt = 1",
+    ({"chem_opt": 401, "chem_conv_tr": 0, "chem_sources": "cams-global", "aerosol_mp_coupling": "diagnose"}, "needs chem_in_opt = 1",
      (*REGISTRY, "nifa", "nwfa"), THOMPSON_AEROSOLS),
 ])
 def test_couplings_the_suite_does_not_share_are_refused(tmp_path, block, message, registry, configs):
@@ -366,7 +368,7 @@ def test_the_diagnose_coupling_writes_the_suites_thompson_numbers(tmp_path, monk
     registry = (*REGISTRY, "nifa", "nwfa")      # not the WOOF row's order: the rows are found by name
     configs = {**CONFIGS, "config_microp_scheme": "mp_thompson_aerosols"}
     raw = {"schema": "gpuwm-hex.chemistry/v1",
-           "wrf_chem": {"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
+           "wrf_chem": {"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
     held = np.random.default_rng(7).uniform(1e-6, 1e-3, (len(registry), NZ, NCOL)).astype(np.float32)
     chem, dycore, session, holder = _suite(tmp_path, raw, np.full(NCOL, 2.25e8), registry=registry, configs=configs,
                                             columns=columns)
@@ -397,6 +399,19 @@ def test_the_diagnose_coupling_writes_the_suites_thompson_numbers(tmp_path, monk
     assert cp.asnumpy(scalars[registry.index("nifa")]).tobytes() != start.tobytes()
 
 
+@pytest.mark.parametrize("mode", ["correct", "exact"])
+def test_the_chemistry_takes_the_runs_physics_mode(tmp_path, monkeypatch, mode):
+    from woof.correct_mode import resolution_of
+    monkeypatch.setattr(_Session, "config", SimpleNamespace(mode=mode), raising=False)
+    monkeypatch.setattr(chem_wrf, "attach", lambda *a: None)
+    chem, *_ = _suite(tmp_path, {"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": {"chem_opt": 401, "chem_conv_tr": 0}},
+                      np.full(NCOL, 2.25e8))
+    assert resolution_of(chem.runtime.cfg).mode == mode
+    monkeypatch.setattr(chem_micm_hex, "attach", lambda *a: None)
+    chem, *_ = _suite(tmp_path, MICM, np.full(NCOL, 2.25e8))
+    assert chem.runtime.physics_mode == ("exact" if mode == "exact" else None)
+
+
 def test_the_start_coupling_follows_the_physics_inits_profiles():
     """Thompson's aerosol init writes nwfa/nifa profiles into the pools.  Copied to the dycore after the chemistry
     attached, they replaced the numbers the start coupling had just written."""
@@ -414,6 +429,12 @@ def test_suite_selections_resolve_as_mpas_does():
     cfg = suite.suite_column_config(ncells=4, nlev=NZ, dt=DT, dx_m=3000.0, ztop=16000.0,
                                     configs={"config_physics_suite": "mesoscale_reference"})
     assert (cfg.mp_physics, cfg.cu_physics, cfg.bl_pbl_physics, cfg.sf_surface_physics) == (6, 16, 1, 2)
+    from woof.correct_mode import resolution_of
+    assert resolution_of(cfg).mode == "correct"
+    for mode in ("correct", "exact"):
+        assert resolution_of(suite.suite_column_config(
+            ncells=4, nlev=NZ, dt=DT, dx_m=3000.0, ztop=16000.0, mode=mode,
+            configs={"config_physics_suite": "mesoscale_reference"})).mode == mode
     with pytest.raises(ValueError, match="config_pbl_scheme"):
         suite.suite_column_config(ncells=4, nlev=NZ, dt=DT, dx_m=3000.0, ztop=16000.0,
                                   configs={"config_pbl_scheme": "bl_unknown"})

@@ -140,7 +140,7 @@ class ClearSkyOperator:
             for name in ("woof_crtm_init", "woof_crtm_channels", "woof_crtm_destroy", "woof_crtm_clear"):
                 getattr(lib, name).restype = ctypes.c_int
             count = ctypes.c_int()
-            status = lib.woof_crtm_init(",".join(sensors).encode(), str(coeff).encode(), ctypes.byref(count))
+            status = self._init_library(lib, sensors, coeff, count)
             if status != 0 or count.value != len(sensors):
                 raise CrtmError(f"CRTM_Init({sensors}) failed with status {status}")
             _OPEN = self
@@ -156,6 +156,11 @@ class ClearSkyOperator:
                 self.close()
                 raise CrtmError(f"CRTM has no channel list for {sensor}")
             self._channels[sensor] = channels[:n.value].copy()
+
+    def _init_library(self, lib, sensors, coeff: Path, count) -> int:
+        """CRTM_Init for ``sensors`` through the shim; the status it returns."""
+
+        return lib.woof_crtm_init(",".join(sensors).encode(), str(coeff).encode(), ctypes.byref(count))
 
     def __enter__(self):
         return self
@@ -177,9 +182,8 @@ class ClearSkyOperator:
             raise CrtmError(f"{sensor} is not open (open: {list(self.sensors)})")
         return self._channels[sensor].copy()
 
-    def simulate(self, sensor: str, profiles: Profiles, geometry, when: datetime, *, channels=None,
-                 jacobian: bool = False) -> Simulation:
-        """Clear-sky brightness temperatures (and Jacobians) for every column."""
+    def _columns(self, sensor: str, profiles: Profiles, geometry, when: datetime, channels):
+        """The shim's inputs for one call: channel numbers, picked indices, geometry, date, arrays."""
 
         if _OPEN is not self:
             raise CrtmError("this CRTM operator is closed")
@@ -206,15 +210,23 @@ class ClearSkyOperator:
             raise CrtmError("geometry has non-finite values")
         if np.any(geo[:, 0] > MAX_SENSOR_ZENITH_DEG):
             raise CrtmError(f"sensor zenith above {MAX_SENSOR_ZENITH_DEG} deg; screen those columns first")
+        ymd = np.array([when.year, when.month, when.day], np.int32)
+        arrays = [profiles.level_pressure_hpa, profiles.pressure_hpa, profiles.temperature_k,
+                  profiles.water_vapour_gkg, profiles.ozone_ppmv, np.ascontiguousarray(profiles.surface_array()),
+                  np.ascontiguousarray(geo)]
+        return available, pick, ymd, arrays
+
+    def simulate(self, sensor: str, profiles: Profiles, geometry, when: datetime, *, channels=None,
+                 jacobian: bool = False) -> Simulation:
+        """Clear-sky brightness temperatures (and Jacobians) for every column."""
+
+        available, pick, ymd, arrays = self._columns(sensor, profiles, geometry, when, channels)
+        n, nlay = profiles.count, profiles.layers
         nchan = available.size
         bt = np.zeros((n, nchan))
         shape = (n, nchan, nlay) if jacobian else (1,)
         kt, kq, ko = (np.zeros(shape) for _ in range(3))
         ks = np.zeros((n, nchan) if jacobian else (1,))
-        ymd = np.array([when.year, when.month, when.day], np.int32)
-        arrays = [profiles.level_pressure_hpa, profiles.pressure_hpa, profiles.temperature_k,
-                  profiles.water_vapour_gkg, profiles.ozone_ppmv, np.ascontiguousarray(profiles.surface_array()),
-                  np.ascontiguousarray(geo)]
         with _LOCK:
             if _OPEN is not self:
                 raise CrtmError("this CRTM operator is closed")

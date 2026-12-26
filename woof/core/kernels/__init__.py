@@ -50,6 +50,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "shcu_nscv": ("glibc_flt32.cuh",),
     "tc_mixing": ("glibc_flt32.cuh", "smag2d.cu"),
     "km5": ("glibc_flt32.cuh", "km5_math.cuh"),
+    "km5_hex": ("glibc_flt32.cuh", "km5_math.cuh", "km5.cu"),
     "km5_geometry": ("glibc_flt32.cuh", "smag2d.cu"),
     "sfs_output": ("glibc_flt32.cuh", "smag2d.cu"),
 
@@ -83,6 +84,7 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "afwa_buoyancy": ("glibc_flt32.cuh",),
     "afwa_severe": ("glibc_flt32.cuh",),
     "afwa_diagnostics": ("glibc_flt32.cuh", "log10_flt32.cuh"),
+    "afwa_turbulence": ("glibc_trig_flt32.cuh",),
     "nwp_windows": ("glibc_flt32.cuh",),
     "native_surface_diagnostics": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh"),
     "nwp_hail": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh", "glibc_flt64.cuh", "nwp_hail_bins.cuh"),
@@ -171,6 +173,10 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     "thompson_cold_start": ("glibc_flt32.cuh", "portable_libm64.cuh"),
     "chem_prep": ("glibc_flt32.cuh",),
     "chem_dust": ("glibc_flt32.cuh",),
+    # University of Cologne dust (dust_opt = 4), graded word for word against
+    # the WRF v4.8.1 oracle (tests/test_chem_uoc_dust_wrf481_parity.py):
+    # glibc's binary64 exp/log/pow and float32 powf.
+    "chem_dust_uoc": ("glibc_flt32.cuh", "glibc_flt64.cuh"),
     "chem_seasalt": ("glibc_flt32.cuh",),
     "chem_rrtmgp_aerosol": ("glibc_flt32.cuh",),
     "chem_sulfur": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh"),
@@ -259,6 +265,8 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # WRF-Chem Wesely gas dry deposition: rc/depvel read exp, log and pow,
     # and glibc's float forms are what the gfortran column oracle ran.
     "chem_drydep_wesely": ("glibc_flt32.cuh",),
+    "chem_bioemi": ("glibc_flt32.cuh",),
+    "chem_ctrans_grell": ("glibc_flt32.cuh",),
     # New Tiedtke: scale_fac reads log(dxref/dx), and glibc's logf is not
     # CUDA's.  Prep stage only so far; cumastrn will add exp and pow.
     "ntiedtke": ("glibc_flt32.cuh",),
@@ -1099,7 +1107,9 @@ _NO_FMAD_MODULES = frozenset({"gfs_photochem", "deng", "thompson_collision", "so
                               "milbrandt2", "milbrandt2_zet", "wdm6",
                               "wdm6_refl", "wsm3", "wsm6r", "noah", "pxlsm", "mskf", "mskf_aerosol_replay", "cumulus_feedback", "cumulus_aerosol",
                               # the words of uncontracted array arithmetic (woof.core.refl)
-                              "morrison_refl_dry"})
+                              "morrison_refl_dry",
+                              # WRF 4.8.1 AFWA turbulence (tools/afwa_turb_wrf481_oracle), as gfortran -O0
+                              "afwa_turbulence"})
 
 
 #: Modules whose strict-replay (``GPUWM_WRF_EXACT``) build, and only that
@@ -1154,7 +1164,7 @@ _NO_FTZ_MODULES = frozenset({"deng", "grims", "shcu_nscv", "wind_mav", "wind_leg
                              "aer_opt2", "oml", "kf_old", "clwrf", "fogdes",
                              "farms_wrf471", "cldfra3_wrf471", "solar_diag",
                              "theta_m", "theta_m_cumulus", "wrfsolar_eps",
-                             "sms3dtke"}) | _SOLAR_NO_FTZ_MODULES
+                             "sms3dtke", "afwa_turbulence"}) | _SOLAR_NO_FTZ_MODULES
 
 # The exact chain's strict intake contracts (GPUWM_WRF_EXACT=1): these units
 # also compile without contraction in a strict process.  A default process
@@ -1186,7 +1196,7 @@ _PORT_IEEE_DIVISION_MODULES = _GFDLETA_MODULES | frozenset({
     'pxsfclay', 'ssib', 'trajectory', 'tslist', 'wrf_stock_aer3',
     # New port quotients retain IEEE division through direct NVRTC.
     'gfs_photochem',
-    'afwa_diagnostics', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs',
+    'afwa_diagnostics', 'afwa_turbulence', 'dfi_reset', 'global_advection', 'global_geometry', 'global_hydrostatic', 'global_polar', 'level_diagnostics', 'nwp_windows', 'nssl2_shape_gs',
 })
 
 
@@ -1198,7 +1208,8 @@ def module_options(name: str) -> tuple[str, ...]:
         return (("-std=c++17", "--fmad=false", "--ftz=false") if is_strict()
                 else ("-std=c++17", "--fmad=true", "--ftz=false"))
     if name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags", "noah_seaice_options", "noah_fractional", "sfclay_dx2d",
-                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss"):
+                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss",
+                "chem_bioemi", "chem_ctrans_grell"):
         return ("-std=c++17", "--fmad=false", "--ftz=false")
     if name == "eeps":
         from woof.wrf_exact import ENABLED
@@ -1314,7 +1325,7 @@ def module_options(name: str) -> tuple[str, ...]:
             else ("-std=c++17",))
 
 
-_DIFFUSION_MODULES = frozenset(("smag2d", "sfs_output", "km5", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam",
+_DIFFUSION_MODULES = frozenset(("smag2d", "sfs_output", "km5", "km5_hex", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam",
                                 "smag2d_theta_m",
                                 "smag2d_uv_faces", "smag2d_tke_faces", "smag2d_wfaces",
                                 "smag2d_vd_s_multi"))
@@ -1727,7 +1738,8 @@ def load_module(name: str):
         return compile_noftz_module(name, src, f"{MODULE_KEY_ROOT}:{name}")
     options = module_options(name)
     if name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags", "noah_seaice_options", "noah_fractional", "sfclay_dx2d",
-                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss"):
+                "chem_radm2", "chem_sorgam", "chem_ftuv", "chem_radm2_emiss",
+                "chem_bioemi", "chem_ctrans_grell"):
         return _load_module_preserving_subnormals(name, src, options)
 
     if name in ("camzm", "cammgmp", "uwshcu"):
@@ -1802,8 +1814,9 @@ def load_module_int_defines(
         return compile_noftz_module(name, src, f"{MODULE_KEY_ROOT}:{name}[{tier}]")
     if name in _DIFFUSION_MODULES:
         return _load_diffusion_module(name, normalized)
-    if name == "chem_ftuv":
-        # solar_ssi_opt's GPUWM_FTUV_ETF tier: the default module's options and
+    if name in ("chem_ftuv", "chem_bioemi"):
+        # solar_ssi_opt's GPUWM_FTUV_ETF tier and the biogenics'
+        # BIOEMI_KET_ONCE (finding FQ23): the default module's options and
         # direct NVRTC route (no FMA contraction, subnormals kept).
         tier = ",".join(f"{key}={value}" for key, value in normalized)
         return _load_module_preserving_subnormals(
@@ -2022,9 +2035,9 @@ def module_source_int_defines(
                 + _unit_text(name, kernel_dir, fast_libm=use_fast_libm))
     source = (_preamble(kernel_dir)
               + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
-              + prefix + "\n" + vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
+              + prefix + "\n" + wsm6_open_top_text(name, wsm6_fall_text(name, vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
                   acoustic_deep_text(name, _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines),
-                  defines), defines), defines))
+                  defines), defines), defines), defines), defines))
     from woof.core.kernel_shape import specialize_source
     source = specialize_source(name, source, tuple(defines))
     given = dict(defines)
@@ -2196,6 +2209,97 @@ def vinterp_ground_floor_text(name: str, text: str, defines) -> str:
             raise ValueError(
                 f"{VINTERP_GROUND_FLOOR_DEFINE}: expected {count} of {old!r} in "
                 f"kernel unit {name!r}, found {found}")
+        text = text.replace(old, new)
+    return text
+
+
+#: The integer define of WSM6's fallout-measuring tier: the unit also writes,
+#: per column, what each species loses by falling out of the levels at and
+#: above ``fall_level[col]`` (woof.core.partial_nest_fall).  wsm6.cu on disk,
+#: and so every module compiled without the define, is unchanged.
+WSM6_FALL_DEFINE = "WSM6_FALL_LEVEL"
+
+#: The tier's edits of wsm6.cu: (text, replacement, count, count in the fast
+#: unit, which has a second entry).  No statement of the scheme changes.
+WSM6_FALL_EDITS = (
+    ("    float *wsb, int ws)\n{\n    float c[WSM6_NCOEF];\n",
+     "    float *wsb, int ws, const int *fall_level, const float *fall_mass,\n"
+     "    float *fallout)\n{\n    float c[WSM6_NCOEF];\n"
+     "    const int kfall = fall_level[col];\n"
+     "    float fell_r = 0.0f, fell_s = 0.0f, fell_g = 0.0f, fell_i = 0.0f;\n", 1, 1),
+    ("            qrl[k] = wmax(rq1[k] / denk, 0.0f);\n"
+     "            qsl[k] = wmax(rq2[k] / denk, 0.0f);\n"
+     "            qgl[k] = wmax(rq3[k] / denk, 0.0f);\n",
+     "            const float qr0 = qrl[k], qs0 = qsl[k], qg0 = qgl[k];\n"
+     "            qrl[k] = wmax(rq1[k] / denk, 0.0f);\n"
+     "            qsl[k] = wmax(rq2[k] / denk, 0.0f);\n"
+     "            qgl[k] = wmax(rq3[k] / denk, 0.0f);\n"
+     "            if (k >= kfall) {\n"
+     "                fell_r += fall_mass[k] * (qr0 - qrl[k]);\n"
+     "                fell_s += fall_mass[k] * (qs0 - qsl[k]);\n"
+     "                fell_g += fall_mass[k] * (qg0 - qgl[k]);\n"
+     "            }\n", 1, 1),
+    ("        for (int k = 0; k < nz; ++k)\n"
+     "            qil[k] = wmax(rq1[k] / denc[k * stride], 0.0f);\n",
+     "        for (int k = 0; k < nz; ++k) {\n"
+     "            const float qi0 = qil[k];\n"
+     "            qil[k] = wmax(rq1[k] / denc[k * stride], 0.0f);\n"
+     "            if (k >= kfall) fell_i += fall_mass[k] * (qi0 - qil[k]);\n"
+     "        }\n"
+     "        fallout[col] = fell_r;\n"
+     "        fallout[col + stride] = fell_s;\n"
+     "        fallout[col + 2 * stride] = fell_g;\n"
+     "        fallout[col + 3 * stride] = fell_i;\n", 1, 1),
+    ("    float *ws, int col0)\n",
+     "    float *ws, int col0, const int *fall_level, const float *fall_mass,\n"
+     "    float *fallout)\n", 1, 1),
+    ("int nz, int ny, int nx, float *ws, int col0)\n",
+     "int nz, int ny, int nx, float *ws, int col0,\n"
+     "    const int *fall_level, const float *fall_mass, float *fallout)\n", 0, 1),
+    ("wsb, (int)blockDim.x);\n",
+     "wsb, (int)blockDim.x, fall_level, fall_mass, fallout);\n", 1, 2),
+)
+
+
+#: The integer define of the tier a WSM6 band runs.  WRF's nislfv_rain_plm
+#: looks for the arrival cell above each level among za(1:km) and finds none
+#: for the top two levels when water falls there, so that water is deleted.
+#: The tier also looks at za(km+1) and the empty cell above it, which the
+#: routine sets up (dza, qa, qmi and qpi at km+1).
+WSM6_OPEN_TOP_DEFINE = "WSM6_OPEN_TOP"
+WSM6_OPEN_TOP_EDIT = (
+    "            for (int kk = kt; kk < km; ++kk)\n"
+    "                if (zi[k + 1] <= za[kk]) { kt = kk; break; }\n"
+    "            kt = kt - 1;\n",
+    "            int kn = km + 1;\n"
+    "            for (int kk = kt; kk <= km; ++kk)\n"
+    "                if (zi[k + 1] <= za[kk]) { kn = kk; break; }\n"
+    "            kt = kn - 1;\n")
+
+
+def wsm6_open_top_text(name: str, text: str, defines) -> str:
+    """``text`` with a remap that keeps the water in its top two levels when
+    ``defines`` asks for the tier, else ``text`` unchanged."""
+    if WSM6_OPEN_TOP_DEFINE not in {str(key) for key, _ in defines}:
+        return text
+    old, new = WSM6_OPEN_TOP_EDIT
+    if name != "wsm6" or text.count(old) != 1:
+        raise ValueError(f"{WSM6_OPEN_TOP_DEFINE}: kernel unit {name!r} has no such remap")
+    return text.replace(old, new)
+
+
+def wsm6_fall_text(name: str, text: str, defines, *, fast: bool = False) -> str:
+    """``text`` with its fallout measured when ``defines`` asks for the tier,
+    else ``text`` unchanged."""
+    if WSM6_FALL_DEFINE not in {str(key) for key, _ in defines}:
+        return text
+    if name != "wsm6":
+        raise ValueError(f"{WSM6_FALL_DEFINE}: kernel unit {name!r} measures no fallout")
+    for old, new, plain, in_fast in WSM6_FALL_EDITS:
+        found, count = text.count(old), in_fast if fast else plain
+        if found != count:
+            raise ValueError(f"{WSM6_FALL_DEFINE}: expected {count} of {old!r} in kernel "
+                             f"unit {name!r}, found {found}")
         text = text.replace(old, new)
     return text
 
