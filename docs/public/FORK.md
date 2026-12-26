@@ -3637,7 +3637,19 @@ table). UST_T, ROUGH_COR and SMOIS_COR are written, with WRF's carry of the
 previous cell's value where a cell assigns none. Two WRF behaviours kept as
 WRF has them: the soil moisture clipped to 1 is clipped for the scheme only
 (WRF also writes the clip into the land state), and the first cell's carried
-diagnostic, undefined in WRF, keeps its previous value. Anthropogenic emissions (`emiss_opt = 3`)
+diagnostic, undefined in WRF, keeps its previous value. Opt-in
+`dmsemis_opt = 1` (on `gocart_simple`) adds WRF-Chem's GOCART DMS ocean
+emission (`module_gocart_dmsemis.F`, public domain), word for word against a
+WRF v4.8.1 oracle, on the WRF route and the hex `wrf_chem` block. Its
+seawater DMS (`DMS_0`, nmol/L, written at the first chem step and carried by
+restarts as WRF carries it) comes from WRF-Chem's own file when
+`chem_sources` names `wrf-gocart-bg` (record 1 of prep_chem_sources'
+`-gocartBG.bin`, or `DMS_0` of `wrfchemi_gocart_bg_d01`; the user's file,
+never shipped or fetched, WRF route only), and otherwise from the Wang et al.
+(2020) monthly sea-surface DMS climatology (Biogeosciences 17, 5335; CC BY
+4.0, doi:10.5281/zenodo.3833233), fetched once on first use and pinned by
+size and sha256, for the start month, bilinear over its ocean cells (0 where
+no ocean corner, so inland water emits nothing). Anthropogenic emissions (`emiss_opt = 3`)
 take EDGAR v8.1 AP inventory frames (CC-BY-4.0), speciated onto RADM2.
 The bulk GOCART rows take the same inventory through WRF's `emiss_opt = 6`
 arithmetic, and a WRF namelist with `chem_opt = 300, emiss_opt = 6` imports

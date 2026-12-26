@@ -2662,6 +2662,8 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     "chem_ctrans_grell": 0,
     # University of Cologne dust (dust_opt = 4): qf03's per-cell size arrays.
     "chem_dust_uoc": 2720,
+    # GOCART DMS ocean emission (dmsemis_opt = 1): scalars only.
+    "chem_dms": 0,
     # WRF-Chem's Wesely gas dry deposition (development branch): 0 B on sm_120 and
     # sm_89 at NVRTC 13.4.92 (read 2026-09-30, RTX 5090 and RTX 4090).
     "chem_drydep_wesely": 0,

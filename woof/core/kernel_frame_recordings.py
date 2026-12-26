@@ -4792,6 +4792,17 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-26",
     complete=False, frames=MappingProxyType({"chem_dust_uoc": 2720})),)
 
+# chem_dms (dmsemis_opt = 1, emission.dms): scalars only.  Production loader,
+# aero's RTX 3070 Laptop sm_86, NVRTC 13.4, 2026-12-26, both
+# GPUWM_WRF_EXACT modes: chem_dms_gocart 0 B (33-34 registers).
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "chem_dms" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-26",
+    complete=False, frames=MappingProxyType({"chem_dms": 0})),)
+
 # 2026-11-09, test host B (RTX 5090, sm_120, NVRTC 12.9.86), read with
 # `tools/measure_noahmp_frames.py measure` (fresh process, no launch).  The
 # Noah-MP snowmelt-reset correction (correct-mode SN1,

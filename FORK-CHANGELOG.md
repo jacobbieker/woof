@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Chem `dmsemis_opt = 1` (opt-in): GOCART DMS ocean emission from WRF v4.8.1's public-domain
+  `module_gocart_dmsemis.F`, word for word against a WRF v4.8.1 oracle (6 cases: land and water, all three
+  transfer-velocity bands, the 12 m layer-wind switch, fractional time step). WRF route and hex `wrf_chem`, CUDA,
+  Metal and CPU. Seawater DMS from the user's `wrf-gocart-bg` file (WRF-Chem's route) or the Wang et al. (2020)
+  climatology (CC BY 4.0, fetched once, sha256-pinned). Writes `DMS_0`. No default changes.
 - WRF-Chem `dust_opt = 4` (opt-in): the University of Cologne dust scheme (Shao 2001, 2004 and 2011 through
   `dust_schme`, default 2), from WRF v4.8.1's public-domain `module_uoc_dust.F`, `module_qf03.F` and
   `module_soilpsd.F`, word for word against a WRF v4.8.1 oracle (24 cases: every soil texture, three schemes, four
