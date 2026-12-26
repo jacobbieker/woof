@@ -476,6 +476,7 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
                "rrtmg_aer3_type_source": "rural", "bl_mynn_mixaerosols": 0,
                "bl_mynn_mixnumcon": 0, "tempo_ml_for_bl_nc": False,
                "tempo_surface_emission_before": False,
+               "tempo_aerosolaware": True, "tempo_hailaware": True,
                # golden/wrf-fixes: the MYNN transport, Noah-MP snow-age and
                # urban generation/canopy controls leave the identity at
                # their defaults like the generations above.

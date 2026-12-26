@@ -210,6 +210,7 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "bioemi_ket_added_once", "afwa_turb_opt",
             "noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor",
             "noahmp_dvic_i0_moisture_floor", "thompson_warm_rime_to_rain",
+            "tempo_aerosolaware", "tempo_hailaware",
             "gf_thin_layer_downdraft", "gf_grid_cloud"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
