@@ -346,6 +346,7 @@ tests/test_highres_bare_earth_buildings.py  # fork-only test; runs on the fork l
 tests/test_history_output_path.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_history_vertical_words.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_host_backend.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_host_records_no_graph.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_host_block_registry_threads.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hostfacade_broadcast.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hostfacade_elementwise_inout.py  # fork-only test; runs on the fork legs, on no upstream battery list yet

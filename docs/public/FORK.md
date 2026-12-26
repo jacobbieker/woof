@@ -8130,6 +8130,20 @@ on it:
 - **It is slow.** On a 128×128×40 moist bubble it runs about 100× slower
   than a 48 GB sm_86 card. It is for checking results and for machines with no
   GPU, not for production forecasts.
+- **Rerun CPU results made with Noah-MP, with nested domains or with
+  `woof hydro`.** Noah-MP and the nests' boundary forcing were wrong here
+  from `metal-v1.2.4.1`, and `woof hydro`'s river routing from
+  `metal-v1.1.6.1`, until #1822. Each records a step as a graph and
+  replays it, and on this backend a replay did nothing, without an error.
+  Speed switches that replay a graph had the same fault. CUDA and Metal did
+  not. After two minutes of a 3 km forecast with Noah-MP, 85 of 273 output
+  fields were wrong (skin temperature by up to 3.9 K); with a 1 km nest, 52
+  of the nest's 227. The same forecast with Noah and no nest was right.
+  `woof run --wrfinput` itself stopped with an error here, so a command gave
+  such output only with `WOOF_ASYNC_HISTORY=off` and, for RRTMG, strict
+  numerics. The backend now
+  records no graph: every step is launched directly, and code that asks for
+  a recording is stopped by name.
 - **The first run compiles.** Each unit is built once and then cached in
   `~/.cache/woof/host-kernels`.
 - **The answers are CUDA's `--fmad=false` words, except for libm.** Nothing

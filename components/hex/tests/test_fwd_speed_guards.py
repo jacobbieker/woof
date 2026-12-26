@@ -462,6 +462,7 @@ def test_v3_fixes_distinct_scrub_key_masked_bdy_and_history_validation(monkeypat
 
 
 def test_round2_3km_hrrrv5_executable_regressions(monkeypatch, tmp_path):
+    monkeypatch.setattr("woof.hip_backend.supports_graphs", lambda: True)  # the graphs here are stand-ins
     """Executable regressions for Round 2 3 km hrrrv5 speedups, OFF isolation, and audit fixes."""
     import numpy as np
     from types import SimpleNamespace
