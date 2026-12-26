@@ -125,7 +125,9 @@ in [FORK-CHANGELOG.md](../../FORK-CHANGELOG.md).
 
 Upstream now covers several things this section once listed as the fork's:
 storm-following nests and storm-following hex regions (with HAFS starts and
-storm merge), coupled ocean waves and storm surge, a GPU mixed-layer ocean
+storm merge), coupled ocean waves (CUDA, Metal and the CPU backend) and storm
+surge (CUDA and AMD only: Metal and the CPU backend refuse it by name), a GPU
+mixed-layer ocean
 and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
@@ -2241,10 +2243,13 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 - `aer_opt = 1, 2`, `w_damping`, grid and spectral analysis nudging, and
   WRF observation nudging (`obs_nudge_opt = 1`, `--obs-nudging`), with
   WRF's weights and great-circle radii found through a cell KD-tree.
-  Observation nudging runs on both the WOOF column route and the MPAS
+  Observation nudging runs on CUDA, Metal and the CPU backend, on WRF grids
+  (`woof/fddaobs`) as well as here, on both the WOOF column route and the MPAS
   v8.4.2 suite route (R2, one card; hex checkpoints resume it, a native MPAS
   restart file alone does not), which reads WRF's PBL
-  and surface-layer inputs from the suite's own fields;
+  and surface-layer inputs from the suite's own fields. Grid, spectral and
+  surface analysis nudging run on Metal and on the CPU backend as well as on
+  CUDA, on WRF grids and on the hex mesh;
 - WRF's solar eclipse and CAMtr greenhouse gases on the MPAS v8.4.2 suite
   route's RRTMG (R2, opt-in, `woof.hex.mpasphys.wrf_radiation_v842`):
   `--physics ra_sw_eclipse=1` sets each column's solar input to
@@ -4299,21 +4304,29 @@ version or engine source files differ from this one's it also needs `--restart-o
 checkpoint that contradicts a named `landuse_mavail` is refused (on several cards without naming the key), and a run
 started with the key resumes with the same key.
 
-### Per-cell spacing for the surface-layer gust on hex meshes (opt-in)
+### Per-cell spacing for the surface-layer gust on hex meshes (on by default in correct mode, changes results)
 
-`--physics physics_cell_dx=true` also gives the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface
-layers each cell's own spacing. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
+On a graded mesh in correct mode the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface layers reads
+each cell's own spacing on the column route, the plain `arwen_mpas_column` suite included.
+`--physics physics_cell_dx=false` gives the mesh's finest spacing everywhere, as before, and moves the orographic drag
+back too. The plain suite has no exact way back in correct mode: any `--physics` option puts it on the general column
+path, where `false` also gives one spacing to the drag, which read each cell's before. A checkpoint of the plain suite
+does not resume with the key. Exact mode and `pbl3d_opt = 1` keep one spacing. One spacing
+is what WRF passes these schemes, on its uniform grid; `physics_cell_dx=true` gives exact mode each cell's, as MPAS does. A checkpoint
+written before this comes from another woof build, so it needs `--restart-other-build` and correct mode. It then goes on
+with one spacing and says so in one line. The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s
 at 20 km), so on a mesh with 3 km cells it is otherwise 0 everywhere. MPAS v8.4.2 passes its surface layers each
-cell's spacing; Pleim-Xiu is not in MPAS. Unset, the gust reads the mesh's finest spacing, as before.
+cell's spacing; Pleim-Xiu is not in MPAS.
 In the 12 h Rockies case above (a winter night) it changed the mean 10 m wind of no cell size by more than 0.015 m/s.
 
-### Per-cell spacing for the MYNN boundary layer on hex meshes (opt-in)
+### Per-cell spacing for the MYNN boundary layer on hex meshes (on by default in correct mode, changes results)
 
-`--physics physics_cell_dx=true` also gives MYNN (`bl_pbl_physics = 5`) each cell's own spacing, as MPAS v8.4.2
+By the same rule and the same switch MYNN (`bl_pbl_physics = 5`) reads each cell's own spacing, as MPAS v8.4.2
 does: its scale-aware weights, plume widths and count, the 3 to 12 km taper of its mass flux, its TKE decay
-time and, in the `gsd_41` version, the length its subgrid cloud uses. Unset, it reads the mesh's finest spacing, so coarse cells get a fine cell's plumes. In the Rockies case
+time and, in the `gsd_41` version, the length its subgrid cloud uses. With one spacing, coarse cells get a fine cell's plumes. In the Rockies case
 above (6 h of a winter night, with little convection) MYNN and the gust together changed the mean 10 m wind of no cell size by more than
-0.002 m/s. Refused with `pbl3d_opt = 1`.
+0.002 m/s. With `pbl3d_opt = 1`, whose TKE step reads one spacing, MYNN and the gust keep one too, and
+`physics_cell_dx=true` is refused.
 
 A daytime case, 6 h from local noon in July on the same Rockies mesh (cells of 3.3-21.8 km), mean
 sensible heat flux 220-350 W/m2, a 1.7-2.6 km deep boundary layer and convective rain, shows no clear effect either. "Noise" is the same run with
@@ -4521,8 +4534,12 @@ friends). So far:
   exact mode). At RKIND 8 the run is MPAS's double build, which promotes
   the default real: the `-1e34` the vertical mixing writes below a
   column's bottom is binary64 (a default output change at RKIND 8 on land
-  levels only; the routine oracles, the hybrid ocean and the E3SM lane
-  keep the binary32 word widened, as the routines compile verbatim).
+  levels only; the E3SM lane keeps the binary32 word widened, since coupled
+  E3SM's build does not promote). `indexSurfaceLayerDepth`'s `-9.e30` (KPP's
+  surface layer deeper than the column) follows the same rule: a default
+  output change at RKIND 8 of 1.7e-9 relative in that fill. The output
+  carries the field when it holds the `diagnostics` struct, as the built-in
+  output does without a streams file.
   The compass standard cases (baroclinic channel 10 km, lock exchange
   0.5 km, overflow 10 km, internal waves 5 km, sea mount 6.7 km), built
   and initialised by v8.4.2's own init mode at their compass resolutions
@@ -4585,7 +4602,8 @@ friends). So far:
   step with edges that have no levels (both cells outside the mesh) and
   `mpas_initialize_deriv_two` on spherical meshes, both generated by v8.4.2's
   own routines (`tools/mpas_ocean_oracle`, `--piece split_step_dry` and
-  `--piece deriv_two`). Hex matches both word for word (RKIND 8 on a sphere needs
+  `--piece deriv_two`; the RKIND 8 oracles are built with MPAS's own
+  default-real promotion). Hex matches both word for word (RKIND 8 on a sphere needs
   `WOOF_GLIBC239_LIBM64=1`).
 - MPAS-Ocean mesh geography for straits and variable resolution
   (`woof.hex.mpas_ocean.geography`, plan S1; woof-original, no upstream
@@ -8142,6 +8160,20 @@ on it:
 - **It is slow.** On a 128×128×40 moist bubble it runs about 100× slower
   than a 48 GB sm_86 card. It is for checking results and for machines with no
   GPU, not for production forecasts.
+- **Rerun CPU results made with Noah-MP, with nested domains or with
+  `woof hydro`.** Noah-MP and the nests' boundary forcing were wrong here
+  from `metal-v1.2.4.1`, and `woof hydro`'s river routing from
+  `metal-v1.1.6.1`, until #1822. Each records a step as a graph and
+  replays it, and on this backend a replay did nothing, without an error.
+  Speed switches that replay a graph had the same fault. CUDA and Metal did
+  not. After two minutes of a 3 km forecast with Noah-MP, 85 of 273 output
+  fields were wrong (skin temperature by up to 3.9 K); with a 1 km nest, 52
+  of the nest's 227. The same forecast with Noah and no nest was right.
+  `woof run --wrfinput` itself stopped with an error here, so a command gave
+  such output only with `WOOF_ASYNC_HISTORY=off` and, for RRTMG, strict
+  numerics. The backend now
+  records no graph: every step is launched directly, and code that asks for
+  a recording is stopped by name.
 - **The first run compiles.** Each unit is built once and then cached in
   `~/.cache/woof/host-kernels`.
 - **The answers are CUDA's `--fmad=false` words, except for libm.** Nothing

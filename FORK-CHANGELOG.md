@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Metal: the default Grell-Freitas cumulus (`cu_physics = 3`; not `cu_gf_version = 'wrf_461'`) and the hex RRFS
+  suites' copy of it now build in 3 to 4 minutes the first time they run. The first took 17 to 60 minutes before.
+  No result changes.
+- **Changes results** on graded hex meshes, column route (the plain `arwen_mpas_column` suite too), correct mode: the
+  subgrid gust of `sf_sfclay_physics` 1, 5, 7 and 91 and the MYNN boundary layer (`bl_pbl_physics = 5`) read each cell's own spacing by default, as in MPAS,
+  not the mesh's finest one. In two 6-12 h Rockies cases the means hardly moved. `physics_cell_dx = false` goes
+  back (drag included, so not exactly for the plain suite); exact mode, uniform meshes and `pbl3d_opt = 1` keep one spacing. Older checkpoints keep theirs.
 - **Changes results** of hex column-route runs with the slab or Pleim-Xiu land surface, in correct and exact mode:
   each cell takes its land type's moisture availability from LANDUSE.TBL, as WRF does, not 1 (a wet surface). In a
   summer case the first hour's evaporation fell from 1.47 to 0.57 mm (slab) and from 2.36 to 0.68 mm (Pleim-Xiu).

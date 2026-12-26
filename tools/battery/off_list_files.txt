@@ -29,6 +29,7 @@ tests/test_recorded_surface_flux_history.py  # recorded-history check: needs a r
 tests/test_recorded_surface_inventory.py  # recorded-history check: needs a real initial history and its native reference
 tests/test_restart_compression.py  # needs TEST_RESTART_ZIP_TOOL naming the compiled compressor
 tests/test_rrtmg_lw_numpy.py  # needs the RRTMG LW oracle fixtures (tools/rrtmg_wrf461_oracle/lw_build.sh)
+tests/test_surge_backend_refusal.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_tempo_rust_init.py  # needs TEMPO_BLOB and TEMPO_TABLE_DIR
 #
 # Windows only (they skip elsewhere; the public Windows job does not select them)
@@ -346,6 +347,7 @@ tests/test_highres_bare_earth_buildings.py  # fork-only test; runs on the fork l
 tests/test_history_output_path.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_history_vertical_words.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_host_backend.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_host_records_no_graph.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_host_block_registry_threads.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hostfacade_broadcast.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_hostfacade_elementwise_inout.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
@@ -502,7 +504,6 @@ tests/test_restart_no_shadowed_imports.py  # fork-only test; runs on the fork le
 tests/test_rrtmg_spectral_history.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_rtm_crtm.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_rtm_crtm_fci.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
-tests/test_rtm_crtm_allsky.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_run_config.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_runtime_estimate.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_saturation_bound_mean.py  # fork-only test; runs on the fork legs, on no upstream battery list yet

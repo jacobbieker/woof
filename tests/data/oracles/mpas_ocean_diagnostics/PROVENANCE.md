@@ -69,3 +69,8 @@ it never computed by it.
 `tests/test_mpas_ocean_diagnostics_parity.py` and `woof hex ocean verify` run
 `woof.hex.mpas_ocean.diagnostics_v842`, and every word of every field must be
 bit-identical, the missing-neighbour elements included.
+
+RKIND 8 was rebuilt on 2026-12-23 (pb) with `-fdefault-real-8 -fdefault-double-8`, `FFLAGS_PROMOTION` of the MPAS
+Makefile's `PRECISION=double`; the first build left them out. The fills `-1e34` and `-9.e30` are default-real literals,
+so they were binary32 words widened. 1,549 of 284,428 words changed: 404 fills, 0 sums over a fill, 1,145 words of the
+normalised vorticities, which divide by a fill thickness, and no other. RKIND 4 is unchanged.
