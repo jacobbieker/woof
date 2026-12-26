@@ -942,8 +942,15 @@ FROZEN_MODULE_DIGESTS = {
         # column under #ifdef CUMULUS_CELL_DX.  Without the define the PTX is
         # the previous pin's (tools/cuda_rounding_check.py) and the words are
         # equal (tests/test_cumulus_cell_dx_gpu.py).  Previously b98a64d1/a48a1a4b.
-        'bedefac784e103ddff8f628849c0ebe6b5c26632f0c046f20a8b5f993aaae029',
-        '48ed35c85bf832f62818e9496fd8edfd03fb4ede480c3d903d1d1c0d9fab5dae'),
+        # RE-PINNED 2026-12-26 (FQ27 kf_convective_snow_ratio): four #ifdef
+        # KF_CONVECTIVE_SNOW_RATIO blocks (the frozen share's output, its
+        # local, its PPTMLT/TRPPT and its store); without the define the
+        # unit is the pin above byte for byte
+        # (tests/test_kf_convective_snow_ratio.py strips them) and no other
+        # output word moves with it (that file's device test).  Previously
+        # bedefac7/48ed35c8.
+        '547007e71bd32bee88798de364ad85c005203250effad9b07ce8764a0e474409',
+        'e85b68f430ab0858d067916d10e9fe1a3f24572661fc01e0caf3551ea5c28f5e'),
     'lbc_flow': (
         # 4febd041f supplies resolved WDM6/NSSL inflow concentrations.
         # docs/dev/qnn-specified-inflow.md records 4 CPU + 10 GPU
