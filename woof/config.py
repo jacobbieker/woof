@@ -6158,6 +6158,8 @@ def validate_radiation_driver_options(cfg: RunConfig) -> None:
       fit rewrites SWDOWN, SWDDIR, SWDDIF, SWDDNI and GSW on every step,
       and with ``ra_sw_physics = 0`` it would overwrite a declared or
       externally supplied SWDOWN with the fit of a flux nothing computed.
+      Its SWDDIR comes from RRTMG (4) or, for Dudhia (1) and GSFC (2), from
+      the driver's Ruiz-Arias split (woof.core.ruiz_arias).
     * ``aer_opt`` is 0, 1, 2 or 3. 1 is the root-domain six-type climatology and 2 the user AOD path, both for legacy RRTMG shortwave.  3 is the Thompson-coupled branch, which WRF
       gates on the water-friendly aerosol package being present
       (``F_QNWFA``) and on RRTMG shortwave; it is transcribed for the
@@ -6287,13 +6289,15 @@ def validate_radiation_driver_options(cfg: RunConfig) -> None:
             "GSW on every step and would overwrite a declared or external "
             "SWDOWN with the fit of a flux nothing computed")
     if swint == 1 and int(sw) != 4:
-        raise ConfigurationRefused(
-            f"swint_opt=1 is wired for the RRTMG shortwave (ra_sw_physics=4), "
-            "which hands the fit its surface direct beam SWDDIR; with "
-            f"ra_sw_physics={int(sw)} WRF first forms SWDDIR by the "
-            "Ruiz-Arias split (module_radiation_driver.F:2329-2360), which "
-            "is not wired ahead of the fit here, so the direct-beam fit "
-            "would run on a zero SWDDIR")
+        from woof.core.ruiz_arias import RUIZ_ARIAS_SW_SCHEMES
+        if int(sw) not in RUIZ_ARIAS_SW_SCHEMES:
+            raise ConfigurationRefused(
+                f"swint_opt=1 is wired for the RRTMG shortwave (ra_sw_physics"
+                "=4), which hands the fit its surface direct beam SWDDIR, and "
+                "for Dudhia (1) and GSFC (2), whose SWDDIR WRF's driver forms "
+                "by the Ruiz-Arias split (module_radiation_driver.F:2882-2914)"
+                f"; with ra_sw_physics={int(sw)} no SWDDIR reaches the fit "
+                "here, so the direct-beam fit would run on a zero SWDDIR")
     if aer == 3:
         if not carries_aerosol_numbers(cfg.mp_physics):
             raise ValueError(

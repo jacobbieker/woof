@@ -103,6 +103,7 @@ specifics here.
   - [Lakes](#lakes)
   - [Space weather (opt-in, beyond WRF/MPAS)](#space-weather-opt-in-beyond-wrfmpas)
   - [WRF-Solar station rows](#wrf-solar-station-rows)
+  - [Ruiz-Arias direct/diffuse split (Dudhia, GSFC)](#ruiz-arias-directdiffuse-split-dudhia-gsfc)
   - [Station-file checks](#station-file-checks)
   - [How long a run takes (`woof estimate`)](#how-long-a-run-takes-woof-estimate)
   - [Packing runs onto cards (`woof pack-plan`)](#packing-runs-onto-cards-woof-pack-plan)
@@ -7590,9 +7591,26 @@ clear-sky `SWDOWNC`/`SWDDNIC`, and the five FARMS `*2` fields
 The text matches gfortran's own formatted WRITE byte for byte. WRF 4.8.1
 writes one 50-value line (the default); 4.7.1 and 4.8.0 wrap the 50th
 value onto a line of its own, selected with
-`WOOF_TSLIST_SOLAR_RECORD=wrf_471`. Needs `ra_sw_physics = 4` and an
-untiled domain; other shortwave schemes are refused, because WRF fills
-their `SWDDNI`/`SWDDIF` with a Ruiz-Arias split that is not ported.
+`WOOF_TSLIST_SOLAR_RECORD=wrf_471`. Needs an untiled domain and
+`ra_sw_physics = 4`, 1 (Dudhia) or 2 (GSFC); for Dudhia and GSFC the
+`SWDDNI`/`SWDDIF` are the radiation driver's Ruiz-Arias split, as in WRF,
+and `SWDOWNC`/`SWDDNIC` are MISSING unless `swint_opt = 2`.
+
+### Ruiz-Arias direct/diffuse split (Dudhia, GSFC)
+
+WRF 4.8.1's radiation driver fills `SWDDIR`, `SWDDIF` and `SWDDNI` for a
+shortwave scheme with no direct beam of its own from the empirical
+Ruiz-Arias et al. (2010) diffuse fraction
+(`module_radiation_driver.F:2882-2914`). The WRF route runs it for Dudhia
+(`ra_sw_physics = 1`) and GSFC (2) when something reads it:
+`swint_opt = 1` (its fit is anchored on `SWDDIR`), tslist
+`solar_diagnostics = 1`, and `[output] solar_sites`. BEP+BEM uses the same
+expression (`woof/core/ruiz_arias.py`). Graded against WRF 4.8.1's own
+statements, cut unchanged and built with WRF's GNU flags
+(`tools/ruiz_arias_wrf481_oracle`): within a few float32 spacings of
+`SWDOWN`, the backend's `exp`/`pow`/`asin` against glibc's. Runs without
+those consumers, and their history, are unchanged. `swint_opt = 1` with
+CAM, GFDL and the other non-RRTMG schemes stays refused.
 
 ### Station-file checks
 
