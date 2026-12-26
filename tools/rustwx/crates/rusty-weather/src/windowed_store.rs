@@ -5,38 +5,38 @@
 //! lane's semantics (`rustwx_products::windowed` + `windowed_decoder`)
 //! product for product:
 //!
-//! * QPF: `qpf_1h` and `qpf_total` read the trailing 1 h / run-total APCP
+//! * QPF — `qpf_1h` and `qpf_total` read the trailing 1 h / run-total APCP
 //!   accumulations the ingest stored from the anchor hour's sfc file
 //!   (`apcp_1h`, `apcp_run_total`): the GRIB lane's "direct" strategy. The
 //!   fixed trailing windows (`qpf_6h`/`12h`/`24h`) sum stored hourly
 //!   `apcp_1h` increments, exactly the GRIB lane's HRRR path (HRRR never
 //!   carries 6/12/24 h APCP messages, so that lane always summed hourly
-//!   increments too). Millimeters fold first, inches out: the GRIB lane's
+//!   increments too). Millimeters fold first, inches out — the GRIB lane's
 //!   conversion order. A store written by the wrfout import lane carries
-//!   no hourly increment at all, only the run accumulation since
-//!   simulation start, so the hourly windows fall back to differencing
+//!   no hourly increment at all — only the run accumulation since
+//!   simulation start — so the hourly windows fall back to differencing
 //!   two stored run totals, naming both hours in the strategy note.
-//! * 2-5 km UH: pointwise maxima of the stored sub-hourly 1 h max planes
+//! * 2-5 km UH — pointwise maxima of the stored sub-hourly 1 h max planes
 //!   (`uh_2to5km_max_1h`, the native MXUPHL message selected at its window
 //!   start hour), the exact field the GRIB windowed lane reduced. Hours
 //!   ingested before the max field existed fall back to the stored hourly
 //!   `uh_2to5km` plane, with the fallback hours named in the strategy
 //!   note. (In current HRRR sfc files that plane is itself the MXUPHL
-//!   message: the file carries no instantaneous UPHL, so plain selection
-//!   matched MXUPHL by its end-hour score, but the note stays
+//!   message — the file carries no instantaneous UPHL, so plain selection
+//!   matched MXUPHL by its end-hour score — but the note stays
 //!   conservative: a store written from a file that DOES carry
 //!   instantaneous UPHL holds top-of-hour snapshots, a lower bound on the
 //!   sub-hourly max.)
-//! * 10 m wind: pointwise maxima of `wind_speed_10m_max_1h` (the native
+//! * 10 m wind — pointwise maxima of `wind_speed_10m_max_1h` (the native
 //!   sub-hourly `WIND:10 m above ground` max field the GRIB lane
 //!   consumed); m/s folds first, knots out. Hours without it read WRF
 //!   WSPD10MAX as the wrfout import stores it (`wrf_wspd10max`), the
 //!   exact max over the history interval ending at its frame, like
 //!   UP_HELI_MAX ([`HISTORY_INTERVAL_MAX_ROWS`]). Hours with neither fall
-//!   back to top-of-hour hypot(`u_10m`, `v_10m`) speeds: a genuine lower
+//!   back to top-of-hour hypot(`u_10m`, `v_10m`) speeds — a genuine lower
 //!   bound on the sub-hourly max (the sfc file carries no instantaneous
 //!   wind-speed message), named in the strategy note.
-//! * 2 m temp/RH/dewpoint/VPD: pointwise max/min/range over the fixed
+//! * 2 m temp/RH/dewpoint/VPD — pointwise max/min/range over the fixed
 //!   F001-F024 / F025-F048 / F001-F048 snapshot windows. Temperature and
 //!   dewpoint convert K -> degC per hour before the fold and RH clamps to
 //!   0..100, mirroring `surface_snapshot_values_for_hour`; VPD reads the
@@ -44,7 +44,7 @@
 //!   from temp + RH.
 //!
 //! Gap handling mirrors the GRIB lane's blocker pattern exactly: a window
-//! realizes only when EVERY contributing hour is present, in the store
+//! realizes only when EVERY contributing hour is present — in the store
 //! AND carrying the source variable(s) in the expected units. A missing
 //! middle hour blocks the product with a reason naming the gap; it is
 //! never silently skipped. Window minimums (e.g. 24 h products need F024)
@@ -75,7 +75,7 @@
 //!   also needs a stored frame at every whole hour of the window, as the
 //!   whole-hour axis does.
 //!
-//! Memory: accumulations stream hour by hour, each hour file is opened
+//! Memory: accumulations stream hour by hour — each hour file is opened
 //! once, each needed source plane is read once (`read_full_2d`, ~3.6 ms)
 //! and folded into every per-product accumulator that wants it; no
 //! per-hour plane outlives its hour iteration.
@@ -94,7 +94,7 @@ pub(crate) const MM_PER_INCH: f64 = 25.4;
 pub(crate) const MS_TO_KT: f64 = 1.943_844_5;
 
 /// Stored APCP variable names. Spelled once so the plan-time probe and
-/// the per-hour read agree on what "this store carries it" means: a
+/// the per-hour read agree on what "this store carries it" means — a
 /// probe that tested a different spelling than the read would hand a
 /// plan to a reader that cannot serve it.
 const APCP_1H_VAR: &str = "apcp_1h";
@@ -363,6 +363,26 @@ pub fn compute_windowed_products(
     available_hours: &[u16],
     requested: &[String],
 ) -> Result<WindowedStoreOutcome, Box<dyn std::error::Error>> {
+    compute_windowed_products_carrying(
+        store_root,
+        model_slug,
+        run_slug,
+        available_hours,
+        requested,
+        run_max_carry_requested(),
+    )
+}
+
+/// [`compute_windowed_products`], with the run maxima carried from the store's last pass when `carry` is set
+/// ([`RunMaxCarry`]).
+fn compute_windowed_products_carrying(
+    store_root: &Path,
+    model_slug: &str,
+    run_slug: &str,
+    available_hours: &[u16],
+    requested: &[String],
+    carry: bool,
+) -> Result<WindowedStoreOutcome, Box<dyn std::error::Error>> {
     let (run_dir, manifest) = load_run_manifest(store_root, model_slug, run_slug)?;
     let available: BTreeSet<u16> = available_hours.iter().copied().collect();
     let Some(&anchor_slot) = available.iter().next_back() else {
@@ -460,7 +480,7 @@ pub fn compute_windowed_products(
                 continue;
             }
         };
-        let footprint_swath = matches!(product, HrrrWindowedProduct::Wind10mRunMax | HrrrWindowedProduct::QpfTotal)
+        let footprint_swath = reduces_the_nest_track(slug)
             && manifest.hours.get(&anchor_slot).and_then(|entry| HourReader::open(&run_dir.join(&entry.file)).ok())
                 .is_some_and(|reader| reader.variable("nest_sample_coverage").is_some());
         if footprint_swath && product == HrrrWindowedProduct::QpfTotal {
@@ -493,8 +513,10 @@ pub fn compute_windowed_products(
         }
     }
 
-    for accum in &mut accums {
-        restore_wind_carry(&run_dir, &manifest, &grid.hash, exact_axis, accum);
+    if carry {
+        for accum in &mut accums {
+            restore_run_max_carry(&run_dir, &manifest, &grid.hash, exact_axis, accum);
+        }
     }
 
     // Which source planes each frame must serve, across live products.
@@ -640,7 +662,9 @@ pub fn compute_windowed_products(
 
     let mut grids = Vec::with_capacity(accums.len());
     for accum in accums {
-        save_wind_carry(&run_dir, &manifest, &grid.hash, exact_axis, &accum);
+        if carry {
+            save_run_max_carry(&run_dir, &manifest, &grid.hash, exact_axis, &accum);
+        }
         let slug = accum.spec.product.slug().to_string();
         match accum.finish(exact_axis) {
             Ok(grid) => grids.push(grid),
@@ -652,6 +676,17 @@ pub fn compute_windowed_products(
         blockers,
         anchor_hour,
     })
+}
+
+/// The windowed products that, over a moving nest, reduce every place the
+/// nest has visited (its run-total swaths, folded over each frame's
+/// footprint): their picture is the nest's track so far, and it is framed
+/// on that track, not on the anchor frame's place.
+pub fn reduces_the_nest_track(slug: &str) -> bool {
+    matches!(
+        HrrrWindowedProduct::from_slug(slug),
+        Some(HrrrWindowedProduct::Wind10mRunMax | HrrrWindowedProduct::QpfTotal)
+    )
 }
 
 /// How a message names one stored frame: `hour F001` on the whole-hour
@@ -993,7 +1028,7 @@ enum Reduce {
     /// Pointwise max - min over the window.
     Range,
     /// Pointwise later - earlier over exactly two stored run totals: the
-    /// accumulation window between them. Two hours, never one: see
+    /// accumulation window between them. Two hours, never one — see
     /// [`AccumState::DifferencePending`].
     Difference,
 }
@@ -1010,21 +1045,21 @@ enum QpfSource {
     DifferencedRunTotal,
 }
 
-/// The windowed products that reduce hourly APCP increments: the only
+/// The windowed products that reduce hourly APCP increments — the only
 /// plans whose source plane depends on what the store actually carries.
 fn reduces_hourly_apcp(product: HrrrWindowedProduct) -> bool {
     use HrrrWindowedProduct::*;
     matches!(product, Qpf1h | Qpf6h | Qpf12h | Qpf24h)
 }
 
-/// Decide [`QpfSource`] from the anchor hour's variable list: a header
+/// Decide [`QpfSource`] from the anchor hour's variable list — a header
 /// read, no plane decode.
 ///
 /// `apcp_1h` present wins unconditionally: it is the measured hourly
 /// increment, and a derived difference must never preempt it. The
 /// fallback is claimed only when a run-total plane is actually there, so
-/// a store carrying neither still blocks naming `apcp_1h` (the plane a
-/// QPF window primarily expects) instead of naming only the substitutes.
+/// a store carrying neither still blocks naming `apcp_1h` — the plane a
+/// QPF window primarily expects — instead of naming only the substitutes.
 /// Any failure to inspect the anchor hour also keeps the native plan: the
 /// per-hour read reports the real cause (unreadable file, bad metadata)
 /// far better than this probe could, and inventing a blocker here would
@@ -1350,7 +1385,7 @@ struct SnapshotPlan {
 }
 
 /// Decompose a 2 m snapshot-window product into its field, window, and
-/// reduction, `None` for QPF/UH/wind products.
+/// reduction — `None` for QPF/UH/wind products.
 fn snapshot_plan(product: HrrrWindowedProduct) -> Option<SnapshotPlan> {
     use HrrrWindowedProduct::*;
     let (source, field_label, units) = match product {
@@ -1529,7 +1564,7 @@ pub fn window_store_reads(product: HrrrWindowedProduct) -> Vec<&'static str> {
     names
 }
 
-/// What one hour's source plane actually measures: recorded so the
+/// What one hour's source plane actually measures — recorded so the
 /// product's strategy note can label the fold accurately.  The
 /// distinction matters scientifically: an instantaneous snapshot makes
 /// the fold a lower bound on the sub-hourly max, while WRF's
@@ -1576,7 +1611,7 @@ impl SourcePlane {
 
 /// Why one stored-variable read failed: the variable is absent from the
 /// hour file (eligible for the documented instantaneous fallback) vs any
-/// other failure (unit drift, codec error, always a blocker, never a
+/// other failure (unit drift, codec error — always a blocker, never a
 /// silent fallback).
 enum ReadFailure {
     MissingVariable(String),
@@ -1593,7 +1628,7 @@ impl ReadFailure {
 
 /// Read one source plane for one hour, unit-checked and transformed to the
 /// per-hour values the fold consumes (the GRIB lane's per-hour transforms:
-/// K -> degC, RH clamp; accumulation/UH/wind planes stay raw, their
+/// K -> degC, RH clamp; accumulation/UH/wind planes stay raw — their
 /// display conversion happens after the fold). UH/wind prefer the stored
 /// sub-hourly max fields and fall back to the instantaneous planes ONLY
 /// when the max variable is absent (older stores); a max field present
@@ -1846,8 +1881,16 @@ enum AccumState {
 // The unconverted f64 accumulator is carried, including the provenance
 // used in the picture's strategy text. A source replacement invalidates
 // the prefix before any value can be reused. This cache is disposable.
+//
+// Every run maximum is carried: the 10 m wind's and the 2-5 km updraft
+// helicity's.  A pass that draws hour N folds only the hours after the
+// carried prefix, so each new hour costs one plane read, not N, and the
+// value is the same fold of the same planes in the same order, bit for
+// bit.  THE COST THIS REMOVES (gpuwm-hex 0.7.8 zoom globe, 18 Dec 2026):
+// the windowed catalog and the windowed draw of each live hour read every
+// earlier hour's UH plane again for `uh_2to5km_run_max`.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct WindCarry {
+struct RunMaxCarry {
     schema: u32,
     grid: String,
     exact_axis: bool,
@@ -1867,13 +1910,28 @@ fn carry_sources(dir: &Path, manifest: &RwsRunManifest, slots: &[u16])
             .duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos()))
     }).collect()
 }
-fn wind_carry_enabled(accum: &Accum) -> bool {
+/// Whether this process carries run maxima between passes: an incremental store, which grows by one frame a
+/// call and is drawn again at each one (`RUSTWX_INCREMENTAL_IMPORT=1`, rw-wrfbatch's live windowed catalog).
+fn run_max_carry_requested() -> bool {
     std::env::var("RUSTWX_INCREMENTAL_IMPORT").as_deref() == Ok("1")
-        && accum.spec.product == HrrrWindowedProduct::Wind10mRunMax
-        && !accum.footprint_swath && accum.failed.is_none()
 }
-fn read_wind_carry(dir: &Path) -> Option<(WindCarry, Vec<f64>)> {
-    let path = dir.join("wind-carry.bin");
+/// The file a run maximum's carry is kept in, beside the run's hours: the 10 m wind's under the name it has always
+/// had, so a carry an earlier build kept is still read.
+fn run_max_carry_file(product: HrrrWindowedProduct) -> Option<&'static str> {
+    match product {
+        HrrrWindowedProduct::Wind10mRunMax => Some("wind-carry.bin"),
+        HrrrWindowedProduct::Uh25kmRunMax => Some("uh-run-max-carry.bin"),
+        _ => None,
+    }
+}
+fn run_max_carry_enabled(accum: &Accum) -> Option<&'static str> {
+    if accum.footprint_swath || accum.failed.is_some() {
+        return None;
+    }
+    run_max_carry_file(accum.spec.product)
+}
+fn read_run_max_carry(dir: &Path, file: &str) -> Option<(RunMaxCarry, Vec<f64>)> {
+    let path = dir.join(file);
     let size = std::fs::metadata(&path).ok()?.len();
     if size < 8 || size > 128 * 1024 * 1024 { return None; }
     let bytes = std::fs::read(path).ok()?;
@@ -1884,17 +1942,20 @@ fn read_wind_carry(dir: &Path) -> Option<(WindCarry, Vec<f64>)> {
     if data.len() % 8 != 0 { return None; }
     Some((meta, data.chunks_exact(8).map(|v| f64::from_le_bytes(v.try_into().unwrap())).collect()))
 }
-fn restore_wind_carry(dir: &Path, manifest: &RwsRunManifest, grid: &str, exact_axis: bool, accum: &mut Accum) {
-    if !wind_carry_enabled(accum) { return; }
-    let Some((cache, values)) = read_wind_carry(dir) else { return };
+fn restore_run_max_carry(dir: &Path, manifest: &RwsRunManifest, grid: &str, exact_axis: bool, accum: &mut Accum) {
+    let Some(file) = run_max_carry_enabled(accum) else { return };
+    let Some((cache, values)) = read_run_max_carry(dir, file) else { return };
     let Some(sources) = carry_sources(dir, manifest, &accum.slots) else { return };
     if cache.schema != 1 || cache.grid != grid || cache.exact_axis != exact_axis
         || cache.sources.is_empty() || !sources.starts_with(&cache.sources)
         || values.len() != manifest.nx * manifest.ny { return; }
+    // The field named is the history-interval maximum this product's source reads (its row's own name), or none.
     let interval_max_field = match cache.interval_max_field.as_deref() {
         None => None,
-        Some("WSPD10MAX") => Some("WSPD10MAX"),
-        _ => return,
+        Some(name) => match history_interval_max_row(accum.spec.source) {
+            Some(row) if row.wrf_name == name => Some(row.wrf_name),
+            _ => return,
+        },
     };
     accum.state = Some(AccumState::Max(values));
     accum.fallback_frames = cache.fallback_frames;
@@ -1904,15 +1965,15 @@ fn restore_wind_carry(dir: &Path, manifest: &RwsRunManifest, grid: &str, exact_a
     accum.carried_slots = cache.sources.iter().map(|s| s.0).collect();
     eprintln!("WINDOW_CARRY reused={} anchor={}", accum.carried_slots.len(), accum.slots.last().unwrap_or(&0));
 }
-fn save_wind_carry(dir: &Path, manifest: &RwsRunManifest, grid: &str, exact_axis: bool, accum: &Accum) {
-    if !wind_carry_enabled(accum) { return; }
+fn save_run_max_carry(dir: &Path, manifest: &RwsRunManifest, grid: &str, exact_axis: bool, accum: &Accum) {
+    let Some(file) = run_max_carry_enabled(accum) else { return };
     let Some(AccumState::Max(values)) = &accum.state else { return };
     let Some(sources) = carry_sources(dir, manifest, &accum.slots) else { return };
-    if let Some((old, _)) = read_wind_carry(dir) {
+    if let Some((old, _)) = read_run_max_carry(dir, file) {
         if old.schema == 1 && old.grid == grid && old.exact_axis == exact_axis
             && old.sources.starts_with(&sources) { return; }
     }
-    let cache = WindCarry { schema: 1, grid: grid.into(), exact_axis, sources,
+    let cache = RunMaxCarry { schema: 1, grid: grid.into(), exact_axis, sources,
         fallback_frames: accum.fallback_frames.clone(), interval_max_frames: accum.interval_max_frames.clone(),
         interval_max_field: accum.interval_max_field.map(String::from), exact_planes: accum.exact_planes };
     let Ok(header) = serde_json::to_vec(&cache) else { return };
@@ -1922,9 +1983,9 @@ fn save_wind_carry(dir: &Path, manifest: &RwsRunManifest, grid: &str, exact_axis
     for value in values { bytes.extend_from_slice(&value.to_le_bytes()); }
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let temporary = dir.join(format!(".wind-carry-{}-{id}.tmp", std::process::id()));
+    let temporary = dir.join(format!(".{file}-{}-{id}.tmp", std::process::id()));
     if std::fs::write(&temporary, bytes).is_ok() {
-        let _ = std::fs::rename(&temporary, dir.join("wind-carry.bin"));
+        let _ = std::fs::rename(&temporary, dir.join(file));
     }
     let _ = std::fs::remove_file(temporary);
 }
@@ -2016,7 +2077,7 @@ impl Accum {
                 for (target, value) in increment.iter_mut().zip(values) {
                     // Round-off guard, not cosmetics: this producer's
                     // RAINC/RAINNC are monotonic (no bucket reset), so a
-                    // true negative increment cannot occur, but the
+                    // true negative increment cannot occur — but the
                     // stored run totals are f32, and differencing two
                     // large near-equal ones can land a hair below zero.
                     // Clamping publishes the physical floor instead of a
@@ -2275,7 +2336,7 @@ mod tests {
 
     /// Run accumulation as the wrfout import lane stores it (`apcp`,
     /// kg/m^2 since simulation start): monotonic in hour, a DIFFERENT
-    /// increment per cell, and already nonzero at F000, so a window
+    /// increment per cell, and already nonzero at F000 — so a window
     /// that published the run total, or differenced the wrong pair of
     /// hours, cannot coincide with the expected increment. Every value
     /// and every difference is an exact binary fraction, so the
@@ -2527,6 +2588,53 @@ mod tests {
                 grid.slug
             );
         }
+    }
+
+    /// Each hour's pass with the run maxima carried folds only the hours after the last pass's and draws exactly
+    /// what a pass over every hour draws, title and note included; and the carry is what it reads.
+    #[test]
+    fn carried_run_maxima_equal_the_whole_fold_at_every_hour() {
+        let dir = test_dir("run-max-carry");
+        let run = "20260608_00z";
+        let hours: Vec<u16> = (1..=6).collect();
+        write_test_run(&dir, run, &hours);
+        let slugs: Vec<String> =
+            ["uh_2to5km_run_max", "10m_wind_run_max"].iter().map(|s| s.to_string()).collect();
+        let run_dir = dir.join("hrrr").join(run);
+        for anchor in 1..=6u16 {
+            let available: Vec<u16> = (1..=anchor).collect();
+            let carried =
+                compute_windowed_products_carrying(&dir, "hrrr", run, &available, &slugs, true).unwrap();
+            let whole =
+                compute_windowed_products_carrying(&dir, "hrrr", run, &available, &slugs, false).unwrap();
+            assert_eq!(carried.blockers, whole.blockers, "F{anchor:03}");
+            assert_eq!(carried.grids.len(), 2, "F{anchor:03}: {:?}", carried.blockers);
+            assert_eq!(carried.grids.len(), whole.grids.len());
+            for (got, want) in carried.grids.iter().zip(&whole.grids) {
+                assert_eq!(
+                    (&got.slug, &got.title, &got.strategy, &got.hours_used, got.window_hours),
+                    (&want.slug, &want.title, &want.strategy, &want.hours_used, want.window_hours),
+                    "F{anchor:03}"
+                );
+                assert_values(got, &want.values);
+            }
+            for file in ["uh-run-max-carry.bin", "wind-carry.bin"] {
+                let (carry, values) = read_run_max_carry(&run_dir, file).expect(file);
+                assert_eq!(carry.sources.iter().map(|s| s.0).collect::<Vec<_>>(), available, "{file}");
+                assert_eq!(values.len(), CELLS, "{file}");
+            }
+        }
+        // A planted carry comes out: every hour it covers is taken from it, none is read again.
+        let file = run_dir.join("uh-run-max-carry.bin");
+        let mut bytes = fs::read(&file).unwrap();
+        let header = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+        for value in bytes[8 + header..].chunks_exact_mut(8) {
+            value.copy_from_slice(&12_345.0f64.to_le_bytes());
+        }
+        fs::write(&file, bytes).unwrap();
+        let planted = compute_windowed_products_carrying(&dir, "hrrr", run, &hours, &slugs[..1], true).unwrap();
+        assert_values(grid_named(&planted, "uh_2to5km_run_max"), &[12_345.0; CELLS]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -2784,7 +2892,7 @@ mod tests {
         assert_eq!(outcome.anchor_hour, 4);
 
         // The trailing 3 h window F002-F004 is missing F003: blocked, with
-        // the gap named, never computed from the two present hours.
+        // the gap named — never computed from the two present hours.
         let reason = blocker_reason(&outcome, "uh_2to5km_3h_max");
         assert!(reason.contains("F003"), "gap must be named: {reason}");
         assert!(
@@ -3630,7 +3738,7 @@ mod tests {
         // Hand-build an hour whose apcp_1h claims inches and whose UH max
         // field claims knots (beside a perfectly good instantaneous
         // uh_2to5km): the lane must refuse rather than divide by 25.4
-        // again, and unit drift on the max field must block, NOT silently
+        // again, and unit drift on the max field must block — NOT silently
         // fall back to the instantaneous plane.
         let temp = field(
             FieldSelector::height_agl(CanonicalField::Temperature, 2),

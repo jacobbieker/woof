@@ -2,7 +2,7 @@
 ! mpas_ocn_time_integration.F (build.sh): ocn_timestep and
 ! ocn_timestep_init, verbatim, after the module's USE list (less the vector
 ! reconstruction and spline modules it does not call) and its variables.
-! ocn_time_integrator_split comes from the split cut, RK4 from a stand-in.
+! ocn_time_integrator_split comes from the split cut, RK4 from the verbatim module.
 module ocn_timestep_cut
    use mpas_derived_types
    use mpas_pool_routines

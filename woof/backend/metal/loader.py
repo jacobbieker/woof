@@ -93,6 +93,8 @@ class MetalFunction:
         ordinal = -1                      # the pointer's position: slot, or table entry
         blob = bytearray(sig.scalar_size)
         for p in params:
+            if p.global_name is not None and self.unit.globals.get(p.global_name, {}).get("per_thread"):
+                self.module.per_thread_slots(p.global_name, _dim3(grid), _dim3(block))
             a = self.module.globals[p.global_name] if p.global_name is not None else next(supplied)
             if p.pointer:
                 ordinal += 1
@@ -302,6 +304,9 @@ def share_one_stream():
         return call
     for name in ("eval", "async_eval", "synchronize"):
         setattr(mx, name, serialised(getattr(mx, name)))
+    # Reading a value out of a lazy array evaluates it too.
+    for name in ("item", "tolist"):
+        setattr(mx.array, name, serialised(getattr(mx.array, name)))
     bootstrap = threading.Thread._bootstrap_inner
 
     def _bootstrap_inner(self):
@@ -387,8 +392,8 @@ def _device_table_words(view) -> np.ndarray:
     # an alias (another dtype's view of it) rebinds only the alias
     root = st.buffer_root()
     values = (root.arr,) + tuple(a.arr for a in (root._aliases or {}).values())
-    from woof.backend.facade.cuda import _HOST_BLOCKS
-    if any(block is root for _host, block in _HOST_BLOCKS.values()):
+    from woof.backend.facade.cuda import _host_blocks
+    if any(block is root for _base, (_host, block) in _host_blocks()):
         # page-locked host memory (hostAlloc): the host writes it through
         # its pointer, leaving every value as it was -- read it each time
         mx.eval(*values)
@@ -456,6 +461,22 @@ class MetalModule:
             else:
                 self.globals[gname] = ndarray((count,), dtype)
 
+    def per_thread_slots(self, name, grid, block):
+        """A per-thread slot buffer (the translator's slot_locals: bytes per
+        thread) holds the launch's every thread: grown, never shrunk."""
+        per_thread = int(self.unit.globals[name]["per_thread"])
+        threads = int(np.prod(grid)) * int(np.prod(block))
+        need = per_thread * max(threads, 1)
+        cap = int(os.environ.get("WOOF_METAL_SLOT_BYTES_MAX", str(4 << 30)))
+        if need > cap:
+            raise MemoryError(
+                f"{name}: {threads} threads x {per_thread} bytes of device slot (a kernel-local tape that "
+                f"device memory points to) is {need} bytes, over WOOF_METAL_SLOT_BYTES_MAX={cap}; launch "
+                "over fewer threads at a time (tile the columns) or raise the cap")
+        if self.globals[name].nbytes < need:
+            from woof.backend.facade._array import ndarray
+            self.globals[name] = ndarray((need,), np.uint8)
+
     def get_global(self, name):
         """CuPy's RawModule.get_global: the global's MemoryPointer."""
         from woof.backend.facade._array import MemoryPointer
@@ -502,9 +523,10 @@ class MetalModule:
     def get_function(self, name: str) -> MetalFunction:
         fn = self._functions.get(name)
         if fn is None:
-            if name in self.unit.kernels:
-                self._build((name,))
-            fn = self._functions[name] = MetalFunction(self.unit, name, self.library_key, self)
+            kernel = getattr(self.unit, "aliases", {}).get(name, name)
+            if kernel in self.unit.kernels:
+                self._build((kernel,))
+            fn = self._functions[name] = MetalFunction(self.unit, kernel, self.library_key, self)
         return fn
 
     def compile(self, *a, **k):
@@ -618,9 +640,18 @@ def f64_mode(name: str, source: str, options) -> str:
     marked ``-DGPUWM_PREPARATION_IDENTITY=1`` (one arithmetic contract
     across backends), a unit in :data:`SOFT_F64_UNITS`, and every unit
     under ``WOOF_METAL_F64=soft`` (diagnosis: the fast numerics with the
-    strict binary64).
+    strict binary64).  The opt-in WOOF_METAL_CUDA_LIBM=1
+    (woof.core.metal_cuda_libm): ``soft`` for a woof.ad derivative unit, in
+    both numerics modes.  The opt-in WOOF_MAC_NATIVE_LIBM=1
+    (woof.core.mac_native_libm): ``df64`` in both numerics modes, except a
+    ``-DGPUWM_PREPARATION_IDENTITY=1`` unit.
     """
     from woof import numerics
+    from woof.core import mac_native_libm, metal_cuda_libm
+    if metal_cuda_libm.applies(source, options):
+        return "soft"           # the opt-in CUDA-word libm: IEEE binary64 for the transcription
+    if mac_native_libm.active() and "-DGPUWM_PREPARATION_IDENTITY=1" not in tuple(options or ()):
+        return "df64"           # the opt-in native macOS maths: df64 in every numerics mode
     if numerics.is_strict():
         return "soft"
     choice = os.environ.get("WOOF_METAL_F64", "df64").strip().lower()
@@ -635,34 +666,70 @@ def f64_mode(name: str, source: str, options) -> str:
     return "df64"
 
 
-@lru_cache(maxsize=None)
 def _translated(source: str, unit: str, contract: bool, retain: bool, defines=(),
-                include_dirs=(), f64: str = "soft", gfk: bool = True) -> TranslatedUnit:
+                include_dirs=(), f64: str = "soft", gfk: bool = True, name_expressions=(),
+                native: bool = False, cuda_libm: str = "") -> TranslatedUnit:
+    # ``cuda_libm``: the opt-in transcription's sha256 when it applies (so the key changes with its text), else ""
+    from woof.backend.translate import inline_overrides
+    return _translated_keyed(source, unit, contract, retain, defines, include_dirs, f64, gfk,
+                             name_expressions, native, inline_overrides(), cuda_libm)
+
+
+@lru_cache(maxsize=None)
+def _translated_keyed(source: str, unit: str, contract: bool, retain: bool, defines=(),
+                      include_dirs=(), f64: str = "soft", gfk: bool = True, name_expressions=(),
+                      native: bool = False, inline=(), cuda_libm: str = "") -> TranslatedUnit:
+    # ``inline``: the inline-policy overrides in effect (translate reads them itself); here, the cache key
     return translate(source, unit=unit, contract=contract, retain_subnormals=retain, defines=defines,
-                     include_dirs=include_dirs, f64=f64, gfk=gfk)
+                     include_dirs=include_dirs, f64=f64, gfk=gfk, name_expressions=name_expressions,
+                     native=native, cuda_libm=bool(cuda_libm))
+
+
+def native_libm(f64: str) -> bool:
+    """Whether a unit translates with the opt-in native macOS maths (WOOF_MAC_NATIVE_LIBM=1,
+    woof.core.mac_native_libm): on, and the unit's binary64 is df64.  Refused by name in WRF-exact mode."""
+    from woof.core import mac_native_libm
+    if not mac_native_libm.active():
+        return False
+    mac_native_libm.refuse_exact_mode()
+    return f64 == "df64"
 
 
 #: translations run one at a time: the compile prefetch translates on its own thread
 _TRANSLATE_LOCK = threading.RLock()
 
 
-def translate_unit(name: str, source: str, *, options=()) -> TranslatedUnit:
+def translate_unit(name: str, source: str, *, options=(), name_expressions=()) -> TranslatedUnit:
     """The MSL ``load_unit`` would compile, without touching a Metal device."""
     from woof import numerics
-    from woof.backend.translate import gfk_fast_enabled, option_defines, option_include_dirs
+    from woof.backend.translate import gfk_fast_enabled, option_defines, option_include_dirs, option_pre_includes
+    from woof.backend.metal import workarounds
     effective = numerics.effective_options(tuple(options or ()))
+    # Metal compiler faults: the same arithmetic, spelled so Metal builds it (woof/backend/metal/workarounds.py)
+    source = workarounds.apply(source)
+    # NVRTC's pre-included headers (woof.ad's gfs_v17 after-microphysics twin: glibc_flt64.cuh) open the unit
+    source = "".join(f'#include "{h}"\n' for h in option_pre_includes(effective)) + source
     with _TRANSLATE_LOCK:
-        # WOOF_METAL_GFK_FAST is read here, so it is part of the cache key
+        # WOOF_METAL_GFK_FAST, WOOF_MAC_NATIVE_LIBM, WOOF_METAL_CUDA_LIBM and the inline-policy overrides are
+        # read here, so they are part of the cache key
+        from woof.core import metal_cuda_libm
+        f64 = f64_mode(name, source, options)
+        # (refused with WOOF_MAC_NATIVE_LIBM=1); the transcription's digest keys the translation
+        cuda_libm = metal_cuda_libm.digest() if metal_cuda_libm.applies(source, options) else ""
         return _translated(source, name, contracts(options, source), retains_subnormals(name, source, options),
-                           option_defines(effective), option_include_dirs(effective), f64_mode(name, source, options),
-                           gfk_fast_enabled())
+                           option_defines(effective), option_include_dirs(effective), f64,
+                           gfk_fast_enabled(), tuple(str(e) for e in (name_expressions or ())),
+                           native_libm(f64) and not cuda_libm, cuda_libm)
 
 
-def load_unit(name: str, source: str, *, options=()) -> MetalModule:
+def load_unit(name: str, source: str, *, options=(), name_expressions=()) -> MetalModule:
+    """``name_expressions``: CuPy's RawModule argument; ``get_function``
+    takes each (a template kernel's ``ns::k<float>``)."""
     from woof.backend.metal import prefetch
     prefetch.start()          # last run's units, built in parallel (once per process)
-    module = MetalModule(_with_nonce(translate_unit(name, source, options=options)), name)
-    prefetch.note_unit(module.library_key, name, source, options)
+    names = tuple(str(e) for e in (name_expressions or ()))
+    module = MetalModule(_with_nonce(translate_unit(name, source, options=options, name_expressions=names)), name)
+    prefetch.note_unit(module.library_key, name, source, options, names)
     return module
 
 

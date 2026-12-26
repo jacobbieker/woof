@@ -40,15 +40,22 @@ MSKF_FSLOTS = 101
 MSKF_DSLOTS = 62
 MSKF_ASLOTS = 512
 #: MSKF_KMAX in kernels/mskf.cu: a refusal ceiling, nothing is sized by it
-#: (raised 160 -> 256: the workspace slots are runtime-nz, size_t-indexed).
-VERTICAL_LEVEL_BOUNDS = (8, 256)
+#: (the workspace slots are runtime-nz, size_t-indexed).
+#: No ceiling (refusal audit, 3 Dec 2026): a deeper column compiles its own
+#: MSKF_KMAX (mskf_level_defines; the unit's #define is lifted for it).
+_KMAX = 160
+VERTICAL_LEVEL_BOUNDS = (8, None)
+
+
+def mskf_level_defines(nz: int) -> tuple:
+    return (("MSKF_KMAX", int(nz)),) if int(nz) > _KMAX else ()
 #: Columns in flight per streaming multiprocessor without the aerosol path:
 #: the two 128-thread blocks an SM holds resident at mskf_column's 255
 #: registers (sm_86..sm_120), so every SM runs two blocks and one launch covers
 #: up to SMs x 256 columns.  It was 64 (half a block per SM, half the SMs
-#: idle and four launches on a 3 km domain): 32.5 -> 11.0 ms/step for
-#: mskf_column on edi-3km-s (A6000), wrfout byte-identical.  The tile only
-#: partitions independent columns; no column's arithmetic depends on it.
+#: idle and several launches on a 3 km domain; jacobbieker/woof#529).  The
+#: tile only partitions independent columns; no column's arithmetic depends
+#: on it.
 MSKF_TILE_COLUMNS_PER_SM = 256
 #: The aerosol path's base (its workspace is about 5x larger per column).
 MSKF_AEROSOL_TILE_COLUMNS_PER_SM = 64
@@ -70,7 +77,7 @@ MSKF_STATUS_MESSAGES = {
         "(WRF module_cu_mskf.F:5093 stops the model)",
     32: "MSKF: incorrect ice nucleation number on the aerosol path "
         "(WRF module_cu_mskf.F:3228 stops the model)",
-    64: f"MSKF requires {VERTICAL_LEVEL_BOUNDS[0]} <= nz <= {VERTICAL_LEVEL_BOUNDS[1]} (the kernel's refusal ceiling)",
+    64: "MSKF requires 8 <= nz (the kernel's level guard)",
 }
 
 OUTPUT_3D = ("rthcuten", "rqvcuten", "rqccuten", "rqrcuten", "rqicuten",
@@ -209,8 +216,8 @@ def validate_layout(inputs: dict, outputs: dict) -> tuple[int, int]:
     if len(shape) != 3 or any(int(n) <= 0 for n in shape):
         raise ValueError("MSKF t must have nonempty shape (nz, ny, nx)")
     nz = int(shape[0])
-    lo, hi = VERTICAL_LEVEL_BOUNDS
-    if not lo <= nz <= hi:
+    lo, _ = VERTICAL_LEVEL_BOUNDS
+    if nz < lo:
         raise ValueError(MSKF_STATUS_MESSAGES[64] + f", got nz={nz}")
     for fields, names, expected, dtype in (
         (inputs, INPUT_3D, shape, DTYPE),
@@ -243,15 +250,17 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
     place.  Returns the OR of the per-column status bits (0 on success); the
     caller refuses with :data:`MSKF_STATUS_MESSAGES`.  ``rain_floor`` is
     RunConfig.kf_capped_downdraft_rain_floor (FQ11); the default is WRF's
-    arithmetic.
+    arithmetic.  ``dx`` is one number or a float32 device array, one per
+    column (RunConfig.cumulus_cell_dx).
     """
     import cupy as cp
 
     from woof.core.kernels.no_ftz import get_kernel_no_ftz as get_kernel
+    from woof.core.cumulus_cell_dx import dx_argument, is_column
     from woof.core.kf import load_kf_table
 
     nz, ncol = validate_layout(inputs, outputs)
-    for name, value, allow_zero in (("dx", dx, False), ("dt", dt, False),
+    for name, value, allow_zero in (("dx", 1.0 if is_column(dx) else dx, False), ("dt", dt, False),
                                     ("cudt_minutes", cudt_minutes, True)):
         if not np.isfinite(value) or value < 0 or (value == 0 and not allow_zero):
             raise ValueError(f"MSKF {name} must be finite and "
@@ -271,6 +280,9 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
         # aerosol tier (woof.kernel_prewarm warms the same tuple).
         from woof.core.kf import CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
         defines += CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
+    dx_arg, cell_dx = dx_argument(dx, ncol)
+    defines += cell_dx
+    defines = defines + mskf_level_defines(inputs["t"].shape[0])
     kernel = get_kernel("mskf", "mskf_column", defines)
     from woof.numerics import is_strict
     constants = ((_aerosol_constants(),)
@@ -296,7 +308,7 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
         kernel((blocks,), (_TPB,), args_in + (aer,) + args_out + (
             ttab, qstab, the0k, alu, DTYPE(table.pressure_top),
             DTYPE(table.pressure_reciprocal), DTYPE(table.thetae_reciprocal),
-            wsf, wsd, wsa, DTYPE(dt), DTYPE(dx), DTYPE(cudt_minutes),
+            wsf, wsd, wsa, DTYPE(dt), dx_arg, DTYPE(cudt_minutes),
             DTYPE(aercu_fct), np.int32(phase.warm_rain),
             np.int32(phase.f_qr), np.int32(phase.f_qi), np.int32(phase.f_qs),
             np.int32(aercu_opt), np.int32(kf_edrates), np.int32(nz),
@@ -317,6 +329,29 @@ def _raise_deferred_status(status: int) -> None:
     if status:
         message = "; ".join(msg for bit, msg in MSKF_STATUS_MESSAGES.items() if status & bit)
         raise FloatingPointError(message + deferred_note())
+
+
+#: :func:`launch_mskf` compiles ONE of two images: aercu_opt = 0 (the default)
+#: the aerosol-off specialization, with this numerics mode's own arithmetic
+#: options; aercu_opt > 0 the aerosol column.  Their frames differ (512 B
+#: against 1,440 B on sm_120, NVRTC 13.4.92, fast), so the frame gate and the
+#: estimate read each image (preflight prices the second as ``mskf_aerosol``),
+#: never the generic ``load_module("mskf")`` image, which is the aerosol column
+#: and launches only when aercu_opt > 0.
+_AEROSOL_OFF = (("GPUWM_MSKF_NO_AEROSOL", 1),)
+
+
+def frame_module():
+    """The aercu_opt = 0 image and its source (preflight.PRODUCTION_LOADED_KERNEL_UNITS)."""
+    from woof.core.kernels.no_ftz import load_module_no_ftz, module_recipe_no_ftz
+    return (load_module_no_ftz("mskf", _AEROSOL_OFF),
+            module_recipe_no_ftz("mskf", _AEROSOL_OFF)[0])
+
+
+def aerosol_frame_module():
+    """The aercu_opt > 0 image and its source, priced as ``mskf_aerosol``."""
+    from woof.core.kernels.no_ftz import load_module_no_ftz, module_recipe_no_ftz
+    return load_module_no_ftz("mskf", ()), module_recipe_no_ftz("mskf", ())[0]
 
 
 __all__ = ["DTYPE", "INPUT_2D", "INPUT_3D", "MSKF_DSLOTS", "MSKF_FSLOTS",

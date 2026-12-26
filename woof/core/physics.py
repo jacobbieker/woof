@@ -25,12 +25,15 @@ tendencies cleared near expiry (``solve_em.F:3558-3571`` ->
 """
 
 from __future__ import annotations
+from woof.core.ad_seams import seam as _ad_seam
+from woof.core.launch_observer import observed_elementwise as _observed_elementwise
 
 import math
 import sys
 import weakref
 from collections import abc as _abc
 from dataclasses import dataclass, field
+from functools import lru_cache
 from fractions import Fraction
 from typing import Mapping
 
@@ -92,6 +95,7 @@ from woof.core.physics_inventory import (
     radiation_spectral_fields,
     _HMIX_K_DIAG_NAMES,
     hmix_k_diag_names,
+    inactive_les_tendency_components,
     microphysics_scratch_slots,
     physics_driver_required,
     physics_enabled,
@@ -188,6 +192,7 @@ from woof.core.sf_gfs import (GFS_SEA_CARRIERS, GFS_SFCLAY_OUTPUTS,
                                launch_gfs_sfclay)
 
 from woof.core.physics_inventory import PX_SFCLAY_SEA, PX_SFCLAY_STATE
+from woof.core.physics_cell_dx import physics_dx
 from woof.core.pxsfclay import launch_pxsfclay, launch_pxsfclay_seaice
 from woof.core.shinhong import (SHINHONG_PASSENGER_OUTPUTS,
                                  SHINHONG_TKE_FLOOR,
@@ -581,6 +586,15 @@ def _cumulus_optional_tendency_components(
         components.extend(("rqi", "rqs"))
     elif phase_mode == KFPhaseMode.SEPARATE_SNOW:
         components.append("rqs")
+    if (cfg.cu_physics == 3 and "rqi" not in components
+            and cfg.mp_physics in PBL_RQI_MICROPHYSICS):
+        # Grell-Freitas hands its ice rate to every package that carries QI;
+        # KF's phase rule names it only where snow is separate too.  THE
+        # BREAKAGE: under P3, ISHMAEL, Ferrier-Aligo and mp 15 the held rate
+        # was in the checkpoint and in no fresh driver, so a resume stopped
+        # with "restart payload arrays do not cover this seam (... extra
+        # ['driver/cumulus_tendencies/rqi'])".
+        components.append("rqi")
     return tuple(components)
 
 
@@ -789,6 +803,24 @@ def _cumulus_step_due(itimestep: int, stepcu: int,
             or itimestep % stepcu == 0)
 
 
+def satmedmf_held_scalar_names(cfg, state) -> tuple[str, ...]:
+    """Extra-scalar rates CCPP TKE-EDMF holds across a positive bldt.
+
+    Empty at bldt=0 (every step replaces them before any read, so they are
+    rebuilt, not carried) and for every other PBL.  Otherwise tke_edmf and
+    each transported species outside qv/qc/qr/qi and the passive tracers,
+    exactly the dictionary ``PhysicsDriver._run_satmedmf`` returns.  The
+    restart manifest carries these names (woof/io/restart.py).
+    """
+    if int(getattr(cfg, "bl_pbl_physics", 0) or 0) != 901 or float(cfg.bldt) == 0.0:
+        return ()
+    from woof.core.moist import extra_moist_species
+    from woof.core.passive_tracer_contract import TRACER_NAMES
+    skip = ("qv", "qc", "qr", "qi", "tke_edmf") + tuple(TRACER_NAMES)
+    return ("tke_edmf",) + tuple(name for name in extra_moist_species(state)
+                                 if name not in skip)
+
+
 def _surface_pbl_step_due(itimestep: int, stepbl: int,
                           bldt_minutes: float,
                           due_override: bool | None = None) -> bool:
@@ -834,6 +866,7 @@ def _trusted_canonical_array(
     return value
 
 
+@_ad_seam('physics._checked_array')
 def _checked_array(value, shape: tuple[int, ...], name: str) -> cp.ndarray:
     """Copy one scheme output into an owned, contiguous FP32 device array."""
     return _validated_array(value, shape, name).copy()
@@ -1116,6 +1149,17 @@ def validate_sase_tendencies(
             f"SASE returned non-finite {name} tendency{where}{detail}")
 
 
+
+def ysu_reused_output_plan(shape3):
+    """YSU's reused output buffers for WOOF_REGIONAL_YSU_REUSE: (name, shape, int32 view) in ``_YSU_OUTPUTS``
+    order, which the launcher checks (kpbl right after hpbl). Before, the 2-D floats came first and kpbl and
+    cloudflg last, and every fast-mode step with YSU stopped at the launcher's check."""
+    from woof.core.ysu import _YSU_3D_FLOAT_OUTPUTS, _YSU_OUTPUTS
+
+    shape2 = tuple(shape3[1:])
+    return [(name, tuple(shape3) if name in _YSU_3D_FLOAT_OUTPUTS else shape2, name in ("kpbl", "cloudflg"))
+            for name in _YSU_OUTPUTS]
+
 class _YsuProducerInputs(_abc.Mapping):
     """YSU's producer-input view, materialized only when it is read.
 
@@ -1230,6 +1274,7 @@ def validate_ysu_tendencies(
             _refuse(name)
 
 
+@_ad_seam('physics._radiation_theta_total')
 def _radiation_theta_total(longwave, shortwave):
     """Keep the total; strict mode publishes the stock SW residual.
 
@@ -1241,6 +1286,20 @@ def _radiation_theta_total(longwave, shortwave):
     if WRF_EXACT:
         shortwave[...] = total - longwave
     return total
+
+
+def _radiation_driver_total(cfg, rthraten_total, longwave, shortwave, shape):
+    """The RTHRATEN total the driver holds: the scheme's own, where kept.
+
+    A scheme that keeps its pre-subtraction total (rthraten_total) has
+    already replaced shortwave with the rounded residual, so LW plus
+    that residual need not give the total back.  theta_m runs, and strict
+    mode on dry theta too, take the kept total; the default dry-theta path
+    keeps its established sum.
+    """
+    if rthraten_total is not None and (cfg.use_theta_m or WRF_EXACT):
+        return _checked_array(rthraten_total, shape, "radiation total rthraten")
+    return _radiation_theta_total(longwave, shortwave)
 
 
 @dataclass
@@ -1508,11 +1567,11 @@ def _validate_native_kf_result(
 def _held_zero_tendency_views(state, components):
     """One backing for structurally zero held components, never active rates.
 
-    Radiation has no momentum or moisture producer; held KF has no momentum
-    producer. Their consumers only read these arrays (expiry may clear zero
-    to zero). Keep the logical arrays for restart/streaming compatibility,
-    with contiguous prefixes of one zero backing. Active/composed tendencies
-    must never borrow this storage.
+    Radiation and held KF have components with no producer, and an inactive
+    LES PBL or cumulus stack has no producer at all. Consumers only read these
+    arrays (expiry may clear zero to zero). Keep the logical restart and
+    streaming arrays as contiguous prefixes of one zero backing. Active and
+    composed tendencies each keep their own storage.
     """
     nz, ny, nx = state.p.shape
     shapes = {name: ((nz, ny, nx + 1) if name == "ru" else
@@ -1556,23 +1615,20 @@ class PhysicsTendencies:
             ) -> "PhysicsTendencies":
         nz, ny, nx = state.p.shape
 
-        def scalar():
-            return cp.zeros((nz, ny, nx), dtype=DTYPE)
-
         unknown = set(optional_components) - {"rqr", "rqi", "rqs", "rw"}
         if unknown:
             raise ValueError(f"unknown optional tendency components {unknown}")
-        if set(shared_zero_components) - {"ru", "rv", "rqv", "rqc"}:
+        if set(shared_zero_components) - {"ru", "rv", "rtheta", "rqv", "rqc"}:
             raise ValueError("only structurally zero held components may share")
         shared = _held_zero_tendency_views(state, shared_zero_components)
         def zero(name, shape):
             return shared[name] if name in shared else cp.zeros(shape, dtype=DTYPE)
         result = cls(zero("ru", (nz, ny, nx + 1)),
-                     zero("rv", (nz, ny + 1, nx)), scalar(),
+                     zero("rv", (nz, ny + 1, nx)), zero("rtheta", (nz, ny, nx)),
                      zero("rqv", (nz, ny, nx)), zero("rqc", (nz, ny, nx)))
         for name in optional_components:
-            setattr(result, name, cp.zeros((nz + 1, ny, nx), dtype=DTYPE)
-                    if name == "rw" else scalar())
+            shape = (nz + 1, ny, nx) if name == "rw" else (nz, ny, nx)
+            setattr(result, name, cp.zeros(shape, dtype=DTYPE))
         return result
 
     def materialize(self, components: tuple[str, ...]) -> None:
@@ -1584,6 +1640,7 @@ class PhysicsTendencies:
                          if name == "rw" else cp.zeros_like(self.rqc))
                 setattr(self, name, value)
 
+    @_ad_seam('physics.PhysicsTendencies.add_to_slow')
     def add_to_slow(self, state: DomainState) -> None:
         """Add the held forward tendencies to the current RK slow slot."""
         state.ru_t += self.ru
@@ -1790,6 +1847,7 @@ def couple_ysu_tendencies(state: DomainState, cfg: RunConfig,
                                   else cp.ascontiguousarray(rqi)))
 
 
+@_ad_seam('physics.couple_column_tendencies')
 def couple_column_tendencies(
         state: DomainState, cfg: RunConfig, *, rtheta: cp.ndarray | None = None,
         rqv: cp.ndarray | None = None, rqc: cp.ndarray | None = None,
@@ -1881,6 +1939,7 @@ def couple_column_tendencies(
         None if qs is None else cp.ascontiguousarray(qs))
 
 
+@_ad_seam('physics._physics_exner')
 def _physics_exner(pressure, *, out=None):
     """Use the existing default power, or scalar WRF power in strict mode.
 
@@ -1976,6 +2035,7 @@ def _phy_prep_mass_kernel(species):
             "float32 temperature, float32 qtot, float32 layer, float32 rho",
             _PHY_PREP_MASS_BODY.replace("{species}", adds),
             "gpuwm_phy_prep_mass_" + ("_".join(species) or "dry"))
+        kernel = _observed_elementwise(kernel)
         _PHY_PREP_KERNELS[species] = kernel
     return kernel
 
@@ -1987,6 +2047,7 @@ def _phy_prep_column_kernel():
             "raw float32 layer, float32 ptop, int32 nz, int32 ny, int32 nx",
             "raw float32 pint, raw float32 pres",
             _PHY_PREP_COLUMN_BODY, "gpuwm_phy_prep_column")
+        kernel = _observed_elementwise(kernel)
         _PHY_PREP_KERNELS["column"] = kernel
     return kernel
 
@@ -2010,6 +2071,7 @@ def _compose_three(out, pbl, radiation, cumulus):
                 "float32 a, float32 b, float32 c", "float32 out",
                 "out = __fadd_rn(__fadd_rn(a, b), c);",
                 "gpuwm_compose_pbl_radiation_cumulus")
+            kernel = _observed_elementwise(kernel)
             _PHY_PREP_KERNELS["compose"] = kernel
         kernel(pbl, radiation, cumulus, out)
         return
@@ -2149,6 +2211,60 @@ def _prepare_atmosphere(state: DomainState) -> dict[str, cp.ndarray]:
             "qi": qi, "qs": qs, "rho": rho}
 
 
+@lru_cache(maxsize=1)
+def _phy_prep_destagger_uv_kernel():
+    """Fused FP32 u/v face-to-mass average (1 launch, 0 intermediate buffers)."""
+    body = (
+        "const size_t ny_s = static_cast<size_t>(ny);"
+        "const size_t nx_s = static_cast<size_t>(nx);"
+        "const size_t plane = ny_s * nx_s;"
+        "const size_t idx = static_cast<size_t>(i);"
+        "const size_t k = idx / plane;"
+        "const size_t rem = idx - k * plane;"
+        "const size_t j = rem / nx_s;"
+        "const size_t ix = rem - j * nx_s;"
+        "const size_t u_idx = (k * ny_s + j) * (nx_s + 1) + ix;"
+        "const size_t v_idx = (k * (ny_s + 1) + j) * nx_s + ix;"
+        "u_out[idx] = 0.5f * (u_in[u_idx] + u_in[u_idx + 1]);"
+        "v_out[idx] = 0.5f * (v_in[v_idx] + v_in[v_idx + nx_s]);"
+    )
+    return cp.ElementwiseKernel(
+        "raw float32 u_in, raw float32 v_in, int32 ny, int32 nx",
+        "raw float32 u_out, raw float32 v_out",
+        body,
+        "gpuwm_phy_prep_destagger_uv",
+    )
+
+
+@lru_cache(maxsize=2)
+def _phy_prep_heights_kernel(phb_is_3d: bool):
+    """Fused FP32 z_interface = (phb + php) / G and dz = z[k+1] - z[k] (1 launch)."""
+    if phb_is_3d:
+        phb_cur = "phb[idx]"
+        phb_nxt = "phb[idx + plane_s]"
+    else:
+        phb_cur = "phb[k]"
+        phb_nxt = "phb[k + 1]"
+    body = (
+        "const size_t idx = static_cast<size_t>(i);"
+        "const size_t plane_s = static_cast<size_t>(plane);"
+        "const size_t k = idx / plane_s;"
+        f"const float z_cur = ({phb_cur} + php[idx]) / grav;"
+        "z_iface[idx] = z_cur;"
+        "if (k < static_cast<size_t>(nz)) {"
+        f"    const float z_top = ({phb_nxt} + php[idx + plane_s]) / grav;"
+        "    dz_out[idx] = z_top - z_cur;"
+        "}"
+    )
+    return cp.ElementwiseKernel(
+        "raw float32 phb, raw float32 php, float32 grav, int32 nz, uint64 plane",
+        "raw float32 z_iface, raw float32 dz_out",
+        body,
+        f"gpuwm_phy_prep_heights_{'3d' if phb_is_3d else '1d'}",
+    )
+
+
+@_ad_seam('physics._prepare_atmosphere_fused')
 def _prepare_atmosphere_fused(state: DomainState):
     """:func:`_prepare_atmosphere` with its mass-point chain in one launch
     and its hydrostatic-pressure loop in one column launch, or ``None``
@@ -2191,23 +2307,50 @@ def _prepare_atmosphere_fused(state: DomainState):
         return None
     pressure_eos = state.p
     exner = cp.ascontiguousarray(_physics_exner(pressure_eos))
-    u = cp.ascontiguousarray(0.5 * (state.u[:, :, :-1]
-                                    + state.u[:, :, 1:]))
-    v = cp.ascontiguousarray(0.5 * (state.v[:, :-1, :]
-                                    + state.v[:, 1:, :]))
-    if getattr(state, "_moving_frame_velocity", None):
-        from woof.moving_frame import ground_relative_components
-        u, v = ground_relative_components(state, u, v)
-    phb = state.phb
-    phb3 = phb[:, None, None] if phb.ndim == 1 else phb
-    z_interface = cp.ascontiguousarray((phb3 + state.php) / DTYPE(c.G))
-    dz = cp.ascontiguousarray(z_interface[1:] - z_interface[:-1])
+    from woof.core import launch_observer as _lo, regional_speed as _rs
+    use_prep_fast = (
+        _rs.phy_prep_reuse_enabled()
+        and _lo.OBSERVER is None
+        and _device_float32(state.u, state.v, state.phb, state.php)
+        and state.u.shape == (nz, ny, nx + 1)
+        and state.v.shape == (nz, ny + 1, nx)
+        and state.php.shape == (nz + 1, ny, nx)
+        and state.phb.shape in ((nz + 1,), (nz + 1, ny, nx))
+    )
+    if use_prep_fast:
+        u = cp.empty((nz, ny, nx), dtype=DTYPE)
+        v = cp.empty((nz, ny, nx), dtype=DTYPE)
+        _phy_prep_destagger_uv_kernel()(
+            state.u, state.v, np.int32(ny), np.int32(nx), u, v,
+            size=nz * ny * nx)
+        if getattr(state, "_moving_frame_velocity", None):
+            from woof.moving_frame import ground_relative_components
+            u, v = ground_relative_components(state, u, v)
+        z_interface = cp.empty((nz + 1, ny, nx), dtype=DTYPE)
+        dz = cp.empty((nz, ny, nx), dtype=DTYPE)
+        _phy_prep_heights_kernel(state.phb.ndim == 3)(
+            state.phb, state.php, np.float32(c.G),
+            np.int32(nz), np.uint64(ny * nx), z_interface, dz,
+            size=(nz + 1) * ny * nx)
+    else:
+        u = cp.ascontiguousarray(0.5 * (state.u[:, :, :-1]
+                                        + state.u[:, :, 1:]))
+        v = cp.ascontiguousarray(0.5 * (state.v[:, :-1, :]
+                                        + state.v[:, 1:, :]))
+        if getattr(state, "_moving_frame_velocity", None):
+            from woof.moving_frame import ground_relative_components
+            u, v = ground_relative_components(state, u, v)
+        phb = state.phb
+        phb3 = phb[:, None, None] if phb.ndim == 1 else phb
+        z_interface = cp.ascontiguousarray((phb3 + state.php) / DTYPE(c.G))
+        dz = cp.ascontiguousarray(z_interface[1:] - z_interface[:-1])
 
     qtot = state.scratch((nz, ny, nx), "physics_qtot")
     qv = (state.qv if state.qv is not None
           else state.scratch((nz, ny, nx), "physics_dry_qv"))
     temperature = cp.empty((nz, ny, nx), dtype=DTYPE)
-    layer = cp.empty((nz, ny, nx), dtype=DTYPE)
+    layer = (state.scratch((nz, ny, nx), "physics_prep_layer")
+             if use_prep_fast else cp.empty((nz, ny, nx), dtype=DTYPE))
     rho = cp.empty((nz, ny, nx), dtype=DTYPE)
     _phy_prep_mass_kernel(species)(
         theta, exner, *(getattr(state, n) for n in species),
@@ -2219,7 +2362,8 @@ def _prepare_atmosphere_fused(state: DomainState):
     _phy_prep_column_kernel()(
         layer, np.float32(state.p_top), np.int32(nz), np.int32(ny),
         np.int32(nx), p_interface, pressure, size=ny * nx)
-    del layer
+    if not use_prep_fast:
+        del layer
 
     qc = (state.qc if state.qc is not None
           else state.scratch((nz, ny, nx), "physics_dry_qc"))
@@ -2328,6 +2472,9 @@ class PhysicsDriver:
     #: runs WRF's slope_rad (initialize_physics attaches it); ``None``
     #: keeps every other domain's radiation and land calls untouched.
     topo_shortwave: object | None = None
+    #: :class:`woof.core.cloud_shadow3d.CloudShadow3D` under
+    #: ``cloud_shadow_3d = 1``; ``None`` leaves every radiation call as is.
+    cloud_shadow3d: object | None = None
     #: :class:`woof.core.terrain_drag.TerrainDrag` when this domain runs
     #: WRF's topo_wind or gwd_opt (initialize_physics attaches it); ``None``
     #: keeps every other domain's PBL call untouched.
@@ -2407,6 +2554,9 @@ class PhysicsDriver:
         # WRF's slope_rad carrier; initialize_physics attaches it where
         # WRF would adjust the surface shortwave (restart: rebuilt).
         self.topo_shortwave = None
+        # The slanted-sun shadow stage (cloud_shadow_3d = 1); holds geography
+        # only, attached by initialize_physics (restart: rebuilt).
+        self.cloud_shadow3d = None
         # WRF's topo_wind / gwd_opt; initialize_physics attaches it where
         # either is on (restart: rebuilt from the prepared statics).
         self.terrain_drag = None
@@ -2649,14 +2799,17 @@ class PhysicsDriver:
         pbl_initial_components = (
             composed_components if physics_reuses_pbl_composition(cfg)
             else pbl_components)
+        inactive_components = inactive_les_tendency_components(cfg)
         self.pbl_tendencies = PhysicsTendencies.zeros(
             state, optional_components=pbl_initial_components +
-            (("rw",) if cfg.bl_pbl_physics == SASE_PBL_SCHEME else ()))
+            (("rw",) if cfg.bl_pbl_physics == SASE_PBL_SCHEME else ()),
+            shared_zero_components=inactive_components)
         self.radiation_tendencies = PhysicsTendencies.zeros(
             state, shared_zero_components=("ru", "rv", "rqv", "rqc"))
         self.cumulus_tendencies = PhysicsTendencies.zeros(
             state, optional_components=cumulus_components,
-            shared_zero_components=(("ru", "rv") if cfg.cu_physics == 1 else ()))
+            shared_zero_components=(("ru", "rv") if cfg.cu_physics == 1
+                                    else inactive_components))
         self.shallow_tendencies = None
         # Rebuilt per-driver CUDA scratch; retained CAM state lives in fields.
         self._cam_workspace = None
@@ -2693,7 +2846,9 @@ class PhysicsDriver:
         # between PBL calls, so retention of the last computed rates IS
         # the WRF contract.  gf_dx_column optionally carries a
         # per-column dx ([ny, nx], metres) for meshes where one scalar dx
-        # is a lie; None keeps cfg.dx.
+        # is a lie; None keeps cfg.dx.  Grell-Freitas, New Tiedtke and
+        # the 4.8 Shin-Hong generations read it (each scheme's own
+        # per-column dx argument).
         self.gf_rthdynten: cp.ndarray | None = getattr(
             state, "rthften", None)
         self.gf_rqvdynten: cp.ndarray | None = getattr(
@@ -2716,6 +2871,8 @@ class PhysicsDriver:
                 shared if shared is not None
                 else cp.zeros(state.p.shape, dtype=DTYPE))
         self.gf_dx_column: cp.ndarray | None = None
+        # Whether any of them is not cfg.dx (woof.core.physics_cell_dx).
+        self.column_dx_differs = False
         # gf_active_column optionally marks the columns the Grell-Freitas
         # adapter runs in ([ny, nx], bool; static, like gf_dx_column);
         # None runs every column.
@@ -2833,14 +2990,20 @@ class PhysicsDriver:
             else PhysicsTendencies.zeros(
                 state, optional_components=composed_components))
         from woof.core.passive_tracer_contract import mixed_tracers
-        from woof.core.satmedmf import held_rate_names
-        # The CCPP TKE-EDMF held bank exists from construction so a restart
-        # into a fresh driver finds every key it restores (empty at bldt=0).
-        names = mixed_tracers(cfg) + held_rate_names(state, cfg)
+        names = mixed_tracers(cfg)
         if names:
             self.pbl_tendencies.extra_scalars = {
                 name: cp.zeros_like(state.p) for name in names}
             self.tendencies.extra_scalars = self.pbl_tendencies.extra_scalars
+        held = satmedmf_held_scalar_names(cfg, state)
+        if held:
+            # Allocated here so a restart reader built before any PBL call
+            # knows the inventory and shapes it must restore.
+            bank = dict(self.pbl_tendencies.extra_scalars or {}) if names else {}
+            bank.update({name: cp.zeros_like(state.p) for name in held})
+            self.pbl_tendencies.extra_scalars = bank
+            if self.tendencies is not self.pbl_tendencies:
+                self.tendencies.extra_scalars = bank
         self.last_ysu: dict[str, cp.ndarray] | None = None
         self.call_counts = {"radiation": 0, "sfclay": 0,
                             "noah": 0, "ysu": 0, "cumulus": 0,
@@ -3103,6 +3266,7 @@ class PhysicsDriver:
         if self.eclipse is not None:
             self.eclipse.bind(self)
 
+    @_ad_seam('physics.PhysicsDriver.accept_microphysics')
     def accept_microphysics(self, result: MicrophysicsDiagnostics, *,
                             dt: float | None = None) -> None:
         """Capture one post-RK microphysics result for the next surface call.
@@ -3281,9 +3445,15 @@ class PhysicsDriver:
                 name, source=source, model_time=now,
                 value=float(array.reshape(-1)[0]))
 
+    @_ad_seam('physics.PhysicsDriver._run_radiation')
     def _run_radiation(self, atmosphere: Mapping[str, cp.ndarray],
                        state: DomainState, cfg: RunConfig) -> None:
         """Invoke and capture one due radiation result."""
+        if int(getattr(cfg, "mp_physics", 0) or 0) == 900 and getattr(cfg, "tempo_profile", "") == "gfs_v17":
+            # GFS v17 forms TEMPO's radiation radii in its radiation pre-step from the state radiation sees
+            # (woof.core.tempo.gfs_radiation_radii); the profile is opt-in, nothing else reaches this line.
+            from woof.core.tempo import gfs_radiation_radii
+            gfs_radiation_radii(state, cfg, self.fields)
         radiation_fields = self.fields
         cloud_view = None
         radiation_state = state
@@ -3351,8 +3521,31 @@ class PhysicsDriver:
         if getattr(self, "solar_spectrum", None) is not None:
             # The band shares at the call's model time, read by the SW leaf.
             self.solar_spectrum.apply(self.radiation_callable, state.elapsed_seconds)
-        result = self.radiation_callable(
-            atmosphere=atmosphere, fields=radiation_fields, state=radiation_state, cfg=cfg)
+        # A split run's rank computes its owned columns and takes the halo
+        # from its neighbours (woof.core.radiation_columns); else as called.
+        from woof.core.sparse_radiation import get_controller, sparse_radiation_enabled
+        from woof.core import emulator_seam
+        stand_in = emulator_seam.get("wrf.radiation", owner=self)
+        if stand_in is not None:
+            # --nn mode = "substitute" (woof.nn.substitute): the column model stands in for this call; the
+            # scheme runs only when the stand-in's fallback asks for it.  Empty on every default run.
+            from woof.core.radiation_columns import call_radiation
+
+            def real():
+                return call_radiation(self.radiation_callable, atmosphere=atmosphere,
+                                      fields=radiation_fields, state=radiation_state, cfg=cfg)
+            result = stand_in(real=real, atmosphere=atmosphere, fields=radiation_fields, state=radiation_state,
+                              cfg=cfg, geometry=self.radiation_callable)
+        elif sparse_radiation_enabled() and hasattr(self.radiation_callable, "computing_columns"):
+            ctl = get_controller(self)
+            result = ctl.invoke(
+                self.radiation_callable,
+                atmosphere=atmosphere, fields=radiation_fields, state=radiation_state, cfg=cfg)
+        else:
+            from woof.core.radiation_columns import call_radiation
+            result = call_radiation(
+                self.radiation_callable,
+                atmosphere=atmosphere, fields=radiation_fields, state=radiation_state, cfg=cfg)
         if not isinstance(result, RadiationResult):
             raise TypeError("radiation callable must return RadiationResult")
         if getattr(self, "solar_variability", None) is not None:
@@ -3362,6 +3555,13 @@ class PhysicsDriver:
             self.solar_variability.scale_direct_fields(radiation_fields, cfg.ra_sw_physics)
         if cloud_view is not None and int(cfg.icloud) == 3:
             result.cldfra = cloud_view.fraction
+        if self.cloud_shadow3d is not None:
+            # Before anything below stores a surface flux, so the swint fit,
+            # the slope stage and the land read the moved shadow.
+            result = self.cloud_shadow3d.after_radiation(
+                result, atmosphere=atmosphere, fields=radiation_fields,
+                state=state, cfg=cfg, itimestep=int(np.floor(
+                    float(state.elapsed_seconds) / cfg.dt + 0.5)) + 1)
         nz, ny, nx = state.p.shape
         shape = (nz, ny, nx)
         self.rthratenlw = _checked_array(
@@ -3386,11 +3586,8 @@ class PhysicsDriver:
         swdown = _checked_array(
             result.swdown, (ny, nx), "radiation SWDOWN")
         glw = _checked_array(result.glw, (ny, nx), "radiation GLW")
-        if cfg.use_theta_m and result.rthraten_total is not None:
-            total = _checked_array(
-                result.rthraten_total, shape, "radiation total rthraten")
-        else:
-            total = _radiation_theta_total(self.rthratenlw, self.rthratensw)
+        total = _radiation_driver_total(
+            cfg, result.rthraten_total, self.rthratenlw, self.rthratensw, shape)
         self.rthraten[...] = total
         if getattr(self, "_wrf_rthraten", None) is not None:
             self._wrf_rthraten[...] = total
@@ -3666,8 +3863,10 @@ class PhysicsDriver:
             atmosphere=atmosphere, fields=self.fields, state=state, cfg=cfg)
         if not isinstance(result, CumulusResult):
             raise TypeError("cumulus callable must return CumulusResult")
+        if getattr(cfg, "physics_order", "wrf") == "gfs_v17":
+            self._gfs_deep_momentum = (result.rucuten, result.rvcuten)
         nz, ny, nx = state.p.shape
-        if getattr(cfg, "shcu_physics", 0) in (3, 4):
+        if getattr(cfg, "shcu_physics", 0) in (3, 4, 6):
             shallow_raincv = (result.raincv if result.raincv is not None else result.rainc)
             if shallow_raincv is not None:
                 self.cu_raincv[...] = shallow_raincv
@@ -3914,7 +4113,8 @@ class PhysicsDriver:
             # under an adaptive clock the elapsed time is a sum of unequal
             # steps and is almost never a multiple of the current dt, so
             # the phase test skipped WRF's every-step advance_ppt (RAINC,
-            # NCA countdown, KF expiry) on nearly every step.
+            # NCA countdown, KF expiry) on nearly every step.  Fix from
+            # jacobbieker/woof pull request 278 (Apache-2.0).
             end = float(state.elapsed_seconds) + float(cfg.dt)
             remainder = abs(math.fmod(end, clock_dt))
             if (clock_dt > float(cfg.dt) and min(
@@ -4249,6 +4449,7 @@ class PhysicsDriver:
                 "the old footprint's tiles")
         self.recouple_cumulus_tendencies(state, cfg)
 
+    @_ad_seam('physics.PhysicsDriver.radiation_theta_forcing')
     def radiation_theta_forcing(self):
         """The stock total during physics, independent of the SW residual."""
         if self._wrf_rthraten is None:
@@ -4272,6 +4473,7 @@ class PhysicsDriver:
             if name in extra:
                 extra[name].fill(0)
 
+    @_ad_seam('physics.PhysicsDriver._compose_tendencies')
     def _compose_tendencies(self, cfg: RunConfig) -> None:
         """Compose held PBL/radiation/cumulus components in WRF order."""
         if not (self.radiation_active or self.cu_physics or self.fire_tendencies is not None
@@ -4297,6 +4499,13 @@ class PhysicsDriver:
             # PBL runs. Unlike R*BLTEN, WRF does not hold these across calls.
             # CCPP TKE-EDMF's TKE and scalar rates ARE held like R*BLTEN at
             # a positive cadence, and the composed target must carry them.
+            target.extra_scalars = getattr(pbl, "extra_scalars", None)
+        if target is not pbl and int(cfg.bl_pbl_physics) == 901:
+            # CCPP TKE-EDMF at a positive bldt: its held TKE and
+            # extra-species rates live on the PBL stack only.  Without this
+            # the separate RK target carries none of them and tke_edmf
+            # never advances.  The shallow branch below rebuilds the sum
+            # from pbl again, so this is the PBL-only value.
             target.extra_scalars = getattr(pbl, "extra_scalars", None)
         # THE SECOND HALF OF THE MOMENTUM DEFECT.  These two lanes were
         # ASSIGNED from the PBL alone while every scalar lane below
@@ -4338,7 +4547,7 @@ class PhysicsDriver:
                     value += source
             else:
                 setattr(target, name, None)
-        if cfg.cu_physics == 7 or getattr(cfg, "shcu_physics", 0) in (2, 3, 4, 5):
+        if cfg.cu_physics == 7 or getattr(cfg, "shcu_physics", 0) in (2, 3, 4, 5, 6):
             shallow = self.shallow_tendencies
             if shallow is not None:
                 for name in (("ru", "rv", "rtheta", "rqv", "rqc", "rqi", "rqr")
@@ -4361,6 +4570,7 @@ class PhysicsDriver:
             target.rtheta += self.fire_tendencies.rtheta
             target.rqv += self.fire_tendencies.rqv
 
+    @_ad_seam('physics.PhysicsDriver._run_sfclay')
     def _run_sfclay(self, atmosphere: Mapping[str, cp.ndarray],
                     cfg: RunConfig) -> None:
         f = self.fields
@@ -4511,7 +4721,7 @@ class PhysicsDriver:
             }
             launch_mynn_surface_layer(
                 inputs, f["mol"], f["ustm"], self.mynn_sfclay_result,
-                dx=cfg.dx,
+                dx=physics_dx(cfg, self, f["pblh"].shape),
                 itimestep=itimestep,
                 isfflx=cfg.isfflx,
                 spp_pbl=cfg.spp_pbl,
@@ -4521,6 +4731,7 @@ class PhysicsDriver:
                 ocean_z0=(self.ocean.feedback_z0 if getattr(self, "ocean", None) is not None else None),
                 psih_zolzt=_run_reads(cfg, "mynn_sfclay_psih_zolzt"),
                 q2_land_cap=_run_reads(cfg, "mynn_sfclay_q2_land_cap"),
+                anisotropic=bool(getattr(cfg, "pbl3d_opt", 0)),
             )
             if fractional_ruc:
                 # module_surface_driver.F:5441-5506.  Force the second call
@@ -4554,7 +4765,7 @@ class PhysicsDriver:
                 launch_mynn_surface_layer(
                     sea_inputs, f["mol_sea"], f["ustm_sea"],
                     self.mynn_sfclay_sea_result,
-                    dx=cfg.dx, itimestep=itimestep, isfflx=cfg.isfflx,
+                    dx=physics_dx(cfg, self, f["pblh"].shape), itimestep=itimestep, isfflx=cfg.isfflx,
                     spp_pbl=cfg.spp_pbl,
                     pattern_spp_pbl=(self.spp_patterns["pbl"][0]
                                      if cfg.spp_pbl else None),
@@ -4562,6 +4773,7 @@ class PhysicsDriver:
                     ocean_z0=(self.ocean.feedback_z0 if getattr(self, "ocean", None) is not None else None),
                     psih_zolzt=_run_reads(cfg, "mynn_sfclay_psih_zolzt"),
                     q2_land_cap=_run_reads(cfg, "mynn_sfclay_q2_land_cap"),
+                    anisotropic=bool(getattr(cfg, "pbl3d_opt", 0)),
                 )
 
                 # :5508-5554.  These diagnostics become grid-cell values
@@ -4583,7 +4795,11 @@ class PhysicsDriver:
                 f["regime"][...] = cp.where(
                     ice_component, f["regime_sea"], f["regime"])
             return
-        ice_params = self.ruc_params or getattr(self, "column_surface_params", None)
+        if ice_params is None:
+            ice_params = getattr(self, "column_surface_params", None)
+        if ice_params is not None and cfg.fractional_seaice:
+            self._fractional_mm5_wrapper(atmosphere, cfg, option, ice_params)
+            return
         launch_sfclay(
             atmosphere["u"][0], atmosphere["v"][0],
             atmosphere["temperature"][0], atmosphere["qv"][0],
@@ -4595,7 +4811,7 @@ class PhysicsDriver:
                 f["tsk_save"], f["tsk"]).astype(DTYPE)
              if ice_params is not None else f["tsk"]),
             f["pblh"], f["mavail"], f["xland"], f["lakemask"],
-            self.sfclay_result, option=option, dx=cfg.dx,
+            self.sfclay_result, option=option, dx=physics_dx(cfg, self, f["pblh"].shape),
             isfflx=bool(cfg.isfflx),
             isftcflx=cfg.isftcflx, iz0tlnd=cfg.iz0tlnd,
             **self._sfclay_form_drag(cfg))
@@ -4617,7 +4833,7 @@ class PhysicsDriver:
                     ust=f["ust_sea"], mol=f["mol_sea"],
                     hfx=f["hfx_sea"], qfx=f["qfx_sea"],
                     lakemask=cp.zeros_like(f["lakemask"]),
-                    option=option, dx=cfg.dx,
+                    option=option, dx=physics_dx(cfg, self, f["pblh"].shape),
                     isfflx=bool(cfg.isfflx),
                     isftcflx=cfg.isftcflx, iz0tlnd=cfg.iz0tlnd,
                     # SFCLAYREV_SEAICE_WRAPPER passes var2d too
@@ -4630,6 +4846,139 @@ class PhysicsDriver:
                     carrier = f"{name}_sea"
                     f[carrier][...] = cp.where(
                         ice_component, getattr(sea, name), f[carrier])
+
+    #: SFCLAY(REV)_SEAICE_WRAPPER's end-of-wrapper blend
+    #: (module_surface_driver.F, "weighted average for sea ice points"): the
+    #: names it averages at once.  CHS2, CHS, CPM, CQS2, FLHC, FLQC, HFX, LH,
+    #: QFX, QGH and QSFC are marked "wait" there and are blended after the
+    #: land model, from the ``*_sea`` carriers, by the LSM's own seam.
+    _SEAICE_WRAPPER_BLEND = (
+        "br", "gz1oz0", "mol", "psih", "psim", "fh", "fm", "rmol", "ust",
+        "wspd", "zol", "cd", "cda", "ck", "cka", "q2", "t2", "th2", "u10",
+        "ustm", "v10")
+    #: The open-water call's INOUT arrays.  WRF copies each one's value from
+    #: before the land/frozen-water call into its ``*_SEA`` twin.
+    _SEAICE_WRAPPER_HOLD = (
+        "znt", "ust", "mol", "zol", "flhc", "flqc", "cpm", "cqs2", "chs2",
+        "chs", "qsfc", "qgh", "hfx", "qfx", "lh")
+    #: Land-point values SSiB keeps through the first call
+    #: (itimestep > 1, sf_surface_physics = 8).
+    _SEAICE_WRAPPER_SSIB_RESTORE = (
+        "br", "th2", "t2", "q2", "hfx", "qfx", "lh", "gz1oz0", "wspd",
+        "znt", "ust")
+
+    def _fractional_mm5_wrapper(self, atmosphere, cfg, option, ice_params):
+        """WRF's SFCLAY_SEAICE_WRAPPER / SFCLAYREV_SEAICE_WRAPPER (sf_sfclay
+        1 and 91) for the land models that read the open-water component
+        from ``*_sea`` carriers: RUC, Pleim-Xiu and SSiB.
+
+        module_surface_driver.F (WRF 4.7.1 :5822-6254, 4.8.1 the same bar
+        USTM_SEA's assignment): get_local_ice_tsk's ice-component skin
+        temperature drives the land/frozen-water call; the open-water
+        call's INOUT arrays then start from the values held before the
+        first call (ZNT_SEA included: its temporary 0.0001 is overwritten
+        by the held ZNT, USTM_SEA is the held USTM since 4.8.1); the
+        immediately-averaged diagnostics are blended at the end, and
+        REGIME keeps the held value at xice >= 0.5.  The "wait" fluxes stay
+        ice in the grid arrays with their open-water twin in ``*_sea``, for
+        the land model's own post-LSM blend.
+        """
+        f = self.fields
+        ice_component = ((f["xice"] >= DTYPE(ice_params.xice_threshold))
+                         & (f["xice"] <= DTYPE(1.0)))
+        itimestep = int(np.floor(
+            (float(self.state.elapsed_seconds)
+             - float(getattr(self.state, "_dfi_physics_epoch", 0.0)))
+            / cfg.dt + 0.5)) + 1
+        # get_local_ice_tsk (tice2tsk_if2cold = .false.); ``tsk_sea`` is the
+        # SST carrier and the open-water skin the post-LSM blend reads.
+        sst = cp.maximum(f["tsk_sea"], DTYPE(271.4))
+        if itimestep <= 3:
+            warm = sst > DTYPE(273.0)
+            sst = cp.where(
+                warm & (f["xice"] >= DTYPE(0.6)), DTYPE(271.4),
+                cp.where(
+                    warm & (f["xice"] >= DTYPE(0.4)), DTYPE(273.0),
+                    cp.where(
+                        warm & (f["xice"] >= DTYPE(0.2))
+                        & (sst > DTYPE(275.0)), DTYPE(275.0),
+                        cp.where(warm & (sst > DTYPE(278.0)),
+                                 DTYPE(278.0), sst))))
+        f["tsk_sea"][...] = cp.where(ice_component, sst, f["tsk_sea"])
+        diagnosed_ice = cp.maximum(
+            (f["tsk"] - (DTYPE(1.0) - f["xice"]) * f["tsk_sea"])
+            / cp.where(ice_component, f["xice"], DTYPE(1.0)), DTYPE(221.4))
+        diagnosed_ice = cp.where(
+            (f["xice"] < DTYPE(0.2)) & (f["tsk"] < DTYPE(253.15)),
+            DTYPE(253.15), diagnosed_ice)
+        diagnosed_ice = cp.where(
+            (f["xice"] < DTYPE(0.1)) & (f["tsk"] < DTYPE(263.15)),
+            DTYPE(263.15), diagnosed_ice)
+        tsk_local = cp.ascontiguousarray(
+            cp.where(ice_component, diagnosed_ice, f["tsk"]).astype(DTYPE))
+
+        # The *_HOLD copies: every array the open-water call reads as INOUT,
+        # and the ones the blend or SSiB's restore reads back.
+        for name in self._SEAICE_WRAPPER_HOLD:
+            f[f"{name}_sea"][...] = f[name]
+        # Every INOUT of the first call, held (the *_HOLD copies): the
+        # open-water call's result starts from them, so values the kernel
+        # reads or keeps (isfflx = 0 retains CHS/CHS2/CQS2, REGIME and the
+        # rest are written) are WRF's, not zeros or leftovers.
+        held = {name: f[name].copy() for name in SFCLAY_OUTPUTS}
+        launch_sfclay(
+            atmosphere["u"][0], atmosphere["v"][0],
+            atmosphere["temperature"][0], atmosphere["qv"][0],
+            atmosphere["pressure"][0], atmosphere["dz"][0],
+            atmosphere["p_interface"][0], tsk_local,
+            f["pblh"], f["mavail"], f["xland"], f["lakemask"],
+            self.sfclay_result, option=option, dx=physics_dx(cfg, self, f["pblh"].shape),
+            isfflx=bool(cfg.isfflx),
+            isftcflx=cfg.isftcflx, iz0tlnd=cfg.iz0tlnd,
+            **self._sfclay_form_drag(cfg))
+        if itimestep > 1 and int(cfg.sf_surface_physics) == 8:
+            land = f["xland"] < DTYPE(1.5)
+            for name in self._SEAICE_WRAPPER_SSIB_RESTORE:
+                f[name][...] = cp.where(land, held[name], f[name])
+        if not (int(cfg.sf_surface_physics) == 7
+                or self.column_surface_params is not None
+                or bool(cp.any(ice_component))):
+            # RUC with no ice cell this step: the open-water call would
+            # change nothing the grid arrays or the post-LSM blend read.
+            return
+        # Open-water set-up: SST at least 271.4 K on the ice component.
+        f["tsk_sea"][...] = cp.where(
+            ice_component, cp.maximum(f["tsk_sea"], DTYPE(271.4)),
+            f["tsk_sea"])
+        sea = SFClayResult(**{name: held[name].copy()
+                              for name in SFCLAY_OUTPUTS})
+        launch_sfclay(
+            atmosphere["u"][0], atmosphere["v"][0],
+            atmosphere["temperature"][0], atmosphere["qv"][0],
+            atmosphere["pressure"][0], atmosphere["dz"][0],
+            atmosphere["p_interface"][0], f["tsk_sea"],
+            f["pblh"],
+            cp.where(ice_component, DTYPE(1.0), f["mavail"]),
+            cp.where(ice_component, DTYPE(2.0), f["xland"]),
+            f["lakemask"], sea, option=option, dx=physics_dx(cfg, self, f["pblh"].shape),
+            isfflx=bool(cfg.isfflx),
+            isftcflx=cfg.isftcflx, iz0tlnd=cfg.iz0tlnd,
+            # SFCLAYREV_SEAICE_WRAPPER passes var2d too
+            # (WRF v4.8.0 module_surface_driver.F:6237).
+            **self._sfclay_form_drag(cfg))
+        for name in self._SEAICE_WRAPPER_HOLD:
+            carrier = f"{name}_sea"
+            f[carrier][...] = cp.where(
+                ice_component, getattr(sea, name), f[carrier])
+        weight = f["xice"]
+        for name in self._SEAICE_WRAPPER_BLEND:
+            blended = (f[name] * weight
+                       + (DTYPE(1.0) - weight) * getattr(sea, name)
+                       ).astype(DTYPE)
+            f[name][...] = cp.where(ice_component, blended, f[name])
+        f["regime"][...] = cp.where(
+            ice_component & (f["xice"] >= DTYPE(0.5)), held["regime"],
+            f["regime"])
 
     def _run_mynnsfc_b66187f(self, atmosphere, cfg, *, itimestep,
                              ice_params, ice_component, carriers) -> None:
@@ -4647,7 +4996,8 @@ class PhysicsDriver:
         f = self.fields
         runner = getattr(self, "_mynnsfc_b66187f", None)
         if runner is None or runner.shape != f["xland"].shape:
-            runner = MynnSfcB66187f(f["xland"].shape, cfg.dx)
+            runner = MynnSfcB66187f(
+                f["xland"].shape, physics_dx(cfg, self, f["xland"].shape))
             self._mynnsfc_b66187f = runner
         threshold = (float(ice_params.xice_threshold) if ice_params is not None
                      else (0.02 if cfg.fractional_seaice else 0.5))
@@ -4908,12 +5258,12 @@ class PhysicsDriver:
         elif int(cfg.sf_surface_physics) == 7 and cfg.fractional_seaice:
             ice_params = self.pxlsm_params
         if ice_params is None:
-            launch_pxsfclay(inputs, state, dx=cfg.dx, itimestep=itimestep)
+            launch_pxsfclay(inputs, state, dx=physics_dx(cfg, self, f["pblh"].shape), itimestep=itimestep)
             return
         sea = {name: f[f"{name}_sea"] for name in PX_SFCLAY_SEA}
         launch_pxsfclay_seaice(
             inputs, state, sea, xice=f["xice"], sst=f["tsk_sea"],
-            dx=cfg.dx, itimestep=itimestep,
+            dx=physics_dx(cfg, self, f["pblh"].shape), itimestep=itimestep,
             xice_threshold=float(ice_params.xice_threshold),
             tice2tsk_if2cold=False)
 
@@ -5009,6 +5359,10 @@ class PhysicsDriver:
                     "bl_fogdes reads its cloud water and layer depths, so "
                     "the PBL scheme's caller must hand it over")
             rates = fog.pbl_rates(rates, atmosphere, self.fields["vdfg"])
+        if getattr(cfg, "physics_order", "wrf") == "gfs_v17":
+            # GFS v17's running sum (tend_opt_pbl 2, tend_opt_gwd 3): the PBL rates with the
+            # drag already in du/dv, read by the deep-convection state below.
+            self._gfs_pbl_rates = rates
         # Raw, PRE-coupling, copied into the persistent carrier buffers.
         # Rebinding to a producer's temporary arrays would leave a tile's
         # gather/scatter views pointing at the previous PBL call's storage.
@@ -5080,6 +5434,7 @@ class PhysicsDriver:
                 atmosphere["u"], atmosphere["v"], atmosphere["theta"],
                 dz_col=atmosphere["dz"])
             kpbl = pbl_top_from_height(atmosphere["dz"], pblh)
+        from woof.core.physics_cell_dx import drag_dx
         # module_pbl_driver.F hands gwdo_gsl spp_pbl and pattern_spp_pbl;
         # the scheme perturbs its variances by the pattern's lowest level.
         rstoch = None
@@ -5088,7 +5443,7 @@ class PhysicsDriver:
         drag.apply_gwd(
             atmosphere, targets[0], targets[1], sina=self.state.sina,
             cosa=self.state.cosa, xland=f["xland"], br=f["br"],
-            pblh=pblh, kpbl=kpbl, dx=float(cfg.dx),
+            pblh=pblh, kpbl=kpbl, dx=drag_dx(cfg, self, pblh.shape),
             dt=float(self.bldt_seconds), rstoch=rstoch)
 
     def _run_myj_pbl(self, atmosphere: Mapping[str, cp.ndarray],
@@ -5470,6 +5825,10 @@ class PhysicsDriver:
             owner.records = SurfaceRecords(f, contract,
                                            pending_rainbl=self._pending_rainbl,
                                            resident=True, direct_forcing=True)
+        # SSIB takes XLAND and IVGTYP as arguments on every call, so the record
+        # follows a lake lakeini handed back to water and a restored land use.
+        owner.static[0][...] = f["xland"].reshape(-1)
+        owner.static[1][...] = f["ivgtyp"].reshape(-1)
         now = owner.start_time + timedelta(seconds=float(self.state.elapsed_seconds))
         julian = now.timetuple().tm_yday - 1 + (now.hour*3600+now.minute*60+now.second)/86400.0
         owner.records.pack(owner, atmosphere, self.cldfra, nz=nz,
@@ -5483,6 +5842,7 @@ class PhysicsDriver:
         # Assign into the native target above, since reshaping a strided
         # field for writing could silently update a temporary instead.
 
+    @_ad_seam('physics.PhysicsDriver._run_noah')
     def _run_noah(self, atmosphere: Mapping[str, cp.ndarray],
                   cfg: RunConfig, itimestep: int) -> None:
         if int(getattr(cfg, "sf_surface_mosaic", 0)) == 1:
@@ -5634,6 +5994,7 @@ class PhysicsDriver:
             ruc_qvg_cold_start=cfg.ruc_qvg_cold_start,
             ruc_2m_diagnostic=cfg.ruc_2m_diagnostic,
             ruc_snow=cfg.ruc_snow,
+            ruc_snow_closure=cfg.ruc_snow_closure,
             flag_sm_adj=cfg.flag_sm_adj, spp_lsm=cfg.spp_lsm,
             alb_sol=int(getattr(cfg, "alb_sol", 0)),
             pattern_spp_lsm=(self.spp_patterns.get("lsm")
@@ -5903,6 +6264,7 @@ class PhysicsDriver:
             return
         noah_sfcdiags.refresh_any(f, qv1, **constants)
 
+    @_ad_seam('physics.PhysicsDriver._run_ysu')
     def _run_ysu(self, atmosphere: Mapping[str, cp.ndarray],
                  cfg: RunConfig) -> None:
         f = self.fields
@@ -5918,6 +6280,18 @@ class PhysicsDriver:
             topo_kw = {"topo": (drag.ctopo, drag.ctopo2),
                        "u10_out": cp.empty_like(f["u10"]),
                        "v10_out": cp.empty_like(f["v10"])}
+        from woof.core import launch_observer as _lo, regional_speed as _rs
+        ysu_out_kw = {}
+        if (not WRF_EXACT
+                and _rs.ysu_reuse_enabled()
+                and _lo.OBSERVER is None
+                and not physics_retains_ysu_output(cfg)
+                and getattr(cfg, "shcu_physics", 0) != 3):
+            reused_out = {}
+            for name, shape, as_int in ysu_reused_output_plan(atmosphere["theta"].shape):
+                buf = self.state.scratch(shape, f"ysu_out_{name}")
+                reused_out[name] = buf.view(cp.int32) if as_int else buf
+            ysu_out_kw = {"out": reused_out}
         out = launch_ysu(
             atmosphere["u"], atmosphere["v"], atmosphere["theta"],
             atmosphere["qv"], atmosphere["qc"], atmosphere["qi"],
@@ -5946,7 +6320,8 @@ class PhysicsDriver:
             **({} if self.urban is None or self.urban.pbl_terms is None
                else {"bep": self.urban.pbl_terms,
                      "frc_urb2d": f["frc_urb2d"]}),
-            **topo_kw)
+            **topo_kw,
+            **ysu_out_kw)
         if topo_kw:
             f["u10"][...] = topo_kw["u10_out"]
             f["v10"][...] = topo_kw["v10_out"]
@@ -6047,6 +6422,13 @@ class PhysicsDriver:
         rates couple through calculate_phy_tend exactly as MYNN's do.
         """
         from woof.config import scalar_pblmix_species
+        from woof.core import arwen_plus
+        if species is None and arwen_plus.on("ARWEN_PLUS_MYNN") and scalar_pblmix_species(cfg):
+            # ARWEN_PLUS (experimental, opt-in): every species from one factored solve.
+            from woof.core.arwen_plus_mynn import scalar_pblmix_rates
+            return scalar_pblmix_rates(self.state, scalar_pblmix_species(cfg), atmosphere["dz"],
+                                       atmosphere["rho"], exch_h, float(self.bldt_seconds),
+                                       cfg.specified or cfg.nested)
         from woof.core.mynn_scalar_mix_gpu import scalar_pblmix_columns_cuda
 
         nz, ny, nx = exch_h.shape
@@ -6129,6 +6511,9 @@ class PhysicsDriver:
             qn_scalars = {name: getattr(self.state, name)
                           for name in ("nc", "ni", "nwfa", "nifa")
                           if hasattr(self.state, name)}
+        if getattr(cfg, "pbl3d_opt", 0):
+            from woof.core.pbl3d import before_pbl
+            before_pbl(self, atmosphere, cfg, itimestep)
         column_chunk = getattr(self.state, "_mynn_rank_column_chunk", None)
         if column_chunk is None and getattr(self.state, "_tile_buffer", False):
             column_chunk = resolve_mynn_tile_column_chunk(int(cfg.nz), walking=True)
@@ -6146,7 +6531,8 @@ class PhysicsDriver:
                 qc=atmosphere["qc"],
                 qke=f["qke_adv"] if cfg.bl_mynn_tkeadvect else f["qke"])
         out = mynn_pbl_step(
-            atmosphere, f, w=self.state.w, dx=cfg.dx,
+            atmosphere, f, w=self.state.w,
+            dx=physics_dx(cfg, self, f["pblh"].shape) if cfg.physics_cell_dx else cfg.dx,
             delt=self.bldt_seconds, itimestep=itimestep,
             mp_physics=cfg.mp_physics,
             qn_scalars=qn_scalars,
@@ -6189,6 +6575,18 @@ class PhysicsDriver:
             # run's options are unchanged.
             **({"mynn_boulac_down_sign": True}
                if (cfg.mynn_boulac_down_sign
+                   and cfg.bl_mynn_version in ("wrf_461", "gsd_41")) else {}),
+            # Correct-mode MY2 (woof/correct_mode.py), passed only when on
+            # and read: the gsd_41 transport kernels and the wrf_471/wrf_480
+            # mixing-ratio conversion.  wrf_461 closes its column as it is.
+            **({"mynn_column_mass": True}
+               if (cfg.mynn_column_mass
+                   and cfg.bl_mynn_version in ("gsd_41", "wrf_471", "wrf_480")) else {}),
+            # Correct-mode MY3 (woof/correct_mode.py), passed only when on
+            # and read: the wrf_461/gsd_41 tendency kernel (wrf_471 and
+            # wrf_480 are correct_mode.KEY_UNREAD).
+            **({"mynn_fill_heat_once": True}
+               if (cfg.mynn_fill_heat_once
                    and cfg.bl_mynn_version in ("wrf_461", "gsd_41")) else {}),
             # Passed only off their defaults, so a wrf_461 run hands the
             # driver exactly the options it was handed before the selector.
@@ -6353,7 +6751,7 @@ class PhysicsDriver:
         # surface layer's U10/V10 as WRF's intent(inout) u10/v10 does.
         # Passed ONLY when topo_wind is on, so every other call is arm A.
         drag = self.terrain_drag
-        if getattr(cfg, "shinhong_version", "wrf_461") == "wrf_480":
+        if getattr(cfg, "shinhong_version", "wrf_461") != "wrf_461":
             self._run_shinhong_480(atmosphere, cfg, e_sgs, drag)
             return
         topo_kw = {}
@@ -6422,7 +6820,7 @@ class PhysicsDriver:
 
     def _run_shinhong_480(self, atmosphere: Mapping[str, cp.ndarray],
                           cfg: RunConfig, e_sgs: cp.ndarray, drag) -> None:
-        """WRF 4.8.0 Shin-Hong (physics_mmm bl_shinhong.F90).
+        """WRF 4.8.0/4.8.1 Shin-Hong (physics_mmm bl_shinhong.F90).
 
         The seam is the 4.6.1 generation's (_run_shinhong) with WRF 4.8.0's
         call (module_pbl_driver.F:1328-1365): ``dx`` is dx2d (= dx), the
@@ -6430,8 +6828,19 @@ class PhysicsDriver:
         shinhong_scu_mixing), and the scheme's intent(inout) u10/v10 --
         the topo_wind blend, the identity when it is off -- and EXCH_M are
         written back.  The TKE chain always runs in 4.8.0.
+
+        The scheme takes its spacing per column (bl_shinhong.F90
+        ``dxmeter(its:ite)``).  WRF's driver fills every column with the one
+        ``dx``; on a hex mesh, whose cells differ in size, the column seam
+        carries each cell's own (``gf_dx_column``: len_disp /
+        meshDensity**0.25, MPAS's construction, the one Grell-Freitas and
+        New Tiedtke read), and the scheme reads that, so a coarse cell is
+        not mixed as if it were the finest.  Each column's words are WRF's
+        at its own spacing, in both physics modes.
         """
         f = self.fields
+        dx = (cfg.dx if self.gf_dx_column is None
+              else cp.ascontiguousarray(self.gf_dx_column, dtype=DTYPE))
         topo = None
         if drag is not None and drag.topo_wind:
             topo = (drag.ctopo, drag.ctopo2)
@@ -6447,10 +6856,11 @@ class PhysicsDriver:
             hfx=f["hfx"], qfx=f["qfx"], wspd=f["wspd"], br=f["br"],
             psim=f["fm"], psih=f["fh"], xland=f["xland"],
             u10=f["u10"], v10=f["v10"], corf=self.state.f,
-            dt=self.bldt_seconds, dx=cfg.dx,
+            dt=self.bldt_seconds, dx=dx,
             nonlocal_flux=cfg.shinhong_nonlocal_flux,
             scu_mixing=cfg.shinhong_scu_mixing,
             ke_dissipation=cfg.shinhong_ke_dissipation,
+            generation=cfg.shinhong_version,
             topo=topo)
         invalid = invalid_shinhong480_outputs(
             out, self.state.scratch(
@@ -6508,23 +6918,20 @@ class PhysicsDriver:
 
     def _run_satmedmf(self, atmosphere: Mapping[str, cp.ndarray], cfg: RunConfig) -> None:
         """Run the CCPP column with a generic scalar TKE carrier."""
-        from woof.core.satmedmf import bind_physics_columns,run_device,recover_physics_rates
+        from woof.core import launch_observer
+        from woof.core.satmedmf import column_scalar_names,run_physics_fused,run_physics_packed
         state=self.state; f=self.fields; shape=state.p.shape
-        inputs=bind_physics_columns(atmosphere,f,state,cfg,
-                                   shortwave=self.rthratensw,longwave=self.rthratenlw)
-        from woof.core.satmedmf import column_scalar_names
-        # WRF's dtbl: the model step at bldt=0, the held interval otherwise.
-        dtbl=float(cfg.dt) if cfg.bldt==0.0 else float(self.bldt_seconds)
-        out=run_device(inputs,dt=dtbl)
-        for name,value in out.items():
-            if not bool(cp.isfinite(value).all()):
-                raise FloatingPointError(f"CCPP TKE-EDMF returned non-finite {name}")
+        # DT is dtbl, the PBL cadence, as every other PBL here (bldt=0
+        # makes it cfg.dt, so that path is unchanged word for word).
+        dtbl=float(self.bldt_seconds)
         scalar_names=column_scalar_names(state)
-        rates=recover_physics_rates(inputs,out,shape,dtbl,scalar_names=scalar_names)
-        f["pblh"][...]=out["hpbl"].reshape(shape[1:]).astype(DTYPE)
-        f["kpbl"][...]=out["kpbl"].reshape(shape[1:])
-        f["exch_h"][...]=out["dkt"].T.reshape(shape).astype(DTYPE)
-        f["exch_m"][...]=out["dku"].T.reshape(shape).astype(DTYPE)
+        # One fused launch a chunk; with a launch observer attached, the
+        # packed route (the same words) so the observer sees the packed
+        # column launch it captures (woof.core.satmedmf.run_physics_packed).
+        run=run_physics_packed if launch_observer.OBSERVER is not None else run_physics_fused
+        rates=run(atmosphere,f,state,cfg,
+                  shortwave=self.rthratensw,longwave=self.rthratenlw,
+                  dt=dtbl,scalar_names=scalar_names)
         self.pbl_tendencies=self._couple_pbl_slot(cfg,rates,atmosphere=atmosphere)
         chm=state.c1h[:,None,None]*state.total_mu()[None]+state.c2h[:,None,None]
         rain=chm*rates["dqr"];energy=chm*rates["dtke_edmf"]
@@ -7775,6 +8182,10 @@ class PhysicsDriver:
         # guard for direct users and restored synthetic states.
         if cfg.cu_physics and self._cu_expiry_pending:
             self.finish_step()
+        # GFS v17 order (woof.core.gfs_physics_order): this step's PBL+drag rates and deep
+        # momentum, held by reference for this call only.
+        self._gfs_pbl_rates = None
+        self._gfs_deep_momentum = None
         reset_hold = getattr(
             getattr(self, "cumulus_callable", None), "reset_pbl_height_hold", None)
         if reset_hold is not None:
@@ -7946,10 +8357,24 @@ class PhysicsDriver:
             external_ocean.receive(self.fields)
         # WRF fixed-dt surface/PBL cadence: the mandatory ITIMESTEP=1 call
         # is followed by calls where MOD(ITIMESTEP, STEPBL) == 0.
-        if (self.surface_enabled
-                and _surface_pbl_step_due(
-                    itimestep, self.stepbl, cfg.bldt,
-                    getattr(self, "surface_pbl_due_override", None))):
+        from woof.core.multirate import (
+            pbl_after_eval as _mr_pbl_after_eval,
+            pbl_apply_extrap as _mr_pbl_apply_extrap,
+            pbl_restore_curr as _mr_pbl_restore_curr,
+            pbl_step_decision as _mr_pbl_decision,
+            pbl_steps as _mr_pbl_steps,
+        )
+        _mr_pbl_active = _mr_pbl_steps() > 1
+        if _mr_pbl_active and self.surface_enabled:
+            _mr_pbl_due, _mr_dtbl = _mr_pbl_decision(self, float(cfg.dt), now, cfg=cfg)
+            if _mr_pbl_due:
+                self.bldt_seconds = _mr_dtbl
+                _mr_pbl_restore_curr(self)
+        else:
+            _mr_pbl_due = _surface_pbl_step_due(
+                itimestep, self.stepbl, cfg.bldt,
+                getattr(self, "surface_pbl_due_override", None))
+        if self.surface_enabled and _mr_pbl_due:
             if atmosphere is None:
                 atmosphere = _prepare_atmosphere(state)
             # WRF surface_driver refreshes PSFC from P8W(kts) before its
@@ -8103,6 +8528,14 @@ class PhysicsDriver:
                 from woof.ocean.seaice import capture_precipitation, step as seaice_step
                 capture_precipitation(self, atmosphere)
                 getattr(self, land_method)(atmosphere, cfg, itimestep)
+                if getattr(cfg, "blowing_snow", "off") != "off":
+                    # Opt-in blowing-snow sublimation (Dery-Yau, not WRF):
+                    # off the top snow layer, into qfx/hfx/lh before the
+                    # PBL reads them (woof.core.blowing_snow).
+                    from woof.core.blowing_snow import step as blowing_snow_step
+                    blowing_snow_step(
+                        self.fields, dt=float(self.bldt_seconds),
+                        xice_threshold=float(self.noahmp_params.xice_threshold))
                 seaice_step(self, atmosphere, cfg)
                 if self.tc_surface is not None:
                     self.tc_surface.spray(atmosphere, self.fields)
@@ -8135,6 +8568,11 @@ class PhysicsDriver:
                 wrf_hydro = getattr(self, "wrf_hydro", None)
                 if wrf_hydro is not None:
                     wrf_hydro.exchange(self.fields)
+                # Opt-in flood and river routing on hex (woof.hex.flood_hex,
+                # --flood-routing): reads the LSM's runoff, writes nothing back.
+                flood_routing = getattr(self, "flood_routing", None)
+                if flood_routing is not None:
+                    flood_routing.exchange(self.fields)
                 self.call_counts["noah"] += 1
                 if topo_save is not None:
                     self.topo_shortwave.after_land(topo_save)
@@ -8185,7 +8623,14 @@ class PhysicsDriver:
                 if self.sase_active:
                     self.call_counts["sase"] += 1
             else:
-                self.pbl_tendencies = PhysicsTendencies.zeros(state)
+                self.pbl_tendencies = PhysicsTendencies.zeros(
+                    state, shared_zero_components=inactive_les_tendency_components(cfg))
+
+        if _mr_pbl_active and self.surface_enabled:
+            if _mr_pbl_due:
+                _mr_pbl_after_eval(self, now)
+            else:
+                _mr_pbl_apply_extrap(self, now)
 
         # The lowest level as phy_prep left it, which is what WRF's cpl_snd
         # reads at the end of the step (woof.ocean.external).
@@ -8246,6 +8691,18 @@ class PhysicsDriver:
         else:
             self.stepcu = _physics_interval_steps(self.cudt_minutes, cfg.dt)
             cumulus_due = bool(cu_override)
+        # GFS v17 order: deep convection reads the step start advanced by the summed
+        # radiation + PBL + drag rates (woof.core.gfs_physics_order); WRF order reads the
+        # step start itself.
+        gfs_order = getattr(cfg, "physics_order", "wrf") == "gfs_v17"
+        deep_atmosphere = None
+        if gfs_order and (cfg.cu_physics or getattr(cfg, "shcu_physics", 0)):
+            from woof.core import gfs_physics_order
+            if atmosphere is None:
+                atmosphere = _prepare_atmosphere(state)
+            deep_atmosphere = gfs_physics_order.after_pbl_and_drag(
+                atmosphere, float(cfg.dt), pbl_rates=self._gfs_pbl_rates,
+                radiation_theta=self.radiation_theta_forcing())
         if cfg.cu_physics and cumulus_due:
             if atmosphere is None:
                 atmosphere = _prepare_atmosphere(state)
@@ -8262,7 +8719,8 @@ class PhysicsDriver:
             if history_hook is not None:
                 history_hook(state=state, cfg=cfg)
                 self.call_counts["cumulus_history"] += 1
-            self._run_cumulus(atmosphere, state, cfg)
+            self._run_cumulus(atmosphere if deep_atmosphere is None else deep_atmosphere,
+                              state, cfg)
             self.call_counts["cumulus"] += 1
 
         from woof.core.cam5_coupling import selected as cam_selected
@@ -8271,11 +8729,20 @@ class PhysicsDriver:
                 atmosphere = _prepare_atmosphere(state)
             from woof.core.cam5_runtime import before_compose
             before_compose(self, atmosphere, state, cfg)
-        if getattr(cfg, "shcu_physics", 0) in (1, 3, 4, 5):
+        if getattr(cfg, "shcu_physics", 0) in (1, 3, 4, 5, 6):
             if atmosphere is None:
                 atmosphere = _prepare_atmosphere(state)
             from woof.core.shallow_runtime import before_compose as shallow_before_compose
-            shallow_before_compose(self, atmosphere, state, cfg)
+            shallow_atmosphere = atmosphere
+            if deep_atmosphere is not None:
+                # GFS v17 order: shallow convection reads deep convection's input advanced
+                # by deep convection's rates.
+                from woof.core import gfs_physics_order
+                shallow_atmosphere = gfs_physics_order.after_deep(
+                    deep_atmosphere, float(cfg.dt),
+                    cu_rates=self.cu_rates if cfg.cu_physics else None,
+                    momentum=self._gfs_deep_momentum)
+            shallow_before_compose(self, shallow_atmosphere, state, cfg)
         self.couple_cumulus_history(state, cfg)
         if getattr(self, "_wrf_rthraten", None) is not None:
             self.radiation_tendencies = couple_column_tendencies(
@@ -8727,6 +9194,21 @@ def _pbl_momentum_targets(rates, option: str):
     return targets
 
 
+def _refuse_photochemistry_off_the_column_seam(state, cfg) -> None:
+    """oz_phys_2015 / h2o_phys run on the column seam only (woof.core.mpas_column_suite).
+
+    THE BREAKAGE: the ARW step has no photochemistry call, so an ARW run with oz_phys_2015 would
+    advect o3mr with no chemistry and h2o_phys would do nothing, both under a configuration that
+    says they ran.
+    """
+    if ((getattr(cfg, "oz_phys_2015", False) or getattr(cfg, "h2o_phys", False))
+            and not getattr(state, "column_seam_photochemistry", False)):
+        raise ValueError(
+            "oz_phys_2015 / h2o_phys (GFS v17 photochemistry) run on the column seam "
+            "(woof.core.mpas_column_suite, the hex WOOF-ArWen route) only; the ARW step has no "
+            "photochemistry call")
+
+
 def initialize_physics(
         state: DomainState, cfg: RunConfig, *, landmask=1.0, tsk=300.0,
         soil_temperature=285.0, soil_moisture=0.30, liquid_moisture=None,
@@ -8751,7 +9233,8 @@ def initialize_physics(
         irr_ph_field=None, seaice_inputs=None, noahmp_crop_inputs=None,
         noahmp_groundwater_inputs=None, topo_slope=None,
         topo_slope_azimuth=None, topo_shadow_cells=None,
-        topo_shadow_geometry=None) -> PhysicsDriver:
+        topo_shadow_geometry=None, lake_input_skin=None,
+        lake_state_carried=False) -> PhysicsDriver:
     """Allocate and attach persistent physics state and scheme callables.
 
     An mp-only configuration also receives a driver: microphysics itself is
@@ -8767,6 +9250,12 @@ def initialize_physics(
     is a host column loop that cost HRRR's 1.9 million columns about a
     minute of idle cards per rank, rank after rank, at every launch.  A
     domain that will be integrated from these inputs keeps the default.
+
+    ``lake_input_skin`` is the forcing's skin temperature before the soil
+    ingest put the SST on open water: the ice skin of a lake cell only the
+    lake analysis freezes.  ``lake_state_carried=True`` says the land state is
+    a running one (a moved nest, a downscaled child, a digital-filter pass),
+    so lake ice it already runs keeps its own skin and column.
 
     Inputs accept scalars or arrays broadcastable to ``(ny,nx)``; soil
     inputs accept scalars, four-element profiles, or ``(4,ny,nx)`` arrays.
@@ -8819,6 +9308,7 @@ def initialize_physics(
     neighbour table and centre positions for topo_shading = 1's shadow
     search (woof.hex.topo_shading); they go with the slope statics.
     """
+    _refuse_photochemistry_off_the_column_seam(state, cfg)
     dfi_inputs = None
     if getattr(state, '_dfi_remember_physics', bool(cfg.dfi_opt)):
         # Only an active startup owner retains these setup inputs. Never
@@ -9111,15 +9601,26 @@ def initialize_physics(
         "snowh": _as_2d(snow_depth, shape, "snow_depth"),
     }
     from woof.ingest.lake_state import initialize_surface
-    lake_initial_state, lake_init_receipt = initialize_surface(
+    lake_initial_state, lake_init_receipt, lake_ice = initialize_surface(
         f, cfg, valid_time=radiation_start_time,
         latitude=radiation_latitude, longitude=radiation_longitude,
-        cold_start=lsm_cold_start)
+        cold_start=lsm_cold_start, input_skin=lake_input_skin,
+        native_surface=xland is not None, carried=lake_state_carried)
+    if lake_ice is not None:
+        # The land, water and ice categories above came from the input's ice.
+        # Everything below reads them again after the analysis's: the soil
+        # column, the roughness, the surface optics and every scheme's start.
+        landuse, landusef, soilctop = lake_ice.reclassify(
+            f, landuse, landuse_dataset=landuse_dataset, landusef=landusef,
+            soilctop=soilctop)
+        land = f["landmask"] >= DTYPE(0.5)
+        resolved_xland = f["xland"]
     if getattr(cfg, "sst_skin", 0):
-        # f["sst"] is already its own copy (above), independent of TSK,
-        # which the skin write-back mutates; it is not rebuilt here, since
-        # a rebuild from the caller's arrays would discard the lake water
-        # temperature initialize_surface just bound.
+        # f["sst"] is already its own copy (built above), independent of TSK,
+        # which the skin write-back mutates.  It is not rebuilt here: a
+        # rebuild from the caller's arrays threw away the lake water
+        # temperature initialize_surface had just bound, so a bound lake
+        # started from the forcing's skin temperature again.
         # WRF tools/gen_allocs.c initializes allocated REAL state to zero.
         # SSTSK has no later cold-start initializer before its first call.
         f["sstsk"] = cp.zeros(shape, dtype=DTYPE)
@@ -9186,7 +9687,10 @@ def initialize_physics(
     from woof.core.physics_inventory import radtran_fields
     for name, full in radtran_fields(cfg, *shape).items():
         f[name] = cp.zeros(full, dtype=DTYPE)
-    if "swupt" in radiation_boundary_flux_names(cfg) and "coszen" not in f:
+    # Dudhia supplies its solar angle independently of the boundary fluxes.
+    # Keep the value from the last radiation call between updates.
+    if "coszen" not in f and (
+            ra_sw_physics == 1 or "swupt" in radiation_boundary_flux_names(cfg)):
         f["coszen"] = cp.zeros(shape,dtype=DTYPE)
     if 3 in radiation_scheme_ids(cfg):
         from woof.core.cam3_memory import CAM_FIELDS_2D, CAM_FIELDS_3D
@@ -9200,6 +9704,8 @@ def initialize_physics(
     f["sh2o"] = _as_soil(soil_moisture if liquid_moisture is None
                           else liquid_moisture, shape, "liquid_moisture",
                           layers=n_soil)
+    if lake_ice is not None:
+        lake_ice.start_columns(f, cfg)
     f["smcrel"] = cp.zeros((n_soil, *shape), dtype=DTYPE)
     if cfg.spp_lsm:
         f["field_sf"] = cp.zeros((n_soil, *shape), dtype=DTYPE)
@@ -9229,6 +9735,8 @@ def initialize_physics(
         # 273.15 K clamp in TSK), whatever array type the caller passed.
         f["tsk_save"] = cp.ascontiguousarray(f["tsk"].copy())
         f["tsk_sea"] = (f["tsk"] if sst is None else f["sst"]).copy()
+        if lake_ice is not None:
+            f["tsk_sea"] = cp.where(lake_ice.ice, f["sst"], f["tsk_sea"])
         for name in ("znt", "ust", "mol", "zol", "flhc", "flqc", "cpm",
                      "cqs2", "chs2", "chs", "qsfc", "qgh", "hfx", "qfx",
                      "lh"):
@@ -9552,6 +10060,10 @@ def initialize_physics(
                 f[name] = cp.zeros(shape, dtype=DTYPE)
         for name in RUC_STATE_3D:
             f[name] = cp.zeros((n_soil, *shape), dtype=DTYPE)
+        if cfg.ruc_snow_closure:
+            # What binary32 SNOW cannot hold of the snow closure's SWE
+            # (experimental).  Two binary32 words hold 48 bits of the mass.
+            f["ruc_swe_lo"] = cp.zeros(shape, dtype=DTYPE)
     if int(cfg.sf_surface_physics) == 4:
         from woof.core.noahmp_runtime import state_fields_2d,diagnostic_fields_2d,state_int_fields_2d
         from woof.core.noahmp_runoff_split import carrier_of as _runoff_carrier_of
@@ -9746,6 +10258,14 @@ def initialize_physics(
         if getattr(cfg, "noahmp_melt_reset_esat", False):
             # Correct-mode SN1 (woof/correct_mode.py).
             selected_options["melt_reset_esat"] = True
+        from woof.quirk_corrections import run_reads as _run_reads
+        from woof.correct_mode import FINDING_BY_KEY as _finding_by_key
+        _dvic = tuple(_finding_by_key[key] for key in ("noahmp_dvic_defined_start", "noahmp_dvic_capacity_base_floor")
+                      if _run_reads(cfg, key))
+        if _dvic:
+            # Correct-mode FQ28/FQ29 (woof/correct_mode.py): DYNAMIC_VIC's
+            # defined YD start and floored RR2 base, read under opt_run = 8.
+            selected_options["dvic_corrections"] = _dvic
         if getattr(cfg, "noahmp_wetland", 0):
             selected_options["wetland"] = int(cfg.noahmp_wetland)
         noahmp_params = (NoahmpRuntimeParameters(dataset_identifier=landuse_dataset,
@@ -10030,6 +10550,19 @@ def initialize_physics(
         # module_physics_init.F runs it.  Without it SH2O is whatever the
         # caller supplied for SMOIS and SMFR3D is zero everywhere, which
         # asserts a frozen-soil content of exactly none on a frozen column.
+        if cfg.ruc_snow_closure:
+            # Snow energy closure (experimental): one consistent pack at the
+            # start.  A source cell with SWE but no depth takes depth at
+            # 200 kg m-3; depth or cover with no SWE is cleared.  No mass is
+            # added or removed.
+            ruc_land = (f["xland"] < 1.5) & (f["xice"] < 0.5)
+            missing_depth = ruc_land & (f["snow"] > 0) & (f["snowh"] <= 0)
+            f["snowh"] = cp.where(missing_depth, f["snow"] * DTYPE(0.005),
+                                  f["snowh"])
+            ghost_snow = ruc_land & (f["snow"] <= 0) & (
+                (f["snowh"] > 0) | (f["snowc"] > 0))
+            f["snowh"] = cp.where(ghost_snow, DTYPE(0.0), f["snowh"])
+            f["snowc"] = cp.where(ghost_snow, DTYPE(0.0), f["snowc"])
         ruc_cold_start(f, params=ruc_params)
     if int(cfg.sf_surface_physics) == 4 and lsm_cold_start:
         # NOAHMP_INIT/SNOW_INIT run once, before the first step, exactly
@@ -10106,6 +10639,11 @@ def initialize_physics(
             # (module_surface_driver.F:1365-1368); 0.5 for every LSM but
             # RUC, whose parameters resolved it from fractional_seaice.
             xice_threshold=lake_xice_threshold)
+        if lake_initial_state is not None:
+            # The lake columns hold the analysis's ice.  A fraction at or below
+            # lakeini's threshold stayed in XICE, so SEAICE showed ice on cells
+            # the sea-ice branch never runs.
+            f["xice"] = cp.where(f["lakemask"] == 1, DTYPE(0), f["xice"])
     if int(getattr(cfg, "sf_urban_physics", 0)) > 0:
         # urban_param_init + urban_var_init, after the LSM's own init and
         # on its initialized TSK/TSLB/TMN/SMOIS, exactly where
@@ -10178,6 +10716,11 @@ def initialize_physics(
         # SWNORM is a core history row even with slope_rad=0. Its initialized
         # value persists because no slope producer runs in this branch.
         f["swnorm"] = cp.zeros(shape, dtype=DTYPE)
+    if getattr(cfg, "cloud_shadow_3d", 0):
+        from woof.core.cloud_shadow3d import attach as attach_cloud_shadow3d
+        attach_cloud_shadow3d(
+            driver, cfg, shape=shape, latitude=radiation_latitude,
+            longitude=radiation_longitude, start_time=radiation_start_time)
     if int(getattr(cfg, "grav_settling", 0) or 0):
         from woof.core.fog_settling import build_fog_settling
         driver.fog_settling = build_fog_settling(cfg, landuse_dataset)
@@ -10398,7 +10941,8 @@ def initialize_physics(
                              start_time=radiation_start_time if radiation_start_time is not None else noahmp_start_time,
                              inputs=lightning_inputs)
     from woof.ocean.seaice import initialize as initialize_seaice
-    initialize_seaice(driver.fields, cfg)
+    initialize_seaice(driver.fields, cfg, latitude=(
+        radiation_latitude if radiation_latitude is not None else noahmp_latitude))
     # The run log states the ocean every run, chosen or not (door item 6:
     # the omitted selection used to become PWP at 48 h, unannounced).  On
     # stderr, beside the lake-state line: a tool that builds drivers and

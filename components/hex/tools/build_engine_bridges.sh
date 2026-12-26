@@ -118,6 +118,11 @@ cd /build/tools/rustwx
 GPUWM_BRIDGE_SOURCE_REV=${rev} LIBRARY_PATH=/opt/netcdf4-static/lib \\
   cargo build -j "\$CARGO_BUILD_JOBS" --release --locked --offline -p rw-mpas --features system-netcdf $(printf -- "--bin %s " $BRIDGES)
 for b in ${BRIDGES}; do cp /out/cargo-target/release/\$b /out/\$b; done
+# The static builder on every core (hex 0.7.8): tools/build_static_bridge.sh patches a copy of the source with
+# engine-patches/rw-mpas-static-allcores.patch, runs its gates and replaces the plain build's rw_mpas_static. Every
+# static it writes is the same bytes; a zoom globe's static took 28.8 s on 24 cores and 50.9-54.3 s on a 16-core box.
+(cd / && GPUWM_BRIDGE_SOURCE_REV=${rev} bash /hex/tree/tools/build_static_bridge.sh /build /out/static-build)
+cp /out/static-build/rw_mpas_static /out/rw_mpas_static
 GPUWM_BRIDGE_SOURCE_REV=${rev} \\
   cargo build -j "\$CARGO_BUILD_JOBS" --release --locked --offline -p rw-obs $(printf -- "--bin %s " $OBS_BRIDGES)
 for b in ${OBS_BRIDGES}; do cp /out/cargo-target/release/\$b /out/\$b; done
@@ -127,27 +132,45 @@ cp /out/sfc-build/rw_sfc_series /out/rw_sfc_series
 (cd / && GPUWM_BRIDGE_SOURCE_REV=${rev} LIBRARY_PATH=/opt/netcdf4-static/lib \
   bash /hex/tree/tools/build_chemistry_converter.sh /build /out/converter-build)
 cp /out/converter-build/rw_mpas_convert /out/rw_mpas_convert
+# The store's start-up planner, beside the converter where woof.hex.store_record looks (built by the converter recipe
+# when the engine carries it; an older engine has none, and hex then plans in Python, said in the store's index).
+KEEPPLAN=
+if [ -f /out/converter-build/rw_mpas_keepplan ]; then cp /out/converter-build/rw_mpas_keepplan /out/rw_mpas_keepplan; KEEPPLAN=rw_mpas_keepplan; fi
+# The native model levels, beside the converter (built by the converter recipe when the engine carries it).
+if [ -f /out/converter-build/rw_mpas_levels ]; then cp /out/converter-build/rw_mpas_levels /out/rw_mpas_levels; KEEPPLAN="\${KEEPPLAN} rw_mpas_levels"; fi
 # From /, not the engine workspace: the recipe builds the rw_s2s reducer in this tree's own workspace with its own
 # Cargo.lock, and cargo reads the engine's vendored-registry config from the working directory, so the reducer
 # stopped "failed to select a version for the requirement chrono = =0.4.44" against woof 2.9.10's vendor
 # (engine-bridges-v0.4.10 build). The renderer's own cargo call runs inside its engine copy either way. The
 # reducer links netCDF ("unable to find library -lnetcdf" without it), so the step gets the static archive, as
 # engine-bridges.json source_prebuilts.recipe records.
-(cd / && LIBRARY_PATH=/opt/netcdf4-static/lib bash /hex/tree/tools/build_s2s_diagnostics.sh /build /out/s2s-renderer-build)
-cp /out/s2s-renderer-build/rw_wrfbatch /out/rw_wrfbatch
-cp /out/s2s-renderer-build/rw_ensbatch /out/rw_ensbatch
-cp /out/s2s-renderer-build/rw_s2s /out/rw_s2s
+# OUT_DIR /out/renderer, the path the pinned renderer family was built at. THE BREAKAGE THIS PREVENTS (hex 0.7.12
+# renderer re-pin, 18 Dec 2026): the programs carry their vendored sources' paths, so the family built at the old
+# OUT_DIR (s2s-renderer-build) reproduced none of its pins; at /out/renderer all but rw_wrfbatch reproduce byte for byte.
+(cd / && LIBRARY_PATH=/opt/netcdf4-static/lib bash /hex/tree/tools/build_s2s_diagnostics.sh /build /out/renderer)
+cp /out/renderer/rw_wrfbatch /out/rw_wrfbatch
+cp /out/renderer/rw_ensbatch /out/rw_ensbatch
+cp /out/renderer/rw_s2s /out/rw_s2s
+# The sounding and meteogram renderer and the site's click-sounding window, from the same patched source
+# (render-anywhere item 51): no release build carried them, so the wheel rendered its soundings with the engine
+# wheel's older rw_hex_points and the site's rw_soundings was rebuilt by hand.
+cp /out/renderer/rw_hex_points /out/rw_hex_points
+cp /out/renderer/rw_soundings /out/rw_soundings
+cp /out/renderer/rw_wxtiles /out/rw_wxtiles
+# The column companion and the hex path walker, from the renderer's patched source (build_s2s_diagnostics.sh).
+cp /out/renderer/rw_mpas_columns /out/rw_mpas_columns
+cp /out/renderer/rw_hexpath /out/rw_hexpath
 RUSTFLAGS="-L native=/opt/netcdf4-static/lib" LIBRARY_PATH=/opt/netcdf4-static/lib \\
   bash /hex/tree/tools/build_surface_reader.sh /out/surface-reader-build --features static-netcdf
 cp /out/surface-reader-build/target/release/librw_surface.so /out/librw_surface.so
-for b in ${BRIDGES} ${OBS_BRIDGES} rw_sfc_series librw_surface.so rw_wrfbatch rw_ensbatch rw_mpas_convert; do
+for b in ${BRIDGES} ${OBS_BRIDGES} rw_sfc_series librw_surface.so rw_wrfbatch rw_ensbatch rw_hex_points rw_soundings rw_wxtiles rw_mpas_columns rw_hexpath rw_mpas_convert \${KEEPPLAN}; do
   ldd /out/\$b
   ! ldd /out/\$b | grep -E "not found|libnetcdf|libhdf5|libz\\." || { echo "\$b is not self-contained"; exit 1; }
 done
 /out/rw_mpas_geometry --abi > /out/rw_mpas_geometry.abi
 grep -q "hex-vertical-v1" /out/rw_mpas_geometry || { echo "rw_mpas_geometry lacks hex-vertical-v1"; exit 1; }
 rustc --version > /out/rustc.txt
-cd /out && sha256sum ${BRIDGES} ${OBS_BRIDGES} rw_sfc_series librw_surface.so rw_wrfbatch rw_ensbatch rw_mpas_convert > SHA256SUMS
+cd /out && sha256sum ${BRIDGES} ${OBS_BRIDGES} rw_sfc_series librw_surface.so rw_wrfbatch rw_ensbatch rw_hex_points rw_soundings rw_wxtiles rw_mpas_columns rw_hexpath rw_mpas_convert \${KEEPPLAN} > SHA256SUMS
 EOF
 chmod +x "$out/job.sh"
 "$engine_cli" run --rm -v "$tree/..:/hex:ro,Z" -v "$woof:/gpuwm:ro,Z" -v "$out:/out:Z" "$image" /out/job.sh 2>&1 | tee "$out/build.log"
@@ -182,6 +205,8 @@ record["bridges"]["rw_mpas_static"].update(
     builder_source="tools/rustwx/crates/rw-mpas/src/static_builder.rs",
     builder_source_sha256=sha(woof / "tools/rustwx/crates/rw-mpas/src/static_builder.rs"),
     holds="a generated grid's static stores the binary64 coordinates it declares (Mesh::read_as)")
+# hex 0.7.8: the static builder is the patched build (tools/build_static_bridge.sh's own receipt).
+record["bridges"]["rw_mpas_static"]["static_build"] = json.loads((out / "static-build/provenance.json").read_text())
 # The case-9 port lives in the library (lbc/, init/metfile.rs), not in its bin file.
 lib = woof / "tools/rustwx/crates/rw-mpas/src"
 record["bridges"]["rw_mpas_lbc"].update(

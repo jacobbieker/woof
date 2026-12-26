@@ -16,10 +16,12 @@ import subprocess
 HERE = Path(__file__).resolve().parent
 #: The licence-checked native pins, by WRF release.  ``source.json`` is the
 #: v4.7.1 module the shipping transcription came from; v4.8.0 moves one
-#: statement (``source-v4.8.0.json``).
+#: statement (``source-v4.8.0.json``); v4.8.1 calls the gamma intrinsics and
+#: adds the effective-radius and reflectivity outputs (``source-v4.8.1.json``).
 MANIFESTS = {
     "4.7.1": json.loads((HERE / "source.json").read_text()),
     "4.8.0": json.loads((HERE / "source-v4.8.0.json").read_text()),
+    "4.8.1": json.loads((HERE / "source-v4.8.1.json").read_text()),
 }
 MANIFEST = MANIFESTS["4.7.1"]
 FLAGS = (

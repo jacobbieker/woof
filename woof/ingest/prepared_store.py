@@ -759,6 +759,32 @@ def _store_boundaries(reader, metadata, boundary_source=None):
     return boundary_source
 
 
+def _domain_lake_receipt(receipts):
+    """Describe all rows loaded into the store, including an empty last slab."""
+    from woof.ingest.lake_state import publish_receipt
+
+    active = [r for r in receipts if r.get("status") != "no_lake_cells"]
+    if not active:
+        return receipts[0]
+    if len(active) == 1:
+        return active[0]
+    if all(r.get("status") == "outside_source_coverage" for r in active):
+        # The loader partitions the domain without overlap. Outside source
+        # coverage the per-source counts are all zero, even for the union.
+        row = dict(active[0], target_cells=sum(r["target_cells"] for r in active))
+        row.pop("receipt_path", None)
+        return publish_receipt(row)
+    if all("target_cells" not in r and r == active[0] for r in active):
+        return active[0]
+    # Analysis days, source choices and fallback reasons can differ by
+    # slab. Preserve those records instead of assigning one to every lake.
+    result = {"schema": "gpuwm.lake-init.v1", "status": "by_slab",
+              "requested": active[0].get("requested"), "slabs": receipts}
+    if all("target_cells" in r for r in active):
+        result["target_cells"] = sum(r["target_cells"] for r in active)
+    return result
+
+
 def _store_from_prepared_cache_once(path, *, expected_identity, cfg, static,
                               landuse_attrs, grid, valid_time,
                               rows_per_slab: int | None = None,
@@ -766,6 +792,7 @@ def _store_from_prepared_cache_once(path, *, expected_identity, cfg, static,
                               verify_payload: bool = True,
                               center_lat=None, constant_glw_wm2=None,
                               inventory_fn=None, physics_initializer=None,
+                              state_initializer=None,
                               reader=None, boundary_source=None,
                               cache_payload=None,
                               retain_template_rows: int | None = None,
@@ -782,6 +809,14 @@ def _store_from_prepared_cache_once(path, *, expected_identity, cfg, static,
     physics contract on each row window. It receives the same inputs as
     ``initialize_prepared_physics`` plus ``row_start`` and ``domain_rows``
     for windowing caller-owned setup fields. The default is unchanged.
+
+    ``state_initializer`` optionally builds each slab's atmosphere in place
+    of the cache's own rows: a nest born mid-run from its live parent
+    (``woof run --met-em`` with ``fine_input_stream = 2``) takes only its
+    ground and its land surface from the cache.  It receives the slab's
+    ``cfg``, the shared ``coord``, the slab's windowed ``base`` and
+    ``static``, and ``row_start``, and returns a slab-height state on that
+    ground.  The default reads the cache, unchanged.
 
     ``reader`` may be the checked start-state reader of a chained head.
     Its ``boundary_source`` is retained lazily on the host, so each tile
@@ -911,6 +946,7 @@ def _store_from_prepared_cache_once(path, *, expected_identity, cfg, static,
     allocated = False
     manifest = None
     template = None
+    lake_receipts = []
 
     for index, (j0, rows) in enumerate(slabs):
         t0 = time.perf_counter()
@@ -931,10 +967,13 @@ def _store_from_prepared_cache_once(path, *, expected_identity, cfg, static,
         # the physics must agree about which rows the base describes.
         base_slab = _slab_base(base, j0, rows, ny)
 
-        state = _slab_state(
-            cfg_slab, coord, base_slab, static_slab,
-            lambda name: _row_window(cached[f"state/{name}"], j0, rows, ny),
-            state_names)
+        if state_initializer is None:
+            state = _slab_state(
+                cfg_slab, coord, base_slab, static_slab,
+                lambda name: _row_window(cached[f"state/{name}"], j0, rows, ny),
+                state_names)
+        else:
+            state = state_initializer(cfg_slab, coord, base_slab, static_slab, row_start=j0)
         result = CachedInitialResult(
             state=state, coord=coord, base=base_slab,
             surface_pressure=_row_window(
@@ -957,6 +996,9 @@ def _store_from_prepared_cache_once(path, *, expected_identity, cfg, static,
             physics_initializer(
                 *physics_args, **physics_kwargs,
                 row_start=j0, domain_rows=ny)
+        lake = getattr(getattr(state, "physics", None), "lake_initialization_receipt", None)
+        if lake is not None:
+            lake_receipts.append(lake)
         _complete_slab_topo_wind(state, cfg, static, base, j0, rows, ny)
         # Do not retain result/state through this call tuple into the next slab.
         del physics_args
@@ -1055,6 +1097,8 @@ def _store_from_prepared_cache_once(path, *, expected_identity, cfg, static,
         log(f"    slab {index + 1}/{len(slabs)} rows {j0}..{j0 + rows} "
             f"in {time.perf_counter() - t0:.1f}s")
 
+    if lake_receipts:
+        template.physics.lake_initialization_receipt = _domain_lake_receipt(lake_receipts)
     cached.close()
     if seams:
         # Not a warning.  A carrier whose shared face disagrees between the
@@ -1106,6 +1150,34 @@ class _SlabIceDisagreement(PreparedStoreError):
     """Row slabs disagree on whether the sea ice model is on (see the loop)."""
 
 
+def _domain_ocean_ice_likely(path, kwargs) -> bool:
+    """Whether the cache's sea ice lies on any non-lake column of the domain.
+
+    Read before slab 0 from the cache's ``met/XICE`` and the land use's lake
+    category (``LU_INDEX == ISLAKE``).  It only chooses which build runs
+    first; :func:`store_from_prepared_cache` checks it against the slabs'
+    own answer, so a wrong guess costs a second build and changes no word.
+    Any read it cannot make answers False: the plain path then decides.
+    """
+    try:
+        import numpy as np
+        reader = kwargs.get("reader")
+        if reader is None:
+            from woof.ingest.prepared_cache import PreparedCacheReader
+            reader = PreparedCacheReader(path, expected_identity=kwargs["expected_identity"])
+        cfg = kwargs.get("cfg")
+        if cfg is None or not getattr(cfg, "seaice_prognostic", False)                 or not getattr(cfg, "sf_surface_physics", 0):
+            return False
+        xice = np.asarray(reader.read_array("met/XICE"))
+        ice = xice > 0
+        static, attrs = kwargs.get("static"), kwargs.get("landuse_attrs")
+        if static is not None and attrs is not None and "ISLAKE" in attrs:
+            ice &= np.asarray(static["LU_INDEX"]) != int(attrs["ISLAKE"])
+        return bool(ice.any())
+    except Exception:  # the plain path below is always correct
+        return False
+
+
 def store_from_prepared_cache(path, *args, **kwargs):
     """:func:`_store_from_prepared_cache_once`, with sea ice decided for the DOMAIN.
 
@@ -1114,8 +1186,25 @@ def store_from_prepared_cache(path, *args, **kwargs):
     on in every slab exactly as it is on every column of a whole-domain build
     (column-local kernels; ice-free columns keep the cold seed).
     """
-    from woof.ocean.seaice import DOMAIN_OCEAN_ICE
+    from woof.ocean.seaice import DOMAIN_OCEAN_ICE, OCEAN_ICE_SEEN
 
+    if not DOMAIN_OCEAN_ICE.get() and _domain_ocean_ice_likely(path, kwargs):
+        # The pre-scan says the domain holds ocean ice, so a slab-by-slab build
+        # would find slabs that disagree and start again with the domain's
+        # answer: take that answer now and build once.  If no slab then finds
+        # ocean ice in its own columns the pre-scan was wrong, and the build
+        # is repeated without it, which is the store the plain path makes.
+        seen: list = []
+        token = DOMAIN_OCEAN_ICE.set(True)
+        seen_token = OCEAN_ICE_SEEN.set(seen)
+        try:
+            store = _store_from_prepared_cache_once(path, *args, **kwargs)
+        finally:
+            OCEAN_ICE_SEEN.reset(seen_token)
+            DOMAIN_OCEAN_ICE.reset(token)
+        if seen:
+            return store
+        del store
     try:
         return _store_from_prepared_cache_once(path, *args, **kwargs)
     except _SlabIceDisagreement:

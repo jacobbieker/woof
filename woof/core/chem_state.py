@@ -139,6 +139,12 @@ def attach_chem_state(state, cfg, xp) -> None:
     table = load(cfg)
     if table is None:
         return
+    # An enabled inventory read from user-downloaded files (cams-reg-ant)
+    # whose files are absent is refused here, at state construction, before
+    # any timestep work (the processes' init repeats it as a safeguard).
+    from woof.core.chem_inventory import check_user_inventories
+
+    check_user_inventories(table)
     chem = ChemState(table, cfg.nz, cfg.ny, cfg.nx, xp)
     # The domain's configuration, for the fresh-run cold start a history
     # frame written before the first step triggers (chem_driver).

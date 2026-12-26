@@ -105,7 +105,7 @@ def _host(x):
 
 # ---------------------------------------------------------------- creation
 
-def empty(shape, dtype=np.float32, order="C"):
+def empty(shape, dtype=np.float64, order="C"):
     """CuPy's ``empty``.  MLX has no uninitialized allocation, so it is
     ``zeros`` unless ``WOOF_METAL_SCRATCH_UNINIT=all`` (woof.backend.scratch)
     leaves a C-ordered buffer unfilled, or ``all`` with WOOF_SCRATCH_POISON
@@ -121,13 +121,13 @@ def empty(shape, dtype=np.float32, order="C"):
     return out if fill == "none" else _poison_fill(out, fill)
 
 
-def zeros(shape, dtype=np.float32, order="C"):
+def zeros(shape, dtype=np.float64, order="C"):
     if order == "F":
         return _fortran_from_host(np.zeros(shape, dtype=dtype, order="F"))
     return ndarray(shape, dtype)
 
 
-def ones(shape, dtype=np.float32, order="C"):
+def ones(shape, dtype=np.float64, order="C"):
     return full(shape, 1, dtype, order)
 
 
@@ -184,8 +184,11 @@ def linspace(*args, **kwargs):
 def asarray(a, dtype=None, order=None, *, blocking=False):
     if isinstance(a, ndarray):
         a = a if dtype is None or np.dtype(dtype) == a.dtype else astype(a, dtype)
-        return asfortranarray(a) if order == "F" else a
-    host = np.asarray(a, dtype=dtype)
+        if order == "F":
+            return asfortranarray(a)
+        # CuPy's order="C": a strided view (``x.T``) becomes a C-contiguous copy
+        return a.copy() if order == "C" and not a.is_c_contiguous() else a
+    host = np.asarray(a, dtype=dtype, order="C" if order == "C" else None)
     if order == "F" or (order in (None, "K", "A") and host.ndim > 1 and host.flags.f_contiguous
                         and not host.flags.c_contiguous):
         return _fortran_from_host(host)
@@ -248,6 +251,12 @@ def astype(a: ndarray, dtype) -> ndarray:
     mx = _mx()
     dtype = np.dtype(dtype)
     if on_host(a.dtype) or on_host(dtype):
+        device = _f64_astype(a, dtype)
+        if device is None:
+            from woof.backend.facade import _f64words
+            device = _f64words.astype(a, dtype)
+        if device is not None:
+            return device
         return from_host(a.get().astype(dtype))
     return _wrap(a._values().astype(storage_mx_dtype(dtype)), dtype)
 
@@ -319,7 +328,7 @@ def _strict_powf_source(choice: str) -> str:
         if not path.is_file():
             raise RuntimeError(
                 f"{STRICT_POWF_VARIABLE}=cuda needs the opt-in transcription of CUDA's powf, "
-                f"{path}, which only a source checkout carries (no wheel does; see NOTICE); "
+                f"{path}, which only a source checkout carries (no wheel or container image does; see NOTICE); "
                 "WOOF_STRICT_POWF_CUDA_SOURCE names another copy")
         return path.read_text(encoding="utf-8")
     from woof.backend.translate import STRICT_POWF
@@ -422,7 +431,13 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
             copyto(out, result)
             return out
         return result
-    if involves_f64 or mx_name is None or not hasattr(mx, mx_name):
+    device = _f64_device(np_name, args, result_dtype) if involves_f64 and dtype is None else None
+    if device is None and involves_f64 and dtype is None:
+        from woof.backend.facade import _f64words
+        device = _f64words.elementwise(np_name, args, result_dtype)
+    if device is not None:
+        result = device
+    elif involves_f64 or mx_name is None or not hasattr(mx, mx_name):
         host = getattr(np, np_name)(*[_host(x) for x in args])
         if dtype is not None:
             host = np.asarray(host).astype(dtype)
@@ -452,6 +467,119 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
     return result
 
 
+#: binary64 element-wise operations that run on the GPU as translated
+#: kernels (woof/backend/metal/f64_soft.h: IEEE binary64, round to nearest
+#: even, subnormals kept), where they used to run NumPy on the host words.
+#: Only the correctly rounded operations are here, whose binary64 result is
+#: fixed by IEEE 754 (tools/f64_soft_grade.py grades them word for word
+#: against the host's hardware), so the words are NumPy's; a binary32
+#: operand converts to binary64 exactly first, as NumPy's promotion does.
+#: Transcendentals, max/min (NaN and signed-zero rules), integer operands
+#: and reductions stay on the host.  ``WOOF_METAL_F64_HOST=1`` keeps every
+#: binary64 operation on the host (the old route).
+_F64_DEVICE = {
+    "add": "(double)a + (double)b", "subtract": "(double)a - (double)b",
+    "multiply": "(double)a * (double)b", "divide": "(double)a / (double)b",
+    "true_divide": "(double)a / (double)b", "square": "(double)a * (double)a",
+    "negative": "-(double)a", "sqrt": "sqrt((double)a)",
+    "less": "(double)a < (double)b", "less_equal": "(double)a <= (double)b",
+    "greater": "(double)a > (double)b", "greater_equal": "(double)a >= (double)b",
+    "equal": "(double)a == (double)b", "not_equal": "(double)a != (double)b",
+}
+#: binary64 transcendentals on the GPU in fast mode only (user decision
+#: 2026-12-18): woof's binary64 libm (woof/backend/translate/vendor_libm64.cuh:
+#: exp, log, log10, sin, atan, pow correctly rounded; the rest Rust libm
+#: transcriptions), not NumPy's, so a last-bit word can differ from the host
+#: route's (tests/test_metal_facade_fast_transcendentals.py bounds it).
+#: Exact mode and strict numerics keep NumPy's words on the host (:func:`_f64_fast`).
+_F64_DEVICE_FAST = {
+    "exp": "exp((double)a)", "log": "log((double)a)", "log10": "log10((double)a)",
+    "log2": "log2((double)a)", "log1p": "log1p((double)a)", "expm1": "expm1((double)a)",
+    "sin": "sin((double)a)", "cos": "cos((double)a)", "tan": "tan((double)a)",
+    "arcsin": "asin((double)a)", "arccos": "acos((double)a)", "arctan": "atan((double)a)",
+    "sinh": "sinh((double)a)", "cosh": "cosh((double)a)", "tanh": "tanh((double)a)",
+    "arctan2": "atan2((double)a, (double)b)", "hypot": "hypot((double)a, (double)b)",
+    "power": "pow((double)a, (double)b)",
+}
+_F64_KERNELS: dict = {}
+_F64_FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
+
+
+def _f64_on_device() -> bool:
+    """Binary64 element-wise work runs on the GPU: the Metal backend, unless
+    ``WOOF_METAL_F64_HOST=1`` (the host backend keeps NumPy)."""
+    import os
+    from woof.backend import active
+    return active() == "mlx" and os.environ.get("WOOF_METAL_F64_HOST") != "1"
+
+
+def _f64_fast() -> bool:
+    """The fast-mode GPU routes whose words can differ from NumPy's host
+    words (user decision 2026-12-18) are on: binary64 runs on the GPU
+    (:func:`_f64_on_device`), the process is not in strict numerics
+    (``GPUWM_WRF_EXACT=1``, ``GPUWM_NUMERICS=strict``,
+    ``WOOF_HEX_NUMERICS=strict``: woof.determinism's forcing variables) and no
+    run in it named ``physics.mode = 'exact'`` (``WOOF_PHYSICS_EXACT=1``,
+    woof.correct_mode.mark_exact_run); those keep NumPy's words.  Read per
+    call, so a test may switch it."""
+    import os
+    from woof.correct_mode import exact_run
+    from woof.determinism import _forced_by
+    return _f64_on_device() and _forced_by(os.environ) is None and not exact_run()
+
+
+def _f64_astype(a, dtype):
+    """binary32 -> binary64 ``astype`` as one translated kernel on the GPU
+    (exact), or None for any other cast.  Narrowing stays on the host: the
+    soft-binary64 rounding is right, but Metal flushes a binary32 subnormal
+    result on its way out of the kernel, where NumPy keeps it."""
+    pair = (a.dtype, np.dtype(dtype))
+    if pair != (np.dtype(np.float32), np.dtype(np.float64)) or not _f64_on_device():
+        return None
+    key = ("astype",) + tuple(d.name for d in pair)
+    k = _F64_KERNELS.get(key)
+    if k is None:
+        from woof.backend.facade._elementwise import ElementwiseKernel
+        cast = "(double)a" if pair[1] == np.float64 else "(float)a"
+        k = _F64_KERNELS[key] = ElementwiseKernel(f"{pair[0].name} a", f"{pair[1].name} out", f"out = {cast}",
+                                                  f"woof_f64_astype_{pair[0].name}_{pair[1].name}")
+    return k(a)
+
+
+def _f64_device(np_name, args, result_dtype):
+    """``np_name`` of ``args`` as one translated binary64 kernel on the GPU,
+    or None when it is not one of :data:`_F64_DEVICE`'s operations on
+    facade float arrays and float (or exactly representable int) scalars."""
+    expr = _F64_DEVICE.get(np_name)
+    rdt = np.dtype(result_dtype)
+    if expr is None and rdt == np.float64 and np_name in _F64_DEVICE_FAST and _f64_fast():
+        expr = _F64_DEVICE_FAST[np_name]
+    if expr is None or rdt not in (np.dtype(np.float64), np.dtype(np.bool_)) or not _f64_on_device():
+        return None
+    operands = []
+    for x in args:
+        if isinstance(x, ndarray):
+            if x.dtype not in _F64_FLOATS:
+                return None
+            operands.append(x)
+        elif isinstance(x, (float, np.floating)) and not isinstance(x, np.longdouble):
+            operands.append(np.float64(x))
+        elif isinstance(x, (int, np.integer)) and not isinstance(x, (bool, np.bool_)) and abs(int(x)) <= 2 ** 53:
+            operands.append(np.float64(int(x)))
+        else:
+            return None
+    if not any(isinstance(x, ndarray) for x in operands):
+        return None
+    key = (np_name, rdt.name, len(operands))
+    k = _F64_KERNELS.get(key)
+    if k is None:
+        from woof.backend.facade._elementwise import ElementwiseKernel
+        ins = "T a" if len(operands) == 1 else "T a, U b"
+        out = "float64 out" if rdt == np.float64 else "bool out"
+        k = _F64_KERNELS[key] = ElementwiseKernel(ins, out, f"out = {expr}", f"woof_f64_{np_name}")
+    return k(*operands)
+
+
 _BINARY = {
     "add": "add", "subtract": "subtract", "multiply": "multiply", "divide": "divide",
     "true_divide": "divide", "floor_divide": "floor_divide", "power": "power",
@@ -474,7 +602,7 @@ _UNARY = {
     "arccos": "arccos", "arctan": "arctan", "sinh": "sinh", "cosh": "cosh", "tanh": "tanh",
     "floor": "floor", "ceil": "ceil", "trunc": None, "rint": "round", "round": "round",
     "sign": "sign", "square": "square", "reciprocal": "reciprocal", "deg2rad": "radians",
-    "rad2deg": "degrees", "cbrt": None, "exp2": None, "erf": "erf",
+    "rad2deg": "degrees", "degrees": "degrees", "radians": "radians", "cbrt": None, "exp2": None, "erf": "erf",
 }
 _PREDICATE = {"isfinite": "isfinite", "isnan": "isnan", "isinf": "isinf",
               "logical_not": "logical_not", "signbit": None}
@@ -549,6 +677,45 @@ class _BinaryUfunc:
     def outer(self, a, b, **kwargs):
         return self._host_method("outer", a, b, **kwargs)
 
+    def at(self, a, indices, b=None):
+        """``ufunc.at(a, indices, b)``: unbuffered in place, a repeated index
+        applies once per occurrence.  ``add`` on float32 or int32 with integer
+        array indices, optionally after leading full slices (``cupyx.scatter_add(
+        a, (slice(None), idx), b)``), runs on the device (MLX's scatter-add; the
+        order the repeats are summed in is unspecified, as with CuPy's atomics);
+        any other case runs NumPy's on the host words and writes them back."""
+        if not isinstance(a, ndarray):
+            raise TypeError(f"{self.__name__}.at needs a device array, got {type(a).__name__}")
+        items = indices if isinstance(indices, tuple) else (indices,)
+        if len(items) > a.ndim:
+            raise IndexError(f"too many indices for {a.ndim}-dimensional array: {len(items)} were indexed")
+        lead = 0
+        while lead < len(items) and isinstance(items[lead], slice) and items[lead] == slice(None):
+            lead += 1
+        if (self.__name__ == "add" and b is not None and a.dtype in (np.float32, np.int32)
+                and lead < len(items)
+                and all(isinstance(k, ndarray) and k.dtype.kind in "iu" for k in items[lead:])):
+            idx = [slice(None)] * lead
+            for k, n in zip(items[lead:], a.shape[lead:]):
+                v = k._values()
+                if k.dtype.kind == "i":
+                    v = _mx().where(v < 0, v + n, v)     # NumPy's negative indices
+                idx.append(v)
+            new = a._values().at[tuple(idx) if isinstance(indices, tuple) else idx[0]].add(
+                operand_values(b, a.dtype))
+            copyto(a, _wrap(new, a.dtype, fresh=True))
+            return None
+        if self.__name__ == "add" and b is not None and a.dtype == np.float64:
+            from woof.backend.facade._indexglue import add_at_f64
+            if add_at_f64(a, items, b):
+                return None
+        host = _host(a).copy()
+        key = tuple(_host(k) if isinstance(k, ndarray) else k for k in items)
+        key = key if isinstance(indices, tuple) else key[0]
+        getattr(np, self.__name__).at(host, key, *([] if b is None else [_host(b)]))
+        copyto(a, from_host(host))
+        return None
+
 
 UFUNCS = {}
 UFUNCS.update({n: _BinaryUfunc(_binary(n)) for n in _BINARY})
@@ -559,10 +726,19 @@ UFUNCS.update({n: _predicate(n) for n in _PREDICATE})
 
 def where_(cond, x=None, y=None):
     if x is None and y is None:
+        from woof.backend.facade._indexglue import nonzero
+        device = nonzero(cond)
+        if device is not None:
+            return device
         return tuple(from_host(i) for i in np.nonzero(_host(cond)))
     result_dtype = np.result_type(_dtype_hint(x), _dtype_hint(y))
     mx = _mx()
     if on_host(result_dtype):
+        if result_dtype == np.float64:
+            from woof.backend.facade import _f64words
+            device = _f64words.where(cond, x, y)
+            if device is not None:
+                return device
         return from_host(np.where(_host(cond), _host(x), _host(y)))
     c = operand_values(cond, np.bool_)
     xv = operand_values(x, result_dtype)
@@ -595,10 +771,42 @@ def clip(a, a_min=None, a_max=None, out=None, *, min=None, max=None):
 
 # ---------------------------------------------------------------- reductions
 
+def _f64_device_sum(np_name, a, axis, dtype) -> bool:
+    """A whole-array binary64 ``sum`` that runs on the GPU in NumPy's
+    pairwise order (woof.backend.facade._f64sum): a C-contiguous array of at
+    least ``MIN_DEVICE`` elements, every axis reduced, no other dtype.
+    Anything else (axis sums, strided views, whose NumPy order follows the
+    memory layout) stays on the host."""
+    from woof.backend.facade._f64sum import MIN_DEVICE
+    if np_name != "sum" or a.dtype != np.float64 or a.size < MIN_DEVICE or not _f64_on_device():
+        return False
+    if dtype is not None and np.dtype(dtype) != np.float64:
+        return False
+    if axis is not None:
+        given = [int(x) for x in np.atleast_1d(axis)]
+        # (an out-of-range or repeated axis goes to the host, where NumPy raises)
+        if any(not -a.ndim <= x < a.ndim for x in given) or len({x % a.ndim for x in given}) != len(given) \
+                or len(given) != a.ndim:
+            return False
+    return a.is_c_contiguous()
+
+
 def _reduce(np_name, mx_name, a, axis=None, dtype=None, out=None, keepdims=False, **_):
     a = asarray(a)
     mx = _mx()
-    if on_host(a.dtype) or (dtype is not None and on_host(np.dtype(dtype))) or mx_name is None:
+    if _f64_device_sum(np_name, a, axis, dtype):
+        from woof.backend.facade._f64sum import device_sum
+        r = device_sum(a)
+        if keepdims:
+            r = r.reshape((1,) * a.ndim)
+    elif on_host(a.dtype) or (dtype is not None and on_host(np.dtype(dtype))) or mx_name is None:
+        from woof.backend.facade import _f64words
+        r = _f64words.reduce(np_name, a, axis, dtype, keepdims)
+        if r is not None:
+            if out is not None:
+                copyto(out, r)
+                return out
+            return r
         host = getattr(np, np_name)(a.get(), axis=axis, keepdims=keepdims,
                                     **({"dtype": dtype} if dtype is not None else {}))
         r = from_host(np.asarray(host))
@@ -645,11 +853,15 @@ def count_nonzero(a, axis=None):
 
 
 def argmax(a, axis=None):
-    return from_host(np.asarray(np.argmax(_host(a), axis=axis)))
+    from woof.backend.facade import _f64words
+    r = _f64words.arg_extreme(a, axis, True)
+    return r if r is not None else from_host(np.asarray(np.argmax(_host(a), axis=axis)))
 
 
 def argmin(a, axis=None):
-    return from_host(np.asarray(np.argmin(_host(a), axis=axis)))
+    from woof.backend.facade import _f64words
+    r = _f64words.arg_extreme(a, axis, False)
+    return r if r is not None else from_host(np.asarray(np.argmin(_host(a), axis=axis)))
 
 
 def concatenate(arrays, axis=0, out=None, dtype=None):
@@ -743,6 +955,18 @@ for _name, (_uf, _reflected) in _DUNDER.items():
         return lambda self, other: fn(self, other)
     setattr(ndarray, _name, _make())
 
+
+def _pow(self, other):
+    # NumPy's ``a ** 2`` on a float array is ``square(a)`` (fast_scalar_power):
+    # for binary64, square's GPU kernel (the same words) rather than the host power
+    if (self.dtype == np.float64 and type(other) in (int, float) and other == 2
+            and _f64_on_device()):
+        return UFUNCS["square"](self)
+    return UFUNCS["power"](self, other)
+
+
+ndarray.__pow__ = _pow
+
 for _name, _uf in {"__iadd__": "add", "__isub__": "subtract", "__imul__": "multiply",
                    "__itruediv__": "divide", "__ifloordiv__": "floor_divide",
                    "__ipow__": "power", "__imod__": "remainder", "__iand__": "bitwise_and",
@@ -754,9 +978,34 @@ ndarray.__pos__ = lambda self: self.copy()
 ndarray.__abs__ = lambda self: UFUNCS["abs"](self)
 ndarray.__invert__ = lambda self: _apply("invert", "bitwise_invert", self)
 ndarray.__hash__ = None
-# a @ b: NumPy's matmul on the host words (cupy.matmul in the facade)
-ndarray.__matmul__ = lambda self, other: from_host(np.matmul(self.get(), _host(other)))
-ndarray.__rmatmul__ = lambda self, other: from_host(np.matmul(_host(other), self.get()))
+# a @ b: on the GPU in fast mode (woof.backend.facade._matmul), else NumPy's
+# matmul on the host words (cupy.matmul in the facade)
+def _matmul(a, b):
+    from woof.backend.facade._matmul import matmul
+    r = matmul(a, b)
+    return r if r is not None else from_host(np.matmul(_host(a), _host(b)))
+
+
+def _dot(a, b):
+    from woof.backend.facade._matmul import dot
+    r = dot(a, b)
+    return r if r is not None else from_host(np.dot(_host(a), _host(b)))
+
+
+ndarray.__matmul__ = lambda self, other: _matmul(self, other)
+ndarray.__rmatmul__ = lambda self, other: _matmul(other, self)
+
+def _cumsum(a, axis=None, dtype=None):
+    from woof.backend.facade._indexglue import cumsum
+    r = cumsum(a, axis, dtype)
+    return r if r is not None else from_host(np.cumsum(_host(a), axis=axis, dtype=dtype))
+
+
+def _take(a, indices, axis=None, mode="raise"):
+    from woof.backend.facade._indexglue import take
+    r = take(a, indices, axis, mode)
+    return r if r is not None else from_host(np.take(_host(a), _host(indices), axis=axis, mode=mode))
+
 
 def _scan_out(r, out):
     if out is None:
@@ -765,11 +1014,18 @@ def _scan_out(r, out):
     return out
 
 
-# .real / .imag: the array itself and zeros for a real dtype; the parts,
-# computed on the host words, for a complex one
-ndarray.real = property(lambda self: from_host(np.ascontiguousarray(self.get().real))
-                        if self.dtype.kind == "c" else self)
-ndarray.imag = property(lambda self: from_host(np.ascontiguousarray(self.get().imag))
+# .real / .imag: the array itself and zeros for a real dtype; for a complex
+# one, views of the parts over the same storage (the real part at the
+# element's offset, the imaginary half an element on), so that writes
+# through them land in the array, as CuPy's and NumPy's do
+def _complex_part(a, imag):
+    part = np.dtype(a.dtype.char.lower())
+    return ndarray(a.shape, part, _storage=a._st, _offset=a._offset + (part.itemsize if imag else 0),
+                   _strides=a.strides)
+
+
+ndarray.real = property(lambda self: _complex_part(self, False) if self.dtype.kind == "c" else self)
+ndarray.imag = property(lambda self: _complex_part(self, True)
                         if self.dtype.kind == "c" else zeros(self.shape, self.dtype))
 
 METHODS = {name: fn for name, fn in REDUCTIONS.items()}
@@ -779,9 +1035,8 @@ METHODS.update({
     "nonzero": lambda a: where_(a),
     "round": lambda a, decimals=0: UFUNCS["round"](a) if decimals == 0 else
     from_host(np.round(a.get(), decimals)),
-    "cumsum": lambda a, axis=None, dtype=None, out=None: _scan_out(
-        from_host(np.cumsum(a.get(), axis=axis, dtype=dtype)), out),
-    "dot": lambda a, b: from_host(np.dot(a.get(), _host(b))),
+    "cumsum": lambda a, axis=None, dtype=None, out=None: _scan_out(_cumsum(a, axis, dtype), out),
+    "dot": _dot,
     "take": lambda a, indices, axis=None, out=None, mode="raise": _scan_out(
-        from_host(np.take(a.get(), _host(indices), axis=axis, mode=mode)), out),
+        _take(a, indices, axis, mode), out),
 })

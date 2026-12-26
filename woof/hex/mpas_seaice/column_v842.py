@@ -467,6 +467,12 @@ CORRECTIONS = {
         "(ice_colpkg.F90:2811-2858): after compute_shortwave_trcr's remap_zbgc stops in one category, every "
         "later category of the cell skips its z-aerosol shortwave tracers and keeps them 0; the correction "
         "checks each category on its own"),
+    "lateral_melt_heat": (
+        "lateral_melt multiplies the category's ice and snow volumes by (1 - rside) before it forms the heat "
+        "flux to the ocean from them (ice_therm_itd.F90:928-944), while dfresh and dfsalt take the volumes "
+        "before the melt: the ocean gets rside*(1 - rside) of the melted enthalpy where the ice loses rside of "
+        "it, so rside**2 of the column's energy leaves the coupled system each step with lateral melt "
+        "(frzmlt < 0); the correction forms the heat flux from the volumes before the melt"),
     "algae_without_nitrate": (
         "algal_dyn reads ltrcrn(nlt_bgc_Nit) and writes reactb(nlt_bgc_Nit) whether or not the nitrate tracer "
         "exists (ice_algae.F90:1722,2103), which is why check_column_package_configs stops the vertical "
@@ -510,6 +516,8 @@ def named_corrections(configs: dict) -> frozenset[str]:
 # correction named to a stage that does not run that routine is refused by name (refuse_unrun).
 _THERM_RUNS = frozenset({"set_sfcflux_order", "ice_velocity_at_cell", "zsal_solve"})
 _ITD_RUNS = frozenset({"zap_snow_area", "zsal_solve"})
+# lateral_melt runs in the ITD thermodynamics only (not in the ridging's cleanup)
+_ITD_THERM_RUNS = _ITD_RUNS | {"lateral_melt_heat"}
 _BGC_RUNS = frozenset({"bgc_snow_new_category", "total_chlorophyll", "zaero_snow_scavenging",
                               "zbgc_c2n_proteins", "zsal_solve", "algae_without_nitrate"})
 _RADIATION_RUNS = frozenset({"ccsm3_absorbed_solar_layers", "dedd_zero_volume_ice", "shortwave_bio_grid",
@@ -522,7 +530,7 @@ CORRECTIONS_BY_STAGE = {
     "aggregate": frozenset({"zsal_solve"}),
     "update_state": frozenset({"zsal_solve"}),
     "vertical_thermodynamics": _THERM_RUNS,
-    "itd_thermodynamics": _ITD_RUNS,
+    "itd_thermodynamics": _ITD_THERM_RUNS,
     "ridging": _ITD_RUNS,
     "biogeochemistry": _BGC_RUNS,
     "prep_radiation": frozenset(),
@@ -530,7 +538,7 @@ CORRECTIONS_BY_STAGE = {
     "init_shortwave": _RADIATION_RUNS,
     "ocean_mixed_layer": frozenset(),
     "coupling_prep": frozenset(),
-    "predynamics": _THERM_RUNS | _ITD_RUNS | _BGC_RUNS | {"subcycle_snow_ice_tracers"},
+    "predynamics": _THERM_RUNS | _ITD_THERM_RUNS | _BGC_RUNS | {"subcycle_snow_ice_tracers"},
     "dynamics": _ITD_RUNS | {"subcycle_snow_ice_tracers"},
     "postdynamics": _RADIATION_RUNS,
     "column_step": frozenset(CORRECTIONS),

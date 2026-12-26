@@ -352,7 +352,16 @@ def _received(group, index):
 
 
 # ----------------------------------------------------------------- land: SYNOP BUFR and TAC
-def land_reports(root, start, end, box, counts: Counter) -> list[Report]:
+# Land variables no writer here uses, carried in ``Report.extras`` only on request
+# (``land_reports(..., extras=True)``): snow depth (m), present weather (WMO code
+# table 0 20 003), horizontal visibility (m), the 10 m gust (m/s) and the
+# precipitation totals (kg/m2), each with the same ``<variable>_quality`` refusal.
+LAND_EXTRAS = ("snow_depth", "present_weather", "horizontal_visibility", "10m_wind_gust",
+               "total_precipitation_1h", "total_precipitation_3h", "total_precipitation_6h",
+               "total_precipitation_12h", "total_precipitation_24h")
+
+
+def land_reports(root, start, end, box, counts: Counter, *, extras: bool = False) -> list[Report]:
     out, seen = [], set()
     for path, label in (("land/reports", "land"), ("land/synop_tac", "synop_tac")):
         if path not in root:
@@ -391,19 +400,29 @@ def land_reports(root, start, end, box, counts: Counter) -> list[Report]:
         names = _texts(group["station_name"], rows) if "station_name" in group else sid[keep]
         received = _received(group, rows)
         lat, lon = _numbers(group["latitude"], rows), _numbers(group["longitude"], rows)
-        for n, row in enumerate(rows):
-            key = (_wmo(sid[keep][n]), when[keep][n])
+        more = {name: get(name) for name in LAND_EXTRAS if name in group} if extras else {}
+        # Whole columns once, then plain values per row: indexing sid[keep] inside the loop copied
+        # the whole column for every report, quadratic in the window.
+        kept_ids, kept_when = sid[keep], when[keep]
+        td_all, rh_all = _moisture(t2, td2, rh2)
+        columns = [(name, values.tolist(), np.isfinite(values).tolist()) for name, values in more.items()]
+        lats, lons, elevs, slps = lat.tolist(), lon.tolist(), elev.tolist(), slp.tolist()
+        spd_ok, wdir_ok = np.where(good_w, spd, np.nan), np.where(good_w, wdir, np.nan)
+        for n, (raw_id, time_n) in enumerate(zip(kept_ids, kept_when)):
+            station = _wmo(raw_id)
+            key = (station, time_n)
             if key in seen:
                 counts[f"{label}_duplicate_of_bufr"] += 1
                 continue
             seen.add(key)
-            td_n, rh_n = _moisture(t2[n:n + 1], td2[n:n + 1], rh2[n:n + 1])
+            one = slice(n, n + 1)
             out.append(Report(
-                family="land", fm=12, station=_wmo(sid[keep][n]), name=str(names[n]) or sid[keep][n],
-                lat=float(lat[n]), lon=float(lon[n]), elev=float(elev[n]), time=when[keep][n], received=received[n],
-                p=[ps[n]], z=[elev[n]], t=[t2[n]], td=td_n, rh=rh_n,
-                spd=[spd[n] if good_w[n] else np.nan], wdir=[wdir[n] if good_w[n] else np.nan],
-                slp=float(slp[n]), group=path))
+                family="land", fm=12, station=station, name=str(names[n]) or raw_id,
+                lat=lats[n], lon=lons[n], elev=elevs[n], time=time_n, received=received[n],
+                p=ps[one].copy(), z=elev[one].copy(), t=t2[one].copy(), td=td_all[one].copy(),
+                rh=rh_all[one].copy(), spd=spd_ok[one].copy(), wdir=wdir_ok[one].copy(),
+                slp=slps[n], group=path,
+                extras={name: values[n] for name, values, finite in columns if finite[n]}))
     return out
 
 
@@ -1578,8 +1597,10 @@ def register_cli(obs_sub) -> None:
                               "scatterometer wind per box; 0 (the default) keeps them all")
     fetch_p.add_argument("--snapshot", help="read this Icechunk snapshot id instead of main's head")
     fetch_p.set_defaults(func=_cli_fetch)
-    from woof.obs import wis2_mw
+    from woof.obs import wis2_e2s, wis2_live, wis2_mw
     wis2_mw.register_cli(sub)
+    wis2_e2s.register_cli(sub)
+    wis2_live.register_cli(sub)
 
 
 __all__ = ["FAMILIES", "Report", "Wis2Error", "aircraft_reports", "fetch", "land_reports", "neutral_rows",

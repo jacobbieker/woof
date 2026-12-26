@@ -154,13 +154,14 @@ def _pressure(n=NZ):
     return (column[:, None] * jitter).astype(np.float32)
 
 
-def _wrf_fill(table, sources, pressure, valid, cache, frame):
-    """The WRF path's fill on the same cells as a (1, ncells) grid."""
+def _wrf_fill(table, sources, pressure, valid, cache, frame, cfg=None):
+    """The WRF path's fill on the same cells as a (1, ncells) grid.  ``cfg`` (the run's) carries the physics mode,
+    which decides how a source column's lowest levels are assembled; without one this is exact mode's."""
     from woof.chem_source_init import fill_boundary_sources
     state = SimpleNamespace(chem=SimpleNamespace(table=table))
     for row in table.rows:
         setattr(state, row.state_attr, np.zeros((pressure.shape[0], 1, NCOL), np.float32))
-    fill_boundary_sources(state, SimpleNamespace(chem_sources=",".join(sources)), valid_time=valid,
+    fill_boundary_sources(state, cfg or SimpleNamespace(chem_sources=",".join(sources)), valid_time=valid,
                           latlon=(LAT.reshape(1, NCOL), LON.reshape(1, NCOL)),
                           pressure=pressure.reshape(-1, 1, NCOL), cache_root=cache, backend=_backend(),
                           frame=frame)
@@ -215,7 +216,8 @@ def test_the_boundary_reader_adds_the_rows_and_keeps_the_met_words(cache):
     assert receipt["rows"] == list(reader.names) and len(receipt["frames"]) == 1
 
 
-def test_the_initial_fill_writes_the_hex_rows_as_the_wrf_path_fills_its_grid(cache):
+@pytest.mark.parametrize("mode", ["correct", "exact"])
+def test_the_initial_fill_writes_the_hex_rows_as_the_wrf_path_fills_its_grid(cache, mode):
     cp = pytest.importorskip("cupy")
     from woof.core import mpas_column_batch as mcb
     from woof.hex.chem_wrf import HexWrfChemistry
@@ -224,7 +226,7 @@ def test_the_initial_fill_writes_the_hex_rows_as_the_wrf_path_fills_its_grid(cac
         n_levels=NZ, n_columns=NCOL, dt=60.0, radiation_seconds=600.0, surface_pbl_seconds=60.0,
         start_time=start, latitude_deg=LAT, longitude_deg=LON, terrain_height_m=np.zeros(NCOL),
         z_interface_nominal_m=np.linspace(0.0, 16000.0, NZ + 1), p_top_pa=float(101325.0 * np.exp(-2.0)),
-        dx_m=15000.0, soil_moisture=0.2, vegfra=50.0, isltyp=4, ivgtyp=10)
+        dx_m=15000.0, soil_moisture=0.2, vegfra=50.0, isltyp=4, ivgtyp=10, physics_mode=mode)
     raw = _raw(chem_in_opt=1)
     runtime = HexWrfChemistry("chemistry.json", raw, "0" * 64, cfg=seam._cfg, area=np.full(NCOL, 2.0e8),
                               nlev=NZ, ncells=NCOL, offset=2, start_time=start, fnm=seam._state.fnm,
@@ -237,7 +239,9 @@ def test_the_initial_fill_writes_the_hex_rows_as_the_wrf_path_fills_its_grid(cac
                                     valid_time=valid, cache_root=cache, backend=_backend())
     assert [r["source"] for r in receipts] == ["cams-global"]
     assert bool(cp.all(scalars[0] == 7.0)) and bool(cp.all(scalars[1] == 0.0))
-    wrf = _wrf_fill(runtime.table, runtime.sources, pressure, valid, cache, "initial")
+    wrf = _wrf_fill(runtime.table, runtime.sources, pressure, valid, cache, "initial", cfg=runtime.cfg)
+    real_exe = _wrf_fill(runtime.table, runtime.sources, pressure, valid, cache, "initial")
+    assert np.array_equal(wrf.chem_o3, real_exe.chem_o3) == (mode == "exact")
     for i, row in enumerate(runtime.rows):
         got = cp.asnumpy(scalars[2 + i])
         assert np.array_equal(got, getattr(wrf, row.state_attr).reshape(NZ, NCOL)), row.name
@@ -292,7 +296,7 @@ def test_a_coupling_block_runs_beside_the_thompson_aerosol_row(tmp_path):
     from woof.hex import chem_transport
     from woof.hex.species_row import THOMPSON_AEROSOL_SPECIES_ROW
     raw = {"schema": "gpuwm-hex.chemistry/v1",
-           "wrf_chem": {"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
+           "wrf_chem": {"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
     assert chem_wrf.physics_row(raw) == "thompson_aero_column"
     assert chem_wrf.physics_row(_raw()) == "wsm6_column"
     path = tmp_path / "chemistry.json"
@@ -354,7 +358,7 @@ def test_the_coupled_start_diagnoses_the_numbers_from_the_source_composition(mon
         z_interface_nominal_m=np.linspace(0.0, 16000.0, NZ + 1), p_top_pa=float(101325.0 * np.exp(-2.0)),
         dx_m=15000.0, soil_moisture=0.2, vegfra=50.0, isltyp=4, ivgtyp=10, microphysics_scheme="thompson_aero")
     raw = {"schema": "gpuwm-hex.chemistry/v1",
-           "wrf_chem": {"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
+           "wrf_chem": {"chem_opt": 401, "chem_conv_tr": 0, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
     runtime = HexWrfChemistry("chemistry.json", raw, "0" * 64, cfg=seam._cfg, area=np.full(NCOL, 2.25e8),
                               nlev=NZ, ncells=NCOL, offset=11, start_time=start, fnm=seam._state.fnm,
                               fnp=seam._state.fnp, terrain=seam._state.ht)
@@ -419,6 +423,9 @@ def test_a_regional_attach_pads_the_garbage_column_and_fills_the_start(monkeypat
         restart_provider_receipt = None
         steps, offset, rows = 0, 0, (1, 2)
         species_row = SimpleNamespace(names=lambda: ("qv",))
+        #: no prescribed rows and no sulfur process (a chem-off state for the solar geometry)
+        table = SimpleNamespace(prescribed=())
+        state = SimpleNamespace()
 
         def __init__(self):
             self.ncells = ncells + 1
@@ -465,3 +472,45 @@ def test_a_partitioned_rank_pool_takes_the_boundary_reader():
     pool._cut_after, pool.pool = True, SimpleNamespace(scalar_names=inner.scalar_names)
     with pytest.raises(ValueError, match="cuts its rows"):
         chem_wrf.install_boundary_reader(runtime, driver, latitude=np.zeros(3), longitude=np.zeros(3))
+
+
+@pytest.mark.parametrize("name", ["gocart_lite", "gocart_simple"])
+def test_a_sulfur_set_runs_with_its_oxidant_source_and_prescribed_rows(name):
+    """GOCART sulfur on hex: the set's oxidant source is enabled with every switch off, as the WRF namelist
+    door enables it, and the three prescribed background oxidant rows ride beside the hex scalars."""
+    block = {"chem_sets": name}
+    assert chem_wrf.chem_sources(name, block) == ("cams-oxidants",)
+    set_name, table, _ = chem_wrf.load_table({"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": block})
+    assert set_name == name and "chem.sulfur" in table.processes
+    assert [row.name for row in table.prescribed] == ["backg_oh", "backg_h2o2", "backg_no3"]
+    assert all(chem_wrf._prescribed_source(table, row).name == "cams-oxidants" for row in table.prescribed)
+    assert not any(row.name.startswith("backg_") for row in chem_wrf.declare(
+        {"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": block}))
+
+
+def test_a_sulfur_set_without_its_oxidant_source_is_refused():
+    block = {"chem_sets": "gocart_lite", "chem_sources": "cams-global"}
+    with pytest.raises(ValueError, match="prescribed rows"):
+        chem_wrf.load_table({"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": block})
+
+
+def test_the_prescribed_fill_writes_only_the_prescribed_rows(monkeypatch):
+    """With chem_in_opt = 0 the start fills the oxidants under a chem_sources naming only their source."""
+    seen = {}
+
+    def fake_fill(state, cfg, **kwargs):
+        seen["sources"], seen["frame"] = cfg.chem_sources, kwargs["frame"]
+        return [{"source": "cams-oxidants", "rows": ["backg_oh", "backg_h2o2", "backg_no3"]}]
+
+    monkeypatch.setattr("woof.chem_source_init.fill_boundary_sources", fake_fill)
+    _name, table, _ = chem_wrf.load_table({"wrf_chem": {"chem_sets": "gocart_lite"}})
+    runtime = SimpleNamespace(table=table, ncells=NCOL, nlev=NZ, state=SimpleNamespace(),
+                              cfg=SimpleNamespace(chem_sources="cams-oxidants"))
+    for row in table.prescribed:
+        setattr(runtime.state, row.state_attr, np.ones((NZ, 1, NCOL), np.float32))
+    monkeypatch.setattr(chem_wrf, "replace", lambda cfg, **kw: SimpleNamespace(**{**vars(cfg), **kw}))
+    receipts = chem_wrf.HexWrfChemistry.fill_prescribed(
+        runtime, latitude=np.zeros(NCOL), longitude=np.zeros(NCOL), pressure=np.ones((NZ, NCOL), np.float32),
+        valid_time=CYCLE)
+    assert seen == {"sources": "cams-oxidants", "frame": "initial"}
+    assert receipts[0]["rows"] == ["backg_oh", "backg_h2o2", "backg_no3"]

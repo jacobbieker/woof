@@ -57,8 +57,18 @@ def _no_engine_estate(monkeypatch, tmp_path, name):
         for env in (*spec.env_names, spec.gpuwm_env):
             monkeypatch.delenv(env, raising=False)
     monkeypatch.setattr(engines, "_gpuwm_module_candidates", lambda spec: None)
+    # The ladder also reads the active environment's installed woof (sysconfig purelib); an estate with no
+    # engine has none there either, or this test reads whatever woof the test environment installed.
+    import sysconfig
+    real_get_path = sysconfig.get_path
+    monkeypatch.setattr(sysconfig, "get_path", lambda key, *args, **kwargs: (
+        str(tmp_path / "purelib") if key == "purelib" else real_get_path(key, *args, **kwargs)))
     monkeypatch.setattr(engines, "_gpuwm_package_dir", lambda: tmp_path / "site" / "woof")
     monkeypatch.setattr(engines, "USER_BRIDGE_DIR", tmp_path / "home" / ".woof" / "bridges")
+    # The installed woof release staging folder (~/.woof/bridges/v<release>-<pins>/): a box where woof fetch-bridges
+    # ran keeps writers there, and this estate has no engine (on a host, 18 Dec 2026, the absent-writer tests
+    # resolved ~/.woof/bridges/v3.0.16-1f4dca839142/met_intermediate and failed).
+    monkeypatch.setattr(engines, "_staging_dir", lambda: None)
     monkeypatch.setenv("PATH", str(tmp_path / "empty-path"))
     return tmp_path / "site" / "woof" / "libexec" / "bridges" / engines.executable_name(name)
 
@@ -156,15 +166,18 @@ def test_a_refused_row_refuses_with_its_named_breakage(tmp_path):
 
 
 def test_an_unstructured_source_is_rows_sets_and_a_remap_stage():
-    # ICON global: 2 coordinate records, 5 pressure fields x 18 levels, 12
-    # surface/invariant fields, 8 soil-temperature nodes, 8 soil-water layers.
+    # ICON global: 2 coordinate records, 5 pressure fields x 18 levels, 13
+    # surface/invariant fields (SOILTYP is the gfs_v17 starts: TERRAs soil
+    # type), 8 soil-temperature nodes, 8 soil-water layers.
     icon = src.resolve_source(TABLE, "icon")
     plans = src.plan_products(icon, src.Cycle.parse("2026-10-11T12"), None)
-    assert len(plans) == 2 + 90 + 12 + 8 + 8
+    assert len(plans) == 2 + 90 + 13 + 8 + 8
     t850 = [p for p in plans if p.filename.endswith("_000_850_T.grib2")]
     assert len(t850) == 1 and t850[0].remap == {"selector": "0,0,0,100,85000,255,0", "method": "idw4", "lead": "0"}
-    assert t850[0].url.startswith("https://opendata.dwd.de/weather/nwp/icon/grib/12/t/")
-    assert t850[0].codec == "bz2" and t850[0].url.endswith(".grib2.bz2")
+    # DWD v1 tree (the old /weather/nwp/icon/grib/ tree ends after 30 Nov 2026): plain GRIB2, the level in Pa.
+    assert t850[0].url == ("https://opendata.dwd.de/weather/nwp/v1/m/icon/p/T/lvt1/100/lv1/85000/r/2026-10-11T12:00/"
+                           "s/PT000H00M.grib2")
+    assert t850[0].codec is None and t850[0].streams == 1
     layer = [p for p in plans if p.filename.endswith("_000_9_W_SO.grib2")][0]
     assert layer.remap["selector"] == "2,3,20,106,0.09,106,0.27"
     assert sum(1 for p in plans if p.remap is None) == 2   # CLAT and CLON build the plan only
@@ -386,14 +399,13 @@ def test_the_gefs_halves_take_the_vtable_records_by_idx_and_fall_back_whole(tmp_
     records; an absent .idx moves that half whole from the same address."""
     from datetime import datetime, timezone
     table = src.load_table()
-    # The gefs row decodes Vtable.GFS: the gfs row's records without the hydrometeor rows that its
-    # Vtable.GFS-hydrometeors.rw adds (fix/hex-gfs-hydromet-thompson-f000).
-    gfs_records = [record for record in
-                   src.resolve_source(table, "gfs")["products"][0]["index"]["select"]["records"]
-                   if record[0] != "CLMR|CLWMR|ICMR|RWMR|SNMR|GRLE"]
+    # The gefs row decodes Vtable.GFS-hydrometeors.rw with the gfs row's records, hydrometeor rows included: GEFS
+    # posts its cloud water (CLMR) in pgrb2b (woof hex 0.7.5 known issue: gefs starts carried no cloud).
+    gfs_records = src.resolve_source(table, "gfs")["products"][0]["index"]["select"]["records"]
+    assert ["CLMR|CLWMR|ICMR|RWMR|SNMR|GRLE", "[0-9.]+ mb"] in gfs_records
     cycle = src.Cycle.parse("2026-10-28T00")
     plans = src.plan_products(src.resolve_source(table, "gefs"), cycle, 1, 0)
-    assert src.resolve_source(table, "gefs")["decode"]["vtable"] == "vtables/Vtable.GFS"
+    assert src.resolve_source(table, "gefs")["decode"]["vtable"] == "vtables/Vtable.GFS-hydrometeors.rw"
     assert [p.filename for p in plans] == ["gep01.t00z.pgrb2a.0p50.f000", "gep01.t00z.pgrb2b.0p50.f000"]
     for plan in plans:
         assert plan.index_format == "ncep-idx" and plan.index_url == plan.url + ".idx"
@@ -530,7 +542,7 @@ def test_arco_surface_series_declares_only_native_surface_fields():
     assert {f["output"] for f in request["fields"]} == {f["name"] for f in surface["decode"]["fields"]}
 
 
-# WOOF production run_6452d3110cf0705f (2026-10-26 07:29Z): GFS 06Z asked for before it posted (about 09:30Z) was refused
+# a recorded run (2026-10-26 07:29Z): GFS 06Z asked for before it posted (about 09:30Z) was refused
 # as "https://data.gdex.ucar.edu/... answered HTTP 404", the last address tried (an archive about two days behind).
 def _all_404(monkeypatch, asked):
     def refuse(url, *a, **k):
@@ -552,7 +564,8 @@ def test_a_cycle_not_posted_yet_names_every_address_noaa_first_and_when_it_posts
         src.acquire([plan], tmp_path, src.Cycle.parse("2026-10-26T06"), jobs=1)
     text = str(refusal.value)
     assert text.startswith("gfs 2026-10-26T06 f000: no address has it (noaa-gfs-bdp-pds.s3.amazonaws.com: HTTP 404; "
-                           "noaa-gfs-bdp-pds.s3.amazonaws.com: HTTP 404; data.gdex.ucar.edu: skipped"), text
+                           "noaa-gfs-bdp-pds.s3.amazonaws.com: HTTP 404; osdf-director.osg-htc.org: skipped"), text
+    assert "data.gdex.ucar.edu: skipped" in text
     assert "usually posts around 09:31Z (posting lag 211 min), and it is 07:29Z" in text
     assert not any("gdex" in url for url in asked)
 
@@ -578,7 +591,8 @@ def test_an_old_cycle_still_reaches_the_archive(tmp_path, monkeypatch):
     monkeypatch.setattr(src, "_object_size", lambda url: None)
     monkeypatch.setattr(src, "_utcnow", lambda: datetime(2026, 10, 26, 7, 29, tzinfo=timezone.utc))
     got = src.acquire([plan], tmp_path, cycle, jobs=1)
-    assert got[0]["url"].startswith("https://data.gdex.ucar.edu/d084001/2018/20180601/")
+    # OSDF first: data.gdex.ucar.edu sends a certificate chain that did not verify on the hosts tested (3 Dec 2026)
+    assert got[0]["url"].startswith("https://osdf-director.osg-htc.org/ncar/gdex/d084001/2018/20180601/")
     assert [("gdex" in u) for u in asked] == [False, False, True]
 
 
@@ -628,3 +642,37 @@ def test_concurrent_whole_downloads_publish_the_same_object(tmp_path):
         server.shutdown()
         server.server_close()
         worker.join()
+
+
+def test_a_reused_or_staged_gfs_product_records_its_idx_url(tmp_path):
+    """fetch_o3mr reads O3MR by byte range and needs the pgrb2's .idx URL in the init receipt, also when the
+    product was reused from a prior run or staged and so was not fetched this time."""
+    cycle = src.Cycle.parse("2026-10-03T12")
+    plans = src.plan_products(src.resolve_source(TABLE, "gfs"), cycle, None)
+    primary = plans[0]
+    assert primary.index_url and primary.index_url.endswith(".pgrb2.0p25.f000.idx")
+    products = tmp_path / "products"
+    products.mkdir()
+    (products / primary.filename).write_bytes(b"GRIB-bytes")
+    reused = src.acquire([primary], products, cycle)[0]
+    assert reused["reused"] is True and reused["index_url"] == primary.index_url
+    assert reused["index_format"] == "ncep-idx"
+    staged = tmp_path / "staged"
+    staged.mkdir()
+    (staged / primary.filename).write_bytes(b"GRIB-bytes")
+    got = src.acquire([primary], tmp_path / "p2", cycle, staged=[staged])[0]
+    assert got["index_url"] == primary.index_url and got["url"] == primary.url
+
+
+def test_a_whole_file_fetch_keeps_its_own_index_url(tmp_path, monkeypatch):
+    """A fetch's own record (here a whole-file mirror with no index) overrides the plan's primary index."""
+    cycle = src.Cycle.parse("2026-10-03T12")
+    plan = src.plan_products(src.resolve_source(TABLE, "gfs"), cycle, None)[0]
+
+    def selected(plan, target, jobs):
+        target.write_bytes(b"GRIB")
+        return {"url": "https://mirror.invalid/x", "index_url": None}
+
+    monkeypatch.setattr(src, "_fetch_selected", selected)
+    got = src.acquire([plan], tmp_path, cycle, jobs=1)[0]
+    assert got["url"] == "https://mirror.invalid/x" and got["index_url"] is None

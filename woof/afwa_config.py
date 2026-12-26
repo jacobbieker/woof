@@ -1,12 +1,12 @@
 """Pinned WRF 4.7.1 AFWA controls and native cross-domain normalization."""
-DEFAULTS={f'afwa_{k}_opt':0 for k in ('diag','therm','ptype','vil','radar','vis','icing','buoy','severe')}
+DEFAULTS={f'afwa_{k}_opt':0 for k in ('diag','therm','ptype','vil','radar','vis','icing','buoy','severe','turb')}
 PTYPE_DEFAULTS={'afwa_ptype_ccn_tmp':264.15,'afwa_ptype_tot_melt':50.}
-UNPORTED=('cloud','turb')
+UNPORTED=('cloud',)
 def drop_inert(values):
     if values.get("afwa_bad_data_check",0)==0:values.pop("afwa_bad_data_check",None)
     # Preserve fingerprints made before this package existed, including
     # forecasts that already enabled other AFWA packages.
-    for key in ("afwa_icing_opt","afwa_buoy_opt","afwa_severe_opt"):
+    for key in ("afwa_icing_opt","afwa_buoy_opt","afwa_severe_opt","afwa_turb_opt"):
         if values.get(key,0)==0:values.pop(key,None)
     if not any(values.get(k,0) for k in DEFAULTS):
         for k in (*DEFAULTS,*PTYPE_DEFAULTS,"afwa_bad_data_check"):values.pop(k,None)
@@ -22,7 +22,12 @@ def validate(cfg):
     if cfg.afwa_diag_opt and not cfg.moist:
         raise ValueError('AFWA MSLP reads qvapr unconditionally; native WRF leaves it undefined without a water-vapor Registry carrier')
     if cfg.afwa_vis_opt and cfg.chem_sets:
-        raise ValueError("AFWA visibility requires the native five-bin dust concentration coupling; its chemistry-to-AFWA carrier is not yet wired")
+        # WRF-Chem's vis_diagnostics reads the five GOCART dust bins and no
+        # other aerosol; a chem table without them would report a
+        # visibility that silently ignores its aerosol (smoke, PM).
+        from woof.core.afwa_diagnostics import dust_rows
+        if not dust_rows(cfg):
+            raise ValueError("AFWA visibility with chemistry reads the five GOCART dust bins dust_1..dust_5 (WRF-Chem module_diag_afwa.F); add a set that carries them (dust, gocart_primary, gocart_simple, gocart_lite) or turn afwa_vis_opt off. Smoke and other aerosol never enter AFWA visibility")
     # The native radar/VIL routines read these arrays without F_Q* guards.
     # Registry.EM_COMMON:3020-3053 and registry.sbm:318-319 declare them.
     graupel=(2,6,7,8,9,10,16,18,24,26,27,28,29,30,32,38,40,56,97,106)
@@ -36,7 +41,7 @@ def import_controls(section,max_dom,error):
         values[k]=int(any(raw))  # module_check_a_mundo: any domain -> all domains
     for stem in UNPORTED:
         k='afwa_'+stem+'_opt';raw=section.registry_col(k,max_dom,0)
-        if any(x!=0 for x in raw):raise error('afwa',k,raw,'native AFWA '+stem+' reads undefined '+('ceil_min' if stem=='cloud' else 'terrain_dx/terrain_dy')+' on valid real inputs; a trapped native undefined-value witness prevents assigning this option a substitute result')
+        if any(x!=0 for x in raw):raise error('afwa',k,raw,'native AFWA '+stem+' reads undefined ceil_min on valid real inputs; a trapped native undefined-value witness prevents assigning this option a substitute result')
     if any(values.values()):values['afwa_diag_opt']=1
     v=section.scalar('afwa_bad_data_check',0)
     if type(v) is not int or v<0:raise error('afwa','afwa_bad_data_check',[v],'requires a nonnegative integer')

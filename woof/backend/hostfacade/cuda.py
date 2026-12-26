@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import threading
 import time
 import types
 
@@ -183,7 +184,31 @@ def _meminfo():
                     avail = int(rest.split()[0]) * 1024
     except OSError:
         pass
+    if not total:   # no /proc (macOS): the physical pages, and vm_stat's reclaimable ones
+        total, avail = _meminfo_darwin()
     return avail, total
+
+
+def _meminfo_darwin() -> tuple:
+    """``(total, available)`` bytes where there is no ``/proc/meminfo``: the
+    physical pages (``sysconf``) and ``vm_stat``'s free, inactive, speculative
+    and purgeable pages (the total when ``vm_stat`` cannot be read)."""
+    import os
+    import re
+    import subprocess
+
+    try:
+        total = int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE"))
+    except (OSError, ValueError, AttributeError):
+        return 0, 0
+    try:
+        text = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=10).stdout
+        page = int(re.search(r"page size of (\d+) bytes", text).group(1))
+        pages = {m.group(1): int(m.group(2)) for m in re.finditer(r"^Pages (\w+):\s+(\d+)\.", text, re.M)}
+        avail = page * sum(pages.get(k, 0) for k in ("free", "inactive", "speculative", "purgeable"))
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        avail = total
+    return total, min(avail, total) if avail else total
 
 
 def _properties(device=0):
@@ -315,6 +340,16 @@ def _address(x):
 
 #: hostAlloc's blocks by address: the NumPy buffer that owns the bytes.
 _HOST_BLOCKS: dict = {}
+#: Guards the registry; readers iterate a snapshot taken under it (concurrent ensemble members allocate on their own
+#: threads; re-entrant as the Metal facade's is -- see woof.backend.facade.cuda._HOST_BLOCKS_LOCK).
+_HOST_BLOCKS_LOCK = threading.RLock()
+
+
+def _host_blocks():
+    """A snapshot of the registry's ``(address, block)`` pairs, safe to iterate on any thread."""
+    with _HOST_BLOCKS_LOCK:
+        found = [(ptr, _HOST_BLOCKS.get(ptr)) for ptr in list(_HOST_BLOCKS)]
+    return tuple(pair for pair in found if pair[1] is not None)
 
 #: cudaMemoryType
 _MEMORY_UNREGISTERED, _MEMORY_HOST, _MEMORY_DEVICE = 0, 1, 2
@@ -323,21 +358,23 @@ _MEMORY_UNREGISTERED, _MEMORY_HOST, _MEMORY_DEVICE = 0, 1, 2
 def _host_alloc(nbytes, flags=0):
     block = np.empty(max(int(nbytes), 1), np.uint8)
     ptr = block.__array_interface__["data"][0]
-    _HOST_BLOCKS[ptr] = block
+    with _HOST_BLOCKS_LOCK:
+        _HOST_BLOCKS[ptr] = block
     return ptr
 
 
 def _free_host(ptr, block=None):
-    entry = _HOST_BLOCKS.get(int(ptr))
-    if entry is not None and (block is None or entry is block):
-        del _HOST_BLOCKS[int(ptr)]
+    with _HOST_BLOCKS_LOCK:
+        entry = _HOST_BLOCKS.get(int(ptr))
+        if entry is not None and (block is None or entry is block):
+            _HOST_BLOCKS.pop(int(ptr), None)     # as the Metal facade, where a finaliser can land just above
 
 
 def _pointer_attributes(ptr):
     """A hostAlloc block is page-locked host memory mapped at the same
     address; any other address is "device" memory (a facade array)."""
     ptr = int(ptr)
-    for base, block in _HOST_BLOCKS.items():
+    for base, block in _host_blocks():
         if base <= ptr < base + block.nbytes:
             return types.SimpleNamespace(type=_MEMORY_HOST, device=0, hostPointer=ptr, devicePointer=ptr)
     return types.SimpleNamespace(type=_MEMORY_DEVICE, device=0, hostPointer=0, devicePointer=ptr)
@@ -394,6 +431,7 @@ runtime = types.SimpleNamespace(
     memoryTypeDevice=_MEMORY_DEVICE,
     deviceGetLimit=lambda limit: 0,
     deviceSetLimit=lambda limit, value: None,
+    cudaLimitStackSize=0, cudaLimitPrintfFifoSize=1, cudaLimitMallocHeapSize=2,
     freeHost=_free_host,
     getDeviceProperties=_properties,
     runtimeGetVersion=lambda: 0,
@@ -403,6 +441,8 @@ runtime = types.SimpleNamespace(
     memcpyPeerAsync=lambda dst, dst_dev, src, src_dev, size, stream=0: _memcpy(dst, src, size, 3),
     is_hip=False,
     CUDARuntimeError=RuntimeError,
+    # cudaStreamCaptureMode: Stream.begin_capture records under any mode, as the Metal facade's does
+    streamCaptureModeGlobal=0, streamCaptureModeThreadLocal=1, streamCaptureModeRelaxed=2,
 )
 
 

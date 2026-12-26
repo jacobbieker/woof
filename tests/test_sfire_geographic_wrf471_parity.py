@@ -56,11 +56,11 @@ def test_actual_geographic_constructor_passes_native_units_to_ignition_kernel(in
     state=SimpleNamespace(p=cp.zeros((nz,ny,nx),cp.float32),ht=cp.zeros((ny,nx),cp.float32),elapsed_seconds=0.)
     fire=FireCoupler(state,cfg,dict(znt=cp.full((ny,nx),.1,cp.float32)),static)
     assert_bit_exact(np.asarray([fire.grid.unit_x,fire.grid.unit_y],np.float32),f['units'][:,index],'constructor units')
-    original=sfire_core.ignite_fire;calls=[]
+    original=sfire_core.ignite_fire_device;calls=[]
     def observe(*args,**kwargs):
         calls.append([kwargs['unit_x'],kwargs['unit_y']])
         return original(*args,**kwargs)
-    monkeypatch.setattr(sfire_core,'ignite_fire',observe)
+    monkeypatch.setattr(sfire_core,'ignite_fire_device',observe)
     fire.grid._apply_ignitions(np.float32(0),np.float32(.5))
     assert len(calls)==1
     assert_bit_exact(np.asarray(calls[0],np.float32),f['units'][:,index],'actual ignition kernel inputs')

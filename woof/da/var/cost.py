@@ -71,6 +71,8 @@ __all__ = [
 ]
 
 TIERS = ("reference", "oracle", "production")
+#: The Jo-group kind of 4D-Var's digital-filter term (:mod:`woof.da.var.jcdfi`): ``Jc``, not ``Jo``.
+JC_KIND = "jcdfi"
 XA_KEYS = ("u", "v", "t", "q", "psfc", "p", "rho")
 
 #: ``jo%total``'s summation order (da_jo_and_grady.inc); a type not listed
@@ -111,7 +113,10 @@ class ObsTerm(Protocol):
     term order).  Its ``tl`` then also reads ``x["varbc"]`` (host
     binary64), its ``ad`` also returns ``"varbc"``, and ``jp(v)`` and
     ``jp_grad(v)`` give its background term and gradient; ``Jb`` stays over
-    ``v_U``.  Without such a term nothing changes, word for word.
+    ``v_U``.  Without such a term nothing changes, word for word.  A term
+    may name its block's key (``control_key``, default ``"varbc"``) and say
+    its background term is ``Jl`` (``control_term = "jl"``: 4D-Var's
+    ``var4d_lbc``, :class:`~woof.da.var.fourd.FourDObsTerm`), not ``Jp``.
     """
 
     d: np.ndarray
@@ -228,6 +233,11 @@ class SparseObsTerm:
 # --------------------------------------------------------------- U adapters
 
 
+def _control_key(term) -> str:
+    """The key a term's control block travels under in ``x`` and its adjoint (VarBC's ``varbc`` by default)."""
+    return getattr(term, "control_key", "varbc")
+
+
 class ReferenceU:
     """:mod:`woof.da.var.reference`'s ``U`` and ``U^T`` with :class:`DeviceU`'s interface."""
 
@@ -239,7 +249,10 @@ class ReferenceU:
         self.nx, self.ny = (int(n) for n in np.shape(xb["grid_box_area"]))
         self.nz = int(b.kz)
         self.cv_mz = tuple(int(m) for m in b.cv_mz[:5])
-        self.cv_size = self.nx * self.ny * sum(self.cv_mz)
+        self.xa_keys = XA_KEYS + tuple(b.hydro_keys)
+        self.cv_size = self.nx * self.ny * (sum(self.cv_mz) + sum(b.hydro_mz))
+        if b.hydro:
+            self.precon_blocks = [(int(m), self.nx * self.ny) for m in self.cv_mz + b.hydro_mz]
 
     def apply(self, cv) -> dict:
         return {"xa": ref.transform_u(np.asarray(cv, dtype=np.float64), self.b, self.xb)["xa"]}
@@ -376,6 +389,12 @@ class JCost:
     je: float = 0.0
     #: VarBC's background term (0 without a control block).
     jp: float = 0.0
+    #: 4D-Var's end-of-window boundary term (``var4d_lbc``; 0 without it).
+    jl: float = 0.0
+    #: 4D-Var's digital-filter term (``j % jc``, :mod:`woof.da.var.jcdfi`): a
+    #: term's ``"jcdfi"`` group; in ``total`` only with ``jcdfi_use``.  ``None``
+    #: without one.
+    jc: float | None = None
 
 
 class VarCost:
@@ -406,6 +425,8 @@ class VarCost:
                 reduction = "wrfda-serial" if tier == "oracle" else "fixed-tree"
             self.ops = _DeviceOps(tier, reduction)
         self.dtype = self.ops.dtype
+        # XA_KEYS, and the hydrometeor increments of a U with cloud_cv_options
+        self.xa_keys = tuple(getattr(u, "xa_keys", XA_KEYS))
         self.cv_size = int(u.cv_size)
         # the hybrid's U (woof.da.var.hybrid) puts the alpha CVs after the
         # static ones: cv(1:cv_size_jb) is Jb's, the rest Je's
@@ -422,6 +443,12 @@ class VarCost:
         self.set_innovations([t.d for t in self.terms])
         self._groups = self._jo_groups()
         self.re = None
+        # 4D-Var's Jc (a "jcdfi" group, woof.da.var.jcdfi): reported apart from
+        # Jo; in J (and the CG's Hessian products) only with jcdfi_use
+        self._jc_groups = [(n, np.concatenate([i for _, i in variables]))
+                           for kind, n, variables in self._groups if kind == JC_KIND]
+        self._jc_use = any(bool(getattr(self.terms[n], "jc_use", False)) for n, _ in self._jc_groups)
+        self._jc_used = 0.0   # jo(): the Jc of the terms with jcdfi_use, which joins J
 
     @classmethod
     def reference(cls, b, xb, obs, **kw) -> "VarCost":
@@ -443,7 +470,9 @@ class VarCost:
         self.err = [np.asarray(t.err, dtype=np.float64).astype(self.dtype) for t in self.terms]
         self.mask = [np.asarray(t.mask, dtype=bool) for t in self.terms]
         self._dev_grady = None
-        if self.tier != "reference" and self.terms and all(hasattr(t, "grady") for t in self.terms):
+        # (not with control blocks: the device route's H' U cv leaves out their TL, which vtoy adds)
+        if self.tier != "reference" and self.terms and not self._blocks \
+                and all(hasattr(t, "grady") for t in self.terms):
             import cupy as cp
 
             self._dev_grady = [(cp.asarray(e), cp.asarray(m.astype(np.int32))) for e, m in zip(self.err, self.mask)]
@@ -467,7 +496,7 @@ class VarCost:
 
     def _fields(self, xa: dict) -> dict:
         out = {}
-        for k in XA_KEYS:
+        for k in self.xa_keys:
             shape = (self.nx, self.ny) if k == "psfc" else (self.nx, self.ny, self.nz)
             a = xa.get(k)
             if a is None:
@@ -492,7 +521,8 @@ class VarCost:
             return [np.asarray(_host(t.tl(xa)), dtype=self.dtype).ravel() for t in self.terms]
         xa = self.u.apply(cv[:self.cv_u])["xa"]
         block = {n: np.asarray(_host(cv[o:o + k]), dtype=np.float64) for n, o, k in self._blocks}
-        return [np.asarray(_host(t.tl(dict(xa, varbc=block[n]) if n in block else xa)), dtype=self.dtype).ravel()
+        return [np.asarray(_host(t.tl(dict(xa, **{_control_key(t): block[n]}) if n in block else xa)),
+                           dtype=self.dtype).ravel()
                 for n, t in enumerate(self.terms)]
 
     def vtoy_adj(self, gs: Sequence):
@@ -502,13 +532,13 @@ class VarCost:
         for n, (t, g) in enumerate(zip(self.terms, gs)):
             gd = g if self.tier == "reference" or not isinstance(g, np.ndarray) else self._to_device(g)
             ad = t.ad(gd)
-            if self._blocks and "varbc" in ad:
-                blocks[n] = np.asarray(_host(ad["varbc"]), dtype=np.float64)
+            if self._blocks and _control_key(t) in ad:
+                blocks[n] = np.asarray(_host(ad[_control_key(t)]), dtype=np.float64)
             part = self._fields(ad)
             if xa is None:
                 xa = part
             else:
-                for k in XA_KEYS:
+                for k in self.xa_keys:
                     self.ops.add_into(xa[k].reshape(-1), part[k].reshape(-1))
         if not self._blocks:
             return self.ops.asarray(self.u.adjoint(xa)["cv"])
@@ -517,12 +547,17 @@ class VarCost:
         return self.ops.asarray(np.concatenate([np.asarray(cv_u, dtype=self.dtype)]
                                                + [p.astype(self.dtype) for p in parts]))
 
-    def _jp(self, cvx) -> float:
-        """``j % jp``: the terms' background terms over their blocks of ``cv + xhat``, in term order."""
-        jp = 0.0
+    def _jp(self, cvx) -> tuple[float, float]:
+        """``(j % jp, j % jl)``: the terms' background terms over their blocks of ``cv + xhat``, in
+        term order; a term whose ``control_term`` is ``"jl"`` (4D-Var's ``var4d_lbc``) is ``Jl``."""
+        jp = jl = 0.0
         for n, o, k in self._blocks:
-            jp = jp + self.terms[n].jp(np.asarray(_host(cvx[o:o + k]), dtype=np.float64))
-        return jp
+            v = self.terms[n].jp(np.asarray(_host(cvx[o:o + k]), dtype=np.float64))
+            if getattr(self.terms[n], "control_term", "jp") == "jl":
+                jl = jl + v
+            else:
+                jp = jp + v
+        return jp, jl
 
     def _set_block_gradient(self, grad, adj, cv, sign: float):
         """Replace ``jb_factor * cv`` in each block of ``grad`` by ``grad Jp``: ``sign * adj + grad_jp(cv)``."""
@@ -563,7 +598,21 @@ class VarCost:
             gs.append(-r / (e * e))  # da_jo_and_grady_<type>: no qc test, re is already 0 there
         per_type: dict = {}
         total = None
+        self._jc_used = 0.0
         for kind, n, variables in self._groups:
+            if kind == JC_KIND:   # j % jc, not Jo (calculate_j); summed over the terms
+                r = res[n].astype(np.float64)
+                per = per_type.setdefault(kind, {"_": 0.0})
+                tot = 0.0
+                for v, idx in variables:
+                    p = r[idx] * r[idx]
+                    jv = 0.5 * (float(np.add.accumulate(p)[-1]) if p.size else 0.0)
+                    per[v] = per.get(v, 0.0) + jv
+                    tot = tot + jv
+                per["_"] = per["_"] + tot
+                if getattr(self.terms[n], "jc_use", False):
+                    self._jc_used = self._jc_used + tot
+                continue
             r, g = res[n].astype(np.float64), gs[n].astype(np.float64)
             per = {}
             for v, idx in variables:
@@ -598,22 +647,38 @@ class VarCost:
         if cv is not None:
             self.ops.axpy(1.0, cv, cvx)  # cv + xhat: 1.0 * cv is exact
         nb = self.cv_size_jb
+        jc = per_type[JC_KIND]["_"] if JC_KIND in per_type else None
         if nb == self.cv_u and not self._blocks:
             jb = self.jb_factor * 0.5 * self.ops.dot(cvx, cvx)
-            return JCost(total=jb + jo, jb=jb, jo=jo, jo_types=per_type)
+            total = jb + jo
+            if jc is not None and self._jc_use:
+                total = total + self._jc_used   # da_calculate_j.inc:368
+            return JCost(total=total, jb=jb, jo=jo, jo_types=per_type, jc=jc)
         jb = 0.0
         if nb > 0:
             jb = self.jb_factor * 0.5 * self.ops.dot(cvx[:nb], cvx[:nb])
         je = 0.0
         if nb < self.cv_u:
             je = self.je_factor * 0.5 * self.ops.dot(cvx[nb:self.cv_u], cvx[nb:self.cv_u])
-        jp = self._jp(cvx) if self._blocks else 0.0
-        return JCost(total=jb + jo + je + jp, jb=jb, jo=jo, jo_types=per_type, je=je, jp=jp)
+        jp, jl = self._jp(cvx) if self._blocks else (0.0, 0.0)
+        total = jb + jo + je + jp + jl
+        if jc is not None and self._jc_use:
+            total = total + self._jc_used
+        return JCost(total=total, jb=jb, jo=jo, jo_types=per_type, je=je, jp=jp, jl=jl, jc=jc)
 
-    def calculate_gradj(self, cv, re=None):
-        """``da_calculate_gradj``: with ``re`` the gradient, without it ``(I + U^T H'^T R^-1 H' U) cv``."""
+    def calculate_gradj(self, cv, re=None, *, jcdf_flag: bool = False):
+        """``da_calculate_gradj``: with ``re`` the gradient, without it ``(I + U^T H'^T R^-1 H' U) cv``.
+
+        ``jcdf_flag``: with ``re``, keep ``Jc``'s forcing (WRFDA passes
+        ``.true.`` there only under ``test_gradient``); the CG's calls leave it
+        off, as ``da_calculate_gradj.inc:82-95`` does."""
         if re is not None:
-            adj = self.vtoy_adj(self.grady(re))
+            gy = self.grady(re)
+            for n, idx in ([] if jcdf_flag else self._jc_groups):
+                # jcdf_flag = .false.: with the residual, the adjoint drops Jc's forcing
+                gy[n] = gy[n].copy()
+                gy[n][idx] = 0.0
+            adj = self.vtoy_adj(gy)
             grad = self.ops.copy(adj)
             for f, s in self._segments():
                 self.ops.axpy(f, cv[s], grad[s])  # grad_jo + jb_factor * cv (je_factor for alpha)
@@ -642,9 +707,10 @@ class VarCost:
     # ------------------------------------------------------------ conveniences
 
     def value_and_gradient(self, v):
-        """``J(v)`` and ``grad J(v)`` with ``cv = 0`` (as ``da_check_gradient`` calls them)."""
+        """``J(v)`` and ``grad J(v)`` with ``cv = 0`` (as ``da_check_gradient`` calls them:
+        ``test_gradient`` keeps ``Jc``'s forcing, so the pair is consistent)."""
         j = self.calculate_j(v, None, iter_=1)
-        return j, self.calculate_gradj(v, re=self.re)
+        return j, self.calculate_gradj(v, re=self.re, jcdf_flag=True)
 
 
 def check_gradient(cost: VarCost, xhat, pdx: float = 1.0e-10, itertest: int = 8) -> dict:

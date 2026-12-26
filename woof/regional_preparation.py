@@ -120,9 +120,10 @@ def _prepared_cycle(inputs):
     def cycle_value(text):
         value = datetime.fromisoformat(text.replace('Z', '+00:00'))
         value = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
-        if value.minute or value.second or value.microsecond:
+        from woof.fetch import cycle_text, source_takes_minute_cycle
+        if value.second or value.microsecond or (value.minute and not source_takes_minute_cycle(inputs.source)):
             raise ValueError('The prepared source cycle is not on a whole UTC hour; restore its original cycle authority.')
-        return parse_cycle(value.strftime('%Y-%m-%dT%H'), inputs.source).replace(tzinfo=timezone.utc)
+        return parse_cycle(cycle_text(value), inputs.source).replace(tzinfo=timezone.utc)
     if inputs.proof.get('source_cycle'):
         return cycle_value(inputs.proof['source_cycle'])
     if 'initial_condition' in inputs.proof:
@@ -285,6 +286,8 @@ def _experiment_identity(exp):
             selection.pop('windfarm_power', None)
         if selection.get('solar_sites') is None:
             selection.pop('solar_sites', None)
+        if not selection.get('level_wind_mean'):
+            selection.pop('level_wind_mean', None)
         output.append(dict(history_interval_s=domain.history_interval_s, selection=selection,
                            tiles=(domain.tiles or exp.tiles or streaming.OFF).to_mapping()))
     return dict(start_time=exp.start_time.isoformat(), run_seconds=exp.run_seconds,

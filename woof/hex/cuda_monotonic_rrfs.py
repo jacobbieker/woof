@@ -23,12 +23,12 @@ static const float hex_divisor_41400000 = 12.0f;
 #define C(k,c) ((k)*nc+(c))
 #define E(k,e) ((k)*ne+(e))
 #define S(k,j,c) (((k)*2+(j))*nc+(c))
-#define Q(s,k,c) (((s)*nl+(k))*nc+(c))
+#define Q(s,k,c) ((long long)((s)*nl+(k))*nc+(c))
 // MPAS-Model-rrfs/src/core_atmosphere/dynamics/mpas_atm_time_integration.F:4180-4902 at 1d6e370e.
 extern "C" __global__ void mono_source_rrfs(int ns,int nl,int nc,int lo,int hi,float dt,
  const float *rho,float *old,float *tend){
  int c=blockIdx.x*blockDim.x+threadIdx.x;if(c<lo||c>=hi)return;
- int k=blockIdx.y,s=blockIdx.z;{int q=Q(s,k,c);
+ int k=blockIdx.y,s=blockIdx.z;{long long q=Q(s,k,c);
  old[q]=mpas_add(old[q],mpas_div(mpas_mul(dt,tend[q]),rho[C(k,c)]));tend[q]=0.0f;}
 }
 // MPAS-Model-rrfs/src/core_atmosphere/dynamics/mpas_atm_time_integration.F:4180-4902 at 1d6e370e.

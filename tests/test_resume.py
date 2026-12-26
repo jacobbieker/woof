@@ -955,7 +955,7 @@ def test_the_refusal_names_why_a_child_cannot_be_continued(tmp_path):
                  explain=True)
     assert "parent history archive" in why
     assert "lateral boundaries" in why
-    assert "no flag that continues a child" in why
+    assert "`woof downscale --restart` that continues a child" in why
 
 
 # --- the two doors, through the front door -----------------------------
@@ -1025,7 +1025,11 @@ def test_cli_resume_refuses_a_blown_up_child_that_recorded_no_config(
     the checkpoint resolution, which answered "no gpuwmrst_d*.npz
     checkpoint files" -- true, and not what happened to the run.
     """
-    _pretend_a_forecast_runtime(monkeypatch)
+    from woof import capabilities
+
+    installed = capabilities.is_installed
+    monkeypatch.setattr(capabilities, "is_installed",
+                        lambda module: module == "cupy" or installed(module))
     outdir = _child_run(tmp_path / "child-run", finished=False, frames=1,
                         records_config=False)
     _blown_up_report(outdir)
@@ -1250,3 +1254,29 @@ def test_a_receipts_relative_bundle_is_read_against_the_receipt(tmp_path):
         assert declared_prepared_roots(outdir) == [bundle.resolve()]
     finally:
         os.chdir(previous)
+
+
+def test_prepared_route_resume_names_the_woof_sim_command(tmp_path):
+    """A tree resume was refused with placeholders; callers then ran the tree
+    runner by hand into a resume-N folder.  The refusal now carries the real
+    ``woof sim`` line, bundle found in the nested chain layout."""
+    from woof.resume import prepared_resume_command
+
+    run = tmp_path / "case" / "run-20261201-101010Z"
+    prep = run / "chain" / "prep"
+    prep.mkdir(parents=True)
+    (prep / "proof.json").write_text("{}")
+    checkpoint = run / "chain" / "run" / "gpuwmrst_d01.npz"
+    checkpoint.parent.mkdir()
+    checkpoint.write_bytes(b"")
+    config = tmp_path / "case" / "forecast.toml"
+    config.write_text("[experiment]\n")
+    command = prepared_resume_command(config, run, checkpoint)
+    assert command.startswith(f"woof sim {prep} --experiment-config {config} ")
+    assert f"--restart {checkpoint}" in command
+    # Never back into the run folder that holds the checkpoint.
+    assert command.endswith(f"--outdir {run.parent}")
+    # No bundle in the tree: a placeholder with the reason, not a guess.
+    empty = tmp_path / "empty" / "run-20261201-101010Z"
+    empty.mkdir(parents=True)
+    assert "PREPARED_ROOT  #" in prepared_resume_command(config, empty, checkpoint)

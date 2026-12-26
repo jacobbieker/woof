@@ -52,7 +52,7 @@ def predict(arguments, layout, payload, inputs, config=None):
     if (getattr(arguments, 'fullstep_lts_mode', None) != 'active'
             or getattr(arguments, 'samehost_devices', None)):
         return None
-    from .lts_v842 import session_partition
+    from .lts_v842 import _reference_spacing, session_partition
     from .partition_v842 import project_payloads
     from ..drivers.fullstep_lts_forecast_v841 import _boundary_rate
     from ..fullstep_lts_admission import admit_mesh_rates, metric_lengths
@@ -73,7 +73,7 @@ def predict(arguments, layout, payload, inputs, config=None):
         mesh, state, saved, grid.vertical_grid, dt=dt, max_rate=max_rate,
         acoustic_substeps=int(layout.configs['config_number_of_sub_steps']),
         target_transport=.90 if layout.configs.get('config_scalar_advection', True) else None,
-        boundary_rate=_boundary_rate(max_rate))
+        boundary_rate=_boundary_rate(max_rate), reference_spacing_m=_reference_spacing())
     if rates.max() == 1:
         return None
     plan = build_class_plan(

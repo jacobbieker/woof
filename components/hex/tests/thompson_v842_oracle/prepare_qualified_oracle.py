@@ -37,6 +37,9 @@ def prepare(checkout, assets, destination):
     # A checkout contains tree/; an unpacked source distribution is that root.
     root = checkout / 'tree' if (checkout / 'tree').is_dir() else checkout
     source = root / 'src/hexcore/mpasphys/thompson_v842.py'
+    if not source.is_file():
+        # the fork's layout: this tree is components/hex of a woof checkout, and the port is woof.hex.mpasphys
+        source = root.parents[1] / 'woof/hex/mpasphys/thompson_v842.py'
     assert digest(source) == qualified['production_sha256'], 'Unqualified Thompson host witness for this checkout'
     if 'numerical_source_sha256' in qualified:
         assert numerical_identity(source.read_text()) == qualified['numerical_source_sha256'], 'Altered numerical source'

@@ -93,6 +93,7 @@ from woof.core.model import FeedbackScratch
 from woof.core.nest_operands import SlabField
 from woof.core.microphysics_transition import (
     edge_parent_planes,
+    feedback_kept_species,
     launch_microphysics_edge_field,
     resolve_microphysics_transition,
     resolve_reverse_microphysics_transition,
@@ -108,6 +109,10 @@ from woof.core.preflight import (nest_field_kinds, nest_slot_dtypes,
 from woof.ingest.lateral_bc import (attach_nest_boundaries,
                                      couple_nest_field)
 
+
+#: cudaErrorStreamCapture* (900-908): the driver refused a capture.  The
+#: resident FORCE then runs its launches eagerly (:meth:`NestCoupler._force_resident`).
+_CAPTURE_REFUSALS = frozenset(range(900, 909))
 
 _STAGGER = {"u": "x", "v": "y"}
 _APPLICATION_NAME = {"t": "theta", "ph": "phi"}
@@ -295,6 +300,14 @@ class NestCoupler:
     y-staggered horizontal geometry; w/ph use mass horizontal geometry.
     """
 
+    #: Parent species the feedback leaves alone though the reverse edge
+    #: could diagnose them.  The prepared route replaces it with
+    #: woof.core.partial_nest_run.start_feedback_kept for a band's start.
+    feedback_kept: tuple[str, ...] = ()
+    #: The parent's microphysics leaves the fed-back columns alone
+    #: (woof.core.nest_held).
+    holds_parent_microphysics: bool = False
+
     def __init__(self, child_node, *, feedback: int = 0,
                  smooth_option: int = 0):
         if child_node.parent is None:
@@ -363,6 +376,10 @@ class NestCoupler:
         #: Warn once per coupler, not once per parent step, when a parent
         #: species has nothing to restrict into it.
         self._feedback_drop_warned = False
+        self.feedback_kept = (
+            feedback_kept_species(parent.run, child.run)
+            if self.feedback == 1 else ())
+        self.holds_parent_microphysics = bool(self.feedback_kept)
         self.force_count = 0
         #: H2D bytes the FORCE corridor has pulled through the store seam,
         #: cumulative.  A receipt, not a control: the accurate cost of
@@ -393,6 +410,14 @@ class NestCoupler:
         #: on an edge inside one ladder, which runs exactly as before.
         self._vertical_plan = None
         self._vertical_windows: dict = {}
+        #: The resident FORCE as one CUDA graph (:meth:`_force_resident`):
+        #: ``(operand key, graph or None)``; ``None`` until an eager FORCE has
+        #: run with these operands.  ``force_graph_replays`` counts replays.
+        self._force_graph = None
+        self._force_cdt = None
+        self._force_rings = None
+        self.force_graph_captures = 0
+        self.force_graph_replays = 0
 
     def _build_registrations(self):
         """The three stagger registrations for the child's CURRENT placement.
@@ -415,6 +440,24 @@ class NestCoupler:
                 wrapper="bdy")
             for stagger in ("m", "x", "y")
         })
+
+    def remember_rain_window(self) -> None:
+        """Keep the feedback window this child leaves at a live move.
+
+        Called before :meth:`relocate` for a live move (never a checkpoint
+        rebuild). The next feedback then records what it replaces in the
+        parent's precipitation totals on the cells newly inside the window
+        (woof.core.nest_rain_relocation). With two moves before one
+        feedback the earliest window is kept: the cells outside it are the
+        ones whose parent totals that feedback replaces.
+        """
+        from woof.core.nest_held import window
+        self._held_before_move = window(self)
+        if not self.feedback or getattr(self, "_rain_window_before_move", None) is not None:
+            return
+        from woof.core.nest_interp import feedback_parent_bounds
+        self._rain_window_before_move = tuple(int(value) for value in feedback_parent_bounds(
+            self.registrations["m"], spec_zone=self.child_node.cfg.run.spec_zone))
 
     def relocate(self) -> dict:
         """Rebuild the SINT donor tables for a new placement generation.
@@ -442,11 +485,16 @@ class NestCoupler:
             (reg.i_parent_start, reg.j_parent_start)
             for reg in self.registrations.values())
         self.registrations = self._build_registrations()
+        held, self._held_before_move = getattr(self, "_held_before_move", None), None
+        if held is not None:
+            from woof.core.nest_held import settle_move
+            settle_move(self, held)
         # Force a fresh bind-before-first-use pass: the new registrations
         # carry no device tables, and _bind_geometry writes them into the
         # same manifest slots the retired ones used.
         self._geometry_bound = False
         self.invalidate()
+        self._force_graph = None
         self.placement_generation += 1
         self.relocation_count += 1
         return {
@@ -530,8 +578,12 @@ class NestCoupler:
                 raise RuntimeError("NestRegistration device table inventory drift")
         self._geometry_bound = True
 
-    def _coupled_parent_field(self, kind: str):
+    def _coupled_parent_field(self, kind: str, *, ring_width: int | None = None):
         """Couple every readable footprint cell in F16's full-parent arena.
+
+        ``ring_width`` (resident FORCE only, :meth:`_force_ring_width`) couples
+        only the footprint window's outer rings that hold every SINT donor of
+        the child's boundary strips; ``None`` couples the whole window.
 
         The whole-field FORCE arm, taken only when neither endpoint carries
         a ``StreamedDomain`` marker: a resident parent, or a CPU stand-in
@@ -594,7 +646,8 @@ class NestCoupler:
         else:
             couple_nest_field(
                 parent_state, kind, out=out,
-                window=parent_footprint_window(self.child_node.cfg))
+                window=parent_footprint_window(self.child_node.cfg),
+                ring_width=ring_width)
         return out
 
     def transition_receipt(self):
@@ -654,6 +707,9 @@ class NestCoupler:
                     and self.force_count
                     == self.last_parent_step - self.first_parent_step + 1)),
         })
+        if self.feedback_kept:
+            receipt["feedback_parent_kept_species"] = list(self.feedback_kept)
+            receipt["parent_microphysics_held"] = self.holds_parent_microphysics
         if self.microphysics_transition.mixed:
             init_count = int(getattr(
                 self.child_node.state,
@@ -1026,6 +1082,211 @@ class NestCoupler:
                        parent_state.ht[donor])
         return out
 
+    # -- the resident FORCE: ring coupling and one CUDA graph ----------------
+
+    def _resident_force_eligible(self, node, kinds) -> bool:
+        """Whether FORCE takes :meth:`_force_resident` (the default) or the eager loop.
+
+        Both write the same words: the same coupling expressions and the same
+        SINT and REAL*8 tendency, over a subset of parent cells that holds
+        every one the boundary strips read.  The eager loop stays where the
+        graph would change what runs or who sees it:
+
+        - WRF-exact and strict numerics, whose FORCE couples the halo faces
+          and round-trips both domains, launch by launch;
+        - an attached launch observer (the adjoint's tape sees launches, and a
+          graph replay would hide them);
+        - an endpoint whose store is published (``_sync_in`` pulls its
+          operands before each kind; a streamed endpoint never comes here);
+        - a mixed-scheme edge (the transition kernels write the parent arena);
+        - DFI's backward integration (a negative parent step);
+        - a caller already capturing a graph.
+        """
+        from woof.wrf_exact import ENABLED as wrf_exact
+        if wrf_exact:
+            return False
+        from woof import numerics
+        if numerics.is_strict():
+            return False
+        from woof.core import launch_observer
+        if launch_observer.OBSERVER is not None:
+            return False
+        if bool(getattr(node.clock, '_dfi_backward', False)):
+            return False
+        if any(transition_handles_field(self.microphysics_transition, kind)
+               for kind in kinds):
+            return False
+        if _is_streamed(node.state) or _is_streamed(node.parent.state):
+            return False
+        try:
+            import cupy as cp
+        except ImportError:
+            return False
+        if not isinstance(getattr(node.state, "mup", None), cp.ndarray):
+            return False
+        stream = cp.cuda.get_current_stream()
+        return not (stream.ptr and stream.is_capturing())
+
+    def _force_ring_width(self, kind: str):
+        """The parent rings the boundary strips' SINT reads, in this kind's window.
+
+        ``couple_nest_field``'s ``ring_width`` for ``kind``: every parent cell
+        ``bdy_interp1`` reads for the four strips lies within this many cells
+        of the footprint window's edges (:func:`boundary_read_extent`).
+        ``None`` (couple the whole window) when a read falls outside the
+        window, which the window's halo rules out.
+        """
+        from woof.core.nest_interp import bdy_width, boundary_read_extent
+        from woof.core.streaming import window_slices
+
+        run = self.child_node.cfg.run
+        reg = self.registrations[_STAGGER.get(kind, "m")]
+        shape = _field_shape(self.child_node.parent.state, kind)
+        _, y, x = window_slices(shape, parent_footprint_window(self.child_node.cfg))
+        sz = bdy_width(run.spec_zone, run.relax_zone, run.spec_bdy_width)
+        i_west, i_east, j_south, j_north, i_lo, i_hi, j_lo, j_hi = \
+            boundary_read_extent(reg, sz)
+        if i_lo < x.start or i_hi >= x.stop or j_lo < y.start or j_hi >= y.stop:
+            return None
+        return max(i_west - x.start + 1, x.stop - i_east,
+                   j_south - y.start + 1, y.stop - j_north)
+
+    def _force_resident_eager(self, node, kinds, fields, cdt_buf, rings) -> None:
+        from woof.core.nest_interp import bdy_interp1_cdtbuf
+        run = node.cfg.run
+        for kind in kinds:
+            parent_field = self._coupled_parent_field(kind, ring_width=rings[kind])
+            child_field = self._coupled_child_field(kind, frame=True)
+            out = self._rolling_out(kind)
+            bdy_interp1_cdtbuf(
+                parent_field, child_field,
+                self.registrations[_STAGGER.get(kind, "m")],
+                cdt_buf=cdt_buf, out=out,
+                spec_zone=run.spec_zone, relax_zone=run.relax_zone,
+                spec_bdy_width=run.spec_bdy_width)
+            fields[_APPLICATION_NAME.get(kind, kind)] = out
+
+    def _force_operands(self, node, kinds, rings, cdt_buf):
+        """What the captured launches read by address or take by value.
+
+        ``(key, objects)``: the key holds the scalars and the ``id`` of every
+        array object the launches are handed (state carriers and geometry,
+        the arena and rolling-table slots, the geometry tables, the step
+        buffer).  A CuPy array object never changes its memory, and
+        ``objects`` keeps each one alive while the key is held, so an equal
+        key means the same memory.  ``None`` when a slot does not exist yet.
+        """
+        from woof.core.nest_interp import fast_interp_enabled
+
+        names = ("mub2d", "mup", "thb", "c1h", "c2h", "c1f", "c2f",
+                 "msft", "msfu", "msfv") + tuple(_state_attr(kind) for kind in kinds)
+        parent, child = node.parent.state, node.state
+        slots = child._scratch
+        objects = [getattr(parent, name, None) for name in names]
+        objects += [getattr(child, name, None) for name in names]
+        wanted = ["nest_parent_field", "nest_child_field"]
+        wanted += [f"nest_{kind}_{table}{suffix}" for kind in kinds
+                   for _side, suffix in _SIDES for table in ("b", "bt")]
+        wanted += [f"nest_sint_{name}_{stagger}" for stagger in self.registrations
+                   for name in _GEOMETRY_NAMES]
+        for slot in wanted:
+            value = slots.get(slot)
+            if value is None:
+                return None
+            objects.append(value)
+        objects.append(cdt_buf)
+        run = node.cfg.run
+        key = (kinds, tuple(rings[kind] for kind in kinds),
+               tuple(parent_footprint_window(node.cfg)), self.relocation_count,
+               bool(parent.has_msf), bool(child.has_msf),
+               int(run.spec_zone), int(run.relax_zone), int(run.spec_bdy_width),
+               fast_interp_enabled(), tuple(id(value) for value in objects))
+        return key, tuple(objects)
+
+    def _force_resident(self, node, kinds, fields) -> None:
+        """The resident FORCE: ring coupling, every kind's launches as one CUDA graph.
+
+        The parent's step enters through a one-word device buffer written on
+        the caller's stream before each run, so a graph captured once replays
+        under an adaptive parent step.  A new operand set (first FORCE, a
+        relocation, a restored state) runs eagerly once, which loads every
+        kernel and arena slot; the next FORCE with the same operands captures
+        the graph and every later one replays it.  A capture the driver
+        refuses, or one that allocates, leaves that operand set eager.
+        """
+        import cupy as cp
+
+        parent = node.parent
+        cdt = np.float32(parent.clock.dt_fp32)
+        if not np.isfinite(cdt) or cdt <= 0.0 or int(parent.clock.step_ticks) <= 0:
+            raise ValueError("parent_dt_fp32 must be a positive finite parent "
+                             "step (interp_fcn.F:2320 cdt semantics)")
+        if getattr(self, "_force_cdt", None) is None:
+            self._force_cdt = cp.empty((1,), dtype=cp.float32)
+        cdt_buf = self._force_cdt
+        cdt_buf.fill(cdt)
+        held = getattr(self, "_force_rings", None)
+        if held is None or held[0] != (self.relocation_count, kinds):
+            self._force_rings = held = (
+                (self.relocation_count, kinds),
+                {kind: self._force_ring_width(kind) for kind in kinds})
+        rings = held[1]
+        operands = self._force_operands(node, kinds, rings, cdt_buf)
+        entry = getattr(self, "_force_graph", None)
+        if operands is None or entry is None or entry[0] != operands[0]:
+            # A new operand set: eager, which loads every kernel and arena
+            # slot before any capture.
+            self._force_resident_eager(node, kinds, fields, cdt_buf, rings)
+            operands = self._force_operands(node, kinds, rings, cdt_buf)
+            self._force_graph = (None if operands is None else
+                                 (operands[0], "warm", operands[1], dict(fields)))
+            return
+        stream = cp.cuda.get_current_stream()
+        state = entry[1]
+        if state == "eager":
+            self._force_resident_eager(node, kinds, fields, cdt_buf, rings)
+            return
+        if state != "warm":
+            state.launch(stream)
+            self.force_graph_replays = getattr(self, "force_graph_replays", 0) + 1
+            fields.update(entry[3])
+            return
+        pool = cp.get_default_memory_pool()
+        used = pool.used_bytes()
+        capture = cp.cuda.Stream(non_blocking=True)
+        ready = cp.cuda.Event(disable_timing=True)
+        ready.record(stream)
+        capture.wait_event(ready)
+        graph = None
+        with capture:
+            capture.begin_capture(mode=cp.cuda.runtime.streamCaptureModeThreadLocal)
+            try:
+                self._force_resident_eager(node, kinds, fields, cdt_buf, rings)
+            except cp.cuda.runtime.CUDARuntimeError as exc:
+                try:
+                    capture.end_capture()
+                except Exception:
+                    pass
+                if getattr(exc, "status", None) not in _CAPTURE_REFUSALS:
+                    raise
+            except BaseException:
+                try:
+                    capture.end_capture()
+                except Exception:
+                    pass
+                raise
+            else:
+                graph = capture.end_capture()
+        if graph is None or pool.used_bytes() != used:
+            # Refused, or a launch allocated (a graph must not hold a block
+            # the pool can hand out again): this operand set runs eagerly.
+            self._force_graph = (entry[0], "eager", entry[2], entry[3])
+            self._force_resident_eager(node, kinds, fields, cdt_buf, rings)
+            return
+        self._force_graph = (entry[0], graph, entry[2], entry[3])
+        self.force_graph_captures = getattr(self, "force_graph_captures", 0) + 1
+        graph.launch(stream)
+
     def force(self, node) -> None:
         """Refresh this child's rolling tables from ``parent(t+dt_p)``.
 
@@ -1074,6 +1335,10 @@ class NestCoupler:
         kinds = tuple(nest_field_kinds(run))
         if bounded_operands:
             self._prepare_force_sources(parent_source, child_source, kinds)
+        elif not self.crosses_ladders and self._resident_force_eligible(node, kinds):
+            # (an edge between two eta ladders takes the eager loop and its vertical step)
+            self._force_resident(node, kinds, fields)
+            kinds = ()
         vertical = (self._vertical_forcing(node, kinds)
                     if self.crosses_ladders else None)
         for kind in kinds:
@@ -1109,9 +1374,14 @@ class NestCoupler:
                 if source.owner is None:
                     from woof.core.nest_round_trip import couple_round_trip
                     couple_round_trip(source.state, config)
+                elif source._ranked is not None:
+                    source._ranked.couple_round_trip(has_msf=source.array("has_msf"))
                 else:
-                    couple_round_trip_canonical(source, config,
+                    writable = NestWindowSource(source.state)
+                    couple_round_trip_canonical(writable, config,
                         chunk_shape=self._transaction_chunk_shape())
+                    self.force_sync_bytes += (writable.host_to_device_bytes
+                                              + writable.device_to_host_bytes)
         if wrf_exact and not bounded_operands:
             # med_force_domain couples both domains in place and uncouples
             # them after the interpolation; strict mode leaves the same
@@ -1120,22 +1390,30 @@ class NestCoupler:
             couple_round_trip(node.state, run)
             couple_round_trip(parent.state, parent.cfg.run)
 
-        if bounded_operands:
-            self.force_sync_bytes += (parent_source.host_to_device_bytes
-                + parent_source.device_to_host_bytes + child_source.host_to_device_bytes
-                + child_source.device_to_host_bytes)
-
         if self.inflow_perturbation is not None:
             # After bdy_interp1 has written every rolling table and
             # before the metadata attach: the theta VALUE tables gain
             # the registered relax-zone increment, in their own coupled
             # units, and nothing else is touched.
-            self.inflow_perturbation.apply_at_force(node, fields)
+            if bounded_operands:
+                self.inflow_perturbation.apply_at_force(
+                    node, fields, child_source=child_source,
+                    parent_source=parent_source)
+            else:
+                self.inflow_perturbation.apply_at_force(node, fields)
+
+        if bounded_operands:
+            self.force_sync_bytes += (parent_source.host_to_device_bytes
+                + parent_source.device_to_host_bytes + child_source.host_to_device_bytes
+                + child_source.device_to_host_bytes)
 
         attach_nest_boundaries(
             node.state, fields, clock=node.clock,
             spec_bdy_width=run.spec_bdy_width,
             spec_zone=run.spec_zone, relax_zone=run.relax_zone)
+        if self.holds_parent_microphysics:
+            from woof.core.nest_held import mark_rain
+            mark_rain(self)
         node.clock.mark_force()
         parent_ticks = int(parent.clock.ticks)
         parent_step = int(parent.clock.step_count)
@@ -1186,6 +1464,8 @@ class NestCoupler:
         bounded_child = self._feedback_child_is_bounded()
         kinds, dropped, unreachable = [], [], []
         for kind in nest_field_kinds(parent.cfg.run):
+            if kind in self.feedback_kept:
+                continue
             if self._reverse_diagnoses(kind):
                 kinds.append(kind)
             elif (bounded_child and reverse is not None
@@ -1453,37 +1733,7 @@ class NestCoupler:
                 _rebase_feedback_theta(parent.state, reg, run.spec_zone)
             written.append(_state_attr(kind))
 
-        # The slab's surface fields carry Registry u but no s: masked
-        # point restriction for TSK/TSLB, averages for ACHFX/ACLHF, and
-        # no smoother. Keep this scheme-specific inventory separate from
-        # the atmospheric inventory above.
-        if 1 in (int(parent.cfg.run.sf_surface_physics),
-                 int(run.sf_surface_physics)):
-            if int(parent.cfg.run.num_soil_layers) != int(run.num_soil_layers):
-                raise ValueError("WRF num_soil_layers is global; a slab nest and its parent require five layers")
-            from woof.core.slab_nest import feedback_slab_surface
-            feedback_slab_surface(
-                parent.state, node.state, self.registrations["m"],
-                spec_zone=run.spec_zone,
-                chunk_shape=(self._transaction_chunk_shape()
-                             if bounded_operands else None))
-
-        from woof.core.noahmp_nest import feedback_selected_noahmp, selected_noahmp
-        if selected_noahmp(parent.cfg.run) or selected_noahmp(run):
-            surface_feedback = feedback_selected_noahmp(
-                node, self.registrations["m"], spec_zone=run.spec_zone,
-                chunk_shape=(self._transaction_chunk_shape()
-                             if bounded_operands else (32, 32)))
-            payload["noahmp_fields"] = surface_feedback["fields"]
-            self.feedback_sync_bytes += surface_feedback["sync_bytes"]
-        if (int(parent.cfg.run.sf_surface_physics) == 8
-                and int(run.sf_surface_physics) == 8):
-            from woof.core.ssib_nesting import feedback as ssib_feedback
-            self.feedback_sync_bytes += ssib_feedback(
-                parent.state, node.state, self.registrations["m"],
-                spec_zone=run.spec_zone,
-                chunk_shape=(self._transaction_chunk_shape()
-                             if bounded_operands else None)) or 0
+        self._feedback_scheme_surfaces(node, payload, bounded=bounded_operands)
 
         # Strict mode, per-step: WRF also restricts the base state (phb,
         # mub, alb and pb carry the Registry ``u`` flag,
@@ -1565,10 +1815,6 @@ class NestCoupler:
                         rectangle = (slice(j0, j0 + njw), slice(i0, i0 + niw))
                         window = field[(...,) + rectangle]
                         _clip_nonnegative(window)
-                        if isinstance(field, SlabField):
-                            # A split parent's field is not a view: the
-                            # clipped copy goes back to its slabs.
-                            field.write(rectangle, window)
         if base_kinds:
             if self.smooth_option != 0:
                 reg = self.registrations["m"]
@@ -1604,21 +1850,90 @@ class NestCoupler:
                 cp.add(parent.state.al, parent.state.alb, out=parent.state.alt)
             self._wrf_base_fed_back = base_key
             parent.state._feedback_base_children[str(node.cfg.grid_id)] = list(base_key)
+        def after_surface():
+            if streamed_parent and not canonical_parent:
+                _sync_out(parent.state, tuple(dict.fromkeys(written)))
+
+        def after_physics():
+            if bounded_operands:
+                self.feedback_sync_bytes += (
+                    child_source.host_to_device_bytes + parent_source.host_to_device_bytes
+                    + parent_source.device_to_host_bytes)
+                self.feedback_host_scratch_bytes = max(
+                    self.feedback_host_scratch_bytes, parent_source.max_host_scratch_bytes)
+
+        self._feedback_registry_surface(node, payload, start=start,
+                                        after_surface=after_surface,
+                                        after_physics=after_physics)
+        self.feedback_count += 1
+        self.last_feedback_ticks = int(node.clock.ticks)
+
+    def _feedback_scheme_surfaces(self, node, payload, *, bounded):
+        """Scheme-scoped Registry u surface state: slab, Noah-MP and SSiB."""
+        parent, run = node.parent, node.cfg.run
+        # The slab's surface fields carry Registry u but no s: masked
+        # point restriction for TSK/TSLB, averages for ACHFX/ACLHF, and
+        # no smoother. Keep this scheme-specific inventory separate from
+        # the atmospheric inventory above.
+        if 1 in (int(parent.cfg.run.sf_surface_physics),
+                 int(run.sf_surface_physics)):
+            if int(parent.cfg.run.num_soil_layers) != int(run.num_soil_layers):
+                raise ValueError("WRF num_soil_layers is global; a slab nest and its parent require five layers")
+            from woof.core.slab_nest import feedback_slab_surface
+            feedback_slab_surface(
+                parent.state, node.state, self.registrations["m"],
+                spec_zone=run.spec_zone,
+                chunk_shape=(self._transaction_chunk_shape()
+                             if bounded else None))
+
+        from woof.core.noahmp_nest import feedback_selected_noahmp, selected_noahmp
+        if selected_noahmp(parent.cfg.run) or selected_noahmp(run):
+            surface_feedback = feedback_selected_noahmp(
+                node, self.registrations["m"], spec_zone=run.spec_zone,
+                chunk_shape=(self._transaction_chunk_shape()
+                             if bounded else (32, 32)))
+            payload["noahmp_fields"] = surface_feedback["fields"]
+            self.feedback_sync_bytes += surface_feedback["sync_bytes"]
+        if (int(parent.cfg.run.sf_surface_physics) == 8
+                and int(run.sf_surface_physics) == 8):
+            from woof.core.ssib_nesting import feedback as ssib_feedback
+            self.feedback_sync_bytes += ssib_feedback(
+                parent.state, node.state, self.registrations["m"],
+                spec_zone=run.spec_zone,
+                chunk_shape=(self._transaction_chunk_shape()
+                             if bounded else None)) or 0
+
+    def _feedback_registry_surface(self, node, payload, *, start,
+                                   after_surface=None, after_physics=None):
+        """Registry u surface, geography and carried physics feedback.
+
+        Map factors, Coriolis and rotation (copy_fcnm picks), the land and
+        soil carriers, the physics carriers and the scheme surface rows,
+        after the prognostic restriction and its smoother.
+        """
+        parent, run = node.parent, node.cfg.run
+        from woof.core.nest_rain_relocation import begin_move_capture
+        # The first feedback after a move replaces the parent's own
+        # precipitation totals on the cells newly inside the window with the
+        # nest's (WRF's "avg" rule); record what it replaces. None otherwise.
+        rain_move = None if start else begin_move_capture(self, node)
         self._feedback_surface(payload["surface"])
-        if streamed_parent and not canonical_parent:
-            _sync_out(parent.state, tuple(dict.fromkeys(written)))
+        if after_surface is not None:
+            after_surface()
         feedback_done = set(self.surface_feedback_fields)
+        if start and self.holds_parent_microphysics:
+            from woof.core.nest_held import start_rain
+            start_rain(self)
         if not start:
             # Registry u-marked surface, soil and carried physics fields
             # follow the same runtime feedback transaction at either theta.
             from woof.core.nest_physics_feedback import feedback_physics
             feedback_done.update(feedback_physics(self, node, skip_names=feedback_done))
-        if bounded_operands:
-            self.feedback_sync_bytes += (
-                child_source.host_to_device_bytes + parent_source.host_to_device_bytes
-                + parent_source.device_to_host_bytes)
-            self.feedback_host_scratch_bytes = max(
-                self.feedback_host_scratch_bytes, parent_source.max_host_scratch_bytes)
+            if self.holds_parent_microphysics:
+                from woof.core.nest_held import deliver_rain
+                deliver_rain(self)
+        if after_physics is not None:
+            after_physics()
         from woof.core.surface_nests import commit_surface_feedback
         surface = commit_surface_feedback(
             parent.state, node.state, run, self.registrations["m"],
@@ -1634,8 +1949,74 @@ class NestCoupler:
             from woof.core.pxlsm_runtime import feedback_surface
             feedback_surface(parent, node, self.registrations["m"],
                              spec_zone=run.spec_zone, skip_names=feedback_done)
-        self.feedback_count += 1
-        self.last_feedback_ticks = int(node.clock.ticks)
+        if rain_move is not None:
+            rain_move.commit()
+
+    def feedback_commit_beside_packed_edge(self, node, *, start: bool = False) -> None:
+        """Everything feedback_commit writes besides the packed prognostics.
+
+        A packed member edge (woof.ensemble.batch_nesting) restricts and
+        smooths the prognostic fields of every member at once. The rest of
+        this coupler's transaction runs here on the member's own resident
+        states: trajectories, the scheme surface rows, the strict base
+        state, then the Registry surface, geography and physics rows. Each
+        writes fields the packed prognostic restriction neither reads nor
+        writes, so the order relative to it is free. Without this a packed
+        parent kept its own map factors, terrain, surface state and rain
+        inside the nest, where the single forecast takes the child's.
+        """
+        if node is not self.child_node:
+            raise ValueError("feedback node does not match this coupler")
+        if self.feedback == 0:
+            return
+        payload = self._prepared_feedback
+        if payload is None:
+            raise RuntimeError("feedback commit has no prepared transaction")
+        if int(node.clock.ticks) != int(payload["ticks"]):
+            raise RuntimeError("feedback clock changed after prepare")
+        from woof.core.trajectory import feedback as trajectory_feedback
+        trajectory_feedback(node.parent.state, node.state)
+        self._bind_geometry()
+        self._feedback_scheme_surfaces(node, payload, bounded=False)
+        self._feedback_strict_base_resident(node, start=start)
+        self._feedback_registry_surface(node, payload, start=start)
+
+    def _feedback_strict_base_resident(self, node, *, start):
+        """feedback_commit's strict base-state rows for resident endpoints.
+
+        The same restriction, smoother and carried totals as the resident
+        arm of feedback_commit (phb, mub, alb and pb carry Registry u).
+        """
+        from woof.wrf_exact import ENABLED as wrf_exact
+        parent, run = node.parent, node.cfg.run
+        reg = self.registrations["m"]
+        base_key = (int(reg.i_parent_start), int(reg.j_parent_start))
+        if not (wrf_exact and not start and parent.state.phb.ndim == 3
+                and getattr(self, "_wrf_base_fed_back", None) != base_key):
+            return
+        from woof.state_serialization_contract import retain_feedback_setup
+        retain_feedback_setup(parent.state, None)
+        base_kinds = ("mub2d", "alb", "pb", "phb")
+        for attr in base_kinds:
+            target = getattr(parent.state, attr)
+            source = getattr(node.state, attr)
+            copy_fcn(target if target.ndim == 3 else target[None],
+                     source if source.ndim == 3 else source[None],
+                     reg, spec_zone=run.spec_zone)
+        if self.smooth_option != 0:
+            for attr in base_kinds:
+                field = getattr(parent.state, attr)
+                smoother(field if field.ndim == 3 else field[None], reg,
+                         smooth_option=self.smooth_option,
+                         scratch=self._scratch("nest_parent_field"))
+        parent.state.set_base_geopotential(parent.state.phb)
+        p_pert = getattr(parent.state, "p_perturbation", None)
+        if p_pert is not None:
+            import cupy as cp
+            cp.add(parent.state.pb, p_pert, out=parent.state.p)
+            cp.add(parent.state.al, parent.state.alb, out=parent.state.alt)
+        self._wrf_base_fed_back = base_key
+        parent.state._feedback_base_children[str(node.cfg.grid_id)] = list(base_key)
 
     def feedback_finalize(self, node, *, start: bool = False) -> None:
         if node is not self.child_node:

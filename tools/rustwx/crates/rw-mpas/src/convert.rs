@@ -164,7 +164,7 @@ pub const GRID_LABEL_ATTRIBUTE: &str = "GPUWM_GRID_LABEL";
 /// THE BREAKAGE THIS PREVENTS: on a coarse hex row the echoes a viewer sees
 /// are mostly the Z-R reflectivity of parameterised rain, not hydrometeors
 /// the model carried, and nothing on the map said so (WOOF review,
-/// 2026-10-29: run_9a0796b2e9c8e251's 20Z map drew 20-30 dBZ over
+/// 2026-10-29: the recorded run's 20Z map drew 20-30 dBZ over
 /// Minnesota from the cumulus scheme's rain alone).
 pub const REFC_NOTE_ATTRIBUTE: &str = "GPUWM_REFC_NOTE";
 
@@ -245,6 +245,50 @@ pub fn grid_label(model_label: Option<&str>, cell_spacing_m: &[f64]) -> Option<S
     .then_some(label)
 }
 
+/// The headline of a point product (sounding, meteogram) drawn from this
+/// mesh: `MODEL SPACING` with the spacing written by [`window_spacing_label`]
+/// over every cell, finest first, so a limited-area region's sounding reads
+/// `hex 3-6.9 km` where its maps (which sample every cell of the cull) read
+/// `Core zoom 3-6.9 km`.  Held to the headline's limits; `None` when the mesh
+/// carries no usable spacing or the label would not fit.
+///
+/// THE BREAKAGE THIS PREVENTS (hex 0.7.6 walk, 8 Dec 2026): the Billings
+/// sounding of a 3 km region was headlined `hex 6.2-3 km` (the mesh rule,
+/// coarse first, with a wider coarse band) while every map of the same run
+/// read `Core zoom 3-6.9 km`; at Seattle `hex 2.1-0.9 km` against
+/// `Core zoom 0.9-2.2 km`.  Two rules for one mesh gave a reader two ranges.
+pub fn points_grid_label(
+    model_label: Option<&str>,
+    cell_spacing_m: &[f64],
+    boundary_mask: Option<&[i32]>,
+) -> Option<String> {
+    // A limited-area mesh is named by the cells the forecast owns: its boundary rings (bdyMaskCell > 0) are the
+    // driving model's, and the maps draw none of them.  THE BREAKAGE THIS PREVENTS (hex 0.7.6 fold, the 3 km
+    // Montana region, 280 km core): over every cell the sounding read `hex 3-8.6 km`, the rings' 7-8.6 km cells
+    // setting its coarse end, while the maps of the same run read `Core zoom 3-6.9 km`; over the interior it is
+    // `3-6.9 km`.  A mask that marks no cell (a global mesh) or does not match the cells leaves every cell in.
+    let interior: Vec<f64> = match boundary_mask {
+        Some(mask) if mask.len() == cell_spacing_m.len() && mask.iter().any(|m| *m > 0) => cell_spacing_m
+            .iter()
+            .zip(mask)
+            .filter(|(_, m)| **m == 0)
+            .map(|(s, _)| *s)
+            .collect(),
+        _ => cell_spacing_m.to_vec(),
+    };
+    let cell_spacing_m: &[f64] = &interior;
+    let every: Vec<usize> = (0..cell_spacing_m.len()).collect();
+    let spacing = window_spacing_label(cell_spacing_m, &every)?;
+    let model = model_label
+        .map(|m| m.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "mesh".to_string());
+    let label = format!("{model} {spacing}");
+    (label.chars().count() <= GRID_LABEL_MAX_CHARS
+        && !label.chars().any(|ch| ch.is_control() || ch == '|'))
+    .then_some(label)
+}
+
 /// The token a caller's grid label (`rw_mpas_convert --grid-label`) may
 /// carry where the spacing THIS PICTURE shows goes ([`window_spacing_label`]):
 /// `Core zoom {spacing}` -> `Core zoom 8-38 km`.
@@ -273,9 +317,9 @@ pub const WINDOW_COARSE_BAND: f64 = 1.1;
 ///
 /// THE BREAKAGE THIS PREVENTS (the project owner, 2026-10-30): every view of a zoom globe
 /// was headlined by the WHOLE mesh's range, so the core picture of
-/// run_713c9e1913164e02 read `(hex 133-6.9 km)` under a site menu entry
+/// the recorded run read `(hex 133-6.9 km)` under a site menu entry
 /// `Core zoom · 8 → 38 km`, and the view around the core of
-/// run_c108e049fecb4bd0 showed `Δx 6.08 km` under `Around the core · 6 → 96 km`.
+/// the recorded run showed `Δx 6.08 km` under `Around the core · 6 → 96 km`.
 pub fn window_spacing_label(cell_spacing_m: &[f64], sampled: &[usize]) -> Option<String> {
     let usable = |s: f64| s.is_finite() && s > 0.0;
     let values: Vec<f64> = sampled
@@ -364,34 +408,43 @@ impl Default for ConvertOptions {
 /// wind products read the unstaggered `U10`/`V10` and are untouched.
 fn restagger_x(values: &[f32], levels: usize, ny: usize, nx: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; levels * ny * (nx + 1)];
-    for level in 0..levels {
-        for row in 0..ny {
-            let src = &values[(level * ny + row) * nx..(level * ny + row + 1) * nx];
-            let dst = &mut out[(level * ny + row) * (nx + 1)..(level * ny + row + 1) * (nx + 1)];
+    if nx == 0 || ny == 0 || levels == 0 {
+        return out;
+    }
+    out.par_chunks_mut(nx + 1)
+        .enumerate()
+        .for_each(|(row_idx, dst)| {
+            let src = &values[row_idx * nx..(row_idx + 1) * nx];
             dst[0] = src[0];
             for i in 1..nx {
                 dst[i] = (src[i - 1] + src[i]) * 0.5;
             }
             dst[nx] = src[nx - 1];
-        }
-    }
+        });
     out
 }
 
 /// Cell-centre values to y-staggered faces, WRF `V` layout.
 fn restagger_y(values: &[f32], levels: usize, ny: usize, nx: usize) -> Vec<f32> {
     let mut out = vec![0.0f32; levels * (ny + 1) * nx];
-    for level in 0..levels {
-        let src = &values[level * ny * nx..(level + 1) * ny * nx];
-        let dst = &mut out[level * (ny + 1) * nx..(level + 1) * (ny + 1) * nx];
-        dst[..nx].copy_from_slice(&src[..nx]);
-        for row in 1..ny {
-            for i in 0..nx {
-                dst[row * nx + i] = (src[(row - 1) * nx + i] + src[row * nx + i]) * 0.5;
-            }
-        }
-        dst[ny * nx..].copy_from_slice(&src[(ny - 1) * nx..ny * nx]);
+    if nx == 0 || ny == 0 || levels == 0 {
+        return out;
     }
+    out.par_chunks_mut((ny + 1) * nx)
+        .enumerate()
+        .for_each(|(level, dst)| {
+            let src = &values[level * ny * nx..(level + 1) * ny * nx];
+            dst[..nx].copy_from_slice(&src[..nx]);
+            for row in 1..ny {
+                let prev = &src[(row - 1) * nx..row * nx];
+                let curr = &src[row * nx..(row + 1) * nx];
+                let out_row = &mut dst[row * nx..(row + 1) * nx];
+                for i in 0..nx {
+                    out_row[i] = (prev[i] + curr[i]) * 0.5;
+                }
+            }
+            dst[ny * nx..].copy_from_slice(&src[(ny - 1) * nx..ny * nx]);
+        });
     out
 }
 
@@ -640,7 +693,7 @@ fn convert_frame_inner(
     let started = std::time::Instant::now();
     if !field_set_is_known(&options.field_set) {
         return Err(MpasError::Refusal(format!(
-            "unknown field set '{}' (known: full, surface)",
+            "unknown field set '{}' (known: full, surface, mpassit, record)",
             options.field_set
         )));
     }
@@ -738,7 +791,7 @@ fn convert_frame_inner(
             })
             .cloned(),
     );
-    let radar_winds = options.field_set == "full"
+    let radar_winds = matches!(options.field_set.as_str(), "full" | crate::fieldmap::RECORD_FIELD_SET)
         && frame.fields.contains_key("U")
         && frame.fields.contains_key("V");
     if radar_winds {
@@ -852,14 +905,14 @@ fn convert_frame_inner(
     // Resolved once so the writer gets the whole schema up front, then walked
     // a second time to push the data. `plan` holds what each variable is; the
     // values are produced on the second pass so no frame is held twice.
-    struct Planned {
-        name: &'static str,
+    struct Planned<'a> {
+        name: &'a str,
         dims: Vec<usize>,
         mapping: Option<usize>,
         stagger: &'static str,
         rank_is_3d: bool,
-        units: &'static str,
-        description: &'static str,
+        units: &'a str,
+        description: &'a str,
     }
 
     let mut plan: Vec<Planned> = Vec::new();
@@ -873,6 +926,13 @@ fn convert_frame_inner(
             if !is_optional(mapping) && !absent.iter().any(|n| n == mapping.wrf_name) {
                 absent.push(mapping.wrf_name.to_string());
             }
+            continue;
+        }
+        // Two rows can name one WRF field (a hex run writes HAILCAST_DIAM_MAX under both its 0.6.x spelling and the
+        // option's `hailcast_diam_max`): the frame keeps one plane per WRF name, so the first row plans it and a
+        // second would only repeat the name. THE BREAKAGE THIS PREVENTS: "duplicate variable name
+        // 'HAILCAST_DIAM_MAX'" stopped the conversion of a history that carried both words.
+        if plan.iter().any(|p| p.name == mapping.wrf_name) {
             continue;
         }
         if mapping.rank == Rank::Soil && frame.n_soil_levels == 0 {
@@ -919,6 +979,22 @@ fn convert_frame_inner(
             description: mapping.description,
         });
     }
+    // The record field set's further planes (history::record_planes), each a surface plane of its own.
+    for plane in &frame.passthrough {
+        if frame.fields.contains_key(&plane.name) {
+            plan.push(Planned {
+                name: &plane.name, dims: vec![dimid("Time"), dimid("south_north"), dimid("west_east")],
+                mapping: None, stagger: "", rank_is_3d: false, units: &plane.units, description: &plane.description,
+            });
+        }
+    }
+    // How each planned field is remapped: a record plane by its own class, every other by its name; under
+    // `--remap cells` every field (record planes too) keeps its cell's own value but for the model-level winds
+    // (ProductRemap::class_of).
+    let class_of = |name: &str| match remap {
+        Some(r) if r.cells => r.class_of(name),
+        _ => frame.passthrough.iter().find(|plane| plane.name == name).map_or_else(|| remap_class(name), |plane| plane.class),
+    };
 
     let mut vars: Vec<NcVarDef> = vec![
         NcVarDef::new(
@@ -995,7 +1071,7 @@ fn convert_frame_inner(
             planned.stagger,
         );
         if remap.is_some() {
-            let class = remap_class(planned.name);
+            let class = class_of(planned.name);
             let constant = planned
                 .mapping
                 .is_some_and(|i| FIELD_MAP[i].source == FieldSource::Constant);
@@ -1128,7 +1204,25 @@ fn convert_frame_inner(
         // share the same Rayon pool (including single-level fields).
         for batch in plan.chunks(8) {
           let prepared: Vec<MpasResult<_>> = batch.par_iter().map(|planned| {
-            let mut composite_fallbacks = Vec::new();
+            let mut composite_fallbacks: Vec<String> = Vec::new();
+            if planned.mapping.is_none() {
+                // A record plane (history::record_planes): one surface plane, remapped by its own class.
+                let (source, levels) = &frame.fields[planned.name];
+                if *levels != 1 {
+                    return Err(MpasError::Refusal(format!("{} is not a surface plane", planned.name)));
+                }
+                if composite.is_some() {
+                    return Err(MpasError::Refusal(format!(
+                        "{} is a record plane, and a composite frame carries only the field map's rows",
+                        planned.name
+                    )));
+                }
+                let values = match remap {
+                    Some(r) => r.gather(class_of(planned.name), source, 1)?,
+                    None => weights.gather(source, 1)?,
+                };
+                return Ok((values, 1, composite_fallbacks));
+            }
             let mapping = &FIELD_MAP[planned.mapping.expect("every planned entry maps")];
             let levels = expected_levels(mapping, frame).ok_or_else(|| {
                 MpasError::Refusal(format!(
@@ -1169,7 +1263,7 @@ fn convert_frame_inner(
                             values
                         }
                         None => match remap {
-                            Some(r) => r.gather(remap_class(mapping.wrf_name), source, levels)?,
+                            Some(r) => r.gather(r.class_of(mapping.wrf_name), source, levels)?,
                             None => weights.gather(source, levels)?,
                         },
                     }
@@ -1192,7 +1286,7 @@ fn convert_frame_inner(
                     // hPa following the mountains, 1000 hPa heights of -1462 m).
                     let ground: Vec<f32> = zgrid.chunks(*zl).map(|c| c[0]).collect();
                     values = match remap {
-                        Some(r) => r.gather(remap_class("HGT"), &ground, 1)?,
+                        Some(r) => r.gather(r.class_of("HGT"), &ground, 1)?,
                         None => weights.gather(&ground, 1)?,
                     };
                 },
@@ -1202,26 +1296,49 @@ fn convert_frame_inner(
           }).collect();
           let mut slabs: Vec<(&str, Vec<f32>)> = Vec::new();
           for (planned, prepared) in batch.iter().zip(prepared) {
-            let mapping = &FIELD_MAP[planned.mapping.expect("every planned entry maps")];
             let (values, levels, fallbacks) = prepared?;
             for note in fallbacks {
                 if !composite_fallbacks.contains(&note) { composite_fallbacks.push(note); }
             }
-            if radar_winds {
-                let mass_name = match mapping.wrf_name {
+            if planned.mapping.is_none() {
+                slabs.push((planned.name, values));
+                written.push(planned.name.to_string());
+                continue;
+            }
+            let mapping = &FIELD_MAP[planned.mapping.expect("every planned entry maps")];
+            let mass_radar_name = if radar_winds {
+                match mapping.wrf_name {
                     "U" => Some(RADAR_U_EARTH),
                     "V" => Some(RADAR_V_EARTH),
                     _ => None,
-                };
-                if let Some(name) = mass_name {
-                    slabs.push((name, values.clone()));
-                    written.push(name.to_string());
                 }
-            }
+            } else {
+                None
+            };
             let staggered = match mapping.rank {
-                Rank::U3d => restagger_x(&values, levels, ny, nx),
-                Rank::V3d => restagger_y(&values, levels, ny, nx),
-                _ => values,
+                Rank::U3d => {
+                    let s = restagger_x(&values, levels, ny, nx);
+                    if let Some(name) = mass_radar_name {
+                        slabs.push((name, values));
+                        written.push(name.to_string());
+                    }
+                    s
+                }
+                Rank::V3d => {
+                    let s = restagger_y(&values, levels, ny, nx);
+                    if let Some(name) = mass_radar_name {
+                        slabs.push((name, values));
+                        written.push(name.to_string());
+                    }
+                    s
+                }
+                _ => {
+                    if let Some(name) = mass_radar_name {
+                        slabs.push((name, values.clone()));
+                        written.push(name.to_string());
+                    }
+                    values
+                }
             };
             // The seam is measured on the values that were WRITTEN, against
             // the base's values for the same points -- not on a proxy and
@@ -1303,6 +1420,7 @@ fn convert_frame_inner(
     let bytes = std::fs::metadata(destination)?.len();
     written.sort();
     written.dedup();
+    absent = crate::fieldmap::missed(absent);
     absent.sort();
     absent.dedup();
     Ok(EmittedFrame {
@@ -1380,7 +1498,7 @@ mod tests {
             valid_time: crate::history::Timestamp::parse("2026-10-28_20:00:00").unwrap(),
             n_cells: 2, n_levels: 1, n_soil_levels: 0, fields: Default::default(),
             latitude_degrees: vec![], longitude_degrees: vec![], absent: vec![], science_attributes: vec![],
-            split: None, companion_diag: None,
+            split: None, companion_diag: None, passthrough: vec![], not_kept: vec![],
         };
         frame.fields.insert("REFC".into(), (vec![-35.0, 41.0], 1));
         assert_eq!(refc_note(&frame), None);
@@ -1436,6 +1554,54 @@ mod tests {
         assert_eq!(window_spacing_label(&uniform, &[0, 50, 99]).as_deref(), Some("120 km"));
         assert_eq!(window_spacing_label(&uniform, &[]), None);
         assert_eq!(window_spacing_label(&[f64::NAN, 3_000.0], &[0]), None);
+    }
+
+    /// hex 0.7.6 walk, 8 Dec 2026: a 3 km region's sounding read `hex 6.2-3 km`
+    /// while its maps read `Core zoom 3-6.9 km`. A point product's headline
+    /// names the mesh with the maps' own rule over every cell.
+    #[test]
+    fn a_point_headline_names_the_spacing_the_maps_name() {
+        // A 3 km limited-area cull: the 280 km core, then a ramp out to ~7 km.
+        let mut region: Vec<f64> = (0..600).map(|i| 2_980.0 + 0.1 * i as f64).collect();
+        region.extend((0..40).map(|i| 3_500.0 + 80.0 * i as f64)); // ramp 3.5-6.6 km
+        region.extend((0..30).map(|i| 6_400.0 + 20.0 * i as f64)); // outer cells 6.4-7.0 km
+        let every: Vec<usize> = (0..region.len()).collect();
+        let map = caller_grid_label("Core zoom {spacing}",
+                                    window_spacing_label(&region, &every).as_deref()).unwrap();
+        let point = points_grid_label(Some("hex"), &region, None).unwrap();
+        assert_eq!(map.strip_prefix("Core zoom "), point.strip_prefix("hex "),
+                   "the sounding {point:?} and the maps {map:?} name different ranges");
+        assert_eq!(point, "hex 3-6.7 km");
+        // A uniform mesh is one value, as the mesh rule names it.
+        let uniform15: Vec<f64> = (0..101).map(|i| 14_400.0 + 12.0 * i as f64).collect();
+        assert_eq!(points_grid_label(Some("hex"), &uniform15, None).as_deref(), Some("hex 15 km"));
+        assert_eq!(points_grid_label(None, &uniform15, None).as_deref(), Some("mesh 15 km"));
+        assert_eq!(points_grid_label(Some("a|b"), &uniform15, None), None);
+        assert_eq!(points_grid_label(Some("hex"), &[], None), None);
+    }
+
+    /// A region's sounding names the cells its maps draw: the interior, not the driving model's boundary rings.
+    #[test]
+    fn a_point_headline_leaves_out_the_boundary_rings() {
+        let mut region: Vec<f64> = (0..600).map(|i| 2_980.0 + 0.1 * i as f64).collect();
+        region.extend((0..40).map(|i| 3_500.0 + 80.0 * i as f64)); // ramp 3.5-6.6 km
+        region.extend((0..30).map(|i| 6_400.0 + 20.0 * i as f64)); // outer interior cells 6.4-7.0 km
+        let interior = region.len();
+        region.extend((0..70).map(|i| 7_000.0 + 25.0 * i as f64)); // seven boundary rings 7.0-8.7 km
+        let mut mask = vec![0_i32; interior];
+        mask.extend((0..70).map(|i| 1 + i / 10));
+        let drawn: Vec<usize> = (0..interior).collect();
+        let map = caller_grid_label("Core zoom {spacing}",
+                                    window_spacing_label(&region, &drawn).as_deref()).unwrap();
+        let point = points_grid_label(Some("hex"), &region, Some(&mask)).unwrap();
+        assert_eq!(map.strip_prefix("Core zoom "), point.strip_prefix("hex "),
+                   "the sounding {point:?} and the maps {map:?} name different ranges");
+        assert_eq!(point, "hex 3-6.7 km");
+        // Every cell named when the mask marks none (a global mesh) or does not fit the cells.
+        assert_eq!(points_grid_label(Some("hex"), &region, Some(&vec![0; region.len()])),
+                   points_grid_label(Some("hex"), &region, None));
+        assert_eq!(points_grid_label(Some("hex"), &region, Some(&[1, 2])),
+                   points_grid_label(Some("hex"), &region, None));
     }
 
     #[test]

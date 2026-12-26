@@ -5,6 +5,8 @@ import subprocess
 import sys
 import types
 
+import pytest
+
 
 def _fresh(monkeypatch, **env):
     for name in ("GPUWM_NUMERICS", "GPUWM_WRF_EXACT"):
@@ -12,7 +14,9 @@ def _fresh(monkeypatch, **env):
     for name, value in env.items():
         monkeypatch.setenv(name, value)
     import woof.numerics as numerics
-    numerics._mode = None
+    # Preserve any policy bound by the caller, even if an assertion fails.
+    monkeypatch.setattr(numerics, "_mode", None)
+    monkeypatch.setattr(numerics, "_STATE", numerics._STATE.copy())
     return numerics
 
 
@@ -22,7 +26,6 @@ def test_default_is_fast_and_drops_only_the_no_contraction_request(monkeypatch):
     assert numerics.effective_options(("-std=c++17", "--fmad=false", "--ftz=false")) == \
         ("-std=c++17", "--ftz=false")
     assert numerics.effective_options(("-fmad=false",)) == ()
-    numerics._mode = None
 
 
 def test_strict_preserves_options_and_wrf_exact_normalizes_before_lookup(monkeypatch):
@@ -37,7 +40,6 @@ def test_strict_preserves_options_and_wrf_exact_normalizes_before_lookup(monkeyp
     assert numerics.effective_options(tuple_) == wrf_exact.effective_options(tuple_)
     assert numerics.effective_options(numerics.effective_options(tuple_)) == \
         numerics.effective_options(tuple_)
-    numerics._mode = None
 
 
 def test_strict_preserves_unit_controls_and_wrf_exact_normalizes_before_lookup(monkeypatch):
@@ -53,10 +55,12 @@ def test_strict_preserves_unit_controls_and_wrf_exact_normalizes_before_lookup(m
     assert numerics.effective_options(tuple_) == wrf_exact.effective_options(tuple_)
     assert numerics.effective_options(numerics.effective_options(tuple_)) == \
         numerics.effective_options(tuple_)
-    numerics._mode = None
 
 
 def test_compile_boundary_hook(monkeypatch):
+    # The synthetic compiler has no engine image pack. The first engine
+    # compile and its image bridge are tested separately.
+    monkeypatch.delitem(sys.modules, "woof.core.state", raising=False)
     numerics = _fresh(monkeypatch)
     seen = []
 
@@ -72,7 +76,43 @@ def test_compile_boundary_hook(monkeypatch):
     compiler._compile_with_cache_cuda("src", ("-std=c++17", "--fmad=false"))
     Program().compile(("--fmad=false", "--ftz=false"))
     assert seen == [("cache", ("-std=c++17",)), ("program", ("--ftz=false",))]
-    numerics._mode = None
+
+
+def test_an_engine_process_sends_its_first_cupy_compile_through_the_image_bridge(monkeypatch):
+    """CuPy's own kernels that building a domain's state compiles (fill, not_equal, CUB any) ran before the engine's
+    first kernel installed the prebuilt-image bridge, so they compiled at every first run although the images held
+    them (3.0.8, row 1).  The first CuPy compile of an engine process installs it and goes through it."""
+    from woof.core import device_cache
+    numerics = _fresh(monkeypatch)
+    monkeypatch.setattr(numerics, "_STATE", {})
+    seen = []
+
+    class Program:
+        def compile(self, options=(), log_stream=None):
+            pass
+
+    compiler = types.SimpleNamespace(
+        _compile_with_cache_cuda=lambda source, options, *a, **k: seen.append(("compiled", source)),
+        _NVRTCProgram=Program)
+
+    def install_bridge():
+        below = compiler._compile_with_cache_cuda
+
+        def bridge(source, options, *a, **k):
+            if source == "held":
+                return seen.append(("served", source))
+            return below(source, options, *a, **k)
+        compiler._compile_with_cache_cuda = bridge
+    monkeypatch.setattr(device_cache, "_install_prebuilt_images", install_bridge)
+    numerics.install(compiler)
+    monkeypatch.delitem(sys.modules, "woof.core.state", raising=False)
+    compiler._compile_with_cache_cuda("before an engine state", ())  # not an engine process (yet): no bridge
+    monkeypatch.setitem(sys.modules, "woof.core.state", types.ModuleType("woof.core.state"))
+    compiler._compile_with_cache_cuda("held", ())
+    compiler._compile_with_cache_cuda("held", ())
+    compiler._compile_with_cache_cuda("missing", ())
+    assert seen == [("compiled", "before an engine state"), ("served", "held"), ("served", "held"),
+                    ("compiled", "missing")]
 
 
 def test_import_gpuwm_does_not_import_cupy():
@@ -89,10 +129,12 @@ def test_preparation_identity_keeps_contraction_disabled_in_fast_mode(monkeypatc
     assert numerics.mode() == "fast"
     assert numerics.effective_options(options) == options
     assert numerics.effective_options(numerics.effective_options(options)) == options
-    numerics._mode = None
 
 
 def test_strict_preserves_final_compiler_options_on_hip(monkeypatch):
+    # The synthetic compiler has no engine image pack. The first engine
+    # compile and its image bridge are tested separately.
+    monkeypatch.delitem(sys.modules, "woof.core.state", raising=False)
     monkeypatch.setenv("WOOF_BACKEND", "amd")
     numerics = _fresh(monkeypatch, GPUWM_NUMERICS="strict")
     seen=[]
@@ -103,7 +145,6 @@ def test_strict_preserves_final_compiler_options_on_hip(monkeypatch):
     numerics.install(compiler)
     Program().compile(("--fmad=true","--ftz=true","--prec-div=false","--prec-sqrt=false"))
     assert seen==[("--fmad=true","--ftz=true","--prec-div=false","--prec-sqrt=false")]
-    numerics._mode=None
 
 
 def test_hip_rawmodule_matches_cupy_ftz_append_but_direct_compile_does_not(monkeypatch):
@@ -129,3 +170,20 @@ def test_hip_rawmodule_matches_cupy_ftz_append_but_direct_compile_does_not(monke
     compiler._compile_module_with_cache('src', options)
     compiler._compile_using_nvrtc_no_warning('src', options)
     assert seen == [options + ('-ftz=true',), options]
+
+
+@pytest.mark.parametrize("suite", ("tests", "tilestream", "components/hex/tests"))
+def test_a_run_asked_for_fast_says_it_ran_strict(suite):
+    """GPUWM_NUMERICS=fast in front of pytest does nothing; the summary has to say so."""
+    import os
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    for asked, said in (("fast", 1), ("strict", 0)):
+        env = dict(os.environ, GPUWM_NUMERICS=asked, WOOF_NUMERICS=asked, WOOF_HEX_NUMERICS="strict")
+        env.pop("PYTEST_ADDOPTS", None)
+        run = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                              f"{suite}/conftest.py"], cwd=root, env=env, text=True, timeout=600,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        # no test in a conftest: 5, or 1 where the suite refuses an empty run; a crash or a bad path is 3 or 4
+        assert run.returncode in (1, 5), run.stdout[-2000:]
+        assert run.stdout.count("these tests ran in STRICT numerics") == said, run.stdout[-2000:]

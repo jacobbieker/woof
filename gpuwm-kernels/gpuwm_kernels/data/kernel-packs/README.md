@@ -6,16 +6,18 @@ from cold forecast steps. WRF source and table provenance and the public-domain
 notice are in `../gfdleta/PROVENANCE.json` and `../gfdleta/WRF-NOTICE.txt`.
 CUDA and math-header notices remain beside the kernel source.
 
-Each filename contains the SHA256 of the complete compiler identity measured by
-`woof.kernel_aot.compiler_identity()`. That identity includes the loaded NVRTC
-library's SHA256, CuPy/cache ABI, wheel versions, and compiler modes. The loader
-also verifies the recipe envelope, CUDA source, final arithmetic options,
+Each filename contains the SHA256 of the compiler binding (`woof.kernel_pack.binding`) of the identity
+measured by `woof.kernel_aot.compiler_identity()`: the loaded NVRTC library's SHA256, its package and version, and
+CuPy's compile modes. The CuPy release is not part of it since 3.0.18, so a CuPy 14.2 and a 14.3 install of one NVRTC
+read the same files; each row binds what CuPy adds to a request. The loader
+also verifies the recipe envelope, CUDA source, final arithmetic options, header trees,
 architecture, direct-NVRTC filename, and decoded ELF image SHA256. An incompatible
 compiler or changed source uses the ordinary compiler path. Explicit
 `WOOF_AOT_PACK` selection and `WOOF_AOT=off` keep their existing meaning.
 
-Included compiler environments use CuPy 14.2.0 with NVRTC 12.9.86, 13.2.51,
-13.4.59 and 13.4.92. Each supplement holds fast and WRF-exact recipes for these
+Included compiler environments use NVRTC 12.9.86 and 13.4.92 (recorded with CuPy 14.2.0)
+(13.2.51 and 13.4.59 were retired in 3.0.8 for the first-run images below: no
+supported extra resolves them on a fresh install). Each supplement holds fast and WRF-exact recipes for these
 units:
 
 - `gfdleta_column`
@@ -52,8 +54,9 @@ No physics arithmetic or runtime launch operands are changed by this pack.
 
 ## Exact compiler-profile startup pack
 
+Retired in 3.0.8 (see above):
 `compiler-388c55c2867d88c18634940c29e5552d09a1d14339d66f2fe6e2dc382d7fffae.json.xz`
-adds the generated startup requests for the CuPy 14.2.0 / NVRTC 13.4.59
+added the generated startup requests for the CuPy 14.2.0 / NVRTC 13.4.59
 environment. It contains 808 images: 192 final raw requests and 10 direct
 requests, each for sm_89/sm_90/sm_100/sm_120. Its compressed size is 11,961,792
 bytes and SHA256 is
@@ -84,13 +87,94 @@ first step took 3.056 s (previously 318.542 s), and the whole CLI benchmark took
 24.390 s. The three final Rust map PNGs match the prior run byte for byte.
 This pack changes compiler scheduling and image delivery only.
 
+# First-run images for each extra's fresh resolve
+
+`firstrun-<compiler binding digest>.json.xz` holds, for one NVRTC build and the CuPy 14.2 and 14.3 installs of it,
+the images the documented first runs request that the identity's other
+shipped packs do not serve, recorded in a fresh install of each compiler: the
+PyTorch check (`--steps 1,6`, PyTorch installs), `woof sensitivity` on
+storm32-radstep (6 steps exact, held switches with host checkpoints, the
+derivative-only options), on a real 3 km start (`--wrfinput`, exact and held)
+and on the LES case, `woof run` on a real 3 km start (default suite and
+SA-TKE-EDMF with GFS SAS), and `woof go` on 3 km domains with the
+`woof domain` default suite, TEMPO and the HRRR suite. It
+rides the unit-family route above, with the same checks. The 13.4.92 file and compiler pack, and the MSKF packs, are
+in this folder; the other three files and the GFDL packs are in gpuwm-kernels-startup (the loader looks for each
+compiler-bound file in both companions), so each wheel stays under PyPI's 100,000,000 byte file limit. Since 3.0.18 each file is bound to its NVRTC build, not the CuPy release, and
+holds the requests of a CuPy 14.2 and a CuPy 14.3 install of it: 14.3 adds its header folders after its cached route, so
+its requests are rows of their own at the final NVRTC request, and an image both releases compile alike is stored once
+(or, where a shipped pack loaded beside it holds it, named by digest). These files, the whole packs and the 13.4.92
+compiler pack hold their images in groups (`gpuwm.kernel-pack/v2`, docs/kernel_packs.md), about half the bytes of images
+compressed one by one. A wheel file holds a share of its whole pack: every request of the default doors first (`--first`
+and `--door-requests`, their recordings in each CuPy release's environment; `tools/firstrun_doors.json` lists them and
+`tests/test_kernel_pack_fresh_resolve.py` checks the shipped packs hold them alone), then the PyTorch check's requests
+by build compile seconds per byte, up to `--max-file-bytes`; the whole pack, which a first run fetches from the
+release's assets, holds them all:
+
+| NVRTC | bytes | default doors held whole |
+|---|---|---|
+| 13.4.92 | 23,389,924 | `woof go` from HRRR, `woof go` from GFS, `woof run --wrfinput` and `woof go` on the 518 x 380 x 49 HRRR case |
+| 13.2.86 | 28,772,600 | `woof go` from HRRR, `woof go` from GFS, `woof run --wrfinput` and `woof go` on the 518 x 380 x 49 HRRR case |
+| 12.9.86 | 26,146,088 | `woof go` from HRRR, `woof go` from GFS, `woof run --wrfinput` and `woof go` on the 518 x 380 x 49 HRRR case |
+| 12.8.93 | 27,469,072 | `woof go` from HRRR, `woof go` from GFS, `woof run --wrfinput` and `woof go` on the 518 x 380 x 49 HRRR case |
+
+`woof go` is one command on a 3 km domain of the `woof domain` default suite; from HRRR it starts with HRRR's own
+vertical motion and particle numbers. `woof run --wrfinput` is a real 3 km case. The recordings were made in fresh
+installs on cards of 32 GB and 24 GB (and 16 GB for `woof go` from HRRR and `woof run --wrfinput`), with CuPy 14.2.0
+and 14.3.0. The MYNN boundary layer, the acoustic step, the advection and the boundary relaxation are compiled for the
+number of columns a card takes at once, so a domain of another size still compiles those few kernels at its first run.
+Rows whose source only an earlier tree's kernel unit made leave every pack at each rebuild.
+The manifest names the kernel unit of each
+request whose source is a unit's plain source, and the same test fails when the tree's source of a door unit no
+longer makes the listed request: re-record the doors and rebuild every pack that holds the unit (in 3.0.8 the
+HAILCAST column workspace changed `hail.cu`, whose images sat in the 13.4.92 compiler-profile pack, the CUDA 12
+family pack, the shares and the whole packs). Only the whole packs hold the TEMPO driver
+(its headers include `../glibc_flt64.cuh`, bound by bytes since 3.0.8); add
+requests to a whole pack with `--base-pack` (its images are kept, only what it
+lacks compiles).
+
+The whole pack of each identity is a release asset beside the bridges bundle,
+`gpuwm-kernel-images-v<version>-<first 16 of the compiler binding digest>.json.xz`,
+pinned by size and SHA-256 in `kernel-image-pins.json` here. `woof.kernel_images`
+fetches it on first use into `<CuPy kernel cache>/gpuwm-kernel-images/` from the
+release's download URL, or from `WOOF_BRIDGE_ASSET_URL_BASE` (another URL, or a
+local folder or `file://` URL holding the file, read in place), and it then
+stands in for the trimmed file with the same checks. Missing, offline or not
+matching its pin, one line says so and the trimmed file serves. Build the whole
+packs with `tools/build_firstrun_pack.py` without `--max-bytes`, then name and
+pin them with `python tools/build_kernel_image_bundles.py --out DIR PACK...`;
+DIR's files are uploaded with the release's other assets.
+
+PyTorch pins its own NVRTC, so the extras with PyTorch never resolve the
+compiler the general packs were built with, and a pin on woof's side would
+make the pair unresolvable or break the pytorch.org route. A fresh resolve on
+Linux x86_64 from PyPI gave (`tests/test_kernel_pack_fresh_resolve.py` holds
+the measured identities):
+
+| extras | NVRTC | other packs for it |
+|---|---|---|
+| `gpu-cu13` | 13.4.92 | startup profile, GFDL, MSKF |
+| `gpu-cu13,torch` (torch 2.15.0) | 13.2.86 | none |
+| `gpu-cu12` | 12.9.86 | `kernel-pack-cuda12.json`, GFDL, MSKF |
+| `gpu-cu12,torch-cu12` (torch 2.10.0+cu128) | 12.8.93 | none |
+
+Requests whose headers the loader cannot bind, or routes the pack does not
+serve, compile at first use as before. Rebuild in each environment after a
+kernel source edit, from the repository root:
+
+```
+WOOF_AOT_RECORD=$PWD/rec-{pid}.json python -m woof.ad.torch.check --case storm32-radstep --steps 1
+WOOF_AOT_RECORD=$PWD/rec-{pid}.json woof run --wrfinput DIR --run-seconds 3600 --outdir out
+python tools/build_firstrun_pack.py --recordings rec-*.json --workers 8
+```
+
 # MSKF prebuilt kernels
 
 `mskf-<compiler digest>.json.xz` holds the unchanged production MSKF cumulus
 unit (`cu_physics = 11`, woof/core/mskf.py) in both define tiers the forecast
 requests: with aerosol, and `GPUWM_MSKF_NO_AEROSOL` for `aercu_opt = 0`. Each
 tier is held for fast and strict numerics on sm_89, sm_90, sm_100 and sm_120:
-16 verified images per compiler, for NVRTC 12.9.86, 13.2.51, 13.4.59 and
+16 verified images per compiler, for NVRTC 12.9.86 and
 13.4.92 with CuPy 14.2.0. Without it the aerosol tier compiled on one core
 inside the first forecast step (about 230-275 s per image).
 

@@ -1,0 +1,309 @@
+{
+ "backends": [
+  "cuda",
+  "metal"
+ ],
+ "baseline": "microphysics.wsm6-mp6",
+ "case": "variable-resolution regional cull (tools/hex_varres.py edi-vr): 3 km core graded to 20 km, 4565 cells, 55 levels, GFS-driven, 1 h, dt 18 s",
+ "hours": 1,
+ "mesh": {
+  "cells": 4565,
+  "spacing_km": [
+   2.972,
+   23.221
+  ],
+  "spacing_ratio": 7.81,
+  "steepest_gradient_percent_per_cell": 22.93
+ },
+ "rows": {
+  "land_surface.pleim-xiu": {
+   "backends": {
+    "cuda": {
+     "outcome": "refused",
+     "reason": "woof hex: the forecast driver stopped with ConfigurationRefusal: surface_statics='<path>' is refused: sf_surface_physics=7 reads landusef per cell and the file carries no LANDUSEF. To run, declare `woof hex surface-statics` with the pleim_xiu_lsm fields.  Full traceback: <path>  The scratch tree is kept at <path> and any frames already written are in <path>",
+     "wall_seconds": 22.8
+    },
+    "metal": {
+     "outcome": "refused",
+     "reason": "woof hex: the forecast driver stopped with ConfigurationRefusal: surface_statics='<path>' is refused: sf_surface_physics=7 reads landusef per cell and the file carries no LANDUSEF. To run, declare `woof hex surface-statics` with the pleim_xiu_lsm fields.  Full traceback: <path>  The scratch tree is kept at <path> and any frames already written are in <path>",
+     "wall_seconds": 15.7
+    }
+   },
+   "overrides": {
+    "sf_surface_physics": "7"
+   }
+  },
+  "land_surface.ruc-lsm": {
+   "backends": {
+    "cuda": {
+     "budgets": {
+      "dry_rel_change": -0.00024703787368612255,
+      "dry_rel_change_interior": -0.00026929566303390324,
+      "precip_kg": 10236116245.051048,
+      "q_min_end": {
+       "qc": 0.0,
+       "qg": 0.0,
+       "qi": 0.0,
+       "qr": 0.0,
+       "qs": 0.0,
+       "qv": 1.6547195400562487e-06
+      },
+      "species": [
+       "qv",
+       "qc",
+       "qr",
+       "qi",
+       "qs",
+       "qg"
+      ],
+      "water_residual_rel": -0.004028341931301421,
+      "water_residual_rel_interior": -0.004241245311247206
+     },
+     "call_counts": {
+      "cumulus": 200,
+      "cumulus_history": 0,
+      "noah": 200,
+      "radiation": 2,
+      "sfclay": 200,
+      "ysu": 200
+     },
+     "outcome": "ungraded",
+     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: the mesh bind refused: mesh '<mesh>': init <path> carries nSoilLevels=4, the registry row declares 9  The registry pins each row's grid and static by byte count and SHA-256 and admits its timestep against the file's own dcEdge, so this is the supplied files disagreeing with the named row, not a transient failure.  `woof hex mesh-check --grid ... --static ...` prints the digests the files actually carry.",
+     "sealed_physics": null,
+     "seam": "column_suite",
+     "wall_seconds": 447.7
+    },
+    "metal": {
+     "budgets": {
+      "dry_rel_change": -0.00024703146874616383,
+      "dry_rel_change_interior": -0.0002693189255240441,
+      "precip_kg": 10236543921.557585,
+      "q_min_end": {
+       "qc": 0.0,
+       "qg": -0.0,
+       "qi": 0.0,
+       "qr": -0.0,
+       "qs": -0.0,
+       "qv": 1.6547195400562487e-06
+      },
+      "species": [
+       "qv",
+       "qc",
+       "qr",
+       "qi",
+       "qs",
+       "qg"
+      ],
+      "water_residual_rel": -0.004028726834260665,
+      "water_residual_rel_interior": -0.004242219776956981
+     },
+     "call_counts": {
+      "cumulus": 200,
+      "cumulus_history": 0,
+      "noah": 200,
+      "radiation": 2,
+      "sfclay": 200,
+      "ysu": 200
+     },
+     "outcome": "ungraded",
+     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: the mesh bind refused: mesh '<mesh>': init <path> carries nSoilLevels=4, the registry row declares 9  The registry pins each row's grid and static by byte count and SHA-256 and admits its timestep against the file's own dcEdge, so this is the supplied files disagreeing with the named row, not a transient failure.  `woof hex mesh-check --grid ... --static ...` prints the digests the files actually carry.",
+     "sealed_physics": null,
+     "seam": "column_suite",
+     "wall_seconds": 1191.4
+    }
+   },
+   "overrides": {
+    "sf_surface_physics": "3"
+   }
+  },
+  "land_surface.slab": {
+   "backends": {
+    "cuda": {
+     "budgets": {
+      "dry_rel_change": -0.0002475177127453247,
+      "dry_rel_change_interior": -0.0002704407612232224,
+      "precip_kg": 10237330837.997969,
+      "q_min_end": {
+       "qc": 0.0,
+       "qg": 0.0,
+       "qi": 0.0,
+       "qr": 0.0,
+       "qs": 0.0,
+       "qv": 1.6547195400562487e-06
+      },
+      "species": [
+       "qv",
+       "qc",
+       "qr",
+       "qi",
+       "qs",
+       "qg"
+      ],
+      "water_residual_rel": -0.004058634622762221,
+      "water_residual_rel_interior": -0.004290520136076376
+     },
+     "call_counts": {
+      "cumulus": 200,
+      "cumulus_history": 0,
+      "noah": 200,
+      "radiation": 2,
+      "sfclay": 200,
+      "ysu": 200
+     },
+     "outcome": "ungraded",
+     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: the mesh bind refused: mesh '<mesh>': init <path> carries nSoilLevels=4, the registry row declares 5  The registry pins each row's grid and static by byte count and SHA-256 and admits its timestep against the file's own dcEdge, so this is the supplied files disagreeing with the named row, not a transient failure.  `woof hex mesh-check --grid ... --static ...` prints the digests the files actually carry.",
+     "sealed_physics": {
+      "afwa_ptype_cloud_top_intent": true,
+      "bl_pbl_physics": 1,
+      "cu_physics": 3,
+      "diff_6th_rate_per_second": true,
+      "diff_metrics_seam_slope": true,
+      "eps_deng_w_factor": true,
+      "gf_deep_rain_evaporation_booking": true,
+      "gwd_opt": 0,
+      "hydrometeor_handover_numbers": true,
+      "icloud": 1,
+      "ishallow": 1,
+      "kf_capped_downdraft_rain_floor": true,
+      "mp_physics": 6,
+      "mynn_boulac_down_sign": true,
+      "mynn_fixes_v61": true,
+      "mynn_sfclay_psih_zolzt": true,
+      "mynn_sfclay_q2_land_cap": true,
+      "noah_land_ice_rain_runoff": true,
+      "noah_smc_floor_booking": true,
+      "noah_snow_series_conductivity": true,
+      "noahmp_melt_reset_esat": true,
+      "ntiedtke_dry_mass_coupling": true,
+      "pbl_boulac_down_sign": true,
+      "pd_adv_west_courant": true,
+      "ra_physics": 4,
+      "ra_rrtmg_variant": "rrtmg_legacy",
+      "rhs_ph_specified_x_fourth": true,
+      "rrtm_lw_cold_cloud_ice": true,
+      "rrtmg_lw_model_top": true,
+      "sf_sfclay_physics": 1,
+      "sf_surface_physics": 1,
+      "thompson_cloud_surface_booking": true,
+      "thompson_lamc_updated_rc": true,
+      "thompson_rain_snow_closure": true,
+      "wdm6_conservative_surface": true,
+      "wsm3_conservative_surface": true,
+      "wsm5_conservative_surface": true,
+      "wsm6_conservative_surface": true,
+      "wsm7_conservative_surface": true,
+      "ysu_surface_heat_exner": true
+     },
+     "seam": "engine",
+     "wall_seconds": 445.9
+    },
+    "metal": {
+     "budgets": {
+      "dry_rel_change": -0.0002475607555001357,
+      "dry_rel_change_interior": -0.0002705055966394594,
+      "precip_kg": 10236938652.268064,
+      "q_min_end": {
+       "qc": 0.0,
+       "qg": -0.0,
+       "qi": 0.0,
+       "qr": -0.0,
+       "qs": -0.0,
+       "qv": 1.6547195400562487e-06
+      },
+      "species": [
+       "qv",
+       "qc",
+       "qr",
+       "qi",
+       "qs",
+       "qg"
+      ],
+      "water_residual_rel": -0.004058478046796718,
+      "water_residual_rel_interior": -0.004289565136354802
+     },
+     "call_counts": {
+      "cumulus": 200,
+      "cumulus_history": 0,
+      "noah": 200,
+      "radiation": 2,
+      "sfclay": 200,
+      "ysu": 200
+     },
+     "outcome": "ungraded",
+     "reason": "baseline microphysics.wsm6-mp6 refused: woof hex: the mesh bind refused: mesh '<mesh>': init <path> carries nSoilLevels=4, the registry row declares 5  The registry pins each row's grid and static by byte count and SHA-256 and admits its timestep against the file's own dcEdge, so this is the supplied files disagreeing with the named row, not a transient failure.  `woof hex mesh-check --grid ... --static ...` prints the digests the files actually carry.",
+     "sealed_physics": {
+      "afwa_ptype_cloud_top_intent": true,
+      "bl_pbl_physics": 1,
+      "cu_physics": 3,
+      "diff_6th_rate_per_second": true,
+      "diff_metrics_seam_slope": true,
+      "eps_deng_w_factor": true,
+      "gf_deep_rain_evaporation_booking": true,
+      "gwd_opt": 0,
+      "hydrometeor_handover_numbers": true,
+      "icloud": 1,
+      "ishallow": 1,
+      "kf_capped_downdraft_rain_floor": true,
+      "mp_physics": 6,
+      "mynn_boulac_down_sign": true,
+      "mynn_fixes_v61": true,
+      "mynn_sfclay_psih_zolzt": true,
+      "mynn_sfclay_q2_land_cap": true,
+      "noah_land_ice_rain_runoff": true,
+      "noah_smc_floor_booking": true,
+      "noah_snow_series_conductivity": true,
+      "noahmp_melt_reset_esat": true,
+      "ntiedtke_dry_mass_coupling": true,
+      "pbl_boulac_down_sign": true,
+      "pd_adv_west_courant": true,
+      "ra_physics": 4,
+      "ra_rrtmg_variant": "rrtmg_legacy",
+      "rhs_ph_specified_x_fourth": true,
+      "rrtm_lw_cold_cloud_ice": true,
+      "rrtmg_lw_model_top": true,
+      "sf_sfclay_physics": 1,
+      "sf_surface_physics": 1,
+      "thompson_cloud_surface_booking": true,
+      "thompson_lamc_updated_rc": true,
+      "thompson_rain_snow_closure": true,
+      "wdm6_conservative_surface": true,
+      "wsm3_conservative_surface": true,
+      "wsm5_conservative_surface": true,
+      "wsm6_conservative_surface": true,
+      "wsm7_conservative_surface": true,
+      "ysu_surface_heat_exner": true
+     },
+     "seam": "engine",
+     "wall_seconds": 1809.9
+    }
+   },
+   "overrides": {
+    "sf_surface_physics": "1"
+   }
+  },
+  "land_surface.ssib": {
+   "backends": {
+    "cuda": {
+     "outcome": "refused",
+     "reason": "woof hex: the mesh bind refused: mesh '<mesh>': n_soil_levels=9, column physics requires 3; changing the soil extent without converting its layer geometry would feed the land-surface model the wrong soil depths  The registry pins each row's grid and static by byte count and SHA-256 and admits its timestep against the file's own dcEdge, so this is the supplied files disagreeing with the named row, not a transient failure.  `woof hex mesh-check --grid ... --static ...` prints the digests the files actually carry.",
+     "wall_seconds": 23.4
+    },
+    "metal": {
+     "outcome": "refused",
+     "reason": "woof hex: the mesh bind refused: mesh '<mesh>': n_soil_levels=9, column physics requires 3; changing the soil extent without converting its layer geometry would feed the land-surface model the wrong soil depths  The registry pins each row's grid and static by byte count and SHA-256 and admits its timestep against the file's own dcEdge, so this is the supplied files disagreeing with the named row, not a transient failure.  `woof hex mesh-check --grid ... --static ...` prints the digests the files actually carry.",
+     "wall_seconds": 1.5
+    }
+   },
+   "overrides": {
+    "fractional_seaice": "1",
+    "num_soil_layers": "3",
+    "sf_surface_physics": "8"
+   }
+  }
+ },
+ "schema": "woof.hex-option-matrix/v1",
+ "tolerances": {
+  "dry": 0.001,
+  "water": 0.05
+ }
+}

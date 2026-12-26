@@ -336,9 +336,9 @@ STAGED_SOURCES: dict[str, dict[str, object]] = {
     # resolves two surface fields out of the whole atmosphere.
     "aigfs-nomads": {
         "mapping": "rw-wps-aigfs-nomads-grib2.mapping.json",
-        "files": _files("aigfs", "NOMADS.aigfs.t00z.pres.f000.grib2",
-                        "NOMADS.aigfs.t00z.sfc.f000.grib2",
-                        "NOMADS.aigfs.t00z.sfc.f006.grib2"),
+        "files": _files("aigfs", "aigfs.20261219.t12z.pres.f000.grib2",
+                        "aigfs.20261219.t12z.sfc.f000.grib2",
+                        "aigfs.20261219.t12z.sfc.f006.grib2"),
     },
     # Member-bearing bytes: the embedded ensemble identity path.
     "aigefs-member-hybrid": {
@@ -385,8 +385,8 @@ STAGED_SOURCES: dict[str, dict[str, object]] = {
     # does not carry, and both engines must give it.
     "aigfs-gdas-hybrid-pres": {
         "mapping": "rw-wps-aigfs-gdas-hybrid-grib2.mapping.json",
-        "files": _files("aigfs-hybrid",
-                        "NOMADS.aigfs.t00z.pres.f006.grib2"),
+        "files": _files("aigfs",
+                        "aigfs.20261219.t12z.pres.f006.grib2"),
     },
     # HRRR's public pressure product, whole files: the 1799x1059 Lambert
     # grid under complex/spatial-differencing packing -- the exact octet
@@ -1087,6 +1087,11 @@ COMPOSED_SOURCES: dict[str, dict[str, object]] = {
         "primary": _files("hrrr", "hrrr.t00z.wrfprsf00.grib2",
                           "hrrr.t00z.wrfprsf01.grib2"),
         "supplement": _SUPPLEMENT_EVERY,
+        # The analysed vegetation fraction the composition has bound since
+        # 6a69b356f0 (data role vegetation_surface_data): the cycle's wrfsfcf00.
+        "field_source_files": {
+            "vegetation_surface_data": _files("hrrr", "hrrr.t00z.wrfsfcf00.grib2"),
+        },
     },
     # The same shape on a 32 km Lambert whose winds are grid-relative and
     # whose packing is JPEG2000 (DRT 5.40).
@@ -1112,6 +1117,9 @@ COMPOSED_SOURCES: dict[str, dict[str, object]] = {
         "primary": _files("hrrr", "hrrr.t00z.wrfnatf00.grib2"),
         "supplement": _SUPPLEMENT_DONOR,
         "donor_files": _files("hrrr", "hrrr.t00z.wrfprsf00.grib2"),
+        "field_source_files": {
+            "vegetation_surface_data": _files("hrrr", "hrrr.t00z.wrfsfcf00.grib2"),
+        },
     },
     # Two products per valid time on one Lambert grid.
     "rrfs": {
@@ -1213,22 +1221,21 @@ COMPOSED_SOURCES: dict[str, dict[str, object]] = {
     # golden for these bytes is a REFUSAL naming the missing surface
     # state; compose is what supplies it.
     #
-    # The input set is the one the hybrid lane's end-to-end proof used
-    # and the staging tree's own README names: the recon-staged NOMADS
-    # pres/sfc pair at f000, the f006 pres object the hybrid lane added
-    # (recon staged pres at f000 only), the f006 sfc object, and the
-    # same-cycle GDAS donor.  Operational NOMADS bytes, not the S3
-    # re-publication, because the packaged mapping's selectors resolve
-    # against the operational product layout.
+    # The input set is one operational cycle, 2026-12-19 12Z: the NOMADS
+    # pres/sfc pairs at f000 and f006 and the same-cycle GDAS donor, as
+    # `woof prep --source aigfs` downloads them.  Operational NOMADS
+    # bytes, not the S3 re-publication, because the packaged mapping's
+    # selectors resolve against the operational product layout.  NOMADS
+    # keeps ten days, so the staging tree holds the copy.
     "aigfs": {
         "primary": (
-            *_files("aigfs", "NOMADS.aigfs.t00z.pres.f000.grib2",
-                    "NOMADS.aigfs.t00z.sfc.f000.grib2"),
-            *_files("aigfs-hybrid", "NOMADS.aigfs.t00z.pres.f006.grib2"),
-            *_files("aigfs", "NOMADS.aigfs.t00z.sfc.f006.grib2"),
+            *_files("aigfs", "aigfs.20261219.t12z.pres.f000.grib2",
+                    "aigfs.20261219.t12z.sfc.f000.grib2"),
+            *_files("aigfs", "aigfs.20261219.t12z.pres.f006.grib2"),
+            *_files("aigfs", "aigfs.20261219.t12z.sfc.f006.grib2"),
         ),
         "supplement": _SUPPLEMENT_DONOR,
-        "donor_files": _files("crosssource", "gdas.t00z.pgrb2.0p25.f000"),
+        "donor_files": _files("crosssource", "gdas.20261219.t12z.pgrb2.0p25.f000"),
     },
     # The same borrow with an ENSEMBLE MEMBER primary: member identity
     # has to survive a cross-source join, and the donor is single-member.
@@ -2128,6 +2135,40 @@ def test_the_rust_engine_reproduces_the_golden(source, monkeypatch):
         source, entry, _mapping_of(entry), expected, note)
 
 
+def test_the_rust_engine_refuses_a_composition_bound_mapping_before_host_memory(
+        tmp_path, monkeypatch):
+    """A mapping that cannot decode alone earns its format refusal first.
+
+    hrrr-prs declares ``vegetation_fraction`` as ``composition_bound``, so a
+    decode of it alone is refused (ValueError) by both engines.  The Rust
+    engine used to price the inventory's host memory first, so on a loaded
+    host it answered InitializationMemoryRefused instead (red in 2 of 3 gate
+    runs on one node), and a caller catching one did not catch the other.
+    The budget is pinned tiny here so the old order refuses every time.
+    """
+
+    import tempfile
+
+    entry = STAGED_SOURCES["hrrr-prs"]
+    available, reason = engine_available_for("hrrr-prs", "decode", monkeypatch)
+    if not available:
+        pytest.skip(f"hrrr-prs: {reason}")
+    mapping = _mapping_of(entry)
+    document = json.loads(mapping.read_text(encoding="utf-8"))
+    bound = sorted(name for name, field in document["fields"].items()
+                   if isinstance(field, dict) and field.get("provider") == "composition_bound")
+    assert bound, "hrrr-prs no longer declares a composition_bound field; pick another mapping"
+    staged = tmp_path / "staged.grib2"
+    staged.write_bytes(b"GRIB" + bytes(60))
+    monkeypatch.setenv("GPUWM_MAPPED_ENGINE_MEMORY_BUDGET_BYTES", "4")
+    with pytest.raises(Exception) as caught:      # noqa: PT011 - typed below
+        with tempfile.TemporaryDirectory() as work:
+            engine_bridge.run_engine("decode", mapping=mapping, files=(staged,),
+                                     output=Path(work) / "frameset")
+    assert type(caught.value).__name__ == "ValueError", repr(caught.value)
+    assert "composition_bound" in str(caught.value)
+
+
 @pytest.mark.parametrize("source", sorted(STAGED_SOURCES))
 def test_the_rust_engine_reproduces_the_inspection_golden(source, monkeypatch):
     """Every decoded array, on every source, including the refusing ones.
@@ -2692,18 +2733,56 @@ def test_the_compose_registry_covers_every_registered_composition_source():
         "rrfs-ens": "no staged member+companion bytes; the row recipe "
                     "hands one supplement role and this composition binds "
                     "two",
-        # The 0.1-degree open data decodes through the 0.25-degree oper
-        # profile (ecmwf-open-data-oper-grib2-v1, whose compose golden row is
-        # "ecmwf-open-data" above) once the route has concatenated each
-        # lead's pressure-level and surface files.  Its objects begin with
-        # the 2026-10-20 cycles and none are in the staging corpus.
-        "ecmwf-open-data-0p1": "no staged 0.1-degree corpus (published from "
-                               "2026-10-20); its profile's composition is "
-                               "the ecmwf-open-data row's",
         # The Met Office UKV arrives as Icechunk/Zarr NetCDF variables from
         # the Source Cooperative archive; like met-office-global, no corpus
         # of it is staged on any box this battery has run on.
         "ukv": "no staged UKV NetCDF corpus",
+        # 3.0.13: the same member+companion contract on the Alaska (polar stereographic),
+        # Hawaii and Puerto Rico (Mercator) grids. Their check compared the Rust compose with
+        # an independent ecCodes+pyproj decode at points (check-engine-refs-domains); the
+        # Python engine does not decode either grid family, so there is no two-engine golden.
+        "rrfs-ens-ak": "no staged member+companion bytes; polar stereographic, "
+                       "read by the Rust engine only",
+        "rrfs-ens-hi": "no staged member+companion bytes; Mercator, read by the "
+                       "Rust engine only",
+        "rrfs-ens-pr": "no staged member+companion bytes; Mercator, read by the "
+                       "Rust engine only",
+        # Registered for 3.0.0 (27daec6b33 and the hurricane line's
+        # ba5f12d375) with no compose golden: the staging tree holds no
+        # bytes of theirs (no gem-*, gfs or hafs directory beside the ones
+        # the rows above read), so a row would be permanently skipped.  Each
+        # becomes a row, with its golden, once its pair is staged and
+        # measured with `tools/extract_mapped_engine_goldens.py --kind
+        # compose`.
+        "gem-hrdps": "no staged MSC Datamart HRDPS rotated-lat-lon pair",
+        "gem-rdps": "no staged MSC Datamart RDPS rotated-lat-lon pair",
+        "gfs-pressure": "no staged GFS pgrb2.0p25 pair (the staged 0.25-degree "
+                        "pair is GDAS, a different profile)",
+        "hafs-a": "no staged HAFS-A atm.grb2 parent/storm-nest pair with its "
+                  "same-cycle GDAS soil donor",
+        "hafs-b": "no staged HAFS-B atm.grb2 parent/storm-nest pair with its "
+                  "same-cycle GDAS soil donor",
+        # Historical research starts (3.0.10).  Their bytes are NCAR
+        # archive objects not in the staging tree; NARR is also GRIB1 on a
+        # Lambert grid, which only the Rust engine reads (grib1.rs tests,
+        # and the 2012-03-02 Kentucky run in the research-ready record).
+        "nam218": "no staged NAM 218 analysis pair",
+        # 3.0.16: RAP's own grid is rotated lat-lon (NCEP GDT 3.32769), which
+        # the Python engine refuses to decode, so there is no two-engine
+        # comparison; grib-core and the mapped engine hold the placement and
+        # the wind turn in their own tests.
+        "rap13": "no staged RAP wrfprs pair; rotated lat-lon is read by the "
+                 "Rust engine only",
+        "rap-native-na": "no staged RAP wrfnat pair; rotated lat-lon is read "
+                         "by the Rust engine only",
+        "nam": "no staged NAM awphys forecast pair; it reads the nam218 profile",
+        "rrfs-public": "no staged RRFS retrospective file; it reads the rrfs "
+                       "profile with one file in both roles",
+        "hrrr-ak": "no staged HRRR Alaska wrfprs; the Python engine does not "
+                   "decode a polar_stereographic grid, so there is no "
+                   "two-engine comparison to make",
+        "narr": "no staged NARR day archive; Lambert GRIB1 is read by the "
+                "Rust engine only",
     }
     # Inference products are generated with a same-cycle donor, rather than
     # published objects in this battery's agency staging corpus. Whole-job

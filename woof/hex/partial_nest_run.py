@@ -79,11 +79,25 @@ a partial parent's ``rw`` below its own interface is already the solution
 closed on that parent's interface flux; each band's snapshot reads it as it
 stands.
 
+Moist dycore (``config_moist_physics`` on parent and child,
+:func:`woof.hex.partial_nest.refuse_moist_pairing`): the child forms its own
+``qtot``/``cqw``/``cqu`` from its scalars below the interface.  ``cqw`` is an
+interior-face coefficient (MPAS ``k = 2..nVertLevels``, WRF ``calc_cq``
+``k = kts+1..kde-1``) and the interface row of the implicit w solve is the
+parent's, so the top coefficients take the parent's moisture through its
+``theta_m`` above (``coftz(k_i)``, the interface theta flux) and each
+scalar's interface flux -- the same planes the dry band reads, which is why
+the dry band is unchanged word for word.  WRF's partial-depth child
+(:mod:`woof.core.partial_nest_run`) takes its moisture above the same way:
+``t_above``/``p_above`` and the moist scalars above, with ``cqw`` its own.
+
 Scope, refused by name (:func:`woof.hex.partial_nest.refuse_unsupported_config`):
-the v8.4.1 split-three dry or moist dycore without physics callbacks, the
-unlimited scalar transport, no upper u Rayleigh / CAM damping / w damping
-below the interface, no 3-D mixing or LES through the interface, no fused
-acoustic unit.  Radiation on the extended column: :mod:`woof.hex.partial_nest_physics`.
+the v8.4.1 split-three dry or moist dycore without physics callbacks (column
+physics in the band -- radiation would need the extended column -- is
+refused), qv as the only scalar of a moist band, the unlimited scalar
+transport, no upper u Rayleigh / CAM damping / w damping below the
+interface, no 3-D mixing or LES through the interface, no fused acoustic
+unit.
 """
 
 from __future__ import annotations
@@ -103,7 +117,8 @@ from .cuda_partial_nest_v841 import PartialNestKernels
 from .cuda_regional_forecast_v841 import (CudaRegionalRuntimeV841,
                                           PaddedRegionalDrivingState)
 from .partial_nest import (FACE_SCHEMES, HexPartialNestBand, PartialNestRefused,
-                           refuse_damping_below, refuse_unsupported_config)
+                           refuse_damping_below, refuse_moist_pairing,
+                           refuse_unsupported_config)
 from .regional_v841 import N_RELAX_ZONE
 
 RVORD = np.float32(461.6 / 287.0)
@@ -144,11 +159,14 @@ class PartialTopKernelCache(KernelCache):
     """The child driver's kernel cache: every kernel resolves exactly as in
     :class:`KernelCache`; the ones the interface needs to see are wrapped."""
 
-    HOOKED = frozenset({
-        "acoustic_prepare_v841", "acoustic_column_solve_v841",
-        "acoustic_column_pre_v841", "acoustic_column_solve_regional_v841",
-        "transport_vertical_flux",
+    #: The column solves (once an acoustic substep) and the scalars' vertical flux (once a tracer group and RK stage),
+    #: in every form the regional step launches; :meth:`ChildTop.check_hooks` stops a run that uses another.
+    COLUMN = frozenset({
+        "acoustic_column_solve_v841", "acoustic_column_pre_v841", "acoustic_column_pre_regional_v841",
+        "acoustic_column_solve_regional_v841", "acoustic_column_solve_fused_regional_v841",
     })
+    SCALAR_FLUX = frozenset({"transport_vertical_flux", "transport_vertical_flux_hoist"})
+    HOOKED = frozenset({"acoustic_prepare_v841"}) | COLUMN | SCALAR_FLUX
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -291,7 +309,10 @@ class PartialTopDriver(CudaDryDycoreDriver):
 
     def _step_device_v841(self, *args: Any, **kwargs: Any) -> Any:
         self.pn.begin_step()
-        return super()._step_device_v841(*args, **kwargs)
+        result = super()._step_device_v841(*args, **kwargs)
+        if self.pn.ns and self.config.config_scalar_advection:
+            self.pn.check_hooks("scalar flux", self.pn.scalar_stage, 3)
+        return result
 
     def _advance_dynamics_subcycle_v841(self, state: Any, **kwargs: Any) -> Any:
         self.pn.begin_subcycle(state, kwargs["schedule"], int(kwargs.get("dynamics_substep", 1)))
@@ -376,7 +397,9 @@ class ChildTop:
         self.stage = 0
         self.coefficient_calls = 0
         self.small_step = 1
+        self.column_steps: set[int] = set()   # the stage's substeps whose column solve was seen
         self.scalar_stage = 0
+        self.scalar_first = 0      # the stage's scalars done so far (tracer groups)
         self.rw_save = None
         self.cache = nest.child_cache
         #: Hooks switched off by name (measurement and diagnosis only):
@@ -389,7 +412,7 @@ class ChildTop:
             self.nest.child_config.config_dt)
 
     def begin_step(self) -> None:
-        self.scalar_stage = 0
+        self.scalar_stage = self.scalar_first = 0
         self.cache.pn_hooks = self
 
     def begin_subcycle(self, state: Any, schedule: Any, substep: int) -> None:
@@ -426,6 +449,7 @@ class ChildTop:
 
     def begin_stage(self) -> None:
         self.stage += 1
+        self.column_steps.clear()
         self._interp_planes(self._frac(self._stage_reference_seconds(self.stage)))
 
     # -- the acoustic step -------------------------------------------------
@@ -455,10 +479,10 @@ class ChildTop:
     def before(self, name: str, args: tuple) -> None:
         if name == "acoustic_prepare_v841":
             self.small_step = int(args[2])
-        elif "column" in self.disabled:
-            return
-        elif name in ("acoustic_column_solve_v841", "acoustic_column_solve_regional_v841",
-                      "acoustic_column_pre_v841"):
+        elif name in PartialTopKernelCache.COLUMN:
+            self.column_steps.add(self.small_step)
+            if "column" in self.disabled:
+                return
             dts = float(args[2])
             stage = self.schedule.stages[self.stage - 1]
             frac = self._frac(self.sub_start + self.small_step * dts)
@@ -471,16 +495,18 @@ class ChildTop:
             del stage
 
     def after(self, name: str, args: tuple) -> None:
-        if name == "transport_vertical_flux":
-            self.scalar_stage += 1
+        if name in PartialTopKernelCache.SCALAR_FLUX:
+            ntracers, nlev, first, stage = int(args[0]), int(args[1]), self.scalar_first, self.scalar_stage
+            self.scalar_first += ntracers
+            if self.scalar_first >= self.ns:
+                self.scalar_stage, self.scalar_first = stage + 1, 0
             if "scalar_flux" in self.disabled:
                 return
-            ntracers, nlev = int(args[0]), int(args[1])
-            if nlev != self.k or ntracers != self.ns:
+            if nlev != self.k:
                 return
             dt = float(self.nest.child_config.config_dt)
             offsets = (0.0, dt / 3.0, dt / 2.0)
-            frac = self._frac(offsets[min(self.scalar_stage, 3) - 1])
+            frac = self._frac(offsets[min(stage, 2)])
             q = _cp().empty_like(self.stage_q)
             a, b = self.nest.a, self.nest.b
             n = int(a.scalars.size)
@@ -488,7 +514,7 @@ class ChildTop:
             self.kernels.launch("pn_scalar_flux_top_v841", ntracers * self.nc, (
                 I32(ntracers), I32(self.k), I32(self.nc), F32(args[3]), self.scheme,
                 self.nest.fzm_top, self.nest.fzp_top, args[4], args[5],
-                q[0], q[1], args[8]))
+                q[0, first:], q[1, first:], args[8]))
 
     # -- the big step ---------------------------------------------------------
     def big_step_flux(self, name: str, args: tuple) -> None:
@@ -511,8 +537,16 @@ class ChildTop:
                 I32(self.k), I32(self.nc), self.scheme, args[2], args[3],
                 p[CELL_PLANES.index("w1")], args[4]))
 
+    @staticmethod
+    def check_hooks(what: str, seen: int, expected: int) -> None:
+        """Stop where the step launched a kernel the interface does not know: the child would run uncoupled there."""
+        if seen != expected:
+            raise RuntimeError(f"partial band: the interface saw {seen} of {expected} {what} steps; the regional step "
+                               "uses a kernel that PartialTopKernelCache does not hook")
+
     def recover_top(self, saved_state: Any, acoustic: Any, acoustic_steps: int,
                     state: Any, diag: Any, flux_w: Any) -> None:
+        self.check_hooks("column solve", len(self.column_steps), acoustic_steps)
         if "recover" in self.disabled:
             return
         stage = self.schedule.stages[self.stage - 1]
@@ -639,6 +673,7 @@ class PartialNestHex:
         ccfg = build.config
         refuse_unsupported_config(pcfg, role="parent")
         refuse_unsupported_config(ccfg, role="child")
+        refuse_moist_pairing(pcfg, ccfg, int(np.shape(build.state.scalars)[0]))
         if int(parent_driver.nlev) <= k + 1:
             raise PartialNestRefused(
                 f"the interface (face {k}) needs two parent layers above it; the parent "
@@ -970,7 +1005,8 @@ RESTART_SCRATCH = {
     "ChildTop": {
         **dict.fromkeys((
             "stage_planes", "stage_edges", "stage_q", "saved_th", "_tmp_cells", "rw_save",
-            "schedule", "stage", "coefficient_calls", "small_step", "scalar_stage", "sub_start",
+            "schedule", "stage", "coefficient_calls", "column_steps", "small_step", "scalar_stage", "scalar_first",
+            "sub_start",
             "step_frac0", "step_span", "sub_frac0"), "transient"),
         **dict.fromkeys(("nest", "k", "nc", "ne", "ns", "kernels", "cache", "scheme",
                          "disabled"), "host"),

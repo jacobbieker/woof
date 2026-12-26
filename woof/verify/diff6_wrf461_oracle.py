@@ -30,6 +30,8 @@ def diff6_wrf461_config(case):
                      dy=float(np.float32(case["dy"])), ztop=20000.0, dt=dt,
                      run_seconds=dt, diff_6th_opt=case["opt"],
                      diff_6th_factor=case["factor"],
+                     # WRF's per-step factor (correct-mode FQ20 off)
+                     diff_6th_rate_per_second=False,
                      diff_6th_slopeopt=case["slopeopt"],
                      diff_6th_thresh=case["thresh"],
                      open_x=mode in ("open", "open_x"),

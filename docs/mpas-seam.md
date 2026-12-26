@@ -132,8 +132,69 @@ seam = run_mpas_column_batch(
   feeds `len_disp / meshDensity**0.25` per cell
   (mpas_atmphys_driver_convection.F:718); WRF's GFDRV itself takes
   dx(i,j), so this is the WRF interface, not an extension. Omitting it
-  keeps the scalar `dx_m` for every column. GF is the only consumer;
-  the scalar `dx_m` still feeds everything else.
+  keeps the scalar `dx_m` for every column. GF, New Tiedtke and the
+  4.8 Shin-Hong generations (`bl_pbl_physics = 11`, `shinhong_version`
+  `"wrf_481"` or `"wrf_480"`) read it; their schemes take the spacing per
+  column (bl_shinhong.F90 `dxmeter(its:ite)`). The scalar `dx_m` still
+  feeds everything else. Shin-Hong `"wrf_461"` takes one `dx, dy` and is
+  refused when the per-column spacings differ.
+- `physics={"cumulus_cell_dx": True, ...}` (hex forecasts:
+  `--physics cumulus_cell_dx=true`) makes the cumulus schemes that read one
+  nominal `dx_m` read `dx_column_m` too. Off by default. It serves
+  `cu_physics` 1 (Kain-Fritsch), 5 (Grell-3D), 7 (CAM Zhang-McFarlane),
+  10 (KF-CuP), 11 (multi-scale KF), 14 (KIAPS SAS), 96 (New SAS) and
+  99 (previous Kain-Fritsch).
+  - Everything those schemes derive from the spacing is computed in the
+    column, so it follows the cell: cell area and mass, the convective time
+    scale `dx / wind`, the 25 km trigger scaling, MSKF's scale factor, KSAS's
+    sigma and CAM's closure time and gust speed. New SAS reads the spacing
+    only with `nsas_dx_factor = 1` and Grell-3D only in its shallow closure
+    (`ishallow = 1`); the switch is refused without them. That closure caps
+    its spacing term, so Grell-3D hardly moves: of about 320 shallow columns
+    captured from WRF, at most one changed between 1 and 29 km. CAM's closure time
+    is 600 s for every cell under about 46 km. A column's words are
+    those of a run with `dx_m` set to its spacing; with every spacing equal to
+    `dx_m` the words are those of the switch off.
+  - Refused by name: a scheme that reads no spacing (2, 6, 93, 94, 95) or
+    already reads the cell's (3, 16), Deng shallow convection beside it
+    (`shcu_physics = 5`, which keeps the nominal value), a seam without
+    `dx_column_m`, a lat-lon domain, and exact mode (WRF hands these schemes
+    one DX).
+  - Not covered: the call interval (`cudt`, STEPCU) and KF's running-mean
+    window, which come from the time step and not from `dx`, and every
+    other non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
+- The orographic drag, `gwd_opt = 1` and `gwd_opt = 3`, reads
+  `dx_column_m` where a column's spacing differs from `dx_m`.
+  `physics={"physics_cell_dx": False, ...}` (hex forecasts: `--physics
+  physics_cell_dx=false`) gives it `dx_m` in every column, the rule before
+  2026-12-23; `True` gives `dx_column_m` to every selected scheme that has
+  the option. This seam carries no ELVMAX, so `gwd_opt = 1` runs here with
+  `gwdo_version = "wrf_471"` only.
+  - `True` also gives `dx_column_m` to the subgrid gust of the surface layers
+    `sf_sfclay_physics` 1, 5, 7 and 91; unset they read `dx_m`. The gust is 0
+    up to 5 km and grows with the spacing (0.32 m/s at 10 km, 0.46 m/s at
+    20 km). MPAS v8.4.2 passes the MM5, revised MM5 and MYNN surface layers
+    each cell's spacing; Pleim-Xiu is not in MPAS.
+  - `True` also gives it to the MYNN boundary layer (`bl_pbl_physics = 5`):
+    its scale-aware weights, its plume widths and count, the 3 to 12 km
+    taper of its mass flux, its TKE decay time and, in `gsd_41`, the length
+    its subgrid cloud uses. Unset it reads `dx_m`. Refused with
+    `pbl3d_opt = 1`.
+    MPAS v8.4.2 passes it each cell's spacing.
+  - `gwd_opt = 1`: the wave stress, its saturation limit and the flow
+    blocking all go as 1/dx, so the profile keeps its shape and the stress
+    scales with the cell. `gwd_opt = 3` (GSL) also tapers its large-scale
+    drag and blocking off between 13 and 3 km, and its small-scale and
+    turbulent form drag between 12 and 1 km.
+  - The terrain statistics both drags read are made per cell already, in a
+    box of the cell's own spacing; the key changes none of them.
+  - MPAS v8.4.2 passes both drags `len_disp / meshDensity**0.25`, which is
+    what `dx_column_m` holds, so both read it in both physics modes.
+  - `True` is refused by name where no selected scheme reads it and without
+    `dx_column_m`; a lat-lon domain refuses both values.
+  - The seam's `drag_spacing` says which rule the drag follows ("per cell"
+    or "one"). On a graded mesh a restart state carries "per cell", and no
+    entry means "one"; a state of the other rule is refused by name.
 - `z_interface_nominal_m` is the 1-D nominal vertical mesh. It supplies
   the WRF `fnm/fnp` interface-interpolation weights the legacy RRTMG
   temperature prep consumes.
@@ -190,6 +251,19 @@ be the same:
     slot.
 - `gf_rthdynten` / `gf_rqvdynten`
   - MPAS seam: the caller's exported advective rates.
+    The hex column route forms them as MPAS v8.4.2 does after the last
+    transport stage, before the negative-value clamp: under
+    `config_monotonic` (on by default) `rqvdynten = (qv_new - qv_old)/dt`,
+    with the physics sources already in `qv_old`; without it, zero.
+    `rthdynten` subtracts the same vapour rate. On a limited-area run both
+    are zero (with `config_monotonic` off, `rqvdynten` only) in the boundary zone (rings 1-7), as in the MPAS suites' correct
+    mode; exact mode (`--physics-mode exact` or `GPUWM_WRF_EXACT=1`) and
+    `WOOF_HEX_MPAS_LB1=0` keep native MPAS, which reads the boundary
+    relaxation there. MPAS computes the pair for
+    Grell-Freitas and New Tiedtke only. The seam's Grell-3D (5), Tiedtke
+    (6) and Grell-Devenyi (93) are WRF's schemes, and WRF gives them the
+    real rate, so here they read it too, in exact mode as well: their
+    reference is WRF.
   - ARW: the dycore's own export. It captures pure theta and qv
     advection at RK stage 1 of every step into
     `state.rthften`/`state.rqvften`, which the driver binds at

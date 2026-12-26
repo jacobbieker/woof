@@ -40,18 +40,23 @@ GIB = 1024 ** 3
 #: grid, 1,905,141 x 8 bytes, until the compose is run again.
 ENGINE_BYTES_PER_VALID_TIME = {
     "gem-gdps": 4_842_432_000,
-    # 2026-09-28 stream plus the sea-ice layer bound from the GFS analysis since fix/ifs-open-data-sea-ice,
-    # plus the IFS snow depth layer the fork binds as snow_water_equivalent (5b4a6dca1).
-    "ecmwf-open-data": 838_897_920 + 1_038_240 * 8 + 1_038_240 * 8,
-    # 2026-09-28 stream plus the sea-ice layer bound from the GFS analysis since fix/ecmwf-seaice-aifs-ens.
-    "aifs": 755_838_720 + 1_038_240 * 8,
-    "aigfs": 789_062_400,
-    "aigefs": 789_062_400,
-    "gefs": 422_110_080,
+    # 2026-09-28 stream plus the sea-ice layer bound from the GFS analysis since fix/ifs-open-data-sea-ice, and the
+    # files' own snow water and snow density since 3.0.19.
+    "ecmwf-open-data": 838_897_920 + 3 * 1_038_240 * 8,
+    # 2026-09-28 stream plus the sea-ice layer bound from the GFS analysis since fix/ecmwf-seaice-aifs-ens, and the
+    # snow water of the same analysis since 3.0.19.
+    "aifs": 755_838_720 + 2 * 1_038_240 * 8,
+    # 2026-09-28 streams plus snow water, snow depth and sea ice from the GDAS analysis since 3.0.19.
+    "aigfs": 789_062_400 + 3 * 1_038_240 * 8,
+    "aigefs": 789_062_400 + 3 * 1_038_240 * 8,
+    # 2026-09-28 stream plus snow water and snow depth since 3.0.19.
+    "gefs": 422_110_080 + 2 * 259_920 * 8,
     "hrrr-prs": 6_980_436_624 + 1_905_141 * 8,
     "rrfs": 4_557_097_272,
     "rap": 233_561_968,
-    "icon-eu": 1_483_689_960,
+    # icon-eu's 1,483,689,960-byte stream was the retired regular 1377 x 657
+    # product's; since 9aa9e87b51 (DWD's v1 tree, native grid 62 only) it is
+    # composed on the window its normalization sizes, as icon-d2 is.
 }
 
 #: The canonical atmospheric fields the window crops, the engine's own list

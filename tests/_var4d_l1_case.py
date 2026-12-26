@@ -1,7 +1,7 @@
 """The 4D.4 L1 lane's domain as P3a's window (docs/dev/WRFDA-4DVAR-PLAN.md section 4), for
 tests/_var4d_l1.py.
 
-The WRFDA 4.7.1 4D-Var tutorial case (2008-02-05 12Z, 90x60x41, ``time_step`` 360 s) run
+The WRFDA 4D-Var tutorial case (2008-02-05 12Z, 90x60x41, ``time_step`` 360 s) run
 as lane L1 (``tools/wrfda_oracle/run_4dvar.sh l1``): no physics, ``diff_opt = 0``, WRF's
 default dynamics (``damp_opt 3``, ``emdiv 0.01``, ``moist_adv_opt 1``, which P3a's window
 covers; the 4D.4 lane, ``L1_NARROW=1``, set them to 0) and ``mp_zero_out 0``.  The
@@ -9,7 +9,7 @@ woof state comes through woof's wrfinput door from a prepared copy of the lane's
 (:func:`prepare_case`), with two test-side workarounds, each a request in the
 coordinator's P3A-REQUESTS note:
 
-- woof's namelist importer refuses ``diff_opt = 0`` (WRF 4.7.1 runs it: no mixing), so
+- woof's namelist importer refuses ``diff_opt = 0`` (WRF runs it: no mixing), so
   the case imports ``diff_opt = 1, km_opt = 4`` and :func:`build_window` overrides
   ``diff_opt = 0, km_opt = 1`` (``khdif = kvdif = 0``: no constant-K package either) on
   the RunConfig the window is built from;
@@ -28,14 +28,22 @@ step's start).
 from __future__ import annotations
 
 import dataclasses
+import os
 import re
 import shutil
 from pathlib import Path
 
 import numpy as np
 
+#: The WRF generation the window's mu_relax and diffusion follow (WOOF_VAR4D_GENERATION, default
+#: wrf_481: the gate of record against WRFDA 4.8.1 + WRFPLUS 4.8.1; wrf_471 stays selectable, the
+#: generation of the WRFDA 4.7.1 lanes).
+GENERATION = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_481")
+if GENERATION not in ("wrf_471", "wrf_481"):
+    raise SystemExit(f"WOOF_VAR4D_GENERATION must be wrf_471 or wrf_481, not {GENERATION!r}")
+
 #: &groups the woof importer does not know (WRFDA's, WRFPLUS's and the SCM/TC ones).
-_DROP_GROUPS = re.compile(r"^&(wrfvar\d+|perturbation|scm|tc)\b", re.I)
+_DROP_GROUPS = re.compile(r"^&(wrfvar\d+|radar_da|perturbation|scm|tc)\b", re.I)
 #: real.exe / WRFDA keys the importer refuses or does not map.
 _DROP_KEYS = {"t_extrap_type", "interp_type", "smooth_option", "nproc_x", "mp_physics_ad", "real_data_init_type",
               "io_form_auxhist7", "io_form_auxhist8", "frames_per_auxhist7", "frames_per_auxhist8", "km_opt",
@@ -100,8 +108,10 @@ class Case:
     interval_seconds: float
 
 
-def build_window(case_dir: Path, nsteps: int = 60, *, checkpoint_every: int = 1) -> Case:
-    """The lane's window from :func:`prepare_case`'s directory (binary64, every step kept)."""
+def build_window(case_dir: Path, nsteps: int = 60, *, checkpoint_every: int = 1,
+                 generation: str = GENERATION) -> Case:
+    """The lane's window from :func:`prepare_case`'s directory (binary64, every step kept).
+    ``generation``: the window's mu_relax and diffusion generation (:data:`GENERATION`)."""
     import cupy as cp
 
     from woof.config import soil_layer_count
@@ -125,9 +135,27 @@ def build_window(case_dir: Path, nsteps: int = 60, *, checkpoint_every: int = 1)
     state.qc[...] = 0
     state.qr[...] = 0
     # diff_opt 0 and mp_physics 0, which the importer cannot express: module docstring
-    wcfg = dataclasses.replace(cfg, mp_physics=0, diff_opt=0, km_opt=1, khdif=0.0, kvdif=0.0)
+    wcfg = dataclasses.replace(cfg, mp_physics=0, diff_opt=0, km_opt=1, khdif=0.0, kvdif=0.0,
+                                mu_relax_generation=generation, diffusion_generation=generation)
     win = W.Window(state, wcfg, nsteps, dtype=np.float64, checkpoint_every=checkpoint_every)
     iv = bounds.intervals[0]
     cp.get_default_memory_pool().free_all_blocks()
     return Case(state=state, cfg=wcfg, bounds=bounds, window=win,
                 interval_seconds=float(iv.end_seconds - iv.start_seconds))
+
+
+def wrfplus_tl_window(case_dir: Path, win):
+    """WRFPLUS 4.8.1's TL/AD window over ``win``'s trajectory (every step kept).
+
+    WRFPLUS 4.8.1's nonlinear model holds the lateral MU relaxation over the three RK
+    stages (``MU_RELAX_TEND``), but its g_/a_ routines are 4.7.1's: ``g_relax_bdy_dry``
+    writes into ``g_mu_tend`` on stage 1 and ``g_advance_mu_t`` has no held term.  So its
+    TL is the 4.7.1 step's about the 4.8.1 trajectory: a ``wrf_471`` window on ``win``'s
+    states.  woof's own window linearises the step its forward runs."""
+    if win.every != 1:
+        raise ValueError("wrfplus_tl_window needs every step's state (checkpoint_every=1)")
+    end = win.forward(win._checkpoints[0])
+    states = [win._checkpoints[k] for k in range(win.nsteps)] + [end]
+    tl = build_window(case_dir, win.nsteps, generation="wrf_471").window
+    tl.forward(trajectory=states)
+    return tl

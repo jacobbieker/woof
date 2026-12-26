@@ -196,7 +196,8 @@ def _set_timestep(precision: str, advec_dt, diff_dt, config: dict, seconds_to_ne
 
 def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: dict, config: dict,
                        hydro: dict | None = None,
-                       seconds_to_next_force_time: int | None = None) -> None:
+                       seconds_to_next_force_time: int | None = None, deltat=None,
+                       days_since_start: float | None = None):
     """``li_time_integrator_forwardeuler`` for one block, in place.
 
     With ``config_adaptive_timestep`` the step sets ``mesh["deltat"]`` from
@@ -206,6 +207,12 @@ def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: d
 
     Raises where the model reports an error: an advective CFL violation,
     or (adaptive) a step below ``config_min_adaptive_timestep``.
+
+    ``deltat`` and ``days_since_start`` are the host's copies of the words
+    the caller set in ``mesh["deltat"]`` and ``mesh["daysSinceStart"]``
+    (forward_v842 knows both from its clock); given, the step reads neither
+    back from the device.  Its one read is the two CFL limits.  Returns the
+    step's ``deltat`` (the adaptive one, set from the CFL limits on the host).
     """
     import cupy as cp
     m, g, t, v, c = mesh, geometry, thermal, velocity, config
@@ -242,12 +249,24 @@ def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: d
         g["layerThickness"], g["cellMask"], m["nEdgesOnCell"], m["dcEdge"], np.int32(n_cells),
         np.int32(n_levels)))
     diff_dt = _min(precision, cell_dt, 1.0e16)
-    advec, diff = real(advec_dt.get()[0]), real(diff_dt.get()[0])
+    # the two CFL limits in one read (copied side by side on the device)
+    if advec_dt.dtype == diff_dt.dtype:
+        limits = cp.empty(2, dtype=advec_dt.dtype)
+        limits[0:1] = advec_dt.reshape(-1)[:1]
+        limits[1:2] = diff_dt.reshape(-1)[:1]
+        advec, diff = (real(x) for x in limits.get())
+    else:
+        advec, diff = real(advec_dt.get()[0]), real(diff_dt.get()[0])
     if c["config_adaptive_timestep"]:
         if seconds_to_next_force_time is None:
             raise ValueError("an adaptive time step needs seconds_to_next_force_time")
-        m["deltat"][...] = _set_timestep(precision, advec, diff, c, seconds_to_next_force_time)
-    deltat = real(m["deltat"].get()[0])
+        deltat = _set_timestep(precision, advec, diff, c, seconds_to_next_force_time)
+        m["deltat"][...] = deltat
+        deltat = real(m["deltat"].dtype.type(deltat))
+    elif deltat is None:
+        deltat = real(m["deltat"].get()[0])
+    else:
+        deltat = real(m["deltat"].dtype.type(deltat))
     if deltat > advec:
         raise ValueError("Advective CFL violation: the time step exceeds the maximum allowable "
                          f"{float(advec)} s")
@@ -263,7 +282,8 @@ def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: d
     thermal_solver_v842.basal_melt_floating_ice(
         mesh=m, geometry=g, config_basal_mass_bal_float=c["config_basal_mass_bal_float"],
         config_thermal_thickness=c["config_thermal_thickness"],
-        days_since_start=float(m["daysSinceStart"].get()[0]), **floats, **masks)
+        days_since_start=(float(m["daysSinceStart"].get()[0]) if days_since_start is None
+                          else float(days_since_start)), **floats, **masks)
     thermal_solver_v842.thermal_solver(
         mesh=m, geometry=g, velocity=v, thermal=t, deltat=deltat,
         config_thermal_solver=c["config_thermal_solver"], config_thermal_thickness=c["config_thermal_thickness"],
@@ -304,6 +324,7 @@ def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: d
 
     velocity_solve(mesh=m, geometry=g, thermal=t, velocity=v, config=c)
     diagnostic_vars(mesh=m, geometry=g, thermal=t, config=c, deltat=deltat)
+    return deltat
 
 
 def velocity_solve(*, mesh: dict, geometry: dict, thermal: dict, velocity: dict, config: dict) -> None:

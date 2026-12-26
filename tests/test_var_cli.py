@@ -27,7 +27,7 @@ def _base(tmp_path):
 def test_parser_defaults_are_the_tutorial_namelist(tmp_path):
     args = build_parser().parse_args(_base(tmp_path))
     assert (args.tier, args.ntmax, args.eps, args.max_ext_its, args.orthonorm_gradient, args.check_rh,
-            args.window_minutes, args.ph) == ("reference", 50, 0.01, 1, True, 0, 60.0, "analysis")
+            args.window_minutes, args.ph) == ("auto", 50, 0.01, 1, True, 0, 60.0, "analysis")
     assert callable(args.func)
 
 
@@ -38,6 +38,25 @@ def test_parser_refuses_by_option_name(tmp_path, capsys, option, value):
         build_parser().parse_args([*_base(tmp_path), f"{option}={value}"])
     assert stopped.value.code == 2
     assert f"argument {option}" in capsys.readouterr().err
+
+
+def test_cloud_flags(tmp_path, capsys):
+    from woof.var_cli import _cloud_kwargs
+
+    def kwargs(*flags):
+        return _cloud_kwargs(build_parser().parse_args([*_base(tmp_path), *flags]))
+
+    assert kwargs() == ({}, None)
+    kw, recipe = kwargs("--cloud-cv-options", "3", "--cloud-var-scaling", "2", "--cloud-len-scaling", "1,2,3,4,5")
+    assert kw["be_config"].cloud_var_scaling == (2.0,) * 5 and recipe["len_scaling"] == [1.0, 2.0, 3.0, 4.0, 5.0]
+    for flags in (("--cloud-var-scaling", "2"),
+                  ("--alpha-hydrometeors",), ("--cloud-cv-options", "3", "--multi-inc", "2")):
+        with pytest.raises(ValueError, match="--cloud"):
+            kwargs(*flags)
+    for flags in (("--cloud-cv-options", "1"), ("--cloud-len-scaling", "1,2"), ("--cloud-len-scaling", "0")):
+        with pytest.raises(SystemExit):
+            kwargs(*flags)
+        assert "--cloud" in capsys.readouterr().err
 
 
 def test_missing_inputs_and_existing_out_are_refused(tmp_path, capsys):

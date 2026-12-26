@@ -21,38 +21,17 @@ Each probe runs in a child process, as in test_grad_wrfplus_bigstep.
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from _grad_backends import BACKENDS
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/data/wrfplus/diffusion.npz"
 
-
-def _has_cuda() -> bool:
-    try:
-        import cupy  # noqa: F401
-        return bool(getattr(cupy, "__woof_facade__", False)) is False and \
-            cupy.cuda.runtime.getDeviceCount() > 0
-    except Exception:
-        return False
-
-
-def _has_metal() -> bool:
-    try:
-        import mlx.core as mx
-        return bool(mx.metal.is_available())
-    except Exception:
-        return False
-
-
-HAVE_CXX = any(shutil.which(c) for c in ("clang++", "g++", "c++"))
-BACKENDS = [pytest.param("host", marks=pytest.mark.skipif(not HAVE_CXX, reason="no C++ compiler")),
-            pytest.param("cuda", marks=pytest.mark.skipif(not _has_cuda(), reason="no CUDA card")),
-            pytest.param("mlx", marks=pytest.mark.skipif(not _has_metal(), reason="no Metal"))]
 
 # Periodic, bounded (both axes, one), the 3-level minimum, single-cell and
 # two-cell lines (periodic self-reads, a bounded axis's remapped d12 row),
@@ -212,9 +191,10 @@ def test_wrfplus_oracle_agreement(backend, tmp_path):
     reads its halo).  WRF's compute_diff_metrics leaves a periodic seam's
     top-level slope at its cold zero: the fixture's geometry carries
     seam_cold = 1 (RunConfig.diff_metrics_seam_slope off), so every word is
-    compared.  a_cal_deform_and_div overruns its y tapes
-    on a periodic y axis, so the fully periodic case is TL only
-    (tools/wrfplus_oracle/fixture.py DIFF_CASES)."""
+    compared.  Stock a_cal_deform_and_div overruns its y tapes
+    on a periodic y axis; the oracle build patches them to start at jts
+    (tools/wrfplus_oracle/wrfplus-deform-tape.patch), so the fully
+    periodic case is graded for the AD too."""
     if not FIXTURE.exists():
         pytest.skip("tests/data/wrfplus/diffusion.npz not built")
     dtn = "float32" if backend == "mlx" else "float64"
@@ -253,9 +233,9 @@ for case in sorted({{k.split("/")[0] for k in z.files if "/" in k}}):
     limit = 1e-5 if backend == "mlx" else 1e-12
     bad = {k: v for k, v in out.items() if not v < limit}
     assert not bad, sorted(bad.items())
-    # 6 TL words per deformation case plus 6 AD words for the 3 with an
-    # adjoint; 4 TL and 5 AD words per coefficient case
-    assert len(out) == 4 * 6 + 3 * 6 + 3 * 9
+    # 6 TL words and 6 AD words per deformation case; 4 TL and 5 AD words
+    # per coefficient case
+    assert len(out) == 4 * 6 + 4 * 6 + 3 * 9
 
 
 @pytest.mark.parametrize("backend", [b for b in BACKENDS if b.values[0] != "mlx"])

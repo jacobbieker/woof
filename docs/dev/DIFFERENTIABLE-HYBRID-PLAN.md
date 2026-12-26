@@ -282,7 +282,7 @@ nothing; section 8 lists the tests that prove it.
   and hex obs nudging (`woof/hex/obs_nudging.py`). No tangent-linear model,
   adjoint, B matrix, variational cost or minimizer exists.
 - **Observation data.** Icechunk on Source Cooperative: `bkr/obs`
-  (`igra_v2_16_levels`, `wis2_upper_air`, `wis2_land`; read by
+  (`igra_v2_16_levels`, `wis2.icechunk` land reports and soundings; read by
   `woof/hex/sonde_profile_referee.py` and `station_wind_referee.py`);
   Dynamical ASOS Parquet (`woof/obs/dynamical_asos.py`); MRMS
   (`woof/obs/mrms_fetch.py`); Rust front doors for ASOS, MADIS, IGRA,

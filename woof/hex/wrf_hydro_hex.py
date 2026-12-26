@@ -249,11 +249,13 @@ def _device_exchange(exchange, asked, fields=None):
         return None, f"{type(exc).__name__}: {exc}"
 
 
-def attach(driver, cells, *, namelist, start_time, dzs, lsm, output_dir=None, gpu_exchange=True):
+def attach(driver, cells, *, namelist, start_time, dzs, lsm, output_dir=None, gpu_exchange=True,
+           version="wrf_481"):
     """Couple the routing named by ``namelist`` to the hex column ``driver`` (cells ``cells``, a
     :class:`woof.hex.moving_remap.SphericalCells`); None, touching nothing, without a namelist.
     The exchange runs on the device (woof.hex.hydro_remap_gpu) unless ``gpu_exchange`` is false or no device
-    route is available, which the log says."""
+    route is available, which the log says.  ``version`` is the WRF-Hydro tree the routing follows
+    (woof.wrf_hydro_route.version: ``wrf_481``, the default, or ``wrf_471``)."""
     if namelist is None:
         return None
     if int(lsm) not in LSM_PLANES:
@@ -299,7 +301,7 @@ def attach(driver, cells, *, namelist, start_time, dzs, lsm, output_dir=None, gp
     routing = coupled.WrfHydroCoupled(
         path, ix=shape[1], jx=shape[0], zs=soil_centres(dzs), vegtyp=veg, soltyp=sol,
         hydro_dt=float(driver.bldt_seconds), start=start_time,
-        output_dir=output_dir or str(Path.cwd() / "wrf_hydro_output"))
+        output_dir=output_dir or str(Path.cwd() / "wrf_hydro_output"), version=version)
     seam = HexWrfHydroSeam(routing, exchange, columns=columns, lsm=lsm, dzs=dzs, device=device)
     seam.host_reason = reason
     driver.wrf_hydro = seam
@@ -310,7 +312,7 @@ def attach_host(backend, host, *, start_time, cycling=None):
     """The hex WOOF route's attach (woof.hex.drivers.run_cuda_v841_forecast): the routing the launch names
     (``--wrf-hydro``, woof.wrf_hydro_route.configured) on the column physics driver of ``backend``, or None."""
     import os
-    from woof.wrf_hydro_route import ENV_OUTPUT, configured, gpu_exchange
+    from woof.wrf_hydro_route import ENV_OUTPUT, configured, gpu_exchange, version
     namelist = configured()
     if namelist is None:
         return None
@@ -325,7 +327,8 @@ def attach_host(backend, host, *, start_time, cycling=None):
     lsm = int(getattr(cfg, "sf_surface_physics", 0))
     dzs = driver.noahmp_soil_thickness_m if lsm == 4 else NOAH_LAYER_THICKNESS_M
     return attach(driver, mesh_cells(host["prepared"].mesh), namelist=namelist, start_time=start_time, dzs=dzs,
-                  lsm=lsm, output_dir=os.environ.get(ENV_OUTPUT), gpu_exchange=gpu_exchange())
+                  lsm=lsm, output_dir=os.environ.get(ENV_OUTPUT), gpu_exchange=gpu_exchange(),
+                  version=version())
 
 
 def refuse_unwired(mode):

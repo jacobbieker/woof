@@ -38,9 +38,16 @@ RESIDENT_SCHEMES = dict(
     pbl=('bl_mynn', 'bl_ysu'),
     # bl_kim_gwdo (MPAS PR #1409) runs the v8.4.2 YSU slot's resident binding (kim_gwdo_2026.bind_forecast).
     gwdo=('bl_ysu_gwdo', 'bl_kim_gwdo'),
-    radiation_lw=('rrtmg_lw',),
-    radiation_sw=('rrtmg_sw',),
-    cloudiness=('cld_fraction',),
+    # cam_lw/cam_sw: camradinit runs on the ported framework (cam_rad_resident_v842); every camrad call of a
+    # forecast is replayed bitwise through gfortran MPAS v8.4.2 (cam_rad_oracle/replay_native.py).
+    radiation_lw=('rrtmg_lw', 'cam_lw'),
+    radiation_sw=('rrtmg_sw', 'cam_sw'),
+    # cld_incidence and cld_fraction_thompson (MPAS icloud=3, cal_cldfra3) run the same hex-cuda cloudiness slot
+    # (radshared_v842.cloudiness_slot) on the prepared carriers the glue already publishes; opt-in through
+    # config_radt_cld_scheme, the suites keep cld_fraction.  Every slot call of a resident x1.2562 forecast with
+    # each scheme equals native v8.4.2's driver_cloudiness on the captured inputs, 0 of 10,207,008 words different
+    # (components/hex/tests/test_mpasphys_resident_cloudiness_v842.py, fixtures/native_cloudiness_v842).
+    cloudiness=('cld_fraction', 'cld_incidence', 'cld_fraction_thompson'),
     surface_layer=('sf_mynn', 'sf_monin_obukhov', 'sf_monin_obukhov_rev'),
     land_surface=('sf_noah',),
     seaice=('sf_noah',),
@@ -48,18 +55,20 @@ RESIDENT_SCHEMES = dict(
     oml=('oml1d',),
 )
 
-#: CAM radiation (cam_rad_v842) is a transcription qualified only by standalone column witnesses: its tables
-#: and module words are read from the native library (NativeCAMWords), its Rust table decoder
-#: (rw_mpas_cam_tables_*) is not in the engine, and no whole forecast has run on it with or without the library.
-_CAM_GAP = ('its port has run only standalone column witnesses: the CAM tables and module words come from the '
-            'native library (camradinit/aer_optics_initialize/aerosol_init/oznini are not on the ported '
-            'framework, and the rw-mpas CAM table decoder is not built), and no whole forecast has run on it')
-
 #: What still stops a slot choice on the ported framework, by name (gate law).
-_NOT_RESIDENT = dict(
-    cam_lw=_CAM_GAP,
-    cam_sw=_CAM_GAP,
-)
+_NOT_RESIDENT = dict()
+
+
+def register_resident_scheme(slot, scheme):
+    """Admit ``scheme`` in ``slot`` on the resident glue: an opt-in package's port, when the package loads.
+
+    woof.hex.licence_gate loads such a package only for a run that names its terms (Noah-MP v5.0, optional/noahmp_v5:
+    land_surface and its derived seaice row, sf_noahmp); no distribution carries one, and nothing in woof calls this,
+    so every other run admits exactly the table above.
+    """
+    current = RESIDENT_SCHEMES.get(slot, ())
+    if scheme not in current:
+        RESIDENT_SCHEMES[slot] = current + (scheme,)
 
 
 def _profile_selectors(config):
@@ -342,24 +351,38 @@ def regional_physics_geometry(provider, *, local_cells=None):
     cp = provider.cp
     dimensions = provider.session.layout.dimensions
     n_cells = int(dimensions['nCellsSolve']) if local_cells is None else int(local_cells)
-    cells = provider.field('mesh', 'cellsOnEdge').T - cp.int32(1)
-    cells = cp.where((cells >= 0) & (cells < n_cells), cells, cp.int32(n_cells)).astype(cp.int32)
+    n_edges = int(dimensions['nEdgesSolve'])
+    storage = getattr(provider.session.native, 'field_storage', None)
+    direct = storage is not None and local_cells is None and all(
+        provider.resident_field('mesh', name) is None
+        for name in ('cellsOnEdge', 'east', 'north', 'edgeNormalVectors'))
+    # These fields already have initialized host words. Build the projection's
+    # final layouts there so the unused Registry images need no device upload.
+    xp = np if direct else cp
+
+    def mesh_vectors(name, size):
+        if direct:
+            return storage('mesh', name)[:, :size].T
+        return provider.field('mesh', name).T
+
+    cells = mesh_vectors('cellsOnEdge', n_edges) - xp.int32(1)
+    cells = xp.where((cells >= 0) & (cells < n_cells), cells, xp.int32(n_cells)).astype(xp.int32)
 
     def padded(name):
         if local_cells is None:
-            vectors = provider.field('mesh', name).T
+            vectors = mesh_vectors(name, n_cells)
         else:
             vectors = cp.asarray(provider.session.native.get_field('mesh', name)[:, :n_cells]).T
-        out = cp.zeros((n_cells + 1, vectors.shape[1]), dtype=vectors.dtype)
+        out = xp.zeros((n_cells + 1, vectors.shape[1]), dtype=vectors.dtype)
         out[:n_cells] = vectors[:n_cells]
         return out
 
+    arrays = tuple(cp.asarray(array, order='C') for array in (
+        cells, padded('east'), padded('north'), mesh_vectors('edgeNormalVectors', n_edges)))
     geometry = CudaPhysicsGeometryV841(
-        cells_on_edge=cp.ascontiguousarray(cells),
-        east_cell=padded('east'), north_cell=padded('north'),
-        edge_normal_vectors=cp.ascontiguousarray(provider.field('mesh', 'edgeNormalVectors').T),
-        n_cells=n_cells + 1, n_edges=dimensions['nEdgesSolve'],
-        h2d=TransferStats(0, 0.0), regional_garbage_cell=n_cells)
+        *arrays, n_cells=n_cells + 1, n_edges=n_edges,
+        h2d=TransferStats(sum(array.nbytes for array in arrays) if direct else 0, 0.0),
+        regional_garbage_cell=n_cells)
     geometry.validate()
     return geometry
 
@@ -369,6 +392,14 @@ def _solved_edges_reference_dummy(native, n_cells_solve, n_edges_solve) -> bool:
     cells = np.asarray(native.get_field('mesh', 'cellsOnEdge'))
     cells = cells.reshape(-1, cells.shape[-1])[:, :int(n_edges_solve)]
     return bool(np.any((cells < 1) | (cells > int(n_cells_solve))))
+
+
+
+def _pbl_on(assembler):
+    """Whether the coupling reads the boundary-layer rates (config_pbl_scheme not 'off'); None when the
+    assembler names no selectors."""
+    selectors = getattr(assembler, 'selectors', None)
+    return None if selectors is None else selectors.get('config_pbl_scheme') != 'off'
 
 
 class ResidentPhysicsGlue:
@@ -485,9 +516,14 @@ class ResidentPhysicsGlue:
     def exchange_group(self, group):
         """exchange_halo_group(domain, group) on a same-host rank, todynamics.F:380-412."""
         fields = []
+        overrides = getattr(self, '_external_rate_overrides', None)
         for name in self.session.native._groups[group][0]:
-            local = self.local_rates[name]
-            local[:, :self.ncells] = self.provider.field('tend_physics', name)
+            if overrides and name in overrides:
+                local = self._external_local_rates[name]
+                local[:, :self.ncells] = overrides[name]
+            else:
+                local = self.local_rates[name]
+                local[:, :self.ncells] = self.provider.field('tend_physics', name)
             fields.append((f'physics/{name}', local, 'cell'))
         self.halo.exchange(group, fields)
 
@@ -602,11 +638,23 @@ class ResidentPhysicsGlue:
                  for row in self.session.layout.fields if row['pool'] == 'tend_physics'
                  and (row['pool_name'].endswith('ten')
                       or row['pool_name'] in ('rthratenlw', 'rthratensw'))}
-        rates.update(getattr(self, 'local_rates', {}))
         from ..ad import external_tendency
         rates = external_tendency.rates_for(self, rates, cp=self.cp, cache=self.cache, mass=mass, provider=p,
                                             qv_index=list(self.names).index('qv'), dt=getattr(call, 'dt', None),
-                                            time_seconds=getattr(call, 'time_seconds', None))
+                                            time_seconds=getattr(call, 'time_seconds', None),
+                                            pbl_on=_pbl_on(self.assembler))
+        local_rates = getattr(self, 'local_rates', {})
+        if getattr(self, 'halo', None) is not None and getattr(self, '_external_tendency_slot', None) is not None:
+            ext_local = getattr(self, '_external_local_rates', None)
+            if ext_local is None:
+                ext_local = self._external_local_rates = {
+                    n: self.cp.zeros_like(local_rates[n]) for n in ('rublten', 'rvblten') if n in local_rates}
+            self._external_rate_overrides = {n: rates[n] for n in ext_local}
+            for n, buf in local_rates.items():
+                rates[n] = ext_local[n] if n in ext_local else buf
+        else:
+            self._external_rate_overrides = None
+            rates.update(local_rates)
         out = self.assembler.get_tend(mass=mass, mass_edge=p.field('diag', 'rho_edge'),
             theta_m=p.field('state', 'theta_m'), scalars=p.field('state', 'scalars'),
             tendencies=rates, n_cells_solve=self.ncells,

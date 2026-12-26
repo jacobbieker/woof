@@ -17,7 +17,6 @@ import math
 import os
 from pathlib import Path
 import time
-import urllib.request
 
 from .s2s_door import S2SError, cores, write_json
 
@@ -72,13 +71,10 @@ def window_distribution(xp, yearly):
 
 
 def _fetch(url):
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(url, timeout=60) as response:
-                return response.read()
-        except OSError:
-            if attempt == 2:
-                raise
+    # A transient failure (reset, timeout, body cut short, 408/429/5xx) is fetched again with a pause; a 404 stops at
+    # once (woof.hex.net_retry). Before: three tries with no pause, a 404 among them, and no length check.
+    from .net_retry import read_url
+    return read_url(url, timeout=60)
 
 
 @lru_cache(maxsize=1)
@@ -112,8 +108,8 @@ def decode_chunk(payload, info):
         raise S2SError('ERA5 requires C-order unfiltered little-endian numeric Blosc Zarr v2')
     _, decode, codec = _decoder()
     size = math.prod(info['chunks']) * np.dtype(info['dtype']).itemsize
-    if not 0 < size <= 512 * 1024 * 1024:
-        raise S2SError('ERA5 chunk exceeds the 512 MiB per-worker memory limit')
+    if not 0 < size:   # 0.7.3: no 512 MiB per-chunk cap; the buffer is sized to the chunk
+        raise S2SError('ERA5 chunk has no bytes')
     buffer = ctypes.create_string_buffer(size)
     actual = decode(codec, payload, len(payload), buffer, size)
     if actual != size:

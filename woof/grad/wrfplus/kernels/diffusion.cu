@@ -626,7 +626,7 @@ struct HdSrc {
     const wreal* msfu;
     const wreal* msfv;
     wreal rdx, rdy;
-    int nz, ny, nx, stag, bx, by, perturb;
+    int nz, ny, nx, stag, bx, by, perturb, v_mass;
     int tl, which;
     size_t at;
 };
@@ -718,9 +718,18 @@ static __device__ Dl hd_point(const HdSrc& s, int k, int j, int i)
                       hd_mass(s, k, j, i + 1))
               * hd_four(hd_k(s, k, j, i), hd_k(s, k, j - 1, i), hd_k(s, k, j - 1, i + 1),
                         hd_k(s, k, j, i + 1))) * s.rdx;
-        // WRF v4.7.1's coordinate-v meridional row has no dry mass
-        ym = hd_k(s, k, j - 1, i) * s.rdy;
-        yp = hd_k(s, k, j, i) * s.rdy;
+        // the coordinate-v meridional row: WRF 4.8.1 (v_mass, woof's
+        // diffusion_generation "wrf_481") weights it by the column mass,
+        // (c1*MUT+c2)*xkmhd*rdy, as the primal does; WRF 4.7.1 and 4.8.0
+        // omit the dry mass.  WRFPLUS 4.8.1 did not update its TL/AD: this
+        // is the derivative of the primal.
+        if (s.v_mass) {
+            ym = (hd_mass(s, k, j - 1, i) * hd_k(s, k, j - 1, i)) * s.rdy;
+            yp = (hd_mass(s, k, j, i) * hd_k(s, k, j, i)) * s.rdy;
+        } else {
+            ym = hd_k(s, k, j - 1, i) * s.rdy;
+            yp = hd_k(s, k, j, i) * s.rdy;
+        }
     } else if (st == 3) {
         xm = (hd_four(hd_mass(s, k, j, i), hd_mass(s, k, j, i - 1), hd_mass(s, k, j, i),
                       hd_mass(s, k, j, i - 1))
@@ -771,21 +780,21 @@ static __device__ Dl hd_point(const HdSrc& s, int k, int j, int i)
     const wreal* __restrict__ msfu, const wreal* __restrict__ msfv
 
 #define HD_GEOM wreal rdx, wreal rdy, int stag, int perturb, int bx, int by, int nz, int ny, \
-    int nx
+    int nx, int v_mass
 
 static __device__ HdSrc hd_src(const wreal* f, const wreal* fd, const wreal* km,
                                const wreal* kmd, const wreal* mu, const wreal* mud,
                                const wreal* c1, const wreal* c2, const wreal* base,
                                const wreal* msft, const wreal* msfu, const wreal* msfv,
                                wreal rdx, wreal rdy, int stag, int perturb, int bx, int by,
-                               int nz, int ny, int nx, int tl)
+                               int nz, int ny, int nx, int v_mass, int tl)
 {
     HdSrc s;
     s.f = f; s.fd = fd; s.km = km; s.kmd = kmd; s.mu = mu; s.mud = mud;
     s.c1 = c1; s.c2 = c2; s.base = base; s.msft = msft; s.msfu = msfu; s.msfv = msfv;
     s.rdx = rdx; s.rdy = rdy;
     s.nz = nz; s.ny = ny; s.nx = nx; s.stag = stag; s.bx = bx; s.by = by;
-    s.perturb = perturb; s.tl = tl; s.which = 0; s.at = 0;
+    s.perturb = perturb; s.v_mass = v_mass; s.tl = tl; s.which = 0; s.at = 0;
     return s;
 }
 
@@ -801,7 +810,7 @@ extern "C" __global__ void hd_tl(wreal* __restrict__ tend, wreal* __restrict__ t
     if (t >= (size_t)nzs * nys * nxs) return;
     int i = (int)(t % nxs), j = (int)((t / nxs) % nys), k = (int)(t / ((size_t)nxs * nys));
     HdSrc s = hd_src(f, fd, km, kmd, mu, mud, c1, c2, base, msft, msfu, msfv, rdx, rdy, stag,
-                     perturb, bx, by, nz, ny, nx, 1);
+                     perturb, bx, by, nz, ny, nx, v_mass, 1);
     if (stag == 3 && (k == 0 || k == nz)) return;
     if (bx && (i == 0 || i >= nx - (stag != 1))) return;
     if (by && (j == 0 || j >= ny - (stag != 2))) return;
@@ -846,7 +855,7 @@ extern "C" __global__ void hd_ad(const wreal* __restrict__ atend, const wreal* _
     size_t t = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (t >= nf + nk + nm) return;
     HdSrc s = hd_src(f, f, km, km, mu, mu, c1, c2, base, msft, msfu, msfv, rdx, rdy, stag,
-                     perturb, bx, by, nz, ny, nx, 0);
+                     perturb, bx, by, nz, ny, nx, v_mass, 0);
     int k, j, i, klo, khi;
     wreal* out;
     if (t < nf) {

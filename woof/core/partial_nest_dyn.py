@@ -89,8 +89,24 @@ def refuse_unsupported(cfg: RunConfig, state: DomainState | None = None, *,
         raise PartialNestRefused(
             "damp_opt=3 measures its layer from the model top, which a partial-"
             "depth child does not have; the child's top zone is D3's")
-    if cfg.nz + 1 > 129:
-        raise PartialNestRefused("the child's w''-phi'' column is limited to 128 levels")
+    from woof.core.acoustic import MAX_ACOUSTIC_LEVELS
+    if cfg.nz > MAX_ACOUSTIC_LEVELS:
+        raise PartialNestRefused(
+            f"the child's w''-phi'' column is limited to {MAX_ACOUSTIC_LEVELS} levels")
+
+
+def _w_phi_top_kernel(name: str, nz: int):
+    """The child's implicit solve at the acoustic ladder's own tier.
+
+    At 128 levels or fewer no define is injected, so the unit is the string
+    it always compiled.
+    """
+    from woof.core.acoustic import wphi_module_defines
+    defines = wphi_module_defines(nz)
+    if not defines:
+        return get_kernel(_MODULE, name)
+    from woof.core.kernels import get_kernel_int_defines
+    return get_kernel_int_defines(_MODULE, name, defines)
 
 
 @dataclass(frozen=True)
@@ -318,7 +334,7 @@ def prepare_top_substep(state: DomainState, cfg: RunConfig, dtau: float,
         iface.fnm, iface.fnp, iface.rdnw, dtau_arg, DTYPE(cfg.epssm),
         base3d, nz_a, ny_a, nx_a)
 
-    w = get_kernel(_MODULE, "advance_w_phi_top_msf" if msf else "advance_w_phi_top")
+    w = _w_phi_top_kernel("advance_w_phi_top_msf" if msf else "advance_w_phi_top", nz)
     w_args = (
         state.w_pp, state.ph_pp, state.rw_t, state.rph_t, state.ww_pp,
         state.mu_pp, mu_old, state.th_pp, th_old,

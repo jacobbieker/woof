@@ -207,20 +207,33 @@ def wrf_reference_receipt(cfg) -> dict:
 #: icefactor divisor 7.) is ``hailcast_version = "wrf_481"``, selectable
 #: beside the default operational-HRRR stone (which, like WRF 4.6.1,
 #: divides by 5.), and P7 (bl_fogdes's upwind settling flux) is
-#: ``fogdes_version``, default ``"wrf_481"``.
+#: ``fogdes_version``, default ``"wrf_481"``.  P3 (the Shin-Hong
+#: stratocumulus-top and velocity-scale revision) is ``shinhong_version``,
+#: default ``"wrf_481"``.  P4 (MMM-physics 20261118's KIM drag: no ELVMAX
+#: <= 50 m drag-off test, the nonhydrostatic factor from the orography's
+#: half width, clipped at -1) is ``gwdo_version = "wrf_481"``, opt-in like
+#: ``"wrf_480"`` (the engine default stays ``"wrf_471"`` until the static
+#: ELVMAX producer lands); a 4.8.1 namelist with gwd_opt = 1 imports it.
+#: P13 (the SFCLAY/SFCLAYREV sea-ice wrappers start the open-water call
+#: from the pre-wrapper USTM and always blend it) needs no engine change:
+#: the wrapper port (woof.core.noah_fractional_seaice.mm5) already copies
+#: every carrier, USTM included, into its ``*_sea`` hold before the ice
+#: call and blends USTM after the open-water call.  4.7.1 and 4.8.0 read
+#: USTM_SEA before assigning it (tools/sfc_irr_seaice_wrf471/README.md),
+#: so only 4.8.1's form is defined.  C4 (chem_prep's t_phy from the dry
+#: theta under use_theta_m = 1) is the chem_prep kernel's arithmetic at
+#: both ``chem_prep_version`` values; WRF 4.8.0's C1 (dry rho) is
+#: ``chem_prep_version = "wrf_480"``, the default (tools/chem_wrf481_oracle).
+#: C5 (optical_prep_gocart's LW dust term) feeds only the core-shell
+#: refractive index, which WOOF's GOCART optics (volume averaging) never
+#: computes; C6 (conv_tr_wetscav's dens) runs only with chem_conv_tr and a
+#: cumulus scheme, which validate_chem_config refuses; C7 (volcanic
+#: dimensions, HCl/CH3Cl index guards) is wiring for code WOOF does not
+#: port or guards on indices that exist.  None moves a word.
 WRF481_PENDING: dict[str, str] = {
     "R5": "dyn_em start_em: tiles set before stochastic initialisation "
           "(with the SPP lanes)",
-    "P3": "Shin-Hong PBL restructure, MMM-physics 20261118 (P5b)",
-    "P4": "KIM gravity-wave drag, MMM-physics 20261118 (P5c)",
     "P8": "NSSL two-moment microphysics (P3b)",
-    "P9": "NTU microphysics gamma intrinsics and diagnostics (P3c)",
-    "P10": "UDM rain sedimentation (P3)",
-    "P11": "WDM7 sedimentation and wet growth (P3)",
-    "P13": "fractional sea-ice surface-layer USTM (P5c)",
-    "P15": "SFIRE fire_upwind_split = 1 x-advection (P7)",
-    "C4-C7": "WRF-Chem chem_prep dry theta, LW dust optics, convective "
-             "wet scavenging density, volcanic emissions (P8)",
 }
 
 

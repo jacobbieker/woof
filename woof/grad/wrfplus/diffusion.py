@@ -244,7 +244,10 @@ class HDGeometry:
     """wrf_diff_opt1_horizontal's scalars: ``rdx = 1/dx`` and ``rdy = 1/dy``
     as the primal rounds them, the row (``u``, ``v``, ``w``; ``t`` theta
     minus its initial field, horizontal_diffusion_3dmp; ``s`` a scalar)
-    and the bounded (open or specified) axes."""
+    and the bounded (open or specified) axes.  ``v_mass``: the v row's
+    meridional coefficients carry the column mass, as WRF 4.8.1's do
+    (dycore.diff_opt1_v_mass, ``diffusion_generation = "wrf_481"``); off is
+    WRF 4.7.1/4.8.0."""
     nz: int
     ny: int
     nx: int
@@ -253,6 +256,7 @@ class HDGeometry:
     row: str = "t"
     boundary_x: int = 0
     boundary_y: int = 0
+    v_mass: int = 0
 
     def __post_init__(self):
         if self.row not in HD_ROWS:   # before stag/perturb index HD_ROWS
@@ -269,10 +273,12 @@ class HDGeometry:
     def args(self, dtype) -> tuple:
         i, r = np.int32, np.dtype(dtype).type
         return (r(self.rdx), r(self.rdy), i(self.stag), i(self.perturb), i(self.boundary_x),
-                i(self.boundary_y), i(self.nz), i(self.ny), i(self.nx))
+                i(self.boundary_y), i(self.nz), i(self.ny), i(self.nx), i(self.v_mass))
 
     def validate(self) -> None:
         _axes(self)   # the row is checked in __post_init__
+        if self.v_mass not in (0, 1):
+            raise ValueError(f"v_mass is 0 or 1, got {self.v_mass!r}")
         if not (np.isfinite(self.rdx) and np.isfinite(self.rdy)
                 and self.rdx > 0 and self.rdy > 0):
             raise ValueError("rdx and rdy must be positive and finite")

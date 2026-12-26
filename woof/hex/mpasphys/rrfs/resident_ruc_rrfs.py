@@ -22,6 +22,8 @@ in-process A/B of old and new slot on real hrrrv5 inputs (SPEED-2/glue.md).
 """
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
 from . import closures as _closures
@@ -38,12 +40,25 @@ class _Unsupported(Exception):
     """A binding this resident slot does not cover; the previous glue runs it."""
 
 
+def spp_lsm(provider):
+    """The run's &spp provider when it carries the lsm pattern (correct mode, config_spp_lsm), else None."""
+    spp = getattr(getattr(provider, 'session', None), 'spp', None)
+    return spp if spp is not None and 'lsm' in spp.options.schemes else None
+
+
+def _require_resident_spp(provider):
+    if spp_lsm(provider) is not None:
+        raise ValueError('&spp config_spp_lsm runs on the resident RUC land slot (the ported framework route); '
+                         "this run's RUC land call runs through the native library route")
+
+
 def resident_slot(provider, call, entry):
     """The persistent slot for the resident facade route, or None (native library route, or unsupported)."""
     from .resident_rrfs import ResidentFrameworkFacade
     if not FUSED or not isinstance(getattr(provider, 'native', None), ResidentFrameworkFacade):
         if entry == _LAND:
             _closures.require_resident('land', provider)
+            _require_resident_spp(provider)
         return None
     slots = provider.__dict__.setdefault('_rrfs_ruc_resident', {})
     slot = slots.get(entry)
@@ -55,6 +70,7 @@ def resident_slot(provider, call, entry):
         slots[entry] = slot
     if not slot and entry == _LAND:
         _closures.require_resident('land', provider)
+        _require_resident_spp(provider)
     return slot or None
 
 
@@ -93,7 +109,7 @@ def _scalars(facade, provider, call, entry):
 class _Boundary:
     """One native entry launch on persistent arguments: launch_boundary's pointer table, built once."""
 
-    def __init__(self, entry, arguments, tables, workspace, errors, present=None, scalars=None):
+    def __init__(self, entry, arguments, tables, workspace, errors, present=None, scalars=None, spp_lsm=False):
         import cupy as cp
         layout = ruc.ARGUMENTS[entry]
         n = arguments[layout[0]['name']].shape[-1]
@@ -133,8 +149,9 @@ class _Boundary:
         self.entry, self.n = entry, n
         self.arguments, self.tables, self.workspace, self.errors = arguments, tables, workspace, errors
         self.ptrs = cp.asarray(pointers, dtype=cp.uint64)
-        module = ruc._module(cp.cuda.Device().id, False)
+        module = ruc._module(cp.cuda.Device().id, False, spp_lsm)
         self.preflight = module.get_function('ruc_land_tile_preflight') if entry == _LAND else None
+        self._preflight_done = False
         self.kernel = module.get_function('oracle_' + entry)
 
     def _check(self, workspace, n):
@@ -153,7 +170,10 @@ class _Boundary:
         else:
             workspace = self.workspace
         if self.preflight is not None:
-            self.preflight((1,), (1,), (self.ptrs, self.tile_stop, np.int32(n)))
+            from ...turbo_controls import defer_ruc_sync_enabled as _defer_ruc_sync
+            if not (self._preflight_done and _defer_ruc_sync()):
+                self.preflight((1,), (1,), (self.ptrs, self.tile_stop, np.int32(n)))
+                self._preflight_done = True
         # One warp per block: the land/ice kernels hold 254-255 registers per thread and one independent column per
         # thread (no shared memory, barriers or warp intrinsics, so the block size cannot change a word). In 64-thread
         # blocks the x1.2562 tile (2,562 cells) sat on 41 of the RTX 5090's 170 SMs, two warps each; one warp per
@@ -171,7 +191,12 @@ class ResidentRucSlot:
     def __init__(self, provider, call, entry):
         facade = provider.native
         self.provider, self.facade, self.cp, self.entry = provider, facade, provider.cp, entry
+        self.surface_flux = None
+        if entry == _LAND and (table := os.environ.get("WOOF_HEX_SURFACE_FLUX_TABLE")):
+            from ...ad.surface_flux import SurfaceFlux
+            self.surface_flux = SurfaceFlux(provider, table)
         self.scalars, landuse = _scalars(facade, provider, call, entry)
+        self.spp = spp_lsm(provider) if entry == _LAND else None
         self.dt = ruc._native_interval(provider) if entry != _DIAG else None
         cp = self.cp
         tables = provider.__dict__.setdefault('_rrfs_ruc_tables', {})
@@ -299,7 +324,8 @@ class ResidentRucSlot:
                 source = P['mesh', 'indexToCellID'][..., cells]
             elif name in ('pattern_spp_lsm', 'field_sf'):
                 result[name] = cp.empty((scalars['kme'] - scalars['kms'] + 1, n), cp.float32)
-                gather.fill(result[name], 0)
+                if not (self.spp is not None and name == 'pattern_spp_lsm'):   # else drawn per call (_run)
+                    gather.fill(result[name], 0)
                 continue
             elif name == 'lakemask':
                 result[name] = cp.empty(n, cp.float32)
@@ -328,7 +354,10 @@ class ResidentRucSlot:
                     if flag.dtype != cp.int32:
                         raise _Unsupported(f'{name} flag dtype {flag.dtype}')
                     result[name] = cp.empty(n, cp.int32)
-                    gather.copy(result[name], cp.broadcast_to(flag, (n,)))
+                    if name == 'spp_lsm' and self.spp is not None:
+                        gather.fill(result[name], 1)
+                    else:
+                        gather.copy(result[name], cp.broadcast_to(flag, (n,)))
                     continue
                 kind = field['type']
                 if name == 'ktau':
@@ -398,7 +427,8 @@ class ResidentRucSlot:
                         gather.copy(result[name], diag(name)[..., cells])
         main_error = errors[3:4]
         self.main = _Boundary(entry, result, self.tables, workspace, main_error, scalars=scalars,
-                              present={'pattern_spp_lsm': entry != _ICE, 'field_sf': entry != _ICE})
+                              present={'pattern_spp_lsm': entry != _ICE, 'field_sf': entry != _ICE},
+                              spp_lsm=self.spp is not None)
         # ---- finish_ruc
         writes = {}
 
@@ -463,6 +493,12 @@ class ResidentRucSlot:
         closure.after_land_step(self.provider, call)
         return result
 
+    def _draw_spp(self, call):
+        """This call's lsm pattern into pattern_spp_lsm, the same value at every level (correct mode, spp on)."""
+        if self.spp is not None:
+            self.cp.copyto(self.result['pattern_spp_lsm'],
+                           self.spp.lsm_cells(call.time_seconds, self._cells())[None, :])
+
     def _run(self, call):
         cp = self.cp
         dt = self.dt if self.dt is not None else call.dt
@@ -476,6 +512,7 @@ class ResidentRucSlot:
         self.gather()
         for array in self.per_call:
             array.fill(call.itimestep)
+        self._draw_spp(call)
         if self.main.hip_tiles:
             all_boundaries = (*self.launches, self.main, *((self.blend,) if self.blend is not None else ()))
             storage = cp.empty(max(b.rows * b.work_columns for b in all_boundaries), cp.float32)
@@ -501,6 +538,8 @@ class ResidentRucSlot:
         if self.blend is not None:
             self.blend(work_for(self.blend))
         self.scatter()
+        if self.surface_flux is not None:
+            self.surface_flux.apply()
         # Every word is set only at a source-native fatal-error call site; read off the step path.
         from ..deferred_checks_v842 import defer
         defer(self.errors, 'RUC reached a pinned native fatal-error branch')

@@ -20,7 +20,7 @@ import hashlib
 from pathlib import Path
 
 import numpy as np
-from woof.verify.measure_common import measure_report
+from woof.verify.measure_common import load_by_case, measure_report, word_mismatches
 
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "mali_advection"
 PRECISIONS = {"r4": np.float32, "r8": np.float64}
@@ -180,21 +180,7 @@ def read_outputs(raw: bytes, case: dict) -> dict[str, np.ndarray]:
 
 def load_fixture(precision: str = "r4") -> dict[str, dict[str, np.ndarray]]:
     """The committed oracle outputs at ``precision``, keyed by case then field."""
-    with np.load(FIXTURE_DIR / f"oracle-{precision}.npz") as data:
-        out: dict[str, dict[str, np.ndarray]] = {}
-        for key in data.files:
-            case, field = key.split("/", 1)
-            out.setdefault(case, {})[field] = data[key]
-    return out
-
-
-def word_mismatches(a: np.ndarray, b: np.ndarray) -> int:
-    """Words that differ as bit patterns (so -0.0 != 0.0)."""
-    a, b = np.ascontiguousarray(a), np.ascontiguousarray(b)
-    if a.shape != b.shape or a.dtype.itemsize != b.dtype.itemsize:
-        return int(max(a.size, b.size))
-    word = np.dtype(f"u{a.dtype.itemsize}")
-    return int(np.count_nonzero(a.view(word) != b.view(word)))
+    return load_by_case(FIXTURE_DIR / f"oracle-{precision}.npz")
 
 
 def run_gpu(case: dict) -> dict[str, np.ndarray]:

@@ -21,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from woof import correct_mode  # noqa: E402
+# the oracles are v8.4.2's own words: the fixtures' case bytes are the exact
+# mode's (as tests/conftest.py runs the parity modules), not correct mode's
+correct_mode.PHYSICS_MODE_DEFAULT = correct_mode.PHYSICS_MODE_EXACT
 from woof.verify import mpas_seaice_coupling_prep_oracle as so  # noqa: E402
 
 

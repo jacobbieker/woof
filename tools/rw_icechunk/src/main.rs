@@ -22,7 +22,7 @@ use std::{
 };
 use tokio::sync::RwLock;
 
-const ABI: &str = "rw_icechunk --request REQUEST.json schema=icechunk-output.request/v1 modes=run,append,finalize progress=jsonl native-arrays=v1 names=woof.icechunk-names/v1";
+const ABI: &str = "rw_icechunk --request REQUEST.json schema=icechunk-output.request/v1 modes=run,append,finalize progress=jsonl native-arrays=v1 names=woof.icechunk-names/v1 run-config=woof.run-config/v1";
 const SOURCE_REV: &str = concat!("GPUWM_BRIDGE_SOURCE_REV=", env!("GPUWM_BRIDGE_SOURCE_REV"));
 #[derive(Deserialize)]
 struct Request {
@@ -37,6 +37,55 @@ struct Request {
     /// store keeps the native history names.
     #[serde(default)]
     names: Option<Names>,
+    /// The run's full resolved configuration (woof/io/run_config.py), stored in the root
+    /// attributes so the store reproduces itself. Carries its own `digest`.
+    #[serde(default)]
+    run_config: Option<Value>,
+}
+const RUN_CONFIG_KEYS: [&str; 4] = [
+    "woof_run_config",
+    "woof_run_config_schema",
+    "woof_run_config_digest",
+    "woof_run_config_history",
+];
+/// The root attributes that carry the run configuration after this write: the store's own
+/// when the request names none or the same (by digest); a differing one replaces it and the
+/// replaced document joins `woof_run_config_history`, never silently overwritten.
+/// Mirrors woof.io.run_config.merged_attrs.
+fn run_config_attrs(existing: &Value, request: Option<&Value>) -> Result<serde_json::Map<String, Value>> {
+    let mut out = serde_json::Map::new();
+    for key in RUN_CONFIG_KEYS {
+        if let Some(v) = existing.get(key) {
+            out.insert(key.into(), v.clone());
+        }
+    }
+    let Some(new) = request else { return Ok(out) };
+    let digest = new
+        .get("digest")
+        .and_then(Value::as_str)
+        .context("run_config carries no digest")?
+        .to_string();
+    if out.get("woof_run_config_digest").and_then(Value::as_str) == Some(digest.as_str()) {
+        return Ok(out);
+    }
+    let mut history: Vec<Value> = out
+        .get("woof_run_config_history")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(old) = out.get("woof_run_config") {
+        history.push(old.clone());
+    }
+    out.insert("woof_run_config".into(), new.clone());
+    out.insert("woof_run_config_digest".into(), json!(digest));
+    out.insert(
+        "woof_run_config_schema".into(),
+        new.get("schema").cloned().unwrap_or(Value::Null),
+    );
+    if !history.is_empty() {
+        out.insert("woof_run_config_history".into(), Value::Array(history));
+    }
+    Ok(out)
 }
 /// Native name -> ERA5-style name for one history layout (`wrf` or `hex`).
 #[derive(Deserialize, Default)]
@@ -642,13 +691,22 @@ async fn run(req: Request) -> Result<()> {
     let repo = repository(&req.store).await?;
     let initial = Arc::new(RwLock::new(repo.writable_session("main").await?));
     let store = Store::from_session(initial).await;
-    let mut state = if store.exists("zarr.json").await? {
+    let (mut state, existing_attrs) = if store.exists("zarr.json").await? {
         let root: Value = serde_json::from_slice(&store.get("zarr.json", &ByteRange::ALL).await?)?;
-        serde_json::from_value(root["attributes"]["icechunk_output"].clone())
-            .context("store is not a native history output repository")?
+        (
+            serde_json::from_value(root["attributes"]["icechunk_output"].clone())
+                .context("store is not a native history output repository")?,
+            root["attributes"].clone(),
+        )
     } else {
-        State::default()
+        (State::default(), json!({}))
     };
+    let config_attrs = run_config_attrs(&existing_attrs, req.run_config.as_ref())?;
+    let config_pointer = config_attrs
+        .get("woof_run_config_digest")
+        .and_then(Value::as_str)
+        .map(|d| format!(" [woof_run_config sha256:{}]", &d[..d.len().min(12)]))
+        .unwrap_or_default();
     // A new store takes the request's names; a store keeps the names it was
     // started with, so a resumed store of native names stays native.
     if state.times.is_empty() {
@@ -781,6 +839,9 @@ async fn run(req: Request) -> Result<()> {
                 attrs["variable_names"] = json!(schema);
             }
             attrs["icechunk_output"] = serde_json::to_value(&state)?;
+            for (key, value) in &config_attrs {
+                attrs[key.as_str()] = value.clone();
+            }
             store
                 .set(
                     "zarr.json",
@@ -795,7 +856,7 @@ async fn run(req: Request) -> Result<()> {
             let snapshot = session
                 .write()
                 .await
-                .commit(format!("frame {label}"))
+                .commit(format!("frame {label}{config_pointer}"))
                 .execute()
                 .await?;
             println!(
@@ -850,6 +911,24 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         move |name: &str| map.get(name).cloned()
+    }
+
+    #[test]
+    fn run_config_is_recorded_and_replaced_only_through_history() {
+        let a = json!({"schema":"woof.run-config/v1","digest":"aaaa1111aaaa1111","x":1});
+        let b = json!({"schema":"woof.run-config/v1","digest":"bbbb2222bbbb2222","x":2});
+        let first = run_config_attrs(&json!({"unrelated": 1}), Some(&a)).unwrap();
+        assert_eq!(first["woof_run_config"], a);
+        assert!(!first.contains_key("woof_run_config_history"));
+        assert!(!first.contains_key("unrelated"));
+        let existing = Value::Object(first.clone());
+        // the same digest changes nothing; no request keeps what the store holds
+        assert_eq!(run_config_attrs(&existing, Some(&a)).unwrap(), first);
+        assert_eq!(run_config_attrs(&existing, None).unwrap(), first);
+        let second = run_config_attrs(&existing, Some(&b)).unwrap();
+        assert_eq!(second["woof_run_config"], b);
+        assert_eq!(second["woof_run_config_history"], json!([a]));
+        assert!(run_config_attrs(&existing, Some(&json!({"x": 1}))).is_err());
     }
 
     #[test]
@@ -1018,5 +1097,40 @@ mod tests {
             Some("us-west-2".into())
         );
         assert_eq!(store_region(vars(&[("AWS_REGION", "us-east-1")])), None);
+    }
+
+    /// A gpuwm-hex history frame as the engine writes it: NETCDF4_CLASSIC, deflated,
+    /// with MPAS's `xtime(Time, StrLen)` NC_CHAR valid time.
+    fn hex_history() -> NcFile {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/hex_history_nc4_classic.nc");
+        NcFile::open(&path).expect("fixture opens")
+    }
+
+    #[test]
+    fn netcdf4_char_time_is_read_as_its_bytes() {
+        let file = hex_history();
+        let v = file.variable("xtime").expect("xtime");
+        assert_eq!(v.dtype, NcType::String, "netcdf-reader types NetCDF-4 NC_CHAR as String");
+        let array = read_array(&file, v, 0).expect("xtime is history, not refused");
+        assert_eq!(array.dtype, "uint8");
+        assert_eq!(array.dims, vec!["StrLen".to_string()]);
+        assert_eq!(array.bytes, b"2026-12-05_06:00:00".to_vec());
+        assert_eq!(times(&file).unwrap(), vec![1_796_450_400]);
+    }
+
+    #[test]
+    fn every_netcdf4_history_variable_is_read() {
+        let file = hex_history();
+        for v in file.variables().unwrap() {
+            let array = read_array(&file, v, 0)
+                .unwrap_or_else(|e| panic!("{} refused: {e:#}", v.name));
+            let n: usize = array.shape.iter().product();
+            assert_eq!(array.bytes.len(), n * array.width, "{}", v.name);
+        }
+        let t = file.variable("temperature").unwrap();
+        let temperature = read_array(&file, t, 0).unwrap();
+        assert_eq!(temperature.dims, vec!["nCells".to_string(), "nVertLevels".to_string()]);
+        let first = f32::from_le_bytes(temperature.bytes[..4].try_into().unwrap());
+        assert_eq!(first, 280.5);
     }
 }

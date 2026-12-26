@@ -917,6 +917,8 @@ fn run_derived_batch_from_loaded_bundles_with_precomputed(
                 None,
             )?;
         }
+        // The user's own scale for this product, if one was set (plot_design::apply_user_scale).
+        crate::plot_design::apply_user_scale(&recipe_slug, &mut render_request);
         let save_timing = save_png_profile_with_options(
             &render_request,
             &output_path,
@@ -1008,7 +1010,7 @@ fn run_derived_batch_from_loaded_bundles_with_precomputed(
                     let lane_projection = grid_projection.clone();
                     let worker_fetch_keys = input_fetch_keys.clone();
                     let recipes = &derived_output_recipes;
-                    handles.push(scope.spawn(move || {
+                    handles.push(rustwx_render::threads::spawn_scoped(scope, move || {
                         let mut rendered = Vec::new();
                         loop {
                             let index = next_index.fetch_add(1, Ordering::Relaxed);
@@ -2019,6 +2021,7 @@ fn build_render_artifact_with_contour_mode(
     });
     request.projected_lines = projected.lines.clone();
     request.projected_polygons = projected.polygons.clone();
+    request.projected_place_labels.extend(projected.labels.iter().cloned());
     apply_source_raster_policy(source, &mut request);
     maybe_apply_native_contour_fill_for_mode(
         recipe,
@@ -2387,6 +2390,7 @@ fn build_render_artifact_with_contour_mode_profiled(
     });
     request.projected_lines = projected.lines.clone();
     request.projected_polygons = projected.polygons.clone();
+    request.projected_place_labels.extend(projected.labels.iter().cloned());
     apply_source_raster_policy(source, &mut request);
     let request_base_build_ms = request_base_build_start.elapsed().as_millis();
 
@@ -2548,10 +2552,14 @@ fn maybe_apply_native_contour_fill_for_mode_profiled(
     native_fill_level_multiplier: usize,
 ) -> Result<NativeContourBuildTiming, Box<dyn std::error::Error>> {
     let total_start = Instant::now();
+    // A run difference subtracts the field cell by cell, and this fill
+    // moves it into polygons and leaves the field NaN ("no cell defined in
+    // both runs"), so a difference keeps the raster fill.
     if matches!(
         contour_mode,
         NativeContourRenderMode::Automatic | NativeContourRenderMode::LegacyRaster
-    ) {
+    ) || rustwx_render::difference::stage().is_some()
+    {
         return Ok(NativeContourBuildTiming::default());
     }
     let Some(projected_domain) = request.projected_domain.as_ref() else {
@@ -2775,6 +2783,8 @@ fn render_derived_heavy_recipe(
             projection,
         )?;
     }
+    // The user's own scale for this product, if one was set (plot_design::apply_user_scale).
+    crate::plot_design::apply_user_scale(recipe.slug(), &mut render_request);
     let save_timing =
         save_png_profile_with_options(&render_request, &output_path, &request.png_write_options())?;
     let render_ms = render_start.elapsed().as_millis();
@@ -3050,6 +3060,7 @@ fn surface_wind_barb_layer(
         halo_width: 2,
         width: 1,
         length_px: 20.0,
+        quiver: crate::shared_context::wind_quiver_style_kt(crate::plot_design::SURFACE_WIND_ARROW_KEY_KT),
     }
 }
 
@@ -3433,6 +3444,8 @@ fn render_derived_output_recipe(
         )
         .map_err(thread_render_error)?;
     }
+    // The user's own scale for this product, if one was set (plot_design::apply_user_scale).
+    crate::plot_design::apply_user_scale(recipe.slug(), &mut render_request);
     let save_timing =
         save_png_profile_with_options(&render_request, &output_path, &request.png_write_options())
             .map_err(thread_render_error)?;
@@ -3512,13 +3525,14 @@ pub(crate) struct DerivedLaneStyle {
     pub render_density: rustwx_render::RenderDensity,
     pub legend: rustwx_render::LegendControls,
     pub title: String,
+    pub empty_note: Option<String>,
 }
 
 /// Resolve the production render styling for one derived/heavy store slug
 /// by building a REAL render request over a tiny probe grid through the
-/// exact builders the render lanes run, non-heavy recipes through
+/// exact builders the render lanes run — non-heavy recipes through
 /// [`build_render_artifact_with_contour_mode`] (raster mode, the default),
-/// heavy recipes through [`build_weather_map_request`], and reading the
+/// heavy recipes through [`build_weather_map_request`] — and reading the
 /// styling off the request. Identity with the plot output is therefore by
 /// construction, not by a hand-maintained scale table.
 pub(crate) fn derived_store_variable_style(
@@ -3547,6 +3561,7 @@ pub(crate) fn derived_store_variable_style(
         lines: Vec::new(),
         polygons: Vec::new(),
         inverse_raster_projection: None,
+        labels: Vec::new(),
     };
     let values = vec![0.0_f64; grid.shape.len()];
 
@@ -3560,6 +3575,7 @@ pub(crate) fn derived_store_variable_style(
             render_density: request.render_density,
             legend: request.legend,
             title: recipe.title().to_string(),
+            empty_note: request.empty_note,
         });
     }
 
@@ -3592,6 +3608,7 @@ pub(crate) fn derived_store_variable_style(
         render_density: artifact.request.render_density,
         legend: artifact.request.legend,
         title: recipe.title().to_string(),
+        empty_note: artifact.request.empty_note,
     })
 }
 

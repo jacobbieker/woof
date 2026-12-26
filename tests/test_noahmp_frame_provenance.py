@@ -74,6 +74,11 @@ def experiment(lsm=4, **overrides):
     return experiment_from_run_config(RunConfig(**settings), datetime(2026, 1, 1))
 
 
+def _gecros_domain():
+    """A Noah-MP domain with GECROS selected (``opt_crop = 2``)."""
+    return experiment(lsm=4, opt_crop=2).root
+
+
 def synthetic_attrs(unit, symbol):
     """An INHERITED export is made the widest on purpose, so a reading that
     only looked at a fragment's own kernels would come out short."""
@@ -254,6 +259,15 @@ def test_inventory_covers_disk_and_independently_reviewed_compositions():
     assert {"noahmp_glacier_composed", "noahmp_libm_slab_composed"} <= expected_keys
 
 
+def _sanctioned_raw_noahmp_sites():
+    from test_kernel_manifest import RAWMODULE_CONSTRUCTORS_OUTSIDE_THE_MANIFEST
+    return frozenset(Path(path).name for path in RAWMODULE_CONSTRUCTORS_OUTSIDE_THE_MANIFEST
+                     if Path(path).name.startswith("noahmp"))
+
+
+_SANCTIONED_RAW_NOAHMP_SITES = _sanctioned_raw_noahmp_sites()
+
+
 def test_reachable_runtime_factories_and_symbols_are_covered():
     """Walk every Noah-MP call site independently, module-name constants
     included.  ``noahmp_kernel_sources`` is the ONE file allowed to
@@ -262,6 +276,10 @@ def test_reachable_runtime_factories_and_symbols_are_covered():
     reached = set()
     for path in sorted((ROOT / "woof/core").glob("noahmp*.py")):
         if path.stem == "noahmp_kernel_sources":
+            continue
+        # noahmp_gfs.py is GFS v17's noahmpdrv (ccpp-physics, suite gfs_v17, opt-in), not a WRF Noah-MP
+        # fragment: it compiles its own unit and records it in the kernel manifest (record_module).
+        if path.stem == "noahmp_gfs":
             continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         constants = {n.targets[0].id: n.value.value for n in tree.body
@@ -272,7 +290,12 @@ def test_reachable_runtime_factories_and_symbols_are_covered():
         for call in (n for n in ast.walk(tree) if isinstance(n, ast.Call)):
             callee = call.func.id if isinstance(call.func, ast.Name) else (
                 call.func.attr if isinstance(call.func, ast.Attribute) else "")
-            assert callee not in ("RawModule", "RawKernel"), path.name
+            # The one sanctioned exception is the cold-start snow kernel
+            # (noahmp_snow_tinit = 2, 22b4525b14): a once-at-initialisation
+            # kernel test_kernel_manifest's ruling names, graded against its
+            # host reference byte for byte; it holds no forecast frame.
+            if not (path.name in _SANCTIONED_RAW_NOAHMP_SITES and callee == "RawKernel"):
+                assert callee not in ("RawModule", "RawKernel"), path.name
             if callee not in ("get_kernel", "compile_runtime_unit") or not call.args:
                 continue
             arg = call.args[0]
@@ -282,7 +305,16 @@ def test_reachable_runtime_factories_and_symbols_are_covered():
                 # measure_live loops over the inventory itself.
                 assert path.stem == "noahmp_frame_provenance", path.name
                 continue
-            assert name in EXPECTED_PARTS, (path.name, name)
+            # GECROS (opt_crop = 2, 937d22d030) is the one runtime unit that is
+            # not a fragment composition: noahmp_kernel_sources builds it on
+            # VEGE_FLUX's unit, and preflight prices its own measured frame
+            # under its own key whenever a domain selects it.
+            if name == "noahmp_gecros":
+                assert ks.pricing_key(name) == name
+                assert "noahmp_gecros" in pf.domain_kernel_modules(
+                    _gecros_domain(), prices_refl=False), "a GECROS domain does not price its frame"
+            else:
+                assert name in EXPECTED_PARTS, (path.name, name)
             reached.add(name)
             if callee == "get_kernel" and len(call.args) > 1:
                 symbol = call.args[1]
@@ -719,7 +751,8 @@ def test_the_probe_payload_carries_the_compile_platform():
     assert pf.profile_from_device_probe(payload).compile_platform is None
     # The probe source reads the platform itself and still imports no woof.
     source = pf._DEVICE_MEMORY_PROBE_SOURCE
-    assert '"compile_platform": _platform' in source
+    # Since the HIP backend (989f759589) a HIP card ships no CUDA platform.
+    assert '"compile_platform": None if _hip else _platform' in source
     statements = [line for line in source.splitlines()
                   if not line.lstrip().startswith("#")]
     assert not [line for line in statements
@@ -1038,6 +1071,7 @@ def test_the_cpu_only_check_route_prices_noahmp_from_the_ceiling_and_names_the_u
     monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
     monkeypatch.setattr(pf, "config_forcing_schedule", lambda *a, **k: (3600.0, 2))
     monkeypatch.setattr(pf, "config_forcing_source", lambda *a, **k: None)
+    monkeypatch.setattr(pf, "config_declares_case_data", lambda config: False)
     args = argparse.Namespace(config="unused.toml", column_chunk=None,
                               forcing_interval_s=None, vram_gib=None)
     required = pf._required_memory_without_kernels(
@@ -1223,7 +1257,118 @@ def test_existing_estimator_inventories_match_the_baseline(lsm, mp, monkeypatch)
         estimate = pf.estimate_experiment(exp)
         as_dict = asdict(estimate)
         assert as_dict["local_memory_profile"].pop("compile_platform") is None
+        # The HIP backend (989f759589) names the backend; these are CUDA cards.
+        assert as_dict["local_memory_profile"].pop("backend") == "cuda"
         assert as_dict.pop("hydro_memory") is None
+        # Later metadata, absent when the snapshots were recorded and empty on
+        # every one of these configurations: the legacy RRTMG widths
+        # (bd60d03e75, a0673e9b25) and the transient-block credit and history
+        # snapshot (c1754fe13f, 9a2c7b6549), which only a single MYNN domain
+        # borrowing the block carries.  Read on the fixture's tree and this one:
+        # these five keys are the whole difference in all 30 rows.
+        for name, empty in (("legacy_radiation_widths", ()),
+                            ("legacy_radiation_take_widths", ()),
+                            ("legacy_radiation_take_envelope_bytes", 0),
+                            ("transient_block_credit_bytes", 0),
+                            ("history_snapshot_bytes", 0)):
+            assert as_dict.pop(name) == empty, name
         row.update(frames=pf.kernel_local_frame_bytes(exp), estimate=as_dict,
                    alloc=estimate.alloc_estimate_bytes, peak=estimate.peak_envelope_bytes)
         assert snapshot(row) == fixture["full_estimate_sha256"][key], row
+
+
+# ---------------------------------------------------------------------------
+# WOOF_REGIONAL_FAST_LIBM (and so GPUWM_FWD_SPEED / WOOF_FWD_SPEED_ALL)
+# compiles other sources for the same Noah-MP units.  Until 3.0.14 those
+# images had no reading, so every Noah-MP run with the switch was priced at
+# the assumed frame bound (65,136 B a thread): a 200 x 160 x 49 3 km domain
+# reserved 17.08 GiB of free card memory instead of 2.09 and was refused on
+# a 24 GB and a 16 GB card although the run fits either.
+# ---------------------------------------------------------------------------
+
+#: An RTX 4090 as the estimator sees it, on the compile platform its
+#: fast-libm row was read on.
+RTX_4090_FAST_ROW_PROFILE = replace(
+    pf.MEASURED_LOCAL_MEMORY_PROFILE, name="NVIDIA GeForce RTX 4090",
+    multiprocessor_count=128, compile_platform=("89", "13.4.92"))
+
+
+def _fast_numerics(monkeypatch):
+    """Fast numerics, as a plain `woof go` runs, with every fast-libm switch
+    unset; the battery's conftest names strict, which refuses the switches."""
+    from woof import numerics
+    for name in ("WOOF_REGIONAL_FAST_LIBM", "GPUWM_FWD_SPEED", "WOOF_FWD_SPEED_ALL",
+                 "GPUWM_WRF_EXACT"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GPUWM_NUMERICS", "fast")
+    monkeypatch.setattr(numerics, "_mode", None)
+
+
+def _paper_shape_noahmp():
+    """The 600 km 3 km domain (200 x 160 x 49) with Noah-MP, Thompson, YSU
+    and the legacy RRTMG pair, as `woof domain` writes it."""
+    return experiment(lsm=4, nx=200, ny=160, nz=49, dt=15., mp_physics=8,
+                      ra_physics=0, ra_lw_physics=4, ra_sw_physics=4)
+
+
+def test_fast_libm_rows_describe_the_fast_images():
+    rows = kfr.NOAHMP_FAST_LIBM_COMPOSED_FRAME_RECORDINGS
+    assert {row.platform_key for row in rows} >= {("89", "13.4.92"), ("120", "13.4.92")}
+    fast = prov.unit_identities(fast_libm=True)
+    ordinary = prov.unit_identities(fast_libm=False)
+    assert fast != ordinary, "the fast-libm units compile the ordinary sources"
+    for row in rows:
+        assert prov.stale_units(row, fast) == [], (
+            f"the fast-libm row for sm_{row.compute_capability} / NVRTC "
+            f"{row.nvrtc_build} no longer describes the fast images; re-read it "
+            "with `python tools/measure_noahmp_frames.py measure --fast-libm`")
+        # A fast row can never price an ordinary run, nor an ordinary row a fast one.
+        assert prov.stale_units(row, ordinary)
+    for row in kfr.NOAHMP_COMPOSED_FRAME_RECORDINGS:
+        assert prov.stale_units(row, fast)
+
+
+def test_switch_off_pricing_reads_only_the_ordinary_rows(monkeypatch):
+    _fast_numerics(monkeypatch)
+    assert prov.recordings_for() is kfr.NOAHMP_COMPOSED_FRAME_RECORDINGS
+    basis = prov.frame_basis_for_profile(RTX_4090_FAST_ROW_PROFILE)
+    assert not basis.fast_libm and not basis.assumed_bound
+    assert all(any(row is ordinary for ordinary in kfr.NOAHMP_COMPOSED_FRAME_RECORDINGS)
+               for row in basis.ceiling_over)
+    assert basis.sentence().startswith("Noah-MP local frames priced from the ceiling")
+
+
+@pytest.mark.parametrize("switch", ["WOOF_REGIONAL_FAST_LIBM", "GPUWM_FWD_SPEED",
+                                    "WOOF_FWD_SPEED_ALL"])
+def test_fast_libm_admission_of_a_3km_noahmp_domain_is_its_reading(monkeypatch, switch):
+    """The admission price with the switch is the price of what the run
+    allocates: the fast images' frames (456 B at most, inside the 1 KiB
+    default stack, so the driver reserves nothing more), and the whole plan
+    within 5 % of the same run without the switch -- the difference is the
+    switch's own reuse planes (2.6 % here under GPUWM_FWD_SPEED).  On a card whose platform was not read the
+    ceiling over the fast rows prices it the same way."""
+    exp = _paper_shape_noahmp()
+    _fast_numerics(monkeypatch)
+    off = {}
+    for label, profile in (("read", RTX_4090_FAST_ROW_PROFILE),
+                           ("unread", replace(RTX_4090_FAST_ROW_PROFILE,
+                                              compile_platform=SYNTHETIC_PLATFORM))):
+        off[label] = (pf.non_pool_device_bytes(exp, profile=profile),
+                      pf.estimate_experiment(exp, profile=profile).alloc_estimate_bytes)
+    monkeypatch.setenv(switch, "1")
+    for label, profile in (("read", RTX_4090_FAST_ROW_PROFILE),
+                           ("unread", replace(RTX_4090_FAST_ROW_PROFILE,
+                                              compile_platform=SYNTHETIC_PLATFORM))):
+        basis = prov.frame_basis_for_profile(profile)
+        assert basis.fast_libm and not basis.assumed_bound, basis.sentence()
+        assert basis.measured == (label == "read"), basis.sentence()
+        assert max(basis.frames.values()) <= profile.default_stack_limit_bytes
+        non_pool = pf.non_pool_device_bytes(exp, profile=profile)
+        alloc = pf.estimate_experiment(exp, profile=profile).alloc_estimate_bytes
+        assert non_pool == off[label][0], (
+            f"{switch}=1 reserves {(non_pool - off[label][0]) / GIB:.2f} GiB more "
+            f"device memory outside the pool on a {label} platform than the "
+            "same run without it, for kernels whose frames read the same")
+        assert off[label][1] <= alloc <= 1.05 * off[label][1], (
+            f"{switch}=1 prices {alloc / GIB:.2f} GiB against "
+            f"{off[label][1] / GIB:.2f} GiB without it")

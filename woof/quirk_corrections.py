@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -156,6 +156,54 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "out, not with the theta factor pert_deng_t",
         active=lambda get: (int(get("shcu_physics")) == 5 and int(get("multi_perturb")) == 1
                             and bool(get("pert_deng")))),
+    QuirkCorrection(
+        "rhs_ph_specified_x_fourth", "wrf", False, True, "h_sca_adv_order = 5 or 6, specified or nested",
+        "rhs_ph gives a forced domain's x mass columns 2 and nx-3 the fourth-order geopotential advection "
+        "y's rows get, where WRF gives them none",
+        active=lambda get: int(get("h_sca_adv_order") or 0) in (5, 6)),
+    QuirkCorrection(
+        "afwa_ptype_cloud_top_intent", "wrf", False, True, "afwa_ptype_opt = 1",
+        "AFWA precipitation type takes the cloud top at the first moist level from the top (rh > 80 and not "
+        "already saturated), where WRF's .and./.eqv. precedence re-takes it at every level that is not a "
+        "saturated continuation",
+        active=lambda get: int(get("afwa_ptype_opt") or 0) == 1),
+    QuirkCorrection(
+        "rrtm_lw_cold_cloud_ice", "wrf", False, True, "ra_lw_physics = 1",
+        "RRTM longwave radiates a scheme's cold cloud (WSM3, Eta Ferrier: no F_QI) as the ice its re-phasing "
+        "branch meant, where WRF overwrites that ice with the zero dummy QI3D and radiates no cold cloud",
+        active=lambda get: int(get("ra_physics") if int(get("ra_lw_physics")) == -1
+                               else get("ra_lw_physics")) == 1),
+    QuirkCorrection(
+        "diff_6th_rate_per_second", "wrf", False, True, "diff_6th_opt = 1 or 2",
+        "the sixth-order filter's factor is composed over WRF's step guideline (6 s per km), holding its "
+        "damping per second fixed, where WRF's per-step fraction damps as 1/dt",
+        active=lambda get: int(get("diff_6th_opt") or 0) in (1, 2)),
+    QuirkCorrection(
+        "wdm7_rain_fall_conserves_water", "wrf", False, True, "mp_physics = 26 with wdm7_version = \"wrf_481\"",
+        "WDM7's rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by "
+        "what that level still holds and loses the rest",
+        active=lambda get: int(get("mp_physics") or 0) == 26 and get("wdm7_version") == "wrf_481"),
+    QuirkCorrection(
+        "nest_keeps_parent_ice", "wrf", False, True, "mp_physics = 1 or 4 on a nest (nested = true)",
+        "a two-way Kessler nest leaves its Thompson parent's ice alone, and a WSM5 nest its parent's graupel and "
+        "hail, with the parent's microphysics held on the columns it feeds back, where the zero of a species it "
+        "lacks was written over the parent's",
+        active=lambda get: int(get("mp_physics") or 0) in (1, 4) and bool(get("nested")) and bool(get("moist"))),
+    QuirkCorrection(
+        "bioemi_ket_added_once", "wrf", False, True, "bio_emiss_opt = 1 (RADM2, RADM2SORG)",
+        "WRF-Chem's simple Guenther biogenics add RADM2's ket flux once, where WRF's add_biogenics adds it in "
+        "its common block and again in its CRIMECH block",
+        active=lambda get: int(get("bio_emiss_opt") or 0) == 1),
+    QuirkCorrection(
+        "noahmp_dvic_defined_start", "wrf", False, True, "sf_surface_physics = 4 with opt_run = 8",
+        "Noah-MP's dynamic VIC runoff starts the depth its first saturation-excess call reads at MIN(I_MAX - I_0, "
+        "DP), the value the sibling branch sets, where WRF reads an unassigned local",
+        active=lambda get: int(get("sf_surface_physics") or 0) == 4 and int(get("opt_run") or 3) == 8),
+    QuirkCorrection(
+        "noahmp_dvic_capacity_base_floor", "wrf", False, True, "sf_surface_physics = 4 with opt_run = 8",
+        "Noah-MP's dynamic VIC runoff floors its iteration-3 infiltration-curve base at 0, where WRF raises a "
+        "negative base and the column's surface runoff turns NaN",
+        active=lambda get: int(get("sf_surface_physics") or 0) == 4 and int(get("opt_run") or 3) == 8),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -179,6 +227,169 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_kpp_surface_flux_time_level", "mpas_ocean", "level1", "current", "config_use_cvmix_kpp",
         "KPP's non-local surface fluxes read the active tracers at the current time level, not at time "
         "level 1 (finding FQ14)"),
+    QuirkCorrection(
+        "woof_exponential_decay", "mpas_ocean", "v842", "rate", "config_use_<group>_exponential_decay",
+        "the exponential decay tendency is -h * tracer * rate, not -h * tracer * exp(-rate)"),
+    QuirkCorrection(
+        "woof_ideal_age_mask", "mpas_ocean", "v842", "surface", "config_use_<group>_idealAge_forcing",
+        "the ideal-age mask resets the top layer only (the Registry's surface mask), not every level"),
+    QuirkCorrection(
+        "woof_del4_tensor_viscosity", "mpas_ocean", "v842", "corrected", "config_use_mom_del4_tensor",
+        "the del4 tensor form leaves viscosity (m^2/s) to the Laplacian forms, as the plain del4 does, instead "
+        "of adding its biharmonic coefficient (m^4/s) at every level, land levels included"),
+    QuirkCorrection(
+        "woof_land_ice_hj_transfer_velocity", "mpas_ocean", "v842", "friction_velocity",
+        "config_land_ice_flux_formulation = 'HollandJenkins'",
+        "the Holland and Jenkins transfer velocities are u*/(Gamma_turb + Gamma_mole) (m/s), as Holland and "
+        "Jenkins (1999) (14), not v8.4.2's dimensionless 1/(Gamma_turb + Gamma_mole)"),
+    QuirkCorrection(
+        "woof_land_ice_hj99_advdiff", "mpas_ocean", "refuse", "run", "config_land_ice_flux_useHollandJenkinsAdvDiff",
+        "the Holland and Jenkins advection-diffusion melt fluxes run with their freezing scratch fields, which "
+        "v8.4.2 looks up under names its Registry does not declare and dereferences null (refused)"),
+    QuirkCorrection(
+        "woof_global_stats_land_ice_area", "mpas_ocean", "v842", "zero", "config_AM_globalStats_enable with "
+        "config_land_ice_flux_mode 'standalone' or 'coupled'",
+        "globalStats's land-ice averages and rms over no floating land ice are 0, not v8.4.2's 0/0 (NaN)"),
+    QuirkCorrection(
+        "woof_layer_volume_max", "mpas_ocean", "v842", "max", "config_AM_layerVolumeWeightedAverage_enable",
+        "layerVolumeWeightedAverage's volume maxima are the maximum of the layer maxima, not v8.4.2's maximum of "
+        "the layer minima"),
+    QuirkCorrection(
+        "woof_surface_velocity_edges", "mpas_ocean", "v842", "all", "every diagnostic solve",
+        "normalVelocitySurfaceLayer is copied from the top level on every edge, not on the first nCells local "
+        "edges only (v8.4.2 reassigns nEdges from nCellsArray above the copy)"),
+    QuirkCorrection(
+        "woof_mld_density_gradient_fallback", "mpas_ocean", "v842", "gradient",
+        "config_AM_mixedLayerDepths_Dgradient",
+        "mixedLayerDepths' density-gradient MLD of a column where the gradient never reaches the threshold is zTop at "
+        "the largest smoothed gradient (as the temperature path), not v8.4.2's maxloc of the level-index column "
+        "(always the deepest filled level)"),
+    QuirkCorrection(
+        "woof_mld_quadratic_endpoints", "mpas_ocean", "v842", "endpoints",
+        "config_AM_mixedLayerDepths_interp_method = 2",
+        "mixedLayerDepths' quadratic interpolation passes through both bracketing points, not v8.4.2's reversed "
+        "right-hand side (the value of the deeper point at the shallower one and the reverse)"),
+    QuirkCorrection(
+        "woof_time_series_stats_first_window", "mpas_ocean", "v842", "reset",
+        "config_AM_timeSeriesStatsCustom_enable",
+        "timeSeriesStats' first window of a cold start starts at its first sample, not v8.4.2's accumulation onto "
+        "the bootstrap copy of the field (min, max, sum and sos take in the input's words or a Registry default "
+        "that the counter does not count)"),
+    QuirkCorrection(
+        "woof_time_series_stats_duration_truncation", "mpas_ocean", "v842", "duration",
+        "config_AM_timeSeriesStatsCustom_duration_intervals longer than its repeat interval",
+        "timeSeriesStats truncates a duration interval longer than its repeat interval to the repeat interval, as "
+        "its warning says, not v8.4.2's setting of the repeat interval to the reset interval"),
+    QuirkCorrection(
+        "woof_time_series_stats_reset_xtime_end", "mpas_ocean", "v842", "end",
+        "config_AM_timeSeriesStatsCustom_enable",
+        "timeSeriesStats sets a window's xtime_end at its first sample too, not v8.4.2's previous window's "
+        "xtime_end (or a blank) until the second sample"),
+    # MPAS-Ocean, E3SM v3.2.0 (woof.hex.mpas_ocean_e3sm)
+    QuirkCorrection(
+        "woof_e3sm_framework_constants", "mpas_ocean", "e3sm", "r8", "E3SM v3.2.0 ocean (every step)",
+        "the framework constants (gravity, pi, omega, rv) are read at double precision as written, not as "
+        "E3SM's mpas_constants.F unsuffixed (binary32) literals widened to RKIND 8"),
+    QuirkCorrection(
+        "woof_e3sm_ri_unset_levels", "mpas_ocean", "e3sm", "fill", "E3SM v3.2.0 ocean (every diagnostic solve)",
+        "a level of RiTopOfCell that no edge reaches (the top interface) keeps its fill value 100, instead of "
+        "E3SM's 100 divided by the empty norm 1e-12 (1e14)"),
+    QuirkCorrection(
+        "woof_e3sm_vmix_bottom_interface", "mpas_ocean", "keep", "zero", "E3SM v3.2.0 ocean (every step)",
+        "ocn_vmix_coefs zeroes the coefficients' bottom interface (level nVertLevels+1) with the rest, instead "
+        "of leaving the previous value there (E3SM's loops stop at nVertLevels)"),
+    QuirkCorrection(
+        "woof_e3sm_eddy_mld_reference", "mpas_ocean", "carry", "column",
+        "config_eddyMLD_use_old = .false. (E3SM v3.2.0 ocean)",
+        "a column shallower than config_eddyMLD_reference_depth takes no reference level and density (its mixed "
+        "layer is the whole column), instead of the previous column's that E3SM's fixed-depth mixed layer depth "
+        "carries over"),
+    QuirkCorrection(
+        "woof_e3sm_ab2_filtered_thickness", "mpas_ocean", "e3sm", "filtered",
+        "config_use_freq_filtered_thickness with 'split_explicit_ab2' (E3SM v3.2.0 ocean)",
+        "split_explicit_ab2's recomputed thickness takes the high-frequency thickness, as the vertical transport "
+        "of the tracer tendency did; E3SM leaves it out there, so the tracers are divided by another thickness"),
+    QuirkCorrection(
+        "woof_e3sm_redi_short_edges", "mpas_ocean", "refuse", "column", "config_use_Redi (E3SM v3.2.0 ocean)",
+        "an edge whose cells share one level or none carries only the Redi triads inside the two columns; E3SM "
+        "reads level 0 or below the bottom there, which exact mode refuses"),
+    QuirkCorrection(
+        "woof_e3sm_redi_one_level_edges", "mpas_ocean", "twice", "once", "config_use_Redi (E3SM v3.2.0 ocean)",
+        "an edge with one level gets Redi's along-layer flux once, as every other level and MPAS v8.4.2 do; "
+        "E3SM's top-level and bottom-level code both add it there"),
+    QuirkCorrection(
+        "woof_e3sm_frazil_skipped_columns", "mpas_ocean", "e3sm", "carry",
+        "config_use_frazil_ice_formation (E3SM v3.2.0 ocean)",
+        "a column the frazil routine skips keeps its accumulated frazil mass and salinity and has no frazil "
+        "freshwater flux, and an open-ocean column keeps its under-ice frazil mass; E3SM leaves time level 2 "
+        "unwritten, so the values of two steps before come back"),
+    QuirkCorrection(
+        "woof_e3sm_tidal_reference_day", "mpas_ocean", "e3sm", "calendar",
+        "config_use_tidal_potential_forcing (E3SM v3.2.0 ocean)",
+        "the tides' phases are the reference time's; E3SM adds one to a day of the year that starts at 1 already, "
+        "so its Moon and Sun are a day ahead (M2's phase 24.4 degrees, 50 minutes)"),
+    QuirkCorrection(
+        "woof_e3sm_tidal_ssh", "mpas_ocean", "e3sm", "once",
+        "config_use_tidal_potential_forcing with 'split_implicit', or with a 'direct' tidal boundary "
+        "(E3SM v3.2.0 ocean)",
+        "the tide acts once, as a gradient; E3SM's split-implicit step takes it out of the sea surface height "
+        "itself, one and a half times in the second iteration, and out of the water column"),
+    QuirkCorrection(
+        "woof_e3sm_tidal_source_tracers", "mpas_ocean", "e3sm", "carry",
+        "config_tidal_forcing_type = 'thickness_source' (E3SM v3.2.0 ocean)",
+        "the tidal boundary's water comes and goes with its layer's tracers; E3SM's has none, so it freshens and "
+        "cools the boundary on the rise and salts it on the fall"),
+    QuirkCorrection(
+        "woof_e3sm_wave_drag_depth", "mpas_ocean", "e3sm", "column",
+        "config_use_topographic_wave_drag with more than one layer (E3SM v3.2.0 ocean)",
+        "the wave drag's cut-off and 'ZAE' take the water column's depth; E3SM takes the top layer's thickness, "
+        "which turns the drag off everywhere in a layered ocean"),
+    QuirkCorrection(
+        "woof_e3sm_frazil_melt_heat", "mpas_ocean", "e3sm", "close",
+        "config_use_frazil_ice_formation (E3SM v3.2.0 ocean)",
+        "frazil that melts again in its column gives back the latent heat it took and no more; E3SM adds its water's "
+        "freezing point, which no term took out when it formed"),
+    QuirkCorrection(
+        "woof_e3sm_pp_background", "mpas_ocean", "e3sm", "keep",
+        "PP shear mixing with CVMix (E3SM v3.2.0 ocean)",
+        "nothing is taken out of the shear mixing; E3SM takes out a constant background it never had, which cancels "
+        "the 'constant' one and can leave a negative diffusivity beside the others"),
+    QuirkCorrection(
+        "woof_e3sm_langmuir_calm", "mpas_ocean", "e3sm", "no waves",
+        "config_cvmix_kpp_use_theory_wave with 'LF17' or 'RWHGK16' entrainment, or config_cvmix_kpp_use_active_wave "
+        "(E3SM v3.2.0 ocean)",
+        "a cell without friction velocity has no Langmuir turbulence; E3SM's Langmuir number is zero there, the "
+        "unresolved shear not a number and a wave model's enhancement infinite"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_redi", "mpas_ocean", "lost", "keep",
+        "config_use_gotm with config_use_Redi (E3SM v3.2.0 ocean)",
+        "Redi's implicit vertical term is added after GOTM's diffusivity; E3SM adds it first and GOTM then zeroes it"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_surface", "mpas_ocean", "module", "zero",
+        "config_use_gotm with a second-order closure (E3SM v3.2.0 ocean)",
+        "the mixing coefficients at the surface itself are zero; E3SM's come from another column, the last deeper "
+        "one GOTM ran (no solve reads them, the output does)"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_length", "mpas_ocean", "negative", "layer",
+        "config_use_gotm with len_scale_method = 6 (E3SM v3.2.0 ocean)",
+        "a parcel's rise that GOTM makes negative, where a layer is thicker than those the parcel crossed before it, "
+        "ends inside that layer, where its energy is used up; E3SM's length is the root of a negative number there"),
+    QuirkCorrection(
+        "woof_e3sm_gotm_length_search", "mpas_ocean", "gotm", "energy",
+        "config_use_gotm with len_scale_method = 6 (E3SM v3.2.0 ocean)",
+        "the distances a parcel can rise and sink both end where its energy is used up, or with the last layer; E3SM's rise leaves out the "
+        "layer it ends in, and its search downwards has the wrong sign and starts one layer too low, so that in "
+        "stable water it runs almost to the bottom"),
+    QuirkCorrection(
+        "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
+        "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",
+        "RK4's filtered velocity tendency loses its thickness-weighted mean over the whole column; E3SM's sums "
+        "leave out the top level and start at the bottom one, which they then count twice"),
+    QuirkCorrection(
+        "woof_e3sm_outside_columns", "mpas_ocean", "given", "fill",
+        "a start whose velocity holds E3SM's fill below the sea bed (E3SM v3.2.0 ocean)",
+        "the -1e34 that E3SM's start-up writes below both cells of an edge is set to zero before the first step; "
+        "E3SM's vorticity reads it where the bed steps down, and every velocity becomes NaN"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",
@@ -238,6 +449,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
     QuirkCorrection(
         "shortwave_category_stop", "mpas_seaice", False, True, "shortwave bioabsorption of the z-aerosols",
         "one category's remap stop no longer zeroes the later categories' shortwave z-aerosol tracers"),
+    QuirkCorrection(
+        "lateral_melt_heat", "mpas_seaice", False, True, "lateral melt (frzmlt < 0; coupled: the ocean's frazil)",
+        "lateral_melt's heat flux to the ocean takes the melted ice's and snow's volumes before the melt, as its "
+        "water and salt do"),
     QuirkCorrection(
         "algae_without_nitrate", "mpas_seaice", False, True, "vertical biochemistry without the nitrate tracer",
         "algal_dyn runs without nitrate (no nitrate read, written or nitrified) instead of the config stop"),

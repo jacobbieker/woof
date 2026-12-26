@@ -1,0 +1,7 @@
+GNU Fortran (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+ldd (Ubuntu GLIBC 2.43-2ubuntu2.7) 2.43
+55776ee324d9ee85a6882348a708b35fb06b5bf7ca7b52b024c4be7b8c4060c5  oracle_chem_prep.F90
+c455f60b2cab094236e78e2c2cce70d9d48f6e882b4e0212f8e7cb271c36866e  build.sh
+989b1aaae21260d56706ed0c274aea0850da66eee78a99bef9216cfe4b0c407f  chem_prep-prelude.inc
+b058a8e6850f6e0360ff97857af214cf625d8352a5cabe6bb9847529db355671  run_chem_prep.F90
+7848f982aaf14b3b7e99734196adc6fa285d55876728c1a73021f7db8ded7f33  SOURCES.sha256

@@ -427,7 +427,7 @@ YSU is in the shipped HRRR and GFS profiles, and it ran on all four domains
 of the deep nest tree and on the 3 km CONUS run. Its frame was the widest a
 **bare default run** launched, so every default run paid it.
 
-All measurements below: **a development machine, RTX 5070 Ti, 70 SM x 1,536
+All measurements below: **test host A, RTX 5070 Ti, 70 SM x 1,536
 threads/SM, sm_120**, CuPy 14.0.1 (NVRTC 13.0) and 14.2.0 (NVRTC 13.3),
 2026-08-21. Fresh process per arm, real launcher, `memGetInfo` bracket.
 
@@ -599,7 +599,7 @@ After YSU and KF, a bare default run's ceiling is:
 | `rrtmgp_sw_2stream` | 3,600 B | 264.1 MiB |
 | `refl10cm_morrison_column` (`REFL_KMAX 49`) | 3,528 B | 256.8 |
 | `thompson_*_sediment_64` | 2,816 B | 183.7 |
-| `vert_interp` | 768 B | 0 |
+| `vert_interp` (64-level tier; two column arrays, so 8 B a level more at the 160 to 1,025 tiers, which follow the analysis's level count and are not priced by preflight) | 768 B | 0 |
 | `acoustic` | 544 B | 0 |
 
 Selectors that would put the ceiling straight back up, each a single
@@ -1308,7 +1308,7 @@ reservation was 2.0 GiB at nz <= 128 and would have been about 4.2 /
 5.7 GiB at a 256-level frame bound. On an 84-SM A6000 the numbers are
 600.8 / 758.9 MiB.
 
-## 13. RTE+RRTMGP: a frame that follows the radiation column, to 256 levels
+## 13. RTE+RRTMGP: a frame that follows the radiation column, to 1,024 levels
 
 Until 2026-10 RTE+RRTMGP refused any radiation column over 128 layers,
 cap included. That ceiling was owned by one array:
@@ -1330,8 +1330,8 @@ unread 512 B, so the shipped `rrtmgp_gas` ceiling stays 512 B. That is
 under the 1,024 B default stack, so it reserves nothing.
 
 The bound is now on **model levels**:
-`physics_vertical_contract.MAX_RRTMGP_MODEL_LEVELS = 256`, the dynamical
-core's ceiling. WRF's cap layers ride on top at any model top. At
+`physics_vertical_contract.MAX_RRTMGP_MODEL_LEVELS`, the dynamical
+core's ceiling (256 when this was written, 1,024 since the LEVELS1024 lift). WRF's cap layers ride on top at any model top. At
 `p_top = 100 Pa` that is 256 LW layers (nint(100/400) = 0) and 257 SW. At
 `p_top = 10 kPa` it is 281 LW layers and 257 SW.
 
@@ -1402,7 +1402,7 @@ GPUWM_NO_LOCAL_GPU=1 pytest tests/test_pbl_vertical_bounds.py \
 depend on the platform. `test_no_column_array_is_left_on_the_stack` is the
 gate that reads the source and needs no GPU.
 
-pytest tests/test_rrtmgp.py -k "retired_ceiling or deep_column or 256_level or in_solver_planck or 257_model"
+pytest tests/test_rrtmgp.py -k "retired_ceiling or deep_column or 256_level or in_solver_planck or 1025_model"
 pytest tests/test_kernel_local_bounds.py -k rrtmgp
 GPUWM_NO_LOCAL_GPU=1 pytest tests/test_preflight.py -k rrtmgp_rte_is_priced
 ```

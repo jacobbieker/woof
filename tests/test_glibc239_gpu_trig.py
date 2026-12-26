@@ -32,6 +32,7 @@ HERE = ROOT / "tools" / "glibc239_libm_gpu"
 HEADER = HERE / "glibc239_trig_flt64.cuh"
 RUST = ROOT / "tools" / "rustwx" / "crates" / "glibc239-libm" / "src"
 sys.path.insert(0, str(HERE))
+import grade_atan2  # noqa: E402
 import grade_trig  # noqa: E402
 
 
@@ -127,6 +128,54 @@ def test_the_host_transcription_equals_this_hosts_glibc_below_the_branred_range(
         counts, first = np.zeros(3, dtype=np.uint64), ctypes.c_uint64()
         host.trig_sweep(f, 0, 1 << 20, counts.ctypes.data, ctypes.byref(first))
         assert counts[0] == 0, (grade_trig.FUNCTIONS[f], int(first.value))
+
+
+@pytest.fixture(scope="module")
+def host_atan2(tmp_path_factory):
+    if not (shutil.which("c++") or shutil.which("clang++") or shutil.which("g++")):
+        pytest.skip("no C++ compiler")
+    return grade_atan2.build(tmp_path_factory.mktemp("glibc239_atan2"))
+
+
+def test_the_host_atan2_gives_glibcs_words(host_atan2):
+    header = (HERE / "glibc239_atan2_flt64.cuh").read_text(encoding="utf-8")
+    assert "THIRD-PARTY NOTICE: LGPL-2.1-or-later" in header and "IBM Accurate Mathematical Library" in header
+    assert grade_atan2.pinned(host_atan2) == 0
+    if grade_trig.glibc_version() is not None and host_atan2.atan2_bind_host_libm():
+        assert grade_atan2.cpu(host_atan2, 1 << 20) == 0
+
+
+@requires_gpu
+def test_the_device_atan2_equals_the_host_transcription(host_atan2, capsys):
+    assert grade_atan2.gpu(host_atan2, 1 << 16) == 0, capsys.readouterr().out
+
+
+@requires_gpu
+def test_the_correct_mode_atan2_is_near_glibcs(host_atan2):
+    """glibc239_gpu's own atan2 (no LGPL code): every quadrant and octant, the axes and the zeros' signs."""
+    import cupy as cp
+    from woof.core import glibc239_gpu
+    from woof.nvrtc_ptx_cache import compile_using_nvrtc
+    rs = np.random.RandomState(5)
+    y, x = (rs.choice([-1.0, 1.0], 4096) * 2.0 ** rs.uniform(-8, 8, 4096) for _ in range(2))
+    y[:9], x[:9] = np.repeat([0.0, -0.0, 1.0], 3), np.tile([1.0, -1.0, 0.0], 3)
+    y[9:13], x[9:13] = [0.0, -0.0, 0.0, -0.0], [0.0, 0.0, -0.0, -0.0]
+    want = np.empty_like(y)
+    host_atan2.atan2_words(y.size, y.ctypes.data, x.ctypes.data, want.ctypes.data)
+    source = glibc239_gpu.header_text("cr") + glibc239_gpu.atan2_text("cr") + """
+extern "C" __global__ void run(const double *y, const double *x, double *out)
+{
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < 4096) out[i] = g239::g239_atan2(y[i], x[i]);
+}"""
+    image, _ = compile_using_nvrtc(source, ("--std=c++17", "--fmad=false"), None, "cr_atan2.cu")
+    module = cp.cuda.function.Module()
+    module.load(image.encode() if isinstance(image, str) else image)
+    out = cp.empty(y.size, cp.float64)
+    module.get_function("run")((16,), (256,), (cp.asarray(y), cp.asarray(x), out))
+    got = cp.asnumpy(out)
+    np.testing.assert_array_equal(np.signbit(got), np.signbit(want))
+    assert (np.abs(got - want) <= 2 * np.spacing(np.abs(want))).all()
 
 
 @requires_gpu

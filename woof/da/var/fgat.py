@@ -26,8 +26,9 @@ everything after is the 3D-Var of :mod:`woof.da.var.analysis`.
 Not ported: ``max_ext_its > 1`` with FGAT (WRFDA 4.7.1 re-reads ``fgNN``
 and ``fg`` from disk in every outer loop, which discards the earlier
 loops' increments from the linearisation and the output; refused, see
-:func:`check_fgat`), radiances, rain and PREPBUFR observations (their
-slots come from ``time_slots`` by observation time).
+:func:`check_fgat`), rain and PREPBUFR observations (their slots come
+from ``time_slots`` by observation time).  Radiances are binned by time
+into the slots by :func:`woof.da.var.radiance.bin_slots` (plan 4D.6.A2).
 
 Derived from WRFDA 4.7.1 (``var/da/da_tools/da_get_time_slots.inc``,
 ``da_setup_structures/da_setup_obs_structures_ascii.inc``,
@@ -49,8 +50,8 @@ __all__ = ["time_slots", "slot_minutes", "read_obs_ascii_fgat", "slot", "concat"
            "check_fgat", "first_guess_time"]
 
 #: ``extra`` arrays per report and per level (anything else is refused rather than guessed).
-_EXTRA_PER_REPORT = ("ref_p",)
-_EXTRA_PER_LEVEL = ("zk",)
+_EXTRA_PER_REPORT = ("ref_p", "stn_x", "stn_y", "stn_elv", "model_ps")
+_EXTRA_PER_LEVEL = ("zk", "height_qc", "model_p", "model_rho", "model_qrn", "bg_rf", "ob_null")
 
 
 def time_slots(nt: int, tmin: str, tana: str, tmax: str) -> tuple[np.ndarray, int | None]:

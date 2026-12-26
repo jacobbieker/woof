@@ -156,13 +156,16 @@ def test_metem_estimate_and_preparation_use_one_policy(tmp_path, monkeypatch, re
 @pytest.mark.parametrize('card', ['too-small', 'occupied'])
 def test_metem_preparation_is_priced_and_decided_before_it_allocates(
         tmp_path, monkeypatch, capsys, requested, card):
-    """A65 on the met_em door: the advisory that warned and allocated is
-    replaced by the price, decided before the output directory exists.
-    A card whose capacity is below the price is refused by name, explicit
-    cuda and auto alike, with the CPU line as the remedy; a card other work
-    occupies is waited for, keeping CUDA: load never changes the backend
-    (woof.ingest.preprocess_backend.admit_preparation)."""
-    import time
+    """A65 on the met_em door: the preparation is priced and decided before
+    the output directory exists, on a stand-in card.
+
+    Since f80839b3f6 (CUDA preparation independent of card utilization and
+    occupancy) neither ``cuda`` nor ``auto`` moves to the CPU because the
+    card is busy: a card whose CAPACITY is below the price is refused by
+    name, and a card that has the capacity but is occupied is WAITED for,
+    never allocated on.  The old ending of this test (auto moving to the CPU
+    on a nearly full 24 GiB card) waited for that card forever and died at
+    the 900 s per-test timeout."""
     from types import SimpleNamespace
     from woof.core import device_probe
     from woof.ingest import preprocess_backend
@@ -177,39 +180,34 @@ def test_metem_preparation_is_priced_and_decided_before_it_allocates(
         pass
 
     def cpu_receipt():
-        raise Reached
+        raise AssertionError('the preparation moved to the CPU')
     cpu = SimpleNamespace(name='cpu', receipt=cpu_receipt)
     monkeypatch.setattr(preprocess_backend, 'CudaPreprocessBackend', lambda: cuda)
     monkeypatch.setattr(preprocess_backend, 'ParallelCpuPreprocessBackend',
                         lambda **_: cpu)
     monkeypatch.setattr(preprocess_backend, '_gpu_runtime_installed', lambda: True)
     monkeypatch.setattr(preprocess_backend, '_ANNOUNCED_AUTO_REASONS', set())
-    total = 2 * 2**20 if card == 'too-small' else 24 * 2**30
+    total = 2**20 if card == 'too-small' else 24 * 2**30
     monkeypatch.setattr(device_probe, 'device_memory_probe_subprocess', lambda **_: {
         'free_bytes': 2**20, 'total_bytes': total,
         'utilization_gpu_percent': 0})
+
+    def waited(_seconds):
+        raise Reached
+    import time
+    monkeypatch.setattr(time, 'sleep', waited)
     # The CUDA stack here is a stand-in, so this machine allows its card:
     # since 083ac7cd0 the backend choice honours GPUWM_NO_LOCAL_GPU first,
     # and the CPU legs set it.
     monkeypatch.delenv('GPUWM_NO_LOCAL_GPU', raising=False)
-
-    class Waited(Exception):
-        pass
-
-    def sleep(_seconds):
-        # The occupied card would be polled until it frees; one poll is
-        # the observation.
-        raise Waited
-    monkeypatch.setattr(time, 'sleep', sleep)
     if card == 'too-small':
         with pytest.raises(preprocess_backend.PreparationDeviceRefused,
                            match='--preprocess-backend cpu'):
             metem_forecast.prepare_metem_run(run, tmp_path / 'prepared',
                                              preprocess_backend=requested)
     else:
-        with pytest.raises(Waited):
+        with pytest.raises(Reached):
             metem_forecast.prepare_metem_run(run, tmp_path / 'prepared',
                                              preprocess_backend=requested)
-        assert 'keeping CUDA to preserve the prepared fields' in capsys.readouterr().err
-    assert not hasattr(cpu, 'selection')
+        assert 'CUDA preparation: waiting for' in capsys.readouterr().err
     assert not (tmp_path / 'prepared').exists()

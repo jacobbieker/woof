@@ -325,6 +325,109 @@ def test_the_extended_column_is_the_child_below_and_the_parent_above():
     assert float(res.rthratensw[k - 1].max()) == 2.0 * (k - 1)
 
 
+def test_an_output_asked_of_the_wrapper_reaches_the_wrapped_adapter():
+    """The driver asks for SWDDIR/SWDDIF and SWDOWNC/SWDDIRC by setting an
+    attribute on the attached adapter; the wrapped one computes them."""
+    from types import SimpleNamespace
+    from woof.core.partial_nest_physics import ExtendedColumnRadiation
+    inner, column = SimpleNamespace(surface_clearsky_requested=False), object()
+    wrapper = ExtendedColumnRadiation(inner, column)
+    wrapper.surface_direct_requested = True
+    wrapper.surface_clearsky_requested = True
+    assert inner.surface_direct_requested is inner.surface_clearsky_requested is True
+    assert wrapper.inner is inner and wrapper.column is column
+    assert set(vars(wrapper)) == {"inner", "column"}
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_a_band_radiates_with_its_microphysics_cloud_radii(monkeypatch):
+    """A Thompson band under RRTMG: the run passes its radiation calls, the
+    driver holds the surface direct and clear-sky fluxes, and the extended
+    column holds the band's cloud radii below the interface and the
+    parent's above."""
+    _skip_strict()
+    import cupy as cp
+    from woof.core.nest_interp import sint
+    from woof.core.partial_nest_run import run
+    from woof.verify import partial_nest_envelope as E
+    case = E.CASES["moist_bubble"]
+    monkeypatch.setitem(E.CASES, "moist_bubble", dataclasses.replace(
+        case, physics=dict(case.physics, mp_physics=8, moist_cq=True)))
+    nests, _, _ = E.build_chain("moist_bubble")
+    nest, = nests
+    run(nests, run_seconds=72.0, time_step=12)
+    driver = nest.child.physics
+    for name in ("surface_dni", "surface_dif", "surface_swdownc", "surface_swddirc"):
+        assert float(getattr(driver, name).min()) > 0.0, name
+    # Planted radii, away from the allocation background.
+    ramp = cp.arange(nest.child.p.size, dtype=cp.float32).reshape(nest.child.p.shape) % 40
+    for i, name in enumerate(("effc", "effi", "effs")):
+        getattr(nest.child, name)[...] = 10.0 + 5 * i + ramp
+        parent = getattr(nest.parent, name)
+        parent[...] = (20.0 + 5 * i + cp.arange(parent.size, dtype=cp.float32)
+                       .reshape(parent.shape) % 37)
+    ext, k = nest.extended.refresh(), nest.k
+    for name in ("effc", "effi", "effs"):
+        _same(getattr(ext, name)[:k], getattr(nest.child, name), f"{name} below")
+        _same(getattr(ext, name)[k:], sint(cp.ascontiguousarray(
+            getattr(nest.parent, name)[k:]), nest.regs[""]), f"{name} above")
+    # A parent of another scheme: its radii stay out of the band's column.
+    background = {"effc": 2.49, "effi": 4.99, "effs": 9.99}
+    for name, value in background.items():
+        getattr(nest.extended.state, name)[...] = value
+    monkeypatch.setattr(nest, "pcfg", dataclasses.replace(nest.pcfg, mp_physics=10))
+    ext = nest.extended.refresh()
+    for name, value in background.items():
+        _same(getattr(ext, name)[:k], getattr(nest.child, name), f"{name} below, mixed")
+        assert (cp.asnumpy(getattr(ext, name)[k:]) == np.float32(value)).all(), name
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_external_mode_filter_reads_the_bands_column_mass_tendency(monkeypatch):
+    """emdiv on a band: MUDF is the change of the column mass over the last
+    substep, the interface flux in it, and zero on the specified frame; the
+    filter acts on the band's winds."""
+    _skip_strict()
+    import cupy as cp
+    from woof.core.partial_nest_run import ChildTop, run
+    from woof.verify import partial_nest_envelope as E
+    case, inner, seen = E.CASES["gravity_wave"], ChildTop.acoustic_launch, {}
+
+    def recording(self, dtau, coefficients, istage):
+        launch, child = inner(self, dtau, coefficients, istage), self.nest.child
+
+        def substep(*, first):
+            before = child.mu_pp.copy()
+            launch(first=first)
+            seen["mudf"] = cp.asnumpy(child.scratch(child.mup.shape, "acoustic_mudf"))
+            seen["rate"] = cp.asnumpy(child.mu_pp - before) / np.float32(dtau)
+            seen["flux"] = float(cp.abs(self.nest.top.ww_pp + self.nest.top.ww_rf).max())
+            seen["ulp"] = float(np.spacing(np.float32(float(cp.abs(child.mu_pp).max())))) / dtau
+        return substep
+
+    winds = {}
+    for emdiv in (0.0, 0.01):
+        monkeypatch.setitem(E.CASES, "gravity_wave", dataclasses.replace(
+            case, physics=dict(case.physics, emdiv=emdiv)))
+        with monkeypatch.context() as m:
+            if emdiv:
+                m.setattr(ChildTop, "acoustic_launch", recording)
+            nest, _, _ = E.build("gravity_wave")
+            run(nest, run_seconds=72.0, time_step=12)
+        winds[emdiv] = cp.asnumpy(nest.child.u)
+        assert np.isfinite(winds[emdiv]).all()
+    mudf, rate = seen["mudf"], seen["rate"]
+    frame = np.ones(mudf.shape, dtype=bool)
+    frame[1:-1, 1:-1] = False
+    assert (mudf[frame] == 0.0).all()
+    assert seen["flux"] > 0.0 and np.abs(mudf).max() > 0.0
+    np.testing.assert_allclose(mudf[~frame], rate[~frame], rtol=0, atol=2 * seen["ulp"])
+    assert (winds[0.0] != winds[0.01]).any()
+    assert np.abs(winds[0.01] - winds[0.0]).max() < 0.05
+
+
 @requires_gpu
 @pytest.mark.gpu
 def test_a_two_band_chain_stays_at_rest():

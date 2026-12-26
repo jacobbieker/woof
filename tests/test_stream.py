@@ -1387,20 +1387,14 @@ def test_cycle_selection_refuses_leapfrog_and_stale_active(tmp_path):
         stream._select_cycle(plan, backend, after_cycle=after)
 
 
-def test_a_delayed_child_stream_plan_refuses_before_it_spends(tmp_path):
-    """Every stream leg runs the PREPARED-tree runner, which restores its
-    domains from caches and cannot bring one to life mid-run.  Task #205
-    fixed the activation-epoch REFL_10CM stash on the `woof run` route;
-    this route still has no activation callback, so the plan refuses at
-    load -- before a cycle is fetched or prepared -- and says which door
-    does run it."""
-    with pytest.raises(ValueError) as caught:
-        _make_plan(
-            tmp_path, cycle_count=1, target_lead=1, delayed_child=True)
-    message = str(caught.value)
-    assert "woof stream route does not implement delayed nest " \
-           "activation" in message
-    assert "`woof run`" in message
+def test_a_delayed_child_inside_the_first_leg_loads(tmp_path):
+    """Every stream leg runs the prepared-tree runner, which activates a
+    delayed child from its dated analysis at its scheduled boundary
+    (initialize_delayed_child), so a nest that starts inside the first leg
+    loads; one that starts at or after the first leg's end keeps its own
+    refusal (below)."""
+    plan = _make_plan(tmp_path, cycle_count=1, target_lead=1, delayed_child=True)
+    assert plan is not None
 
 
 def test_child_start_at_first_leg_endpoint_keeps_its_own_refusal(tmp_path):
@@ -2273,7 +2267,9 @@ def test_watcher_records_future_hour_during_long_prior_leg(tmp_path):
         def wait_for_hour(self, cycle, lead, *, timeout_s, poll_s,
                           stop_event=None):
             if lead == 4:
-                assert self.release_four.wait(timeout=5.0)
+                # Event waits return when set; the cap only bounds a hang, so it is
+                # sized for a loaded host (Stage 1 at load 60-80 missed 5 s).
+                assert self.release_four.wait(timeout=60.0)
                 if stop_event is not None and stop_event.is_set():
                     raise RuntimeError("watcher stopped")
             result = super().wait_for_hour(
@@ -2285,7 +2281,7 @@ def test_watcher_records_future_hour_during_long_prior_leg(tmp_path):
         def run_command(self, argv, *, stage):
             if stage.startswith("f003 sealed"):
                 self.release_four.set()
-                assert self.four_observed.wait(timeout=5.0)
+                assert self.four_observed.wait(timeout=60.0)
                 self._now += timedelta(minutes=15)
             super().run_command(argv, stage=stage)
 

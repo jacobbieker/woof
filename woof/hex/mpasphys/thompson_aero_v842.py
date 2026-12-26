@@ -436,7 +436,7 @@ def load_resources(resources: Mapping[str, Any], device: Any) -> Mapping[str, An
 
 
 def cuda_source(*, device_math_source: str, max_levels: int, workspace: bool = False,
-                numerics: str | None = None) -> str:
+                numerics: str | None = None, corrections=()) -> str:
     """Compile the whole p3 MPAS column with aerosol branches enabled.
 
     MPAS module_mp_thompson.F:1400-3642,4176-4212,4391-4466,4662-4795,
@@ -450,7 +450,8 @@ def cuda_source(*, device_math_source: str, max_levels: int, workspace: bool = F
     """
     core = _shared_core()
     source = core.cuda_source(device_math_source=device_math_source, max_levels=max_levels,
-                              workspace=workspace, numerics=numerics, driver=_AERO_DRIVER)
+                              workspace=workspace, numerics=numerics, driver=_AERO_DRIVER,
+                              corrections=corrections)
     marker = "static constexpr bool is_aerosol_aware = false;"
     if source.count(marker) != 1:
         raise RuntimeError("p3 Thompson source no longer exposes the aerosol mode declaration; "
@@ -476,19 +477,20 @@ def _workspace_layout(mode):
 # 2026-10-28: 1.28 s/step against 0.25 s with the cache fixed).
 @lru_cache(maxsize=None)
 def _aero_module(device: int, device_math_source: str, max_levels: int, workspace: bool = False,
-                 numerics: str = "strict") -> Any:
+                 numerics: str = "strict", corrections=()) -> Any:
     """Compile module_mp_thompson.F:1001-1387,1400-3642 on the selected device (``numerics`` keys the cache)."""
     import cupy as cp
     core = _shared_core()
     with cp.cuda.Device(device):
         return core.compile_module(cuda_source(device_math_source=device_math_source,
-                                               max_levels=max_levels, workspace=workspace))
+                                               max_levels=max_levels, workspace=workspace,
+                                               numerics=numerics, corrections=corrections))
 
 
 def launch_driver(fields: Mapping[str, Any], surface: Mapping[str, Any],
                   tables: Mapping[str, Any], *, dt: float, device_math_source: str,
                   has_reqc: int = 1, has_reqi: int = 1, has_reqs: int = 1,
-                  workspace: bool | None = None) -> None:
+                  workspace: bool | None = None, corrections=()) -> None:
     """MPAS mp_gt_driver aerosol call, module_mp_thompson.F:1001-1387.
 
     Full driver buffers follow p3: float32 C-contiguous (level, column).
@@ -505,10 +507,12 @@ def launch_driver(fields: Mapping[str, Any], surface: Mapping[str, Any],
     if tables.get("_file_sha256") != core.TABLE_FILE_SHA256:
         raise ValueError("Rust table preparation must certify the f0 strict MPAS lookup bytes; WRF table values change collision rates")
     shape = _fields({n:fields[n] for n in (*core.FIELD_ARGUMENTS,*AEROSOL_FIELDS)})
-    if len(shape) != 2 or not 1 <= shape[0] <= core.MAX_LEVELS:
+    if len(shape) != 2 or shape[0] < 1:   # 0.7.3: no 256-level cap; capacity follows nz
         raise ValueError("Thompson aerosol driver requires (level, column) buffers within p3 capacity")
     nz,nc = shape
     surface_names = (*core.SURFACE_ARGUMENTS,"nifa2d","nwfa2d")
+    if "WB1" in corrections:
+        surface_names += ("cloudncv",)
     _fields({n:surface[n] for n in surface_names},shape=(nc,))
     for name,expected in core.TABLE_SHAPES.items():
         array = tables[name]
@@ -521,7 +525,8 @@ def launch_driver(fields: Mapping[str, Any], surface: Mapping[str, Any],
         raise ValueError("positive finite dt required by MPAS reciprocal timestep")
     field_names = (*core.FIELD_ARGUMENTS,*AEROSOL_FIELDS)
     workspace = core.workspace_enabled() if workspace is None else workspace
-    module = _aero_module(cp.cuda.Device().id,device_math_source,nz,workspace,_hex_numerics.mode())
+    corrections = tuple(corrections)
+    module = _aero_module(cp.cuda.Device().id,device_math_source,nz,workspace,_hex_numerics.mode(),corrections)
     scalars = (np.int32(nz),np.int32(nc),dt_in,np.int32(has_reqc),np.int32(has_reqi),np.int32(has_reqs))
     table_args = tuple(tables[n] for n in core.TABLE_ARGUMENTS)
     if workspace:
@@ -532,6 +537,7 @@ def launch_driver(fields: Mapping[str, Any], surface: Mapping[str, Any],
         args = (tuple(work[n] for n in field_names) + tuple(surface[n] for n in surface_names)
                 + scalars + table_args)
         core._launch_columns("mpas_thompson_step",module,args,nz,nc,True,layout=workspace_layout())
+        core.check_efr_overrun(module,corrections)
         for n in field_names:
             if work[n] is not fields[n]:
                 fields[n][...] = work[n]
@@ -551,6 +557,7 @@ def launch_driver(fields: Mapping[str, Any], surface: Mapping[str, Any],
         kernel(((last-first+31)//32,),(32,),args)
         for name in field_names:
             fields[name][:,first:last] = batch_fields[name]
+    core.check_efr_overrun(module,corrections)
 
 
 def microphysics_substeps(dt_dyn: float) -> tuple[int, Any]:
@@ -691,10 +698,21 @@ def _run_bound_slot(call: Any) -> None:
     # mp_gt_driver call (module_microphysics_driver.F:1120-1213) on the driver's fields.
     eps_pair = p.get("eps_pair")
     eps_saved = None if eps_pair is None else eps_pair[0](fields)
+    from .driver_v842 import slot_corrections
+    corrections = slot_corrections(call, core.CORRECT_MODE_SOURCE)
+    if "WB1" in corrections:
+        p["surface"]["cloudncv"].fill(0)
+    from .budget_v842 import shadow_driver
     for _ in range(p["n_microp"]):
+        compare = shadow_driver(launch_driver, fields, p, maths, corrections)
         launch_driver(fields, p["surface"], p["tables"], dt=p["dt_microp"],
                       device_math_source=maths,
+                      corrections=corrections if "WB1" in corrections else tuple(k for k in corrections if k == "OB1"),
                       **{n:p[n] for n in ("has_reqc", "has_reqi", "has_reqs")})
+        if compare is not None:
+            compare()
+    if "WB1" in corrections:
+        p["cloudnc"] += p["surface"]["cloudncv"]
     if call.flags.diagnostics:
         core.launch_radar(fields, p["diagnostics"], device_math_source=maths)
     if p.get("nest_look") is not None:
@@ -711,6 +729,7 @@ def _run_bound_slot(call: Any) -> None:
         core._module(cp.cuda.Device().id, maths, nz).get_function("mpas_thompson_relhum")(
             ((nz*columns+31)//32,), (32,), args)
     core.launch_precip("to", fields, p["surface"], p["precip"], device_math_source=maths,
+                       **({"corrections": corrections} if corrections else {}),
                        l_acrain=p["l_acrain"], bucket=call.options["config_bucket_rainnc"])
     core.launch_conversion("to", *conversion, device_math_source=maths,
                            mp_top_level=p["mp_top_level"], dt_dyn=call.dt)

@@ -34,8 +34,9 @@ REFUSED = [
      "grid index", "irr_ph=0"),
     ({"sf_surf_irr_scheme": 2, "irr_num_hours": 4, "irr_ph": 2}, "irr_ph",
      "RANDOM_NUMBER", "irr_ph=0"),
-    ({"lightning_option": 1, "do_radar_ref": 1}, "lightning_option", "discarded",
-     "lightning_option=0"),
+    # options 1-3 run on R1 since woof.hex.arwen_lightning (tests/test_hex_arwen_lightning.py); 11 is refused
+    ({"lightning_option": 11, "cu_physics": 3}, "lightning_option", "ktop_deep",
+     "lightning_option=1, 2 or 3"),
 ]
 
 
@@ -97,8 +98,17 @@ def _resolve_output(args):
 ADMITTED = [
     # 40b35ac79 (MYNN qsat_blend pole guards, then RP8, RP9 since the 1.1.7 sync) added it to the
     # default suite's corrections_applied; re-recorded from 214ec49ca59cf16d.  Nothing else moved.
-    ([], "a9ad2bdd717af479"),
-    (["--physics-suite", "rrfs_v2_dev"], "b2fa7a27c16f90d8"),
+    # Re-recorded from a9ad2bdd717af479: the 1.1.7 sync renumbered the fork's qsat_blend guard
+    # RP8 -> RP9 (upstream took RP8 for the BouLac sign, active only at config_mynn_mixlength = 1;
+    # driver_v842.py) and d79449e2f reworded the RP3 gap owner "p18-seaice" -> "hex sea-ice port
+    # (seaice slot)".  Putting both back reproduces a9ad2bdd717af479 byte for byte.
+    # Re-recorded from 48966f4a26b4c702: the default suite's corrections_applied gained WB1 (Thompson cloud
+    # sedimentation, 1.2.10 sync, #1508) and OB1 (t_Efrw/t_Efsw index clamp, #1499), both on by default in
+    # correct mode.  Removing those two lines reproduces the old digest.
+    ([], "7ebcd5b31998d4e5"),
+    # Re-recorded from b2fa7a27c16f90d8: the GSL drag reads each cell's spacing by default, so "scale
+    # awareness from one nominal dx per mesh" left the suite's differences.  Putting it back reproduces the old one.
+    (["--physics-suite", "rrfs_v2_dev"], "5c5dd9a71d0018df"),
     (["--physics", "ifire=0"], "761f1b8678879127"),
     (["--physics", "slope_rad=0", "--physics", "topo_shading=0"], "03e7ae03a4e6387d"),
     (["--physics", "lightning_option=0"], "816e254d88bc4052"),

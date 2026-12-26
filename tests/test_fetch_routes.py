@@ -72,10 +72,12 @@ def test_every_runnable_source_either_routes_or_refuses_by_name():
 def test_a_registered_source_with_no_route_refuses_naming_the_registry():
     """A non-runnable row is refused for the reason it is not runnable."""
 
+    # `nam` was this example until 3.0.10 gave it a route; `hiresw` has
+    # none (it needs a member chosen first).
     with pytest.raises(ValueError) as error:
-        fetch_routes.route_for("nam")
+        fetch_routes.route_for("hiresw")
     message = str(error.value)
-    assert "nam" in message
+    assert "hiresw" in message
     # Names WHY, not merely that it is unknown.
     assert "runnable" in message
     assert "woof sources" in message
@@ -202,7 +204,7 @@ def test_rap_extends_to_f51_on_the_off_synoptic_cycles(cycle_hour, last_lead):
 
 @pytest.mark.parametrize("cycle_hour,count,last_lead", [
     (0, 93, 120),    # hourly to 78, then three-hourly to 120
-    (3, 34, 48),     # hourly to 30, then six-hourly to 48
+    (3, 52, 51),     # v1 tree (content.log, 2026-11-25): hourly to 51
 ])
 def test_icon_eu_ladders_match_the_measured_dwd_listing(
         cycle_hour, count, last_lead):
@@ -462,6 +464,9 @@ def test_only_producers_with_step0_statics_declare_them():
     AIFS and GDPS publish theirs at the analysis step only; so do RDPS,
     and HRDPS for its land mask and ice analysis (its terrain rides every
     lead), and the Met Office its orography (PT0000H00M alone, 2026-10-11).
+    NARR keeps terrain and its land mask in one fixed-field file,
+    fetched once with the window's first time.  HRRR Alaska borrows
+    the same cycle's wrfsfc vegetation at the analysis step, as CONUS does.
     """
 
     step0_supplement = sorted(
@@ -473,30 +478,68 @@ def test_only_producers_with_step0_statics_declare_them():
         if any(row.leads == "step0"
                for row in fetch_routes.route_for(source).files))
     assert step0_supplement == ["aifs"]
-    assert step0_rows == ["gem-gdps", "gem-hrdps", "gem-rdps", "hrrr-native", "hrrr-prs",
-                          "met-office-global"]
+    assert step0_rows == ["gem-gdps", "gem-hrdps", "gem-rdps", "hrrr-ak", "hrrr-native",
+                          "hrrr-prs", "met-office-global", "narr"]
 
 
-def test_icon_eu_expands_125_field_objects_a_lead_plus_two_invariants():
+def test_icon_eu_expands_125_field_objects_a_lead_plus_four_invariants():
     plan = fetch_routes.resolve_request(
         "icon-eu", cycle=datetime(2026, 8, 17, 0), hours=6)
-    # The exact census the 6 h battery downloaded by hand: 125 x 7 + 2.
-    assert len(plan.objects) == 877
-    urls = {obj.url for obj in plan.objects}
-    base = "https://opendata.dwd.de/weather/nwp/icon-eu/grib/00"
-    assert (f"{base}/t/icon-eu_europe_regular-lat-lon_pressure-level_"
-            "2026081700_000_850_T.grib2.bz2") in urls
-    assert (f"{base}/t_2m/icon-eu_europe_regular-lat-lon_single-level_"
-            "2026081700_003_T_2M.grib2.bz2") in urls
-    assert (f"{base}/w_so/icon-eu_europe_regular-lat-lon_soil-level_"
-            "2026081700_006_243_W_SO.grib2.bz2") in urls
-    assert (f"{base}/hsurf/icon-eu_europe_regular-lat-lon_time-invariant_"
-            "2026081700_HSURF.grib2.bz2") in urls
+    # 125 field objects at each of 7 leads, FR_LAND and HSURF, and the
+    # native grid's CLAT and CLON: 125 x 7 + 4.
+    assert len(plan.objects) == 879
+    by_url = {obj.url: obj.relpath for obj in plan.objects}
+    base = "https://opendata.dwd.de/weather/nwp/v1/m/icon-eu/p"
+    run = "r/2026-08-17T00:00/s"
+    # DWD's v1 keys, every one written under its retired object name less
+    # .bz2: pressure in Pa remotely and hPa locally, soil as a layer top in
+    # metres remotely and the old integer locally.
+    assert by_url[f"{base}/T/lvt1/100/lv1/85000/{run}/PT000H00M.grib2"] == (
+        "icon-eu_europe_icosahedral_pressure-level_2026081700_000_850_T.grib2")
+    assert by_url[f"{base}/T_2M/{run}/PT003H00M.grib2"] == (
+        "icon-eu_europe_icosahedral_single-level_2026081700_003_T_2M.grib2")
+    assert by_url[f"{base}/W_SO/lvt1/106/lv1/2.43/{run}/PT006H00M.grib2"] == (
+        "icon-eu_europe_icosahedral_soil-level_2026081700_006_243_W_SO.grib2")
+    assert by_url[f"{base}/T_SO/lvt1/106/lv1/0.005/{run}/PT006H00M.grib2"] == (
+        "icon-eu_europe_icosahedral_soil-level_2026081700_006_5_T_SO.grib2")
+    for field in ("HSURF", "FR_LAND", "CLAT", "CLON"):
+        assert by_url[f"{base}/{field}/{run}/PT000H00M.grib2"] == (
+            f"icon-eu_europe_icosahedral_time-invariant_2026081700_{field}.grib2")
+    assert len(set(by_url.values())) == len(by_url)
     # HSURF is the terrain supplement; FR_LAND rides in with the state.
     assert [path.name for path in plan.supplement_files] == [
-        "icon-eu_europe_regular-lat-lon_time-invariant_2026081700_"
-        "HSURF.grib2.bz2"]
+        "icon-eu_europe_icosahedral_time-invariant_2026081700_HSURF.grib2"]
     assert plan.supplement_role == "icon_eu_invariant_surface"
+
+
+def test_a_local_template_naming_two_objects_alike_is_refused(monkeypatch):
+    """Every v1 key ends in PT{FFF}H00M.grib2, so a local template that
+    dropped the field would write a lead's objects over one another."""
+
+    from dataclasses import replace
+    route = fetch_routes.route_for("icon-eu")
+    row = replace(route.files[0], local="icon-eu_{YYYYMMDDHH}_{FFF}.grib2")
+    from types import MappingProxyType
+    monkeypatch.setattr(fetch_routes, "_ROUTES", MappingProxyType(
+        {**fetch_routes._ROUTES,
+         "icon-eu": replace(route, files=(row,) + route.files[1:])}))
+    with pytest.raises(ValueError, match="both render the local name"):
+        fetch_routes.resolve_request("icon-eu", cycle=datetime(2026, 8, 17, 0), hours=1)
+
+
+@pytest.mark.parametrize("group,why", [
+    ({"names": ["T"], "levels": [850, 500], "remote_level_type": 100,
+      "remote_levels": ["85000"]}, "one spelling per level"),
+    ({"names": ["T"], "levels": [850], "remote_levels": ["85000"]},
+     "one spelling per level"),
+    ({"names": ["T"], "levels": [850], "remote_level_type": 100,
+      "remote_levels": ["85000/../x"]}, "plain decimal number"),
+    ({"names": ["T"], "levels": None, "remote_level_type": 100}, "no levels"),
+    ({"names": ["T"], "levels": [1], "remote_level_type": 300}, "0..255"),
+])
+def test_a_remote_level_spelling_the_planner_cannot_render_is_refused_at_load(group, why):
+    with pytest.raises(ValueError, match=why):
+        fetch_routes._check_remote_levels("icon-eu", "field", group)
 
 
 def test_icon_d2_expands_model_levels_and_all_height_interfaces():
@@ -506,26 +549,31 @@ def test_icon_d2_expands_model_levels_and_all_height_interfaces():
     # per lead, then 66 height interfaces and five other invariants.
     assert plan.leads == (0, 1, 2, 3)
     assert len(plan.objects) == 675 * 4 + 71
-    urls = {obj.url for obj in plan.objects}
-    base = "https://opendata.dwd.de/weather/nwp/icon-d2/grib/12"
-    # The names DWD publishes, lower-case, with "2d" for single-level
-    # objects and "000_0" for the time-invariant ones.
-    assert (f"{base}/t/icon-d2_germany_icosahedral_model-level_"
-            "2026092712_000_1_t.grib2.bz2") in urls
-    assert (f"{base}/t_2m/icon-d2_germany_icosahedral_single-level_"
-            "2026092712_003_2d_t_2m.grib2.bz2") in urls
-    assert (f"{base}/t_so/icon-d2_germany_icosahedral_soil-level_"
-            "2026092712_002_5_t_so.grib2.bz2") in urls
-    assert (f"{base}/w_so/icon-d2_germany_icosahedral_soil-level_"
-            "2026092712_001_729_w_so.grib2.bz2") in urls
+    by_url = {obj.url: obj.relpath for obj in plan.objects}
+    urls = set(by_url)
+    base = "https://opendata.dwd.de/weather/nwp/v1/m/icon-d2/p"
+    run = "r/2026-09-27T12:00/s"
+    # DWD's v1 keys (upper-case parameters, model levels as lvt1/150),
+    # written under the retired tree's lower-case names less .bz2, with
+    # "2d" for single-level objects and "000_0" for the time-invariant ones.
+    assert by_url[f"{base}/T/lvt1/150/lv1/1/{run}/PT000H00M.grib2"] == (
+        "icon-d2_germany_icosahedral_model-level_2026092712_000_1_t.grib2")
+    assert by_url[f"{base}/T_2M/{run}/PT003H00M.grib2"] == (
+        "icon-d2_germany_icosahedral_single-level_2026092712_003_2d_t_2m.grib2")
+    assert by_url[f"{base}/T_SO/lvt1/106/lv1/0.005/{run}/PT002H00M.grib2"] == (
+        "icon-d2_germany_icosahedral_soil-level_2026092712_002_5_t_so.grib2")
+    assert by_url[f"{base}/W_SO/lvt1/106/lv1/7.29/{run}/PT001H00M.grib2"] == (
+        "icon-d2_germany_icosahedral_soil-level_2026092712_001_729_w_so.grib2")
+    assert by_url[f"{base}/HHL/lvt1/150/lv1/66/{run}/PT000H00M.grib2"] == (
+        "icon-d2_germany_icosahedral_time-invariant_2026092712_000_66_hhl.grib2")
     for field in ("hsurf", "fr_land", "fr_ice", "clat", "clon"):
-        assert (f"{base}/{field}/icon-d2_germany_icosahedral_time-invariant_"
-                f"2026092712_000_0_{field}.grib2.bz2") in urls
+        assert by_url[f"{base}/{field.upper()}/{run}/PT000H00M.grib2"] == (
+            f"icon-d2_germany_icosahedral_time-invariant_2026092712_000_0_{field}.grib2")
     assert not any("regular-lat-lon" in url for url in urls)
-    assert not any("_150_" in url or "_100_" in url for url in urls)
+    assert not any("lvt1/100" in url for url in urls)
     assert [path.name for path in plan.supplement_files] == [
         "icon-d2_germany_icosahedral_time-invariant_2026092712_000_0_"
-        "hsurf.grib2.bz2"]
+        "hsurf.grib2"]
     assert plan.supplement_role == "icon_d2_invariant_surface"
 
 
@@ -952,11 +1000,17 @@ def test_every_route_prints_the_whole_prep_line_it_published(source,
     route = fetch_routes.route_for(source)
     cycle = datetime(2026, 8, 17, route.cycle_hours[0])
     if route.publication_eras and not any(
-            era.valid_from <= cycle and
+            era.valid_from <= cycle and not era.prep_refusal and
             (era.valid_until is None or cycle < era.valid_until)
             for era in route.publication_eras):
         cycle = fetch_routes.first_preparable_cycle(route)
         assert cycle is not None
+    if not fetch_routes.endpoint_ladder(route, cycle):
+        # A closed archive of dated windows (rrfs-public): its first one.
+        from woof import fetch_endpoints
+        cycle = min(datetime.strptime(rung.cycle_window[0], "%Y-%m-%dT%H")
+                    for rung in fetch_endpoints.ladder(source)
+                    if rung.cycle_window is not None)
     plan = fetch_routes.resolve_request(
         source, cycle=cycle, start_hour=route.first_lead,
         source_parameters=("STORM=01l" if "STORM" in (route.parameters or {}) else None),
@@ -1241,34 +1295,22 @@ def _v1_plan(cycle=_V1_RUN, now=_V1_NOW, **options):
         "icon-global", cycle=cycle, hours=3, now=now, **options)
 
 
-def test_v1_run_and_step_tokens_and_verbatim_string_levels():
+def test_v1_keys_spell_the_run_colon_and_the_remote_levels():
     plan = _v1_plan(cycle=datetime(2026, 10, 11, 18),
                     now=datetime(2026, 10, 11, 22))
     keys = {obj.key for obj in plan.objects}
     # The colon is literal in the key; the step is PT{HHH}H00M.
     assert "p/T/lvt1/100/lv1/3000/r/2026-10-11T18:00/s/PT003H00M.grib2" in keys
-    # A string level is the publisher's spelling, kept exactly: metres
-    # with the trailing zero DWD writes, never an integer format of them.
+    # The remote levels are the publisher's spelling, kept exactly: metres
+    # with the trailing zero DWD writes, never a format of the local key.
     assert "p/T_SO/lvt1/106/lv1/0.0/r/2026-10-11T18:00/s/PT000H00M.grib2" in keys
     assert "p/W_SO/lvt1/106/lv1/0.01/r/2026-10-11T18:00/s/PT000H00M.grib2" in keys
     assert "p/T_SO/lvt1/106/lv1/14.58/r/2026-10-11T18:00/s/PT003H00M.grib2" in keys
-    assert {"RUN_ISO", "STEP_ISO"} <= fetch_routes.PATH_TOKENS
     # 116 objects a lead (90 pressure, 9 single, 17 soil) and four invariants.
     assert len(plan.objects) == 2 * 116 + 4
+    # The local `local` names are flat and colon-free, one per object.
     assert len({obj.relpath for obj in plan.objects}) == len(plan.objects)
-
-
-def test_a_mirror_layout_must_name_the_prefix_every_key_starts_with(monkeypatch):
-    document = json.loads(fetch_routes._table_path().read_text())
-    row = document["routes"]["icon-global"]
-    row["mirror_prefix"] = "q/"
-    monkeypatch.setattr(fetch_routes, "_load_table", lambda: document)
-    with pytest.raises(ValueError, match="is mirrored below 'q/'"):
-        fetch_routes._build_routes()
-    row["mirror_prefix"] = "p/"
-    row["layout"] = "nested"
-    with pytest.raises(ValueError, match="declares layout 'nested'"):
-        fetch_routes._build_routes()
+    assert not any(":" in obj.relpath or "/" in obj.relpath for obj in plan.objects)
 
 
 def _held(plan, *, drop=()):
@@ -1296,10 +1338,10 @@ def test_a_whole_mirror_run_is_listed_then_fetched_with_its_receipts(tmp_path):
         "objects": len(plan.objects), "complete": True}
     assert payload["attribution"] == "Source: Deutscher Wetterdienst (DWD), CC BY 4.0"
     assert any("holds run 2026-10-08T00:00 whole" in line for line in lines)
-    # The run directory is written without the key's colon, which Windows
-    # file systems refuse; nothing fetched carries one.
-    assert (tmp_path / "T/lvt1/100/lv1/85000/r/2026-10-08T0000/s/"
-            "PT003H00M.grib2").is_file()
+    # Each object lands under the route's `local` name, flat and without
+    # the key's colon (which Windows file systems refuse).
+    assert (tmp_path / "icon_global_icosahedral_pressure-level_2026100800_003_"
+            "850_T.grib2").is_file()
     assert not any(":" in path.name for path in tmp_path.rglob("*"))
 
 
@@ -1439,3 +1481,18 @@ def test_parameterized_source_identity_and_transport(source):
     assert parent.objects[0].url != nest.objects[0].url
     assert dict(parent.source_parameters) == {"STORM": "01l", "DOMAIN": "parent"}
     assert dict(nest.source_parameters)["DOMAIN"] == "storm"
+
+
+def test_a_cycle_no_host_holds_is_refused_by_name():
+    """rrfs-public's hosts each hold one retrospective season.  A cycle
+    between them used to stop on an IndexError (no host on the ladder); it
+    is refused naming the seasons, and a cycle inside one resolves."""
+
+    with pytest.raises(ValueError, match="no host of this source holds that cycle") as error:
+        fetch_routes.resolve_request("rrfs-public", cycle=datetime(2023, 10, 1, 0), hours=3)
+    message = str(error.value)
+    for window in ("2023-07-01T00Z to 2023-08-01T00Z", "2024-01-08T00Z to 2024-02-09T00Z",
+                   "2024-05-02T00Z to 2024-06-01T00Z"):
+        assert window in message, message
+    plan = fetch_routes.resolve_request("rrfs-public", cycle=datetime(2024, 5, 6, 18), hours=3)
+    assert any("retro_output_final/spring" in str(item) for item in plan.objects), plan.objects

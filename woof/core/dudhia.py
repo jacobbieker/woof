@@ -6,8 +6,14 @@ It operates on either NumPy or CuPy arrays.  Columns are laid out
 top-to-bottom, while woof's state remains bottom-to-top; the adapter owns
 that single packing boundary and leaves every layer calculation on device.
 
-The supported WRF path is the meteorological (non-WRF-Chem), no-eclipse,
-no-slope-radiation path used by the historical-downscaling configuration.
+The production adapter runs the meteorological (non-WRF-Chem)
+path used by the historical-downscaling configuration.  An eclipse dims the
+top-of-atmosphere flux inside the kernel, as WRF does: the adapter reads the
+obscuration :class:`woof.eclipse_windows.EclipseRadiation` publishes as
+``ecobsc`` and passes it as ``obscur`` (zero obscuration is word-identical).
+The column routines also take SWRAD's WRF-Chem aerosol (``pm2_5_dry``,
+``pm2_5_water``) and eclipse obscuration (``obscur``) inputs.  SWRAD passes
+no slope arguments to SWPARA (slope radiation is the surface driver's).
 The clear-air scattering control retains WRF's ``swrad_scat=1`` default.
 """
 
@@ -23,6 +29,7 @@ from woof.core.mynn_radiation import (
     merge_mynn_bl_clouds,
     mynn_bl_cloud_active,
     wrf_itimestep,
+    phase_elapsed,
 )
 
 
@@ -117,8 +124,35 @@ def _wrf_cssca(swrad_scat: float):
     return np.float32(np.float32(swrad_scat) * np.float32(1.0e-5))
 
 
+def _terms_args(heating, aerosol, obscur):
+    """Kernel arguments for SWRAD's optional aerosol and obscuration inputs;
+    an absent input is a flag of 0 and an unread placeholder buffer."""
+    import cupy as cp
+    if aerosol is None:
+        dry = water = heating
+    else:
+        dry, water = (cp.ascontiguousarray(value, dtype=cp.float32) for value in aerosol)
+    obs = heating if obscur is None else cp.ascontiguousarray(obscur, dtype=cp.float32).reshape(-1)
+    return (dry, water, obs), (np.int32(aerosol is not None), np.int32(obscur is not None))
+
+
+def _check_terms(xp, aerosol, obscur, layer_shape, ncol):
+    if aerosol is not None:
+        dry, water = aerosol
+        if dry is None or water is None:
+            raise ValueError("pm2_5_dry and pm2_5_water are supplied together (SWRAD reads both or neither)")
+        if xp.asarray(dry).shape != layer_shape or xp.asarray(water).shape != layer_shape:
+            raise ValueError("Dudhia pm2_5 inputs must match the layer shape")
+    if obscur is not None and xp.asarray(obscur).reshape(-1).shape != (ncol,):
+        raise ValueError("Dudhia obscur must have one value per column")
+
+
+def _aerosol(pm2_5_dry, pm2_5_water):
+    return None if pm2_5_dry is None and pm2_5_water is None else (pm2_5_dry, pm2_5_water)
+
+
 def _device_columns(arrays, mu, surface_albedo, exner, *, solcon, cssca,
-                    icloud):
+                    icloud, aerosol=None, obscur=None):
     """Launch the dudhia_sw_column kernel on top-down (ncol, nlay) columns."""
     import cupy as cp
     from woof.core.kernels import load_module
@@ -135,20 +169,83 @@ def _device_columns(arrays, mu, surface_albedo, exner, *, solcon, cssca,
             else heating)
     if ncol == 0:
         return heating, swdown, gsw
+    terms, flags = _terms_args(heating, aerosol, obscur)
     kernel = load_module("dudhia_sw").get_function("dudhia_sw_column")
     block = 128
     kernel(((ncol + block - 1) // block,), (block,),
-           (*f32, pi3d, mu, surface_albedo, heating, gsw, swdown,
+           (*f32, pi3d, mu, surface_albedo, heating, gsw, swdown, *terms,
             np.float32(solcon), cssca, np.int32(icloud),
-            np.int32(1 if use_exner else 0), np.int32(ncol), np.int32(nlay),
+            np.int32(1 if use_exner else 0), *flags, np.int32(ncol), np.int32(nlay),
             np.int64(nlay), np.int64(1), np.int64(0)))
+    return heating, swdown, gsw
+
+
+def in_place_applies(cfg, atmosphere, *, icloud: int) -> bool:
+    """True when a Dudhia call merges no cloud into its radiation copies: no cumulus scheme
+    (whose column feedback or KF-CuP cloud would merge), no shallow-cumulus cloud
+    (``shcu_physics = 5``), no cumulus feedback, and no MYNN boundary-layer cloud."""
+    return (int(getattr(cfg, "cu_physics", 0)) == 0
+            and int(getattr(cfg, "shcu_physics", 0)) != 5
+            and atmosphere.get("cumulus_feedback") is None
+            and not (icloud not in (2, 3) and mynn_bl_cloud_active(
+                getattr(cfg, "bl_pbl_physics", 0), getattr(cfg, "icloud_bl", 0))))
+
+
+def dudhia_shortwave_levels(
+        temperature, pressure, qv, qc, qr, qi, qs, qg, dz, cosine_zenith, albedo, *,
+        solcon: float, exner, icloud: int = 1, swrad_scat: float = 1.0,
+        pm2_5_dry=None, pm2_5_water=None, obscur=None):
+    """:func:`dudhia_shortwave_columns` on ``(nz, ny, nx)`` bottom-up device fields, in place.
+
+    ``dudhia_sw_column`` addresses layer ``l`` (top down) of column ``c`` at ``base + c *
+    col_stride + l * lay_stride``.  With ``col_stride = 1``, ``lay_stride = -ny * nx`` and
+    ``base = (nz - 1) * ny * nx`` that is level ``nz - 1 - l`` of the bottom-up field: the
+    element the transposed top-down copy holds there.  The kernel reads the same words and
+    writes the same heating, SWDOWN and GSW, without the copies, the heating already in the
+    ``(nz, ny, nx)`` layout.  ``pm2_5_dry``/``pm2_5_water`` are ``(nz, ny, nx)`` and ``obscur``
+    ``(ny, nx)``, as :func:`dudhia_shortwave_columns` takes them.  Returns ``(theta_heating,
+    swdown, gsw)``, the last two ``(ny, nx)``.
+    """
+    import cupy as cp
+    from woof.core.kernels import load_module
+
+    if not np.isfinite(solcon) or solcon <= 0.0 or not np.isfinite(swrad_scat) or swrad_scat < 0.0:
+        raise ValueError("solcon must be positive and swrad_scat non-negative")
+    if icloud not in (0, 1, 2, 3):
+        raise ValueError("icloud must be 0, 1, 2 or 3")
+    nz, ny, nx = temperature.shape
+    layers = [cp.ascontiguousarray(value, dtype=cp.float32) for value in (
+        temperature, pressure, qv, qc, qr, qi, qs, qg, dz)]
+    if any(value.shape != (nz, ny, nx) for value in layers):
+        raise ValueError("Dudhia level inputs must share shape (nz,ny,nx)")
+    ncol = ny * nx
+    pi3d = cp.ascontiguousarray(exner, dtype=cp.float32)
+    mu = cp.ascontiguousarray(cp.asarray(cosine_zenith, dtype=cp.float32).reshape(-1))
+    surface_albedo = cp.ascontiguousarray(cp.asarray(albedo).reshape(-1), dtype=cp.float32)
+    if pi3d.shape != (nz, ny, nx) or mu.shape != (ncol,) or surface_albedo.shape != (ncol,):
+        raise ValueError("Dudhia exner, cosine and albedo must match the level fields")
+    aerosol = _aerosol(pm2_5_dry, pm2_5_water)
+    _check_terms(cp, aerosol, obscur, (nz, ny, nx), ncol)
+    heating = cp.empty((nz, ny, nx), dtype=cp.float32)
+    gsw = cp.empty((ny, nx), dtype=cp.float32)
+    swdown = cp.empty((ny, nx), dtype=cp.float32)
+    if ncol:
+        terms, flags = _terms_args(heating, aerosol, obscur)
+        kernel = load_module("dudhia_sw").get_function("dudhia_sw_column")
+        block = 128
+        kernel(((ncol + block - 1) // block,), (block,),
+               (*layers, pi3d, mu, surface_albedo, heating, gsw, swdown, *terms,
+                np.float32(solcon), _wrf_cssca(swrad_scat), np.int32(icloud),
+                np.int32(1), *flags, np.int32(ncol), np.int32(nz),
+                np.int64(1), np.int64(-ncol), np.int64((nz - 1) * ncol)))
     return heating, swdown, gsw
 
 
 def dudhia_shortwave_columns(
         temperature, pressure, qv, qc, qr, qi, qs, qg, dz,
         cosine_zenith, albedo, *, solcon: float,
-        exner=None, icloud: int = 1, swrad_scat: float = 1.0):
+        exner=None, icloud: int = 1, swrad_scat: float = 1.0,
+        pm2_5_dry=None, pm2_5_water=None, obscur=None):
     """Evaluate Dudhia SW for top-to-bottom atmospheric columns.
 
     Parameters with a vertical coordinate have shape ``(ncol,nlay)``;
@@ -158,6 +255,12 @@ def dudhia_shortwave_columns(
     ``GSW/(1-ALBEDO)`` and ``gsw`` the net (surface-absorbed) flux.
     Supplying ``exner`` applies SWRAD's temperature-to-potential-temperature
     conversion; omitting it returns temperature heating.
+
+    ``pm2_5_dry`` and ``pm2_5_water`` (``(ncol,nlay)``, ug m-3, supplied
+    together) are SWRAD's WRF-Chem aerosol, which adds to the clear-air
+    scattering; ``obscur`` (``(ncol,)``) is the eclipse obscuration, which
+    dims the top-of-atmosphere flux to ``SOLCON*(1-obscur)``.  Omitted, they
+    are WRF's no-chemistry, no-eclipse path.
 
     CUDA inputs run the ``dudhia_sw`` kernel in float32 (WRF's REAL; the
     cosine of the zenith angle is rounded to float32 first, as WRF's COSZEN
@@ -181,6 +284,8 @@ def dudhia_shortwave_columns(
         raise ValueError("Dudhia surface inputs must have shape (ncol,)")
     if exner is not None and xp.asarray(exner).shape != shape:
         raise ValueError("Dudhia exner must match the layer shape")
+    aerosol = _aerosol(pm2_5_dry, pm2_5_water)
+    _check_terms(xp, aerosol, obscur, shape, ncol)
     if icloud not in (0, 1, 2, 3):
         raise ValueError("icloud must be 0, 1, 2 or 3")
     if (not np.isfinite(solcon) or solcon <= 0.0
@@ -194,7 +299,8 @@ def dudhia_shortwave_columns(
         return _device_columns(
             arrays, mu, surface_albedo,
             None if exner is None else xp.asarray(exner),
-            solcon=solcon, cssca=_wrf_cssca(swrad_scat), icloud=icloud)
+            solcon=solcon, cssca=_wrf_cssca(swrad_scat), icloud=icloud,
+            aerosol=aerosol, obscur=obscur)
 
     def real(value):
         return dtype.type(value)
@@ -214,9 +320,14 @@ def dudhia_shortwave_columns(
     else:
         cloud_path = xp.zeros_like(t)
 
-    daylight = mu > real(1.0e-9)
+    soltop = xp.full((ncol,), real(solcon), dtype=dtype)
+    if obscur is not None:
+        soltop = soltop * (real(1.0) - xp.asarray(obscur).reshape(-1).astype(dtype))
+    daylight = (mu > real(1.0e-9)) & (soltop > real(1.0e-9))
     mu_safe = xp.where(daylight, mu, real(1.0))
-    soltop = real(solcon)
+    if aerosol is not None:
+        aer_dry, aer_water = (xp.asarray(value).astype(dtype) for value in aerosol)
+        beta = real(0.4) * (real(1.0) - mu_safe) + real(0.1)
     sdown = xp.where(daylight, soltop * mu_safe, real(0.0))
     top_flux = sdown.copy()
     heating = xp.zeros_like(t)
@@ -246,7 +357,12 @@ def dudhia_shortwave_columns(
         totabs = (real(2.9) * ugcm
                   / ((real(1.0) + real(141.5) * ugcm) ** real(0.635)
                      + real(5.925) * ugcm))
-        xsca = cssca * air_path[:, k] / mu_safe
+        if aerosol is None:
+            xsca = cssca * air_path[:, k] / mu_safe
+        else:
+            xsca = (cssca * air_path[:, k]
+                    + beta * aer_dry[:, k] * real(5.0e-6) * dz_a[:, k]
+                    + beta * aer_water[:, k] * real(5.0e-6) * dz_a[:, k]) / mu_safe
         safe_sdown = xp.where(daylight, sdown, real(1.0))
         xabs = (totabs - oldabs) * (top_flux - dscld - dsca) / safe_sdown
         xabs = xp.maximum(xabs, real(0.0))
@@ -324,6 +440,7 @@ class DudhiaShortwaveRadiation:
     #: ``supplies_surface_direct`` and a Dudhia run publishes no SWDDNI or
     #: SWDDIF rather than a statistical split presented as model output.
     publishes_coszen = True
+    native_eclipse = True  # SOLTOP = SOLCON*(1-obscur) inside the kernel.
 
     start_time: datetime
     latitude_deg: object
@@ -360,6 +477,56 @@ class DudhiaShortwaveRadiation:
         value = getattr(state, name, None)
         return fallback if value is None else value
 
+    @staticmethod
+    def _obscuration(fields):
+        """The eclipse obscuration the driver publishes, or None outside an eclipse run."""
+        return fields["ecobsc"] if "ecobsc" in fields else None
+
+    def _solar_geometry(self, state, cfg):
+        from woof.core.physics import _physics_period_seconds
+        from woof.core.solar import solar_period_seconds
+        from woof.wrf_exact import ENABLED as strict
+
+        minutes = cfg.radt if cfg.radt > 0.0 else cfg.radt_minutes
+        generation = getattr(cfg, "solar_generation", "wrf_480")
+        elapsed = float(state.elapsed_seconds)
+        if (strict and generation == "wrf_461"
+                and hasattr(self.latitude_deg, "__cuda_array_interface__")):
+            # WRF adds RADT/2 to XTIME in REAL(4). Use the unrounded
+            # namelist interval and the same radconst as the LW driver.
+            from woof.core.solar import solar_geometry_device
+            from woof.core.wrf_radiation_clock import radiation_call_scalars
+            clock = radiation_call_scalars(self.start_time, elapsed, minutes)
+            ds, mu, _ = solar_geometry_device(
+                *clock, self.latitude_deg, self.longitude_deg, generation=generation)
+            return mu, float(ds[1].get())
+
+        interval = solar_period_seconds(cfg, _physics_period_seconds(minutes, cfg))
+        return wrf_solar_geometry(
+            self.start_time + timedelta(seconds=elapsed),
+            self.latitude_deg, self.longitude_deg,
+            hour_offset_seconds=0.5 * interval, generation=generation,
+            start_time=self.start_time, elapsed_seconds=state.elapsed_seconds)
+
+    def _shortwave_in_place(self, state, cfg, fields, atmosphere, temperature,
+                            qc, qr, qi, qs, qg):
+        """The call with no cloud merge: :func:`dudhia_shortwave_levels` on the fields."""
+        import cupy as cp
+        from woof.core.physics import RadiationResult
+
+        nz, ny, nx = temperature.shape
+        mu, solcon = self._solar_geometry(state, cfg)
+        heating, swdown, gsw = dudhia_shortwave_levels(
+            temperature, atmosphere["pressure"], atmosphere["qv"], qc, qr, qi, qs, qg,
+            atmosphere["dz"], mu, fields["albedo"], solcon=solcon,
+            exner=atmosphere["exner"], icloud=self.icloud, swrad_scat=self.swrad_scat,
+            obscur=self._obscuration(fields))
+        mu32 = cp.ascontiguousarray(cp.asarray(mu, dtype=cp.float32).reshape(ny, nx))
+        self.update_count += 1
+        return RadiationResult(
+            rthratenlw=cp.zeros_like(heating), rthratensw=heating,
+            swdown=swdown, glw=fields["glw"], gsw=gsw, coszen=mu32)
+
     def __call__(self, *, atmosphere, fields, state, cfg):
         import cupy as cp
 
@@ -395,6 +562,14 @@ class DudhiaShortwaveRadiation:
             liquid, _ = merge_kfcup_clouds(liquid, fraction, flags,
                 fields, cfg, level_major=True)
             qc = liquid.reshape(nz, ny, nx)
+        if (in_place_applies(cfg, atmosphere, icloud=self.icloud)
+                and hasattr(temperature, "__cuda_array_interface__")):
+            # No cloud merge applies and the fields are on the card: the column kernel reads
+            # them where they are, through its strides, instead of transposed top-down copies.
+            # The same kernel on the same words: the same heating, SWDOWN and GSW.  (Host
+            # arrays keep the column route and its NumPy mirror.)
+            return self._shortwave_in_place(
+                state, cfg, fields, atmosphere, temperature, qc, qr, qi, qs, qg)
         qc_cols = self._top_down(qc)
         qi_cols = self._top_down(qi)
         active_bl = self.icloud not in (2, 3) and mynn_bl_cloud_active(
@@ -408,7 +583,7 @@ class DudhiaShortwaveRadiation:
             cldfra_bl=cldfra_bl,
             bl_pbl_physics=getattr(cfg, "bl_pbl_physics", 0),
             icloud_bl=(getattr(cfg, "icloud_bl", 0) if self.icloud not in (2, 3) else 0),
-            itimestep=(wrf_itimestep(state.elapsed_seconds, cfg.dt)
+            itimestep=(wrf_itimestep(phase_elapsed(state), cfg.dt)
                        if active_bl else 1),
             bl_mynn_version=getattr(cfg, "bl_mynn_version", "wrf_461"),
             temperature=self._top_down(temperature) if active_bl else None,
@@ -427,27 +602,29 @@ class DudhiaShortwaveRadiation:
             qc_cols,qi_cols,qs_cols,_,_=merge_cumulus_feedback(qc_cols,qi_cols,qs_cols,cp.zeros_like(qc_cols),packed,aerosol=cfg.aercu_opt>0,
                 radii={target:self._top_down(getattr(state,source)) for target,source in (("effc","efcg"),("effi","efig"),("effs","efsg"))} if cfg.aercu_opt>0 else None)
 
-        from woof.core.physics import (
-            RadiationResult, _physics_period_seconds)
-        valid_time = (self.start_time
-                      + timedelta(seconds=float(state.elapsed_seconds)))
-        radt_minutes = cfg.radt if cfg.radt > 0.0 else cfg.radt_minutes
-        interval = _physics_period_seconds(radt_minutes, cfg)
-        from woof.core.solar import solar_period_seconds
-        interval = solar_period_seconds(cfg, interval)
-        mu, solcon = wrf_solar_geometry(
-            valid_time, self.latitude_deg, self.longitude_deg,
-            hour_offset_seconds=0.5 * interval, generation=getattr(cfg, "solar_generation", "wrf_480"),
-            start_time=self.start_time, elapsed_seconds=state.elapsed_seconds)
+        from woof.core.physics import RadiationResult
+        mu, solcon = self._solar_geometry(state, cfg)
+        qr_cols = self._top_down(qr)
+        from woof.core.rrtmg_legacy import (legacy_cloud_fraction_flags,
+                                            legacy_cold_rephase,
+                                            rephase_cold_condensate)
+        mp_physics = int(getattr(cfg, "mp_physics", 0))
+        if legacy_cold_rephase(mp_physics):
+            # SWRAD's F_QI-absent branch (module_ra_sw.F:181-202): below
+            # 273.15 K cloud is ice (XLWP weight 0.1) and rain is snow.
+            qc_cols, qr_cols, qi_cols, qs_cols = rephase_cold_condensate(
+                self._top_down(temperature), qc_cols, qr_cols, qi_cols,
+                qs_cols, f_qs=legacy_cloud_fraction_flags(mp_physics)[1])
         heating_top, swdown, gsw = dudhia_shortwave_columns(
             self._top_down(temperature),
             self._top_down(atmosphere["pressure"]),
             self._top_down(atmosphere["qv"]), qc_cols,
-            self._top_down(qr), qi_cols, qs_cols,
+            qr_cols, qi_cols, qs_cols,
             self._top_down(qg), self._top_down(atmosphere["dz"]),
             mu.reshape(-1), cp.asarray(fields["albedo"]).reshape(-1),
             solcon=solcon, exner=self._top_down(atmosphere["exner"]),
-            icloud=self.icloud, swrad_scat=self.swrad_scat)
+            icloud=self.icloud, swrad_scat=self.swrad_scat,
+            obscur=self._obscuration(fields))
         heating = cp.ascontiguousarray(
             heating_top[:, ::-1].reshape(ny, nx, nz).transpose(2, 0, 1))
         result = RadiationResult(

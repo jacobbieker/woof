@@ -91,6 +91,27 @@ def test_xa_to_tl_adjoint_is_the_transpose(hyps, press, ph):
     assert lhs == pytest.approx(rhs, rel=1e-13)
 
 
+def test_hydrometeors_are_copied_both_ways():
+    """cloud_cv_options 2 and 3: g_moist's five species are xa's, and each adjoint is its transpose."""
+    rng = np.random.default_rng(8)
+    xb, grid = _column()
+    shape = xb["t"].shape
+    q = {k: rng.standard_normal(shape) for k in t4.HYDRO_KEYS}
+    a = {k: rng.standard_normal(shape) for k in t4.HYDRO_TL_KEYS}
+    xa = dict(_xa(rng), **q)
+    assert not set(t4.HYDRO_TL_KEYS) & set(t4.xa_to_tl(xa, xb, grid))
+    for option in (2, 3):
+        g = t4.xa_to_tl(xa, xb, grid, cloud_cv_options=option)
+        back = t4.tl_to_xa(g, xb, grid, cloud_cv_options=option)
+        ax = t4.xa_to_tl_adj(a, xb, grid, cloud_cv_options=option)
+        ag = t4.tl_to_xa_adj(q, xb, grid, cloud_cv_options=option)
+        for k, tl in zip(t4.HYDRO_KEYS, t4.HYDRO_TL_KEYS):
+            np.testing.assert_array_equal(g[tl], q[k])
+            np.testing.assert_array_equal(back[k], q[k])
+            np.testing.assert_array_equal(ax[k], a[tl])
+            np.testing.assert_array_equal(ag[tl], q[k])
+
+
 def test_tl_to_xa_adjoint_is_the_transpose():
     xb, grid = _column()
     rng = np.random.default_rng(2)

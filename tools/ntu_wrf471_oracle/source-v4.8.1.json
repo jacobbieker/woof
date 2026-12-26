@@ -1,0 +1,19 @@
+{
+  "version": "WRF v4.8.1",
+  "commit": "e209f84a1a811424990a8f2f373a0b77c0d35f0d",
+  "module": {
+    "path": "phys/module_mp_ntu.F",
+    "url": "https://raw.githubusercontent.com/wrf-model/WRF/v4.8.1/phys/module_mp_ntu.F",
+    "sha256": "34d0833287403aa03e7da4d5d5714e9f9ed7ea2ec8c27642538d6f39c04bab82",
+    "licence": "WRF public domain statement"
+  },
+  "licence": {
+    "path": "LICENSE.txt",
+    "url": "https://raw.githubusercontent.com/wrf-model/WRF/v4.8.1/LICENSE.txt",
+    "sha256": "92373ebbb43f0e3bf701c1be0494b805fe89482ce0bf43a3cf4e9b8d390fe08f",
+    "note": "byte-identical to v4.8.0's"
+  },
+  "tables": "AERO_CONST DATA statements and module parameters in module_mp_ntu.F; no external NTU table file",
+  "source_changes": [],
+  "change_from_v4.8.0": "NTU's own GAMLN (Lanczos log-gamma) and its callers are replaced by the Fortran 2008 LOG_GAMMA intrinsic (gfortran: the C library's lgammaf; GAMMA of constants folds at compile time). MP_NTU/NTU_MICRO gain the effective-radius outputs re_cloud/re_ice/re_snow (written when has_reqc, has_reqi and has_reqs are all non-zero, clamped to [RE_Q*_BG, 50/125/999 um]) and the 10 cm reflectivity DBZM (written when the OPTIONAL diagflag is true and do_radar_ref == 1). INIT_AEROSOL changes one line continuation only."
+}

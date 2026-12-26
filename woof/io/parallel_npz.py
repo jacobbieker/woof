@@ -55,10 +55,8 @@ def default_workers() -> int:
     override = os.environ.get("WOOF_NPZ_WRITE_THREADS")
     if override:
         return max(1, int(override))
-    try:
-        cores = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cores = os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    cores = affinity_cpus()
     return max(1, min(16, cores))
 
 
@@ -259,7 +257,10 @@ def write_npz(path, arrays, *, workers: int | None = None) -> int:
             if header != member["header"] or len(header) + data.nbytes != member["size"]:
                 raise ValueError(f"archive member {member['name']!r} changed between its "
                                  "layout and its write")
-            pieces = [data[begin:begin + PIECE_BYTES] for begin in range(0, data.nbytes, PIECE_BYTES)]
+            # Exports of their own: the CRC threads drop them while this thread slices ``data`` to write it, and
+            # slices of one memoryview share a count that free-threaded Python updates without a lock.
+            flat = np.frombuffer(data, dtype=np.uint8)
+            pieces = [flat[begin:begin + PIECE_BYTES] for begin in range(0, data.nbytes, PIECE_BYTES)]
             pending = ([pool.submit(zlib.crc32, piece) for piece in pieces] if pool is not None
                        else [zlib.crc32(piece) for piece in pieces])
             _write_all(fd, bytes(member["local_size"]) + header)
@@ -272,7 +273,7 @@ def write_npz(path, arrays, *, workers: int | None = None) -> int:
                 crc = crc32_combine(crc, piece_crc if pool is None else piece_crc.result(), length)
                 remaining -= length
             member_crcs.append(crc)
-            del header, data, pieces, pending
+            del header, data, flat, pieces, pending
         tail = _tail(members, member_crcs, start_dir, stamp)
         _write_at(fd, tail, start_dir)
         for member, crc in zip(members, member_crcs):

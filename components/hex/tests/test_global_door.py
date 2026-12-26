@@ -72,6 +72,10 @@ def test_the_shipped_table_has_the_five_resolutions_and_the_morrison_arm():
     assert table["physics"]["morrison"]["overrides"]["mp_physics"] == "10"
     for mesh_id, mesh in table["meshes"].items():
         assert mesh["url"].endswith(f"/{mesh_id}.tar.gz")
+        # The second source of every mesh is the ArWen geography mirror (same bytes, same pin).
+        from woof.geog_assets import HF_MIRROR_BASE_URL
+        assert mesh["mirror_url"] == f"{HF_MIRROR_BASE_URL}/mpas_meshes/{mesh_id}.tar.gz"
+        assert global_door.mesh_sources(mesh) == [mesh["url"], mesh["mirror_url"]]
         assert mesh["grid_member"] == f"{mesh_id}.grid.nc"
         for key in ("archive_sha256", "grid_sha256"):
             assert len(mesh[key]) == 64 and int(mesh[key], 16) >= 0, (mesh_id, key)
@@ -263,6 +267,41 @@ def test_the_mesh_stage_fetches_verifies_and_then_skips_out_loud(tmp_path):
     assert skips and "pinned sha256" in skips[0]["reason"]
 
 
+def test_a_mesh_url_that_does_not_serve_falls_back_to_the_mirror_url(tmp_path):
+    # THE BREAKAGE THIS PREVENTS (2026-12-18): NCAR's server refused connections and a first `woof hex global` run
+    # of 0.7.11 stopped in its mesh stage, because the mesh row's only URL was NCAR's.  The row's mirror_url serves
+    # the same pinned bytes.
+    table = _local_table(tmp_path, b"grid from the mirror")
+    doc = json.loads(table.read_text())
+    mesh = doc["meshes"]["x1.42"]
+    mesh["mirror_url"] = mesh["url"]
+    mesh["url"] = (tmp_path / "upstream-down" / "x1.42.tar.gz").as_uri()
+    table.write_text(json.dumps(doc))
+    value = _mesh_plan(tmp_path, table)
+    status = run_status.StatusWriter(tmp_path / "run", "global", stages=("mesh",))
+    assert global_door.stage_mesh(value, status)["cached"] is False
+    grid = Path(value["paths"]["grid"])
+    assert grid.read_bytes() == b"grid from the mirror"
+    assert json.loads((grid.parent / "fetch-receipt.json").read_text())["url"] == mesh["mirror_url"]
+    notes = [e.get("text", "") for e in run_status.read_events(tmp_path / "run") if e["event"] == "note"]
+    assert any("did not serve the pinned mesh" in note for note in notes), notes
+
+
+def test_no_serving_source_names_every_url_tried(tmp_path):
+    table = _local_table(tmp_path, b"grid")
+    doc = json.loads(table.read_text())
+    mesh = doc["meshes"]["x1.42"]
+    mesh["url"] = (tmp_path / "a" / "x1.42.tar.gz").as_uri()
+    mesh["mirror_url"] = (tmp_path / "b" / "x1.42.tar.gz").as_uri()
+    table.write_text(json.dumps(doc))
+    value = _mesh_plan(tmp_path, table)
+    status = run_status.StatusWriter(tmp_path / "run", "global", stages=("mesh",))
+    with pytest.raises(global_door.GlobalDoorError, match="no source served") as caught:
+        global_door.stage_mesh(value, status)
+    assert mesh["url"] in str(caught.value) and mesh["mirror_url"] in str(caught.value)
+    assert not Path(value["paths"]["grid"]).exists()
+
+
 def test_an_archive_that_is_not_the_pinned_one_is_removed_and_refused(tmp_path):
     table = _local_table(tmp_path, b"grid", archive_pin="0" * 64)
     value = _mesh_plan(tmp_path, table)
@@ -420,9 +459,13 @@ report.write_text(json.dumps({"frames": frames, "argv": argv}))
 '''
 
 
-def test_export_files_lat_lon_frames_by_day_with_the_converter_receipt(tmp_path):
+def test_export_files_lat_lon_frames_by_day_with_the_converter_receipt(tmp_path, monkeypatch):
     if os.name == "nt":
         pytest.skip("shell stand-in")
+    # Stand-in frames hold no column state. The export door now ends failed, naming the hours, when its column store
+    # lacks them (woof.hex.column_store), so the store is switched off by its own name here, as in the render and
+    # products door tests; tests/test_column_store.py tests the store and the doors' exit on it.
+    monkeypatch.setenv("WOOF_COLUMNS", "off")
     run = tmp_path / "forecast"
     run.mkdir()
     for hour in (12, 13):
@@ -668,9 +711,9 @@ def test_tempo_on_the_arwen_route_takes_its_long_step_cap_until_the_engine_names
     assert under["dt_seconds"] == 150.0 and under["under_arm"]["arm"] == "arwen"
     assert under["mesh_dt_seconds"] == 600.0
     # An explicit longer step is refused by name; one at or under the cap runs as given.
-    with pytest.raises(GlobalDoorError, match="mp_tempo on the WOOF-ArWen route at a 600 s step"):
-        microphysics_step_cap({"dt_seconds": 600.0, "source": "explicit"}, tempo, radiation_seconds=1800.0,
-                              engine=frozenset(), table=table)
+    # 0.7.4: an explicit longer step runs sub-stepped, with one line (it was refused)
+    assert microphysics_step_cap({"dt_seconds": 600.0, "source": "explicit"}, tempo, radiation_seconds=1800.0,
+                              engine=frozenset(), table=table)["microphysics_cap_explicit"]
     for step in (150.0, 50.0):
         assert microphysics_step_cap({"dt_seconds": step, "source": "explicit"}, tempo,
                                      radiation_seconds=1800.0, engine=frozenset(),
@@ -684,3 +727,82 @@ def test_tempo_on_the_arwen_route_takes_its_long_step_cap_until_the_engine_names
     fixed = frozenset(row["max_dt_retired_by_engine"])
     retired = microphysics_step_cap(mesh, tempo, radiation_seconds=1800.0, engine=fixed, table=table)
     assert retired["dt_seconds"] == 600.0 and retired["microphysics_cap_retired"]["scheme"] == "mp_tempo"
+
+
+def test_history_cadence_checks_suite_step_at_120km_720s(tmp_path, monkeypatch):
+    """Item #7: global_door.history_cadence checks the suite's resolved step (720 s at 120 km
+    with hourly radiation / gfs_v17), not only the 600 s 1800 s-radiation mesh step."""
+    monkeypatch.setattr(global_door, "_visible_cards", lambda: [])
+    # 12 min = 720 s divides 6 h and divides a 720 s step, but does NOT divide 600 s.
+    value = global_door.plan(_args(
+        tmp_path, "--row", "global-120km", "--hours", "6", "--history-every-minutes", "12",
+        "--forecast-arg=--physics-suite=gfs_v17", "--forecast-arg=--radiation-seconds=3600",
+    ))
+    assert value["step"]["dt_seconds"] == 720.0
+    assert value["history_every_minutes"] == 12
+    # Conversely, 10 min = 600 s does NOT divide the 720 s suite step and must be refused.
+    with pytest.raises(global_door.GlobalDoorError, match="720"):
+        global_door.plan(_args(
+            tmp_path, "--row", "global-120km", "--hours", "6", "--history-every-minutes", "10",
+            "--forecast-arg=--physics-suite=gfs_v17", "--forecast-arg=--radiation-seconds=3600",
+        ))
+    # Explicit --dt=720 also resolves cadence against 720 s.
+    value_dt = global_door.plan(_args(
+        tmp_path, "--row", "global-120km", "--hours", "6", "--history-every-minutes", "24",
+        "--forecast-arg=--dt=720",
+    ))
+    assert value_dt["history_every_minutes"] == 24
+
+
+def test_resume_aside_rewrites_only_restart_from_not_out(tmp_path):
+    """Item #6: _resume_aside moves <work>/forecast aside and rewrites --restart-from to the
+    moved path while keeping --out at the fresh <work>/forecast path."""
+    fc = tmp_path / "forecast"
+    fc.mkdir()
+    ckpt = fc / "checkpoint.001.pkl"
+    ckpt.write_bytes(b"ckpt")
+    notes = []
+    class _St:
+        def note(self, msg): notes.append(msg)
+
+    cmd = ["forecast", "--out", str(fc), f"--restart-from={ckpt}"]
+    rewritten = global_door._resume_aside(cmd, fc, _St())
+    assert not fc.exists()
+    assert rewritten[rewritten.index("--out") + 1] == str(fc)
+    rf = [a for a in rewritten if a.startswith("--restart-from=")][0].split("=", 1)[1]
+    assert Path(rf).exists() and Path(rf).read_bytes() == b"ckpt"
+    assert ".resumed-from-" in rf
+
+
+def test_a_misspelled_vertical_spec_names_the_packaged_declarations(tmp_path, monkeypatch, capsys):
+    """--vertical-spec l127-v9 (no such file, no packaged name) is refused naming the value and every packaged
+    declaration, instead of a bare '[Errno 2] No such file or directory'."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(global_door, "_visible_cards", lambda: [])
+    code = main(["global", "--row", "global-120km", "--cycle", "2024-05-21T00", "--work-dir", str(tmp_path / "run"),
+                 "--cache-dir", str(tmp_path / "cache"), "--stage", "plan", "--vertical-spec", "l127-v9"])
+    err = capsys.readouterr().err
+    assert code == 2
+    assert "--vertical-spec l127-v9" in err and "Errno" not in err
+    for name in ("gfs-v17-l127", "l127-v2", "l127-v3", "s2s80-v1"):
+        assert name in err
+
+
+def test_list_prints_the_suite_a_plain_run_takes_and_the_estimate_matches_the_suite(capsys):
+    """--list printed physics=mpas for global-120km while a plain run of it from gfs resolves gfs_v17, the gfs_v17
+    suite row read 'Experimental, opt-in', and wall_estimate gave a gfs_v17 run the arwen_mpas_column row's 5.5 s/h."""
+    assert main(["global", "--list"]) == 0
+    lines = {line.split()[0]: line for line in capsys.readouterr().out.splitlines() if line.strip()}
+    assert "physics=gfs_v17" in lines["global-120km"] and "physics=mpas" not in lines["global-120km"]
+    assert "physics=arwen" in lines["global-120km-high-top"]
+    assert "physics=morrison" in lines["global-120km-morrison"]
+    table = global_door.load_table()
+    on_5070 = ["NVIDIA GeForce RTX 5070 Ti"]
+    assert global_door.wall_estimate(table, "x1.40962", 1, 24.0, card_names=on_5070, suite="gfs_v17") is None
+    assert global_door.wall_estimate(table, "x1.40962", 1, 24.0, card_names=on_5070,
+                                     suite="arwen_mpas_column")["per_forecast_hour"] == 5.5
+    assert global_door.named_forecast_suite(["forecast", "--physics-suite", "a", "--physics-suite=gfs_v17"]) == "gfs_v17"
+    suites = json.loads((Path(global_door.__file__).parent / "data" / "profiles" / "mpas-physics-suites.v1.json")
+                        .read_text(encoding="utf-8"))
+    text = json.dumps(suites)
+    assert "Experimental, opt-in: NOAA GFS v17" not in text

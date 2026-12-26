@@ -1,0 +1,582 @@
+{
+ "schema": "woof-hex.mpas-ocean-presets/v1",
+ "source": {
+  "repository": "https://github.com/E3SM-Project/E3SM",
+  "tag": "v3.2.0",
+  "commit": "648b167b7f95267a159a9fdee25faf604c2bfc4f",
+  "path": "components/mpas-ocean/bld/namelist_files/namelist_defaults_mpaso.xml",
+  "sha256": "1b94f3c57190dfd3ffa597b92d83c5af7ba762f529effe09a56d53fba0b0f91f",
+  "licence": "BSD-3-Clause (E3SM)"
+ },
+ "defaults": {
+  "config_AM_conservationCheck_compute_on_startup": false,
+  "config_AM_conservationCheck_enable": false,
+  "config_AM_conservationCheck_write_on_startup": false,
+  "config_AM_eddyProductVariables_enable": false,
+  "config_GM_closure": "EdenGreatbatch",
+  "config_GM_constant_kappa": 900.0,
+  "config_GM_horizontal_ramp_max": 30000.0,
+  "config_GM_horizontal_ramp_min": 20000.0,
+  "config_GM_horizontal_taper": "ramp",
+  "config_GM_spatially_variable_baroclinic_mode": 3.0,
+  "config_Redi_horizontal_ramp_max": 30000.0,
+  "config_Redi_horizontal_ramp_min": 20000.0,
+  "config_Redi_horizontal_taper": "ramp",
+  "config_Redi_min_layers_diag_terms": 0,
+  "config_btr_dt": "0000_00:00:15",
+  "config_check_ssh_consistency": true,
+  "config_cvmix_background_diffusion": 0.0,
+  "config_cvmix_background_scheme": "constant",
+  "config_cvmix_kpp_langmuir_entrainment_opt": "NONE",
+  "config_cvmix_kpp_langmuir_mixing_opt": "NONE",
+  "config_cvmix_kpp_use_theory_wave": false,
+  "config_implicit_top_drag_coeff": 0.0025,
+  "config_land_ice_draft_mode": "pressure-dependent",
+  "config_land_ice_flux_explicit_topDragCoeff": 0.0025,
+  "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.011,
+  "config_land_ice_flux_jenkins_salt_transfer_coefficient": 0.00031,
+  "config_land_ice_flux_mode": "off",
+  "config_mom_del2": 10.0,
+  "config_mom_del4_div_factor": 1.0,
+  "config_use_GM": true,
+  "config_use_Redi": true,
+  "config_use_mom_del2": false
+ },
+ "grids": {
+  "ARRM10to60E2r1": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_Redi_min_layers_diag_terms": 15,
+   "config_btr_dt": "0000_00:00:24",
+   "config_dt": "00:10:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_mom_del4": 15000000000.0
+  },
+  "EC30to60E2r2": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "constant",
+   "config_btr_dt": "0000_00:01:15",
+   "config_dt": "00:30:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_mom_del2": 1000.0,
+   "config_mom_del4": 120000000000.0,
+   "config_use_mom_del2": true
+  },
+  "ECwISC30to60E1r2": {
+   "config_AM_mocStreamfunction_enable": false,
+   "config_btr_dt": "0000_00:01:15",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:30:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_draft_mode": "data",
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 1000.0,
+   "config_mom_del4": 120000000000.0,
+   "config_use_mom_del2": true
+  },
+  "ECwISC30to60E2r1": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "N2_dependent",
+   "config_GM_horizontal_taper": "RossbyRadius",
+   "config_GM_spatially_variable_baroclinic_mode": 1.0,
+   "config_Redi_horizontal_taper": "RossbyRadius",
+   "config_btr_dt": "0000_00:01:15",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:30:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_draft_mode": "data",
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 1000.0,
+   "config_mom_del4": 120000000000.0,
+   "config_use_mom_del2": true
+  },
+  "FRISwISC01to60E3r1": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "N2_dependent",
+   "config_GM_horizontal_taper": "RossbyRadius",
+   "config_GM_spatially_variable_baroclinic_mode": 1.0,
+   "config_Redi_horizontal_taper": "RossbyRadius",
+   "config_btr_dt": "0000_00:00:01.25",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:01:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_draft_mode": "data",
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 38.5,
+   "config_mom_del4": 6830000.0,
+   "config_use_mom_del2": true
+  },
+  "FRISwISC02to60E3r1": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "N2_dependent",
+   "config_GM_horizontal_taper": "RossbyRadius",
+   "config_GM_spatially_variable_baroclinic_mode": 1.0,
+   "config_Redi_horizontal_taper": "RossbyRadius",
+   "config_btr_dt": "0000_00:00:02.5",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:02:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_draft_mode": "data",
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 77.0,
+   "config_mom_del4": 54600000.0,
+   "config_use_mom_del2": true
+  },
+  "FRISwISC04to60E3r1": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "N2_dependent",
+   "config_GM_horizontal_taper": "RossbyRadius",
+   "config_GM_spatially_variable_baroclinic_mode": 1.0,
+   "config_Redi_horizontal_taper": "RossbyRadius",
+   "config_btr_dt": "0000_00:00:05",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:04:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_draft_mode": "data",
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 154.0,
+   "config_mom_del4": 437000000.0,
+   "config_use_mom_del2": true
+  },
+  "FRISwISC08to60E3r1": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "N2_dependent",
+   "config_GM_horizontal_taper": "RossbyRadius",
+   "config_GM_spatially_variable_baroclinic_mode": 1.0,
+   "config_Redi_horizontal_taper": "RossbyRadius",
+   "config_btr_dt": "0000_00:00:10",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:08:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_draft_mode": "data",
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 308.0,
+   "config_mom_del4": 3500000000.0,
+   "config_use_mom_del2": true
+  },
+  "IcosXISC30E3r7": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "constant",
+   "config_GM_horizontal_taper": "ramp",
+   "config_GM_spatially_variable_baroclinic_mode": 3.0,
+   "config_Redi_horizontal_taper": "ramp",
+   "config_btr_dt": "0000_00:01:00",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:30:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 1000.0,
+   "config_mom_del4": 120000000000.0,
+   "config_use_mom_del2": true
+  },
+  "IcoswISC30E3r5": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "constant",
+   "config_GM_horizontal_taper": "ramp",
+   "config_GM_spatially_variable_baroclinic_mode": 3.0,
+   "config_Redi_horizontal_taper": "ramp",
+   "config_btr_dt": "0000_00:01:00",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:30:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_draft_mode": "data",
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 1000.0,
+   "config_mom_del4": 120000000000.0,
+   "config_use_mom_del2": true
+  },
+  "RRSwISC6to18E3r5": {
+   "config_AM_eddyProductVariables_enable": true,
+   "config_AM_mocStreamfunction_enable": true,
+   "config_btr_dt": "0000_00:00:05",
+   "config_check_ssh_consistency": false,
+   "config_cvmix_background_diffusion": 3e-05,
+   "config_cvmix_background_scheme": "latitude-dependent",
+   "config_cvmix_kpp_use_theory_wave": true,
+   "config_dt": "00:05:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_draft_mode": "data",
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 0.0,
+   "config_mom_del4": 3200000000.0,
+   "config_mom_del4_div_factor": 10.0,
+   "config_use_GM": false,
+   "config_use_Redi": false,
+   "config_use_mom_del2": false
+  },
+  "SOwISC12to30E3r3": {
+   "config_AM_conservationCheck_compute_on_startup": true,
+   "config_AM_conservationCheck_enable": true,
+   "config_AM_conservationCheck_write_on_startup": true,
+   "config_AM_eddyProductVariables_enable": true,
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "N2_dependent",
+   "config_GM_horizontal_taper": "RossbyRadius",
+   "config_GM_spatially_variable_baroclinic_mode": 1.0,
+   "config_Redi_horizontal_taper": "RossbyRadius",
+   "config_btr_dt": "0000_00:00:15",
+   "config_check_ssh_consistency": false,
+   "config_cvmix_background_diffusion": 3e-05,
+   "config_cvmix_background_scheme": "latitude-dependent",
+   "config_cvmix_kpp_langmuir_entrainment_opt": "LWF16",
+   "config_cvmix_kpp_langmuir_mixing_opt": "LWF16",
+   "config_cvmix_kpp_use_theory_wave": true,
+   "config_dt": "00:10:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 462.0,
+   "config_mom_del4": 11800000000.0,
+   "config_use_mom_del2": true
+  },
+  "SOwISC12to30E3r4": {
+   "config_AM_conservationCheck_compute_on_startup": true,
+   "config_AM_conservationCheck_enable": true,
+   "config_AM_conservationCheck_write_on_startup": true,
+   "config_AM_eddyProductVariables_enable": true,
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "N2_dependent",
+   "config_GM_horizontal_taper": "RossbyRadius",
+   "config_GM_spatially_variable_baroclinic_mode": 1.0,
+   "config_Redi_horizontal_taper": "RossbyRadius",
+   "config_btr_dt": "0000_00:00:15",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:10:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 462.0,
+   "config_mom_del4": 11800000000.0,
+   "config_use_mom_del2": true
+  },
+  "SOwISC12to60E2r4": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "N2_dependent",
+   "config_GM_horizontal_taper": "RossbyRadius",
+   "config_GM_spatially_variable_baroclinic_mode": 1.0,
+   "config_Redi_horizontal_taper": "RossbyRadius",
+   "config_btr_dt": "0000_00:00:15",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:10:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_draft_mode": "data",
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 462.0,
+   "config_mom_del4": 11800000000.0,
+   "config_use_mom_del2": true
+  },
+  "WC14to60E2r3": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "constant",
+   "config_btr_dt": "0000_00:00:15",
+   "config_dt": "00:10:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_mom_del2": 462.0,
+   "config_mom_del4": 11800000000.0,
+   "config_use_mom_del2": true
+  },
+  "WCAtl12to45E2r4": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_GM_closure": "constant",
+   "config_GM_horizontal_ramp_max": 40000.0,
+   "config_GM_horizontal_ramp_min": 30000.0,
+   "config_Redi_horizontal_ramp_max": 40000.0,
+   "config_Redi_horizontal_ramp_min": 30000.0,
+   "config_btr_dt": "0000_00:00:15",
+   "config_dt": "00:10:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_mom_del2": 462.0,
+   "config_mom_del4": 11800000000.0,
+   "config_use_mom_del2": true
+  },
+  "oARRM60to10": {
+   "config_AM_mocStreamfunction_enable": false,
+   "config_btr_dt": "0000_00:00:24",
+   "config_dt": "00:10:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_mom_del4": 15000000000.0
+  },
+  "oARRM60to6": {
+   "config_AM_mocStreamfunction_enable": false,
+   "config_btr_dt": "0000_00:00:10",
+   "config_dt": "00:05:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_mom_del4": 3200000000.0
+  },
+  "oEC60to30v3": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_btr_dt": "0000_00:01:15",
+   "config_dt": "00:30:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_mom_del2": 1000.0,
+   "config_mom_del4": 120000000000.0,
+   "config_use_mom_del2": true
+  },
+  "oEC60to30v3wLI": {
+   "config_AM_mocStreamfunction_enable": false,
+   "config_btr_dt": "0000_00:01:15",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:30:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_implicit_top_drag_coeff": 0.00448,
+   "config_land_ice_flux_explicit_topDragCoeff": 0.00448,
+   "config_land_ice_flux_jenkins_heat_transfer_coefficient": 0.00295,
+   "config_land_ice_flux_jenkins_salt_transfer_coefficient": 8.42e-05,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del2": 1000.0,
+   "config_mom_del4": 120000000000.0,
+   "config_use_mom_del2": true
+  },
+  "oQU120": {
+   "config_AM_mocStreamfunction_enable": false,
+   "config_btr_dt": "0000_00:01:30",
+   "config_dt": "00:30:00",
+   "config_hmix_scaleWithMesh": false,
+   "config_mom_del4": 26000000000000.0
+  },
+  "oQU240": {
+   "config_AM_mocStreamfunction_enable": false,
+   "config_btr_dt": "0000_00:03:00",
+   "config_dt": "01:00:00",
+   "config_hmix_scaleWithMesh": false,
+   "config_mom_del4": 200000000000000.0
+  },
+  "oQU240wLI": {
+   "config_AM_mocStreamfunction_enable": false,
+   "config_btr_dt": "0000_00:03:00",
+   "config_check_ssh_consistency": false,
+   "config_dt": "02:00:00",
+   "config_hmix_scaleWithMesh": false,
+   "config_land_ice_draft_mode": "data",
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del4": 200000000000000.0
+  },
+  "oQU480": {
+   "config_AM_mocStreamfunction_enable": false,
+   "config_btr_dt": "0000_00:05:00",
+   "config_dt": "02:00:00",
+   "config_hmix_scaleWithMesh": false,
+   "config_mom_del4": 2000000000000000.0
+  },
+  "oRRS15to5": {
+   "config_AM_mocStreamfunction_enable": false,
+   "config_btr_dt": "0000_00:00:11.25",
+   "config_dt": "00:03:45",
+   "config_hmix_scaleWithMesh": true,
+   "config_mom_del4": 1900000000.0,
+   "config_use_GM": false,
+   "config_use_Redi": false
+  },
+  "oRRS18to6v3": {
+   "config_AM_mocStreamfunction_enable": true,
+   "config_btr_dt": "0000_00:00:12",
+   "config_dt": "00:06:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_mom_del4": 3200000000.0,
+   "config_use_GM": false,
+   "config_use_Redi": false
+  },
+  "oRRS30to10v3": {
+   "config_AM_mocStreamfunction_enable": false,
+   "config_btr_dt": "0000_00:00:24",
+   "config_dt": "00:10:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_mom_del4": 15000000000.0,
+   "config_use_GM": false,
+   "config_use_Redi": false
+  },
+  "oRRS30to10v3wLI": {
+   "config_AM_mocStreamfunction_enable": false,
+   "config_btr_dt": "0000_00:00:18",
+   "config_check_ssh_consistency": false,
+   "config_dt": "00:10:00",
+   "config_hmix_scaleWithMesh": true,
+   "config_land_ice_flux_mode": "pressure_only",
+   "config_mom_del4": 15000000000.0,
+   "config_use_GM": false,
+   "config_use_Redi": false
+  }
+ },
+ "conditional": {
+  "EC30to60E2r2": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "ECwISC30to60E1r2": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "ECwISC30to60E2r1": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "FRISwISC01to60E3r1": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "FRISwISC02to60E3r1": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "FRISwISC04to60E3r1": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "FRISwISC08to60E3r1": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "IcosXISC30E3r7": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "IcoswISC30E3r5": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "SOwISC12to30E3r3": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "SOwISC12to30E3r4": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "SOwISC12to60E2r4": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "WC14to60E2r3": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "WCAtl12to45E2r4": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ],
+  "oEC60to30v3wLI": [
+   {
+    "option": "config_GM_constant_kappa",
+    "value": 600.0,
+    "when": {
+     "ocn_forcing": "datm_forced_restoring"
+    }
+   }
+  ]
+ }
+}

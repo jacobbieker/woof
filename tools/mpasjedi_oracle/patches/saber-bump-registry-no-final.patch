@@ -1,0 +1,17 @@
+diff --git a/src/saber/bump/tools_linkedlist_implementation.fypp b/src/saber/bump/tools_linkedlist_implementation.fypp
+index 02186938..1b2a4da7 100644
+--- a/src/saber/bump/tools_linkedlist_implementation.fypp
++++ b/src/saber/bump/tools_linkedlist_implementation.fypp
+@@ -147,7 +147,11 @@ if (associated(next%next)) then
+ end if
+ 
+ ! Remove the node and set key to 0
+-if (associated(next)) deallocate(next)
++! Oracle patch (tools/mpasjedi_oracle/patches/saber-bump-registry-no-final.patch): the node is
++! deliberately not deallocated.  Deallocating it runs gfortran's auto-generated finalizer of the
++! node, which reaches fckit_shared_ptr final_auto on a stale ATLAS component (fckit 0.13) and
++! segfaults at BUMP teardown.  Leaks one node per BUMP instance at exit.
++if (associated(next)) nullify(next)
+ key = 0
+ 
+ ! Decrease global counter

@@ -2,7 +2,7 @@
 
 `woof export --earth2 PROFILE` converts WOOF's wrfout-shaped histories,
 including WOOF-ArWen output and hex's converted frames, into per-channel Zarr
-stores for Earth2Studio 0.19.0. It uses the Rust engine behind
+stores for Earth2Studio 1.0.0, the pinned runtime. It uses the Rust engine behind
 [`woof ml-export`](../ml-export.md) for pressure interpolation, wind rotation
 and regridding. `--for` selects a consumer's input channels from metadata;
 exporting does not download or run model checkpoints.
@@ -24,7 +24,7 @@ Lambert geometry with metre-valued `dx` and `dy`.
 | `e2s-latlon-0.25` | `latlon` | `lat`, `lon` | 721 x 1440 | `lat0`=`90.0`; `lon0`=`0.0`; `dlat`=`-0.25`; `dlon`=`0.25` |
 | `e2s-healpix` | `healpix` | `face`, `height`, `width` | 12 x 64 x 64 | `nside`=`64`; `ordering`=`HEALPIX_PAD_XY` |
 | `e2s-native` | `native` | `y`, `x` |  |  |
-| `e2s-hrrr-3km` | `lambert` | `hrrr_y`, `hrrr_x` | 1059 x 1799 | `lat0`=`21.138123`; `lon0`=`237.280472`; `truelat1`=`38.5`; `truelat2`=`38.5`; `stand_lon`=`262.5`; `dx`=`3000.0`; `dy`=`3000.0`; `radius`=`6371229.0` |
+| `e2s-hrrr-3km` | `lambert` | `y`, `x` | 1059 x 1799 | `lat0`=`21.138123`; `lon0`=`237.280472`; `truelat1`=`38.5`; `truelat2`=`38.5`; `stand_lon`=`262.5`; `dx`=`3000.0`; `dy`=`3000.0`; `radius`=`6371229.0` |
 
 <!-- END GENERATED earth2-profiles -->
 
@@ -51,6 +51,7 @@ woof export HISTORY --earth2 e2s-latlon-0.25 \
 | `climatenet` | `ClimateNet` | `e2s-latlon-0.25` |  | 4 | `tcwv`, `u850`, `v850`, `msl` |
 | `tc-tracker` | `TCTrackerWuDuan` | `e2s-latlon-0.25` |  | 5 | `u10m`, `v10m`, `msl`, `u850`, `v850` |
 | `stormcast-conus` | `StormCastCONUS` | `e2s-hrrr-3km` |  | 26 | `u10m`, `v10m`, `t2m`, `tcwv`, `sp`, `msl`, `u1000`, `u850`, `u500`, `u250`, `v1000`, `v850`, `v500`, `v250`, `z1000`, `z850`, `z500`, `z250`, `t1000`, `t850`, `t500`, `t250`, `q1000`, `q850`, `q500`, `q250` |
+| `derived-ws10m` | `DerivedWS` | `e2s-latlon-0.25` |  | 2 | `u10m`, `v10m` |
 
 <!-- END GENERATED earth2-channels -->
 
@@ -95,7 +96,7 @@ they do not validate physical magnitudes against observations.
 
 The four diagnostics below were run together on the five-frame hex sample,
 from 2024-05-21 00Z through 2024-05-22 00Z. Set `WOOF_EARTH2_PYTHON` to
-an interpreter with Earth2Studio 0.19.0 and the consumer extras named in
+an interpreter with Earth2Studio 1.0.0 and the consumer extras named in
 `earth2-models.v1.json`. With the store at `earth2/d01.zarr`, the command is:
 
 ```bash
@@ -148,7 +149,7 @@ observation panels, probability contours and track overlays for these files.
 
 Export the WOOF-ArWen parent history, then run the packaged
 [StormCast example](../../examples/earth2/stormcast_from_woof.py) in an
-environment with `earth2studio[stormcast-conus]==0.19.0` and matching NATTEN:
+environment with `earth2studio[stormcast-conus]==1.0.0` and matching NATTEN:
 
 ```bash
 woof export conus12/wrfout --earth2 e2s-hrrr-3km \
@@ -159,15 +160,17 @@ python examples/earth2/stormcast_from_woof.py \
 ```
 
 The example starts from HRRR analysis and reads the 26 conditioning channels
-from the exported WOOF-ArWen forecast through `InferenceOutputSource`. It uses
-`pregridded_conditioning()` for the already matching HRRR coordinates.
-The measured 512 x 768 window produced seven hourly frames through
+from the exported WOOF-ArWen forecast through `InferenceOutputSource`. The
+export's `y`/`x` axes are the HRRR projected coordinates Earth2Studio 1.x uses,
+so the store is passed to `PrognosticRunner` as the forcing source and is not
+regridded. The measurements in this section and below were taken under
+Earth2Studio 0.19.0. The measured 512 x 768 window produced seven hourly frames through
 2024-05-22 00Z: 73.6 s forecast time and 7.53 GiB peak GPU memory on a
 5070 Ti. `refc.nc` also contains `t2m`, `u10m`, `v10m` and `msl` by valid time.
 
 ## Quickstart
 
-With Earth2Studio 0.19.0 installed, place an `e2s-latlon-0.25` export at
+With Earth2Studio 1.0.0 installed, place an `e2s-latlon-0.25` export at
 `earth2/d01.zarr`. This reads five channels through Earth2Studio's own
 `InferenceOutputSource`, which combines initialization time and lead time into
 valid times. The measured hex 60 km sample, initialized at 2024-05-21 00Z,

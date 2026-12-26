@@ -50,6 +50,7 @@ import numpy as np
 
 from woof.core.hail import EMBRYOS, HAILCAST_KERNELS, HISTORY
 
+from ._registry import add_diag_field
 from .utils import Direction
 
 GROUP = "diagnostics"
@@ -123,19 +124,12 @@ def packages(config: Any) -> set[str]:
 
 def extend_registry(root, active: set[str]) -> None:
     """Add the fields to the ``diag`` struct and the ``diagnostics`` stream of a parsed Registry tree."""
-    import xml.etree.ElementTree as ET
     if PACKAGE not in active:
         return
     struct = root.find("./var_struct[@name='diag']")
     stream = root.find("./streams/stream[@name='diagnostics']")
     for name, row in FIELDS.items():
-        if struct.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(struct, "var", {
-                "name": name, "type": "real", "dimensions": " ".join(row["dimensions"]),
-                "units": row["attrs"]["units"], "description": row["attrs"]["long_name"],
-                "default_value": "0.0", "packages": PACKAGE})
-        if stream is not None and stream.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(stream, "var", {"name": name, "packages": PACKAGE})
+        add_diag_field(struct, stream, name, row, PACKAGE)
 
 
 class HailcastModule:
@@ -240,7 +234,7 @@ class HailcastModule:
     def update(self):
         if self._step is None or not self.nc:
             return
-        from woof.core.kernels import get_kernel
+        from woof.core.hail import launch_hailcast, workspace_shape
         if self._reset:
             for name in WINDOW:
                 self.w[name].fill(0)
@@ -251,11 +245,18 @@ class HailcastModule:
         self.w["hailcast_wdur"][...] = dur
         if not self.due():
             return
-        i32, nc, nl, w = np.int32, self.nc, self.nl, self.w
-        get_kernel("hail", HAILCAST_KERNELS[self.config.version])(((nc + 31) // 32,), (32,),
-            (col["t"], col["z"], col["p"], col["rho"], col["qv"], *(self._scalar(n) for n in SPECIES[1:]),
-             col["w"], col["ht"], dur, *(w[n] for n in EMBRYOS), w["hailcast_diam_max"], w["hailcast_diam_mean"],
-             w["hailcast_diam_std"], w["hailcast_runmax"], i32(nc), i32(1), i32(nl)))
+        nc, nl, w = self.nc, self.nl, self.w
+        # woof.core.hail's workspace generation (upstream 1.2.0): the kernel takes the stone model's column arrays in
+        # a global workspace as one more pointer (26 parameters; the 25-argument launch of the frame generation is
+        # refused), shaped by workspace_shape and kept for the run
+        workspace = getattr(self, "_workspace", None)
+        if workspace is None:
+            workspace = self._workspace = self.cp.zeros(workspace_shape(nl, nc), self.cp.float32)
+        launch_hailcast(self.config.version,
+            (col["t"], col["z"], col["p"], col["rho"], col["qv"], *(self._scalar(n) for n in SPECIES[1:]), col["w"]),
+            col["ht"], dur,
+            (*(w[n] for n in EMBRYOS), w["hailcast_diam_max"], w["hailcast_diam_mean"],
+             w["hailcast_diam_std"], w["hailcast_runmax"]), nc, 1, nl, workspace)
         self.calls += 1
 
     # -- publication and reset -------------------------------------------------------------------------

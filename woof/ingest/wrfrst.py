@@ -343,6 +343,13 @@ WRFRST_DISPOSITIONS: Mapping[str, Disposition] = MappingProxyType({
                          "ALSWNIRDIF"),
             lambda c: int(c.sf_surface_physics) == 4),
     **_rows(_READ, "held aerosol optical diagnostics", ("AODTOT", "AOD5502D", "ANGEXP2D", "AERSSA2D", "AERASY2D")),
+    # The bucket counters (30e8bf8a16) lost this row in a later merge, so a
+    # native restart holding a nonzero I_RAINC was refused as unclassified
+    # and the scratch fill below found no restored field.
+    **_rows(_READ, "native integer water/energy carry counters, retained bitwise",
+            tuple('I_'+name for name in ('RAINC','RAINNC',
+                *('AC'+side+suffix for side in ('SW','LW')
+                  for suffix in ('UPT','UPTC','DNT','DNTC','UPB','UPBC','DNB','DNBC'))))),
     **_rows(_READ, "radiation flux accumulations, continued from the "
             "restart as wrf.exe continues them",
             ("ACSWUPT", "ACSWUPTC", "ACSWDNT", "ACSWDNTC", "ACSWUPB",
@@ -477,7 +484,9 @@ WRFRST_DISPOSITIONS: Mapping[str, Disposition] = MappingProxyType({
              "AFWA_ICE", "AFWA_FZRA", "AFWA_SNOWFALL", "VIL", "RADARVIL",
              "REFD", "REFD_COM", "ECHOTOP", "AFWA_VIS", "AFWA_VIS_DUST", "AFWA_VIS_ALPHA", "AFWA_CAPE", "AFWA_CIN", "AFWA_ZLFC", "AFWA_PLFC", "AFWA_LIDX", "AFWA_CAPE_MU", "AFWA_CIN_MU",
              "FZLEV", "ICINGTOP", "ICINGBOT", "QICING_LG", "QICING_SM",
-             "QICING_LG_MAX", "QICING_SM_MAX", "ICING_LG", "ICING_SM")),
+             "QICING_LG_MAX", "QICING_SM_MAX", "ICING_LG", "ICING_SM",
+             "AFWA_TURB", "AFWA_LLTURB", "AFWA_LLTURBLGT", "AFWA_LLTURBMDT", "AFWA_LLTURBSVR",
+             "AFWA_TLYRBOT", "AFWA_TLYRTOP")),
     **_rows(_READ, "native NWP history windows, continued from the restart "
             "(WRF 4.7.1 Registry.EM_COMMON:2081-2093, rh/rh02)",
             ("WSPD10MAX", "W_UP_MAX", "W_DN_MAX", "UP_HELI_MAX", "W_MEAN",
@@ -1173,6 +1182,11 @@ from woof.core.misc_buckets import COUNTERS as BUCKET_COUNTERS
 SCRATCH_SOURCES = MappingProxyType({
     **{k:k.upper() for k in ("afwa_hail","afwa_llws","afwa_tornado","tcoli_max","grpl_flx_max")},
     **{f"afwa_{k}":k.upper() for k in ("midrh_min_old","tornado_mask","tornado_dur")},
+    # AFWA severe (2085386361) shares the NWP history maxima; with
+    # nwp_diagnostics = 0 they had no source, so a native warm start of an
+    # afwa_severe_opt = 1 run was refused for unmapped carriers.  WRF's
+    # restart carries them (Registry.EM_COMMON:2081-2093, rh), read below.
+    **{k: k.upper() for k in ("wspd10max", "w_up_max", "w_dn_max", "w_mean")},
     **{name:name.upper() for name in BUCKET_COUNTERS},
     **{name: name.upper() for name in ('prec_acc_c','prec_acc_nc','snow_acc_nc')},
     **{name: name.upper() for name in (
@@ -1181,6 +1195,8 @@ SCRATCH_SOURCES = MappingProxyType({
         'afwa_ice', 'afwa_fzra', 'afwa_snowfall', 'afwa_vis', 'afwa_vis_dust', 'afwa_vis_alpha','afwa_cape','afwa_cin','afwa_zlfc','afwa_plfc','afwa_lidx','afwa_cape_mu','afwa_cin_mu')},
     **{f'afwa_{k}': k.upper() for k in ('vil','radarvil','refd','refd_com','echotop',
         'fzlev','icingtop','icingbot','qicing_lg','qicing_sm','qicing_lg_max','qicing_sm_max','icing_lg','icing_sm')},
+    **{name: name.upper() for name in ('afwa_turb', 'afwa_llturb', 'afwa_llturblgt', 'afwa_llturbmdt',
+        'afwa_llturbsvr', 'afwa_tlyrbot', 'afwa_tlyrtop')},
 
     **{slot: row[0] for slot, row in CLWRF_HISTORY.items()},
     "clwrf_nsteps": "NSTEPS",
@@ -1297,9 +1313,12 @@ SCRATCH_REBUILT = MappingProxyType({
     'tendency_qv_before': 'Private pre-microphysics vapor, overwritten before the first tendency accumulation after restart',
     **{name: "AFWA private atmosphere/work array, rewritten before its "
              "first diagnostic read after restart" for name in (
-                 'afwa_rho', 'afwa_dz', 'afwa_t1', 'afwa_z1', 'afwa_zero',
+                 'afwa_rho', 'afwa_dz', 'afwa_t1', 'afwa_z1', 'afwa_zero', 'afwa_dust_mix',
                  'afwa_temperature', 'afwa_z', 'afwa_u', 'afwa_v', 'afwa_ze',
                  'afwa_theta', 'afwa_bad_status', 'afwa_buoy_w', 'afwa_buoy_dtv', 'afwa_buoy_b', 'afwa_buoy_meta')},
+    **{name: "AFWA turbulence deformation work, recomputed on every due "
+             "output step before the turbulence read" for name in (
+                 'afwa_d11', 'afwa_d22', 'afwa_d12')},
     "level_pl": "pressure-level outputs are not restart fields in WRF "
                 "(registry.diags h{23}); start_em calls PLD again, and the "
                 "level writer initializes them before any output or step",
@@ -1740,6 +1759,12 @@ def apply_warm_start_physics(state, driver, restored, cfg) -> OverlayReport:
     manifest = {}
     manifest.update(restart_io.state_manifest(state))
     manifest.update(restart_io._scratch_manifest(state))
+    if driver is not None and getattr(driver, "wrf_hydro", None) is not None:
+        # WRF keeps the routing state in WRF-Hydro's own HYDRO_RST file, not
+        # in wrfrst; a woof checkpoint carries it (woof.io.restart).
+        raise restart_io.RestartManifestError(
+            "a WRF restart (wrfrst) warm start of a run coupled to WRF-Hydro (--wrf-hydro) is "
+            "not ported: the routing state is not in wrfrst")
     driver_manifest = ({} if driver is None
                        else restart_io._driver_manifest(driver))
     manifest.update(driver_manifest)

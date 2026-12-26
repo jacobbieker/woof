@@ -1,4 +1,5 @@
 """Native AFWA base and thermal indices on resident CUDA columns."""
+from functools import lru_cache
 import numpy as np
 BASE_HISTORY={k:(k.upper(),u,d) for k,u,d in (
  ('afwa_mslp','Pa','AFWA Diagnostic: Mean sea level pressure'),
@@ -46,6 +47,20 @@ SEVERE_HISTORY.update({k:_NWP_HISTORY[k] for k in
                       ('wspd10max','w_up_max','w_dn_max','w_mean')})
 SEVERE_HISTORY.update({k:BUOY_HISTORY[k] for k in tuple(BUOY_HISTORY)[:5]})
 SEVERE_HISTORY['up_heli_max']=('UP_HELI_MAX','m2 s-2','Maximum updraft helicity')
+# WRF v4.8.1 Registry/registry.afwa afwa_turb_opt rows (turbulence_diagnostics,
+# module_diag_afwa.F): AFWA_TURB on the nt = 7 layers of AFWA_TLYRBOT/TOP.
+TURB_HISTORY={k:(k.upper(),u,d) for k,u,d in (
+ ('afwa_turb','dimensionless','AFWA Diagnostic: Turbulence index'),
+ ('afwa_llturb','dimensionless','AFWA Diagnostic: Low Level Turbulence index'),
+ ('afwa_llturblgt','%','AFWA Diagnostic: Prob of LGT Low-level Turb'),
+ ('afwa_llturbmdt','%','AFWA Diagnostic: Prob of MDT Low-level Turb'),
+ ('afwa_llturbsvr','%','AFWA Diagnostic: Prob of SVR Low-level Turb'),
+ ('afwa_tlyrbot','m','AFWA Diagnostic: Turbulence layer AGL bottom'),
+ ('afwa_tlyrtop','m','AFWA Diagnostic: Turbulence layer AGL top'))}
+TURB_LAYERS=7
+TURB_LAYER_BOT=(1500.,3000.,4600.,6100.,7600.,9100.,10700.)
+TURB_LAYER_TOP=(3000.,4600.,6100.,7600.,9100.,10700.,12700.)
+TURB_WORK=('afwa_d11','afwa_d22','afwa_d12')
 SEVERE_STATE=('afwa_midrh_min','afwa_midrh_min_old','afwa_tornado_mask','afwa_tornado_dur')
 SEVERE_WORK=('afwa_severe_rh','afwa_severe_llws','afwa_severe_mask_prev',
              'afwa_severe_dur_prev','afwa_severe_mu_cape','afwa_severe_mu_cin')
@@ -60,13 +75,58 @@ def icing_option(cfg):
 
 PACKAGES=dict(afwa_diag_opt=BASE_HISTORY,afwa_therm_opt=THERMAL_HISTORY,
               afwa_ptype_opt=PTYPE_HISTORY,afwa_vil_opt=VIL_HISTORY,
-              afwa_radar_opt=RADAR_HISTORY,afwa_vis_opt=VIS_HISTORY,afwa_icing_opt=ICING_HISTORY,afwa_buoy_opt=BUOY_HISTORY,afwa_severe_opt=SEVERE_HISTORY)
+              afwa_radar_opt=RADAR_HISTORY,afwa_vis_opt=VIS_HISTORY,afwa_icing_opt=ICING_HISTORY,afwa_buoy_opt=BUOY_HISTORY,afwa_severe_opt=SEVERE_HISTORY,
+              afwa_turb_opt=TURB_HISTORY)
 HISTORY={k:v for fields in PACKAGES.values() for k,v in fields.items()}
 PERSISTENT=(*HISTORY,'afwa_precip',*ICING_RAW,*SEVERE_STATE)
-WORK=('afwa_rho','afwa_dz','afwa_t1','afwa_z1','afwa_zero',
-      'afwa_temperature','afwa_z','afwa_u','afwa_v','afwa_ze','afwa_theta','afwa_bad_status',*BUOY_WORK,*SEVERE_WORK)
+WORK=('afwa_rho','afwa_dz','afwa_t1','afwa_z1','afwa_zero','afwa_dust_mix',
+      'afwa_temperature','afwa_z','afwa_u','afwa_v','afwa_ze','afwa_theta','afwa_bad_status',*BUOY_WORK,*SEVERE_WORK,*TURB_WORK)
+# WRF-Chem's five GOCART dust bins, the dustc carrier of vis_diagnostics
+# (module_diag_afwa.F:424-433).  A chem table without them is WRF_CHEM=0's
+# dustc = 0, which woof refuses for visibility (woof/afwa_config.py).
+DUST_ROWS=tuple(f'dust_{d}' for d in range(1,6))
+def dust_rows(cfg):
+    """The five dust row names when ``cfg``'s chem table carries all of them, else ()."""
+    return _dust_rows(getattr(cfg,'chem_sets',''),getattr(cfg,'chem_sources',''))
+@lru_cache(maxsize=8)
+def _dust_rows(sets,sources):
+    if not sets:return ()
+    from woof.chem_table import load
+    from types import SimpleNamespace
+    table=load(SimpleNamespace(chem_sets=sets,chem_sources=sources))
+    names={r.name for r in table.rows} if table is not None else set()
+    return DUST_ROWS if set(DUST_ROWS)<=names else ()
+def capture_chem_dust(state,cfg):
+    """Copy the lowest level of the five dust bins before chem_step.
+
+    WRF calls diagnostics_driver from solve_em (after_all_rk_steps) and
+    chem_driver afterwards (share/solve_interface.F), so AFWA visibility
+    reads the dust the dynamics left, before this step's emission,
+    settling and deposition.  woof's chem_step runs before the AFWA update,
+    so the bins are snapshotted here.
+    """
+    if not (cfg.afwa_diag_opt and cfg.afwa_vis_opt):return
+    rows=dust_rows(cfg)
+    if not rows:return
+    from woof.chem_table import state_attr
+    out=state.existing_scratch('afwa_dust_mix')
+    for d,name in enumerate(rows):out[d]=getattr(state,state_attr(name))[0]
+def _dust_attached(state,cfg):
+    """True when the carrier holds this step's dust: a chem table with the
+    five bins must come with its chem state, or the carrier would be zero."""
+    if not dust_rows(cfg):return False
+    if getattr(state,'chem',None) is None:
+        raise RuntimeError('AFWA visibility expects the chem state that carries dust_1..dust_5; '
+                           'this domain state has none, so AFWA_VIS would silently omit dust')
+    return True
+def turb_on(cfg):
+    return bool(getattr(cfg,'afwa_diag_opt',0) and getattr(cfg,'afwa_turb_opt',0))
+def turb_deformation(cfg):
+    """WRF computes defor11/22/12 (cal_deform_and_div, first RK step) only for diff_opt 1 and 2;
+    otherwise turbulence_diagnostics reads the never-written zero tensors."""
+    return int(getattr(cfg,'diff_opt',0)) in (1,2)
 def needs_profile(cfg):
-    return bool(cfg.afwa_severe_opt or cfg.afwa_buoy_opt or cfg.afwa_ptype_opt or cfg.afwa_radar_opt or cfg.afwa_vil_opt or cfg.afwa_vis_opt or (cfg.afwa_icing_opt and icing_option(cfg)))
+    return bool(turb_on(cfg) or cfg.afwa_severe_opt or cfg.afwa_buoy_opt or cfg.afwa_ptype_opt or cfg.afwa_radar_opt or cfg.afwa_vil_opt or cfg.afwa_vis_opt or (cfg.afwa_icing_opt and icing_option(cfg)))
 def active_history(cfg):
     return {k:v for opt,fields in PACKAGES.items() if getattr(cfg,opt) for k,v in fields.items()}
 def scratch_shapes(cfg):
@@ -78,7 +138,7 @@ def scratch_shapes(cfg):
     result.update({k:plane for k in active_history(cfg)})
     if needs_profile(cfg):
         result.update({k:(cfg.nz,*plane) for k in ('afwa_temperature','afwa_z')})
-    if cfg.afwa_severe_opt or cfg.afwa_vis_opt or cfg.afwa_bad_data_check:
+    if cfg.afwa_severe_opt or cfg.afwa_vis_opt or cfg.afwa_bad_data_check or turb_on(cfg):
         result.update({k:(cfg.nz,*plane) for k in ('afwa_u','afwa_v')})
     if cfg.afwa_bad_data_check:
         result['afwa_theta']=(cfg.nz,*plane)
@@ -92,6 +152,11 @@ def scratch_shapes(cfg):
         result.update(uh_diag_col=plane,uh_diag_use=plane)
     if cfg.afwa_icing_opt:result.update({k:(cfg.nz,*plane) for k in ICING_RAW})
     if cfg.afwa_radar_opt or cfg.afwa_vil_opt:result['afwa_ze']=(cfg.nz,*plane)
+    if cfg.afwa_vis_opt and dust_rows(cfg):result['afwa_dust_mix']=(len(DUST_ROWS),*plane)
+    if turb_on(cfg):
+        result['afwa_turb']=(TURB_LAYERS,*plane)
+        result.update(afwa_tlyrbot=(TURB_LAYERS,),afwa_tlyrtop=(TURB_LAYERS,))
+        if turb_deformation(cfg):result.update({k:(cfg.nz,*plane) for k in TURB_WORK})
     return result
 
 def capture_atmosphere(state,cfg,atmosphere):
@@ -102,14 +167,25 @@ def capture_atmosphere(state,cfg,atmosphere):
     s('afwa_z1')[...]=np.float32(.5)*(zi[0]+zi[1])
     if needs_profile(cfg):s('afwa_temperature')[...]=atmosphere['temperature']
     check = bad_check_due(state,cfg)
-    if cfg.afwa_severe_opt or cfg.afwa_vis_opt or check:
+    if cfg.afwa_severe_opt or cfg.afwa_vis_opt or check or turb_on(cfg):
         s('afwa_u')[...]=atmosphere['u'];s('afwa_v')[...]=atmosphere['v']
+    if turb_on(cfg) and turb_deformation(cfg) and output_due(state,cfg):capture_deformation(state,cfg)
     # Active microphysics replaces native th_phy after RK and before its
     # heating limiter. With no microphysics it remains the phy_prep value.
     if check and not cfg.mp_physics:s('afwa_theta')[...]=atmosphere['theta']
     if not cfg.mp_physics:
         s('afwa_rho')[...]=atmosphere['rho'];s('afwa_dz')[...]=atmosphere['dz']
         if needs_profile(cfg):s('afwa_z')[...]=np.float32(.5)*(zi[:-1]+zi[1:])
+
+def capture_deformation(state,cfg):
+    """WRF's defor11/22/12 of this step's first RK step (u_2, v_2, w_2 and ph_2 at the start of the step),
+    the tensors turbulence_diagnostics reads after the RK steps, from the same wrf_smag_deform kernel
+    as diff_opt 1 and 2 mixing.  Rows the kernel leaves are WRF's never-written zeros."""
+    from woof.core.dycore import _wrf_smag_grid_args,launch_wrf_smag_deform,smag_boundary_flags
+    s=state.existing_scratch;tensors=tuple(s(k) for k in TURB_WORK)
+    for d in tensors:d.fill(0)
+    dims=[np.int32(cfg.nz),np.int32(cfg.ny),np.int32(cfg.nx),np.int32(state.phb.ndim==3),*smag_boundary_flags(cfg)]
+    launch_wrf_smag_deform(_wrf_smag_grid_args(state,cfg,time_t=False),*tensors,dims)
 
 def prepare_microphysics(state,cfg):
     if not cfg.afwa_diag_opt or not cfg.mp_physics:return
@@ -151,8 +227,12 @@ def restore_theta_ring(state,cfg,slices):
     """
     if getattr(cfg,'afwa_diag_opt',0) and bad_check_due(state,cfg):
         theta=state.existing_scratch('afwa_theta')
+        dry=state.total_theta() if getattr(state,'use_theta_m',0) else None
         for part in slices:
-            thb=state.thb[part] if state.thb.ndim==3 else state.thb[:,None,None]
+            if dry is not None:
+                theta[part]=dry[part]
+                continue
+            thb=state.thb[part] if state.thb.ndim==3 else state.thb[part[0]][:,None,None]
             theta[part]=state.thp[part]+thb
 
 def _bad_data(flags):
@@ -200,7 +280,7 @@ def update(state,cfg):
         get_kernel('afwa_diagnostics','afwa_ptype')(*launch,
             (s('afwa_temperature'),state.p,state.qv,s('afwa_z'),s('afwa_dz'),state.ht,
              fields['t2'],fields['swdown'],s('afwa_precip'),*(s(k) for k in PTYPE_HISTORY),
-             np.float32(cfg.afwa_ptype_ccn_tmp),np.float32(cfg.afwa_ptype_tot_melt),i32(cfg.nz),i32(n)))
+             np.float32(cfg.afwa_ptype_ccn_tmp),np.float32(cfg.afwa_ptype_tot_melt),i32(cfg.nz),i32(n),i32(bool(cfg.afwa_ptype_cloud_top_intent))))
     if due and (cfg.afwa_radar_opt or cfg.afwa_vil_opt):
         get_kernel('afwa_diagnostics','afwa_dbz')(((n*cfg.nz+127)//128,),(128,),
             (s('afwa_rho'),s('afwa_temperature'),state.qr,state.qs,state.qg,s('afwa_ze'),i32(n*cfg.nz)))
@@ -213,7 +293,8 @@ def update(state,cfg):
         get_kernel('afwa_diagnostics','afwa_visibility')(*launch,
             (s('afwa_temperature'),state.p,state.qv,s('afwa_z'),s('afwa_u'),s('afwa_v'),state.ht,
              state.qr,state.qs,state.qg,s('afwa_rho'),fields['psfc'],fields['t2'],fields['q2'],
-             s('afwa_pwat'),*(s(k) for k in VIS_HISTORY),i32(cfg.nz),i32(n)))
+             s('afwa_pwat'),*(s(k) for k in VIS_HISTORY),i32(cfg.nz),i32(n),
+             *((s('afwa_dust_mix'),i32(1)) if _dust_attached(state,cfg) else (z,i32(0)))))
 
     if due and cfg.afwa_buoy_opt:
         launch_buoyancy((s('afwa_temperature'),state.p,state.qv,s('afwa_z'),state.ht,
@@ -226,6 +307,19 @@ def update(state,cfg):
             (s('afwa_temperature'),s('afwa_z'),s('afwa_dz'),s('afwa_rho'),state.qr,state.qc,state.nc,
              *(s(k) for k in ICING_HISTORY),*(s(k) for k in ICING_RAW),
              i32(cfg.nz),i32(cfg.nz),i32(cfg.nz),i32(icing_option(cfg)),i32(n)))
+    if due and turb_on(cfg):
+        deformation=turb_deformation(cfg)
+        tensors=tuple(s(k) for k in TURB_WORK) if deformation else (z,z,z)
+        get_kernel('afwa_turbulence','afwa_turbulence')(*launch,
+            (s('afwa_u'),s('afwa_v'),s('afwa_temperature'),state.p,s('afwa_z'),state.ht,*tensors,
+             *(s(k) for k in tuple(TURB_HISTORY)[:5]),i32(deformation),i32(cfg.nz),i32(n)))
+        set_turb_layers(s('afwa_tlyrbot'),s('afwa_tlyrtop'))
+
+def set_turb_layers(bot,top):
+    """WRF's hard-coded afwa_tlyrbot / afwa_tlyrtop (module_diag_afwa.F, the afwa_turb_opt branch)."""
+    # Scalar stores: a device array refuses a host array as its fill.
+    for k in range(TURB_LAYERS):
+        bot[k]=np.float32(TURB_LAYER_BOT[k]);top[k]=np.float32(TURB_LAYER_TOP[k])
 
 
 def launch_icing(args):

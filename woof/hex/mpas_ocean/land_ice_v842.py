@@ -7,13 +7,15 @@ The pieces, each the v8.4.2 routine for one block, called where MPAS calls them:
   attenuation coefficients and the land-ice mask: the top drag on edges, its
   magnitude and the friction velocity, the boundary layer's mean temperature
   and salinity (with ``config_land_ice_flux_boundaryLayerNeighborWeight``'s
-  neighbours), the Jenkins transfer velocities, and the land-ice attenuation
-  coefficient;
+  neighbours), the Jenkins or Holland and Jenkins transfer velocities, and
+  the land-ice attenuation coefficient;
 - :func:`build_arrays` is ``ocn_surface_land_ice_fluxes_build_arrays``
   (``mpas_ocn_surface_land_ice_fluxes.F``, 'standalone' only), which
-  ``ocn_forward_mode_run`` calls before each step: the ISOMIP or Jenkins melt
-  fluxes (``compute_melt_fluxes`` without the ice's temperature) and the
-  accumulated land-ice mass and heat at time level 2;
+  ``ocn_forward_mode_run`` calls before each step: the ISOMIP, Jenkins or
+  HollandJenkins melt fluxes (``compute_melt_fluxes`` without the ice's
+  temperature, or with ``config_land_ice_flux_useHollandJenkinsAdvDiff``
+  ``compute_HJ99_melt_fluxes`` with the freezing solution where it freezes)
+  and the accumulated land-ice mass and heat at time level 2;
 - :func:`thick_tend`, :func:`vel_tend` and :func:`tracers_tend` are
   ``ocn_surface_land_ice_fluxes_thick``, ``_vel`` and ``_tracers`` (the
   active tracers), the terms ``ocn_tend_thick``, ``ocn_tend_vel`` and
@@ -34,20 +36,39 @@ and 8 (``tools/mpas_ocean_oracle/run_land_ice.F90`` and ``run_diagnostics.F90``,
 ``tests/test_mpas_ocean_land_ice_parity.py``; over forward steps,
 ``tests/test_mpas_ocean_forward_land_ice_parity.py``).
 
-Refused by name: ``config_land_ice_flux_formulation = 'HollandJenkins'`` (its
-transfer velocities call libm's ``log`` and ``pow``, not ported) and
-``config_land_ice_flux_useHollandJenkinsAdvDiff`` with the Jenkins fluxes
-(``compute_HJ99_melt_fluxes``, not ported).
+The Holland and Jenkins (1999) transfer velocities call libm's ``log``
+(glibc's ``logf``/``log``, the MIT transcriptions in glibc_flt32.cuh and
+glibc_flt64.cuh); gfortran folds their ``Pr**(2/3)`` and ``Sc**(2/3)`` at
+compile time, so no ``pow`` runs.
+
+Two v8.4.2 quirks, each a correction (woof.quirk_corrections), on in correct
+mode and off in exact mode:
+
+- ``woof_land_ice_hj_transfer_velocity``: v8.4.2 writes ``1/(Gamma_turb +
+  Gamma_mole)``, a dimensionless coefficient, as the HollandJenkins transfer
+  velocity (m/s); Holland and Jenkins (1999) (14) has ``u*/(Gamma_turb +
+  Gamma_mole)``, and so does the corrected value ('friction_velocity').
+- ``woof_land_ice_hj99_advdiff``: with ``config_land_ice_flux_useHollandJenkinsAdvDiff``
+  v8.4.2's ``build_arrays`` looks up its five freezing scratch fields as
+  ``freeze{InterfaceSalinity,InterfaceTemperature,FreshwaterFlux,HeatFlux,IceHeatFlux}Scratch``,
+  but the Registry declares the last three as
+  ``freeze{ThicknessFlux,TemperatureFlux,IceTemperatureFlux}Scratch``: the
+  pool hands back null fields and ``mpas_allocate_scratch_field`` dereferences
+  them, so v8.4.2 cannot run the option. Exact mode refuses it by name
+  ('refuse'); the correction runs it with its scratch ('run'), word for word
+  the routines' arithmetic (the oracle supplies the scratch under the names
+  the code reads).
 """
 from __future__ import annotations
 
 from functools import lru_cache
 from importlib.resources import files
+from pathlib import Path
 
 import numpy as np
 
 from woof import quirk_corrections
-from woof.hex.errors import ConfigurationRefusal
+from woof.hex.errors import ConfigurationRefusal, MpasPortError
 
 from .tend_v842 import COMPILE_OPTIONS, PRECISIONS, _precision_of, launch_options
 
@@ -60,11 +81,20 @@ SOURCE_FILES = (
 )
 MODULE_OPTIONS = COMPILE_OPTIONS
 MODES = ("off", "pressure_only", "standalone", "coupled")
-FORMULATIONS = ("ISOMIP", "Jenkins")
+FORMULATIONS = ("ISOMIP", "Jenkins", "HollandJenkins")
+#: the libm transcriptions prepended at each precision (the HollandJenkins log)
+MATH_HEADERS = {"r4": ("glibc_flt32.cuh",), "r8": ("glibc_flt64.cuh",)}
 _BLOCK = 128
 #: ocn_constants_init's cp_sw and latent_heat_fusion_mks (not configs)
 CP_SW = 3.996e3
 LATENT_HEAT_FUSION_MKS = 3.337e5
+#: ocn_constants_init's rho_fw (compute_HJ99_melt_fluxes)
+RHO_FW = 1.0e3
+#: the corrections this unit carries and their (exact, corrected) values
+HJ_TRANSFER_VELOCITY_KEY = "woof_land_ice_hj_transfer_velocity"
+HJ_TRANSFER_VELOCITY_VALUES = ("v842", "friction_velocity")
+HJ99_ADVDIFF_KEY = "woof_land_ice_hj99_advdiff"
+HJ99_ADVDIFF_VALUES = ("refuse", "run")
 
 #: Registry.xml defaults (v8.4.2) of the configs the land-ice routines read
 DEFAULT_CONFIGS = {
@@ -87,8 +117,11 @@ _FREEZING = ("coeff_0", "coeff_S", "coeff_p", "coeff_pS", "reference_pressure")
 def module_source(precision: str = "r4") -> str:
     if precision not in PRECISIONS:
         raise ValueError(f"precision must be one of {sorted(PRECISIONS)}")
+    import woof.core.kernels as kernels
+    root = Path(kernels.__file__).parent
+    math = "\n".join((root / name).read_text(encoding="utf-8") for name in MATH_HEADERS[precision])
     body = files("woof.hex.mpas_ocean").joinpath("land_ice_v842.cu").read_text(encoding="utf-8")
-    return ("#define MPAS_RKIND8 1\n" if precision == "r8" else "") + body
+    return ("#define MPAS_RKIND8 1\n" if precision == "r8" else "") + math + "\n" + body
 
 
 @lru_cache(maxsize=None)
@@ -132,28 +165,68 @@ def check_config(configs: dict) -> None:
             knob="config_land_ice_flux_mode", value=m,
             reason="v8.4.2 allocates no land-ice fields for another mode",
             declaration="config_land_ice_flux_mode = 'off' | 'pressure_only' | 'standalone' | 'coupled'")
-    # the opt-in's value is checked under every mode and formulation, so a typo
-    # is refused under Jenkins too and not only where ISOMIP reads it
+    # the opt-ins' values are checked under every mode and formulation, so a
+    # typo is refused everywhere and not only where its branch reads it
     isomip_salinity_corrected(configs)
+    hj_transfer_velocity_corrected(configs)
+    hj99_advdiff_runs(configs)
     if not fluxes_on(configs):
         return
     formulation = _config(configs, "config_land_ice_flux_formulation")
-    if formulation == "HollandJenkins":
-        raise ConfigurationRefusal(
-            knob="config_land_ice_flux_formulation", value=formulation,
-            reason="the Holland and Jenkins transfer velocities call libm's log and pow, which are not ported",
-            declaration="config_land_ice_flux_formulation = 'ISOMIP' | 'Jenkins'")
     if formulation not in FORMULATIONS:
         raise ConfigurationRefusal(
             knob="config_land_ice_flux_formulation", value=formulation,
             reason="v8.4.2 stops on a formulation other than 'ISOMIP', 'Jenkins' or 'HollandJenkins'",
-            declaration="config_land_ice_flux_formulation = 'ISOMIP' | 'Jenkins'")
-    if (m == "standalone" and formulation == "Jenkins"
-            and _config(configs, "config_land_ice_flux_useHollandJenkinsAdvDiff")):
+            declaration="config_land_ice_flux_formulation = 'ISOMIP' | 'Jenkins' | 'HollandJenkins'")
+    if advdiff_on(configs) and not hj99_advdiff_runs(configs):
         raise ConfigurationRefusal(
             knob="config_land_ice_flux_useHollandJenkinsAdvDiff", value=True,
-            reason="compute_HJ99_melt_fluxes (the Holland and Jenkins advection-diffusion fluxes) is not ported",
-            declaration="config_land_ice_flux_useHollandJenkinsAdvDiff = .false.")
+            reason="v8.4.2's build_arrays looks its freezing scratch fields up under names its Registry does not "
+                   f"declare and dereferences the null fields (exact mode); {HJ99_ADVDIFF_KEY} = 'run' (correct "
+                   "mode) runs it",
+            declaration=f"config_land_ice_flux_useHollandJenkinsAdvDiff = .false., or {HJ99_ADVDIFF_KEY} = 'run'")
+
+
+def advdiff_on(configs: dict) -> bool:
+    """Whether ``build_arrays`` reaches ``compute_HJ99_melt_fluxes``: 'standalone'
+    with the Jenkins or HollandJenkins formulation and the switch on."""
+    return (mode(configs) == "standalone"
+            and _config(configs, "config_land_ice_flux_formulation") in ("Jenkins", "HollandJenkins")
+            and bool(_config(configs, "config_land_ice_flux_useHollandJenkinsAdvDiff")))
+
+
+def _named_option(configs: dict, key: str, values: tuple[str, str], reason: str):
+    value = quirk_corrections.option(configs, key)
+    if value not in values:
+        raise ConfigurationRefusal(knob=key, value=value, reason=reason,
+                                   declaration=f"{key} = " + " | ".join(repr(v) for v in values))
+    return value
+
+
+def hj_transfer_velocity_corrected(configs: dict) -> bool:
+    """The corrected HollandJenkins transfer velocity (``woof_land_ice_hj_transfer_velocity``).
+
+    v8.4.2 sets ``landIceTracerTransferVelocities`` to ``1/(Gamma_turb + 12.5 *
+    Pr**(2/3) - 6)`` (and Sc for salt): Holland and Jenkins (1999) (14)-(16)
+    without their numerator, the friction velocity, so a dimensionless
+    coefficient stands where ``compute_melt_fluxes`` takes a velocity (m/s),
+    about 1/u* (some 100 times) too large. 'v842' (exact mode) keeps it word
+    for word; 'friction_velocity' (correct mode) is ``u*/(Gamma_turb +
+    Gamma_mole)``.
+    """
+    return _named_option(configs, HJ_TRANSFER_VELOCITY_KEY, HJ_TRANSFER_VELOCITY_VALUES,
+                         "the HollandJenkins transfer velocity is v8.4.2's bare coefficient or u* times it"
+                         ) == "friction_velocity"
+
+
+def hj99_advdiff_runs(configs: dict) -> bool:
+    """Whether ``config_land_ice_flux_useHollandJenkinsAdvDiff`` may run
+    (``woof_land_ice_hj99_advdiff = 'run'``, correct mode); v8.4.2 cannot
+    run it (its freezing scratch fields are looked up under undeclared names),
+    so exact mode ('refuse') refuses it by name."""
+    return _named_option(configs, HJ99_ADVDIFF_KEY, HJ99_ADVDIFF_VALUES,
+                         "the Holland and Jenkins advection-diffusion fluxes are refused (v8.4.2 cannot run "
+                         "them) or run with their scratch") == "run"
 
 
 def isomip_salinity_corrected(configs: dict) -> bool:
@@ -202,7 +275,7 @@ def input_fields(*, mesh: dict, state: dict, tracers: dict, diagnostics: dict, f
     ``state`` holds the time level's ``normalVelocity`` and ``layerThickness``;
     ``tracers`` its ``activeTracers`` with their indices; ``mesh`` the counts,
     ``cellsOnEdge``, ``cellsOnCell``, ``nEdgesOnCell``, ``maxLevelCell`` and
-    ``cellMask``.
+    ``cellMask`` (and ``fCell`` for 'HollandJenkins').
     """
     import cupy as cp
     if not fluxes_on(configs):
@@ -237,12 +310,24 @@ def input_fields(*, mesh: dict, state: dict, tracers: dict, diagnostics: dict, f
         i32(n_cells), i32(nl), i32(me), i32(d["index_landIceBoundaryLayerTemperature"]),
         i32(d["index_landIceBoundaryLayerSalinity"]),
         real(_config(configs, "config_land_ice_flux_boundaryLayerNeighborWeight"))))
-    if _config(configs, "config_land_ice_flux_formulation") == "Jenkins":
+    formulation = _config(configs, "config_land_ice_flux_formulation")
+    if formulation == "Jenkins":
         _launch(precision, "ocn_li_jenkins_transfer_v842", n_cells, (
             d["landIceTracerTransferVelocities"], d["landIceFrictionVelocity"], i32(n_cells),
             i32(d["index_landIceHeatTransferVelocity"]), i32(d["index_landIceSaltTransferVelocity"]),
             real(_config(configs, "config_land_ice_flux_jenkins_heat_transfer_coefficient")),
             real(_config(configs, "config_land_ice_flux_jenkins_salt_transfer_coefficient"))))
+    elif formulation == "HollandJenkins":
+        if m.get("fCell") is None:
+            raise ConfigurationRefusal(
+                knob="config_land_ice_flux_formulation", value=formulation,
+                reason="the Holland and Jenkins transfer velocities read the mesh's fCell, which this mesh pool "
+                       "does not carry",
+                declaration="a mesh pool with fCell, or config_land_ice_flux_formulation = 'ISOMIP' | 'Jenkins'")
+        _launch(precision, "ocn_li_holland_jenkins_transfer_v842", n_cells, (
+            d["landIceTracerTransferVelocities"], d["landIceFrictionVelocity"], m["fCell"], i32(n_cells),
+            i32(d["index_landIceHeatTransferVelocity"]), i32(d["index_landIceSaltTransferVelocity"]),
+            i32(hj_transfer_velocity_corrected(configs))))
     _launch(precision, "ocn_li_attenuation_v842", n_cells, (
         d["surfaceFluxAttenuationCoefficient"], f["landIceMask"], i32(n_cells),
         real(_config(configs, "config_land_ice_flux_attenuation_coefficient"))))
@@ -255,7 +340,11 @@ def build_arrays(*, dt: float, mesh: dict, state: dict, diagnostics: dict, forci
     at both levels (``NAME``, ``NAME@2``); ``diagnostics`` the boundary-layer
     tracers and transfer velocities with their indices; ``forcing`` the
     land-ice pressure, fraction and mask, the interface tracers (with their
-    indices) and the three fluxes (written). ``dt`` is the clock's step.
+    indices) and the three fluxes (written), and ``landIceSurfaceTemperature``
+    under ``config_land_ice_flux_useHollandJenkinsAdvDiff``. ``dt`` is the
+    clock's step. A Holland and Jenkins (1999) interface salinity that is not
+    positive raises :class:`~woof.hex.errors.MpasPortError` where v8.4.2 logs
+    MPAS_LOG_CRIT and stops.
     """
     import cupy as cp
     if mode(configs) != "standalone":
@@ -268,8 +357,8 @@ def build_arrays(*, dt: float, mesh: dict, state: dict, diagnostics: dict, forci
     n = int(mesh["nCellsSolve"])
     params = cp.asarray(np.array([
         _config(configs, "config_density0"), CP_SW, LATENT_HEAT_FUSION_MKS,
-        _config(configs, "config_land_ice_flux_ISOMIP_gammaT"), _config(configs, "config_land_ice_flux_cp_ice")],
-        dtype=real))
+        _config(configs, "config_land_ice_flux_ISOMIP_gammaT"), _config(configs, "config_land_ice_flux_cp_ice"),
+        RHO_FW], dtype=real))
     cavity = _cavity(configs, real)
     fluxes = (f["landIceInterfaceTracers"], f["landIceFreshwaterFlux"], f["landIceHeatFlux"], f["heatFluxToLandIce"])
     if _config(configs, "config_land_ice_flux_formulation") == "ISOMIP":
@@ -279,6 +368,23 @@ def build_arrays(*, dt: float, mesh: dict, state: dict, diagnostics: dict, forci
             i32(f["index_landIceInterfaceTemperature"]),
             i32(d["index_landIceBoundaryLayer" + ("Salinity" if isomip_salinity_corrected(configs)
                                                   else "Temperature")])))
+    elif advdiff_on(configs):
+        if f.get("landIceSurfaceTemperature") is None:
+            raise ConfigurationRefusal(
+                knob="config_land_ice_flux_useHollandJenkinsAdvDiff", value=True,
+                reason="compute_HJ99_melt_fluxes reads landIceSurfaceTemperature, which this forcing pool does not "
+                       "carry", declaration="a forcing pool with landIceSurfaceTemperature")
+        bad = cp.zeros(1, dtype=np.int32)
+        _launch(precision, "ocn_li_hj99_melt_v842", n, (
+            *fluxes, bad, d["landIceBoundaryLayerTracers"], d["landIceTracerTransferVelocities"],
+            f["landIcePressure"], f["landIceSurfaceTemperature"], f["landIceFraction"], f["landIceMask"], params,
+            cavity, i32(n), i32(d["index_landIceBoundaryLayerTemperature"]),
+            i32(d["index_landIceBoundaryLayerSalinity"]), i32(d["index_landIceHeatTransferVelocity"]),
+            i32(d["index_landIceSaltTransferVelocity"]), i32(f["index_landIceInterfaceTemperature"]),
+            i32(f["index_landIceInterfaceSalinity"])))
+        if n > 0 and int(bad.get()[0]):
+            raise MpasPortError("compute_HJ99_melt_fluxes: interfaceSalinity is negative (v8.4.2 logs "
+                                "MPAS_LOG_CRIT and stops): a boundary-layer salinity at or below zero under land ice")
     else:
         _launch(precision, "ocn_li_jenkins_melt_v842", n, (
             *fluxes, d["landIceBoundaryLayerTracers"], d["landIceTracerTransferVelocities"], f["landIcePressure"],

@@ -506,3 +506,14 @@ def test_lts_divergence_damping_takes_every_keyword_the_acoustic_loop_passes():
                 if p.kind is inspect.Parameter.KEYWORD_ONLY and not name.startswith("_")}
 
     assert keywords(CudaHorizontal.divergence_damping_3d) <= keywords(LocalTimestepAttachment.divergence_damping_3d)
+
+
+def test_the_boundary_warning_names_the_noise_the_option_and_its_cost(monkeypatch):
+    from woof.hex.fullstep_lts_admission import INTERFACE_DAMPING_ENV, boundary_warning
+
+    monkeypatch.delenv(INTERFACE_DAMPING_ENV, raising=False)
+    assert boundary_warning(np.array([1, 2, 2, 2])) is None
+    monkeypatch.setenv(INTERFACE_DAMPING_ENV, "on")
+    text = boundary_warning(np.array([1, 2, 2, 2]))
+    assert "grid-scale noise" in text and "240 to 60 km" in text
+    assert "--no-fullstep-local-timestep" in text and "1.6 times the cell steps" in text and INTERFACE_DAMPING_ENV + "=on" in text

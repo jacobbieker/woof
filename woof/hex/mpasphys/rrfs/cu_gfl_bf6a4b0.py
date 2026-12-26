@@ -84,9 +84,9 @@ __device__ inline bool operator>=(GFReal a,GFReal b){return a.value>=b.value;}
 __device__ inline bool operator==(GFReal a,GFReal b){return a.value==b.value;}
 __device__ inline bool operator!=(GFReal a,GFReal b){return a.value!=b.value;}
 // Typed CUDA support for MPAS-Model-rrfs/src/core_atmosphere/physics/physics_noaa/GFL/MPAS/module_cu_gfl_common.F90:1-11
-template<class A,class B> __device__ inline auto gf_max(A a,B b)->decltype(a+b){return b>a?decltype(a+b)(b):decltype(a+b)(a);}
+template<class A,class B> __device__ inline auto gf_max(A a,B b)->decltype(a+b){return a>b?decltype(a+b)(a):decltype(a+b)(b);}
 // Typed CUDA support for MPAS-Model-rrfs/src/core_atmosphere/physics/physics_noaa/GFL/MPAS/module_cu_gfl_common.F90:1-11
-template<class A,class B> __device__ inline auto gf_min(A a,B b)->decltype(a+b){return b<a?decltype(a+b)(b):decltype(a+b)(a);}
+template<class A,class B> __device__ inline auto gf_min(A a,B b)->decltype(a+b){return a<b?decltype(a+b)(a):decltype(a+b)(b);}
 // Native ABS_EXPR semantics, including -0: MPAS-Model-rrfs/src/core_atmosphere/physics/physics_noaa/GFL/module_cu_gfl_deep.F90:3389-3585
 __device__ inline GFReal gf_abs(GFReal a){return fabsf(a.value);}
 // Typed CUDA support for MPAS-Model-rrfs/src/core_atmosphere/physics/physics_noaa/GFL/MPAS/module_cu_gfl_common.F90:1-11
@@ -11792,7 +11792,7 @@ __device__ void cup_forcing_ens_3d (GFWorkspace &workspace, GFReal * closure_n, 
 
                     M_1542 = 1.000000047497451305389404296875e-3f;
                     D_9451 = pr_ens[(stride_1478 * 15 + offset_1479) + (long long) i];
-                    M_1542 = gf_max(D_9451, M_1542);
+                    M_1542 = gf_max(M_1542, D_9451);
                     a1 = M_1542;
                   }
                   {
@@ -43885,8 +43885,6 @@ struct GFS {
   __device__ __forceinline__ bool operator!=(decltype(nullptr)) const {return p!=nullptr;}
   template<class I> __device__ __forceinline__ GFReal& operator[](I i) const {return p[(long long)i*stride];}
 };
-// A contiguous array held on the thread's stack (the fixed zuh2 of the source), never a lane array.
-typedef GFReal* GFRawP;
 '''
 
 _WORKSPACE_START = 'struct GFWorkspace {'
@@ -44022,6 +44020,8 @@ def lower(support: str, scheme: str, entry: str) -> str:
     scheme = re.sub(r'\bint \*', 'GIP ', scheme)
     if before < 1000 or re.search(r'\bGFReal \*|\bint \*', scheme):
         raise ValueError(f"GF-Li pointers: {before}")
+    # Spelled out, not a typedef: Metal needs the pointer's address space at its use.
+    scheme = scheme.replace('GFRawP zuh2', 'GFReal * zuh2')
     return _DEFINES + support + "\n" + scheme + "\n" + entry
 
 
@@ -44163,7 +44163,8 @@ def _word(value, kind):
     return kind(item)
 
 
-def launch_columns(fields, *, ncol, nz, pbl_scheme, row_dx_first, native_dimensions=None, saved_fct_error=None, order=None):
+def launch_columns(fields, *, ncol, nz, pbl_scheme, row_dx_first, native_dimensions=None, saved_fct_error=None, order=None,
+                   positions=None):
     """RRFS fork MPAS-Model-rrfs/src/core_atmosphere/physics/physics_noaa/GFL/MPAS/module_cu_gfl_mpas.F90:33-745 at 1d6e370e.
 
     Fields are read and written where they are: :class:`Levels` wraps an MPAS pool array [level, column]; a plain
@@ -44173,7 +44174,15 @@ def launch_columns(fields, *, ncol, nz, pbl_scheme, row_dx_first, native_dimensi
     through native_dimensions; the driver uses its ordinary interface allocation. order: optional device int32
     permutation (position -> column) placing columns of like activity in the same warps; every column's words are the
     same in any order. Values are never decoded or processed on the host, and nothing here waits for the card.
+    positions: how many positions of ``order`` this launch runs (default all ncol); fields, records and the session stay
+    sized by ncol, so a slot can run its columns as groups (correct mode GL1, driver_gfl_bf6a4b0.spacing_groups).
     """
+    if positions is None:
+        positions = ncol
+    elif not 0 <= int(positions) <= ncol or order is None or order.size < int(positions):
+        # THE BREAKAGE THIS PREVENTS: a group launch past the session's columns, or one with no order, would run
+        # columns 0..positions-1 instead of the group's own.
+        raise ValueError(f"GF-Li group launch: {positions} positions need an order of as many columns within {ncol}")
     import cupy as cp
     import numpy as np
     vertical_names = ('kms','kme','kds','kde','kts','kte')
@@ -44221,11 +44230,11 @@ def launch_columns(fields, *, ncol, nz, pbl_scheme, row_dx_first, native_dimensi
     diagnostics, highwater, tables = held['diagnostics'], held['highwater'], held['tables']
     tile, capacity = held['tile'], held['capacity']
     result = {'diagnostics': diagnostics, 'scratch_highwater': highwater, 'saved_fct_error': saved_fct_error}
-    if ncol == 0:
+    if ncol == 0 or positions == 0:
         return result
     kernel = _module(device).get_function('gfl_columns')
     numbers = [np.int32(scalars[name]) if name in INTEGER_FIELDS else np.float32(scalars[name]) for name in _SCALARS]
-    kernel((tile // LANES,), (LANES,), (np.int32(ncol), np.int32(nz), tables[0], tables[1], tables[2], tables[3],
+    kernel((tile // LANES,), (LANES,), (np.int32(positions), np.int32(nz), tables[0], tables[1], tables[2], tables[3],
         np.int64(len(pbl_scheme.encode('ascii'))), held['scratch'], np.uint64(capacity), diagnostics, highwater, row_dx_first,
         *numbers, *(np.int32(word) for word in vertical), saved_fct_error, order if order is not None else np.uint64(0)))
     if not held.get('reported'):
@@ -44361,9 +44370,14 @@ def bind_native_pools(provider, call):
     return bind(provider, call)
 
 
+#: Correct mode: the fork corrections this slot carries (woof.hex.mpasphys.rrfs.fork_corrections). GL1: the mid-level
+#: plume's spacing test per column (driver_gfl_bf6a4b0.spacing_groups); the CUDA text is the same in both modes.
+CORRECTIONS = ("GL1",)
+
+
 def register(registry):
     """Select MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_convection.F:668-710."""
-    registry.register('convection', SCHEME, BACKEND, run_slot)
+    registry.register('convection', SCHEME, BACKEND, run_slot, corrections=CORRECTIONS)
 
 
 BACKEND_ENTRY = ('convection', SCHEME, BACKEND, run_slot)

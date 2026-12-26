@@ -564,7 +564,7 @@ def make_ice_number(q_ice_m3, temperature_k) -> np.ndarray:
     # A NaN or a value past the integer range converts to x86's "integer
     # indefinite", the most negative integer, so row 1; NumPy on AArch64
     # saturates instead.  Row 1 on every host, as the native closure
-    # (tools/grib1_bridge/src/cold_start.rs) takes it.
+    # (tools/grib1_bridge/src/cold_start.rs) takes it (jacobbieker/woof#150).
     idx = np.where(np.abs(idx) < np.float32(2.0 ** 63), idx, np.float32(-1.0))
     idx = np.clip(idx.astype(np.int64), 1, 94)
     # :9087  corr = temp - int(temp): the INTEGER back to REAL, exactly.

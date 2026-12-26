@@ -552,8 +552,10 @@ def fetch_listed_emission(row, *, start, end, cache=None, progress=print):
         value = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
         return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
 
+    from woof.core.chem_fire import newest_source_hour
     latency = float((row.time or {}).get("latency_s", 0.0) or 0.0)
-    newest = (utc(start) - timedelta(seconds=latency)).replace(minute=0, second=0, microsecond=0)
+    period = chem_source_netcdf._period_s(row)
+    newest = newest_source_hour(utc(start), latency, period)
     first = newest - timedelta(hours=23)
     last = utc(end).replace(minute=0, second=0, microsecond=0)
     cache = Path(cache) if cache is not None else source_cache_dir(row.name)
@@ -575,15 +577,19 @@ def fetch_listed_emission(row, *, start, end, cache=None, progress=print):
         print(f"warning: {row.name}: the publisher lists no hour between "
               f"{first.isoformat()} and {newest.isoformat()} (the trailing 24 h a "
               f"fire run started at {utc(start).isoformat()} reads); its archive "
-              f"({row.grid['listing'].get('url')}) does not reach this date, so "
+              f"({row.grid['listing'].get('url') or row.grid['listing'].get('dataset')}) does not reach this date, so "
               "this run emits no new fire smoke (HRRR's own smoke and RAP's edge "
               "smoke still run)", file=sys.stderr, flush=True)
-    files = []
+    files, periods = [], set()
     for hour in wanted:
+        start_of = chem_source_netcdf.period_start(hour, period)
+        if start_of in periods:     # a daily file serves 24 hours: fetched once
+            continue
+        periods.add(start_of)
         path, _receipt = chem_source_netcdf.fetch_hour(row, hour, cache)
         files.append(path)
     if files:
-        progress(f"emission: {row.name} {len(files)} posted hour(s) "
+        progress(f"emission: {row.name} {len(wanted)} posted hour(s) in {len(files)} file(s) "
                  f"{wanted[0].isoformat()}..{wanted[-1].isoformat()}")
     return files
 

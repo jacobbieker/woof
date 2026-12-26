@@ -21,6 +21,14 @@ come from the same sources) for every ``atan`` and ``asin`` argument and every `
 ``cos`` argument below 105414350 in magnitude; above that glibc 2.44's build
 of ``branred.c`` rounds some reductions differently
 (``tools/glibc239_libm_gpu/verification.log``).
+
+Corrected-mode routes with no correctly rounded path of their own (the
+E3SM coupler's flux psimhu atan and orbital albedo) take, without this
+opt-in, ``cr_trig64_g239.cuh`` (:func:`route` with ``corrected=True``,
+:func:`cr_header_text`): the same ``g239::g239_*`` names over woof's
+``wcr_sin``/``wcr_atan`` (``f64cr.cuh``) and CORE-MATH's ``cr_cos``
+(``cr_cos_flt64.cuh``) and ``cr_asin`` (``cr_asin_flt64.cuh``), all
+permissive. Each call is within 1 ulp of glibc's word; not word-exact.
 """
 from __future__ import annotations
 
@@ -31,6 +39,10 @@ VARIABLE = "WOOF_GLIBC239_LIBM64"
 SOURCE_VARIABLE = "WOOF_GLIBC239_LIBM64_SOURCE"
 #: The macro a kernel unit sees when the transcription is prepended
 MACRO = "WOOF_GLIBC239_TRIG64"
+#: The macro a kernel unit sees when the correctly rounded stand-ins are prepended (with :data:`MACRO`)
+CR_MACRO = "WOOF_TRIG64_CR"
+#: The kernel headers :func:`cr_header_text` composes, in order
+CR_HEADERS = ("f64cr.cuh", "cr_cos_flt64.cuh", "cr_asin_flt64.cuh", "cr_trig64_g239.cuh")
 
 
 def enabled() -> bool:
@@ -43,19 +55,69 @@ def enabled() -> bool:
     raise ValueError(f"{VARIABLE}={value!r}; expected 1 (opt in) or unset")
 
 
+def route(corrected: bool = False) -> str | None:
+    """The binary64 trig a glibc-gated kernel compiles: ``'glibc239'`` (the opt-in transcription),
+    ``'cr'`` (``corrected``: a corrected-mode route with no correctly rounded path of its own), or None
+    (refused)."""
+    if enabled():
+        return "glibc239"
+    return "cr" if corrected else None
+
+
+def cr_header_text() -> str:
+    """The correctly rounded stand-ins (permissive, package data), behind :data:`MACRO` and :data:`CR_MACRO`."""
+    import woof.core.kernels as kernels
+    root = Path(kernels.__file__).parent
+    return "\n".join((root / name).read_text(encoding="utf-8") for name in CR_HEADERS) + "\n"
+
+
 def header_path() -> Path:
     return Path(os.environ.get(SOURCE_VARIABLE) or
                 Path(__file__).resolve().parents[2] / "tools" / "glibc239_libm_gpu" / "glibc239_trig_flt64.cuh")
 
 
-def header_text() -> str:
-    """The transcription, behind its macro; raises when the checkout lacks it."""
+def header_text(kind: str | None = None) -> str:
+    """The trig ``kind`` names (default :func:`route`): the transcription behind its macro (raises when the
+    checkout lacks it), or for ``'cr'`` :func:`cr_header_text`."""
+    if (kind or route()) == "cr":
+        return cr_header_text()
     path = header_path()
     if not path.is_file():
         raise RuntimeError(
             f"{VARIABLE}=1 needs the opt-in glibc 2.39 transcription, {path}, which only a source "
-            f"checkout carries (no wheel does; see NOTICE); {SOURCE_VARIABLE} names another copy")
+            f"checkout carries (no wheel or container image does; see NOTICE); {SOURCE_VARIABLE} names another copy")
     return f"#define {MACRO} 1\n" + path.read_text(encoding="utf-8") + "\n"
+
+
+def atan2_text(kind: str) -> str:
+    """``g239::g239_atan2`` to follow :func:`header_text`: the transcription's (``tools/glibc239_libm_gpu/``, the
+    same opt-in), or for ``'cr'`` woof's own over the stand-ins' ``g239_atan``, within 2 ulp of glibc's."""
+    if kind == "cr":
+        return CR_ATAN2
+    path = header_path().with_name("glibc239_atan2_flt64.cuh")
+    if not path.is_file():
+        raise RuntimeError(f"{VARIABLE}=1 needs {path}, which only a source checkout carries "
+                           "(no wheel or container image does; see NOTICE)")
+    return path.read_text(encoding="utf-8")
+
+
+CR_ATAN2 = """
+namespace g239 {
+// atan2 for finite arguments: the ratio's atan, moved to x < 0's half plane
+__device__ __forceinline__ double g239_atan2(double y, double x)
+{
+    const double pi = 0x1.921fb54442d18p+1, low = 0x1.1a62633145c07p-53;
+    if (x == 0.0 && y == 0.0) return copysign(__double_as_longlong(x) < 0 ? pi : 0.0, y);
+    const bool steep = fabs(y) > fabs(x);
+    const double a = g239_atan(steep ? __ddiv_rn(fabs(x), fabs(y)) : __ddiv_rn(fabs(y), fabs(x)));
+    double r = a;
+    if (steep) r = x < 0.0 ? __dadd_rn(__dmul_rn(0.5, pi), __dadd_rn(a, __dmul_rn(0.5, low)))
+                           : __dsub_rn(__dmul_rn(0.5, pi), __dsub_rn(a, __dmul_rn(0.5, low)));
+    else if (x < 0.0) r = __dsub_rn(pi, __dsub_rn(a, low));
+    return copysign(r, y);
+}
+}  // namespace g239
+"""
 
 
 def refusal_suffix() -> str:

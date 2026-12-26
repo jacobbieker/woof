@@ -11,6 +11,7 @@ The shared device mathematics header is supplied by the physics driver.
 # https://www.apache.org/licenses/LICENSE-2.0
 # Provided AS IS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
 from __future__ import annotations
+from woof.hex import physics_training_smooth as _smooth
 from woof.hex import numerics as _hex_numerics
 from functools import lru_cache
 import numpy as np
@@ -3033,7 +3034,7 @@ TEMPO_HDN inline void semilagrangian_sedimentation(const TempoParams& P, const T
     } else {
       qpi[k] = qa[k] + 0.5f * (dip + dim) * dza[k];
       qmi[k] = 2.0f * qa[k] - qpi[k];
-      if (qpi[k] > 0.0f || qmi[k] < 0.0f) {
+      if ((C.semi_sedi_flag >= 2 ? qpi[k] < 0.0f : qpi[k] > 0.0f) || qmi[k] < 0.0f) {
         qpi[k] = qa[k];
         qmi[k] = qa[k];
       }
@@ -4204,6 +4205,9 @@ def _shared_pow_define(device_math_source: str) -> str:
 
 def _fast(numerics: str | None = None) -> bool:
     """Whether this numerics mode is fast (the process mode when none is named)."""
+    from woof.hex.mpasphys.rrfs import tempo_math as _tempo_math
+    if numerics is None and _tempo_math.exact_selected():
+        return False
     return (_hex_numerics.mode() if numerics is None else _hex_numerics.normalise(numerics)) == "fast"
 
 
@@ -4222,16 +4226,31 @@ def _column_source(numerics: str | None = None, corrections=()) -> str:
     from woof.hex.mpasphys.rrfs.tempo_allfloat_v303 import all_float_source
     from woof.hex.mpasphys.rrfs.tempo_fastsed_v303 import fast_sed_source
     from woof.hex.mpasphys.rrfs.tempo_tinymass_v303 import tiny_mass_source
-    return tiny_mass_source(all_float_source(fast_dp_source(fast_sed_source(column))))
+    from woof.hex.mpasphys.rrfs import tempo_math as _tempo_math
+    fast_col = tiny_mass_source(all_float_source(fast_dp_source(fast_sed_source(column))))
+    if _tempo_math.mixed_selected():
+        fast_col = _tempo_math.apply_mixed_guardrails(fast_col)
+    return fast_col
 
 
-def _mpas_source(numerics: str | None = None) -> str:
-    """The MPAS slice kernels: strict is ``_MPAS`` byte for byte; fast swaps their glibc replicas for CUDA
-    binary32 functions (tempo_allfloat_v303.all_float_mpas)."""
+def _mpas_source(numerics: str | None = None, corrections=()) -> str:
+    """Build the shared TEMPO driver slice, retaining native arithmetic in exact mode."""
+    source = _MPAS
+    if "TP8" in (corrections or ()):
+        # tempo_from stores zz*rho_zz in f[18]. This is already dry density.
+        # The vapour mixing ratio is per unit dry mass, including after fallout.
+        source = _once(source, "f[18][x]/(1.0f+f[4][x])", "f[18][x]", "TP8 dry mass")
+    if "TP9" in (corrections or ()):
+        # MPAS volg is m^3/kg. TEMPO carries qb in L/kg across all internal
+        # substeps. Scale only at the two model boundaries, when hail is on.
+        load = "f[maps[j]][x]=m[j][x];"
+        store = "for(int j=3;j<13;++j)if(j<8 || (j<11?aero:hail))m[j][x]=f[maps[j]][x];"
+        source = _once(source, load, load + "\n if(hail)f[16][x]*=1000.0f;", "TP9 load")
+        source = _once(source, store, store + "\n if(hail)m[12][x]*=0.001f;", "TP9 store")
     if not _fast(numerics):
-        return _MPAS
+        return source
     from woof.hex.mpasphys.rrfs.tempo_allfloat_v303 import all_float_mpas
-    return all_float_mpas(_MPAS)
+    return all_float_mpas(source)
 
 
 @lru_cache(maxsize=None)
@@ -4265,10 +4284,17 @@ def fast_tables(tables):
 _SCALAR_INDEX = {}
 
 
+_SCALAR_UPLOADED: set[tuple[int, int, int, int]] = set()
+
 def _set_scalars(module, tables):
     """Write the fast module's constant-bank parameter block (tempo_k) from the binary32 blob, on the current
     stream, before the launch that reads it."""
     import cupy as cp
+    from woof.hex.turbo_controls import fwd_speed_enabled as _fwd_t_sc
+    if _fwd_t_sc():
+        _ck = (int(cp.cuda.runtime.getDevice()), id(module), int(tables.data.ptr), int(tables.nbytes))
+        if _ck in _SCALAR_UPLOADED:
+            return
     device = tables.device.id
     index = _SCALAR_INDEX.get(device)
     if index is None:
@@ -4277,6 +4303,9 @@ def _set_scalars(module, tables):
     symbol = module.get_global_var("tempo_k")  # the symbol's device address (CuPy returns it as an int)
     cp.cuda.runtime.memcpyAsync(int(getattr(symbol, "ptr", symbol)), words.data.ptr, words.nbytes,
                                 cp.cuda.runtime.memcpyDeviceToDevice, cp.cuda.get_current_stream().ptr)
+
+    if _fwd_t_sc():
+        _SCALAR_UPLOADED.add(_ck)
 
 
 def _device_tables(module, tables, blob_bytes):
@@ -4305,7 +4334,7 @@ def cuda_source(device_math_source: str, *, max_levels: int = 100, numerics: str
         raise ValueError("TEMPO column capacity must be a positive integer")
     driver = corrected_sources(corrections)[1]
     return (f"#define TEMPO_NZ_MAX {max_levels}\n" + _shared_pow_define(device_math_source) + device_math_source
-            + _column_source(numerics, corrections) + driver + _mpas_source(numerics))
+            + _column_source(numerics, corrections) + driver + _mpas_source(numerics, corrections))
 
 
 # Unbounded on purpose (one entry per card and variant): a bounded per-card cache thrashes once ranks x
@@ -4351,14 +4380,14 @@ def warp_source(device_math_source: str, *, max_levels: int = 100, numerics: str
         raise ValueError("TEMPO column capacity must be a positive integer")
     warp = corrected_sources(corrections)[2]
     return (f"#define TEMPO_NZ_MAX {max_levels}\n#define TEMPO_WARP 1\n" + _shared_pow_define(device_math_source)
-            + device_math_source + _column_source(numerics, corrections) + warp + _mpas_source(numerics))
+            + device_math_source + _column_source(numerics, corrections) + warp + _mpas_source(numerics, corrections))
 
 
 # Per-card module cache, unbounded on purpose: entries are cards x variants. A bounded LRU thrashes once
 # ranks x variants exceed it, and the evicted card reloads its module on every call (thompson_v842._module
 # at maxsize=8 on 8 cards, measured 2026-10-28: 1.28 s/step against 0.25 s unbounded).
 @lru_cache(maxsize=None)
-def _compiled_warp(device: int, device_math_source: str, max_levels: int, corrections: tuple = ()):
+def _compiled_warp(device: int, device_math_source: str, max_levels: int, corrections: tuple = (), training=False, onset=False, snow=False):
     """Compile the warp module (same options as the column module); sizes and resident warps.
 
     Served from the shipped AOT kernel pack when it holds this source (aot_build.physics_inventory's
@@ -4371,10 +4400,20 @@ def _compiled_warp(device: int, device_math_source: str, max_levels: int, correc
     from cupy.cuda import compiler, driver, function, runtime
     from woof.hex.cuda_backend.aot import direct_image
     with cp.cuda.Device(device):
-        image = direct_image(warp_source(device_math_source, max_levels=max_levels, corrections=corrections),
-                             _hex_numerics.options(COMPILE_OPTIONS), compiler._get_arch())
+        source = warp_source(device_math_source, max_levels=max_levels, corrections=corrections)
+        options = _hex_numerics.options(COMPILE_OPTIONS)
         module = function.Module()
-        module.load(image)
+        if training:
+            source = _smooth.tempo_source(source)
+            if onset:
+                from woof.hex.training_cloud_onset import kernel
+                source = kernel(source)
+            if snow:
+                from woof.hex.training_trace_snow import kernel
+                source = kernel(source)
+            _smooth.load_module(module, source, options, compiler._get_arch(), "kern.cu")
+        else:
+            module.load(direct_image(source, options, compiler._get_arch()))
         sizes = cp.empty(3, dtype=cp.uint64)
         module.get_function("tempo_warp_sizes")((1,), (1,), (sizes,))
         kernel = module.get_function("tempo_warp_steps")
@@ -4707,6 +4746,9 @@ def launch_mpas(p, *, dt_dyn, flags, bucket, diagnostics, hourly):
     if type(p["n_microp"]) is not int or p["n_microp"]<1:
         raise ValueError("native manager must supply a positive microphysics substep count")
     phase=_phase_mode()
+    smooth = _smooth.current()
+    if smooth is not None and phase:
+        raise ValueError("training decisions require the TEMPO warp path; select strict numerics")
     # Correct mode's TEMPO fork ids for this run (run_slot); empty in exact mode, whose modules are unchanged.
     corrections=_corrections_key(p.get("corrections",()))
     if phase:
@@ -4714,13 +4756,17 @@ def launch_mpas(p, *, dt_dyn, flags, bucket, diagnostics, hourly):
         # carries the driver slice kernels below. Both modules read the binary32 blob (converted once per
         # blob) and their own constant-bank parameter block, written here for this launch.
         from woof.hex.mpasphys.rrfs import tempo_phase_v303 as _phase
-        pmod,module,sizes,_,_=_phase._modules(device,p["device_math_source"],nz,_phase.inline_mode(),corrections)
+        from woof.hex.mpasphys.rrfs import tempo_math as _tempo_math
+        pmod,module,sizes,_,_=_phase._modules(device,p["device_math_source"],nz,_phase.inline_mode(),corrections,_tempo_math.mixed_selected())
         tables=_phase.float_blob(p["tables"])
         if not tables.flags.c_contiguous or tables.nbytes!=sizes[2]:
             raise ValueError("TEMPO table blob has a different layout than the native module")
         _set_scalars(pmod,tables);_set_scalars(module,tables)
     else:
-        module,sizes,resident=_compiled_warp(device,p["device_math_source"],nz,corrections)
+        if smooth is None:
+            module,sizes,resident=_compiled_warp(device,p["device_math_source"],nz,corrections)
+        else:
+            module,sizes,resident=_compiled_warp(device,p["device_math_source"],nz,corrections,training=True,onset=smooth.hold_new_cloud_radius,snow=smooth.hold_trace_snow_donor)
         # Fast: the binary32 blob (the bind converts it once) and the constant-bank parameter block for this launch.
         tables=_device_tables(module,p["tables"],sizes[2])
     for names,values in ((FIELD_ARGUMENTS[:12]+FIELD_ARGUMENTS[17:]+(FIELD_ARGUMENTS[12:15] if flags[0] else ())+(FIELD_ARGUMENTS[15:17] if flags[1] else ()),fields),
@@ -4775,7 +4821,8 @@ def _phase_mode():
     """Fast numerics runs TEMPO as phase kernels (tempo_phase_v303) unless WOOF_HEX_TEMPO_PHASE=0;
     WOOF_HEX_TEMPO_PHASE=warp keeps the warp kernel with the fast binary32 parameter storage. Strict never."""
     import os
-    if _hex_numerics.mode()!="fast":return None
+    from woof.hex.mpasphys.rrfs import tempo_math as _tempo_math
+    if _hex_numerics.mode()!="fast" or _tempo_math.exact_selected():return None
     v=os.environ.get("WOOF_HEX_TEMPO_PHASE","1").strip().lower()
     if v in ("0","off","false","no"):return None
     return "warp" if v=="warp" else "phase"
@@ -4797,12 +4844,34 @@ def _launch_warp(module,resident,sizes,device,nz,cells,f,pbl,s,profiles,p,flags,
     run("tempo_order_hist",cells,(cost,np.int32(cells),hist))
     module.get_function("tempo_order_scan")((1,),(1,),(hist,))
     run("tempo_order_scatter",cells,(cost,np.int32(cells),hist,order))
+    smooth = _smooth.current()
+    training_args = ()
+    if smooth is not None:
+        rows = p["n_microp"] * (2 if smooth.hold_trace_snow_donor else 1)
+        token = smooth.physics_input(cp, "tempo", (rows, cells, nz), module)
+        training_args = (token[2], np.int32(smooth.mode == "replay"))
+        new_cloud = None
+        if smooth.hold_new_cloud_radius:
+            if p.get("radii", True):
+                new_cloud = cp.empty((nz, cells), dtype=cp.uint8)
+            training_args += (new_cloud if new_cloud is not None else np.uint64(0),)
     module.get_function("tempo_warp_steps")((blocks,),(WARP_BLOCK,),(
         np.int32(nz),np.int32(cells),np.int32(p["n_microp"]),np.float32(p["dt_microp"]),f,
         pbl if pbl is not None else np.uint64(0),s,profiles,tables,
         *(np.int32(bool(v)) for v in flags),
         np.int32(bool(p["first_call_main"]) and (("TP3" in p.get("corrections",())) or bool(p.get("first_column_here",True)))),np.int32(presence),
-        states,work,blwork,order,cost,np.int32(bool(p.get("radii",True)))))
+        states,work,blwork,order,cost,np.int32(bool(p.get("radii",True))),*training_args))
+    if smooth is not None:
+        smooth.physics_output(token)
+        if smooth.hold_trace_snow_donor and smooth.mode == "replay":
+            smooth.events[-1]["snow_donors_suppressed"] = int(cp.count_nonzero(token[2][p["n_microp"]:] & 16))
+        if new_cloud is not None:
+            from woof.hex.training_cloud_onset import apply
+            extinction = None
+            if smooth.hold_extinction_radius and pbl is not None:
+                from woof.hex.training_cloud_onset import extinction_mask, native_liquid_cutoff
+                extinction = extinction_mask(p["fields"]["qc"], pbl, native_liquid_cutoff(tables, TABLE_LAYOUT))
+            apply(smooth, token[0]["call"], cp, new_cloud, p["profiles"]["re_cloud"], extinction=extinction)
 
 
 def _launch_tail(module,p,f,s,profiles,pr,counter,precip_args,m,mesh,d,t,extent,af,c,nz,cells,device,flags,diagnostics,hourly,dt_dyn,bucket,run):
@@ -4827,9 +4896,27 @@ def _launch_tail(module,p,f,s,profiles,pr,counter,precip_args,m,mesh,d,t,extent,
     # Without radii (radii_due) the kernel left re_* alone: the pool keeps the radii its readers last needed.
     for name,value in p.get("profile_targets",{}).items():
         if name=="refl10cm" or p.get("radii",True):cp.copyto(value,p["profiles"][name])
-    run("tempo_to",cells,(m,mesh,d,t,f)+extent+af+(np.float32(dt_dyn),)+tuple(np.float32(c[n]) for n in CONSTANT_ARGUMENTS)+(
+    _to_args = (m,mesh,d,t,f)+extent+af+(np.float32(dt_dyn),)+tuple(np.float32(c[n]) for n in CONSTANT_ARGUMENTS)+(
         np.int32(p.get("mp_top_level",nz)),p.get("compref_max",np.uint64(0)),
-        p["diagnostics"]["refl10cm_max"]))
+        p["diagnostics"]["refl10cm_max"])
+    from woof.hex.turbo_controls import fwd_speed_enabled as _fwd_to_lvl
+    _to_dispatched = False
+    if _fwd_to_lvl():
+        _k_to_lvl = getattr(module, "_tempo_to_level_fn", None)
+        if _k_to_lvl is None:
+            try:
+                _k_to_lvl = module.get_function("tempo_to_level")
+            except Exception:
+                _k_to_lvl = False
+            try:
+                setattr(module, "_tempo_to_level_fn", _k_to_lvl)
+            except Exception:
+                pass
+        if _k_to_lvl:
+            _k_to_lvl(((cells + 127) // 128, nz), (128,), _to_args)
+            _to_dispatched = True
+    if not _to_dispatched:
+        run("tempo_to",cells,_to_args)
     # RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_interface.F:1400-1410: diagnostics copied on return.
     for name in SURFACE_ARGUMENTS[8:10]:cp.copyto(p["precip"][name],p["surface"][name])
 
@@ -5297,7 +5384,7 @@ def reset_output_diagnostics(diagnostics):
 # Exact mode never calls corrected_sources: the exact module sources stay _COLUMN, _DRIVER and _WARP byte for byte.
 # ---------------------------------------------------------------------------------------------------
 #: The fork correction ids this implementation applies (declared in the suite table's cuda_entries row).
-CORRECTIONS = ("TP1", "TP2", "TP3", "TP4", "TP5", "TP6")
+CORRECTIONS = ("TP1", "TP2", "TP3", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9")
 
 _TP1_OLD = """#if TEMPO_WARP
   // warp: the serial RETURN at the first level with |ssatw| < eps leaves every
@@ -5374,6 +5461,30 @@ _TP6_CALL = ('xnc = tmax(PS(nt_c_min), activate_cloud_number(P, temp[k], w1d[k],
 _TP6_CTX_V303 = ("  int ml_for_nc_flag;\n};\n", "  int ml_for_nc_flag;\n" + "  int xland;  // correct mode TP6: the cell's MPAS xland (1 land, 2 water); 0 = not given (land absent)\n" + "};\n")
 TP6_WARP_SET = "ctx.xland=f[20]?(int)f[20][c]:0;  // correct mode TP6: the cell's xland (pointer 20, launch_mpas)"
 TP6_PHASE_SET = "  C.xland = f[20] ? (int)f[20][c] : 0;  /* correct mode TP6: the cell's xland (pointer 20) */                \\\n"
+
+#: TP7 (fork_corrections TP7; no upstream fix: NCAR/TEMPO v3.0.3, v3.2.5 and main a62e2d6 all have the defect):
+#: the depletion limiters scale every part of the collections they cut.  Below freezing the rain-snow collection
+#: is three parts that sum to zero (prr_rcs, prs_rcs, prg_rcs); the rain limiter scaled only prr_rcs and the snow
+#: limiter only prs_rcs, and the production clipped each part to its own bound, so the graupel and snow parts
+#: stayed whole and the call made water.  The ice and rain limiters each cut one addend of the rain-ice graupel
+#: gain prg_rci = pri_rci + prr_rci.  Closed, one factor scales a whole collection (mass, number and volume).
+_TP7_PAIRS = (
+    ('          T.prg_rcs[k] = TQS(tmr_racs1) + TQS(tcr_sacr1) + TQS(tcs_racs1) + TQS(tms_sacr1);\n          T.prr_rcs[k] = tmax(-rr[k] * C.global_inverse_dt, T.prr_rcs[k]);\n          T.prs_rcs[k] = tmax(-rs[k] * C.global_inverse_dt, T.prs_rcs[k]);\n          T.prg_rcs[k] = tmin((rr[k] + rs[k]) * C.global_inverse_dt, T.prg_rcs[k]);\n          T.pnr_rcs[k] = TQS(tnr_racs1) + TQS(tnr_racs2) + TQS(tnr_sacr1) + TQS(tnr_sacr2);\n',
+     '          T.prg_rcs[k] = TQS(tmr_racs1) + TQS(tcr_sacr1) + TQS(tcs_racs1) + TQS(tms_sacr1);\n          // Correct mode TP7 (closed collection): one factor for the three parts, so rain + snow + graupel\n          // stays zero; upstream clips each part to its own bound and the graupel part can outgrow the losses.\n          float tp7_rcs = 1.0f;\n          if (T.prr_rcs[k] < -rr[k] * C.global_inverse_dt) {\n            const float f_ = (float)((-rr[k] * C.global_inverse_dt) / T.prr_rcs[k]);\n            tp7_rcs = f_ < tp7_rcs ? f_ : tp7_rcs;\n          }\n          if (T.prs_rcs[k] < -rs[k] * C.global_inverse_dt) {\n            const float f_ = (float)((-rs[k] * C.global_inverse_dt) / T.prs_rcs[k]);\n            tp7_rcs = f_ < tp7_rcs ? f_ : tp7_rcs;\n          }\n          if (T.prg_rcs[k] > (rr[k] + rs[k]) * C.global_inverse_dt) {\n            const float f_ = (float)(((rr[k] + rs[k]) * C.global_inverse_dt) / T.prg_rcs[k]);\n            tp7_rcs = f_ < tp7_rcs ? f_ : tp7_rcs;\n          }\n          T.prr_rcs[k] = T.prr_rcs[k] * tp7_rcs;\n          T.prs_rcs[k] = T.prs_rcs[k] * tp7_rcs;\n          T.prg_rcs[k] = T.prg_rcs[k] * tp7_rcs;\n          T.pnr_rcs[k] = (TQS(tnr_racs1) + TQS(tnr_racs2) + TQS(tnr_sacr1) + TQS(tnr_sacr2)) * tp7_rcs;\n',
+     'TP7 rain-snow production'),
+    ('        T.prs_sci[k] = T.prs_sci[k] * ratio;\n        T.pri_rci[k] = T.pri_rci[k] * ratio;\n      }\n',
+     '        T.prs_sci[k] = T.prs_sci[k] * ratio;\n        T.pri_rci[k] = T.pri_rci[k] * ratio;\n        {\n          // Correct mode TP7: the rain-ice collection is one process; its rain part and the graupel, number\n          // and volume it feeds scale with the ice it may still take (graupel gain = pri_rci + prr_rci).\n          T.prr_rci[k] = T.prr_rci[k] * ratio;\n          T.prg_rci[k] = T.prg_rci[k] * ratio;\n          T.pbg_rci[k] = T.pbg_rci[k] * ratio;\n          T.pni_rci[k] = T.pni_rci[k] * ratio;\n          T.pnr_rci[k] = T.pnr_rci[k] * ratio;\n          T.png_rci[k] = T.png_rci[k] * ratio;\n        }\n      }\n',
+     'TP7 ice limiter rain-ice'),
+    ('        T.prr_rcs[k] = T.prr_rcs[k] * ratio;\n        T.prr_rcg[k] = T.prr_rcg[k] * ratio;\n      }\n',
+     '        T.prr_rcs[k] = T.prr_rcs[k] * ratio;\n        T.prr_rcg[k] = T.prr_rcg[k] * ratio;\n        {\n          // Correct mode TP7: every part of the rain-ice and (below freezing) rain-snow collections the rain\n          // limiter cut scales with it, so each collection still moves water without making any.\n          T.pri_rci[k] = T.pri_rci[k] * ratio;\n          T.prg_rci[k] = T.prg_rci[k] * ratio;\n          T.pbg_rci[k] = T.pbg_rci[k] * ratio;\n          T.pni_rci[k] = T.pni_rci[k] * ratio;\n          T.pnr_rci[k] = T.pnr_rci[k] * ratio;\n          T.png_rci[k] = T.png_rci[k] * ratio;\n          if (temp[k] < PS(t0)) {\n            T.prs_rcs[k] = T.prs_rcs[k] * ratio;\n            T.prg_rcs[k] = T.prg_rcs[k] * ratio;\n            T.pbg_rcs[k] = T.pbg_rcs[k] * ratio;\n            T.pnr_rcs[k] = T.pnr_rcs[k] * ratio;\n            T.png_rcs[k] = T.png_rcs[k] * ratio;\n          }\n        }\n      }\n',
+     'TP7 rain limiter collections'),
+    ('        T.prr_sml[k] = T.prr_sml[k] * ratio;\n        T.prs_rcs[k] = T.prs_rcs[k] * ratio;\n      }\n',
+     '        T.prr_sml[k] = T.prr_sml[k] * ratio;\n        T.prs_rcs[k] = T.prs_rcs[k] * ratio;\n        // Correct mode TP7: below freezing the rain and graupel parts of the rain-snow collection follow.\n        if (temp[k] < PS(t0)) {\n            T.prr_rcs[k] = T.prr_rcs[k] * ratio;\n            T.prg_rcs[k] = T.prg_rcs[k] * ratio;\n            T.pbg_rcs[k] = T.pbg_rcs[k] * ratio;\n            T.pnr_rcs[k] = T.pnr_rcs[k] * ratio;\n            T.png_rcs[k] = T.png_rcs[k] * ratio;\n        }\n      }\n',
+     'TP7 snow limiter rain-snow'),
+    ('    if (temp[k] > PS(t0)) {\n      ratio = tmin(fabs(T.prr_rcs[k]), fabs(T.prs_rcs[k]));',
+     '    // Correct mode TP7: at exactly t0 the production took the melting branch, so the pair is re-closed there too.\n    if (temp[k] >= PS(t0)) {\n      ratio = tmin(fabs(T.prr_rcs[k]), fabs(T.prs_rcs[k]));',
+     'TP7 melting re-closure at t0'),
+)
 
 
 def tp6_warp(warp: str) -> str:
@@ -5452,6 +5563,9 @@ def corrected_sources(corrections=()) -> tuple[str, str, str]:
     if "TP3" in chosen:
         driver = _once(driver, *_TP3_DRIVER, "TP3 column driver first call")
         warp = _once(warp, *_TP3_WARP, "TP3 warp driver first call")
+    if "TP7" in chosen:
+        for old, new, what in _TP7_PAIRS:
+            column = _once(column, old, new, what)
     if "TP6" in chosen:
         column = _once(column, *_TP6_CTX_V303, "TP6 TempoCtx land word")
         column = _once(column, *_TP6_CALL, "TP6 activation land mask")

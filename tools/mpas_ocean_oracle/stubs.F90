@@ -13,8 +13,10 @@
 !
 ! The operator modules (mpas_vector/matrix/tensor_operations) are USEd by the
 ! hmix modules only for the tensor forms (config_use_mom_del2_tensor,
-! config_use_mom_del4_tensor), which these oracles do not drive: their
-! stand-ins stop by name if called.
+! config_use_mom_del4_tensor). tools/mpas_ocean_oracle/build.sh defines
+! MPAS_OCEAN_OPERATORS_VERBATIM and compiles their routines verbatim instead
+! (mpas_ocn_vel_hmix_operators_cut.F); for every other build that compiles
+! this file their stand-ins stop by name if called.
 
 module mpas_log
   ! ocn_vel_pressure_grad_init logs the pressure-gradient type: an
@@ -84,14 +86,31 @@ contains
 
 end module mpas_log
 
+module mpas_timekeeping_types
+  ! the time manager's types (whole seconds; mpas_timekeeping's routines)
+  use mpas_kind_types
+  implicit none
+  public
+  type MPAS_Time_type
+    integer(kind=I8KIND) :: s = 0
+  end type MPAS_Time_type
+  type MPAS_TimeInterval_type
+    integer(kind=I8KIND) :: s = 0
+  end type MPAS_TimeInterval_type
+  type MPAS_Clock_type
+    integer(kind=I8KIND) :: start = 0, now = 0, step = 0
+  end type MPAS_Clock_type
+end module mpas_timekeeping_types
+
 module mpas_pool_routines
   use mpas_kind_types
+  use mpas_timekeeping_types
   use mpas_log
   implicit none
   private
   public :: mpas_log_write, MPAS_LOG_WARN, MPAS_LOG_ERR, MPAS_LOG_CRIT
   public :: MPAS_pool_type, mpas_pool_get_subpool, mpas_pool_get_array, &
-            mpas_pool_get_dimension, mpas_pool_get_config, &
+            mpas_pool_get_dimension, mpas_pool_get_dimension_scalar, mpas_pool_get_config, &
             stub_pool_put_subpool, stub_pool_put_array, stub_pool_mark_absent, stub_pool_has, &
             stub_pool_put_dimension, stub_pool_put_config, &
             field1DReal, field2DReal, field3DReal, mpas_pool_get_field, stub_pool_put_field, &
@@ -99,9 +118,14 @@ module mpas_pool_routines
             mpas_pool_iterator_type, MPAS_POOL_FIELD, mpas_pool_begin_iteration, mpas_pool_get_next_member, &
             mpas_pool_get_package, mpas_pool_shift_time_levels, mpas_pool_initialize_time_levels, &
             mpas_pool_get_field_info, mpas_pool_field_info_type, &
-            field4DReal, field5DReal, field2DInteger, field3DInteger
+            field4DReal, field5DReal, field1DInteger, field2DInteger, field3DInteger, &
+            mpas_pool_create_pool, mpas_pool_clone_pool, mpas_pool_add_subpool, mpas_pool_remove_subpool, &
+            mpas_pool_destroy_pool, mpas_pool_link_pools, mpas_pool_get_config_scalar, mpas_pool_add_config
+  public :: dm_info, MPAS_streamManager_type, block_type, mpas_io_context_type, domain_type, att_lists_type
 
-  integer, parameter :: maxEntries = 320
+  ! E3SM v3.2.0's ocn_config_init reads its 891 configs from one pool
+  ! (tools/e3sm_ocean_oracle)
+  integer, parameter :: maxEntries = 1024
 
   ! a scratch field: the driver sets dimSizes, mpas_allocate_scratch_field
   ! allocates array to them
@@ -111,13 +135,31 @@ module mpas_pool_routines
     ! .false. for a field whose package is off (the E3SM ocean's coupler
     ! import reads it)
     logical :: isActive = .true.
+    ! the init mode's isomip_plus describes the fields it reads from its
+    ! topography file (stubs_io.F90 reads them by fieldName); nothing else
+    ! sets these
+    character(len=StrKIND) :: fieldName = ''
+    character(len=StrKIND), dimension(1) :: dimNames = ''
+    logical :: isVarArray = .false., isPersistent = .false., hasTimeDimension = .false.
+    type(block_type), pointer :: block => null()
+    type(att_lists_type), dimension(:), pointer :: attLists => null()
   end type field1DReal
 
   type field2DReal
     real(kind=RKIND), dimension(:,:), pointer :: array => null()
     integer, dimension(2) :: dimSizes = 0
     logical :: isActive = .true.
+    character(len=StrKIND) :: fieldName = ''
+    character(len=StrKIND), dimension(2) :: dimNames = ''
+    logical :: isVarArray = .false., isPersistent = .false., hasTimeDimension = .false.
+    type(block_type), pointer :: block => null()
+    type(att_lists_type), dimension(:), pointer :: attLists => null()
   end type field2DReal
+
+  ! a field's attribute lists (isomip_plus allocates one per field it reads)
+  type att_lists_type
+    integer :: unused = 0
+  end type att_lists_type
 
   type field3DReal
     real(kind=RKIND), dimension(:,:,:), pointer :: array => null()
@@ -133,6 +175,13 @@ module mpas_pool_routines
   type field5DReal
     real(kind=RKIND), dimension(:,:,:,:,:), pointer :: array => null()
   end type field5DReal
+
+  ! a 1-D integer field: a mask the init mode's rx1 smoothing exchanges, or
+  ! a scratch field the driver sizes (dimSizes)
+  type field1DInteger
+    integer, dimension(:), pointer :: array => null()
+    integer, dimension(1) :: dimSizes = 0
+  end type field1DInteger
 
   type field2DInteger
     integer, dimension(:,:), pointer :: array => null()
@@ -172,6 +221,7 @@ module mpas_pool_routines
     integer, dimension(:,:,:), pointer :: i3 => null()
     type(field4DReal), pointer :: f4 => null()
     type(field5DReal), pointer :: f5 => null()
+    type(field1DInteger), pointer :: fi1 => null()
     type(field2DInteger), pointer :: fi2 => null()
     type(field3DInteger), pointer :: fi3 => null()
     ! a field whose package is off: mpas_pool_get_field_info's isActive
@@ -189,6 +239,48 @@ module mpas_pool_routines
     integer :: cursor = 0   ! mpas_pool_begin_iteration / mpas_pool_get_next_member
   end type MPAS_pool_type
 
+  ! The block and domain types live here, and mpas_derived_types re-exports
+  ! them: E3SM v3.2.0's modules (the equation of state) reach domain_type
+  ! through mpas_pool_routines alone, as MPAS's own pool module re-exports
+  ! mpas_derived_types.
+  ! one rank (the equation of state declares a dm_info it never uses; E3SM
+  ! v3.2.0's surface restoring hands its communicator to mpas_global_sum)
+  type dm_info
+    integer :: nprocs = 1, my_proc_id = 0, comm = 0
+  end type dm_info
+
+  ! E3SM v3.2.0's ocean names domain % streamManager (the monthly forcing
+  ! readers, the NaN check's block write); no oracle reads a stream
+  type MPAS_streamManager_type
+    integer :: unused = 0
+  end type MPAS_streamManager_type
+
+  type block_type
+    type(MPAS_pool_type), pointer :: structs => null()
+    type(MPAS_pool_type), pointer :: dimensions => null()
+    type(MPAS_pool_type), pointer :: configs => null()
+    type(MPAS_pool_type), pointer :: packages => null()
+    integer :: localBlockID = 0, blockID = 0
+    type(block_type), pointer :: next => null()
+    type(block_type), pointer :: prev => null()
+  end type block_type
+
+  ! the init mode's validation routines declare one; nothing reads it
+  type mpas_io_context_type
+    integer :: unused = 0
+  end type mpas_io_context_type
+
+  type domain_type
+    type(block_type), pointer :: blocklist => null()
+    type(MPAS_pool_type), pointer :: configs => null()
+    type(MPAS_pool_type), pointer :: packages => null()
+    type(MPAS_Clock_type), pointer :: clock => null()
+    type(dm_info), pointer :: dminfo => null()
+    type(MPAS_streamManager_type), pointer :: streamManager => null()
+    ! the init mode's isomip_plus opens its topography file with it (stubs_io.F90)
+    type(mpas_io_context_type), pointer :: iocontext => null()
+  end type domain_type
+
   interface mpas_pool_get_config
     module procedure get_config_l, get_config_c, get_config_r, get_config_i
   end interface mpas_pool_get_config
@@ -196,6 +288,23 @@ module mpas_pool_routines
   interface mpas_pool_get_dimension
     module procedure get_dimension_0d, get_dimension_1d
   end interface mpas_pool_get_dimension
+  ! mpas_pool_routines' scalar specific, which E3SM's ocean and operators
+  ! call by name: it copies the value (mpas_pool_routines.F, integer :: dim)
+  interface mpas_pool_get_dimension_scalar
+    module procedure get_dimension_scalar_value
+  end interface mpas_pool_get_dimension_scalar
+
+  ! E3SM v3.2.0's generated config_get.inc copies every config's value
+  ! into a module variable of ocn_config
+  interface mpas_pool_get_config_scalar
+    module procedure get_config_scalar_l, get_config_scalar_c, get_config_scalar_r, get_config_scalar_i
+  end interface mpas_pool_get_config_scalar
+
+  ! a routine that puts a config by value (mpas_geometry_utils' self-test,
+  ! which no oracle runs)
+  interface mpas_pool_add_config
+    module procedure add_config_l, add_config_r
+  end interface mpas_pool_add_config
 
   interface stub_pool_put_config
     module procedure put_config_l, put_config_c, put_config_r, put_config_i
@@ -211,7 +320,7 @@ module mpas_pool_routines
 
   interface mpas_pool_get_field
     module procedure get_field_1d, get_field_2d, get_field_3d, get_field_4d, get_field_5d, &
-                     get_field_2di, get_field_3di
+                     get_field_1di, get_field_2di, get_field_3di
   end interface mpas_pool_get_field
 
   interface stub_pool_put_field
@@ -219,11 +328,11 @@ module mpas_pool_routines
   end interface stub_pool_put_field
 
   interface mpas_allocate_scratch_field
-    module procedure allocate_scratch_1d, allocate_scratch_2d, allocate_scratch_3d
+    module procedure allocate_scratch_1d, allocate_scratch_2d, allocate_scratch_3d, allocate_scratch_1di
   end interface mpas_allocate_scratch_field
 
   interface mpas_deallocate_scratch_field
-    module procedure deallocate_scratch_1d, deallocate_scratch_2d, deallocate_scratch_3d
+    module procedure deallocate_scratch_1d, deallocate_scratch_2d, deallocate_scratch_3d, deallocate_scratch_1di
   end interface mpas_deallocate_scratch_field
 
   interface stub_pool_put_array
@@ -298,6 +407,15 @@ contains
     dim => pool % e(find(pool, name)) % i0
   end subroutine get_dimension_0d
 
+  subroutine get_dimension_scalar_value(pool, name, dim)
+    type(MPAS_pool_type), intent(in) :: pool
+    character(len=*), intent(in) :: name
+    integer :: dim
+    integer, pointer :: p
+    call get_dimension_0d(pool, name, p)
+    dim = p
+  end subroutine get_dimension_scalar_value
+
   subroutine get_dimension_1d(pool, name, dim)
     type(MPAS_pool_type), intent(in) :: pool
     character(len=*), intent(in) :: name
@@ -318,6 +436,70 @@ contains
     character(len=StrKIND), pointer :: value
     value => pool % e(find(pool, name)) % c0
   end subroutine get_config_c
+
+  ! An analysis member's config (config_AM_*) that the driver did not put is
+  ! left as it is: no compiled routine reads one.  Any other missing name
+  ! stops (find).
+  logical function analysis_member_absent(pool, name)
+    type(MPAS_pool_type), intent(in) :: pool
+    character(len=*), intent(in) :: name
+    analysis_member_absent = .false.
+    if (len(name) >= 10) then
+      if (name(1:10) == 'config_AM_') analysis_member_absent = .not. stub_pool_has(pool, name)
+    end if
+  end function analysis_member_absent
+
+  subroutine add_config_l(pool, name, value)
+    type(MPAS_pool_type), intent(inout) :: pool
+    character(len=*), intent(in) :: name
+    logical, intent(in) :: value
+    integer :: i
+    i = slot(pool, name)
+    allocate(pool % e(i) % l0)
+    pool % e(i) % l0 = value
+  end subroutine add_config_l
+
+  subroutine add_config_r(pool, name, value)
+    type(MPAS_pool_type), intent(inout) :: pool
+    character(len=*), intent(in) :: name
+    real(kind=RKIND), intent(in) :: value
+    integer :: i
+    i = slot(pool, name)
+    allocate(pool % e(i) % r0)
+    pool % e(i) % r0 = value
+  end subroutine add_config_r
+
+  subroutine get_config_scalar_l(pool, name, value)
+    type(MPAS_pool_type), intent(in) :: pool
+    character(len=*), intent(in) :: name
+    logical, intent(inout) :: value
+    if (analysis_member_absent(pool, name)) return
+    value = pool % e(find(pool, name)) % l0
+  end subroutine get_config_scalar_l
+
+  subroutine get_config_scalar_c(pool, name, value)
+    type(MPAS_pool_type), intent(in) :: pool
+    character(len=*), intent(in) :: name
+    character(len=*), intent(inout) :: value
+    if (analysis_member_absent(pool, name)) return
+    value = pool % e(find(pool, name)) % c0
+  end subroutine get_config_scalar_c
+
+  subroutine get_config_scalar_r(pool, name, value)
+    type(MPAS_pool_type), intent(in) :: pool
+    character(len=*), intent(in) :: name
+    real(kind=RKIND), intent(inout) :: value
+    if (analysis_member_absent(pool, name)) return
+    value = pool % e(find(pool, name)) % r0
+  end subroutine get_config_scalar_r
+
+  subroutine get_config_scalar_i(pool, name, value)
+    type(MPAS_pool_type), intent(in) :: pool
+    character(len=*), intent(in) :: name
+    integer, intent(inout) :: value
+    if (analysis_member_absent(pool, name)) return
+    value = pool % e(find(pool, name)) % i0
+  end subroutine get_config_scalar_i
 
   ! a package's switch, which the driver puts in the packages pool by name
   subroutine mpas_pool_get_package(pool, name, value)
@@ -419,11 +601,12 @@ contains
     a => pool % e(find(pool, name)) % i0
   end subroutine get_i0
 
-  subroutine get_r0(pool, name, a)
+  subroutine get_r0(pool, name, a, timeLevel)
     type(MPAS_pool_type), intent(in) :: pool
     character(len=*), intent(in) :: name
     real(kind=RKIND), pointer :: a
-    a => pool % e(find(pool, name)) % r0
+    integer, intent(in), optional :: timeLevel
+    a => pool % e(find(pool, level_name(name, timeLevel))) % r0
   end subroutine get_r0
 
   subroutine get_r1(pool, name, a, timeLevel)
@@ -465,11 +648,16 @@ contains
     if (.not. associated(a) .and. associated(pool % e(i) % f3)) a => pool % e(i) % f3 % array
   end subroutine get_r3
 
-  subroutine get_i1(pool, name, a)
+  subroutine get_i1(pool, name, a, timeLevel)
     type(MPAS_pool_type), intent(in) :: pool
     character(len=*), intent(in) :: name
     integer, dimension(:), pointer :: a
-    a => pool % e(find(pool, name)) % i1
+    integer, intent(in), optional :: timeLevel
+    integer :: i
+    i = find(pool, level_name(name, timeLevel))
+    a => pool % e(i) % i1
+    ! an integer scratch field: the field's array
+    if (.not. associated(a) .and. associated(pool % e(i) % fi1)) a => pool % e(i) % fi1 % array
   end subroutine get_i1
 
   subroutine get_i2(pool, name, a)
@@ -647,6 +835,70 @@ contains
     mpas_pool_get_next_member = .true.
   end function mpas_pool_get_next_member
 
+  ! RK4's provisional state: mpas_pool_clone_pool of the state pool at one time
+  ! level (a field's NAME@2 is not cloned; every array is copied, a subpool
+  ! recursively, a field whose package is off stays absent), added to the
+  ! block's structs and removed again.  Linking pools across blocks and
+  ! destroying one change nothing on one block.
+  subroutine mpas_pool_create_pool(newPool, poolSize)
+    type(MPAS_pool_type), pointer :: newPool
+    integer, intent(in), optional :: poolSize
+    allocate(newPool)
+  end subroutine mpas_pool_create_pool
+
+  recursive subroutine mpas_pool_clone_pool(srcPool, destPool, overrideTimeLevels)
+    type(MPAS_pool_type), pointer :: srcPool, destPool
+    integer, intent(in), optional :: overrideTimeLevels
+    integer :: i, n
+    do i = 1, srcPool % n
+      if (index(srcPool % e(i) % name, '@') /= 0) cycle
+      n = slot(destPool, srcPool % e(i) % name)
+      destPool % e(n) = srcPool % e(i)
+      if (associated(srcPool % e(i) % r1)) then
+        nullify(destPool % e(n) % r1); allocate(destPool % e(n) % r1, source=srcPool % e(i) % r1)
+      end if
+      if (associated(srcPool % e(i) % r2)) then
+        nullify(destPool % e(n) % r2); allocate(destPool % e(n) % r2, source=srcPool % e(i) % r2)
+      end if
+      if (associated(srcPool % e(i) % r3)) then
+        nullify(destPool % e(n) % r3); allocate(destPool % e(n) % r3, source=srcPool % e(i) % r3)
+      end if
+      if (associated(srcPool % e(i) % sub)) then
+        nullify(destPool % e(n) % sub); allocate(destPool % e(n) % sub)
+        call mpas_pool_clone_pool(srcPool % e(i) % sub, destPool % e(n) % sub, overrideTimeLevels)
+      end if
+    end do
+    destPool % cursor = 0
+  end subroutine mpas_pool_clone_pool
+
+  subroutine mpas_pool_add_subpool(inPool, key, subPool)
+    type(MPAS_pool_type), pointer :: inPool
+    character(len=*), intent(in) :: key
+    type(MPAS_pool_type), pointer :: subPool
+    call stub_pool_put_subpool(inPool, key, subPool)
+  end subroutine mpas_pool_add_subpool
+
+  subroutine mpas_pool_remove_subpool(inPool, key)
+    type(MPAS_pool_type), pointer :: inPool
+    character(len=*), intent(in) :: key
+    integer :: i, j
+    i = find(inPool, key)
+    do j = i, inPool % n - 1
+      inPool % e(j) = inPool % e(j + 1)
+    end do
+    inPool % e(inPool % n) = pool_entry()
+    inPool % n = inPool % n - 1
+  end subroutine mpas_pool_remove_subpool
+
+  subroutine mpas_pool_destroy_pool(inPool)
+    type(MPAS_pool_type), pointer :: inPool
+  end subroutine mpas_pool_destroy_pool
+
+  subroutine mpas_pool_link_pools(inPool, prevPool, nextPool)
+    type(MPAS_pool_type), pointer :: inPool
+    type(MPAS_pool_type), pointer, optional :: prevPool, nextPool
+  end subroutine mpas_pool_link_pools
+
   ! the pool object itself, so the cursor can move under an intent(in) dummy
   function pool_target(pool) result(p)
     type(MPAS_pool_type), intent(in), target :: pool
@@ -760,6 +1012,23 @@ contains
     f => p % e(i) % f5
   end subroutine get_field_5d
 
+  subroutine get_field_1di(pool, name, f, timeLevel)
+    type(MPAS_pool_type), intent(in) :: pool
+    character(len=*), intent(in) :: name
+    type(field1DInteger), pointer :: f
+    integer, intent(in), optional :: timeLevel
+    type(MPAS_pool_type), pointer :: p
+    integer :: i
+    p => pool_target(pool)
+    i = find(pool, level_name(name, timeLevel))
+    if (.not. associated(p % e(i) % fi1)) then
+      allocate(p % e(i) % fi1)
+      p % e(i) % fi1 % array => p % e(i) % i1
+      if (associated(p % e(i) % i1)) p % e(i) % fi1 % dimSizes = shape(p % e(i) % i1)
+    end if
+    f => p % e(i) % fi1
+  end subroutine get_field_1di
+
   subroutine get_field_2di(pool, name, f, timeLevel)
     type(MPAS_pool_type), intent(in) :: pool
     character(len=*), intent(in) :: name
@@ -851,6 +1120,20 @@ contains
     f % array = huge(1.0_RKIND)
   end subroutine allocate_scratch_3d
 
+  ! an integer scratch field: filled with huge(0), as the real ones are
+  subroutine allocate_scratch_1di(f, single_block_in, init_array_in)
+    type(field1DInteger), pointer :: f
+    logical, intent(in), optional :: single_block_in, init_array_in
+    allocate(f % array(f % dimSizes(1)))
+    f % array = huge(0)
+  end subroutine allocate_scratch_1di
+
+  subroutine deallocate_scratch_1di(f, single_block_in)
+    type(field1DInteger), pointer :: f
+    logical, intent(in), optional :: single_block_in
+    if (associated(f % array)) deallocate(f % array)
+  end subroutine deallocate_scratch_1di
+
   ! A field freed twice (ocn_diagnostic_solve frees its two vertex vorticity
   ! fields again at its end) is freed once, as MPAS's own routine does.
   subroutine deallocate_scratch_1d(f, single_block_in)
@@ -873,21 +1156,6 @@ contains
 
 end module mpas_pool_routines
 
-module mpas_timekeeping_types
-  ! the time manager's types (whole seconds; mpas_timekeeping's routines)
-  use mpas_kind_types
-  implicit none
-  public
-  type MPAS_Time_type
-    integer(kind=I8KIND) :: s = 0
-  end type MPAS_Time_type
-  type MPAS_TimeInterval_type
-    integer(kind=I8KIND) :: s = 0
-  end type MPAS_TimeInterval_type
-  type MPAS_Clock_type
-    integer(kind=I8KIND) :: start = 0, now = 0, step = 0
-  end type MPAS_Clock_type
-end module mpas_timekeeping_types
 
 module mpas_derived_types
   use mpas_kind_types
@@ -896,27 +1164,35 @@ module mpas_derived_types
   implicit none
   public
 
-  ! one rank (the equation of state declares a dm_info it never uses)
-  type dm_info
-    integer :: nprocs = 1, my_proc_id = 0
-  end type dm_info
+#ifdef MPAS_HASH_SORT_VERBATIM
+  ! E3SM v3.2.0's tracer advection set-up compiles MPAS's mpas_hash and
+  ! mpas_sort verbatim (tools/e3sm_ocean_oracle/build.sh); their table type
+  ! is the framework's (mpas_hash_types.inc)
+  integer, parameter :: TABLESIZE=27183
 
-  type block_type
-    type(MPAS_pool_type), pointer :: structs => null()
-    type(MPAS_pool_type), pointer :: dimensions => null()
-    type(MPAS_pool_type), pointer :: configs => null()
-    type(MPAS_pool_type), pointer :: packages => null()
-    integer :: localBlockID = 0
-    type(block_type), pointer :: next => null()
-  end type block_type
+  type hashnode
+    integer :: key
+    type (hashnode), pointer :: next
+  end type hashnode
 
-  type domain_type
-    type(block_type), pointer :: blocklist => null()
-    type(MPAS_pool_type), pointer :: configs => null()
-    type(MPAS_pool_type), pointer :: packages => null()
-    type(MPAS_Clock_type), pointer :: clock => null()
-    type(dm_info), pointer :: dminfo => null()
-  end type domain_type
+  type hashnode_ptr
+    type (hashnode), pointer :: p
+  end type hashnode_ptr
+
+  type hashtable
+    integer :: size
+    type (hashnode_ptr), dimension(TABLESIZE) :: table
+  end type hashtable
+#endif
+
+
+contains
+
+  ! RK4 hands the provisional pool the block's parallel info: one block, nothing to hand
+  subroutine mpas_pool_link_parinfo(block, pool)
+    type(block_type), intent(in) :: block
+    type(MPAS_pool_type), pointer :: pool
+  end subroutine mpas_pool_link_parinfo
 
 end module mpas_derived_types
 
@@ -925,7 +1201,8 @@ module mpas_dmpar
   use mpas_derived_types
   implicit none
   private
-  public :: mpas_dmpar_min_real, mpas_dmpar_sum_real, mpas_dmpar_exch_group_create, mpas_dmpar_exch_group_add_field, &
+  public :: mpas_dmpar_min_real, mpas_dmpar_max_real, mpas_dmpar_sum_real, mpas_dmpar_sum_real_array, &
+            mpas_dmpar_exch_group_create, mpas_dmpar_exch_group_add_field, &
             mpas_dmpar_exch_group_reuse_halo_exch, mpas_dmpar_exch_group_full_halo_exch, &
             mpas_dmpar_exch_group_destroy, mpas_dmpar_field_halo_exch, mpas_dmpar_exch_halo_field, &
             mpas_dmpar_exch_group_build_reusable_buffers, MPAS_DMPAR_NOERR
@@ -933,7 +1210,7 @@ module mpas_dmpar
   integer, parameter :: MPAS_DMPAR_NOERR = 0
 
   interface mpas_dmpar_exch_halo_field
-    module procedure exch_halo_field1d, exch_halo_field2d, exch_halo_field3d
+    module procedure exch_halo_field1d, exch_halo_field2d, exch_halo_field3d, exch_halo_field1di
   end interface mpas_dmpar_exch_halo_field
 
 contains
@@ -949,6 +1226,11 @@ contains
     type(field1DReal), pointer :: field
     integer, dimension(:), intent(in), optional :: haloLayersIn
   end subroutine exch_halo_field1d
+
+  subroutine exch_halo_field1di(field, haloLayersIn)
+    type(field1DInteger), pointer :: field
+    integer, dimension(:), intent(in), optional :: haloLayersIn
+  end subroutine exch_halo_field1di
 
   subroutine exch_halo_field2d(field, haloLayersIn)
     type(field2DReal), pointer :: field
@@ -1016,6 +1298,13 @@ contains
     outValue = inValue
   end subroutine mpas_dmpar_min_real
 
+  subroutine mpas_dmpar_max_real(dminfo, inValue, outValue)
+    type(dm_info), intent(in) :: dminfo
+    real(kind=RKIND), intent(in) :: inValue
+    real(kind=RKIND), intent(out) :: outValue
+    outValue = inValue
+  end subroutine mpas_dmpar_max_real
+
   subroutine mpas_dmpar_sum_real(dminfo, inValue, outValue)
     type(dm_info), intent(in) :: dminfo
     real(kind=RKIND), intent(in) :: inValue
@@ -1023,12 +1312,26 @@ contains
     outValue = inValue
   end subroutine mpas_dmpar_sum_real
 
+  ! one rank: the rank's own words (the sea ice's conservation-check member)
+  subroutine mpas_dmpar_sum_real_array(dminfo, nElements, inArray, outArray)
+    type(dm_info), intent(in) :: dminfo
+    integer, intent(in) :: nElements
+    real(kind=RKIND), dimension(nElements), intent(in) :: inArray
+    real(kind=RKIND), dimension(nElements), intent(out) :: outArray
+    outArray = inArray
+  end subroutine mpas_dmpar_sum_real_array
+
 end module mpas_dmpar
 
 module mpas_timer
+  ! MPAS's mpas_timer USEs mpas_dmpar without a private statement, so a
+  ! module that USEs mpas_timer sees the reductions and the halo exchange
+  ! (the init mode's vertical grids call them that way)
+  use mpas_dmpar, only: mpas_dmpar_min_real, mpas_dmpar_max_real, mpas_dmpar_exch_halo_field
   implicit none
   private
   public :: mpas_timer_start, mpas_timer_stop
+  public :: mpas_dmpar_min_real, mpas_dmpar_max_real, mpas_dmpar_exch_halo_field
 
 contains
 
@@ -1058,6 +1361,7 @@ contains
 end module mpas_threading
 
 
+#ifndef MPAS_OCEAN_OPERATORS_VERBATIM
 module mpas_vector_operations
   use mpas_kind_types
   use mpas_pool_routines
@@ -1142,6 +1446,7 @@ contains
   end subroutine mpas_divergence_of_tensor_R3Cell
 
 end module mpas_tensor_operations
+#endif
 
 module mpas_timekeeping
   ! The time manager the forward-mode oracle reaches, on whole seconds: a time
@@ -1163,7 +1468,7 @@ module mpas_timekeeping
   public :: MPAS_Time_type, MPAS_TimeInterval_type, MPAS_Clock_type, MPAS_NOW, MPAS_START_TIME, &
             mpas_get_clock_time, mpas_set_timeInterval, mpas_interval_division, mpas_set_time, mpas_get_time, &
             mpas_get_timeInterval, mpas_advance_clock, mpas_set_clock, mpas_get_clock_timestep, &
-            mpas_timekeeping_init, &
+            mpas_timekeeping_init, mpas_is_alarm_ringing, mpas_reset_clock_alarm, &
             operator(>), operator(-), &
             isLeapYear, daysInMonth, daysInMonthLeap
 
@@ -1195,6 +1500,27 @@ contains
       stop 8
     end if
   end subroutine mpas_timekeeping_init
+
+  ! The clock carries no alarms (E3SM's ocn_tend_vel asks for the SAL one,
+  ! which only exists with config_use_self_attraction_loading): an alarm
+  ! the clock lacks never rings (mpas_timekeeping.F mpas_is_alarm_ringing).
+  logical function mpas_is_alarm_ringing(clock, alarmID, interval, ierr)
+    type(MPAS_Clock_type), intent(in) :: clock
+    character(len=*), intent(in) :: alarmID
+    type(MPAS_TimeInterval_type), intent(in), optional :: interval
+    integer, intent(out), optional :: ierr
+    mpas_is_alarm_ringing = .false.
+    if (present(ierr)) ierr = 0
+  end function mpas_is_alarm_ringing
+
+  subroutine mpas_reset_clock_alarm(clock, alarmID, interval, ierr)
+    type(MPAS_Clock_type), intent(inout) :: clock
+    character(len=*), intent(in) :: alarmID
+    type(MPAS_TimeInterval_type), intent(in), optional :: interval
+    integer, intent(out), optional :: ierr
+    print *, 'oracle stub: mpas_reset_clock_alarm: the clock carries no alarm ', trim(alarmID)
+    stop 8
+  end subroutine mpas_reset_clock_alarm
 
   logical function interval_gt(a, b)
     type(MPAS_TimeInterval_type), intent(in) :: a, b
@@ -1406,11 +1732,13 @@ contains
 end module mpas_timekeeping
 
 ! modules the ocean units USE without calling anything in them here
+#ifndef MPAS_HASH_SORT_VERBATIM
 module mpas_sort
 end module mpas_sort
 
 module mpas_hash
 end module mpas_hash
+#endif
 
 module mpas_io_units
   ! seaice_check_state opens a log unit when its check fails

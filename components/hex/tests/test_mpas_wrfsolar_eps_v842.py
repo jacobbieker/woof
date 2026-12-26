@@ -1,9 +1,9 @@
 """WRF-Solar EPS on the MPAS-A v8.4.2 suite route (&wrfsolar_eps) and
-MAD-WRF's refusal there (woof/hex/mpasphys/wrfsolar_eps_v842.py).
+MAD-WRF's keys outside its own &madwrf group (woof/hex/mpasphys/madwrf_v842.py).
 
 * the option resolves off by default, on with a scheme switch, and is
   refused where its seat does not run, by name for MYNN/Noah hooks, and on
-  the RRFS fork route; MAD-WRF's keys are refused by name everywhere;
+  the RRFS fork route; MAD-WRF's keys are refused by name outside &madwrf;
 * the patterns follow WRF's cadence (first step, then every stepsp), are
   bounded by the table's cutoff, and a restored provider continues word for
   word;
@@ -54,7 +54,11 @@ def test_off_by_default_and_on_with_a_switch():
 @pytest.mark.parametrize("eps, backends, physics, match", [
     (dict(config_pert_thom=True), None, None, "without config_multi_perturb"),
     (dict(config_multi_perturb=True), None, None, "perturbs nothing"),
-    (dict(config_multi_perturb=True, config_pert_mynn=True), None, None, "MYNN and Noah"),
+    # the suite's own PBL and land surface are MYNN and Noah, so a refusal needs the slot moved off them
+    (dict(config_multi_perturb=True, config_pert_mynn=True), None, dict(config_pbl_scheme="bl_ysu", config_sfclayer_scheme="sf_monin_obukhov"),
+     "needs config_pbl_scheme"),
+    (dict(config_multi_perturb=True, config_pert_noah=True), None, dict(config_lsm_scheme="sf_noahmp"),
+     "needs config_lsm_scheme"),
     (dict(config_multi_perturb=True, config_pert_thom=True, config_spdtt=1.0), None, None, "has no option"),
     (dict(config_multi_perturb=True, config_pert_farms=True), None, None, "FARMS service"),
     (dict(config_multi_perturb=True, config_pert_deng=True), None, None, "Deng service"),
@@ -74,7 +78,7 @@ def test_refusals_name_the_breakage(eps, backends, physics, match):
 def test_madwrf_is_refused_by_name(group, key):
     text = _namelist() + f"&{group}\n {key}=1\n/\n" if group != "physics" else \
         _namelist(physics={key: 1})
-    with pytest.raises(ValueError, match="MAD-WRF is not ported to the MPAS route"):
+    with pytest.raises(ValueError, match="MAD-WRF on the MPAS suite route is WOOF's &madwrf group"):
         resolve_namelist(text, default_backend="hex-cuda")
 
 

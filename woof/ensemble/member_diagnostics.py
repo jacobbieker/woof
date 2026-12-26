@@ -114,6 +114,21 @@ class MemberDiagnosticArchive:
                         "reason": "no complete native diagnostic plane at this requested time"}
             self._manifest()
 
+    def adopt_member_prefix(self, member_order):
+        """Keep only an adaptive run's completed prefix (woof.ensemble.adaptive)."""
+        order = tuple(index(member) for member in member_order)
+        with self._lock:
+            if not order or order != self.order[:len(order)]:
+                raise ValueError("an adaptive roster keeps a prefix of its planned member order")
+            if any(key[3] not in order for key in self.entries):
+                raise ValueError("an adaptive roster can only drop members that wrote no diagnostics")
+            self.order = order
+            self.metadata = {member: row for member, row in self.metadata.items() if member in order}
+            self.forecasts = {key: row for key, row in self.forecasts.items() if key[0] in order}
+            self.expected = {key: row for key, row in self.expected.items() if key[0] in order}
+            self.unavailable = [row for row in self.unavailable if row["member_id"] in order]
+            return self._manifest()
+
     def finish(self):
         """Expose missing members, times and fields instead of inventing them."""
         with self._lock:

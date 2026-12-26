@@ -304,11 +304,19 @@ def _radar_device(morr_rimed_ice):
     rc,bins,_=radar_products(morr_rimed_ice)
     return cp.asarray(rc),cp.asarray(bins)
 
-def launch_refl_morrison_aero(qv,qr,nr,qs,ns,qg,ng,t,p,refl,*,morr_rimed_ice=1):
+def launch_refl_morrison_aero(qv,qr,nr,qs,ns,qg,ng,t,p,refl,*,morr_rimed_ice=1,melting=True):
+    """WRF's aerosol-aware Morrison ``refl10cm_hm``; ``melting=False`` drops
+    its melting-particle term (woof.core.refl.morrison_refl_melting_for)."""
     from woof.core.kernels.no_ftz import get_kernel_no_ftz
     nz,ny,nx=qv.shape
     for name,value in (("qv",qv),("qr",qr),("nr",nr),("qs",qs),("ns",ns),("qg",qg),("ng",ng),("t",t),("p",p),("refl",refl)):
         _require(name,value,qv.shape)
+    if not melting:
+        from woof.core.refl import launch_refl10cm_morrison_dry
+        words,_,_=radar_products(morr_rimed_ice)
+        launch_refl10cm_morrison_dry(qv,qr,nr,qs,ns,qg,ng,t,p,refl,xam_r=words[0],xam_s=words[1],
+                                     xam_g=words[2],gamma4=words[11],gamma7=words[12])
+        return
     rc,bins=_radar_device(morr_rimed_ice)
     _,_,materials=radar_products(morr_rimed_ice)
     kernel=get_kernel_no_ftz("morrison_aero_refl","refl10cm_morrison_aero_column",(("REFL_KMAX",nz),))
@@ -330,6 +338,10 @@ def apply(state, cfg, dt, *, refl_10cm_due=False):
     _prepare_fields(thb, phb, state.thp, state.php, np.int32(ny*nx),
                     np.int32(state.thb.ndim == 3),
                     np.int32(state.phb.ndim == 3), np.float32(c.G), theta, dz)
+    if getattr(state, "use_theta_m", 0):
+        # Dry theta for the scheme, as mp_physics = 10 takes it: the kernel's sum is moist theta here, and
+        # moist_physics_finish would add the vapour factor as heating on every step.
+        theta[...] = state.total_theta()
     launch_exner(state.p, pii)
     rainnc=state.scratch((ny,nx),"mp_rainnc")
     rainncv=state.scratch((ny,nx),"mp_rainncv")

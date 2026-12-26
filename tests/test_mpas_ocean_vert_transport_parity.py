@@ -62,11 +62,13 @@ def test_fixture_covers_the_branches(precision):
         assert np.count_nonzero(w[:nc]) > nc and np.isfinite(w).all()
 
 
-def test_the_thickness_filter_is_refused_by_name():
+def test_the_thickness_filter_without_its_thickness_is_refused_by_name():
     from woof.hex.mpas_ocean import vert_transport_v842 as vt
     vt.check_config(dict(oo.BASE_CONFIG))
     with pytest.raises(ConfigurationRefusal, match="config_use_freq_filtered_thickness"):
         vt.check_config(dict(oo.BASE_CONFIG, config_use_freq_filtered_thickness=True))
+    # with the new high-frequency thickness it runs (tests/test_mpas_ocean_ztilde_parity.py)
+    vt.check_config(dict(oo.BASE_CONFIG, config_use_freq_filtered_thickness=True), np.zeros(1))
 
 
 @requires_gpu

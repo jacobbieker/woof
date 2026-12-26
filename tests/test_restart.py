@@ -74,6 +74,9 @@ class _NumpyCupyShim:
 
     ndarray = np.ndarray
     float32 = np.float32
+    # PhysicsDriver._couple_pbl_slot asks the runtime whether it is HIP
+    # (c896f599e1, the AMD backend); this stand-in is the CUDA one.
+    cuda = SimpleNamespace(runtime=SimpleNamespace(is_hip=False))
 
     @staticmethod
     def zeros(shape, dtype=np.float32):
@@ -459,10 +462,17 @@ def test_physicsdriver_attribute_classification_matches_source():
     # The ocean door (8cd59d74c15) attaches driver.ocean from
     # woof/ocean/door.py:attach_atmosphere, which initialize_physics calls.
     ocean_door = Path(physics.__file__).parent.parent / "ocean" / "door.py"
+    # The sea-ice step (woof/ocean/seaice/__init__.py) holds its class
+    # crossing's pre-step XICE and spare plane on the driver it is given.
+    seaice_step = Path(physics.__file__).parent.parent / "ocean" / "seaice" / "__init__.py"
     for owner in (initialize, *ast.parse(Path(physics.__file__).with_name(
             "shallow_runtime.py").read_text()).body,
             *ast.parse(Path(physics.__file__).with_name("deng.py").read_text()).body,
-            *ast.parse(ocean_door.read_text()).body):
+            # GFS v17 SAMF shallow in the shcu_physics=6 slot (woof/core/samf_shallow.py) holds its
+            # launcher and fired count on the driver it is given.
+            *ast.parse(Path(physics.__file__).with_name("samf_shallow.py").read_text()).body,
+            *ast.parse(ocean_door.read_text()).body,
+            *ast.parse(seaice_step.read_text()).body):
         assigned |= {node.attr for node in ast.walk(owner)
                      if isinstance(node, ast.Attribute)
                      and isinstance(node.value, ast.Name)
@@ -1396,12 +1406,18 @@ def test_restore_normalizes_spec_zone_ring_microphysics(monkeypatch,
                 assert (got[ring] == 0.0).all(), slot
             else:
                 np.testing.assert_array_equal(got, src, err_msg=slot)
-        # refl_10cm is rebuild-classified (REBUILT_SCRATCH_PREFIXES
-        # "refl_"): checkpoints never serialize the stash, so it cannot
-        # carry pre-fix ring bytes across a restart -- the restored state
-        # has no refl_10cm slot at all.  h_diabatic IS serialized and is
-        # the dangerous carrier (it feeds every RK stage).
-        assert "refl_10cm" not in fresh._scratch
+        # Every checkpoint carries the held refl_10cm volume (the REFD_MAX
+        # windows read it on the first step after a frame;
+        # restart.HELD_OUTPUT_SCRATCH_SLOTS), so it is a ring carrier too
+        # and the restore normalizes its ring like the accumulators.
+        # h_diabatic is the dangerous carrier (it feeds every RK stage).
+        got, src = fresh._scratch["refl_10cm"], state._scratch["refl_10cm"]
+        np.testing.assert_array_equal(got[:, ~ring], src[:, ~ring],
+                                      err_msg="refl_10cm")
+        if boundary_forced:
+            assert (got[:, ring] == 0.0).all(), "refl_10cm"
+        else:
+            np.testing.assert_array_equal(got, src, err_msg="refl_10cm")
         got, src = fresh.h_diabatic, hd
         np.testing.assert_array_equal(got[:, ~ring], src[:, ~ring],
                                       err_msg="h_diabatic")
@@ -2949,6 +2965,34 @@ def test_sealed_tree_restart_extends_root_and_restores_rebuilt_child(
     assert resumed_child.coupler.valid is False
 
 
+def test_reproducible_single_domain_restart_keeps_unique_generation_paths(
+        monkeypatch, tmp_path):
+    from woof.stream import _checkpoint_set
+
+    def single_domain(seed):
+        model, start = _sealed_tree_fixture(
+            monkeypatch, forcing_count=2, run_seconds=3600.0, payload_seed=seed)
+        root = model.root
+        root.children.clear()
+        model.walk_parent_first = lambda: iter((root,))
+        model.nodes_by_grid_id.pop(2)
+        return model, start + timedelta(hours=1)
+
+    source, valid_time = single_domain(31)
+    first = restart.write_tree_restart(tmp_path / "a", source, valid_time,
+                                       reproducible=True)
+    second = restart.write_tree_restart(tmp_path / "b", source, valid_time,
+                                        reproducible=True)
+    assert first.name != second.name
+    assert first.read_bytes() == second.read_bytes()
+    assert len(_checkpoint_set(first, role_prefix="checkpoint")) == 1
+    resumed, _ = single_domain(91)
+    validated = restart._validate_restart(second, resumed.root.state,
+                                         resumed.root.cfg.run)
+    assert validated.header["elapsed_ticks"] == 3600
+    np.testing.assert_array_equal(validated.stored["state/u"], source.root.state.u)
+
+
 def test_tree_restart_at_exactly_the_stop_tick_reports_a_complete_run(
         monkeypatch, tmp_path):
     """A restore point that IS the stop tick means the run finished.
@@ -3250,9 +3294,20 @@ def _member_names(path) -> list[str]:
 #: dropping that key recovers the previous pair (_PRE_MU_RELAX_*), and every
 #: older reconstruction unwinds it (_digest_without_config_keys
 #: unwind_mu_relax).
+#:
+#: RE-PINNED for FQ22's nest_keeps_parent_ice echo key: the nested Kessler
+#: child carries it at the correct-mode default True (the root is no nest and
+#: keeps its digest).  The attribution is
+#: test_the_checkpoint_pins_moved_for_the_nest_parent_ice_key_and_nothing_else:
+#: dropping that key recovers the previous child digest
+#: (_PRE_FQ22_CHILD_DIGEST), and every older reconstruction unwinds it
+#: (_digest_without_config_keys unwind_nest_parent_ice).
 _LIFECYCLE_FREE_ROOT_DIGEST = \
     "707034f8b71e59f80a143f3afeac27cc9d091f0545483b28d5da70434f8ae543"
 _LIFECYCLE_FREE_CHILD_DIGEST = \
+    "79d5764a68b677f269feeec8233b75c1037ceafb991646ea1e0db778b0aa6b16"
+#: The child digest above before FQ22's nest_keeps_parent_ice echo key.
+_PRE_FQ22_CHILD_DIGEST = \
     "7c403b509e7d8cba83c36df74c1b72631ad4d92ef585e0d7a94e629a4d0f324d"
 #: The pair above before WRF 4.8.1 P1b's mu_relax_generation echo key.
 _PRE_MU_RELAX_ROOT_DIGEST = \
@@ -3365,7 +3420,8 @@ def _digest_without_config_keys(path, keys, *, config_overrides=None,
                                 unwind_nest_archive=True,
                                 unwind_hailcast_version=True,
                                 unwind_pd_west_courant=True,
-                                unwind_mu_relax=True) -> str:
+                                unwind_mu_relax=True,
+                                unwind_nest_parent_ice=True) -> str:
     """The canonical member digest as it would read WITHOUT ``keys``.
 
     Same construction as :func:`_canonical_member_digest`, with exactly
@@ -3405,6 +3461,10 @@ def _digest_without_config_keys(path, keys, *, config_overrides=None,
     predates WRF 4.8.1 P1b, 350a63746) drops ``mu_relax_generation`` from the
     echo, which a domain writes at its default ``wrf_481``.
 
+    ``unwind_nest_parent_ice`` (default on: every digest this reconstructs
+    predates FQ22) drops ``nest_keeps_parent_ice`` from the echo, which a
+    Kessler nest writes at its correct-mode default True.
+
     ``algorithm_overrides`` reconstructs a declared scheme identity move
     (``physics_setup.algorithms``) the same way: the named components take
     their previous identity and the fingerprint is recomputed; nothing
@@ -3434,6 +3494,8 @@ def _digest_without_config_keys(path, keys, *, config_overrides=None,
             header["config"].pop("pd_adv_west_courant", None)
         if unwind_mu_relax:
             header["config"].pop("mu_relax_generation", None)
+        if unwind_nest_parent_ice:
+            header["config"].pop("nest_keeps_parent_ice", None)
         for key, value in (config_overrides or {}).items():
             assert key in header["config"], key
             header["config"][key] = value
@@ -3714,12 +3776,32 @@ def test_the_checkpoint_pins_moved_for_the_mu_relax_generation_key_and_nothing_e
         assert _digest_without_config_keys(
             path, (), unwind_hailcast=False, unwind_nest_archive=False,
             unwind_hailcast_version=False, unwind_pd_west_courant=False,
-            unwind_mu_relax=False) == current_digest
+            unwind_mu_relax=False, unwind_nest_parent_ice=False
+        ) == current_digest
         assert _digest_without_config_keys(
             path, ("mu_relax_generation",), unwind_hailcast=False,
             unwind_nest_archive=False, unwind_hailcast_version=False,
             unwind_pd_west_courant=False, unwind_mu_relax=False
         ) == old_digest
+
+
+def test_the_checkpoint_pins_moved_for_the_nest_parent_ice_key_and_nothing_else(
+        monkeypatch, tmp_path):
+    """FQ22's echo key moved the Kessler nest's echo, not the format."""
+    source, start = _sealed_tree_fixture(
+        monkeypatch, forcing_count=2, run_seconds=3600.0, payload_seed=31,
+        run_overrides=_PINNED_UNDER_MEASURED_CLOCK)
+    root_path = restart.write_tree_restart(
+        tmp_path, source, start + timedelta(seconds=3600))
+    child_path = next(p for p in tmp_path.glob("gpuwmrst_d02_*.npz"))
+    assert "nest_keeps_parent_ice" not in restart.read_restart_header(root_path)["config"]
+    assert restart.read_restart_header(child_path)["config"]["nest_keeps_parent_ice"] is True
+    kept = dict(unwind_hailcast=False, unwind_nest_archive=False,
+                unwind_hailcast_version=False, unwind_pd_west_courant=False,
+                unwind_mu_relax=False, unwind_nest_parent_ice=False)
+    assert _digest_without_config_keys(child_path, (), **kept) == _LIFECYCLE_FREE_CHILD_DIGEST
+    assert _digest_without_config_keys(
+        child_path, ("nest_keeps_parent_ice",), **kept) == _PRE_FQ22_CHILD_DIGEST
 
 
 def test_the_checkpoint_pins_moved_for_the_moist_cq_default_and_nothing_else(

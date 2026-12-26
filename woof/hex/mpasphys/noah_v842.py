@@ -848,6 +848,7 @@ WETTY[(K)-(1)] = 0x1.0000000000000p+0f; // module_sf_noahlsm.F:1992
 ETT = 0x0.0p+0f; // module_sf_noahlsm.F:1997
 ETT1 = 0x0.0p+0f; // module_sf_noahlsm.F:1998
 ETPND1 = 0x0.0p+0f; // module_sf_noahlsm.F:2001
+if (!(ETP > 0x0.0p+0f) && !(ETP <= 0x0.0p+0f)) { tables.error = 2004; return; } // W09: a NaN ETP takes neither ETP branch and leaves ETA unset; refused
 if ((ETP > 0x0.0p+0f)) { // module_sf_noahlsm.F:2004
 {  noah_evapo(tables,ETA1,SMC,NSOIL,CMC,ETP1,DT,ZSOIL,SH2O,SMCMAX,BEXP,PC,SMCWLT,DKSAT,DWSAT,SMCREF,SHDFAC,CMCMAX,SMCDRY,CFACTR,EDIR1,EC1,ET1,ETT1,SFCTMP,Q2,NROOT,RTDIS,FXEXP,SFHEAD1RT,ETPND1); if(tables.error)return; } // module_sf_noahlsm.F:2005
 if ((FASDAS == 1)) { // module_sf_noahlsm.F:2015
@@ -3236,26 +3237,95 @@ def _shared_tables_source(source: str) -> str:
     return source
 
 
+#: Urban thermal treatment, EXPERIMENTAL, off by default (HEX-T2-NIGHT part urban, 2026-12-10).
+#: MPAS-A 8.4.2 Noah sets the urban soil thermal conductivity to DF1 = 3.24 W/m/K after TDFCND, on the four
+#: ISURBAN lines of the kernel source above (each cites its own line of module_sf_noahlsm.F). On the convection_permitting zoom of 2026-12-08 06Z that ties the city skin to
+#: the top soil layer at 59 W/m2 per K (ground flux 98 W/m2 up all night against 59-68 on rural land), so the
+#: skin warms 0.5 K from 06 to 12Z where the city stations cooled 2.55 K (urban T2 +5.3 K over ASOS at 12Z,
+#: rural +2.0). WOOF_HEX_NOAH_URBAN_THERMAL chooses:
+#:   mpas (default)  MPAS-A as released; the kernel source is byte-identical to the port.
+#:   soil            no urban override: the cell's own soil conductivity (TDFCND) applies, as on other land.
+#:   df1:<W/m/K>     the override with another value, e.g. df1:1.0.
+#: Fast (default) numerics only. Strict numerics reproduces MPAS-A, so any value other than mpas is refused
+#: there: THE BREAKAGE THIS PREVENTS is a strict run that no longer matches its MPAS reference.
+URBAN_THERMAL_ENV = "WOOF_HEX_NOAH_URBAN_THERMAL"
+_URBAN_DF1_OVERRIDES = (
+    ("if ((VEGTYP == ISURBAN)) { DF1 = 0x1.9eb8520000000p+1f; }", "DF1", 2),
+    ("if ((VEGTYP == ISURBAN)) { DF1N = 0x1.9eb8520000000p+1f; }", "DF1N", 2),
+)
+
+
+def urban_thermal() -> str:
+    """The urban thermal mode named by WOOF_HEX_NOAH_URBAN_THERMAL (default mpas), normalised."""
+    import os
+    text = os.environ.get(URBAN_THERMAL_ENV, "").strip().lower()
+    if text in ("", "mpas"):
+        return "mpas"
+    if text == "soil":
+        return "soil"
+    if text.startswith("df1:"):
+        try:
+            value = float(text[4:])
+        except ValueError:
+            value = float("nan")
+        if value > 0.0 and value < 100.0:
+            return "df1:" + repr(float(np.float32(value)))
+    raise ValueError(f"{URBAN_THERMAL_ENV} must be mpas, soil or df1:<W/m/K between 0 and 100>, not {text!r}")
+
+
+def _urban_thermal_source(source: str) -> str:
+    """Apply the experimental urban thermal mode to the composed Noah source (identity for mpas)."""
+    choice = urban_thermal()
+    if choice == "mpas":
+        return source
+    if _hex_numerics.is_strict():
+        raise ValueError(f"{URBAN_THERMAL_ENV}={choice} is a fast-numerics experiment; strict numerics "
+                         "reproduces MPAS-A's urban DF1 = 3.24")
+    for line, name, count in _URBAN_DF1_OVERRIDES:
+        found = source.count(line)
+        if found != count:
+            raise ValueError(f"Noah urban {name} override found {found} times, expected {count}")
+        if choice == "soil":
+            replacement = f"/* urban {name} override off: {URBAN_THERMAL_ENV}=soil */"
+        else:
+            literal = float(np.float32(float(choice[4:]))).hex() + "f"
+            replacement = f"if ((VEGTYP == ISURBAN)) {{ {name} = {literal}; }} /* {URBAN_THERMAL_ENV}={choice} */"
+        source = source.replace(line, replacement)
+    import warnings
+    warnings.warn(f"hex Noah: EXPERIMENTAL urban thermal mode {choice} ({URBAN_THERMAL_ENV}); "
+                  "MPAS-A urban DF1 = 3.24 is not applied", stacklevel=2)
+    return source
+
+
 @lru_cache(maxsize=None)
-def _module_for(device: int, shared: bool):
+def _module_for(device: int, shared: bool, hydro: bool = False):
     """One module per card: the stack limit is a per-device setting, so a
     process-wide cache reserved 8 KiB only on the first card and the second
-    card faulted at the 1 KiB default with shared tables off."""
+    card faulted at the 1 KiB default with shared tables off.  ``hydro`` is
+    the WRF_HYDRO build (noah_wrf_hydro_v842), compiled only when asked for,
+    through the same compile as the default build: NVRTC on CUDA, the
+    facade's Metal translation on WOOF_BACKEND=mlx (woof.hex.metal_lane)."""
     import cupy as cp
-    source = _device_math_source() + _CORE_CUDA + _ENTRY_CUDA + _LANDUSE_CUDA + _MPAS_IO_CUDA + _STATE_CUDA
+    source = _urban_thermal_source(
+        _device_math_source() + _CORE_CUDA + _ENTRY_CUDA + _LANDUSE_CUDA + _MPAS_IO_CUDA + _STATE_CUDA)
+    if hydro:
+        from .noah_wrf_hydro_v842 import hydro_source
+        source = hydro_source(source)
     with cp.cuda.Device(device):
         if shared:
             return _compile_module(_shared_tables_source(source), reserve_stack=False)
         return _compile_module(source)
 
 
-def _module():
+def _module(hydro: bool = False):
     import cupy as cp
+    if hydro:
+        return _module_for(int(cp.cuda.Device().id), shared_tables_enabled(), True)
     return _module_for(int(cp.cuda.Device().id), shared_tables_enabled())
 
 
 def replay_columns(scheme, floats, integers, tables, *, stream=None,
-                   locations=None, module_locations=None):
+                   locations=None, module_locations=None, hydro=None):
     """Run complete SFLX or SFLX_GLACIAL in place; return device error lines.
 
     Inputs are contiguous device arrays (columns, packed arguments), float32
@@ -3265,10 +3335,19 @@ def replay_columns(scheme, floats, integers, tables, *, stream=None,
     Driver ``locations`` are native tile (i,j) coordinates per column.
     ``module_locations`` retains four mutable globals in Noah i/j, glacier
     i/j order, updated by the last invocation of each solver in tile order.
+    ``hydro`` (driver entry only) is the WRF_HYDRO build's exchange buffer,
+    float32 (columns, 3) in noah_wrf_hydro_v842.HYDRO_COLUMNS order, read and
+    written in place; None runs the default build.
     """
     import cupy as cp
     if scheme not in COLUMN_LAYOUTS:
         raise ValueError(f"unknown Noah entry: {scheme}")
+    if hydro is not None:
+        if scheme != 'driver':
+            raise ValueError('the WRF_HYDRO exchange buffer belongs to the MPAS driver entry')
+        if (not isinstance(hydro, cp.ndarray) or hydro.dtype != cp.float32 or hydro.shape != (floats.shape[0], 3)
+                or not hydro.flags.c_contiguous):
+            raise ValueError('the WRF_HYDRO exchange buffer must be contiguous float32 (columns, 3)')
     layout = COLUMN_LAYOUTS[scheme]
     for array, kind, width in ((floats, cp.float32, len(layout["float"])),
                                (integers, cp.int32, len(layout["int"]))):
@@ -3296,7 +3375,9 @@ def replay_columns(scheme, floats, integers, tables, *, stream=None,
         args = (floats, integers, tables, status, np.int32(n))
         if stateful:
             args += (locations, calls)
-        _module().get_function(name)(((n + 63) // 64,), (64,), args, stream=stream)
+        if hydro is not None:
+            args += (hydro,)
+        _module(hydro is not None).get_function(name)(((n + 63) // 64,), (64,), args, stream=stream)
         if stateful:
             _module().get_function('finish_module_locations')(
                 (1,), (1,), (locations, calls, module_locations, np.int32(n)), stream=stream)
@@ -3525,7 +3606,7 @@ noahres[c]=x[74];
 def run_mpas_surface(fields, tables, *, dt_pbl, itimestep, isurban, isice,
                      config_sfc_albedo, xice_threshold, microphysics_enabled,
                      convection_enabled, start=0, count=None, stream=None,
-                     level_first=False, module_locations=None):
+                     level_first=False, module_locations=None, wrf_hydro=None):
     """Run the MPAS Noah slot and its exact from/to-MPAS conversions.
 
     ``fields`` contains device arrays named after MPAS pools. Atmospheric
@@ -3539,6 +3620,11 @@ def run_mpas_surface(fields, tables, *, dt_pbl, itimestep, isurban, isice,
     copies their soil outputs back to the original shared pools.
     Optional ``module_locations`` retains native diagnostic indices on device
     across calls; this MPAS tile uses i=cell+1, j=1.
+    ``wrf_hydro`` (opt-in, woof.hex.mpasphys.wrf_hydro_v842) runs WRF's
+    -DWRF_HYDRO build (noah_wrf_hydro_v842): a mapping of the float32 cell
+    planes ``sfcheadrt``, ``infxsrt`` and ``soldrain`` (mm; any shape whose
+    last axis holds the cells), read and written in place on the land
+    columns that run SFLX.  None (the default) runs MPAS's own build.
     """
     import cupy as cp
     if level_first:
@@ -3554,7 +3640,7 @@ def run_mpas_surface(fields, tables, *, dt_pbl, itimestep, isurban, isice,
                 isurban=isurban, isice=isice, config_sfc_albedo=config_sfc_albedo,
                 xice_threshold=xice_threshold, microphysics_enabled=microphysics_enabled,
                 convection_enabled=convection_enabled, start=start, count=count, stream=stream,
-                module_locations=module_locations)
+                module_locations=module_locations, wrf_hydro=wrf_hydro)
             for key in _MPAS_OUTPUT_FIELDS:
                 if _MPAS_INPUT_FIELDS[key] == 'soil':
                     cp.copyto(fields[key], converted[key].T)
@@ -3595,11 +3681,41 @@ def run_mpas_surface(fields, tables, *, dt_pbl, itimestep, isurban, isice,
             locations = cp.empty((count,2),dtype=cp.int32)
             locations[:,0] = cp.arange(start+1,start+count+1,dtype=cp.int32)
             locations[:,1] = 1
-    status = replay_columns('driver',x,ix,tables,stream=stream,
-                            locations=locations,module_locations=module_locations)
+    status = replay_driver_planes(x, ix, tables, wrf_hydro, ncells=ncells, start=start, count=count,
+                                  stream=stream, locations=locations, module_locations=module_locations)
     _module().get_function('noah_to_mpas')(grid,(64,),
         (x,status,*(fields[k] for k in _MPAS_OUTPUT_FIELDS),np.int32(start),np.int32(count)),stream=stream)
     return status
+
+
+def replay_driver_planes(x, ix, tables, wrf_hydro, *, ncells, start, count, stream=None,
+                         locations=None, module_locations=None):
+    """The driver entry on packed columns ``start:start+count`` of ``ncells`` cells; with ``wrf_hydro`` (the
+    WRF_HYDRO cell planes) the planes' slice is packed into the exchange buffer and written back after."""
+    import cupy as cp
+    hydro = None
+    if wrf_hydro is not None:
+        from .noah_wrf_hydro_v842 import HYDRO_COLUMNS
+        planes = [_hydro_plane(wrf_hydro, name.lower(), ncells) for name in HYDRO_COLUMNS]
+        with stream or cp.cuda.get_current_stream():
+            hydro = cp.ascontiguousarray(cp.stack([plane[start:start+count] for plane in planes], axis=1))
+    status = replay_columns('driver',x,ix,tables,stream=stream,
+                            locations=locations,module_locations=module_locations,hydro=hydro)
+    if hydro is not None:
+        with stream or cp.cuda.get_current_stream():
+            for column, plane in enumerate(planes):
+                plane[start:start+count] = hydro[:, column]
+    return status
+
+
+def _hydro_plane(planes, name, ncells):
+    """One WRF_HYDRO exchange plane as a writable float32 cell vector (a view of the caller's array)."""
+    import cupy as cp
+    plane = planes[name]
+    if (not isinstance(plane, cp.ndarray) or plane.dtype != cp.float32 or not plane.flags.c_contiguous
+            or plane.shape[-1] < ncells or plane.size != plane.shape[-1]):
+        raise ValueError(f'WRF_HYDRO plane {name} must be a contiguous float32 row of at least {ncells} cells')
+    return plane.reshape(-1)
 
 
 def register_hex_cuda(registry, arguments):
@@ -3734,6 +3850,10 @@ def bind_native_pools(provider, call):
         pair = noah_pair(provider.session)
         if pair is not None:
             eps['eps_pair'] = pair
+    coupling = getattr(getattr(provider, 'session', None), 'wrf_hydro_service', None)
+    if coupling is not None:
+        # WRF-Hydro (opt-in, wrf_hydro_v842): WRF's -DWRF_HYDRO Noah reads and writes the exchange planes.
+        eps['wrf_hydro'] = coupling.planes(provider, fields)
     return dict(fields=fields, tables=resources['tables'], level_first=True, **eps,
                 start=0, count=provider.session.layout.dimensions['nCellsSolve'],
                 dt_pbl=provider['scalar_state']['dt_pbl'],

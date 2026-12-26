@@ -115,8 +115,11 @@ def test_upstreams_keys_carry_the_wrf_scheme():
     # and woof.radtran keys, then WRF-Solar EPS's keys
     from woof.config import MULTI_PERTURB_RUN_DEFAULTS
     later = [*MULTI_PERTURB_RUN_DEFAULTS]
-    assert names[-len(later):] == later
-    names = names[:-len(later)]
+    # (every later key, the correct-mode ones included, is appended after
+    # that block, so it is the block's position that is held, not the tail)
+    start = names.index(later[0])
+    assert names[start:start + len(later)] == later
+    names = names[:start]
     assert names[-10:] == ["rrtmg_spectral_output",
                            "radtran_wavelengths", "radtran_interval_s", "radtran_umu",
                            "radtran_phi", "radtran_mol_abs_param", "radtran_solver",

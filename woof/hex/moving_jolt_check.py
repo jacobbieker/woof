@@ -105,6 +105,7 @@ def build_family(folder: Path, *, members: int = 4, log=print) -> dict[str, Any]
 
     from . import engines
     from .moving_remap import ConservativeMap, SphericalCells
+    from .netcdf_lock import NETCDF
 
     tool = engines.resolve(engines.MESH)
     folder.mkdir(parents=True, exist_ok=True)
@@ -116,7 +117,7 @@ def build_family(folder: Path, *, members: int = 4, log=print) -> dict[str, Any]
     for i in range(members):
         centres = folder / f"refined-centres{i}.nc"
         shutil.copyfile(seed, centres)
-        with Dataset(centres, "r+") as ds:
+        with NETCDF, Dataset(centres, "r+") as ds:
             xyz = np.stack([ds[n + "Cell"][:] for n in "xyz"], axis=-1)
             radius = np.linalg.norm(xyz, axis=1)
             unit = xyz / radius[:, None]
@@ -140,6 +141,93 @@ def build_family(folder: Path, *, members: int = 4, log=print) -> dict[str, Any]
             overlaps.append(w)
         log(f"check: member {i} built ({out.name})")
     return dict(tool=str(tool), meshes=meshes, overlaps=overlaps, receipts=receipts)
+
+
+#: The reduced corridor (``--family corridor``): a 75 km fine cap of 900 km and one fixed 150 km ring about the
+#: path along 15N, over a 300 km background (about 11,000 cells); members at 0, 5, 10 and 15 degrees east are
+#: stitched by the production path (:func:`woof.hex.moving_members.build_stitched_mesh`).
+CORRIDOR_CASE = {
+    "hours": 24.0,
+    "storm": {"initial_center_deg": [15.0, 0.0], "initial_motion": {"heading_deg": 90.0, "speed_kmh": 70.0}},
+    "mesh": {"background_km": 300.0, "fine_km": 75.0, "fine_radius_km": 900.0, "fine_transition_km": 1350.0,
+             "rings": [{"spacing_km": 150.0, "extra_radius_km": 3000.0, "transition_km": 2700.0, "fixed": True}],
+             "corridor": {"cross_track_km": 4000.0, "step_km": 300.0, "seam_rows": 6}}}
+FAMILIES = ("contracted", "corridor", "amr")
+#: ``--family amr``: the epochs of an in-run refinement (woof.hex.refine_amr): a uniform 320 km base; a 160 km patch
+#: added over the escarpment; that patch dropped (the base again); a quiet patch thinned to 640 km.
+AMR_BASE_KM, AMR_FINE_KM, AMR_QUIET_KM = 320.0, 160.0, 640.0
+AMR_PATCH = {"id": "r1", "kind": "refine", "centre_lat": 25.0, "centre_lon": 10.0, "dx_km": AMR_FINE_KM,
+             "size_km": 17000.0}
+AMR_QUIET = {"id": "q1", "kind": "quiet", "centre_lat": -25.0, "centre_lon": 200.0, "dx_km": AMR_QUIET_KM,
+             "size_km": 31000.0}
+
+
+def build_corridor_family(folder: Path, *, seam_finish: str | None = None, members: int = 4,
+                          log=print) -> dict[str, Any]:
+    """The reduced corridor's frame, template and ``members`` stitched members, with each move's overlap."""
+
+    import copy
+
+    from . import moving_members
+    from .moving_case import frame_spec
+    from .moving_remap import ConservativeMap, SphericalCells
+
+    case = copy.deepcopy(CORRIDOR_CASE)
+    if seam_finish:
+        case["mesh"]["corridor"]["seam_finish"] = seam_finish
+    folder.mkdir(parents=True, exist_ok=True)
+    words = moving_members.mesh_words(case)
+    lat, lon = case["storm"]["initial_center_deg"]
+    env = moving_members._tool_env(None, None)
+    for name, body in (("frame", frame_spec(case)), ("template", moving_members.member_spec(case, "template", lat, lon))):
+        spec_path = folder / f"{name}.spec.json"
+        spec_path.write_text(json.dumps(body, indent=2) + "\n")
+        (folder / f"{name}.grid.nc").unlink(missing_ok=True)
+        moving_members.generate_mesh(spec_path, folder / f"{name}.grid.nc", folder / f"{name}-mesh.json",
+                                     folder / "logs" / f"{name}-mesh.log", env, words)
+    meshes, overlaps, receipts = [], [], []
+    for i in range(members):
+        name = f"corridor-{i}"
+        built = moving_members.build_stitched_mesh(case, name, lat, lon + 5.0 * i, folder)
+        out = folder / f"{name}.grid.nc"
+        meshes.append(out)
+        receipts.append(dict(mesh=out.name, sha256=built["emitted"]["sha256"],
+                             seam_finish=built["moving_zone"].get("seam_finish")))
+        if i:
+            overlaps.append(ConservativeMap.build(SphericalCells.read(meshes[i - 1]), SphericalCells.read(out)))
+        log(f"check: corridor member {i} built ({out.name})")
+    return dict(tool=str(moving_members._tool("MESH")), meshes=meshes, overlaps=overlaps, receipts=receipts,
+                words=words)
+
+
+def build_amr_family(folder: Path, *, velocity: str = "cell", log=print) -> dict[str, Any]:
+    """The four epochs (base, refined, base again, coarsened below the base) with each change's exact-carry overlap."""
+
+    from . import refine_prepare
+    from .moving_members import build_carry_operator
+    from .moving_remap import ConservativeMap
+    from .moving_zone import ZoneMap
+    from .refine_transfer import EpochCarry
+
+    folder.mkdir(parents=True, exist_ok=True)
+    words = dict(base={"background_km": AMR_BASE_KM}, dx_min_km=AMR_FINE_KM, dx_max_km=AMR_QUIET_KM)
+    base = refine_prepare.base_epoch(words["base"], folder / "amr-0", dx_min_km=AMR_FINE_KM)
+    refined = refine_prepare.patch_epoch(base, folder / "amr-1", live=[], change={"add": AMR_PATCH}, **words)
+    again = refine_prepare.patch_epoch(refined, folder / "amr-2", live=[AMR_PATCH], change={"remove": "r1"},
+                                       before=base, **words)
+    coarse = refine_prepare.patch_epoch(again, folder / "amr-3", live=[], change={"add": AMR_QUIET}, **words)
+    epochs = [base, refined, again, coarse]
+    meshes = [epoch["grid"] for epoch in epochs]
+    overlaps, carries = [], []
+    for i in range(1, len(meshes)):
+        operator = folder / f"amr-{i - 1}-{i}.npz"
+        build_carry_operator(meshes[i - 1], meshes[i], operator)
+        overlaps.append(ConservativeMap.load(operator))
+        carries.append(EpochCarry.of(ZoneMap.build(meshes[i - 1], meshes[i]), velocity))
+        log(f"check: epoch {i} built ({epochs[i]['n_cells']} cells, {len(carries[-1].cell_target)} carried)")
+    return dict(tool=str(refine_prepare.tool("PATCH")), meshes=meshes, overlaps=overlaps, carries=carries,
+                receipts=[dict(mesh=path.name, sha256=_sha256(path), n_cells=epoch["n_cells"])
+                          for path, epoch in zip(meshes, epochs)], words=dict(words, velocity=velocity, terrain="cell mean"))
 
 
 def _sha256(path: Path) -> str:
@@ -199,6 +287,33 @@ def terrain_for(mesh, case: str = "gentle") -> np.ndarray:
         band = 0.5 * (1 + np.tanh(lon / 3.0)) * 0.5 * (1 + np.tanh((40.0 - lon) / 3.0))
         return STEEP_PLATEAU_M * north * band
     return 100.0 * (np.sin(lat) * np.cos(lon)) ** 2
+
+
+def cell_mean_terrain(mesh, case: str = "gentle", step_deg: float = 0.25) -> np.ndarray:
+    """:func:`terrain_for` averaged over each cell, as ``rw_mpas_static`` averages the source pixels a cell holds.
+
+    THE BREAKAGE THIS PREVENTS (the ``amr`` family, whose cells are 160 to 640 km wide): sampled at the centres, the
+    steep plateau's edge gains or loses mountain volume whenever the cells change.  The air that displaced had to go
+    into the changed zone (14 Pa over it), and the check measured that instead of the state transfer (jolt 3.5
+    against 1.0 with cell means).
+    """
+
+    from types import SimpleNamespace
+
+    from scipy.spatial import cKDTree
+
+    lat, lon = np.meshgrid(np.radians(np.arange(-90 + step_deg / 2, 90, step_deg)),
+                           np.radians(np.arange(-180 + step_deg / 2, 180, step_deg)), indexing="ij")
+    lat, lon = lat.ravel(), lon.ravel()
+
+    def unit(a, b):
+        a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
+        return np.stack([np.cos(a) * np.cos(b), np.cos(a) * np.sin(b), np.sin(a)], axis=-1)
+
+    height = terrain_for(SimpleNamespace(arrays=dict(latCell=lat, lonCell=lon)), case)
+    cell = cKDTree(unit(mesh.arrays["latCell"], mesh.arrays["lonCell"])).query(unit(lat, lon))[1]
+    n = len(mesh.arrays["latCell"])
+    return np.bincount(cell, np.cos(lat) * height, n) / np.bincount(cell, np.cos(lat), n)
 
 
 def _steep_pressure_temperature(z):
@@ -449,7 +564,9 @@ def _run_arm(arm: str, family: dict[str, Any], integ: _Integrator, setups: list,
     os.environ["WOOF_HEX_MOVING_BALANCE"] = "1" if arm == "balanced" else "0"
     try:
         mesh, cfg, coeff, winds = setups[0]
-        s, saved, p = fixture(mesh, terrain_for(mesh, case), amp=1e-5, case=case)
+        # an epoch change is checked with the terrain a static would hold (cell_mean_terrain)
+        terrain = cell_mean_terrain if "carries" in family else terrain_for
+        s, saved, p = fixture(mesh, terrain(mesh, case), amp=1e-5, case=case)
         d = integ.driver(s, saved, p)
         previous = surface_pressure(s, p)
         rows, budgets, rate_changes = [], [], []
@@ -460,7 +577,7 @@ def _run_arm(arm: str, family: dict[str, Any], integ: _Integrator, setups: list,
                 old = p
                 index = step // WINDOW_STEPS
                 tm, _, tc, _ = setups[index]
-                _, _, p = fixture(tm, terrain_for(tm, case), case=case)
+                _, _, p = fixture(tm, terrain(tm, case), case=case)
                 p.coeff = tc
                 w0 = family["overlaps"][index - 1]
                 scale = EARTH_RADIUS_M ** 2
@@ -470,14 +587,22 @@ def _run_arm(arm: str, family: dict[str, Any], integ: _Integrator, setups: list,
                                           p.vertical.dzw, endpoint_alignment=False)
                 began = time.monotonic()
                 s, saved, budget = remap_atmosphere(payload_of(s, saved, old), w, source_mesh=old.mesh,
-                                                    target_prepared=p, config=cfg)
+                                                    target_prepared=p, config=cfg,
+                                                    **({} if "carries" not in family else
+                                                       {"carry": family["carries"][index - 1]}))
                 remap_seconds = time.monotonic() - began
                 jumped = surface_pressure(s, p)
                 budgets.append(dict(time=step * cfg.config_dt, remap_seconds=remap_seconds,
                                     surface_pressure_remap_jump_pa=float(abs(
                                         jumped - w.horizontal.intensive(previous)).max()),
                                     mass=budget["mass_total_kg"], theta_mass=budget["theta_mass_total_kg_kelvin"],
-                                    tracers=budget["tracer_totals_kg"], balance=budget.get("balance")))
+                                    tracers=budget["tracer_totals_kg"], balance=budget.get("balance"),
+                                    **({} if "epoch_carry" not in budget else {"epoch_carry": budget["epoch_carry"]})))
+                if "epoch_carry" in budget:
+                    # an epoch change is held to the totals of the state it hands on, after the exact carry
+                    held = {name: dict(before=row["before"], after=row["after"], absolute_error=row["after"] - row["before"])
+                            for name, row in budget["epoch_carry"]["budgets"].items()}
+                    budgets[-1].update(mass=held.pop("dry_mass"), theta_mass=held.pop("theta_mass"), tracers=held)
                 p.rate_shift = integ.rate_shift
                 _close(d)
                 d = integ.driver(s, saved, p)
@@ -508,38 +633,170 @@ def _run_arm(arm: str, family: dict[str, Any], integ: _Integrator, setups: list,
 
 
 def _relative(row: dict[str, Any]) -> float:
-    before = float(row["before"])
-    return abs(float(row["absolute_error"]) / before) if before else abs(float(row["absolute_error"]))
+    if not isinstance(row, dict) or "before" not in row or "absolute_error" not in row:
+        return float("nan")
+    try:
+        before = float(row["before"])
+        err = float(row["absolute_error"])
+    except (TypeError, ValueError, OverflowError):
+        return float("nan")
+    if not (np.isfinite(before) and np.isfinite(err)):
+        return float("nan")
+    return abs(err / before) if before else abs(err)
+
+
+def _strict_max(values, *, non_negative: bool = False) -> float:
+    """Propagate NaN/non-finite (and optionally negative) values instead of masking them."""
+    best = None
+    for v in values:
+        try:
+            fv = float(v)
+        except (TypeError, ValueError, OverflowError):
+            return float("nan")
+        if not np.isfinite(fv) or (non_negative and fv < 0.0):
+            return float("nan")
+        if best is None or fv > best:
+            best = fv
+    return float("nan") if best is None else best
 
 
 def evaluate(results: dict[str, Any], *, limit: float, budget: float) -> dict[str, Any]:
+    reasons: list[str] = []
+    if not isinstance(results, dict) or "fixed" not in results:
+        reasons.append("missing required 'fixed' reference arm")
+    if not isinstance(results, dict) or "balanced" not in results:
+        reasons.append("missing required 'balanced' arm")
+
+    expected_times = [step * 30.0 for step in MOVE_STEPS]
+    expected_tracers = {"passive"}
     metrics = []
     for step in MOVE_STEPS:
         row: dict[str, Any] = dict(move_seconds=step * 30.0)
-        for arm, result in results.items():
-            window = result["rows"][step:step + WINDOW_STEPS]
-            row[arm] = {key: max(x[key] for x in window) for key in ("w", "dpdt")}
-        for arm in results:
+        for arm, result in (results.items() if isinstance(results, dict) else ()):
+            rows_list = result.get("rows") if isinstance(result, dict) else None
+            if not isinstance(rows_list, list):
+                row[arm] = {key: float("nan") for key in ("w", "dpdt")}
+                if arm in ("fixed", "balanced"):
+                    reasons.append(f"{arm} arm missing 'rows' list for move step {step}")
+                continue
+            window = rows_list[step:step + WINDOW_STEPS]
+            if len(window) < WINDOW_STEPS or any(
+                not isinstance(x, dict) or "w" not in x or "dpdt" not in x for x in window
+            ):
+                row[arm] = {key: float("nan") for key in ("w", "dpdt")}
+                if arm in ("fixed", "balanced"):
+                    reasons.append(f"{arm} arm missing or incomplete row metrics in window starting at step {step}")
+            else:
+                row[arm] = {key: _strict_max((x[key] for x in window), non_negative=True) for key in ("w", "dpdt")}
+                if arm in ("fixed", "balanced") and any(not np.isfinite(row[arm][k]) for k in ("w", "dpdt")):
+                    reasons.append(f"{arm} arm has invalid or negative row metrics in window starting at step {step}")
+        fixed_row = row.get("fixed")
+        for arm in (results if isinstance(results, dict) else ()):
             if arm == "fixed":
                 continue
-            ratios = {key: row[arm][key] / row["fixed"][key] for key in ("w", "dpdt")}
+            ratios = {}
+            for key in ("w", "dpdt"):
+                num = row[arm][key]
+                den = fixed_row[key] if fixed_row is not None else float("nan")
+                if not (np.isfinite(num) and np.isfinite(den)) or den <= 0.0:
+                    ratios[key] = float("nan")
+                    if arm == "balanced":
+                        reasons.append(f"{arm} move step {step} invalid {key} jolt ratio (num={num}, den={den})")
+                else:
+                    ratios[key] = num / den
             row[arm]["ratios"] = ratios
-            row[arm]["jolt"] = max(ratios.values())
+            row[arm]["jolt"] = _strict_max(ratios.values())
         metrics.append(row)
+
     verdict: dict[str, Any] = dict(limit=limit, budget=budget)
-    for arm in results:
+    for arm in (results if isinstance(results, dict) else ()):
         if arm == "fixed":
             continue
-        verdict[f"{arm}_worst_jolt"] = max(m[arm]["jolt"] for m in metrics)
-        worst = dict(mass=0.0, theta_mass=0.0, tracer=0.0)
-        for b in results[arm]["budgets"]:
-            worst["mass"] = max(worst["mass"], _relative(b["mass"]))
-            worst["theta_mass"] = max(worst["theta_mass"], _relative(b["theta_mass"]))
-            for tracer in b["tracers"].values():
-                worst["tracer"] = max(worst["tracer"], _relative(tracer))
-        verdict[f"{arm}_worst_conservation"] = worst
-    balanced_ok = "balanced" in results and verdict["balanced_worst_jolt"] <= limit and all(
-        value <= budget for value in verdict["balanced_worst_conservation"].values())
+        verdict[f"{arm}_worst_jolt"] = _strict_max(m[arm]["jolt"] for m in metrics)
+        res_arm = results[arm] if isinstance(results[arm], dict) else {}
+        budgets = res_arm.get("budgets")
+        if not isinstance(budgets, list) or len(budgets) != len(MOVE_STEPS):
+            if arm == "balanced":
+                reasons.append(
+                    f"{arm} arm has {0 if not isinstance(budgets, list) else len(budgets)} move budgets; expected {len(MOVE_STEPS)}"
+                )
+            verdict[f"{arm}_worst_conservation"] = dict(mass=float("nan"), theta_mass=float("nan"), tracer=float("nan"))
+            continue
+
+        # Require every move budget to carry its expected finite timestamp
+        times_ok = True
+        for idx_b, (b, exp_t) in enumerate(zip(budgets, expected_times)):
+            raw_t = b.get("time") if isinstance(b, dict) else None
+            try:
+                t_val = float(raw_t)
+            except (TypeError, ValueError, OverflowError):
+                t_val = float("nan")
+            if raw_t is None or not np.isfinite(t_val) or abs(t_val - exp_t) > 1e-6:
+                times_ok = False
+                if arm == "balanced":
+                    reasons.append(f"{arm} move {idx_b} timestamp {raw_t!r} does not match expected {exp_t:g}")
+        if not times_ok:
+            verdict[f"{arm}_worst_conservation"] = dict(mass=float("nan"), theta_mass=float("nan"), tracer=float("nan"))
+            continue
+
+        mass_vals = [_relative(b.get("mass")) if isinstance(b, dict) else float("nan") for b in budgets]
+        theta_vals = [_relative(b.get("theta_mass")) if isinstance(b, dict) else float("nan") for b in budgets]
+        tracer_vals: list[float] = []
+        tracers_ok = True
+        first_keys: set[str] | None = None
+        for idx_b, b in enumerate(budgets):
+            tracers = b.get("tracers") if isinstance(b, dict) else None
+            if not isinstance(tracers, dict) or len(tracers) == 0:
+                tracers_ok = False
+                if arm == "balanced":
+                    reasons.append(f"{arm} move {idx_b} is missing tracer conservation budgets")
+                continue
+            keys = set(tracers.keys())
+            if not expected_tracers.issubset(keys):
+                tracers_ok = False
+                if arm == "balanced":
+                    reasons.append(
+                        f"{arm} move {idx_b} missing required fixture tracer(s) {sorted(expected_tracers - keys)}"
+                    )
+                continue
+            if first_keys is None:
+                first_keys = keys
+            elif keys != first_keys:
+                tracers_ok = False
+                if arm == "balanced":
+                    reasons.append(
+                        f"{arm} move {idx_b} tracer inventory {sorted(keys)} differs from move 0 {sorted(first_keys)}"
+                    )
+                continue
+            for tracer in tracers.values():
+                tracer_vals.append(_relative(tracer))
+        worst_mass = _strict_max(mass_vals)
+        worst_theta = _strict_max(theta_vals)
+        worst_tracer = float("nan") if not tracers_ok else _strict_max(tracer_vals)
+        verdict[f"{arm}_worst_conservation"] = dict(
+            mass=worst_mass, theta_mass=worst_theta, tracer=worst_tracer
+        )
+        if arm == "balanced":
+            if not np.isfinite(verdict["balanced_worst_jolt"]) or verdict["balanced_worst_jolt"] > limit:
+                reasons.append(f"balanced worst jolt {verdict['balanced_worst_jolt']} exceeds limit {limit}")
+            for ck, cv in verdict["balanced_worst_conservation"].items():
+                if not np.isfinite(cv) or cv > budget:
+                    reasons.append(f"balanced {ck} conservation {cv} exceeds budget {budget}")
+
+    balanced_ok = (
+        not reasons
+        and isinstance(results, dict)
+        and "fixed" in results
+        and "balanced" in results
+        and np.isfinite(verdict["balanced_worst_jolt"])
+        and verdict["balanced_worst_jolt"] <= limit
+        and all(
+            np.isfinite(value) and value <= budget
+            for value in verdict["balanced_worst_conservation"].values()
+        )
+    )
+    if reasons:
+        verdict["reasons"] = reasons
     verdict["passed"] = bool(balanced_ok)
     return dict(metrics=metrics, verdict=verdict)
 
@@ -573,7 +830,9 @@ def _cpu_workers(arms):
 
 def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: float = 0.25,
               arms=ARMS, limit: float = 1.5, budget: float = 1e-9, keep_meshes: bool = False,
-              cards: int = 1, cases=None, log=print) -> dict[str, Any]:
+              cards: int = 1, cases=None, family: str = "contracted", seam_finish: str | None = None,
+              velocity: str = "cell",
+              log=print) -> dict[str, Any]:
     # Keep the public fixture selection stable; --cases selects either or both
     # on either device. CPU arms execute concurrently, with vectorized operators.
     cases = tuple(CASES if device == "gpu" else ("gentle",)) if cases is None else tuple(cases)
@@ -587,6 +846,12 @@ def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: 
         raise ValueError("--cards splits the production LTS executor's classes across cards; add --lts")
     if "fixed" not in arms:
         raise ValueError("the fixed arm is the reference every ratio is taken against")
+    if family not in FAMILIES:
+        raise ValueError(f"unknown jolt check family {family!r}; the families are {', '.join(FAMILIES)}")
+    if seam_finish and family != "corridor":
+        raise ValueError("--seam-finish is the corridor's stitch: add --family corridor")
+    if velocity != "cell" and family != "amr":
+        raise ValueError("--velocity-remap picks an epoch change's velocity: add --family amr")
     out = Path(out).expanduser().absolute()
     out.mkdir(parents=True, exist_ok=True)
     # The fixture's host preparation is small and owned by this run: no shared caches.
@@ -596,7 +861,9 @@ def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: 
     began = time.monotonic()
     stages = []
     with stage(stages, "mesh-family", parallelism={"device": "CPU", "threads": int(os.environ.get("RAYON_NUM_THREADS", "1"))}):
-        family = build_family(out / "meshes", log=log)
+        family = (build_family(out / "meshes", log=log) if family == "contracted" else
+                  dict(build_amr_family(out / "meshes", velocity=velocity, log=log), name="amr") if family == "amr" else
+                  dict(build_corridor_family(out / "meshes", seam_finish=seam_finish, log=log), name="corridor"))
     graded = {}
     for case in cases:
         if device == "cpu":
@@ -633,7 +900,8 @@ def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: 
     receipt = dict(schema=SCHEMA, created_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                    device=device, lts=lts, cards=int(cards), rate_shift=rate_shift if lts else 0.0, steps=STEPS, dt_seconds=30.0,
                    move_seconds=[s * 30.0 for s in MOVE_STEPS], window_seconds=WINDOW_STEPS * 30.0,
-                   meshes=dict(generator=family["tool"], members=family["receipts"]),
+                   meshes=dict(generator=family["tool"], members=family["receipts"],
+                               **({"family": family["name"], "words": family["words"]} if "name" in family else {})),
                    **top, cases={c: dict(graded[c], levels=levels_for(c)) for c in others},
                    seconds=round(time.monotonic() - began, 1), stages=stages)
     if device == "gpu":

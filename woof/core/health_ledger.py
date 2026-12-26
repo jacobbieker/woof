@@ -161,6 +161,7 @@ RESIDENT_SITES = (
     "validated:",            # physics._validated_array scheme outputs
     "carrier-contract:",     # the LSM's radiative-carrier finiteness
     "mynn-",                 # MYNN guards: loops bounded by nz (mynn_pbl.cu)
+    "sfire-",                # SFIRE guard band / exchange inputs: one fire step
 )
 
 
@@ -176,7 +177,7 @@ class HealthLedger:
 
     def __init__(self, capacity: int = 64, *, label: str = "",
                  footprint_reads: bool = False, ordered: bool = False,
-                 admit: tuple[str, ...] | None = None) -> None:
+                 admit: tuple[str, ...] | None = None, stream=None) -> None:
         import cupy as cp
 
         self._capacity = int(capacity)
@@ -195,7 +196,7 @@ class HealthLedger:
         self._label = label
         self.records = 0
         self.drains = 0
-        self._pending = 0
+        self._unread = 0
         self._sequence = 0
         #: True when a site may still take a blocking read on a path that is
         #: about to REFUSE (never on a healthy path) to reproduce the eager
@@ -206,16 +207,67 @@ class HealthLedger:
         #: Site-name prefixes this ledger defers; ``None`` defers every site.
         #: A site it does not admit keeps its immediate read.
         self.admit = None if admit is None else tuple(admit)
-        #: Upstream's executor polling: the device this ledger lives on, at
-        #: most one queued pinned snapshot (event, host words, descriptions)
-        #: and the stream it rides.
+        #: Executor polling: the device this ledger lives on, at most one
+        #: queued pinned snapshot (event, host words, descriptions) and the
+        #: stream it rides.
         try:
             self._device = int(cp.cuda.runtime.getDevice())
         except Exception:                          # noqa: BLE001 - facades
             self._device = 0
-        self._poll_pending = None
-        self._poll_stream = None
+        self._pending = None
+        # ``stream`` pins the stream drain() reads on.  A rank ledger records
+        # on its rank's NON-BLOCKING compute stream and is drained from the
+        # executor's thread, whose current stream on that card is the legacy
+        # default stream: that stream does not order against a non-blocking
+        # one, so a read there could copy the slots before the rank's last
+        # record and miss its flag.  ``None`` (every one-card ledger) keeps
+        # the historical choice: the stream current at the first poll/drain.
+        self._poll_stream = stream
+        self._pinned_mem = None
+        self._pinned_host = None
+        self._poll_event = None
         self.polls = 0
+        # Ledgers drained with this one (see attach()).
+        self._children: list[HealthLedger] = []
+
+    def attach(self, child: "HealthLedger") -> None:
+        """Drain ``child`` whenever this ledger drains.
+
+        The [devices] road runs each rank's step on a worker thread and card
+        of its own (tilestream.ranks.RankedRun).  Each rank records into its
+        own ledger on its own card -- record() ORs into slots on the card the
+        ledger was built on and edits its site dicts without a lock, so one
+        ledger shared by concurrent ranks on several cards is not safe -- and
+        the executor's step ledger owns their drains.  So a rank's refusal
+        is raised where a one-card run raises it, as a DeferredHealthError
+        at the step drain or at an output, checkpoint or final boundary.
+        """
+        if child is not self and all(c is not child for c in self._children):
+            self._children.append(child)
+
+    def detach(self, child: "HealthLedger") -> None:
+        """Stop draining ``child`` (its owner drained it and is closing)."""
+        self._children = [c for c in self._children if c is not child]
+
+    def discard(self) -> None:
+        """Drop the site descriptions and any pending snapshot, unread.
+
+        For a ledger nobody will drain again (a rank ledger whose caller
+        ledger was replaced by a retried leg's).  A failed drain keeps its
+        descriptions, and those closures may own full atmospheric input
+        generations; the ledger itself can outlive its owner inside a kept
+        exception's traceback, so they are released here, not left to it.
+        """
+        if self._pending is not None:
+            try:
+                self._pending[0].synchronize()
+            except Exception:
+                pass
+        self._pending = None
+        self._describe.clear()
+        self._pinned_host = None
+        self._pinned_mem = None
+        self._poll_event = None
 
     def poll(self) -> None:
         """Queue one pinned status copy and inspect completed copies only.
@@ -223,41 +275,69 @@ class HealthLedger:
         The event is queried, never waited on. While a copy is pending,
         subsequent records accumulate in the device slots. At most one
         snapshot and its diagnostic closures are retained per ledger.
-        Output/checkpoint/final boundaries still call drain().
+        Attached child ledgers (multi-card rank ledgers) are polled on their
+        own device and pinned compute stream, preserving non-blocking stream
+        ordering. Output/checkpoint/final boundaries still call drain().
         """
+        if not self._children:
+            self._poll_own()
+            return
+        failure = None
+        for ledger in (self, *self._children):
+            try:
+                ledger._poll_own()
+            except BaseException as error:  # noqa: BLE001 - re-raised below
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
+
+    def _poll_own(self) -> None:
         import cupy as cp
         import numpy as np
 
+        stream = self._poll_stream
         with cp.cuda.Device(self._device):
-            self._poll_stream = cp.cuda.get_current_stream()
-            self.polls += 1
-            self._finish_pending(wait=False)
-            if self._poll_pending is not None or not self._describe:
-                return
-            words = self._slots[:self._capacity]
-            memory = cp.cuda.alloc_pinned_memory(words.nbytes)
-            host = np.frombuffer(memory, dtype=np.uint32, count=self._capacity)
-            words.get(out=host, blocking=False)
-            event = cp.cuda.Event(disable_timing=True)
-            event.record()
-            # Copy, clear and the next record use the same ordered stream.
-            words.fill(cp.uint32(0))
-            if self._ordered:
-                self._slots[self._capacity:].fill(cp.uint32(_NO_ORDER))
-            self._poll_pending = (event, host, self._describe.copy())
-            self._describe.clear()
-            self._pending = 0
-            self._sequence = 0
+            if stream is None:
+                stream = cp.cuda.get_current_stream()
+                self._poll_stream = stream
+            with stream:
+                self.polls += 1
+                self._finish_pending(wait=False)
+                if self._pending is not None or not self._describe:
+                    return
+                words = self._slots[:self._capacity]
+                if (self._pinned_host is None
+                        or self._pinned_host.size != self._capacity):
+                    self._pinned_mem = cp.cuda.alloc_pinned_memory(
+                        words.nbytes)
+                    self._pinned_host = np.frombuffer(
+                        self._pinned_mem, dtype=np.uint32,
+                        count=self._capacity)
+                if self._poll_event is None:
+                    self._poll_event = cp.cuda.Event(disable_timing=True)
+                host = self._pinned_host
+                event = self._poll_event
+                words.get(stream=stream, out=host, blocking=False)
+                event.record(stream)
+                # Copy, clear and the next record use the same ordered stream.
+                words.fill(cp.uint32(0))
+                if self._ordered:
+                    self._slots[self._capacity:].fill(cp.uint32(_NO_ORDER))
+                self._pending = (event, host, self._describe.copy())
+                self._describe.clear()
+                self._unread = 0
+                self._sequence = 0
 
     def _finish_pending(self, *, wait: bool) -> None:
-        if self._poll_pending is None:
+        if self._pending is None:
             return
-        event, host, descriptions = self._poll_pending
+        event, host, descriptions = self._pending
         if wait:
             event.synchronize()
         elif not event.done:
             return
-        self._poll_pending = None
+        self._pending = None
         self._raise_flags(host, descriptions)
 
     def _raise_flags(self, host, descriptions) -> None:
@@ -266,18 +346,13 @@ class HealthLedger:
         if not flagged:
             return
         site, i = flagged[0]
-        try:
-            refuse(site, int(host[i]), descriptions.get(site))
-        except BaseException as exc:
-            try:
-                exc._woof_deferred_health = True
-            except AttributeError:                         # pragma: no cover
-                pass
-            raise
+        _refuse_deferred(site, int(host[i]), descriptions.get(site))
 
     @property
     def slots(self):
-        return self._slots[:self._capacity]
+        # The array itself when nothing is sliced off (every unordered
+        # ledger): its identity is what a reader of the drain matches on.
+        return self._slots if not self._ordered else self._slots[:self._capacity]
 
     def admits(self, site: str) -> bool:
         if self.admit is None:
@@ -294,12 +369,41 @@ class HealthLedger:
         i = self._index.get(site)
         if i is None:
             if len(self._index) >= self._capacity:
-                raise RuntimeError(
-                    f"health ledger is full at {self._capacity} sites; "
-                    f"cannot add {site!r}")
+                self._grow(site)
             i = len(self._index)
             self._index[site] = i
         return i
+
+    def _grow(self, site: str) -> None:
+        """Double the site slots (64 was a starting size, not a limit).
+
+        Refused only inside a CUDA graph capture, where a new buffer would
+        leave the captured records writing the old one and a flag would be
+        lost: that is a missed health stop, so it is named.
+        """
+        import cupy as cp
+
+        with cp.cuda.Device(self._device):
+            stream = cp.cuda.get_current_stream()
+            try:
+                capturing = bool(stream.is_capturing())
+            except (AttributeError, RuntimeError):
+                capturing = False
+            if capturing:
+                raise RuntimeError(
+                    f"health ledger is full at {self._capacity} sites and "
+                    f"{site!r} is first recorded inside a CUDA graph capture, "
+                    "where growing it would leave the captured records writing "
+                    "the old slots; build the ledger with a larger capacity")
+            old = self._capacity
+            width = 2 if self._ordered else 1
+            grown = cp.zeros(2 * old * width, dtype=self._slots.dtype)
+            grown[:old] = self._slots[:old]
+            if self._ordered:
+                grown[2 * old:] = cp.uint32(_NO_ORDER)
+                grown[2 * old:3 * old] = self._slots[old:]
+            self._slots = grown
+            self._capacity = 2 * old
 
     def record(self, site: str, status, describe: Callable[[int], None]) -> None:
         """OR ``status[0]`` into ``site``'s slot.  Device-to-device, capturable."""
@@ -334,7 +438,7 @@ class HealthLedger:
                           out=self._slots[i:i + 1])
         self._describe[site] = describe
         self.records += 1
-        self._pending += 1
+        self._unread += 1
 
     def drain(self, *, if_recorded: bool = False) -> None:
         """One D2H over every slot; raise for the first site that flagged.
@@ -344,46 +448,61 @@ class HealthLedger:
         catches and continues does not re-raise the same historical failure
         for ever.  An exception raised by a site's description carries
         ``_woof_deferred_health = True``.
+        Attached ledgers are drained too, every one of them even when an
+        earlier one raised, so a recovery that catches the first refusal is
+        not handed a second rank's flag from the same failed step at its
+        next drain; the first refusal (own slots, then ranks in order) is
+        raised.
 
         ``if_recorded=True`` skips the read when :meth:`record` has not run
         since the last drain.  Only a ledger whose records all run as Python
         may use it: a replayed CUDA graph ORs into the slots without calling
         :meth:`record`, so the tiled/graph driver must always read.
         """
+        if not self._children:
+            self._drain_own(if_recorded)
+            return
+        failure = None
+        for ledger in (self, *self._children):
+            try:
+                ledger._drain_own(if_recorded)
+            except BaseException as error:  # noqa: BLE001 - re-raised below
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
+
+    def _drain_own(self, if_recorded: bool = False) -> None:
         import cupy as cp
 
-        # A polled snapshot still in flight is judged first: it holds the
-        # earlier steps' words.
-        self._finish_pending(wait=True)
-        if not self._index:
-            return
-        if if_recorded and not self._pending:
-            return
-        self._pending = 0
-        self._sequence = 0
-        self.drains += 1
-        host = cp.asnumpy(self._slots)
-        flagged = [(site, i) for site, i in self._index.items() if int(host[i])]
-        if not flagged:
-            # Every site healthy: release the diagnostic closures (they may
-            # own full atmospheric input generations, YSU's producer-
-            # forensics mapping for example); record() installs the next
-            # description with the next status.  A failed drain keeps them.
-            self._describe.clear()
-            return
-        self._slots[:self._capacity].fill(cp.uint32(0))
-        if self._ordered:
-            self._slots[self._capacity:].fill(cp.uint32(_NO_ORDER))
-            flagged.sort(key=lambda item: int(host[self._capacity + item[1]]))
-        site, i = flagged[0]
-        try:
-            refuse(site, int(host[i]), self._describe.get(site))
-        except BaseException as exc:
-            try:
-                exc._woof_deferred_health = True
-            except AttributeError:                         # pragma: no cover
-                pass
-            raise
+        with cp.cuda.Device(self._device), (
+                self._poll_stream or cp.cuda.get_current_stream()):
+            # A polled snapshot still in flight is judged first: it holds the
+            # earlier steps' words.
+            self._finish_pending(wait=True)
+            if not self._index:
+                return
+            if if_recorded and not self._unread:
+                return
+            self._unread = 0
+            self._sequence = 0
+            self.drains += 1
+            host = cp.asnumpy(self._slots)
+            flagged = [(site, i) for site, i in self._index.items()
+                       if int(host[i])]
+            if not flagged:
+                # Every site healthy: release the diagnostic closures (they may
+                # own full atmospheric input generations, YSU's producer-
+                # forensics mapping for example); record() installs the next
+                # description with the next status.  A failed drain keeps them.
+                self._describe.clear()
+                return
+            self._slots[:self._capacity].fill(cp.uint32(0))
+            if self._ordered:
+                self._slots[self._capacity:].fill(cp.uint32(_NO_ORDER))
+                flagged.sort(key=lambda item: int(host[self._capacity + item[1]]))
+            site, i = flagged[0]
+            _refuse_deferred(site, int(host[i]), self._describe.get(site))
 
     def close(self) -> None:
         self.drain()
@@ -407,6 +526,30 @@ def refuse(site: str, flags: int, describe: Callable[[int], None] | None
     raise FloatingPointError(                              # pragma: no cover
         f"{site} reported health flags {flags:#x} but its "
         "description did not raise; a health site must refuse")
+
+
+def _refuse_deferred(site: str, flags: int,
+                     describe: Callable[[int], None] | None) -> None:
+    """:func:`refuse` at a deferred drain: the site's own error, typed.
+
+    A FloatingPointError becomes a :class:`DeferredHealthError` with the
+    site's own text, so the nested health recovery answers a non-finite
+    state found here as it answers the step gate; every exception raised
+    here carries ``_woof_deferred_health = True``.
+    """
+    try:
+        try:
+            refuse(site, flags, describe)
+        except DeferredHealthError:
+            raise
+        except FloatingPointError as error:
+            raise deferred_error(error, site) from error
+    except BaseException as exc:
+        try:
+            exc._woof_deferred_health = True
+        except AttributeError:                             # pragma: no cover
+            pass
+        raise
 
 
 #: The "no failure recorded yet" sequence number of an ordered slot.
@@ -750,7 +893,74 @@ def check_finite(array, *, site: str, message: str) -> bool:
 
 
 def _raise_nonfinite(message: str) -> None:
-    raise FloatingPointError(message + deferred_note())
+    raise DeferredHealthError(message + deferred_note())
+
+
+class DeferredHealthError(FloatingPointError):
+    """A non-finite model state found at a deferred health drain, typed.
+
+    Still a :class:`FloatingPointError` with the site's own text, so every
+    reader that matched the untyped error still matches.  Typed so that the
+    nested health recovery (:mod:`woof.stability_recovery`) answers it.
+    THE BREAKAGE: on a default run the ledger is on, and a blow-up is nearly
+    always found here (the step's own arrays are checked a few steps late)
+    rather than at the per-step gate; the recovery took only the gate's and
+    the full-state validator's types, so a nested run that blew up ended with
+    a receipt of ``attempts: []`` and ``failures: []`` and no retry (3.0.5
+    front-door run, a 12-3 km nest started at a 600 s step).
+    """
+
+    def __init__(self, message, *, site=None):
+        super().__init__(message)
+        self.site = None if site is None else str(site)
+        self.phase = self.site or ""
+        self.variable = None
+
+    def __reduce__(self):
+        return (_rebuild_deferred, (_refusal_kind(type(self)), str(self), self.site))
+
+
+_DEFERRED_KINDS: dict[type, type] = {}
+
+
+def _refusal_kind(cls) -> type:
+    for kind in cls.__mro__[1:]:
+        if kind is not DeferredHealthError and issubclass(kind, FloatingPointError):
+            return kind
+    return FloatingPointError
+
+
+def _deferred_class(kind: type) -> type:
+    """DeferredHealthError that is also ``kind``, one class per kind.
+
+    THE BREAKAGE: a site may refuse with a type of its own, documented as
+    what a caller catches; ACM2's AcmFatal is WRF's wrf_error_fatal
+    ('RIBX never exceeds RIC', module_bl_acm.F:464-470).  Since 3.0.5 the
+    drain replaced it with a bare DeferredHealthError, so on every default
+    run (the ledger is on) ``except AcmFatal`` caught nothing.  The class is
+    both: the recovery still answers it, the site's type still matches, and
+    its name, text and recovery receipt row are DeferredHealthError's as
+    before.  A kind with its own constructor (HealthCheckError takes a
+    report) keeps the bare DeferredHealthError.
+    """
+    if (kind is FloatingPointError or issubclass(kind, DeferredHealthError)
+            or kind.__init__ is not FloatingPointError.__init__):
+        return DeferredHealthError
+    cls = _DEFERRED_KINDS.get(kind)
+    if cls is None:
+        cls = _DEFERRED_KINDS[kind] = type(
+            "DeferredHealthError", (DeferredHealthError, kind),
+            {"__module__": __name__, "__doc__": DeferredHealthError.__doc__})
+    return cls
+
+
+def _rebuild_deferred(kind: type, message: str, site):
+    return _deferred_class(kind)(message, site=site)
+
+
+def deferred_error(error: FloatingPointError, site=None) -> DeferredHealthError:
+    """The DeferredHealthError a drain raises for ``error``, keeping its type."""
+    return _deferred_class(type(error))(str(error), site=site)
 
 
 def _capturing() -> bool:
@@ -776,7 +986,8 @@ def deferred_note(ledger: "HealthLedger | None" = None) -> str:
                 "itself and, for a hex column scheme, names the column)")
     return (" (detected at a deferred health drain, so the run advanced past "
             "the step that produced it; re-run with the ledger disabled to "
-            "stop on the exact step)")
+            "stop on the exact step: run the forecast stage again with "
+            "--health-debug, e.g. woof sim ... --health-debug)")
 
 
 def masked_clear(mask, array) -> None:

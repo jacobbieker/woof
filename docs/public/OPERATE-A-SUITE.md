@@ -23,6 +23,13 @@ ships `US` and `PH`; adding a region is a table row). With no `--boxes`, `init`
 writes the template's boxes and the plan prices them from the shipped rate
 table; plan against your own `woof check --json` receipts before launch.
 
+A package installed beside woof can add rows to the shipped tables (a method a
+shape accepts, a rate and its receipt, a field of a template row) through an
+entry point in the `woof.nwpsuite.overlays` group, or a file named in
+`WOOF_NWPSUITE_OVERLAYS`; `woof/nwpsuite/overlay.py` gives the format. An
+overlay only adds: one that would change a shipped value is refused. With none
+installed the tables read as shipped.
+
 Regional CAM rows (`regional-cam`, `regional-cam-ensemble`, `regional-nest`)
 prepare themselves. For each cycle the controller launches a zero-card prepare
 stage, `ROW.prepare`, ahead of the forecast reservation: it derives that
@@ -103,6 +110,15 @@ atomic state snapshot, preserving unfinished jobs and terminal cycle watermarks.
 Old event cursors receive `events_expired`. Snapshot and control documents
 occupy receipt space. If they alone exceed the cap, increase the cap or reduce
 the suite's retained configuration/state before resuming.
+
+A runner may publish each history file while the forecast runs, by copy or by
+hard link (`os.link`, `cp -l`, rsync with hard links). The forecast records
+each history's length and SHA-256 in its receipt and checks the file it wrote
+by its file id, length, last write time and bytes; a hard link or chmod moves
+only the file's change time, and the forecast then reads the bytes again and
+goes on when they match. A history file rewritten, truncated, appended to or
+replaced while the forecast holds it stops the run with OutputChangedError
+naming the file: publish by link or copy, never by writing into it.
 
 ## Shown working
 

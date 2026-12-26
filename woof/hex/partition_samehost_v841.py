@@ -27,12 +27,32 @@ class SameHostHaloExchanger(HaloExchanger):
     # (CudaDryDycoreDriver._shares_start_levels).
     start_levels_read_only = True
 
-    def __init__(self, tables: Any, transport: Any, *, expected_sequence=None):
+    def __init__(
+        self,
+        tables: Any,
+        transport: Any,
+        *,
+        expected_sequence=None,
+        skip_d1: bool = False,
+        skip_final_d: bool = False,
+        trim_round_b: bool = False,
+    ):
         self.tables = tables
         self.link = transport
-        self._expected = (expected_round_sequence() if expected_sequence is None
+        self._expected = (expected_round_sequence(skip_d1=skip_d1, skip_final_d=skip_final_d)
+                          if expected_sequence is None
                           else tuple(expected_sequence))
+        self._one_pass = self._expected
+        self.scalar_comm = None
         self.fct_scale_parts = self._expected.count("E")
+        self.skip_d1 = bool(skip_d1)
+        self.skip_final_d = bool(skip_final_d)
+        if self.skip_final_d and "P" not in self._expected:
+            raise ExecutorError(
+                "skip_final_d=True requires Round P in expected_sequence; "
+                "cannot omit final scalar exchange without an immediate Round P"
+            )
+        self.trim_round_b = bool(trim_round_b)
         self._step = None
         self._observed = []
         self.stats = {
@@ -49,6 +69,14 @@ class SameHostHaloExchanger(HaloExchanger):
         return [("physics/" + name, array, kind)
                 for name, array, kind in self._state_diag_fields(
                     state, saved, include_scalars=True)]
+
+    def allreduce_band_sums(self, partial):
+        """Every rank's integer band sums, added (exact, so in any order): the eddy sponge's zonal means.
+
+        Ranks run on worker threads of one process and share this transport; each deposits its sums, waits for
+        the others, adds them, and waits again before a slot can be reused.
+        """
+        return _band_sum_reducer(self.link).reduce(int(self.tables.rank), partial)
 
     def round_physics_candidate(self, atmosphere):
         """P: owner truth for the unpublished post-RK physics input."""
@@ -99,17 +127,107 @@ class SameHostHaloExchanger(HaloExchanger):
         stats["seconds"] += time.perf_counter() - started
         self._observed.append(letter)
 
+    def agree_scalar_count(self, local, cap):
+        """Choose one count on every rank. Repeat only transport, never physics or dynamics."""
+        counts = self.scalar_comm.allgather(local)
+        if any(pair is None for pair in counts):
+            # Preserve the single-pass fallback if even one rank cannot measure this layout.
+            return 1, 1
+        vertical, donor = map(max, zip(*counts))
+        need = max(vertical, donor)
+        if need > 1:
+            block = ("D",) * 3 + ("E",) * self.fct_scale_parts + ("D",)
+            start = self._one_pass.index("D")
+            stop = start + len(block)
+            if self._one_pass[start:stop] != block:
+                raise ExecutorError("scalar sub-steps require the global three-stage exchange sequence")
+            self._expected = self._one_pass[:start] + block * min(need, cap) + self._one_pass[stop:]
+        return vertical, donor
+
     def end_step(self):
         super().end_step()
+        self._expected = self._one_pass
         # Address bindings of this step's temporaries are dropped once stale (SameHostTransport.retire_stale_bindings).
         retire = getattr(self.link, "retire_stale_bindings", None)
         if retire is not None:
             retire(self.tables.rank)
 
+    def round_stage_entry(
+        self,
+        state: Any,
+        saved: Any,
+        *,
+        role: str = "full",
+        order: int = 3,
+        keep_theta_m: bool = False,
+        interior_work=None,
+    ) -> None:
+        effective_role = role if self.trim_round_b else "full"
+        fields = self._stage_entry_fields(
+            state, saved, role=effective_role, order=order, keep_theta_m=keep_theta_m
+        )
+        self._round("B", fields, interior_work=interior_work)
+
     def round_acoustic(self, acoustic, *, interior_work=None):
         self._round("C", [("rho_pp", acoustic.rho_pp, "cell"),
                           ("rtheta_pp", acoustic.rtheta_pp, "cell"),
                           ("ru_p", acoustic.ru_p, "edge")], interior_work=interior_work)
+
+    def round_transport(self, scalar_stage: Any, *, interior_work=None) -> None:
+        self._round("D", [("scalars", scalar_stage, "cell")], interior_work=interior_work)
+
+    def round_fct_scale(
+        self,
+        scale_in: Any,
+        scale_out: Any,
+        *,
+        part: int = 0,
+        parts: int = 1,
+        interior_work=None,
+    ) -> None:
+        part, parts = int(part), int(parts)
+        if not 0 <= part < parts:
+            raise ExecutorError(f"round E part {part} of {parts}")
+        if parts > 1 and self.fct_scale_parts and parts != self.fct_scale_parts:
+            raise ExecutorError(
+                f"round E declared parts={parts}, but schedule expects fct_scale_parts={self.fct_scale_parts}"
+            )
+        split = getattr(self, "_fct_split", None)
+        fields = [("scale_in", scale_in, "cell"), ("scale_out", scale_out, "cell")]
+        if part == 0:
+            if split is not None:
+                raise ExecutorError(
+                    f"step {self._step}: round E began again at part {split[0]} of {split[1]}"
+                )
+        else:
+            if split != (part, parts):
+                raise ExecutorError(
+                    f"step {self._step}: round E part {part} of {parts} out of order "
+                    f"(expected {split})"
+                )
+        self._round("E", fields, interior_work=interior_work)
+        self._fct_split = None if part + 1 == parts else (part + 1, parts)
+
+
+#: Why WOOF_HEX_HALO_OPT is refused in woof hex 0.7.4 (Track 17 audit R3, findings open at the fold).
+HALO_OPT_REFUSAL = (
+    "WOOF_HEX_HALO_OPT (Track 17 Round D #1 skip, final Round D skip and Round B trimming) is refused in this "
+    "release: M1, the D #1 skip is admitted from outer_scalar_groups, not from the route the scalar writer resolves, "
+    "so an eligible route can leave halo scalars stale; M2, an unmarked post-transport callback can read the whole "
+    "candidate before Round P while the trimmed final B carried theta_m only; M3, a diagnostic step switches the "
+    "final B from rk3_final to full and StepSlotTransport refuses the changed slot schema. Unset it to run.")
+
+
+def halo_opt_enabled() -> bool:
+    """The Track 17 redundant-exchange and Round B trimming plan: refused by name (HALO_OPT_REFUSAL) when asked for.
+
+    THE BREAKAGE THIS PREVENTS: the three audit findings above each give wrong halo words or a stopped run; the
+    switch is never silently ignored, so a run that asked for it learns why it did not get it."""
+    import os
+    raw = os.environ.get("WOOF_HEX_HALO_OPT", "0").strip().lower()
+    if raw in ("1", "on", "true", "yes"):
+        raise ExecutorError(HALO_OPT_REFUSAL)
+    return False
 
 
 def _bind_rank_thread(cp: Any, device: int) -> None:
@@ -131,7 +249,10 @@ def _bind_rank_thread(cp: Any, device: int) -> None:
         for part in text.split(","):
             low, _, high = part.partition("-")
             cpus.update(range(int(low), int(high or low) + 1))
-        allowed = os.sched_getaffinity(0)
+        from woof.hex.cpu_budget import affinity_cpu_set
+        allowed = affinity_cpu_set()
+        if allowed is None:
+            return
         chosen = cpus & allowed
         if chosen:
             os.sched_setaffinity(0, chosen)
@@ -159,6 +280,34 @@ def warn_serialised_ranks(ranks: int, reason: str = "") -> bool:
           "slower; the default (--samehost-ranks auto, on Linux) runs one process per card, and a free-threaded "
           "Python (3.14t) lifts this for rank threads", file=sys.stderr, flush=True)
     return True
+
+
+_BAND_SUM_LOCK = threading.Lock()
+
+
+class _BandSumReducer:
+    def __init__(self, ranks):
+        self.slots = [None] * ranks
+        self.barrier = threading.Barrier(ranks)
+
+    def reduce(self, rank, partial):
+        import numpy as np
+        self.slots[rank] = np.asarray(partial, dtype=np.int64).copy()
+        self.barrier.wait(timeout=1800)
+        total = self.slots[0].copy()
+        for item in self.slots[1:]:
+            total = total + item
+        self.barrier.wait(timeout=1800)
+        return total
+
+
+def _band_sum_reducer(transport):
+    with _BAND_SUM_LOCK:
+        reducer = getattr(transport, "_eddy_band_sum_reducer", None)
+        if reducer is None:
+            reducer = _BandSumReducer(int(transport.n_ranks))
+            transport._eddy_band_sum_reducer = reducer
+        return reducer
 
 
 class SameHostRanks:
@@ -240,6 +389,9 @@ class SameHostRanks:
 
     def _abort_failure(self, error: BaseException, reason: str, label: str) -> None:
         try:
+            barrier = getattr(self.transport, "scalar_barrier", None)
+            if barrier is not None:
+                barrier.abort(reason)
             self.transport.abort(reason)
         except BaseException as abort_error:
             BaseException.add_note(error, f"{label} transport abort also failed: {type(abort_error).__name__}: {abort_error}")
@@ -288,6 +440,33 @@ class SameHostRanks:
             if observer is not None:
                 observer(rank)
             raise
+
+    def _call_serial(self, operation: Callable[[int], Any]) -> list[Any]:
+        """Run an independent, non-collective operation (``collect_owned``) one rank at a time."""
+        if self.failed:
+            raise ExecutorError("a failed rank group cannot resume")
+        results = []
+        for rank, pool in enumerate(self.pools):
+            try:
+                future = pool.submit(self._call, rank, operation)
+            except BaseException as error:
+                self._remember_failure(error)
+                self._abort_failure(error, f"rank {rank} submission failed: {type(error).__name__}: {error}",
+                                    f"rank {rank} submission")
+                if self._first_error is error:
+                    raise
+                raise self._first_error
+            try:
+                results.append(future.result())
+            except BaseException as error:
+                if self._remember_failure(error):
+                    self._abort_failure(error, f"rank result failed: {type(error).__name__}: {error}",
+                                        "rank result")
+                self._drain_futures([future])
+                if self._first_error is error:
+                    raise
+                raise self._first_error
+        return results
 
     def call(self, operation: Callable[[int], Any]) -> list[Any]:
         if self.failed:

@@ -10,7 +10,7 @@ clock's normal state.
 * :func:`write_case` writes the WRF input for ``run_kf_adaptive_oracle``
   from the very float32 words woof's driver hands KF (:func:`case_words`:
   ``_prepare_atmosphere`` of the state and ``state.w``).
-* :func:`run_woof` steps woof's real ``PhysicsDriver`` (production
+* :func:`run_gpuwm` steps woof's real ``PhysicsDriver`` (production
   ``KainFritsch`` adapter, ``_run_cumulus``, ``_advance_cumulus_clock``) on
   the same sequence and returns what :func:`read_oracle` returns.
 
@@ -172,7 +172,7 @@ def read_oracle(path) -> dict:
     return out
 
 
-def run_woof(cfg, state, words, dts, run_param) -> dict:
+def run_gpuwm(cfg, state, words, dts, run_param) -> dict:
     """woof's driver on the same steps; the same keys as :func:`read_oracle`.
 
     The state is pinned to the case's words through the driver's own
@@ -218,6 +218,10 @@ def run_woof(cfg, state, words, dts, run_param) -> dict:
         out["rqv"][n] = cp.asnumpy(driver.cu_rates["rqvcuten"]).reshape(nz, ncol).T
         now += float(dt)
     return out
+
+
+#: The fork's name for the same function (the fork's tests call it run_woof).
+run_woof = run_gpuwm
 
 
 if __name__ == "__main__":

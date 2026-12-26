@@ -1,5 +1,5 @@
 #!/bin/bash
-# WRFDA 4.7.1 4D-Var lanes on the tutorial's 4D-Var case (2008-02-05
+# WRFDA 4D-Var lanes on the tutorial's 4D-Var case (2008-02-05
 # 12-18Z, hourly ob01..ob07.ascii, var4d_bin = 3600 so 7 slots), inside the
 # oracle container (docs/dev/WRFDA-4DVAR-PLAN.md, PR 4D.0).  The 4dvar
 # build (build_4dvar.sh, default the -dump copy) runs into $W/run/NAME:
@@ -32,6 +32,53 @@
 # reads no base state and the run is wrong (J0 7.03e4 against 6.04e4, a
 # zero gradient).
 #
+# VAR4D_LBC=1 sets var4d_lbc = .true. (the boundary at the window's end in
+# the control variable): fg02 is the testdata's 18Z wrfinput (the end-of-window
+# first guess WRFDA reads, da_wrfvar_init2.inc:230). WRFDA then stops while
+# writing ana02 (da_update_firstguess.inc:136-142 refuses fg02's date, after
+# copying fg02 to ana02 and before writing a field: ana02 is fg02 byte for
+# byte, and "WRF-Var completed successfully" is never printed; 4.7.1 and
+# 4.8.1 alike), so this lane accepts that stop when ana02 is there. Then
+# da_update_bc.exe (UPDATE_BC, built by build_update_bc.sh) writes
+# wrfbdy_d01_updated with var4d_lbc = .true.: the first record the
+# analysis's coupling, its tendency toward ana02's; later records unchanged
+# (da_update_bc.f90:554-1000).
+# SEVIRI=dir adds the 4D.6.A2 gate's synthetic SEVIRI radiances
+# (seviri_setup.sh; TREE then a build with the radiance dump).
+#
+# Multi-incremental stages (run_multi_inc.sh drives them): FG, FG02 (var4d_lbc)
+# and BDY replace the tutorial's 12Z and 18Z wrfinputs and wrfbdy, ENS_FC the
+# directory of the hybrid's sample forecasts, GRID="e_we e_sn dx
+# time_step" the namelist's grid, MULTI_INC (0, 1 or 2) sets multi_inc and,
+# for 2, OMB_DIR is the stage-1 run whose gts_omb.* files are copied in.
+# Stage 1 (MULTI_INC=1) stops after the innovations: no analysis, no
+# detail files, its gts_omb.* checked instead.
+#
+# VER (default 4.8.1, the gate of record; 4.7.1 the earlier oracle) picks
+# the WRFDA + WRFPLUS pair build_4dvar.sh built with the same VER:
+# $W/src/WRFDAV$VER-4dvar-dump (TREE overrides it) and $W/src/WRFPLUSV$VER
+# (PLUS_TREE overrides it).
+# The tutorial namelist is the pair's own var/test/4dvar/namelist.input.
+#
+# NL_SET adds or overrides namelist entries after the lane's own, as
+# space-separated group.key=value words (a group the namelist lacks is
+# appended), e.g. NL_SET="wrfvar1.var4d_lbc=.true. wrfvar4.use_lightningobs=.true."
+# The value is written as given (Fortran syntax: quote strings yourself).
+#
+# ENS=NE (default 0: none) runs hybrid 4D-Var (var4d with ensdim_alpha = NE,
+# 4D.6.H4): the ensemble is NE of the WRFDA gen_be sample forecasts
+# ($W/genbe/gen_be_fc, the tutorial's domain), the sorted forecasts ENS_FIRST
+# (default 1) .. ENS_FIRST+NE-1, as run_4denvar.sh builds a slot's; gen_be_ep2.exe
+# writes them to ep/ (ep_format 1).  &wrfvar7 je_factor=JE (default 2.0),
+# &wrfvar16 alpha_corr_scale=SCALE (default 200.0), alpha_vertloc_opt=2.
+# WRFDA adds the ensemble increment at the window's start before the TL model
+# (da_transform_vtoy.inc:45-50) but writes the analysis without it
+# (da_solve.inc:1030-1033).
+#
+# JCDFI_USE=1 sets jcdfi_use = .true. (the weak digital-filter constraint
+# Jc joins J and its gradient; the shipped namelist has jcdfi_diag = 1 and
+# jcdfi_penalty = 1000, so Jc is reported either way).
+#
 # Layout under $W (default /d/scratch/wrfda) as run_tutorial.sh.
 # usage: run_4dvar.sh lid|l1|l0 NAME
 set -eux
@@ -39,14 +86,35 @@ LANE=${1:?usage: run_4dvar.sh lid|l1|l0 NAME}
 NAME=${2:?usage: run_4dvar.sh lid|l1|l0 NAME}
 case "$NAME" in */*|.*) echo "NAME must be a plain directory name" >&2; exit 2;; esac
 case "$LANE" in lid|l1|l0) ;; *) echo "LANE must be lid, l1 or l0" >&2; exit 2;; esac
-W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); D=$W/data; R=$W/run/$NAME
-S=$W/src/${TREE:-WRFDAV4.7.1-4dvar-dump}
-PLUS=$W/src/WRFPLUSV4.7.1
+HERE=$(cd "$(dirname "$0")" && pwd)   # before any cd: the helpers sit beside this script
+W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); D=$W/data; R=$W/run/$NAME; export W
+VER=${VER:-4.8.1}
+case "$VER" in 4.7.1|4.8.1) ;; *) echo "VER must be 4.7.1 or 4.8.1" >&2; exit 2;; esac
+S=$W/src/${TREE:-WRFDAV$VER-4dvar-dump}
+PLUS=$W/src/${PLUS_TREE:-WRFPLUSV$VER}
 export HOME=/tmp
 MAX_EXT_ITS=${MAX_EXT_ITS:-1}
 L1_NARROW=${L1_NARROW:-0}
+VAR4D_LBC=${VAR4D_LBC:-0}
+case "$VAR4D_LBC" in 0|1) ;; *) echo "VAR4D_LBC must be 0 or 1" >&2; exit 2;; esac
+if [ "$VAR4D_LBC" = 1 ]; then
+  UPDATE_BC=${UPDATE_BC:?VAR4D_LBC=1 needs UPDATE_BC, da_update_bc.exe (build_update_bc.sh)}
+  [ -x "$UPDATE_BC" ] || { echo "UPDATE_BC=$UPDATE_BC is not an executable" >&2; exit 2; }
+  UPDATE_BC=$(cd "$(dirname "$UPDATE_BC")" && pwd)/$(basename "$UPDATE_BC")   # absolute: the run cd-s to $R
+fi
+JCDFI_USE=${JCDFI_USE:-0}
+case "$JCDFI_USE" in 0|1) ;; *) echo "JCDFI_USE must be 0 or 1" >&2; exit 2;; esac
+ENS=${ENS:-0}; ENS_FIRST=${ENS_FIRST:-1}; JE=${JE:-2.0}; SCALE=${SCALE:-200.0}
+case "$ENS$ENS_FIRST" in *[!0-9]*) echo "ENS and ENS_FIRST must be whole numbers" >&2; exit 2;; esac
+[ "$ENS_FIRST" -ge 1 ] || { echo "ENS_FIRST must be >= 1 (forecasts are numbered from 1)" >&2; exit 2; }
+case "$JE$SCALE" in *[!0-9.]*) echo "JE and SCALE must be numbers" >&2; exit 2;; esac
+export ENS JE SCALE
 case "$L1_NARROW" in 0|1) ;; *) echo "L1_NARROW must be 0 or 1" >&2; exit 2;; esac
 case "$MAX_EXT_ITS" in [1-9]) ;; *) echo "MAX_EXT_ITS must be 1-9" >&2; exit 2;; esac
+MULTI_INC=${MULTI_INC:-0}
+case "$MULTI_INC" in 0|1) ;; 2) [ -d "${OMB_DIR:-}" ] || { echo "MULTI_INC=2 needs OMB_DIR" >&2; exit 2; };;
+  *) echo "MULTI_INC must be 0, 1 or 2" >&2; exit 2;; esac
+export MULTI_INC GRID=${GRID:-}
 H="2008-02-05_"
 NL=$S/var/test/4dvar/namelist.input
 [ -s "$NL" ] || { echo "$NL is missing: the 4D-Var tutorial namelist ships with WRFDA" >&2; exit 2; }
@@ -63,18 +131,32 @@ for f in "$PLUS"/run/*_DBL; do [ -e "$f" ] && ln -sf "$f" "$(basename "${f%_DBL}
 ln -sf "$S/var/build/da_wrfvar.exe" .
 ln -sf "$S/run/LANDUSE.TBL" .
 cp "${BE:-$D/be/be.dat}" be.dat
-cp "$D/rc/2008020512/wrfinput_d01" fg
+cp "${FG:-$D/rc/2008020512/wrfinput_d01}" fg
 # WRFPLUS's nonlinear model (the trajectory run inside da_wrfvar.exe) opens
 # wrfinput_d01 by name; the tutorial links it to fg
 ln -sf fg wrfinput_d01
-cp "$D/rc/2008020512/wrfbdy_d01" wrfbdy_d01
+cp "${BDY:-$D/rc/2008020512/wrfbdy_d01}" wrfbdy_d01
+[ "$VAR4D_LBC" = 1 ] && cp "${FG02:-$D/rc/2008020518/wrfinput_d01}" fg02
+[ "$MULTI_INC" = 2 ] && cp "$OMB_DIR"/gts_omb.* .
 for n in 1 2 3 4 5 6 7; do h=$((11 + n)); cp "$D/ob/20080205$h/ob0$n.ascii" "ob0$n.ascii"; done
-python3 - "$NL" "$LANE" "$MAX_EXT_ITS" "$L1_NARROW" > namelist.input <<'PY'
-import re, sys
-src, lane, ext_its, narrow = sys.argv[1:4] + [sys.argv[4] == "1"]
+if [ "$ENS" -gt 0 ]; then   # the hybrid's ep/: forecasts ENS_FIRST .. ENS_FIRST+ENS-1 (run_4denvar.sh's ensemble)
+  mapfile -t FCS < <(ls "${ENS_FC:-$W/genbe/gen_be_fc}"/*/wrfout_d01_* | sort)
+  mkdir -p members ep
+  n=0
+  for k in $(seq "$ENS_FIRST" $((ENS_FIRST + ENS - 1))); do
+    [ "$k" -le "${#FCS[@]}" ] || { echo "only ${#FCS[@]} forecasts for members $ENS_FIRST..$((ENS_FIRST + ENS - 1))" >&2; exit 2; }
+    n=$((n + 1)); ln -sf "${FCS[$((k - 1))]}" "members/wrfout.e$(printf %03d $n)"
+  done
+  ls -l members > members.txt
+  (cd ep && "$W/genbe/bin/gen_be_ep2.exe" 2008020512 "$ENS" "$R/members" wrfout > ../gen_be_ep2.log 2>&1)
+  rm -f ep/tmp.e*
+fi
+python3 - "$NL" "$LANE" "$MAX_EXT_ITS" "$L1_NARROW" "$VAR4D_LBC" "$JCDFI_USE" > namelist.input <<'PY'
+import os, re, sys
+src, lane, ext_its, narrow, lbc, jcdfi = sys.argv[1:4] + [sys.argv[4] == "1", sys.argv[5] == "1", sys.argv[6] == "1"]
 H = "2008-02-05_"
 want = {
-    "wrfvar1": {"var4d": ".true.", "var4d_bin": "3600", "var4d_lbc": ".false.", "write_increments": ".true.",
+    "wrfvar1": {"var4d": ".true.", "var4d_bin": "3600", "var4d_lbc": ".true." if lbc else ".false.", "write_increments": ".true.",
                 "print_detail_outerloop": ".true." if int(ext_its) > 1 else ".false."},
     "wrfvar6": {"max_ext_its": ext_its},
     "wrfvar18": {"analysis_date": f"'{H}12:00:00.0000'"},
@@ -97,13 +179,23 @@ want = {
                      "input_from_file": ".true.", "io_form_auxhist7": "2", "io_form_auxhist8": "2",
                      "frames_per_auxhist7": "1", "frames_per_auxhist8": "1"},
     "perturbation": {"trajectory_io": ".true.", "var4d_detail_out": ".true.",
-                     "enable_identity": ".true." if lane == "lid" else ".false."},
+                     "enable_identity": ".true." if lane == "lid" else ".false.",
+                     "jcdfi_use": ".true." if jcdfi else ".false.", "jcdfi_diag": "1"},
     "dynamics": {"hybrid_opt": "0", "use_theta_m": "0"},
     # the shipped var/test/4dvar namelist says 1; the testdata files carry
     # HYPSOMETRIC_OPT = 2 (their own namelist.input.4dvar omits it, so the
     # Registry default 2) and da_wrfvar refuses the mismatch
     "domains": {"hypsometric_opt": "2"},
 }
+if os.environ["ENS"] != "0":
+    want["wrfvar7"] = {"je_factor": os.environ["JE"]}
+    want["wrfvar16"] = {"ensdim_alpha": os.environ["ENS"], "alpha_corr_scale": os.environ["SCALE"],
+                        "alpha_vertloc_opt": "2"}
+if os.environ["MULTI_INC"] != "0":
+    want["wrfvar1"]["multi_inc"] = os.environ["MULTI_INC"]
+if os.environ["GRID"]:
+    e_we, e_sn, dx, time_step = os.environ["GRID"].split()
+    want["domains"].update(e_we=e_we, e_sn=e_sn, dx=dx, dy=dx, time_step=time_step)
 if lane == "l1":
     want["physics"] = {k: "0" for k in ("mp_physics", "cu_physics", "bl_pbl_physics", "ra_lw_physics",
                                         "ra_sw_physics", "sf_sfclay_physics", "sf_surface_physics",
@@ -120,6 +212,13 @@ if lane == "l1":
     want["dynamics"].update({"damp_opt": "0", "emdiv": "0", "moist_adv_opt": "0"} if narrow else
                             {"damp_opt": "3", "emdiv": "0.01", "moist_adv_opt": "1"})
     want["physics"]["mp_zero_out"] = "0"
+import os
+for word in os.environ.get("NL_SET", "").split():
+    m = re.fullmatch(r"(\w+)\.(\w+)=(.+)", word)
+    if not m:
+        sys.exit(f"NL_SET: {word!r} is not group.key=value")
+    g, k, v = m.group(1).lower(), m.group(2).lower(), m.group(3)
+    want.setdefault(g, {})[k] = v
 lines = open(src).read().splitlines()
 out, group, seen = [], None, set()
 for line in lines:
@@ -155,16 +254,47 @@ PY
 grep -qi "^var4d=.true.," namelist.input && grep -qi "^use_theta_m=0," namelist.input \
   && grep -qi "^var4d_detail_out=.true.," namelist.input \
   || { echo "the 4D-Var settings did not reach namelist.input" >&2; exit 2; }
+# SEVIRI=dir: also the synthetic SEVIRI radiances of the 4D.6.A2 gate (seviri_setup.sh)
+if [ -n "${SEVIRI:-}" ]; then bash "$HERE/seviri_setup.sh" "$S"; fi
 status=0
 # WRF's automatic arrays (dolph's DFI weights onward) overrun the default 8 MB stack
 ulimit -s unlimited
 /usr/bin/time -v ./da_wrfvar.exe > wrfda.out 2> time.txt || status=$?
 grep -E "Elapsed|Maximum resident" time.txt
-[ "$status" = 0 ] && grep -q "WRF-Var completed successfully" rsl.out.0000 wrfda.out 2>/dev/null \
-  || { echo "da_wrfvar.exe did not complete (exit $status)" >&2; exit 1; }
-grep -E "Starting outer|Final cost|Original gradient|Final: " wrfda.out | tail -$((6 * MAX_EXT_ITS))
+if [ "$VAR4D_LBC" = 1 ] && [ "$status" = 0 ] && [ -s ana02 ] && grep -q "^date info mismatch" wrfda.out; then
+  echo "var4d_lbc: da_wrfvar.exe stopped writing ana02 (da_update_firstguess's date check), as WRFDA does"
+else
+  [ "$status" = 0 ] && grep -q "WRF-Var completed successfully" rsl.out.0000 wrfda.out 2>/dev/null \
+    || { echo "da_wrfvar.exe did not complete (exit $status)" >&2; exit 1; }
+fi
+if [ "$VAR4D_LBC" = 1 ]; then
+  [ -s ana02 ] || { echo "var4d_lbc: WRFDA wrote no ana02" >&2; exit 1; }
+  cp wrfbdy_d01 wrfbdy_d01_updated
+  cat > parame.in <<'NML'
+&control_param
+ da_file            = 'wrfvar_output'
+ da_file_02         = 'ana02'
+ wrf_bdy_file       = 'wrfbdy_d01_updated'
+ wrf_input          = 'fg'
+ domain_id          = 1
+ var4d_lbc          = .true.
+ update_lateral_bdy = .true.
+ update_low_bdy     = .false.
+ update_lsm         = .false.
+/
+NML
+  "$UPDATE_BC" > update_bc.out 2>&1 || { echo "da_update_bc.exe failed" >&2; tail update_bc.out >&2; exit 1; }
+  grep -q "Update_bc completed successfully" update_bc.out || { echo "da_update_bc.exe did not complete" >&2; exit 1; }
+fi
 ls -la
 shopt -s nullglob
+if [ "$MULTI_INC" = 1 ]; then
+  omb=(gts_omb.*)
+  [ ${#omb[@]} -gt 0 ] || { echo "multi_inc 1 wrote no gts_omb files" >&2; exit 1; }
+  sha256sum namelist.input fg wrfbdy_d01 ob0?.ascii gts_omb.* > files.sha256
+  exit 0
+fi
+grep -E "Starting outer|Final cost|Original gradient|Final: |jb_factor, je_factor" wrfda.out | tail -$((12 * MAX_EXT_ITS))
 for ((n = 1; n < MAX_EXT_ITS; n++)); do
   [ -s "$(printf wrfvar_output_%02d "$n")" ] || { echo "no analysis for outer loop $n" >&2; exit 1; }
 done
@@ -183,7 +313,10 @@ done
 # not analysis_increments: da_write_increments writes q/ph/mu_cgrid over
 # 1:ix+1, 1:jy+1 and their last row and column are never set, so the file
 # differs run to run there (the analysis itself is wrfvar_output)
-files=(namelist.input fg wrfbdy_d01 be.dat ob0?.ascii wrfvar_output wrfvar_output_?? cost_fn grad_fn
+files=(namelist.input fg wrfbdy_d01 be.dat ob0?.ascii gts_omb.* wrfvar_output wrfvar_output_?? cost_fn grad_fn
        woof_*.bin tl_d01_* af_d01_* gradient_d01_* gradient_wrfplus_d01_*
        auxhist*_d01_* nl_d01_*)
+[ "$VAR4D_LBC" = 1 ] && files+=(fg02 ana02 parame.in wrfbdy_d01_updated)
+[ "$ENS" -gt 0 ] && files+=(ep/* $(ls be.vertloc.dat 2>/dev/null))
+[ -n "${SEVIRI:-}" ] && files+=(seviri0?.bufr scenes.npz $(ls VARBC.* 01_inv_* 2>/dev/null))
 sha256sum "${files[@]}" > files.sha256

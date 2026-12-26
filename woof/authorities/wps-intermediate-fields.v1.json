@@ -152,7 +152,9 @@
       "axis": "pressure",
       "absent": "skip",
       "compositions": [
-        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state"
+        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rap-wrfprs-primary-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rrfs-ensemble-member-with-deterministic-companion-condensate"
       ]
     },
     {
@@ -162,7 +164,9 @@
       "axis": "pressure",
       "absent": "skip",
       "compositions": [
-        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state"
+        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rap-wrfprs-primary-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rrfs-ensemble-member-with-deterministic-companion-condensate"
       ]
     },
     {
@@ -172,7 +176,9 @@
       "axis": "pressure",
       "absent": "skip",
       "compositions": [
-        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state"
+        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rap-wrfprs-primary-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rrfs-ensemble-member-with-deterministic-companion-condensate"
       ]
     },
     {
@@ -182,7 +188,9 @@
       "axis": "pressure",
       "absent": "skip",
       "compositions": [
-        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state"
+        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rap-wrfprs-primary-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rrfs-ensemble-member-with-deterministic-companion-condensate"
       ]
     },
     {
@@ -192,7 +200,9 @@
       "axis": "pressure",
       "absent": "skip",
       "compositions": [
-        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state"
+        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rap-wrfprs-primary-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rrfs-ensemble-member-with-deterministic-companion-condensate"
       ]
     },
     {
@@ -202,7 +212,13 @@
       "axis": "surface",
       "absent": "skip",
       "compositions": [
-        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state"
+        "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rap-wrfprs-primary-with-in-band-terrain-and-ruc9-node-soil-hex-state",
+        "rrfs-ensemble-member-with-declared-deterministic-companion-ak",
+        "rrfs-ensemble-member-with-declared-deterministic-companion-hi",
+        "rrfs-ensemble-member-with-declared-deterministic-companion-pr",
+        "rrfs-ensemble-member-with-declared-deterministic-companion",
+        "rrfs-ensemble-member-with-deterministic-companion-condensate"
       ]
     },
     {
@@ -324,6 +340,11 @@
     ]
   ],
   "map_sources": {
-    "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state": "NCEP HRRR Model"
+    "rrfs-conus-prslev-2dfld-with-in-band-terrain-and-ruc9-node-soil-hex-state": "NCEP HRRR Model",
+    "rrfs-ensemble-member-with-declared-deterministic-companion-ak": "NCEP HRRR Model",
+    "rrfs-ensemble-member-with-declared-deterministic-companion-hi": "NCEP HRRR Model",
+    "rrfs-ensemble-member-with-declared-deterministic-companion-pr": "NCEP HRRR Model",
+    "rrfs-ensemble-member-with-declared-deterministic-companion": "NCEP HRRR Model",
+    "rrfs-ensemble-member-with-deterministic-companion-condensate": "NCEP HRRR Model"
   }
 }

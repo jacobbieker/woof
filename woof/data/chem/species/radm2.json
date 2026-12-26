@@ -20,9 +20,11 @@
       "molar_mass_g_mol": 30.006,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -38,6 +40,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_no (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_no",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_no (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -59,7 +68,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 30.006 g/mol (NO), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -82,7 +96,8 @@
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -107,6 +122,10 @@
       "process_sets": {
         "aerosol.sorgam": [
           "radm2sorg"
+        ],
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 63.012 g/mol (HNO3), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -130,7 +149,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -152,7 +172,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 34.014 g/mol (H2O2), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -172,9 +197,11 @@
       "molar_mass_g_mol": 44.053,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -190,6 +217,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_ald (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_ald",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_ald (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -211,7 +245,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 44.053 g/mol (CH3CHO, the ALD surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -231,9 +270,11 @@
       "molar_mass_g_mol": 30.026,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -249,6 +290,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_hcho (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_hcho",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_hcho (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -270,7 +318,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 30.026 g/mol (HCHO), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -292,7 +345,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -314,7 +368,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 48.041 g/mol (CH3OOH), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -336,7 +395,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -358,7 +418,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 62.068 g/mol (C2H5OOH, the OP2 surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -380,7 +445,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -402,7 +468,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 76.051 g/mol (CH3C(O)OOH), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -424,7 +495,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -446,7 +518,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 46.025 g/mol (HCOOH), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -466,9 +543,11 @@
       "molar_mass_g_mol": 60.052,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -484,6 +563,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_ora2 (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_ora2",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_ora2 (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -505,7 +591,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 60.052 g/mol (CH3COOH), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -528,7 +619,8 @@
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -544,6 +636,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_nh3 (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_nh3",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_nh3 (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -568,6 +667,10 @@
       "process_sets": {
         "aerosol.sorgam": [
           "radm2sorg"
+        ],
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 17.031 g/mol (NH3), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -591,7 +694,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -613,7 +717,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 108.009 g/mol (N2O5), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -635,7 +744,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -657,7 +767,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 62.004 g/mol (NO3), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -679,7 +794,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -701,7 +817,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 121.048 g/mol (CH3C(O)OONO2), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -721,9 +842,11 @@
       "molar_mass_g_mol": 44.097,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -739,6 +862,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_hc3 (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_hc3",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_hc3 (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -760,7 +890,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 44.097 g/mol (propane, the HC3 surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -782,7 +917,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -798,6 +934,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_hc5 (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_hc5",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_hc5 (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -819,7 +962,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 72.151 g/mol (n-pentane, the HC5 surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -841,7 +989,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -857,6 +1006,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_hc8 (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_hc8",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_hc8 (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -878,7 +1034,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 114.232 g/mol (n-octane, the HC8 surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -900,7 +1061,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -916,6 +1078,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_eth (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_eth",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_eth (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -937,7 +1106,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 30.07 g/mol (C2H6), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -959,7 +1133,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -975,6 +1150,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_ol2 (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_ol2",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_ol2 (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -996,7 +1178,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 28.054 g/mol (C2H4), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1016,9 +1203,11 @@
       "molar_mass_g_mol": 42.081,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -1034,6 +1223,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_olt (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_olt",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_olt (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -1055,7 +1251,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 42.081 g/mol (propene, the OLT surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1075,9 +1276,11 @@
       "molar_mass_g_mol": 56.108,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -1093,6 +1296,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_oli (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_oli",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_oli (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -1114,7 +1324,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 56.108 g/mol (trans-2-butene, the OLI surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1136,7 +1351,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -1152,6 +1368,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_tol (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_tol",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_tol (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -1173,7 +1396,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 92.141 g/mol (toluene), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1193,9 +1421,11 @@
       "molar_mass_g_mol": 106.168,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -1211,6 +1441,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_xyl (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_xyl",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_xyl (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -1232,7 +1469,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 106.168 g/mol (xylene), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1254,7 +1496,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -1276,7 +1519,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 75.043 g/mol (CH3C(O)OO), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1298,7 +1546,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -1320,7 +1569,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 161.069 g/mol (H(CO)CH=CHC(O)OONO2, the TPAN surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1342,7 +1596,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -1358,6 +1613,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_hono (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_hono",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_hono (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -1379,7 +1641,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 47.013 g/mol (HONO), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1401,7 +1668,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -1423,7 +1691,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 79.011 g/mol (HO2NO2), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1443,9 +1716,11 @@
       "molar_mass_g_mol": 72.107,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -1461,6 +1736,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_ket (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_ket",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_ket (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -1482,7 +1764,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 72.107 g/mol (methyl ethyl ketone, the KET surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1504,7 +1791,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -1526,7 +1814,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 58.036 g/mol (glyoxal), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1548,7 +1841,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -1570,7 +1864,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 72.063 g/mol (methylglyoxal), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1592,7 +1891,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -1614,7 +1914,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 98.101 g/mol (C5H6O2, the DCB surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1636,7 +1941,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -1658,7 +1964,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 119.12 g/mol (C4H9ONO2, the ONIT surrogate), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1680,7 +1991,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -1696,6 +2008,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_csl (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_csl",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_csl (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -1717,7 +2036,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 108.14 g/mol (cresol), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1737,9 +2061,11 @@
       "molar_mass_g_mol": 68.119,
       "processes": [
         "emission.radm2",
+        "emission.biogenic",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -1755,6 +2081,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_iso (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_iso",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_iso (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -1776,7 +2109,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 68.119 g/mol (isoprene), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1799,7 +2137,8 @@
         "drydep.wesely",
         "mixing.vertmx",
         "chem.radm2",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -1815,6 +2154,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_hcl (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_hcl",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_hcl (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -1839,6 +2185,10 @@
       "process_sets": {
         "aerosol.sorgam": [
           "radm2sorg"
+        ],
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
         ]
       },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 36.458 g/mol (HCl), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
@@ -1862,7 +2212,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -1884,7 +2235,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 17.007 g/mol (OH), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1906,7 +2262,8 @@
         "emission.radm2",
         "drydep.wesely",
         "mixing.vertmx",
-        "chem.radm2"
+        "chem.radm2",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -1928,7 +2285,12 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2",
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); molar mass 33.006 g/mol (HO2), read only by the mass ledger; wetdep_ls_alpha 0: WRF's RADM2 packages run no wet removal with wetscav_onoff = 0"
     },
     {
@@ -1949,7 +2311,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -1965,6 +2328,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_so4j (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_so4j",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_so4j (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -1975,7 +2345,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -1996,7 +2370,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -2012,6 +2387,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_so4i (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_so4i",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_so4i (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -2022,7 +2404,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2043,7 +2429,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2054,7 +2441,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2075,7 +2466,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2086,7 +2478,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2107,7 +2503,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -2123,6 +2520,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_no3j (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_no3j",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_no3j (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -2133,7 +2537,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2154,7 +2562,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -2170,6 +2579,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_no3i (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_no3i",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_no3i (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -2180,7 +2596,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2201,7 +2621,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -2217,6 +2638,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_naaj (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_naaj",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_naaj (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -2227,7 +2655,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2248,7 +2680,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -2264,6 +2697,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_naai (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_naai",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_naai (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -2274,7 +2714,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2295,7 +2739,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2306,7 +2751,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2327,7 +2776,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2338,7 +2788,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2359,7 +2813,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2370,7 +2825,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2391,7 +2850,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2402,7 +2862,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2423,7 +2887,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2434,7 +2899,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2455,7 +2924,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2466,7 +2936,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2487,7 +2961,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2498,7 +2973,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2519,7 +2998,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2530,7 +3010,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2551,7 +3035,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2562,7 +3047,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2583,7 +3072,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2594,7 +3084,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2615,7 +3109,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2626,7 +3121,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2647,7 +3146,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2658,7 +3158,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2679,7 +3183,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2690,7 +3195,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2711,7 +3220,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2722,7 +3232,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2743,7 +3257,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2754,7 +3269,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2775,7 +3294,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2786,7 +3306,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2807,7 +3331,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2818,7 +3343,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2839,7 +3368,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -2850,7 +3380,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2871,7 +3405,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -2887,6 +3422,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_orgj (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_orgj",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_orgj (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -2897,7 +3439,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2918,7 +3464,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -2934,6 +3481,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_orgi (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_orgi",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_orgi (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -2944,7 +3498,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -2965,7 +3523,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -2981,6 +3540,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_ecj (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_ecj",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_ecj (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -2991,7 +3557,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -3012,7 +3582,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -3028,6 +3599,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_eci (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_eci",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_eci (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -3038,7 +3616,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -3059,7 +3641,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -3075,6 +3658,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_pm25j (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_pm25j",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_pm25j (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -3085,7 +3675,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -3106,7 +3700,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -3122,6 +3717,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_pm25i (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_pm25i",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_pm25i (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -3132,7 +3734,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -3153,7 +3759,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [
         {
@@ -3169,6 +3776,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_pm_10 (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_pm_10",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_pm_10 (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [],
@@ -3179,7 +3793,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -3200,7 +3818,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -3211,7 +3830,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -3232,7 +3855,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -3243,7 +3867,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -3264,7 +3892,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -3275,7 +3904,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); a number row (particles per kg of dry air): the ledger counts particles, not kilograms; dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -3296,7 +3929,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -3307,7 +3941,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); a number row (particles per kg of dry air): the ledger counts particles, not kilograms; dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     },
     {
@@ -3328,7 +3966,8 @@
         "emission.radm2",
         "drydep.sorgam",
         "mixing.vertmx",
-        "aerosol.sorgam"
+        "aerosol.sorgam",
+        "convection.grell"
       ],
       "emissions": [],
       "boundary": [],
@@ -3339,7 +3978,11 @@
       "optics": null,
       "mp_coupling": null,
       "exclusive_group": null,
-      "process_sets": null,
+      "process_sets": {
+        "convection.grell": [
+          "radm2sorg"
+        ]
+      },
       "provenance": "registry.chem:3929-3930 packages radm2 (chem_opt 1) and radm2sorg (chem_opt 2); floor = WRF epsilc 1.E-16 (chem/module_data_radm2.F:5); default_inflow = epsilc: the row's value at an inflow face with no enabled boundary source (WOOF's constant stand-in for WRF's height-dependent bdy_chem_value profile; the receipt's inflow table names it); a number row (particles per kg of dry air): the ledger counts particles, not kilograms; dry deposition velocity from sorgam_depdriver (drydep.sorgam), mixed by vertmx"
     }
   ]

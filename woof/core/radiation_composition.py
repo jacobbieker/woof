@@ -80,6 +80,15 @@ def retained_ozone_adapter(adapter):
 class ComposedRadiation:
     """Keep each spectrum's own heating, flux and restart authority."""
     @property
+    def native_eclipse(self):
+        """A Dudhia shortwave leaf dims SOLTOP in its kernel, so the driver must not scale again.
+
+        Only Dudhia is looked through: other leaves keep their post-hoc handling.
+        """
+        from woof.core.dudhia import DudhiaShortwaveRadiation
+        return isinstance(self.shortwave_adapter, DudhiaShortwaveRadiation)
+
+    @property
     def spectrum_adapters(self):
         return (self.longwave_adapter, self.shortwave_adapter)
 
@@ -518,6 +527,7 @@ class ColumnTableRadiation:
     def __call__(self, *, atmosphere, fields, state, cfg):
         import cupy as cp
         import numpy as np
+        from woof.core import column_workspace
         from woof.core.kernels import get_kernel_int_defines
         from woof.core.radiation_tables import radiation_table_words
         from woof.core.physics import RadiationResult
@@ -554,7 +564,7 @@ class ColumnTableRadiation:
         if cup_active:
             from woof.core.kfcup_radiation import merge_kfcup_clouds
             moist['qc'],cf=merge_kfcup_clouds(moist['qc'].copy(),cf,flags,fields,cfg,level_major=True)
-        from woof.core.mynn_radiation import merge_mynn_bl_clouds, mynn_bl_cloud_active, wrf_itimestep
+        from woof.core.mynn_radiation import merge_mynn_bl_clouds, mynn_bl_cloud_active, wrf_itimestep, phase_elapsed
         active_bl=(int(cfg.icloud)!=3 and mynn_bl_cloud_active(
             getattr(cfg,'bl_pbl_physics',0),getattr(cfg,'icloud_bl',0)))
         if active_bl:
@@ -565,7 +575,7 @@ class ColumnTableRadiation:
             cldfra_bl=grid(fields['cldfra_bl']) if active_bl else None,
             bl_pbl_physics=getattr(cfg,'bl_pbl_physics',0),
             icloud_bl=0 if int(cfg.icloud)==3 else getattr(cfg,'icloud_bl',0),
-            itimestep=wrf_itimestep(state.elapsed_seconds,cfg.dt) if active_bl else 1,
+            itimestep=wrf_itimestep(phase_elapsed(state),cfg.dt) if active_bl else 1,
             bl_mynn_version=getattr(cfg,'bl_mynn_version','wrf_461'),
             temperature=t if active_bl else None)
         from woof.core.column_cumulus import merge_column_cumulus_clouds
@@ -582,6 +592,11 @@ class ColumnTableRadiation:
         cosine=cp.asarray(calc_coszen(julian,xtime+minutes*np.float32(.5),gmt,
             cp.asnumpy(self.latitude_deg).reshape(-1),cp.asnumpy(self.longitude_deg).reshape(-1),declin))
         defs=(('GDD_MAX_LEVELS',nz),)
+        # Above 256 levels (128 on Metal) goddard_bands_columns keeps its column arrays in a
+        # device workspace (woof.core.column_workspace); no other kernel of
+        # the unit has a level-sized array, so they take the default build.
+        deep=column_workspace.uses_workspace(nz,'goddard')
+        if deep:defs=(('GDD_MAX_LEVELS',32),)
         kernel=lambda name:get_kernel_int_defines('goddard',name,defs)
         tw=cp.empty((nz+1,ncol),cp.float32)
         count=(nz+1)*ncol
@@ -613,7 +628,12 @@ class ColumnTableRadiation:
             kernel('goddard_cloud_columns')(((nz*nc+127)//128,),(128,),
                 (dz,q,re,table,optics,np.int32(nz),np.int32(nc)))
             flux=cp.empty(((6*(nz+1)+4)*nc,),cp.float32)
-            kernel('goddard_bands_columns')(*launch,(band,flags,optics,flux,np.int32(nz),np.int32(nc)))
+            args=(band,flags,optics,flux,np.int32(nz),np.int32(nc))
+            if deep:
+                column_workspace.launch(get_kernel_int_defines('goddard','goddard_bands_columns',
+                    column_workspace.unit_defines('goddard',nz)),'goddard',nz,nc,args)
+            else:
+                kernel('goddard_bands_columns')(*launch,args)
             result=cp.empty(((2*nz+15)*nc,),cp.float32)
             kernel('goddard_publish_columns')(*launch,(band,flux,raw,result,
                 np.int32(nz),np.int32(nc),np.float32(solcon)))

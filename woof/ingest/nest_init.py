@@ -67,6 +67,7 @@ from woof.ingest.hrrr import (HrrrNativeSnapshot,
 from woof.ingest.real import RealInitResult, initialize_real
 from woof.ingest.land_state import land_state_context
 from woof.ingest.ruc_soil import preprocess_land_surface_soil
+from woof.ingest.sea_ice_obs import default_on_for as _default_sea_ice_for
 from woof.ingest.soil import (NoahSoilState, reconciler_soil_temperature,
                                reconciler_sst, soil_source_orography)
 from woof.ingest.water_temperature import WaterTemperatureStatics
@@ -687,14 +688,23 @@ def _registration(child_dc: DomainConfig, parent_node: DomainNode,
 
 
 def _reconstruction_sint(source, reg, *, window=None, device_windows=False):
-    """Upload only exact host donors when reconstructing a device window."""
-    if device_windows and isinstance(source, np.ndarray):
+    """Stage only exact donors when the reconstruction runs on another card."""
+    if device_windows:
         import cupy as cp
+        host = isinstance(source, np.ndarray)
+        if not host and source.device.id == cp.cuda.runtime.getDevice():
+            return sint(source, reg, preparation=True,
+                        **({} if window is None else {"window": window}))
         from woof.core.nest_interp import window_registration
         if window is None:
             window = (slice(0, reg.nyc), slice(0, reg.nxc))
         cropped, donor = window_registration(reg, window)
-        payload = cp.asarray(np.ascontiguousarray(source[(...,)+donor]))
+        if host:
+            payload = np.ascontiguousarray(source[(...,)+donor])
+        else:
+            with source.device:
+                payload = source[(...,)+donor].get()
+        payload = cp.asarray(payload)
         return sint(payload, cropped, preparation=True)
     return sint(source, reg, preparation=True,
                 **({} if window is None else {"window": window}))
@@ -952,14 +962,14 @@ def _run_p_top(coord: VerticalCoord, state) -> float:
     """The run's model top, as the experiment states it.
 
     The state keeps ``p_top`` in its FP32 dtype, so a top that FP32 cannot
-    represent (1312.2 Pa is 1312.199951171875 there) came back rounded,
-    and a child's re-derived base then recorded a different p_top from its
+    represent (1312.2 Pa is 1312.199951171875 there) came back rounded, and
+    a child's re-derived base then recorded a different p_top from its
     parent's and the experiment's -- refused by the tree forecast
-    (``prepared p_top differs from the experiment``).  The shared
-    coordinate carries the run's float64 top (``finalize_vertical_coord``),
-    so the re-derived base takes it from there, as the root's base does.
+    ("prepared p_top differs from the experiment").  The shared coordinate
+    carries the run's float64 top (``finalize_vertical_coord``), so the
+    re-derived base takes it from there, as the root's base does
+    (jacobbieker/woof#106).
     """
-
     top = getattr(coord, "p_top", None)
     return float(state.p_top) if top is None else float(top)
 
@@ -1317,12 +1327,21 @@ def _prepare_child_input_on_grid_uncached(
         # Masked-field target cells classify by the child's static LANDMASK,
         # matching metgrid's model-landmask processing.
         child_landmask = static_fields.get("LANDMASK")
+        snow_statics = None
+        if getattr(source, "snow_placement", None) is not None:
+            # The child's own terrain, so a nest resolves the snow line its
+            # root could not.
+            from woof.ingest.snow_placement import SnowStatics
+            snow_statics = SnowStatics.for_route(
+                terrain=static_fields["HGT_M"], lu_index=static_fields["LU_INDEX"],
+                landuse_attrs=landuse_attrs)
         horizontal = interpolate_era5_to_lambert(
             source, grid,
             source_orography_catalog=(catalog if has_invariant else None),
             target_landmask=(None if child_landmask is None
                              else np.asarray(child_landmask) >= 0.5),
             water_temperature_statics=water_statics,
+            snow_statics=snow_statics,
             relative_humidity_convention=getattr(
                 catalog, "relative_humidity_convention", "era5_mixed"),
             inland_water_search=(
@@ -1594,6 +1613,7 @@ def finalize_prepared_child(
         # its root takes (woof/ingest/land_state.py).
         land_state=land_state_context(
             grid, getattr(horizontal, "valid_time", None)),
+        observed_sea_ice=_default_sea_ice_for(cfg),
         route=_WATER_ROUTE)
     save_mub = state.mub2d.copy()
 

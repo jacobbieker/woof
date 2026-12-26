@@ -175,7 +175,11 @@ def test_the_checkpoint_echo_drops_both_at_their_default():
         "tempo_surface_emission_before",
         # 3.0.0 (upstream L1): the TEMPO generation and its hail switch,
         # keyword-only beside TEMPO's other selectors.
-        "tempo_version", "tempo_hailhyperaware", "thompson_table_dir",
+        "tempo_version", "tempo_hailhyperaware", "tempo_rain_snow_limiter",
+        "satmedmf_precision", "satmedmf_options", "gfs_sas_precision", "oz_phys_2015", "h2o_phys",
+        "gfs_photochem_precision", "tempo_precision", "tempo_inner_seconds",
+        "tempo_sedi_semi", "tempo_decfl", "tempo_profile", "physics_order",
+        "thompson_table_dir",
         # 2.9.0 (golden/wrf-fixes): scalar advection selector, urban
         # canopy controls and the four WRF 4.7/4.8 fix selectors.
         "scalar_adv_opt", "urban_ucm_generation", "urban_treeoption",
@@ -203,6 +207,10 @@ def test_the_checkpoint_echo_drops_both_at_their_default():
         "mynn_boulac_down_sign",
         # 3.0.3: ML1's second key, the BouLac and k-epsilon PBL length sign.
         "pbl_boulac_down_sign",
+        # 3.0.16: MY2, the MYNN column water key.
+        "mynn_column_mass",
+        # 3.0.18: MY3, the MYNN repair fill-heat key.
+        "mynn_fill_heat_once",
         # 2.9.1: WRF's ocean mixed layer, appended after the correct-mode keys.
         "sf_ocean_physics",
         # development branch: the keyword-only 3-D PWP controls.

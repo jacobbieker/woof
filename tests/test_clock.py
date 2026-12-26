@@ -816,6 +816,37 @@ def test_resume_before_delayed_child_start_activates_it_once_at_seam():
     assert report.clocks[2].step_count == 9
 
 
+def test_a_child_starting_at_the_stop_opens_in_the_next_leg():
+    """WRF leaves integrate at the stop before it opens a nest: a leg whose
+    stop is the child's start leaves it dormant (no callback, no frame), and
+    the leg resumed from that boundary opens it before its first solve."""
+    exp = _with_delayed_start(
+        _chain_experiment((1, 3), run_seconds=300.0), 2, 120)
+    schedule = build_schedule(exp, resolve_clock(exp, lbc_interval_s=60))
+    starts, child_history = [], []
+    first = execute_schedule(
+        schedule, stop_ticks=120,
+        on_domain_start=lambda gid, clock: starts.append((gid, clock.ticks)),
+        on_history=lambda gid, ticks: (
+            child_history.append(ticks) if gid == 2 else None))
+    assert starts == [] and child_history == []
+    assert first.clocks[2].ticks == 120 and first.clocks[2].step_count == 0
+    clocks = {spec.grid_id: schedule.clock.domain_clock(spec.grid_id)
+              for spec in schedule.clock.domains}
+    for clock in clocks.values():
+        clock.ticks = 120
+    clocks[1].step_count = first.clocks[1].step_count
+    report = execute_schedule(
+        schedule, clocks=clocks, start_period=2, started_grid_ids=(1,),
+        committed_initial_history_grid_ids=(1,),
+        on_domain_start=lambda gid, clock: starts.append((gid, clock.ticks)),
+        on_history=lambda gid, ticks: (
+            child_history.append(ticks) if gid == 2 else None))
+    assert starts == [(2, 120)]
+    assert child_history[0] == 120
+    assert report.clocks[2].step_count == 9
+
+
 def test_subhour_boundary_cadence_and_delayed_start_constraints():
     accepted = _with_delayed_start(
         _chain_experiment((1, 3), run_seconds=1200.0), 2, 600)
@@ -1086,10 +1117,15 @@ def test_diff6_per_domain_plain_factor(bundle_exp):
     each domain's own dt (core/dycore.py:841-854)."""
     from woof.core.dycore import _clock_scaled_diff6_factor
 
+    from dataclasses import replace
+
     expected = {1: 0.12, 2: 0.10, 3: 0.08, 4: 0.06}
     for dc in bundle_exp.domains:
         assert dc.run.clock_dt == 0.0
-        factor = _clock_scaled_diff6_factor(dc.run)
+        # WRF's per-step factor (the per-second FQ20 composes it over the
+        # step guideline instead; tests/test_diff6_rate_per_second.py).
+        factor = _clock_scaled_diff6_factor(
+            replace(dc.run, diff_6th_rate_per_second=False))
         assert factor == dc.run.diff_6th_factor == expected[dc.grid_id]
 
 

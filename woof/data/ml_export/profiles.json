@@ -46,8 +46,8 @@
         1799
       ],
       "dims": [
-        "hrrr_y",
-        "hrrr_x"
+        "y",
+        "x"
       ],
       "lat0": 21.138123,
       "lon0": 237.280472,
@@ -59,12 +59,12 @@
       "radius": 6371229.0,
       "source": "NOAA HRRR CONUS grid 1059x1799, GRIB2 earth shape 6",
       "axis_coordinates": {
-        "hrrr_x": {
+        "x": {
           "start": -2697520.1425219304,
           "step": 3000.0,
           "units": "m"
         },
-        "hrrr_y": {
+        "y": {
           "start": -1587306.1525566636,
           "step": 3000.0,
           "units": "m"

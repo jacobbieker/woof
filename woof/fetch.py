@@ -88,6 +88,7 @@ not cases.
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -98,6 +99,7 @@ import os
 from pathlib import Path
 import shlex
 import sys
+import tempfile
 import threading
 import time
 from urllib.error import HTTPError, URLError
@@ -460,7 +462,8 @@ NCEP_IDX_NAMES = {
 }
 
 
-def mapped_record_levels(source: str, *, profile: str | None = None) -> dict[str, set[str]] | None:
+def mapped_record_levels(source: str, *, profile: str | None = None,
+                         names: Mapping[tuple, str] = NCEP_IDX_NAMES) -> dict[str, set[str]] | None:
     """``{VAR: {LEVEL, ...}}`` a source's packaged mapping binds, by ``.idx`` name.
 
     Empty for a source with no packaged mapping (GFS decodes through
@@ -484,9 +487,9 @@ def mapped_record_levels(source: str, *, profile: str | None = None) -> dict[str
         for selector in field.get("selectors") or ():
             if selector.get("format") != "grib2":
                 return None
-            name = NCEP_IDX_NAMES.get((selector.get("discipline"),
-                                       selector.get("category"),
-                                       selector.get("parameter")))
+            name = names.get((selector.get("discipline"),
+                              selector.get("category"),
+                              selector.get("parameter")))
             kind = selector.get("level_type")
             if name is None:
                 return None
@@ -509,6 +512,154 @@ def mapped_record_levels(source: str, *, profile: str | None = None) -> dict[str
                 return None
             wanted.setdefault(name, set()).update(levels)
     return wanted
+
+
+#: Index names a record profile may also bind (DPT: the RRFS member's 2 m
+#: dewpoint; CIMIXR: RAP's cloud ice).  Kept apart from
+#: :data:`NCEP_IDX_NAMES` so no other source's record selection changes with it.
+PROFILE_IDX_NAMES = {**NCEP_IDX_NAMES, (0, 0, 6): "DPT", (0, 1, 82): "CIMIXR"}
+
+#: The second name an older index gives one of those records.  NCEP's cloud
+#: water is CLWMR in the 2021 RAP indexes and CLMR since.  Breakage it
+#: prevents: a 2021 RAP start asked the index for CLMR alone, found none and
+#: moved the whole 236 MB object for 100 MB of records.
+IDX_SECOND_NAMES = {"CLMR": "CLWMR"}
+
+
+def _idx_name_pattern(name: str) -> str:
+    """NAME as a full-match regex that also takes its second index name."""
+
+    import re
+
+    other = IDX_SECOND_NAMES.get(name)
+    return re.escape(name) + (f"|{re.escape(other)}" if other else "")
+
+
+def _mapping_record_levels(mapping: Mapping[str, object], fields=None,
+                           names: Mapping[tuple, str] = PROFILE_IDX_NAMES) -> dict[str, set[str]] | None:
+    """``{VAR: {LEVEL, ...}}`` one mapping binds for ``fields`` (every field when None), by ``.idx`` name."""
+
+    vertical = (mapping.get("coordinates") or {}).get("vertical") or {}
+    ladder = (vertical.get("levels") or ()
+              if vertical.get("kind") == "pressure" and vertical.get("units") == "Pa"
+              else ())
+    wanted: dict[str, set[str]] = {}
+    for field_name, field in (mapping.get("fields") or {}).items():
+        if fields is not None and field_name not in fields:
+            continue
+        for selector in field.get("selectors") or ():
+            if selector.get("format") != "grib2":
+                return None
+            name = names.get((selector.get("discipline"), selector.get("category"), selector.get("parameter")))
+            kind = selector.get("level_type")
+            if name is None:
+                return None
+            if kind == 100:
+                pressures = (field.get("published_levels") or {}).get("levels") or ladder
+                if not pressures:
+                    return None
+                levels = {f"{float(value) / 100.0:g} mb" for value in pressures}
+            elif kind == 1:
+                levels = {"surface"}
+            elif kind == 101:
+                levels = {"mean sea level"}
+            elif kind == 103:
+                levels = {f"{float(selector['level_value']):g} m above ground"}
+            elif kind == 106 and selector.get("second_level_type") == 106:
+                levels = {f"{float(selector['level_value']):g}-"
+                          f"{float(selector['second_level_value']):g} m below ground"}
+            else:
+                return None
+            wanted.setdefault(name, set()).update(levels)
+    return wanted
+
+
+def profile_role_record_levels(plan, profile: str) -> dict[str, dict[str, set[str]]] | None:
+    """``{file role: {VAR: {LEVEL}}}`` a packaged profile reads from each file of a route with further supplements.
+
+    A route whose prep declares ``extra_supplements`` (an RRFS member and its
+    deterministic companion) reads two sources through two mappings: each
+    primary file through the profile's own mapping, each further supplement
+    through the contributing mapping its composition binding pins, for that
+    binding's fields alone (its own, the companion levels it stacks and the
+    columns it lends).  None for every other route, which keeps the one-mapping
+    selection.  Breakage it prevents: ``--record-profile
+    rrfs-ens-member-companion-grib2-v1`` refused ("cannot be named by the NCEP
+    index"), and the one-mapping rule would have cut the companion's 45 levels
+    to the member's 14.
+    """
+
+    extra = tuple(plan.route.prep.get("extra_supplements") or ())
+    if not extra:
+        return None
+    from woof.source_authorities import packaged_authorities, packaged_contributing_mappings
+
+    authorities = packaged_authorities(profile)
+    composition = json.loads(Path(authorities["composition"]).read_bytes())
+    contributors = packaged_contributing_mappings(profile)
+    by_data_role = {str(binding.get("data_role")): binding
+                    for binding in (composition.get("field_sources") or {}).values()}
+    supplement_role = {str(spec["from"]).split(":", 1)[1]: str(spec["role"])
+                       for spec in extra if str(spec.get("from", "")).startswith("role:")}
+    primary = json.loads(Path(authorities["mapping"]).read_bytes())
+    chosen: dict[str, dict[str, set[str]]] = {}
+    for row in plan.route.files:
+        data_role = supplement_role.get(row.role)
+        if data_role is None:
+            pairs = _mapping_record_levels(primary)
+        else:
+            binding = by_data_role.get(data_role)
+            if binding is None or binding.get("mapping_role") not in contributors:
+                raise ValueError(
+                    f"--record-profile {profile}: its composition binds no contributing source to the route's "
+                    f"{data_role} files ({row.role}); choose the profile written for this route")
+            companion = binding.get("companion") or {}
+            fields = set(binding.get("fields") or ()) | set(companion.get("fields") or ()) \
+                | set(companion.get("lent_columns") or ())
+            pairs = _mapping_record_levels(
+                json.loads(Path(contributors[binding["mapping_role"]]).read_bytes()), fields)
+        if not pairs:
+            raise ValueError(f"--record-profile {profile}: the records of file role {row.role} cannot be named "
+                             "by the NCEP index")
+        chosen[row.role] = pairs
+    return chosen
+
+
+def record_profile_plan(plan, profile: str):
+    """PLAN with each table object's ``.idx`` selection replaced by the records PROFILE binds.
+
+    What ``woof fetch --record-profile`` fetches; a separate RRFS start
+    fetches its state profile this way (woof.initial_source.initial_state_profile)
+    while the boundary fetch keeps the route row's own selection.
+    """
+
+    import re
+    from dataclasses import replace
+
+    role_pairs = profile_role_record_levels(plan, profile)
+    pairs = (mapped_record_levels(plan.source_id, profile=profile, names=PROFILE_IDX_NAMES)
+             if role_pairs is None else None)
+    if role_pairs is None and not pairs:
+        raise ValueError("the requested --record-profile cannot be named by the NCEP index")
+
+    def selected_object(obj):
+        if not obj.record_index or obj.record_index.get("format") != "ncep-idx":
+            raise ValueError("--record-profile requires a table object's NCEP record index")
+        wanted = pairs if role_pairs is None else role_pairs[obj.role]
+        # The file row declares its vertical domain (pressure, surface,
+        # height or soil). Keep mapped selectors in that domain only:
+        # the pressure half of a pair cannot carry the surface clauses.
+        domains = [clause[1] for clause in obj.record_index["select"]]
+        selected = [[_idx_name_pattern(var), "|".join(re.escape(v) for v in sorted(levels)
+                     if any(re.fullmatch(pattern, v) for pattern in domains))]
+                    for var, levels in sorted(wanted.items())]
+        selected = [clause for clause in selected if clause[1]]
+        selection = {"format": "ncep-idx", "select": selected,
+                     "why": f"packaged profile {profile}, file role {obj.role}"}
+        return replace(obj, record_index=selection)
+
+    return replace(plan, record_profile=profile, objects=tuple(
+        selected_object(obj) for obj in plan.objects))
 
 
 def gfs_record_selection(source: str,
@@ -1084,15 +1235,101 @@ def validate_fetch_area(source: str, area: Area) -> None:
             f"{remedy}")
 
 
-def parse_cycle(raw: str, source: str) -> datetime:
-    """Parse ``YYYY-MM-DDTHH`` and enforce the source's cycle cadence."""
+def source_takes_minute_cycle(source: str, ic_source: str | None = None) -> bool:
+    """True for an Earth-2 data-assimilation source (``aida``, ``healda-v2``):
+    its analysis is made at the time asked, so ``--cycle`` may carry minutes.
+
+    An Earth-2 forecast row started from an Earth-2 analysis IC
+    (``ic_source`` ``earth2-healda-v2`` or ``earth2-aida``) takes minutes too:
+    the analysis is made at that minute.  The hourly IC sources (era5, ifs,
+    gfs, hrrr) never do."""
+
+    from woof.earth2_run import analysis_ic, model_table
+    from woof.source_adapters import get_source_adapter
+
+    try:
+        key = get_source_adapter(source).model_key
+    except (ValueError, KeyError):
+        return False
+    kind = model_table()["models"].get(key, {}).get("kind") if key else None
+    if kind == "assimilation":
+        return True
+    return kind is not None and ic_source is not None and analysis_ic(ic_source) is not None
+
+
+def _earth2_forecast_source(source: str) -> bool:
+    """An Earth-2 forecast row (not an analysis row): its minute refusal names the analysis IC route."""
+
+    from woof.earth2_run import model_table
+    from woof.source_adapters import get_source_adapter
+
+    try:
+        key = get_source_adapter(source).model_key
+    except (ValueError, KeyError):
+        return False
+    return bool(key) and model_table()["models"].get(key, {}).get("kind") not in (None, "assimilation")
+
+
+def _check_earth2_ic_source_hint(source: str, ic_source: str) -> None:
+    """``[fetch] earth2_ic_source``: an Earth-2 forecast row's initial-condition source, by name.
+
+    A key that the source would ignore is refused, not carried: on any other
+    source it named nothing the fetch reads, and an unknown name would reach
+    the model run only after the domain and download were written."""
+
+    from woof.earth2_run import model_table, resolve_ic_source
+
+    if not _earth2_forecast_source(source):
+        raise ValueError(f"earth2_ic_source applies to an Earth-2 forecast source (earth2-fcn3, ...), "
+                         f"not {source}; remove it")
+    known = model_table()["runtime"]["initial_condition_sources"]
+    if resolve_ic_source(ic_source) not in known:
+        raise ValueError(f"earth2_ic_source = {ic_source!r} is not an initial-condition source; "
+                         f"one of {', '.join(sorted(known))}")
+
+
+def cycle_key(text: object) -> str:
+    """A cycle string's match key: ``YYYY-MM-DDTHH`` for a whole hour (as the
+    ``[:13]`` matches always read it), ``YYYY-MM-DDTHH:MM`` for a minute cycle,
+    whichever spelling (``2026-11-05T07:40`` or ``2026-11-05T07:40:00Z``) it came in."""
+
+    value = str(text or "")
+    if len(value) >= 16 and value[13] == ":" and value[14:16] != "00":
+        return value[:16]
+    return value[:13]
+
+
+def cycle_text(cycle: datetime) -> str:
+    """``YYYY-MM-DDTHH`` at a whole hour (as always), ``YYYY-MM-DDTHH:MM`` off it."""
+
+    return f"{cycle:%Y-%m-%dT%H:%M}" if cycle.minute else f"{cycle:%Y-%m-%dT%H}"
+
+
+def parse_cycle(raw: str, source: str, *, ic_source: str | None = None) -> datetime:
+    """Parse ``YYYY-MM-DDTHH`` and enforce the source's cycle cadence.
+
+    An Earth-2 data-assimilation source also takes ``YYYY-MM-DDTHH:MM``,
+    and so does an Earth-2 forecast row started from an Earth-2 analysis
+    (``ic_source``, :func:`source_takes_minute_cycle`).
+    """
 
     try:
         cycle = datetime.strptime(raw, "%Y-%m-%dT%H")
     except ValueError as error:
-        raise ValueError(
-            f"--cycle {raw!r} must be YYYY-MM-DDTHH (UTC) or 'latest'"
-        ) from error
+        minute = len(raw) == 16 and raw[13] == ":"
+        if minute and source_takes_minute_cycle(source, ic_source):
+            try:
+                return datetime.strptime(raw, "%Y-%m-%dT%H:%M")
+            except ValueError:
+                pass
+        message = (f"--cycle {raw!r} must be YYYY-MM-DDTHH (UTC) or 'latest'; only "
+                   "the Earth-2 analysis sources (earth2-aida, earth2-healda-v2) "
+                   "take YYYY-MM-DDTHH:MM")
+        if minute and _earth2_forecast_source(source):
+            from woof.earth2_run import minute_cycle_refusal
+            message = (f"--cycle {raw!r}: {source} at a minute: {minute_cycle_refusal(ic_source)}; "
+                       "otherwise give YYYY-MM-DDTHH (UTC) or 'latest'")
+        raise ValueError(message) from error
     if source in GFS_CONTAINER_SOURCES and cycle.hour not in GFS_CYCLE_HOURS:
         raise ValueError(
             f"{source.upper()} cycles run at 00/06/12/18 UTC only")
@@ -1487,6 +1724,33 @@ def objects_published(urls, probe=_head_ok, *, workers: int | None = None) -> bo
     return _rung_answer(urls, probe, workers=workers)[0] is True
 
 
+#: The publication probes' worker threads, kept once their pool is shut
+#: down without waiting (an early answer leaves HEADs in flight) and joined
+#: once they have finished: by the next rung, or by concurrent.futures at
+#: exit.  Dropped instead, a worker's last reference could go on another
+#: thread as it exits (a free-threaded CPython releases objects on whichever
+#: thread merges their counts); CPython then detaches it there, and glibc
+#: before 2.40 (BZ #19951; the live image has 2.39) can read freed memory in
+#: that pthread_detach.  Measured on the 6 Dec 2026 request on free-threaded
+#: 3.14.7: 3 of a run's 156 probe workers were detached by another thread.
+_PROBE_THREADS: list[threading.Thread] = []
+_PROBE_THREADS_LOCK = threading.Lock()
+
+
+def _keep_probe_threads(threads) -> None:
+    """Keep ``threads`` until they are joined; join every kept one that has finished."""
+
+    with _PROBE_THREADS_LOCK:
+        _PROBE_THREADS.extend(threads)
+        running = []
+        for thread in _PROBE_THREADS:
+            if thread.is_alive():
+                running.append(thread)
+            else:
+                thread.join()
+        _PROBE_THREADS[:] = running
+
+
 def _rung_answer(urls, probe, *, workers: int | None = None
                  ) -> tuple[bool | None, str | None]:
     """One rung's answer for ``urls``, and the URL that decided it.
@@ -1553,6 +1817,7 @@ def _rung_answer(urls, probe, *, workers: int | None = None
         return True, None
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
+        _keep_probe_threads(tuple(pool._threads))
 
 
 def _probe_object_ladders(ladder, *, keys, source: str,
@@ -1758,6 +2023,12 @@ def _route_probe_urls(source: str, cycle: datetime, last_hour: int,
     final = plan.leads[-1]
     urls = tuple(obj.url for obj in plan.objects if obj.lead == final or obj.lead is None)
     if not urls:
+        # A final valid time read from an archive an earlier lead already
+        # planned (NARR: one tar per day) is proven by that archive.
+        shared = {part.relpath for step in plan.compose if step.lead == final
+                  for part in step.parts if part.member is not None}
+        urls = tuple(obj.url for obj in plan.objects if obj.relpath in shared)
+    if not urls:
         raise ValueError(f"{source}: no publication objects declared for f{final:03d}")
     return urls
 
@@ -1835,24 +2106,25 @@ def probe_cycle_window(source: str, cycle: datetime, leads, *,
     probe = _head_answer if probe is None else probe
     checks = []
     unheard = False
+    addressed = False
+    unaddressable = None
     for endpoint in fetch_endpoints.serving_ladder(source, cycle=cycle, now=now, pinned=transport):
         seen = set()
         complete = True
         for lead in (values[-1], *values[:-1]):
             try:
                 urls = cycle_probe_urls(source, cycle, lead, transport=endpoint.name,
-                                        cadence=cadence, start_hour=values[0], member=member,
-                                        source_parameters=source_parameters)
-            except ValueError as refusal:
-                # A rung whose declared layout has no object for this lead (an
-                # archive that keeps only 3-hourly leads, asked for f001) does
-                # not hold the set: the next rung is asked.  Raising here
-                # aborted the whole probe on the first such rung, although the
-                # live host above or below it could serve every lead.
-                checks.append(dict(endpoint=endpoint.name, lead=lead, url=None,
-                                   available=False, why=str(refusal)))
+                                        cadence=cadence, start_hour=values[0], member=member, source_parameters=source_parameters)
+            except ValueError as error:
+                # A rung whose declared grammar cannot name this lead (an
+                # archive whose ladder is 3-hourly, asked for f001) cannot
+                # hold the set; the next rung is asked.  Raised out of the
+                # walk, it refused a cycle whose operational hosts were only
+                # not heard (the local-DA background review, GS-05).
+                unaddressable = error
                 complete = False
                 break
+            addressed = True
             for url in urls:
                 if url in seen:
                     continue
@@ -1868,6 +2140,9 @@ def probe_cycle_window(source: str, cycle: datetime, leads, *,
                 break
         if complete and seen:
             return dict(probeable=True, available=True, endpoint=endpoint.name, checks=checks)
+    if unaddressable is not None and not addressed:
+        # No rung could name the leads at all: the request, not a host.
+        raise unaddressable
     return dict(probeable=True, available=None if unheard else False, checks=checks)
 
 
@@ -2510,7 +2785,8 @@ def _posting_loop(source: str, cycle: datetime, args, *, leads,
     loop = fetch_as_posted.PostingLoop(
         window, args.out,
         late_after_minutes=getattr(args, "late_after_minutes", None),
-        wait_timeout_minutes=getattr(args, "wait_timeout_minutes", None))
+        wait_timeout_minutes=getattr(args, "wait_timeout_minutes", None),
+        native_extras=_native_extras_argument(args) if source == "hrrr" else ())
     # A cycle whose start is days ahead is refused before any wait, naming
     # its date (readiness.MAX_START_WAIT names the breakage).
     if not getattr(args, "wait_for_cycle", False):
@@ -2549,7 +2825,9 @@ def readiness_for_fetch(args, *, no_probe: bool | None = None,
         late_after_minutes=getattr(args, "late_after_minutes", None),
         nest_start_leads=nest_start_leads,
         no_probe=bool(getattr(args, "no_probe", False)
-                      if no_probe is None else no_probe))
+                      if no_probe is None else no_probe),
+        **({"ic_source": args.earth2_ic_source}
+           if getattr(args, "earth2_ic_source", None) else {}))
 
 
 def _readiness_main(args, source: str) -> int:
@@ -2856,6 +3134,9 @@ def _fetch_out(out, **options):
     file and stays.
     """
     global _FETCH_OUT_HOLDS
+    # A folder this account cannot write is refused before the lock and
+    # the download (fetch_guard.OutputFolderRefused names the breakage).
+    fetch_guard.refuse_unwritable_output(out)
     # A second writer of this folder waits as long as the holder's bytes
     # keep arriving and refuses only a holder that stalls for the budget
     # (fetch_guard.DirectoryProgress names the breakage).
@@ -3963,13 +4244,13 @@ def container_subset_record_count(source: str, *,
 
 def fetch_gfs(*, cycle: datetime, hours: tuple[int, ...], area: Area,
               out: Path, progress=print, force: bool = False,
-              accept_inventory_change: bool = False,
+              accept_inventory_change: bool = True,
               derived_bar=gfs_derived_record_bar,
               source: str = "gfs",
               top_pressure_pa: float | None = None,
               all_levels: bool = False,
               file_workers: int | None = None,
-              available_levels=gfs_available_levels) -> Path:
+              available_levels=gfs_available_levels, settled=None) -> Path:
     """Download the exact GFS pgrb2.0p25 subset series into ``out``.
 
     Single writer per ``--out``: the whole flow -- reading the prior
@@ -3998,18 +4279,19 @@ def fetch_gfs(*, cycle: datetime, hours: tuple[int, ...], area: Area,
             derived_bar=derived_bar, source=source,
             top_pressure_pa=top_pressure_pa, all_levels=all_levels,
             file_workers=file_workers,
-            available_levels=available_levels)
+            available_levels=available_levels, settled=settled)
 
 
 def _fetch_gfs_locked(*, cycle: datetime, hours: tuple[int, ...], area: Area,
                       out: Path, progress=print, force: bool = False,
-                      accept_inventory_change: bool = False,
+                      accept_inventory_change: bool = True,
                       derived_bar=gfs_derived_record_bar,
                       source: str = "gfs",
                       top_pressure_pa: float | None = None,
                       all_levels: bool = False,
                       file_workers: int | None = None,
-                      available_levels=gfs_available_levels) -> Path:
+                      available_levels=gfs_available_levels,
+                      settled=None) -> Path:
     """The GFS transfer, with the output-root lock already held.
 
     Reuses the certified NOMADS query builder and downloader in
@@ -4128,6 +4410,14 @@ def _fetch_gfs_locked(*, cycle: datetime, hours: tuple[int, ...], area: Area,
         # payload it has already replaced.
         _force_quarantine_output(out, progress, source)
     prior_digests = _prior_manifest_digests(out)
+    if settled is not None:
+        # Crops a run found to match beside this folder: linked here, and
+        # held below to the sha256 the receipt they came with recorded.
+        for hour in hours:
+            name = f"{prefix}.t{cycle:%H}z.pgrb2.0p25.f{hour:03d}.subset.grib2"
+            entry = settled.place(name)
+            if entry is not None and entry.get("sha256"):
+                prior_digests.setdefault(name, entry["sha256"])
     box = area.as_nomads()
     longitude_amplification = area.nomads_longitude_amplification
     longitude_note = None
@@ -4219,6 +4509,7 @@ def _fetch_gfs_locked(*, cycle: datetime, hours: tuple[int, ...], area: Area,
             area.lat_north, area.lon_east))
         command = [
             "woof", "fetch", "--source", source,
+            # Posted GRIB sources only: their cycles are whole hours (parse_cycle refuses a minute).
             "--cycle", cycle.strftime("%Y-%m-%dT%H"),
             # --hours is the window LENGTH, so a window that begins at a
             # forecast lead resumes to the same set it was cut from.
@@ -4493,7 +4784,7 @@ def fetch_gfs_fullfile(*, cycle: datetime, hours: tuple[int, ...],
                        file_workers: int | None = None,
                        transport: str | None = None,
                        available_levels=gfs_available_levels,
-                       records: bool = False) -> Path:
+                       records: bool = False, settled=None) -> Path:
     """Download ``pgrb2.0p25`` objects along the endpoint ladder.
 
     The full-file transport for the GFS container sources, holding the
@@ -4527,7 +4818,8 @@ def fetch_gfs_fullfile(*, cycle: datetime, hours: tuple[int, ...],
             # ``auto`` is the unpinned default written out, here as on
             # every check that asks a host before the transfer.
             pinned_host=pinned_host(transport),
-            available_levels=available_levels, records=records)
+            available_levels=available_levels, records=records,
+            settled=settled)
 
 
 def _fetch_gfs_fullfile_locked(*, cycle: datetime, hours: tuple[int, ...],
@@ -4541,7 +4833,7 @@ def _fetch_gfs_fullfile_locked(*, cycle: datetime, hours: tuple[int, ...],
                                file_workers: int | None = None,
                                pinned_host: str | None = None,
                                available_levels=gfs_available_levels,
-                               records: bool = False
+                               records: bool = False, settled=None
                                ) -> Path:
     """The whole-object (or selected-record) transfer, lock held.
 
@@ -4653,6 +4945,11 @@ def _fetch_gfs_fullfile_locked(*, cycle: datetime, hours: tuple[int, ...],
         _force_quarantine_output(out, progress, source)
     prior_digests = _prior_manifest_digests(out)
     prior_entries = _prior_manifest_entries(out)
+    if settled is not None:
+        # Whole objects a run found beside this folder; each is held to its
+        # host's index below, as any file here no receipt claims is.
+        for hour in hours:
+            settled.place(f"{prefix}.t{cycle:%H}z.pgrb2.0p25.f{hour:03d}")
     files: list[dict] = []
     pool_summary: dict = {}
     file_ladder_receipt = None
@@ -4763,6 +5060,7 @@ def _fetch_gfs_fullfile_locked(*, cycle: datetime, hours: tuple[int, ...],
         cadence = hours[1] - hours[0] if len(hours) > 1 else 3
         command = [
             "woof", "fetch", "--source", source,
+            # Posted GRIB sources only: their cycles are whole hours (parse_cycle refuses a minute).
             "--cycle", cycle.strftime("%Y-%m-%dT%H"),
             "--hours", str(hours[-1] - hours[0]),
             "--cadence", str(cadence),
@@ -5457,19 +5755,17 @@ def _author_gfs_front_door_manifest_locked(
     try:
         from woof.experiment import load_experiment
         from woof.physics_compat import identify_single_domain_profile
-        from woof.static.corridor import config_declares_follow_source
+        from woof.static.corridor import configured_statics_corridor
 
         experiment = load_experiment(Path(experiment_config))
         matched = identify_single_domain_profile(experiment.root.run)
         if matched is not None:
             profile_arg = f" --physics-profile {matched}"
-        # A config that declares a [relocation] follow source needs the
-        # sealed statics corridor prepared, or the tree runner refuses
-        # the very bundle this command builds.  The predicate itself
-        # lives in the corridor module, so the pasted line, `woof go`'s
-        # driven line and run-plan's refusal cannot drift apart on it.
-        if config_declares_follow_source(experiment):
+        corridor = configured_statics_corridor(experiment)
+        if corridor is not None:
             corridor_arg = " --statics-corridor"
+            if corridor != "all":
+                corridor_arg += f" {corridor}"
     except Exception:
         # A config this process cannot load is not a reason to withhold
         # the rest of a correct command.
@@ -6155,7 +6451,7 @@ def _download_one_hrrr_product(
         progress, dedup: list[dict] | None = None,
         streams: int | None = None, byte_relay=None,
         analyzed_aerosol: bool = False, extras=(),
-        mode_sink: dict | None = None):
+        mode_sink: dict | None = None, settled=None):
     """Download one HRRR product from one host; ``(bar, url)``.
 
     ``dedup`` collects each Rust transfer's cache accounting, which the
@@ -6186,6 +6482,28 @@ def _download_one_hrrr_product(
         # by any receipt and nothing is deleted.
         landing = out / source_name
         if landing != dest and landing.exists():
+            if settled is not None:
+                # A run leaves what it found where it is, the whole wrfprs
+                # file somebody downloaded by hand included: this hour's
+                # records land in a folder of their own and only the named
+                # soil file comes out of it.
+                with tempfile.TemporaryDirectory(
+                        prefix=".landing-", dir=out) as scratch:
+                    landed_in = Path(scratch)
+                    answer = _download_one_hrrr_product(
+                        engine=engine, engine_bin=engine_bin, mode=mode,
+                        cycle=cycle, hour=hour, kind=kind, host=host, url=url,
+                        dest=landed_in / dest_name, dest_name=dest_name,
+                        source_name=source_name, out=landed_in, label=label,
+                        cache_dir=cache_dir, workers=workers, retries=retries,
+                        bar_kind=bar_kind, certified=certified,
+                        accept_inventory_change=accept_inventory_change,
+                        progress=progress, dedup=dedup, streams=streams,
+                        byte_relay=byte_relay,
+                        analyzed_aerosol=analyzed_aerosol, extras=extras,
+                        mode_sink=mode_sink)
+                    os.replace(landed_in / dest_name, dest)
+                return answer
             _quarantine_rejected(
                 landing, progress,
                 f"hrrr {label} orphaned {source_name}")
@@ -6351,6 +6669,253 @@ def _wait_for_hrrr_product(*, cycle: datetime, hour: int, product: str,
             min(HRRR_WAIT_POLL_SECONDS, remaining), sleep=sleeper)
 
 
+#: Version of the record-selection key an HRRR native object is stored under
+#: in the box store; a change in what one key's bytes mean changes it.
+HRRR_BOX_STORE_SELECTION = "hrrr-native-v1"
+
+
+class _HrrrBoxStore:
+    """HRRR's native objects through the box store (:mod:`woof.fetch_store`).
+
+    The breakage it prevents (1 km domains prepared on one machine from one
+    HRRR cycle, 14 Dec 2026, their own prepare logs): every ``woof go``
+    prepare downloaded its own 3.5 GiB of wrfnat and soil records into its
+    own run folder, 302.6 s on its own and 359-1,496 s when prepares shared
+    the link, because this route never used the store the table routes
+    share their objects through.
+
+    Each object is keyed by its cycle, product and forecast hour and by the
+    exact request its bytes answer: kind, the byte mode asked for, the
+    record selectors, the analyzed-aerosol pair and native extras, the
+    runtime surface rows a soil file carries, and whether an inventory
+    change is accepted.  Before the transfer pool starts the fetch takes
+    the lock of every object its folder lacks, in one order, holding no
+    connection slot: a stored object is linked into the folder, its stored
+    receipt becomes the folder's prior entry, and its lock goes at once;
+    the lock of an object to download is kept until that object's hour has
+    verified and been stored.  A second fetch of the same objects, in this
+    process or another, therefore waits on the lock and links each object
+    as it lands.  A linked object still passes the folder's own bars before
+    it is claimed (GRIB envelope walk, exact record count and the stored
+    sha256); one that fails is set aside, its stored copy is forgotten, and
+    it is downloaded and stored again.
+    """
+
+    def __init__(self, out: Path, *, cycle: datetime, mode: str, force: bool,
+                 analyzed_aerosol: bool, extras, runtime_rows, runtime_declared,
+                 accept_inventory_change: bool, progress, share: bool = True):
+        from woof import fetch_store
+        from tools import download_hrrr_native_subset as range_transport
+
+        self._store_mod = fetch_store
+        self.out = out
+        self.cycle = cycle
+        self.force = force
+        self.progress = progress
+        # A caller with no exit stack for the locks shares nothing.
+        self.root = fetch_store.store_root(out) if share else None
+        if self.root is not None:
+            fetch_store.prune(self.root)
+        selectors = {
+            "atmosphere": list(range_transport.atmosphere_selectors(
+                extras, analyzed_aerosol=analyzed_aerosol)),
+            "soil": list(range_transport.soil_selectors())}
+        self._selection = {
+            kind: {"schema": HRRR_BOX_STORE_SELECTION, "kind": kind, "mode": mode,
+                   "selectors": selectors[kind],
+                   "analyzed_aerosol": bool(analyzed_aerosol) if kind == "atmosphere" else False,
+                   "extras": sorted(str(item) for item in extras) if kind == "atmosphere" else [],
+                   "runtime_surface": (sorted(str(row[0]) for row in runtime_rows)
+                                       if kind == "soil" else []),
+                   "runtime_declared": (sorted(str(name) for name in runtime_declared)
+                                        if kind == "soil" else []),
+                   "accept_inventory_change": bool(accept_inventory_change)}
+            for kind in ("atmosphere", "soil")}
+        self._slots: dict[str, Path] = {}
+        self._held: dict[str, object] = {}
+        self._kinds: dict[str, str] = {}
+        self._indexes: dict[str, Path] = {}
+        self.adopted: dict[str, str] = {}
+        self.adopted_bytes = 0
+        self.stored: list[str] = []
+        self._lock = threading.Lock()
+
+    @property
+    def enabled(self) -> bool:
+        return self.root is not None
+
+    def slot(self, *, hour: int, kind: str, product: str) -> Path:
+        key = (f"hrrr.{self.cycle:%Y%m%d}/conus/"
+               f"hrrr.t{self.cycle:%H}z.{product}f{hour:02d}.grib2")
+        return self._store_mod.object_slot(self.root, source="hrrr", key=key,
+                                           selection=self._selection[kind])
+
+    def adopt(self, products, *, prior_entries: dict, prior_digests: dict,
+              prior_records: dict, bars: dict, bar_kinds: dict) -> None:
+        """Link every stored object the folder lacks; hold the lock of each other one."""
+
+        if not self.enabled:
+            return
+        from woof.fetch_bars import RecordBar
+
+        for hour, kind, source_name, dest_name, product in products:
+            dest = self.out / dest_name
+            if dest.exists() or dest.is_symlink():
+                continue  # the folder's own receipt and bars decide a kept file
+            slot = self.slot(hour=hour, kind=kind, product=product)
+            label = f"fetch hrrr f{hour:02d} {kind}"
+            held = self._store_mod.hold(self._store_mod.lock_path(slot), name=label)
+            self._slots[dest_name] = slot
+            self._kinds[dest_name] = kind
+            self._indexes[dest_name] = self.out / f"{source_name}.idx"
+            found = None
+            if not self.force:
+                found = self._store_mod.adopt(
+                    slot, dest, companions={".idx": self._indexes[dest_name]})
+            if found is None:
+                self._held[dest_name] = held  # downloaded here, stored when its hour verifies
+                continue
+            held.release()
+            entry = {key: value for key, value in found.items()
+                     if key not in ("bar", "placed")}
+            prior_entries[dest_name] = entry
+            prior_digests[dest_name] = entry["sha256"]
+            if isinstance(entry.get("records"), int):
+                prior_records[dest_name] = entry["records"]
+            bar = found.get("bar")
+            if isinstance(bar, dict) and bar_kinds[kind] not in bars:
+                with contextlib.suppress(KeyError, TypeError, ValueError):
+                    bars[bar_kinds[kind]] = RecordBar(
+                        kind=bar["kind"], expected=int(bar["expected"]),
+                        certified=int(bar["certified"]),
+                        derived=None if bar.get("derived") is None else int(bar["derived"]))
+            self.adopted[dest_name] = str(slot)
+            self.adopted_bytes += int(entry.get("bytes") or 0)
+            self.progress(f"{label}: {dest_name} {found['placed']} from the box store "
+                          f"({int(entry.get('bytes') or 0):,} B not downloaded)")
+
+    def reclaim(self, dest_name: str) -> None:
+        """A linked object failed the folder's bars: forget the stored copy and take its lock."""
+
+        if dest_name not in self.adopted:
+            return
+        slot = self._slots[dest_name]
+        with self._lock:
+            held = self._held.get(dest_name)
+        if held is None:
+            held = self._store_mod.hold(self._store_mod.lock_path(slot),
+                                        name=f"fetch hrrr {dest_name}")
+            with self._lock:
+                self._held[dest_name] = held
+        self._store_mod.forget(slot)
+        del self.adopted[dest_name]
+        self.progress(f"fetch hrrr: the box store's {dest_name} failed this fetch's bars; "
+                      "its stored copy is forgotten and the file is downloaded again")
+
+    def store_hour(self, hour: int, entries, bars: dict, bar_kinds: dict) -> None:
+        """Store this hour's verified downloads and let their locks go."""
+
+        for entry in entries:
+            name = entry.get("name")
+            if entry.get("forecast_hour") != hour:
+                continue
+            with self._lock:
+                held = self._held.pop(name, None)
+            if held is None:
+                continue
+            try:
+                if entry.get("downloaded"):
+                    bar = bars.get(bar_kinds[self._kinds[name]])
+                    kept = {key: value for key, value in entry.items()
+                            if key not in ("seconds", "downloaded", "box_store")}
+                    if bar is not None:
+                        kept["bar"] = bar.as_manifest()
+                    self._store_mod.store(self._slots[name], self.out / name, kept,
+                                          companions={".idx": self._indexes[name]})
+                    self.stored.append(name)
+            except OSError as error:
+                # The download itself is whole and claimed; only the box's
+                # shared copy is missing, and the next fetch downloads it.
+                self.progress(f"fetch hrrr: {name} not kept in the box store ({error})")
+            finally:
+                held.release()
+
+    def summary(self) -> dict | None:
+        if not self.enabled:
+            return None
+        return {"root": str(self.root), "linked_files": len(self.adopted),
+                "linked_bytes": self.adopted_bytes, "stored_files": len(self.stored)}
+
+    def close(self) -> None:
+        with self._lock:
+            held, self._held = list(self._held.values()), {}
+        for one in held:
+            one.release()
+
+
+def _native_extras_argument(args) -> tuple[str, ...]:
+    """The ``--native-extras`` list, checked against the decoder's gate table.
+
+    Not given, an HRRR fetch brings what an HRRR start reads.  THE BREAKAGE
+    THIS PREVENTS (15 Dec 2026): only ``woof go`` asked for them, so ensemble
+    members, the stream and every ``woof fetch`` followed by ``woof prep``
+    started from HRRR with W = 0 and no hydrometeor number.
+    """
+
+    from woof.ingest.native_extras import requested_extra_fields
+    from woof.preparation_assets import HRRR_START_EXTRAS
+
+    text = getattr(args, "native_extras", None)
+    if text is None:
+        return requested_extra_fields(
+            HRRR_START_EXTRAS if getattr(args, "source", None) == "hrrr" else ())
+    if text == "none":
+        return ()
+    return requested_extra_fields(name for name in str(text).split(",") if name)
+
+
+def hrrr_box_store_holds(out: Path, *, cycle: datetime, hours: tuple[int, ...],
+                         mode: str = "auto", analyzed_aerosol: bool = False,
+                         extras=(), runtime_surface: str | None = None,
+                         accept_inventory_change: bool = True) -> str | None:
+    """The host the box store's copies came from, when it holds every object of this HRRR request; else None.
+
+    Such a request moves no byte, so the front door neither asks a host
+    whether the cycle is published nor runs the as-posted loop: it links the
+    window in one call, as for a folder that already holds the request.  The
+    breakage it prevents (14 Dec 2026, a 512 x 512 prepare on a loaded
+    machine, its own timeline): a prepare whose 16 objects were all stored
+    spent 131.9 s of its fetch stage asking the host for each lead in turn.
+    """
+
+    from woof.ingest.native_extras import requested_extra_fields
+    from woof.runtime_surface_fetch import declared_runtime_surface_fields
+    from woof.source_adapters import get_source_adapter
+
+    if not hours:
+        return None
+    adapter = get_source_adapter("hrrr")
+    box = _HrrrBoxStore(
+        Path(out), cycle=cycle, mode=mode, force=False,
+        analyzed_aerosol=analyzed_aerosol, extras=requested_extra_fields(extras),
+        runtime_rows=adapter.runtime_surface_fields,
+        runtime_declared=declared_runtime_surface_fields(runtime_surface, adapter),
+        accept_inventory_change=accept_inventory_change, progress=lambda _line: None)
+    if not box.enabled:
+        return None
+    from woof import fetch_store
+
+    hosts = []
+    for hour in hours:
+        for kind, product in (("atmosphere", "wrfnat"), ("soil", "wrfprs")):
+            entry = fetch_store.stored_entry(box.slot(hour=hour, kind=kind, product=product))
+            if entry is None:
+                return None
+            hosts.append(entry.get("transport"))
+    named = [host for host in hosts if host in HRRR_TRANSPORTS[1:]]
+    return named[0] if named else HRRR_TRANSPORTS[-1]
+
+
 def fetch_hrrr(*, cycle: datetime, hours: tuple[int, ...],
                area: Area | None, out: Path, workers: int = 8,
                retries: int = 5, progress=print,
@@ -6362,12 +6927,13 @@ def fetch_hrrr(*, cycle: datetime, hours: tuple[int, ...],
                engine: str = "python", engine_bin: Path | None = None,
                engine_selection: str | None = None,
                mode: str = "auto", cache_dir: Path | None = None,
-               accept_inventory_change: bool = False,
+               accept_inventory_change: bool = True,
                file_workers: int | None = None,
                transport_fallback: tuple[str, ...] = (),
                on_hour_ready=None,
                runtime_surface: str | None = None,
-               analyzed_aerosol: bool = False, extras=()) -> Path:
+               analyzed_aerosol: bool = False, extras=(),
+               settled=None) -> Path:
     """Byte-range download the native HRRR subset series into ``out``.
 
     Single writer per ``--out``: the prior-receipt read, the ``force``
@@ -6378,12 +6944,14 @@ def fetch_hrrr(*, cycle: datetime, hours: tuple[int, ...],
     See :func:`_fetch_hrrr_locked` for the transfer itself.
     ``on_hour_ready(hour, manifest)`` runs after each complete hour's
     ordinary checks and durable manifest publication, in lead order.
+    ``settled`` is a run's :class:`woof.fetch_folder.Settled`: the files it
+    found to match this request are used as they are.
     """
 
     if fetch_endpoints.policy_uses_aws("hrrr"):
         transport = fetch_endpoints.policy_transport("hrrr", transport)
         transport_fallback = ()
-    with _fetch_out(out, progress=progress):
+    with _fetch_out(out, progress=progress), contextlib.ExitStack() as box_locks:
         return _fetch_hrrr_locked(
             cycle=cycle, hours=hours, area=area,
             out=deep_io_path(out, DOWNLOAD_DEPTH_BUDGET), workers=workers,
@@ -6396,7 +6964,8 @@ def fetch_hrrr(*, cycle: datetime, hours: tuple[int, ...],
             file_workers=file_workers,
             transport_fallback=transport_fallback,
             on_hour_ready=on_hour_ready, runtime_surface=runtime_surface,
-            analyzed_aerosol=analyzed_aerosol, extras=extras)
+            analyzed_aerosol=analyzed_aerosol, extras=extras,
+            box_locks=box_locks, settled=settled)
 
 
 def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
@@ -6412,13 +6981,19 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
                        engine_bin: Path | None = None,
                        engine_selection: str | None = None,
                        mode: str = "auto", cache_dir: Path | None = None,
-                       accept_inventory_change: bool = False,
+                       accept_inventory_change: bool = True,
                        file_workers: int | None = None,
                        transport_fallback: tuple[str, ...] = (),
                        on_hour_ready=None,
                        runtime_surface: str | None = None,
-                       analyzed_aerosol: bool = False, extras=()) -> Path:
+                       analyzed_aerosol: bool = False, extras=(),
+                       box_locks: contextlib.ExitStack | None = None,
+                       settled=None) -> Path:
     """The HRRR transfer, with the output-root lock already held.
+
+    ``box_locks``: the caller's exit stack, which releases the box-store
+    object locks this fetch still holds when it ends however it ends
+    (:class:`_HrrrBoxStore`).  ``None`` keeps the box store out of it.
 
     ``analyzed_aerosol``: the configuration's preparation reads HRRR's
     analyzed aerosol numbers (QNWFA/QNIFA), so the atmosphere subset
@@ -6541,12 +7116,43 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
     previous_extras = ()
     if previous.is_file():
         previous_extras = tuple(json.loads(previous.read_text()).get("native_extras", ()))
+    if (settled is not None and settled.known
+            and set(extras) < set(previous_extras)):
+        # The files here carry these records and more, so the rest of the
+        # window is fetched with the same ones and the folder stays one set.
+        extras = requested_extra_fields(previous_extras)
+        expected_counts["atmosphere"] = range_transport.atmosphere_record_count(
+            analyzed_aerosol=analyzed_aerosol, extras=extras)
+    receipt_claims = dict(prior_digests) if previous_extras == extras else {}
     if previous_extras != extras:
         # A full-file census alone cannot prove which subset was requested.
         prior_digests = {}
         prior_entries = {}
         prior_records = {}
     bars.update(_prior_manifest_bars(out))
+    # What a run found to match this request already
+    # (woof.fetch_examine.examine_hrrr): files in this folder no receipt claims, and files in the folder the run was
+    # given, linked here.  Each is claimed by what its check recorded.
+    known: set[str] = set()
+    if settled is not None:
+        for hour in hours:
+            for name in (f"hrrr.t{cycle:%H}z.wrfnatf{hour:02d}.grib2",
+                         f"hrrr.t{cycle:%H}z.soilf{hour:02d}.grib2"):
+                entry = settled.place(name)
+                if entry is None or not (out / name).exists():
+                    continue
+                known.add(name)
+                prior_entries[name] = entry
+                prior_digests[name] = entry["sha256"]
+                prior_records[name] = entry["records"]
+    box = _HrrrBoxStore(
+        out, cycle=cycle, mode=mode, force=force,
+        analyzed_aerosol=analyzed_aerosol, extras=extras,
+        runtime_rows=runtime_rows, runtime_declared=runtime_declared,
+        accept_inventory_change=accept_inventory_change, progress=progress,
+        share=box_locks is not None)
+    if box_locks is not None:
+        box_locks.callback(box.close)
     # One record set per series: hrrr_grib2_bridge refuses a series whose
     # hours select different records.  A subset used to lack PBLH, LCDC,
     # MCDC and HCDC, which the bridge reads from a whole file, so
@@ -6663,6 +7269,10 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
         # multiple of what was fetched with nothing on the receipt to
         # say so.
         payload["dedup"] = _cache_dedup_summary(cache_dedup)
+        shared = box.summary()
+        if shared is not None:
+            # What came from another fetch on this box, not from a host.
+            payload["box_store"] = shared
         if pool_summary:
             # The completed run's concurrency receipt; wait mode has
             # none, because publication-following is serial by design.
@@ -6694,7 +7304,7 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
         runtime_binding = None
         mode_sink: dict = {}
         if (dest.exists() and not force and kind == "atmosphere"
-                and analyzed_aerosol
+                and analyzed_aerosol and dest_name not in known
                 and prior_records.get(dest_name, 0) < expected_counts[kind]):
             # A subset kept from a fetch whose preparation did not read the
             # aerosol pair: it lacks the records this one needs, so it is
@@ -6709,7 +7319,10 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
                 "QNWFA/QNIFA this preparation reads; fetch subsets for an "
                 "aerosol-aware mp=28 run with `woof fetch --mode idx-subset "
                 "--analyzed-aerosol`)")
-        if dest.exists() and not force and previous_extras != extras:
+        if (dest.exists() and not force and previous_extras != extras
+                and dest_name not in box.adopted and dest_name not in known):
+            # (A file linked from the box store was stored under this very
+            # extras request: the store keys objects by it.)
             _quarantine_rejected(dest, progress,
                 "native extra request changed; prevents reusing a different tracer inventory")
         if dest.exists() and not force:
@@ -6751,6 +7364,10 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
                      f"{dest.stat().st_size:,} B / {expected} records "
                      "verified -- skipped")
         else:
+            if dest_name in box.adopted:
+                # Linked from the box store and failed this folder's bars:
+                # that stored copy is not served again (_HrrrBoxStore).
+                box.reclaim(dest_name)
             if dest.exists():
                 _quarantine_rejected(dest, progress, f"hrrr {label}")
             chosen = candidates[0]
@@ -6808,6 +7425,8 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
                         progress=progress, dedup=cache_dedup,
                         **({"analyzed_aerosol": True}
                            if analyzed_aerosol else {}),
+                        **({"settled": settled}
+                           if settled is not None else {}),
                         streams=streams,
                         byte_relay=(None if monitor is None else
                                     functools.partial(monitor.relay,
@@ -6871,6 +7490,10 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
             # GiB over the network published the same receipt, and a
             # caller could not tell a user which one had happened.
             "downloaded": downloaded,
+            # The box-store object this file is a link to, when it came
+            # from another fetch on this box rather than from a host.
+            **({"box_store": box.adopted[dest_name]}
+               if not downloaded and dest_name in box.adopted else {}),
             **({"runtime_surface": runtime_binding} if runtime_binding else {}),
             # The optional surface records an atmosphere subset took
             # (OPTIONAL_SURFACE_FIELDS); its presence marks a subset as
@@ -6887,6 +7510,14 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
         products.append((hour, "atmosphere", atmosphere, atmosphere,
                          "wrfnat"))
         products.append((hour, "soil", pressure, soil, "wrfprs"))
+
+    # ONE COPY PER BOX (woof.fetch_store): what another fetch on this box
+    # already downloaded is linked in, before anything is asked of a host
+    # and before the pool takes a connection slot; see _HrrrBoxStore.
+    if box.enabled:
+        box.adopt(products, prior_entries=prior_entries,
+                  prior_digests=prior_digests, prior_records=prior_records,
+                  bars=bars, bar_kinds=bar_kinds)
 
     # Settle each product's series mode before anything moves.  A series
     # already whole on disk in one mode is reused as it is, whatever was
@@ -6937,9 +7568,9 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
                    if (out / dest_name).exists()}
         found = {landed for _hour, landed in present.values()
                  if landed is not None}
-        settled = (len(present) == len(members) and len(found) == 1
-                   and all(name in prior_entries for name in present))
-        if settled:
+        one_mode = (len(present) == len(members) and len(found) == 1
+                    and all(name in prior_entries for name in present))
+        if one_mode:
             target = next(iter(found))
         else:
             target = lands
@@ -6947,13 +7578,29 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
         if target is None:
             continue
         for dest_name, (hour, landed) in present.items():
-            if landed is not None and landed != target:
+            if (landed is not None and landed != target
+                    and dest_name not in known):
                 _quarantine_rejected(
                     out / dest_name, progress,
                     f"hrrr f{hour:02d} {kind} ({landed} file kept from an "
                     f"earlier fetch; this series is {target}, and "
                     "hrrr_grib2_bridge refuses a series whose hours carry "
                     f"different record sets; fetching it again as {target})")
+
+    def receipt_stands() -> bool:
+        """Whether the receipt on disk already says more than this prefix.
+
+        THE BREAKAGE THIS PREVENTS (15 Dec 2026): a fetch run again over a
+        finished window wrote the receipt anew for its first checked hour,
+        then its second.  A preparation bound to the receipt met another one,
+        and a fetch stopped there left files no receipt listed, which the
+        next run fetched again under the preparation reading them.
+        """
+
+        ahead = [name for hour, _kind, _source, name, _product in products
+                 if hour not in complete_hours and name in receipt_claims]
+        return bool(ahead) and all(
+            receipt_claims.get(item["name"]) == item["sha256"] for item in files)
 
     def hour_checkpoint(index: int, entry: dict) -> None:
         # Checkpoint per completed hour, as GFS already did.  Publishing
@@ -6968,12 +7615,16 @@ def _fetch_hrrr_locked(*, cycle: datetime, hours: tuple[int, ...],
         hour, kind = products[index][0], products[index][1]
         if kind == "soil":
             complete_hours.append(hour)
-            manifest = publish_manifest(tuple(complete_hours))
+            manifest = (out / FETCH_MANIFEST_NAME if receipt_stands()
+                        else publish_manifest(tuple(complete_hours)))
             if on_hour_ready is not None:
                 # Both files passed the normal inventory and digest bars,
                 # and the ordered prefix is durable. A preparation may now
                 # admit this lead while the remaining files still download.
                 on_hour_ready(hour, manifest)
+            # This hour's downloads are verified and claimed: keep them in
+            # the box store and let another fetch waiting on them link them.
+            box.store_hour(hour, files, bars, bar_kinds)
 
     if wait:
         # Live-cycle mode follows publication by definition: each
@@ -7773,7 +8424,13 @@ def _route_stream_downloader(plan, args):
         # earlier endpoint's (possibly one-stream) politeness limit.
         streams = fetch_pool.chunk_streams_per_file(args.fetch_workers,
             files=len(plan.objects), host=fetch_pool.host_key(url))
-        if opener is not None or magic != "GRIB":
+        # A host whose host_policy row says keep_alive (opendata.dwd.de) is moved by the Python transport, whose
+        # GETs reuse kept-alive connections (woof.probe_connections.kept_alive_get).  Named breakage: WOOF
+        # the recorded run (ICON-D2 6 h, 26 Nov 2026) sent each of its 4,796 small DWD objects through its
+        # own object-door process on a new TLS connection, about 1.2 s each before the first useful byte: 15.5
+        # of the run's 18 minutes.
+        from woof.probe_connections import keep_alive_host
+        if opener is not None or magic != "GRIB" or keep_alive_host(fetch_pool.host_key(url)):
             return fetch_routes._download_object(url, dest, magic=magic,
                                                 opener=opener, streams=streams)
         env = dict(os.environ)
@@ -7857,28 +8514,21 @@ def _route_fetch_main(args, source: str) -> int:
         cadence=args.cadence, start_hour=start, host=args.transport, member=args.member, out=args.out,
         source_parameters=getattr(args, "source_parameters", None))
     if getattr(args, "record_profile", None):
-        import re
-        pairs = mapped_record_levels(source, profile=args.record_profile)
-        if not pairs:
-            raise ValueError("the requested --record-profile cannot be named by the NCEP index")
-        from dataclasses import replace
-        def selected_object(obj):
-            if not obj.record_index or obj.record_index.get("format") != "ncep-idx":
-                raise ValueError("--record-profile requires a table object's NCEP record index")
-            # The file row declares its vertical domain (pressure, surface,
-            # height or soil). Keep mapped selectors in that domain only:
-            # the pressure half of a pair cannot carry the surface clauses.
-            domains = [clause[1] for clause in obj.record_index["select"]]
-            selected = [[re.escape(var), "|".join(re.escape(v) for v in sorted(levels)
-                         if any(re.fullmatch(pattern, v) for pattern in domains))]
-                        for var, levels in sorted(pairs.items())]
-            selected = [clause for clause in selected if clause[1]]
-            selection = {"format": "ncep-idx", "select": selected,
-                         "why": f"packaged profile {args.record_profile}, file role {obj.role}"}
-            return replace(obj, record_index=selection)
-        plan = replace(plan, record_profile=args.record_profile, objects=tuple(
-            selected_object(obj) for obj in plan.objects))
+        plan = record_profile_plan(plan, args.record_profile)
+    if getattr(args, "companion_cache", None) is not None:
+        if not plan.route.prep.get("extra_supplements"):
+            raise ValueError(f"--companion-cache: {source} fetches no companion objects to share; "
+                             "drop the option for this source")
+        from dataclasses import replace as _replace
+        plan = _replace(plan, companion_cache=Path(args.companion_cache).resolve())
+    from woof.fetch_examine import examine_route
+
+    settled = _settle_folder(
+        args, {**fetch_routes._request_identity(plan),
+               "objects": [[obj.relpath, obj.record_index] for obj in plan.objects]},
+        functools.partial(examine_route, plan=plan))
     with _fetch_out(args.out):
+        settled.refresh()
         if not args.force_refetch:
             fetch_routes.check_prior_request(args.out, plan)
         loop = None
@@ -7894,6 +8544,8 @@ def _route_fetch_main(args, source: str) -> int:
         if as_posted and not cached:
             loop = _posting_loop(source, cycle, args, leads=plan.leads,
                                  plan=plan, transport=args.transport)
+            if loop is not None:
+                loop.verified = settled.verified()
         if loop is not None:
             return _route_fetch_as_posted(plan, args, loop, last=last,
                                           options=options)
@@ -7939,7 +8591,8 @@ def _route_fetch_main(args, source: str) -> int:
         with fetch_pool.completion_hook(bind_completed):
             fetch_routes.run_plan(plan, out=args.out, force=args.force_refetch,
                 file_workers=args.fetch_workers, on_lead=bind_ready,
-                downloader=_route_stream_downloader(plan, args))
+                downloader=_route_stream_downloader(plan, args),
+                **({"settled": settled} if settled.known else {}))
         fetch_routes.write_handoff(plan, args.out, donor_files=donor_files)
     print(f"fetch {source}: manifest {args.out / fetch_routes.MANIFEST_NAME}")
     for line in fetch_routes.handoff_lines(plan, args.out):
@@ -7962,6 +8615,7 @@ def _route_fetch_as_posted(plan, args, loop, *, last: int, options: dict) -> int
     from woof import fetch_as_posted
 
     source = plan.source_id
+    settled = getattr(args, "settled_folder", None)
     if args.force_refetch:
         fetch_routes._quarantine(args.out, print)
     loop.start()
@@ -8007,7 +8661,9 @@ def _route_fetch_as_posted(plan, args, loop, *, last: int, options: dict) -> int
                               file_workers=args.fetch_workers,
                               downloader=_route_stream_downloader(plan, args),
                               lead_gate=None if whole else loop,
-                              on_lead=published)
+                              on_lead=published,
+                              **({"settled": settled}
+                                 if settled is not None and settled.known else {}))
     finally:
         loop.close()
     fetch_routes.write_handoff(plan, args.out, donor_files=donor_files,
@@ -8257,6 +8913,13 @@ def fetch_main(args) -> int:
     """``woof fetch``; exit 75 when an as-posted source fell behind its budget."""
 
     from woof import verify_stamps
+    if getattr(args, "prefetch", None) is not None:
+        from woof.prefetch import prefetch_main
+        return prefetch_main(args.prefetch)
+    if args.source is None:
+        raise SystemExit("woof fetch: --source is required (or --prefetch "
+                         "CONFIG to download everything a configuration's "
+                         "preparation reads)")
     from woof.earth2_licensing import check_namespace
     check_namespace(args)
     from woof.fetch_as_posted import SourceBehind
@@ -8281,12 +8944,38 @@ def fetch_main(args) -> int:
         print(f"fetch {args.source}: {error}", file=sys.stderr)
         return error.exit_code
     finally:
+        settled = getattr(args, "settled_folder", None)
+        if settled is not None:
+            settled.release()
         emit("fetch.request", "end", attrs={"source": args.source})
         if configured_cap is not None:
             if old_cap is None:
                 os.environ.pop(fetch_connections.MAX_CONNECTIONS_ENV, None)
             else:
                 os.environ[fetch_connections.MAX_CONNECTIONS_ENV] = old_cap
+
+
+def _settle_folder(args, request: dict, examine):
+    """Choose the folder this request's files go in, for the run that asked.
+
+    :mod:`woof.fetch_folder` names the breakage.  ``args.out`` is the chosen
+    folder from here on; a plain ``woof fetch`` keeps the one it was given.
+    """
+
+    from woof import fetch_as_posted, fetch_folder
+
+    asked = args.out
+    settled = fetch_folder.settle(
+        args.out, request={"source": args.source, **request}, examine=examine,
+        note=fetch_folder.note_path(args))
+    args.settled_folder = settled
+    args.out = settled.folder
+    told = getattr(args, "folder_told", None)
+    if told is not None:
+        told(settled.folder)
+    if settled.folder != Path(asked):
+        fetch_as_posted.share_stop(asked, settled.folder)
+    return settled
 
 
 def _fetch_main(args) -> int:
@@ -8646,14 +9335,68 @@ def _fetch_main(args) -> int:
                 said.add(line)
                 print(line)
 
-        subset_cached = (
-            not gfs_fullfile and gfs_named_mode is None
-            and args.cycle != "latest" and not args.force_refetch
-            and area is not None
-            and cached_request_complete(
-                args.out, source=source, cycle=cycle, area=area,
-                hours=hours, mode="nomads-cgi-subset", progress=say_once,
-                refuse_changed=True))
+        def crops_here(folder, say) -> bool:
+            return (
+                not gfs_fullfile and gfs_named_mode is None
+                and args.cycle != "latest" and not args.force_refetch
+                and area is not None
+                and cached_request_complete(
+                    folder, source=source, cycle=cycle, area=area,
+                    hours=hours, mode="nomads-cgi-subset", progress=say,
+                    refuse_changed=True))
+
+        def mode_in(folder) -> str:
+            """The byte transport this request takes in ``folder``, as below."""
+
+            whole, records = gfs_fullfile, gfs_records
+            if (not whole and gfs_named_mode is None
+                    and not crops_here(folder, None)
+                    and archive_only_cycle(source, cycle)):
+                whole = records = True
+            if records and args.cycle != "latest" and cached_request_complete(
+                    folder, source=source, cycle=cycle, area=area, hours=hours,
+                    mode="full-file", refuse_changed=True):
+                records = False
+            return ((GFS_RECORDS_MODE if records else "full-file") if whole
+                    else "nomads-cgi-subset")
+
+        def crops_fit(receipt) -> bool:
+            """Whether a receipt's crops carry the records this request asks for."""
+
+            from tools import download_gfs_native_subset as crop_transport
+
+            wanted = container_subset_levels(
+                source, top_pressure_pa=args.p_top_pa, all_levels=args.all_levels,
+                available=_recorded_published_levels(receipt))
+            variables = receipt.get("requested_variables")
+            return (receipt.get("pressure_levels_hpa")
+                    == [float(format(float(level), "g")) for level in wanted]
+                    and (variables is None or variables
+                         == list(crop_transport.nomads_variables(source))))
+
+        from woof.fetch_examine import examine_gfs, gfs_names
+
+        settled = _settle_folder(
+            args, {"cycle": f"{cycle:%Y-%m-%dT%H}", "hours": list(hours),
+                   "area": None if area is None else area.as_manifest(),
+                   "mode": args.mode, "transport": args.transport,
+                   "p_top_pa": args.p_top_pa, "all_levels": bool(args.all_levels)},
+            functools.partial(
+                examine_gfs, source=source, cycle=cycle, area=area, hours=hours,
+                mode_of=mode_in, levels_of=crops_fit,
+                hosts=[endpoint.name for endpoint in fetch_endpoints.serving_ladder(
+                    source, cycle=cycle, pinned=pinned_host(args.transport))
+                    if endpoint.idx_available]))
+        if (not gfs_fullfile and gfs_named_mode is None and settled.known
+                and set(gfs_names(source, cycle, hours, whole=True).values())
+                <= set(settled.known)):
+            # Every hour is here as the whole object its host publishes,
+            # downloaded by hand: it carries every record a crop would.
+            gfs_fullfile = True
+            print(f"fetch {source}: using the whole pgrb2.0p25 objects found "
+                  "for every hour")
+
+        subset_cached = crops_here(args.out, say_once)
         if (not gfs_fullfile and gfs_named_mode is None and not subset_cached
                 and archive_only_cycle(source, cycle)):
             # The crop host keeps a rolling window; an older cycle exists
@@ -8687,6 +9430,7 @@ def _fetch_main(args) -> int:
             (GFS_RECORDS_MODE if gfs_records else "full-file") if gfs_fullfile
             else "nomads-cgi-subset")
         with _fetch_out(args.out):
+            settled.refresh()
             if not args.force_refetch:
                 require_matching_request(args.out, source=source,
                                          cycle=cycle, area=area,
@@ -8699,6 +9443,8 @@ def _fetch_main(args) -> int:
                         progress=say_once, refuse_changed=True)):
                 loop = _posting_loop(source, cycle, args, leads=hours,
                                      transport=pinned_host(args.transport))
+                if loop is not None:
+                    loop.verified = settled.verified()
             if args.cycle != "latest" and loop is None:
                 # A folder that already holds every file of this exact
                 # request needs nothing from the provider, so it is
@@ -8742,7 +9488,8 @@ def _fetch_main(args) -> int:
                         all_levels=args.all_levels,
                         transport=pinned_host(args.transport),
                         file_workers=args.fetch_workers,
-                        records=gfs_records)
+                        records=gfs_records,
+                        **({"settled": settled} if settled.known else {}))
             else:
                 def transfer(window, force):
                     return fetch_gfs(
@@ -8751,7 +9498,8 @@ def _fetch_main(args) -> int:
                         accept_inventory_change=args.accept_inventory_change,
                         top_pressure_pa=args.p_top_pa,
                         all_levels=args.all_levels,
-                        file_workers=args.fetch_workers)
+                        file_workers=args.fetch_workers,
+                        **({"settled": settled} if settled.known else {}))
             manifest = _legacy_transfer(loop, transfer, hours,
                                         force=args.force_refetch)
     elif source == "hrrr":
@@ -8807,9 +9555,28 @@ def _fetch_main(args) -> int:
         else:
             cycle = parse_cycle(args.cycle, source)
         hours = hrrr_forecast_hours(args.hours, cycle, start_hour)
+        from woof.fetch_examine import examine_hrrr
+
+        settled = _settle_folder(
+            args, {"cycle": f"{cycle:%Y-%m-%dT%H}", "hours": list(hours),
+                   "area": None if area is None else area.as_manifest(),
+                   "mode": mode, "extras": list(_native_extras_argument(args)),
+                   "analyzed_aerosol": bool(getattr(args, "analyzed_aerosol", False)),
+                   "runtime_surface": getattr(args, "runtime_surface", None)},
+            functools.partial(
+                examine_hrrr, cycle=cycle, hours=hours, area=area,
+                extras=_native_extras_argument(args),
+                analyzed_aerosol=bool(getattr(args, "analyzed_aerosol", False)),
+                runtime_surface=getattr(args, "runtime_surface", None),
+                hosts=((pinned_host(args.transport),)
+                       if pinned_host(args.transport) is not None
+                       else tuple(reversed(HRRR_TRANSPORTS[1:]))),
+                binary=engine_bin if engine == "rust" else None,
+                cache_dir=args.cache_dir))
         # One lock over the guard and the transfer it authorises; see the
         # GFS branch above.
         with _fetch_out(args.out):
+            settled.refresh()
             if not args.force_refetch:
                 require_matching_request(args.out, source="hrrr",
                                          cycle=cycle, area=area)
@@ -8820,14 +9587,27 @@ def _fetch_main(args) -> int:
             cached = not args.force_refetch and cached_request_complete(
                 args.out, source="hrrr", cycle=cycle, area=area,
                 hours=hours, progress=print)
+            # Every object already in the box store (another fetch on this
+            # machine downloaded it): nothing moves, so no host is asked
+            # and nothing is waited for; the transfer links the window.
+            stored = (None if cached or args.force_refetch else hrrr_box_store_holds(
+                args.out, cycle=cycle, hours=hours, mode=mode,
+                analyzed_aerosol=bool(getattr(args, "analyzed_aerosol", False)),
+                extras=_native_extras_argument(args),
+                runtime_surface=getattr(args, "runtime_surface", None),
+                accept_inventory_change=args.accept_inventory_change))
+            if stored is not None:
+                print(f"fetch hrrr: every object of this request is in the box "
+                      f"store (fetched from {stored}); linking them, no host asked")
             loop = None
             whole = None
-            if not cached and requested_as_posted(args):
+            if not cached and stored is None and requested_as_posted(args):
                 # As posted, each hour is waited for by the loop and then
                 # fetched; a window already whole moves in one call.
                 loop = _posting_loop(source, cycle, args, leads=hours,
                                      transport=pinned_host(args.transport))
                 if loop is not None:
+                    loop.verified = settled.verified()
                     # The named cycle's own check still runs for what it
                     # says: the refusal of a host that no longer keeps the
                     # cycle, and the sentence naming a host that could not
@@ -8842,7 +9622,8 @@ def _fetch_main(args) -> int:
                                 source, cycle, hours[-1], progress=said,
                                 transport=pinned_host(args.transport)))
                     whole = False
-            if not cached and args.cycle != "latest" and loop is None:
+            if (not cached and stored is None and args.cycle != "latest"
+                    and loop is None):
                 require_published_cycle(
                     source, cycle, hours[-1],
                     transport=pinned_host(args.transport))
@@ -8852,6 +9633,8 @@ def _fetch_main(args) -> int:
                 # they were fetched from.
                 transport = (pinned_host(args.transport)
                              or _recorded_hrrr_transport(args.out))
+            elif stored is not None:
+                transport = pinned_host(args.transport) or stored
             elif loop is None or whole:
                 # One transport decision per invocation; 'auto' probes
                 # NOMADS for the window's final hour pair, falls back S3.
@@ -8867,7 +9650,8 @@ def _fetch_main(args) -> int:
                   + (f", mode {mode} ({mode_chooser})"
                      if engine == "rust" else ""))
             advise_pacing = _hrrr_pacing_advice(
-                pinned=pinned_host(args.transport), mode=mode, cached=cached)
+                pinned=pinned_host(args.transport), mode=mode,
+                cached=cached or stored is not None)
             advise_pacing(transport)
             requested_transport = transport
 
@@ -8893,6 +9677,8 @@ def _fetch_main(args) -> int:
                     transport_fallback=transport_fallback,
                     runtime_surface=getattr(args, "runtime_surface", None),
                     analyzed_aerosol=bool(getattr(args, "analyzed_aerosol", False)),
+                    extras=_native_extras_argument(args),
+                    **({"settled": settled} if settled.examined else {}),
                     **({} if on_hour_ready is None else {
                         "on_hour_ready": on_hour_ready}))
 
@@ -9140,12 +9926,24 @@ FETCH_HINT_ROWS = key_rows(
            "box-wide connection cap for engine fetches; default 30, or WOOF_FETCH_MAX_CONNECTIONS"),
     KeyRow("source", "string", None,
            "the source to acquire, a registry id or alias", required=True),
+    KeyRow("anomaly", "string", None,
+           "EXPERIMENTAL: a roster member's gpuwm.member-anomaly.v1 declaration, added before "
+           "real initialization; never part of the download"),
     KeyRow("initial_source", "string", None,
            "separate mapped analysis source at the forecast start; go fetches its analysis"),
+    KeyRow("initial_member", ("string", "integer"), None,
+           "EXPERIMENTAL: the ensemble member of initial_source's analysis (a blend row's inside source), "
+           "for example m001 of rrfs-ens under refs-gfs; absent is the route's control"),
+    KeyRow("initial_inputs", "string", None,
+           "EXPERIMENTAL: a gpuwm-initial-source-v1 inventory of local analysis files for initial_source "
+           "(a hex-global export frame), used in place of fetching the analysis; relative to the config"),
     KeyRow("boundary_cycle_offset_hours", "integer", 0,
            "boundary cycle offset from the nominal forecast cycle"),
     KeyRow("boundary_lead_offset_hours", "integer", 0,
            "boundary start lead offset; cancels the boundary cycle offset"),
+    KeyRow("boundary_cycle_fixed", "boolean", False,
+           "the offset names the boundary run itself (woof domain --boundary-cycle); "
+           "it is never moved to another run"),
     KeyRow("cycle", "string", None,
            "the forcing cycle, YYYY-MM-DDTHH or 'latest'; absent means "
            "any cycle the source publishes"),
@@ -9327,6 +10125,12 @@ def validate_fetch_hints(table: dict, *, source: str) -> None:
     if table.get("mode") is not None and table["mode"] not in FETCH_MODES:
         raise ValueError(f"mode = {table['mode']!r} in {prefix} is not a fetch mode; "
                          f"what to do: write one of {', '.join(repr(m) for m in FETCH_MODES)}.")
+    if table.get("earth2_ic_source") is not None and table.get("initial_source") is not None:
+        # Asked before boundary_fetch_request, which takes initial_source off the table.
+        raise ValueError(
+            f"earth2_ic_source and initial_source in {prefix} both name the run's start: "
+            "earth2_ic_source is the analysis an Earth-2 forecast source starts from, "
+            "initial_source a separate analysis beside a mapped boundary source; keep one")
     from woof.initial_source import boundary_fetch_request
     table = boundary_fetch_request(table)
     # Common spellings precede every source, product and local-input branch.
@@ -9408,7 +10212,11 @@ def validate_fetch_hints(table: dict, *, source: str) -> None:
             if key in table and not table[key].strip():
                 raise ValueError(f"{key} must be a nonempty string")
         raw_cycle = table.get("cycle")
-        cycle = parse_cycle(raw_cycle, name) if raw_cycle not in (None, "latest") else None
+        ic_source = table.get("earth2_ic_source")
+        if ic_source is not None:
+            _check_earth2_ic_source_hint(name, ic_source)
+        cycle = (parse_cycle(raw_cycle, name, ic_source=ic_source)
+                 if raw_cycle not in (None, "latest") else None)
         if "retrieve" in table and not source_adapters.get_source_adapter(name).fetch_requires_retrieve:
             raise ValueError(_retrieve_inapplicable_refusal(name))
         era5_keys = {"era5_provider", "era5_product"} & table.keys()
@@ -9470,9 +10278,8 @@ def validate_fetch_hints(table: dict, *, source: str) -> None:
             if refusal is not None:
                 raise ValueError(refusal)
         if crop_keys and not fetch_accepts_area(name):
-            raise ValueError(f"{', '.join(crop_keys)} names a crop `woof fetch --source {name}` refuses. "
-                "This source publishes whole objects without a subsetting service; "
-                "`woof prep` maps them onto the namelist geometry.")
+            raise CropNotOffered(crop_not_offered_refusal(
+                name, crop_keys, command_line=source == COMMAND_LINE_HINTS, where=prefix))
         if area is not None and (point is not None or radius is not None):
             raise ValueError("--area and --point/--radius-km are mutually exclusive")
         if (point is None) != (radius is None):
@@ -9538,8 +10345,44 @@ def validate_fetch_hints(table: dict, *, source: str) -> None:
                 raise ValueError("HRRR is hourly; --cadence must be 1 or omitted")
             # A latest/unspecified request may select a long synoptic cycle.
             hrrr_forecast_hours(1 if hours is None else hours, cycle or datetime(2000, 1, 1), start)
+    except CropNotOffered:
+        raise
     except (ValueError, TypeError, OverflowError) as error:
         raise ValueError(f"{prefix}: {error}") from error
+
+
+class CropNotOffered(ValueError):
+    """A crop asked of a source that is published only as whole files."""
+
+
+#: How each crop key is spelled on the command line.
+_CROP_FLAGS = {"area": "--area", "point": "--point", "radius_km": "--radius-km"}
+
+
+def crop_not_offered_refusal(name: str, crop_keys, *, command_line: bool,
+                             where: str) -> str:
+    """The refusal for a crop (``--area``, ``--point``) on a whole-file source.
+
+    Breakage it prevents: the source has no subsetting service, so a crop
+    could only be applied after the whole grid had been downloaded, which
+    is what `woof prep` does anyway; accepting it would promise a smaller
+    download that never happens.  The sentence used to be assembled from
+    the table key and the door's prefix ("the fetch command line: area
+    names a crop `woof fetch --source nam218` refuses."), which read as
+    garbled; it now names the flag the user typed and the way on.
+    """
+
+    if command_line:
+        flags = " and ".join(_CROP_FLAGS.get(key, key) for key in crop_keys)
+        return (f"woof fetch --source {name} takes no {flags}: {name} is "
+                "published as whole files with no subsetting service, so the "
+                "whole grid is downloaded and `woof prep` cuts it to the "
+                f"domain. Run the same command without {flags}.")
+    keys = " and ".join(crop_keys)
+    return (f"{keys} in {where} does not apply to source = {name!r}: it is "
+            "published as whole files with no subsetting service, so the whole "
+            "grid is downloaded and `woof prep` cuts it to the domain. Remove "
+            f"{keys} from [fetch].")
 
 
 def source_argument(value: str) -> str:
@@ -9586,6 +10429,12 @@ def register_cli(subparsers) -> None:
              "or from Copernicus CDS with configured credentials")
     parser.add_argument("--source-parameters", default=None, metavar="KEY=VALUE,...",
         help="source table object selectors, such as STORM=14l,DOMAIN=storm")
+    parser.add_argument("--prefetch", default=None, type=Path, metavar="CONFIG",
+        help="download, side by side, every large first-use file CONFIG's "
+             "preparation reads (geography, lookup tables, and each domain's "
+             "high-resolution terrain tiles, land cover and soil), then print "
+             "what was fetched and how fast; run it on a new machine before "
+             "the card is needed.  Takes no other option; forcing is not part of it")
     parser.add_argument("--reuse-fetch", default=None, metavar="DIR",
         help="reuse a verified completed generated fetch covering this request before loading its model")
     parser.add_argument("--model", default=None, metavar="MODEL",
@@ -9597,6 +10446,65 @@ def register_cli(subparsers) -> None:
     parser.add_argument("--earth2-batch-root", help="shared generated-member batch folder")
     parser.add_argument("--earth2-batch-size", type=int, help="members per admitted GPU sub-batch")
     parser.add_argument("--earth2-weights-package", help="local pinned Earth2Studio weight package")
+    parser.add_argument("--earth2-ic-source", default=None, metavar="NAME",
+        help="Earth-2 sources: the analysis the model starts from (a runtime row of "
+             "woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs, or an Earth-2 analysis "
+             "earth2-healda-v2 / earth2-aida, which woof runs at --cycle, any minute, and at each "
+             "input-history time the row reads); default the model row's own (IFS for the AIFS rows, else ERA5)")
+    parser.add_argument("--earth2-ic-analysis", action="append", default=None, metavar="DIR",
+        help="Earth-2 forecast rows: start from a finished Earth-2 analysis folder (a fetch of "
+             "earth2-healda-v2 or earth2-aida) instead of running it; its model and cycle are checked. "
+             "Repeat for each input-history time (T-6 h ...); times without a folder are run")
+    parser.add_argument("--earth2-obs", default=None, choices=("nnja", "wis2", "nnja+wis2", "wis2-only"),
+        help="Earth-2 analysis rows (earth2-healda-v2, earth2-aida): the observations assimilated. nnja "
+             "(default): the model's NNJA archive; wis2: the streams the WIS2 Global Cache archive covers "
+             "(bkr/obs/wis2.icechunk, woof.obs.wis2's QC: conventional, GPS-RO, AMVs, AMSU-A, and for "
+             "HealDA v2 IASI and CrIS) from WIS2, the rest from NNJA; nnja+wis2: NNJA plus each WIS2 report "
+             "it lacks; wis2-only: WIS2 alone")
+    parser.add_argument("--earth2-amv", default=None, metavar="SOURCES",
+        help="Earth-2 analysis rows with a WIS2 --earth2-obs mode (opt-in): add the AMVs WIS2 lacks to satwnd "
+             "from NOAA's open archives, a comma list of goes (GOES-R ABI derived motion winds, from bkr/geo's "
+             "point stores; goes-nodd reads NOAA's files instead) and himawari "
+             "(AHI NESDIS winds); WIS2 keeps a satellite's product-hour it already holds")
+    parser.add_argument("--da-background", default=None, metavar="NAME",
+        help="earth2-aida: the forecast its background comes from. ifs-ens (default, AIDA's training "
+             "background): the IFS ENS perturbed member 1 from the latest 00/06/12/18 UTC init whose leads land "
+             "on or bracket the background time, interpolated per variable between two leads when none lands "
+             "on it; gfs: NOAA GFS under the same names; woof:<folder>: member 0 of a woof Earth-2 forecast "
+             "on AIDA's 0.25 degree grid. gfs and woof: are OUT OF AIDA'S TRAINING DISTRIBUTION; a background "
+             "missing a field is refused")
+    parser.add_argument("--da-background-init", default=None, metavar="YYYY-MM-DDTHH",
+        help="earth2-aida: the background forecast's init (default: the latest at or before the "
+             "background time)")
+    parser.add_argument("--da-background-leads", default=None, metavar="LOW,HIGH",
+        help="earth2-aida: two published leads (hours) of the background forecast to interpolate between "
+             "(default: one landing on the background time, else the two bracketing it); a diagnostic, "
+             "e.g. 3,9 interpolates across the exact lead 6")
+    parser.add_argument("--da-obs-half-width", type=float, default=None, metavar="HOURS",
+        help="earth2-aida: narrow each update's observation window to +-HOURS around it (the model "
+             "reads at most its training +-1.5 h); HealDA v2's frame windows are fixed at +-3 h")
+    parser.add_argument("--da-obs-thin", type=float, default=None, metavar="FRACTION",
+        help="Earth-2 analysis ensembles (earth2-aida, earth2-healda-v2, with --member 0,1,...): each member "
+             "past 0 keeps FRACTION of the reports of every stratum (observation type and platform, 10 degree "
+             "box), a different random subset per member; member 0 is the unperturbed control")
+    parser.add_argument("--da-obs-deny", default=None, metavar="TYPES",
+        help="Earth-2 analysis rows (earth2-aida, earth2-healda-v2): leave these observation types out of every "
+             "member, a comma list of streams or AIDA slots (adpsfc, satwnd, gpsro, 1bamua ...), PrepBUFR "
+             "classes (ADPUPA, AIRCFT ...), report types (120) or satellites; also for one analysis")
+    parser.add_argument("--da-obs-perturb", type=float, default=None, metavar="SCALE",
+        help="Earth-2 analysis ensembles: add Gaussian noise of SCALE x the observation error (WRFDA OBSPROC "
+             "obserr.txt, by platform, variable and pressure) to each conventional temperature, dew point, wind "
+             "and pressure report of every member past 0")
+    parser.add_argument("--da-background-members", action="store_true",
+        help="earth2-aida ensembles: member k takes IFS ENS perturbed member k + 1 as its background (member 0 "
+             "keeps AIDA's member 1); refused for HealDA v2, which has no background")
+    parser.add_argument("--da-inflate", type=float, default=None, metavar="ALPHA",
+        help="Earth-2 analysis ensembles (opt-in): scale each member past 0 about the control, x0 + ALPHA (x - x0) "
+             "(multiplicative inflation of the analysis spread; member 0 is unchanged and runs, unwritten, when "
+             "not requested); off by default")
+    parser.add_argument("--seed", type=int, default=None, metavar="N",
+        help="Earth-2 analysis ensembles: the base seed of SeedSequence(N).spawn(members) (default: derived "
+             "from the row and the cycle; recorded in earth2-run.json)")
     parser.add_argument("--prepare-only", action="store_true",
         help="Earth-2 sources: run only the CPU stage (weights, CPU model construction, initial "
              "conditions, donor) with no GPU, so it can run outside a card lease; the same "
@@ -9608,7 +10516,7 @@ def register_cli(subparsers) -> None:
     parser.add_argument("--era5-product", choices=("reanalysis", "ensemble_members"), default=None,
         help="ERA5 product: reanalysis (default), or ten-member EDA with explicit --member 0..9 --retrieve, on a cadence that is a whole multiple of its three-hourly clock")
     parser.add_argument(
-        "--source", required=True, type=source_argument, metavar="MODEL",
+        "--source", default=None, type=source_argument, metavar="MODEL",
         help="public data source: "
              + ", ".join(fetch_routes.all_fetchable_sources())
              + ".  Registry aliases work too (gdps, ifs, hrrr-wrfprs).  A "
@@ -9638,6 +10546,13 @@ def register_cli(subparsers) -> None:
              "(QNWFA/QNIFA), so a subset fetch selects them too; implied by "
              "the native forecast chain when an mp=28 domain asks for the "
              "analyzed aerosol")
+    parser.add_argument(
+        "--native-extras", default=None, metavar="NAMES|none",
+        help="comma-separated HRRR records beyond the mass, wind and temperature "
+             "inventory; default OMEGA,QNC,QNI,QNR, HRRR's own vertical velocity "
+             "and cloud, ice and rain numbers, which an HRRR start carries. They "
+             "add 8 to 16 percent to the download; none leaves them out, and a "
+             "start from it has no vertical motion and no numbers")
     parser.add_argument(
         "--wif", action="store_true",
         help="stage the SHA-256-verified monthly aerosol climatology in its "
@@ -9812,6 +10727,10 @@ def register_cli(subparsers) -> None:
              "and always works; 'auto' (default) uses the backbone when "
              "it is built")
     parser.add_argument("--record-profile", help="for a table route, fetch the records a packaged mapping binds by the NCEP index")
+    parser.add_argument("--companion-cache", type=Path, default=None, metavar="DIR",
+                        help="for a route whose members share a companion (rrfs-ens): keep each companion object "
+                             "once under DIR/<cycle folder>/ and hard-link it into --out; the members of one "
+                             "cycle fetched with the same DIR move the companion once")
     parser.add_argument(
         "--mode", default=None, choices=FETCH_MODES,
         help="the byte transport.  hrrr: "
@@ -9869,12 +10788,13 @@ def register_cli(subparsers) -> None:
              "fallback when the cycle publishes no record for it; a listed "
              "field the cycle does not publish is refused by name")
     parser.add_argument(
-        "--accept-inventory-change", action="store_true",
-        help="proceed when the live provider inventory yields a "
-             "different record count than this WOOF-ArWen was certified "
-             "against.  Without it such a mismatch is a refusal naming "
-             "both counts; with it the live count becomes the bar and "
-             "the fetch manifest records the acceptance")
+        "--accept-inventory-change", action="store_true", default=True,
+        help="the default since 3.0.11, kept for old command lines: when the "
+             "live provider inventory yields a different record count than "
+             "this WOOF-ArWen was certified against, one line names both counts, "
+             "the live count becomes the bar and the fetch manifest records "
+             "the change; the bridge downstream still selects every field by "
+             "exact identity")
     front = parser.add_argument_group(
         "GFS front-door manifest authoring",
         "gfs only: write the gpuwm-gfs-direct-input-manifest-v1 document "

@@ -94,12 +94,28 @@ EXPECTED_POLICY = {
     "icon-global-ml": "node_point_samples",
     "rap": "node_point_samples",
     "rap-native": "node_point_samples",
+    # 3.0.16: RAP's wrfprs and wrfnat on its own rotated grid carry the same
+    # nine RUC nodes as awip32 and awp130bgrb (0, 1, 4, 10, 30, 60, 100, 160, 300 cm).
+    "rap13": "node_point_samples",
+    "rap-native-na": "node_point_samples",
     "rrfs": "node_point_samples",
     # Soil carried in band from the same-hour ERA5: the ERA5 layer column.
     "ukv": "layer_midpoint_samples",
     # S9 (development branch): the RRFS ensemble member's soil comes from its
     # declared deterministic RRFS companion, the same RUC nodes as rrfs.
     "rrfs-ens": "node_point_samples",
+    "rrfs-ens-ak": "node_point_samples",  # the CONUS member contract on its own domain (companion soil)
+    "rrfs-ens-hi": "node_point_samples",
+    "rrfs-ens-pr": "node_point_samples",
+    # 3.0.11 historical and regional driving sources: the retired NAM's 12 km
+    # forecasts, its AWIPS 218 analyses and NARR carry NCEP Noah's four
+    # layers (the layer arm); HRRR Alaska and the public RRFS v1
+    # retrospectives carry RUC's nine nodes, as hrrr-native and rrfs do.
+    "nam": "layer_midpoint_samples",
+    "nam218": "layer_midpoint_samples",
+    "narr": "layer_midpoint_samples",
+    "hrrr-ak": "node_point_samples",
+    "rrfs-public": "node_point_samples",
 }
 
 # Parameterized models reuse the certified land-surface profile. Each new

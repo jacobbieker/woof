@@ -22,10 +22,30 @@ from woof.verify.cases.wk82 import wk82_sounding, wk82_theta
 from woof.verify.npref import np_sint
 
 
+class _FakeDevice:
+    """The card a device-shaped witness lives on, as ``cupy.cuda.Device``."""
+    def __init__(self, device_id):
+        self.id = device_id
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 class _DeviceSintPayload:
-    """Device-shaped CPU witness, distinct from a NumPy preparation array."""
-    def __init__(self, value):
+    """Device-shaped CPU witness, distinct from a NumPy preparation array.
+
+    It names its card (``.device.id``) as a CuPy array does: the
+    reconstruction asks whether a device source already lives on the
+    current card (026b629a72) before it stages any donor.  Without it the
+    witness answered with NumPy's Array-API ``.device`` (the string
+    ``"cpu"``).
+    """
+    def __init__(self, value, device_id=0):
         self.value = np.ascontiguousarray(value)
+        self.device = _FakeDevice(device_id)
 
     def __getattr__(self, name):
         return getattr(self.value, name)
@@ -76,9 +96,13 @@ def test_full_device_reconstruction_stages_only_exact_host_donors(
 
 @pytest.mark.parametrize('backend', ['numpy-preparation', 'resident-device'])
 def test_original_reconstruction_backend_keeps_original_registration(monkeypatch, backend):
+    import sys
     source = np.zeros((2, 12, 12), np.float32)
     if backend == 'resident-device':
-        source = _DeviceSintPayload(source)
+        # Resident on the card the reconstruction runs on: card 0 of 0.
+        source = _DeviceSintPayload(source, device_id=0)
+        monkeypatch.setitem(sys.modules, 'cupy', SimpleNamespace(
+            cuda=SimpleNamespace(runtime=SimpleNamespace(getDevice=lambda: 0))))
     registration, result = object(), object()
     seen = []
     monkeypatch.setattr(ni, 'sint', lambda value, reg, **kwargs:
@@ -1514,13 +1538,17 @@ def test_a_child_result_that_drops_a_receipt_is_refused_by_name():
         ni._refuse_dropped_child_receipts(original, lost)
 
 
+
 def test_a_child_base_keeps_a_model_top_fp32_cannot_represent(monkeypatch):
     """A child's re-derived base records the run's own p_top.
 
     The state holds p_top in FP32, where 1312.2 Pa is 1312.199951171875;
     the child's base used to take that copy, so its cache recorded a top
-    the tree forecast refused as differing from the experiment.
+    the tree forecast refused ("prepared p_top differs from the
+    experiment").  Brought from jacobbieker/woof#106 (Apache-2.0).
     """
+    from types import SimpleNamespace
+    import woof.ingest.nest_init as ni
     run_top = 1312.2
     assert float(np.float32(run_top)) != run_top
     seen = {}

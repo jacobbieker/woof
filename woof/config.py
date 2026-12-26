@@ -172,6 +172,21 @@ class RunConfig:
                 names = (*names, "sfire_smoke")
             object.__setattr__(self, "chem_sets", ",".join(names))
             object.__setattr__(self, "fire_smoke", True)
+        # A set with a role default (anthro_pm: the EDGAR inventory) and no
+        # source of that role in chem_sources takes the default, resolved
+        # here so identities, receipts and the door all read one list.
+        if self.chem_sets and isinstance(self.chem_sources, str):
+            from woof.chem_table import ChemTableError, chem_names, default_sources
+            # Resolved at construction: a replace() that changes chem_sets
+            # restates chem_sources too (as woof.hex.chem_wrf does).
+            try:
+                sets = chem_names(self.chem_sets)
+                stated = chem_names(self.chem_sources, "chem_sources")
+                resolved = default_sources(sets, stated)
+            except ChemTableError:
+                resolved = None     # validate_chem_config names the bad list
+            if resolved is not None and resolved != stated:
+                object.__setattr__(self, "chem_sources", ",".join(resolved))
 
     nx: int
     ny: int
@@ -363,11 +378,13 @@ class RunConfig:
     # continental, 3 average continental, 4 urban (Whitby 1978).
     ntu_ccnty: int = _config_field(default=2, kw_only=True)
     # WRF source generations of NTU (56) and UDM (27), woof.mp_generations.
-    # ``wrf_480`` (default) runs WRF 4.8.0's statement fixes; ``wrf_471``
-    # reproduces the 4.7.1 transcription.  Keyword-only, so no positional
-    # index moves; a header without the key ran wrf_471.
-    ntu_version: str = _config_field(default="wrf_480", kw_only=True)
-    udm_version: str = _config_field(default="wrf_480", kw_only=True)
+    # ``wrf_480`` runs WRF 4.8.0's statement fixes; ``wrf_481`` (the
+    # default) adds WRF 4.8.1's UDM rain fall and NTU's LOG_GAMMA intrinsic
+    # and DBZM reflectivity; ``wrf_471`` reproduces the 4.7.1
+    # transcription.  Keyword-only, so no positional index moves; a header
+    # without the key ran wrf_471.
+    ntu_version: str = _config_field(default="wrf_481", kw_only=True)
+    udm_version: str = _config_field(default="wrf_481", kw_only=True)
     # WRF-native split radiation selection.  ``-1/-1`` preserves the
     # historical woof ``ra_physics`` aggregate exactly; new configurations
     # set BOTH values explicitly and leave ra_physics=0, or restate the
@@ -1288,7 +1305,8 @@ class RunConfig:
     #: How SFCDIAGS_RUCLSM writes T2, TH2 and Q2 (woof.core.ruc_tier.
     #: RUC_2M_DIAGNOSTIC_FORMS).  ``flux`` (public WRF, the default) or
     #: ``log_profile`` (the operational RAP/HRRR branch's logarithmic
-    #: profile where the air is warmer or moister than the surface).
+    #: profile where the air is warmer or moister than the surface; HRRR's
+    #: own 2 m temperature is this form, woof.core.ruc_tier).
     #: Appended last.
     ruc_2m_diagnostic: str = "flux"
     #: Which WRF lineage's RUC snow scheme runs (woof.core.ruc_tier.
@@ -1447,13 +1465,94 @@ class RunConfig:
     tempo_surface_emission_before: bool = False
     #: TEMPO generation (named microphysics TEMPO only).  ``v3.2.5`` is the
     #: latest NCAR/TEMPO release (c62699f) and the default; ``v3.0.3`` is
-    #: the RRFS v2 pin (9adf9ef) the bitwise claims are proven against.  A
+    #: the RRFS v2 pin (9adf9ef) the bitwise claims are proven against;
+    #: ``v3.0.5`` (opt-in) is the TEMPO WRF v4.8.1 carries (881614f).  A
     #: checkpoint header without the key ran v3.0.3 (ECHO_ABSENT_RUN_VALUES).
     #: Keyword-only, so the positional constructor is unchanged.
     tempo_version: str = _config_field(default="v3.2.5", kw_only=True)
     #: v3.2.x hail-hyperaware (graupel/hail split), on as upstream and the
     #: RRFS fork have it; read by tempo_version = "v3.2.5" only.
     tempo_hailhyperaware: bool = _config_field(default=True, kw_only=True)
+    #: TEMPO's depletion limiters (woof.core.tempo_runtime.RAIN_SNOW_LIMITERS):
+    #: ``"closed"`` scales every part of a collection a limiter cuts, so a call
+    #: moves water between species without creating any; ``"upstream"`` is
+    #: TEMPO as written (it creates water where a limiter cuts the rain part of
+    #: the below-freezing rain-snow collection); ``"closed-reclosure"``
+    #: (experimental, opt-in) adds a pass that scales a species' losses with
+    #: their partners when a shrunk paired source leaves them above what it
+    #: holds (synthetic hail-aware columns); ``"auto"``, the default, is
+    #: upstream in strict numerics (the exact-match proof mode) and closed
+    #: otherwise.  Both generations.  Keyword-only; echoed only when named.
+    tempo_rain_snow_limiter: str = _config_field(default="auto", kw_only=True)
+    #: Experimental, opt-in, fast numerics only: the arithmetic of the CCPP
+    #: SA-TKE-EDMF column (bl_pbl_physics = 901) and of the GFS SAS column
+    #: (cu_physics = 94).  ``"double"``, the default, is the binary64 column
+    #: (the only one strict numerics runs); ``"single"`` runs the same source
+    #: in binary32 with CUDA's fast exp/log/pow (woof.core.satmedmf_fast,
+    #: woof.core.sas SAS_FAST_F32).  "single" changes the forecast's values;
+    #: it has no comparison against observations.  Keyword-only; echoed only
+    #: when named.
+    satmedmf_precision: str = _config_field(default="double", kw_only=True)
+    #: Experimental, opt-in: which build of the CCPP SA-TKE-EDMF column
+    #: (bl_pbl_physics = 901) runs.  ``"hr4"``, the default, is the pinned
+    #: GFSv17.HR4 transcription with the options every release before this
+    #: one passed (dspheat off, xkzm_h 0.01, xkzm_s 0.2, bl_dnfr 0.13,
+    #: sfc_rlm 1).  ``"gfs_v17"`` is the column as GFS v17 runs it: ccpp-physics
+    #: production/GFS.v17 (afc1d796; its mass-flux area-fraction rescale in
+    #: mfpbltq/mfscuq), read as GFS compiles it (-fdefault-real-8), with GFS
+    #: v17's options (dspheat on, dspfac 1, xkzm_m/h/s 1, bl_upfr 0.13,
+    #: bl_dnfr 0.1, rlmx/elmx 300, sfc_rlm 0, tc_pbl 0).  Keyword-only;
+    #: echoed only when named.
+    satmedmf_options: str = _config_field(default="hr4", kw_only=True)
+    gfs_sas_precision: str = _config_field(default="double", kw_only=True)
+    #: Experimental, opt-in, column route only: GFS v17 photochemistry (woof.core.gfs_photochem,
+    #: ccpp-physics module_ozphys / module_h2ophys).  ``oz_phys_2015`` carries the prognostic ozone
+    #: scalar ``o3mr`` (kg/kg) with the NRL 2015 ozone photochemistry and its monthly forcing;
+    #: ``h2o_phys`` adds NRL stratospheric water-vapour photochemistry.  GFS's own namelist words.
+    #: ``gfs_photochem_precision``: "double" (default, binary64 arithmetic) or "single" (binary32,
+    #: fast numerics only).  All off by default; echoed only when named.
+    oz_phys_2015: bool = _config_field(default=False, kw_only=True)
+    h2o_phys: bool = _config_field(default=False, kw_only=True)
+    gfs_photochem_precision: str = _config_field(default="double", kw_only=True)
+    #: Experimental, opt-in, fast numerics only: TEMPO's arithmetic (mp_physics
+    #: = 900, both generations).  ``"auto"``, the default, is the column each
+    #: generation runs today (v3.2.5 binary32 and v3.0.3 binary64 in fast
+    #: numerics, both binary64 in strict); ``"mixed"`` runs the work area,
+    #: tables and process rates in binary32 and the saturation, condensation,
+    #: snow-moment, gamma, nucleation, autoconversion, reflectivity and
+    #: freezing-rain arithmetic and the surface precipitation totals in binary64
+    #: (woof.core.tempo_mixed).  "mixed" changes the forecast's values; it has no
+    #: comparison against observations.  Keyword-only; echoed only when named.
+    tempo_precision: str = _config_field(default="auto", kw_only=True)
+    #: TEMPO's inner time step in seconds (mp_physics = 900; woof.core.tempo_substep).  A model
+    #: step longer than it calls TEMPO ceil(dt / inner) times at dt / n inside the step, as the GFS
+    #: physics driver's dt_inner and MPAS-A's n_microp do.  Experimental and opt-in: 0, the
+    #: default, is off, one TEMPO call per model step whatever the step, as before (300 s with
+    #: tempo_sedi_semi = 1); a step at or under a given inner step is that same one call.
+    #: Keyword-only; echoed only when above 0.
+    tempo_inner_seconds: float = _config_field(default=0.0, kw_only=True)
+    #: TEMPO's semi-Lagrangian sedimentation (mp_physics = 900; woof.core.tempo_substep; Juang and Hong
+    #: 2010, the GFS sedi_semi, for rain, graupel, hail, snow and ice), experimental and opt-in: 1 turns it
+    #: on, one call per 300 s inner step; -1, the default, and 0 keep the explicit sedimentation and the
+    #: one call per model step (byte-identical to before).  Keyword-only; echoed only when not -1.
+    tempo_sedi_semi: int = _config_field(default=-1, kw_only=True)
+    #: The semi-Lagrangian sub-step's fall-speed Courant limit (the GFS decfl, TEMPO's semi_sedi_factor);
+    #: 0, the default, is TEMPO's 10.  Keyword-only; echoed only when above 0.
+    tempo_decfl: int = _config_field(default=0, kw_only=True)
+    #: One coherent TEMPO configuration a suite names (mp_physics = 900; woof.core.tempo_profile): "" (the
+    #: default) leaves every TEMPO word as set; "gfs_v17" is TEMPO as the GFS v17 physics driver runs it
+    #: (ccpp-physics mp_tempo: not aerosol- or hail-aware, so the scalars are qv qc qr qi qs qg ni nr; TEMPO's
+    #: own semi-Lagrangian sedimentation; the GFS physical constants; the driver's inner-step rule with
+    #: tempo_inner_seconds as dt_inner, 0 = the model step; sr = TEMPO's frozen fraction).  Experimental,
+    #: opt-in.  Keyword-only; echoed only when set.
+    tempo_profile: str = _config_field(default="", kw_only=True)
+    #: The phase-one physics order (woof.core.gfs_physics_order).  "wrf", the default, is
+    #: WRF's process split: every scheme reads the state of the start of the step.  "gfs_v17"
+    #: is GFS v17's time split: radiation, surface, boundary layer and drag read the step start
+    #: and their summed rates advance the state deep convection reads; deep convection's rates
+    #: advance it again for shallow convection.  Experimental, opt-in (hex suite gfs_v17).
+    #: Keyword-only; echoed only when not "wrf".
+    physics_order: str = _config_field(default="wrf", kw_only=True)
     #: Optional directory of generation-specific Thompson table records.
     #: The WRF-folder door supplies its own directory for a known generation.
     #: Appended at None after the TEMPO arms, ahead of the chem block, so
@@ -1605,6 +1704,26 @@ class RunConfig:
     # boulac_generation = "wrf_471"; at "wrf_481" both modes compile it.
     pbl_boulac_down_sign: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # MY2 (3.0.16): MYNN's vertical transport keeps the column's water.  Read
+    # on bl_pbl_physics = 5.  bl_mynn_version "gsd_41" (the HRRR recipes' GSD
+    # MYNN v4.1) diffuses and lifts per unit volume with no air density, which
+    # loses the moisture it carries up: 16% of the surface evaporation on
+    # afternoon plains columns; on, its fluxes are density weighted, as WRF
+    # 4.x's are.  "wrf_471" and "wrf_480" return cloud water and vapour to
+    # mixing ratio with two factors that do not close; on, with the dry-air
+    # factor WRF 4.6.1 uses.  "wrf_461" closes and never reads it.  Off is
+    # each source's arithmetic.
+    mynn_column_mass: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # MY3 (3.0.18): MYNN's moisture repair heats its layer once.  Read on
+    # bl_pbl_physics = 5 with bl_mynn_version "wrf_461" or "gsd_41".  WRF
+    # 4.6.1 adds the latent heat of a fill to thl and then builds theta from
+    # that thl and the filled cloud water and ice, which carry it again; on,
+    # theta is built before the repair and the repair adds its heat once, as
+    # NCAR/MYNN-EDMF e4476911 (v6.1.0) does (kernels/mynn_pbl.cu,
+    # MYNN_FILL_HEAT_ONCE).  Off is WRF's arithmetic.
+    mynn_fill_heat_once: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
     # WRF's Pollard and three-dimensional PWP oceans. New PWP controls
     # are keyword-only so the existing positional constructor is stable.
     sf_ocean_physics: int = 0
@@ -1706,7 +1825,7 @@ class RunConfig:
     #: washout (wetdep_ls), 1 aqueous scavenging (refused: needs a mechanism).
     wetscav_onoff: int = 0
     #: WRF ``&chem chem_conv_tr`` (registry.chem:3816, default 1): subgrid
-    #: convective transport of chem.  Read only with a cumulus scheme on.
+    #: convective transport of chem.  1 with no cumulus scheme is refused, as WRF 4.8.1 stops it.
     chem_conv_tr: int = 1
     #: WRF ``&chem vertmix_onoff`` (registry.chem:3832, default 1).
     vertmix_onoff: int = 1
@@ -1768,6 +1887,40 @@ class RunConfig:
     #: SORGAM nucleates it into an Aitken burst.  1e-6 is WRF's own cloud
     #: test in cal_cldfra (phys/module_radiation_driver.F:3714).
     so2so4_qc_threshold: float = _config_field(default=0.0, kw_only=True)
+    #: Not a WRF key: the sector temporal profiles that scale an annual
+    #: anthropogenic inventory (edgar-v81) by month, day of week and hour of
+    #: the local day (woof/chem_temporal_profiles.py; the annual total is
+    #: kept).  "edgar" (default): local time is UTC + round(lon/15) h;
+    #: "edgar_solar": UTC + lon/15 h (mean solar time); "none": the annual
+    #: mean, constant in time, as every run before the key.
+    inventory_temporal_profiles: str = _config_field(default="edgar", kw_only=True)
+    #: Not a WRF key: how fire_emission_mode trailing_24h_dcycle spreads a
+    #: fire's daily emission (and the plume's FRP) over the hours of the day.
+    #: "solar" (default): the fixed local-solar curve
+    #: (woof.core.chem_fire.diurnal_factor); "geo_frp": each fire's hourly
+    #: shape from geostationary fire radiative power over the same 24 h
+    #: (woof/chem_geo_frp.py), the daily total kept, the solar curve where
+    #: no geostationary profile qualifies; "geo_frp_seen": the same, with the
+    #: hours cloud or another blockage hid filled from the solar curve
+    #: instead of read as zero fire.
+    fire_diurnal_profile: str = _config_field(default="solar", kw_only=True)
+    #: WRF ``&chem bio_emiss_opt``: 1 adds WRF-Chem's simple Guenther
+    #: biogenic emissions (GUNTHER1, chem/module_bioemi_simple.F, process
+    #: emission.biogenic) to the RADM2 rows; 0 (the default, WRF's) adds
+    #: none.  BEIS (2) and MEGAN (3, 4) need input datasets and are refused.
+    bio_emiss_opt: int = _config_field(default=0, kw_only=True)
+    #: WRF ``&chem bioemdt`` (minutes; 0 = every step): how often
+    #: bio_emiss_opt = 1 recomputes its fluxes, ``stepbioe =
+    #: max(nint(bioemdt*60/dt), 1)`` (chem/chemics_init.F:642-647).
+    bioemdt: float = _config_field(default=0.0, kw_only=True)
+    #: WRF ``&chem conv_tr_wetscav`` / ``conv_tr_aqchem`` (registry.chem
+    #: :3832-3833, default 1 each): wet scavenging and aqueous chemistry in
+    #: the updrafts of chem_conv_tr = 1's convective transport
+    #: (chem/module_ctrans_grell.F, process convection.grell).  Read only when
+    #: that transport runs (chem_conv_tr = 1 under a cumulus scheme); AQCHEM
+    #: (conv_tr_aqchem = 1 on a SORGAM set) is refused.
+    conv_tr_wetscav: int = _config_field(default=1, kw_only=True)
+    conv_tr_aqchem: int = _config_field(default=1, kw_only=True)
     # The WRF v4.7.1 fire (SFIRE) namelist, appended keyword-only so the
     # positional API and the order of every field above are unchanged.
     # Names, types and defaults are woof.sfire_config.FireRunFields'
@@ -1955,7 +2108,17 @@ class RunConfig:
     sr_y: int = 0
     fire_static: str = ""
     fire_fuel_namelist: str = ""
+    #: Suppression plan TOML (woof.core.sfire_suppression); empty runs no suppression.
+    fire_suppression: str = ""
+    #: Crown fire (woof.core.sfire_crown; non-WRF, WRF has none): 0 off, 1 Van Wagner (1977), 2 hfgl threshold.
+    fire_crown: int = 0
+    #: Canopy base height (m) for fire_crown = 1 when no CANOPY_BASE_HEIGHT plane is admitted.
+    fire_crown_cbh: float = 0.0
     fire_smoke: bool = False
+    #: Fire-nest sizing check before the first fire step (woof.sfire_nest_sizing): "warn", "refuse" or "off".
+    fire_nest_check: str = "warn"
+    #: Wind bound (m/s) for that check; 0 reads the starting atmosphere's fastest lowest-level wind.
+    fire_nest_check_wind: float = 0.0
     # Ocean door TOML; empty preserves uncoupled configurations.
     ocean_config: str = ""
     waves: str = "off"
@@ -1966,7 +2129,13 @@ class RunConfig:
     haildt: float = 60.0
 
     # Prognostic zero-layer ice defaults on in domains containing ocean ice.
-    seaice_prognostic: bool = True
+    # A strict WRF process (GPUWM_WRF_EXACT=1) defaults it off, as the
+    # correct-mode keys and noahmp_snow_tinit do: WRF has no such model, and
+    # with it on the slab's land-ice cells and cold open water (a lake below
+    # freezing) took woof's ice model's skin temperature and fluxes from the
+    # first step (found on the 4D-Var L0 lane against WRF 4.8.1, where it
+    # moved J0 by 5e-4; docs/dev/WRFDA-4DVAR-PLAN.md "4D.6.J0gap").
+    seaice_prognostic: bool = _correct_mode.CORRECT_KEYS_DEFAULT
     seaice_initial_thickness: float = 1.0  # declared prior, not an analysis
     seaice_new_ice_thickness: float = 0.5
     seaice_ocean_heat_flux: float = 2.0  # W m-2, positive ocean to ice
@@ -2355,9 +2524,10 @@ class RunConfig:
     # every earlier run is unchanged.
     kim_tofd: bool = _config_field(default=False, kw_only=True)
     tofd_factor: float = _config_field(default=0.003, kw_only=True)
-    # gwd_opt = 1 generation (woof.core.terrain_drag): "wrf_480" is WRF
-    # v4.8.0's revised KIM drag (it reads ELVMAX, gwd_dx_factor and
-    # gwd_if_nonhyd), "wrf_471" the WRF v4.6.1/v4.7.1 scheme.  Read only
+    # gwd_opt = 1 generation (woof.core.terrain_drag): "wrf_481" is WRF
+    # v4.8.1's KIM drag and "wrf_480" WRF v4.8.0's revised one (both read
+    # ELVMAX, gwd_dx_factor and gwd_if_nonhyd), "wrf_471" the WRF
+    # v4.6.1/v4.7.1 scheme.  Read only
     # under gwd_opt = 1.  Appended last, keyword-only.  The default stays
     # "wrf_471" until the rw-wps ELVMAX producer lands (the upstream
     # port/omax): without ELVMAX the 4.8.0 scheme turns the drag off on every
@@ -2390,13 +2560,15 @@ class RunConfig:
     #: without the key ran ``wrf_461`` (io/restart.py ECHO_ABSENT_RUN_VALUES).
     #: Appended last and keyword-only.
     cu_gf_version: str = _config_field(default="gfl_873b414", kw_only=True)
-    #: Shin-Hong (bl_pbl_physics = 11) generation: ``wrf_480`` is WRF
-    #: 4.8.0's physics_mmm rewrite (kernels/shinhong_480.cu); ``wrf_461``
-    #: reproduces the 4.6.1/4.7.1 module (one file in both releases).
-    #: Appended last and keyword-only (WRF-480 assembly).
-    shinhong_version: str = _config_field(default="wrf_480", kw_only=True)
+    #: Shin-Hong (bl_pbl_physics = 11) generation: ``wrf_481`` (default)
+    #: is WRF 4.8.1's revision (stratocumulus-top search, velocity scales)
+    #: and ``wrf_480`` WRF 4.8.0's physics_mmm rewrite, both on
+    #: kernels/shinhong_480.cu; ``wrf_461`` reproduces the 4.6.1/4.7.1
+    #: module (one file in both releases).  Appended last and keyword-only
+    #: (WRF-480 assembly).
+    shinhong_version: str = _config_field(default="wrf_481", kw_only=True)
     #: WRF 4.8.0's three Shin-Hong namelist logicals (Registry defaults);
-    #: read only under ``shinhong_version = "wrf_480"``.
+    #: read only under ``shinhong_version`` ``wrf_481`` or ``wrf_480``.
     shinhong_nonlocal_flux: bool = _config_field(default=True, kw_only=True)
     shinhong_scu_mixing: bool = _config_field(default=False, kw_only=True)
     shinhong_ke_dissipation: bool = _config_field(default=False, kw_only=True)
@@ -2435,18 +2607,17 @@ class RunConfig:
     # 0 inherits opt_run. Normalized in __post_init__ (see there).
     opt_runsrf: int = _config_field(default=0, kw_only=True)
     opt_runsub: int = _config_field(default=0, kw_only=True)
-    #: The stretch of edge, in km, over which a lateral-boundary hydrometeor
-    #: mass (qc qr qi qs qg, with its paired number) must be present in BOTH
-    #: forcing frames bracketing an interval for the root's specified ring to
-    #: serve it (woof.ingest.lateral_bc.hold_hydrometeor_ring_envelope): the
-    #: ring serves the smaller of the two frames, then the minimum over half
-    #: this stretch either way along the edge, with zero tendency.  25 km, a
-    #: deep convective cell's diameter, is the scale the hourly HRRR boundary
-    #: band defect was fixed with (29 Oct 12Z, 2.25 km: 40-46 dBZ bands from
-    #: a cell one frame caught; 1.54 g/kg fed with the time hold alone, 0.12
-    #: with both).  0 serves the prepared linear table as it is, which brings
-    #: a cell caught in one frame in from a fixed point for the whole
-    #: interval.  The run record states the value and the fraction of the
+    #: The stretch of edge, in km, whose median caps a lateral-boundary
+    #: hydrometeor mass (qc qr qi qs qg, with its paired number) on the root's
+    #: specified ring (woof.ingest.lateral_bc.hold_hydrometeor_ring_envelope):
+    #: each of the two forcing frames bracketing an interval is served at the
+    #: smaller of its own value and the median, over half this stretch either
+    #: way along the edge, of the two frames' mean; linear in time between
+    #: them.  25 km, a deep convective cell's diameter: a cloud deck or snow
+    #: band that covers most of it comes in as the source has it, and a cell
+    #: that covers less than half is not poured in from a fixed point for the
+    #: whole interval (29 Oct 12Z, 2.25 km: 40-46 dBZ bands).  0 serves the
+    #: prepared linear table as it is.  The run record states the value and the fraction of the
     #: source's condensate the ring served.  Read only by a specified domain
     #: whose boundary carries hydrometeors; appended last, keyword-only, and
     #: absent from the restart identity at its default.
@@ -2890,6 +3061,228 @@ class RunConfig:
     eps_deng_w_factor: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
+    #: WDM7 (mp_physics = 26) source generation (WRF 4.8.1 change P11,
+    #: woof.mp_generations).  ``wrf_481`` (default): rain mass and number
+    #: sedimentation move at most the mass a level holds, and graupel and
+    #: hail stop collecting ice and snow (and hail graupel) at wet growth.
+    #: ``wrf_461``: WRF 4.6.1 through 4.8.0.  Read only under mp_physics =
+    #: 26.  Appended last, keyword-only; absent from the restart identity
+    #: at ``wrf_461`` and where nothing reads it.
+    wdm7_version: str = _config_field(default="wrf_481", kw_only=True)
+
+    # Correction of a WRF 4.8.1 quirk (the urban LES nest-boundary task,
+    # 2026-12-03), appended.  rhs_ph (module_big_step_utilities_em.F, the
+    # h_sca_adv_order <= 6 branch) starts its sixth-order x loop at ids+3 on
+    # a specified or nested domain and adds the fourth-order pickup at
+    # i = ids+2 / ide-3 only under open_xs / open_xe, where y's pickup is
+    # gated on open_ys .or. specified: mass columns 2 and nx-3 of a forced
+    # domain get no horizontal geopotential advection.  In a fast cross-
+    # boundary flow that column seeds a 2-dz u/phi mode at the inflow
+    # boundary (a 52 m/s jet on a 10 m nest blows up at dt 0.1 s).  True
+    # gives those columns y's fourth-order stencil; False is WRF's
+    # arithmetic word for word.  Read where h_sca_adv_order = 5 or 6 runs
+    # on a specified or nested domain.  Correct-mode finding FQ17: on by
+    # default, off in physics.mode = 'exact'.
+    rhs_ph_specified_x_fourth: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+
+    # Correction of a WRF 4.7.1 quirk (user decision 2026-12-04), appended.
+    # AFWA precipitation type (afwa_ptype_opt = 1) takes the cloud top at
+    # module_diag_afwa.F:1888, ``rh .gt. 80 .and. saturation .eqv. .false.``,
+    # which Fortran reads as ``(rh .gt. 80 .and. saturation) .eqv. .false.``
+    # (.and. binds before .eqv.): the cloud top moves down at every level
+    # that is not a saturated continuation, so a dry layer under a saturated
+    # cold top re-takes it.  True keeps the evident intent, rh > 80 and not
+    # already saturated (the first moist level from the top, again only after
+    # a level at or below 70% RH has ended the layer); False is WRF's
+    # arithmetic word for word.  Read only where afwa_ptype_opt = 1.
+    # Correct-mode finding FQ18: on by default, off in physics.mode =
+    # 'exact'.
+    afwa_ptype_cloud_top_intent: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+
+    #: chem_prep generation (WRF 4.8.0 change C1, chem/module_chem_utilities.F).
+    #: ``wrf_480`` (default): chem's ``rho`` is the dry density ``1/alt``, as
+    #: in WRF 4.8.0 and 4.8.1.  ``wrf_471``: WRF 4.6.1 and 4.7.1's moist
+    #: density ``(1/alt)*(1+qv)``.  Read only where chem runs (chem_sets).
+    #: WRF 4.8.1's C4 (t_phy from dry theta under use_theta_m = 1) is
+    #: woof's arithmetic at both values: woof never reproduced the older
+    #: releases' moist-theta t_phy.  Appended last, keyword-only; absent
+    #: from the restart identity at ``wrf_471`` and where nothing reads it.
+    chem_prep_version: str = _config_field(default="wrf_480", kw_only=True)
+
+    # Correction of a WRF quirk (4D-Var J0 gap, 2026-12-10), appended.
+    # RRTMLWRAD (ra_lw_physics = 1) moves a scheme's cold cloud out of QC
+    # when the scheme has no F_QI (WSM3, Eta Ferrier) meaning to radiate it
+    # as ice, then overwrites the ice column with QI3D unconditionally
+    # (module_ra_rrtm.F:1941-1968); the driver's QI3D is the zero dummy
+    # moist slot, so the longwave sees no cold cloud at all.  True keeps it
+    # as the ice the branch meant (as Dudhia's SWRAD does); False is WRF's
+    # arithmetic.  Read only where ra_lw_physics = 1.  Correct-mode finding
+    # FQ19: on by default, off in physics.mode = 'exact'.
+    rrtm_lw_cold_cloud_ice: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+
+    # Correction of a WRF quirk (urban LES dt bias, 2026-12-11), appended.
+    # The sixth-order filter's coefficient is a per-step fraction,
+    # diff_6th_coef = diff_6th_factor*0.015625/(2*dt)
+    # (module_big_step_utilities_em.F), inside a tendency integrated over
+    # dt, so its damping per second goes as 1/dt and the solution does not
+    # converge as dt shrinks (a 10 m urban LES at dt 0.15 s had twice the
+    # near-ground w variance it had at 0.075 s).  True composes the factor
+    # over WRF's step guideline, 6 s per km (dycore.diff6_reference_dt),
+    # holding the rate per second fixed; False is WRF's arithmetic.  Read
+    # where diff_6th_opt = 1 or 2.  Correct-mode finding FQ20: on by
+    # default, off in physics.mode = 'exact'.
+    diff_6th_rate_per_second: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: Blowing-snow sublimation after the Noah-MP step (woof.core.blowing_snow):
+    #: "off" (default, byte-identical) or "dery-yau", the Dery & Yau (2001,
+    #: 2002) column sublimation with the Li & Pomeroy (1997) threshold.  Not
+    #: WRF: written from the papers.  Read only by sf_surface_physics = 4,
+    #: refused in exact mode.  Appended last, keyword-only, absent from the
+    #: restart identity at "off".
+    blowing_snow: str = _config_field(default="off", kw_only=True)
+    #: Experimental, opt-in: the RUC snow energy closure
+    #: (sf_surface_physics = 3; woof.core.ruc_tier._RUC_SNOW_CLOSURE).
+    #: False, the default, is the WRF RUC transcription as before, byte for
+    #: byte: under the snow mosaic and thin-snow blending a snow cell's skin
+    #: can sit above 0 C, as in operational HRRR.  True runs one
+    #: thermodynamic skin under fractional snow optics, a coupled snow and
+    #: soil temperature solve whose skin stays at or below the melting point
+    #: while snow lies, melt energy from the surface balance, canopy
+    #: interception in binary64, a second word of SWE (ruc_swe_lo) and a
+    #: consistent start pack.  It changes the forecast's values and has no
+    #: comparison against observations.  Fused RUC route only (refused with
+    #: spp_lsm).  Appended last, keyword-only; echoed only when true.
+    ruc_snow_closure: bool = _config_field(default=False, kw_only=True)
+    #: Three experimental physics options, each off at 0 and absent from the
+    #: restart identity there; off, every byte of a run is what it was.
+    #: 1 = horizontal terms of MYNN's turbulence budget and stability functions
+    #: that follow the turbulence's anisotropy over stable land; MYNN surface
+    #: layer and PBL with km_opt = 4 (woof.core.pbl3d).
+    pbl3d_opt: int = _config_field(default=0, kw_only=True)
+    #: 1 = the surface shortwave is moved onto the slanted path to the sun, so
+    #: a cloud's shadow falls beside it; ra_sw_physics = 4
+    #: (woof.core.cloud_shadow3d).
+    cloud_shadow_3d: int = _config_field(default=0, kw_only=True)
+    #: 1 = P3's reflectivity counts the liquid on melting and wet-growing ice;
+    #: output only (woof.core.p3_wet_ice).
+    p3_wet_ice_refl: int = _config_field(default=0, kw_only=True)
+    #: Experimental step_start pairs specified vapor with dry mass saved
+    #: at the beginning of the RK step. Standard preserves the fast path's
+    #: live mass and the strict path's existing step-start capture.
+    qv_relaxation_mass: str = _config_field(default="standard", kw_only=True)
+
+    #: Experimental. Skip sixth-order diffusion of rain mass and its
+    #: transported drop number together. Other moist and scalar fields
+    #: retain their configured filters. Off by default.
+    rain_mix6_off: bool = _config_field(default=False, kw_only=True)
+
+    #: Experimental, opt-in.  On a specified root domain, the relaxed rows
+    #: (spec_zone .. relax_zone - 1) relax theta toward the forcing frames
+    #: only where the wind at that level enters the domain through the
+    #: owning side; where it leaves, the model's own air passes out
+    #: unrelaxed.  WRF relaxes theta on every relaxed cell, and where the
+    #: frames drift from the model (an HRRR-forced 3 km run held a strip
+    #: 0.5-0.8 K colder at 2 km on an outflow edge) the held strip sinks,
+    #: spreads and lifts the outgoing flow on the first free row into a line
+    #: of convection.  The specified row, u, v, phi, mu, w and the moist
+    #: fields keep WRF's treatment.  Fast numerics, fused relaxation only:
+    #: refused under strict numerics and in a strict WRF process; a nest
+    #: (fed every step by its parent) is untouched.  False is WRF's zone,
+    #: byte for byte.  No comparison against observations yet.
+    relax_theta_inflow_only: bool = _config_field(default=False, kw_only=True)
+    #: Experimental, opt-in (not WRF): on a source on isobaric levels, a
+    #: level the source places below the ground never enters the quadratic
+    #: stencil of a model level above the ground.  real.exe averages two
+    #: overlapping parabolas there (lagrange_order = 2 above the lowest four
+    #: levels, use_levels_below_ground = .true.), and where the ground lies
+    #: between isobaric levels one of them runs through the source's
+    #: below-ground extrapolation, the 2 m value and the first level above.
+    #: Under a night inversion that parabola sags under both: with IFS open
+    #: data (1000/925/850 hPa near the ground) on high ground the start's and
+    #: every boundary frame's levels 5-10 (~50-400 m) came out 1.0-1.9 K
+    #: colder than real.exe's own straight line and HRRR's analysis.  On, the
+    #: upper parabola is used alone there, as real.exe does wherever the
+    #: lower one does not fit; the lowest four levels, targets below the
+    #: ground and model-level sources are unchanged.  Read by real
+    #: initialization (start and boundary frames) on the CUDA vertical
+    #: operator; refused on the CPU preparation route and under strict
+    #: numerics.  Appended last, keyword-only, absent from every identity at
+    #: its default.
+    vinterp_ground_floor: bool = _config_field(default=False, kw_only=True)
+    # Correction of a WRF quirk, appended.  WRF 4.8.1's WDM7 caps the rain
+    # arriving at a level by what the level above still holds, after that
+    # level was emptied in the same sweep (module_mp_wdm7.F:834-841), so a
+    # level that drains fully hands on nothing and the rain is lost.  True
+    # hands on what the level above gave up; False is WRF's arithmetic.
+    # Read where mp_physics = 26 with wdm7_version "wrf_481".  Correct-mode
+    # finding FQ21: on by default, off in physics.mode = 'exact'.
+    wdm7_rain_fall_conserves_water: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: Hex meshes: the cumulus schemes that read one nominal ``dx`` read each
+    #: cell's own spacing instead, the vector Grell-Freitas and New Tiedtke
+    #: already read (woof.core.cumulus_cell_dx).  Not WRF; refused in exact
+    #: mode, on a lat-lon grid and with a scheme it does not serve.  Appended
+    #: last, keyword-only, absent from the restart identity when false.
+    cumulus_cell_dx: bool = _config_field(default=False, kw_only=True)
+    # A two-way Kessler nest carries no ice, so its feedback wrote its
+    # Thompson parent's ice as zero inside the nest; a WSM5 nest did the same
+    # to any parent's graupel and hail.  True leaves the parent
+    # its own and holds the parent's microphysics on the fed-back columns
+    # (woof/core/nest_held.py), or it would freeze the nest's supercooled
+    # water every step, keep it as ice and be handed the water again.  WRF
+    # has no such pair (it gives every domain the innermost mp_physics).
+    # Set on the nest.  Correct-mode finding FQ22: on by default, off in
+    # physics.mode = 'exact', which writes the zero.
+    nest_keeps_parent_ice: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: Hex meshes: which column physics reads each cell's own spacing instead
+    #: of the mesh's one nominal ``dx`` (woof.core.physics_cell_dx).  Unset:
+    #: the orographic drag, as MPAS does, in correct and exact mode.  False:
+    #: none, the rule before 2026-12-23.  True: every scheme it serves.  A
+    #: lat-lon grid has one dx and takes neither value.  Appended last,
+    #: keyword-only, absent from every identity when unset.
+    physics_cell_dx: bool | None = _config_field(default=None, kw_only=True)
+    # Correction of a WRF quirk, appended.  WRF-Chem's add_biogenics
+    # (GUNTHER1, chem/module_emissions_anthropogenics.F:317-384) adds the
+    # biogenic ket flux in its common block (:325) and again in its
+    # CRIMECH-only block (:351-353), whose guard p_ket >= param_first_scalar
+    # RADM2 also passes, so RADM2's ket gets twice its biogenic emission.
+    # True adds it once; False is WRF's double add.  Read where
+    # bio_emiss_opt = 1.  Correct-mode finding FQ23: on by default, off in
+    # physics.mode = 'exact'.
+    bioemi_ket_added_once: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: WRF ``&afwa afwa_turb_opt``: the AFWA clear-air (Knapp-Ellrod, 7 AGL
+    #: layers) and low-level turbulence diagnostics (woof.core.afwa_diagnostics).
+    #: Output only, off by default; appended last, keyword-only.
+    afwa_turb_opt: int = _config_field(default=0, kw_only=True)
+    # Correction of a WRF quirk, appended.  Noah-MP's dynamic VIC runoff
+    # (opt_run = 8, DYNAMIC_VIC, module_sf_noahmplsm.F:8133-8404 at
+    # Noah-MP 848f54ad) passes the unassigned local YD to RR1 (:8263, :8343)
+    # on both branches where the inflow exceeds the point infiltration
+    # capacity, and RR1's result picks the iteration; the port keeps a quiet
+    # NaN there, gfortran a leftover stack word.  True starts YD at
+    # MIN(I_MAX - I_0, DP), the value the sibling branch sets before the same
+    # call (woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS); False
+    # is the port's exact words.  Read where sf_surface_physics = 4 and
+    # opt_run = 8.  Correct-mode finding FQ28: on by default, off in
+    # physics.mode = 'exact'.
+    noahmp_dvic_defined_start: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  In the same routine's iteration 3,
+    # RR2 (module_sf_noahmplsm.F:8445) raises VIC's infiltration-curve base
+    # 1 - (DP - R1)/(FMAX*DT) to BB+1 past the curve's domain: a negative
+    # base, a NaN from powf, and a NaN surface runoff for the column.  True
+    # floors the base at 0 (every point infiltrates at capacity), the
+    # routine's own other branch (:8447); False is the port's exact words.
+    # Read where sf_surface_physics = 4 and opt_run = 8.  Correct-mode
+    # finding FQ29: on by default, off in physics.mode = 'exact'.
+    noahmp_dvic_capacity_base_floor: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+
 
 def _umbrella_resolved_as_in_toml(init):
     """RunConfig.__init__, wrapped so that a RunConfig built in Python with
@@ -2925,9 +3318,9 @@ _RUN_CONFIG_INIT_FIELDS = frozenset(f.name for f in fields(RunConfig) if f.init)
 RunConfig.__init__ = _umbrella_resolved_as_in_toml(RunConfig.__init__)
 
 
-def _validate_solar_tsi(cfg) -> None:
-    """solar_tsi_opt and its keys (woof.spacewx.solar_irradiance)."""
-    opt, source, mode = cfg.solar_tsi_opt, cfg.solar_tsi_source, cfg.solar_tsi_mode
+def validate_solar_tsi_keys(opt, source, mode) -> bool:
+    """solar_tsi_opt, solar_tsi_source and solar_tsi_mode; True when on.
+    Shared by the WRF route and hex's MPAS suite route."""
     if type(opt) is not int or opt not in (0, 1):
         raise ConfigurationRefused(
             f"solar_tsi_opt={opt!r} must be 0 (WRF's 1370 W m-2 solar constant) "
@@ -2943,11 +3336,18 @@ def _validate_solar_tsi(cfg) -> None:
             raise ConfigurationRefused(
                 "solar_tsi_source/solar_tsi_mode are set but solar_tsi_opt = 0, "
                 "so they would do nothing; set solar_tsi_opt = 1 or drop them")
-        return
+        return False
     if not source.strip():
         raise ConfigurationRefused(
             "solar_tsi_opt = 1 needs solar_tsi_source: a TSI CSV "
             "(YYYY-MM-DD,W m-2) or NOAA CDR netCDF path, or 'nrlssi2'")
+    return True
+
+
+def _validate_solar_tsi(cfg) -> None:
+    """solar_tsi_opt and its keys (woof.spacewx.solar_irradiance)."""
+    if not validate_solar_tsi_keys(cfg.solar_tsi_opt, cfg.solar_tsi_source, cfg.solar_tsi_mode):
+        return
     if not radiation_scheme_ids(cfg)[1]:
         raise ConfigurationRefused(
             "solar_tsi_opt = 1 scales the shortwave, but no shortwave scheme "
@@ -3139,7 +3539,6 @@ def validate_spacewx_epp_keys(opt, source, table) -> bool:
             f"rows lack {', '.join(missing)}")
     return True
 
-
 @dataclass(frozen=True)
 class _DfiBackwardRunConfig(RunConfig):
     """Internal WRF DFI_BCK phase, built from an admitted forecast config.
@@ -3178,19 +3577,25 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "arithmetic for its scheme (every release before 2.9.0, and 2.9.0 for "
     "WSM3, WSM5 and WSM7, which its correct mode did not reach) and this "
     "run reads the correct-mode default, whose water budgets differ. To "
-    "resume this checkpoint, set every correct-mode key its "
-    "scheme reads to false explicitly (wsm6_conservative_surface, "
+    "resume this checkpoint, set to false explicitly each "
+    "correct-mode key it was written without (where keys are listed "
+    "above, that is each one's restart= value) and leave on those it "
+    "was written with (the correct-mode keys are wsm6_conservative_surface, "
     "wdm6_conservative_surface, wsm3_conservative_surface, "
     "wsm5_conservative_surface, wsm7_conservative_surface, "
     "ntiedtke_dry_mass_coupling, hydrometeor_handover_numbers, "
     "noahmp_melt_reset_esat, mynn_fixes_v61, "
-    "mynn_boulac_down_sign, pbl_boulac_down_sign, "
+    "mynn_boulac_down_sign, pbl_boulac_down_sign, mynn_column_mass, "
+    "mynn_fill_heat_once, "
     "gf_deep_rain_evaporation_booking, ysu_surface_heat_exner, "
     "mynn_sfclay_psih_zolzt, noah_smc_floor_booking, "
     "thompson_rain_snow_closure, rrtmg_lw_model_top, "
     "thompson_lamc_updated_rc, noah_land_ice_rain_runoff, "
     "noah_snow_series_conductivity, mynn_sfclay_q2_land_cap, "
-    "kf_capped_downdraft_rain_floor); otherwise "
+    "kf_capped_downdraft_rain_floor, "
+    "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice, "
+    "bioemi_ket_added_once, noahmp_dvic_defined_start, "
+    "noahmp_dvic_capacity_base_floor); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -3230,8 +3635,14 @@ def validate_g3_dimensions(maxiens, maxens, maxens2, maxens3, ensdim, avedx=1):
 def drop_inert_g3_fields(values: dict) -> None:
     """Scheme-only fields cannot change unrelated configuration identities."""
     if values.get("cu_physics", 0) != 5:
+        gf = values.get("cu_physics") == 3
         for name in G3_RUN_DEFAULTS:
-            if name == "convtrans_avglen_m" and values.get("cu_physics") == 3 and values.get("cu_rad_feedback"):
+            if name == "convtrans_avglen_m" and gf and values.get("cu_rad_feedback"):
+                continue
+            # GF's diagnostics without feedback: both settings shape their words.
+            # Under feedback cu_diag moves nothing (one convtrans_prep either way).
+            if (name in ("cu_diag", "convtrans_avglen_m") and gf and values.get("cu_diag")
+                    and not values.get("cu_rad_feedback")):
                 continue
             values.pop(name, None)
 
@@ -3685,6 +4096,28 @@ def scalar_pblmix_mixes(cfg) -> bool:
     return bool(row and row["writes_exch_h"])
 
 
+def validate_relax_theta_inflow_only(cfg) -> None:
+    """``relax_theta_inflow_only``: a boolean, and a fast-numerics option.
+
+    Named breakage: a strict proof (strict numerics, or a strict WRF process)
+    labelled as WRF's relaxation zone while its theta rows ran another rule.
+    """
+    value = getattr(cfg, "relax_theta_inflow_only", False)
+    if not isinstance(value, bool):
+        raise ConfigurationRefused(
+            "Experimental relax_theta_inflow_only must be a boolean, got "
+            f"{value!r}.")
+    if not value:
+        return
+    from woof.numerics import is_strict
+    from woof.wrf_exact import ENABLED as wrf_exact
+    if is_strict() or wrf_exact:
+        raise ConfigurationRefused(
+            "relax_theta_inflow_only = true is a fast-numerics option: strict "
+            "numerics and a strict WRF process relax theta on every relaxed "
+            "cell, as WRF does.  Set it false, or run with fast numerics.")
+
+
 def validate_scalar_pblmix_consumer(cfg) -> None:
     """scalar_pblmix=1 is admitted where its diff4d tendencies are carried.
 
@@ -3749,15 +4182,15 @@ def validate_shallow_cumulus_config(cfg) -> None:
     and refused at run start (tests/test_authority_agreement.py; that walk
     had been ending in an error before it could report them).
     """
-    if type(cfg.shcu_physics) is not int or cfg.shcu_physics not in (0, 1, 2, 3, 4, 5):
-        raise ConfigurationRefused("shcu_physics must be 0 (off), 1 (G3 native no-op), 2 (UW), 3 (GRIMS), 4 (NSCV), or 5 (Deng)")
+    if type(cfg.shcu_physics) is not int or cfg.shcu_physics not in (0, 1, 2, 3, 4, 5, 6):
+        raise ConfigurationRefused("shcu_physics must be 0 (off), 1 (G3 native no-op), 2 (UW), 3 (GRIMS), 4 (NSCV), 5 (Deng), or 6 (GFS v17 SAMF shallow, experimental)")
     from woof.shallow_cumulus import shallow_refusal
     why = shallow_refusal(cfg.shcu_physics, cfg.bl_pbl_physics,
                           cfg.bl_mynn_edmf, cfg.cu_physics,
                           icloud=cfg.icloud, icloud_bl=cfg.icloud_bl)
     if why:
         raise ConfigurationRefused(why)
-    if cfg.shcu_physics in (3, 4, 5) and not cfg.moist:
+    if cfg.shcu_physics in (3, 4, 5, 6) and not cfg.moist:
         raise ConfigurationRefused("shallow convection requires a water-vapour carrier")
     if cfg.shcu_physics == 5 and not cfg.moist_cq:
         raise ConfigurationRefused("Deng requires QC and QR condensate carriers")
@@ -3826,6 +4259,23 @@ def resolve_mynn_version(cfg, version: str) -> str:
     return version
 
 
+_UNMEASURED_NOTED: set = set()
+
+
+def note_unmeasured(key, message: str) -> None:
+    """One stderr line per process for a setting that runs but was not measured.
+
+    The refusal audit of 3 Dec 2026: a check that refused only because a
+    setting had not been replayed against native WRF names no breakage, so the
+    setting runs and says so once.
+    """
+    if key in _UNMEASURED_NOTED:
+        return
+    _UNMEASURED_NOTED.add(key)
+    import sys
+    print(f"woof: {message}", file=sys.stderr, flush=True)
+
+
 def validate_mynn_option_identity(cfg) -> None:
     """MYNN's suboptions must name a branch the selected column implements.
 
@@ -3839,7 +4289,10 @@ def validate_mynn_option_identity(cfg) -> None:
     give the same run and 0 says what the run does, so no branch can be
     substituted there; the namelist door already scoped it this way.
     Refusing it outside MYNN named no breakage and refused 128 reachable
-    plans at run start.
+    plans at run start.  Every other bl_mynn_* control is scoped the same
+    way: a domain whose ``bl_pbl_physics`` is not 5 (an LES nest with the PBL
+    off under a MYNN parent) never reaches MYNN, so a shared value such as
+    ``bl_mynn_edmf = 0`` is held to its value set only.
     """
     for name, admitted in MYNN_PBL_OPTION_IDENTITY.items():
         value = getattr(cfg, name)
@@ -3850,15 +4303,26 @@ def validate_mynn_option_identity(cfg) -> None:
                 raise ConfigurationRefused(
                     f"icloud_bl={value!r} must be the integer 0 or 1")
             continue
+        if name != 'icloud_bl' and cfg.bl_pbl_physics != 5:
+            # Only module_bl_mynn reads the bl_mynn_* controls, and WRF calls
+            # it only when bl_pbl_physics=5; a PBL-off (LES) or other-PBL
+            # domain that inherits a shared setting runs the same either way,
+            # so it takes no part in the identity.  The namelist door already
+            # drops them there.  Value validity is still held.
+            if type(value) is not type(admitted) or value not in MYNN471_OPTION_VALUES[name]:
+                raise ConfigurationRefused(
+                    f"{name}={value!r} must be one of {MYNN471_OPTION_VALUES[name]!r}")
+            continue
         if type(value) is not type(admitted) or (value not in MYNN471_OPTION_VALUES[name] if cfg.bl_mynn_version == "wrf_471" else value != admitted):
             if cfg.bl_mynn_version == "wrf_480" and type(value) is type(admitted) and value in MYNN471_OPTION_VALUES[name]:
-                # Implemented by the 4.8.0 column, but only the default
-                # identity has a native 4.8.0 replay witness so far.
-                raise ConfigurationRefused(
-                    f"{name}={value!r} with bl_mynn_version='wrf_480': the WRF 4.8.0 "
-                    "MYNN column is replay-qualified against native 4.8.0 for the "
-                    "default option identity only; this setting would run "
-                    "unqualified code under the 4.8.0 name. Use wrf_471 for it.")
+                # Implemented by the 4.8.0 column (the option reaches the
+                # transcribed WRF 4.8.0 driver); only the default identity has a
+                # native 4.8.0 replay so far, which is a note, not a refusal.
+                note_unmeasured(("mynn480", name, value),
+                    f"{name}={value!r} with bl_mynn_version='wrf_480' runs the WRF 4.8.0 "
+                    "MYNN column's own branch for it; that branch has not been replayed "
+                    "against native 4.8.0 (only the default option identity has)")
+                continue
             implemented = (
                 f"{name} in {MYNN471_OPTION_VALUES[name]!r}"
                 if cfg.bl_mynn_version == "wrf_471" else f"{name}={admitted!r}")
@@ -4833,14 +5297,15 @@ def validate_rrtmgk_config(cfg, ra_lw_physics, ra_sw_physics) -> None:
             f"{', '.join(merges)} with ra_lw_physics=ra_sw_physics=14: the "
             "RRTMG-K port radiates the resolved cloud only; the driver's "
             "subgrid and convective cloud merges are not ported for it. "
-            "Turn the named merge off (icloud_bl=0, cu_rad_feedback=.false., "
+            "Set the named merge off (icloud_bl=0, cu_rad_feedback=.false., "
             "bmj_rad_feedback=.false., shcu_physics=0, a cu_physics other "
             "than 10) to radiate the resolved cloud.")
     if int(getattr(cfg, "mp_physics", 0) or 0) in (11, 95):
         raise ConfigurationRefused(
             f"mp_physics={cfg.mp_physics} with ra_lw_physics=ra_sw_physics=14: "
             "this scheme supplies radiation clouds through a path "
-            "rad_rrtmg_driver is not ported for.")
+            "rad_rrtmg_driver is not ported for.  Select another "
+            "mp_physics, or another ra_lw_physics/ra_sw_physics pair.")
     if cfg.moist and cfg.mp_physics:
         from woof.wrf_physics_inventory import stock_wrf_physics_inventory
         try:
@@ -4855,12 +5320,14 @@ def validate_rrtmgk_config(cfg, ra_lw_physics, ra_sw_physics) -> None:
                 "ra_sw_physics=14: the RRTMG-K port runs rad_rrtmg_driver's "
                 "snow-carrying cloud optics (iceflag 5), which needs a "
                 "microphysics scheme whose Registry package carries QS (and "
-                "a packaged package contract to read F_QNC from).")
+                "a packaged package contract to read F_QNC from).  Select a "
+                "scheme that carries QS, or another ra_lw_physics/ra_sw_physics "
+                "pair.")
     else:
         raise ConfigurationRefused(
             "ra_lw_physics=ra_sw_physics=14 needs moist microphysics with "
             "snow: rad_rrtmg_driver's ported cloud optics are the iceflag 5 "
-            "arm.")
+            "arm.  Select a moist microphysics scheme that carries snow.")
 
 
 def wrf_unported_reason(key: str, value: int) -> str:
@@ -6047,7 +6514,9 @@ def microphysics_lookup_table_precondition(cfg) -> str | None:
         # while RCON-SPEED-01 refused it at validate_run_config.  Presence
         # and size only (the loader verifies SHA-256); the sentence is the
         # table check's own, so there is one wording of this refusal.
-        from woof.core.rcon import TABLE_BYTES, TABLE_FILENAME, table_root
+        from woof.core.rcon import TABLE_BYTES, TABLE_FILENAME, metal_refusal, table_root
+        if (refusal := metal_refusal()) is not None:
+            return refusal
         stream = table_root() / TABLE_FILENAME
         try:
             installed = stream.is_file() and stream.stat().st_size == TABLE_BYTES
@@ -6080,14 +6549,36 @@ def microphysics_lookup_table_precondition(cfg) -> str | None:
                     + ", ".join(sorted(missing)))
         if HAIL_MP38_TABLE_FILE in missing and not getattr(cfg, "write_thompson_mp38table", False):
             return (f"mp_physics=38 needs {HAIL_MP38_TABLE_FILE} in {root}; "
-                    "stage the verified native table with WOOF_THOMPSON_HAIL_TABLE_ROOT "
+                    "build it with woof fetch-tables --schemes thompson38 (Linux x86_64 with gfortran and dpkg-deb), "
+                    "copy it with the same command and --from FOLDER, "
+                    "name a folder that holds it with WOOF_THOMPSON_HAIL_TABLE_ROOT, "
                     "or set write_thompson_mp38table=true to generate it during preparation")
     return None
+
+
+def soil_ingest_precondition(cfg) -> str | None:
+    """A land scheme whose soil no woof preparation can build.
+
+    Breakage this prevents: Pleim-Xiu passed ``woof check`` and plan review
+    from every forcing source and from met_em files, and was refused in the
+    soil step, after the download and the interpolation. A WRF input file
+    carries the two-layer soil real.exe built, and that door does not ask.
+    """
+    from woof.ingest.ruc_soil import has_soil_ingest
+    scheme = int(getattr(cfg, "sf_surface_physics", 0) or 0)
+    if has_soil_ingest(scheme):
+        return None
+    name = "Pleim-Xiu" if scheme == 7 else "this land scheme"
+    return (f"sf_surface_physics={scheme} ({name}) starts only from a WRF input file. "
+            "woof has no soil ingest for its layers, so no forcing source, met_em file or parent history can start it. "
+            "Run real.exe and use `woof run --wrfinput DIR` or `woof go --wrfinput DIR`, or select "
+            "sf_surface_physics = 2 (Noah), 3 (RUC) or 4 (Noah-MP)")
 
 
 RUN_PREPARATION_PRECONDITIONS = (
     mp28_aerosol_lateral_forcing_precondition,
     microphysics_lookup_table_precondition,
+    soil_ingest_precondition,
 )
 
 
@@ -6429,10 +6920,10 @@ def load_streaming_options(path: str | Path):
 #: identities move underneath runs that were never reconfigured.
 CONFIG_RELATIVE_FILE_KEYS: tuple[str, ...] = (
     "wif_climatology_path", "rrtmg_smoke_manifest",
-    "fire_static", "fire_fuel_namelist",
+    "fire_static", "fire_fuel_namelist", "fire_suppression",
     "ocean_config", "wind_farm_table", "wind_farms", "windturbines_spec",
     "tslist",
-    "stochpert_tbl",
+    "stochpert_tbl", "obstacle_file", "urban_param_file", "snicar_lap_table",
 )
 
 
@@ -6554,6 +7045,13 @@ def load_config(path: str | Path, *, accept_epssm_auto: bool = False,
         from woof.wrf_reference import resolve_wrf_reference
         raw["run"] = dict(raw["run"])
         resolve_wrf_reference(raw["run"], where=f"[run] of config file {path}")
+    # This option belongs to the offline child reader. Do not change
+    # RunConfig or a root's configuration and checkpoint keys.
+    if child_static and isinstance(raw.get("run"), dict) and "lbc_child_transport" in raw["run"]:
+        raw["run"] = dict(raw["run"])
+        mode = raw["run"].pop("lbc_child_transport")
+        if mode not in ("linear", "steering", "auto"):
+            raise ValueError("lbc_child_transport must be linear, steering or auto")
     for table in _RUN_CONFIG_TABLES:
         entries = raw.get(table, {})
         unknown_keys = [key for key in entries if key not in known_keys]
@@ -6599,8 +7097,21 @@ def load_config(path: str | Path, *, accept_epssm_auto: bool = False,
     apply_chem_set_defaults(merged)
     from woof.quirk_corrections import apply_run_corrections
     merged = apply_run_corrections(merged)
-    return validate_run_config(RunConfig(**merged),
-                               native_fire_ideal=native_fire_ideal)
+    run = validate_run_config(RunConfig(**merged),
+                              native_fire_ideal=native_fire_ideal)
+    refuse_hex_only_spacing(run)
+    return run
+
+
+def refuse_hex_only_spacing(run) -> None:
+    """Refuse on a lat-lon domain, which has one dx, the keys that choose a hex mesh's per-cell spacing."""
+    for switch, leave in (("cumulus_cell_dx", False), ("physics_cell_dx", None)):
+        if getattr(run, switch) is not leave:
+            value = str(getattr(run, switch)).lower()
+            raise ConfigurationRefused(
+                f"{switch} = {value} is for hex meshes, whose cells differ "
+                f"in size (woof hex forecast --physics {switch}={value}); a "
+                f"lat-lon domain has one dx. Leave it {'unset' if leave is None else 'false'}.")
 
 
 #: RunConfig's chem name lists: comma-separated strings on RunConfig, and
@@ -6726,7 +7237,9 @@ CHEM_RUN_FIELDS = (
     "aer_op_opt", "dust_alpha", "dust_gamma", "dust_smtune", "dust_ustune",
     "mynn_chem_vertmx", "fire_emission_mode", "plume_fire_properties",
     "aerosol_mp_coupling", "simple_dir_fdb", "enh_vermix", "flam_part",
-    "aer_drydep_opt", "photdt", "so2so4_qc_threshold")
+    "aer_drydep_opt", "photdt", "so2so4_qc_threshold",
+    "inventory_temporal_profiles", "fire_diurnal_profile", "bio_emiss_opt",
+    "bioemdt", "conv_tr_wetscav", "conv_tr_aqchem")
 
 #: Every RunConfig field of the fire (SFIRE) block, in declaration order,
 #: appended keyword-only after CHEM_RUN_FIELDS: inert while ``ifire`` is 0
@@ -7422,6 +7935,8 @@ _DYNAMICS_RANGES: dict[str, tuple] = {
 #: so ``damp_opt = 2`` used to run with the damping layer switched off
 #: while the config said it was on.
 _DYNAMICS_CHOICES: dict[str, tuple] = {
+    "qv_relaxation_mass": (("standard", "step_start"),
+                           "'standard' or 'step_start' (experimental)"),
     "upper_wind_limiter_form": (("wrf_461", "noaa_wrf39"),
         "'wrf_461' (no upper-wind limiter) or 'noaa_wrf39' (the "
         "WRFV3.9 fork's 110 m/s limiter in the damping layer)"),
@@ -7462,6 +7977,9 @@ _DYNAMICS_CHOICES: dict[str, tuple] = {
     "ruc_generation": (("wrf_481", "wrf_471"),
                        "'wrf_481' (WRF 4.8.1: RUC's thin-snow ilnb=1) or "
                        "'wrf_471' (WRF 4.6.1 to 4.8.0)"),
+    "chem_prep_version": (("wrf_480", "wrf_471"),
+                          "'wrf_480' (WRF 4.8.0/4.8.1: chem_prep's dry rho) "
+                          "or 'wrf_471' (WRF 4.6.1/4.7.1: rho*(1+qv))"),
     "zadvect_implicit_variant": (("wrf_471", "wrf_legacy"),
                                  "'wrf_471' (module_ieva_em) or "
                                  "'wrf_legacy' (module_advect_em); the "
@@ -8676,15 +9194,40 @@ def validate_chem_config(cfg) -> None:
             "(the in-cloud SO2 -> sulfate the threshold gates), and this "
             "selection has no aerosol.sorgam rows, so the key would change "
             "nothing.  Leave it at 0.")
+    from woof.chem_geo_frp import PROFILE_CHOICES as FIRE_PROFILE_CHOICES
+    fire_profile = getattr(cfg, "fire_diurnal_profile", "solar")
+    if fire_profile not in FIRE_PROFILE_CHOICES:
+        raise ConfigurationRefused(
+            f"fire_diurnal_profile must be one of {FIRE_PROFILE_CHOICES} (the "
+            "local-solar curve, or geostationary hourly FRP), got "
+            f"{fire_profile!r}.")
+    if fire_profile != "solar" and cfg.fire_emission_mode != "trailing_24h_dcycle":
+        raise ConfigurationRefused(
+            f"fire_diurnal_profile={fire_profile!r} shapes the "
+            "trailing_24h_dcycle fire timing only; fire_emission_mode="
+            f"{cfg.fire_emission_mode!r} has its own hourly clock, so the key "
+            "would change nothing.  Leave it at 'solar'.")
+    from woof.chem_temporal_profiles import PROFILE_CHOICES
+    profiles = getattr(cfg, "inventory_temporal_profiles", "edgar")
+    if profiles not in PROFILE_CHOICES:
+        raise ConfigurationRefused(
+            f"inventory_temporal_profiles must be one of {PROFILE_CHOICES} "
+            "(EDGAR sector profiles in nominal-zone or mean solar local "
+            f"time, or the constant annual mean), got {profiles!r}.")
     for name in ("chem_adv_opt", "kemit", "biomass_burn_opt",
                  "plumerisefire_frq", "dust_opt", "seas_opt", "dmsemis_opt",
                  "wetscav_onoff", "chem_conv_tr", "vertmix_onoff",
                  "aer_ra_feedback", "aer_op_opt", "simple_dir_fdb",
-                 "aer_drydep_opt"):
+                 "aer_drydep_opt", "bio_emiss_opt"):
         value = getattr(cfg, name)
         if isinstance(value, bool) or not isinstance(value, int):
             raise ConfigurationRefused(f"{name} must be an integer (WRF declares it an "
                              f"integer namelist key), got {value!r}.")
+    from woof.namelist_chem import unported_switch_refusal
+    for name in ("biomass_burn_opt", "seas_opt"):
+        why = unported_switch_refusal(name, getattr(cfg, name), sets)
+        if why:
+            raise ConfigurationRefused(why)
     option = cfg.chem_adv_opt
     if option not in CHEM_ADV_OPT_MODULES:
         raise ConfigurationRefused(
@@ -8698,13 +9241,10 @@ def validate_chem_config(cfg) -> None:
             f"chem_adv_opt={option}: option {option}'s kernel is not in this "
             f"build ({module} is absent), so the monotonic limiter would be "
             "silently replaced by the positive-definite one.")
-    if cfg.chem_conv_tr != 0 and int(getattr(cfg, "cu_physics", 0)) != 0:
-        raise ConfigurationRefused(
-            f"chem_conv_tr={cfg.chem_conv_tr} with cu_physics="
-            f"{cfg.cu_physics}: WRF-Chem's subgrid convective transport of "
-            "chem (grelldrvct) is not transcribed, so with a cumulus scheme "
-            "on, chem would stay under the cloud base the scheme vents.  Set "
-            "chem_conv_tr = 0 (WRF's own option) to run without it.")
+    from woof.core.chem_ctrans import refusal_reason as ctrans_refusal
+    why = ctrans_refusal(cfg, table)
+    if why:
+        raise ConfigurationRefused(why + ".")
     if cfg.wetscav_onoff > 0:
         raise ConfigurationRefused(
             f"wetscav_onoff={cfg.wetscav_onoff}: aqueous scavenging needs a "
@@ -8716,6 +9256,24 @@ def validate_chem_config(cfg) -> None:
             f"dust_opt={cfg.dust_opt}: only 1 (GOCART) and 3 (AFWA) are "
             "transcribed; 4 (University of Cologne) and the others are not, "
             "so no dust would be emitted under the name of a scheme.")
+    bioemdt = getattr(cfg, "bioemdt", 0.0)
+    if isinstance(bioemdt, bool) or not isinstance(bioemdt, (int, float)) \
+            or not math.isfinite(bioemdt):
+        raise ConfigurationRefused(f"bioemdt must be a finite number of minutes "
+                                   f"(WRF declares it a real), got {bioemdt!r}.")
+    if cfg.bio_emiss_opt not in (0, 1):
+        raise ConfigurationRefused(
+            f"bio_emiss_opt={cfg.bio_emiss_opt}: only 1 (WRF-Chem's simple "
+            "Guenther scheme, which reads nothing but the run's own land use, "
+            "temperature and sunlight) is transcribed; BEIS 3.1.4 (2) and "
+            "MEGAN (3, 4) need their reference-emission input datasets, so "
+            "no biogenic emission would be added under their name.")
+    if cfg.bio_emiss_opt == 1 and not table.rows_for("emission.biogenic"):
+        raise ConfigurationRefused(
+            "bio_emiss_opt=1 with no active row naming emission.biogenic: "
+            "WRF's simple biogenic emissions feed the RADM2 gases (chem_sets "
+            "radm2 or radm2sorg), and this selection has none, so the switch "
+            "would emit nothing.")
     if cfg.dmsemis_opt != 0:
         raise ConfigurationRefused(
             f"dmsemis_opt={cfg.dmsemis_opt}: no DMS seawater concentration "
@@ -8915,12 +9473,13 @@ def validate_chem_config(cfg) -> None:
     # rows.  woof.chem_inventory_frames serves annual inventories (pinned
     # regular lat/lon flux densities on a bilinear remap, such as
     # edgar-v81, or the download-free synthetic-anthro) to the rows of an
-    # inventory process (emission.radm2) whose emission field is one of
-    # that process's speciation outputs (e_co, e_no, ...).  Any other
-    # enabled emission reference (EDGAR named by a GOCART row: no process
-    # of that row reads the inventory provider) passed the door and stopped
-    # the run at its first chem step, after a whole preparation, with "no
-    # source frames to read them from".
+    # inventory process: emission.radm2 rows whose emission field is one of
+    # its speciation outputs (e_co, e_no, ...), and emission.inventory
+    # (GOCART) rows whose field is the source's own (bc, oc, so2) or an
+    # output of the GOCART PM split (pm25_unspeciated, pm10_coarse).  Any
+    # other enabled emission reference passed the door and stopped the run
+    # at its first chem step, after a whole preparation, with "no source
+    # frames to read them from".
     from woof.chem_inventory_frames import serves_emission
 
     from woof.core.chem_radm2_emiss import EMISSIONS as _RADM2_FIELDS
@@ -8955,10 +9514,16 @@ def validate_chem_config(cfg) -> None:
             "rows naming them (frames come from extensive NetCDF sources on "
             "a cell-sum remap, such as the RAVE fire rows, or from an "
             "inventory such as edgar-v81 or synthetic-anthro read by an "
-            "emission.radm2 row through its e_* speciation fields), so the "
+            "emission.radm2 row through its e_* speciation fields or by an "
+            "emission.inventory row through the source's own fields or the "
+            "GOCART PM split), so the "
             "run would stop at its first chem step; leave them out of "
             "chem_sources and the rows naming them take no emission from "
             "them.")
+    from woof.core.chem_inventory import inventory_conflict
+    conflict = inventory_conflict(table)
+    if conflict:
+        raise ConfigurationRefused(conflict)
     # A data-store source (a row with an acquisition block, CAMS through the
     # ADS) fills its rows on every forcing frame (woof.chem_source_init),
     # and the root's sealed forcing carries them as WRF-Chem's
@@ -9241,10 +9806,10 @@ def _validate_obstacle_heat(cfg: RunConfig) -> None:
                 "temperature would be silently ignored; set "
                 "obstacle_heat_opt = 1 or drop it")
         return
-    if cfg.obstacle_opt != 1:
+    if cfg.obstacle_opt not in (1, 2):
         raise ConfigurationRefused(
             "obstacle_heat_opt = 1 heats the resolved obstacles' surfaces, "
-            "which needs obstacle_opt = 1")
+            "which needs obstacle_opt = 1 or 2")
     low, high = OBSTACLE_SURFACE_TEMPERATURE_K
     for name in names:
         value = getattr(cfg, name)
@@ -9258,10 +9823,15 @@ def _validate_obstacles(cfg: RunConfig) -> None:
     """The opt-in resolved obstacles' refusals (woof.core.obstacles)."""
     _validate_obstacle_heat(cfg)
     option = cfg.obstacle_opt
-    if type(option) is not int or option not in (0, 1):
+    if type(option) is not int or option not in (0, 1, 2):
         raise ConfigurationRefused(
-            f"obstacle_opt must be 0 (off) or 1 (porous immersed obstacles), "
-            f"got {option!r}")
+            f"obstacle_opt must be 0 (off), 1 (porous immersed obstacles) or "
+            f"2 (1 with chem kept out of the solid cells), got {option!r}")
+    if option == 2 and not getattr(cfg, "chem_sets", ()):
+        raise ConfigurationRefused(
+            "obstacle_opt = 2 keeps chem rows out of the solid cells, but "
+            "chem_sets is empty, so it would mask nothing; use "
+            "obstacle_opt = 1 or name chem sets")
     numbers = {"obstacle_solid_fraction": (0.0, 1.0),
                "obstacle_relax_factor": (0.0, None),
                "obstacle_drag_coefficient": (0.0, None),
@@ -9282,17 +9852,17 @@ def _validate_obstacles(cfg: RunConfig) -> None:
         return
     if not cfg.obstacle_file:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 needs obstacle_file, a woof-buildings.v1 "
+            "obstacle_opt = 1 or 2 needs obstacle_file, a woof-buildings.v1 "
             "product on this domain's grid (woof.static.buildings)")
     if max(cfg.dx, cfg.dy) > OBSTACLE_MAX_DX_M:
         raise ConfigurationRefused(
-            f"obstacle_opt = 1 resolves buildings, which needs dx <= "
+            f"obstacle_opt = 1 or 2 resolves buildings, which needs dx <= "
             f"{OBSTACLE_MAX_DX_M:g} m (this domain has {cfg.dx:g} m); at "
             "coarser spacing buildings are sub-grid, so use the urban "
             "canopy schemes (sf_urban_physics) instead")
     if cfg.polar:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 runs on the regional (WRF-route) grid only")
+            "obstacle_opt = 1 or 2 runs on the regional (WRF-route) grid only")
     if 0.5 * min(cfg.dx, cfg.dy) < 10.0 * cfg.obstacle_wall_z0:
         raise ConfigurationRefused(
             f"obstacle_wall_z0 = {cfg.obstacle_wall_z0:g} m is too rough for "
@@ -9300,12 +9870,12 @@ def _validate_obstacles(cfg: RunConfig) -> None:
             "grid spacing to be at least 10 z0")
     if cfg.dfi_opt:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 does not run under digital filter "
+            "obstacle_opt = 1 or 2 does not run under digital filter "
             f"initialisation (dfi_opt = {cfg.dfi_opt}): its backward "
             "integration would turn the obstacle drag into a source")
     if cfg.umove or cfg.vmove:
         raise ConfigurationRefused(
-            "obstacle_opt = 1 holds buildings fixed to the ground, but "
+            "obstacle_opt = 1 or 2 holds buildings fixed to the ground, but "
             f"umove = {cfg.umove:g}, vmove = {cfg.vmove:g} m/s moves the "
             "frame, where the drag would see frame-relative wind; run "
             "obstacles with umove = vmove = 0")
@@ -9330,7 +9900,33 @@ def validate_shinhong_generation(cfg) -> None:
             "shinhong_ke_dissipation are WRF 4.8.0 Shin-Hong options; the "
             "wrf_461 generation has none of them, so a non-default value "
             "would be silently ignored.  Select shinhong_version = "
-            "\"wrf_480\" or leave them at their defaults.")
+            "\"wrf_481\" or \"wrf_480\", or leave them at their defaults.")
+
+
+def _validate_blowing_snow(cfg) -> None:
+    """``blowing_snow``: "off" or "dery-yau"; Noah-MP only; not in exact mode."""
+    from woof.core.blowing_snow import BLOWING_SNOW_CHOICES
+    value = getattr(cfg, "blowing_snow", "off")
+    if value not in BLOWING_SNOW_CHOICES:
+        raise ConfigurationRefused(
+            f"blowing_snow={value!r}: the choices are "
+            + ", ".join(repr(c) for c in BLOWING_SNOW_CHOICES))
+    if value == "off":
+        return
+    if int(cfg.sf_surface_physics) != 4:
+        raise ConfigurationRefused(
+            f"blowing_snow={value!r} takes its snow from the Noah-MP snowpack; "
+            f"it needs sf_surface_physics = 4 (this run has "
+            f"{cfg.sf_surface_physics}).")
+    if (_correct_mode.STRICT
+            or _correct_mode.resolution_of(cfg).mode
+            == _correct_mode.PHYSICS_MODE_EXACT):
+        raise ConfigurationRefused(
+            f"blowing_snow={value!r} is not WRF and is refused in exact mode "
+            "(physics.mode = 'exact' or GPUWM_WRF_EXACT=1); set it 'off'.")
+    from woof.explain import warn
+    warn(f"blowing_snow={value!r}: Dery-Yau blowing-snow sublimation with the "
+         "Li-Pomeroy threshold; not WRF, written from papers (woof.core.blowing_snow).")
 
 
 def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> RunConfig:
@@ -9344,6 +9940,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     experiment TOML fails exactly as it always has on the legacy path.
     Returns ``cfg`` unchanged on success.
     """
+    # an exact run keeps the host words of process-wide fast routes (woof.correct_mode.mark_exact_run)
+    _correct_mode.mark_exact_run(_correct_mode.resolution_of(cfg).mode)
     from woof.dfi_control import validate_dfi
     validate_dfi(cfg)
 
@@ -9442,6 +10040,9 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     if why is not None:
         raise ConfigurationRefused(why)
     validate_radiation_driver_options(cfg)
+    from woof.core import cloud_shadow3d, p3_wet_ice, pbl3d
+    for option in (pbl3d, cloud_shadow3d, p3_wet_ice):
+        option.validate(cfg)
     for name in ("slope_rad", "topo_shading"):
         value = getattr(cfg, name)
         if isinstance(value, bool) or value not in (0, 1):
@@ -9573,6 +10174,11 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ValueError("CCPP TKE-EDMF requires nz >= 8; shorter columns cannot supply its mass-flux searches")
         if cfg.sf_sfclay_physics not in (1, 91):
             raise ValueError("CCPP TKE-EDMF requires sf_sfclay_physics=1 or 91; its stability closure divides by the fm/fh similarity denominators those layers publish")
+        # A positive bldt is admitted.  The held TKE and extra-scalar
+        # tendencies ride the composed RK target on non-due steps
+        # (PhysicsDriver._compose_tendencies) and the restart manifest
+        # (woof/io/restart.py _tracer_pbl_manifest), and the column is
+        # integrated over the PBL interval, WRF's DT=dtbl.
     validate_selector_couplings(cfg)
     validate_gbmpbl_config(cfg)
     validate_sase_config(cfg)
@@ -10391,7 +10997,12 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             "snow fall at 'blend'.")
     if cfg.thompson_version == "wrf_44" and cfg.mp_physics != 8:
         raise ValueError("thompson_version='wrf_44' requires mp_physics=8; its classic column has no aerosol or hail state")
-    if cfg.thompson_version == "wrf_39_noaa" and cfg.mp_physics != 28:
+    # The fork generation names Thompson kernels, so it is refused only on a
+    # Thompson scheme it was not ported for.  A scheme outside the family
+    # runs no Thompson kernel at all, and the key is tree-wide on the HRRR
+    # route: a grid edited to another scheme under a fork tree (the default
+    # suite finer than 4 km) keeps the tree's generation and runs its own.
+    if cfg.thompson_version == "wrf_39_noaa" and cfg.mp_physics in (8, 38):
         raise ValueError(
             f"thompson_version={cfg.thompson_version!r} is ported for the "
             f"aerosol-aware scheme (mp_physics = 28) only; mp_physics="
@@ -10400,11 +11011,16 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             "at 'wrf_461'.")
     if cfg.bl_mynn_version == "wrf_480" and int(cfg.bl_pbl_physics) == 5:
         if cfg.bl_mynn_mixlength != 1 or cfg.tke_budget or cfg.bl_mynn_tkeadvect or cfg.spp_pbl:
-            raise ConfigurationRefused(
-                "bl_mynn_version='wrf_480' is replay-qualified against native WRF 4.8.0 "
-                "for the default identity (bl_mynn_mixlength=1, tke_budget=0, "
-                "bl_mynn_tkeadvect=false, spp_pbl=0) only; another setting would run "
-                "unqualified code under the 4.8.0 name. Use wrf_471 for it.")
+            # Each value reaches the transcribed 4.8.0 driver
+            # (woof.core.mynn_pbl_gpu -> mynn480_gpu.driver); only the
+            # default identity has a native 4.8.0 replay so far.
+            note_unmeasured(("mynn480-identity", cfg.bl_mynn_mixlength, bool(cfg.tke_budget),
+                             bool(cfg.bl_mynn_tkeadvect), int(cfg.spp_pbl)),
+                "bl_mynn_version='wrf_480' with "
+                f"bl_mynn_mixlength={cfg.bl_mynn_mixlength}, tke_budget={int(cfg.tke_budget)}, "
+                f"bl_mynn_tkeadvect={bool(cfg.bl_mynn_tkeadvect)}, spp_pbl={int(cfg.spp_pbl)} runs "
+                "WRF 4.8.0's own branches; only mixlength=1, tke_budget=0, tkeadvect=false, "
+                "spp_pbl=0 has been replayed against native 4.8.0")
         if mynn_mixscalars_active(cfg) or int(cfg.bl_mynn_mixscalars) != 0:
             raise ConfigurationRefused(
                 "bl_mynn_mixscalars=1 with bl_mynn_version='wrf_480': WRF 4.8.0's "
@@ -10412,11 +11028,14 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
                 "bl_mynn_mixnumcon/bl_mynn_mixaerosols); the engine's qn staging "
                 "for that key is the 4.6.1/4.7.1 meaning.")
         if {"qnwfa", "qnifa"} & set(MYNN_QN_FLAG_SPECIES.get(int(cfg.mp_physics), ())):
-            raise ConfigurationRefused(
-                f"bl_mynn_version='wrf_480' with mp_physics={cfg.mp_physics}: WRF 4.8.0 "
-                "mixes the aerosol numbers by default (bl_mynn_mixaerosols=1) and the "
-                "engine does not stage qnwfa/qnifa into the 4.8.0 MYNN column yet, so "
-                "the run would claim 4.8.0 MYNN without its aerosol mixing.")
+            # bl_mynn_mixaerosols=1 is refused just above (the engine does
+            # not stage qnwfa/qnifa into the 4.8.0 column).  At woof's
+            # default 0 the column runs WRF 4.8.0's own branch with aerosol
+            # mixing off (the flags gate every qn solve), which is a namelist
+            # choice WRF itself accepts, not a substituted branch.
+            note_unmeasured(("mynn480-aerosol", int(cfg.mp_physics)),
+                f"bl_mynn_version='wrf_480' with mp_physics={cfg.mp_physics}: the MYNN column "
+                "does not mix qnwfa/qnifa (bl_mynn_mixaerosols=0; WRF 4.8.0's own default is 1)")
     if cfg.bl_mynn_version not in ("wrf_461", "wrf_471", "wrf_480", "gsd_41"):
         raise ConfigurationRefused(
             f"bl_mynn_version={cfg.bl_mynn_version!r} must be 'wrf_461' "
@@ -10426,6 +11045,15 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             "select either.")
     if type(cfg.cycling) is not bool:
         raise TypeError("cycling must be a bool")
+    if type(cfg.mynn_column_mass) is not bool:
+        raise ConfigurationRefused(
+            "mynn_column_mass must be true or false: it selects MYNN "
+            "transport that keeps the column's water or the source's own.")
+    if type(cfg.mynn_fill_heat_once) is not bool:
+        raise ConfigurationRefused(
+            "mynn_fill_heat_once must be true or false: it selects a MYNN "
+            "moisture repair that heats its layer once or WRF's, which heats "
+            "it twice.")
     if type(cfg.mynn_fixes_v61) is not bool:
         raise ConfigurationRefused(
             "mynn_fixes_v61 must be true or false: it selects the upstream "
@@ -10488,6 +11116,20 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             "residual) or 'wrf_461' (the WRF v4.6.1 form over total "
             "porosity): the two move different water between soil levels, "
             "so an unknown name cannot select either.")
+    if type(cfg.ruc_snow_closure) is not bool:
+        raise ConfigurationRefused(
+            f"ruc_snow_closure={cfg.ruc_snow_closure!r} must be true or false")
+    if cfg.ruc_snow_closure and int(cfg.sf_surface_physics) != 3:
+        raise ConfigurationRefused(
+            "ruc_snow_closure = true selects the RUC snow energy closure, but "
+            f"sf_surface_physics={cfg.sf_surface_physics} does not run RUC "
+            "(3), so the switch would change nothing")
+    if cfg.ruc_snow_closure and int(cfg.spp_lsm) != 0:
+        raise ConfigurationRefused(
+            "ruc_snow_closure = true runs on the fused RUC route; spp_lsm "
+            "takes the per-leaf route, whose snow leaves do not carry the "
+            "closure's bare-soil evaporation term, so the two would not be "
+            "one scheme")
     if cfg.ruc_snow not in ("wrf_45", "wrf_461"):
         raise ConfigurationRefused(
             f"ruc_snow={cfg.ruc_snow!r} must be 'wrf_45' (the WRF v4.0-4.5 "
@@ -10530,9 +11172,33 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("pd_adv_west_courant must be true or false")
     if type(cfg.eps_deng_w_factor) is not bool:
         raise ConfigurationRefused("eps_deng_w_factor must be true or false")
+    if type(cfg.rhs_ph_specified_x_fourth) is not bool:
+        raise ConfigurationRefused("rhs_ph_specified_x_fourth must be true or false")
+    if type(cfg.afwa_ptype_cloud_top_intent) is not bool:
+        raise ConfigurationRefused("afwa_ptype_cloud_top_intent must be true or false")
+    if type(cfg.rrtm_lw_cold_cloud_ice) is not bool:
+        raise ConfigurationRefused("rrtm_lw_cold_cloud_ice must be true or false")
+    if type(cfg.diff_6th_rate_per_second) is not bool:
+        raise ConfigurationRefused("diff_6th_rate_per_second must be true or false")
+    if type(cfg.wdm7_rain_fall_conserves_water) is not bool:
+        raise ConfigurationRefused("wdm7_rain_fall_conserves_water must be true or false")
+    if type(cfg.nest_keeps_parent_ice) is not bool:
+        raise ConfigurationRefused("nest_keeps_parent_ice must be true or false")
+    if type(cfg.bioemi_ket_added_once) is not bool:
+        raise ConfigurationRefused("bioemi_ket_added_once must be true or false")
+    if type(cfg.noahmp_dvic_defined_start) is not bool:
+        raise ConfigurationRefused("noahmp_dvic_defined_start must be true or false")
+    if type(cfg.noahmp_dvic_capacity_base_floor) is not bool:
+        raise ConfigurationRefused("noahmp_dvic_capacity_base_floor must be true or false")
+    _validate_blowing_snow(cfg)
+    from woof.core import cumulus_cell_dx, physics_cell_dx
+    for switch in (cumulus_cell_dx, physics_cell_dx):
+        why = switch.cell_dx_refusal(cfg)
+        if why is not None:
+            raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ28 and FQ29)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.
@@ -10921,7 +11587,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         if getattr(cfg, option) and cfg.mp_physics != 900:
             raise ValueError(f"{option} selects TEMPO behavior but mp_physics={cfg.mp_physics} does not execute it")
     # woof.core.tempo_runtime.TEMPO_VERSIONS (that module imports CuPy).
-    _TEMPO_VERSIONS = ("v3.2.5", "v3.0.3")
+    _TEMPO_VERSIONS = ("v3.2.5", "v3.0.3", "v3.0.5")
     if cfg.tempo_version not in _TEMPO_VERSIONS:
         raise ValueError(
             f"tempo_version must be one of {list(_TEMPO_VERSIONS)}, got "
@@ -10930,11 +11596,114 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     if type(cfg.tempo_hailhyperaware) is not bool:
         raise ValueError("tempo_hailhyperaware must be logical; a string would "
                          "switch the hail category on while the file says off")
-    if not cfg.tempo_hailhyperaware and cfg.tempo_version == "v3.0.3":
+    if not cfg.tempo_hailhyperaware and cfg.tempo_version in ("v3.0.3", "v3.0.5"):
         raise ValueError(
             "tempo_hailhyperaware = false selects a v3.2.x switch but "
-            "tempo_version = \"v3.0.3\" has no hail category to switch off; "
+            f"tempo_version = \"{cfg.tempo_version}\" has no hail category to switch off; "
             "it would be recorded and never read")
+    if cfg.tempo_rain_snow_limiter not in ("auto", "closed", "closed-reclosure", "upstream"):
+        raise ValueError(
+            "tempo_rain_snow_limiter must be one of ['auto', 'closed', "
+            f"'closed-reclosure', 'upstream'], got {cfg.tempo_rain_snow_limiter!r}: another name "
+            "would run a limiter nobody selected")
+    if cfg.tempo_rain_snow_limiter != "auto" and cfg.mp_physics != 900:
+        raise ValueError(
+            f"tempo_rain_snow_limiter = {cfg.tempo_rain_snow_limiter!r} selects "
+            f"TEMPO behaviour but mp_physics={cfg.mp_physics} does not execute it")
+    if cfg.tempo_precision not in ("auto", "mixed"):
+        raise ValueError(
+            f"tempo_precision must be one of ['auto', 'mixed'], got {cfg.tempo_precision!r}: "
+            "another name would run a column nobody selected")
+    if cfg.tempo_precision == "mixed" and cfg.tempo_version == "v3.0.5":
+        raise ValueError(
+            "tempo_precision = 'mixed' is not proven for tempo_version = \"v3.0.5\" (its source transform "
+            "is checked against v3.0.3 and v3.2.5 only); run v3.0.5 with tempo_precision = 'auto'")
+    if cfg.tempo_precision != "auto" and cfg.mp_physics != 900:
+        raise ValueError(
+            f"tempo_precision = {cfg.tempo_precision!r} selects TEMPO's arithmetic but "
+            f"mp_physics={cfg.mp_physics} does not execute it; it would be recorded and never read")
+    from woof.core.gfs_physics_order import ORDERS as _PHYSICS_ORDERS
+    if cfg.physics_order not in _PHYSICS_ORDERS:
+        raise ValueError(
+            f"physics_order must be one of {list(_PHYSICS_ORDERS)}, got {cfg.physics_order!r}: "
+            "another name would run an order nobody selected")
+    _inner = cfg.tempo_inner_seconds
+    if (isinstance(_inner, bool) or not isinstance(_inner, (int, float))
+            or not math.isfinite(float(_inner)) or float(_inner) < 0.0):
+        raise ValueError(
+            f"tempo_inner_seconds must be a finite number of seconds, 0 or more, got {_inner!r}")
+    if float(_inner) > 0.0 and cfg.mp_physics != 900:
+        raise ValueError(
+            f"tempo_inner_seconds = {_inner!r} sets TEMPO's inner step but mp_physics={cfg.mp_physics} "
+            "does not execute TEMPO; it would be recorded and never read")
+    _semi = cfg.tempo_sedi_semi
+    if isinstance(_semi, bool) or not isinstance(_semi, int) or _semi not in (-1, 0, 1):
+        raise ValueError(
+            f"tempo_sedi_semi must be -1 (the default: explicit), 0 (explicit) or 1 (semi-Lagrangian), "
+            f"got {_semi!r}")
+    _decfl = cfg.tempo_decfl
+    if isinstance(_decfl, bool) or not isinstance(_decfl, int) or _decfl < 0:
+        raise ValueError(f"tempo_decfl must be a whole Courant number, 0 (TEMPO's 10) or more, got {_decfl!r}")
+    if (_semi != -1 or _decfl > 0) and cfg.mp_physics != 900:
+        raise ValueError(
+            f"tempo_sedi_semi = {_semi!r} / tempo_decfl = {_decfl!r} set TEMPO's sedimentation but "
+            f"mp_physics={cfg.mp_physics} does not execute TEMPO; it would be recorded and never read")
+    _profile = cfg.tempo_profile
+    if _profile not in ("", "gfs_v17"):
+        raise ValueError(f"tempo_profile must be one of ['', 'gfs_v17'], got {_profile!r}: another name "
+                         "would run a TEMPO configuration nobody selected")
+    if _profile and cfg.mp_physics != 900:
+        raise ValueError(f"tempo_profile = {_profile!r} configures TEMPO but mp_physics={cfg.mp_physics} "
+                         "does not execute TEMPO; it would be recorded and never read")
+    if _profile == "gfs_v17":
+        _ignored = [name for name, value, default in (
+            ("tempo_sedi_semi", _semi, -1), ("tempo_decfl", _decfl, 0),
+            ("tempo_ml_for_bl_nc", cfg.tempo_ml_for_bl_nc, False),
+            ("tempo_precision", cfg.tempo_precision, "auto"),
+            ("tempo_version", cfg.tempo_version, "v3.2.5")) if value != default]
+        if _ignored:
+            raise ValueError(
+                "tempo_profile = 'gfs_v17' fixes TEMPO's sedimentation, aerosol coupling and generation as "
+                "GFS v17 runs them (v3.2.5, TEMPO's own semi-Lagrangian sedimentation, no aerosol); "
+                f"{', '.join(_ignored)} would be recorded and never read")
+    if cfg.satmedmf_options not in ("hr4", "gfs_v17"):
+        raise ValueError(
+            f"satmedmf_options must be one of ['hr4', 'gfs_v17'], got {cfg.satmedmf_options!r}: "
+            "another name would run a column nobody selected")
+    if cfg.satmedmf_options != "hr4" and cfg.bl_pbl_physics != 901:
+        raise ValueError(
+            f"satmedmf_options = {cfg.satmedmf_options!r} selects the SA-TKE-EDMF build of "
+            f"bl_pbl_physics=901 but this run has bl_pbl_physics={cfg.bl_pbl_physics}; it "
+            "would be recorded and never read")
+    for _key, _slot, _value in (("satmedmf_precision", "bl_pbl_physics", 901),
+                                ("gfs_sas_precision", "cu_physics", 94)):
+        if getattr(cfg, _key) not in ("double", "single"):
+            raise ValueError(
+                f"{_key} must be one of ['double', 'single'], got "
+                f"{getattr(cfg, _key)!r}: another name would run a column nobody selected")
+        if getattr(cfg, _key) != "double" and getattr(cfg, _slot) != _value:
+            raise ValueError(
+                f"{_key} = {getattr(cfg, _key)!r} selects the arithmetic of {_slot}={_value} "
+                f"but this run has {_slot}={getattr(cfg, _slot)}; it would be recorded and never read")
+    for _key in ("oz_phys_2015", "h2o_phys"):
+        if not isinstance(getattr(cfg, _key), bool):
+            raise ValueError(
+                f"{_key} must be a boolean, got {getattr(cfg, _key)!r}: a string \"false\" is truthy and "
+                "would switch GFS photochemistry on while the file says off")
+    if cfg.gfs_photochem_precision not in ("double", "single"):
+        raise ValueError(
+            f"gfs_photochem_precision must be one of ['double', 'single'], got "
+            f"{cfg.gfs_photochem_precision!r}: another name would run a column nobody selected")
+    if cfg.gfs_photochem_precision != "double" and not (cfg.oz_phys_2015 or cfg.h2o_phys):
+        raise ValueError(
+            "gfs_photochem_precision = 'single' selects the arithmetic of GFS photochemistry, which "
+            "this run does not carry (oz_phys_2015 and h2o_phys are off); it would be recorded and never read")
+    if cfg.gfs_photochem_precision == "single":
+        from woof.numerics import is_strict as _photochem_strict
+        if _photochem_strict():
+            raise ValueError(
+                "gfs_photochem_precision = 'single' is a fast-numerics option; strict numerics runs the "
+                "binary64 column only")
     for _correct_key in _correct_mode.CORRECTION_KEYS:
         # A string "false" from a hand-built mapping is truthy in Python and
         # would switch the correction ON while the file says off.
@@ -11165,14 +11934,15 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ValueError("gsd_diagnostics must be 0 or 1; research package 2 is not carried")
     if type(cfg.reset_interval1) is not int or cfg.reset_interval1 <= 0:
         raise ValueError("reset_interval1 must be positive whole minutes")
-    # TEMPO (woof id 900) carries its own hail PSD -- the fork Thompson
-    # 99th-percentile bin search on its two-moment, variable-density graupel
-    # (TEMPO diags.F90 max_hail_diameter) -- and feeds HAIL_MAXK1/HAIL_MAX2D
-    # from it (woof/core/tempo.py), so the HRRR recipe's gsd_diagnostics = 1
-    # runs under TEMPO.  Named breakage for the rest: the fork's single-moment
-    # graupel table would be read as their hail.
-    if cfg.gsd_diagnostics and cfg.mp_physics not in (0, 8, 28, 900):
-        raise ValueError("gsd_diagnostics hail PSD supports mp_physics 8/28 and TEMPO; other fork PSD tables are not carried")
+    # Hail size under gsd_diagnostics: the fork Thompson table for mp 8/28
+    # (gsd_columns), TEMPO's own PSD for 900 (woof/core/tempo.py), and for
+    # every other scheme with a WRF diag_nwp spherical PSD row (NSSL 2-moment,
+    # Morrison, WSM6, ...) that row (woof/core/hail.py, hail.gsd_owns_psd).
+    # A scheme with no row allocates no HAIL_MAXK1/HAIL_MAX2D, so no plane is
+    # written that nothing filled.  The lightning threat, winds, graupel and
+    # reflectivity windows read only the column state and run for every
+    # scheme.  Before 2026-12-11 this refused every scheme but 8/28/900, so an
+    # NSSL or Morrison member of a storm-scale ensemble wrote no LTG1/2/3_MAX.
     for key in ("prec_acc_dt", "prec_acc_dt1"):
         value = getattr(cfg, key)
         if not math.isfinite(value) or value < 0:
@@ -11332,13 +12102,14 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             "on an invented flux.  Periodic, specified and nested "
             "boundaries are wired."
         )
-    if cfg.diff_6th_opt == 1 and cfg.moist:
-        raise ConfigurationRefused(
-            "diff_6th_opt=1 (non-monotonic) with moist=true risks negative "
-            "moisture: the unlimited 6th-order fluxes bypass the "
-            "positive-definite transport limiter; use the monotonic "
-            "diff_6th_opt=2."
-        )
+    if cfg.diff_6th_opt == 1 and cfg.moist and not cfg.moist_mix6_off:
+        # WRF accepts diff_6th_opt=1 with moisture; the unlimited filter can
+        # take a moisture point below zero, as it does in WRF.  With
+        # moist_mix6_off no moist row is filtered at all.
+        note_unmeasured(("diff6-opt1-moist",),
+            "diff_6th_opt=1 (non-monotonic) filters moisture too, as WRF does, and can "
+            "leave small negative moisture values; diff_6th_opt=2 or moist_mix6_off=true "
+            "avoids it")
     if cfg.diff_6th_factor2 is not None:
         if cfg.diff_6th_form != "noaa_wrf39":
             raise ConfigurationRefused(
@@ -11361,6 +12132,25 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused(
             "mp_zero_out_thresh must be a finite mixing ratio in kg/kg "
             f"(WRF Registry default 1e-8), got {cfg.mp_zero_out_thresh!r}.")
+    if not isinstance(cfg.rain_mix6_off, bool):
+        raise ConfigurationRefused(
+            f"Experimental rain_mix6_off must be a boolean, got {cfg.rain_mix6_off!r}.")
+    validate_relax_theta_inflow_only(cfg)
+    if not isinstance(cfg.vinterp_ground_floor, bool):
+        raise ConfigurationRefused(
+            "Experimental vinterp_ground_floor must be a boolean, got "
+            f"{cfg.vinterp_ground_floor!r}.")
+    if cfg.vinterp_ground_floor:
+        from woof import correct_mode as _ground_floor_modes
+        from woof.numerics import is_strict as _ground_floor_strict
+        if _ground_floor_strict() or _ground_floor_modes.STRICT:
+            # Breakage: a strict proof of real.exe's initial state that
+            # placed its analysis with another stencil under its label.
+            raise ConfigurationRefused(
+                "vinterp_ground_floor = true changes how the analysis is "
+                "placed on the model levels, and strict numerics is the "
+                "proof of real.exe's own placement.  Set it false, or run "
+                "with fast numerics.")
     if not isinstance(cfg.moist_mix6_off, bool):
         raise ConfigurationRefused(
             "moist_mix6_off must be a boolean (WRF v4.6.1 declares it "
@@ -11467,8 +12257,15 @@ RADAR_HEATING_KEY_ROWS = _key_rows(
             "heat down to the PBL top where 200 hPa of the column is observed"),
     _KeyRow("mp_tend_lim", "number", 0.07,
             "microphysics heating clamp in K/s while forced (HRRR's 0.07)"),
+    _KeyRow("anchor", "string", "start",
+            "window clock origin: 'start' (the run start) or 'restart' (a resumed leg's restart time)"),
 )
 RADAR_HEATING_KEYS = frozenset(RADAR_HEATING_KEY_ROWS)
+#: ``anchor`` values.  ``start``: windows end at run start + n * window_minutes
+#: and a resume inside the forced period is refused.  ``restart``: a resumed
+#: leg (``--restart``) is forced from its restart time, its windows ending at
+#: restart + n * window_minutes; a fresh start is the same as ``start``.
+RADAR_HEATING_ANCHORS = ("start", "restart")
 
 
 @dataclass(frozen=True)
@@ -11495,6 +12292,7 @@ class RadarHeatingConfig:
     strict_suppression: bool = False
     pbl_extension: bool = False
     mp_tend_lim: float = 0.07
+    anchor: str = "start"
 
     @property
     def enabled(self) -> bool:
@@ -11510,7 +12308,13 @@ class RadarHeatingConfig:
                      for n in range(1, self.window_count + 1))
 
     def to_mapping(self) -> dict:
-        return {name: getattr(self, name) for name in RADAR_HEATING_KEY_ROWS}
+        # ``anchor = "start"`` (the default, the only behaviour before the
+        # key existed) is left out, so every heated restart identity and
+        # receipt written before it is unchanged.
+        mapping = {name: getattr(self, name) for name in RADAR_HEATING_KEY_ROWS}
+        if mapping.get("anchor") == "start":
+            mapping.pop("anchor")
+        return mapping
 
     @classmethod
     def from_mapping(cls, table, *, source: str,
@@ -11553,6 +12357,10 @@ class RadarHeatingConfig:
                     f"{where} {name} = {values[name]!r} must be a finite "
                     "positive number")
             values[name] = value
+        if values["anchor"] not in RADAR_HEATING_ANCHORS:
+            raise ConfigurationRefused(
+                f"{where} anchor = {values['anchor']!r} must be one of "
+                f"{list(RADAR_HEATING_ANCHORS)}")
         ratio = values["active_minutes"] / values["window_minutes"]
         if abs(ratio - round(ratio)) > 1e-9 or round(ratio) < 1:
             raise ConfigurationRefused(

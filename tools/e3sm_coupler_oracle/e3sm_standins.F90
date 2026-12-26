@@ -69,7 +69,11 @@ module seq_infodata_mod
 contains
   subroutine seq_infodata_GetData(infodata, precip_fact, ocn_c2_glctf)
     type(seq_infodata_type), intent(in) :: infodata
+#ifdef SINGLE_PRECISION
+    real(4), optional, intent(out) :: precip_fact  ! the ocean's kind in the RKIND 4 hybrid build
+#else
     real(SHR_KIND_R8), optional, intent(out) :: precip_fact
+#endif
     logical, optional, intent(out) :: ocn_c2_glctf
     if (present(precip_fact)) precip_fact = infodata % precip_fact
     if (present(ocn_c2_glctf)) ocn_c2_glctf = infodata % ocn_c2_glctf

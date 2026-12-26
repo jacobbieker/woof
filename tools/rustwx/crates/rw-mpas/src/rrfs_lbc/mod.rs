@@ -35,7 +35,7 @@ use crate::init::DEG_PER_RAD;
 const MSGVAL: f32 = -1.0e30;
 
 /// The literal `1.61` the Fortran uses in the hydrostatic loop, in `theta_m`
-/// and in the recovery of `lbc_theta`, not `rvord - 1`.  See
+/// and in the recovery of `lbc_theta` — not `rvord - 1`.  See
 /// `init::dynamics` for the history of that mix; the lbc case carries no
 /// switch because `init_atm_case_lbc` has no `rvord - 1` site at all.
 const VIRTUAL_161: f32 = 1.61;
@@ -48,7 +48,7 @@ const LBC_MET_FIELDS: [&str; 9] = [
 
 /// One boundary time to produce: the valid time and the intermediate file
 /// carrying that time's first guess.  Which source model produced the
-/// intermediate is invisible here by design: cadence and availability are
+/// intermediate is invisible here by design — cadence and availability are
 /// the caller's registry data, and the file format is the source-agnostic WPS
 /// intermediate the arbitrary ingest already emits for every registered
 /// source.
@@ -114,6 +114,19 @@ pub struct LbcConfig {
     /// [`scalars::AbsentNumbers`].
     #[serde(default="absent_numbers_default",deserialize_with="absent_numbers")]
     pub absent_numbers: scalars::AbsentNumbers,
+    /// `exact` (the default of a job that does not name it) or `correct`, as the
+    /// case-7 job takes it: correct interpolates temperature, moisture and wind on
+    /// the first guess's surface level and the levels above the source's ground
+    /// (IN8, [`crate::rrfs_init::vinterp::surface_anchored`]), so the boundaries
+    /// are built the way the init is.
+    #[serde(default="crate::rrfs_init::job::physics_mode_default",deserialize_with="crate::rrfs_init::job::physics_mode")]
+    pub physics_mode: crate::lbc::PhysicsMode,
+    /// Where smoke and dust come from; see [`scalars::AerosolInputs`].
+    #[serde(default)]
+    pub aerosol_inputs: scalars::AerosolInputs,
+    /// `config_anthro_scheme` on: with `gefs-aerosols`, UNSF becomes lbc_unspc_fine.
+    #[serde(default)]
+    pub anthro: bool,
 }
 fn climatology_default() -> bool { true }
 fn absent_numbers_default()->scalars::AbsentNumbers {scalars::AbsentNumbers::FromMass}
@@ -151,6 +164,8 @@ pub struct IntervalReceipt {
     /// were diagnosed from mass at this time (`[nr, nc, ni]`).
     pub absent_numbers: String,
     pub numbers_from_mass: [u64; 3],
+    /// First-guess RH values below zero read as zero (`hinterp::zero_negative_relhum`).
+    pub relhum_negative_zeroed: u64,
 }
 
 /// The whole run's receipt.
@@ -164,6 +179,9 @@ pub struct LbcReceipt {
     pub extrap_airtemp: String,
     pub use_spechumd: bool,
     pub oned_underflow: String,
+    /// `exact` or `correct`, and the boundary findings applied (IN8 in correct mode).
+    pub physics_mode: String,
+    pub corrections: Vec<String>,
     pub intervals: Vec<IntervalReceipt>,
     /// Seconds to read the grid file's mesh and vertical metrics.
     pub setup_seconds: f64,
@@ -281,6 +299,8 @@ fn build_lbc_inner(cfg: &LbcConfig) -> MpasResult<LbcReceipt> {
         extrap_airtemp: cfg.extrap_airtemp.label().to_string(),
         use_spechumd: cfg.use_spechumd,
         oned_underflow: cfg.oned_underflow.label().to_string(),
+        physics_mode: cfg.physics_mode.label().to_string(),
+        corrections: if cfg.physics_mode==crate::lbc::PhysicsMode::Correct {vec!["IN8".to_string()]} else {vec![]},
         ..Default::default()
     };
 
@@ -290,11 +310,11 @@ fn build_lbc_inner(cfg: &LbcConfig) -> MpasResult<LbcReceipt> {
     let mut aerosol_cache=None;
     let mut first_guess_cache=None;
     let inventory_started=std::time::Instant::now();
-    let levels=stream::independent_levels(&cfg.intervals)?;
+    let levels=stream::independent_levels(&cfg.intervals,cfg.aerosol_inputs)?;
     eprintln!("[case9] boundary inventory: {:.3} s (ends {:.1})",inventory_started.elapsed().as_secs_f64(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64());
     let jobs=if levels.is_some() {stream::workers(cfg,mesh.n_cells,mesh.n_edges,metrics.n_vert_levels,levels.as_ref().unwrap().scalar_species)} else {1};
-    eprintln!("[case9] boundary workers={jobs}, shared interpolation threads={}, memory budget<=56 GB, independent={}",
-        rayon::current_num_threads(),levels.is_some());
+    eprintln!("[case9] boundary workers={jobs}, shared interpolation threads={}, memory budget {:.1} GB, independent={}",
+        rayon::current_num_threads(),stream::memory_budget() as f64/1e9,levels.is_some());
     // The first time establishes the native caller state and climatology.
     let first=&cfg.intervals[0];
     let (one,file)=build_one_time(cfg,&mesh,&metrics,&header,&aerosol_landmask,first,&mut aerosol_cache,&mut first_guess_cache,None)?;
@@ -392,6 +412,7 @@ fn build_one_time(
     let slabs = read_lbc_met_file(&interval.met_path)?;
     clock.mark("read first-guess file");
     let mut fg = horizontal_pass(&slabs, mesh, cfg, &mut receipt,first_guess_cache.take())?;
+    receipt.relhum_negative_zeroed = crate::init::hinterp::zero_negative_relhum(&mut fg.rh);
     clock.mark("horizontal interpolation");
     let nfg = fg.vert_level.len();
     if let Some(levels)=continuation_levels {
@@ -437,7 +458,16 @@ fn build_one_time(
         projection::rotate_velocities(header,&mesh.lat_edge,&mesh.lon_edge,&mut fg.u,&mut fg.v)?;
     }
     clock.mark("pressure branch, rotation");
+    if cfg.aerosol_inputs==scalars::AerosolInputs::GefsAerosols {
+        scalars::combine_gefs_aerosols(&mut fg.scalars,n_cells,nfg,cfg.smoke,cfg.dust)?;
+    }
     let mut scalar_state=scalars::interpolate(&fg.scalars,&fg.vert_level,&fg.z,&metrics.zgrid,true,cfg.smoke,cfg.dust)?;
+    // 85a3243e cases.F:8856-9175: lbc_unspc_fine, with config_anthro_scheme on.
+    let unspc_fine=if cfg.anthro && cfg.aerosol_inputs==scalars::AerosolInputs::GefsAerosols {
+        let mut field=vec![0.;n_cells*metrics.n_vert_levels];
+        scalars::interpolate_species(&fg.scalars[scalars::UNSF],&mut field,&fg.vert_level,&fg.z,&metrics.zgrid,true,true)?;
+        Some(field)
+    } else {None};
     clock.mark("scalar vertical interpolation");
     // RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_cases.F:8717-8727
     // at 1d6e370e. The surface pressure log sentinel mutates the retained
@@ -459,6 +489,10 @@ fn build_one_time(
     // Vertical interpolation on cells: t, relhum, spechum, pressure.
     let zgrid = &metrics.zgrid;
     let extrap_t = cfg.extrap_airtemp;
+    let anchor = cfg.physics_mode == crate::lbc::PhysicsMode::Correct;
+    let anchored_or = |anchored: &Option<(Vec<f32>, Vec<f32>)>, coord: &[f32], value: &[f32]| -> (Vec<f32>, Vec<f32>) {
+        match anchored {Some((z, v)) => (z.clone(), v.clone()), None => (coord[..nfg - 1].to_vec(), value[..nfg - 1].to_vec())}
+    };
     type CellCol = (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>);
     let columns: Vec<MpasResult<CellCol>> = (0..n_cells)
         .into_par_iter()
@@ -482,10 +516,14 @@ fn build_one_time(
             let mut spechum = vec![0.0f32; nz];
             let mut pressure = vec![0.0f32; nz];
 
+            let surface = |coord: &[f32], value: &[f32]| if anchor {
+                crate::rrfs_init::vinterp::surface_anchored(coord, value, fg.soilz[c] + 2.0, |x| x.is_finite() && x > 0.0)
+            } else {None};
             prep(&mut coord, &mut value, &|k| fg.t[c][k]);
+            let (tz, tv) = anchored_or(&surface(&coord, &value), &coord, &value);
             for k in 0..nz {
                 let target = 0.5 * (zgrid[c][k] + zgrid[c][k + 1]);
-                t[k] = vertical_interp(target, &coord[..nfg - 1], &value[..nfg - 1], extrap_t)
+                t[k] = vertical_interp(target, &tz, &tv, extrap_t)
                     .map_err(|_| {
                         MpasError::Refusal(format!(
                             "temperature extrapolation above the first-guess column top under \
@@ -496,24 +534,40 @@ fn build_one_time(
             }
 
             prep(&mut coord, &mut value, &|k| fg.rh[c][k]);
+            let (rz, rv) = anchored_or(&surface(&coord, &value), &coord, &value);
             for k in (0..nz).rev() {
                 let target = 0.5 * (zgrid[c][k] + zgrid[c][k + 1]);
                 relhum[k] = vertical_interp(
                     target,
-                    &coord[..nfg - 1],
-                    &value[..nfg - 1],
+                    &rz,
+                    &rv,
                     Extrap::Constant,
                 )
                 .unwrap_or(value[0]);
             }
 
-            prep(&mut coord, &mut value, &|k| fg.sh[c][k].max(0.0));
+            // IN8: a surface level without specific humidity takes it from its temperature and relative humidity at
+            // the surface pressure the isobaric levels give at the source's ground (case 9 reads no PSFC).
+            let surface_sh = if anchor {
+                let sfc = fg.vert_level.iter().position(|&v| v == SURFACE_LEVEL_TAG);
+                sfc.map_or(0.0, |sfc| {
+                    let (z, p): (Vec<f32>, Vec<f32>) = (0..nfg).filter(|&k| k != sfc).map(|k| (fg.z[c][k], fg.p[c][k])).unzip();
+                    let psfc = crate::rrfs_init::vinterp::pressure_at(fg.soilz[c], &z, &p);
+                    if psfc.is_finite() {crate::rrfs_init::vinterp::surface_specific_humidity(fg.t[c][sfc], psfc, fg.rh[c][sfc])} else {0.0}
+                })
+            } else {0.0};
+            prep(&mut coord, &mut value, &|k| if anchor && fg.vert_level[k] == SURFACE_LEVEL_TAG && !(fg.sh[c][k] > 0.0) {
+                surface_sh
+            } else {
+                fg.sh[c][k].max(0.0)
+            });
+            let (qz, qv) = anchored_or(&surface(&coord, &value), &coord, &value);
             for k in (0..nz).rev() {
                 let target = 0.5 * (zgrid[c][k] + zgrid[c][k + 1]);
                 spechum[k] = vertical_interp(
                     target,
-                    &coord[..nfg - 1],
-                    &value[..nfg - 1],
+                    &qz,
+                    &qv,
                     Extrap::Constant,
                 )
                 .unwrap_or(value[0]);
@@ -599,10 +653,17 @@ fn build_one_time(
                 value[k] = fg.u[e][k];
             }
             sorted_column(&mut coord, &mut value);
+            // IN8 at the edge, for two real cells: the 10 m wind at 10 m over their mean source ground.
+            let inside = |c: usize| c >= 1 && c <= n_cells;
+            let anchored = if anchor && inside(c1) && inside(c2) {
+                crate::rrfs_init::vinterp::surface_anchored(&coord, &value,
+                    0.5 * (fg.soilz[c1 - 1] + fg.soilz[c2 - 1]) + 10.0, |x| x.is_finite())
+            } else {None};
+            let (wz, wv) = anchored_or(&anchored, &coord, &value);
             (0..nz)
                 .map(|k| {
                     let target = 0.25 * (g1[k] + g1[k + 1] + g2[k] + g2[k + 1]);
-                    vertical_interp(target, &coord[..nfg - 1], &value[..nfg - 1], Extrap::Constant)
+                    vertical_interp(target, &wz, &wv, Extrap::Constant)
                         .unwrap_or(value[nfg - 2])
                 })
                 .collect()
@@ -655,7 +716,7 @@ fn build_one_time(
             let mut rho_zz = vec![0.0f32; nz];
             let mut pressure = p_col[c].clone();
 
-            // Exner, theta, and the first rho_zz, with NO virtual factor,
+            // Exner, theta, and the first rho_zz — with NO virtual factor,
             // which is where this case departs from case 7.
             for k in 0..nz {
                 exner[k] = (pressure[k] / P0).powf(RGAS / CP);
@@ -893,6 +954,7 @@ fn build_one_time(
     }
     if cfg.smoke {extra.insert("lbc_smoke_fine".into(),scalar_state[12].as_slice());}
     if cfg.dust {extra.insert("lbc_dust_fine".into(),scalar_state[13].as_slice());extra.insert("lbc_dust_coarse".into(),scalar_state[14].as_slice());}
+    if let Some(values)=unspc_fine.as_ref() {extra.insert("lbc_unspc_fine".into(),values.as_slice());}
     let fields = emit::LbcFields {
         qv: &lbc_qv,
         extra,
@@ -940,7 +1002,7 @@ fn horizontal_pass(
     let nfg_cap = cfg.n_fg_levels;
 
     let mut fg = previous.unwrap_or_else(|| FgLbc {
-        scalars:(0..scalars::COUNT).map(|_| Vec::new()).collect(),
+        scalars:(0..scalars::INPUT_COUNT).map(|_| Vec::new()).collect(),
         vert_level: Vec::new(),
         t: zero_columns(n_cells, nfg_cap),
         rh: zero_columns(n_cells, nfg_cap),
@@ -969,7 +1031,7 @@ fn horizontal_pass(
 
     for (s, _iproj) in slabs {
         receipt.met_records_read += 1;
-        if !LBC_MET_FIELDS.contains(&s.field.as_str()) && scalars::input_index(&s.field).is_none() {
+        if !LBC_MET_FIELDS.contains(&s.field.as_str()) && scalars::input_index_for(&s.field,cfg.aerosol_inputs).is_none() {
             if !receipt.met_records_ignored.contains(&s.field) {
                 receipt.met_records_ignored.push(s.field.clone());
             }
@@ -1041,7 +1103,7 @@ fn horizontal_pass(
                 scatter_level(&mut fg.p, level_index, &values);
             }
             "SOILHGT" => fg.soilz.copy_from_slice(&values),
-            other => {let i=scalars::input_index(other).expect("scalar passed field filter");
+            other => {let i=scalars::input_index_for(other,cfg.aerosol_inputs).expect("scalar passed field filter");
                 if fg.scalars[i].is_empty() {fg.scalars[i]=zero_columns(n_cells,nfg_cap);}
                 scatter_level(&mut fg.scalars[i], level_index, &values);},
         }

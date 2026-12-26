@@ -141,7 +141,8 @@ def update(state,cfg,*,history_due):
         return fields.get(name,zero[0])
     def cloud(name):
         return fields.get(name,zero)
-    scratch=state.existing_scratch
+    # Lookups of slots initialize() allocated; existing_scratch never allocates.
+    existing=state.existing_scratch
     f=np.float32;i=np.int32
     columns = get_kernel("gsd_diagnostics", "gsd_columns")
     if getattr(state, "use_theta_m", 0):
@@ -152,29 +153,29 @@ def update(state,cfg,*,history_due):
         (u,v,state.w,state.php,state.phb,i(state.phb.ndim==3),
          state.thp,state.thb,i(state.thb.ndim==3),state.p,state.alt,
          *(species(name) for name in ("qv","qc","qr","qi","qs","qg","qh")),
-         state.znw,scratch("gsd_density"),scratch("gsd_temperature"),
-         scratch("gsd_wind10"),scratch("gsd_wind80"),
+         state.znw,existing("gsd_density"),existing("gsd_temperature"),
+         existing("gsd_wind10"),existing("gsd_wind80"),
          state.msft,cloud("qc_bl"),cloud("cldfra_bl"),surface("u10"),surface("v10"),
-         scratch("gsd_pressure_w"),
-         *(scratch(name) for name in COLUMN_OUTPUTS),
-         scratch("hail_maxk1") if scratch("hail_maxk1") is not None else zero[0],
-         scratch("hail_max2d") if scratch("hail_max2d") is not None else zero[0],
+         existing("gsd_pressure_w"),
+         *(existing(name) for name in COLUMN_OUTPUTS),
+         existing("hail_maxk1") if existing("hail_maxk1") is not None else zero[0],
+         existing("hail_max2d") if existing("hail_max2d") is not None else zero[0],
          i(nx),i(ny),i(nz),f(state.p_top),i(bool(history_due)),i(cfg.icloud_bl),
          i(cfg.mp_physics in (8,28))))
     # Multi-pass device reductions, no host scalar extraction or synchronization.
-    maxima=tuple(cp.max(scratch(slot)) for slot in ("ltg1_max","ltg2_max"))
+    maxima=tuple(cp.max(existing(slot)) for slot in ("ltg1_max","ltg2_max"))
     get_kernel("gsd_diagnostics","gsd_lightning3")(((nx*ny+255)//256,),(256,),
-        (scratch("ltg1_max"),scratch("ltg2_max"),scratch("ltg3_max"),*maxima,i(nx*ny)))
+        (existing("ltg1_max"),existing("ltg2_max"),existing("ltg3_max"),*maxima,i(nx*ny)))
     for slot in ("hail_maxk1","hail_max2d"):
-        if scratch(slot) is not None:
-            cp.maximum(scratch(slot+"_run"),scratch(slot),out=scratch(slot+"_run"))
-    refl=scratch("refl_10cm")
+        if existing(slot) is not None:
+            cp.maximum(existing(slot+"_run"),existing(slot),out=existing(slot+"_run"))
+    refl=existing("refl_10cm")
     if history_due and refl is not None:
         rainc=getattr(state.physics,"cu_raincv",None)
         get_kernel("gsd_diagnostics","gsd_reflectivity")(((nx*ny+127)//128,),(128,),
             (refl,state.phb,i(state.phb.ndim==3),state.ht,
              zero[0] if rainc is None else rainc,
-             *(scratch(name) for name in ("composite_refl_10cm","refl_10cm_1km","refl_10cm_4km")),
+             *(existing(name) for name in ("composite_refl_10cm","refl_10cm_1km","refl_10cm_4km")),
              i(nx),i(ny),i(nz),f(cfg.dt)))
 
 
@@ -195,6 +196,27 @@ def finalize_history_fields(fields):
         (a,b,out,cp.max(a),cp.max(b),np.int32(a.size)))
     fields["LTG3_MAX"]=cp.asnumpy(out) if host else out
     return fields
+
+
+def domain_lightning_threat_host(ltg1, ltg2):
+    """Evaluate gsd_lightning3 on assembled float32 checkpoint planes."""
+    f = np.float32
+    threat = f(.95) * ltg1
+    max_ltg2 = ltg2.max()
+    if max_ltg2 > f(0):
+        # The kernel rounds each division, multiplication and addition.
+        weight = f(.05) * (ltg1.max() / max_ltg2)
+        threat += weight * ltg2
+    threat[threat < f(.02) * f(1.22)] = f(0)
+    return threat
+
+
+def finalize_host_lightning_carriers(members):
+    """Replace the slab-local LTG3 member without mutating the borrowed planes."""
+    ltg1, ltg2, ltg3 = ("scratch/ltg1_max", "scratch/ltg2_max", "scratch/ltg3_max")
+    if all(name in members for name in (ltg1, ltg2, ltg3)):
+        members[ltg3] = domain_lightning_threat_host(members[ltg1], members[ltg2])
+
 
 COLUMN_OUTPUTS=("wspd10max","wspd10umax","wspd10vmax","w_up_max","w_dn_max",
     "w_mean","gsd_w_mean_sum","gsd_step_count","grpl_max","refd_max","refdm10c_max",

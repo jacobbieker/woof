@@ -10,6 +10,12 @@ RunConfig and radiation geometry (woof.core.physics) as a WRF domain's does; :fu
 
 Diagnostic only: nothing the step reads.  A frame's valid time is the schedule's, so a resumed run writes the
 rows its uninterrupted run would.
+
+Partitioned writers (same-host ranks, the full-step LTS class executor): every row is a function of its own cell's
+latitude, longitude and the frame's valid time (per-column kernels, a per-column float64 storm factor, and the Joule
+row one number for the run), so each partition's seam evaluates its owned cells (which lead its local ordering) with
+:func:`owned_fields`, and :func:`gathered_fields` places them in the global cell order: the one-card rows, word for
+word.
 """
 from __future__ import annotations
 
@@ -25,13 +31,9 @@ def seam_holders(seam) -> tuple:
                  if h is not None)
 
 
-def refuse_unwired(backend, mode: str) -> None:
-    """Refuse a launch mode whose history writer does not carry these rows when the seam asks for them, rather than
-    run and write frames without them."""
-    if seam_holders(getattr(backend, "_seam", None)):
-        raise NotImplementedError(f"spacewx_ionosphere_opt / spacewx_aurora_opt with {mode}: that path's history "
-                                  "writer does not carry the space-weather rows yet; run on one card without active "
-                                  "local time stepping")
+def backend_holders(backend) -> tuple:
+    """:func:`seam_holders` of a column backend's current seam."""
+    return seam_holders(getattr(backend, "_seam", None))
 
 
 def _when(valid_time) -> datetime:
@@ -73,9 +75,41 @@ def cell_fields(holders, valid_time, n_cells: int) -> dict:
     return out
 
 
+def owned_fields(backend, valid_time, n_owned: int):
+    """One partition's rows on its owned cells (the first ``n_owned`` local columns), as :func:`cell_fields` gives
+    them; None when the options are off on its seam.  Read from the backend's current seam (a refused step rebuilds
+    it)."""
+    holders = backend_holders(backend)
+    if not holders:
+        return None
+    return cell_fields(holders, valid_time, int(n_owned))
+
+
+def gathered_fields(layouts, per_partition) -> dict:
+    """Every partition's :func:`owned_fields` in the global cell order: the one-card :func:`cell_fields` mapping
+    (same names, order, units and words).  Empty when the options are off everywhere; a partition without them while
+    another has them is refused by name (the partitions share one configuration)."""
+    per_partition = list(per_partition)
+    if all(item is None for item in per_partition):
+        return {}
+    if any(item is None for item in per_partition):
+        armed = [index for index, item in enumerate(per_partition) if item is not None]
+        raise RuntimeError(f"spacewx rows are armed on partitions {armed} only, of {len(per_partition)}")
+    first = per_partition[0]
+    for index, item in enumerate(per_partition[1:], start=1):
+        if list(item) != list(first) or any(item[name][1:] != first[name][1:] for name in first):
+            raise RuntimeError(f"spacewx rows of partition {index} differ in names or units from partition 0's")
+    from woof.hex.drivers.samehost_identity_v841 import assemble_owned_arrays
+    arrays = assemble_owned_arrays(layouts, [{name: item[name][0] for name in first} for item in per_partition],
+                                   kinds={name: "cell" for name in first}, native_pads=())
+    return {name: (np.ascontiguousarray(arrays[name], dtype=np.float32), ("nCells",), first[name][2])
+            for name in first}
+
+
 def long_name(name: str) -> str:
     from woof.io.wrf_output_schema import REGISTRY_VAR_META
     return REGISTRY_VAR_META[name][0]
 
 
-__all__ = ["cell_fields", "long_name", "preload", "refuse_unwired", "seam_holders"]
+__all__ = ["backend_holders", "cell_fields", "gathered_fields", "long_name", "owned_fields", "preload",
+           "seam_holders"]

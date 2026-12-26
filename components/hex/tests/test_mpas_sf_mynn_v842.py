@@ -39,8 +39,9 @@ def test_rp3_exact_source_and_correct_declaration():
     import hashlib
     from woof.hex.mpasphys.driver_v842 import (Backend, resolve_namelist,
         settle_corrections, table_declarations)
+    # W09 re-pin (1cb5e0f9 -> ca61a6eb): the nzol<0 refusal flag, no arithmetic change.
     assert hashlib.sha256(port._cuda_source().encode()).hexdigest() == (
-        '1cb5e0f931bf2b384aa3a11f87c379aecb271202dd9576e1ef5a7d7dd96a139b')
+        'ca61a6eb6c0e6e4a664d6970fab180086fab90b984063ab4107ab6ebf3adb3ac')
     assert port._driver_source({'unrelated'}) == port._driver_source()
     assert 'float recovered=' in port._driver_source({'RP3'})
     assert table_declarations('surface_layer','sf_mynn',Backend.HEX_CUDA) == {'RP3'}

@@ -199,6 +199,15 @@ def _gf_module(nz: int, *, spp_conv: int = 0, evaporation_booking: bool = False)
     if spp_conv:
         from woof.core.spp_kernel_sources import load_spp_module
         return load_spp_module("gf", gf_kernel_capacity(nz), defines=extra)
+    from woof.core import regional_speed
+    if regional_speed.fast_libm_enabled():
+        # WOOF_REGIONAL_FAST_LIBM (3.0.12): the unit's round-to-nearest operator words
+        # become plain operators (kernels/fast/gf.cu.diff), under their own define.
+        from woof.core import physics_fast
+        defs = (("GF_FAST_MATH", 1),) + extra
+        if nz > _GF_KMAX_DEFAULT:
+            defs = (("GF_KMAX", int(nz)),) + defs
+        return physics_fast.load_module("gf", defs)
     if nz <= _GF_KMAX_DEFAULT and not extra:
         from woof.core.kernels import load_module
 
@@ -660,7 +669,8 @@ class GrellFreitas:
         rainc = cp.ascontiguousarray(
             sca[:, _OUT_SCA.index("raincv")].reshape(ny, nx))
         _mask_output_support(rainc, cfg)
-        if int(getattr(cfg, "cu_diag", 0)):
+        # WRF calls convtrans_prep once a step; under feedback the block below is that call.
+        if int(getattr(cfg, "cu_diag", 0)) and not cfg.cu_rad_feedback:
             # convtrans_prep after GFDRV (module_first_rk_step_part1.F:
             # 1547-1563; module_convtrans_prep.F reads GD_CLOUD/GD_CLOUD2 for
             # cu_phys 3 as for 5): the time-averaged QC_CU/QI_CU that

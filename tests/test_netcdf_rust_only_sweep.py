@@ -15,12 +15,11 @@ Four lists, and the point is that all four are explicit:
   ESCAPE: the default engine is the project's Rust writer and the environment
   variable that reaches netCDF4 is named in the module.
 * :data:`_OPEN_FINDINGS` may, and is the accurate one: a data path that has
-  NOT been converted, named with the finding against it.  It is EMPTY
-  today -- F1 (wrfinput/wrfbdy) and F2 (`woof spectral score`) of the
-  2026-08-18 hidden-scope audit were both closed, by separate lanes, and
-  each module moved to the list its new state belongs in.  The list stays
-  because the next unconverted read needs somewhere to be DECLARED rather
-  than excused, and an empty list says "none open" out loud.
+  NOT been converted, named with the finding against it.  F1
+  (wrfinput/wrfbdy) and F2 (`woof spectral score`) of the 2026-08-18
+  hidden-scope audit were both closed, by separate lanes, and each module
+  moved to the list its new state belongs in.  An unconverted read needs
+  somewhere to be DECLARED rather than excused.
 
 A module may not join any of them silently: the test fails if a module
 appears in none, so a new ``import netCDF4`` anywhere in the package has
@@ -50,6 +49,12 @@ _DECODERS = {
     "woof/verify/profiles.py",
     "woof/verify/spectral_io.py",
     "woof/verify/t0_state_digest.py",
+    # Converted in the 3.0.8 unlisted sweep: the setup-target frame read
+    # (P, PB, T, QVAPOR, winds, PSFC, T2, Q2 ...) and the packaged-profile
+    # variant's layer-coordinate read both went onto netCDF4 after the
+    # 2026-08-18 sweep without joining any list.
+    "woof/setup_targets.py",
+    "woof/source_authorities.py",
 }
 
 #: Modules that may still import netCDF4, each with the reason.
@@ -81,9 +86,35 @@ _DECODERS = {
 #: "independent-oracle" -- verification-only field reads of the external
 #:                reference, kept independent of the production decoder so
 #:                a shared decoder defect cannot validate itself.
+#: "attrs"     -- needs each attribute's STORED type (an NC_INT stays an
+#:                int) to write a file back as its source was; rw_netcdf's
+#:                inventory hands attribute values back untyped.
+#: "foreign-runtime" -- a runner executed by the Earth2Studio interpreter
+#:                (WOOF_EARTH2_PYTHON), never imported by woof: woof and
+#:                its Rust bridge are not installed there, and xarray is
+#:                that framework's own data API (InferenceOutputSource).
 _PLUMBING_OR_BLOCKED = {
     "woof/certify/pins.py": "plumbing",
     "woof/downscale.py": "plumbing",
+    # Earth-2 member identity: two integer global attributes
+    # (earth2_member, earth2_generation_seed) checked against the receipt
+    # before a generated trajectory is reused or handed on.  No field data.
+    "woof/earth2_members.py": "plumbing",
+    "woof/earth2_run.py": "plumbing",
+    # `woof earth2-diagnose` and the Earth-2 diagnostic door's runners
+    # (see "foreign-runtime"); woof's side reads their output on the bridge.
+    "woof/earth2_diagnose_runner.py": "foreign-runtime",
+    "woof/earth2_diagnostic_runner.py": "foreign-runtime",
+    # The Earth-2 generation runner (foreign-runtime).  Earth2Studio 1.x's
+    # NetCDF4Backend changed the time encoding every earth2 profile reads, so
+    # the runner writes the 0.19 layout itself with netCDF4 instead of through
+    # that backend (E2DA-0, 2026-12-13).
+    "woof/earth2_runner.py": "foreign-runtime",
+    # Fields are read and written in Rust (open_parent_history, the classic
+    # writer); netCDF4 reads only the global and per-variable attributes
+    # with their stored types, for the cropped frame to carry them as the
+    # parent wrote them (the same reader gap as wrf_boundary_extension).
+    "woof/moving_downscale.py": "attrs",
     "woof/ensemble/wrfout_inventory.py": "char",
     # The source-orography FIELD read moved to the bridge (audit HIT-5);
     # what is left on netCDF4 here is the RRTMGP asset-table sweep.
@@ -117,23 +148,36 @@ _PLUMBING_OR_BLOCKED = {
     "woof/verify/obs/cross_reader.py": "char",
     "woof/verify/metem_differential.py": "independent-oracle",
     "woof/wrf_backend_parity.py": "bytes",
-    # Declared when the hosted CPU lanes first ran this sweep on the Recast
-    # WOOF tree, each read for what its import is used for.
-    # Earth2 member admission compares two global attributes per frame.
-    "woof/earth2_members.py": "plumbing",
-    # Typed global and per-variable attributes, the reason
-    # woof/io/wrf_boundary_extension.py gives above.
-    "woof/moving_downscale.py": "attrs",
-    # "foreign-env": launched in Earth2Studio's own environment (torch,
-    # earth2studio, xarray), not in woof's; the bridge is not on that
-    # interpreter.
-    "woof/earth2_diagnose_runner.py": "foreign-env",
-    "woof/earth2_diagnostic_runner.py": "foreign-env",
+    # Static asset tables of the GFS v17 radiation: the k-distribution and
+    # cloud-optics files, and the MERRA-2 aerosol climatology months.
+    "woof/core/gfs_radiation.py": "tables",
+    "woof/core/gfs_radiation_inputs.py": "tables",
+    "woof/ad/gfs_v17/radiation/step.py": "tables",
+    # `python -m woof.ad.gfs_v17.columns`: the reference harness's column
+    # pool, read beside it to gate the twins.
+    "woof/ad/gfs_v17/columns.py": "independent-oracle",
+    # Byte comparison of two runs of one LES batch member.
+    "woof/ensemble/les_batch.py": "bytes",
+    # One global attribute, DT.
+    "woof/ncep_suite/hiresw.py": "plumbing",
+    # `python -m woof.io.frame_check`: finds frames written as zeros in runs
+    # already made, read by a library other than the one that wrote them.
+    "woof/io/frame_check.py": "independent-oracle",
     # "xarray-api": xarray in and out; the caller hands a Dataset/DataArray
     # or the module opens a Zarr/Icechunk store.  No NetCDF file is decoded.
     "woof/energy/icing_turbine.py": "xarray-api",
     "woof/energy/ramps.py": "xarray-api",
     "woof/ml_export.py": "xarray-api",
+    # DT global attribute and dimension lengths only
+    "woof/var_cli.py": "plumbing",
+    # Times character records
+    "woof/da/var/hybrid.py": "char",
+    # sets int global attributes on a copied wrfinput
+    "woof/da/var/nlmodel4d.py": "attrs",
+    # xarray over a Zarr/Icechunk store, no NetCDF file
+    "woof/io/icechunk_names.py": "xarray-api",
+    # xarray over a Zarr/Icechunk store, no NetCDF file
+    "woof/grad/obs_stores.py": "xarray-api",
 }
 
 #: Modules whose netCDF4 import IS an announced workaround engine: the
@@ -152,18 +196,26 @@ _WORKAROUND_ENGINE = {
 #: has not been converted yet.  Listed so the module is declared as
 #: UNCONVERTED rather than excused, and so this suite fails loudly if one
 #: appears that nobody has named.
-#: Empty is the truthful state as of 2026-08-18: `woof/wrf_direct.py`
+#: As of 2026-08-18 it was empty: `woof/wrf_direct.py`
 #: (audit F1) now writes every wrfinput and wrfbdy field on the Rust
 #: classic writer and sits in :data:`_WORKAROUND_ENGINE`, and
 #: `woof/verify/spectral_io.py` (audit F2) reads its planes through
 #: :mod:`woof.netcdf_bridge` and sits in :data:`_DECODERS`.
 #:
-#: Not empty in the Recast WOOF tree: the modules below arrived after the
-#: sweep (fork commits and the 1.0.x-1.1.x exports) with a netCDF4 field
-#: read or write that never went through rw_netcdf or the Rust writer.
-#: They are listed as found when the hosted CPU lanes first ran this file,
-#: so the open work is named rather than excused.
+#: Since 3.0.18 it names the field reads that came in between 2.9 and 3.0.17
+#: while this file ran on no release gate.  Each reads the values it should;
+#: each is to move onto the bridge.
+#: Fork modules below that upstream 1.2.10 does not list: the Recast WOOF tree's own
+#: unconverted netCDF4 reads and writes (fork commits and the 1.0.x-1.1.x exports).
 _OPEN_FINDINGS: dict[str, str] = {
+    "woof/core/gfs_v17_host.py": "gfs_v17 start fields on the mesh's own cells",
+    "woof/core/gfs_v17_pool_f32.py": "gfs_v17 start fields on the mesh's own cells",
+    "woof/core/mpas_column_suite.py": "gfs_v17 start fields in the 0 h history frame",
+    "woof/gfs_v17_start.py": "the gfs_v17 start builder: GFS surface analysis, fix tiles, init",
+    "woof/cf_archive_fetch.py": "20CRv3 mirror boxes by HTTP byte range, which the bridge cannot read",
+    "woof/ensemble/pool.py": "pool frames on the product lattice",
+    "woof/verify/ensemble/members.py": "member histories and pool frames for ensemble scores",
+    "woof/verify/ensemble/obs.py": "GLM flash files read from memory",
     "woof/core/hub_wind_diag.py": "writes the hub-height wind NetCDF4 product with netCDF4 (e98bbafd5)",
     "woof/core/windfarm_power_diag.py": "writes the per-turbine power NetCDF4 product with netCDF4 (eb0eb03b1)",
     "woof/earth2_run.py": "reads Earth2 member frames with netCDF4 (9c5ebdda9)",
@@ -176,7 +228,32 @@ _OPEN_FINDINGS: dict[str, str] = {
     "woof/energy/sample_hex.py": "reads MPAS history cells with netCDF4",
     "woof/radtran/reptran.py": "reads the REPTRAN gas-optics tables with netCDF4 (cc980b540)",
     "woof/regional_crop.py": "reads and writes the cropped global source with netCDF4 (30a4a3f56)",
-    "woof/setup_targets.py": "reads frame fields (XLAT, the target field) with netCDF4",
+    "woof/chem_inventory_frames.py": "reads emission-inventory fields from in-memory zip bytes with netCDF4 (the bridge takes a path)",
+    "woof/chem_tuvx.py": "reads the TUV-x tables with netCDF4",
+    "woof/core/solar_sites_diag.py": "writes the per-site solar NetCDF4 product with netCDF4",
+    "woof/core/urban_param.py": "reads URB_PARAM and urban fractions with netCDF4",
+    "woof/da/lightning.py": "reads wrfout fields for lightning assimilation with netCDF4",
+    "woof/da/tree_increments.py": "reads WRF state fields for tree increments with netCDF4",
+    "woof/da/var/analysis.py": "reads and rewrites WRF analysis fields with netCDF4",
+    "woof/da/var/gen_be.py": "reads WRF fields for the background-error statistics with netCDF4",
+    "woof/da/var/multi_inc.py": "rewrites a WRF file at another resolution with netCDF4",
+    "woof/da/var/radiance.py": "reads WRF surface fields for radiance assimilation with netCDF4",
+    "woof/chem_user_inventory.py": "reads the user emission inventory from in-memory bytes with netCDF4 (the bridge takes a path)",
+    "woof/ensemble/calibration.py": "reads ensemble member fields and tree files with netCDF4 for the calibration statistics",
+    "woof/obs/snow_ice_verif.py": "reads OSI SAF sea-ice concentration and forecast history fields with netCDF4 for the snow and ice verification scores",
+    "woof/fire_whatif.py": "reads the fire state and writes the what-if product with netCDF4",
+    "woof/ducting.py": "reads wrfout fields and writes the ducting product with netCDF4",
+    "woof/grad/obs_cost.py": "reads WRF fields for the observation cost with netCDF4",
+    "woof/grad/sensitivity.py": "reads and writes WRF sensitivity fields with netCDF4",
+    "woof/io/analysis_bundle.py": "copies the analysis bundle to a NETCDF3 file with netCDF4",
+    "woof/obs/imager_scene.py": "writes and reads the imager scene file with netCDF4",
+    "woof/obs/lightning.py": "reads flash fields with netCDF4 (CF unpacking, grouped files)",
+    "woof/obs/lightning_calibration.py": "reads flash fields from in-memory bytes with netCDF4 (the bridge takes a path)",
+    "woof/obs/e2s_amv_direct.py": "reads AMV point products from in-memory bytes with netCDF4 (the bridge takes a path)",
+    "woof/ingest/snow_depth_da.py": "analyses snow depth in place (r+) on a wrfinput or MPAS file and decodes station-id character arrays with netCDF4",
+    "woof/obs/satweave.py": "writes and reads the satweave scene with netCDF4",
+    "woof/solar_nsrdb.py": "writes and reads the solar series product with xarray",
+    "woof/static/buildings.py": "writes and reads the building-morphology NetCDF4 with netCDF4",
     "woof/track/splice.py": "reads and rewrites history frames with netCDF4 (d97400bcc)",
     "woof/ukv_source.py": "reads and writes UKV fields with netCDF4 (8929f6032)",
 }
@@ -278,17 +355,11 @@ def test_the_declared_exemptions_have_not_gone_stale():
 
 
 def test_the_sweep_actually_converted_something():
-    """Counts, not a boolean: the population really did shrink.
+    """Counts, not a boolean: no importer beyond the ones named above.
 
-    v2.3.3 had 29 importers. If this number climbs back up, the sweep is
-    being undone one module at a time.
-
-    That 29 counted a tree without the folded-in hex model, whose MPAS I/O
-    is an open finding by prefix (73 importers at 1.1.6), and the tree
-    outside it has since grown declared importers too (21 at upstream
-    1.1.0, 38 now), so the count is held at today's population, every one
-    declared: it may fall, and a new importer has to raise it here with its
-    reason.
+    A fixed ceiling (the 29 importers of v2.3.3) stood here too.  It counted
+    attribute reads, asset tables and tools beside the field reads the sweep
+    is about; those field reads are named one by one in _OPEN_FINDINGS.
     """
 
     importers = _python_netcdf_importers()
@@ -299,11 +370,97 @@ def test_the_sweep_actually_converted_something():
     assert len(importers) <= declared, (
         f"{len(importers)} modules import a Python NetCDF library; only "
         f"{declared} are declared exempt")
-    hex_tree = sum(1 for name in importers
-                   if any(name.startswith(prefix) for prefix in _OPEN_FINDING_PREFIXES))
-    assert hex_tree <= 73 and len(importers) - hex_tree <= 38, (
-        f"{len(importers) - hex_tree} importers outside the hex tree (38 when "
-        f"this was pinned) and {hex_tree} in it (73): the population climbed")
+
+
+#: Names that hold the process-wide netCDF4 lock around a session
+#: (woof.io.netcdf_serialization); the two module spellings ARE that lock.
+_SESSION_LOCKS = {"netcdf4_session", "NETCDF4_IO_LOCK", "_HDF5_LOCK", "_NETCDF_LOCK"}
+
+#: Opens outside a visible lock, each with why no second thread is in HDF5.
+_UNLOCKED_OPENS = {
+    "woof/io/wrfout.py": "the writer: every caller holds the lock around the whole session",
+    "woof/obs/grid_product.py": "the named escape writer of a one-threaded observation tool",
+    "woof/wrf_direct.py": "the named escape writer of the one-threaded preparation",
+    "woof/io/wrf_boundary_extension.py": "a one-threaded door of its own process",
+    "woof/verify/ensemble/members.py": "WrfoutMember._open, called only by methods that hold the lock",
+    "woof/verify/cases/real74_d01.py": "a one-threaded verification case",
+    "woof/verify/cases/real74_d02.py": "a one-threaded verification case",
+    "woof/verify/cases/real74_n5b.py": "a one-threaded verification case",
+    "woof/verify/cases/real74_n5s.py": "a one-threaded verification case",
+    "woof/verify/metem_differential.py": "a one-threaded verification tool",
+    "woof/verify/obs/cross_reader.py": "a one-threaded verification tool",
+    "woof/wrf_backend_parity.py": "a one-threaded verification tool",
+}
+
+
+def _unlocked_opens(path: Path) -> list[int]:
+    """Lines that open a netCDF4 ``Dataset`` outside a lock the source shows."""
+    tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+    library, classes = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            library |= {a.asname or a.name for a in node.names if a.name == "netCDF4"}
+        elif isinstance(node, ast.ImportFrom) and node.module in ("netCDF4", _DEFERRED_PROXY[0]):
+            classes |= {a.asname or a.name for a in node.names
+                        if node.module == "netCDF4" and a.name == "Dataset"}
+            library |= {a.asname or a.name for a in node.names if a.name == "netCDF4"}
+
+    def locks(expression) -> bool:
+        return any((isinstance(n, ast.Name) and n.id in _SESSION_LOCKS)
+                   or (isinstance(n, ast.Attribute) and n.attr in _SESSION_LOCKS)
+                   for n in ast.walk(expression))
+
+    found = []
+
+    def walk(node, held):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            held = held or any(locks(d) for d in node.decorator_list)
+        elif isinstance(node, ast.With):
+            held = held or any(locks(i.context_expr) for i in node.items)
+        elif isinstance(node, ast.Call) and not held:
+            f = node.func
+            if ((isinstance(f, ast.Name) and f.id in classes)
+                    or (isinstance(f, ast.Attribute) and f.attr == "Dataset"
+                        and isinstance(f.value, ast.Name) and f.value.id in library)):
+                found.append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            walk(child, held)
+
+    walk(tree, False)
+    return found
+
+
+def test_every_netcdf4_reader_takes_the_process_wide_lock():
+    """One thread in HDF5 at a time, in every module that opens a file.
+
+    The breakage (woof.io.netcdf_serialization): a table opened on the main
+    thread while a history writer thread was inside HDF5 ended the run with
+    SIGSEGV or SIGBUS and no message.  Until 3.0.18 eleven modules opened
+    files with no lock, among them the GFS v17 radiation, which reads the
+    next month of its aerosol climatology in mid forecast
+    (tests/test_gfs_aerosol_month_change_lock.py).
+    """
+
+    # The fork's own unconverted modules (the open findings upstream 1.2.10
+    # does not list, and the folded-in hex tree) are named open findings
+    # until they move onto the bridge; the lock rule binds the rest.
+    upstream_open = {"woof/core/gfs_v17_host.py", "woof/core/gfs_v17_pool_f32.py",
+                     "woof/core/mpas_column_suite.py", "woof/gfs_v17_start.py",
+                     "woof/cf_archive_fetch.py", "woof/ensemble/pool.py",
+                     "woof/verify/ensemble/members.py", "woof/verify/ensemble/obs.py"}
+    opens = {name: _unlocked_opens(_PACKAGE.parent / name)
+             for name in _python_netcdf_importers()
+             if _PLUMBING_OR_BLOCKED.get(name) != "foreign-runtime"
+             and (name in upstream_open or not _declared_open(name))}
+    unlocked = {name: lines for name, lines in opens.items()
+                if lines and name not in _UNLOCKED_OPENS}
+    assert not unlocked, (
+        "netCDF4 file(s) opened outside woof.io.netcdf_serialization."
+        f"netcdf4_session: {unlocked}")
+    from _woof_snapshot import left_out
+    stale = sorted(name for name in _UNLOCKED_OPENS
+                   if not opens.get(name) and not left_out(name))
+    assert not stale, f"_UNLOCKED_OPENS names modules with no such open: {stale}"
 
 
 @pytest.mark.parametrize("module", sorted(_DECODERS))

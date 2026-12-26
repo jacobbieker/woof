@@ -20,16 +20,19 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import time
 from types import SimpleNamespace
 
 import numpy as np
 from netCDF4 import Dataset
 
+from woof.hex.errors import MpasPortError
 from woof.hex.lbc import LBC_REQUIRED_VARIABLES, LBC_OPTIONAL_SCALAR_VARIABLES
 from woof.hex.lbc_stream import FORMAT, READY, SERIES, atomic_json, file_name, sha256
 from woof.hex.moving_remap import SphericalCells
 from woof.hex import analysis_remap as transfer
+from woof.hex.handover_numbers import RIME_SPECIES
 
 
 def valid_time(path):
@@ -44,18 +47,45 @@ def valid_time(path):
     return datetime.strptime(match.group(1), '%Y-%m-%d_%H.%M.%S')
 
 
+class ParentHistoryRefusal(MpasPortError, ValueError):
+    """A parent history that cannot start or bound a region, named in one sentence."""
+
+
+def require_edge_wind(path):
+    """Refuse a parent frame that holds no wind on the cell edges, the wind the model steps.
+
+    THE BREAKAGE THIS PREVENTS: limited-area runs of the WOOF-ArWen route left ``normal_u`` out of their history until 0.7.8
+    (drivers.run_cuda_v841_full_physics_x4.without_native_edge_pad), and a region cut from one stopped after its mesh
+    was built with "u=None is refused", which names neither the file nor what to do."""
+    with Dataset(path) as dataset:
+        if not {'normal_u', 'u', 'ru'} & set(dataset.variables):
+            raise ParentHistoryRefusal(
+                f"the parent's history {path} lacks the wind on cell edges (normal_u), so no region can be cut from "
+                "it: woof hex before 0.7.8 left that wind out of the history of regional runs on ArWen physics; run "
+                "the parent again with this version.")
+
+
 def load_history(path, reference_path, geometry, species):
     """Rehydrate public history on the same initialized parent grid."""
     from woof.hex.driver import load_mpas_initial_state
+    require_edge_wind(path)
     with Dataset(path) as dataset, Dataset(reference_path) as reference:
         for name in ('indexToCellID', 'indexToEdgeID'):
             if name not in dataset.variables or not np.array_equal(dataset[name][:], reference[name][:]):
                 raise ValueError(f'parent history {name} differs from the analysis geometry: {path}')
         velocity = 'normal_u' if 'normal_u' in dataset.variables else 'u'
+        # P3 has one ice category: its history holds the rime pair and no snow or graupel.  THE BREAKAGE: a P3 region
+        # cut from a P3 parent stopped with "qs=None is refused".  Only a region that takes the rime pair reads such a
+        # frame; any other row would start the parent's graupel as cloud ice, so it keeps the refusal.
+        one_ice = set(RIME_SPECIES) <= set(species) and set(RIME_SPECIES) <= set(dataset.variables)
+        present = tuple(name for name in species
+                        if not (one_ice and name in ('qs', 'qg') and name not in dataset.variables))
     state, reference, saved = load_mpas_initial_state(path, geometry.mesh, geometry.vertical,
-        scalar_names=species, reference_path=reference_path, terrain_metrics=geometry.terrain_metrics,
+        scalar_names=present, reference_path=reference_path, terrain_metrics=geometry.terrain_metrics,
         allow_regional_sentinels=bool(geometry.mesh.is_regional), cold_start=True,
         return_saved_diagnostics=True, normal_velocity_name=velocity)
+    if present != tuple(species):
+        state.scalars = transfer.with_zero_planes(state.scalars, present, tuple(species))
     return SimpleNamespace(mesh=geometry.mesh, vertical=geometry.vertical, terrain_metrics=geometry.terrain_metrics,
                             state=state, reference=reference, saved_diagnostics=saved)
 
@@ -181,6 +211,10 @@ def _cut_history(job):
     return destination
 
 
+class SubsetReachesParentRim(RuntimeError):
+    """The cap around the target, with the cut's own boundary rings, reaches a regional parent's outermost ring."""
+
+
 def parent_subset(args, histories, workdir, jobs):
     """Cut the parent to the target's cap; return (grid, static, analysis, histories, receipt)."""
     import subprocess
@@ -198,7 +232,13 @@ def parent_subset(args, histories, workdir, jobs):
                 '--out', str(cut[role]), '--clobber']
         if role != 'grid':
             argv += ['--cull-provenance-grid', str(grid)]
-        subprocess.run(argv, check=True, stdout=subprocess.DEVNULL)
+        done = subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if done.stderr:
+            sys.stderr.write(done.stderr)
+        if done.returncode != 0:
+            if role == 'grid' and 'outermost ring' in done.stderr:
+                raise SubsetReachesParentRim(done.stderr.strip().splitlines()[-1])
+            raise subprocess.CalledProcessError(done.returncode, argv, stderr=done.stderr)
     index = _position_index(grid, args.source_grid)
     folder = workdir / 'history'
     folder.mkdir(exist_ok=True)
@@ -232,10 +272,18 @@ def produce(args):
     else:
         if getattr(args, 'parent_subset', 'off') == 'auto':
             # A history frame keeps its clock in xtime, so the cut frames are timed like the originals.
-            grid, static, analysis, histories, subset_receipt = parent_subset(
-                args, args.history, output.with_name(output.name + '.parent-subset'), args.jobs)
-            args.source_grid, args.source_static, args.analysis, args.history = grid, static, analysis, histories
-            print('PARENT SUBSET', json.dumps(subset_receipt), flush=True)
+            # The cut is a speed-up only. A regional parent only a little wider than the target (a 3 km parent
+            # 115 km wider than its 1 km child) leaves no room for the cap's margin and the cut's rings; the
+            # boundaries are then remapped from the whole parent, as with --parent-subset off.
+            try:
+                grid, static, analysis, histories, subset_receipt = parent_subset(
+                    args, args.history, output.with_name(output.name + '.parent-subset'), args.jobs)
+            except SubsetReachesParentRim as reason:
+                subset_receipt = dict(skipped=str(reason), remapped_from='the whole parent')
+                print('PARENT SUBSET skipped (the boundaries are remapped from the whole parent):', reason, flush=True)
+            else:
+                args.source_grid, args.source_static, args.analysis, args.history = grid, static, analysis, histories
+                print('PARENT SUBSET', json.dumps(subset_receipt), flush=True)
         timeline = [(start, args.analysis)] + [(valid_time(path), path) for path in args.history]
     timeline.sort(key=lambda item: item[0])
     if len(timeline) < 2 or timeline[0][0] != start:

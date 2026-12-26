@@ -454,6 +454,14 @@ MT_ACTIVE = ("u_pp", "v_pp", "u", "v", "mup", "rmu_t", "thp", "rth_t",
              "ww_ref", "p_pp")
 MT_PASSIVE = ("dnw", "rdnw", "fnm", "fnp", "c1h", "c2h", "mub2d", "msft",
               "msfu", "msfv")
+#: WRF 4.8.1's held MU relaxation (MU_RELAX_TEND), an active input only
+#: where ``MTGeometry.mu_relax`` is 1 (:func:`mt_active`).
+MT_RELAX = ("rmu_relax",)
+
+
+def mt_active(geom) -> tuple:
+    """:data:`MT_ACTIVE`, plus :data:`MT_RELAX` with the held relaxation."""
+    return MT_ACTIVE + (MT_RELAX if geom.mu_relax == 1 else ())
 
 
 @dataclass(frozen=True)
@@ -462,7 +470,10 @@ class MTGeometry:
     ``mapped`` selects advance_mu_th_msf's map factors (msfv is the
     strict path's msfv_inv, a multiplier); ``exact_frame`` adds
     advance_exact_frame_mu_t when ``spec_zone > 0``, as the strict
-    launcher does."""
+    launcher does.  ``mu_relax`` is the primal's flag
+    (lateral_bc.mu_relax_mode): 0 WRF 4.7.1's mass update, 1 adds the held
+    relaxation ``rmu_relax`` (WRF 4.8.1's MU_RELAX_TEND), 2 a zero third
+    term (WRF 4.8.1 without lateral relaxation)."""
     nz: int
     ny: int
     nx: int
@@ -475,6 +486,7 @@ class MTGeometry:
     mapped: int = 0
     write_mudf: int = 1
     exact_frame: int = 1
+    mu_relax: int = 0
 
     @property
     def frame(self) -> bool:
@@ -484,7 +496,8 @@ class MTGeometry:
         i, r = np.int32, np.dtype(dtype).type
         return (i(self.nz), i(self.ny), i(self.nx), i(self.open_x),
                 i(self.open_y), i(self.spec_zone), i(self.mapped),
-                i(self.write_mudf), r(self.rdx), r(self.rdy), r(self.dtau))
+                i(self.write_mudf), r(self.rdx), r(self.rdy), r(self.dtau),
+                i(self.mu_relax))
 
 
 def mt_shapes(geom: MTGeometry) -> dict[str, tuple[int, ...]]:
@@ -497,7 +510,8 @@ def mt_shapes(geom: MTGeometry) -> dict[str, tuple[int, ...]]:
             "rmu_t": col, "thp": mass, "rth_t": mass, "ww_ref": wlev,
             "p_pp": mass, "dnw": (nz,), "rdnw": (nz,), "fnm": (nz + 1,),
             "fnp": (nz + 1,), "c1h": (nz,), "c2h": (nz,), "mub2d": col,
-            "msft": col, "msfu": (ny, nx + 1), "msfv": (ny + 1, nx)}
+            "msft": col, "msfu": (ny, nx + 1), "msfv": (ny + 1, nx),
+            "rmu_relax": col}
 
 
 def advance_mu_t_tl(state: dict, pert_state: dict, traj: dict, pert: dict,
@@ -505,8 +519,9 @@ def advance_mu_t_tl(state: dict, pert_state: dict, traj: dict, pert: dict,
     """WRFPLUS g_advance_mu_t, then (``geom.frame``) the specified-frame
     g_spec_bdyupdate of t_2, mu_2 and muts: update ``pert_state`` (and
     ``state`` when ``nl``) in place, dicts of :data:`MT_STATE`; ``pert``
-    holds the perturbations of :data:`MT_ACTIVE`."""
+    holds the perturbations of :func:`mt_active`."""
     sh = mt_shapes(geom)
+    act = mt_active(geom)
     st = tuple(state[n] for n in MT_STATE)
     sd = tuple(pert_state[n] for n in MT_STATE)
     tr = tuple(traj[n] for n in MT_ACTIVE)
@@ -514,15 +529,18 @@ def advance_mu_t_tl(state: dict, pert_state: dict, traj: dict, pert: dict,
     ps = tuple(traj[n] for n in MT_PASSIVE)
     _check(geom, [("state", n, state[n]) for n in MT_STATE]
            + [("pert", n, pert_state[n]) for n in MT_STATE]
-           + [("traj", n, traj[n]) for n in MT_ACTIVE + MT_PASSIVE]
-           + [("pert", n, pert[n]) for n in MT_ACTIVE], sh)
-    dtype = _dtype(st + sd + tr + pe + ps)
+           + [("traj", n, traj[n]) for n in act + MT_PASSIVE]
+           + [("pert", n, pert[n]) for n in act], sh)
+    # without the held relaxation the kernel never reads it: rmu_t stands in
+    relax = (traj["rmu_relax"], pert["rmu_relax"]) if geom.mu_relax == 1 else \
+        (traj["rmu_t"], pert["rmu_t"])
+    dtype = _dtype(st + sd + tr + pe + ps + relax)
     defines = (("WV_LEV", geom.nz + 1),)
     g = geom
     blocks = _blocks(g.ny * g.nx)
     _kernel("advance_mu_t", "advance_mu_t_tl", dtype, defines)(
         blocks, (THREADS,),
-        st[:7] + sd[:7] + tr + pe + ps + (np.int32(bool(nl)),) + g.args(dtype))
+        st[:7] + sd[:7] + tr + pe + ps + relax + (np.int32(bool(nl)),) + g.args(dtype))
     if g.frame:
         _kernel("advance_mu_t", "frame_mu_t_tl", dtype, defines)(
             blocks, (THREADS,),
@@ -536,17 +554,20 @@ def advance_mu_t_ad(adj_state: dict, traj: dict, adj: dict,
                     geom: MTGeometry) -> None:
     """Adjoint of :func:`advance_mu_t_tl`: map the :data:`MT_STATE`
     adjoints in place (written entries consumed) and add those of
-    :data:`MT_ACTIVE` into ``adj``."""
+    :func:`mt_active` into ``adj``."""
     import cupy as cp
     sh = mt_shapes(geom)
+    act = mt_active(geom)
     sa = tuple(adj_state[n] for n in MT_STATE)
     tr = tuple(traj[n] for n in MT_ACTIVE)
     aa = tuple(adj[n] for n in MT_ACTIVE)
     ps = tuple(traj[n] for n in MT_PASSIVE)
     _check(geom, [("adj", n, adj_state[n]) for n in MT_STATE]
            + [("traj", n, traj[n]) for n in MT_ACTIVE + MT_PASSIVE]
-           + [("adj", n, adj[n]) for n in MT_ACTIVE], sh)
+           + [("adj", n, adj[n]) for n in act], sh)
     dtype = _dtype(sa + tr + aa + ps)
+    # without the held relaxation the kernel never writes its adjoint
+    relax_a = adj["rmu_relax"] if geom.mu_relax == 1 else cp.empty((1,), dtype=dtype)
     defines = (("WV_LEV", geom.nz + 1),)
     g = geom
     blocks = _blocks(g.ny * g.nx)
@@ -559,7 +580,7 @@ def advance_mu_t_ad(adj_state: dict, traj: dict, adj: dict,
     scratch_h = cp.empty((g.nz, g.ny, g.nx), dtype=dtype)
     _kernel("advance_mu_t", "advance_mu_t_ad", dtype, defines)(
         blocks, (THREADS,),
-        sa[:7] + tr + aa + ps + (scratch_d, scratch_h) + g.args(dtype))
+        sa[:7] + tr + aa + ps + (scratch_d, scratch_h, relax_a) + g.args(dtype))
     _kernel("advance_mu_t", "advance_mu_t_ad_gather", dtype, defines)(
         blocks, (THREADS,),
         tr + aa + ps + (scratch_d, scratch_h) + g.args(dtype))
@@ -774,7 +795,7 @@ MT_ALIAS = {"mu_old": "mu_pp_old", "th_old": "th_pp_old",
 
 def _mt_view(d: dict) -> dict:
     return {n: d[MT_ALIAS.get(n, n)]
-            for n in MT_STATE + MT_ACTIVE + MT_PASSIVE
+            for n in MT_STATE + MT_ACTIVE + MT_RELAX + MT_PASSIVE
             if MT_ALIAS.get(n, n) in d}
 
 

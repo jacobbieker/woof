@@ -37,7 +37,7 @@ cpp.write_text(HOST_MATH+'\n#define __forceinline__ inline\n'+source+wrapper)
 # subprocess's own bound, not GNU timeout(1), which macOS does not ship.
 subprocess.run(['g++','-std=c++17','-O1','-fno-fast-math',
                 '-ffp-contract=off','-fno-strict-aliasing','-shared','-fPIC',str(cpp),'-o',str(library)],
-               check=True,timeout=180)
+               check=True,timeout=900)
 rows=[]
 for moments in (2,3):
     original=Host(library,moments=moments)

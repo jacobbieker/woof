@@ -13,8 +13,8 @@ import pytest
 from woof.config import MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS, MULTI_PERTURB_RUN_DEFAULTS
 NEW_TAIL = [*MULTI_PERTURB_RUN_DEFAULTS]
 
-from woof.config import (RunConfig, load_config, validate_chem_config,
-                          validate_run_config)
+from woof.config import (ConfigurationRefused, RunConfig, load_config,
+                          validate_chem_config, validate_run_config)
 
 
 def _cfg(**overrides) -> RunConfig:
@@ -51,7 +51,7 @@ def test_tracer_set_is_admitted():
     (dict(chem_sets="tracer_test", chem_sources="no_such_source"),
      "unknown source"),
     (dict(chem_sets="tracer_test", chem_adv_opt=3), "not transcribed"),
-    (dict(chem_sets="tracer_test", cu_physics=1), "under the cloud base"),
+    (dict(chem_sets="tracer_test", cu_physics=1), "requires cu_diag=1"),
     (dict(chem_sets="tracer_test", wetscav_onoff=1), "mechanism"),
     (dict(chem_sets="tracer_test", dust_opt=4), "no dust would be"),
     (dict(chem_sets="tracer_test", dmsemis_opt=1), "absent field"),
@@ -195,7 +195,15 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "mu_relax_generation", "diffusion_generation",
             "boulac_generation", "fogdes_version", "ruc_generation",
             *MULTI_PERTURB_PBL_LSM_RUN_DEFAULTS,
-            "eps_deng_w_factor"]
+            "eps_deng_w_factor", "wdm7_version", "rhs_ph_specified_x_fourth",
+            "afwa_ptype_cloud_top_intent", "chem_prep_version",
+            "rrtm_lw_cold_cloud_ice", "diff_6th_rate_per_second",
+            "blowing_snow", "ruc_snow_closure", "pbl3d_opt",
+            "cloud_shadow_3d", "p3_wet_ice_refl", "qv_relaxation_mass",
+            "rain_mix6_off", "relax_theta_inflow_only",
+            "vinterp_ground_floor", "wdm7_rain_fall_conserves_water",
+            "cumulus_cell_dx", "nest_keeps_parent_ice", "physics_cell_dx",
+            "bioemi_ket_added_once", "afwa_turb_opt"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe
@@ -310,19 +318,59 @@ def test_a_chem_domain_prices_its_process_and_prep_arrays():
     assert not [name for name in passive if name.startswith("chemprep_")]
 
 
-def test_an_emission_source_no_frame_provider_serves_is_refused_at_the_door():
-    """The GOCART rows name EDGAR through emission.inventory, which reads
-    frames no provider in this build serves (woof.chem_inventory_frames
-    serves only an inventory process's speciation fields); enabling EDGAR
-    for them passed the door and stopped the run at its first chem step
-    after a whole preparation.  This refusal is unchanged by the inventory
-    provider: what it now accepts is tested by the next test."""
-    base = dict(chem_sets="gocart_primary", bl_pbl_physics=1,
+def test_an_emission_source_no_frame_provider_serves_is_refused_at_the_door(
+        tmp_path, monkeypatch):
+    """An emission.inventory row naming a field that is neither the
+    inventory's own nor an output of the GOCART PM split has no provider:
+    enabling the inventory for it is refused at the door, not at the first
+    chem step after a whole preparation."""
+    _gocart_door_table(tmp_path, monkeypatch, "nmvoc_bogus")
+    base = dict(chem_sets="gocart_door_test", bl_pbl_physics=1,
                 sf_sfclay_physics=1, sf_surface_physics=2)
     validate_chem_config(_cfg(**base))
     with pytest.raises(ValueError, match="no emission frame provider"):
         validate_chem_config(_cfg(**base, chem_sources="edgar-v81"))
     validate_chem_config(_cfg(chem_sets="smoke", chem_sources="rave-3km",
+                              bl_pbl_physics=1, sf_sfclay_physics=1,
+                              sf_surface_physics=2))
+
+
+def _gocart_door_table(tmp_path, monkeypatch, field):
+    """A copy of the chem table with one emission.inventory row naming both
+    inventories through ``field``."""
+    import json
+    import shutil
+
+    import woof.chem_table as chem_table
+
+    root = tmp_path / "chem"
+    shutil.copytree(chem_table.CHEM_DATA_ROOT, root)
+    (root / "sets" / "gocart_door_test.json").write_text(json.dumps({
+        "schema": "gpuwm.chem.set.v1", "name": "gocart_door_test",
+        "description": "door test", "wrf_chem_opt": None,
+        "wrf_tracer_opt": None, "test_only": True, "provenance": "test"}))
+    emissions = [{"source": source, "field": field, "weight": 1.0e9,
+                  "vertical": "surface", "provenance": "test"}
+                 for source in ("edgar-v81", "synthetic-anthro")]
+    (root / "species" / "gocart_door_test.json").write_text(json.dumps({
+        "schema": "gpuwm.chem.species.v1", "owner": "test", "rows": [{
+            "name": "door_pm", "output_name": None, "long_name": "door test",
+            "units": "ug kg-1", "phase": "aerosol", "family": "pm_other",
+            "sets": ["gocart_door_test"], "default_inflow": 0.0,
+            "processes": ["emission.inventory"],
+            "emissions": emissions, "provenance": "test"}]}))
+    monkeypatch.setattr(chem_table, "CHEM_DATA_ROOT", root)
+
+
+@pytest.mark.parametrize("sets,source", [
+    ("gocart_primary", "edgar-v81"), ("gocart_primary", "synthetic-anthro"),
+    ("anthro_pm", "edgar-v81"), ("anthro_pm", "synthetic-anthro"),
+    ("gocart_primary,anthro_pm,smoke", "synthetic-anthro,rave-3km")])
+def test_inventory_sources_pass_the_door_for_gocart_rows(sets, source):
+    """woof.chem_inventory_frames serves edgar-v81 and synthetic-anthro to
+    the GOCART emission.inventory rows: bc1/oc1 read the inventory's own
+    fields, p25/p10 the GOCART PM split (speciation/gocart.v1.json)."""
+    validate_chem_config(_cfg(chem_sets=sets, chem_sources=source,
                               bl_pbl_physics=1, sf_sfclay_physics=1,
                               sf_surface_physics=2))
 
@@ -380,3 +428,116 @@ def test_an_inventory_field_outside_the_speciation_is_refused(tmp_path,
         validate_chem_config(_cfg(chem_sets="radm2_door_test",
                                   chem_sources="edgar-v81", bl_pbl_physics=1,
                                   sf_sfclay_physics=1, sf_surface_physics=2))
+
+def test_chem_prep_version_echo_and_restart_rule():
+    """chem_prep_version (WRF 4.8.0's C1) binds only where chem runs, and a
+    chem header without it ran WRF 4.7.1's moist rho."""
+    from woof.io import restart
+    off = restart.configuration_echo(_cfg())
+    assert "chem_prep_version" not in off
+    on = _cfg(chem_sets="tracer_test")
+    echo = restart.configuration_echo(on)
+    assert echo["chem_prep_version"] == "wrf_480"
+    old = dataclasses.replace(on, chem_prep_version="wrf_471")
+    legacy = restart.configuration_echo(old)
+    assert "chem_prep_version" not in legacy
+    restart._require_config_match(dict(legacy), old, "legacy.npz")
+    restart._require_config_match(dict(echo), on, "new.npz")
+    with pytest.raises(ValueError, match="chem_prep_version"):
+        restart._require_config_match(dict(legacy), on, "legacy.npz")
+    from woof.config import _validate_dynamics_coefficients
+    _validate_dynamics_coefficients(old)
+    with pytest.raises(ValueError, match="chem_prep_version"):
+        _validate_dynamics_coefficients(
+            dataclasses.replace(on, chem_prep_version="wrf_481"))
+
+
+@pytest.mark.parametrize("sets, extra", [
+    ("gocart_simple", {}), ("dust", {}), ("radm2", {}),
+    ("radm2sorg", {"conv_tr_aqchem": 0}),
+    ("radm2sorg", {"conv_tr_aqchem": 0, "conv_tr_wetscav": 0}),
+])
+def test_chem_conv_tr_runs_wrfs_transport_under_a_cumulus_scheme(sets, extra):
+    """chem_conv_tr = 1 (WRF's default) under Grell-Devenyi runs grelldrvct
+    (convection.grell) on every row of a WRF package's set."""
+    from woof.chem_table import load_sets
+    sources = "cams-oxidants" if sets == "gocart_simple" else ""
+    validate_chem_config(_cfg(chem_sets=sets, chem_sources=sources, cu_physics=93,
+                              bl_pbl_physics=1, **extra))
+    if sets != "radm2sorg":
+        # (RADM2SORG under Grell 3D's cu_diag = 1 is refused by so2so4's
+        # gd_cldfr, which no scheme here publishes.)
+        validate_chem_config(_cfg(chem_sets=sets, chem_sources=sources, cu_physics=5,
+                                  cu_diag=1, bl_pbl_physics=1, **extra))
+    table = load_sets([sets])
+    assert ({r.name for r in table.rows_for("convection.grell")}
+            == {r.name for r in table.transported})
+
+
+@pytest.mark.parametrize("overrides, match", [
+    (dict(chem_sets="gocart_simple", cu_physics=3), "Grell-Freitas moves"),
+    (dict(chem_sets="gocart_simple", cu_physics=10), "chem_cup_driver"),
+    (dict(chem_sets="gocart_simple", cu_physics=1), "requires cu_diag=1"),
+    (dict(chem_sets="gocart_simple", cu_physics=16), "chemics_init"),
+    (dict(chem_sets="gocart_simple", cu_physics=5), "Set cu_diag = 1"),
+    (dict(chem_sets="radm2sorg", cu_physics=93), "AQCHEM"),
+    (dict(chem_sets="smoke", cu_physics=93), "is not one package"),
+    (dict(chem_sets="gocart_simple", cu_physics=93, ishallow=1), "shallow"),
+    (dict(chem_sets="gocart_simple", chem_conv_tr=2), "0 or 1"),
+    (dict(chem_sets="gocart_simple", conv_tr_wetscav=2), "0 or 1"),
+], ids=["gf", "kfcup", "kf", "ntiedtke", "g3-cu-diag", "aqchem", "no-package", "shallow",
+        "conv-value", "wetscav-value"])
+def test_chem_conv_tr_refusals_name_what_is_not_ported(overrides, match):
+    with pytest.raises(ValueError, match=match):
+        validate_chem_config(_cfg(**overrides))
+
+
+def test_without_a_cumulus_scheme_chem_conv_tr_zero_leaves_the_switches_inert():
+    """WRF calls grelldrvct only with cu_physics > 0: with chem_conv_tr = 0 and
+    no cumulus scheme, radm2sorg with conv_tr_aqchem = 1 (the default) runs."""
+    validate_chem_config(_cfg(chem_sets="radm2sorg", cu_physics=0,
+                              chem_conv_tr=0, bl_pbl_physics=1))
+
+
+@pytest.mark.parametrize("sets", ["gocart_simple", "radm2", "radm2sorg", "dust",
+                                  "radm2,smoke"])
+def test_chem_conv_tr_one_without_a_cumulus_scheme_is_refused_as_wrf_stops(sets):
+    """WRF 4.8.1 chemics_init.F:406-409 stops chem_opt /= 0, chem_conv_tr = 1,
+    cu_diag = 0, and check_a_mundo gives cu_physics = 0 cu_diag = 0.  WRF's
+    default chem_conv_tr is 1, so the default config is refused too."""
+    for overrides in ({}, {"chem_conv_tr": 1}):
+        with pytest.raises(ConfigurationRefused,
+                           match="chem_conv_tr=1 requires cu_diag=1"):
+            validate_chem_config(_cfg(chem_sets=sets, cu_physics=0,
+                                      **overrides))
+
+
+@pytest.mark.parametrize("sets", ["tracer_test", "smoke", "cams_aq"])
+def test_chem_conv_tr_one_without_a_cumulus_scheme_keeps_sets_with_no_chem_opt(sets):
+    """The sets with no WRF chem_opt are not a WRF-Chem run: WRF's stop reads
+    chem_opt, so these keep the no-op."""
+    validate_chem_config(_cfg(chem_sets=sets, cu_physics=0, bl_pbl_physics=1))
+
+
+def test_chem_conv_tr_one_without_a_cumulus_scheme_is_inert_with_chem_off():
+    """WRF reads none of &chem with chem_opt = 0."""
+    validate_chem_config(_cfg(cu_physics=0, chem_conv_tr=1))
+
+
+@pytest.mark.parametrize("sets,key,value,why", [
+    ("gocart_simple", "biomass_burn_opt", 1, "WOOF does not port fire"),
+    ("radm2", "biomass_burn_opt", 2, "WOOF does not port fire"),
+    ("radm2sorg", "biomass_burn_opt", 1, "sorgam_addemiss adds the fire"),
+    ("radm2sorg", "biomass_burn_opt", 4, "WOOF does not port fire"),
+    ("gocart_simple", "biomass_burn_opt", 7, "not a WRF biomass_burn_opt"),
+    ("radm2,smoke", "biomass_burn_opt", 1, "on .radm2."),
+    ("radm2sorg", "seas_opt", 2, "sorgam_seasalt_emiss"),
+])
+def test_values_wrf_acts_on_and_the_set_does_not_are_refused(sets, key,
+                                                             value, why):
+    # Every config door (namelist, TOML, hex wrf_chem) goes through the chem
+    # law: a switch WRF would act on and these sets would not is refused by
+    # name, not accepted and ignored.
+    with pytest.raises(ConfigurationRefused, match=why):
+        validate_chem_config(_cfg(chem_sets=sets, chem_conv_tr=0,
+                                  **{key: value}))

@@ -6,6 +6,10 @@ from the same columns scattered in a shuffled order into the interior of a ``(nz
 edge ring padded with copies, since WRF's GOCART deposition skips the domain's first row and column), the
 WRF path's own ``woof.core.chem_driver.chem_step``.  Every row and every process array must match word for word, column
 by column, at every step; the hex ledger must close; the restart must continue bit-identically.
+
+The GOCART-lite case runs GOCART sulfur (chem.sulfur) on its three prescribed background oxidant rows, set to the
+same synthetic daily means on both grids, from a seeded SO2 column, with the column's cloud ice in WRF's cloud
+fraction.
 """
 
 import datetime
@@ -76,12 +80,17 @@ def _profile(seed=3):
 WATER = np.array([0, 1, 0, 0, 1, 0, 1, 0], dtype=bool)
 #: (wrf_chem block, water columns): WRF-Chem's DUST package; GOCART primary aerosol with dust and sea salt
 CASES = {
-    "dust": ({"chem_opt": 401, "dust_opt": 1, "wetscav_onoff": -1}, False),
+    "dust": ({"chem_opt": 401, "dust_opt": 1, "wetscav_onoff": -1, "chem_conv_tr": 0}, False),
     "gocart_primary": ({"chem_sets": "gocart_primary", "dust_opt": 1, "seas_opt": 1,
                         "wetscav_onoff": -1}, True),
     # Fire smoke with plume rise (RAVE frames, synthetic) on cells of unequal area.
     "smoke": ({"chem_sets": "smoke", "biomass_burn_opt": 1}, False),
+    # GOCART-lite: dust, sea salt and the sulfur oxidation on prescribed background oxidants.
+    "gocart_lite": ({"chem_sets": "gocart_lite", "dust_opt": 1, "seas_opt": 1, "wetscav_onoff": -1}, True),
 }
+#: synthetic daily-mean background oxidants (mol mol-1) at the surface, decaying upward, and the seeded SO2 (ppmv)
+OXIDANTS = {"backg_oh": 6.0e-14, "backg_h2o2": 1.2e-9, "backg_no3": 4.0e-12}
+SO2_PPMV = 2.0e-3
 #: Voronoi cell areas of the smoke case (m2): unequal, so the fire's per-cell mass becomes a flux through
 #: each cell's own area (the area-equivalent map factor).
 SMOKE_AREA = np.array([2.25e8, 1.9e8, 2.6e8, 2.1e8, 2.4e8, 1.75e8, 2.3e8, 2.0e8])
@@ -108,7 +117,7 @@ class _Frames:
         return self.to_grid(values)
 
 
-def _seam(water=False):
+def _seam(water=False, ivgtyp=16):
     extra = {"xland": np.where(WATER, 2.0, 1.0), "landmask": np.where(WATER, 0.0, 1.0)} if water else {}
     return mcb.run_mpas_column_batch(**extra,
         n_levels=NZ, n_columns=NCOL, dt=DT, radiation_seconds=600.0, surface_pbl_seconds=DT,
@@ -116,7 +125,7 @@ def _seam(water=False):
         longitude_deg=np.linspace(-10.0, 5.0, NCOL), terrain_height_m=np.zeros(NCOL),
         z_interface_nominal_m=np.linspace(0.0, 16000.0, NZ + 1),
         p_top_pa=float(101325.0 * np.exp(-2.0)), dx_m=15000.0,
-        soil_moisture=0.05, vegfra=5.0, isltyp=1, ivgtyp=16)
+        soil_moisture=0.05, vegfra=5.0, isltyp=1, ivgtyp=ivgtyp)
 
 
 def _statics():
@@ -136,7 +145,40 @@ def _hex_runtime(seam, raw, area):
                               fnp=seam._state.fnp, terrain=seam._state.ht)
     attach_statics(runtime, lat_deg=None, lon_deg=None, fields=_statics())
     runtime.set_geography(np.linspace(20.0, 34.0, NCOL), np.linspace(-10.0, 5.0, NCOL))
+    from woof.hex.chem_wrf import attach_solar_geometry
+    attach_solar_geometry(runtime, lat_deg=np.linspace(20.0, 34.0, NCOL), lon_deg=np.linspace(-10.0, 5.0, NCOL))
     return runtime
+
+
+def _bind_wesely(runtime, seam):
+    """A set with Wesely gas deposition (GOCART-lite's SO2) takes the seam's land-use tables and gsw, as the
+    hex route's bind_seam hands them (tests/test_hex_chem_wesely_gpu.py); True when it did."""
+    if "drydep.wesely" not in runtime.table.processes:
+        return False
+    runtime.bind_seam(seam)
+    return True
+
+
+def _oxidant(name):
+    """(NZ, 1, NCOL) float32: the surface value, decaying with a 4-level e-fold, varied across columns."""
+    k = np.arange(NZ, dtype=np.float64)[:, None]
+    c = np.arange(NCOL, dtype=np.float64)[None, :]
+    return (OXIDANTS[name] * np.exp(-k / 4.0) * (1.0 + 0.05 * c)).astype(np.float32).reshape(NZ, 1, NCOL)
+
+
+def _seed_sulfur(runtime, scalars, wrf=None):
+    """Prescribed oxidants on both grids and a seeded SO2 column (a no-op without a sulfur row)."""
+    if not runtime.table.prescribed:
+        return
+    for row in runtime.table.prescribed:
+        value = cp.asarray(_oxidant(row.name))
+        getattr(runtime.state, row.state_attr)[...] = value
+        if wrf is not None:
+            getattr(wrf, row.state_attr)[...] = _to_wrf(value)
+    index = [row.name for row in runtime.rows].index("so2")
+    scalars[index] = cp.float32(SO2_PPMV)
+    if wrf is not None:
+        getattr(wrf, runtime.rows[index].state_attr)[...] = _to_wrf(scalars[index].reshape(NZ, 1, NCOL))
 
 
 def _to_wrf(array):
@@ -154,7 +196,7 @@ def _to_hex(array):
 def _wrf_state(seam, cfg):
     """A WRF-shaped grid the WRF chem driver steps, columns shuffled (identity ARW mass coupling)."""
     from woof.core.chem_state import attach_chem_state
-    from woof.core.chem_statics import attach_dust_static_fields
+    from woof.core.chem_statics import attach_dust_static_fields, attach_solar_geometry
     z = lambda *shape: cp.zeros(shape, dtype=cp.float32)
     s = SimpleNamespace()
     s.p, s.thp, s.alt = z(NZ, NY, NX), z(NZ, NY, NX), z(NZ, NY, NX)
@@ -179,6 +221,11 @@ def _wrf_state(seam, cfg):
     fields = _statics()
     attach_dust_static_fields(s, {k: cp.asnumpy(_to_wrf(cp.asarray(v, dtype=cp.float32)))
                                   for k, v in fields.items()})
+    grid = SimpleNamespace(latlon_mass=lambda: tuple(
+        cp.asnumpy(_to_wrf(cp.asarray(np.linspace(a, b, NCOL), dtype=cp.float32).reshape(1, NCOL)))
+        for a, b in ((20.0, 34.0), (-10.0, 5.0))))
+    attach_solar_geometry(s, grid)
+    s.qi = z(NZ, NY, NX)
     return s
 
 
@@ -189,8 +236,9 @@ def _wrf_load(s, columns, physics_fields, microphysics):
     cp.divide(np.float32(1.0), _to_wrf(columns["rho_dry"]), out=s.alt)
     cp.multiply(_to_wrf(columns["z_interface"]), np.float32(9.81), out=s.php)
     s.w[...] = _to_wrf(columns["w"])
-    for name in ("qv", "qc", "qr"):
-        getattr(s, name)[...] = _to_wrf(columns[name])
+    for name in ("qv", "qc", "qr", "qi"):
+        if name in columns:  # (a phase-one column set carries no qi)
+            getattr(s, name)[...] = _to_wrf(columns[name])
     s.u[...] = columns["u"][:, :1].reshape(nz, 1, 1)
     s.v[...] = columns["v"][:, :1].reshape(nz, 1, 1)
     s.physics.fields = {k: (_to_wrf(v) if isinstance(v, cp.ndarray) and v.shape[-2:] == (1, NCOL) else v)
@@ -202,7 +250,7 @@ def _wrf_load(s, columns, physics_fields, microphysics):
 def _columns(inputs, state2):
     return {"pressure": state2["pressure"], "theta": state2["theta"], "rho_dry": state2["rho_dry"],
             "z_interface": state2["z_interface"], "qv": state2["qv"], "qc": state2["qc"],
-            "qr": state2["qr"], "u": inputs["u"], "v": inputs["v"], "w": inputs["w"]}
+            "qr": state2["qr"], "qi": state2["qi"], "u": inputs["u"], "v": inputs["v"], "w": inputs["w"]}
 
 
 @pytest.fixture(scope="module", params=sorted(CASES))
@@ -220,6 +268,9 @@ def run(request):
     scalars = cp.zeros((len(runtime.rows), NZ, NCOL), dtype=cp.float32)
     wcfg = replace(runtime.cfg, ny=NY, nx=NX)
     wrf = _wrf_state(seam, wcfg)
+    if _bind_wesely(runtime, seam):
+        wrf.physics.noahmp_params = seam._driver.noahmp_params
+    _seed_sulfur(runtime, scalars, wrf)
     if case == "smoke":
         runtime.state.chem.emission_frames = _Frames(lambda v: np.asarray(v, np.float64).reshape(1, NCOL))
         wrf.chem.emission_frames = _Frames(lambda v: np.asarray(v, np.float64)[SOURCE].reshape(NY, NX))
@@ -246,6 +297,8 @@ def run(request):
         history.append({
             "rows": [(cp.asnumpy(scalars[i]), cp.asnumpy(getattr(wrf, row.state_attr)))
                      for i, row in enumerate(runtime.rows)],
+            "prescribed": [(cp.asnumpy(getattr(runtime.state, row.state_attr)),
+                            cp.asnumpy(getattr(wrf, row.state_attr))) for row in runtime.table.prescribed],
             "arrays": arrays})
     return SimpleNamespace(case=case, seam=seam, runtime=runtime, scalars=scalars, history=history, inputs=inputs,
                            state2=state2, area=area)
@@ -256,6 +309,13 @@ def test_rows_are_bitwise_the_wrf_path_per_column_every_step(run):
         for i, (hexed, wrf) in enumerate(record["rows"]):
             back = cp.asnumpy(_to_hex(cp.asarray(wrf)))
             assert hexed.tobytes() == back.tobytes(), (step, run.runtime.rows[i].name)
+
+
+def test_prescribed_rows_are_held_and_equal_on_both_grids(run):
+    for record in run.history:
+        for row, (hexed, wrf) in zip(run.runtime.table.prescribed, record["prescribed"]):
+            assert hexed.tobytes() == _oxidant(row.name).tobytes(), row.name
+            assert cp.asnumpy(_to_hex(cp.asarray(wrf))).tobytes() == hexed.reshape(NZ, NCOL).tobytes(), row.name
 
 
 def test_process_arrays_are_bitwise_the_wrf_path_per_column(run):
@@ -282,9 +342,17 @@ def test_the_comparison_is_not_vacuous(run):
     assert (edust > 0).any()
     lifted = np.stack([h for h, _ in last["rows"]])
     assert (lifted[:, 1:] > 0).any(), "nothing was mixed above the first level"
-    if run.case == "gocart_primary":
+    if run.case in ("gocart_primary", "gocart_lite"):
         seas = [i for i, row in enumerate(run.runtime.rows) if row.name.startswith("seas_")]
         assert all(lifted[i][:, WATER].sum() > 0 for i in seas), "no sea salt over the water columns"
+    if run.case == "gocart_lite":
+        names = [row.name for row in run.runtime.rows]
+        so2, sulf = lifted[names.index("so2")], lifted[names.index("sulf")]
+        assert sulf.max() > 0.0, "no SO2 was oxidized to sulfate"
+        assert run.runtime.state.qi is not None, "the column's cloud ice never reached the sulfur step"
+        assert so2[:-1].max() < SO2_PPMV, "SO2 was never consumed"
+        tcosz = [v for k, v in last["arrays"].items() if k.endswith("sulfur_tcosz")][0][0]
+        assert (tcosz > 0).all()
 
 
 def test_hex_ledger_closes(run):
@@ -329,8 +397,10 @@ def test_abort_restores_the_process_arrays_and_ledger(run):
     del seam_state
 
 
-def test_restart_continues_bit_identically():
-    """Two steps, restart payload into a fresh runtime, two more: the same bytes as four straight."""
+@pytest.mark.parametrize("case", ["dust", "gocart_lite"])
+def test_restart_continues_bit_identically(case):
+    """Two steps, restart payload into a fresh runtime, two more: the same bytes as four straight.  The
+    prescribed oxidant rows travel in the payload."""
     def drive(runtime, scalars, seam, inputs, state2, first, last):
         for step in range(first, last + 1):
             seam.run_phase1(dt=DT, **inputs)
@@ -348,21 +418,27 @@ def test_restart_continues_bit_identically():
 
     area = np.full(NCOL, 2.25e8)
     seam, inputs, state2 = fresh()
-    straight = _hex_runtime(seam, _raw(), area)
+    straight = _hex_runtime(seam, _raw(case), area)
+    _bind_wesely(straight, seam)
     scalars = cp.zeros((len(straight.rows), NZ, NCOL), dtype=cp.float32)
+    _seed_sulfur(straight, scalars)
     drive(straight, scalars, seam, inputs, state2, 1, 4)
 
     seam2, inputs2, state22 = fresh()
-    first = _hex_runtime(seam2, _raw(), area)
+    first = _hex_runtime(seam2, _raw(case), area)
+    _bind_wesely(first, seam2)
     scalars2 = cp.zeros_like(scalars)
+    _seed_sulfur(first, scalars2)
     drive(first, scalars2, seam2, inputs2, state22, 1, 2)
     payload = json.loads(json.dumps(first.restart_payload(), default=lambda a: a.tolist()))
     payload["arrays"] = {k: np.asarray(v, dtype=getattr(first.state, k).dtype)
                          for k, v in payload["arrays"].items()}
-    resumed = _hex_runtime(seam2, _raw(), area)
+    resumed = _hex_runtime(seam2, _raw(case), area)
+    _bind_wesely(resumed, seam2)
     resumed.restore_payload(payload)
     drive(resumed, scalars2, seam2, inputs2, state22, 3, 4)
     assert cp.asnumpy(scalars2).tobytes() == cp.asnumpy(scalars).tobytes()
-    for attr in straight.serialized:
+    assert {row.state_attr for row in straight.table.prescribed} <= set(payload["arrays"])
+    for attr in (*straight.serialized, *straight.prescribed_attrs):
         assert (cp.asnumpy(getattr(resumed.state, attr)).tobytes()
                 == cp.asnumpy(getattr(straight.state, attr)).tobytes()), attr

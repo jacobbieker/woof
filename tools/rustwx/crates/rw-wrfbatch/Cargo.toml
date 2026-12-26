@@ -124,6 +124,7 @@ rustwx-render = { path = "../rustwx-render" }
 # Point columns (soundings, meteograms) off an MPAS history, interpolated with
 # the same linear map the product remap draws maps with.
 rw-mpas = { path = "../rw-mpas" }
+rw-wxtiles = { path = "../rw-wxtiles" }
 rustwx-models = { path = "../rustwx-models" }
 rustwx-products = { path = "../rustwx-products" }
 rusty-weather = { path = "../rusty-weather" }
@@ -155,6 +156,13 @@ rw-store = { path = "../rw-store" }
 [[bin]]
 name = "rw_refsnow"
 path = "src/bin/refsnow.rs"
+
+# The NBM snow-to-liquid ratio step: every ratio plane a run will need, fetched
+# and put on its grid at once, with the index the renderer, the ensemble
+# collectors and the point columns read (src/nbm_slr.rs).
+[[bin]]
+name = "rw_nbm_slr"
+path = "src/bin/nbm_slr.rs"
 
 [[bin]]
 name = "rw_tc_fields"

@@ -20,6 +20,7 @@ an absence.
 | Australian radar (BoM, NCI rq0 archive) | works, 1-3 days behind real time | reflectivity + radial velocity | `rw_odim`, via `woof obs radar fetch --archive bom-nci` |
 | Colombian radar (IDEAM, AWS) | works, 4-12 h batches | reflectivity + radial velocity | `rw_odim` (IRIS RAW, CfRadial 1), via `--archive ideam-s3` |
 | Korean radar (KMA API Hub) | reader built; needs a free KMA account key | reflectivity + radial velocity | `rw_odim` (UF), via `--archive kma-apihub` with `WOOF_KMA_AUTHKEY` |
+| Satellite precipitation, CMORPH CDR (60S-60N) | works | precipitation accumulation, mm | `rw_precip`, via `woof.obs.cmorph` |
 
 ## 1. European radar: the composite route works end to end
 
@@ -473,6 +474,64 @@ NWS and FAA data in the public domain. Attribution: data from the Iowa
 Environmental Mesonet, Iowa State University; processing by dynamical.org;
 hosting by Source Cooperative. WOOF records this attribution in every
 receipt scored from the archive.
+
+## 7. Satellite precipitation: the CMORPH CDR
+
+Where there is no public radar composite (southern Africa, for one) and
+IMERG Final is not available for the window (it was missing for December
+2025 to February 2026 when this route was added), precipitation is verified
+against NOAA's CMORPH Climate Data Record (NCEI C00948, Xie et al. 2017):
+satellite precipitation bias-corrected against the CPC daily gauge analysis
+over land and GPCP over ocean, 60S to 60N. The files are in the public AWS
+bucket `noaa-cdr-precip-cmorph-pds`; their stated licence is "No constraints
+on data access or use".
+
+Three products are rows of
+`tools/rustwx/crates/rw-obs/data/precipitation-hdf-products.json`, read by the
+same `rw_precip decode-hdf` that reads IMERG:
+
+| Row | Grid | Period | Native units |
+| --- | --- | --- | --- |
+| `cmorph-cdr-v1-8km-30min` | 8 km (4948 x 1649) | 30 min, two per hourly file | mm/hr |
+| `cmorph-cdr-v1-0.25deg-hourly` | 0.25 deg | 1 h | mm/hr |
+| `cmorph-cdr-v1-0.25deg-daily` | 0.25 deg | 00Z to 00Z | mm/day |
+
+```python
+from woof.obs import cmorph
+
+window = cmorph.prepare_window(
+    "cmorph-cdr-v1-8km-30min", "2026-02-09T12:00Z", "2026-02-09T18:00Z",
+    bbox=(16.0, -35.0, 33.0, -22.0), cache_dir="cmorph-cache", out_dir="cmorph-packs")
+source = cmorph.precipitation_source(window)            # per-period scoring timeline
+values, valid, plan = cmorph.regrid_to_grid(            # the 6 h total on a model grid
+    window.total, window.geometry,
+    destination_latitude=xlat, destination_longitude=xlong)
+```
+
+`rw_precip fetch` retrieves each object once into the cache and records its
+SHA-256. Each period is decoded to its own `gpuwm-obs.obs-grid.v1` pack in mm
+(a rate times its period), and `accumulate` sums them, refusing gaps; a cell
+is valid only where every period observed it. What to know:
+
+- The files state closed time bounds, `[t, t + 1799]` for a half hour. The
+  rows convert them to half-open periods (`time_bounds_last_included_tick_seconds`
+  = 1); a file with any other bounds is refused, as is a file whose `title`,
+  `product_version` or `time_coverage_resolution` differs from the row.
+- Values are the files' int16 counts times their float32 `scale_factor`, read
+  as a double, so 1.00 mm/hr is stored as 0.99999998 mm/hr. Missing
+  (`-999`) cells stay missing.
+- The grid starts at 0 E and the box is given in -180..180, so a box that
+  straddles the prime meridian is refused; split it.
+- The CDR is reprocessed with a latency of months. A window that is not yet
+  published fails at fetch.
+- The CDR documentation reports a cold-season (October to April) low bias
+  where the microwave retrievals miss snowfall and light rain.
+- `regrid_to_grid` uses the registered remaps of `woof.verify.obs.regrid`
+  (`nearest` by default, `cell_average`), with a distance bound of the CMORPH
+  diagonal half-spacing, so model cells outside the decoded box are invalid
+  rather than filled. Neither remap is an exact area-overlap conservative
+  remap. When the model grid is finer than CMORPH, the fairer score is on the
+  CMORPH grid, with the model averaged onto it.
 
 ## Open questions
 

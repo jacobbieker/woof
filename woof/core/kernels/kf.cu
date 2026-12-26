@@ -550,7 +550,12 @@ void kf_column(
         float* __restrict__ qi_kf,
         float* __restrict__ ws,          // (blocks, KFWS_SLOTS, nz, LANES)
         float plutop, float rdpr, float rdthk,
-        float dx, float dt, float cudt,
+#ifdef CUMULUS_CELL_DX
+        const float* __restrict__ dx_column,
+#else
+        float dx,
+#endif
+        float dt, float cudt,
         int phase_mode, int f_qr, int want_cloud,
         int nz, int ny, int nx, int col0) {
     int column = col0 + blockDim.x * blockIdx.x + threadIdx.x;
@@ -560,8 +565,14 @@ void kf_column(
     float* kfws = KFWS_LANE_BASE(ws, nz);
     __shared__ int order[256];
     __shared__ int counts[8];
+#ifdef CUMULUS_CELL_DX
+    bool predicted = column < ncol && kf_predict_trigger(
+        temperature, qv, pressure, dz, w0avg, kfws, nz, ncol, column,
+        dx_column[column]);
+#else
     bool predicted = column < ncol && kf_predict_trigger(
         temperature, qv, pressure, dz, w0avg, kfws, nz, ncol, column, dx);
+#endif
     {
         int lane = threadIdx.x % 32;
         int warp = threadIdx.x / 32;
@@ -581,6 +592,9 @@ void kf_column(
         column = order[threadIdx.x];
     }
     if (column >= ncol) return;
+#ifdef CUMULUS_CELL_DX
+    const float dx = dx_column[column];
+#endif
 
     /* ---- the column state, Fortran names ---------------------------- */
     KfCol z0 = KFWS_AT(kfws, 0, nz);

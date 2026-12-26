@@ -240,6 +240,18 @@ def nearest(ax, ay, line: IgnitionLine, *, unit_x=1.0, unit_y=1.0):
 def ignite_fire(lfn, tign, coord_x, coord_y, line: IgnitionLine, start_ts, end_ts,
                 *, unit_x=1.0, unit_y=1.0, halo=1, domain=None, tiles=None):
     """Mutate ignition state and return WRF's count of nodes in the ignition."""
+    return int(ignite_fire_device(lfn, tign, coord_x, coord_y, line, start_ts, end_ts,
+                                  unit_x=unit_x, unit_y=unit_y, halo=halo, domain=domain,
+                                  tiles=tiles).item())
+
+
+def ignite_fire_device(lfn, tign, coord_x, coord_y, line: IgnitionLine, start_ts, end_ts,
+                       *, unit_x=1.0, unit_y=1.0, halo=1, domain=None, tiles=None):
+    """:func:`ignite_fire` with the node count left on the device.
+
+    The count is only a diagnostic (restart metadata and the fire print), so
+    the driver step does not read it back: a read is a full pipeline drain.
+    """
     cp = _cupy()
     lfn,tign = _field(lfn),_field(tign,lfn.shape)
     coord_x,coord_y = _field(coord_x,lfn.shape),_field(coord_y,lfn.shape)
@@ -250,7 +262,7 @@ def ignite_fire(lfn, tign, coord_x, coord_y, line: IgnitionLine, start_ts, end_t
                 *_ints(lfn.shape[1],*tile),
                 *_floats(start_ts,end_ts,line.start_x,line.start_y,line.start_time,
                          line.end_x,line.end_y,line.end_time,line.radius,line.ros,unit_x,unit_y)))
-    return int(count.item())
+    return count
 
 
 def fuel_left_cell_1(lfn_corners, tign_corners, time_now, fuel_time):
@@ -461,10 +473,21 @@ def tign_update(lfn_in, lfn_out, tign, ts, dt, *, boundary_guard=-1, halo=1,
     for tile in _tiles(b,tiles):
         _launch("sfire_tign_update",_size(tile),(before,after,tign,hit,
                 *_ints(before.shape[1],*guard_bounds,*tile),*_floats(ts,dt),np.int32(boundary_guard)))
-    reached = bool(hit.item())
-    if reached and raise_boundary:
-        raise FireBoundaryReached("Fire reached the configured domain boundary guard")
-    return reached
+    if boundary_guard < 0:
+        return False  # the kernel never sets the word without a guard
+    if not raise_boundary:
+        return bool(hit.item())
+    # A resident step defers this word to its end-of-step drain (site
+    # "sfire-"; woof.core.health_ledger): a healthy step reads nothing back.
+    # Without a ledger the read is immediate and refuses here, as before.
+    from woof.core.health_ledger import read_status
+    if read_status(hit, site="sfire-boundary-guard", describe=_boundary_reached):
+        _boundary_reached(1)
+    return False
+
+
+def _boundary_reached(flags):
+    raise FireBoundaryReached("Fire reached the configured domain boundary guard")
 
 
 def calc_flame_length(ros, iboros, fire_area, *, halo=1, domain=None, tiles=None):
@@ -481,7 +504,7 @@ def calc_flame_length(ros, iboros, fire_area, *, halo=1, domain=None, tiles=None
 
 
 __all__ = ["CoreOptions","IgnitionLine","FireBoundaryReached","init_no_fire",
-           "initialize_no_fire","nearest","ignite_fire","fuel_left_cell_1",
+           "initialize_no_fire","nearest","ignite_fire","ignite_fire_device","fuel_left_cell_1",
            "fuel_left","select_derivative","select_sided","continue_at_boundary","tend_ls",
            "prop_ls_rk3","advance_ls_reinit","reinit_ls_rk3","tign_update",
            "calc_flame_length"]

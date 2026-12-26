@@ -17,7 +17,6 @@ overwrites, an x2i field no sender carries) and for MCT's stops.
 from __future__ import annotations
 
 import hashlib
-import json
 import struct
 from pathlib import Path
 
@@ -26,6 +25,8 @@ import numpy as np
 from woof.verify.e3sm_ocean_merge_oracle import GCASE as _OCN_GCASE
 from woof.verify.e3sm_ocean_merge_oracle import _uniform, word_mismatches  # noqa: F401
 from woof.verify.e3sm_seaice_coupling_oracle import AEROSOL_X2I, X2I_BASE
+
+from .e3sm_oracle_io import load_calls
 
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_ice_merge"
 VECTORS = ("a2x", "o2x", "r2x", "g2x", "w2x", "x2i")
@@ -147,12 +148,7 @@ def run_gpu(case: dict) -> list[np.ndarray]:
 
 def load_fixture() -> tuple[dict[str, list[np.ndarray]], dict]:
     """The oracle's x2i per case and call, and the aborts (case -> MCT's stderr line)."""
-    data = np.load(FIXTURE_DIR / "oracle-r8.npz")
-    outputs: dict[str, list[np.ndarray]] = {}
-    for key in sorted(data.files, key=lambda k: (k.split("/")[0], int(k.split("/call")[1]))):
-        outputs.setdefault(key.split("/")[0], []).append(data[key])
-    aborts = json.loads((FIXTURE_DIR / "aborts.json").read_text(encoding="utf-8"))
-    return outputs, aborts
+    return load_calls(FIXTURE_DIR)
 
 
 def measure() -> dict[str, dict[str, int]]:

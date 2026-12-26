@@ -881,9 +881,11 @@ def test_experiment_path_runs_runconfig_invariant_battery(tmp_path):
     """Review F1: the per-domain RunConfigs pass through the SAME
     invariant battery as load_config (validate_run_config) -- the three
     probe cases that previously loaded cleanly all fail loudly."""
-    with pytest.raises(ValueError, match="mp_physics"):
+    # 95 (Eta Ferrier) was the probe until its port (74abec86b8); 98
+    # (large-scale condensation) is a WRF package with no port.
+    with pytest.raises(ValueError, match="mp_physics=98"):
         load_experiment(_write(tmp_path,
-                               shared="moist = true\nmp_physics = 12"))
+                               shared="moist = true\nmp_physics = 98"))
     with pytest.raises(ValueError, match="time_step_sound must be even"):
         load_experiment(_write(tmp_path, shared="time_step_sound = 3"))
     # Constant K on these boundaries was refused while km_opt=1 was a
@@ -891,10 +893,10 @@ def test_experiment_path_runs_runconfig_invariant_battery(tmp_path):
     # carries WRF's boundary bounds, so it loads.
     assert load_experiment(
         _write(tmp_path, shared="khdif = 100.0")).root.run.khdif == 100.0
-    with pytest.raises(ValueError, match="diff_6th_opt"):
-        load_experiment(_write(
-            tmp_path, shared="moist = true\nmp_physics = 10\n"
-                             "diff_6th_opt = 1"))
+    # diff_6th_opt = 1 with moisture runs as WRF runs it (since 3.0.11).
+    assert load_experiment(_write(
+        tmp_path, shared="moist = true\nmp_physics = 10\n"
+                         "diff_6th_opt = 1")).root.run.diff_6th_opt == 1
     with pytest.raises(ValueError, match="hypsometric_opt"):
         load_experiment(_write(tmp_path, shared="hypsometric_opt = 3"))
 
@@ -1252,6 +1254,17 @@ def test_rejects_delayed_start_between_parent_steps_with_exact_ratio(
             match=(r"d02.*parent step boundary.*d01 dt = 60 s exactly.*"
                    r"child-parent start offset.*5/6")):
         load_experiment(path)
+
+
+def test_a_nest_starting_at_or_after_the_stop_is_dormant(tmp_path, capsys):
+    """A cycle of short restart legs keeps one tree: a nest born after a
+    leg's stop is carried NOT_STARTED, not refused; one before the start is
+    still refused."""
+    exp = load_experiment(_write(tmp_path, d02="start_time = 1974-04-03T13:00:00"))
+    assert exp.domains[1].start_time == datetime(1974, 4, 3, 13)
+    assert "stays dormant" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="must lie in the experiment window"):
+        load_experiment(_write(tmp_path, d02="start_time = 1974-04-03T11:00:00"))
 
 
 # ---------------------------------------------------------------------------

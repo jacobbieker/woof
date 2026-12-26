@@ -22,12 +22,15 @@ from .driver_v842 import DriverConfig
 from . import radiation_spectral_v842 as _spectral
 from . import radtran_v842 as _radtran
 from . import solar_diagnostics_v842 as _solar
+from . import solar_forcing_v842 as _forcing
+from . import swint_v842 as _swint
 from ..mpasdiag import nwp_diag_v842 as _nwp
 from ..mpasdiag import plevel_diag_v842 as _plevel
 from ..mpasdiag import acc_diag_v842 as _acc
 from ..mpasdiag import afwa_diag_v842 as _afwa
 from ..mpasdiag import lightning_diag_v842 as _lightning
 from ..mpasdiag import hailcast_diag_v842 as _hailcast
+from ..mpasdiag import solar_sites_v842 as _solar_sites
 from ..mpasdiag import spacewx_diag_v842 as _spacewx
 from ..mpasdiag import reduction_diag_v842 as _reduce
 
@@ -36,6 +39,8 @@ _ENTITY = {"nCells", "nEdges", "nVertices"}
 # Payload digests this process has computed, keyed by the file's stat identity (see NativePoolHydration).
 _VERIFIED_DIGESTS: dict[tuple, str] = {}
 _VERIFIED_LOCK = __import__("threading").Lock()
+#: Payload files being hashed now, by the same stat identity: identity -> Future of the digest.
+_HASHING: dict = {}
 # Bytes of payload read ahead of the serial native copies in populate().
 _PREFETCH_BYTES = 8 << 30
 
@@ -125,6 +130,9 @@ def active_packages(config: DriverConfig, configs: Mapping[str, Any]) -> set[str
         packages.add("iau")
     if configs.get("config_les_model", "none") != "none":
         packages.add("les")
+    if configs.get("config_les_model", "none") == "sms_3dtke":
+        # SMS-3DTKE writes its PBL top level to the history kpbl field, which only PBL schemes allocate.
+        packages.add("sms_3dtke_pbl")
     if o["config_sfclayer_scheme"] != "off":
         packages.add("sfclayer")
     if o["config_gwdo_scheme"] == "bl_ugwp_gwdo":
@@ -155,9 +163,38 @@ def active_packages(config: DriverConfig, configs: Mapping[str, Any]) -> set[str
     packages.update(_hailcast.packages(config))
     # WRF's --physics spacewx_* history keys (mpasdiag.spacewx_diag_v842).
     packages.update(_spacewx.packages(config))
+    # WOOF's config_swint_backend, WRF's swint_opt = 1 (swint_v842).
+    packages.update(_swint.packages(config))
+    # WOOF's config_alb_sol_backend, HRRR's alb_sol = 1 (solar_forcing_v842).
+    packages.update(_forcing.packages(config))
+    # --physics solar_history (mpasdiag.solar_sites_v842).
+    packages.update(_solar_sites.packages(config))
     # WOOF's &diagnostics CLWRF / RASM / surface_energy_diag options (mpasdiag.reduction_diag_v842).
     packages.update(_reduce.packages(config))
     return packages
+
+
+class MissingInputDimensions(KeyError, ValueError):
+    """Registry dimensions an active field needs that none of the run's files carries, by name.
+
+    THE BREAKAGE THIS PREVENTS (hrrrv5, x1.40962, 2026-11-30): a start built by hex's own init with
+    ``--land-surface ruc`` carries no nlcat or nscat, which the RRFS Registry's sfc_input.landusef and
+    sfc_input.soilf (package lsm_ruc_in) read from the start files; the layout stopped on a bare
+    ``KeyError: 'nscat'`` after card admission and the 999 MB table fetch.  ``missing`` maps each absent
+    dimension to the (pool, field) pairs that need it; ``read_by`` maps each such field to the input streams
+    that list it (or its pool).  A KeyError too, so a caller that caught the old error still catches it.
+    """
+
+    def __init__(self, missing: Mapping[str, list[tuple[str, str]]],
+                 read_by: Mapping[tuple[str, str], list[str]]):
+        self.missing = {d: list(fields) for d, fields in missing.items()}
+        self.read_by = dict(read_by)
+        super().__init__(", ".join(sorted(self.missing)))
+
+    def __str__(self) -> str:
+        parts = [f"{d} (needed by {', '.join(f'{p}.{n}' for p, n in fields)})"
+                 for d, fields in sorted(self.missing.items())]
+        return "the run's files carry no Registry dimension " + "; ".join(parts)
 
 
 class RegistryLayout:
@@ -185,6 +222,9 @@ class RegistryLayout:
         _lightning.extend_registry(self.root, _lightning.packages(config))
         _hailcast.extend_registry(self.root, _hailcast.packages(config))
         _spacewx.extend_registry(self.root, _spacewx.packages(config))
+        _swint.extend_registry(self.root, _swint.packages(config))
+        _forcing.extend_registry(self.root, _forcing.packages(config))
+        _solar_sites.extend_registry(self.root, _solar_sites.packages(config))
         _reduce.extend_registry(self.root, _reduce.packages(config))
         # MPAS-Model PR #1409 (elvmax, config_gwdo_factor/_nonhyd) only when the run selects bl_kim_gwdo.
         from .kim_gwdo_2026 import prepare_registry as _kim_registry
@@ -205,7 +245,8 @@ class RegistryLayout:
         canonical = {key.casefold(): key for key in self.config_kinds}
         for group, options in parse_fortran_namelist(namelist).items():
             # WOOF's own groups (slot backends, &radiation's spectral output) are not native configs.
-            if group not in ("hex_mpasphys", _spectral.GROUP, _radtran.GROUP, _solar.GROUP, "wrfsolar_eps"):
+            if group not in ("hex_mpasphys", _spectral.GROUP, _radtran.GROUP, _solar.GROUP, "wrfsolar_eps", "spp",
+                             "madwrf"):
                 self.configs.update({canonical.get(key.casefold(), key): value
                                      for key, value in options.items()})
         self.configs.update({canonical.get(key.casefold(), key): value
@@ -223,6 +264,9 @@ class RegistryLayout:
             elif kind == "character" and not isinstance(value, str):
                 raise ValueError(f"{key} requires Registry character type")
         self.packages = active_packages(config, self.configs)
+        if "sms_3dtke_pbl" in self.packages:
+            for var in self.root.findall(".//var_struct[@name='diag_physics']/var[@name='kpbl']"):
+                var.set("packages", ";".join((*var.get("packages", "").split(";"), "sms_3dtke_pbl")))
         self.dimensions = dict(dimensions)
         pending = {d.get("name"): d.get("definition") for d in self.root.findall("./dims/dim")
                    if d.get("name") not in self.dimensions and d.get("definition")}
@@ -251,6 +295,7 @@ class RegistryLayout:
         self.fields = []
         self.indices = {}
         self.pools = {s.get("name_in_code", s.get("name")) for s in self.root.findall("./var_struct")}
+        gaps: dict[str, list[str]] = {}
         for struct in self.root.findall("./var_struct"):
             pool = struct.get("name")
             if not self.enabled(struct):
@@ -289,12 +334,25 @@ class RegistryLayout:
                 if row["kind"] == "character" and dims:
                     raise ValueError(f"native ABI lacks character array {pool}.{row['name']}")
                 row.update(dimensions=dims, components=components)
+                absent = [d for d in dims if d not in self.dimensions]
+                for d in absent:
+                    gaps.setdefault(d, []).append((pool, row["name"]))
+                if absent:
+                    continue
                 row["shape"] = [self.dimensions[d] + int(d in _ENTITY) for d in dims]
                 # gen_inc.c:1286-1292,1709-1715 uses missing_value as the
                 # allocation default when no default_value is specified.
                 row["initial"] = row.get("default_value", row.get("missing_value", ""))
                 row["required"] = False
                 self.fields.append(row)
+        if gaps:
+            readers = {}
+            for stream in self.root.findall("./streams/stream"):
+                if "input" in (stream.get("type") or "").split(";"):
+                    for member in stream:
+                        readers.setdefault(member.get("name"), []).append(stream.get("name"))
+            raise MissingInputDimensions(gaps, {(p, n): [*readers.get(n, ()), *readers.get(p, ())]
+                                                for fields in gaps.values() for p, n in fields})
 
     def enabled(self, element: ET.Element) -> bool:
         """Package OR selection; Registry.xml:1705-1747."""
@@ -378,7 +436,7 @@ class NativePoolHydration:
         # pieces on worker threads (hashlib releases the GIL); the checks and their order are unchanged, so
         # the first failing field is still the one reported.
         import os
-        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import Future, ThreadPoolExecutor
 
         def digest(path):
             # A file this process already hashed is not hashed again while its stat identity (device,
@@ -389,14 +447,34 @@ class NativePoolHydration:
             info = os.stat(path)
             identity = (os.path.realpath(path), info.st_dev, info.st_ino, info.st_size,
                         info.st_mtime_ns, info.st_ctime_ns)
+            # A file another thread is hashing right now is waited for, not hashed a second time.  THE COST
+            # THIS REMOVES (15 km globe on four same-host ranks, 26 Nov 2026): the payload projection's
+            # hydration (its side thread) and the global inputs' hydration (the main thread) start within the
+            # same second, so neither found the other's digests and both hashed all 30 GB of the payload at
+            # once, on the cores the rest of the preparation needed.  The waiter takes the digest of the same
+            # stat identity, which is what it would have found a moment later.
             with _VERIFIED_LOCK:
                 known = _VERIFIED_DIGESTS.get(identity)
-            if known is not None:
-                return known
-            with open(path, "rb") as handle:
-                value = hashlib.file_digest(handle, "sha256").hexdigest()
+                if known is not None:
+                    return known
+                running = _HASHING.get(identity)
+                mine = running is None
+                if mine:
+                    running = _HASHING[identity] = Future()
+            if not mine:
+                return running.result()
+            try:
+                with open(path, "rb") as handle:
+                    value = hashlib.file_digest(handle, "sha256").hexdigest()
+            except BaseException as error:
+                with _VERIFIED_LOCK:
+                    _HASHING.pop(identity, None)
+                running.set_exception(error)
+                raise
             with _VERIFIED_LOCK:
                 _VERIFIED_DIGESTS[identity] = value
+                _HASHING.pop(identity, None)
+            running.set_result(value)
             return value
 
         # The FIRST Registry-order refusal is the one reported, whichever check it is: a metadata or fill
@@ -644,14 +722,16 @@ def run_pool_reader(reader: Path, request: Path, output: Path, workers: int) -> 
     """
     import os
     import shutil
+
+    from woof.io.netcdf_serialization import run_process, start_process
     request = Path(request)
     output = Path(output)
     full = json.loads(request.read_text())
     fields = full["fields"]
     processes = pool_reader_processes(workers, len(fields))
     if processes <= 1:
-        subprocess.run([str(reader), str(request), str(output)], check=True,
-                       env={**os.environ, "RAYON_NUM_THREADS": str(workers)})
+        run_process([str(reader), str(request), str(output)], check=True,
+                    env={**os.environ, "RAYON_NUM_THREADS": str(workers)})
         return
     # Balance the parts by payload bytes, largest field first; each part keeps request order.
     sizes = [int(np.prod(f.get("shape") or [1], dtype=np.int64)) for f in fields]
@@ -672,7 +752,7 @@ def run_pool_reader(reader: Path, request: Path, output: Path, workers: int) -> 
             directory.mkdir(parents=True)
             part_request = directory / "request.json"
             part_request.write_text(json.dumps({**full, "fields": [fields[i] for i in part]}))
-            launched.append(subprocess.Popen(
+            launched.append(start_process(
                 [str(reader), str(part_request), str(directory / "out")],
                 env={**os.environ, "RAYON_NUM_THREADS": str(each)},
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
@@ -683,8 +763,8 @@ def run_pool_reader(reader: Path, request: Path, output: Path, workers: int) -> 
             # The single reader reports the first refusal in request order, as before.
             for directory in directories:
                 shutil.rmtree(directory, ignore_errors=True)
-            subprocess.run([str(reader), str(request), str(output)], check=True,
-                           env={**os.environ, "RAYON_NUM_THREADS": str(workers)})
+            run_process([str(reader), str(request), str(output)], check=True,
+                        env={**os.environ, "RAYON_NUM_THREADS": str(workers)})
             return
         records: list[Any] = [None] * len(fields)
         for part, directory in zip(parts, directories):
@@ -718,13 +798,14 @@ def decode_registry_pools(reader: Path, source: Path, config: DriverConfig,
     only the source files, never the payload, while the reader processes run (runtime_v842.start_regional_inputs).
     """
     import os
-    abi = subprocess.check_output([str(reader), "--abi"], text=True).strip()
+    from woof.io.netcdf_serialization import run_process
+    capture = dict(check=True, stdout=subprocess.PIPE, text=True)
+    abi = run_process([str(reader), "--abi"], **capture).stdout.strip()
     if abi != "gpuwm-rw-mpas-physics-pool-v1":
         raise ValueError("unexpected Rust physics-pool transport ABI")
     dimensions = {}
     for path in sources:
-        dimensions.update(json.loads(subprocess.check_output(
-            [str(reader), "--inspect", str(path)], text=True)))
+        dimensions.update(json.loads(run_process([str(reader), "--inspect", str(path)], **capture).stdout))
     layout = RegistryLayout(source, config, namelist, dimensions)
     from woof.hex.cycle.land_state import warm_land_fields, admit_warm_configuration
     layout.land_state_fields = warm_land_fields(

@@ -58,11 +58,19 @@ import time
 
 #: The units the direct, uncached NVRTC route compiles for the WRF
 #: dycore, in the order the first step asks for them.
-DIFFUSION_ROUTE_MODULES = ("smag2d", "diff_opt1", "diff6")
+DIFFUSION_ROUTE_MODULES = ("smag2d", "smag2d_wfaces", "diff_opt1", "diff6")
 
 #: ``WOOF_KERNEL_PREWARM=0`` turns the background compile off (step 1
 #: then compiles, as before).  Default on.
 ENV = "WOOF_KERNEL_PREWARM"
+
+
+def _stores_w_faces(run) -> bool:
+    """Whether ``run``'s w stress launches smag2d_wfaces (dycore.launch_wrf_smag2d_hd)."""
+    if int(getattr(run, "diff_opt", 0) or 0) != 2:
+        return False
+    from woof.core.dycore import smag_w_faces_requested
+    return smag_w_faces_requested()
 
 
 def modules_for(experiment) -> tuple[str, ...]:
@@ -77,6 +85,8 @@ def modules_for(experiment) -> tuple[str, ...]:
     if any(int(getattr(run, "diff_opt", 0) or 0) >= 1
            or int(getattr(run, "km_opt", 0) or 0) != 0 for run in runs):
         wanted.append("smag2d")
+    if any(_stores_w_faces(run) for run in runs):
+        wanted.append("smag2d_wfaces")
     if any(int(getattr(run, "diff_opt", 0) or 0) == 1 for run in runs):
         wanted.append("diff_opt1")
     if any(int(getattr(run, "diff_6th_opt", 0) or 0) != 0 for run in runs):
@@ -128,6 +138,8 @@ class Prewarm:
                         kernels._load_diffusion_module(name)
                     except Exception as error:  # noqa: BLE001 - step 1 reports it
                         self.errors[name] = f"{type(error).__name__}: {error}"
+                        from woof.kernel_plan import report_warm_up_failure
+                        report_warm_up_failure(name, error)
                     self.seconds[name] = round(time.perf_counter() - began, 3)
         except Exception as error:  # noqa: BLE001 - nothing here may fail a run
             self.errors["*"] = f"{type(error).__name__}: {error}"
@@ -197,6 +209,9 @@ def static_modules(experiment) -> tuple[str, ...]:
     modules.update({"rk_bookkeeping", "held_heating", "surface_w", "real_init", "real_init_math"})
     if "diff6" in modules:
         modules.add("diff6_seam")
+    if any(_stores_w_faces(getattr(dc, "run", None))
+           for dc in getattr(experiment, "domains", ())):
+        modules.add("smag2d_wfaces")
     if "rrtmgp_rte" in modules:
         modules.update({"rrtmgp_validation", "rrtmg_legacy_solar"})
     if any(getattr(getattr(dc, "run", None), "nwp_diagnostics", 0)
@@ -223,6 +238,8 @@ def static_modules(experiment) -> tuple[str, ...]:
                 modules.add("sfclay_dx2d")
         if getattr(run, "kim_tofd", False) and getattr(run, "sf_sfclay_physics", 0) == 1:
             modules.add("sfclay_tofd")
+        if getattr(run, "blowing_snow", "off") != "off":
+            modules.add("blowing_snow")
     return tuple(sorted(modules))
 
 
@@ -263,7 +280,7 @@ def static_jobs(experiment, *, columns: bool = False, hydro: bool = False) -> li
     # cold go route, so start that long compile beside the largest units.
     for name in sorted(static_modules(experiment), key=lambda n: (n != "sfclay", -_source_bytes(n), n)):
         if name == "flg_column":
-            from woof.physics_compat import radiation_scheme_ids
+            from woof.config import radiation_scheme_ids
             for nv1 in sorted({int(dc.run.nz)+1 for dc in experiment.domains
                                if radiation_scheme_ids(dc.run)[0] == 7}):
                 # FLGColumn adds the FLG_NVX tier define past 100 layers;
@@ -478,6 +495,43 @@ def _variant_jobs(experiment, modules):
                     # Neither of them is a shaped function (kernel_shape.FUNCTIONS).
                     from woof.core.mynn_pbl_gpu import MYNN_BOULAC_DOWN_SIGN_DEFINE
                     tiers.append(defines + MYNN_BOULAC_DOWN_SIGN_DEFINE)
+                if (name == "mynn_pbl"
+                        and int(getattr(run, "bl_pbl_physics", 0) or 0) == 5
+                        and getattr(run, "mynn_column_mass", False) is True
+                        and getattr(run, "bl_mynn_version", "wrf_461") == "gsd_41"):
+                    # Correct-mode MY2 compiles the three gsd_41 transport
+                    # kernels with its define, under the launcher's own
+                    # defines (woof/core/mynn_pbl_gpu.py mynn_pbl_kernel);
+                    # two of them are shaped functions.
+                    from woof.core import regional_speed
+                    from woof.core.mynn_pbl_gpu import MYNN_COLUMN_MASS_DEFINE
+                    mass = (defines
+                            + ((("MYNN_FAST_MATH", 1),) if regional_speed.fast_libm_enabled() else ())
+                            + MYNN_COLUMN_MASS_DEFINE)
+                    tiers.extend([mass, *(mass + shape_defines(name, FUNCTIONS[name][0], shape)
+                                          for shape in shapes)])
+                if (name == "mynn_pbl"
+                        and int(getattr(run, "bl_pbl_physics", 0) or 0) == 5
+                        and getattr(run, "mynn_fill_heat_once", False) is True
+                        and (getattr(run, "bl_mynn_version", "wrf_461") == "gsd_41"
+                             or (getattr(run, "bl_mynn_version", "wrf_461") == "wrf_461"
+                                 and getattr(run, "mynn_fixes_v61", False) is not True))):
+                    # Correct-mode MY3 compiles the tendency kernel (a shaped
+                    # function) with its define, after the launcher's own
+                    # (woof/core/mynn_pbl_gpu.py mynn_pbl_kernel).  A wrf_461
+                    # run with the v6.1 fixes loads it from mynn_pbl_v61,
+                    # which is not pre-warmed.
+                    from woof.core import regional_speed
+                    from woof.core.mynn_pbl_gpu import (MYNN_COLUMN_MASS_DEFINE,
+                                                         MYNN_FILL_HEAT_ONCE_DEFINE)
+                    gsd41 = getattr(run, "bl_mynn_version", "wrf_461") == "gsd_41"
+                    fill = (defines
+                            + ((("MYNN_FAST_MATH", 1),) if regional_speed.fast_libm_enabled() else ())
+                            + (MYNN_COLUMN_MASS_DEFINE
+                               if gsd41 and getattr(run, "mynn_column_mass", False) is True else ())
+                            + MYNN_FILL_HEAT_ONCE_DEFINE)
+                    tiers.extend(fill + shape_defines(name, FUNCTIONS[name][0], shape)
+                                 for shape in shapes)
             if (name == "gf" and hasattr(run, "nz") and not getattr(run, "spp_conv", 0)
                     and _reads(run, "gf_deep_rain_evaporation_booking")):
                 # FQ1 (on in correct mode) compiles gf.cu's booking tier
@@ -609,6 +663,8 @@ _DEVICE_LOADERS = {
     "nest_vertical_composed": ("nest_vertical", "_module"),
     # hex's wind farm: the Fitch drag on columns of unequal area.
     "windfarm_fitch_cells_composed": ("windfarm_fitch", "_cells_module"),
+    # Its WRF v4.8.x induction branch (fitch_wrf, windfarm_induction = 1).
+    "windfarm_fitch_cells_480_composed": ("windfarm_fitch", "_induction_module"),
     # The two PBL ports whose production loaders compile their own
     # direct-NVRTC unit per device (woof/core/gbmpbl.py and
     # woof/core/acm2pbl.py ``_module(device)``).  preflight prices both as
@@ -970,6 +1026,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             column_deferred = True  # a physics table not staged yet: after the static loads
         except Exception as error:  # noqa: BLE001 - the forecast owns refusals
             receipt["errors"]["forecast:column"] = f"{type(error).__name__}: {error}"
+            kernel_plan.report_warm_up_failure("forecast:column", error)
         if say is not None and not column_deferred:
             say(f"kernel-prewarm: forecast:column "
                 f"{'failed' if 'forecast:column' in receipt['errors'] else 'cached'} "
@@ -981,8 +1038,10 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             receipt["loaded"] += 1
         except Exception as error:  # noqa: BLE001 - a module that refuses is the run's to report
             receipt["errors"][label] = f"{type(error).__name__}: {error}"
+            kernel_plan.report_warm_up_failure(label, error)
         if say is not None:
-            say(f"kernel-prewarm: {label} {time.perf_counter() - started:.1f} s")
+            say(f"kernel-prewarm: {label} {'failed ' if label in receipt['errors'] else ''}"
+                f"{time.perf_counter() - started:.1f} s")
     if prep_pool is not None:
         receipt["preparation"] = {"groups": len(prep_jobs), "loaded": 0}
         for label, future in prep_jobs.items():
@@ -991,6 +1050,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
                 receipt["preparation"]["loaded"] += 1
             except Exception as error:  # noqa: BLE001 - preparation owns refusals
                 receipt["errors"][label] = f"{type(error).__name__}: {error}"
+                kernel_plan.report_warm_up_failure(label, error)
             if say is not None:
                 say(f"kernel-prewarm: {label} {'failed' if label in receipt['errors'] else 'cached'}")
         prep_pool.shutdown(wait=True)
@@ -1000,6 +1060,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             receipt["forecast_columns"] = warm_forecast_columns(experiment, reductions=False)
         except Exception as error:  # noqa: BLE001 - the forecast owns refusals
             receipt["errors"]["forecast:column"] = f"{type(error).__name__}: {error}"
+            kernel_plan.report_warm_up_failure("forecast:column", error)
         if say is not None:
             say(f"kernel-prewarm: forecast:column "
                 f"{'failed' if 'forecast:column' in receipt['errors'] else 'cached'} "
@@ -1009,6 +1070,7 @@ def warm_static(experiment, *, say=None, preparation=False, forecast=False, hydr
             reductions_job.result()
         except Exception as error:  # noqa: BLE001 - the forecast owns refusals
             receipt["errors"]["forecast:column-reductions"] = f"{type(error).__name__}: {error}"
+            kernel_plan.report_warm_up_failure("forecast:column-reductions", error)
         reductions_pool.shutdown(wait=True)
     # Dynamic array factories also use the process compiler: closing it after
     # static capture forced CuPy's first encounters back onto the main core.
@@ -1067,16 +1129,44 @@ def main(argv=None) -> int:
     except (AttributeError, ValueError, OSError):  # no SIGUSR1 (Windows)
         pass
     from woof.experiment import load_experiment
-    from woof.local_gpu import no_local_gpu
+    from woof.forecast_gpu import kernel_device_gap
 
-    if no_local_gpu():
-        print(json.dumps({"skipped": "no local GPU"}))
+    # No CUDA device here (GPUWM_NO_LOCAL_GPU, CUDA_VISIBLE_DEVICES empty, no
+    # card or driver): one plain line, not the cudaErrorNoDevice traceback a
+    # CPU-only preparation logged for a run that was fine (3.0.8).
+    gap = kernel_device_gap()
+    if gap is not None:
+        print(f"kernel pre-warm skipped: {gap}; the forecast compiles or loads its kernels when it starts",
+              flush=True)
         return 0
+    _report_pack()
     experiment = load_experiment(args.config)
     receipt = warm_static(experiment, say=lambda line: print(line, flush=True),
                           preparation=True, forecast=True, hydro=hydro_wanted())
     print(json.dumps(receipt, sort_keys=True, default=str))
     return 1 if receipt["errors"] else 0
+
+
+def _report_pack() -> None:
+    """Say which prebuilt pack serves this compiler, in the log and the run's timeline, before compiling.
+
+    The pre-warm is the first process of a run that loads the compiler; its status line is where a box's
+    kernel-pack mismatch shows before the first step (woof.kernel_aot.pack_status).
+    """
+    import json
+
+    try:
+        from woof.kernel_aot import pack_status
+        from woof.timeline.ledger import emit
+
+        status = pack_status()
+        print("kernel-prewarm: pack " + json.dumps(status, sort_keys=True), flush=True)
+        if status.get("status") == "mismatched":
+            print(f"kernel-prewarm: {status['reason']}. Next: {status['remedy']}", flush=True)
+        emit("boot.kernel_pack", "mark", attrs={key: status.get(key) for key in (
+            "status", "reason", "remedy", "compiler", "served_by") if key in status})
+    except Exception as error:  # noqa: BLE001 - a report never fails the warm-up
+        print(f"kernel-prewarm: pack status unavailable ({type(error).__name__}: {error})", flush=True)
 
 
 def start_plan(experiment) -> dict | None:

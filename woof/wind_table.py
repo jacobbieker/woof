@@ -180,6 +180,8 @@ def validate_config(cfg):
             bl_pbl_physics=cfg.bl_pbl_physics)
         if why is not None:
             raise ValueError(why)
+        from woof.core.windfarm_coupling import wrf_fitch_induction
+        wrf_fitch_induction(cfg)
         return
     if scheme == "fitch_legacy":
         from woof.wind_legacy import validate_config as validate_legacy
@@ -256,7 +258,9 @@ def drop_inert_config(values):
             for key in ("windfarm_wake_model", "windfarm_overlap_method", "windfarm_deg"):
                 values.pop(key, None)
 
-    if values.get("wind_farm_scheme") != "fitch" or values.get("windfarm_induction", 0) in (0, -1):
+    # fitch_wrf's induction branch (1) is an opt-in; 0 and -1 are its v4.7.1 drag.
+    if (values.get("wind_farm_scheme") not in ("fitch", WRF_FITCH_SCHEME)
+            or values.get("windfarm_induction", 0) in (0, -1)):
         values.pop("windfarm_induction", None)
     # The previous pin is today's engine: its headers and identities are unchanged.
     if values.get("wind_farm_scheme") != "fitch" or values.get("windfarm_fitch_version", "wrf_471") == "wrf_471":

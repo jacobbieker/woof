@@ -11,6 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+from unittest.mock import patch
 import numpy as np
 import pytest
 from conftest import requires_gpu
@@ -31,8 +32,14 @@ def _case_names():
 
 @lru_cache(maxsize=None)
 def _measure(name):
-    from deformation_compare import measure_fixture
-    return measure_fixture(DATA/name)
+    import deformation_compare
+    from woof.config import RunConfig
+    # The fixtures' WRF metrics fill the periodic seam's slope at the top w
+    # level, so both modes are measured with it (exact mode keeps WRF's cold
+    # zero there since #861).
+    with patch.object(deformation_compare,"RunConfig",
+                      lambda **knobs: RunConfig(**knobs,diff_metrics_seam_slope=True)):
+        return deformation_compare.measure_fixture(DATA/name)
 
 
 def _baseline(name, measured):
@@ -136,3 +143,11 @@ def test_deformation_open_tensor_copies_and_n2_excluded_rows(name):
     bn2=got["bn2"].view(np.uint32)
     assert (bn2[:,:,[0,-1]]==0).all()
     assert (bn2[:,[0,-1],:]==0).all()
+
+
+@pytest.fixture(autouse=True)
+def _own_oracle_cases():
+    """This file's oracle imports read tools/wrf_diffusion_oracle/cases.py, whatever ran before (tests/_oracle_cases.py)."""
+    from pathlib import Path as _Path
+    from _oracle_cases import pin
+    pin(_Path(__file__).resolve().parents[1] / "tools/wrf_diffusion_oracle")

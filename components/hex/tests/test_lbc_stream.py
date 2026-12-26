@@ -117,3 +117,64 @@ def test_quarter_hour_parent_boundary_schedule_and_missing_interval(tmp_path):
     (tmp_path/'lbc-series.json').write_text(json.dumps(document))
     with pytest.raises(ValueError, match='missing interpolation endpoint'):
         series_document(tmp_path)
+
+
+def test_lbc_wait_returns_only_when_every_scheduled_hour_is_complete(tmp_path, capsys):
+    """The door a site worker calls after init: it waits for the background producer's last ready receipt, refuses a
+    failed producer and a timeout by name, and never returns while an hour is missing (fails before: no such door)."""
+    from woof.hex import cli
+    times = stamps()
+    atomic_json(tmp_path / "lbc-series.json", {"schema": SERIES, "valid_times": times})
+    for stamp in times[:2]:
+        publish(tmp_path, stamp, 1.)
+    started = time.monotonic()
+
+    def slow_writer():
+        for stamp in times[2:]:
+            time.sleep(0.2)
+            publish(tmp_path, stamp, 2.)
+    thread = threading.Thread(target=slow_writer)
+    thread.start()
+    assert cli.main(["lbc-wait", str(tmp_path), "--timeout", "30"]) == 0
+    thread.join()
+    assert time.monotonic() - started >= 0.4
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert [p.split("/")[-1] for p in out["files"]] == [file_name(t) for t in times]
+
+    late = tmp_path / "late"; late.mkdir()
+    atomic_json(late / "lbc-series.json", {"schema": SERIES, "valid_times": times})
+    for stamp in times[:3]:
+        publish(late, stamp, 1.)
+    assert cli.main(["lbc-wait", str(late), "--timeout", "0.3"]) == 1
+    assert "missing_lbc_hour" in capsys.readouterr().err
+
+    failed = tmp_path / "failed"; failed.mkdir()
+    atomic_json(failed / "lbc-series.json", {"schema": SERIES, "valid_times": times})
+    publish(failed, times[0], 1.)
+    atomic_json(failed / "lbc-failed.json", {"error": "boundary worker exited 2"})
+    assert cli.main(["lbc-wait", str(failed), "--timeout", "30"]) == 1
+    assert "boundary producer failed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_relative_boundary_files_survive_native_working_directory(tmp_path, monkeypatch, streamed):
+    source = tmp_path / "region"
+    output = tmp_path / "history"
+    source.mkdir()
+    output.mkdir()
+    times = stamps()[:2]
+    if streamed:
+        atomic_json(source / "lbc-series.json", {"schema": SERIES, "valid_times": times})
+    for stamp, value in zip(times, (1., 4.)):
+        publish(source, stamp, value)
+    start = datetime.strptime(times[0], FORMAT)
+    monkeypatch.chdir(tmp_path)
+    expected = LbcPool(LbcInventory(initial_paths(source)))
+    expected.start(start)
+    actual = LbcPool(LbcInventory(initial_paths("region")))
+    monkeypatch.chdir(output)
+    actual.start(start)
+    expected.advance()
+    actual.advance()
+    for field in expected._state.fields:
+        assert actual.tendency(field).tobytes() == expected.tendency(field).tobytes()

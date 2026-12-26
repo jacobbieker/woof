@@ -54,7 +54,10 @@ OVERLAY_COMMAND = "python -m tools.ensemble_forecast run --ensemble-config FILE"
 TABLE_KEYS = ("members, keep_member_files, sounding_points, thresholds, comparison (ge/gt/le/lt or a field table), recipe, trajectories and "
               "member_variants (named member-roster land/surface arms), or "
               "perturbation (kind = 'surface-state', soil_moisture_scale, sst_offset_k), "
-              "with optional max_ordinary_members_per_device concurrency cap")
+              "with optional max_ordinary_members_per_device concurrency cap and an optional "
+              "adaptive table (an adaptive member count), branch_at_hours "
+              "(surface-state members branched off the control at that hour), and an optional "
+              "calibration table (calibrated products)")
 
 
 #: rand_perturb is the one selector whose loss changes no forecast field:

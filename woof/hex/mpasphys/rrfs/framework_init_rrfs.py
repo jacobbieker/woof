@@ -23,6 +23,16 @@ from ..framework_init_v842 import FrameworkInitialization
 
 FORK = 'MPAS-Model-rrfs 1d6e370e'
 
+#: config_lsm_scheme -> its init on the ported RRFS framework, for a land surface an opt-in package carries
+#: (register_land_surface_init, called when the package loads); none in woof itself.
+LAND_SURFACE_INITIALIZERS = {}
+
+
+def register_land_surface_init(scheme, initializer):
+    """``initializer(framework_initialization)`` runs ``scheme``'s land-surface init where the fork's
+    mpas_atmphys_init.F:409-414 calls it; an opt-in package registers it when the licence gate loads it."""
+    LAND_SURFACE_INITIALIZERS[scheme] = initializer
+
 # Scheme initializers this module does not port yet. Each names the state a forecast would otherwise run without.
 GAPS = {
     'ruc_tables': 'RUC RUCLSM_SOILVEGPARM (mpas_atmphys_lsm_rucinit.F:148-174) fills module_ruc_land tables '
@@ -309,6 +319,9 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
         self.initialize_landuse_rrfs(julday)
         if c['config_convection_scheme'].strip() != 'off':
             self.initialize_convection()
+        else:
+            from .. import kf_start_state
+            kf_start_state.apply(self)  # WOOF_HEX_KF_STATE set with convection off refuses; no-op unset
         if c['config_microp_scheme'].strip() != 'off':
             self.initialize_microphysics()
         # init_pbl: only bl_mynn has an initializer (driver_pbl.F:1286-1313); bl_mynnedmf reads module
@@ -320,6 +333,14 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
             self.initialize_ruc()
         if c['config_lsm_scheme'].strip() == 'sf_noah':
             self.initialize_noah()
+        if c['config_lsm_scheme'].strip() == 'sf_noahmp':
+            # init.F:412-413 init_lsm_noahmp.  THE BREAKAGE THIS PREVENTS: a land surface without its init would
+            # step from unset state; its port is an opt-in package's (registered when the licence gate loads it).
+            initializer = LAND_SURFACE_INITIALIZERS.get('sf_noahmp')
+            if initializer is None:
+                raise ValueError("sf_noahmp has no init on the ported RRFS framework: its port is the optional "
+                                 "package optional/noahmp_v5, loaded by --licence-opt-in ucar-noahmp")
+            initializer(self)
         if c.get('config_gwdo_scheme', 'off').strip() == 'bl_ugwp_gwdo':
             self.check_orographic_statistics()
             if c.get('config_ngw_scheme', False):
@@ -515,6 +536,9 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
     def initialize_convection(self):
         c = self.configs
         scheme = c['config_convection_scheme'].strip()
+        if scheme != 'cu_kain_fritsch':
+            from .. import kf_start_state
+            kf_start_state.apply(self)  # WOOF_HEX_KF_STATE set on a scheme without nca refuses; no-op unset
         if scheme in ('cu_ntiedtke', 'cu_tiedtke', 'cu_grell_freitas', 'cu_grell_freitas_li'):
             # Fork driver_convection.F:495-541 (1d6e370e) and 484-530 (44c0849): init_convection's select has a
             # case for cu_kain_fritsch only, so these selectors initialize nothing. The CUDA wrappers bind their
@@ -524,6 +548,8 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
         if scheme == 'cu_kain_fritsch':
             if not c['config_do_restart']:
                 self.write('diag_physics', 'nca', np.float32(-100), count=self.dimensions['nCells'])
+            from .. import kf_start_state
+            kf_start_state.apply(self)  # opt-in WOOF_HEX_KF_STATE; a no-op when unset
             return
         self._gap('convection_init')
 
@@ -593,18 +619,27 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
     def compute_tempo_tables(self):
         """The large tables tempo_init computes, from the parameters and bins already held (Rust, all cores)."""
         import subprocess
-        refusal = tempo_compute_refusal()
-        if refusal is not None:
-            raise ValueError(refusal)
-        from ..resources_build import default_cache, locate_decoders
+        from . import tempo_glibc_tables
+        from woof.core import mac_native_libm
         n = self.native
         get = lambda name: n.get_table('module_mp_tempo_params.' + name)[0]
         scalars, f32, f64 = self.TEMPO_COMPUTE_INPUTS
         parts = [np.float32(get(name)).tobytes() for name in scalars]
         parts += [np.asarray(get(name), np.float32).tobytes(order='F') for name in f32]
         parts += [np.asarray(get(name), np.float64).tobytes(order='F') for name in f64]
-        tool = locate_decoders(default_cache())['tempo_table_compute']
-        raw = subprocess.run([str(tool)], input=b''.join(parts), check=True, capture_output=True).stdout
+        refusal = tempo_compute_refusal()
+        if refusal is not None and tempo_glibc_tables.directory() is not None:
+            # The opt-in: the glibc host's tempo_table_compute stdout for this exact input (tempo_glibc_tables).
+            # It wins over WOOF_MAC_NATIVE_LIBM: glibc's words where a run named them.
+            expected = 8 * sum(int(np.prod(shape)) for _, shape in self.TEMPO_COMPUTED_TABLES)
+            raw = tempo_glibc_tables.serve(b''.join(parts), expected)
+        elif refusal is not None and not mac_native_libm.active():
+            raise ValueError(refusal)
+        else:
+            # Linux glibc hosts, or macOS with WOOF_MAC_NATIVE_LIBM=1: this host's libm (Apple's, its last bits).
+            from ..resources_build import default_cache, locate_decoders
+            tool = locate_decoders(default_cache())['tempo_table_compute']
+            raw = subprocess.run([str(tool)], input=b''.join(parts), check=True, capture_output=True).stdout
         offset = 0
         for name, shape in self.TEMPO_COMPUTED_TABLES:
             count = int(np.prod(shape))
@@ -784,8 +819,14 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
                  for row, path in zip(cls.TEMPO_LOOKUP_FILES, paths)
                  if row[0] in recorded and digests.get(row[0]) != recorded[row[0]]]
         if wrong:
-            raise ValueError('strict numerics refuses the TEMPO lookup tables: ' + '; '.join(wrong)
-                             + ' (name the directory holding the strict tables with --native-physics-tables)')
+            # The remedy names what the check accepts. THE BREAKAGE THIS PREVENTS (8 Dec
+            # 2026): the sentence said to name the strict tables' directory with --native-physics-tables, but tables
+            # other than the pinned fork files pass only when a resources packet records them, so following it
+            # refused again.
+            remedy = (' (--native-physics-tables DIR must hold the files the strict packet records)' if packet
+                      else f' (--native-physics-tables DIR must hold the pinned {pin_set} fork files; other tables pass '
+                           'only with --physics-resources PACKET whose mp_tempo.lookup_sha256 records them)')
+            raise ValueError('strict numerics refuses the TEMPO lookup tables: ' + '; '.join(wrong) + remedy)
         return digests
 
     def read_tempo_lookup_files(self):
@@ -870,10 +911,15 @@ def tempo_compute_refusal(platform: str | None = None) -> str | None:
 
     On macOS the program built from rust/physics-tables writes different words than the native reference host
     (components/hex/tests/test_tempo_table_programs.py: stdout sha256 4855f9d0... against db16d024...): its
-    binary64 maths goes through Apple's libm.  A run would carry those tables silently, so it is refused by name.
+    binary64 maths goes through Apple's libm.  A run would carry those tables silently, so it is refused by name,
+    unless the opt-in WOOF_TEMPO_GLIBC_TABLES serves a glibc host's words for the run's input (tempo_glibc_tables),
+    or the opt-in WOOF_MAC_NATIVE_LIBM=1 (woof.core.mac_native_libm) accepts this host's words.
     """
     import sys
     if (platform or sys.platform) == "darwin":
+        from .tempo_glibc_tables import refusal_suffix
+        from woof.core.mac_native_libm import LABEL, VARIABLE
         return ("tempo_table_compute on macOS writes TEMPO tables that differ from the native reference words "
-                "(Apple libm under its binary64 maths); the TEMPO microphysics tables cannot be built on this host")
+                "(Apple libm under its binary64 maths); the TEMPO microphysics tables cannot be built on this host"
+                + refusal_suffix() + f", or set {VARIABLE}=1 to accept Apple libm's tables ({LABEL})")
     return None

@@ -4,7 +4,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from operator import index
 
-from woof.ensemble.batch_products import default_product_requests, DEFAULT_THRESHOLDS
+from woof.ensemble.batch_products import default_product_requests, PRODUCT_THRESHOLDS
+
+
+def _plain_copy(value):
+    """A detached copy of a validated calibration table (nested dicts and lists)."""
+    if isinstance(value, dict):
+        return {key: _plain_copy(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain_copy(item) for item in value]
+    return value
 
 
 @dataclass(frozen=True)
@@ -31,13 +40,28 @@ class EnsembleRequest:
     sounding_points: tuple = ()
     cyclone_products: dict | None = None
     comparison: dict | str | None = None
+    #: Opt-in branching (woof.ensemble.branching): member 0 runs from t0 and
+    #: the other members start from its checkpoint at this hour.
+    branch_at_hours: float | tuple | None = None
+    #: A branch tree: one fan-out per branch time (woof.ensemble.branch_tree); members is their product.
+    branch_fanout: tuple | None = None
+    #: Opt-in adaptive member count (woof.ensemble.adaptive); None plans and runs every member.
+    adaptive: dict | None = None
+    #: Opt-in calibrated products (woof.ensemble.calibration); None writes the raw products only.
+    calibration: dict | None = None
+    #: EXPERIMENTAL (roster runs): keep every member's collector fields in
+    #: <run>/member-pool/<domain>/<member>/ for the pooled collector.
+    member_pool: bool = False
 
     def __post_init__(self):
         if self.hydro is not None:
             from woof.ensemble.optional_routing import product_options
             object.__setattr__(self, "hydro", product_options(self.hydro))
-        if self.member_fetches and (self.recipe != "wofs" or len(self.member_fetches) != self.members):
-            raise ValueError("member_fetches needs one acquisition per WoFS member")
+        if self.member_fetches and (self.recipe not in ("wofs", "member-roster")
+                                    or len(self.member_fetches) != self.members):
+            raise ValueError("member_fetches needs one acquisition per WoFS or member-roster member")
+        if not isinstance(self.member_pool, bool):
+            raise ValueError("member_pool must be true or false")
         if self.provenance and len(self.provenance) != self.members:
             raise ValueError("provenance needs one label per ensemble member")
         if self.provenance:
@@ -81,8 +105,13 @@ class EnsembleRequest:
                 or self.base_seed < 0):
             raise ValueError("ensemble base_seed must be a nonnegative integer")
         thresholds = dict(self.thresholds)
+        # Calibrating a wind component asks for its raw mean and spread (batch_products.COMPONENT_THRESHOLDS).
+        if isinstance(self.calibration, dict) and isinstance(self.calibration.get("fields"), (list, tuple)):
+            for name in ("u10", "v10"):
+                if name in self.calibration["fields"]:
+                    thresholds.setdefault(name, [])
         # The reduction contract validates finite FP32 thresholds and units.
-        requests, _ = default_product_requests(DEFAULT_THRESHOLDS, thresholds=thresholds, comparison=self.comparison)
+        requests, _ = default_product_requests(PRODUCT_THRESHOLDS, thresholds=thresholds, comparison=self.comparison)
         if isinstance(self.comparison, dict):
             object.__setattr__(self, "comparison", dict(self.comparison))
         object.__setattr__(self, "thresholds", {
@@ -183,10 +212,53 @@ class EnsembleRequest:
                     or len(set(ids)) != len(ids)):
                 raise ValueError("member_device_ids must name distinct nonnegative cards")
             object.__setattr__(self, "member_device_ids", ids)
+        if self.branch_at_hours is not None:
+            self._validate_branch()
         if self.max_ordinary_members_per_device is not None:
             from woof.ensemble.admission import _integer
             object.__setattr__(self, "max_ordinary_members_per_device", _integer(
                 self.max_ordinary_members_per_device, "max_ordinary_members_per_device", positive=True))
+        if self.adaptive is not None:
+            from woof.ensemble import adaptive
+            object.__setattr__(self, "adaptive", adaptive.validate(self.adaptive, members=members))
+            adaptive.refuse_request(self)
+        if self.calibration is not None:
+            from woof.ensemble import calibration
+            object.__setattr__(self, "calibration", calibration.validate(self.calibration, members=members))
+
+    def _validate_branch(self):
+        from woof.ensemble.branching import BRANCH_PERTURBATIONS, validate_branch_hours
+        hours = self.branch_at_hours
+        if isinstance(hours, (list, tuple)):
+            from woof.ensemble import branch_tree
+            hours = tuple(validate_branch_hours(h) for h in hours)
+            fanout = (self.members,) if self.branch_fanout is None and len(hours) == 1 else self.branch_fanout
+            if not isinstance(fanout, (list, tuple)) or not fanout:
+                raise ValueError("[ensemble] branch_at_hours with several times needs branch_fanout, one fan-out each")
+            try:
+                fanout = tuple(int(k) for k in fanout)
+                branch_tree.validate(list(hours), list(fanout), float("inf"))
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"[ensemble] branch_fanout: {error}") from None
+            if branch_tree.members(fanout) != self.members:
+                raise ValueError(f"[ensemble] branch_fanout {list(fanout)} makes {branch_tree.members(fanout)} members "
+                                 f"and members is {self.members}")
+            object.__setattr__(self, "branch_at_hours", hours if len(hours) > 1 else hours[0])
+            object.__setattr__(self, "branch_fanout", fanout if len(hours) > 1 else None)
+        else:
+            object.__setattr__(self, "branch_at_hours", validate_branch_hours(hours))
+            if self.branch_fanout is not None:
+                raise ValueError("[ensemble] branch_fanout goes with a list of branch_at_hours")
+        if self.members < 2:
+            raise ValueError("[ensemble] branch_at_hours needs at least two members: a control and a branch")
+        kind = self.perturbation.get("kind") if isinstance(self.perturbation, dict) else None
+        if (kind not in BRANCH_PERTURBATIONS or self.recipe not in (None, "surface-state")
+                or self.sources or self.trajectories or self.member_variants or self.stochastic is not None
+                or self.hydro is not None or self.cyclone_products is not None or self.adaptive is not None):
+            raise ValueError("[ensemble] branch_at_hours branches members off one control trajectory, "
+                             f"so it takes a perturbation of kind {list(BRANCH_PERTURBATIONS)} applied at "
+                             "the branch time, one shared source, and no recipe other than surface-state, "
+                             "member_variants, stochastic physics, hydro, cyclone products or an adaptive member count")
 
     @classmethod
     def from_mapping(cls, value):
@@ -254,7 +326,17 @@ class EnsembleRequest:
                     "trajectories": [dict(item) for item in self.trajectories]}),
                 **({} if not self.member_variants else {"member_variants": [
                     {"name": item["name"], "physics": dict(item["physics"]),
-                     "surface": dict(item["surface"]), **({"wind": item["wind"]} if item.get("wind") else {})} for item in self.member_variants]}),
+                     "surface": dict(item["surface"]), **({"wind": item["wind"]} if item.get("wind") else {}),
+                     **({"anomaly": item["anomaly"]} if item.get("anomaly") else {})} for item in self.member_variants]}),
                 **({"family_weights": dict(self.family_weights)} if self.family_weights else {}),
                 **({"provenance": list(self.provenance)} if self.provenance else {}),
-                **({"member_fetches": list(self.member_fetches)} if self.member_fetches else {})}
+                **({"member_fetches": list(self.member_fetches)} if self.member_fetches else {}),
+                # Stated only when branching is selected, so every other
+                # request keeps the receipt earlier manifests recorded.
+                **({} if self.branch_at_hours is None else {"branch_at_hours": self.branch_at_hours}),
+                **({} if self.branch_fanout is None or len(self.branch_fanout) < 2 else {
+                    "branch_at_hours": list(self.branch_at_hours), "branch_fanout": list(self.branch_fanout)}),
+                **({} if self.adaptive is None else {"adaptive": {key: (dict(value) if isinstance(value, dict) else value)
+                    for key, value in self.adaptive.items()}}),
+                **({} if self.calibration is None else {"calibration": _plain_copy(self.calibration)}),
+                **({"member_pool": True} if self.member_pool else {})}

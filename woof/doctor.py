@@ -144,16 +144,16 @@ def _geog_hint() -> str:
     """
 
     from woof.geog_assets import (
-        GEOG_CONSUMER_WRF, datasets_required_by, size_phrase)
+        GEOG_CONSUMER_WRF, datasets_staged_for, size_phrase)
 
-    wrf = datasets_required_by(GEOG_CONSUMER_WRF)
+    wrf = datasets_staged_for(GEOG_CONSUMER_WRF)
     return ("woof fetch-geog\n"
             "  # downloads every pinned WPS_GEOG dataset\n"
             f"  # ({size_phrase()}) into\n"
             "  # $GPUWM_CASE_DATA_ROOT/WPS_GEOG, or --root DIR.\n"
             "  # Resumable, SHA-256-verified, re-run safe.\n"
-            f"  # `--datasets wrf` stages the {len(wrf)} pins the WRF static\n"
-            f"  # builder opens ({size_phrase(wrf)}) and\n"
+            f"  # `--datasets wrf` stages the {len(wrf)} pins a regional\n"
+            f"  # forecast reads ({size_phrase(wrf)}) and\n"
             "  # skips the pins only `woof mesh` or a named\n"
             "  # geog_data_res option reads.")
 
@@ -685,9 +685,9 @@ def _host_threads_check() -> Check:
     its own Python thread, and on a GIL build those threads take turns on
     one interpreter lock -- measured 2 cards at 0.78x of one card on 3.12,
     against 33/20/17 s per forecast hour on 1/2/4 cards on free-threaded
-    3.14t.  So every multi-card door refuses on such an interpreter
-    (:func:`woof.free_threading.refuse_multi_card_under_gil`), and this
-    row says so before a run does.  Never blocking: one-card forecasts do
+    3.14t.  So every multi-card door prints one line on such an interpreter
+    and runs (:func:`woof.free_threading.refuse_multi_card_under_gil`), and
+    this row says so before a run does.  Never blocking: one-card forecasts do
     not care, and a GIL build still runs every one-card forecast.
     """
     from woof.free_threading import (MULTI_CARD_GIL_REFUSAL, free_threaded_build,
@@ -736,12 +736,13 @@ def _host_threads_check() -> Check:
               "#   and export PYTHON_GIL=0 in the venv's activate")
     return Check(
         name, "info",
-        f"{interpreter}: {reason}, so woof go/preflight/sim/ensemble refuse "
-        "--devices N>1 here (multi-card slab threads would take turns on the "
-        "lock: 2 cards measured 0.78x of 1); one-card forecasts are unaffected",
+        f"{interpreter}: {reason}, so woof go/preflight/sim/ensemble run "
+        "--devices N>1 here slower than they could (multi-card slab threads take "
+        "turns on the lock: 2 cards measured 0.78x of 1; answers are unchanged); "
+        "one-card forecasts are unaffected",
         remedy,
         action="remake the environment on free-threaded python3.14t with PYTHON_GIL=0 for multi-card forecasts",
-        brief="GIL on: --devices N>1 refused", blocking=False)
+        brief="GIL on: --devices N>1 slow", blocking=False)
 
 
 def _backend_requested() -> str:
@@ -1077,6 +1078,10 @@ _CUPY_TOOLKIT_EXTRA = "ctk"
 def _cupy_ctk_install(major: int) -> str:
     """The one command that gives a driver-only box a working CuPy."""
 
+    if major == 13:
+        # [ctk] pins cuBLAS through cuda-toolkit, which PyTorch 2.16 cannot share; the extra names the same set.
+        return ("pip install cupy-cuda13x 'cuda-toolkit[cudart,cufft,curand,cusparse]==13.4.3' "
+                "nvidia-cublas==13.8.0.4 nvidia-cusolver==12.3.5.3 nvidia-cuda-nvrtc==13.4.92")
     return f"pip install 'cupy-cuda{major}x[{_CUPY_TOOLKIT_EXTRA}]'"
 
 
@@ -1095,7 +1100,7 @@ def _cuda_headers_remedy(box_major: int | None) -> tuple[str, str]:
     conda), 2026-08-17: a bare ``pip install cupy-cuda13x`` gives a 274
     MiB environment in which cuBLAS, a self-contained ``RawModule`` and a
     ``cupy.arange().sum()`` reduction ALL fail with "Failed to find CUDA
-    headers", and ``pip install 'cupy-cuda13x[ctk]'`` gives an 1867 MiB
+    headers", and ``pip install 'cupy-cuda13x[ctk]'`` (now the named set of ``[gpu-cu13]``) gives an 1867 MiB
     environment in which all three pass.  CuPy publishes the toolkit as
     an extra of its own wheel, pinned to that wheel's CUDA major, so the
     fix is one line, needs no conda, no administrator and no
@@ -1142,7 +1147,7 @@ def _cuda_headers_remedy(box_major: int | None) -> tuple[str, str]:
             f"#   {_cupy_ctk_install(13)}",
         ]
         action = ("nvidia-smi  # then pip install "
-                  "'cupy-cuda12x[ctk]' or 'cupy-cuda13x[ctk]' to match")
+                  "'cupy-cuda12x[ctk]' or the cuda-13 line to match")
     else:
         lines += [
             f"# this box's driver serves CUDA {box_major}, so it is this one",
@@ -1287,6 +1292,54 @@ def _cupy_import_failure_remedy(evidence: str,
         "# The CuPy wheel itself is absent or wrong for this box:",
         wheel_remedy,
     ]), headers_action
+
+
+#: Reads the kernel compiler's identity (woof.kernel_aot.compiler_identity) out of process: the NVRTC library is
+#: loaded, no device is touched and nothing compiles.
+_KERNEL_COMPILER_PROBE = r"""
+import json
+try:
+    import cupy
+except Exception as error:
+    print(json.dumps({"cupy": repr(error)}))
+    raise SystemExit
+try:
+    from woof.kernel_aot import compiler_identity
+    identity = compiler_identity()
+except Exception as error:
+    print(json.dumps({"error": f"{type(error).__name__}: {error}", "cupy_version": str(cupy.__version__)}))
+    raise SystemExit
+print(json.dumps({"identity": {key: identity.get(key) for key in ("cupy_package", "nvrtc_package", "cache_key")}}))
+"""
+
+
+def _kernel_compiler_check() -> Check:
+    """Can woof name the kernel compiler this install has (woof.kernel_aot.compiler_identity)?
+
+    THE BREAKAGE THIS NAMES (17 Dec 2026): CuPy 14.3.0 removed the private function woof read CuPy's header key
+    from.  A fresh install that took it could not name its compiler, used none of the prebuilt kernel images and
+    compiled every kernel at its first run (start state 153 s on an RTX 5090); only a warning deep in the run said
+    why.  The identity is what the images are matched by, so an install where it cannot be read fails here by name.
+    """
+    name = "kernel compiler identity"
+    result = _json_probe(_KERNEL_COMPILER_PROBE)
+    if "cupy" in result:
+        return Check(name, "info", f"not judged -- kernels compile through cupy, which is unavailable here "
+                     f"({_short(str(result['cupy']), 96)})", brief="needs cupy", blocking=False)
+    identity = result.get("identity")
+    if isinstance(identity, dict):
+        words = ", ".join(str(identity[key]) for key in ("cupy_package", "nvrtc_package") if identity.get(key))
+        return Check(name, "verified", f"read out of process ({words}; CuPy header key {identity.get('cache_key')}); "
+                     "the prebuilt kernel images are matched by it", brief=words or "read")
+    error = result.get("error") or result.get("probe") or "no answer"
+    return Check(
+        name, "missing",
+        f"woof cannot name this install's kernel compiler (CuPy {result.get('cupy_version', '?')}): "
+        f"{_short(str(error), 160)}. No prebuilt kernel image matches without it, so every kernel compiles at "
+        "the first run",
+        "# install a CuPy this woof release names its images for, or the woof release that knows this one\n"
+        "pip install --upgrade recast-woof",
+        action="pip install --upgrade recast-woof", brief=_short(str(error), 64), severity=SEVERITY_BROKEN)
 
 
 def _cuda_headers_check(*, reuse_bound=False) -> Check:
@@ -1582,6 +1635,23 @@ sys.stdout.write(json.dumps(out))
 """
 
 
+def _absent_cusolver_packages() -> list[str]:
+    """Which of :data:`_CUSOLVER_PACKAGES` this environment does not have."""
+    absent = []
+    for name in _CUSOLVER_PACKAGES:
+        try:
+            importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            absent.append(name)
+    return absent
+
+
+#: What CuPy says of a process that sees no card at all (no card, none made
+#: visible, or no driver).  The "cupy (GPU runtime)" line reports that gap.
+_NO_DEVICE_MARKERS = ("cudaerrornodevice", "no cuda-capable device",
+                      "cudaerrorinsufficientdriver")
+
+
 def _eigensolver_probe() -> dict:
     """Run :data:`_EIGENSOLVER_PROBE` out of process; ``{}`` if it could not."""
     if find_spec("cupy") is None:
@@ -1594,7 +1664,22 @@ def _matrix_eigensolver_check() -> Check:
     name = "matrix eigensolver"
     # The install spelling is the BOX's property, not a constant: see
     # _cusolver_hint.  Read once, so all four branches agree.
-    cusolver_remedy, cusolver_action = _cusolver_hint(_driver_cuda_major())
+    # THE BREAKAGE THE PACKAGE CHECK PREVENTS: `recast-woof[gpu]` installs
+    # these libraries, and on such an install with no card visible this line
+    # told the reader to install them again.  Packages are offered only where
+    # they are absent; where they are present the loader is what to look at.
+    absent = _absent_cusolver_packages()
+    if absent:
+        cusolver_remedy, cusolver_action = _cusolver_hint(_driver_cuda_major())
+    else:
+        cusolver_action = (
+            "python -c \"import sys,pathlib;print([str(p) for p in "
+            "pathlib.Path(sys.prefix).rglob('*cusolver*') if p.is_dir()])\"")
+        cusolver_remedy = (
+            "# the CUDA solver packages are installed here, so there is nothing\n"
+            "  # to install: the loader does not find the library.  This prints\n"
+            "  # its directory; on Linux put that on $LD_LIBRARY_PATH:\n"
+            f"  {cusolver_action}")
     result = _eigensolver_probe()
     if "cupy" in result:
         return Check(
@@ -1613,6 +1698,14 @@ def _matrix_eigensolver_check() -> Check:
     library = result.get("library", "did not report")
     if jacobi != "ok" and library != "ok" and _names_full_device(jacobi, library):
         return _full_device_check(name, jacobi)
+    if jacobi != "ok" and library != "ok" and any(
+            marker in text.lower() for text in (str(jacobi), str(library))
+            for marker in _NO_DEVICE_MARKERS):
+        return Check(
+            name, "info",
+            "not judged -- the solver runs on the card, and no CUDA device is "
+            "visible to this process",
+            brief="needs a CUDA device", blocking=False)
     if jacobi == "ok":
         # The supported path works, so cuSOLVER is genuinely optional and
         # its absence is news rather than a gap.
@@ -1624,8 +1717,8 @@ def _matrix_eigensolver_check() -> Check:
             name, "verified",
             f"this project's batched Jacobi kernel solved and reconstructed "
             f"a test batch; {extra}",
-            None if library == "ok" else cusolver_remedy,
-            action=None if library == "ok" else cusolver_action,
+            None if library == "ok" or not absent else cusolver_remedy,
+            action=None if library == "ok" or not absent else cusolver_action,
             brief=("jacobi kernel ok, cuSOLVER ok" if library == "ok"
                    else "jacobi kernel ok, no cuSOLVER"),
             blocking=False)
@@ -1713,16 +1806,28 @@ _IMPORT_NAME = {
     # nvidia namespace package, and the installed version is judged against the declared range.
     "nvidia-cuda-nvrtc": "nvidia",
     "nvidia-nvjitlink": "nvidia",
+    "nvidia-cublas": "nvidia",
+    "nvidia-cusolver": "nvidia",
     # (WOOF 1.1.7) [ad], WOOF-HEX-A's derivative commands: the toolkit the recorded plans replay, CUPTI and the
     # CUDA headers the recorder builds against.  cuda-toolkit is a metapackage over the nvidia namespace wheels;
     # each is judged by its installed version against the declared range.
     "cuda-toolkit": "nvidia",
     "nvidia-cuda-cupti": "nvidia",
     "nvidia-cuda-crt": "nvidia",
+    # (WOOF 1.2.0) gpuwm-hex 0.7.0's [nccl-cu12] / [nccl-cu13] / [multihost]: the NCCL wheel woof/hex/nccl_runtime.py
+    # loads libnccl.so.2 from (the nvidia namespace), for multi-card and multi-host WOOF-HEX-A forecasts
+    "nvidia-nccl-cu12": "nvidia",
+    "nvidia-nccl-cu13": "nvidia",
+    # The PyTorch front for the adjoints ([regional-torch] and [regional-torch-cu12], experimental, docs/ad-torch.md).
+    "torch": "torch",
+    # (1.2.3) hex 0.7.6 decodes its ERA5 climatology chunks with numcodecs.
+    "numcodecs": "numcodecs",
     # The kernel-image companions (3.0 size split): the AOT images and
     # the startup subset, imported by the kernel loader when present.
     "gpuwm-kernels": "gpuwm_kernels",
     "gpuwm-kernels-startup": "gpuwm_kernels_startup",
+    # (WOOF 1.2.3) [rda]: WOOF-RDA, rapid data assimilation on GPUs (experimental), its own distribution
+    "recast-woof-rda": "woof_rda",
     "wrf-rust": "wrf",
     # (1.1.6) hex global's mesh decoder, which recast-woof declares (gpuwm-hex declares it for the same door)
     "rapidgzip": "rapidgzip",
@@ -2001,6 +2106,21 @@ _EXTRA_FACTS: dict[str, _ExtraFacts] = {
         still_works="every forecast door; NN column models on Metal (MLX)",
         blocking=False, severity=SEVERITY_DEGRADED,
         expected_absent=True),
+    # The experimental PyTorch front for the native adjoints, one extra per CUDA major (PyTorch must be a
+    # build for CuPy's CUDA major; a mismatched pair is refused by name, woof.nvrtc_pairing).  Absent is
+    # the normal state: no forecast door imports PyTorch.
+    "regional-torch": _ExtraFacts(
+        doors=("EngineModel of the PyTorch front beside [gpu-cu13]", "python -m woof.ad.torch.example",
+               "python -m woof.ad.torch.check"),
+        still_works="every forecast door and the native adjoints themselves (woof adjoint-test, "
+                    "woof sensitivity, woof.ad.regional)",
+        blocking=False, severity=SEVERITY_DEGRADED, expected_absent=True),
+    "regional-torch-cu12": _ExtraFacts(
+        doors=("EngineModel of the PyTorch front beside [gpu-cu12]", "python -m woof.ad.torch.example",
+               "python -m woof.ad.torch.check"),
+        still_works="every forecast door and the native adjoints themselves (woof adjoint-test, "
+                    "woof sensitivity, woof.ad.regional)",
+        blocking=False, severity=SEVERITY_DEGRADED, expected_absent=True),
     "gpu-cu12": _ExtraFacts(
         doors=_GPU_DOORS, still_works=_GPU_STILL_WORKS,
         blocking=True, severity=SEVERITY_UNREACHABLE,
@@ -2032,6 +2152,25 @@ _EXTRA_FACTS: dict[str, _ExtraFacts] = {
                "woof hex param-grad"),
         still_works="every forecast door of both engines; only the derivative "
                     "commands need it",
+        blocking=False, severity=SEVERITY_OPT_IN, expected_absent=True),
+    # (WOOF 1.2.0) gpuwm-hex 0.7.0's NCCL extras.  Absent is the normal state: a forecast on one machine never loads
+    # NCCL, and a run with ranks on several hosts is refused by name without it before any other host starts.
+    # (WOOF 1.2.3) WOOF-RDA, experimental and opt-in: absent is the normal state of an install
+    "rda": _ExtraFacts(
+        doors=("woof rda (WOOF-RDA, rapid data assimilation on GPUs, experimental)",),
+        still_works="every door of WOOF-ArWen and WOOF-HEX-A",
+        blocking=False, severity=SEVERITY_OPT_IN, expected_absent=True),
+    "nccl-cu12": _ExtraFacts(
+        doors=("woof hex forecast --hosts ... (ranks on several machines, CUDA 12 driver)",),
+        still_works="every forecast door of both engines on one machine",
+        blocking=False, severity=SEVERITY_OPT_IN, expected_absent=True),
+    "nccl-cu13": _ExtraFacts(
+        doors=("woof hex forecast --hosts ... (ranks on several machines, CUDA 13 driver)",),
+        still_works="every forecast door of both engines on one machine",
+        blocking=False, severity=SEVERITY_OPT_IN, expected_absent=True),
+    "multihost": _ExtraFacts(
+        doors=("woof hex forecast --hosts ... (ranks on several machines)",),
+        still_works="every single-machine forecast door of both engines",
         blocking=False, severity=SEVERITY_OPT_IN, expected_absent=True),
     "rocm": _ExtraFacts(
         doors=("woof --backend amd (experimental AMD forecasts)",),
@@ -2973,6 +3112,10 @@ _CHECKED_ARTIFACTS = {
     "rw_bathy": "the `surge bathymetry` line",
     "rw_ocean_verify": "the `ocean SST verification` line",
     "rw-wind-table": "the `wind turbine tables` line",
+    # 3.0.10: the opt-in NCEP suite doors (woof.ncep_suite.hiresw, rw_href).
+    "rw_rrfs_upp": "the `NOAA field-set GRIB2 writer` line",
+    "rw_ncep_products": "the `NCEP product-file writer` line",
+    "rw_href": "the `HREF and SREF ensemble products` line",
     "grib1_bridge": "the `bridge ...` lines",
     "gfs_grib2_bridge": "the `bridge ...` lines",
     "hrrr_grib2_bridge": "the `bridge ...` lines",
@@ -3039,6 +3182,7 @@ _CHECKED_ARTIFACTS = {
     "rw_nowcast_frames": "the `nowcast frames converter` line",
     "rw_globe_pack": "the `global globe packer` line",
     "rw_probgrid": "the `probability map renderer` line",
+    "rw_nbm_slr": "the `NBM snow ratio step` line",
     "rw_scorecard": "the `observation scorecard` line",
     "rw_scoreboard": "the `forecast verification scorer` line",
 }
@@ -3368,7 +3512,8 @@ def _staged_estate_check() -> Check:
         return Check(
             _STAGED_ESTATE_NAME, "info",
             f"no pinned artifact is staged at {staged_dir}; each one's own "
-            "line above names what it costs and how to get it",
+            "line above names what it costs and how to get it; "
+            + bridges.bridge_dir_override_note(),
             brief="nothing staged to compare", group=_GROUP_BRIDGES,
             blocking=False)
     return Check(
@@ -4307,6 +4452,11 @@ _CAPABILITY_TOOLS = {
     "rw_tc_vitals": ("TC vitals decoder", "the opt-in vortex initialization (woof.tc)"),
     "rw_tc_rmw_score": ("TC radius-of-maximum-wind score", "TC verification (woof.tc)"),
     "tc-verify": ("TC verification", "matched TC verification (woof.tc)"),
+    # 3.0.10: the opt-in NCEP suite doors bundled with no doctor line
+    # (test_every_bundled_artifact_is_covered_by_a_check failed on them).
+    "rw_rrfs_upp": ("NOAA field-set GRIB2 writer", "the opt-in HiresW products (woof.ncep_suite.hiresw)"),
+    "rw_ncep_products": ("NCEP product-file writer", "the opt-in HiresW products (woof.ncep_suite.hiresw)"),
+    "rw_href": ("HREF and SREF ensemble products", "the opt-in HREF and SREF products (rw_href)"),
 }
 
 
@@ -5559,6 +5709,63 @@ def _probgrid_check() -> Check:
                  brief="staged", group=_GROUP_ENGINES)
 
 
+def _nbm_ratio_step_check() -> Check:
+    """``rw_nbm_slr``, the NBM snow-to-liquid ratio step (3.0.14).
+
+    Writes the NBM ratio planes and their index for a run's grid and
+    hours, judged by its ABI marker.  Non-blocking and degraded when
+    absent: forecasts and every other map are untouched; only the
+    NBM-ratio snowfall is not drawn.
+    """
+
+    name = "NBM snow ratio step (rw_nbm_slr)"
+    filename = bridges.executable_name("rw_nbm_slr")
+    remedy = bridges.artifact_remedy(
+        env_var="WOOF_RW_NBM_SLR", filename=filename,
+        subject="the NBM snow ratio step",
+        crate_relative=bridges.RUSTWX_CRATE_RELATIVE,
+        one_liner=bridges.rustwx_build_hint(), artifact="rw_nbm_slr")
+    degrades = "the NBM-ratio snowfall is not drawn"
+    # Built in tools/rustwx like rw_globe_pack, so a checkout's
+    # tools/rustwx/target rung comes before the shared resolver.
+    try:
+        path = None
+        if not os.environ.get("WOOF_RW_NBM_SLR"):
+            for built in (rustwx.crate_dir() / "target" / "release" / filename,
+                          rustwx.crate_dir() / "target" / "debug" / filename):
+                if built.is_file():
+                    path = bridges.accept_resolved(built.resolve())
+                    break
+        if path is None:
+            path = bridges.find_artifact("WOOF_RW_NBM_SLR", filename)
+    except FileNotFoundError as error:
+        path, reason = None, str(error)
+    else:
+        reason = None if path is not None else f"{filename} is not staged"
+    if path is None:
+        return Check(name, "missing",
+                     f"{reason} -- {degrades}", remedy,
+                     action=_build_action(bridges.RUSTWX_CRATE_RELATIVE),
+                     brief="not staged; NBM-ratio snowfall is not drawn",
+                     group=_GROUP_ENGINES, blocking=False,
+                     severity=SEVERITY_DEGRADED)
+    marker = bridges.BRIDGE_ABI_MARKERS["rw_nbm_slr"]
+    try:
+        carries = marker in path.read_bytes()
+    except OSError as error:
+        carries, reason = False, f"unreadable ({error})"
+    if not carries:
+        return Check(name, "missing",
+                     f"{path} -- {reason or 'does not carry the ' + marker.decode() + ' contract'} "
+                     f"-- {degrades}", remedy,
+                     action=_build_action(bridges.RUSTWX_CRATE_RELATIVE),
+                     brief="stale build; NBM-ratio snowfall is not drawn",
+                     group=_GROUP_ENGINES, blocking=False,
+                     severity=SEVERITY_DEGRADED)
+    return Check(name, "verified", f"{path} -- ABI {marker.decode()}",
+                 brief="staged", group=_GROUP_ENGINES)
+
+
 def _isobaric_reader_check() -> Check:
     """The isobaric-height reader the Python height consumers call.
 
@@ -6628,6 +6835,20 @@ def _thompson_tables_check() -> Check:
             # mirror, never filled for them, and stays a blocking gap.
             from woof.table_assets import auto_stage_applies
             automatic = auto_stage_applies()
+            if automatic:
+                # Not a gap: the first run stages them (and stops by name if
+                # it cannot).  Breakage it closes (3.0.12 fresh install): a
+                # `MISSING` line for tables nobody needs to stage by hand.
+                return Check(
+                    "thompson tables", "info",
+                    f"{', '.join(a.filename for a in fetchable)} not staged "
+                    f"yet at {root}; the first mp_physics=8 or 28 run "
+                    f"downloads and checks them ({total_mib:.0f} MiB) itself",
+                    "woof fetch-tables\n"
+                    "  # optional: stages them ahead of the first run, or\n"
+                    "  # offline with --from DIR",
+                    brief=f"{len(fetchable)} table(s) staged by the first run "
+                          f"({total_mib:.0f} MiB)")
             return Check(
                 "thompson tables", "missing",
                 f"{', '.join(a.filename for a in fetchable)} not staged "
@@ -6963,8 +7184,8 @@ def _geog_tree_checks(geog: Path, *,
 
     from woof.geog_assets import (
         GEOG_CONSUMER_MESH, GEOG_CONSUMER_WRF, GEOG_CONSUMERS,
-        datasets_required_by, default_geog_consumers, archive_for,
-        packaged_recipe_datasets)
+        datasets_required_by, default_geog_consumers,
+        archive_for, packaged_recipe_datasets)
 
     wanted = default_geog_consumers() if consumers is None else consumers
 
@@ -6977,16 +7198,22 @@ def _geog_tree_checks(geog: Path, *,
 
     checks: list[Check] = []
     if not geog.is_dir():
-        # A tree nobody has fetched yet is the documented state of a
-        # fresh install (the download is an explicit opt-in), so it
-        # reports but does not fail the exit code.  A *partial* tree
-        # below stays blocking -- that one is a corrupted download.
+        # Every default forecast builds its terrain, land use and soil from
+        # this tree and is refused at its start without it, so an absent
+        # tree blocks: a README step (`woof fetch-geog`) has not been run.
+        # It used to count as opt-in, and doctor said `0 of them blocking`
+        # over an install whose plain `woof go` could not start.  `woof
+        # setup` without --with-geog skips it on purpose and leaves it out of
+        # its own exit code (:func:`unfetched_geography`).  A *partial* tree
+        # below blocks too -- that one is a corrupted download.
         return [Check(
             "WPS_GEOG", "missing",
             f"{geog} does not exist (the default geog_root).  Nothing "
-            "that builds static fields can run without it",
+            "that builds static fields can run without it: a default "
+            "forecast is refused at its start",
             GEOG_HINT, action="woof fetch-geog",
-            brief=f"{geog} does not exist", blocking=False)]
+            brief=f"{geog} does not exist", blocking=True,
+            severity=SEVERITY_UNREACHABLE)]
     if GEOG_CONSUMER_WRF in wanted:
         absent = sorted(name for name in GEOG_DATASETS
                         if not (geog / name).is_dir())
@@ -7058,6 +7285,13 @@ def _geog_tree_checks(geog: Path, *,
             else f"{geog}: all {consumer} datasets indexed",
             action if missing else "", action=action if missing else None))
     return checks
+
+
+def unfetched_geography(check: Check) -> bool:
+    """True for the finding of a geography tree that was never fetched (not a partial one)."""
+
+    return (check.name == "WPS_GEOG" and check.status == "missing"
+            and (check.brief or "").endswith(" does not exist"))
 
 
 def _mesh_geog_checks(geog: Path) -> list[Check]:
@@ -8081,6 +8315,7 @@ def _collect_checks(sources: tuple[str, ...] | None = None,
         # three fail in: a wheel that will not load, then a wheel that
         # loads but cannot compile, then a compile that cannot factor.
         checks.append(_cuda_headers_check())
+        checks.append(_kernel_compiler_check())
     checks.append(_matrix_eigensolver_check())
     # Beside the extras, because they are the same question asked of a
     # different feature: can this install actually run the thing its
@@ -8150,6 +8385,7 @@ def _collect_checks(sources: tuple[str, ...] | None = None,
     checks.extend(_capability_tool_checks())
     checks.append(_globe_pack_check())
     checks.append(_probgrid_check())
+    checks.append(_nbm_ratio_step_check())
     checks.append(_radar_superob_check())
     checks.append(_region_dealias_check())
     checks.extend(_bridge_checks())
@@ -8439,8 +8675,10 @@ def blocking_gaps(checks: list[Check]) -> list[Check]:
         beside the bundled Jacobi kernel.
 
     ``opt-in`` (does not block)
-        An explicit choice the operator has not made: the ~16 GB
-        WPS_GEOG download, the ``dev`` extra.
+        An explicit choice the operator has not made: the ``dev`` extra,
+        the MPAS static geography on a WRF-only tree.  The WPS_GEOG tree
+        itself is not one: a default forecast cannot start without it,
+        so a tree that was never fetched is ``unreachable``.
 
     Two boundary cases are worth stating because they were argued.  A
     door that is genuinely unreachable but lives only in the CLI
@@ -8458,8 +8696,9 @@ def blocking_gaps(checks: list[Check]) -> list[Check]:
     not run a forecast -- and ``woof run-plan --probe`` inherited it
     as ``"ready": true``.  An installer script that trusts an exit code
     shipped that box.  The 1.3.1 -> 1.4.0 ``woof setup`` regression
-    this function was originally written for is still handled, by the
-    ``opt-in`` severity: an unfetched WPS_GEOG tree still exits 0.
+    this function was originally written for is handled in ``woof
+    setup`` itself: without ``--with-geog`` it skips the tree on purpose,
+    says so, and leaves that one finding out of its exit code.
     """
 
     return [check for check in checks

@@ -49,8 +49,8 @@ def _fortran(cp, a):
 def test_the_mynn_seat_is_the_hook_on_the_driver_arrays(ncell, nz, tkeadvect):
     cp = pytest.importorskip("cupy")
     rng = np.random.default_rng(ncell + nz)
-    start = {"th": rng.uniform(280, 320, (nz, ncell)), "sqv": rng.uniform(-1e-4, 2e-2, (nz, ncell)),
-             "sqc": rng.uniform(-1e-5, 1e-3, (nz, ncell)), "qke": rng.uniform(0, 3, (nz, ncell)),
+    start = {"th": rng.uniform(280, 320, (nz, ncell)), "qv": rng.uniform(-1e-4, 2e-2, (nz, ncell)),
+             "qc": rng.uniform(-1e-5, 1e-3, (nz, ncell)), "qke": rng.uniform(0, 3, (nz, ncell)),
              "qke_adv": rng.uniform(0, 3, (nz, ncell))}
     start = {k: v.astype(np.float32) for k, v in start.items()}
     session = _session(cp, ncell, "pert_mynn")
@@ -66,13 +66,13 @@ def test_the_mynn_seat_is_the_hook_on_the_driver_arrays(ncell, nz, tkeadvect):
     # the same statements on [level, 1, cell] copies
     pats = session.wrfsolar_eps.level_patterns(ncell)
     ref = {k: cp.asarray(v.reshape(nz, 1, ncell)) for k, v in start.items()}
-    tmp = eps.mynn_add(pats, FAC["pert_mynn"], th=ref["th"], qv=ref["sqv"], qc=ref["sqc"], qke=ref[tke])
-    for k in ("th", "sqv", "sqc", tke):
+    tmp = eps.mynn_add(pats, FAC["pert_mynn"], th=ref["th"], qv=ref["qv"], qc=ref["qc"], qke=ref[tke])
+    for k in ("th", "qv", "qc", tke):
         assert np.array_equal(cp.asnumpy(ref[k]).reshape(nz, ncell).view(np.uint32),
                               mid[k].view(np.uint32)), k
     ref[tke] = cp.asarray(moved.reshape(nz, 1, ncell))
-    eps.mynn_remove(pats, FAC["pert_mynn"], tmp, th=ref["th"], qv=ref["sqv"], qc=ref["sqc"], qke=ref[tke])
-    for k in ("th", "sqv", "sqc", tke):
+    eps.mynn_remove(pats, FAC["pert_mynn"], tmp, th=ref["th"], qv=ref["qv"], qc=ref["qc"], qke=ref[tke])
+    for k in ("th", "qv", "qc", tke):
         assert np.array_equal(cp.asnumpy(ref[k]).reshape(nz, ncell).view(np.uint32),
                               cp.asnumpy(fields[k].T).view(np.uint32)), k
     if tkeadvect:
@@ -108,19 +108,22 @@ def test_the_noah_seat_is_the_hook_on_the_level_first_fields(ncell, nz):
         assert np.array_equal(cp.asnumpy(ref[k]).view(np.uint32), cp.asnumpy(fields[k]).view(np.uint32)), k
 
 
+@pytest.mark.parametrize("planar", [False, True])
 @pytest.mark.parametrize("fix", [False, True])
-def test_the_hex_deng_seat_takes_the_mode_w_factor(fix):
+def test_the_hex_deng_seat_takes_the_mode_w_factor(fix, planar):
     cp = pytest.importorskip("cupy")
     ncell, nl = 21, 6
     session = _session(cp, ncell, "pert_deng", w_factor_fix=fix)
     p = session.wrfsolar_eps.values["W"]
-    # the Deng service's (level, 1, cell) copies (shcu_deng_v842.deng_mpas)
-    w = cp.ones((nl + 1, 1, ncell), cp.float32)
-    hexeps.deng_inputs(session, qv=cp.full((nl, 1, ncell), 0.01, cp.float32),
-                       qc=cp.zeros((nl, 1, ncell), cp.float32), w=w)
+    # the Deng service's (level, 1, cell) copies (shcu_deng_v842.deng_mpas), or [level, cell]
+    mid = () if planar else (1,)
+    w = cp.ones((nl + 1, *mid, ncell), cp.float32)
+    hexeps.deng_inputs(session, qv=cp.full((nl, *mid, ncell), 0.01, cp.float32),
+                       qc=cp.zeros((nl, *mid, ncell), cp.float32), w=w)
     f = np.float32(FAC["pert_deng"][3] if fix else FAC["pert_deng"][2])
     want = np.float32(1) + cp.asnumpy(p) * f
-    assert np.array_equal(cp.asnumpy(w[1:nl, 0]), np.broadcast_to(want, (nl - 1, ncell)))
+    w = w.reshape(nl + 1, ncell)
+    assert np.array_equal(cp.asnumpy(w[1:nl]), np.broadcast_to(want, (nl - 1, ncell)))
     assert np.all(cp.asnumpy(w[[0, nl]]) == 1)
 
 

@@ -27,6 +27,7 @@ def runtime(monkeypatch, tmp_path):
     torch = modules["torch"]
     torch.set_num_threads = lambda _: None
     torch.device = lambda value: value
+    torch.float32 = "float32"
     torch.save = lambda value, path: path.write_text(value)
     calls = []
 
@@ -37,9 +38,13 @@ def runtime(monkeypatch, tmp_path):
     def fetch_data(**kwargs):
         assert kwargs["device"] == "cpu"
         calls.append(kwargs)
-        return SimpleNamespace(squeeze=lambda: json.dumps({
+        values = SimpleNamespace(squeeze=lambda: json.dumps({
             "time": kwargs["time"], "variable": kwargs["variable"],
-            "kwargs": kwargs["source"].kwargs})), None
+            "kwargs": kwargs["source"].kwargs}))
+        values.to = lambda dtype: values
+        # Earth2Studio 1.x returns a labelled DataArray; its torch view is all
+        # the staging path reads.
+        return SimpleNamespace(e2s=SimpleNamespace(to_torch=lambda: (values, None)))
 
     modules["earth2studio.data"].Data = Data
     modules["earth2studio.data"].fetch_data = fetch_data
@@ -160,7 +165,7 @@ def test_cache_locks_protect_same_inputs_without_blocking_other_models(runtime):
 @pytest.mark.parametrize("force", [False])
 def test_host_preparation_runs_cpu_stage_without_gpu_or_replacing_forecasts(monkeypatch, tmp_path, force):
     monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
-    monkeypatch.setattr(earth2_run, "earth2_python", lambda: sys.executable)
+    monkeypatch.setattr(earth2_run, "earth2_python", lambda *_: sys.executable)
     monkeypatch.setenv("WOOF_EARTH2_CACHE", str(tmp_path / "weights"))
     from woof import hf_fetch
     original = earth2_run.resolve_model
@@ -214,7 +219,7 @@ def test_external_sealed_fetch_reuses_before_cpu_or_gpu_admission(monkeypatch, t
     from netCDF4 import Dataset
 
     monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
-    monkeypatch.setattr(earth2_run, "earth2_python", lambda: pytest.fail("reuse probed model runtime"))
+    monkeypatch.setattr(earth2_run, "earth2_python", lambda *_: pytest.fail("reuse probed model runtime"))
     monkeypatch.setattr(earth2_run, "require_inference_vram", lambda *_: pytest.fail("reuse probed GPU"))
     producer = tmp_path / "producer"
     producer.mkdir()

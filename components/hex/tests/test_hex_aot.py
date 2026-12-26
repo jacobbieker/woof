@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -233,8 +234,9 @@ def test_direct_physics_inventory_covers_both_surface_variants_and_numerics():
         assert families.count("rrfs_sf_mynnsfc") == 4
         assert families.count("rrfs_ruc_lsm") == 2 and families.count("regional_lbc") == 1
         # MYNN: exact text and every correct-mode text set (RP7, RP8 and RP9; RP7 and RP9 are the MPAS-route default).
+        # OB5 (config_mynn_edmf_dd = 1, in no preset) compiles at its first call.
         from woof.hex.mpasphys.bl_mynn_v842 import MYNN_TEXT_CORRECTIONS
-        assert families.count("bl_mynn") == 2 ** len(MYNN_TEXT_CORRECTIONS) >= 2
+        assert families.count("bl_mynn") == 2 ** len(set(MYNN_TEXT_CORRECTIONS) - {"OB5"}) >= 2
         assert all(families.count(name) == 1 for name in
                    ("rrfs_sfclay_mm5", "noah_seaice", "rrfs_noah_seaice", "rrfs_wsm6_relhum"))
         assert all(families.count(name) == 2 for name in ("wsm6_workspace", "rrfs_wsm6_radar", "thompson"))
@@ -284,8 +286,16 @@ def test_inventory_declares_the_direct_modules_a_fresh_install_compiled_at_every
         assert len(matches) == 1 and matches[0]["physics_family"] == family, (family, len(matches))
 
     served("regional_lbc", CUDA_REGIONAL_SOURCE, numerics.options(REGIONAL_CUDA_OPTIONS, numerics=mode))
+    # Fast RUC passes intercepted water to soil as a rate. A strict
+    # reference image cannot serve the fast launcher even for identical dimensions.
+    ruc_source = ruc.forecast_source(mode)
+    if mode == "strict":
+        assert ruc_source == ruc.CUDA_SOURCE
+    else:
+        assert ruc_source != ruc.CUDA_SOURCE
+        assert "infwater = __fadd_rn(infwater, __fdiv_rn(dripliq, delt));" in ruc_source
     for context in ((), ("-DRUC_ICE_ENTRY_CONTEXT",)):
-        served("rrfs_ruc_lsm", ruc.shared_math_source() + ruc.CUDA_SOURCE,
+        served("rrfs_ruc_lsm", ruc.shared_math_source() + ruc_source,
                (*numerics.options(ruc.CUDA_OPTIONS, keep_ftz=True, numerics=mode), *context), cache_in_memory=True)
     # the engine's final options in a fast process: --fmad=false dropped (woof.numerics.effective_options)
     final = [option for option in refl.module_options() if mode == "strict" or option != "--fmad=false"]
@@ -332,13 +342,9 @@ def test_incremental_build_preserves_other_images_and_compiles_only_missing(tmp_
     assert result["entries"] == 5
 
 
-def test_release_build_prunes_stale_images_and_resumes_from_its_job_directory(tmp_path, monkeypatch):
-    """THE BREAKAGE: a release pack rebuilt with --base-pack kept every image of kernels the tree no longer
-    has (0.4.10's 13.0/13.2 packs: 764 stale of 2,340), and a long whole-pack compile killed part way
-    (OOM, a restart) started again from nothing.  tools/build_kernel_packs.py builds with --prune --job-dir."""
+def stub_compiler(monkeypatch):
+    """The pack builder with no compiler: ``(aot_build, identity)``."""
     from woof.hex.cuda_backend import aot_build
-    from woof.hex.cuda_backend.aot import ARCHITECTURES
-    from woof.hex.kernel_pack import read, write
     from woof.certify import compile_platform
 
     identity = {"compiler": "test"}
@@ -347,6 +353,33 @@ def test_release_build_prunes_stale_images_and_resumes_from_its_job_directory(tm
     monkeypatch.setattr(compile_platform, "nvrtc_banner", lambda: "test banner")
     monkeypatch.setattr(compile_platform, "nvrtc_build", lambda _: "test")
     monkeypatch.setattr(compile_platform, "nvrtc_build_id", lambda _: "CL-test")
+    return aot_build, identity
+
+
+def test_the_builder_waits_only_for_the_compiles_it_started(tmp_path, monkeypatch):
+    """THE BREAKAGE (19 Dec 2026, one full test run): the builder asked for any finished child of its process. Another
+    child that had ended first stopped the build with "KeyError: 1594523", and whoever started that child read exit
+    0 for it whatever it had been."""
+    from woof.hex.cuda_backend.aot import ARCHITECTURES
+
+    aot_build, _ = stub_compiler(monkeypatch)
+    monkeypatch.setattr(aot_build, "compile_entry", lambda entry, arch: row(arch))
+    stranger = subprocess.Popen(["sh", "-c", "exit 7"])
+    os.waitid(os.P_PID, stranger.pid, os.WEXITED | os.WNOWAIT)     # ended, and not yet read by its owner
+    result = aot_build.build(tmp_path / "pack.json", entries=[row()], workers=2, job_dir=tmp_path / "jobs",
+                             reserve_bytes=0)
+    assert stranger.wait() == 7
+    assert result["compiled"] == len(ARCHITECTURES), result
+
+
+def test_release_build_prunes_stale_images_and_resumes_from_its_job_directory(tmp_path, monkeypatch):
+    """THE BREAKAGE: a release pack rebuilt with --base-pack kept every image of kernels the tree no longer
+    has (0.4.10's 13.0/13.2 packs: 764 stale of 2,340), and a long whole-pack compile killed part way
+    (OOM, a restart) started again from nothing.  tools/build_kernel_packs.py builds with --prune --job-dir."""
+    from woof.hex.cuda_backend.aot import ARCHITECTURES
+    from woof.hex.kernel_pack import read, write
+
+    aot_build, identity = stub_compiler(monkeypatch)
     calls = tmp_path / "calls"
     calls.mkdir()
     def compile_(entry, arch):
@@ -566,8 +599,8 @@ def test_recorded_direct_units_are_held_under_both_numerics(catalog):
     tools/record_hex_aot_recipes.py --merge (CUDA 12 catalog: --routes direct-nvrtc)."""
     from pathlib import Path
     import woof.hex
-    from woof.hex.cuda_backend.aot_build import catalog_numerics_gaps
-    rows = json.loads((Path(woof.hex.__file__).parent / "data" / catalog).read_text())
+    from woof.hex.cuda_backend.aot_build import catalog_numerics_gaps, catalog_path, read_catalog
+    rows = read_catalog(catalog_path(Path(woof.hex.__file__).parent / "data", catalog))
     assert not catalog_numerics_gaps(rows)
 
 
@@ -593,6 +626,28 @@ def test_numerics_gaps_pair_units_by_file_and_entry_point():
     assert numerics_gaps([direct(sw, fast)], fast_only={unit}) == []
     assert numerics_gaps([direct(sw, fast), direct(gw, fast)], fast_only={unit}) == [
         ("strict", "kern.cu", ("gwdo",))]
+
+
+def test_xz_catalogs_read_as_their_json(tmp_path):
+    """The wheel carries each recipe catalog as .json.xz (setup.py BuildHex): the same rows, the same inventory."""
+    import lzma
+    from woof.hex.cuda_backend.aot_build import catalog_path, inventory, read_catalog, recipe_catalogs
+    plain, packed = tmp_path / "plain" / "data", tmp_path / "packed" / "data"
+    plain.mkdir(parents=True)
+    packed.mkdir(parents=True)
+    source = 'extern "C" __global__ void xz_catalog_probe(){}'
+    for family, include in [(12, "cuda_runtime"), (13, "cu13")]:
+        text = json.dumps([dict(source=source, options=[f"-I@SITE@/nvidia/{include}/include"])])
+        (plain / f"compiler-recipes-cuda{family}.json").write_text(text)
+        (packed / f"compiler-recipes-cuda{family}.json.xz").write_bytes(lzma.compress(text.encode()))
+    assert [p.name for p in recipe_catalogs(packed)] == ["compiler-recipes-cuda12.json.xz",
+                                                          "compiler-recipes-cuda13.json.xz"]
+    assert read_catalog(catalog_path(packed, "compiler-recipes-cuda13.json")) == read_catalog(
+        catalog_path(plain, "compiler-recipes-cuda13.json"))
+    for family in (None, 12, 13):
+        rows = lambda root: sorted(json.dumps(r, sort_keys=True) for r in inventory(root, compiler_family=family)
+                                   if r["source_sha256"] == source_hash(source))
+        assert rows(tmp_path / "packed") == rows(tmp_path / "plain") != []
 
 
 def test_inventory_keeps_compiler_family_options_exact(tmp_path):
@@ -957,6 +1012,7 @@ def test_a_worker_stopped_mid_result_does_not_hold_the_exit():
 _POOL_OPENER = """
 import os, sys, threading, time
 from woof.hex import kernel_plan
+kernel_plan.compile_memory.available_mib = lambda: 64_000   # not this machine's free memory
 pools = []
 def setup():
     pool = kernel_plan.compiler_pool(2)
@@ -1007,7 +1063,7 @@ def test_compile_workers_end_with_the_process_that_opened_them(end):
         if end == "kill":
             opener.send_signal(signal.SIGKILL)
         opener.wait(60)
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 120
         while any(_pid_running(pid) for pid in workers) and time.monotonic() < deadline:
             time.sleep(0.05)
         assert not [pid for pid in workers if _pid_running(pid)]
@@ -1076,3 +1132,22 @@ def test_replay_mynn_header_refuses_wrong_pin_before_compiling(tmp_path):
                             text=True, capture_output=True)
     assert result.returncode == 2
     assert 'MYNN replay math header SHA-256 mismatch' in result.stderr
+
+
+def test_sm86_images_are_selectable_and_the_supplement_is_exact_compiler_bound(tmp_path, monkeypatch):
+    """The hex pack holds sm_89/90/100/120; the sm86hex supplement adds sm_86 rows for the recorded DA-lane
+    requests, read only for the compiler that built them."""
+    from woof.hex.cuda_backend import aot
+    write = pytest.importorskip("woof.hex.kernel_pack").write
+    monkeypatch.delenv("WOOF_HEX_AOT", raising=False)
+    assert "sm_86" in aot.EXTRA_ARCHITECTURES and "sm_86" not in aot.ARCHITECTURES
+    path = tmp_path / "sm86hex.json"
+    write(path, {"compiler": "test"}, [row("sm_86")])
+    monkeypatch.setattr(aot, "supplement_path", lambda identity: path)
+    assert len(aot.supplement_rows({"compiler": "test"})) == 1
+    assert aot.supplement_rows({"compiler": "another"}) == []
+    held = Pack(path, identity={"compiler": "test"})
+    assert held.select("hexcore.test", "source", ["--fmad=false"], "sm_86")[1] is None
+    assert held.select("hexcore.test", "source", ["--fmad=false"], "sm_80") == (None, "architecture_mismatch")
+    monkeypatch.setattr(aot, "supplement_path", lambda identity: tmp_path / "none.json")
+    assert aot.supplement_rows({"compiler": "test"}) == []

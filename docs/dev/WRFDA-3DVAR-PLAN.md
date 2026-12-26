@@ -1208,7 +1208,7 @@ ensemble as `x'_n`; its analysis members recentred on the variational mean,
 
 | PR | content | effort |
 |---|---|---|
-| V4.0 | Hydrometeor control variables (`cloud_cv_options = 2` first: `qcw`, `qrn`, `qci`, `qsn`, `qgr` as CVs with WRFDA's `be.dat` hydrometeor records, their RF/EOF transforms and adjoints; `cloud_cv_options = 3` later); O1/O2 extended to the hydrometeor records; needed by V4.1's indirect reflectivity and V4.2 | 1.5-2 w |
+| V4.0 | **`cloud_cv_options = 3` done 2026-12-22** (3D-Var, FGAT, hybrid 3DEnVar; lanes `cv3-pseudo-*`: `MP=6 run_fgat.sh fc`, `cloud_fg.py`, `run_tutorial.sh` with `FG=`, `MP=6`, `WRFVAR7='cloud_cv_options=3,'`). It needs no statistics, so it came first. **Option 2 done 2026-12-22**: lanes `cv2-*`, with `BE=` a cv5 `be.dat` joined by `cloud_be.py` to `gen_be_v3`'s species files (`be_method = 'ENS'`, ten perturbed `MP=6 WRFINPUT=... run_fgat.sh fc` forecasts at 15-18Z; in 4.8.1's `gen_be_v3.F90` the two namelist statements must be moved below the declarations for gfortran). As planned: hydrometeor control variables (`cloud_cv_options = 2` first: `qcw`, `qrn`, `qci`, `qsn`, `qgr` as CVs with WRFDA's `be.dat` hydrometeor records, their RF/EOF transforms and adjoints; `cloud_cv_options = 3` later); O1/O2 extended to the hydrometeor records; needed by V4.1's indirect reflectivity and V4.2 | 1.5-2 w |
 | V4.1 | Radar radial velocity (TL/AD; geometry shared with `obsop.py`) and indirect reflectivity (Wang et al. 2013: retrieved `qr`/`qs`/`qg` and in-cloud humidity), against WRFDA's radar ASCII path | 2-3 w |
 | V4.2 | GOES CWP (`obsop_cwp`, linear in the hydrometeors) as a variational operator; needs V4.0's hydrometeor CVs (or a hydrometeor alpha from V3) | 1 w |
 | V4.3 | `crtm` opt-in: TL/AD/K calls through `woof/rtm/` (its CRTM v2.4+ build, C shim and coefficients path are section 11's R4, one builder for both paths), radiance readers (AMSU-A/MHS BUFR first; the tutorial has AMSU), thinning; against WRFDA's CRTM path built with the same CRTM version | 3-6 w |
@@ -1931,8 +1931,10 @@ readers fill it exactly.
   share the operator, but they need BUFR ingest, scan-dependent bias and
   channel selection. WRFDA's V4.3 starts with AMSU-A, which is that
   follow-on.
-- **CRTM coefficients for FCI** are not in the v2.4.1 package (measured),
-  so FCI waits for v2.4-readable coefficients.
+- **CRTM coefficients for FCI** are not in the v2.4.1 package (measured).
+  CRTM v3's `fix_REL-3.2.0.0` has `fci_mtg-i1` (IR channels 9-16) as
+  netCDF; `crtm_build --add-fci` converts them to the v2.4.1 binary layout
+  (opt-in, 2026-12-11; docs/satellite-imagers.md).
 
 **PR sequence:**
 
@@ -2051,8 +2053,9 @@ ignored.
     package.
   - FCI is not: the package has no `fci_*` file. Whether it has an AMI
     file (`ami_gk2a`): checked 2026-11-20 in `fix_REL-2.4.1_20221109`'s TauCoeff
-    listing, it has none either (CRTM 3 lists `ami_gk2`); the skylab inventory in 11.3 names none. FCI and
-    AMI wait for v2.4-readable files, or a proxy-plus-bias like GOES-19's.
+    listing, it has none either (CRTM 3 lists `ami_gk2`); the skylab inventory in 11.3 names none. AMI
+    waits for v2.4-readable files, or a proxy-plus-bias like GOES-19's. FCI (MTG-I1) now converts
+    from CRTM v3's netCDF (`crtm_build --add-fci`, 2026-12-11).
     woof refuses `--satellite gk2a` by name.
 - **MTG-IRS** is the natural later hyperspectral-sounder target. It needs
   the same operator with an IRS coefficient file, channel selection, and

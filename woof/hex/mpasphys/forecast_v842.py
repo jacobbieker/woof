@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from decimal import Decimal
 from functools import partial
 from datetime import datetime, timedelta
 from fractions import Fraction
@@ -315,6 +316,15 @@ def init_pin_refusal(init: Any, route_key: str, route: Mapping[str, Any], suite:
         return
     made_pin = str(producers.get(made_by, {}).get('source_pin') or producer.get('source_pin') or '?')[:8]
     run_pin = route.get('pin_set') or route_key
+    from .. import numerics
+    if not numerics.is_strict():
+        # 0.7.3: one line, not a refusal, under the default numerics.  The state is a valid start (it differs from the
+        # route's own producer in tke, w and the 2 m / 10 m diagnostics); the refusal stays under strict numerics, the
+        # proof mode, where the run must be the pin it names.
+        print(f'woof hex: {init} was made by the init producer {made_by} (fork {made_pin}); this forecast runs '
+              f'{suite!r} on the {run_pin} route, whose producer is {" or ".join(sorted(wanted))}; running from it '
+              '(strict numerics refuses this)', flush=True)
+        return
     raise ValueError(
         f'{init} was made by the init producer {made_by} (fork {made_pin}, {receipt.name}), but this '
         f'forecast runs suite {suite!r} on the {run_pin} route, whose producer is {" or ".join(sorted(wanted))}. '
@@ -369,17 +379,8 @@ def init_soil_refusal(init: Any, config: Any, suite: str | None) -> None:
     land = scheme[3:] if scheme.startswith('sf_') else scheme
     ways = ([f'run it with --physics-suite {" or ".join(fitting)} (land surface '
              f'{" or ".join(made_for)}, {found} levels)'] if fitting else [])
-    if land == 'ruc':
-        # (Recast WOOF 1.1.7) THE BREAKAGE: the remedy named `woof hex init --land-surface ruc`; that init's nine
-        # levels then stopped the hrrrv5 forecast in its registry layout (KeyError 'nscat'). The init hrrrv5 runs
-        # from is its own producer's, built with the geography its static needs, beside the static it writes.
-        ways.append('rebuild the init for this suite with woof hex init --physics-suite hrrrv5 --geog '
-                    '~/.local/share/woof/WPS_GEOG (a WPS geography root with MODIS 15 s land use, BNU soils and '
-                    'MODIS LAI: woof fetch-geog --datasets lai_modis_30s,modis_landuse_20class_15s,bnu_soiltype_top), '
-                    f'which writes {wanted} levels and its static beside the init (INIT.rrfs-static.nc), and run '
-                    'this forecast with that init and --static INIT.rrfs-static.nc')
-    else:
-        ways.append(f'rebuild the init for this suite with woof hex init --land-surface {land} ({wanted} levels)')
+    ways.append(_producer_init_remedy(suite) if _producer_start_suite(suite, scheme, suites) else
+                f'rebuild the init for this suite with woof hex init --land-surface {land} ({wanted} levels)')
     raise ValueError(
         f'{path} carries {found} soil levels'
         + (f' (the soil column of {" or ".join(made_for)})' if made_for else '')
@@ -388,9 +389,107 @@ def init_soil_refusal(init: Any, config: Any, suite: str | None) -> None:
         'at physics start or read soil at the wrong depths. ' + ways[0][:1].upper() + ', or '.join(ways)[1:])
 
 
+def _producer_start_suite(suite: str | None, scheme: str, suites: Mapping[str, Any]) -> bool:
+    """Whether ``suite`` starts from its own init producer's state on its own land surface ``scheme``."""
+    if not suite or (suites.get(suite) or {}).get('config_lsm_scheme') != scheme:
+        return False
+    from ..physics_default import init_producer
+    return init_producer(suite)
+
+
+def _producer_init_remedy(suite: str) -> str:
+    return (f'rebuild the init for this suite with woof hex init --physics-suite {suite} --geog <WPS geography '
+            "directory> (the suite's own producer writes its start: soil column, land categories and vertical grid)")
+
+
+def init_dimension_refusal(arguments: Any, config: Any, text: str | None, suite: str | None) -> None:
+    """Refuse a start whose files lack a Registry dimension the suite's producer start carries, by name.
+
+    THE BREAKAGE THIS PREVENTS (woof hex 0.7.0 candidate, 2026-11-30, x1.40962 GFS 2026-11-25 12Z, a 2-rank
+    hrrrv5 recording): init_soil_refusal told a four-level start under hrrrv5 to "rebuild the init for this suite
+    with woof hex init --land-surface ruc"; that start (hex's own init, nine RUC levels) carries no nlcat or
+    nscat, which the RRFS Registry's sfc_input.landusef and sfc_input.soilf (package lsm_ruc_in, invariant
+    stream) read.  The forecast took card admission and the 999 MB RRFS table fetch, then stopped in
+    pool_v842.RegistryLayout on a bare ``KeyError: 'nscat'``.  Now the route's own layout is built from the
+    dimensions of the files the run names (grid, static, init, orographic statistics), before any card or asset,
+    and a dimension that an input stream the start files supply (input, invariant) reads and none of them carries
+    is refused with the producer's init as the way on.  Only suites whose start comes from their own init producer
+    (init-producers.v1.json) on their own land surface are judged: their remedy is known.  Dimensions read only by a
+    table stream (the NGW climatology's lat and days) and files that cannot be read are not judged here.
+    """
+
+    init = getattr(arguments, 'init', None)
+    if init is None or config is None:
+        return
+    scheme = str(getattr(config, 'selectors', {}).get('land_surface', '') or '').strip()
+    if not _producer_start_suite(suite, scheme, load_table().get('mpas_suites', {}).get('suites', {})):
+        return
+    from .route_table import framework_entry
+    from .pool_v842 import MissingInputDimensions, RegistryLayout
+    try:
+        source = Path(framework_entry(config, 'registry_source')())
+    except Exception:
+        return
+    named = [Path(value) for key in ('grid', 'static', 'init', 'orographic_statistics')
+             if (value := getattr(arguments, key, None)) is not None]
+    dimensions = {}
+    try:
+        from ..lbc import _open_lbc
+        for path in named:
+            dimensions.update({name: len(dim) for name, dim in _open_lbc(path).dimensions.items()})
+    except Exception:
+        return
+    try:
+        RegistryLayout(source, config, text or '', dimensions)
+    except MissingInputDimensions as gap:
+        start_streams = {'input', 'invariant'}
+        judged = {d: fields for d, fields in gap.missing.items()
+                  if any(start_streams & set(gap.read_by.get(field, ())) for field in fields)}
+        if not judged:
+            return
+        lacking = '; '.join(f"{d} (read by {', '.join(f'{p}.{n}' for p, n in fields)})"
+                            for d, fields in sorted(judged.items()))
+        files = ', '.join(str(path) for path in named)
+        raise ValueError(
+            f'this forecast runs suite {suite!r}, whose start files must carry the Registry dimensions {lacking}; '
+            f'none of {files} carries them, so the run would stop when its pools are laid out, after the card and '
+            f'the physics tables were taken. The start was not made by the suite\'s producer: '
+            + _producer_init_remedy(suite)) from None
+    except Exception:
+        return
+
+
 def native_route(arguments: Any, *, default_mode: str = 'exact'):
     """Table-selected explicit suite (_native_route), plus --ocean-mode pwp in the OML slot."""
     config, text = _native_route(arguments, default_mode=default_mode)
+    if config is not None and os.environ.get('WOOF_HEX_OCEAN_MODE') == 'mpas-ocean':
+        # --ocean-mode mpas-ocean (woof.hex.coupled.hex_atmosphere): MPAS-Ocean through E3SM's coupler in the
+        # OML1D slot's seat
+        named = [item.partition('=')[0].strip().casefold() for item in (getattr(arguments, 'physics', None) or ())]
+        path = getattr(arguments, 'physics_namelist', None)
+        supplied = parse_fortran_namelist(path.read_text()) if path else {}
+        if 'config_oml1d' in named or any('config_oml1d' in {key.casefold() for key in group}
+                                          for group in supplied.values()):
+            raise ValueError('--ocean-mode mpas-ocean runs in the OML1D slot; drop config_oml1d')
+        from copy import copy
+        with_slot = copy(arguments)
+        with_slot.physics = [*(getattr(arguments, 'physics', None) or ()), 'config_oml1d=true']
+        config, text = _native_route(with_slot, default_mode=default_mode)
+        from ..coupled.hex_atmosphere import configure as configure_mpas_ocean
+        return configure_mpas_ocean(config), text
+    if config is not None and os.environ.get('WOOF_HEX_OCEAN_MODE') == 'coupled':
+        named = [item.partition('=')[0].strip().casefold() for item in (getattr(arguments, 'physics', None) or ())]
+        path = getattr(arguments, 'physics_namelist', None)
+        supplied = parse_fortran_namelist(path.read_text()) if path else {}
+        if 'config_oml1d' in named or any('config_oml1d' in {key.casefold() for key in group}
+                                          for group in supplied.values()):
+            raise ValueError('--ocean-mode coupled runs in the OML1D slot; drop config_oml1d')
+        from copy import copy
+        with_slot = copy(arguments)
+        with_slot.physics = [*(getattr(arguments, 'physics', None) or ()), 'config_oml1d=true']
+        config, text = _native_route(with_slot, default_mode=default_mode)
+        from .ocean_coupled_v842 import configure as configure_coupled
+        return configure_coupled(config), text
     if config is None or os.environ.get('WOOF_HEX_OCEAN_MODE') != 'pwp':
         return config, text
     named = [item.partition('=')[0].strip().casefold() for item in (getattr(arguments, 'physics', None) or ())]
@@ -425,6 +524,51 @@ def suite_route_matches(selected, pin_set=None, providers=None):
             and (row.get('pin_set') == pin_set if pin_set else route_default_for(row, selected))]
 
 
+def _native_radiation_interval(text: str, seconds: float) -> str:
+    requested = Decimal(str(seconds))
+    if not requested.is_finite() or requested <= 0:
+        raise ValueError('--radiation-seconds must be finite and positive')
+    whole, _, fraction = format(requested, 'f').partition('.')
+    fraction = fraction.rstrip('0')
+    days, rest = divmod(int(whole), 86400)
+    prefix = f'{days}_' if days else ''
+    suffix = f'.{fraction}' if fraction else ''
+    interval = f'{prefix}{rest // 3600:02d}:{rest % 3600 // 60:02d}:{rest % 60:02d}{suffix}'
+    missing = {}
+    for key in ('config_radtlw_interval', 'config_radtsw_interval'):
+        named = namelist_option(text, 'physics', key)
+        if named is None:
+            missing[key] = interval
+        elif interval_seconds(named) != requested:
+            raise ValueError(f'--radiation-seconds {seconds:g} and {key} {named!r} name two intervals for one run')
+    return set_namelist_options(text, {'physics': missing}) if missing else text
+
+
+#: --convection's words -> the MPAS spelling (woof.hex.forecast_door._CONVECTION_SPELLING).
+_CONVECTION_WORDS = {'off': 'off', 'gf': 'cu_grell_freitas', 'ntiedtke': 'cu_ntiedtke'}
+
+
+def _with_convection_request(arguments: Any, overrides: list) -> list:
+    """``--physics`` overrides with an explicit ``--convection`` added as ``config_convection_scheme``.
+
+    THE BREAKAGE THIS PREVENTS (deep-scheme cost, 2026-12-01, hex 0.7.0 candidate c5c793a21): on this route
+    ``woof hex forecast --physics-suite hrrrv5 --convection ntiedtke`` was accepted and never read: the run's
+    receipt said ``config_convection_scheme = 'off'``, no convection call ran in 600 steps, and the hour cost the
+    same as plain hrrrv5, while ``--physics config_convection_scheme=cu_ntiedtke`` ran the scheme.  ``auto`` (the
+    flag's default) leaves the suite's own choice; two different selections are refused, as the WOOF-ArWen route does.
+    """
+    explicit = getattr(arguments, 'convection', None)
+    if explicit in (None, 'auto'):
+        return overrides
+    spelled = _CONVECTION_WORDS.get(explicit, explicit)
+    given = [item.partition('=')[2].strip().strip("\"'") for item in overrides
+             if item.partition('=')[0].strip().casefold() == 'config_convection_scheme']
+    if given and given[-1] != spelled:
+        raise ValueError(f'--convection {explicit} and --physics config_convection_scheme={given[-1]} name two '
+                         'cumulus selections for one run; give one')
+    return overrides if given else [*overrides, f'config_convection_scheme={spelled}']
+
+
 def _native_route(arguments: Any, *, default_mode: str = 'exact'):
     """Table-selected explicit suite; mpas_atmphys_control.F:92-332.
 
@@ -447,6 +591,7 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
             raise ValueError('physics profile and command-line suite differ')
         supplied = profile['base_suite']
     overrides = list(getattr(arguments, 'physics', None) or ())
+    overrides = _with_convection_request(arguments, overrides)
     if profile:
         explicit = {k for options in groups.values() for k in options}
         overrides = [f'{k}={_literal(v)}' for k,v in profile['options'].items()
@@ -520,10 +665,17 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
         if refusal is not None:
             raise ValueError(refusal)
         from ..solar_sites import mpas_route_refusal as solar_route_refusal
-        refusal = solar_route_refusal(named)
+        # --physics carries the solar keys to this route's own reader (mpasdiag.solar_sites_v842); a namelist group
+        # cannot (no Registry row), so there they are refused by name.
+        refusal = solar_route_refusal([key for options in groups.values() for key in options])
         if refusal is not None:
             raise ValueError(refusal)
     spacewx = {}
+    solar = {}
+    solar_tsi = {}
+    aerosol = {}
+    from . import wrf_radiation_v842 as _wrf_radiation
+    wrf_radiation_explicit = {}
     from . import mmm_version as _mmm
     mmm_explicit = {}
     from . import gwdo_version as _gwdo
@@ -532,12 +684,37 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
     closures_explicit = {}
     from . import clm_lake_v842 as _clm_lake
     lake_state_explicit = {}
+    from . import topo_shortwave_v842 as _topo_shortwave
+    topo_shortwave_explicit = {}
+    from .rrfs import mynn_math as _mynn_math
+    mynn_math_explicit = {}
+    from .rrfs import tempo_math as _tempo_math
+    tempo_math_explicit = {}
     if config is not None and overrides:
         # Reconstruct one native physics group so parse_fortran_namelist never
         # discards a repeated group. WOOF-only selectors have no Registry row.
         groups = {name:dict(options) for name,options in parse_fortran_namelist(text).items()}
         tc_surface = {}
         from ..mpasdiag import spacewx_diag_v842 as _spacewx
+        from ..mpasdiag import solar_sites_v842 as _solar_sites
+        from . import spp_v842 as _spp
+        from . import aerosol_rad_v842 as _aerosol
+        from . import solar_forcing_v842 as _forcing
+        from . import swint_v842 as _swint
+        # WRF's swint_opt / couple_farms (swint_v842) and HRRR's alb_sol (solar_forcing_v842) spell WOOF services of this
+        # route: each becomes its backend selector.
+        spelled = (*_swint.KEYS, 'alb_sol')
+        wrf_shortwave = {k.strip().casefold(): v for k, _, v in (item.partition('=') for item in overrides)
+                         if k.strip().casefold() in spelled}
+        if wrf_shortwave and 'swint_sw' not in matches[0][1].get('services', {}):
+            raise ValueError(f"--physics {', '.join(sorted(wrf_shortwave))}: this route's physics table carries no such "
+                             "service; run an MPAS v8.4.2 suite or WOOF's column physics")
+        overrides = [item for item in overrides if item.partition('=')[0].strip().casefold() not in spelled]
+        explicit = {k.strip().casefold(): v for k, _, v in (item.partition('=') for item in overrides)}
+        selected_services = _swint.wrf_options(wrf_shortwave, explicit)
+        if 'alb_sol' in wrf_shortwave:
+            selected_services.update(_forcing.wrf_options(wrf_shortwave['alb_sol'], explicit))
+        overrides += [f'{key}={value}' for key, value in selected_services.items()]
         for override in overrides:
             key, separator, value = override.partition('=')
             if not separator:
@@ -556,14 +733,37 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
                 # into a namelist; every other WRF key still reaches the Registry check and is refused by name.
                 spacewx[option] = value
                 continue
+            if option in _aerosol.KEYS:
+                aerosol[option] = value
+                continue
+            if option in _forcing.TSI_KEYS:
+                solar_tsi[option] = value
+                continue
+            if _solar_sites.is_key(option):
+                solar[option] = value
+                continue
+            if _wrf_radiation.is_key(option):
+                # WRF's eclipse and CAMtr gases for the RRTMG slots (wrf_radiation_v842), never a Registry key.
+                wrf_radiation_explicit[option] = value
+                continue
             if option in _mmm.KEYS:
                 # Engine extension (mmm_version.py): selects the MMM-physics generation, never a Registry key.
                 mmm_explicit[option] = value.strip()
+                continue
+            if option in _mynn_math.KEYS:
+                mynn_math_explicit[option] = value.strip()
+                continue
+            if option in _tempo_math.KEYS:
+                tempo_math_explicit[option] = value.strip()
                 continue
             if option in _closures.KEYS:
                 # Engine extension (rrfs/closures): the learned and symbolic surface and boundary-layer closures,
                 # each its own key, never a Registry option.
                 closures_explicit[option] = value.strip()
+                continue
+            if option in _topo_shortwave.KEYS:
+                # WRF's slope_rad/topo_shading/shadlen (topo_shortwave_v842): engine extension, never a Registry key.
+                topo_shortwave_explicit[option] = value.strip()
                 continue
             if option in _clm_lake.KEYS:
                 # Engine extension (clm_lake_v842): the CLM lake's initial-state source, never a Registry key.
@@ -577,12 +777,16 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
             registry_groups = spec.get('registry_groups',{})
             owners = [name for name,keys in registry_groups.items() if option in keys]
             group = (spec['backend_namelist_group'] if option in backend_options
-                     else owners[0] if owners else 'physics')
+                     else owners[0] if owners else _spp.GROUP if option in _spp.OPTIONS else 'physics')
             value = override_literal(key.strip(), value.strip(), spec)
             parsed = parse_fortran_namelist(f'&{group}\n{key}={value}\n/')[group]
             groups.setdefault(group, {}).update(parsed)
         text = '\n'.join('&'+name+'\n'+'\n'.join(f'{k}={_literal(v)}' for k,v in values.items())+'\n/'
                          for name,values in groups.items())
+        config = route_namelist(text, **mode)
+    radiation_seconds = getattr(arguments, 'radiation_seconds', None)
+    if config is not None and radiation_seconds is not None:
+        text = _native_radiation_interval(text, radiation_seconds)
         config = route_namelist(text, **mode)
     if config is not None and matches and path is None:
         # Only a run that brings no namelist of its own: a native namelist keeps pristine Registry defaults.
@@ -595,13 +799,28 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
     if config is not None and spacewx:
         from ..mpasdiag.spacewx_diag_v842 import configure as configure_spacewx
         config = configure_spacewx(config, spacewx)
+    if config is not None and solar:
+        from ..mpasdiag.solar_sites_v842 import configure as configure_solar
+        config = configure_solar(config, solar)
+    if config is not None and solar_tsi:
+        from .solar_forcing_v842 import configure as configure_tsi
+        config = configure_tsi(config, solar_tsi)
+    if config is not None and aerosol:
+        from .aerosol_rad_v842 import configure as configure_aerosol
+        config = configure_aerosol(config, aerosol)
+    if config is not None and wrf_radiation_explicit:
+        config = _wrf_radiation.configure(config, wrf_radiation_explicit)
     if config is not None:
         config = _mmm.configure(config, mmm_explicit)
         config = _gwdo.configure(config, gwdo_explicit, text)
         config = _clm_lake.configure(config, lake_state_explicit)
+        config = _topo_shortwave.configure(config, topo_shortwave_explicit)
         init_soil_refusal(getattr(arguments, 'init', None), config, selected or getattr(config, 'suite', None))
-    # The closures (off unless a --physics key or a GPUWM_HEX_* word names one; refused by name otherwise).
+        init_dimension_refusal(arguments, config, text, selected or getattr(config, 'suite', None))
+    # The closures (off unless a --physics key or a WOOF_HEX_* word names one; refused by name otherwise).
     config = _closures.configure(config, closures_explicit)
+    config = _mynn_math.configure(config, mynn_math_explicit)
+    config = _tempo_math.configure(config, tempo_math_explicit)
     return config, text
 
 
@@ -681,8 +900,10 @@ def _workflow_meshdep(config, row, arguments) -> dict[str, dict[str, Any]]:
               f"{dx:g} m nominal spacing (nearest {pick['mesh']}); the door's own step, sub-steps and radiation "
               "interval stay", file=sys.stderr, flush=True)
         return {}
-    radt = f"00:{int(pick['radt_minutes']):02d}:00"
-    out: dict[str, dict[str, Any]] = {'physics': {'config_radtlw_interval': radt, 'config_radtsw_interval': radt}}
+    out: dict[str, dict[str, Any]] = {'physics': {}}
+    if getattr(arguments, 'radiation_seconds', None) is None:
+        radt = f"00:{int(pick['radt_minutes']):02d}:00"
+        out['physics'].update(config_radtlw_interval=radt, config_radtsw_interval=radt)
     # NOAA's per-mesh namelist additions (exrrfs_fcst.sh:62-67: cu_ntiedtke and config_gfl_sub3d=1 on its 12 km meshes).
     # An option the run names is kept: the caller only fills options its namelist leaves unset.
     out['physics'].update(dict(pick.get('physics') or {}))
@@ -930,8 +1151,8 @@ def bind_limited_area(arguments: Any, text: str) -> str:
     # Retired 2026-10-29 (feat/stochastic-physics): stochastic physics on a limited-area mesh.  The pattern is
     # synthesised on the fly at the region's own cells and vertices (no global basis), boundary edges carry no
     # SKEB curl, and the lateral-boundary zone (bdyMaskCell > 0) takes no forcing (woof.hex.stochastic).
-    if getattr(arguments, 'chemistry_config', None):
-        gaps.append('chemistry transport (its tracer rows are not driven by the lateral-boundary series)')
+    # 0.7.3: chemistry on a limited-area mesh runs; its tracer rows take zero (clean-air) inflow at the lateral
+    # boundary (chem_transport.mark_zero_inflow).  It was refused.
     if gaps:
         raise ValueError('a limited-area MPAS suite run (--lbc-dir) cannot take ' + '; '.join(gaps) +
                          ' yet.  Drop that option, or run the region on the default ArWen physics')
@@ -959,6 +1180,35 @@ def _in_defaults(element: Any) -> int:
     return 1 if 'true' in value.split(';') else 0
 
 
+def _default_streams_omit(row: dict, layout: Any, arguments: Any) -> dict | None:
+    """The route row's ``default_streams_omit``, plus its ``default_streams_omit_unsupported`` on a limited-area mesh
+    or a run of more than one rank.
+
+    The second names default-stream members the route computes on one rank of a closed mesh only (the RRFS 1d6e370e
+    PV block: woof.hex.mpasphys.rrfs.pv_output_rrfs refuses ranks and limited-area cuts by name).  THE BREAKAGE THIS
+    PREVENTS: with the PV block back in the 1d6e370e default output stream, every suite-named regional or multi-card
+    run with no deck would refuse at its first write, as all of them did before the interim omission.  A deck that
+    lists the fields is still refused by name.
+    """
+    omit = row.get('default_streams_omit')
+    unsupported = row.get('default_streams_omit_unsupported')
+    devices = getattr(arguments, 'samehost_devices', None)
+    if devices:
+        from ..drivers.samehost_forecast_v841 import device_list
+        ranks = len(device_list(devices))
+    else:
+        ranks = 1
+    if not unsupported or not (layout.configs.get('config_apply_lbcs', False) or ranks > 1):
+        return omit
+    merged = {stream: dict(spec, fields=list(spec['fields'])) for stream, spec in (omit or {}).items()}
+    for stream, spec in unsupported.items():
+        if stream == 'when':
+            continue
+        held = merged.setdefault(stream, dict(spec, fields=[]))
+        held['fields'] = held['fields'] + [name for name in spec['fields'] if name not in held['fields']]
+    return merged
+
+
 def write_default_streams(layout: Any, path: Path, *, history_minutes: float | None = None,
                           checkpoint_hours: Any = None, surface_interval: str | None = None,
                           omit: Mapping[str, Any] | None = None, bound_inputs=(), add_output=(),
@@ -982,12 +1232,12 @@ def write_default_streams(layout: Any, path: Path, *, history_minutes: float | N
     that names its streams file is unchanged.
 
     ``omit`` is the route row's ``default_streams_omit`` (``{stream: {"fields": [...], "source": ...}}``): fields a
-    fork Registry lists in a default stream that the route computes no word for and the operational deck does not
-    write.  THE BREAKAGE IT PREVENTS (hrrrv5 hex region, 2026-10-29): the RRFS fork's Registry lists the PV
-    diagnostics (ertel_pv ... iLev_DT) in its default output stream, the RRFS route ports no mpas_pv_diagnostics, so
-    every suite-named hrrrv5 run with no deck refused at its first write ("MPAS output fields lack computed
-    authority"), while RRFS's own deck writes none of them.  A run that names its streams file is still held to
-    every field it lists.
+    fork Registry lists in a default stream that the operational deck does not write (the row's reason says why).
+    THE BREAKAGE IT PREVENTED (hrrrv5 hex region, 2026-10-29): the RRFS fork's Registry lists the PV diagnostics
+    (ertel_pv ... iLev_DT) in its default output stream, the RRFS route then ported no mpas_pv_diagnostics, so every
+    suite-named hrrrv5 run with no deck refused at its first write ("MPAS output fields lack computed authority").
+    The route now computes them (rrfs.pv_output_rrfs); the 44c0849 row still leaves them out, as its deck does.  A
+    run that names its streams file is held to every field it lists.
 
     A member whose Registry dimensions include one of length zero in this run is left out of every default stream:
     no NetCDF file holds a zero-length dimension other than the unlimited one.  THE BREAKAGE IT PREVENTS (same run):
@@ -1065,7 +1315,10 @@ def write_default_streams(layout: Any, path: Path, *, history_minutes: float | N
             from woof.hex.cycle.land_state import DEFAULT_HISTORY_FIELDS, LAND_FIELDS
             active = {f['name'] for f in layout.fields}
             land = tuple(f.name for f in LAND_FIELDS) if native_state_publication else DEFAULT_HISTORY_FIELDS
-            for field in [*land, *add_output]:
+            # A run kept as a store: the fields its globe products read (woof.hex.store_history rows; cldfrac and
+            # cldfrac_bl are in no MPAS-A default output). A row the Registry does not allocate here is left out.
+            from woof.hex.store_history import mpas_fields
+            for field in [*land, *add_output, *mpas_fields()]:
                 if field not in active:
                     continue
                 if separate:
@@ -1269,6 +1522,14 @@ def forecast_args_slot_refusal(flags: Any) -> str | None:
         return None
     if config is None:
         return None
+    from .. import licence_gate
+    try:
+        # as the forecast door: a gated selection is refused by its licence, or its opted-in port loads first
+        config = licence_gate.admit(config, arguments, stream=io.StringIO())
+    except licence_gate.LicenceRefusal as refusal:
+        return str(refusal)
+    except Exception:  # noqa: BLE001 - a port that cannot load: the forecast door decides, as for unread flags
+        return None
     from .resident_v842 import ported_route_refusal
     refusal = ported_route_refusal(config)
     if refusal is not None and not named_library_route(arguments, config):
@@ -1323,6 +1584,8 @@ def run_forecast(arguments: Any, config: Any, text: str) -> int:
         _learned_correction.install_from_env(getattr(arguments, 'init'), getattr(arguments, 'dt', None))
     pin_set = getattr(config, 'pin_set', None) or 'v8.4.2'
     reader = getattr(arguments, 'native_pool_reader', None) or os.environ.get('MPAS_NATIVE_POOL_READER')
+    from .resources_build import name_run_pool_reader
+    name_run_pool_reader(reader)
     source = getattr(arguments, 'mpas_source', None) or os.environ.get('MPAS_SOURCE')
     named_source = source
     from .runtime_v842 import framework_only
@@ -1537,7 +1800,7 @@ def run_forecast(arguments: Any, config: Any, text: str) -> int:
                  if config.options['config_sst_update'] and 'surface' in bindings else {})
         streams_path = write_default_streams(layout, scratch/'streams.atmosphere',
                                              history_minutes=getattr(arguments,'history_every_minutes',None),
-                                             checkpoint_hours=None, omit=row.get('default_streams_omit'),
+                                             checkpoint_hours=None, omit=_default_streams_omit(row, layout, arguments),
                                              native_state_publication=bool(getattr(arguments, 'jedi_background', False)),
                                              bound_inputs=bindings, **timed,
                                              **({'add_output': tuple(arguments.history_field)}
@@ -1548,6 +1811,11 @@ def run_forecast(arguments: Any, config: Any, text: str) -> int:
         module,callable_name=parser.split(':')
         tree=getattr(import_module(module),callable_name)(streams_path,library)
     streams=read_streams(streams_path,layout,getattr(arguments,'stream_list_directory',None),tree=tree)
+    if getattr(arguments, 'background_hours', None):
+        # The MPAS suite route publishes its background from the history stream's own alarm, every frame; it has no
+        # per-hour selection, so the flag would be accepted and every frame written anyway.
+        raise ValueError('--background-hours is the ArWen physics route\'s (one card); on the MPAS suite route '
+                         'give --jedi-background, which writes the background at every history frame')
     if getattr(arguments, 'jedi_background', False):
         from ..producer_cloud import publish_native_cloud
         from ..native_geometry import publish_native_identity
@@ -1598,6 +1866,11 @@ def run_forecast(arguments: Any, config: Any, text: str) -> int:
               pool_manifest=str(scratch/'native-pools/manifest.json'),identity_checked=False)
     if dynamics:
         plan['dynamics_overrides'] = dict(dynamics)
+    # The door's --init-source text, so the product stage's brand names the start's source (this route writes no
+    # forecast-receipt.json).  THE BREAKAGE THIS PREVENTS (0.7.6 walk): every MPAS-suite region was branded
+    # 'WOOF Hex · Region 3 km · Init 8 Dec 2026 17Z' with no HRRR, though --help says the brand names the source.
+    if getattr(arguments, 'init_source', None):
+        plan['init_source'] = str(arguments.init_source)
     if getattr(arguments, 'jedi_background', False):
         plan['native_state_publication'] = True
         from .rrfs.cold_start_rrfs import load_producers
@@ -1637,6 +1910,10 @@ def run_forecast(arguments: Any, config: Any, text: str) -> int:
         resolved.parent.mkdir(parents=True, exist_ok=True)
         resolved.write_text(text)
         arguments.resolved_physics_namelist = resolved
+    # Where native finds a recurring deck input stream's later files (timed_inputs_v842): the run directory, which
+    # is the deck's, then the init's, as deck_stream_inputs searches for the start-time ones.
+    arguments._timed_input_roots = tuple(dict.fromkeys(
+        Path(p).absolute().parent for p in (streams_path, getattr(arguments, 'init', None)) if p is not None))
     from .features_v842 import run_native_dynamics
     parallelism = {'device':'GPU plus Python framework' if library is None else 'GPU plus native CPU','cards':1,
                    'requested_omp_threads':int(os.environ.get('OMP_NUM_THREADS','1'))}

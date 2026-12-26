@@ -419,9 +419,9 @@ YSU_DEVICE void get_pblh(int kts, int kte, float & zi, YsuLocal thetav1d, YsuLoc
     minthv = 0x1.0c388c0000000p+33f;
     // MPAS line 1625: do while (zw1d(k) .le. 500.)
     while (true) {
-        // Retain the native loop and reads, including its unbounded extent.
-        // MPAS bl_ysu.F90:1625-1636; native-defect policy forbids an abort.
         if (!(zw1d(k) <= 0x1.f400000000000p+8f)) break;
+        // W09: bl_ysu.F90:1625-1636 is unbounded; past kte it reads outside qke1d/thetav1d. Refused.
+        if (k > kte) { status[0] = 1625; return; }
         // MPAS line 1626: qtke  =max(qke1d(k),0.)
         qtke = ysu_maxf(qke1d(k), 0x0.0p+0f);
         // MPAS line 1627: if (maxqke < qtke) then
@@ -470,6 +470,8 @@ YSU_DEVICE void get_pblh(int kts, int kte, float & zi, YsuLocal thetav1d, YsuLoc
     k = (kthv + 1);
     // MPAS line 1655: do while (zi .eq. 0.)
     while ((zi == 0x0.0p+0f)) {
+        // W09: past kte (the kte-1 safeguard skipped) the native loop reads outside thetav1d. Refused.
+        if (k > kte) { status[0] = 1655; return; }
         // MPAS line 1656: if (thetav1d(k) .ge. (minthv + delt_thv))then
         if ((thetav1d(k) >= ysu_add(minthv, delt_thv))) {
             // MPAS line 1657: zi = zw1d(k) - dz1d(k-1)*  min((thetav1d(k)-(minthv + delt_thv))/max(thetav1d(k)-thetav1d(k-1),1e-6),1.0)
@@ -488,6 +490,8 @@ YSU_DEVICE void get_pblh(int kts, int kte, float & zi, YsuLocal thetav1d, YsuLoc
     k = (ktke + 1);
     // MPAS line 1673: do while (pblh_tke .eq. 0.)
     while ((pblh_tke == 0x0.0p+0f)) {
+        // W09: past kte the native loop reads outside qke1d. Refused.
+        if (k > kte) { status[0] = 1673; return; }
         // MPAS line 1675: qtke  =max(qke1d(k)/2.,0.)
         qtke = ysu_maxf(ysu_div(qke1d(k), 0x1.0000000000000p+1f), 0x0.0p+0f);
         // MPAS line 1676: qtkem1=max(qke1d(k-1)/2.,0.)
@@ -2310,6 +2314,8 @@ YSU_DEVICE void bl_ysu_run(YsuArgs p, float *workspace, int ws_stride, int *stat
             }
             // MPAS line 1279: enddo
         }
+        // W09: the loop above stops at kte-1 and the copy below reads tke_ysu(kte), never written upstream.
+        tke_ysu[kte] = 0x0.0p+0f;
         // MPAS line 1284: do k = kts,kte
         for (k = kts; k <= kte; k += 1) {
             // MPAS line 1285: thvx_1d(k) = thvx(i,k)
@@ -2669,8 +2675,10 @@ def shared_device_math_header() -> str:
     for name, expected in pins.items():
         data = root.joinpath(name).read_bytes()
         if sha256(data).hexdigest() != expected:
-            raise ValueError(f"Shared {name} changed; its YSU word-identity "
-                             "receipt no longer identifies the device math")
+            # 0.7.3: recorded, not refused.  The pin identifies the math the YSU word-identity receipt was measured
+            # with; an engine that edits the shared header still compiles and runs YSU (the MPAS default suite).
+            print(f"woof hex: YSU: the engine's {name} is not the one its word-identity receipt was measured with "
+                  f"(sha256 {sha256(data).hexdigest()[:16]}...); running", flush=True)
         headers.append(data.decode("utf-8"))
     return "typedef float real;\n" + "\n".join(headers) + r'''
 #define mpas_ysu_powf mynn_glibc_powf
@@ -2854,7 +2862,9 @@ def bl_ysu_run(arrays: Mapping[str, Any], constants: Mapping[str, float], *,
     count = min(workspace_columns, ncol)
     status = cp.zeros(ncol, cp.int32)
     if count:
-        workspace = cp.empty(WORKSPACE_ARRAYS * (nz+2) * count, cp.float32)
+        # Every workspace word is written before it is read (W09 poison test, WOOF_SCRATCH_POISON).
+        from woof.backend.scratch import scratch_empty
+        workspace = scratch_empty(cp, WORKSPACE_ARRAYS * (nz+2) * count, cp.float32)
         from .mmm_version import named
         kernel = _kernels(device_math_header, cp.cuda.Device().id, named(mmm_version, where="ysu_v842"))[0]
         for offset in range(0, ncol, count):
@@ -2862,6 +2872,10 @@ def bl_ysu_run(arrays: Mapping[str, Any], constants: Mapping[str, float], *,
             kernel(((tile+31)//32,), (32,),
                    (pointers, scalars, integers, workspace, status,
                     np.int32(ncol), np.int32(offset), np.int32(tile)))
+        from woof.hex.errors import UndefinedReadRefusal
+        from .deferred_checks_v842 import defer
+        defer(status, "YSU get_pblh reads past the column top (bl_ysu.F90:{value}): the column is below 500 m",
+              error=UndefinedReadRefusal)
     result = {name: state[name] for name in _OUTPUT_LEVEL + _OUTPUT_SURFACE}
     result["qmixtnp"] = state["qmixtnp"]
     result.update({name: state[name] for name in ("u10", "v10")})

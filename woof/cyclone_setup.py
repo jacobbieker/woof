@@ -66,12 +66,21 @@ def _default_profile(forcing_source: str, nest_km: float = 3.) -> str | None:
     following nest's spacing for the two domains every setup authors, so
     a nest that ever reaches below 1 km binds the sub-km suite as every
     other door does.
+
+    It leaves out the convection-permitting row (the HRRR route's suite
+    below 4 km). THE BREAKAGE THIS PREVENTS: that suite's surface layer is
+    MYNN, and a storm run that asks for the tropical-cyclone surface flux
+    (`--isftcflx 1`, as WOOF's storm runs do) is refused by the config
+    loader ("isftcflx/iz0tlnd are MM5 surface-layer options and require
+    sf_sfclay_physics=1 or 91"), so every unnamed storm run on a 3 km
+    following nest would stop at setup. The door keeps the suite it bound
+    before that row; a suite named with `--physics-profile` is unchanged.
     """
 
-    from woof import domain_wizard as dw
+    from woof.physics_menu import default_profile_for
 
-    return dw.resolved_physics_profile(
-        forcing_source, None, finest_dx_m=nest_km * 1000., domains=2)
+    return default_profile_for(forcing_source, nest_km * 1000., 2,
+                               storm_scale=False)
 
 
 #: The preset nest measured in the unit a nest is actually sized in: whole
@@ -1289,7 +1298,7 @@ def plan_cyclone(*, cycle: str, point: tuple[float, float], sizing, target_machi
     from woof import domain_wizard as dw
     from woof.companion_domains import VORTEX_PRESET_SOURCE
     from woof.configuration_recovery import MemoryAdmissionError
-    from woof.cyclone_sources import (moving_nest_note, selected_member,
+    from woof.cyclone_sources import (cycle_stamp, moving_nest_note, selected_member,
                                        source_adapter)
     from woof.starter_template import changes
 
@@ -1711,7 +1720,7 @@ def plan_cyclone(*, cycle: str, point: tuple[float, float], sizing, target_machi
                                                         tomllib.loads(text))]
     result = {
         "schema": SCHEMA, "kind": "proposal" if review_required else "configuration",
-        "cycle": _cycle(cycle, forcing_source=forcing_source).strftime("%Y%m%d%H"),
+        "cycle": cycle_stamp(_cycle(cycle, forcing_source=forcing_source)),
         "source": forcing_source, "member": selected_member(forcing_source, member),
         "forcing_interval_seconds": interval_s,
         # WHEN THE RUN BEGINS, in the two forms a reader needs: the lead
@@ -1822,8 +1831,13 @@ def _cancelled(error) -> bool:
 
 def main(args) -> int:
     from woof.earth2_licensing import licence_scope, accepted_licences
-    with licence_scope((*accepted_licences(), *(getattr(args, "accept_licence", ()) or ()))):
-        return _main(args)
+    from woof.cyclone_sources import EARTH2_IC_SOURCE
+    token = EARTH2_IC_SOURCE.set(getattr(args, "earth2_ic_source", None))
+    try:
+        with licence_scope((*accepted_licences(), *(getattr(args, "accept_licence", ()) or ()))):
+            return _main(args)
+    finally:
+        EARTH2_IC_SOURCE.reset(token)
 
 
 def _main(args) -> int:
@@ -2054,6 +2068,10 @@ def register_cli(subparsers):
     parser.add_argument("--member", metavar="MEMBER",
                         help="track member id with --tracks; otherwise member in the source route grammar")
     parser.add_argument("--model", metavar="MODEL", help="optional model selection for a registry acquisition owner")
+    parser.add_argument("--earth2-ic-source", default=None, metavar="NAME",
+                        help="Earth-2 forecast sources: the analysis the model starts from (written as "
+                             "[fetch].earth2_ic_source); an Earth-2 analysis (earth2-healda-v2, earth2-aida) "
+                             "lets --cycle carry a minute (YYYY-MM-DDTHH:MM)")
     parser.add_argument("--list-sources", action="store_true",
                         help="emit the planable sources with their members, cycle hours, "
                              "forcing interval and coverage envelope")

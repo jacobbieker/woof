@@ -38,7 +38,7 @@ from conftest import requires_gpu
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_mynn_sfclay_psih_zolzt import (KERNEL, PRE_OPT_IN_SHA256, _BLOCK,  # noqa: E402
-                                         _base, _cases, _gpu)
+                                         _base, _cases, _gpu, without_cell_dx)
 
 _Q2_BLOCK = re.compile(r"#ifdef MYNN_SL_Q2_LAND_CAP\n.*?#endif\n", re.S)
 
@@ -59,7 +59,7 @@ def test_the_default_program_is_the_pre_opt_in_unit():
     assert "xland < 1.5f" in blocks[0] and "module_sf_mynn.F:1149" in blocks[0]
     # the block is a pure addition: the guarded statement is the original line
     assert "#endif\n    q2 = fminf(q2, 1.05f * qv1);\n" in source
-    stripped = _BLOCK.sub("", _Q2_BLOCK.sub("", source))
+    stripped = without_cell_dx(_BLOCK.sub("", _Q2_BLOCK.sub("", source)))
     assert hashlib.sha256(stripped.encode("utf-8")).hexdigest() == PRE_OPT_IN_SHA256
     # stripping only this block leaves the unguarded WRF cap
     assert "    q2 = fminf(q2, 1.05f * qv1);\n" in _Q2_BLOCK.sub("", source)

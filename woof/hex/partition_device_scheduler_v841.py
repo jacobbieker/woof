@@ -464,10 +464,14 @@ class DeviceSegmentScheduler:
                 except BaseException as exc:  # noqa: BLE001
                     self._record_failure(device, exc)
                 finally:
+                    # No return inside finally (a SyntaxWarning from Python 3.14): the flag carries it out.
                     try:
                         self._end_barrier.wait()
+                        broken_end = False
                     except threading.BrokenBarrierError:
-                        return
+                        broken_end = True
+                if broken_end:
+                    return
         finally:
             if bound is not None:
                 try:
@@ -657,7 +661,7 @@ def partition_min_free_bytes(
 def require_devices(
     devices: Sequence[int],
     *,
-    min_compute: tuple[int, int] = (8, 6),
+    min_compute: tuple[int, int] | None = None,
     min_free_bytes: int | None = None,
     cupy_module: Any = None,
 ) -> list[dict[str, Any]]:
@@ -691,7 +695,14 @@ def require_devices(
             minor = int(props["minor"])
             free, total = cupy_module.cuda.runtime.memGetInfo()
         is_hip = bool(getattr(cupy_module.cuda.runtime, "is_hip", False))
-        if not is_hip and (major, minor) < tuple(min_compute):
+        # 0.7.3: with no min_compute the floor is what the forecast path admits (any architecture NVRTC compiles for,
+        # cuda_backend.arch_admission.admitted_architecture), not 8.6, which named no breakage.
+        if not is_hip and min_compute is None:
+            from .cuda_backend.arch_admission import admitted_architecture
+            if admitted_architecture((major, minor)) is None:
+                raise SchedulerError(f"device {device} compute capability {major}.{minor}: the installed NVRTC "
+                                     "cannot compile for it")
+        elif not is_hip and (major, minor) < tuple(min_compute):
             raise SchedulerError(
                 f"device {device} compute capability {major}.{minor} < required "
                 f"{min_compute[0]}.{min_compute[1]}"

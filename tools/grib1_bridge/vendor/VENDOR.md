@@ -100,8 +100,29 @@ auditable local deltas required by the native GFS bridge:
   zero ranges and incomplete declared lists refuse; NV coordinate values
   cannot stand in for descriptor bytes. This is an original local change,
   with no new upstream import or change to the MIT declaration above.
+  The historical sources (2026-12-03) read NCEP's local Section 5 numbers
+  from before WMO published 5.40 and 5.41 -- 40000 (JPEG2000) and 40010
+  (PNG), the same octets -- as 40 and 41, and `DECODE_TEMPLATES` lists both;
+  the 2012 NAM 218 analyses were refused as "Unsupported data
+  representation template 40000".  Templates 3.20 (polar stereographic,
+  HRRR Alaska, 2026-12-03) and 3.10 (Mercator, RRFS Hawaii and Puerto Rico,
+  2026-12-07) read the resolution and component flags at octet 47, whose
+  bit 0x08 says the vector components are grid-relative, and 3.10 reads the
+  orientation of the grid (octets 61-64) into `rotation_angle`.  From
+  2026-12-15 Section 3 reads NCEP local template 3.32769 (rotated
+  latitude/longitude, Arakawa non-E staggered), under which NOAA publishes
+  RAP's full 953 x 834 domain.  Its octets state the GEOGRAPHIC first point
+  (47-54), centre point (56-63) and last point (73-80) and no southern pole
+  (NCEP's table, <https://www.nco.ncep.noaa.gov/pmb/docs/grib2/grib2_doc/grib2_temp3-32769.shtml>,
+  read 2026-12-15), so the parser restates the lattice in 3.1's terms --
+  southern pole at (centre latitude - 90, centre longitude), angle 0,
+  rotated first and last points -- and takes the spacing from the end
+  points rather than the Di/Dj octets, which on RAP's own 2026-11-17 18Z
+  bytes state 0.121813 degrees where the end points sit 0.121833 apart
+  (about 1 km off by the domain edge).  Its tests read those real Section 3
+  bytes.  These too are original local changes, with no new upstream import.
   Patched-file SHA-256:
-  `b261ac24e406acc2c77f26134bcff43b00d29bd097c70073f565bf0ceadd1e59`.
+  `afa01f4ad09a1ae849373334ed3db848aee7a246abaee0e79273c9b47e8d6332`.
 - `src/grib2/mod.rs` re-exports that identification value object and
   `DECODE_TEMPLATES`, `StatisticalTimeRange`, and `MissingValueMode` / `missing_value_mode`
   beside the unpackers, (A135, 2026-09-30) `StoredRect` and
@@ -163,7 +184,7 @@ auditable local deltas required by the native GFS bridge:
   behaviour (tools/grib1_bridge/VENDOR.md, "Native WPS GRIB2 arithmetic").
   Patched-file SHA-256 values are respectively
   `22254047da83fafcc06816170b7687127cb9f64bc7e82e4de2d239861c149547`
-  and `d3f9f4481e47e507066e844e6138e5528c8f3512ad46c125149e09cf2838689e`.
+  and `b99a8e8cbe1edcaf37d5e664ed615b34867f257e0ddf72ec4549e58de0fbdc26`.
 - `src/grib2/grid.rs` fails closed on a grid-definition template it has no
   point placement for: `grid_latlon` returns `crate::Result` and refuses
   naming the template number (and that supporting it needs the template's
@@ -185,8 +206,12 @@ auditable local deltas required by the native GFS bridge:
   ~170 m, growing linearly across the row) because the declared Di is the
   1e-6 rounding 0.117188 of a true 0.1171875 spacing, while the endpoints
   reproduce the spacing exactly.  Both halves are pinned by tests.
+  From 2026-12-15 template 3.32769 is placed by the rotated (3.1) placement,
+  because the Section 3 parser restates it in 3.1's terms, and
+  `geographic_to_rotated` is the inverse of `rotated_to_geographic` for a
+  zero angle of rotation, the one the parser asks it for.
   Patched-file SHA-256:
-  `6e2f872fb9cc157572c6397d6dc801cddc67573f28ccbf82abe23815e47c1bd2`.
+  `ce1ac0a2e42e51a210a3e127fcbe220a767948ff0d45548b147dd0c2ca2cc519`.
 - `src/grib2/tables.rs` extends the raw GRIB2 Code Table 4.2 rows with
   the 53 NCEP parameter triplets that real RRFS/REFS products carry and
   stock tables cannot name -- every severe-weather field a convective
@@ -237,7 +262,7 @@ auditable local deltas required by the native GFS bridge:
 - `src/lib.rs` carries the crate-level convergence notes C1-C4 (the four
   places the two descendants disagreed and how each was resolved
   fail-closed).  It is otherwise the upstream file.  Patched-file SHA-256:
-  `98f034828fafe97849776a67b84cd78d1c084a1b53661491cb3fb499315b2369`.
+  `9b29127abbb2c874985412f46e16d3218ec4adb8247fd0c86f5b310fb9623beb`.
 
 ## The 2026-08-17 convergence (one crate, both descendants)
 
@@ -294,8 +319,10 @@ cd tools/grib1_bridge && cargo test --offline --locked -p grib-core   # jpeg2000
 cd tools/rustwx      && cargo test --offline --locked -p grib-core   # + png_codec
 ```
 
-Both are green at 182/182 (167 gpuwm + 13 carried across + 2 written here for
-the C2 short-payload refusal and the narrowed increment rule).  Dropping the two
+Both were green at 182/182 at the convergence (167 gpuwm + 13 carried across + 2
+written here for the C2 short-payload refusal and the narrowed increment rule),
+and are green at 212/212 with the deltas above (207 in the crate, 5 in
+`tests/all_missing_complex.rs`; 2026-12-15, Rust 1.94.0).  Dropping the two
 optional dependencies to make the standalone invocation work is not an
 option: `tests/test_grib_core_convergence.py` pins the feature table at
 `{default, jpeg2000, png_codec, ccsds}` because three renderer consumers
@@ -319,9 +346,3 @@ fail-closed FP32 series protocol documented in the parent README.
 Every package retains Cargo's `.cargo-checksum.json` plus any upstream license
 files.  `.cargo/config.toml` replaces crates.io with that directory, enabling
 `cargo build --locked --offline` from a clean checkout.
-
-## WOOF 1.0.0 re-pins
-
-The patched-file SHA-256 values above were re-derived when WOOF 1.0.0's
-text stage replaced the em dashes in these files' comments and messages
-with plain punctuation. No decoding logic changed.

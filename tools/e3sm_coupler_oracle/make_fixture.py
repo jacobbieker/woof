@@ -1,6 +1,6 @@
 """Run a built E3SM coupler oracle on every case and write its fixture.
 
-    python tools/e3sm_coupler_oracle/make_fixture.py BUILD_DIR [--oracle merge|coupling|seaice|frac|flux|ocnalb|icemerge|accum|interval] [--out DIR]
+    python tools/e3sm_coupler_oracle/make_fixture.py BUILD_DIR [--oracle merge|coupling|seaice|frac|flux|ocnalb|icemerge|accum|interval|diag] [--out DIR]
 
 BUILD_DIR holds build.sh's binaries. ``--oracle merge`` (the default) runs
 ``run_ocean_merge`` and writes ``oracle-r8.npz`` (``<case>/call<i>``: x2o's
@@ -32,7 +32,11 @@ E3SM v3.2.0's coupler, not an E3SM configuration) and writes ``<case>/o2x/<w>``
 into ``tests/data/oracles/e3sm_hybrid_ocean``; ``--oracle hybrid_seaice`` runs
 ``run_hybrid_seaice`` (the MPAS v8.4.2 sea ice under E3SM v3.2.0's coupler)
 and writes ``<case>/i2x/<w>``, ``<case>/oracle/trig`` and the compared
-``<case>/<pool>/<name>`` into ``tests/data/oracles/e3sm_hybrid_seaice``. Each writes
+``<case>/<pool>/<name>`` into ``tests/data/oracles/e3sm_hybrid_seaice``; ``--oracle
+diag`` runs ``run_seq_diag`` and writes ``<case>/call<i>`` (seq_diag_mct's
+budg_dataL, budg_dataG and budg_ns after each call) and ``<case>/print<i>``
+(the log's text of each print, bytes) into ``tests/data/oracles/e3sm_seq_diag``,
+compressed. Each writes
 ``aborts.json`` (each case that must stop: the line E3SM or MCT writes as it
 stops) and ``inputs.sha256`` (every case's input stream). ``--out`` names
 another directory.
@@ -52,6 +56,10 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from woof import correct_mode  # noqa: E402
+# the oracles are v8.4.2's own words: the fixtures' case bytes are the exact
+# mode's (as tests/conftest.py runs the parity modules), not correct mode's
+correct_mode.PHYSICS_MODE_DEFAULT = correct_mode.PHYSICS_MODE_EXACT
 from woof.verify import e3sm_coupler_interval_oracle as ci  # noqa: E402
 from woof.verify import e3sm_flux_atmocn_oracle as fx  # noqa: E402
 from woof.verify import e3sm_hybrid_ocean_oracle as ho  # noqa: E402
@@ -62,6 +70,7 @@ from woof.verify import e3sm_ocean_merge_oracle as oo  # noqa: E402
 from woof.verify import e3sm_ocn_accum_oracle as ac  # noqa: E402
 from woof.verify import e3sm_ocnalb_oracle as oa  # noqa: E402
 from woof.verify import e3sm_seaice_coupling_oracle as si  # noqa: E402
+from woof.verify import e3sm_seq_diag_oracle as sd  # noqa: E402
 from woof.verify import e3sm_seq_frac_oracle as sf  # noqa: E402
 
 ORACLES = {"merge": (oo, "run_ocean_merge"), "coupling": (oc, "run_ocean_coupling"),
@@ -69,7 +78,7 @@ ORACLES = {"merge": (oo, "run_ocean_merge"), "coupling": (oc, "run_ocean_couplin
            "flux": (fx, "run_flux_atmocn"), "ocnalb": (oa, "run_flux_ocnalb"),
            "icemerge": (im, "run_ice_merge"), "accum": (ac, "run_ocn_accum"),
            "interval": (ci, "run_coupler_interval"), "hybrid": (ho, None),
-           "hybrid_seaice": (hs, None)}
+           "hybrid_seaice": (hs, None), "diag": (sd, None)}
 
 
 def run_case(binary: Path, case: dict, oo=oo) -> tuple[int, object, str]:
@@ -98,14 +107,19 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build_dir", type=Path)
     parser.add_argument("--oracle", choices=sorted(ORACLES), default="merge")
+    parser.add_argument("--precision", choices=("r8", "r4"), default="r8",
+                        help="r4: --oracle hybrid only, into oracle-r4.npz and inputs-r4.sha256")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     oo, name = ORACLES[args.oracle]
+    r4 = args.precision == "r4"
+    if r4 and args.oracle != "hybrid":
+        parser.error("--precision r4 is the hybrid ocean's")
     args.out = args.out or oo.FIXTURE_DIR
     binary = args.build_dir / name if name else None
     args.out.mkdir(parents=True, exist_ok=True)
     arrays, aborts, digests = {}, {}, []
-    for case in oo.cases():
+    for case in oo.cases("r4") if r4 else oo.cases():
         if hasattr(oo, "run_binary"):
             status, outputs, stderr = oo.run_binary(args.build_dir, case)
         else:
@@ -124,7 +138,12 @@ def main() -> int:
                 for i, x2o in enumerate(outputs):
                     arrays[f"{case['name']}/call{i}"] = x2o
         digests.append(f"{oo.input_digest(case)}  {case['name']}")
-    np.savez(args.out / "oracle-r8.npz", **arrays)
+    save = np.savez_compressed if getattr(oo, "COMPRESS", False) else np.savez
+    save(args.out / f"oracle-{args.precision}.npz", **arrays)
+    if r4:
+        (args.out / "inputs-r4.sha256").write_text("\n".join(digests) + "\n", encoding="utf-8")
+        print(f"wrote {args.out}")
+        return 0
     (args.out / "aborts.json").write_text(json.dumps(aborts, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     (args.out / "inputs.sha256").write_text("\n".join(digests) + "\n", encoding="utf-8")
     print(f"wrote {args.out}")

@@ -4,6 +4,7 @@ from collections import Counter
 from copy import deepcopy
 import json
 import math
+import re
 from pathlib import Path
 
 SCHEMA = "gpuwm-member-provenance.v2"
@@ -118,6 +119,12 @@ def _receipt_member(receipt, source_member):
     selected = [index for index, member in enumerate(members) if str(member) == str(source_member)]
     if not selected and source_member is None and len(members) == 1:
         selected = [0]
+    if not selected and re.fullmatch(r"n[0-9]{4,10}", str(source_member)):
+        # An Earth-2 member named by its noise id: the fetch member drawn from that seed.
+        seed = int(str(source_member)[1:])
+        selected = sorted({index for index, member in enumerate(members)
+                           for frame in (receipt.get("runner") or {}).get("files", ())
+                           if str(frame["member"]) == str(member) and frame.get("seed") == seed})
     if len(selected) != 1:
         raise ValueError("parent fetch receipt must identify exactly one source member")
     index = selected[0]
@@ -224,9 +231,17 @@ def member_display(row, fallback):
     return f"{fallback} ({row['parent_family']}: {row['model_key']})"
 
 
-def branch_lineage(parent, branch, *, member=None, seed=None):
-    """Keep the complete ancestor and append this branch."""
+def branch_lineage(parent, branch, *, member=None, seed=None, key=None):
+    """Keep the complete ancestor and append this branch.
+
+    ``key`` is a :func:`woof.ensemble.seeds.branch_key` mapping: it is recorded
+    in the branch and, unless ``seed`` is given, supplies the child's seed.
+    """
     row = validate_record(parent)
+    if key is not None:
+        from woof.ensemble.seeds import replay_branch_key
+        branch = {**branch, "key": replay_branch_key(key)}
+        seed = key["seed"] if seed is None else seed
     row["parent"] = deepcopy(parent)
     row["branch"] = deepcopy(branch)
     if member is not None:

@@ -9,7 +9,7 @@ support preparation and export; there is no CPU forecast step.
 
 Forecast allocation and `woof.core.dycore.step` require an NVIDIA GPU and
 a driver supporting CUDA 12.x with `pip install 'recast-woof[gpu-cu12]'` (CuPy
->=14.0 and its CUDA toolkit). Use `recast-woof[gpu-cu13]` on a CUDA-13-only
+>=14.0,<14.3 and its CUDA toolkit). Use `recast-woof[gpu-cu13]` on a CUDA-13-only
 system. VRAM depends on the domain and physics; `woof check` sizes the
 configuration. `woof doctor` reports the detected runtime and matching
 extra, and explains this requirement when a device is unavailable.
@@ -248,7 +248,7 @@ bundle carries, and the gate below judges each one it finds built:
 | `tools/wind-table` | `rw-wind-table`, wind-turbine inventories and WRF Fitch tables (`--wind-farms`) |
 | `tools/nextgen_output` | `rw_nextgen_output`, coupled hydro history, restart and products |
 | `tools/rw_icechunk` | `rw_icechunk`, the optional Icechunk output store writer |
-| `tools/cam_tables` | `rw_cam_tables`, native CAM initialization tables |
+| `tools/cam_tables` | `rw_cam_tables`, native CAM initialization tables (WRF; hex MPAS v8.4.2 via `rw_mpas_cam_tables_*`) |
 | `tools/waves_data` | `rw_waves_data` and `rw_waves_coupled_prepare`, wave input preparation |
 | `tools/dfi-runtime` | `arwen_dfi`, digital-filter initialization |
 | `tools/tslist_bridge` | `gpuwm_tslist`, station output |
@@ -299,7 +299,7 @@ the one that matches:
 | Your box | Extra | Wheel |
 |---|---|---|
 | CUDA 12.x | `[gpu-cu12]`, or `[all-cu12]` with the renderer | `cupy-cuda12x[ctk]` |
-| CUDA 13, no 12.x runtime libraries | `[gpu-cu13]`, or `[all-cu13]` | `cupy-cuda13x[ctk]` |
+| CUDA 13, no 12.x runtime libraries | `[gpu-cu13]`, or `[all-cu13]` | `cupy-cuda13x` plus the `[ctk]` libraries by name (cuBLAS and cuSOLVER pinned directly so PyTorch 2.16 can share the environment) |
 | Apple silicon (macOS 14+, arm64) | `[gpu-mlx]`, or `[all-mlx]` | `mlx`, `libclang`, `nanobind` (no CuPy) |
 
 **Why `[ctk]`, and how to skip it.** A CuPy wheel carries NVRTC -- the
@@ -321,13 +321,15 @@ cuFFT, cuRAND, cuSOLVER, cuSPARSE): about 1.6 GiB, and it is the
 difference between a GPU box that runs and one that cannot execute a
 kernel. The floor moved to CuPy 14.0 with it, because `[ctk]` is a
 CuPy 14 extra and pip only *warns* when a resolved version does not
-provide a requested extra.
+provide a requested extra. They stay below CuPy 14.3 until the `woof hex`
+kernel packs serve it: on 14.3 a hex run loads no pack and compiles every
+kernel before its first step.
 
 If this box already has a matching CUDA toolkit, install the two pieces
 separately and skip the 1.6 GiB:
 
 ```bash
-pip install recast-woof && pip install cupy-cuda13x    # or cupy-cuda12x
+pip install recast-woof && pip install 'cupy-cuda13x<14.3'    # or 'cupy-cuda12x<14.3'
 ```
 
 That is the smaller install, not the safer one: CuPy resolves the wheels
@@ -414,12 +416,30 @@ alone), an interrupted download resumes or restarts, and `--from DIR`
 stages the same bundle -- or the loose artifacts -- from a local
 directory with identical verification, for air-gapped installs.
 `--dest DIR` stages elsewhere; `WOOF_BRIDGE_ASSET_URL_BASE` points it
-at a mirror. Two setups aimed at one folder (two terminals, or a run's
+at a mirror.
+
+A platform wheel leaves a few tools out and stages each the first time a
+run needs it (`rw_soundings`, the column and sounding renderer, is one),
+reading only that file from this release's bundle on GitHub. A site that
+cannot reach the release, because it is offline or the release's assets
+are not published yet, copies the bundle zip
+(`gpuwm-bridges-v<version>-<platform>.zip`, beside the wheel in the release
+packet) into a folder and sets `WOOF_BRIDGE_ASSET_URL_BASE` to that folder.
+Every run then reads the tool from there under the same pins, and so does
+`woof fetch-bridges [--partial --artifact NAME]`; `--from FOLDER` does the
+same for one command. Two setups aimed at one folder (two terminals, or a run's
 automatic refresh beside a manual `woof fetch-bridges`) take turns: the
 second waits for the first to finish, then finds the bundle staged and
 fetches nothing. A folder you cannot write is only checked: a complete
 estate there is reported as verified, and an incomplete one is refused
 with the reason.
+
+That folder serves the bridges and kernel images. `woof fetch-tables`
+(the Thompson tables, `--wif`, `--thompson-fork`) uses it only for a table
+file it holds and otherwise goes to each table's pinned public source. An
+offline site puts the table files it needs in that folder, or stages them
+with `woof fetch-tables [--wif] --from DIR`; a refusal names the file, its
+size and SHA-256, and the folder it looked in.
 
 The release workflow generates those pins before it builds the supported
 PyPI wheel and sdist. The GitHub-generated source `.zip` and `.tar.gz`
@@ -541,7 +561,7 @@ observation battery and the demo gallery's basemaps.
 | Extra | Adds | Needed for |
 |---|---|---|
 | `recast-woof[gpu-cu12]` | `cupy-cuda12x[ctk]` | running the model on a CUDA 12.x box. The `[ctk]` half is a matching CUDA toolkit as wheels, ~1.6 GiB; without it a driver-only box cannot compile a kernel or load cuBLAS |
-| `recast-woof[gpu-cu13]` | `cupy-cuda13x[ctk]` | running the model on a CUDA-13-only box |
+| `recast-woof[gpu-cu13]` | `cupy-cuda13x` plus named CUDA 13.4 libraries (the `[ctk]` set) | running the model on a CUDA-13-only box |
 | `recast-woof[gpu-mlx]` | `mlx`, `libclang`, `nanobind` | running the model on an Apple-silicon GPU (Metal). The CUDA kernels are translated to Metal on first use (libclang) and launched through an extension built against nanobind; darwin-arm64 only |
 | `recast-woof[gpu]` | alias of `gpu-cu13` | kept so existing install lines keep working |
 | `recast-woof[render]` | `wrf-rust>=0.2.39` | `woof render`'s matplotlib engine, `woof enprod`, and derived quantities. The default rust engine needs none of it. The floor is 0.2.39 because that is the oldest release with wheels for every supported interpreter (cp310-cp314); no environment marker, nothing skipped |
@@ -551,6 +571,8 @@ observation battery and the demo gallery's basemaps.
 | `recast-woof[all-cu13]` | `gpu-cu13` + `render` + `obs` | one line for a CUDA-13-only forecasting box |
 | `recast-woof[all-mlx]` | `gpu-mlx` + `render` + `obs` + `geog` | one line for an Apple-silicon forecasting box |
 | `recast-woof[all]` | alias of `all-cu13` | kept so existing install lines keep working |
+| `recast-woof[nccl-cu12]`, `recast-woof[nccl-cu13]` | `nvidia-nccl-cu12` or `nvidia-nccl-cu13` | WOOF-HEX-A forecasts with ranks on several machines (`woof hex forecast --hosts`), on a CUDA 12 or CUDA 13 driver; a run on one machine never loads NCCL, and a run that needs it without it is refused by name |
+| `recast-woof[multihost]` | `nvidia-nccl-cu12` | the same, named for ranks on several machines |
 | `recast-woof[geog]` | `rasterio`, `pyproj` | the pure-Python **parity fallback** for the high-resolution warp (`WOOF_STATIC_PYTHON=1`). The default engine is the Rust `static-fields` library a bare install stages, so this changes no default and unlocks no product; deliberately outside `[all]` because 118.8 MiB of GDAL stack does not belong in the recommended one-liner for a debugging aid |
 | `recast-woof[obs]` | `pyarrow` | reading station reports from the Dynamical.org ASOS Parquet archive (`woof.obs.dynamical_asos`), which scores a forecast against surface observations in the US and a dozen other countries without the IEM front door. Everything else in `woof.verify.obs` works from `pip install recast-woof` (scipy has been a base dependency since 2.4.1) |
 | `recast-woof[dealias]` | nothing | **empty as of 2.4.1.** scipy moved into the base install, so the `vad-region` dealiasing engine is selectable from `pip install recast-woof`; the name is kept so the old line does not fail |
@@ -640,8 +662,8 @@ runtime-based choice.
 CUDA preparation receipts include the measured runtime and CuPy versions.
 
 For the CUDA path, prepare the environment with the CuPy wheel matching
-the box's CUDA major -- `cupy-cuda12x[ctk]>=14.0` on CUDA 12.x,
-`cupy-cuda13x[ctk]>=14.0` on a CUDA-13-only box -- omit
+the box's CUDA major -- `cupy-cuda12x[ctk]>=14.0,<14.3` on CUDA 12.x,
+`cupy-cuda13x>=14.0,<14.3` and the named CUDA 13.4 libraries on a CUDA-13-only box -- omit
 `--skip-gpu`, and verify the runtime receipt generated at install. The
 launcher repeats archive, wheel, bridge, dependency, and selected-backend
 checks rather than trusting an old receipt.

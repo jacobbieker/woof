@@ -51,8 +51,10 @@ import sys
 import time
 from typing import Any
 
+from .ad.tempo_image import F08_ACTIVE_SHA256
 from .ad import gradmesh as _gm
 from .ad import ranks as _ranks
+from .ad import start_gradient as _start_gradient
 from .ad import startwinds as _startwinds
 from . import dot_bar as _dot_bar
 from .errors import MpasPortError
@@ -260,12 +262,235 @@ def row_assets(root: Path, row: dict, overrides: dict | None = None) -> dict[str
 
 #: --tempo-image: the taped TEMPO derivative images a window may run in place of the row's tempo_cubin, by name, each
 #: pinned by sha256. shipped (the default) is the row's own file. f08 is the same source as the shipped split2.cubin
-#: (tree/ad/phys/tempo/f08img/split2.main.cu, sha256 a15591d1..., which rebuilds the shipped ce8d3a67... byte for byte
+#: (tree/ad/phys/tempo/f08img/split2.main.cu, sha256 2d27a127..., which rebuilds the shipped ce8d3a67... byte for byte
 #: with NVRTC 13.4.92) with coltest/f08_subgrid.py applied: tempo_warp_steps' PBL subgrid radii (NOAA's hrrrv5 deck,
 #: config_tempo_ml_for_bl_nc) in the record entry, bl (qc_bl, cldfrac_bl) entering as constants. Built by f08img/make.sh.
-#: Its file is WOOF_HEX_AD_TEMPO_F08 (a path), else <asset root>/latest/aux/split2-f08.cubin.
-TEMPO_IMAGES = {"f08": "358fcde2f05c0079be3191afbb4847987dc114297f114e6551ef20753aed6a41"}
+#: Its file is WOOF_HEX_AD_TEMPO_F08 (a path), else <asset root>/latest/aux/split2-f08.cubin, which the door fetches
+#: into its own asset root from the pinned download file that holds it (data/ad-assets.json) when a window needs it.
+#: A plan whose window runs the PBL radii path on an image without it takes that file without the word
+#: (tempo_image_for_plan).
+#: f08-active (experimental, training) is the same image with live qc_bl and cldfrac_bl derivatives, built by
+#: f08img/make-active.sh; its file is WOOF_HEX_AD_TEMPO_F08_ACTIVE, else <asset root>/latest/aux/split2-f08-active.cubin.
+TEMPO_IMAGES = {
+    "f08": "358fcde2f05c0079be3191afbb4847987dc114297f114e6551ef20753aed6a41",
+    "f08-active": F08_ACTIVE_SHA256,
+}
 TEMPO_F08_ENV = "WOOF_HEX_AD_TEMPO_F08"
+#: where the F08 image sits under an asset root (a path the pinned download file ad-aux-tempo-f08-sm120-v1 holds)
+TEMPO_F08_REL = "latest/aux/split2-f08.cubin"
+#: the window runner's own words when a taped TEMPO image without the PBL subgrid-radii path meets a launch that takes it
+TEMPO_RADII_REFUSAL = "the PBL subgrid-radii path is not in this TEMPO image"
+
+#: --hrrrv5-rules experimental (opt-in, off by default): the experimental hrrrv5 window rules (the forecast route's
+#: paired tendency add add_pair_inplace_f32, the two-month ozone ozone_time_pair, MYNN's correct-mode conversions
+#: mynn_pre_rp1/mynn_post_rp1, and the six HAILCAST diagnostic kinds) for the recorder's coverage and the
+#: window runner, by one environment word both read (wrules.rs HRRRV5_RULES_ENV, coverage.HRRRV5_RULES_ENV). shipped
+#: (the default) leaves every window and every recording as it was. THE BREAKAGE THIS PREVENTS: rules the release's own
+#: check has not yet run on its rows would otherwise change what a default window does.
+HRRRV5_RULES_ENV = "AD_HRRRV5_RULES"
+HRRRV5_RULES_CHOICES = ("shipped", "experimental")
+
+
+def hrrrv5_rules_on(args: argparse.Namespace) -> bool:
+    return (getattr(args, "hrrrv5_rules", None) or "shipped") == "experimental"
+
+
+#: Why --hrrrv5-rules experimental is not offered on any door (None: offered). The one whole 3 km window run with the
+#: switch (2026-11-26) failed the dot test's drift bar, every one of its 8 directions on one side (mean +0.06 roundings,
+#: 6 standard errors), on the row's float32 TEMPO tangent (tlfd-fp32.cubin). The full-physics rows leaned the same way
+#: on that float32 tangent and stopped leaning on the double tangent (30 Nov 2026, 96 GB card: 4 of 8 directions
+#: positive, mean -0.00 roundings, PASS; the float32 control 6 of 8, +0.04, FAIL). So the switch runs every window on
+#: the double tangent (HRRRV5_RULES_TLF), and a row with no passing receipt runs with one line naming that
+#: (hrrrv5_rules_row_line); a row whose table entry names a measured FAIL is refused by name.
+HRRRV5_RULES_REFUSED: str | None = None
+#: 0.7.3: the measurement behind the old refusal, said on every whole window with the switch (it is opt-in and
+#: experimental). The drift is 0.06 of one float32 rounding of the dot (about 7e-9 relative), significant against its
+#: standard error and far below anything that moves a gradient. It was measured on the float32 tangent; with the switch
+#: the window now runs the double tangent.
+HRRRV5_RULES_MEASURED = ("--hrrrv5-rules experimental: the one whole 3 km window measured with these rules on the float32 "
+                         "cloud tangent (26 Nov 2026) leaned on the dot test's drift bar: 8 of 8 directions one-signed, "
+                         "mean +0.06 roundings (about 7e-9 relative), 6 standard errors; this window runs the double "
+                         "tangent; read this run's own dot test in its receipt")
+
+#: The cloud scheme's tangent a window with --hrrrv5-rules experimental runs: the double-precision TEMPO tangent the
+#: full-physics and 120 km rows run (same entry points tempo_adw_tlfd and tempo_adw_sizes as tlfd-fp32.cubin), from the
+#: pinned row file ad-row-hrrrv5-any-v6 every door fetches. THE BREAKAGE THIS PREVENTS: the float32 tangent's one-signed
+#: drift on the 3 km window with the switch (above). Without the switch every row keeps its own tangent, byte for byte.
+HRRRV5_RULES_TLF = "latest/img/ti2.tlf.cubin"
+
+#: The door whose output is the dot test's own verdict: it runs --hrrrv5-rules experimental on every hrrrv5 row.
+HRRRV5_RULES_VERDICT_DOOR = "adjoint-test"
+#: The line a gradient door (tangent, sensitivity, param-grad) prints with --hrrrv5-rules experimental on a row whose
+#: table entry hrrrv5_rules.passed names no passing adjoint-test receipt (0.7.4: a line, not a refusal).
+HRRRV5_RULES_UNCHECKED = ("row {row} has no adjoint-test with the hrrrv5 rules and the double TEMPO tangent that passed "
+                          "the dot test's drift bar yet (the one whole 3 km window with the float32 tangent failed it, "
+                          "2026-11-26: 8 of 8 directions one-signed), so this gradient is not checked on it; "
+                          "`woof hex adjoint-test --row {row} --hrrrv5-rules experimental` gives its verdict")
+
+
+#: The suite of the full-physics rows (--row hrrrv5-full-x1.40962, and rows made with --suite hrrrv5-full).
+FULL_SUITE = "hrrrv5-full"
+#: Why the full-physics rows are not offered (None opens them). THE BREAKAGE A SET VALUE PREVENTS: a gradient from a
+#: row whose release check failed the dot test's drift bar handed out as checked. The 120 km full row failed it in
+#: 0.6.2 and on the 0.7.0 candidate (26 Nov 2026: 6 of 8 directions positive, mean +0.04 roundings, standard error
+#: 0.01) with the float32 dual-number cloud tangent against the double-partial block reverse. The rows now name the
+#: double tangent (ti2.tlf.cubin, as the default row), and on a 96 GB card (30 Nov 2026, the 0.7.0 candidate wheel)
+#: adjoint-test --row hrrrv5-full-x1.40962 --steps 1 --dot-directions 8 read 4 of 8 directions positive, mean -0.00
+#: roundings, standard error 0.01, door PASS, while the float32 control on the same card still leaned (6 of 8, +0.04,
+#: FAIL). So it is None: the rows are offered. A full row that fails the bar again sets it back to its reason.
+FULL_ROWS_REFUSED: str | None = None
+
+
+def row_suite(row: dict) -> str | None:
+    """The suite a row is of: a made row's ``generated.suite``, a shipped row's ``made_from.suite``."""
+    return (row.get("generated") or {}).get("suite") or (row.get("made_from") or {}).get("suite")
+
+
+def refuse_full_rows(row_name: str, row: dict, door: str) -> None:
+    """A full-physics row, refused by name before any card, runner or asset while FULL_ROWS_REFUSED is set."""
+    if FULL_ROWS_REFUSED and row_suite(row) == FULL_SUITE:
+        raise AdDoorError(f"{door}: row {row_name}: {FULL_ROWS_REFUSED}. Nothing ran")
+
+
+def refuse_hrrrv5_rules(args: argparse.Namespace, door: str) -> None:
+    """--hrrrv5-rules experimental: refused by name while HRRRV5_RULES_REFUSED is set; otherwise one line with the
+    measured drift (0.7.3: it is None, the switch runs on whole windows)."""
+    if hrrrv5_rules_on(args) and HRRRV5_RULES_REFUSED:
+        raise AdDoorError(f"{door}: --hrrrv5-rules experimental: {HRRRV5_RULES_REFUSED}. Nothing ran")
+    if hrrrv5_rules_on(args):
+        print(f"woof hex {door}: {HRRRV5_RULES_MEASURED}", flush=True)
+
+
+def hrrrv5_rules_passed(row: dict) -> str | None:
+    """The receipt of the passing adjoint-test with the hrrrv5 rules a row's table entry names (hrrrv5_rules.passed),
+    or None."""
+    return ((row or {}).get("hrrrv5_rules") or {}).get("passed") or None
+
+
+def hrrrv5_rules_failed(row: dict) -> str | None:
+    """The receipt of a failing adjoint-test with the hrrrv5 rules a row's table entry names (hrrrv5_rules.failed),
+    or None."""
+    return ((row or {}).get("hrrrv5_rules") or {}).get("failed") or None
+
+
+def refuse_hrrrv5_rules_row(row_name: str, row: dict, args: argparse.Namespace, door: str) -> None:
+    """--hrrrv5-rules experimental on a gradient door, before any card or download: a row whose table entry names a
+    measured FAIL (hrrrv5_rules.failed) is refused by name with it; a row with no passing adjoint-test runs with one
+    line (HRRRV5_RULES_UNCHECKED). adjoint-test, the verdict, runs on every row."""
+    if not hrrrv5_rules_on(args) or door == HRRRV5_RULES_VERDICT_DOOR or hrrrv5_rules_passed(row):
+        return
+    failed = hrrrv5_rules_failed(row)
+    if failed:
+        raise AdDoorError(f"{door}: --hrrrv5-rules experimental: row {row_name} failed the dot test's drift bar with "
+                          f"the hrrrv5 rules and the double TEMPO tangent ({failed}). Nothing ran")
+    print(f"woof hex {door}: --hrrrv5-rules experimental: {HRRRV5_RULES_UNCHECKED.format(row=row_name)}", flush=True)
+
+
+def hrrrv5_rules_row(row: dict, args: argparse.Namespace, door: str) -> dict:
+    """--hrrrv5-rules experimental: the row with its TEMPO tangent (assets tempo_tlf_cubin) replaced by the double
+    tangent HRRRV5_RULES_TLF, before the card family's images are chosen (table arch_packs maps it like every other
+    file) and before any download. The row as it is without the switch, or when it names no TEMPO tangent or already
+    names the double one."""
+    tlf = (row.get("assets") or {}).get("tempo_tlf_cubin")
+    if not hrrrv5_rules_on(args) or tlf is None or tlf == HRRRV5_RULES_TLF:
+        return row
+    print(f"woof hex {door}: hrrrv5 rules: the cloud scheme's tangent runs in double precision ({HRRRV5_RULES_TLF}) "
+          f"in place of the row's {tlf}", flush=True)
+    return {**row, "assets": {**row["assets"], "tempo_tlf_cubin": HRRRV5_RULES_TLF}}
+
+
+def hrrrv5_rules_route_tangent(row: dict, route_assets: list[dict], args: argparse.Namespace,
+                               door: str) -> tuple[dict, list[dict]]:
+    """--hrrrv5-rules experimental after route_row: a cloud-derivative route that puts its own float32 tangent in the
+    row's place (the 3 km storm box's gated and number rules) runs that rule's own double-precision tangent instead
+    (the route's also_packed tlfd64 image, in the same pinned file, checked against its sha256 by check_route_assets).
+    THE BREAKAGE THIS PREVENTS: the route would put the float32 tangent back after hrrrv5_rules_row, so the switch's
+    3 km window would run the very tangent that failed the drift bar; and the rule-free double tangent of the row
+    (ti2.tlf.cubin) is not the tangent of the route's gated or number rules, so it cannot stand in for it. A route
+    with no double form is refused by name. Without the switch, or with no such route, both come back unchanged."""
+    if not hrrrv5_rules_on(args):
+        return row, route_assets
+    name, route, _ = cloud_derivative_route(row, getattr(args, "cloud_derivative", None))
+    if not ((route or {}).get("assets") or {}).get("tempo_tlf_cubin"):
+        return row, route_assets
+    double = route.get("also_packed") or {}
+    if "tlfd64" not in str(double.get("path") or ""):
+        raise AdDoorError(f"{door}: --hrrrv5-rules experimental: --cloud-derivative {name} has no double-precision "
+                          "tangent in this build, and the switch runs the cloud scheme's tangent in double precision; "
+                          "pass --cloud-derivative shipped. Nothing ran")
+    taken = [dict(item, path=double["path"], sha256=double.get("sha256"))
+             if (item.get("option"), item.get("asset")) == ("--cloud-derivative", "tempo_tlf_cubin") else item
+             for item in route_assets]
+    print(f"woof hex {door}: hrrrv5 rules: --cloud-derivative {name} runs its double-precision tangent "
+          f"({double['path']}) in place of {route['assets']['tempo_tlf_cubin']['path']}", flush=True)
+    return dict(row, assets={**row["assets"], "tempo_tlf_cubin": double["path"]}), taken
+
+
+#: --record-route hrrrv5-rules (record-routes.v1.json): the derivative forms with the forecast's own paired tendency
+#: add and two-month ozone, the kinds the switch's rules are of. With the switch on and no --record-route, a recording
+#: from --init takes it; without the switch it is refused by name before any card. THE BREAKAGE THIS PREVENTS: with
+#: the switch on, the derivative route records the plain add and the twelve-month ozone (no rule kind is launched),
+#: and the forecast route's other forms could not seal at 3 km (upload_needs_live_rule 1092, 2026-11-26); without
+#: the switch, a plan of this route is refused at seal ("add_pair_inplace_f32: no derivative") after a whole recording.
+HRRRV5_RECORD_ROUTE = "hrrrv5-rules"
+RECORD_ROUTES = ("derivative", "forecast", HRRRV5_RECORD_ROUTE)
+
+
+def record_route_of(args: argparse.Namespace) -> str:
+    """The recording route: the one asked for, else hrrrv5-rules with the switch on, else derivative."""
+    asked = getattr(args, "record_route", None)
+    if asked:
+        return asked
+    return HRRRV5_RECORD_ROUTE if hrrrv5_rules_on(args) else "derivative"
+
+
+def refuse_record_route(args: argparse.Namespace, door: str) -> None:
+    if getattr(args, "record_route", None) == HRRRV5_RECORD_ROUTE and not hrrrv5_rules_on(args):
+        raise AdDoorError(f"{door}: --record-route {HRRRV5_RECORD_ROUTE} records the kinds only the experimental "
+                          "hrrrv5 rules differentiate (add_pair_inplace_f32, ozone_time_pair): pass --hrrrv5-rules "
+                          "experimental with it, or leave --record-route out. Nothing ran")
+
+
+#: Why --physics-mode correct stays refused with the switch on. The RP1 rules (mynn_pre_rp1, mynn_post_rp1) are the
+#: correct-mode moisture conversions of the MPAS v8.4.2 suite's MYNN (bl_mynn, CORRECTIONS_V842 RP1). Every adjoint
+#: door row is hrrrv5, whose boundary layer is the RRFS MYNN-EDMF (rrfs_mynnedmf_run_l16): it launches neither kernel
+#: in either mode, and its correct mode applies the RRFS fork corrections instead (MY1-MY5 on MYNN-EDMF v6.1.1, SF1
+#: on MYNN-SFC v6.1.0, TP1-TP6 on TEMPO v3.2.5), none of which has a derivative image in any door.
+#: THE BREAKAGE THIS PREVENTS: opening correct mode on these rows would give the exact-mode rows of the pinned schemes
+#: for a forecast that runs other scheme versions, and the tangent-against-adjoint check could not tell.
+HRRRV5_RP1_CORRECT = ("with --hrrrv5-rules experimental too: the RP1 rules (mynn_pre_rp1, mynn_post_rp1) are the "
+                      "MPAS v8.4.2 suite MYNN's (bl_mynn) correct-mode conversions, and every adjoint row is hrrrv5, "
+                      "whose RRFS MYNN-EDMF launches neither kernel in either mode; hrrrv5's correct mode runs the "
+                      "RRFS fork corrections instead (MY1-MY5 on MYNN-EDMF v6.1.1, SF1 on MYNN-SFC v6.1.0, TP1-TP6 on "
+                      "TEMPO v3.2.5), which have no derivative image in this build")
+
+
+def hrrrv5_rules_word(ctx, args: argparse.Namespace, door: str) -> None:
+    """--hrrrv5-rules experimental: the window and the recording run the opt-in hrrrv5 rules (shipped: unchanged)."""
+    if not hrrrv5_rules_on(args):
+        return
+    ctx.route_env = {**ctx.route_env, HRRRV5_RULES_ENV: "1"}
+    ctx.row = {**ctx.row, "record_env": {**(ctx.row.get("record_env") or {}), HRRRV5_RULES_ENV: "1"}}
+    print(f"woof hex {door}: hrrrv5 rules: experimental (the paired tendency add, the two-month ozone, MYNN's "
+          "correct-mode conversions and the HAILCAST diagnostics get window rules; off by default; a recording from "
+          f"--init runs the {record_route_of(args)} route)", flush=True)
+
+
+def refuse_plan_needs_hrrrv5_rules(plan: Path, args: argparse.Namespace) -> None:
+    """Refuse, before the card is taken, a plan sealed with the opt-in hrrrv5 rules when the switch is off: its
+    window would stop at the first such launch with "no derivative row and no rule"."""
+    if hrrrv5_rules_on(args):
+        return
+    cov = Path(plan) / "derivative-coverage.json"
+    try:
+        kinds = json.loads(cov.read_text()).get("rule_kinds") or []
+    except (OSError, ValueError, AttributeError):
+        return
+    from .ad.record import coverage as _coverage
+    needs = sorted(set(kinds) & _coverage.HRRRV5_RULES)
+    if needs:
+        raise AdDoorError(f"plan {plan} was sealed with the experimental hrrrv5 rules ({', '.join(needs)}): pass "
+                          "--hrrrv5-rules experimental to run its window. Nothing ran")
 
 
 def tempo_image_word(ctx, args: argparse.Namespace) -> None:
@@ -280,17 +505,125 @@ def tempo_image_word(ctx, args: argparse.Namespace) -> None:
     want = TEMPO_IMAGES[name]
     if "tempo_cubin" not in ctx.assets:
         raise AdDoorError(f"--tempo-image {name}: row {ctx.row_name} names no taped TEMPO image (tempo_cubin)")
-    env = os.environ.get(TEMPO_F08_ENV)
-    path = Path(env) if env else Path(ctx.root) / "latest" / "aux" / "split2-f08.cubin"
-    if not path.is_file():
-        raise AdDoorError(f"--tempo-image {name}: {path} is missing (set {TEMPO_F08_ENV} or build it with "
-                          "tree/ad/phys/tempo/f08img/make.sh). Nothing ran")
+    active = name == "f08-active"
+    if active:
+        env = os.environ.get("WOOF_HEX_AD_TEMPO_F08_ACTIVE")
+        path = Path(env) if env else Path(ctx.root) / "latest" / "aux" / "split2-f08-active.cubin"
+        if not path.is_file():
+            raise AdDoorError(f"--tempo-image {name}: {path} is missing (set WOOF_HEX_AD_TEMPO_F08_ACTIVE or build "
+                              "it with tree/ad/phys/tempo/f08img/make-active.sh). Nothing ran")
+    else:
+        path, why_not = tempo_f08_fetched(ctx, args)
+        if not path.is_file():
+            raise AdDoorError(f"--tempo-image {name}: {path} is missing"
+                              + (f" and was not fetched ({why_not})" if why_not else "")
+                              + f" (set {TEMPO_F08_ENV} or build it with tree/ad/phys/tempo/f08img/make.sh). Nothing ran")
     got = hashlib.sha256(path.read_bytes()).hexdigest()
     if got != want:
-        raise AdDoorError(f"--tempo-image {name}: {path} has sha256 {got}, not the pinned {want}. Nothing ran")
+        # 0.7.3: recorded, not refused.  make.sh pins the source and the patch; the cubin's bytes match only with the
+        # release's own NVRTC 13.4.92 at sm_120, so a correct build for another card or toolchain differs.
+        _note_rebuilt_image(ctx, path, want, f"--tempo-image {name}", got=got)
+    if active:
+        try:
+            abi = subprocess.run([str(ctx.runner), "--tempo-bl-abi"], capture_output=True,
+                                 text=True, timeout=10, check=True).stdout.strip()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise AdDoorError(f"--tempo-image {name} requires a runner with active F08 cloud inputs. "
+                              f"Select the matching ad-binder with --runner or WOOF_HEX_AD_RUNNER") from exc
+        if abi != "1":
+            raise AdDoorError(f"--tempo-image {name} requires TEMPO cloud-input ABI 1, runner returned {abi!r}")
     ctx.assets = {**ctx.assets, "tempo_cubin": path}
-    print(f"[woof hex] TEMPO taped image: {name} ({path}, sha256 {got[:16]}): the PBL subgrid-radii path is "
-          "differentiated, bl held as constants", flush=True)
+    response = "live qc_bl and cldfrac_bl derivatives" if active else "PBL inputs held as constants"
+    print(f"[woof hex] TEMPO taped image {name} uses {response} ({path}, sha256 {got[:16]})", flush=True)
+
+
+def tempo_f08_file(root: Path) -> Path:
+    """Where the F08 image is read from: WOOF_HEX_AD_TEMPO_F08 (a path), else <asset root>/latest/aux/split2-f08.cubin."""
+    env = os.environ.get(TEMPO_F08_ENV)
+    return Path(env) if env else Path(root) / TEMPO_F08_REL
+
+
+def tempo_f08_fetched(ctx, args: argparse.Namespace) -> tuple[Path, str | None]:
+    """The F08 image's file, fetched first where the door owns the asset root: (path, why it was not fetched).
+
+    The image is pinned in a download file of its own (data/ad-assets.json, a path under ``TEMPO_F08_REL``), which
+    no door fetches until a window needs it. A file named in WOOF_HEX_AD_TEMPO_F08, or an asset root the user named
+    (--assets, WOOF_HEX_AD_ASSETS), is taken as it is: nothing is written into a folder the door does not own.
+    THE BREAKAGE THIS PREVENTS: the door read the image at <asset root>/latest/aux/split2-f08.cubin, and the only
+    pinned file that holds latest/ (the operator-row file) does not carry it, so on an empty cache a window that
+    needs it (a 12 km plan recorded from --init on NOAA's hrrrv5 deck, step 15) could not run until the user built
+    the image with NVRTC 13.4.92 and named the file."""
+    path = tempo_f08_file(ctx.root)
+    if path.is_file() or os.environ.get(TEMPO_F08_ENV):
+        return path, None
+    if getattr(args, "assets", None) is not None or os.environ.get("WOOF_HEX_AD_ASSETS"):
+        return path, "the asset root was named by hand, and the door fetches only into its own"
+    try:
+        resolve_assets(None, want=[TEMPO_F08_REL])
+    except AdDoorError as error:
+        return path, str(error)
+    return path, None if path.is_file() else "no pinned download file of this build holds it"
+
+
+def tempo_image_holds_radii(path: Path) -> bool:
+    """Whether a taped TEMPO image holds the PBL subgrid-radii path: its g_tempo_bl global, the name the window runner
+    looks up in the image before a radii launch (tempo_adw.rs). A file that cannot be read holds nothing."""
+    try:
+        return b"g_tempo_bl\0" in Path(path).read_bytes()
+    except OSError:
+        return False
+
+
+def tempo_radii_words(row_name: str, step: int, plan: Path, image: Path, f08: Path, recorded: bool) -> str:
+    """What to pass when a plan's window needs the F08 image and the door cannot take it by itself, in full."""
+    return (f"row {row_name}: plan {plan} runs TEMPO's PBL subgrid radii at step {step} (NOAA's hrrrv5 deck, "
+            f"config_tempo_ml_for_bl_nc: ml_bl set, bl present, a radii launch), and the row's taped TEMPO image "
+            f"({image}) does not hold that path, so its window would stop there. Pass --tempo-image f08 with the F08 "
+            f"image at {f08} (or its file named in {TEMPO_F08_ENV}): sha256 {TEMPO_IMAGES['f08']}, built for compute "
+            "capability 12.0 cards by tree/ad/phys/tempo/f08img/make.sh LIBNVRTC_13.4.92 OUTDIR; the door fetches it "
+            "into its own asset root, not into one named by hand. With that file in place this command takes it "
+            "without the word. A window that ends before that step "
+            f"(--steps {step - 1}) runs on the row's own image. "
+            + (f"The plan this command recorded is kept: pass it with --plan {plan}. " if recorded else "")
+            + "No window ran")
+
+
+def tempo_image_for_plan(ctx, args: argparse.Namespace) -> None:
+    """The taped TEMPO image this plan's window needs, taken without a word where the plan leaves no choice.
+
+    A plan recorded on NOAA's hrrrv5 deck runs TEMPO's PBL subgrid radii on its radii launches (the plan's kept fact
+    tempo_pbl_radii_steps: the 12 km row at step 15). The row's shipped image does not hold that path. When the
+    window reaches such a step and the image in use lacks the path, the door takes the pinned F08 image where its
+    file is in place (the same file and pin as --tempo-image f08), and otherwise stops before any window with what
+    to pass. A window that does not reach the step, a plan without such a launch, and a row whose own image holds
+    the path (g_tempo_bl) run as before: no number of the shipped image moves.
+
+    THE BREAKAGE THIS PREVENTS: adjoint-test --row hrrrv5-q12.96.2890.n40.60w91.30 --init INIT --steps 15 on a
+    compute capability 12.0 card recorded and sealed its plan (about ten minutes) and then stopped in its first
+    window at step 15 on the runner's line "ml_bl set, bl present, radii launch: the PBL subgrid-radii path is not
+    in this TEMPO image (no g_tempo_bl)", which names no door word; the same plan ran with --tempo-image f08
+    (2026-12-02)."""
+    name = getattr(args, "tempo_image", None) or "shipped"
+    if name != "shipped" or "tempo_cubin" not in getattr(ctx, "assets", {}):
+        return
+    try:
+        steps = [s for s in _plan_facts(ctx.plan).tempo_pbl_radii_steps() if s <= int(ctx.steps)]
+    except Exception:   # noqa: BLE001  (a plan whose launches this build cannot read: run_window names the word)
+        return
+    image = Path(ctx.assets["tempo_cubin"])
+    if not steps or tempo_image_holds_radii(image):
+        return
+    path, why_not = tempo_f08_fetched(ctx, args)
+    if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == TEMPO_IMAGES["f08"]:
+        ctx.assets = {**ctx.assets, "tempo_cubin": path}
+        print(f"[woof hex] TEMPO taped image: f08 ({path}, sha256 {TEMPO_IMAGES['f08'][:16]}), taken without the "
+              f"word: this plan runs TEMPO's PBL subgrid radii at step {steps[0]}, which the row's own image does "
+              "not hold (the same image as --tempo-image f08: the path is differentiated, bl held as constants)",
+              flush=True)
+        return
+    raise AdDoorError(tempo_radii_words(ctx.row_name, steps[0], ctx.plan, image, path,
+                                        recorded=str(getattr(ctx, "plan_how", "")).startswith("recorded"))
+                      + (f" (the image was not fetched: {why_not})" if why_not else ""))
 
 
 def no_plan_words(row_name: str) -> str:
@@ -320,6 +653,15 @@ def refuse_steps_beyond_example(row_name: str, row: dict, steps: int, args: argp
                       "(--init INIT records the steps the window needs). Nothing was downloaded")
 
 
+def _pin_holds(rel: str, holds) -> bool:
+    """A pinned file holds REL: REL lies under one of its path prefixes, or REL is a folder the pin names with its
+    slash. THE BREAKAGE THIS PREVENTS: a card-family pack holds each bundle as a folder ("sm_90/latest/bundle/gen-B9/")
+    and a row names its bundle without the slash, so on a compute capability 9.0 card the front door refused the one
+    proven row with "the files this install downloads do not hold it", before any download (found on such a card,
+    2 Dec 2026); a row asset that holds all of "latest/" never showed it."""
+    return any(rel.startswith(h) or rel + "/" == h for h in holds)
+
+
 def refuse_row_not_in_pinned_assets(row_name: str, row: dict, keys: set[str], explicit: Path | None) -> None:
     """Refuse, before anything is fetched, a row whose files the pinned downloads do not hold.
 
@@ -342,7 +684,7 @@ def refuse_row_not_in_pinned_assets(row_name: str, row: dict, keys: set[str], ex
     reads = [str(rel) for key, rel in row["assets"].items() if key in keys]
     reads.append(str((row.get("self_dot_dead") or {}).get("list") or ""))
     absent = sorted({rel for rel in reads
-                     if rel and not os.path.isabs(rel) and not any(rel.startswith(h) for h in holds)})
+                     if rel and not os.path.isabs(rel) and not _pin_holds(rel, holds)})
     if absent:
         more = f" and {len(absent) - 1} more" if len(absent) > 1 else ""
         raise AdDoorError(f"row {row_name} reads {absent[0]}{more} from the asset root, and the files this install "
@@ -391,7 +733,7 @@ def refuse_rank_pkg_not_pinned(row_name: str, pkg: str, explicit: Path | None) -
         holds = api.pinned_holds()
     except (api.AdAssetError, OSError, ValueError):
         return
-    if holds is None or any(str(pkg).startswith(h) for h in holds):
+    if holds is None or _pin_holds(str(pkg), holds):
         return
     raise AdDoorError(f"row {row_name}: its rank plan package {pkg} is not in the files this install downloads (they "
                       f"hold {', '.join(holds)}), so nothing was downloaded. Give a rank plan package split from your "
@@ -509,7 +851,7 @@ def record_plan(args: argparse.Namespace, root: Path, row: dict) -> Path:
             "oro": str(oro), "dt": f"{row['dt_s']:g}", "hours": repr(float(hours)), "steps": str(recorded),
             "out": str(out),
             "card": card_of(args), "numerics": RECORD_NUMERICS, "lam": case["source"] if case else "",
-            "route": getattr(args, "record_route", None) or "derivative"}
+            "route": record_route_of(args)}
     recorder = os.environ.get(RECORDER_ENV)
     if recorder:   # another recorder of the same contract (plan.json + alloc-map.json in {out}), named by command
         argv = [part.format(**fill) for part in shlex.split(recorder)]
@@ -538,7 +880,8 @@ def record_plan(args: argparse.Namespace, root: Path, row: dict) -> Path:
                           "window, made by a door before the recording ran one step past the window): pass a new "
                           "--out, or --steps no larger than its recorded steps less one")
     from . import ad_radiation_seed as _radseed
-    argv += forecast_words(_radseed.record_words(args), args)   # --radiation-seed, --cumulus: the forecast's words
+    # --radiation-seed, the row's recorded deck (record_physics) and --cumulus: the forecast's words
+    argv += forecast_words(_radseed.record_words(args), args, row)
     log = Path(args.out).resolve() / "record.log"
     log.parent.mkdir(parents=True, exist_ok=True)
     # the forward kernel forms the row's kernel set has derivative rows for (hex picks hoisted/chunked/element forms
@@ -571,14 +914,113 @@ def record_plan(args: argparse.Namespace, root: Path, row: dict) -> Path:
 #: driver integrates). Off by default: the plan runs the suite's own deck for the mesh.
 CUMULUS_SCHEMES = ("cu_ntiedtke", "cu_grell_freitas")
 
+#: --cumulus schemes this release's window has no derivative for: refused by name before any card or download.
+#: Grell-Freitas left this table in 0.7.4: its derivative kernels (ad/phys/grell_freitas, generated from the forward's
+#: own source) are built into a kernel set (CUMULUS_KSETS) and run live.
+CUMULUS_REFUSED: dict[str, str] = {}
 
-def forecast_words(words: list[str], args: argparse.Namespace) -> list[str]:
-    """The recording's forecast words (after ``--``): the radiation seed's, plus the cumulus scheme --cumulus names.
-    No --cumulus: the words unchanged, so every recording is the one it was before."""
+#: --cumulus cu_grell_freitas (experimental, opt-in): the kernel set a row's window runs in place of its own, by the
+#: row's kernel-set folder: the same set with the five Grell-Freitas rows (gf_mpas_columns, gf_mpas_add_radiation,
+#: gf_mpas_pack_surface, gf_mpas_pack_inputs, gf_mpas_scatter_outputs; tangent and taped reverse, float32 primal words,
+#: double partials) added by ad/phys/grell_freitas/gen/add_rows_gf.py, pinned as its own download. A row whose set has
+#: no such form is refused by name. THE BREAKAGE THIS PREVENTS: adjoint-test --init ... --cumulus cu_grell_freitas on
+#: the 3 km storm box (2026-11-26) recorded for 12 minutes on a whole card and stopped with "pair cannot seal: stage-2
+#: residual", a message that does not name the scheme, because no kernel set had the scheme's rows.
+CUMULUS_KSETS: dict[str, dict[str, str]] = {
+    "cu_grell_freitas": {"latest/kset/storm-bs5-lean2-astra2-dyn6": "latest/kset/storm-bs5-lean2-astra2-dyn6-gf"},
+}
+#: The door whose output is the dot test's own verdict: it runs --cumulus cu_grell_freitas on every row CUMULUS_KSETS
+#: serves. A gradient door on a row with no passing receipt (table rows.<row>.cumulus_checked.<scheme>) runs with one
+#: line naming that (0.7.4: a line, not a refusal).
+CUMULUS_VERDICT_DOOR = "adjoint-test"
+CUMULUS_UNCHECKED = ("--cumulus {scheme}: row {row} has no adjoint-test with this scheme's derivative live that passed "
+                     "yet (the Grell-Freitas derivative is new in this release and experimental), so this gradient is "
+                     "not checked on this row; `woof hex adjoint-test --row {row} --init ... --cumulus {scheme}` gives "
+                     "its verdict")
+
+
+def cumulus_row(row_name: str, row: dict, args: argparse.Namespace, door: str) -> dict:
+    """--cumulus with a live derivative (CUMULUS_KSETS): the row with its kernels and cubins on that scheme's kernel
+    set, before the card family's images are chosen and before any download; refused by name on a row whose set has
+    no such form; on a gradient door before the row's adjoint-test with it passed, one line names that. The row
+    unchanged otherwise."""
     scheme = getattr(args, "cumulus", None)
-    if not scheme:
+    forms = CUMULUS_KSETS.get(scheme or "")
+    if not forms:
+        return row
+    assets = dict(row.get("assets") or {})
+    swapped = {}
+    for key in ("kernels", "cubins"):
+        rel = assets.get(key)
+        base = rel.rsplit("/", 1)[0] if rel else None
+        if base not in forms:
+            raise AdDoorError(f"{door}: --cumulus {scheme}: row {row_name} runs kernel set {base or '(none)'}, which "
+                              f"has no {scheme} rows (the scheme's derivative is built into "
+                              f"{', '.join(sorted(forms.values()))} only). Nothing ran")
+        swapped[key] = forms[base] + "/" + rel.rsplit("/", 1)[1]
+    if door != CUMULUS_VERDICT_DOOR and not ((row.get("cumulus_checked") or {}).get(scheme)):
+        print(f"woof hex {door}: {CUMULUS_UNCHECKED.format(scheme=scheme, row=row_name)}", flush=True)
+    print(f"woof hex {door}: EXPERIMENTAL: --cumulus {scheme}: the recording runs Grell-Freitas and the window "
+          f"differentiates it live (kernel set {swapped['kernels'].rsplit('/', 1)[0]}); off by default", flush=True)
+    return {**row, "assets": {**assets, **swapped}}
+
+
+def refuse_cumulus_card_family(args: argparse.Namespace, door: str, packed: dict) -> None:
+    """--cumulus with a live derivative on a card family served by a pack (table arch_packs) that does not map the
+    scheme's kernel set: refused by name before any download. THE BREAKAGE THIS PREVENTS: the Grell-Freitas set
+    (CUMULUS_KSETS) holds images for compute capability 12.0 only and no pack maps it, so on a 9.0 card the 3 km
+    storm box kept latest/kset/storm-bs5-lean2-astra2-dyn6-gf after arch_row and would fetch it and launch 12.0
+    images there."""
+    forms = CUMULUS_KSETS.get(getattr(args, "cumulus", None) or "")
+    pack = packed.get("arch_pack")
+    if not forms or not pack:
+        return
+    kernels = str((packed.get("assets") or {}).get("kernels") or "").replace("\\", "/")
+    if any(kernels.startswith(gf + "/") for gf in forms.values()):
+        raise AdDoorError(f"{door}: --cumulus {args.cumulus}: its derivative kernel set "
+                          f"({', '.join(sorted(forms.values()))}) has images for compute capability 12.0 only, and "
+                          f"this card runs the release's {pack['arch']} images; run it on a 12.0 card. Nothing was "
+                          "downloaded")
+
+
+def refuse_cumulus_route(ctx, door: str) -> None:
+    """--cumulus with a live derivative: a route that names its own kernel set would drop the scheme's rows; refused
+    by name before any card (the route's set has no such rows)."""
+    scheme = getattr(ctx.args, "cumulus", None)
+    forms = CUMULUS_KSETS.get(scheme or "")
+    if not forms:
+        return
+    kernels = str(ctx.assets.get("kernels") or "")
+    if not any(kernels.replace("\\", "/").find(gf + "/") >= 0 for gf in forms.values()):
+        raise AdDoorError(f"{door}: --cumulus {scheme}: this command's route runs kernel set {kernels}, which has no "
+                          f"{scheme} rows; run it on the row's plain window (no route word). Nothing ran")
+
+
+def refuse_cumulus(args: argparse.Namespace, door: str) -> None:
+    """A --cumulus scheme the window has no derivative for is refused by name, before any card or download."""
+    scheme = getattr(args, "cumulus", None)
+    if scheme in CUMULUS_REFUSED:
+        raise AdDoorError(f"{door}: --cumulus {scheme}: {CUMULUS_REFUSED[scheme]}. Nothing ran")
+
+
+def forecast_words(words: list[str], args: argparse.Namespace, row: dict | None = None) -> list[str]:
+    """The recording's forecast words (after ``--``): the radiation seed's, plus the forecast options the row records
+    with (``record_physics``: the deck its example plan was recorded with), with the cumulus scheme --cumulus names
+    in place of the row's. No --cumulus and a row that names none: the words unchanged.
+
+    THE BREAKAGE THIS PREVENTS: the 12 km row's example plan runs no cumulus scheme, and since the hrrrv5 deck took
+    NOAA's 12 km cumulus (2026-11-16) a recording from --init on that row ran New Tiedtke; the recorded plan was
+    another model than the row's, and the pair could not seal (637 unresolved arguments, 2026-12-01)."""
+    physics = {str(k): str(v) for k, v in ((row or {}).get("record_physics") or {}).items()}
+    scheme = getattr(args, "cumulus", None)
+    if scheme:
+        physics["config_convection_scheme"] = scheme
+    if not physics:
         return list(words)
-    return (list(words) or ["--"]) + ["--physics", f"config_convection_scheme={scheme}"]
+    out = list(words) or ["--"]
+    for key, value in physics.items():
+        out += ["--physics", f"{key}={value}"]
+    return out
 
 
 def plan_scheme_holds(table: dict, row: dict, plan: Path) -> dict:
@@ -674,6 +1116,8 @@ def refuse_physics_mode(args: argparse.Namespace, door: str, table: dict) -> str
     if mode not in block["linearised"]:
         why = (block.get("refused") or {}).get(mode) or (
             f"this build's tangent and adjoint are of {' and '.join(block['linearised'])} mode only")
+        if mode == "correct" and hrrrv5_rules_on(args):
+            why = f"{why}. Refused {HRRRV5_RP1_CORRECT}"
         raise AdDoorError(f"{door}: --physics-mode {mode}: {why}")
     return mode
 
@@ -739,6 +1183,11 @@ def _sha256_file(path: Path) -> str:
 
 
 # -------------------------------------------------------------------------------------------------- field map
+#: The memory order of the scalars array's 13 planes on the hrrrv5 suite (window.rs SCALAR_PLANES_13; the MPAS Registry
+#: order, checked byte for byte against the 12 km and 3 km start files).
+SCALAR_PLANES_13 = ("qv", "qc", "qr", "qi", "qs", "qg", "ni", "nr", "ng", "volg", "nc", "nifa", "nwfa")
+
+
 class FieldMap:
     """Where each named state field lives in a plan: its canonical allocation range and every byte-equal copy.
 
@@ -815,6 +1264,10 @@ class FieldMap:
         # the window's length in steps: set by the door before any field is read at the window end
         self.window_steps: int | None = None
         species = doc.get("species_order")
+        # Maps recorded before 26 Nov 2026 list the 13 hrrrv5 species out of memory order (planes 6 to 12): a list with
+        # that set is read in the memory order, as the window runner does (window.rs SCALAR_PLANES_13).
+        if species and sorted(species) == sorted(SCALAR_PLANES_13):
+            species = list(SCALAR_PLANES_13)
         if species and "scalars" in self.fields and not self.fields["scalars"]["species_slot"]:
             shape = self.fields["scalars"]["shape"]
             self.fields["scalars"]["species_slot"] = {name: i for i, name in enumerate(species)}
@@ -1381,7 +1834,7 @@ NO_LOCAL_GPU_ENV = ("WOOF_HEX_NO_LOCAL_GPU", "GPUWM_NO_LOCAL_GPU")
 def refuse_no_local_gpu() -> None:
     """A machine that declares no GPU work here (WOOF_HEX_NO_LOCAL_GPU / GPUWM_NO_LOCAL_GPU) gets a named refusal
     before the door reads or launches on any card. Without it a door read card 0 of such a machine and could have run
-    there (adjoint-test refused only on size, on a 32 GB RTX 5090, 2026-11-11)."""
+    there (adjoint-test refused only on size, on a 32 GB card of compute capability 12.0, 2026-11-11)."""
     for variable in NO_LOCAL_GPU_ENV:
         if os.environ.get(variable, "") not in ("", "0"):
             raise AdDoorError(f"no local GPU: {variable} is set, so this machine has declared that no GPU work happens "
@@ -1394,7 +1847,7 @@ def refuse_hidden_card() -> None:
     """CUDA reads an empty CUDA_VISIBLE_DEVICES (or one that starts with -1) as "no card": a runner is not started on
     a card the caller hid. THE BREAKAGE THIS PREVENTS: the door read the empty word as card 0 and started the runner
     with CUDA_VISIBLE_DEVICES=0, so a command run with every card hidden ran its windows on card 0 (a no-card
-    dry run of a 0.6.1 build: three 12 km windows on an RTX 5090; a second
+    dry run of a 0.6.1 build: three 12 km windows on a 32 GB card of compute capability 12.0; a second
     run saw "card 0 has 8875 MiB free" with the cards hidden)."""
     hidden = os.environ.get("CUDA_VISIBLE_DEVICES")
     if hidden is not None and (not hidden.strip() or hidden.strip().startswith("-")):
@@ -1429,6 +1882,27 @@ def cards_of(args: argparse.Namespace) -> list[str]:
     if args.card is not None:
         return [_within_visible(str(args.card))]
     return [c for c in os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",") if c] or ["0"]
+
+
+def physical_card(card: str) -> str:
+    """The card's number as the rank launcher counts it (``ad-binder ranks --cards``: PCI bus order, the order of
+    nvidia-smi's index), for a card the door holds by UUID (a scheduler or pool that sets CUDA_VISIBLE_DEVICES to
+    UUIDs).
+    THE BREAKAGE THIS PREVENTS: --cards 0,0 inside such a lease became the lease's UUID twice, and the launcher
+    stopped before any rank started ("card `GPU-...` is not CARD or HOST:CARD")."""
+    card = str(card).strip()
+    if card.isdigit():
+        return card
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=index,uuid", "--format=csv,noheader"],
+                             capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise AdDoorError(f"card {card}: nvidia-smi did not answer ({error}), so its number is not known") from error
+    for line in out.splitlines():
+        index, _, uuid = (x.strip() for x in line.partition(","))
+        if uuid == card or uuid.startswith(card):
+            return index
+    raise AdDoorError(f"card {card} is not among this host's cards (nvidia-smi: {out.strip() or 'nothing'})")
 
 
 def free_mib(card: str) -> int | None:
@@ -1487,13 +1961,51 @@ def refuse_card_too_small(card: str, need: int) -> None:
                           "(--need-mib N overrides the row's need, at your own risk)")
 
 
+def cgroup_room_mib(self_cgroup: Path = Path("/proc/self/cgroup"),
+                    root: Path = Path("/sys/fs/cgroup")) -> int | None:
+    """The memory this process may still take under its cgroup limits (MiB): over this process's cgroup v2 group and
+    every group above it that has a memory.max, the least of memory.max - memory.current + the group's page cache
+    (memory.stat file less shmem: the kernel reclaims it before it ends a process; shared memory, CUDA's pinned host
+    buffers among it, is counted in file and is not reclaimable). None where no group above this process sets a
+    limit, or none can be read.
+    THE BREAKAGE THIS PREVENTS: MemAvailable is the machine's; a process in a container or a pool lease with a
+    memory limit under it was admitted for memory its limit does not give it, and the kernel ended it there. All of
+    the page cache counts as room, not only inactive_file: the kernel reclaims active file pages too before it ends a
+    process in the group."""
+    try:
+        rel = [line.split("::", 1)[1].strip() for line in self_cgroup.read_text().splitlines()
+               if line.startswith("0::")][0]
+    except (OSError, IndexError):
+        return None
+    group, room = root / rel.lstrip("/"), None
+    while True:
+        try:
+            limit = (group / "memory.max").read_text().strip()
+            if limit != "max":
+                current = int((group / "memory.current").read_text())
+                stat = dict(line.split()[:2] for line in (group / "memory.stat").read_text().splitlines()
+                            if len(line.split()) >= 2)
+                cache = max(0, int(stat.get("file", 0)) - int(stat.get("shmem", 0)))
+                left = max(0, int(limit) - current + cache) // 2**20
+                room = left if room is None else min(room, left)
+        except (OSError, ValueError, IndexError):
+            pass
+        if group == root or group == group.parent:
+            return room
+        group = group.parent
+
+
 def host_available_mib(meminfo: Path = Path("/proc/meminfo")) -> int | None:
-    """The host memory available to a new process now (MemAvailable), in MiB; None where the kernel does not say."""
+    """The host memory available to a new process now, in MiB: MemAvailable, and no more than this process's cgroup
+    limits leave it (cgroup_room_mib); None where the kernel does not say."""
     try:
         for line in meminfo.read_text(encoding="ascii", errors="replace").splitlines():
             if line.startswith("MemAvailable:"):
-                held = int(_SESSION_HELD["host"]) if str(meminfo) == "/proc/meminfo" else 0
-                return int(line.split()[1]) // 1024 + held   # the kernel writes kB (KiB)
+                real = str(meminfo) == "/proc/meminfo"
+                held = int(_SESSION_HELD["host"]) if real else 0
+                avail = int(line.split()[1]) // 1024   # the kernel writes kB (KiB)
+                room = cgroup_room_mib() if real else None
+                return (avail if room is None else min(avail, room)) + held
     except (OSError, ValueError, IndexError):
         return None
     return None
@@ -1726,6 +2238,29 @@ def keep_forward_plan(row: dict, args: argparse.Namespace, line_on: bool, sessio
     return {"on": True, "offered": True, "route": name, "why": None, "env": {k: str(v) for k, v in kf["env"].items()}}
 
 
+def ensure_rank_maps(plan, prefix, ranks: int, grid, steps: int, door: str) -> dict | None:
+    """Each rank plan's map back to the global mesh (rank-gather.json), written from the one-card plan (--plan) when
+    the rank plans given with --rank-plans have none: start words matched through the rank layouts, every window
+    step's end copies by the launch that writes them (woof.hex.ad.rank_map). None when the maps were there.
+
+    THE BREAKAGE THIS PREVENTS: ``record --ranks N`` cuts rank plans but writes no map, so a split recorded here was
+    refused by the check after this one ("rank-gather.json missing") and nothing in the package could make one."""
+    if grid is None or not Path(grid).is_file():
+        return None   # refuse_rank_plans_missing names what is missing
+    from .ad import rank_map as _rmap
+    try:
+        made = _rmap.ensure(Path(plan), prefix, ranks, Path(grid), steps=range(1, int(steps) + 1),
+                            say=lambda m: None)
+    except _rmap.RankMapError as error:
+        raise _ranks.RankSplitError(f"the rank maps of {prefix}-r<k> could not be written from {plan}: "
+                                    f"{error}") from error
+    if made:
+        print(f"woof hex {door}: wrote the {ranks} rank maps of {prefix}-r<k> from the one-card plan "
+              f"({made['fields']} fields, steps {made['steps'][0]}-{made['steps'][-1]}, {made['wall_s']} s)",
+              file=sys.stderr, flush=True)
+    return made
+
+
 def say_forward_not_kept(ctx: Any, why: str | None) -> None:
     """The command's one line on a forward that is not kept between its gradients, and why. THE BREAKAGE THIS
     PREVENTS: a session command on a host too small for the kept forward printed the line twice, once where the host
@@ -1818,11 +2353,14 @@ def admit_card(card: str, need: int, wait_s: float, archs: list[str] | None = No
     """Refuse a card the row's images cannot load on; wait (up to wait_s) for need MiB free, else refuse."""
     if archs:
         cc = compute_capability(card)
-        if cc is not None and cc not in archs:
-            from .ad import rows as _rows
+        from .ad import rows as _rows
+        if cc is not None and cc not in archs and any(_rows.cubin_loads(a, cc) for a in archs):
+            print(f"woof hex: card {card} is compute capability {cc}; this row's derivative images are built for "
+                  f"{', '.join(archs)}, which this card loads (same major, equal or newer minor)", flush=True)
+        elif cc is not None and cc not in archs:
             shipped = [_rows.arch_of(a) for a in archs]
-            kinds = ", ".join(f"{_rows.CARD_FAMILIES[a][0]} ({_rows.CARD_FAMILIES[a][1]})" if a in _rows.CARD_FAMILIES
-                              else "another family" for a in shipped)
+            kinds = ", ".join(f"{_rows.CARD_FAMILIES[a]} (compute capability {_rows.capability_of(a)})"
+                              if a in _rows.CARD_FAMILIES else "another family" for a in shipped)
             raise AdDoorError(f"card {card} is {_rows.family_words(_rows.arch_of(cc))}; this row's derivative images "
                               f"are built for compute capability {', '.join(archs)} only ({kinds}): run it on such a "
                               "card")
@@ -2299,6 +2837,17 @@ def refuse_runner_without_plan_rules(runner: Path, plan: Path) -> None:
                           "WOOF_HEX_AD_RUNNER")
 
 
+def runner_launch(argv: list[str], env: dict, card: str) -> tuple[dict, str]:
+    """Child environment and cmd receipt, including any inherited variables the selected route removes."""
+    child = {**os.environ, **env, "CUDA_VISIBLE_DEVICES": str(card), "HEXAD_LIBRARY_PATH": library_path()}
+    unset = [k for k in sorted(env) if env[k] is None]
+    for k in unset:
+        del child[k]
+    prefix = "env " + " ".join(f"-u {k}" for k in unset) + " " if unset else ""
+    words = " ".join(f"{k}={v}" for k, v in sorted(env.items()) if v is not None)
+    return child, prefix + words + " " + " ".join(argv[1:]) + "\n"
+
+
 def run_window(argv: list[str], env: dict, plan: Path, out: Path, card: str, ranks: int | None = None,
                exchange_label: str | None = None) -> dict:
     """One runner process with the plan package as cwd; returns window.json (or names the failure). With ``ranks``
@@ -2312,8 +2861,8 @@ def run_window(argv: list[str], env: dict, plan: Path, out: Path, card: str, ran
     (out / "bstore").mkdir(exist_ok=True)
     refuse_hidden_card()
     refuse_planted_env("window", before_download=False)
-    child = {**os.environ, **env, "CUDA_VISIBLE_DEVICES": str(card), "HEXAD_LIBRARY_PATH": library_path()}
-    (out / "cmd").write_text(" ".join(f"{k}={v}" for k, v in sorted(env.items())) + " " + " ".join(argv[1:]) + "\n")
+    child, line = runner_launch(argv, env, card)
+    (out / "cmd").write_text(line)
     started = time.monotonic()
     peak: dict[str, int] = {}
     quiet = QuietWatch(out / "stderr", out.name, card)
@@ -2342,8 +2891,14 @@ def run_window(argv: list[str], env: dict, plan: Path, out: Path, card: str, ran
         lines = [x for p in logs if p.is_file() for x in p.read_text(errors="replace").strip().splitlines()]
         tail = [x[:300] for x in lines if not x.startswith("{")][-2:] or [x[:300] for x in lines[-1:]]
         kind = CardMemoryError if any("CUDA status 2" in x for x in lines if not x.startswith("{")) else AdDoorError
+        word = ""
+        if any(TEMPO_RADII_REFUSAL in x for x in lines):   # the runner's line names no door word: say it here
+            word = (f". The plan runs TEMPO's PBL subgrid radii (NOAA's hrrrv5 deck) and the taped TEMPO image of "
+                    f"this window does not hold that path: run the same command with --tempo-image f08 (its file: "
+                    f"{TEMPO_F08_ENV} or <asset root>/latest/aux/split2-f08.cubin, built by "
+                    "tree/ad/phys/tempo/f08img/make.sh), or end the window before that step with --steps")
         raise kind(f"window runner exited {rc} after {wall:.0f} s: {' | '.join(tail)} (full log {out / 'stderr'}"
-                   + (f", ranks' logs {out}/r<k>.stderr" if ranks else "") + ")")
+                   + (f", ranks' logs {out}/r<k>.stderr" if ranks else "") + ")" + word)
     if ranks:
         from .ad import ranks as _ranks_mod
         try:
@@ -2434,8 +2989,11 @@ def write_mesh_fields(path: Path, fields: dict, attrs: dict, coords: dict | None
             writer.write_var(number, data)
 
 
-def write_cf_plane(path: Path, cp, lat, lon, valid, variable: str, units: str, plane, source: str) -> None:
-    """One CF lat-lon plane for the Rust renderer's --cf mode, through woof's Rust NetCDF writer."""
+def write_cf_plane(path: Path, cp, lat, lon, valid, variable: str, units: str, plane, source: str,
+                   credit: str | None = None) -> None:
+    """One CF lat-lon plane for the Rust renderer's --cf mode, through woof's Rust NetCDF writer. The renderer heads
+    the map with ``source``, so the start's credit follows it (``credit``, else the line set for this command)."""
+    from .start_credit import on_source
     import numpy as np
     from woof.io.nc_writer_bridge import ClassicSchema
     schema = ClassicSchema()
@@ -2443,7 +3001,7 @@ def write_cf_plane(path: Path, cp, lat, lon, valid, variable: str, units: str, p
     y = schema.def_dim("lat", lat.shape[0])
     x = schema.def_dim("lon", lat.shape[1])
     schema.put_global_attr("Conventions", "CF-1.8")
-    schema.put_global_attr("source", source)
+    schema.put_global_attr("source", on_source(source, credit))
     payloads = []
 
     def var(name, unit, data, dims, standard=None):
@@ -2573,8 +3131,12 @@ def map_grid(xp, geometry: dict) -> dict:
     south, north = float(lat.min()), float(lat.max())
     west, east = lon0 + float(rel.min()), lon0 + float(rel.max())
     slon = step / max(math.cos(math.radians(0.5 * (south + north))), 0.1)
-    while ((north - south) / step + 3) * ((east - west) / slon + 3) > MAP_LAM_MAX_POINTS:
-        step, slon = step * 1.25, slon * 1.25
+    # 0.7.3: the map is drawn at the mesh's own spacing whatever its size.  Until 0.7.3 the step was silently
+    # widened by 1.25 until the grid held at most MAP_LAM_MAX_POINTS points; no reason for the cap was recorded.
+    points = ((north - south) / step + 3) * ((east - west) / slon + 3)
+    if points > MAP_LAM_MAX_POINTS:
+        print(f"woof hex: the limited-area map is {points:,.0f} points at the mesh's own spacing ({step:.4f} deg); "
+              "drawn at full resolution", flush=True)
     ylat = xp.arange(math.floor((north - south) / step) + 3, dtype=xp.float64) * step + (south - step)
     xlon = xp.arange(math.floor((east - west) / slon) + 3, dtype=xp.float64) * slon + (west - slon)
     gy, gx = xp.meshgrid(ylat, xlon, indexing="ij")
@@ -2585,7 +3147,8 @@ def map_grid(xp, geometry: dict) -> dict:
             "masked_points": int(outside.sum())}
 
 
-def render_cell_map(out: Path, geometry: dict, values, *, variable: str, title: str, units: str, valid: str) -> dict:
+def render_cell_map(out: Path, geometry: dict, values, *, variable: str, title: str, units: str, valid: str,
+                    init: Any = None) -> dict:
     """A cell field drawn as a global map: GPU nearest-cell remap, Rust NetCDF plane, rw_wrfbatch CF renderer."""
     import cupy as cp
     from woof.rustwx import run_cf_renderer
@@ -2613,7 +3176,9 @@ def render_cell_map(out: Path, geometry: dict, values, *, variable: str, title: 
     data = out / f"{variable}.nc"
     when = datetime.strptime(valid, "%Y-%m-%dT%H:%M:%S")
     drawn = cp.clip(plane / scale, -0.999 * top, 0.999 * top) if chosen["cells_above_scale"] else plane / scale
-    write_cf_plane(data, cp, ylats, xlons, when, variable, shown, drawn, "woof hex sensitivity")
+    from .start_credit import for_maps
+    write_cf_plane(data, cp, ylats, xlons, when, variable, shown, drawn, "woof hex sensitivity",
+                   for_maps(init))
     images = out / f"map-{variable}"
     receipt = out / f"{variable}.render.json"
     if grid["bounds"] is not None:   # a limited-area mesh: the view is the mesh
@@ -2661,6 +3226,19 @@ def _init_xtime(path: str | None):
         return datetime.strptime(text.strip("\0 ")[:19], "%Y-%m-%d_%H:%M:%S")
     except (OSError, KeyError, ValueError, IndexError):
         return None
+
+
+def plan_init(fmap: FieldMap) -> str | None:
+    """The init file a plan was recorded from, as its allocation map or the record beside it names it."""
+    named = [fmap.doc.get("init")]
+    for base in (fmap.source.parent, fmap.source.parent.parent):
+        for record in ("from-state.json", "record-receipt.json"):
+            try:
+                doc = json.loads((base / record).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            named.append(doc.get("init") if isinstance(doc, dict) else None)
+    return next((name for name in named if isinstance(name, str) and name), None)
 
 
 def _valid_time(fmap: FieldMap, steps: int, dt: float) -> str:
@@ -2777,7 +3355,7 @@ def gradient_route(args: argparse.Namespace, door: str) -> dict:
         name, how = choice, f"auto: the table's default for mesh {key} is {choice}"
     else:
         name, how = asked, f"asked for (--gradient-mesh {asked})"
-        if door not in carried_doors:
+        if door not in carried_doors and door not in (section.get("doors_on_companion") or {}):
             why = (section.get("doors_refused") or {}).get(door) or "this door has no coarse route"
             raise AdDoorError(f"--gradient-mesh {asked}: the {door} door is not carried between meshes: {why}. "
                               "--gradient-mesh native runs it on the mesh itself. Nothing was downloaded")
@@ -2795,9 +3373,16 @@ def gradient_route(args: argparse.Namespace, door: str) -> dict:
                           f"{', '.join(sorted(entry.get('companions') or {})) or 'none'}; or native). Nothing was "
                           "downloaded")
     try:
-        return _carried_route(args, door, table, key, entry, ckey, comp, native, asked, how)
+        route = _carried_route(args, door, table, key, entry, ckey, comp, native, asked, how)
     except _gm.GradientMeshError as error:
         raise AdDoorError(f"--gradient-mesh {name}: {error}") from error
+    if door not in carried_doors:   # 0.7.4: run on the companion itself, labelled; nothing carried (it was refused)
+        route.update(carried=False, on_companion=True,
+                     why=f"{how}: run on companion mesh {ckey} ({comp['mesh']}) itself, the companion model's own "
+                         f"number; nothing is carried to mesh {key}")
+        print(f"woof hex {door}: --gradient-mesh {name}: runs on companion mesh {ckey} ({comp['mesh']}) and reports "
+              "the companion model's own number, not this mesh's", flush=True)
+    return route
 
 
 def refuse_other_start(native: dict, ckey: str, comp: dict, plan: Any, gplan: Any) -> None:
@@ -2932,6 +3517,9 @@ class Context:
         self.table = load_table()
         # the mode the linear model is of: a mode with no derivative rows is refused before any card or download
         self.physics_mode = refuse_physics_mode(args, door, self.table)
+        refuse_cumulus(args, door)   # a cumulus scheme with no derivative: refused by name before any card
+        refuse_hrrrv5_rules(args, door)   # the session and any other caller of the context, as the commands
+        refuse_record_route(args, door)   # the hrrrv5-rules route without the switch: refused before any card
         # the row cache: rows made on demand earlier (another mesh, another card) answer --row like shipped rows
         self.table["rows"] = {**_rows.cached_rows(), **self.table["rows"]}
         try:
@@ -2950,6 +3538,10 @@ class Context:
                 self.row_name, self.row = _row(self.table, args.row, door)
             # a row from the cache (--mesh or --row) asks the card for at least what its class in the table asks
             self.row = _rows.with_class_floor(self.table, self.row)
+            refuse_full_rows(self.row_name, self.row, door)   # while FULL_ROWS_REFUSED is set: before any card or asset
+            refuse_hrrrv5_rules_row(self.row_name, self.row, args, door)   # a gradient door on an unchecked row
+            self.row = hrrrv5_rules_row(self.row, args, door)   # the switch's double cloud tangent (default: unchanged)
+            self.row = cumulus_row(self.row_name, self.row, args, door)   # --cumulus with a live derivative's kset
             refuse_steps_beyond_example(self.row_name, self.row, door_steps(self.row, door, args), args)
             refuse_no_local_gpu()   # after the table's own (card-free) refusals, before any card, runner or asset
             self.runner = resolve_runner(args.runner)
@@ -2975,6 +3567,8 @@ class Context:
                 split = _ranks.made_split(self.table, self.row)   # a made row whose rank plans the user gives
             if split is not None and getattr(args, "cards", None) and len(have) > 1:
                 self.split = _ranks.choose(split, self.row_name, len(have), door)
+                if self.split and getattr(args, "dot_redraw", False):
+                    raise AdDoorError("--dot-redraw needs single-rank field dots; rank receipts do not gather isolated fields")
                 if self.split.get("experimental"):   # table rank_splits.<row>.experimental: said before it runs
                     print(f"woof hex {door}: EXPERIMENTAL: {self.split['experimental']['line']}", flush=True)
                 self.row = split_row(self.row, self.split)
@@ -2983,6 +3577,26 @@ class Context:
                 # a row that runs on one card or more takes the cards the user named (--cards A,B), up to its cards_max
                 self.cards = have[:max(want, min(len(have), int(self.row.get("cards_max") or want)))]
             self.card = self.cards[0]
+            # another card family's images (table arch_packs): the row's files for this card's family, for a row and
+            # door proven on such a card; any other is refused by name before any download
+            packed = _rows.arch_row(self.table, self.row_name, self.row, compute_capability(self.card), door,
+                                    steps=(door_steps(self.row, door, args)
+                                           if getattr(args, "steps", None) or self.row.get("default_steps") else None),
+                                    own_plan=(getattr(args, "plan", None) is not None
+                                              or getattr(args, "init", None) is not None), card=self.card)
+            refuse_cumulus_card_family(args, door, packed)   # --cumulus with a live derivative: 12.0 only
+            if packed is not self.row:
+                pack = packed["arch_pack"]
+                print(f"woof hex {door}: card {self.card} is {_rows.family_words(pack['arch'])}: this row runs the "
+                      f"release's {pack['arch']} derivative images ({', '.join(pack['pinned_in'])}), proven on "
+                      f"{pack['card'] or 'such a card'} for row {pack['proven_row']}: "
+                      + "; ".join(f"{k} {v}" + (f" (windows of up to {pack['steps_max'][k]} step"
+                                                f"{'' if int(pack['steps_max'][k]) == 1 else 's'})"
+                                                if k in pack["steps_max"] else "")
+                                  for k, v in pack["doors"].items()), flush=True)
+            # the card memory this door's runs of this window length held on this card's family (the row's
+            # card_peak_mib, or the pack's for another family): the row asks for it where it is more than its own figure
+            self.row = _rows.door_card_need(packed, door, self.steps)
             # the named routes this command runs (boundary layer, cloud derivative; routes_on): a route that names its
             # own kernel set or images runs them in the row's place, in every window of the command, on every route
             # door, so adjoint-test checks the linear model sensitivity computes
@@ -2990,6 +3604,8 @@ class Context:
             self.routes_on = routes_on(self.row, args, door, self.split)
             if self.routes_on:
                 self.row, self.route_assets = route_row(self.row, args)
+                # the switch's double cloud tangent of the route's own rule (default: unchanged)
+                self.row, self.route_assets = hrrrv5_rules_route_tangent(self.row, self.route_assets, args, door)
             # THE ORDER OF THE CHECKS: what the command asked for comes first, the machine's state now comes last.
             # First everything the user can only fix by changing the command, the install or the card itself (the
             # card's family and whole size, a row the pinned downloads lack, no plan, --init without the recorder,
@@ -3104,10 +3720,13 @@ class Context:
                                        out=", ".join(p for p in INNER_MODEL_PIECES if p not in keep) or "none")
                 self.route_env = {**self.route_env, **words}
                 print(f"woof hex {door}: {line}", flush=True)
+            hrrrv5_rules_word(self, args, door)   # --hrrrv5-rules experimental: the opt-in rules (default: none)
+            refuse_cumulus_route(self, door)   # --cumulus with a live derivative on a route whose kset lacks its rows
             self.out = Path(args.out).resolve()
             self.out.mkdir(parents=True, exist_ok=True)
             self.plan, self.plan_how = resolve_plan(args, self.root, self.row_name, self.row)
             self.row = plan_scheme_holds(self.table, self.row, self.plan)   # a scheme the plan runs held by name
+            refuse_plan_needs_hrrrv5_rules(self.plan, args)
             self.plan_physics_mode = refuse_plan_physics_mode(self.plan, self.physics_mode, self.table)
             from . import ad_radiation_seed as _radseed   # the plan's cloud-sample seed rule; the other is refused
             self.radiation_seed = _radseed.refuse_plan_seed(self.plan, getattr(args, "radiation_seed", None), door)
@@ -3118,7 +3737,11 @@ class Context:
                 print(f"woof hex {door}: {hold['what']}", flush=True)
             bind_plan_libraries(self.plan)
             recorded = _plan_facts(self.plan).arch()
-            if self.arch and recorded and recorded != self.arch:
+            from .ad import rows as _rows_arch
+            if self.arch and recorded and recorded != self.arch and _rows_arch.cubin_loads(recorded, self.arch):
+                print(f"woof hex {door}: plan {self.plan} was recorded on an {recorded} card; card {self.card} is "
+                      f"{self.arch}, which loads its images", flush=True)
+            elif self.arch and recorded and recorded != self.arch:
                 raise AdDoorError(f"plan {self.plan} was recorded on an {recorded} card (its forward kernel images are "
                                   f"that card's code) and card {self.card} is {self.arch}: record the plan on this card "
                                   "with --init INIT (or run on an " + recorded + " card)")
@@ -3137,10 +3760,15 @@ class Context:
             # the mesh part: a kernel set pinned to this mesh's derived topology tables
             self.kset_assets = _rows.ensure_kset(self.table, self.row_name, self.row, self.plan, self.root)
             self.assets.update(self.kset_assets)
+            tempo_image_for_plan(self, args)   # a plan that runs the PBL radii path: the F08 image, or what to pass
             self.rank_prefix, self.rank_maps, self.rank_plan_check = None, None, None
             if self.split:   # the rank plans and their maps back to the global mesh, before any card work
                 given = getattr(args, "rank_plans", None)
                 self.rank_prefix = Path(os.path.abspath(given if given is not None else self.root / self.split["pkg"]))
+                if given is not None:   # a fresh split recording (record --ranks N) has rank plans and no maps yet
+                    self.rank_maps_made = ensure_rank_maps(self.plan, self.rank_prefix, self.split["ranks"],
+                                                           getattr(args, "grid", None) or self.assets.get("grid"),
+                                                           self.steps, door)
                 _ranks.refuse_rank_plans_missing(self.rank_prefix, self.split["ranks"], self.split["gather"])
                 self.rank_maps = [_ranks.load_gather(d, self.split["gather"])
                                   for d in _ranks.rank_dirs(self.rank_prefix, self.split["ranks"])]
@@ -3232,6 +3860,10 @@ class Context:
         host = self.need_host_mib()
         words = [f"woof hex {self.door}: row {self.row_name} needs {self.need_mib():,} MiB of card memory "
                  f"(card {self.card}: {'unknown' if free is None else format(free, ',')} MiB free)"]
+        held = self.row.get("card_held_mib")   # the run of this door the figure was read from (door_card_need)
+        if held and not getattr(self.args, "need_mib", None) and not getattr(self, "split", None):
+            words.append(f"a run of {held['door']} over {int(held['steps'])} step"
+                         f"{'' if int(held['steps']) == 1 else 's'} on this card's family held {int(held['mib']):,} MiB")
         avail = getattr(self, "host_available", None)
         here = "unknown" if avail is None else format(avail, ",")
         store = getattr(self, "store_need", None)
@@ -3409,7 +4041,7 @@ class Context:
         # stopped at step 1 ("state hash mismatch ... first 102"); its recipe carries it.
         split = getattr(self, "split", None)
         if split:   # N rank processes, one a card: each replays its own rank plan; the door gathers their answers
-            argv = _ranks.ranks_argv(argv, split["ranks"], self.cards, self.rank_prefix)
+            argv = _ranks.ranks_argv(argv, split["ranks"], [physical_card(c) for c in self.cards], self.rank_prefix)
             env = {**env, **split["exchange_env"]}
             payloads = _ranks.rank_dirs(self.rank_prefix, 1)[0] / "recording" / "payloads"
             if "AD_BINDER_REFERENCE_PAYLOADS" not in env and payloads.is_dir():   # each rank its own ({rank})
@@ -3437,13 +4069,27 @@ class Context:
                       "same numbers, more disk, and more time writing and reading the files", flush=True)
             if self.row.get("card_words"):   # the class's words that follow the card it was admitted on, and the host
                 from .ad import rows as _rows
+                # ranks that share a card share its free memory, and every rank of a split shares this host:
+                # THE BREAKAGE THIS PREVENTS: --cards 0,0 (two ranks on one card) handed each rank the whole card's
+                # budget (free less 3,072 MiB), so the second rank's arena ran the card out of memory
+                free_now, host_mib = admission.get("free_mib"), host_available_mib()
+                if split:
+                    share = max(self.cards.count(c) for c in self.cards)
+                    free_now = None if free_now is None else int(free_now) // share
+                    host_mib = None if host_mib is None else int(host_mib) // len(self.cards)
                 try:
-                    run_argv, filled = _rows.fill_card_words(argv, self.row["card_words"], admission.get("free_mib"),
-                                                             host_available_mib(), card=self.card,
+                    run_argv, filled = _rows.fill_card_words(argv, self.row["card_words"], free_now,
+                                                             host_mib, card=self.card,
                                                              label=self.class_label())
                 except _rows.AdRowError as error:
                     raise AdDoorError(str(error)) from error
                 admission["card_words"] = filled
+            elif split and max(self.cards.count(c) for c in self.cards) > 1:
+                share = max(self.cards.count(c) for c in self.cards)
+                run_argv, run_env, shared = share_fixed_budgets(run_argv, run_env, share)
+                admission["shared_card_budgets"] = shared
+                print(f"woof hex {self.door}: {share} ranks share a card, so each takes 1/{share} of the row's fixed "
+                      f"card budgets ({', '.join(f'{k} {a:g} -> {b:g}' for k, (a, b) in shared.items())})", flush=True)
             # physics columns on the other cards (--cards); not under ranks: each rank sees its one card only
             # (CUDA_VISIBLE_DEVICES), so shard ordinals 0..N-1 would name cards the rank cannot see
             if len(self.cards) > 1 and self.row.get("shard_env") and not split:
@@ -3541,15 +4187,21 @@ class Context:
                 "ownerreduce": self.split.get("ownerreduce"),
                 "measured": s.get("measured"), "what": s.get("what"), "experimental": s.get("experimental")}
 
-    def rank_json(self, path: Path, owner_only: bool) -> str:
+    def rank_json(self, path: Path, owner_only: bool, step: int | None = None) -> str:
         """The runner's word for a door JSON of terms ([alloc, word, weight]): the file itself on one card; on a split
         window, one cut per rank (path-r<k>.json) and the word path-r{rank}.json the rank launcher fills in."""
         if not getattr(self, "split", None):
             return str(path)
         doc = json.loads(Path(path).read_text(encoding="utf-8"))
         for k, gmap in enumerate(self.rank_maps):
+            steps_avail = {str(s) for s in (gmap.get("steps") or [])}
+            eff_step = step
+            if eff_step is None and steps_avail:
+                cand = str(self.steps) if owner_only else "0"
+                if cand in steps_avail:
+                    eff_step = cand
             try:
-                terms = _ranks.cut_terms(doc["terms"], gmap, owner_only)
+                terms = _ranks.cut_terms(doc["terms"], gmap, owner_only, step=eff_step)
             except _ranks.RankSplitError as error:
                 raise AdDoorError(f"{path}: rank {k}: {error}") from error
             _write_json(path.with_name(f"{path.stem}-r{k}.json"), {**doc, "terms": terms, "rank": k})
@@ -3656,7 +4308,8 @@ class Context:
     def receipt(self, result: dict, passed: bool | None = None, strict: dict | None = None) -> dict:
         """The door's receipt. ``strict`` is the strict whole-state check of this operator (``strict_check``): with
         it, "valid" also needs that check to pass, its left-out memory printed and proved; a check not run
-        (--no-self-dot) leaves "valid" null (not checked), never true."""
+        (--no-self-dot) leaves "valid" null (not checked), never true, and a failed verdict kept for the operator
+        (kept_fail_check) makes it false."""
         from . import __version__
         doc = {"schema": RECEIPT_SCHEMA, "door": self.door, "version": __version__, "row": self.row_name,
                "row_what": Context.row_what(self), "mesh": self.row["mesh"], "suite": self.row["suite"],
@@ -3747,7 +4400,51 @@ def _perturbation(ctx: Context, state: PlanState) -> dict:
     return {"path": path, "doc": direction}
 
 
+def refuse_backend(args: argparse.Namespace, door: str) -> None:
+    """--ad-backend other than plan: refused in one line before any card or download until it can run."""
+    from .ad import backends as _backends
+    line = _backends.refusal(getattr(args, "ad_backend", _backends.DEFAULT_BACKEND), door, load_table())
+    if line:
+        raise AdDoorError(f"{door}: {line}")
+
+
+def gfs_v17_window(args: argparse.Namespace, door: str) -> int | None:
+    """--suite gfs_v17: the door runs the coupled gfs_v17 step's window (woof.hex.ad.gfs_v17_door), not the plan
+    route; None for every other suite. THE BREAKAGE THIS PREVENTS: every derivative door refused gfs_v17 while the
+    engine's twins covered every piece of its step, and a row with backend gfs_v17_coupled was made that no door ran."""
+    from .ad import gfs_v17_door as _gfs
+    if not _gfs.wants(args):
+        if getattr(args, "proof", False):   # read by nothing on another route: refused, not ignored
+            raise AdDoorError(f"{door}: --proof is a word of the gfs_v17 window's check (--suite gfs_v17); this "
+                              "route's checks and bars are its own. Nothing ran")
+        if getattr(args, "dot_fields", False):
+            raise AdDoorError(f"{door}: --dot-fields is a word of the gfs_v17 window's adjoint-test (--suite "
+                              "gfs_v17); this route's whole-state dot is its own. Nothing ran")
+        if getattr(args, "check_precision", "f32") != "f32":
+            raise AdDoorError(f"{door}: --check-precision is a word of the gfs_v17 window's check (--suite gfs_v17); "
+                              "this route's checks and bars are its own. Nothing ran")
+        if door == "sensitivity" and getattr(args, "check", "full") != "full":   # param-grad's --check is a flag
+            raise AdDoorError(f"{door}: --check one is a word of the gfs_v17 window's sensitivity (--suite gfs_v17); this "
+                              "route's checks are its own. Nothing ran")
+        if getattr(args, "check_all", False):
+            raise AdDoorError(f"{door}: --check-all is a word of the gfs_v17 window's sensitivity and param-grad "
+                              "(--suite gfs_v17); this route's checks are its own. Nothing ran")
+        if getattr(args, "ad_preset", None):
+            raise AdDoorError(f"{door}: --ad-preset is a word of the gfs_v17 window (--suite gfs_v17); this route "
+                              "builds no gfs_v17 twins. Nothing ran")
+        return None
+    try:
+        return _gfs.run(door, args)
+    except _gfs.GfsV17DoorError as error:
+        raise AdDoorError(str(error)) from None
+
+
 def run_tangent(args: argparse.Namespace) -> int:
+    refuse_hrrrv5_rules(args, "tangent")   # not offered for whole windows in this release: before any card
+    refuse_backend(args, "tangent")
+    gfs = gfs_v17_window(args, "tangent")   # --suite gfs_v17 on the default back end: the coupled step's window
+    if gfs is not None:
+        return gfs
     plant_request(args, load_table(), "tangent")   # a planting word in the environment: refused before any download
     route = gradient_route(args, "tangent")   # a coarse mesh is refused by name here
     refuse_speed_words(args, load_table())    # a route the row does not offer: refused before any download
@@ -3909,11 +4606,78 @@ def terms_words(terms: dict | None) -> str:
             f"{terms['roundings_of_terms']:+.2f} roundings of those terms")
 
 
+def isolated_field_dots(doc: dict, bar: dict) -> dict:
+    """Check each named end field on its own reverse, at the ordinary dot bar."""
+    info = doc.get("self_dot") or {}
+    fields = info.get("fields") or []
+    names = {f[0]: f[1] for f in fields}
+    rows = {}
+    reasons = []
+    if (info.get("units") != "fields" or not names or info.get("only") is not None
+            or len(names) != len(fields) or len(set(names.values())) != len(fields)):
+        reasons.append("the complete end-field map was unavailable")
+    for part in doc.get("self_split") or []:
+        ids = part.get("allocations") or []
+        if len(ids) != 1 or ids[0] not in names or names[ids[0]] in rows:
+            reasons.append("a reverse did not isolate one unique named field")
+            continue
+        name = names[ids[0]]
+        lhs = part.get("y_Mx")
+        row = _dot_bar.judge_one(lhs, part.get("x_MTy"), bar)
+        row["pass"] = row["pass"] and lhs > 0 and part.get("nonfinite") == 0
+        rows[name] = row
+    missing = sorted(set(names.values()) - rows.keys())
+    if (doc.get("door_validity") or {}).get("valid") is False:
+        reasons.append("field window replay failed")
+    if missing:
+        reasons.append("no isolated dot for " + ", ".join(missing))
+    return {"seed": (doc.get("seeds") or [None])[0], "fields": rows, "reasons": reasons,
+            "pass": bool(rows) and not reasons and all(row["pass"] for row in rows.values())}
+
+
+def redraw_windows(ctx, whole, line_extra, args_key, env, own):
+    """Measure each direction at three fixed sizes. Keep mixed dots and field checks distinct."""
+    args = whole.get("args") or {}
+    scale = float(args.get("x-scale", 0))
+    seeds = [d["seed"] for d in whole["dots"]]
+    if not math.isfinite(scale) or scale <= 0 or str(args.get("stable-dir")) != "1":
+        raise AdDoorError("--dot-redraw needs a positive direction size and stable seeded directions")
+    fields = (whole.get("self_dot") or {}).get("fields") or []
+    split_env = {"AD_DOT_SELF_SPLIT": str(len(fields)), "AD_DOT_SELF_SPLIT_PART": ""}
+    # If the mixed dot splits scalar species, it must use those same units at every size.
+    # In that case the per-field reverse needs a separate, single-seed window.
+    planes = bool((whole.get("self_dot") or {}).get("planes"))
+    docs = []
+    windows = []
+    isolated = {}
+    for factor, sub in ((_dot_bar.REDRAW_FACTOR, "selfdot-redraw"), (0.7, "selfdot-redraw-0.7")):
+        split_here = factor == 0.7 and fields and not planes
+        replace = {**own.get("replace_args", {}), "--x-scale": repr(factor * scale)}
+        doc = ctx.window(list(line_extra), sub=sub, door_args_key=args_key, spec_door="adjoint-test",
+                         extra_env={**env, **(split_env if split_here else {})}, **{**own, "replace_args": replace})
+        if ([d.get("seed") for d in doc.get("dots") or []] != seeds or doc.get("steps") != whole.get("steps")
+                or str((doc.get("args") or {}).get("stable-dir")) != "1"
+                or float((doc.get("args") or {}).get("x-scale", 0)) != factor * scale
+                or doc.get("check_form") != whole.get("check_form")):
+            raise AdDoorError("--dot-redraw: resized window did not reproduce the requested seeds, size and dot form")
+        docs.append(doc)
+        windows.append(sub)
+        if split_here:
+            isolated = doc
+    if planes and fields:
+        replace = {**own.get("replace_args", {}), "--seeds": str(seeds[0])}
+        isolated = ctx.window(list(line_extra), sub="selfdot-fields", door_args_key=args_key, spec_door="adjoint-test",
+                              extra_env={**env, **split_env, "AD_DOT_PLANES": ""}, **{**own, "replace_args": replace})
+        windows.append("selfdot-fields")
+    return docs[0], docs[1], isolated, windows
+
+
 def self_dot_check(doc: dict | None, bar: dict, left_out: dict | None = None,
-                   proof: dict | None = None) -> dict:
+                   proof: dict | None = None, redraw: dict | None = None,
+                   third: dict | None = None, field_doc: dict | None = None) -> dict:
     """The whole-state dot test that cannot cancel: the reverse is seeded with the tangent result itself, each unit
-    scaled to unit weight, so <y, M x> is the number of units that carry tangent and <M^T y, x> must equal it. One
-    wrong transpose in any field shows; the objective-direction dot can hide it. The units are the model's prognostic
+    scaled to unit weight, so <y, M x> is the number of units that carry tangent and <M^T y, x> must equal it. The combined vote can dilute a
+    fault confined to one field. The units are the model's prognostic
     fields at the window end when the plan's field map (alloc-map.json) holds that boundary, and memory allocations
     otherwise; the runner says which (``units``) and why (``units_why``), and the door prints it.
 
@@ -3930,6 +4694,48 @@ def self_dot_check(doc: dict | None, bar: dict, left_out: dict | None = None,
     many = (_dot_bar.judge_many([_dot_bar.roundings(d.get("y_Mx"), d.get("x_MTy")) for d in dots], bar)
             if info and len(dots) > 1 else None)
     under = value is not None and (many["pass"] if many else one["pass"])
+    raw_under = under
+    if redraw is not None:
+        # --dot-redraw (opt-in, experimental) is a DIAGNOSTIC beside the bar, never an override of it: the verdict
+        # stays the fixed bar above (raw_under) and adds conditions, never removes one: every named end field's own
+        # reverse at the same bar on the first seed, and a judged redraw reading outside the measured rounding fails
+        # it (a kept value); a redraw inside it clears nothing (as the gfs_v17 door's redraw reads beside its rule).
+        # THE BREAKAGE THIS PREVENTS: with the measured scatter as the verdict's unit, 8 directions whose readings
+        # were 3 per cent wrong at one size and 3 per cent wrong the other way at the other read a spread so large
+        # that every mean fitted inside it, and a transpose wrong by 3 per cent in every direction printed PASS.
+        under = False
+        if many is not None:
+            seeds = [d.get("seed") for d in dots]
+
+            def resized(window):
+                other = (window or {}).get("dots") or []
+                if (not window or not window.get("self_dot") or [d.get("seed") for d in other] != seeds
+                        or None in seeds or len(set(seeds)) != len(seeds)
+                        or (window.get("door_validity") or {}).get("valid") is False
+                        or any(d.get("pass") is False or any(r.get("nonfinite") != 0 for r in d.get("reverse", []))
+                               for d in other)):
+                    return []
+                return [_dot_bar.roundings(d.get("y_Mx"), d.get("x_MTy")) for d in other]
+
+            first_size, second_size, third_size = (resized(window) for window in (doc, redraw, third))
+            rd = _dot_bar.judge_redraw(first_size, second_size, bar, third_size)
+            rd["raw_pass"] = raw_under
+            rd["fields"] = isolated_field_dots(field_doc or {}, bar)
+            if (((field_doc or {}).get("self_dot") or {}).get("fields") != info.get("fields")
+                    or (field_doc or {}).get("steps") != doc.get("steps") or rd["fields"]["seed"] != seeds[0]):
+                rd["fields"]["reasons"].append("the isolated reverses did not match the window length, field map and first seed")
+                rd["fields"]["pass"] = False
+            rd["conditioning"] = [[dot_terms(d) for d in (window or {}).get("dots") or []]
+                                  for window in (doc, redraw, third)]
+            rd["diagnostic"] = True
+            many["redraw"] = rd
+            # A missing or invalid window leaves no measured spread. In strict mode
+            # the spread is unused and the fixed bar applies to each size directly.
+            sizes_ok = rd["pass"]
+            if bar["setting"] == "strict":
+                sizes_ok = len(seeds) >= 8 and all(_dot_bar.judge_many(sample, bar)["pass"]
+                                                   for sample in (first_size, second_size, third_size))
+            under = raw_under and rd["fields"]["pass"] and sizes_ok
     proved = left_out is None or bool((proof or {}).get("ok"))
     units = info.get("units")
     return {"value": value, "bar": bar["rel"], "pass": under and proved, "terms": dot_terms(dots[0]) if info else None,
@@ -4039,6 +4845,8 @@ def bind_strict(ctx: "Context", path: Path) -> dict:
                           f"{bound['planted_error'].get('kernel')}:{bound['planted_error'].get('scale')}); it checks "
                           "nothing but the check itself")
     sd = ((bound.get("result") or {}).get("checks") or {}).get("self_dot") or {}
+    if (sd.get("directions") or {}).get("redraw") is not None:
+        raise AdDoorError("--strict-from needs a fixed-bar strict check; this receipt used --dot-redraw")
     # the checks of the operator (dot, FD, Taylor, zero and the whole-state dot): a receipt that names them apart
     # from its verdict over several test directions is bound on them (the strict check is the operator's, and a
     # direction the forecast cannot resolve says nothing about it)
@@ -4171,6 +4979,37 @@ def _plan_files_sum(plan: Path) -> dict:
     return {"files": files, "sha256": digest.hexdigest()}
 
 
+
+def _self_dot_dead_for_ctx(ctx: "Context") -> tuple[dict | None, str | None]:
+    """Return ``(dead_spec, skip_reason)`` for ``ctx``.
+
+    THE BREAKAGE THIS PREVENTS (self-dot verification on --init plans): a row class's ``self_dot_dead`` list uses the
+    allocation numbering of the class's own pre-recorded plans.  Applying that list to a plan recorded with
+    ``--init`` crashes the NaN-poison proof window with ``AD_DOT_DEAD: range ... is outside allocation ...`` even
+    when the dot itself passes (+0.01 roundings).  Plans recorded from ``--init`` (or whose catalog cannot hold the
+    dead list's allocation ranges) run the strict dot with nothing left out and record why in the receipt.
+
+    The same holds for a plan of one's own named with ``--plan`` (a recording used a second time): the list is for
+    the plans the asset root ships, so it is applied to the row's example plan and to a plan folder under the asset
+    root, and to no other. THE BREAKAGE THIS PREVENTS: a 120 km plan recorded with ``--init`` and then named with
+    ``--plan`` stopped the proof window the same way and printed FAIL, valid False, on a dot of +0.00 roundings.
+    """
+    dead = ctx.row.get("self_dot_dead")
+    if not dead:
+        return None, None
+    if getattr(getattr(ctx, "args", None), "init", None) is not None:
+        return None, "plan recorded with --init (allocation numbering differs from class dead list): ran strict dot with nothing left out"
+    plan, root = getattr(ctx, "plan", None), getattr(ctx, "root", None)
+    shipped = str(getattr(ctx, "plan_how", "") or "").startswith("the row's example plan")
+    if not shipped and plan is not None and root is not None:
+        try:
+            Path(os.path.realpath(plan)).relative_to(Path(os.path.realpath(root)))
+        except ValueError:
+            return None, ("plan given with --plan from outside the asset root (the row's left-out list is in the "
+                          "memory numbering of the plans the asset root ships): ran strict dot with nothing left out")
+    return dead, None
+
+
 def check_key(ctx: "Context") -> dict | None:
     """The key a strict-check verdict is kept under: what the two windows depend on and nothing else (not the
     objective, the metric, the region, the output folder or the card's index). None when the context cannot name its
@@ -4181,7 +5020,8 @@ def check_key(ctx: "Context") -> dict | None:
     table, door = ctx.table, getattr(ctx, "door", None)
     spec = table["doors"]["adjoint-test"]
     seed = getattr(getattr(ctx, "args", None), "seed", None)
-    dead = (ctx.row.get("self_dot_dead") or {}).get("list")
+    _dead_spec, _ = _self_dot_dead_for_ctx(ctx)
+    dead = (_dead_spec or {}).get("list")
     split = getattr(ctx, "split", None)
     env = sorted((k, v) for k, v in os.environ.items() if k.startswith(_KEY_ENV_PREFIXES) and k not in _KEY_ENV_SKIP)
     # the route's words every window took (route_window_words), named in the key only where they exist, so a verdict
@@ -4338,7 +5178,7 @@ def strict_check(ctx: "Context", no_self_dot: bool = False, strict_from: Path | 
     row's readings in other directions beside it: a whole-state PASS is never printed as if it covered a storm
     objective's direction."""
     check = strict_check_inner(ctx, no_self_dot, strict_from)
-    if not check or check.get("how") == "not run":
+    if not check or check.get("how") in ("not run", "kept fail"):
         return check
     spec = ctx.table["doors"]["adjoint-test"].get("self_dot") or {}
     steps = int(getattr(ctx, "steps", 0) or 0)
@@ -4346,6 +5186,42 @@ def strict_check(ctx: "Context", no_self_dot: bool = False, strict_from: Path | 
     return {**check, "direction": f"{spec.get('direction') or 'the whole-state direction'}; over {steps} steps "
                                   f"({minutes:g} minutes of forecast)",
             "other_directions": ctx.row.get("check_other_directions")}
+
+
+def kept_fail_check(ctx: "Context", spec: dict) -> dict | None:
+    """Under --no-self-dot no window runs, but a verdict kept under this operator's key is still read: a kept verdict
+    that is not taken (it failed, its windows were not valid, its left-out memory has no passing proof or its dot is
+    over the bar) is this receipt's check, failed, so the receipt reads valid false and passed false. None when
+    nothing is kept under the key (or the context cannot name its operator): the check is then not run, valid null.
+    THE BREAKAGE THIS PREVENTS: a --no-self-dot sensitivity receipt read passed true (valid null) while a failed
+    whole-state verdict was kept for the same plan, runner and kernel set."""
+    if not (spec.get("once_per_plan") or {}):
+        return None
+    key = check_key(ctx)
+    if key is None:
+        return None
+    path = check_verdict_path(key)
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("schema") != CHECK_SCHEMA or doc.get("key") != key:
+        return None
+    stored, why = stored_check(ctx, key)
+    if stored is not None:
+        return None   # a kept pass: --no-self-dot still claims no check (valid null), as its help says
+    check = doc.get("check") or {}
+    door = getattr(ctx, "door", None)
+    print(f"woof hex {door}: answer check: --no-self-dot: not run, but {why} (verdict {path}): this receipt "
+          "is not valid", file=sys.stderr, flush=True)
+    return {"how": "kept fail", "pass": False, "value": check.get("value"), "bar": check.get("bar"),
+            "allocations": check.get("allocations"), "seed": check.get("seed"), "windows": [],
+            "kept_fail": {"verdict": str(path), "verdict_sha256": _sha256_file(path),
+                          "checked_utc": doc.get("checked_utc"), "by_door": doc.get("door"),
+                          "receipt": doc.get("receipt"), "why": why},
+            "what": f"--no-self-dot: the whole-state dot was not run here; the verdict kept for this operator "
+                    f"(plan and its files, runner, kernel set, card family, steps, row words, test direction, door "
+                    f"program) on {doc.get('checked_utc')} failed: this receipt is not valid"}
 
 
 def strict_check_inner(ctx: "Context", no_self_dot: bool = False, strict_from: Path | None = None) -> dict | None:
@@ -4366,8 +5242,9 @@ def strict_check_inner(ctx: "Context", no_self_dot: bool = False, strict_from: P
     if not spec:
         return None
     if no_self_dot:
-        return {"how": "not run", "pass": False,
-                "what": "--no-self-dot: the whole-state dot was not run; this receipt's validity is not checked"}
+        return kept_fail_check(ctx, spec) or {
+            "how": "not run", "pass": False,
+            "what": "--no-self-dot: the whole-state dot was not run; this receipt's validity is not checked"}
     seed = getattr(getattr(ctx, "args", None), "seed", None)
     if strict_from is not None:
         if seed is not None:
@@ -4401,8 +5278,10 @@ def strict_check_inner(ctx: "Context", no_self_dot: bool = False, strict_from: P
         elif forced:
             print(f"woof hex {door}: answer check: --self-dot: running it on this plan (a stored verdict is not used)",
                   flush=True)
-        if door in (once.get("store_from") or []) and not getattr(ctx, "plant", None):
-            # a planted run's verdict is never kept: no later command may stand on a derivative broken on purpose
+        if (door in (once.get("store_from") or []) and not getattr(ctx, "plant", None)
+                and not getattr(getattr(ctx, "args", None), "dot_redraw", False)):
+            # a planted run's verdict is never kept: no later command may stand on a derivative broken on purpose;
+            # nor a verdict of the experimental redraw rule (--dot-redraw), which a later command did not ask for
             ctx.check_key = key   # the receipt stores this check's verdict under it (Context.receipt)
     args_key = "self_dot_args"
     ndir = int(getattr(getattr(ctx, "args", None), "dot_directions", None) or 1)
@@ -4412,7 +5291,7 @@ def strict_check_inner(ctx: "Context", no_self_dot: bool = False, strict_from: P
         args_key = "self_dot_args_seed"
     bar = dot_bar_in_force(ctx.table, getattr(ctx, "args", None))
     env = {**dict(spec["window_env"]), **_dot_bar.runner_env(bar)}
-    dead = ctx.row.get("self_dot_dead")
+    dead, dead_skipped = _self_dot_dead_for_ctx(ctx)
     left_out = proof = None
     if dead:   # the row's left-out scratch memory (fold 1's opt-in), on by default and proved on this plan
         left_out = dead_ranges(ctx.root / dead["list"])
@@ -4449,6 +5328,10 @@ def strict_check_inner(ctx: "Context", no_self_dot: bool = False, strict_from: P
         env["AD_DOT_PLANES"] = "scalars"   # one unit per scalar species (self_dot_species_planes)
     whole = ctx.window(list(line_extra), sub="selfdot", door_args_key=args_key, extra_env=env,
                        spec_door="adjoint-test", **own)
+    redraw = third = field_doc = None
+    redraw_names = []
+    if getattr(getattr(ctx, "args", None), "dot_redraw", False):
+        redraw, third, field_doc, redraw_names = redraw_windows(ctx, whole, line_extra, args_key, env, own)
     if beside and os.environ.get("WOOF_HEX_SELF_DOT_ONE_UNIT", "1").strip() != "0":
         try:
             cs = self_dot_check(ctx.window(list(line_extra), sub="selfdot-species", door_args_key=args_key,
@@ -4481,10 +5364,11 @@ def strict_check_inner(ctx: "Context", no_self_dot: bool = False, strict_from: P
             proof = {"ok": False, "reasons": [f"the proof window did not finish: {error}"]}
         if poison is not None:
             proof = dead_proof_check(whole, poison, ctx.out / "selfdot-proof", left_out)
-    return {**self_dot_check(whole, bar, left_out, proof), "how": "own",
+    return {**self_dot_check(whole, bar, left_out, proof, redraw, third, field_doc), "how": "own",
             "species_units": planes, "one_unit": one_unit, "species_beside": beside,
             "seed": (1 if seed is None else seed) if ndir == 1 else f"{seed or 1}..{(seed or 1) + ndir - 1}",
-            "windows": ["selfdot"] + (["selfdot-proof"] if dead else []) + (["selfdot-one-unit"] if one_unit else [])
+            "windows": ["selfdot"] + redraw_names
+                       + (["selfdot-proof"] if dead else []) + (["selfdot-one-unit"] if one_unit else [])
                        + (["selfdot-species"] if beside and "value" in beside else []),
             "words": ({"route": "the gradient line's words the check can take", "extra": line_extra,
                        "not_taken": cw["not_taken"]} if cw else {"route": "the row's own words"}),
@@ -4497,6 +5381,11 @@ def print_strict(check: dict | None) -> None:
         return
     if check.get("how") == "not run":
         print("  whole-state dot  not run (--no-self-dot): this receipt's validity is not checked")
+        return
+    if check.get("how") == "kept fail":
+        k = check["kept_fail"]
+        print(f"  whole-state dot  not run (--no-self-dot); the verdict kept for this operator on {k['checked_utc']} "
+              f"by {k['by_door']} FAILED ({k['verdict']}): this receipt is not valid")
         return
     fmt = lambda v: "n/a" if v is None else f"{v:.3e}"
     if check.get("how") == "bound":
@@ -4519,10 +5408,14 @@ def print_strict(check: dict | None) -> None:
     if r is None:
         r = _dot_bar.roundings_of_rel(check.get("value"))
     k = check.get("bar_roundings") or check["bar"] / _dot_bar.EPS32
+    rd = (check.get("directions") or {}).get("redraw")
+    # with --dot-redraw this line carries the bar's own verdict; the field reverses are judged below it
+    verdict = ("PASS" if rd["raw_pass"] else "FAIL") if rd and "raw_pass" in rd else (
+        "PASS" if check.get("pass") else "FAIL")
     print(f"  whole-state dot  {fmt(check.get('value'))} relative = "
           f"{'n/a' if r is None else format(r, '+.2f' if check.get('roundings') is not None else '.2f')} roundings   "
           f"bar {k:g} roundings ({check['bar']:.2e})   "
-          f"{'PASS' if check.get('pass') else 'FAIL'}   ({check.get('allocations')} {scored}; {how}{seed})")
+          f"{verdict}   ({check.get('allocations')} {scored}; {how}{seed})")
     if check.get("terms"):
         print(f"    conditioning: the bar's rounding is of the dot{terms_words(check['terms'])} (printed, not judged: "
               "where the terms are several times the dot, a miss of a few roundings of the dot can be the float32 "
@@ -4545,6 +5438,33 @@ def print_strict(check: dict | None) -> None:
                                           for s, v in zip(dirs.get("seeds") or [], dirs["readings"]))
               + f" roundings; each within {k:g}: {'yes' if dirs['within_each'] else 'NO'}")
         print(f"    drift: {dirs['positive']} of {dirs['n']} positive; {dirs['no_drift_why']}")
+        rd = dirs.get("redraw")
+        if rd and "fields" not in rd:
+            print(f"    historical two-size redraw: {rd.get('words') or rd.get('why')}")
+        elif rd:
+            if rd["judged"]:
+                for i, (seed, e) in enumerate(zip(dirs["seeds"], rd["per_direction"])):
+                    rs = ", ".join(f"{v:+.2f}" for v in e["readings"])
+                    terms = rd["conditioning"][0][i]
+                    kappa = f", absolute terms/dot {terms['ratio']:.2f}" if terms else ""
+                    sizes = ", ".join(("1", "3", "0.7")[:len(e["readings"])])
+                    print(f"    seed {seed}, sizes {sizes}: {rs} roundings, mean {e['mean']:+.2f}, "
+                          f"spread {e['sigma']:.2f}, SE {e['se']:.2f}{kappa}")
+                status = "consistent with measured rounding" if rd["pass"] else "outside measured rounding"
+                print(f"    redraw (--dot-redraw, diagnostic, not part of the verdict): {rd['words']}: {status}")
+            else:
+                print(f"    redraw (--dot-redraw, diagnostic) not judged: {rd['why']}")
+            guard = rd["fields"]
+            for name, row in guard["fields"].items():
+                r = row["roundings"]
+                print(f"    field {name}, seed {guard['seed']}: "
+                      f"{format(r, '+.2f') if r is not None else 'missing'} roundings, "
+                      f"{'PASS' if row['pass'] else 'FAIL'}")
+            for reason in guard["reasons"]:
+                print(f"    field check incomplete: {reason}")
+            print(f"    verdict: the bar of {k:g} roundings above and every end field's own reverse at that bar: "
+                  f"{'PASS' if check['pass'] else 'FAIL'} (a redraw outside measured rounding fails it; inside, "
+                  "it clears nothing)")
     words = check.get("bar_words")
     if words:
         print(f"    the bar: {words}")
@@ -5001,7 +5921,7 @@ def roughness_view(doc: dict, probe: float | None) -> tuple[dict, dict | None]:
     rain by -7.6e-08 and +3.0e-08 kg/kg, 13,000 times the gradient's prediction for it, and 1e-04 by -5.5e-08: the
     rain field reacts to a one-rounding change of the start, and that floor equals the linear signal near a step of
     0.01. Centred, the steps 0.1 to 0.003 read 0.99 to 1.04 of the gradient; no step size can read it to 1 per cent
-    (one RTX 5090, 0.6.0's wheel, 16 Nov 2026). The floor is a lower bound (a larger step flips more switches:
+    (one 32 GB card of compute capability 12.0, 0.6.0's wheel, 16 Nov 2026). The floor is a lower bound (a larger step flips more switches:
     over 5 steps the 12 km updraft bump moved 8 per cent at step 0.1 where it read 0.3 per cent), so the steady
     rule of direction_reading still applies to the rows it lets count."""
     if not probe:
@@ -5373,7 +6293,43 @@ def planted_verdict(plant: dict, checks: dict, reading: dict) -> tuple[str, int,
             "code, on this window, hides under single-precision rounding. Exit status 5"), PLANTED_MISSED_EXIT, False
 
 
+def compiled_route(args: argparse.Namespace, door: str) -> bool:
+    """--reverse compiled (EXPERIMENTAL, opt-in): True when the door runs the compiled reverse of the dynamical core
+    step (woof.hex.ad.compiled). Everything that route does not cover is refused by name here, before any card or
+    download; the default --reverse window returns False and the door runs as it did."""
+    from .ad.compiled import door as _compiled
+    backend = getattr(args, "ad_backend", "plan")
+    if _compiled.reverse_of(args) == "compiled" and backend != "plan":
+        # THE BREAKAGE THIS PREVENTS: adjoint-test dispatches --ad-backend livetape before the window route, so with
+        # both words one reverse would run and the other be dropped without a word.
+        raise AdDoorError(f"{door}: --reverse compiled and --ad-backend {backend} are two different reverses (the "
+                          "compiled dynamical-core step; the live tape's SA-TKE-EDMF kernels): ask for one of them. "
+                          "Nothing ran")
+    try:
+        _compiled.refuse(args, door)
+    except _compiled.CompiledRefusal as error:
+        raise AdDoorError(str(error)) from None
+    return _compiled.reverse_of(args) == "compiled"
+
+
 def run_adjoint_test(args: argparse.Namespace) -> int:
+    refuse_hrrrv5_rules(args, "adjoint-test")   # not offered for whole windows in this release: before any card
+    refuse_backend(args, "adjoint-test")
+    gfs = gfs_v17_window(args, "adjoint-test")   # --suite gfs_v17 on the default back end: the coupled step's window
+    if gfs is not None:
+        return gfs
+    if getattr(args, "dot_redraw", False) and (getattr(args, "ad_backend", "plan") == "livetape"
+            or getattr(args, "reverse", None) == "compiled"):
+        raise AdDoorError("--dot-redraw needs the recorded plan's whole-state self dot")
+    if compiled_route(args, "adjoint-test"):   # --reverse compiled: the dynamical core step only, one card
+        from .ad.compiled import door as _compiled
+        return _compiled.run_adjoint_test(args)
+    if getattr(args, "ad_backend", "plan") == "livetape":
+        from .ad.livetape import door as _livetape_door
+        try:
+            return _livetape_door.run_door(args)
+        except _livetape_door.K.LivetapeRefusal as error:
+            raise AdDoorError(f"adjoint-test: --ad-backend livetape: {error}") from None
     plant = plant_request(args, load_table(), "adjoint-test")   # refused before any card or download
     if plant:
         print(plant_line(plant), flush=True)
@@ -5416,13 +6372,28 @@ def run_adjoint_test(args: argparse.Namespace) -> int:
                    "--objective", ctx.rank_json(obj_path, owner_only=True), "--taylor", hs, "--dump-state", dump]
     others = [n for n in names if (dspec.get("rows") or {}).get(n, {}).get("kind") != "bump"]
     wants_gradient = any(dspec["rows"][n]["kind"] == "descent" for n in others)
-    if wants_gradient:   # the gradient the descent direction is made from: this window's own, dumped (reads only)
+    keep = bool(getattr(args, "keep_gradient", False))
+    if wants_gradient or keep:   # the gradient the descent direction is made from: this window's own, dumped (reads only)
         gfields = [ctx.fmap.resolve(ctx.table, n) for n in DESCENT_FIELDS]
+        if keep:   # --keep-gradient: every start field the field map names, kept as OUT/gradient/<field>.npy
+            for n in ctx.table.get("fields") or {}:
+                if n in DESCENT_FIELDS:
+                    continue
+                try:
+                    gfields.append(ctx.fmap.resolve(ctx.table, n))
+                except AdDoorError:   # a field this plan does not hold (said in OUT/gradient/fields.json)
+                    pass
+        # one card: also the physics' start cell winds, folded into dJ/du (_start_field_gradients)
+        sw = (_start_winds(ctx) if keep and not getattr(ctx, "split", None) and any(f["name"] == "u" for f in gfields)
+              else None)
         first_words += ["--dump-grad",
                         ctx.rank_list("dump-grad", [(a, o, 0) for f in gfields for a, o in f["copies"]], "alloc")
                         if getattr(ctx, "split", None)
-                        else ",".join(str(a) for a in sorted({a for f in gfields for a, _ in f["copies"]}))]
+                        else ",".join(str(a) for a in sorted({a for f in gfields for a, _ in f["copies"]}
+                                                             | set(_startwinds.dump_allocations(sw) if sw else [])))]
     doc = ctx.window(first_words)
+    if keep:
+        keep_gradient_fields(ctx, ctx.out / "window", gfields)
     verdict = adjoint_verdict(doc, ctx.table["thresholds"], probe=storm)
     # one more window for each further direction of the table: the same objective and step sizes, its own direction
     first_name = dspec.get("first") or "bump"
@@ -5562,14 +6533,81 @@ def run_adjoint_test(args: argparse.Namespace) -> int:
 
 
 def _sum_copies(win: Path, f: dict):
-    """dJ/d(field at boundary 0): the gradients of every byte-equal copy the write-back fills, summed in order."""
-    import numpy as np
-    total = np.zeros(f["shape"], np.float64)
-    for (alloc, off), shape in zip(f["copies"], f["copy_shapes"]):
-        g = np.fromfile(win / f"grad-{alloc}.f32", "<f4", count=math.prod(shape), offset=off).reshape(shape)
-        total += on_mesh(g, f["shape"])
-    return total
+    """dJ/d(field at boundary 0): the gradients of every byte-equal copy the write-back fills, summed in order
+    (woof.hex.ad.start_gradient.sum_copies, the one reader of a start field's copies)."""
+    return _start_gradient.sum_copies(win, f)
 
+
+def _start_field_gradients(ctx, win: Path, fields: list[dict]) -> tuple[dict, dict, dict]:
+    """dJ/d(every start field) of a window by the one rule (woof.hex.ad.start_gradient): every copy summed and, on
+    one card, R^T of the start cell winds folded into dJ/du; a split window's rank dumps are summed back onto the
+    one-card allocations first. Returns (gradients, {field: why not kept}, the cell-wind note).
+    THE BREAKAGE THIS PREVENTS: --keep-gradient summed the copies but did not fold the cell winds, so one card's u.npy
+    left out the physics' start winds while a split's carried them (the 30 km row: 2.8 times off after one step)."""
+    split = getattr(ctx, "split", None)
+    if split:
+        ctx.gather_report = ctx.gather_rank_grads(win, fields)
+    sw = None if split or not any(f["name"] == "u" for f in fields) else _start_winds(ctx)
+    return _start_gradient.gradients(win, fields, start_winds=sw, plan_dir=ctx.plan, split=bool(split))
+
+
+
+SHARED_BUDGET_WORDS = ("--scratch-gib", "--tape-gib", "--tempo-arena-gib")
+SHARED_BUDGET_ENV = ("AD_P3_AD_BUDGET_GIB",)
+
+
+def share_fixed_budgets(argv: list[str], env: dict, share: int) -> tuple[list[str], dict, dict]:
+    """A row's fixed card budgets (runner words and the P3 budget) cut to 1/share for ranks that share a card.
+    THE BREAKAGE THIS PREVENTS: a row with no card words (the made row: --scratch-gib 24 --tape-gib 6
+    --tempo-arena-gib 8, AD_P3_AD_BUDGET_GIB 15.75) handed both ranks of --cards 0,0 the whole budget, about 54 GiB
+    each, and both stopped at their first allocation on a 96 GB card (cuMemAlloc status 2, 30 km made row)."""
+    out, said = list(argv), {}
+    for i in range(len(out) - 1):
+        if out[i] in SHARED_BUDGET_WORDS:
+            v = float(out[i + 1])
+            out[i + 1] = str(max(1, int(v // share)))
+            said[out[i]] = (v, float(out[i + 1]))
+    env = dict(env)
+    for k in SHARED_BUDGET_ENV:
+        if k in env:
+            v = float(env[k])
+            env[k] = format(v / share, "g")
+            said[k] = (v, v / share)
+    return out, env, said
+
+
+def keep_gradient_fields(ctx, win: Path, fields: list[dict]) -> dict:
+    """--keep-gradient: dJ/d(every start field) of the first window, each copy summed (_sum_copies), written as
+    OUT/gradient/<field>.npy on the one-card mesh, with OUT/gradient/fields.json naming each and its norm. On a split
+    window the ranks' dumps are first summed back into the one-card allocations of --plan, so a one-card run and a
+    split run of the same plan write the same files and compare field by field.
+    THE BREAKAGE THIS PREVENTS: a split gradient could be compared with the one-card gradient only through the
+    objective dot, which the edge wind barely moves (a 20-fold edge-wind difference passed a 7.7e-09 dot)."""
+    import numpy as np
+    grads, missing, wind = _start_field_gradients(ctx, win, fields)
+    out = ctx.out / "gradient"
+    out.mkdir(parents=True, exist_ok=True)
+    # the raw dumps (one-card allocations, and on a split each rank's own) beside the fields, so another gather rule
+    # can be tried on the same window without a card; the door deletes the window's copies when it ends
+    for f in [*win.glob("grad-*.f32"), *win.glob("r*/grad-*.f32"), *win.glob("gather.json")]:
+        dest = out / "dumps" / f.relative_to(win)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not dest.exists():
+            os.link(f, dest)
+    said: dict = {}
+    for f in fields:
+        if f["name"] in missing:   # the runner skips an allocation it holds no gradient for
+            said[f["name"]] = {"kept": False, "why": missing[f["name"]]}
+            continue
+        g = grads[f["name"]]
+        np.save(out / f"{f['name']}.npy", g)
+        said[f["name"]] = {"kept": True, "shape": list(g.shape), "norm": float(np.linalg.norm(g))}
+        if f["name"] == "u":
+            said["u"]["start_cell_winds"] = wind["why"]
+    _write_json(out / "fields.json", {"split": bool(getattr(ctx, "split", None)), "fields": said,
+                                      "rule": "every copy summed; one card's dJ/du plus R^T of its start cell winds",
+                                      "start_cell_winds": wind})
+    return said
 
 def theta_qv_gradient(table: dict, fmap: FieldMap, state: PlanState, grads: dict):
     """dJ/dtheta and dJ/dqv at fixed density and wind: the thermodynamic transpose of the hex write-back (T0^T).
@@ -5759,13 +6797,19 @@ def row_boundary_layer(row: dict) -> dict:
     """The row's boundary-layer routes: its gradient line's (the 3 km storm row), else the row's own
     (``rows.<row>.boundary_layer``: a row whose doors run plain windows, the 12 km cut), else {}."""
     own = ((row.get("gradient_line") or {}).get("boundary_layer")) or row.get("boundary_layer")
+    made = row.get("generated") or {}
     if own:
+        # Saved rows keep their own defaults and image pins. Newly available named
+        # routes of the same template also apply to recordings made before the addition.
+        if made.get("from_row"):
+            template = load_table()["rows"].get(made["from_row"]) or {}
+            available = (template.get("boundary_layer") or {}).get("routes", {})
+            return {**own, "routes": {**available, **own.get("routes", {})}}
         return own
     # a row made for --mesh offers its template's routes (rows.<template>.boundary_layer), also when it was made, and
     # a plan recorded with it, before the template named them. THE BREAKAGE THIS PREVENTS: adjoint-test
     # --boundary-layer guarded on a plan recorded with a made row ran the held closure (12.5 per cent off at 11 steps
     # at 30 km) under the word for the live one
-    made = row.get("generated") or {}
     template = made.get("from_row")
     if template:
         table = load_table()
@@ -5806,10 +6850,17 @@ def boundary_layer_for_window(args: argparse.Namespace, row: dict, steps: int, d
 
 def routes_on(row: dict, args: argparse.Namespace, door: str | None, split: Any = None) -> bool:
     """Whether this command's windows run the row's named routes (boundary layer, cloud derivative): a route door
-    (ROUTE_DOORS) on a row that names them, not --checked-forward (every step boundary compared, the row's own files)
-    and not a window split over cards (the runner takes the row's own words on rank plans)."""
-    return bool((row_boundary_layer(row).get("routes") or (row.get("gradient_line") or {}).get("cloud_derivative"))
-                and door in ROUTE_DOORS and not getattr(args, "checked_forward", False) and not split)
+    (ROUTE_DOORS) on a row that names them, not --checked-forward (every step boundary compared, the row's own files),
+    and on a window split over cards only when no route it runs names a kernel set or images of its own (the rank
+    kernel set is the owner-reduced set over the row's own; a scheme bundle and a window environment hold on every
+    rank as on one card).
+    THE BREAKAGE THIS PREVENTS: a split never ran a route, so sensitivity --cards 0,0 on the 30 km made row answered
+    the row's own linear model while one card answered its default (guarded) route, without a word: their stored
+    theta_m gradients differed by 0.83 and rho_p's by 2.4e-3 (scheme bundle gen-B9 against gen-B9-bl-guarded)."""
+    if not ((row_boundary_layer(row).get("routes") or (row.get("gradient_line") or {}).get("cloud_derivative"))
+            and door in ROUTE_DOORS and not getattr(args, "checked_forward", False)):
+        return False
+    return not split or not any(route.get("assets") or route.get("images") for _, _, route in line_routes(row, args))
 
 
 def boundary_layer_route(row: dict, asked: str | None) -> tuple[str, dict, bool]:
@@ -5820,6 +6871,29 @@ def boundary_layer_route(row: dict, asked: str | None) -> tuple[str, dict, bool]
     return name, (bl.get("routes") or {}).get(name) or {}, not asked or asked == bl.get("default")
 
 
+def _image_loads(image_arch: str, card_arch: str) -> bool:
+    from .ad import rows as _rows
+    return _rows.cubin_loads(image_arch, card_arch)
+
+
+def _note_rebuilt_image(ctx: Any, path: Path, want: str, what: str, *, got: str | None = None) -> None:
+    """One line, and a record on the context for the receipt, when an image is not the release's own bytes (0.7.3).
+
+    Until 0.7.3 such an image was refused ("not the build the table pins"). The source each image is built from is
+    pinned by its make script; the cubin's own bytes depend on the NVRTC and the card it was built for, so a correct
+    build for the user's own card or toolchain differs from the release's and is run, with its digest recorded."""
+    got = got or _sha256_file(path)
+    if got == want:
+        return
+    record = {"what": what, "path": str(path), "sha256": got, "release_sha256": want}
+    try:
+        ctx.rebuilt_images = [*getattr(ctx, "rebuilt_images", []), record]
+    except AttributeError:
+        pass
+    print(f"woof hex: {what}: {path} is not the release's own build (sha256 {got[:16]}..., release "
+          f"{want[:16]}...); it runs, and its digest is recorded", flush=True)
+
+
 def refuse_route_card_family(row_name: str, row: dict, asked: str | None, arch: str | None, card: str) -> None:
     """A boundary-layer route whose images are built for other card families than this card's is refused by name,
     before any download. THE BREAKAGE THIS PREVENTS: the tape-free route (the 3 km storm row's default) runs two
@@ -5827,7 +6901,8 @@ def refuse_route_card_family(row_name: str, row: dict, asked: str | None, arch: 
     launch, after the downloads and the forward, or the door would have to run another route than the one it named."""
     name, route, is_default = boundary_layer_route(row, asked)
     images = route.get("images") or {}
-    other = sorted({item["arch"] for item in images.values() if item.get("arch") and arch and item["arch"] != arch})
+    other = sorted({item["arch"] for item in images.values()
+                    if item.get("arch") and arch and not _image_loads(item["arch"], arch)})
     if other:
         files = ", ".join(Path(item["path"]).name for _, item in sorted(images.items()))
         tag = " (this row's default)" if is_default else ""
@@ -5844,7 +6919,7 @@ def route_image_paths(ctx: "Context", name: str, route: dict) -> dict[str, str]:
     for var, item in sorted((route.get("images") or {}).items()):
         path = Path(ctx.root) / item["path"]
         arch = getattr(ctx, "arch", None)
-        if item.get("arch") and arch and item["arch"] != arch:
+        if item.get("arch") and arch and not _image_loads(item["arch"], arch):
             refuse_route_card_family(ctx.row_name, ctx.row, name, arch, getattr(ctx, "card", "?"))
         exact = route.get("exact_word", "--boundary-layer taped")
         if not path.is_file():
@@ -5852,9 +6927,8 @@ def route_image_paths(ctx: "Context", name: str, route: dict) -> dict[str, str]:
                               f"({item.get('what')}), which the asset root {ctx.root} does not hold (this build pins "
                               f"it in {route.get('pinned_in')}): name an asset root that holds it, or run {exact} "
                               "(the exact route)")
-        if item.get("sha256") and _sha256_file(path) != item["sha256"]:
-            raise AdDoorError(f"row {ctx.row_name}: {path} is not the build the table pins for the boundary layer's "
-                              f"{name} route (sha256 {item['sha256']}): {exact} runs the exact route without it")
+        if item.get("sha256"):
+            _note_rebuilt_image(ctx, path, item["sha256"], f"the boundary layer's {name} route")
         out[var] = str(path)
     return out
 
@@ -5889,13 +6963,23 @@ def route_row(row: dict, args: argparse.Namespace) -> tuple[dict, list[dict]]:
     THE BREAKAGE THIS PREVENTS: a route's kernel set handed to the runner beside the row's words would leave those
     keys naming the row's own set, and a verdict or a loaded program of one route could stand for another."""
     assets, taken = dict(row["assets"]), []
+    unset = set()
     for word, name, route in line_routes(row, args):
+        unset.update(route.get("unset_asset_env", ()))
         for key, item in sorted((route.get("assets") or {}).items()):
             taken.append({"option": word, "route": name, "asset": key, "path": item["path"],
                           "instead_of": row["assets"].get(key), "sha256": item.get("sha256"),
                           "pinned_in": item.get("pinned_in") or route.get("assets_pinned_in")})
             assets[key] = item["path"]
-    return (dict(row, assets=assets), taken) if taken else (row, [])
+
+    if unset:
+        # The TEMPO runner selects its taped reverse only when the block variable is absent.
+        # None in window_env explicitly removes a caller's inherited selection at process launch.
+        asset_env = dict(row["asset_env"])
+        for var in unset:
+            assets.pop(asset_env.pop(var, None), None)
+        row = dict(row, asset_env=asset_env, window_env={**row.get("window_env", {}), **dict.fromkeys(unset)})
+    return (dict(row, assets=assets), taken) if taken or unset else (row, [])
 
 
 def _route_back(row: dict, word: str, route: dict) -> str:
@@ -5917,11 +7001,32 @@ def refuse_routes_card_family(row_name: str, row: dict, args: argparse.Namespace
     for word, name, route in line_routes(row, args):
         items = list((route.get("assets") or {}).values()) + list(((route.get("scheme_bundle") or {}).get("images")
                                                                     or {}).values())
-        other = sorted({i["arch"] for i in items if i.get("arch") and arch and i["arch"] != arch})
+        other = sorted({i["arch"] for i in items if i.get("arch") and arch and not _image_loads(i["arch"], arch)})
         if other:
             back = _route_back(row, word, route)
             raise AdDoorError(f"row {row_name}: {word} {name} runs files built for {', '.join(other)} cards only and "
                               f"card {card} is {arch}: {back} runs without them. Nothing was downloaded")
+
+
+def _bundle_whole(out: Path, done: Path) -> bool:
+    """Whether a scheme bundle kept in the door's cache is still the one its marker names: its SHA256SUMS is there
+    with the sha256 the marker recorded, and every file that listing names is there.
+
+    THE BREAKAGE THIS PREVENTS: a kept bundle whose files a cache cleaner had removed (the marker, schemes.json and
+    one small file left; no image, no SHA256SUMS) was handed to the runner because its marker and folder existed, and
+    every door on that cache stopped at once on "No such file ... SHA256SUMS" until the folder was removed by hand
+    (the 12 km row's default boundary-layer route, 2026-12-02)."""
+    try:
+        listing = out / "SHA256SUMS"
+        if _sha256_file(listing) != json.loads(done.read_text(encoding="utf-8")).get("sha256sums_sha256"):
+            return False
+        for line in listing.read_text(encoding="utf-8").splitlines():
+            _, _, rel = line.partition("  ")
+            if rel and not (out / rel).is_file():
+                return False
+    except (OSError, ValueError, AttributeError):
+        return False
+    return True
 
 
 def route_scheme_bundle(ctx: "Context", word: str, name: str, route: dict) -> Path | None:
@@ -5944,9 +7049,8 @@ def route_scheme_bundle(ctx: "Context", word: str, name: str, route: dict) -> Pa
                               f"the asset root {ctx.root} does not hold (this build pins it in "
                               f"{spec.get('pinned_in')}): name an asset root that holds it, or run {back}")
         sums[rel] = _sha256_file(path)
-        if item.get("sha256") and sums[rel] != item["sha256"]:
-            raise AdDoorError(f"row {ctx.row_name}: {path} is not the build the table pins for {word} {name} "
-                              f"(sha256 {item['sha256']}): {back} runs without it")
+        if item.get("sha256"):
+            _note_rebuilt_image(ctx, path, item["sha256"], f"{word} {name}", got=sums[rel])
     listing = base / "SHA256SUMS"
     if not listing.is_file():
         raise AdDoorError(f"row asset {over} ({base}) has no SHA256SUMS: {word} {name} lays its images over that "
@@ -5954,8 +7058,8 @@ def route_scheme_bundle(ctx: "Context", word: str, name: str, route: dict) -> Pa
     key = _json_sum({"base": _sha256_file(listing), "images": sums, "name": spec.get("name")})
     out = _rows.rows_cache().parent / "bundles" / f"{spec.get('name') or 'bundle'}-{key[:16]}"
     done = out.with_name(out.name + ".json")
-    if done.is_file() and out.is_dir():
-        return out
+    if done.is_file() and out.is_dir() and _bundle_whole(out, done):
+        return out   # kept, and still whole; a kept bundle with a file gone is made again below
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(f".{out.name}.tmp{os.getpid()}")
     shutil.rmtree(tmp, ignore_errors=True)
@@ -5991,9 +7095,8 @@ def check_route_assets(ctx: "Context") -> None:
             raise AdDoorError(f"row {ctx.row_name}: {item['option']} {item['route']} runs {item['path']}, which the "
                               f"asset root {ctx.root} does not hold (this build pins it in {item.get('pinned_in')}): "
                               f"name an asset root that holds it, or run {back}")
-        if item.get("sha256") and path.is_file() and _sha256_file(path) != item["sha256"]:
-            raise AdDoorError(f"row {ctx.row_name}: {path} is not the build the table pins for {item['option']} "
-                              f"{item['route']} (sha256 {item['sha256']}): {back} runs without it")
+        if item.get("sha256") and path.is_file():
+            _note_rebuilt_image(ctx, path, item["sha256"], f"{item['option']} {item['route']}")
     for word, name, route in line_routes(ctx.row, ctx.args):
         bundle = route_scheme_bundle(ctx, word, name, route)
         if bundle is not None:
@@ -6036,6 +7139,11 @@ def route_window_words(ctx: "Context", door: str) -> tuple[dict, dict | None]:
                              "this route's linear model",
              "not_taken": "the gradient line's own words (moved start, checkpoint sizes, the route's replace_args "
                           "and gradient_env, a kept forward): words of sensitivity's gradient windows only"}
+    cloud, selected, _ = cloud_derivative_route(ctx.row, getattr(ctx.args, "cloud_derivative", None))
+    if selected.get("unset_asset_env"):
+        block["cloud_derivative"] = {"route": cloud, "says": selected["says"],
+                                     "unset_env": selected["unset_asset_env"]}
+        print(f"woof hex {door}: cloud derivative {cloud}: {selected['says']}", flush=True)
     return env, block
 
 
@@ -6247,13 +7355,13 @@ def gradient_line_words(ctx: "Context", line: dict, args: argparse.Namespace, fo
     for var, item in (own.get("optional_assets") or {}).items():
         path = Path(ctx.root) / item["path"]
         arch = getattr(ctx, "arch", None)
-        if item.get("arch") and arch and item["arch"] != arch:
+        if item.get("arch") and arch and not _image_loads(item["arch"], arch):
             left[var] = f"{item['path']} is an {item['arch']} image and card {ctx.card} is {arch}"
         elif not path.is_file():
             left[var] = f"{item['path']} is not in the asset root"
-        elif item.get("sha256") and _sha256_file(path) != item["sha256"]:
-            left[var] = f"{path} is not the build the table pins (sha256 {item['sha256']})"
         else:
+            if item.get("sha256"):
+                _note_rebuilt_image(ctx, path, item["sha256"], var)
             env[var] = str(path)
             used[var] = str(path)
     bl = own.get("boundary_layer") or {}
@@ -6286,8 +7394,12 @@ def gradient_line_words(ctx: "Context", line: dict, args: argparse.Namespace, fo
     elif asked != (bl.get("default") or "taped"):
         print(f"woof hex sensitivity: boundary layer {asked} (--boundary-layer {asked}): {error_words}",
               flush=True)
+    from .ad import rows as _rows
+    served = _rows.served_kernel_set_words(ctx.row, route.get("runs"))
     if route.get("runs"):
         print(f"woof hex sensitivity: boundary layer {asked}: {route['runs']}", flush=True)
+        if served:   # another card family's pack serves that kernel set from another set's folder: say which runs
+            print(f"woof hex sensitivity: boundary layer {asked}: {served}", flush=True)
     warning = route_window_warning(route, ctx.steps, ctx.row.get("dt_s"))
     if warning:   # said, not refused: the window still runs
         print(f"woof hex sensitivity: WARNING: --boundary-layer {asked}: {warning}", flush=True)
@@ -6307,6 +7419,7 @@ def gradient_line_words(ctx: "Context", line: dict, args: argparse.Namespace, fo
              "bstore_ram_gib": ram_gib, "optional_assets_used": used, "optional_assets_left_out": left,
              "boundary_layer": {"route": asked, "default": bl.get("default"), "error": error_words,
                                 "error_figures_of_this_plan": error_measured, "runs": route.get("runs"),
+                                "runs_on_this_card_family": served,
                                 "engine": route.get("engine"), "images": images,
                                 "exact_word": route.get("exact_word"), "gradient_only_env": gradient_only},
              "cloud_derivative": ({"route": cd_name, "default": (own.get("cloud_derivative") or {}).get("default"),
@@ -6427,8 +7540,7 @@ class LoadedProgram:
                                   "--resident-idle-s", f"{self.idle_s:g}"]
         refuse_hidden_card()
         refuse_planted_env("session program", before_download=False)
-        child = {**os.environ, **env, "CUDA_VISIBLE_DEVICES": str(card), "HEXAD_LIBRARY_PATH": library_path()}
-        line = " ".join(f"{k}={v}" for k, v in sorted(env.items())) + " " + " ".join(self.argv[1:]) + "\n"
+        child, line = runner_launch(self.argv, env, card)
         (self.rdir / "cmd").write_text(line)
         (out / "cmd").write_text(line)
         so, se = open(self.rdir / "stdout", "wb"), open(self.rdir / "stderr", "wb")
@@ -6582,6 +7694,14 @@ def _objective_stage(kept: dict) -> str:
 
 
 def run_sensitivity(args: argparse.Namespace) -> int:
+    refuse_hrrrv5_rules(args, "sensitivity")   # not offered for whole windows in this release: before any card
+    refuse_backend(args, "sensitivity")
+    gfs = gfs_v17_window(args, "sensitivity")   # --suite gfs_v17 on the default back end: the coupled step's window
+    if gfs is not None:
+        return gfs
+    if compiled_route(args, "sensitivity"):   # --reverse compiled: the dynamical core step only, one card
+        from .ad.compiled import door as _compiled
+        return _compiled.run_sensitivity(args)
     table = load_table()
     plant_request(args, table, "sensitivity")   # --plant-error and the runner's planting words: refused, nothing downloaded
     first = first_gradient_route(args, table)   # every refusal of the speed words comes before any card or download
@@ -6781,20 +7901,12 @@ def _sensitivity_answer(ctx: "Context", args: argparse.Namespace, objective: dic
     ctx.stage("valid time (the plan's kept facts)", t0, "host, one kept read")
     t0 = time.monotonic()
     win = ctx.out / "window"
-    # one card: every copy's gradient summed; split: every rank's copies, halo included, summed onto the global mesh
-    if split:   # the ranks' copies summed back into the one-card allocations, then read as on one card
-        ctx.gather_report = ctx.gather_rank_grads(win, inputs)
-    grads = {f["name"]: _sum_copies(win, f) for f in inputs}
-    sw = None if split else _start_winds(ctx)
-    wind_term = {"folded": False, "why": ("split window: every rank rebuilds the cell winds from u at the start of "
-                                          "step 1" if split else "the plan keeps no start cell winds")}
-    if sw is not None and "u" in grads:   # dJ/du += R^T dJ/d(start cell winds): the forecast made them as R u
-        term = _startwinds.term(sw, ctx.plan, win, grads["u"].shape[1])
-        grads["u"] = grads["u"] + term
-        wind_term = {"folded": True, "allocations": _startwinds.dump_allocations(sw),
-                     "first_rebuild": sw["first_rebuild"], "step1_reads_before_rebuild": sw["step1_reads_before_rebuild"],
-                     "term_max_abs": float(np.max(np.abs(term))),
-                     "term_max_over_folded_dJ_du_max": float(np.max(np.abs(term)) / (np.max(np.abs(grads["u"])) or 1.0))}
+    # one card: every copy's gradient summed, dJ/du += R^T dJ/d(start cell winds) (the forecast made them as R u);
+    # split: every rank's copies, halo included, summed onto the global mesh first (_start_field_gradients)
+    grads, missing, wind_term = _start_field_gradients(ctx, win, inputs)
+    if missing:
+        raise AdDoorError(f"the window {win} holds no gradient for {', '.join(sorted(missing))}: "
+                          + "; ".join(f"{k}: {v}" for k, v in sorted(missing.items())))
     state = PlanState(ctx.plan)
     g_theta, g_qv = theta_qv_gradient(ctx.table, ctx.fmap, state, grads)
     units = objective["units"]
@@ -6825,7 +7937,7 @@ def _sensitivity_answer(ctx: "Context", args: argparse.Namespace, objective: dic
                                    title=f"Sensitivity of {objective['metric']} at "
                                          f"+{window_length_words(ctx.steps * ctx.row['dt_s'])} "
                                          f"to {drawn['start']}, model level {level}",
-                                   units=drawn["units"], valid=valid)
+                                   units=drawn["units"], valid=valid, init=plan_init(ctx.fmap))
         ctx.stage("map (GPU remap + rw_wrfbatch)", t0, "GPU remap, Rust renderer")
     j_obj = (doc.get("objective") or {})
     summary = {f["name"]: {"max_abs": float(np.max(np.abs(grads[f["name"]]))), "units": f"{units} per {f['units']}"}
@@ -6932,7 +8044,7 @@ def _sensitivity_carried(args: argparse.Namespace, route: dict) -> int:
                                    title=f"Sensitivity of {objective['metric']} at +{window_length_words(nat['window_s'])} to "
                                          f"{drawn['start']}, model level {level}; made on the {route['name']} mesh, "
                                          "carried",
-                                   units=drawn["units"], valid=valid)
+                                   units=drawn["units"], valid=valid, init=plan_init(ctx.fmap))
         stages.append({"stage": "map (GPU remap + rw_wrfbatch)", "wall_s": round(time.monotonic() - t0, 3),
                        "parallelism": "GPU remap, Rust renderer"})
     nonfinite = int(sum((~np.isfinite(v[0])).sum() for v in carried.values()))
@@ -7001,8 +8113,18 @@ def param_bundle_check(bundle: Path, pin: dict | None = None) -> dict:
 
 
 def run_param_grad(args: argparse.Namespace) -> int:
+    refuse_hrrrv5_rules(args, "param-grad")   # not offered for whole windows in this release: before any card
+    refuse_backend(args, "param-grad")
+    if compiled_route(args, "param-grad"):   # --reverse compiled: one call of four physics schemes, one card
+        from .ad.compiled import param_door as _param_door
+        return _param_door.run(args)
+    gfs = gfs_v17_window(args, "param-grad")   # --suite gfs_v17 on the default back end: the coupled step's window
+    if gfs is not None:
+        return gfs
     plant_request(args, load_table(), "param-grad")   # a planting word in the environment: refused before any download
-    route = gradient_route(args, "param-grad")   # a coarse mesh is refused by name here
+    route = gradient_route(args, "param-grad")   # 0.7.4: a companion mesh runs on the companion itself, labelled
+    if route.get("on_companion"):
+        args = route["coarse_args"]
     say_storm_measures(load_table(), args, "param-grad", [getattr(args, "metric", None)])
     ctx = Context(args, "param-grad")
     ctx.gradient_route = route
@@ -7091,6 +8213,18 @@ def run_param_grad(args: argparse.Namespace) -> int:
 
 # -------------------------------------------------------------------------------------------------------- parsers
 def _common(parser: argparse.ArgumentParser, steps_help: str) -> None:
+    parser.add_argument("--ad-backend", default="plan", choices=("plan", "livetape"),
+                        help="the derivative back end: plan (default) replays the recorded forecast with its "
+                             "derivative images; livetape (experimental, off by default) checks the tangent-linear and "
+                             "adjoint of the tempo_edmf suite's SA-TKE-EDMF kernels on launches captured from a real "
+                             "forecast (adjoint-test only; see docs/differentiable/livetape.md)")
+    parser.add_argument("--livetape-capture", default=None,
+                        help="livetape: a capture written by python -m woof.hex.ad.livetape.capture")
+    parser.add_argument("--livetape-plan", default=None,
+                        help="livetape: a tempo_edmf run's global-plan.json; its forecast is run in this process up to "
+                             "the first boundary-layer launch and the arguments are captured there")
+    parser.add_argument("--livetape-fields", default=None, help="livetape: comma-separated input fields (default all)")
+    parser.add_argument("--livetape-max-columns", type=int, default=None, help="livetape: check the first N columns only")
     parser.add_argument("--inner-model", default="full", choices=INNER_MODELS,
                         help="the linear model the windows run: full (default) is the row's own recorded derivative; "
                              "reduced is that derivative with pieces left out by name (--inner-model-keep); simple is "
@@ -7104,12 +8238,57 @@ def _common(parser: argparse.ArgumentParser, steps_help: str) -> None:
                              + ", ".join(INNER_MODEL_PIECES) + " (default: boundary-layer; the dynamics and the "
                              "surface layer are always kept; every piece not listed is held at the trajectory's "
                              "tendencies)")
+    parser.add_argument("--hrrrv5-rules", default="shipped", choices=HRRRV5_RULES_CHOICES,
+                        help="experimental: window rules for the forecast route's paired tendency add, the two-month "
+                             "ozone, MYNN's correct-mode conversions and the HAILCAST diagnostics, for the recording "
+                             "and the window, on the double-precision cloud tangent (default shipped: none; opt-in, "
+                             "docs/differentiable/HRRRV5-RULES.md). adjoint-test runs it on every hrrrv5 row; tangent, "
+                             "sensitivity and param-grad on a row whose adjoint-test with it passed"
+                             + (". REFUSED in this build: " + HRRRV5_RULES_REFUSED if HRRRV5_RULES_REFUSED else ""))
     parser.add_argument("--row", default=None, help="operator row of the door table or the row cache (default: the "
                                                      "table's default row)")
     made = parser.add_argument_group("a row for any mesh (made on demand and cached; --init records its plan)")
     made.add_argument("--mesh", default=None,
                       help="mesh name (found in WOOF_HEX_AD_MESH_PATH or the hex mesh cache), grid file, or directory")
-    made.add_argument("--suite", default="hrrrv5", help="physics suite of the made row (default hrrrv5)")
+    made.add_argument("--suite", default="hrrrv5",
+                      help="physics suite of the made row (default hrrrv5). gfs_v17 (experimental, opt-in): the "
+                           "coupled GFS v17 step over a window of --steps from your own --init on a global --mesh "
+                           "(docs/gfs-v17.md)")
+    gfs = parser.add_argument_group("gfs_v17 window (--suite gfs_v17 only)")
+    gfs.add_argument("--gfs-start", type=Path, default=None,
+                     help="the gfs_v17 start's surface and land file (<physics-init>.gfs_v17.nc; default: beside "
+                          "--init, else made by the gfs_v17 start door into OUT/start)")
+    gfs.add_argument("--proof", action="store_true",
+                     help="offer a result only when its check reads PASS (the remainder falling at second order "
+                          "over two decades above the window state's noise floor). Without it, a derivative whose "
+                          "centred differences are steady and inside the bar over a decade or more, with no "
+                          "second-order range, is offered with that stated agreement (AGREES TO FIRST ORDER, exit 0)")
+    gfs.add_argument("--check-precision", choices=("f32", "f64"), default="f32",
+                     help="precision of the comparison forwards used by the door's finite-difference check "
+                          "(default: f32, the forecast's binary32 state; f64: end-to-end binary64 comparison "
+                          "forward over the same coupled step so check rounding stays below the nudge; its base must "
+                          "match the window's binary32 base within 4 binary32 roundings of the measure, else the "
+                          "check is NOT JUDGEABLE)")
+    gfs.add_argument("--check-all", action="store_true",
+                     help="sensitivity: check every field written along itself (one ladder of forward runs a "
+                          "field); param-grad: check every multiplier with a gradient alone. Without it a field or "
+                          "multiplier that was not checked itself is not offered (sensitivity writes it to "
+                          "sensitivity.UNCHECKED.nc; param-grad leaves it out of the gradient)")
+    gfs.add_argument("--branch-judge", action="store_true",
+                     help="EXPERIMENTAL, off by default; adjoint-test and param-grad only: each comparison forward "
+                          "also records its discrete branch choices, and where the +h and -h forwards switch branches "
+                          "in some columns the check is also judged on the columns that kept theirs (at most 5 per "
+                          "cent of the region set aside, every set-aside column named in the receipt); a result "
+                          "offered that way reads AGREES ON N OF M COLUMNS and names what it did not judge")
+    gfs.add_argument("--ad-preset", choices=("6h",), default=None,
+                     help="EXPERIMENTAL, off by default: the engine's named stabilisation preset for the window's "
+                          "twins. 6h: the long-window setting (held convective and boundary-layer mass flux and TEMPO "
+                          "precipitation, Noah-MP's frozen-soil phase change and the orographic drag held, every "
+                          "damping scale times 0.25, binary64 gradient accumulation); the derivative is of that held "
+                          "and damped model, not the exact one. Its measured scope: docs/gfs-v17-sensitivity.md")
+    gfs.add_argument("--chunk-cols", type=int, default=None,
+                     help="columns the physics runs at a time (default: the most that fit the card's free memory, "
+                          "by the door's measured cost)")
     made.add_argument("--oro", type=Path, default=None,
                       help="GSL-drag orography file (default: <mesh>.ugwp_oro_data.nc beside the grid)")
     made.add_argument("--dt", type=float, default=None,
@@ -7123,20 +8302,25 @@ def _common(parser: argparse.ArgumentParser, steps_help: str) -> None:
     src = parser.add_argument_group("plan package (the recorded forecast the window replays)")
     src.add_argument("--plan", type=Path, default=None, help="a recorded plan package directory")
     src.add_argument("--init", type=Path, default=None,
-                     help="record a plan package from this init first (needs the recorder); not supported in WOOF 1.1.7: use --row's example plans")
-    src.add_argument("--record-route", choices=("derivative", "forecast"), default="derivative",
+                     help="record a plan package from this init first (needs the recorder); not supported in WOOF 1.2.10: use --row's example plans")
+    src.add_argument("--record-route", choices=RECORD_ROUTES, default=None,
                      help="with --init: the forecast's kernel forms the recording runs (derivative, the default: the "
                           "forms this release has derivative rows for; forecast: the forecast's own defaults, the "
-                          "same bits). A plan with a kernel kind that has no derivative is refused when it is sealed")
+                          "same bits; hrrrv5-rules, the default with --hrrrv5-rules experimental and refused without "
+                          "it: the derivative forms with the forecast's own paired tendency add and two-month ozone). "
+                          "A plan with a kernel kind that has no derivative is refused when it is sealed")
     src.add_argument("--cumulus", choices=CUMULUS_SCHEMES, default=None,
                      help="with --init: record the forecast with this cumulus scheme on (config_convection_scheme; "
-                          "default: the suite's own deck for the mesh, which for hrrrv5 away from NOAA's 12 km rows "
-                          "runs none). The window holds the scheme's derivative by name: the linear model keeps the "
-                          "forward run's cumulus tendency")
+                          "default: the row's recorded deck where the row names one (record_physics: the 12 km row "
+                          "records none, as its example plan), else the suite's own deck for the mesh, which for "
+                          "hrrrv5 away from NOAA's 12 km rows runs none). cu_ntiedtke: the window holds the scheme's derivative by name (the linear model "
+                          "keeps the forward run's cumulus tendency); cu_grell_freitas: experimental, the window "
+                          "differentiates it live on the 3 km storm box and its 12 km cut (adjoint-test runs it; "
+                          "tangent, sensitivity and param-grad on a row whose adjoint-test with it passed)")
     parser.add_argument("--tempo-image", choices=("shipped",) + tuple(TEMPO_IMAGES), default="shipped",
                         help="the taped TEMPO derivative image (default shipped: the row's own). f08 adds the PBL "
                              "subgrid-radii path NOAA's hrrrv5 deck runs at every radiation step (bl held as "
-                             "constants), so a window can cross a radiation step")
+                             "constants). f08-active also differentiates qc_bl and cldfrac_bl.")
     src.add_argument("--case", type=Path, default=None,
                      help="for a limited-area mesh: the regional door's work directory (woof hex regional ... "
                           "--stage mesh..lbc), or a LAM_* case file; gives the recording its static file, boundaries, "
@@ -7209,7 +8393,8 @@ def _strict_args(parser: argparse.ArgumentParser) -> None:
                         "steps, kernel set and refuse list instead of running it (default: run the self-dot and its "
                         "NaN-poison proof windows here)")
     g.add_argument("--no-self-dot", action="store_true",
-                   help="skip the strict check: the receipt's valid reads null (not checked)")
+                   help="skip the strict check: the receipt's valid reads null (not checked), or false when a "
+                        "failed verdict is kept for this operator")
     g.add_argument("--self-dot", action="store_true",
                    help="run the strict check here even when an earlier command on this plan (same runner, kernel "
                         "set, card family, steps and row) passed it and its verdict is kept (default: that verdict "
@@ -7237,6 +8422,14 @@ def refuse_strict_words(args: argparse.Namespace) -> None:
             raise AdDoorError("--self-dot and --no-self-dot are opposites: give one")
         if getattr(args, "strict_from", None) is not None:
             raise AdDoorError("--self-dot and --strict-from are alternatives: run the check here, or bind a receipt's")
+    if getattr(args, "dot_redraw", False):
+        n = int(getattr(args, "dot_directions", None) or 1)
+        if n < 8:
+            raise AdDoorError(f"--dot-redraw judges 8 or more directions read at three sizes: give --dot-directions 8 "
+                              f"or more (given {n})")
+        if getattr(args, "no_self_dot", False) or getattr(args, "strict_from", None) is not None:
+            raise AdDoorError("--dot-redraw runs the whole-state dot here: it cannot go with --no-self-dot or "
+                              "--strict-from")
 
 
 def self_dot_args_seeded(args: list, seed: int | None, directions: int = 1) -> list:
@@ -7272,10 +8465,22 @@ def _exit_codes(handler):
     return run
 
 
+def _cloud_derivative_arg(parser: argparse.ArgumentParser) -> None:
+    cds = sorted({n for r in load_table()["rows"].values()
+                  for n in (((r.get("gradient_line") or {}).get("cloud_derivative") or {}).get("routes") or {})})
+    parser.add_argument("--cloud-derivative", default=None, choices=cds or ("shipped",),
+                      help="on a row whose gradient line names the option (the 3 km storm row): the cloud scheme's "
+                           "derivative with rain and droplet number following the forecast (number), its experimental "
+                           "double tangent with taped reverse (number-taped), the same "
+                           "form with both numbers held (gated), or as the earlier builds of this release ran it "
+                           "(shipped); default: the row's (number on the 3 km storm row)")
+
+
 def _route_arg(p: argparse.ArgumentParser, door: str) -> None:
     """--boundary-layer on a door that runs the row's route (ROUTE_DOORS) besides sensitivity."""
-    p.add_argument("--boundary-layer", default=None, choices=("taped", "tape-free", "guarded", "floored"),
-                   help=f"on a row that names boundary-layer routes: the linear model {door} runs, as sensitivity's "
+    p.add_argument("--boundary-layer", default=None, choices=("taped", "tape-free", "guarded", "floored", "training-live"),
+                   help=f"the boundary-layer linear model for {door}. Generated hrrrv5 rows can select training-live. "
+                        "The option follows sensitivity's "
                         "--boundary-layer (default: the row's default route, the one a plain sensitivity runs: "
                         "tape-free on the 3 km storm row and its 12 km cut; taped is the exact route of the held "
                         "boundary layer)")
@@ -7289,6 +8494,7 @@ def add_ad_parsers(commands: argparse._SubParsersAction) -> None:
     t.add_argument("--fields", default=None, help="comma list of output fields (default: the table's)")
     _strict_args(t)
     _route_arg(t, "tangent")
+    _cloud_derivative_arg(t)
     t.set_defaults(handler=_exit_codes(run_tangent))
 
     a = commands.add_parser("adjoint-test", help="dot, finite-difference and Taylor checks of the tangent and the "
@@ -7304,6 +8510,10 @@ def add_ad_parsers(commands: argparse._SubParsersAction) -> None:
                           "least two directions resolved, each inside the bar")
     a.add_argument("--no-self-dot", action="store_true",
                    help="skip the whole-state dot window (the objective-direction dot, FD and Taylor checks only)")
+    a.add_argument("--keep-gradient", action="store_true",
+                   help="keep the first window's gradient of every start field as OUT/gradient/<field>.npy on the "
+                        "one-card mesh (a split run's ranks summed back first), so a run on several cards and a run "
+                        "on one card of the same plan compare field by field")
     a.add_argument("--seed", type=int, default=None,
                    help="test direction of the whole-state dot (the runner's --seeds; default: the table's, 1). One "
                         "direction proves little near the bar: run a second with --seed 2")
@@ -7312,8 +8522,24 @@ def add_ad_parsers(commands: argparse._SubParsersAction) -> None:
                         "judge them together: each within the bar, and with 8 or more no one-signed drift (the mean "
                         "within 2 standard errors of zero). The release check runs 8. (--directions names the "
                         "gradient test's directions, a different list)")
+    a.add_argument("--dot-fields", action="store_true",
+                   help="gfs_v17 window only, and its default: the whole-state transpose is judged on one squares "
+                        "pair for each end field alone (one adjoint run a field), so a fault in one field's path of "
+                        "one bar is read. The word is kept for older command lines")
+    a.add_argument("--dot-redraw", action="store_true",
+                   help="experimental: measure whole-state rounding at direction sizes 1, 3 and 0.7 "
+                        "(two extra windows) as a diagnostic that can fail the check, never pass it; the verdict "
+                        "stays the fixed bar and also needs every named end field's own reverse at that bar on the "
+                        "first seed "
+                        "(one extra reverse per field, in a separate window if using scalar planes). With --suite gfs_v17 it is a diagnostic beside the check's own verdict: each random pair of the "
+                        "whole-state transpose is read again with its direction and its weight resized by 3 "
+                        "(one more tangent and one more adjoint run a direction); a FAIL there fails the check, a "
+                        "PASS clears nothing the check's own rule fails")
     _dot_bar_arg(a)
     _route_arg(a, "adjoint-test")
+    from .ad.compiled import door as _compiled
+    _compiled.add_args(a, "adjoint-test")
+    _cloud_derivative_arg(a)
     a.add_argument("--plant-error", default=None, metavar="KERNEL:SCALE",
                    help="break the derivative ON PURPOSE to watch the transpose check catch it (default off): in the "
                         "backward (adjoint) code of KERNEL only, each change is scaled by SCALE (1.01: a 1 per cent "
@@ -7331,6 +8557,17 @@ def add_ad_parsers(commands: argparse._SubParsersAction) -> None:
                    help="1-based model level of the map (default: the level that carries most of the drawn field: "
                         "dJ/dqv for a qv measure, dJ/dtheta for any other)")
     s.add_argument("--no-map", action="store_true", help="write the fields only")
+    # on this door alone: param-grad has a --check of its own.  THE BREAKAGE THIS PREVENTS (19 Dec 2026): added to every
+    # derivative door, the second --check stopped the whole woof hex command at its start ("conflicting option string")
+    s.add_argument("--check", choices=("full", "one"), default="full",
+                   help="--suite gfs_v17: how the gradient is checked against the window's own forward. full (default): the "
+                        "temperature part on ten sizes and every other field on its own (about 36 forward runs), and a "
+                        "field those call wrong or cannot judge again at 1e-4 K and below in binary64. one: is the "
+                        "derivative right (one direction that moves every field at once, in binary64 at 1e-4 K and "
+                        "below, 5 to 7 runs), then how far it holds (the temperature alone at 1 and 0.3 K, 4 runs): it "
+                        "gives one verdict for the gradient, names any field with too small a share of the change to be "
+                        "judged, and cannot see two fields' errors that cancel each other. Both print the share of its "
+                        "prediction a 1 K edit gets")
     s.add_argument("--plant-error", default=None, help=argparse.SUPPRESS)   # refused in one sentence (plant_request)
     fast = s.add_argument_group("what a gradient costs (the table's gradient line and first-gradient routes)")
     fast.add_argument("--objectives", type=Path, default=None,
@@ -7342,8 +8579,9 @@ def add_ad_parsers(commands: argparse._SubParsersAction) -> None:
                       help="run the gradient window with every step boundary of the forward compared with the "
                            "recording, as the answer check's windows do (slower; one program per objective; default: "
                            "the row's gradient line where it has one)")
-    fast.add_argument("--boundary-layer", default=None, choices=("taped", "tape-free", "guarded", "floored"),
-                      help="on a row with a gradient line: the boundary layer's backward without its tape "
+    fast.add_argument("--boundary-layer", default=None, choices=("taped", "tape-free", "guarded", "floored", "training-live"),
+                      help="training-live differentiates the weak-shear mixing coefficients on generated hrrrv5 rows. "
+                           "On a row with a gradient line: the boundary layer's backward without its tape "
                            "(tape-free: faster; from this build a different linear model from the exact route, which "
                            "differentiates the turbulence closure, the plume's transport and the boundary-layer "
                            "height that the exact route holds, so its answer differs by design and is not "
@@ -7360,13 +8598,7 @@ def add_ad_parsers(commands: argparse._SubParsersAction) -> None:
                            "loaded program holds the forward's checkpoints in host memory between gradients (about "
                            "91,000 MiB at 59 steps; the command counts it). off runs every forward. Default: on "
                            "where the route names it")
-    cds = sorted({n for r in load_table()["rows"].values()
-                  for n in (((r.get("gradient_line") or {}).get("cloud_derivative") or {}).get("routes") or {})})
-    fast.add_argument("--cloud-derivative", default=None, choices=cds or ("shipped",),
-                      help="on a row whose gradient line names the option (the 3 km storm row): the cloud scheme's "
-                           "derivative with rain and droplet number following the forecast (number), the same "
-                           "form with both numbers held (gated), or as the earlier builds of this release ran it "
-                           "(shipped); default: the row's (number on the 3 km storm row)")
+    _cloud_derivative_arg(fast)
     fg = load_table()["doors"]["sensitivity"].get("first_gradient") or {}
     fast.add_argument("--first-gradient", default=None, choices=sorted(fg.get("routes") or {"recorded": {}}),
                       help="how a first gradient of a new forecast is made: recorded (record the forecast first, "
@@ -7374,6 +8606,8 @@ def add_ad_parsers(commands: argparse._SubParsersAction) -> None:
                            "this build: the door says why and where it pays); default: "
                            f"{fg.get('default', 'recorded')}")
     _strict_args(s)
+    from .ad.compiled import door as _compiled
+    _compiled.add_args(s, "sensitivity")
     from . import ad_session as _session
     _session.add_session_args(s)
     s.set_defaults(handler=_exit_codes(run_sensitivity))
@@ -7387,7 +8621,7 @@ def add_ad_parsers(commands: argparse._SubParsersAction) -> None:
                    help="also run the parameter tangent and report the parameter dot test (tangent vs adjoint)")
     p.add_argument("--no-self-dot", action="store_true",
                    help="skip the strict whole-state check of the parameter-carrier operator: the receipt's valid "
-                        "reads null (not checked)")
+                        "reads null (not checked), or false when a failed verdict is kept for this operator")
     p.add_argument("--self-dot", action="store_true",
                    help="run the strict check here even when an earlier param-grad on this plan and operator passed "
                         "it and its verdict is kept (default: that verdict is taken and not run again)")
@@ -7396,5 +8630,7 @@ def add_ad_parsers(commands: argparse._SubParsersAction) -> None:
     p.add_argument("--seed", type=int, default=None,
                    help="test direction of the whole-state dot (the runner's --seeds; default: the table's, 1)")
     _dot_bar_arg(p)
+    from .ad.compiled import door as _compiled
+    _compiled.add_args(p, "param-grad")
     p.set_defaults(handler=_exit_codes(run_param_grad))
 

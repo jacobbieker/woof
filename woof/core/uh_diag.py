@@ -597,12 +597,31 @@ def _to_host(arr):
     return arr if isinstance(arr, np.ndarray) else arr.get()
 
 
+def native_nwp_owns_windows(state) -> bool:
+    """Whether the native NWP package resets the interval windows itself.
+
+    It does, on the first step of each history interval (nwp_windows.cu), so
+    the history writer's reset must leave UP_HELI_MAX and the PSD hail planes
+    to it.  The package marks each state it prepares.  On a streamed domain
+    that is every slab, and the domain's own state never steps, so the mark
+    is read from the domain's carrier scalars, which the sweep fills from its
+    slabs.  Read off the unstepped state, the mark was absent, the reset
+    zeroed both windows on the slabs after every frame, and a split run's
+    checkpoint held zeros where the one-card checkpoint held the window.
+    """
+    if getattr(state, "_native_nwp_prepared", False):
+        return True
+    streamed = getattr(state, "_streamed_domain", None)
+    scalars = getattr(streamed, "scalars", None) or {}
+    return bool(scalars.get("_native_nwp_prepared", False))
+
+
 def reset_up_heli_max(state) -> None:
     """Zero the accumulator after its history frame is written (the WRF
     history-interval reset, module_diag_nwp.F:246-269, moved to the write
     itself -- ratified divergence 1 in the module docstring)."""
     existing = getattr(state, "existing_scratch", lambda slot: None)
-    if existing("gsd_step_count") is None and not getattr(state, "_native_nwp_prepared", False):
+    if existing("gsd_step_count") is None and not native_nwp_owns_windows(state):
         _zero_domain_slot(state, UP_HELI_MAX_SLOT)
     from woof.core.uh_layers import reset as reset_uh_layers
     reset_uh_layers(state)
@@ -632,9 +651,13 @@ def _zero_domain_slot(state, slot: str) -> None:
     streamed = getattr(state, "_streamed_domain", None)
     zero = getattr(streamed, "zero_scratch", None)
     if zero is not None and zero(slot):
-        # The ranked road zeroed its slabs (StreamedDomain.zero_scratch);
-        # the state's own copy follows, so a later re-attach cannot
-        # resurrect the stale one.
+        # The slabs already own the next window. A canonical nest borrows
+        # the pinned store, where the writer can still be reading this
+        # frame. Only RankedRun may mutate it, behind the store guard.
+        # An independent resident copy still needs clearing on reattach.
+        from woof.core.streamed_state import CanonicalStoreState
+        if isinstance(state, CanonicalStoreState):
+            return
         existing = getattr(state, "existing_scratch", None)
         buf = existing(slot) if existing is not None else None
         if buf is not None:

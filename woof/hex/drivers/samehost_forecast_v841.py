@@ -10,14 +10,26 @@ from __future__ import annotations
 from contextlib import contextmanager, nullcontext
 from collections import defaultdict
 from dataclasses import fields
+import functools
 import json
 import os
 from woof.hex import card_queue
 from pathlib import Path
+import sys
 import time
 import traceback
 from types import SimpleNamespace
+from woof.hex.netcdf_lock import NETCDF
 
+
+
+def forecast_dry_mass_summary(health):
+    """The rank runs' dry-air mass over the checked steps (run_cuda_v841_forecast.dry_mass_summary)."""
+    from woof.hex.drivers.run_cuda_v841_forecast import dry_mass_summary
+    try:
+        return dry_mass_summary(health)
+    except Exception as error:   # a receipt summary never stops a forecast's receipts
+        return {"error": f"{type(error).__name__}: {error}"}
 
 def _prepared_attribute_view(prepared):
     return SimpleNamespace(**{field.name: getattr(prepared, field.name) for field in fields(prepared)})
@@ -56,6 +68,74 @@ def _initial_rank_surface_updates(proof, stacks, devices, surface_accumulators, 
     return _parallel_map(snapshot, range(len(stacks)), workers)
 
 
+#: What a gfs_v17 run on several ranks says about the GFS-format history stream (woof.hex.gfs_history).  Each rank
+#: folds its owned cells and the coordinator writes one gfs-sfcf file per history frame from every rank's rows
+#: (gfs_history.attach_rank / rank_take / ranks_frame_job).  THE BREAKAGE THIS PREVENTS (two ranks at 60 km and two
+#: cards at 30 km, 1 Dec 2026): such a run wrote every model history frame and no gfs-sfcf file.
+GFS_HISTORY_ON_RANKS = ("written: gfs-sfcf.<valid>.nc beside each history frame, gathered from every rank's owned "
+                        "cells (a resumed run continues the averages and extremes its rank checkpoints carry)")
+GFS_HISTORY_OFF_ON_RANKS = "not written: the GFS-format stream is off (WOOF_HEX_GFS_HISTORY, or the suite row)"
+#: The stream armed on some ranks only (a rank's geometry failed): the forecast goes on, and its status line says so
+#: instead of calling the stream "off".
+GFS_HISTORY_PARTIAL_ON_RANKS = "not written: the GFS-format stream armed on ranks {armed} only (see the gfs_history line)"
+
+
+def _whole_mesh_cell_area(mesh, proof, layouts):
+    """The whole mesh's cell areas as an array the caller owns, for :func:`_gfs_v17_whole_mesh`; None on one rank
+    (nothing is gathered there) and for a mesh that carries no ``areaCell``.
+
+    Read while the prepared mesh is held. THE BREAKAGE THIS PREVENTS: the driver releases its preparation before the
+    step scope opens (``host_lifetime.release_preparation`` leaves ``host["prepared"]`` without its mesh), and the areas
+    were read from ``host["prepared"].mesh`` inside that scope, so every gfs_v17 run on more than one rank stopped
+    before step 1 on "SimpleNamespace object has no attribute mesh"."""
+    if len(layouts) <= 1:
+        return None
+    import numpy as np
+
+    try:
+        return np.array(proof._mesh_value(mesh, "areaCell"), dtype=np.float64, copy=True)
+    except AttributeError:
+        return None
+
+
+def _gfs_v17_whole_mesh(group, layouts, cell_area, *, first_step, regional=False):
+    """gfs_v17's set-up reductions over every column, for ranks that each hold only their own columns.
+
+    The gfs_v17 host forms the drag's vertical coordinate from the first step's interface pressures averaged over
+    its columns, and the drag's GFS resolution row from their mean cell area (``woof.core.gfs_v17_whole_mesh``).
+    Every rank gets the whole mesh's values in one-card column order: the owned columns of the step-1 interface
+    pressure gathered from the ranks (before step 1 only: a resumed run's coordinate comes from its checkpoint) and
+    the mesh's cell areas (``cell_area``: :func:`_whole_mesh_cell_area`, read before the preparation is released).
+    THE BREAKAGE THIS PREVENTS: each rank formed its own coordinate (55 of 56 values differ
+    on two ranks), so a multi-rank gfs_v17 forecast was not the one-card forecast, and its boundary record stopped
+    the run. Any other suite answers None and nothing is registered.
+    """
+    import numpy as np
+
+    parts = group.call("gfs_v17_interface_pressure", columns=bool(first_step))
+    if all(part is None for part in parts):
+        return None
+    if any(part is None for part in parts):
+        raise RuntimeError("gfs_v17 runs on some ranks only; every rank runs one suite")
+    if regional and first_step:
+        # 0.7.3: runs, with one line.  One card's regional host also averages the garbage column (a copy of the donor
+        # cell) into this domain-mean coordinate; the owned union has none, so the ranks' coordinate differs from the
+        # one card's by one duplicated column in the mean.  Until 0.7.3 it was refused.
+        print("woof hex: gfs_v17 on a limited-area mesh over several cards: the drag coordinate's domain mean leaves "
+              "out the one-card host's garbage column (one duplicated column), so it is not byte-equal to one card",
+              flush=True)
+    whole = None
+    if first_step:
+        from woof.hex.drivers.samehost_identity_v841 import _assemble_blocks
+        whole = _assemble_blocks(layouts, [np.ascontiguousarray(part["pressure"]) for part in parts],
+                                 "cell", 1, owned_only=True)
+    if cell_area is None:
+        raise RuntimeError("gfs_v17 on several ranks needs the mesh's cell areas (areaCell), and the mesh has none")
+    area = np.asarray(cell_area, dtype=np.float64)
+    group.call("gfs_v17_whole_mesh", interface_pressure=whole, cell_area=area)
+    return {"interface_pressure": None if whole is None else list(whole.shape), "cell_area": int(area.size)}
+
+
 def _checked_boundary_comparison(candidate, reference, step):
     from woof.hex.drivers.samehost_checks_v841 import compare_boundary_records
 
@@ -78,6 +158,57 @@ def device_list(text):
     if not devices or any(device < 0 for device in devices):
         raise ValueError("--samehost-devices needs non-negative device ordinals")
     return devices
+
+
+def refuse_rank_da_cycling(*, jedi_background=False) -> None:
+    """One line, before the run takes a card: the WOOF-ArWen route's same-host ranks write no JEDI background.
+
+    THE BREAKAGE THIS PREVENTS: the background is the global cycling contract (every physics field and the edge
+    winds on the whole mesh); the ranks hold them only on their own columns and nothing assembles them, so the file
+    would be written from no assembled state. Until 0.7.6 the same refusal came from the rank driver after the door's
+    preparation; a run the door gave several ranks by itself (a mesh one card does not hold) learnt it only there.
+
+    ``--da-analysis`` is not refused: the rank driver recouples the analysis on the whole mesh and scatters it to
+    every rank's columns and halos (:func:`woof.hex.drivers.samehost_restart_v841.scatter_analysis`), the one-card
+    DA-cycling restart's semantics."""
+    if jedi_background:
+        raise ValueError("--jedi-background on the ArWen physics route needs one rank: same-host ranks hold the "
+                         "physics fields and edge winds only on their own columns and do not assemble them into "
+                         "the global background file; write the background on one card, or on the MPAS physics "
+                         "route")
+
+
+def validate_partition_options(arguments):
+    """An experimental cut needs an explicit rank count and ownership of layout generation."""
+    method = getattr(arguments, "samehost_partition", None)
+    costs = getattr(arguments, "samehost_column_costs", None)
+    model = getattr(arguments, "samehost_column_cost_model", None)
+    if method is None:
+        if costs is not None:
+            raise ValueError("--samehost-column-costs needs --samehost-partition balanced-halo")
+        if model is not None:
+            raise ValueError("--samehost-column-cost-model needs --samehost-partition balanced-halo")
+        return
+    if costs is not None and model is not None:
+        raise ValueError("choose one of --samehost-column-costs and --samehost-column-cost-model")
+    devices = getattr(arguments, "samehost_devices", None)
+    if devices is None or len(device_list(devices)) < 2:
+        raise ValueError("--samehost-partition balanced-halo needs at least two --samehost-devices")
+    if (getattr(arguments, "samehost_layouts", None) is not None
+            or getattr(arguments, "samehost_part", None) is not None):
+        raise ValueError("--samehost-partition balanced-halo generates both assets; omit --samehost-layouts and --samehost-part")
+
+
+def add_partition_arguments(parser):
+    from woof.hex.drivers.samehost_column_costs import TEMPO_START
+
+    parser.add_argument("--samehost-partition", choices=("balanced-halo",),
+                        help="experimental cut that balances cells, fine-core cells and optional column costs, "
+                             "then scores the actual three-ring halo")
+    parser.add_argument("--samehost-column-costs", type=Path, metavar="FILE.npy",
+                        help="one finite positive work estimate or measured time per cell, in global grid cell order")
+    parser.add_argument("--samehost-column-cost-model", choices=(TEMPO_START,),
+                        help="experimental HRRRv5 TEMPO work estimate from the initialized forecast state")
 
 
 def resolved_fingerprint_every(arguments):
@@ -137,6 +268,41 @@ def request_options(arguments, request):
     # the 2 GB 20 km grid was hashed six times before the first step.
     from woof.hex.file_digest import sha256_file
     devices = device_list(arguments.samehost_devices)
+    from woof.hex import turbo_controls as _tc_sh
+    _tc_sh.refuse_fast_parts_if_strict()
+    if _tc_sh.fwd_speed_enabled() or _tc_sh.fast_dycore_enabled():
+        # The MPAS rank gates (mpasphys.memory_admission, launch_v842, samehost_v842) hand in a bare request
+        # (grid, scratch, cells): the suite, the init and the boundary directory are on the arguments.  Reading
+        # them only from the request classified every same-host regional hrrrv5 run as "suite=unspecified,
+        # domain=global, levels=-1", so GPUWM_HEX_FAST_REGIONAL_SHAPES=1 could never admit a two-card shape.
+        _sh_levels = None
+        _sh_lbc = getattr(request, "lbc_dir", None) or getattr(arguments, "lbc_dir", None)
+        _sh_regional = _sh_lbc is not None
+        _sh_init = getattr(request, "init", None) or getattr(arguments, "init", None)
+        if _sh_init is not None and Path(_sh_init).exists():
+            try:
+                import netCDF4 as _nc4
+                import numpy as _np
+                with NETCDF, _nc4.Dataset(str(_sh_init), "r") as _ds:
+                    if "nVertLevels" in _ds.dimensions:
+                        _sh_levels = int(len(_ds.dimensions["nVertLevels"]))
+                    if "bdyMaskCell" in _ds.variables:
+                        _bdy = _np.ma.asarray(_ds.variables["bdyMaskCell"][:]).compressed()
+                        if _bdy.size > 0 and int(_np.max(_bdy)) > 0:
+                            _sh_regional = True
+            except Exception:
+                pass
+        _sh_suite = (getattr(request, "physics_suite", None) or getattr(arguments, "physics_suite", None)
+                     or getattr(arguments, "native_admission_suite", None))
+        _tc_sh.require_proven_fwd_speed_shape(
+            suite=_sh_suite,
+            n_cells=getattr(request, "cells", None),
+            n_levels=_sh_levels,
+            world_size=len(devices),
+            is_regional=_sh_regional,
+            local_timestep=bool(getattr(request, "local_timestep", False)),
+            fullstep_local_timestep=bool(getattr(request, "fullstep_local_timestep", False)),
+        )
     if arguments.samehost_layouts is None and arguments.samehost_part is None:
         # Neither given: build them from this grid with the verified builder automatic card selection
         # uses (cached per grid digest).  Breakage the old refusal caused: a moving region crosses many
@@ -147,13 +313,16 @@ def request_options(arguments, request):
                          "build them from the grid): the layouts' halo ownership is verified against the part "
                          "file and the grid together")
     fingerprint_every = resolved_fingerprint_every(arguments)
-    layouts, _ = _layouts_and_tables(arguments.samehost_layouts, mesh_sha256=sha256_file(request.grid),
-                                     part_sha256=sha256_file(arguments.samehost_part))
+    layouts, tables = _layouts_and_tables(arguments.samehost_layouts, mesh_sha256=sha256_file(request.grid),
+                                          part_sha256=sha256_file(arguments.samehost_part))
     if len(layouts) != len(devices) or layouts[0]._global_cells != request.cells:
         raise ValueError("device assignments and layout coverage must match this mesh and partition count")
     return {"devices": devices, "layouts_path": arguments.samehost_layouts, "part_path": arguments.samehost_part,
             "transport": arguments.samehost_transport, "reference": arguments.samehost_reference,
             "fingerprint_every": fingerprint_every, "layouts": layouts,
+            # The halo tables _layouts_and_tables built from these layouts (frozen, read-only): a caller that
+            # needs build_all(layouts) takes them here instead of building them a second time.
+            "tables": tables,
             # --samehost-ranks: one process per card (default) or rank threads, on both physics routes.
             "rank_executor": getattr(arguments, "samehost_ranks", None)}
 
@@ -173,23 +342,86 @@ def built_layout_arguments(arguments, request, count):
     # and receipt verification; only move its default lifetime to the mesh.
     # Mesh inputs may be installed read-only or shared between users. Keep
     # generated assets in the writable user cache, never beside the grid.
-    cache_home = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    root = Path(os.environ.get("WOOF_HEX_CACHE_ROOT", cache_home / "woof hex")).expanduser()
+    from woof.hex.assets import hex_cache_root
+    root = hex_cache_root()
     assets = root / "samehost-layouts" / sha256_file(request.grid) / BUILDER_VERSION.replace("/", "-") / f"ranks{count}"
     with time_ledger.stage("prep.partition"):
         # Several cycles can start together. The next caller verifies the
         # completed receipt under the same lock instead of racing METIS or
         # reading partially written layouts. Reuse the static-cache lock.
         with _lock(assets / ".build.lock"):
-            receipt = build_assets(request.grid, ranks=count, output_dir=assets)
+            method = getattr(arguments, "samehost_partition", None)
+            if method is None:
+                receipt = build_assets(request.grid, ranks=count, output_dir=assets)
+            else:
+                model = getattr(arguments, "samehost_column_cost_model", None)
+                init = None
+                if model is not None:
+                    init = getattr(request, "init", None) or getattr(arguments, "init", None)
+                receipt = build_assets(request.grid, ranks=count, output_dir=assets, partition_method=method,
+                                       column_costs=getattr(arguments, "samehost_column_costs", None),
+                                       column_cost_model=model, init=init)
     selected = SimpleNamespace(**vars(arguments))
     selected.samehost_layouts = Path(receipt["layouts"])
     selected.samehost_part = Path(receipt["part"])
     return selected
 
 
-def lease_vram_mib(grid, count, *, cells, levels=55):
+def mpas_suite_lease_vram_mib(grid, count, *, cells, levels=55, suite):
+    """:func:`lease_vram_mib` for a member on a named MPAS suite.
+
+    Two or more cards: every rank of the partition the door builds (the verified, cached layout builder) priced by
+    the rank ledger the forecast door admits it with (:mod:`woof.hex.mpasphys.rank_ledger`), and the largest rank's
+    ``comfortable_bytes``: what its card shows with room to spare, so a co-tenant leased beside it is never short.
+    Before the mesh is built, the largest rank's columns estimated from the cell count
+    (:func:`woof.hex.mpasphys.rank_ledger.largest_rank`).  One card: the one-member curve the forecast door prices
+    one card with (``device_admission.route_required_free_bytes``, on this host's card).
+
+    THE BREAKAGE IT PREVENTS (2026-11-25): a named MPAS suite returned no lease size at all ("a named MPAS suite
+    route prices its own device memory"), so a box lease beside a 15 km rank was sized by hand."""
+    import math
+    from woof.hex.mpasphys.rank_ledger import MIB, largest_rank, rank_ledger
+
+    count = int(count)
+    if count == 1:
+        from woof.hex.device_admission import model_for_card, route_required_free_bytes
+        from woof.hex.forecast_door import read_card_profile
+
+        card = read_card_profile()
+        required = route_required_free_bytes(int(cells), model_for_card(card, "global", levels=int(levels)),
+                                             route="mpas", suite=suite)
+        return {"vram_mib_per_card": int(math.ceil(required / MIB)), "cards": 1, "local_columns": [int(cells)],
+                "card": card.as_dict(), "suite": suite,
+                "basis": "one member on one card: the MPAS route's one-card curve, its margin included"}
+    if Path(grid).is_file():
+        from types import SimpleNamespace
+        from woof.hex.file_digest import sha256_file
+        from woof.hex.partition_assets_v841 import load_layouts_npz
+
+        selected = built_layout_arguments(SimpleNamespace(), SimpleNamespace(grid=Path(grid)), count)
+        layouts = load_layouts_npz(selected.samehost_layouts, expect_mesh_sha256=sha256_file(grid),
+                                   expect_part_sha256=sha256_file(selected.samehost_part), expect_halo_rings=3)
+        ranks = [(int(layout.n_local_cells), int(layout.n_owned_cells)) for layout in layouts]
+        partition = "the partition the forecast door builds"
+    else:
+        shape = largest_rank(int(cells), count)
+        ranks = [(shape["local_cells"], shape["owned_cells"])]
+        partition = shape["basis"]
+    ledgers = [rank_ledger(local, int(levels), suite=suite, owned_cells=owned) for local, owned in ranks]
+    largest = max(ledgers, key=lambda ledger: ledger["comfortable_bytes"])
+    return {"vram_mib_per_card": int(math.ceil(largest["comfortable_bytes"] / MIB)), "cards": count,
+            "local_columns": [local for local, _ in ranks], "owned_columns": [owned for _, owned in ranks],
+            "required_mib_per_card": int(math.ceil(largest["required_bytes"] / MIB)), "suite": suite,
+            "ledger_row": largest["row"],
+            "basis": (f"the rank ledger's comfortable size of the largest rank ({partition}): what its card shows "
+                      "with room to spare")}
+
+
+def lease_vram_mib(grid, count, *, cells, levels=55, suite=None):
     """The per-card VRAM a box lease should declare for this mesh on ``count`` cards of this host.
+
+    ``suite``: a named MPAS suite is priced as the MPAS route's forecast door prices it
+    (:func:`mpas_suite_lease_vram_mib`); None is the WOOF-ArWen route's row below.
 
     THE BREAKAGE IT PREVENTS: box leases were declared by hand from an old
     receipt (the 30 km 2-card run declared 26,000 MiB and each card peaked at
@@ -208,6 +440,8 @@ def lease_vram_mib(grid, count, *, cells, levels=55):
     from woof.hex.file_digest import sha256_file
     from woof.hex.partition_assets_v841 import load_layouts_npz
 
+    if suite is not None:
+        return mpas_suite_lease_vram_mib(grid, count, cells=cells, levels=levels, suite=suite)
     count = int(count)
     card = read_card_profile()
     if count > 1:
@@ -337,6 +571,149 @@ def _parallel_map(function, items, workers):
         return list(pool.map(function, items))
 
 
+def _lead_label(step, *, dt):
+    """A frame's lead as the plain line names it: f004 at whole hours, else the lead in minutes."""
+    seconds = float(step) * float(dt)
+    return f"f{int(round(seconds / 3600)):03d}" if abs(seconds % 3600) < 1e-6 else f"+{seconds / 60:.0f} min"
+
+
+def _writer_registry():
+    """The species rows this run registered (run_time_registry), for the history writer process to register too.
+
+    Only the species registries: the writer process imports no physics or card module."""
+    from woof.hex import run_time_registry
+    record = run_time_registry.snapshot()
+    return {"species_rows": record.get("species_rows", []), "extended_rows": record.get("extended_rows", [])}
+
+
+def _remote_hosts(group):
+    """How many hosts other than this one send rank fields (each gets a wire share in the memory bound)."""
+    for name in ("remote_hosts", "n_remote_hosts"):
+        value = getattr(group, name, None)
+        if isinstance(value, int):
+            return value
+        if isinstance(value, (list, tuple, set)):
+            return len(value)
+    hosts = getattr(group, "hosts", None)
+    if isinstance(hosts, (list, tuple, set)) and hosts:
+        return max(0, len(set(hosts)) - 1)
+    return 0
+
+
+def _history_kind(name):
+    return "edge" if name == "normal_u" else "cell"
+
+
+def _accepts(function, name):
+    import inspect
+    try:
+        return name in inspect.signature(function).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _assemble_into(layouts, arrays, kinds, pads, out):
+    """``assemble_owned_arrays`` of the whole frame, straight into ``out`` (the frame map) when the assembly takes a
+    target (identity contract 2), else into its own arrays (the frame map then copies them, field by field)."""
+    from woof.hex.drivers.samehost_identity_v841 import assemble_owned_arrays
+    if out is not None and _accepts(assemble_owned_arrays, "out"):
+        return assemble_owned_arrays(layouts, arrays, kinds=kinds, native_pads=pads, consume=True, out=out)
+    return assemble_owned_arrays(layouts, arrays, kinds=kinds, native_pads=pads, consume=True)
+
+
+def _streams_fields(pending):
+    """Whether this frame can be assembled field by field as the ranks' fields arrive (identity contracts 2, 3)."""
+    from woof.hex.drivers import samehost_identity_v841 as identity
+    return (hasattr(identity, "assemble_owned_field") and bool(pending)
+            and all(callable(getattr(rank, "field", None)) for rank in pending))
+
+
+def _pending_names(rank):
+    names = getattr(rank, "names", None)
+    if names is not None:
+        return tuple(names() if callable(names) else names)
+    return tuple(rank.result())
+
+
+def _assemble_streamed(layouts, pending, pads, frame, meta, static):
+    """Assemble each field into the frame map as soon as every rank's slab of it is here, and hand it to the writer
+    at once: the encoder starts on the first field while later ones are still on the wire."""
+    if pads:
+        # The streamed assembly (identity contract 2) has no native padding: a regional frame is assembled whole.
+        arrays = [rank.result() for rank in pending]
+        return _assemble_into(layouts, arrays, {name: _history_kind(name) for name in arrays[0]}, pads, frame.out)
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    from woof.hex.drivers import samehost_identity_v841 as identity
+    from woof.hex.partition_executor_v841 import ExecutorError
+    from woof.hex.partition_samehost_tables_v841 import build_all
+
+    def _abort_all(error):
+        for rank_frame in pending:
+            abort = getattr(rank_frame, "abort", None)
+            if callable(abort):
+                try:
+                    abort(f"streamed assembly failed: {type(error).__name__}: {error}")
+                except Exception:
+                    pass
+
+    layouts = tuple(layouts)
+    pool = None
+    futures = []
+    try:
+        # Validate partition ownership ONCE per frame instead of re-running build_all(layouts) for every field (~50x/frame).
+        build_all(layouts)
+        first_names = set(_pending_names(pending[0]))
+        for rank_frame in pending[1:]:
+            if set(_pending_names(rank_frame)) != first_names:
+                raise ExecutorError("history field paths diverge between ranks")
+        names = sorted(first_names)
+        frame.declare(names, meta=meta, static=static)
+
+        def one(name):
+            array = identity.assemble_owned_field(layouts, pending, name, _history_kind(name), out=frame.out,
+                                                  _validated=True)
+            frame.ready(name, {name: array})
+            return name, array
+
+        # Sorted order is the order the fields arrive in and the order the encoder reads them.
+        pool = ThreadPoolExecutor(max_workers=min(len(names) or 1, 4), thread_name_prefix="hex-history-field")
+        futures = [pool.submit(one, name) for name in names]
+        assembled_unordered = {}
+        for fut in as_completed(futures):
+            name, array = fut.result()
+            assembled_unordered[name] = array
+    except BaseException as error:
+        # Abort every participating receiver frame immediately so a failed validation/declare/scatter never
+        # leaves TCP staging charged or sibling field workers deadlocked.
+        for fut in futures:
+            fut.cancel()
+        _abort_all(error)
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
+        raise
+    else:
+        pool.shutdown(wait=True)
+    # Require every rank frame's terminal wire/schema validation before declaring assembly complete.
+    for rank_frame in pending:
+        done_fn = getattr(rank_frame, "done_future", None)
+        if callable(done_fn):
+            done_fn().result()
+    return {name: assembled_unordered[name] for name in names}
+
+
+def _call_build(build, *args, frame=None):
+    """``build(*args)``, with ``frame=`` when there is a frame map and ``build`` takes it (the old builds do not)."""
+    if frame is not None:
+        import inspect
+        try:
+            parameters = inspect.signature(build).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        if "frame" in parameters or any(p.kind is p.VAR_KEYWORD for p in parameters.values()):
+            return build(*args, frame=frame)
+    return build(*args)
+
+
 def _off_path_workers(name, default):
     text = os.environ.get(name, str(default))
     try:
@@ -384,10 +761,19 @@ class _AsyncHistoryWriter:
     finished frame (step, path, seconds, UTC) is appended there, which is how
     a renderer starts on a frame the moment it is complete.
     ``WOOF_HEX_ASYNC_HISTORY=0`` restores the inline writer.
+
+    THE FRAME PIPELINE (default since 26 Nov 2026; ``WOOF_HEX_HISTORY_PIPELINE=off`` restores the per-frame child
+    above). One writer process for the whole forecast reads each frame in place from a tmpfs frame map
+    (:mod:`woof.hex.history_pipeline`): no spool copy (14 s and 37.8 GB a 15 km L127 frame), no interpreter start a
+    frame, the run's species row bound for the writer (the 16-card frame's seven TEMPO species had empty units),
+    the hashes and the gate beside the encoder, the durable mark before the file digest, and back-pressure that
+    says which frame waits and for what. ``build`` may take ``frame=`` (a :class:`history_pipeline.FrameHandle`)
+    to assemble straight into the map.
     """
 
     def __init__(self, write, array_sha256, frame_records, frame_hashes, *, workers=1,
-                 ready_path=None, gates=None):
+                 ready_path=None, gates=None, species=None, registry=None, describe=None, remote_hosts=0,
+                 pipeline=None):
         import queue
         import threading
         self._module = write.__module__
@@ -413,46 +799,219 @@ class _AsyncHistoryWriter:
         # captured host arrays. Queue(maxsize) alone excludes active frames.
         self._slots = threading.BoundedSemaphore(self.workers)
         self._closed = False
+        self._admitting = 0
+        self._admit_cond = threading.Condition(self._lock)
+        self.slot_wait_seconds = 0.0
+        from woof.hex import history_pipeline
+        use_pipeline = history_pipeline.enabled() if pipeline is None else bool(pipeline)
+        self._pipeline = None
+        self._complete_queue = None
+        self._complete_thread = None
+        if use_pipeline:
+            self._pipeline = history_pipeline.HistoryPipeline(
+                write, array_sha256, frames_in_flight=self.workers, constants=self._constants,
+                species=tuple(species) if species is not None else None, registry=registry,
+                remote_hosts=remote_hosts, describe=describe,
+                hash_workers=_off_path_workers("WOOF_HEX_GATHER_THREADS", 8))
+            self._complete_queue = queue.Queue()
+            self._complete_thread = threading.Thread(
+                target=self._complete_loop, name="hex-history-complete", daemon=True
+            )
+            self._complete_thread.start()
         self._threads = [threading.Thread(target=self._run, name=f"hex-history-writer-{index}", daemon=True)
                          for index in range(self.workers)]
         for thread in self._threads:
             thread.start()
 
+    def receipt(self):
+        """The writer's own receipt block (the pipeline's bounds, waits and process), or None on the old path."""
+        return self._pipeline.receipt() if self._pipeline is not None else None
+
     def _reserve(self):
         if self._closed:
             raise RuntimeError("history writer is closed")
-        self._slots.acquire()
+        if not self._slots.acquire(blocking=False):
+            began = time.perf_counter()
+            print(f"history writer behind: step {getattr(self, '_next_step', '?')} waits; {self.workers} frames "
+                  "writing; forecast paused until one is written", flush=True)
+            self._slots.acquire()
+            self.slot_wait_seconds += time.perf_counter() - began
         if self._error is not None:
             self._slots.release()
             raise RuntimeError(f"history writer failed earlier: {self._error!r}") from self._error
 
-    def _submit_reserved(self, step, path, build):
+    class _SlotReservation:
+        """Truthy reservation token for non-pipeline mode so close() tracks in-flight admissions identically."""
+
+        __slots__ = ("_from_reserve",)
+
+        def __init__(self):
+            self._from_reserve = True
+
+    def reserve(self, step, path):
+        """Wait for room for one more frame (saying so when it waits); the token goes to ``capture``.
+
+        A separate call so the forecast can account the wait apart (``wall_accounting.history_slot_wait``)."""
+        import threading
+        with self._admit_cond:
+            if self._closed:
+                raise RuntimeError("history writer is closed")
+            if self._error is not None:
+                raise RuntimeError(f"history writer failed earlier: {self._error!r}") from self._error
+            self._admitting += 1
+        handle = None
+        slot_acquired = False
+        try:
+            if self._pipeline is not None:
+                before = self._pipeline.slot_wait_seconds
+                handle = self._pipeline.reserve(step, path)
+                self.slot_wait_seconds += self._pipeline.slot_wait_seconds - before
+                # Bind completion ticket at reservation time so strict reservation order is preserved even if
+                # submit() calls arrive out of order, and close() waits for admission before posting sentinels.
+                ticket = {
+                    "step": step,
+                    "path": path,
+                    "frame": handle,
+                    "future": None,
+                    "ready": threading.Event(),
+                    "hashes": None,
+                    "began": None,
+                    "build_error": None,
+                    "cancelled": False,
+                }
+                handle._complete_ticket = ticket
+                handle._from_reserve = True
+                self._complete_queue.put(ticket)
+                return handle
+            self._next_step = step
+            self._reserve()
+            slot_acquired = True
+            return self._SlotReservation()
+        except BaseException as error:
+            if handle is not None and not handle.verdict_sent:
+                try:
+                    handle.cancel(error)
+                except BaseException:
+                    pass
+            elif slot_acquired:
+                self._slots.release()
+            with self._admit_cond:
+                self._admitting = max(0, self._admitting - 1)
+                self._admit_cond.notify_all()
+            raise
+
+    def _release_reservation(self, reservation, error):
+        """A capture that failed before its frame existed gives its room back; the forecast raises the error."""
+        was_reserved = bool(getattr(reservation, "_from_reserve", False))
+        if was_reserved:
+            reservation._from_reserve = False
+        try:
+            if self._pipeline is not None:
+                ticket = getattr(reservation, "_complete_ticket", None)
+                if ticket is not None:
+                    ticket["cancelled"] = True
+                    ticket["build_error"] = error
+                    ticket["ready"].set()
+                reservation.cancel(error)
+            else:
+                self._slots.release()
+        finally:
+            if was_reserved:
+                with self._admit_cond:
+                    self._admitting = max(0, self._admitting - 1)
+                    self._admit_cond.notify_all()
+
+    def _submit_reserved(self, step, path, build, reservation=None, *, _pre_reserved: bool = False):
         from concurrent.futures import Future
-        future = Future()
-        self._queue.put((step, path, build, future))
+        import threading
+        ticket = getattr(reservation, "_complete_ticket", None) if self._pipeline is not None else None
+        try:
+            if _pre_reserved and reservation is not None and getattr(reservation, "_from_reserve", False):
+                reservation._from_reserve = False
+            if self._pipeline is not None and reservation is not None:
+                reservation.timings["handover_at"] = time.perf_counter()
+            future = Future()
+            with self._admit_cond:
+                if self._closed:
+                    raise RuntimeError("history writer is closed")
+                if self._pipeline is not None:
+                    if ticket is None:
+                        # Direct reservation created outside reserve() (e.g. unit test calling _pipeline.reserve() directly).
+                        ticket = {
+                            "step": step,
+                            "path": path,
+                            "frame": reservation,
+                            "future": future,
+                            "ready": threading.Event(),
+                            "hashes": None,
+                            "began": None,
+                            "build_error": None,
+                            "cancelled": False,
+                        }
+                        reservation._complete_ticket = ticket
+                        self._complete_queue.put(ticket)
+                    else:
+                        ticket["future"] = future
+                self._queue.put((step, path, build, future, reservation, ticket))
+        except BaseException as error:
+            # Never leave a ticket unsignaled or reservation orphaned if Future()/handover/queue insertion or close fails!
+            if ticket is not None:
+                ticket["cancelled"] = True
+                ticket["build_error"] = error
+                ticket["ready"].set()
+            if self._pipeline is not None and reservation is not None and not reservation.verdict_sent:
+                try:
+                    reservation.cancel(error)
+                except BaseException:
+                    pass
+            elif self._pipeline is None and _pre_reserved:
+                self._slots.release()
+            raise
+        finally:
+            if _pre_reserved:
+                with self._admit_cond:
+                    self._admitting = max(0, self._admitting - 1)
+                    self._admit_cond.notify_all()
         return future
 
-    def submit(self, step, path, build):
-        self._reserve()
-        return self._submit_reserved(step, path, build)
+    def submit(self, step, path, build, reservation=None):
+        pre_reserved = bool(getattr(reservation, "_from_reserve", False))
+        if reservation is None:
+            reservation = self.reserve(step, path)
+            pre_reserved = True
+        try:
+            wrapped = functools.partial(_call_build, build)
+        except BaseException as error:
+            if pre_reserved:
+                self._release_reservation(reservation, error)
+            raise
+        return self._submit_reserved(step, path, wrapped, reservation, _pre_reserved=pre_reserved)
 
-    def capture(self, step, path, gather, build):
+    def capture(self, step, path, gather, build, reservation=None):
         # Reserve BEFORE allocating another frame's pinned storage. A slow
         # disk or product consumer cannot grow the history buffer inventory.
-        self._reserve()
+        pre_reserved = bool(getattr(reservation, "_from_reserve", False))
+        if reservation is None:
+            reservation = self.reserve(step, path)
+            pre_reserved = True
         try:
             arrays = gather()
-        except BaseException:
-            self._slots.release()
+            wrapped = functools.partial(_call_build, build, arrays)
+        except BaseException as error:
+            self._release_reservation(reservation, error)
             raise
-        return self._submit_reserved(step, path, lambda: build(arrays))
+        return self._submit_reserved(step, path, wrapped, reservation, _pre_reserved=pre_reserved)
 
     def _run(self):
         while True:
             item = self._queue.get()
             if item is None:
                 return
-            step, path, build, future = item
+            if self._pipeline is not None:
+                self._run_pipelined(*item)
+                item = None   # an idle writer thread must not hold the last frame's build (and its arrays)
+                continue
+            step, path, build, future, _, _ = item
             began = time.perf_counter()
             try:
                 if self._error is not None:
@@ -500,6 +1059,126 @@ class _AsyncHistoryWriter:
                 item = build = snapshot = static = items = pending = checked_hashes = None
                 self._slots.release()
 
+    @staticmethod
+    def _set_future_result(future, value):
+        from concurrent.futures import InvalidStateError
+        if not future.done():
+            try:
+                future.set_result(value)
+            except InvalidStateError:
+                pass
+
+    @staticmethod
+    def _set_future_exception(future, error):
+        from concurrent.futures import InvalidStateError
+        if not future.done():
+            try:
+                future.set_exception(error)
+            except InvalidStateError:
+                pass
+
+    def _run_pipelined(self, step, path, build, future, frame, ticket):
+        """One frame on the pipeline: assemble into the map, publish, hash/gate, then release input leases immediately.
+
+        Post-verdict completion (awaiting the writer process's durable/digest result and appending ``history-ready.jsonl``)
+        runs on ``_complete_thread`` in strict reservation order so slow whole-file SHA-256 digests never starve
+        build workers, never hold rank frame leases open, and never invert ready-manifest order.
+        """
+        began = time.perf_counter()
+        snapshot = static = placed = None
+        try:
+            if self._error is not None:
+                raise RuntimeError(f"history writer failed earlier: {self._error!r}") from self._error
+            with output_span("forecast.output.history", step):
+                mark = time.perf_counter()
+                snapshot, static = build(frame=frame)
+                frame.timings["build_seconds"] = round(time.perf_counter() - mark, 3)
+                placed = frame.publish(snapshot, static)
+                hashes = frame.finish()
+                # Drop all assembled/input array references BEFORE awaiting the writer child's disk/SHA-256 completion,
+                # so rank-transport leases return immediately and the next forecast hour never stalls on this worker.
+                build = snapshot = static = placed = None
+            ticket["hashes"] = hashes
+            ticket["began"] = began
+            ticket["ready"].set()
+        except BaseException as error:  # noqa: BLE001 - re-raised on the coordinator by submit()/close()
+            # ALWAYS give the writer child a terminal disposition (cancel or refusal verdict) so shutdown never hangs!
+            if frame is not None and not frame.verdict_sent:
+                try:
+                    if frame.declared is None:
+                        frame.cancel(error)
+                    else:
+                        frame.finish(error)
+                except BaseException:  # noqa: BLE001 - preserve the originating error
+                    pass
+            with self._lock:
+                if self._error is None:
+                    self._error = error
+            ticket["build_error"] = error
+            ticket["began"] = began
+            ticket["ready"].set()
+        finally:
+            build = snapshot = static = placed = frame = ticket = None
+
+    def _complete_loop(self):
+        """Wait for pipelined frames' durable+digest completion in strict reservation order off the build workers."""
+        while True:
+            ticket = self._complete_queue.get()
+            if ticket is None:
+                return
+            step = ticket["step"]
+            path = ticket["path"]
+            frame = ticket["frame"]
+            future = ticket["future"]
+            began = time.perf_counter()
+            record = hashes = None
+            try:
+                ticket["ready"].wait()
+                future = ticket["future"]
+                if ticket["began"] is not None:
+                    began = ticket["began"]
+                if ticket.get("cancelled"):
+                    if future is not None and ticket["build_error"] is not None:
+                        self._set_future_exception(future, ticket["build_error"])
+                    continue
+                build_error = ticket["build_error"]
+                if build_error is not None:
+                    if future is not None:
+                        self._set_future_exception(future, build_error)
+                    continue
+                hashes = ticket["hashes"]
+                record = frame.future.result()
+                seconds = time.perf_counter() - began
+                record = dict(record)
+                timings = record.get("pipeline") or {}
+                record["handoff"] = {"mode": "frame-map", "buffer_bytes": timings.get("map_bytes"),
+                                     "seconds": timings.get("map_copy_seconds", 0.0),
+                                     "hash_wait_seconds": timings.get("hash_wait_seconds"),
+                                     "writer_process": "long-lived"}
+                with self._lock:
+                    if self._ready is not None:
+                        from datetime import datetime, timezone
+                        line = {"step": int(step), "path": str(path), "seconds": round(seconds, 3),
+                                "utc": datetime.now(timezone.utc).isoformat()}
+                        for key in ("handover_to_durable_seconds", "durable_after_last_byte_seconds", "sha256_seconds"):
+                            if timings.get(key) is not None:
+                                line[key] = timings[key]
+                        with self._ready.open("a", encoding="utf-8") as stream:
+                            stream.write(json.dumps(line) + "\n")
+                    self._hashes[str(step)] = hashes
+                    self._records[str(step)] = record
+                    self.frames += 1
+                self._set_future_result(future, record)
+            except BaseException as error:  # noqa: BLE001 - re-raised on the coordinator by submit()/close()
+                with self._lock:
+                    if self._error is None:
+                        self._error = error
+                self._set_future_exception(future, error)
+            finally:
+                with self._lock:
+                    self.write_seconds += time.perf_counter() - began
+                ticket = frame = hashes = future = record = None
+
     _CHILD = (
         "import importlib, json, sys\n"
         "from pathlib import Path\n"
@@ -544,12 +1223,30 @@ class _AsyncHistoryWriter:
             return record
 
     def close(self):
-        if not self._closed:
-            self._closed = True
-            for _ in self._threads:
-                self._queue.put(None)
+        should_join = False
+        with self._admit_cond:
+            if not self._closed:
+                self._closed = True
+                self._admit_cond.notify_all()
+                while self._admitting > 0:
+                    self._admit_cond.wait()
+                for _ in self._threads:
+                    self._queue.put(None)
+                should_join = True
+        if should_join:
             for thread in self._threads:
                 thread.join()
+            try:
+                if self._pipeline is not None:
+                    self._pipeline.close()
+            except BaseException as error:
+                with self._lock:
+                    if self._error is None:
+                        self._error = error
+            finally:
+                if self._complete_thread is not None:
+                    self._complete_queue.put(None)
+                    self._complete_thread.join()
         for mapping in (self._records, self._hashes, self._gates):
             if mapping is not None:
                 ordered = sorted(mapping.items(), key=lambda item: int(item[0]))
@@ -575,39 +1272,114 @@ class _AsyncBoundaryWriter:
     ``WOOF_HEX_ASYNC_BOUNDARY=0`` restores the inline path.
     """
 
-    def __init__(self, process):
+    def __init__(self, process, *, max_pending: int = 1):
         import queue
         import threading
+        if int(max_pending) < 1:
+            raise ValueError("boundary writer max_pending must be positive")
         self._process = process
         self._queue = queue.Queue()
+        self._cond = threading.Condition()
+        self._max_pending = int(max_pending)
+        self._in_flight = 0
+        self._admitting = 0
         self._error = None
+        self._closed = False
         self.seconds = 0.0
+        self.wait_seconds = 0.0
         self._thread = threading.Thread(target=self._run, name="hex-boundary-writer", daemon=True)
         self._thread.start()
 
-    def submit(self, step, collected):
-        if self._error is not None:
-            raise RuntimeError(f"boundary writer failed earlier: {self._error!r}") from self._error
-        self._queue.put((step, collected))
+    def reserve(self):
+        """Wait for the previous boundary to finish and drop its leases BEFORE collecting another boundary."""
+        began = time.perf_counter()
+        with self._cond:
+            while True:
+                if self._error is not None:
+                    raise RuntimeError(f"boundary writer failed earlier: {self._error!r}") from self._error
+                if self._closed:
+                    raise RuntimeError("boundary writer is closed")
+                if self._in_flight < self._max_pending:
+                    self._in_flight += 1
+                    self._admitting += 1
+                    self.wait_seconds += time.perf_counter() - began
+                    return True
+                self._cond.wait()
+
+    def _cancel_reservation(self):
+        with self._cond:
+            self._in_flight = max(0, self._in_flight - 1)
+            self._admitting = max(0, self._admitting - 1)
+            self._cond.notify_all()
+
+    def capture(self, step, collect):
+        """Reserve bounded capacity BEFORE calling ``collect()``, releasing the slot if collection fails."""
+        self.reserve()
+        try:
+            collected = collect()
+        except BaseException:
+            self._cancel_reservation()
+            raise
+        self.submit(step, collected, _reserved=True)
+
+    def submit(self, step, collected, *, _reserved: bool = False):
+        if not _reserved:
+            self.reserve()
+        with self._cond:
+            if self._error is not None:
+                self._in_flight = max(0, self._in_flight - 1)
+                self._admitting = max(0, self._admitting - 1)
+                self._cond.notify_all()
+                raise RuntimeError(f"boundary writer failed earlier: {self._error!r}") from self._error
+            if self._closed:
+                self._in_flight = max(0, self._in_flight - 1)
+                self._admitting = max(0, self._admitting - 1)
+                self._cond.notify_all()
+                raise RuntimeError("boundary writer is closed")
+            try:
+                self._queue.put((step, collected))
+            except BaseException:
+                self._in_flight = max(0, self._in_flight - 1)
+                self._admitting = max(0, self._admitting - 1)
+                self._cond.notify_all()
+                raise
+            self._admitting = max(0, self._admitting - 1)
+            self._cond.notify_all()
 
     def _run(self):
         while True:
             item = self._queue.get()
             if item is None:
                 return
-            if self._error is not None:
-                continue
             began = time.perf_counter()
             try:
-                self._process(*item)
+                if self._error is None:
+                    self._process(*item)
             except BaseException as error:
-                self._error = error
+                with self._cond:
+                    if self._error is None:
+                        self._error = error
             finally:
                 self.seconds += time.perf_counter() - began
+                # Release all rank-frame references BEFORE waking the next boundary admission or blocking on get().
+                item = None
+                with self._cond:
+                    self._in_flight = max(0, self._in_flight - 1)
+                    self._cond.notify_all()
 
     def close(self):
-        self._queue.put(None)
-        self._thread.join()
+        should_join = False
+        with self._cond:
+            if not self._closed:
+                self._closed = True
+                self._cond.notify_all()
+                # Wait for any admitted producer still inside collect() before enqueuing the sentinel.
+                while self._admitting > 0:
+                    self._cond.wait()
+                self._queue.put(None)
+                should_join = True
+        if should_join:
+            self._thread.join()
         if self._error is not None:
             raise RuntimeError(f"boundary writer failed: {self._error!r}") from self._error
 
@@ -698,6 +1470,102 @@ def _exchange_before_scalar_boundary_adjust(regional, exchanger):
     regional.bdy_adjust_scalars = adjust
 
 
+def suite_floor_words(entry, request, required):
+    """The refusal's words when the suite's measured runs set this card's price
+    (device_admission.arwen_shared_card_floor_bytes), else empty."""
+
+    floor = int(entry.get("suite_floor") or 0)
+    if not floor or floor + int(entry.get("stochastic_bytes") or 0) < int(required):
+        return ""
+    from woof.hex.device_admission import (ARWEN_SHARED_CARD_PEAKS, admission_suite, arwen_suite_runs_words,
+                                          gfs_v17_step_one_copy_price_words)
+    suite = getattr(request, "physics_suite", None)
+    levels = int(entry["model"].levels)
+    ranks = len(entry["owned_ranks"])
+    shared = "; ".join(f"{peak.ranks} rank processes of {peak.cells:,} columns at {peak.levels} levels on one card "
+                       f"held {peak.peak_mib:,.0f} MiB" + (" with the drag" if peak.ngw else "")
+                       for peak in ARWEN_SHARED_CARD_PEAKS if peak.suite == suite)
+    # gfs_v17 on woof before 3.0.18: each rank process's whole-mesh copy of the drag coordinate at step 1.
+    local = entry.get("local_cells")
+    copy = "" if not local else gfs_v17_step_one_copy_price_words(int(request.cells), levels, admission_suite(suite),
+                                                                  getattr(request, "memory_margin", None),
+                                                                  local_cells=local)[1]
+    return (f"; {ranks} rank process(es) of one {suite} member on this card are never priced under the suite's "
+            f"measured runs, {floor / 2**20:,.0f} MiB with the margin (device_admission.arwen_shared_card_floor_bytes; "
+            f"{arwen_suite_runs_words(int(request.cells), levels, suite, step_one_copy=False)}"
+            + (f"; {shared}" if shared and ranks > 1 else "") + (f"; {copy}" if copy else "") + ")"
+            + (": give each rank its own card, " if ranks > 1 else ": use more cards, ")
+            + "a larger card or one with more free memory, or a smaller --memory-margin")
+
+
+def rank_shape(request, options):
+    """(levels, species, floor) for the ArWen-route rank gate: the init's level count, the physics backend's scalar
+    count, and a function pricing one rank from the rank ledger (``rank_ledger.arwen_rank_ledger``; None where no
+    row covers the suite) at a limiter width (admit_request prices every card at the one width
+    speed_words.choose_limiter_width picks for all ranks; None: today's schedule law).
+
+    THE BREAKAGE IT PREVENTS (a rented 8-card machine, 26 Nov 2026): tempo_edmf at 15 km and 127 levels on 8 process ranks was
+    admitted from the one-card whole-mesh row at 55 levels (29,767 MiB) and ran out of memory at step 2 with the
+    default 7 species a limiter pass; with one a pass its ranks filled their 96 GB cards.  Nothing priced what a
+    process rank of that suite holds, nor followed the init's levels or the suite's species."""
+
+    levels = species = None
+    try:
+        from woof.hex.mesh_rows import _dimensions
+        levels = int(_dimensions(Path(request.init))["nVertLevels"])
+    except Exception:  # no readable init: the model's own levels
+        levels = None
+    try:
+        from woof.hex.physics_backend_admission import resolve_backend
+        species = len(resolve_backend(getattr(request, "physics_backend", "wsm6_column")).model_scalar_names()) or None
+    except Exception:
+        species = None
+    suite = getattr(request, "physics_suite", None)
+
+    def floor(layout, width=None):
+        """The rank's ledger at ``width`` species a limiter pass (None: today's schedule law)."""
+        from woof.hex.mpasphys.rank_ledger import arwen_rank_ledger, arwen_rows
+        if levels is None or not any(suite in row["suites"] for row in arwen_rows()):
+            return None
+        from woof.hex.speed_words import schedule_species_per_pass
+        count = species or next(int(row["species"]) for row in arwen_rows() if suite in row["suites"])
+        cells, edges = int(layout.n_local_cells), int(getattr(layout, "n_local_edges", 3 * int(layout.n_local_cells)))
+        return arwen_rank_ledger(cells, edges, levels, suite=suite, species=count,
+                                 species_per_pass=schedule_species_per_pass(count, width))
+
+    from woof.hex.mpasphys.rank_ledger import arwen_rows
+    # The species the limiter splits (the backend's scalars, else the row's), for the width chooser.
+    floor.species = species or next((int(row["species"]) for row in arwen_rows() if suite in row["suites"]), None)
+
+    return levels, species, floor
+
+
+def _lead_host_card_of_rank(options):
+    """``{rank: card}`` for the ranks the lead host (host 0) runs when ``--hosts`` spans several hosts, else None.
+
+    THE BREAKAGE THIS PREVENTS (woof hex 0.7.6, two 8-card boxes, 9 Dec 2026): a card ordinal is a different card on
+    each host, but admission grouped ranks by ordinal over every host, so host 0's card 0 was priced with rank 0 and
+    host 1's rank 8 as two co-tenants: gfs_v17 15 km L127 on 16 cards refused at 124,250 MiB against 97,249 although
+    each card holds one rank (about 48 GB measured).  The lead prices only its own cards, with the ranks the run's
+    plan (:func:`woof.hex.multihost.plan_ranks`, least cross-host halo, not rank order) puts on each; the MPAS route
+    slices the same way (mpasphys.memory_admission._slice_multihost_admission).  A joined host admits nothing here.
+    """
+    from ..multihost import ENV_HOSTS, current, parse_hosts, plan_ranks
+
+    session = current()
+    specs = list(session.hosts) if session is not None else []
+    if len(specs) <= 1:
+        text = os.environ.get(ENV_HOSTS)
+        specs = list(parse_hosts(text)) if text else []
+    if len(specs) <= 1:
+        return None
+    tables = options.get("tables")
+    if tables is not None and len(tables) == sum(len(spec.cards) for spec in specs):
+        plan = plan_ranks(specs, tables)
+        return {int(rank): int(plan.card_of_rank[rank]) for rank in plan.local_ranks(0)}
+    return {rank: int(card) for rank, card in enumerate(specs[0].cards)}
+
+
 def admit_request(request, registry, options, door):
     """Price each resident rank, summing ranks that share a physical card.
 
@@ -718,11 +1586,18 @@ def admit_request(request, registry, options, door):
             raise ValueError(f"{name} is set; same-host admission cannot open a local card")
     import cupy as cp
     from woof.hex.drivers.samehost_rank_group_v841 import executor_choice
+    from woof.hex.samehost_admission import cuda_card_memory, split_fit_words
     executor, _ = executor_choice(options.get("rank_executor"), options["devices"])
-    count = cp.cuda.runtime.getDeviceCount()
-    records, floors, verdicts = [], {}, []
-    for device in sorted(set(options["devices"])):
-        if device >= count:
+    devices = sorted(set(options["devices"]))
+    lead_cards = _lead_host_card_of_rank(options)
+    hip = getattr(cp.cuda.runtime, "is_hip", False)
+    count = cp.cuda.runtime.getDeviceCount() if hip else None
+    memory = {} if hip else cuda_card_memory(cp, devices)
+    records, verdicts, cards = [], [], []
+    levels, species, ledger_floor = rank_shape(request, options)
+    run_margin = getattr(request, "memory_margin", None)
+    for device in devices:
+        if hip and device >= count:
             raise ValueError(f"device {device} is outside the visible {count} cards")
         properties = cp.cuda.runtime.getDeviceProperties(device)
         compute = (int(properties["major"]), int(properties["minor"]))
@@ -735,11 +1610,17 @@ def admit_request(request, registry, options, door):
         card = card_profile_from_attributes(name, {"MultiProcessorCount": properties["multiProcessorCount"],
                      "MaxThreadsPerMultiProcessor": threads_per_sm})
         configuration = door.request_configuration(request)
-        model = request.model.with_card(card, configuration) if isinstance(request.model, door._SuppliedRow) else model_for_card(card, configuration)
+        # The init's own level count (THE BREAKAGE IT PREVENTS: a 127-level run was priced as 55 levels).
+        model = (request.model.with_card(card, configuration) if isinstance(request.model, door._SuppliedRow)
+                 else model_for_card(card, configuration, levels=levels or 55))
         if request.model is None:
             model = samehost_rank_model(model, ranks=len(options["devices"]),
                                         process_ranks=executor == "processes")
-        owned_ranks = [rank for rank, target in enumerate(options["devices"]) if target == device]
+        owned_ranks = ([rank for rank, target in enumerate(options["devices"]) if target == device]
+                       if lead_cards is None else
+                       sorted(rank for rank, card in lead_cards.items() if card == device))
+        if not owned_ranks:
+            continue   # an ordinal only another host uses: that host's card, not one of ours
         predicted = sum(int(round(model.predict_bytes(options["layouts"][rank].n_local_cells))) for rank in owned_ranks)
         stochastic_arrays = {}
         for rank in owned_ranks:
@@ -750,52 +1631,200 @@ def admit_request(request, registry, options, door):
         stochastic_basis = stochastic_arrays.get("harmonic_basis", 0)
         stochastic_bytes = sum(stochastic_arrays.values())
         predicted += stochastic_bytes
+        # The opt-in non-orographic drag's local-memory store, once per rank process on this card (0 when off).
+        from woof.hex.arwen_ngw import admission_bytes as ngw_admission_bytes, shared_card_floor_bytes
+        ngw_bytes = ngw_admission_bytes(getattr(request, "physics_resolution", None), int(model.levels), card,
+                                        ranks=len(owned_ranks))
+        predicted += ngw_bytes
+        # Several rank processes of one member with the drag on one card: never under the member's measured whole
+        # run alone on a card plus one store per further process (0 when off or for one rank).
+        ngw_floor = shared_card_floor_bytes(getattr(request, "physics_resolution", None), int(model.levels),
+                                            int(request.cells), card, ranks=len(owned_ranks))
+        # The rank processes of one member of a suite with measured runs on this card (drag off and on): never under
+        # the one-card curve at their local columns plus what each further process was measured to add
+        # (device_admission.arwen_shared_card_floor_bytes; None for a suite with no runs).
+        from woof.hex.device_admission import admission_suite, arwen_shared_card_floor_bytes
+        # A suite whose state a switch changes is priced from the runs under it (gfs_v17 with
+        # WOOF_GFS_V17_FP32_POOL=1: device_admission.SUITE_STATE_SWITCHES).
+        # gfs_v17 on woof before 3.0.18: every rank process copies the whole mesh's drag coordinate at step 1
+        # (mesh_cells; device_admission.gfs_v17_step_one_copy_bytes).
+        suite_floor = arwen_shared_card_floor_bytes(
+            [options["layouts"][rank].n_local_cells for rank in owned_ranks], int(model.levels),
+            admission_suite(getattr(request, "physics_suite", None)), run_margin,
+            ngw_store_bytes=ngw_admission_bytes(getattr(request, "physics_resolution", None), int(model.levels),
+                                                card), mesh_cells=int(request.cells)) or 0
         margin = model.margin_bytes() if request.headroom_bytes is None else int(request.headroom_bytes)
-        required = predicted + margin
-        with cp.cuda.Device(device):
-            free, total = map(int, cp.cuda.runtime.memGetInfo())
-        floors[device] = required
-        records.append({"device": device, "ranks": owned_ranks, "card": card.as_dict(),
-                        "compute_capability": list(compute),
+        if hip:
+            with cp.cuda.Device(device):
+                memory[device] = tuple(map(int, cp.cuda.runtime.memGetInfo()))
+        free, total = memory[device]
+
+        def priced(width, owned_ranks=owned_ranks, predicted=predicted, margin=margin,
+                   stochastic_bytes=stochastic_bytes, ngw_bytes=ngw_bytes, ngw_floor=ngw_floor,
+                   suite_floor=suite_floor):
+            """(required, predicted, ledgers, ledger_need) for this card with the limiter at ``width``."""
+            required = max(predicted + margin, ngw_floor, suite_floor + stochastic_bytes)
+            ledgers = [ledger_floor(options["layouts"][rank], width) for rank in owned_ranks]
+            ledgers = [ledger for ledger in ledgers if ledger is not None]
+            ledger_need = None
+            if ledgers and len(owned_ranks) == 1:
+                # A rank alone on its card is never priced under what the rank ledger says such ranks hold, plus
+                # the door's margin (rank_ledger.margin_fraction: the one-card door's 10 %, or --memory-margin).
+                from ..mpasphys.rank_ledger import with_margin
+                ledger_need = ledgers[0]["required_bytes"] + stochastic_bytes + ngw_bytes
+                floor = with_margin(ledger_need, run_margin)
+                if floor > required:
+                    required = floor
+            return required, required - margin, ledgers, ledger_need
+
+        # A card whose price follows the width: one rank alone on it, priced by the rank ledger.
+        layout = options["layouts"][owned_ranks[0]]
+        follows = len(owned_ranks) == 1 and ledger_floor(layout, 1) is not None
+        workspace = None
+        if follows:
+            from ..mpasphys.rank_ledger import limiter_scratch_bytes
+            workspace = limiter_scratch_bytes(levels, int(layout.n_local_cells),
+                                              int(getattr(layout, "n_local_edges", 3 * int(layout.n_local_cells))), 1)
+        cards.append(dict(device=device, free_bytes=free, total=total, card=card, compute=compute, model=model,
+                          owned_ranks=owned_ranks, margin=margin, stochastic_basis=stochastic_basis,
+                          local_cells=[int(options["layouts"][rank].n_local_cells) for rank in owned_ranks],
+                          stochastic_bytes=stochastic_bytes, stochastic_arrays=stochastic_arrays, priced=priced,
+                          workspace_bytes=workspace, ngw_bytes=ngw_bytes, ngw_floor=ngw_floor,
+                          suite_floor=suite_floor,
+                          price=(lambda width, priced=priced: priced(width)[0]) if follows else (lambda width: None)))
+    # The limiter's species a pass, once for every rank, before the run: the widest up to today's 7 at which every
+    # card's price fits (speed_words.choose_limiter_width).  The ranks' round-E schedule is built from it
+    # (execute_samehost), so every rank agrees, and every card here is priced at it.
+    from ..speed_words import choose_limiter_width
+    limiter = (choose_limiter_width(cards, species=getattr(ledger_floor, "species", species), run_margin=run_margin)
+               if len(options["devices"]) > 1 else None)
+    width = None if limiter is None else limiter["handed"]
+    if limiter is not None:
+        import sys
+        print(json.dumps({"limiter_width": {key: value for key, value in limiter.items() if key != "cards"}}),
+              file=sys.stderr, flush=True)
+    prices = {entry["device"]: entry["priced"](width) for entry in cards}
+    floors = {device: price[0] for device, price in prices.items()}
+    for entry in cards:
+        device, free, total, model, margin = (entry["device"], entry["free_bytes"], entry["total"], entry["model"],
+                                              entry["margin"])
+        owned_ranks = entry["owned_ranks"]
+        required, predicted, ledgers, ledger_need = prices[device]
+        records.append({"device": device, "ranks": owned_ranks, "card": entry["card"].as_dict(),
+                        "compute_capability": list(entry["compute"]),
                         "predicted_peak_bytes": predicted, "required_free_bytes": required,
-                        "stochastic_basis_bytes": stochastic_basis,
-                        "stochastic_array_bytes": stochastic_bytes,
-                        "stochastic_arrays": stochastic_arrays,
+                        "stochastic_basis_bytes": entry["stochastic_basis"],
+                        "stochastic_array_bytes": entry["stochastic_bytes"],
+                        "stochastic_arrays": entry["stochastic_arrays"],
                         "measured_free_bytes": free, "measured_total_bytes": total,
-                        "model": model.as_dict(),
+                        "free_memory_source": "HIP runtime" if hip else "NVML before CUDA context",
+                        "model": model.as_dict(), "levels": levels, "species": species,
+                        "rank_ledger": ledgers[0] if ledgers else None,
+                        "limiter": limiter,
+                        **({"ngw_local_store_bytes": entry["ngw_bytes"],
+                            "ngw_shared_card_floor_bytes": entry["ngw_floor"]} if entry["ngw_bytes"] else {}),
+                        **({"suite_runs_floor_bytes": entry["suite_floor"]} if entry["suite_floor"] else {}),
                         "derivation": "sum of resident local-rank predictions plus one card margin; not a measured N-rank fit"})
         if free < required:
+            from woof.hex.device_admission import (admission_suite, arwen_card_fit_words,
+                                                  arwen_shared_card_switch_words)
             local = [options["layouts"][rank].n_local_cells for rank in owned_ranks]
+            by_suite_runs = bool(entry["suite_floor"]) and required == entry["suite_floor"] + entry["stochastic_bytes"]
             raise ValueError(
-                f"device memory admission refused {request.cells:,} mesh cells on device {device}: "
+                f"device memory admission refused {request.cells:,} mesh cells on device {device} "
+                f"({entry['card'].name}): "
                 f"ranks {owned_ranks} ({', '.join(f'{n:,}' for n in local)} local columns) need "
                 f"{required} free bytes ({required / 2**20:,.0f} MiB), measured {free} "
                 f"({free / 2**20:,.0f} MiB), short by {required - free} bytes "
                 f"({(required - free) / 2**20:,.0f} MiB); one rank on this card admits at most "
-                f"{model.max_cells(free, margin):,} local columns, so this mesh needs more cards; "
+                f"{model.max_cells(free, margin):,} local columns on the footprint row; "
+                f"{split_fit_words(devices, floors, memory)}. This gate "
                 "prevents out of memory while constructing or integrating the resident local ranks; "
-                f"priced row: {model.provenance}"
+                f"priced row: {model.provenance}" + limiter_words(limiter)
+                + (arwen_card_fit_words(int(model.levels), admission_suite(getattr(request, "physics_suite", None)))
+                   if by_suite_runs else "")
+                # A suite with a state switch (gfs_v17's binary32 physics state): the word and its price here.
+                + (arwen_shared_card_switch_words(local, int(model.levels), getattr(request, "physics_suite", None),
+                                                  run_margin, mesh_cells=int(request.cells)) if by_suite_runs else "")
+                + arwen_override_words(ledger_need, free, request)
+                + (f"; the price includes the non-orographic drag's local-memory store, "
+                   f"{entry['ngw_bytes'] / 2**20:,.0f} MiB for {len(owned_ranks)} rank process(es) on this card "
+                   "(woof.hex.arwen_ngw.admission_bytes)"
+                   + (f", and such ranks together are never priced under the member's measured run alone on a card "
+                      f"plus one store per further process, {entry['ngw_floor'] / 2**20:,.0f} MiB "
+                      "(woof.hex.arwen_ngw.shared_card_floor_bytes)" if entry["ngw_floor"] else "")
+                   + (": give each rank its own card" if len(owned_ranks) > 1 else "")
+                   if entry["ngw_bytes"] else "")
+                + suite_floor_words(entry, request, required)
             )
         verdicts.append(door.AdmissionVerdict(free >= required, request.mesh, request.cells, predicted, margin,
             required, free, total, max(0, required - free), 0, (),
             "resident-rank sum on device " + str(device) + "; " + model.provenance, model,
-            stochastic_basis, stochastic_bytes, stochastic_arrays))
+            entry["stochastic_basis"], entry["stochastic_bytes"], entry["stochastic_arrays"]))
     options["memory_floor_by_device"] = floors
+    # Every record carries the limiter receipt; the run reads the width from them (limiter_width_of).  Not a key of
+    # its own: these options are passed whole to installed(), whose keywords are fixed.
     options["admission_records"] = records
     return max(verdicts, key=lambda verdict: verdict.required_bytes - verdict.free_bytes)
 
 
+def limiter_words(limiter) -> str:
+    """The limiter width a refusal was priced at ('' when the run is on one card)."""
+    if not limiter:
+        return ""
+    return f"; priced at {limiter['species_per_pass']} species a limiter pass ({limiter['why']})"
+
+
+def limiter_width_of(admission_records):
+    """The limiter width the door handed the ranks (speed_words.choose_limiter_width), or None (today's law)."""
+    from ..speed_words import handed_width
+    for record in admission_records or ():
+        if isinstance(record, dict) and record.get("limiter") is not None:
+            return handed_width(record)
+    return None
+
+
+
+def arwen_override_words(ledger_need, free, request) -> str:
+    """For a rank the WOOF-ArWen rank ledger priced: the explicit override that would admit it, and its risk ('' if none)."""
+    from ..mpasphys.rank_ledger import margin_fraction, override_fraction
+    if ledger_need is None or getattr(request, "memory_margin", None) is not None:
+        return ""
+    fraction = override_fraction(ledger_need, free)
+    if fraction is None:
+        return ("; fewer levels, or more cards than this host has (two hosts, once that route exists), would "
+                "admit it")
+    return (f"; the rank ledger prices the rank at {ledger_need:,} bytes and the door keeps "
+            f"{margin_fraction(None):.0%} over it. The explicit override --memory-margin {fraction:g} (or less) "
+            "admits it: the rank would fill its card and can die on its first extra product pass, history frame or "
+            "physics step. Fewer levels, or more cards (two hosts, once that route exists), give it room")
+
 @contextmanager
 def installed(forecast, *, devices, layouts_path, part_path, transport="auto", reference=None, fingerprint_every=1,
               layouts=None, memory_floor_by_device=None, admission_records=None, card_selection=None,
-              rank_executor=None, door_replay=None):
-    """Select rank orchestration for this invocation, restoring the door after."""
+              rank_executor=None, door_replay=None, tables=None):
+    """Select rank orchestration for this invocation, restoring the door after.
+
+    ``tables`` is the frozen halo tables :func:`request_options` hands with its layouts. THE BREAKAGE THIS PREVENTS:
+    67f2ca020 added it to the options the forecast door passes here as keywords, and every --samehost-devices run
+    stopped before its first step with "installed() got an unexpected keyword argument 'tables'" (rel/0.7.0-candidate
+    c9aa96c2e, the RTX 5090 host, 26 Nov). execute_samehost reads the same tables from _layouts_and_tables' cache, so they are
+    accepted and not built twice."""
     previous = forecast.execute_forecast
     def execute(**kwargs):
         from woof.hex.wrf_hydro_hex import refuse_unwired
         refuse_unwired("a same-host rank run")
+        from woof.hex.flood_hex import refuse_unwired as refuse_flood_routing
+        refuse_flood_routing("a same-host rank run")
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(kwargs.get("host"), "a same-host rank run")
+        from woof.hex.arwen_lightning import refuse_unwired as refuse_lightning
+        refuse_lightning(kwargs.get("host"), "a same-host rank run")
+        # The rank loops never arm the [hex_nests] look (run_cuda_v841_forecast._arm_nest_trigger): refused, not
+        # silently dropped (H23).
+        from woof.hex.nest_triggers import NEST_TRIGGERS_ENV, NestTriggerRefusal, arwen_route_refusal
+        if (kwargs.get("host") or {}).get("nest_triggers") or os.environ.get(NEST_TRIGGERS_ENV):
+            raise NestTriggerRefusal(arwen_route_refusal(samehost=True))
         # The driver always forwards the full-step option (None when off).
         options = kwargs.pop("fullstep_lts_options", None)
         kwargs["fingerprint_every"] = fingerprint_every
@@ -867,7 +1896,7 @@ def _expected_noahmp_census(proof, backend, used):
     The backend's own layout count, which follows carried and evolving ice: a suite backend's snapshot does not carry
     it, and the constructor's count is the new mesh's cold ice, not the ice a move carried. THE BREAKAGE THIS FIXES: a
     Thompson member of a storm roster stopped at its first frame after a move, "history NoahMP execution census differs
-    from its local constructor" (run_392edb793fea0966, run_dbe08aff17eae2c7).
+    from its local constructor" (two recorded runs).
     """
     routing = getattr(backend, "noahmp_routing_census", None)
     if routing is not None:
@@ -884,7 +1913,8 @@ def _capture_rank_arrays(proof, host, stack, step, label, download, *, resident)
     from woof.hex.cuda_physics_prep_v841 import prepare_mpas_to_phys_cuda_v841
 
     driver, backend = stack["driver"], stack["backend"]
-    if driver.atmosphere.state.time_seconds != step * host["config"].config_dt:
+    from woof.hex.dt_admission import clock_at_step
+    if not clock_at_step(driver.atmosphere.state.time_seconds, step, host["config"].config_dt):
         raise RuntimeError("history capture is not at the shared clock")
     # The backend validates its own local constructor census. The sealed
     # proof's whole-mesh census is not a rank's column count.
@@ -912,7 +1942,8 @@ def _capture_rank_arrays(proof, host, stack, step, label, download, *, resident)
         executed = payload.get("last_noahmp_census")
         if executed is None:
             executed = payload.get("last_land_surface_census")
-        if noahmp and executed != expected_census:
+        _gfs_group_census = isinstance(executed, dict) and "gfs_physics_group" in executed
+        if noahmp and not _gfs_group_census and executed != expected_census:
             raise RuntimeError(
                 "history NoahMP execution census differs from its local constructor: "
                 f"executed {executed}, constructor {expected_census}")
@@ -953,6 +1984,9 @@ def _capture_rank_arrays(proof, host, stack, step, label, download, *, resident)
     if regional is not None:
         arrays = {name: value if name == "normal_u" else regional.history_slice(value)
                   for name, value in arrays.items()}
+    # --history-field on this route (store_history.ARWEN_HISTORY_FIELDS): each asked-for field is in this rank's frame.
+    from woof.hex.store_history import require_requested
+    require_requested(arrays, f"the {label} history frame")
     return arrays
 
 
@@ -1035,16 +2069,14 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
             wall_categories[category] += time.perf_counter() - began
     proof = forecast.proof
     # Rank checkpoints persist local columns, halos, saved diagnostics,
-    # backend accumulators and pending tendencies. The global JEDI contract
-    # still requires assembly and analysis scatter that this path lacks.
-    if cycling is not None and (cycling.get("jedi_background") or cycling.get("da_analysis") is not None):
-        raise ValueError(
-            "same-host --jedi-background and --da-analysis remain unsupported: "
-            "rank-local physics fields and edge winds are not assembled into the "
-            "global JEDI contract, and recoupled analysis is not scattered to rank "
-            "halos. Dropping either would silently use the wrong initial state. "
-            "Run the DA selection on one card"
-        )
+    # backend accumulators and pending tendencies. A DA-cycling restart
+    # (--da-analysis) replaces the dycore state and saved diagnostics of every
+    # local column by the recoupled analysis and resumes the rest from the
+    # checkpoint (samehost_restart_v841.scatter_analysis); the background is not
+    # assembled from the ranks (refuse_rank_da_cycling names the breakage; the
+    # forecast door gives the same line before the run takes a card).
+    if cycling is not None:
+        refuse_rank_da_cycling(jedi_background=bool(cycling.get("jedi_background")))
     # Resident frozen physics means the frozen engine batch, not the WSM6
     # row: a row binding woof.core.mpas_column_batch (thompson_aero_column)
     # is the same resident seam with another species row, and this driver
@@ -1073,16 +2105,48 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
     if len(layouts) != len(devices):
         raise ValueError(f"{len(layouts)} partitions need {len(layouts)} device assignments, got {len(devices)}")
     from woof.hex.drivers import samehost_restart_v841 as restart
+    restart_detail = restart.identity_detail(host=host)   # names a differing field when a resume is refused
     restart_identity = restart.identity(host=host, grid_sha256=sha256_file(grid_path),
         layouts_sha256=sha256_file(layouts_path), part_sha256=sha256_file(part_path))
     checkpoint = None
     start_step = 0
+    da_receipt = None
     if cycling is not None and cycling.get("restart_from") is not None:
         import pickle
         with Path(cycling["restart_from"]).open("rb") as stream:
             checkpoint = pickle.load(stream)
-        start_step = restart.validate(checkpoint, expected=restart_identity, schedule=schedule,
+        start_step = restart.validate(checkpoint, expected=restart_identity, detail=restart_detail,
+                                      earlier=restart.identity(host=host, grid_sha256=sha256_file(grid_path),
+                                          layouts_sha256=sha256_file(layouts_path), part_sha256=sha256_file(part_path),
+                                          with_paths=True),
+                                      schedule=schedule,
                                       rank_count=len(devices))
+        if cycling.get("da_analysis") is not None:
+            # The one-card DA-cycling restart (run_cuda_v841_forecast) on the whole mesh, then cut to every rank.
+            from woof.hex import jedi_contract
+            prepared = host["prepared"]
+            clock = float(checkpoint["ranks"][0]["state"]["time_seconds"])
+            analysis_state, analysis_saved, da_receipt = jedi_contract.recouple_da_cycling(
+                Path(cycling["da_analysis"]),
+                init_path=Path(cycling["init_path"]),
+                mesh=prepared.mesh,
+                vertical=prepared.vertical,
+                terrain_metrics=prepared.terrain_metrics,
+                expected_reference=prepared.reference,
+                expected_valid_time=str(checkpoint["valid_time"]),
+                scalar_names=host["scalar_names"],
+                n_cells=int(prepared.mesh.dimensions["nCells"]),
+                n_edges=int(prepared.mesh.dimensions["nEdges"]),
+                n_levels=int(checkpoint["ranks"][0]["state"]["rho"].shape[0]),
+                allow_regional_sentinels=host.get("regional") is not None,
+                time_seconds=clock,
+                work_dir=Path(output_root),
+            )
+            restart.scatter_analysis(checkpoint, layouts, analysis_state, analysis_saved)
+            del analysis_state, analysis_saved
+            print(json.dumps({"samehost_da_cycling": {"analysis": str(cycling["da_analysis"]),
+                                                      "ranks": len(layouts),
+                                                      "valid_time": checkpoint["valid_time"]}}), flush=True)
         from woof.hex.iau_native import resolve_restart_window
 
         iau = resolve_restart_window(iau, carried=checkpoint.get(IAU_WINDOW_KEY),
@@ -1128,6 +2192,21 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                              "--samehost-ranks threads")
         executor, executor_reason = "threads", "called without the forecast door's request"
     processes = executor == "processes"
+    # Several hosts (--hosts, woof.hex.multihost): rank r runs partition r on the host and card the plan gives it;
+    # halos go over NCCL (host memory is not shared between hosts), with rank 0's id sent in every request.
+    from woof.hex import multihost as _multihost
+    hosts_session = _multihost.current()
+    hosts_plan = None
+    nccl_uid = None
+    if hosts_session is not None:
+        if not processes:
+            raise ValueError("--hosts runs one process per card; rank threads cannot span hosts")
+        hosts_plan = _multihost.plan_ranks(hosts_session.hosts, tables)
+        hosts_session.plan = hosts_plan
+        devices = tuple(hosts_plan.card_of_rank)
+        os.environ["WOOF_HEX_PROCESS_TRANSPORT"] = "nccl"
+        from woof.hex import nccl_runtime as _nccl_runtime
+        nccl_uid = bytes(_nccl_runtime.unique_id())
     rank_streams = None
     if setup_stream == "rank":
         rank_streams = []
@@ -1146,9 +2225,10 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
         # The fence argument needs every rank array in its compute stream's
         # arena; default-stream construction keeps the completion contract.
         field_release = "completion"
+    from woof.hex.cuda_backend import cupy_cache as _cupy_cache
     compile_cache_root = Path(os.environ.get("MPAS_PORT_CUDA_CACHE_DIR")
                               or os.environ.get("CUPY_CACHE_DIR")
-                              or Path.home() / ".cache" / "woof hex" / "cuda")
+                              or _cupy_cache.forecast_directory(Path.home() / ".cache" / "woof hex" / "cuda"))
     setup_workers = int(os.environ.get("WOOF_HEX_SETUP_WORKERS", str(len(devices))))
     if setup_workers < 1 or setup_workers > len(devices):
         raise ValueError("WOOF_HEX_SETUP_WORKERS must be between one and the rank count")
@@ -1173,7 +2253,7 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                         or os.environ.get("WOOF_HEX_MPAS_SAMEHOST_TIMEOUT") or "1800")
         replay = rank_group.replay_spec(door_replay)
         group = rank_group.ProcessRankGroup(context(0), devices, tables, job=output_root, timeout=timeout,
-                                            owner_paths=(cache_root,))
+                                            owner_paths=(cache_root,), session=hosts_session, plan=hosts_plan)
         contexts = group.contexts
     else:
         contexts = [context(rank) for rank in range(len(devices))]
@@ -1188,15 +2268,42 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                                   len(devices) - 1)
             requests = [None] + [dict(replay=replay, card=devices[rank], setup_stream=setup_stream,
                                       host=hosts[rank - 1], schedule=schedule, output_root=output_root,
-                                      layouts=layouts, tables=tables, field_indices=field_indices, timeout=timeout)
+                                      layouts=layouts, tables=tables, field_indices=field_indices, timeout=timeout,
+                                      nccl_uid=nccl_uid)
                                  for rank in range(1, len(devices))]
             hosts = None
-            process_receipt = group.start(requests)
+            # The halo transport every rank builds, chosen here once (woof.hex.samehost_auto: auto is NCCL on
+            # peer-connected cards with NCCL installed; the MPAS route's halo_choice uses the same rule).
+            from woof.hex.samehost_auto import process_transport_word
+            process_word = process_transport_word(transport_policy, devices, hip=bool(cp.cuda.runtime.is_hip))
+            if process_word in ("nccl", "rccl") and len(set(devices)) > 1 and not cp.cuda.runtime.is_hip:
+                # The peer-copy self-test the MPAS route runs before NCCL starts: a pair that copies wrong bytes
+                # sets NCCL_P2P_DISABLE=1, which the children inherit when they start below.
+                from woof.hex.mpasphys.samehost_v842 import start_peer_gate
+                process_receipt["nccl_peer_gate"] = start_peer_gate(sorted(set(devices))).result()
+            process_receipt["process_transport"] = process_word
+            p2p_rank_configs = {}
+            if (process_word in ("auto", "shared") and nccl_uid is None and hosts_session is None
+                    and not cp.cuda.runtime.is_hip):
+                from woof.hex.turbo_controls import p2p_halo_enabled
+                if p2p_halo_enabled():
+                    from woof.hex.partition_p2p_ipc_v841 import build_p2p_launch_plan
+                    p2p_plan = build_p2p_launch_plan(devices, group.neighbours)
+                    group.group.peer_visibility = p2p_plan["peer_visibility"]
+                    p2p_rank_configs = p2p_plan["rank_configs"]
+                    process_receipt["p2p_halo_plan"] = p2p_plan["summary"]
+            for rank_idx, request in enumerate(requests[1:], 1):
+                request["process_transport"] = process_word
+                if rank_idx in p2p_rank_configs:
+                    request["p2p_config"] = p2p_rank_configs[rank_idx]
+            process_receipt.update(group.start(requests))
             requests = None
             from woof.hex.process_transport import process_halo_transport as ProcessHaloTransport
             with cp.cuda.Device(devices[0]):
                 group.ctx.transport = ProcessHaloTransport(tables, list(devices), 0, group.halo_links, xp=cp,
-                                                           timeout=timeout, field_halo_indices=field_indices)
+                                                           timeout=timeout, field_halo_indices=field_indices,
+                                                           requested=process_word, nccl_uid=nccl_uid,
+                                                           p2p_config=p2p_rank_configs.get(0))
             process_receipt["rank_request_seconds"] = time.perf_counter() - began
         view = rank_group.attach_view(host) if processes else None
         per_rank = []
@@ -1255,6 +2362,14 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
             transport = group.ctx.transport
         else:
             transport_type = SameHostTransport
+            from woof.hex import scalar_substep
+            counts = None
+            if host.get("regional") is None and scalar_substep.enabled():
+                # Fixed step slots are reserved before dynamics knows the scalar count.
+                # Use the per-round transport for a schedule that can grow at run time.
+                from woof.hex.mpasphys.samehost_v842 import ThreadComm
+                pipeline = "0"
+                counts = ThreadComm.world(len(contexts))
             if pipeline == "1":
                 from woof.hex.partition_samehost_pipeline_v841 import StepSlotTransport
                 transport_type = StepSlotTransport
@@ -1264,19 +2379,54 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
             transport.release_fields_on_retire = field_release != "step"
             for ctx in contexts:
                 ctx.transport = transport
+                if counts is not None:
+                    ctx.scalar_comm = counts[ctx.rank]
+                    transport.scalar_barrier = counts[0]
         regional = host.get("regional") is not None
         # One round-E slot per monotonic-limiter species pass (hex memory census
         # item 4): the limiter splits its scale-factor exchange the same way.
         from woof.hex.cuda_transport_v841 import limiter_species_per_pass
         n_species = int(described[0]["n_species"])
-        from ..speed_words import schedule_species_per_pass   # GPUWM_HEX_LIMITER_BATCH; off: as before
-        fct_parts = -(-n_species // schedule_species_per_pass(n_species)) if n_species else 1
-        native_rounds = expected_round_sequence(monotonic=monotonic, regional=regional,
-                                                fct_parts=fct_parts, **round_schedule)
+        from ..speed_words import schedule_species_per_pass   # WOOF_HEX_LIMITER_BATCH; off: as before
+        # The width the door chose once for every rank before the run (admit_request, choose_limiter_width), so
+        # every rank's exchanger declares the same round-E parts; no door record: today's law.
+        limiter_width = limiter_width_of(admission_records)
+        fct_parts = -(-n_species // schedule_species_per_pass(n_species, limiter_width)) if n_species else 1
+        print(json.dumps({"limiter_schedule": {"species": n_species, "handed_width": limiter_width,
+                                               "round_e_parts": fct_parts,
+                                               "species_per_pass": -(-n_species // fct_parts) if n_species else 0}}),
+              flush=True)
+        from woof.hex.partition_samehost_v841 import halo_opt_enabled as _halo_opt_on
+        from woof.hex.turbo_controls import fast_dycore_enabled as _fast_dyc_sf
+        _opt_active = (
+            _halo_opt_on()
+            and _fast_dyc_sf()
+            and not regional
+            and checkpoint is None
+            and int(getattr(_config, "config_dynamics_split_steps", 3)) == 3
+            and bool(getattr(_config, "config_scalar_advection", True))
+            and n_species > 0
+            and not bool(getattr(_config, "config_scalar_eddy_mix", False))
+        )
+        # ArWen GF reads halo scalars[0] between Final D and P, so skip_final_d stays False on ArWen.
+        _skip_d1 = _opt_active
+        _skip_final_d = False
+        _trim_round_b = _opt_active
+        native_rounds = expected_round_sequence(
+            monotonic=monotonic, regional=regional, fct_parts=fct_parts,
+            skip_d1=_skip_d1, skip_final_d=_skip_final_d, **round_schedule,
+        )
         physics_rounds = native_rounds[:-1] + ("P", native_rounds[-1])
         # Every rank's exchanger, and on a limited-area mesh every rank's scalar exchange before its boundary
         # adjust (samehost_rank_group_v841.op_setup_exchange names the defect the old placement had).
-        group.local_call("setup_exchange", physics_rounds=physics_rounds, regional=regional)
+        group.local_call(
+            "setup_exchange",
+            physics_rounds=physics_rounds,
+            regional=regional,
+            skip_d1=_skip_d1,
+            skip_final_d=_skip_final_d,
+            trim_round_b=_trim_round_b,
+        )
         # IAU on the ranks: one class per rank, its local cells and edges (halos included, as each rank
         # steps them), the increment's copies on that rank's card.  The same forcing objects as one card.
         iau_forcing = iau_receipt = None
@@ -1318,6 +2468,9 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
         # local_call: no rank worker is open yet. THE BREAKAGE THIS PREVENTS: group.call here needs the step scope
         # (ThreadRankGroup.open), so every ArWen-route --samehost-ranks threads run stopped before step 1 with
         # "NoneType object has no attribute call" (since ec96043b). The process group runs it the same either way.
+        # gfs_v17 on several ranks reads the whole mesh's cell areas inside the step scope: taken here, while the
+        # mesh is still held (None on one rank).
+        whole_cell_area = _whole_mesh_cell_area(mesh, proof, layouts)
         group.local_call("release_preparation")
         from woof.hex.host_lifetime import release_preparation
         if source_host is not host:
@@ -1328,10 +2481,17 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
         async_history = os.environ.get("WOOF_HEX_ASYNC_HISTORY", "1")
         if async_history not in ("0", "1"):
             raise ValueError("WOOF_HEX_ASYNC_HISTORY must be 0 or 1; prevents an ambiguous history-writer receipt")
+        serial_boundary = rank_group.boundary_serial_enabled()
         history_async = (_AsyncHistoryWriter(proof.write_snapshot_netcdf, proof.array_sha256, frame_records, frame_hashes,
                                              workers=_off_path_workers("WOOF_HEX_HISTORY_WRITERS", 2),
                                              ready_path=Path(output_root) / "history-ready.jsonl",
-                                             gates=physical_gates)
+                                             gates=physical_gates,
+                                             # The run's species row, for the writer's units and provenance (the
+                                             # 16-card TEMPO frame of 26 Nov 2026 had seven species' units empty).
+                                             species=tuple(host["scalar_names"]),
+                                             registry=_writer_registry(),
+                                             describe=functools.partial(_lead_label, dt=float(host["config"].config_dt)),
+                                             remote_hosts=_remote_hosts(group))
                          if async_history == "1" else None)
         gc_policy = _StepLoopGarbage()
         async_boundary = os.environ.get("WOOF_HEX_ASYNC_BOUNDARY", "1")
@@ -1365,30 +2525,112 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                       if (0 in captures and start_step == 0 and int(schedule["steps"]) > 0)
                       else None)
         held_f000 = []
+        # The GFS-format stream on the ranks (armed on every rank, or on none): the coordinator's writer and the
+        # rows each frame's ranks handed over, until that frame's history is built.
+        gfs_ranks_stream = gfs_ranks_writer = None
+        gfs_ranks_receipts = {}
+        gfs_rank_rows = {}
+        # spacewx_ionosphere_opt / spacewx_aurora_opt (woof.hex.spacewx_history): each rank's owned rows of a frame,
+        # taken at its capture and placed in the global cell order when the frame is built.
+        spacewx_armed = False
+        spacewx_rank_rows = {}
         try:
             with group.open(None if processes else transport):
                 # One wave service on rank 0 (waves.attach_arwen): the other ranks' first roughness.
                 rank_group.couple_waves(group, initial=True)
+                rank_group.couple_ocean(group, initial=True, restoring=checkpoint is not None)
+                gfs_rank_geometry = group.call("gfs_geometry")
+                gfs_ranks_status = GFS_HISTORY_OFF_ON_RANKS
+                if any(item is not None for item in gfs_rank_geometry):
+                    from woof.hex import gfs_history as gfs_history_module
+                    from woof.hex.drivers.samehost_identity_v841 import assemble_owned_arrays as _gfs_assemble
+                    if any(item is None for item in gfs_rank_geometry):
+                        armed = [r for r, g in enumerate(gfs_rank_geometry) if g is not None]
+                        print(f"gfs_history: not written on several ranks: the stream is armed on ranks {armed} only",
+                              file=sys.stderr, flush=True)
+                        gfs_ranks_status = GFS_HISTORY_PARTIAL_ON_RANKS.format(armed=armed)
+                    else:
+                        gfs_ranks_status = GFS_HISTORY_ON_RANKS
+                        gfs_ranks_stream = gfs_history_module.RanksStream()
+                        gfs_ranks_writer = gfs_history_module.GfsWriter(
+                            gfs_ranks_stream, gfs_ranks_receipts,
+                            gfs_history_module.ranks_geometry(layouts, list(gfs_rank_geometry), _gfs_assemble),
+                            Path(output_root))
+                gfs_rank_geometry = None
+                spacewx_on = group.call("spacewx_armed")
+                if any(spacewx_on) and not all(spacewx_on):
+                    raise RuntimeError(f"spacewx rows are armed on ranks "
+                                       f"{[r for r, on in enumerate(spacewx_on) if on]} only")
+                spacewx_armed = all(spacewx_on)
+                if len(layouts) > 1:
+                    gfs_ranks = _gfs_v17_whole_mesh(group, layouts, whole_cell_area, first_step=start_step == 0,
+                                                    regional=host.get("regional") is not None)
+                    whole_cell_area = None
+                    if gfs_ranks is not None:
+                        print(json.dumps({"gfs_v17_ranks": {**gfs_ranks, "gfs_history_files": gfs_ranks_status}}),
+                              flush=True)
 
                 def boundary(step):
                     with measure_wall("fingerprints"):
-                        collected = group.call("collect_owned")
                         if boundary_async is not None:
-                            boundary_async.submit(step, collected)
+                            boundary_async.capture(step, lambda: group.call("collect_owned", serial=serial_boundary))
                             return
+                        collected = group.call("collect_owned", serial=serial_boundary)
                         record_boundary(step, collected)
                 def capture(step):
                     rank_group.wave_output(group, float(step) * dt)
+                    if gfs_ranks_writer is not None:
+                        # Every rank's rows at this frame (and its bucket resets), in step order, before the frame's
+                        # history is built on a writer thread that reads them.
+                        with measure_wall("gfs_history_rows"):
+                            if gfs_ranks_stream.error is None:
+                                try:
+                                    gfs_rank_rows[step] = group.call("gfs_take", step=step)
+                                except Exception as error:  # noqa: BLE001 - an optional stream never stops the forecast
+                                    gfs_ranks_stream.fail("rank rows", error)
+                    if spacewx_armed:
+                        # Every rank's owned rows at the frame's valid time; diagnostic only, so a failure stops the
+                        # forecast here rather than write a frame without them.
+                        with measure_wall("spacewx_rows"):
+                            spacewx_rank_rows[step] = group.call("spacewx_take",
+                                                                 valid_time=schedule["valid_times"][step])
                     with measure_wall("capture_inclusive"):
                         with output_span("forecast.output.capture", step):
                             return capture_arrays(step)
-                def assemble_snapshot(step, arrays):
+                def assemble_snapshot(step, arrays, frame=None):
                     # Initial reflectivity is a per-rank zero allocation, sized to
                     # that rank, then assembled with every other published field.
-                    kinds = {name: "edge" if name == "normal_u" else "cell" for name in arrays[0]}
-                    snapshot = {"arrays": assemble_owned_arrays(layouts, arrays, kinds=kinds,
-                                    native_pads=("normal_u",) if host.get("regional") is not None else (), consume=True),
-                                "receipt": {"step": step, "arwen_v2_surface_execution": {"last_noahmp_census": None}}}
+                    pads = ("normal_u",) if host.get("regional") is not None else ()
+                    receipt = {"step": step, "arwen_v2_surface_execution": {"last_noahmp_census": None}}
+                    # The run's species row travels with the frame to the writer (c9aa96c2e): units, long
+                    # names and refl10cm_provenance come from it, in the frame map's writer process too.
+                    species = {"scalar_names": tuple(host["scalar_names"]),
+                               "species_scheme": proof.species_scheme_of(host["scalar_names"])}
+                    # The frame's own clock (xtime), as the one-card forecast writes it since 0.4.15. THE BREAKAGE
+                    # THIS PREVENTS: the 2-card 20 km run of 25 Nov wrote 25 frames with no valid time, so a
+                    # frame's hour could be read from its file name alone.
+                    meta = {"receipt": receipt, **species, "valid_time": schedule["valid_times"][step],
+                            # the run's start (config_start_time), as the one-card forecast writes it since 0.7.12
+                            **({"start_time": schedule["start_time"]} if schedule.get("start_time") else {})}
+                    per_rank_spacewx = spacewx_rank_rows.pop(step, None)
+                    if per_rank_spacewx is not None:
+                        # The one-card rows (woof.hex.spacewx_history.gathered_fields), in meta so the frame map's
+                        # writer process reads them too.
+                        from woof.hex.spacewx_history import gathered_fields as _spacewx_gathered
+                        meta["spacewx_fields"] = _spacewx_gathered(layouts, per_rank_spacewx)
+                    began = time.perf_counter()
+                    if frame is not None and step != 0 and hasattr(arrays[0], "result"):
+                        # Field by field into the frame map, each handed to the writer as it lands (identity
+                        # contract 2); a regional frame's padded edges take the whole-frame call.
+                        assembled = _assemble_streamed(layouts, arrays, pads, frame, meta, static)
+                    else:
+                        kinds = {name: _history_kind(name) for name in arrays[0]}
+                        assembled = _assemble_into(layouts, arrays, kinds, pads,
+                                                   frame.out if frame is not None else None)
+                    if frame is not None:
+                        frame.timings["assemble_seconds"] = round(time.perf_counter() - began, 3)
+                    snapshot = {"arrays": assembled, **meta}
+                    began = time.perf_counter()
                     if step == 0:
                         proof.overlay_f000_initialized_surface_diagnostics(snapshot["arrays"], host["f000_surface_diagnostics"]["arrays"])
                         snapshot["receipt"]["f000_completed_surface_diagnostics"] = (
@@ -1396,9 +2638,28 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                         if first_call is not None:
                             snapshot["receipt"]["f000_first_call_diagnostics"] = (
                                 forecast.complete_f000_from_first_call(snapshot, first_call.take()))
+                    if frame is not None:
+                        frame.timings["overlay_seconds"] = round(time.perf_counter() - began, 3)
+                    began = time.perf_counter()
                     physical_gates[str(step)] = proof.physical_snapshot_gate(snapshot, allow_initial_negative_qv=(step == 0),
                         scalar_names=host["scalar_names"], surface_accumulators=host["surface_accumulators"],
                         surface_accumulator_declarations=host.get("surface_accumulator_declarations"))
+                    if frame is not None:
+                        frame.timings["gate_seconds"] = round(time.perf_counter() - began, 3)
+                    per_rank_gfs = gfs_rank_rows.pop(step, None)
+                    if gfs_ranks_writer is not None and per_rank_gfs is not None:
+                        # The gfs-sfcf file of this frame, from every rank's rows and this frame's own arrays: the job is
+                        # detached (it owns copies of the frame sources) and queued, so rank 0 does not wait for the file
+                        # (gfs_history.detached_job); the writer's close at the end of the run waits for the last one.
+                        with output_span("forecast.output.gfs", step):
+                            try:
+                                job = gfs_history_module.ranks_frame_job(
+                                    gfs_ranks_stream, layouts, per_rank_gfs, _gfs_assemble, Path(output_root),
+                                    schedule["labels"][step], step, dt, snapshot["arrays"])
+                                if job is not None:
+                                    gfs_ranks_writer.submit(gfs_history_module.detached_job(job))
+                            except Exception as error:  # noqa: BLE001 - an optional stream never stops the forecast
+                                gfs_ranks_stream.fail("gather", error)
                     return snapshot
                 def capture_arrays(step):
                     deferred = history_async is not None
@@ -1411,11 +2672,26 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                                 for value in values] if deferred else values
                     history_path = Path(output_root) / f"cuda-history.{schedule['labels'][step]}.nc"
                     if history_async is not None:
-                        def build(pending):
-                            arrays = [frame.result() for frame in pending]
-                            return assemble_snapshot(step, arrays), static
-                        with measure_wall("history_submission_with_gather"):
-                            future = history_async.capture(step, history_path, gather, build)
+                        def build(pending, frame=None):
+                            if frame is not None and step != 0 and _streams_fields(pending):
+                                # Rank downloads finish field by field as the assembly asks for them.
+                                return assemble_snapshot(step, pending, frame=frame), static
+                            arrays = [rank.result() for rank in pending]
+                            return assemble_snapshot(step, arrays, frame=frame), static
+                        # The wait for room (frames in flight, map bytes) is its own wall category, apart from
+                        # the gather: a writer that falls behind shows there, with its plain line on the log.
+                        reservation = None
+                        try:
+                            with measure_wall("history_slot_wait"):
+                                reservation = history_async.reserve(step, history_path)
+                            with measure_wall("history_submission_with_gather"):
+                                res_handover, reservation = reservation, None
+                                future = history_async.capture(step, history_path, gather, build,
+                                                               reservation=res_handover)
+                        except BaseException as error:
+                            if reservation is not None:
+                                history_async._release_reservation(reservation, error)
+                            raise
                         if product_ready is not None:
                             product_ready.watch(future, step=step, label=schedule["labels"][step],
                                                 valid_time=schedule["valid_times"][step])
@@ -1461,6 +2737,7 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                                                    refl_due=step in captures, first=step == 1,
                                                    card_selection=card_selection)
                         rank_group.couple_waves(group)
+                        rank_group.couple_ocean(group)
                         if product_ready is not None:
                             last_step_clock = (time.monotonic(), time.time())
                         if pipeline == "1":
@@ -1505,9 +2782,10 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                         capture(step)
                     if cycling is not None and step in cycling["checkpoint_steps"]:
                         entries = group.call("checkpoint")
-                        target = Path(output_root) / f"checkpoint.{schedule['labels'][step]}.pkl"
+                        label = restart.checkpoint_time(schedule, step).replace(":", ".")
+                        target = Path(output_root) / f"checkpoint.{label}.pkl"
                         checkpoint_files[str(step)] = restart.write(target, entries=entries,
-                            expected=restart_identity, step=step, schedule=schedule, dt=dt,
+                            expected=restart_identity, detail=restart_detail, step=step, schedule=schedule, dt=dt,
                             **({} if iau is None else {"extra": {IAU_WINDOW_KEY: window_record(iau)}}))
                         checkpoint_files[str(step)]["sha256"] = sha256_file(target)
                         del entries
@@ -1548,9 +2826,17 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                                 history_async.close()
                             wall_categories["history_async_writer_thread"] = history_async.write_seconds
                     finally:
-                        if product_ready is not None:
-                            with measure_wall("history_product_drain"):
-                                product_ready.close()
+                        try:
+                            if gfs_ranks_writer is not None:
+                                with measure_wall("gfs_history_drain"):
+                                    gfs_receipt = gfs_ranks_writer.close()
+                                print(json.dumps({"gfs_history_ranks": {
+                                    "files": len(gfs_ranks_receipts), "error": gfs_ranks_stream.error,
+                                    "writer": gfs_receipt.get("mode")}}), flush=True)
+                        finally:
+                            if product_ready is not None:
+                                with measure_wall("history_product_drain"):
+                                    product_ready.close()
         finals = group.final()
         iau_record = None
         if iau is not None:
@@ -1572,6 +2858,7 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
             "stochastic_by_rank": {str(rank): row["stochastic"] for rank, row in enumerate(finals)
                                    if row.get("stochastic") is not None},
             **({"iau": iau_record} if iau_record is not None else {}),
+            **({"coupled_ocean": finals[0]["coupled_ocean"]} if finals and finals[0].get("coupled_ocean") is not None else {}),
             **({"history_product_ready": product_ready.receipt()} if product_ready is not None else {}),
             "wall_accounting": {"seconds": dict(wall_categories),
                 "rank_stream_sync_seconds": list(group.sync_seconds),
@@ -1587,20 +2874,27 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                 "history_writers": history_async.workers if history_async is not None else 0,
                 "history_max_pending_frames": history_async.workers if history_async is not None else 0,
                 "history_capture": "owned pinned batch; existing rank fence retained" if history_async else "synchronous",
+                "history_slot_wait_scope": "history_slot_wait is the forecast thread's wait for room for a frame "
+                                           "(frames in flight, frame-map bytes); history_submission_with_gather no "
+                                           "longer includes it",
+                "history_pipeline": history_async.receipt() if history_async is not None else None,
                 "async_boundary": boundary_async is not None,
+                "boundary_serial": serial_boundary,
                 "garbage_collection": gc_policy.receipt()},
             "schema": "mpas-port.samehost-forecast/v1", "devices": list(devices),
             "card_selection": card_selection,
             "rank_executor": {"executor": executor, "reason": executor_reason,
                               "host_parallelism": rank_group.rank_host_parallelism(executor),
                               **process_receipt},
-            "restart": None if checkpoint is None else {"path": str(cycling["restart_from"]), "step": start_step},
+            "restart": None if checkpoint is None else {"path": str(cycling["restart_from"]), "step": start_step,
+                                                        "da_cycling": da_receipt},
             "checkpoint_files": checkpoint_files,
             "steps_executed": len(step_rows), "steps_requested": int(schedule["steps"]),
             "arwen_pin": arwen_pin, "memory": memory, "step_receipts": step_rows,
             "admission": admission_records,
             "compile_identity": compile_identity,
-            "health": health, "physical_gates": physical_gates, "refusal": refusal,
+            "health": health, "dry_mass": forecast_dry_mass_summary(health),
+            "physical_gates": physical_gates, "refusal": refusal,
             "final_gf_tendency_hashes": final_forcing_hashes,
             "walls": {"steps": len(step_rows), "loop_seconds": time.perf_counter() - started, "integration_seconds": sum(row["seconds"] for row in step_rows),
                       "step_seconds": [row["seconds"] for row in step_rows]},

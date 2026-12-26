@@ -61,6 +61,7 @@ from __future__ import annotations
 import numpy as np
 
 from woof.core import thompson as _classic
+from woof.core import thompson_deep as _thompson_deep
 from woof.core.thompson_aerosol_launch import aerosol_kernel
 from woof.core.state import DTYPE
 from woof.core.thompson_aerosol_launch import (
@@ -79,12 +80,18 @@ _COLUMN_TPB = 32
 _SHALLOW_KMAX = 64
 _KMAX = 256
 
-# The serial host oracle cannot execute a block barrier. Its installer selects
-# the retained column kernels; every device launch uses the parallel route.
-LEVEL_PARALLEL_FALLOUT = True
+# One-thread-per-column snow and graupel fallout is byte-identical to the
+# level-parallel route in default and strict numerics and faster on device
+# (coalesced across columns, no block barrier). Retained as a toggle for parity
+# tests; the serial host oracle also uses the column kernels.
+LEVEL_PARALLEL_FALLOUT = False
+
+#: Deepest column the fallout admits: above ``_KMAX`` the ``*_256`` symbols
+#: compile at a deeper capacity (woof.core.thompson_deep).
+_MAX_LEVELS = _thompson_deep.MAX_LEVELS
 
 #: Advertised vertical extent, matching ``thompson.VERTICAL_LEVEL_BOUNDS``.
-VERTICAL_LEVEL_BOUNDS = (2, _KMAX)
+VERTICAL_LEVEL_BOUNDS = (2, _MAX_LEVELS)
 
 #: Diagnostic outputs ``launch_aa_cloud_sedimentation`` can fill, in the order
 #: the kernel takes them.  Part of the published API; do not reorder.
@@ -184,10 +191,10 @@ def launch_aa_cloud_sedimentation(
         raise ValueError(
             f"Thompson aerosol cloud fields must be 3-D, got {shape}")
     nz, ny, nx = shape
-    if nz < 2 or nz > _KMAX:
+    if nz < 2 or nz > _MAX_LEVELS:
         raise ValueError(
             f"Thompson aerosol cloud sedimentation requires 2 <= nz <= "
-            f"{_KMAX}, got {nz}")
+            f"{_MAX_LEVELS}, got {nz}")
     if not np.isfinite(dt) or dt <= 0.0:
         raise ValueError(f"dt must be finite and positive, got {dt}")
 
@@ -261,7 +268,8 @@ def launch_aa_cloud_sedimentation(
             ((ncol + 7) // 8,), (8, _SHALLOW_KMAX), arguments)
         return
     blocks = (ncol + _COLUMN_TPB - 1) // _COLUMN_TPB
-    aerosol_kernel(SED_MODULE, kernel_name)(
+    aerosol_kernel(SED_MODULE, kernel_name, _thompson_deep.capacity_defines(
+        _thompson_deep.AEROSOL_DEFINE, nz))(
         (blocks,), (_COLUMN_TPB,), arguments)
 
 
@@ -360,8 +368,8 @@ def launch_aa_rain_sedimentation_accumulate(
         "reference_density": reference_density, "dz": dz,
     })
     nz, ny, nx = shape
-    if nz < 2 or nz > _KMAX:
-        raise ValueError(f"rain fallout requires 2 <= nz <= {_KMAX}, got {nz}")
+    if nz < 2 or nz > _MAX_LEVELS:
+        raise ValueError(f"rain fallout requires 2 <= nz <= {_MAX_LEVELS}, got {nz}")
     _validate_surface_mask("rainnc", rainnc, (ny, nx))
     _validate_surface_mask("rainncv", rainncv, (ny, nx))
     _column_launch("thompson_aa_rain_sediment_accumulate", nz, ny, nx,
@@ -391,8 +399,8 @@ def launch_aa_ice_sedimentation_accumulate(
         "reference_density": reference_density, "dz": dz,
     })
     nz, ny, nx = shape
-    if nz < 2 or nz > _KMAX:
-        raise ValueError(f"ice fallout requires 2 <= nz <= {_KMAX}, got {nz}")
+    if nz < 2 or nz > _MAX_LEVELS:
+        raise ValueError(f"ice fallout requires 2 <= nz <= {_MAX_LEVELS}, got {nz}")
     for name, value in (("rainnc", rainnc), ("rainncv", rainncv),
                         ("snownc", snownc), ("snowncv", snowncv),
                         ("rain_active_columns", rain_active_columns)):
@@ -437,8 +445,8 @@ def launch_aa_snow_sedimentation(
         "qrten": qrten, "nrten": nrten, "rain_density": rain_density,
     })
     nz, ny, nx = shape
-    if nz < 2 or nz > _KMAX:
-        raise ValueError(f"snow fallout requires 2 <= nz <= {_KMAX}, got {nz}")
+    if nz < 2 or nz > _MAX_LEVELS:
+        raise ValueError(f"snow fallout requires 2 <= nz <= {_MAX_LEVELS}, got {nz}")
     _validate_surface_mask("snow_precipitation", snow_precipitation, (ny, nx))
     _column_launch("thompson_aa_snow_sediment", nz, ny, nx,
                    (qs, snow_melt_marker, qr1d, nr1d, qrten, nrten,
@@ -480,9 +488,9 @@ def launch_aa_graupel_sedimentation(
         "rain_density": rain_density,
     })
     nz, ny, nx = shape
-    if nz < 2 or nz > _KMAX:
+    if nz < 2 or nz > _MAX_LEVELS:
         raise ValueError(
-            f"graupel fallout requires 2 <= nz <= {_KMAX}, got {nz}")
+            f"graupel fallout requires 2 <= nz <= {_MAX_LEVELS}, got {nz}")
     for name, value in (("active_columns", active_columns),
                         ("graupel_precipitation", graupel_precipitation)):
         _validate_surface_mask(name, value, (ny, nx))
@@ -543,16 +551,20 @@ def _require_wrf39(what: str) -> None:
 
 
 def _column_launch(name_stem: str, nz: int, ny: int, nx: int, args) -> None:
-    if nz < 2 or nz > _KMAX:
-        raise ValueError(f"fallout needs 2 <= nz <= {_KMAX}, got {nz}")
-    if LEVEL_PARALLEL_FALLOUT and nz <= _SHALLOW_KMAX and name_stem in (
+    if nz < 2 or nz > _MAX_LEVELS:
+        raise ValueError(f"fallout needs 2 <= nz <= {_MAX_LEVELS}, got {nz}")
+    from woof.core.thompson_f32 import enabled as _binary32_thompson
+    # WOOF_THOMPSON_F32 (3.0.12): snow and graupel take the one-thread-per-column kernels
+    # (coalesced across columns) instead of the level-parallel ones.
+    if (not _binary32_thompson()) and LEVEL_PARALLEL_FALLOUT and nz <= _SHALLOW_KMAX and name_stem in (
             "thompson_aa_snow_sediment", "thompson_aa_graupel_sediment"):
         aerosol_kernel(SED_MODULE, name_stem + "_levels_64")(
             (ny * nx,), (64,), args)
         return
     name = name_stem + ("_64" if nz <= _SHALLOW_KMAX else "_256")
     blocks = (ny * nx + _COLUMN_TPB - 1) // _COLUMN_TPB
-    aerosol_kernel(SED_MODULE, name)((blocks,), (_COLUMN_TPB,), args)
+    aerosol_kernel(SED_MODULE, name, _thompson_deep.capacity_defines(
+        _thompson_deep.AEROSOL_DEFINE, nz))((blocks,), (_COLUMN_TPB,), args)
 
 
 def launch_wrf39_ice_sedimentation(

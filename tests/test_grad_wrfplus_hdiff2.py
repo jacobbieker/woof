@@ -24,38 +24,17 @@ Each probe runs in a child process, as in test_grad_wrfplus_hdiff.
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from _grad_backends import BACKENDS
+
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests/data/wrfplus/diffusion2.npz"
 
-
-def _has_cuda() -> bool:
-    try:
-        import cupy  # noqa: F401
-        return bool(getattr(cupy, "__woof_facade__", False)) is False and \
-            cupy.cuda.runtime.getDeviceCount() > 0
-    except Exception:
-        return False
-
-
-def _has_metal() -> bool:
-    try:
-        import mlx.core as mx
-        return bool(mx.metal.is_available())
-    except Exception:
-        return False
-
-
-HAVE_CXX = any(shutil.which(c) for c in ("clang++", "g++", "c++"))
-BACKENDS = [pytest.param("host", marks=pytest.mark.skipif(not HAVE_CXX, reason="no C++ compiler")),
-            pytest.param("cuda", marks=pytest.mark.skipif(not _has_cuda(), reason="no CUDA card")),
-            pytest.param("mlx", marks=pytest.mark.skipif(not _has_metal(), reason="no Metal"))]
 
 ROWS = ("u", "v", "w", "t", "s")
 # Periodic, bounded (both axes, one), the shortest column, single-cell and
@@ -247,15 +226,14 @@ def test_float_base_state_is_the_strict_primal(backend, route, tmp_path):
     """The float build's base state gives woof's strict diff_opt 2 words
     through dycore.launch_wrf_smag2d_hd as the model launches it (u/v:
     wrf_smag_uv_coef_faces + wrf_smag_hd_u/v_faces, or the per-point
-    wrf_smag_hd_u/v with WOOF_SMAG_UV_FACES=0; w: wrf_smag_w_defor_faces +
-    wrf_smag_hd_w_faces, or wrf_smag_hd_w with WOOF_SMAG_W_FACES=0; scalars:
+    wrf_smag_hd_u/v with WOOF_SMAG_UV_FACES=0; w: wrf_smag_hd_w; scalars:
     wrf_smag_flux_s + wrf_smag_hd_s, and the multi-row pair), so the
     adjoint is bound to the model woof runs: a primal edit fails here until
     the TL/AD is re-derived.  The rows add every point; the model zeroes
     the open strips afterwards.  Host and CUDA; Metal is not checked here."""
     env = dict(STRICT_ENV)
     if route == "per_point":
-        env.update(WOOF_SMAG_UV_FACES="0", WOOF_SMAG_W_FACES="0")
+        env.update(WOOF_SMAG_UV_FACES="0")
     out = _run(backend, f'''
 from types import SimpleNamespace as NS
 from woof.core import dycore

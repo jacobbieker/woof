@@ -32,6 +32,7 @@ import threading
 from time import perf_counter
 import time
 import traceback
+import warnings
 
 import numpy as np
 from woof.io.netcdf_serialization import netCDF4  # first use only (D-10)
@@ -64,7 +65,7 @@ from woof.io.history_layout import (
     live_state_history_fields as _live_state_history_fields,
 )
 
-from woof.io.netcdf_serialization import NETCDF4_IO_LOCK
+from woof.io.netcdf_serialization import NETCDF4_IO_LOCK, netcdf4_session
 from woof.io.wrf_input_history_schema import (WRF_INPUT_HISTORY_ROWS,
     WRF_INITIALIZED_HISTORY_ROWS, WRF_GNU_RANDOM_SEED_WORDS)
 
@@ -95,6 +96,18 @@ _ASYNC_WRITER_POLL_SECONDS = 0.05
 WRFOUT_WRITER_ENV = "WOOF_WRFOUT_WRITER"
 
 _WRFOUT_ENGINES = ("rust", "python")
+
+
+def _with_vertical_words(metadata, case, domain):
+    """``metadata`` plus the domain's vertical-coordinate and base-state
+    history words (woof.io.history_layout.vertical_history_fields), or
+    ``metadata`` itself when there are none; a WRF file's own words,
+    merged after these, replace them."""
+    from woof.io.history_layout import vertical_history_fields
+    initial = getattr(case, "initial_result", None)
+    words = vertical_history_fields(getattr(initial, "coord", None),
+                                    getattr(domain, "run", domain))
+    return {**metadata, **words} if words else metadata
 
 
 def resolve_wrfout_engine(engine: str | None = None) -> str:
@@ -419,7 +432,10 @@ def quicklook_selection(node, ticks: int):
         return None
     spec = node.clock.spec
     tick_den = int(node.clock.tick_den)
+    # A digital-filter launch moves the history lattice to the filtered
+    # start (DomainClock.dfi_start_ticks); the full lattice moves with it.
     elapsed = Fraction(int(ticks) - int(spec.start_ticks)
+                       - int(getattr(node.clock, "dfi_start_ticks", 0) or 0)
                        - int(spec.history_begin_ticks), tick_den)
     return None if (elapsed / Fraction(str(full))).denominator == 1 else selection
 
@@ -914,7 +930,8 @@ def _validation_reader(path):
     if os.name == "nt" and not os.path.abspath(os.fspath(path)).isascii():
         from woof.netcdf_bridge import open_dataset, resolve_netcdf_bin
         return partial(open_dataset, executable=resolve_netcdf_bin()), True
-    return netCDF4.Dataset, False
+    from woof.io.netcdf_serialization import open_written
+    return open_written, False
 
 
 def validate_wrfout_file(path, *, inventory, shapes, times):
@@ -976,6 +993,7 @@ def quarantine_orphan_wrfouts(directory):
     for path in iter_wrfout_files(directory):
         if ".tmp" in path.name:
             continue
+        from woof.io.netcdf_serialization import StillLocked
         from woof.netcdf_bridge import NetcdfInputError
         reader, native = _validation_reader(path)
         try:
@@ -986,6 +1004,10 @@ def quarantine_orphan_wrfouts(directory):
                     complete = False
         except NetcdfInputError:
             complete = False
+        except StillLocked as error:
+            # Another process holds it: nothing is known about the frame, so it stays where it is.
+            warnings.warn(f"frame left in place, not checked: {error.strerror}", RuntimeWarning, stacklevel=2)
+            continue
         except Exception:
             # Crashes, timeouts and malformed reader replies are not evidence
             # that this frame is corrupt. Leave it untouched and report them.
@@ -1178,6 +1200,12 @@ class WrfoutWriter:
         parameter_set = wrfout_global_attrs()
         if parameter_set:
             ds.setncatts(parameter_set)
+        # The experimental switches this run has on (regional_speed.RECORDED_ENVS), by name and
+        # value.  Two histories that differ say why; a default run writes nothing here.
+        from woof.core.regional_speed import wrfout_global_attrs as experimental_switches
+        switches = experimental_switches()
+        if switches:
+            ds.setncatts(switches)
         ds.createVariable("Times", "S1", ("Time", "DateStrLen"))
         self._n = 0
         self._times = []
@@ -1297,6 +1325,15 @@ class WrfoutWriter:
                 raise ValueError("fire level-function history time must contain one ignition time")
             self._ensure_dimension("i_lfn_history", 1)
             return ("Time", "i_lfn_history")
+        if name in ("AFWA_TURB", "AFWA_TLYRBOT", "AFWA_TLYRTOP"):
+            # WRF registry.afwa dimspec nt (constant=7, num_turb_layers), routed by NAME
+            # and created lazily: a run without afwa_turb_opt keeps its header.
+            from woof.core.afwa_diagnostics import TURB_LAYERS
+            expected = (TURB_LAYERS, ny, nx) if name == "AFWA_TURB" else (TURB_LAYERS,)
+            if tuple(shape) != expected:
+                raise ValueError(f"AFWA turbulence history {name} has shape {tuple(shape)}, expected {expected}")
+            self._ensure_dimension("num_turb_layers", TURB_LAYERS)
+            return ("Time", "num_turb_layers", *(("south_north", "west_east") if name == "AFWA_TURB" else ()))
         if name == "CROPTYPE":
             if tuple(shape)!=(5,ny,nx):raise ValueError("CROPTYPE needs the five native crop fractions")
             self._ensure_dimension("crop_types_stag",5)
@@ -1631,15 +1668,15 @@ class WrfoutWriter:
             fsync_file(self._temp_path)
             from woof.output_identity import PublicationFile
             self._publication_file = PublicationFile(self._temp_path)
-            # The ONE netCDF4 session a Rust-engine tape needs is this
-            # reopen, so it alone takes the process-wide lock -- the
-            # create/write/close above never entered HDF5.  A netCDF4-engine
-            # session run by the async writer already holds the lock for
-            # its whole session, and the lock is not reentrant.
-            native = _validation_reader(self._temp_path)[1]
-            with (nullcontext()
-                  if getattr(self, "_session_locked", False) or native
-                  else NETCDF4_IO_LOCK):
+            # The publish check reopens the tape with netCDF4: one thread in
+            # HDF5 at a time (woof.io.netcdf_serialization).  THE BREAKAGE:
+            # 3.0.15 E4 rc 139 with no message -- the synchronous history
+            # writer on the run's main thread (runtime.write_case_output)
+            # validating here, unlocked, while the member-column store
+            # validated its frame under the lock: SIGSEGV/SIGBUS in 4 of 4
+            # reruns of the SPP checkpoint gate on a home RTX 5090.  A caller
+            # already holding the (re-entrant) lock keeps it.
+            with netcdf4_session():
                 validate_wrfout_file(
                     self._temp_path, inventory=inventory, shapes=shapes,
                     times=times)
@@ -1720,6 +1757,9 @@ class WrfoutWriter:
                 handle=self._publication_file.handle,
                 **({} if streamed is None
                    else {"streamed": streamed, "verify": verify}))
+            # A change-time move from here on (another program's hard link
+            # to the published name) passes only with these hashed bytes.
+            self._publication_file.bind_digest(proof)
             if streamed is not None:
                 self.identity_mode = ("streamed+verified" if verify
                                       else "streamed")
@@ -2372,8 +2412,18 @@ class AsyncDomainWrfoutWriter:
                     self._forget_device_ticket(ticket)
         return released
 
+    #: Seconds from START_DATE to the instant the history lattice counts
+    #: from: 0, or the filtered start of a digital-filter launch (set by
+    #: PerDomainWrfoutWriters from DomainClock.dfi_start_ticks).  Breakage
+    #: this closes: a DFL run's frames (14:05, 14:35, ...) never sat on a
+    #: whole ``[output] full_history_interval_s`` lead from START_DATE, so
+    #: every frame was written with the between-hours subset and the run's
+    #: 3-D state was never written (HRRR 3 km Ohio, 30-minute full frames).
+    lead_origin_seconds = 0.0
+
     def _frame_lead_seconds(self, valid_time, global_attrs=None):
-        """Seconds from the run's START_DATE to ``valid_time``, or None."""
+        """Seconds from the history lattice's origin (START_DATE, or a DFL's
+        filtered start) to ``valid_time``, or None."""
         start = (global_attrs or self.global_attrs or {}).get("START_DATE")
         if start is None or valid_time is None:
             return None
@@ -2386,7 +2436,7 @@ class AsyncDomainWrfoutWriter:
                                           "%Y-%m-%d_%H:%M:%S")
         except (TypeError, ValueError):
             return None
-        return (valid - begin).total_seconds()
+        return (valid - begin).total_seconds() - float(self.lead_origin_seconds)
 
     def _history_plan(self, produced, selection=None, lead_seconds=None) -> tuple[frozenset[str], dict]:
         """(names to write, global attributes recording the selection).
@@ -3323,6 +3373,20 @@ def _attach_hub_wind(node, case, selection, grid):
         streamed=getattr(case, "streamed_store", None) is not None)
 
 
+def _attach_level_wind_mean(node, case, selection):
+    """Attach the per-level wind-mean window a domain's [output] asks for
+    (``level_wind_mean``; :mod:`woof.core.level_wind_diag`), or ``None``."""
+    if not getattr(selection, "level_wind_mean", False):
+        return None
+    from woof.core.level_wind_diag import attach_level_wind_mean
+
+    run = node.cfg.run
+    return attach_level_wind_mean(
+        node.state, selection, nx=run.nx, ny=run.ny,
+        grid_id=node.cfg.grid_id,
+        streamed=getattr(case, "streamed_store", None) is not None)
+
+
 def _attach_windfarm_power(node, case, selection, grid):
     """Attach the wind-farm power window a domain's [output] asks for.
 
@@ -3482,7 +3546,8 @@ class PerDomainWrfoutWriters:
             domain_start_time = (
                 start_time if configured_start is None
                 else configured_start)
-            metadata = _metadata_frame(node.grid, case.static_fields)
+            metadata = _with_vertical_words(
+                _metadata_frame(node.grid, case.static_fields), case, node.cfg)
             file_grid = getattr(case, "wrf_file_grid", None)
             self._metadata_by_grid_id[node.cfg.grid_id] = (
                 {**metadata, **file_grid} if file_grid else metadata)
@@ -3509,6 +3574,9 @@ class PerDomainWrfoutWriters:
             self._hub_wind_by_grid_id[int(node.cfg.grid_id)] = \
                 _attach_hub_wind(node, case, self._selection_for(node.cfg),
                                  node.grid)
+            self.__dict__.setdefault("_level_wind_by_grid_id", {})[
+                int(node.cfg.grid_id)] = _attach_level_wind_mean(
+                    node, case, self._selection_for(node.cfg))
             self._windfarm_power_by_grid_id[int(node.cfg.grid_id)] = \
                 _attach_windfarm_power(node, case,
                                        self._selection_for(node.cfg),
@@ -3521,6 +3589,10 @@ class PerDomainWrfoutWriters:
                                     node.grid)
             self._solar_sites_state_by_grid_id[int(node.cfg.grid_id)] = \
                 node.state
+            dfi_start_ticks = int(getattr(node.clock, "dfi_start_ticks", 0) or 0)
+            if dfi_start_ticks:
+                self._writers[node.cfg.grid_id].lead_origin_seconds = (
+                    dfi_start_ticks / float(node.clock.tick_den))
         from woof.io.level_output import LevelOutputWriters
         self._auxiliary = LevelOutputWriters(self, restored_checkpoint=restored_checkpoint)
         self.last_durable_wrfout = None
@@ -3744,8 +3816,8 @@ class PerDomainWrfoutWriters:
         configured_start = getattr(node.cfg, "start_time", None)
         domain_start_time = (self.start_time if configured_start is None
                              else configured_start)
-        self._metadata_by_grid_id[grid_id] = _metadata_frame(
-            grid, static_fields)
+        self._metadata_by_grid_id[grid_id] = _with_vertical_words(
+            _metadata_frame(grid, static_fields), case, node.cfg)
         self._episode_by_grid_id[grid_id] = int(episode)
         self._writers[grid_id] = AsyncDomainWrfoutWriter(
             nx=node.cfg.run.nx, ny=node.cfg.run.ny, nz=node.cfg.run.nz,
@@ -3782,6 +3854,8 @@ class PerDomainWrfoutWriters:
         # diagnostic tables yet.
         self.__dict__.setdefault("_hub_wind_by_grid_id", {})[grid_id] = \
             _attach_hub_wind(node, case, self._selection_for(node.cfg), grid)
+        self.__dict__.setdefault("_level_wind_by_grid_id", {})[grid_id] = \
+            _attach_level_wind_mean(node, case, self._selection_for(node.cfg))
         self.__dict__.setdefault("_windfarm_power_by_grid_id", {})[grid_id] = \
             _attach_windfarm_power(node, case, self._selection_for(node.cfg), grid)
         self.__dict__.setdefault(
@@ -3823,6 +3897,30 @@ class PerDomainWrfoutWriters:
         case = self.model._prepared_by_grid_id[grid_id]
         self._hub_wind_by_grid_id[grid_id] = _attach_hub_wind(
             node, case, selection, node.grid)
+
+    def _ensure_level_wind_mean(self, node) -> None:
+        """The domain's per-level wind-mean window is on the state it
+        publishes NOW -- :meth:`_ensure_hub_wind`'s rule for a replaced
+        state."""
+        selection = self._selection_for(node.cfg)
+        if not getattr(selection, "level_wind_mean", False):
+            return
+        from woof.core import interval_diagnostics
+        from woof.core.level_wind_diag import DIAGNOSTIC_NAME, LevelWindError
+
+        if interval_diagnostics.get(node.state, DIAGNOSTIC_NAME) is not None:
+            return
+        grid_id = int(node.cfg.grid_id)
+        attached = self.__dict__.setdefault("_level_wind_by_grid_id", {})
+        previous = attached.get(grid_id)
+        if previous is not None and previous.window_steps > 0:
+            raise LevelWindError(
+                f"d{grid_id:02d}'s model state was replaced after its "
+                f"level_wind_mean window had folded {previous.window_steps} "
+                "step(s); the window would restart mid-interval and publish "
+                "means for less time than the frame claims")
+        case = self.model._prepared_by_grid_id[grid_id]
+        attached[grid_id] = _attach_level_wind_mean(node, case, selection)
 
     def _ensure_windfarm_power(self, node) -> None:
         """The domain's wind-farm power window is on the state it publishes
@@ -3925,6 +4023,13 @@ class PerDomainWrfoutWriters:
         # Asked of the SELECTION, not of node.state: by the time a mover
         # calls this the state has already been replaced, and the new one
         # carries no window to refuse with.
+        if getattr(self._selection_for(node.cfg), "level_wind_mean", False):
+            from woof.core.level_wind_diag import LevelWindUnsupportedRoad
+            raise LevelWindUnsupportedRoad(
+                f"[output] level_wind_mean is configured on d{grid_id:02d}, "
+                "which was relocated: its window holds means over the "
+                "footprint it no longer covers.  Remove level_wind_mean from "
+                "this domain's [output], or do not move it.")
         if getattr(self._selection_for(node.cfg), "hub_wind", None) is not None:
             from woof.core.hub_wind_diag import HubWindUnsupportedRoad
             raise HubWindUnsupportedRoad(
@@ -3958,7 +4063,8 @@ class PerDomainWrfoutWriters:
         configured_start = getattr(node.cfg, "start_time", None)
         domain_start_time = (self.start_time if configured_start is None
                              else configured_start)
-        metadata = _metadata_frame(grid, static_fields)
+        metadata = _with_vertical_words(
+            _metadata_frame(grid, static_fields), case, node.cfg)
         file_grid = getattr(case, "wrf_file_grid", None)
         self._metadata_by_grid_id[grid_id] = (
             {**metadata, **file_grid} if file_grid else metadata)
@@ -4106,6 +4212,7 @@ class PerDomainWrfoutWriters:
         from woof.ensemble.runtime_context import current_capture
         capture = current_capture()
         self._ensure_hub_wind(node)
+        self._ensure_level_wind_mean(node)
         self._ensure_windfarm_power(node)
         self._ensure_solar_sites(node)
         if capture is not None:
@@ -4178,6 +4285,17 @@ class PerDomainWrfoutWriters:
         if static_attrs:
             frame_attrs = {**(writer.global_attrs if frame_attrs is None
                               else frame_attrs), **static_attrs}
+        # A parent whose two-way child has moved: what the moves' feedback
+        # replaced in its precipitation totals, summed per cell, so the maps
+        # draw the rain that fell (woof.core.nest_rain_relocation). RAINNC
+        # itself is written as WRF leaves it; other frames carry nothing new.
+        from woof.core.nest_rain_relocation import carry_attributes, ledger
+        rain_carry = (carry_attributes(node.state, np.shape(
+            self._metadata_by_grid_id[node.cfg.grid_id]["XLAT"])[-2:])
+            if ledger(node.state) else None)
+        if rain_carry is not None:
+            frame_attrs = {**(writer.global_attrs if frame_attrs is None
+                              else frame_attrs), **rain_carry}
         phase = f"history-d{int(node.cfg.grid_id):02d}"
         if streamed is not None:
             # A streamed domain's numbers live in the pinned host store;

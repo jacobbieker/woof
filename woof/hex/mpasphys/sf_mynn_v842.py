@@ -23,6 +23,8 @@ CONSTANTS = ('cp', 'g', 'rovcp', 'r', 'xlv', 'svp1', 'svp2', 'svp3', 'svpt0', 'e
 OPTIONAL = ('isftcflx', 'iz0tlnd', 'ck', 'cka', 'cd', 'cda', 'ustm')
 SOURCE = r"""
 __device__ float psim_stab[1001];
+// W09: set when a psi lookup takes a negative table index (sf_mynn.F90 psi*_stable/unstable); refused.
+__device__ int w09_nzol_status;
 __device__ float psim_unstab[1001];
 __device__ float psih_stab[1001];
 __device__ float psih_unstab[1001];
@@ -1107,6 +1109,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn(zolf,0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn(zolf,0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<=1000)) {
 result = __fadd_rn(psim_stab[nzol],__fmul_rn(rzol,__fsub_rn(psim_stab[(nzol+1)],psim_stab[nzol])));
@@ -1125,6 +1128,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn(zolf,0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn(zolf,0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<=1000)) {
 result = __fadd_rn(psih_stab[nzol],__fmul_rn(rzol,__fsub_rn(psih_stab[(nzol+1)],psih_stab[nzol])));
@@ -1143,6 +1147,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn((-zolf),0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn((-zolf),0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<=1000)) {
 result = __fadd_rn(psim_unstab[nzol],__fmul_rn(rzol,__fsub_rn(psim_unstab[(nzol+1)],psim_unstab[nzol])));
@@ -1161,6 +1166,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn((-zolf),0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn((-zolf),0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<=1000)) {
 result = __fadd_rn(psih_unstab[nzol],__fmul_rn(rzol,__fsub_rn(psih_unstab[(nzol+1)],psih_unstab[nzol])));
@@ -1253,11 +1259,19 @@ def run_packed(fields, constants, *, itimestep, isfflx=1, spp_pbl=False,
         validate(ocean_z0, n)
         wave_args = (ocean_z0,)
     if n:
-        _module(waves=ocean_z0 is not None).get_function('sf_mynn_columns')(
+        module = _module(waves=ocean_z0 is not None)
+        from .deferred_checks_v842 import device_global
+        status = device_global(module, 'w09_nzol_status', cp.int32)
+        status.fill(0)
+        module.get_function('sf_mynn_columns')(
             ((n + 63) // 64,), (64,),
             (fields, constants, np.int32(itimestep), np.int32(isfflx),
              np.int32(spp_pbl), np.int32(isftcflx), np.int32(iz0tlnd),
              np.uint32(present), np.int32(n)) + wave_args)
+        from woof.hex.errors import UndefinedReadRefusal
+        from .deferred_checks_v842 import defer
+        defer(status, "MYNN surface layer psi lookup at a negative table index (sf_mynn.F90:2135-2228)",
+              error=UndefinedReadRefusal)
     return fields
 
 
@@ -1449,7 +1463,7 @@ def driver(mesh: Mapping, diagnostics: Mapping, surface: Mapping, profiles: Mapp
            constants: Mapping, *, itimestep, config_do_restart=False, len_disp,
            xice_threshold, config_frac_seaice=False, isfflx=1, isftcflx=0,
            iz0tlnd=0, spp_pbl=0, pattern_spp=None, sea_state=None,
-           corrections=frozenset(), ocean_z0=None):
+           corrections=frozenset(), ocean_z0=None, ice_regime=None):
     """MPAS MYNN driver slice, mpas_atmphys_driver_sfclayer.F:839-1088.
 
     The MPAS call site passes no pattern_spp_pbl, so stochastic perturbations
@@ -1471,6 +1485,8 @@ def driver(mesh: Mapping, diagnostics: Mapping, surface: Mapping, profiles: Mapp
     preprocess(packed,profiles,itimestep=initflag,spp_pbl=spp_pbl,pattern_spp=pattern_spp)
     run_packed(packed,scalar_values,ocean_z0=ocean_z0,**options)
     if config_frac_seaice:
+        if ice_regime is not None:      # correction RP10 (ice_regime.py): nudging's copy only
+            ice_regime.keep(packed[FIELDS.index('regime')],surface['xice'],xice_threshold)
         preprocess(sea,profiles,itimestep=initflag,spp_pbl=spp_pbl,pattern_spp=pattern_spp)
         run_packed(sea,scalar_values,ocean_z0=ocean_z0,**options)
         # MPAS sfclayer.F:245-314 retains these arrays across deallocation;
@@ -1572,12 +1588,19 @@ def launch_slot(call):
     # Native parameters at sfclayer.F:30-32; the driver passes no stochastic
     # pattern to this wrapper, so sf_mynn_pre.F:142-156 leaves it inactive.
     from ..wave_surface import feedback
+    from .ice_regime import holder
+    # WOOF-only SPP (spp_v842, &spp config_spp_pbl): WRF's surface driver hands MYNN-SL spp_pbl and
+    # pattern_spp_pbl's lowest level (module_sf_mynn.F:223-388); native MPAS passes neither.
+    spp = getattr(getattr(pools, 'session', None), 'spp', None)
+    pattern = None if spp is None else spp.cells(call.time_seconds, surface['xland'].size)
     result = driver(mesh, diagnostics, surface, profiles, constants,
                   itimestep=call.itimestep, config_do_restart=restart,
                   len_disp=len_disp, xice_threshold=threshold,
                   config_frac_seaice=fraction, isfflx=1, isftcflx=0,
-                  iz0tlnd=0, spp_pbl=0, sea_state=pools['prepared'],
-                  corrections=getattr(call, 'corrections', frozenset()), ocean_z0=feedback(pools))
+                  iz0tlnd=0, spp_pbl=0 if spp is None else 1, pattern_spp=pattern,
+                  sea_state=pools['prepared'],
+                  corrections=getattr(call, 'corrections', frozenset()), ocean_z0=feedback(pools),
+                  ice_regime=holder(pools))
     _discard_native_profile_inputs(pools)
     return result
 

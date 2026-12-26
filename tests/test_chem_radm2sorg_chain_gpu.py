@@ -26,6 +26,12 @@ NZ, NY, NX = 24, 2, 3
 #: sha256 of every array after the cold starts and four steps, equal on
 #: pb's CUDA (RTX A6000) and the mac's Metal.
 CHAIN_SHA256 = "b5db957cf98a4a614cea8a489786c0ce7de8fdcf9554f97fb1aa01096c0fe3b3"
+#: The same with bio_emiss_opt = 1 (emission.biogenic, bioemdt = 2 minutes:
+#: recomputed at steps 1, 2 and 4), on the land classes of LAND.
+CHAIN_BIO_SHA256 = "f274ccf1f813ebe139c0a5896c028b0c94f8a2a113b9d61e5315d45c19399483"
+#: USGS classes of the (NY, NX) columns: deciduous broadleaf, dryland
+#: cropland, grassland / evergreen needleleaf, water, cropland/grassland.
+LAND = ((11, 2, 7), (14, 16, 5))
 
 
 def test_sets_rows_and_gating():
@@ -46,7 +52,9 @@ def test_sets_rows_and_gating():
     # The shared rows keep every pre-RADM2 selection exactly.
     gocart = chem_table.load_sets(["gocart_simple"])
     assert "chem.radm2" not in gocart.processes
-    assert [r.name for r in gocart.rows_for("chem.sulfur")] == ["so2", "sulf", "dms", "msa"]
+    # sulfur's own four, then the prescribed background oxidants it reads.
+    assert [r.name for r in gocart.rows_for("chem.sulfur")] == [
+        "so2", "sulf", "dms", "msa", "backg_oh", "backg_h2o2", "backg_no3"]
     cams = chem_table.load_sets(["cams_aq"])
     assert set(cams.processes) == {"emission.inventory", "drydep.wesely", "mixing.vertmx"}
 
@@ -149,7 +157,7 @@ GAS_START = {"o3": 0.04, "no2": 0.008, "no": 0.004, "co": 0.15, "so2": 0.003,
              "h2o2": 1e-3, "hno3": 1e-3, "nh3": 0.004, "pan": 3e-4}
 
 
-def _run(steps, feedback=0):
+def _run(steps, feedback=0, bio=0):
     import cupy as cp
     from woof.core.chem_context import (ChemAllocation, ChemClock, ChemContext,
                                         allocation_shape, chem_processes)
@@ -159,8 +167,11 @@ def _run(steps, feedback=0):
     met = {k: cp.asarray(v) for k, v in _column().items()}
     met.update({name: cp.full((NY, NX), value, dtype=cp.float32) for name, value in
                 (("ust", 0.35), ("rmol", -0.01), ("znt", 0.1), ("pblh", 1200.0),
-                 ("xlat", 45.0), ("xlong", 0.0))})
+                 ("xlat", 45.0), ("xlong", 0.0), ("gsw", 640.0))})
+    met["ivgtyp"] = cp.asarray(np.array(LAND, dtype=np.int32))
     state = SimpleNamespace()
+    # The land-use dataset emission.biogenic reads (the surface scheme's).
+    state.physics = SimpleNamespace(noah_params=SimpleNamespace(lutype="USGS"))
     for row in table.rows:
         setattr(state, row.state_attr, cp.full((NZ, NY, NX), np.float32(1e-16)))
     prep = SimpleNamespace(get=met.get)
@@ -180,7 +191,8 @@ def _run(steps, feedback=0):
     dt = 60.0
     cfg = SimpleNamespace(dt=dt, chemdt=0.0, kemit=1, vertmix_onoff=1, photdt=0.0,
                           aer_ra_feedback=feedback, aer_op_opt=1, cu_diag=0, chem_sources="",
-                          start_time=datetime(2026, 6, 21, 12))
+                          start_time=datetime(2026, 6, 21, 12),
+                          bio_emiss_opt=bio, bioemdt=2.0)
 
     def ctx_for(ktau):
         return ChemContext(state, cfg, table, prep=prep, physics_fields=met, diag=diag,
@@ -237,10 +249,43 @@ def test_radm2sorg_chain_runs_and_repeats():
     assert np.isfinite(a["ph_no2"]).all() and (a["ph_no2"] > 0).all()
     digest = hashlib.sha256()
     for name in sorted(a):
+        if name == "bio_e_bio":
+            # emission.biogenic's flux plane: all zero with bio_emiss_opt = 0,
+            # and not part of the digest pinned before the process existed.
+            assert not a[name].any()
+            continue
         digest.update(name.encode() + np.ascontiguousarray(a[name]).tobytes())
     # The same bytes on CUDA and Metal (the column is host-independent).
     print("radm2sorg chain sha256", digest.hexdigest())
     assert digest.hexdigest() == CHAIN_SHA256
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_radm2sorg_chain_with_biogenics_runs_and_repeats():
+    """bio_emiss_opt = 1 in the chain: emission.biogenic after emission.radm2
+    adds isoprene over the vegetated columns and nothing over water, and the
+    run repeats byte for byte.  The kernel is graded against WRF by
+    test_chem_bioemi_wrf481_parity."""
+    table, a, _ = _run(4, bio=1)
+    _table, b, _ = _run(4, bio=1)
+    for name in a:
+        assert np.array_equal(a[name], b[name], equal_nan=True), name
+    _table, off, _ = _run(4)
+    flux = a["bio_e_bio"]
+    from woof.core.chem_bioemi import ROWS
+    iso = flux[ROWS.index("iso")]
+    assert iso[0, 0] > 0 and iso[1, 0] > 0      # deciduous, needleleaf forest
+    assert (flux[:, 1, 1] == 0).all()           # water
+    assert a["iso"][0, 0, 0] > off["iso"][0, 0, 0]
+    assert a["iso"][0, 1, 1] == off["iso"][0, 1, 1]
+    for row in table.rows:
+        assert np.isfinite(a[row.name]).all() and (a[row.name] >= 0).all(), row.name
+    digest = hashlib.sha256()
+    for name in sorted(a):
+        digest.update(name.encode() + np.ascontiguousarray(a[name]).tobytes())
+    print("radm2sorg chain with biogenics sha256", digest.hexdigest())
+    assert digest.hexdigest() == CHAIN_BIO_SHA256
 
 
 def test_number_rows_take_the_number_moment_health_ceiling():

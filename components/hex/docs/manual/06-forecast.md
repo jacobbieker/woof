@@ -93,9 +93,9 @@ Notable flags:
   a cache tree inside a directory you are about to hand to the renderer
   publishes temporaries as products.
 
-Under the door, unchanged: `src/hexcore/drivers/run_cuda_v841_forecast.py` is the
+Under the door, unchanged: `woof/hex/drivers/run_cuda_v841_forecast.py` is the
 arbitrary-case driver whose `execute_forecast` is the integration loop,
-and `src/hexcore/drivers/mpas_mesh_binding.py` is the registry it binds through. Both
+and `woof/hex/drivers/mpas_mesh_binding.py` is the registry it binds through. Both
 remain runnable directly, and
 `tools/run_cuda_v841_forecast_mesh.py --selftest` still validates the mesh
 binding in both directions: the correct bind must pass and a wrong name,
@@ -203,7 +203,7 @@ port's numerical contract was first measured on sm_120; an architecture
 holds an **anchor** when the same contract has been measured again on real
 hardware of it, a contract receipt and a frozen-authority anchor, each row
 pinned to its evidence by SHA-256
-(`src/hexcore/cuda_backend/arch_admission.py`). **sm_86 holds one**
+(`woof/hex/cuda_backend/arch_admission.py`). **sm_86 holds one**
 (2026-08-25, a 10 GiB RTX 3080) and **sm_89 holds one** (2026-09-24, an
 RTX 4090, so the RTX 40 series and the L40S), each with the guard-cost
 ceiling measured on its card (1.75 and 1.55). The preflight prints one line
@@ -245,6 +245,13 @@ ADMISSION mesh=x1.40962 cells=40,962 card=68 SM row=measured global predicted=5,
 ARCHITECTURE sm=sm_86 -> admitted, anchored: the 2026-08-25 anchor (evidence/sm86-tier-20260825/RECEIPT.md, evidence pin 75437c663c9894dc...)
 PREFLIGHT mesh=x1.40962 problems=1 status=preflight_refused
 ```
+
+The card's questions never stop the start's: on a host whose card is too small, or that has no card at all, the
+preflight still hands the start to the driver's own preflight (which reads it with CUDA not imported), prints
+`START read` or `START refused`, and writes `preflight_start_read` in its receipt; the card's problems are listed
+beside it and the exit is still 1. Experimental, opt-in: `--preflight --no-card` leaves the card's memory and
+architecture to the host that runs the forecast (`ADMISSION NOT ASKED --no-card`), so a kit on a CPU host can check
+a start before its card is rented, and exits 0 when the start reads. `--no-card` without `--preflight` is refused.
 
 The registered row's TIMESTEP is collected the same way (2026-08-26).  A
 row declaring a timestep that holds no anchor used to end the preflight on
@@ -296,7 +303,7 @@ By default the door then draws the standard products itself; with
 next step is a paste rather than a lookup. Its form:
 
 ```
-NEXT woof hex render --history <out>/cuda-history.<valid-time>.nc --mesh <grid> --out <out>/png --simulation-start <start>
+NEXT woof hex render --history <out>/cuda-history.<valid-time>.nc --mesh <grid> --init <init> --out <out>/png --simulation-start <start>
 ```
 
 ### What a history frame carries
@@ -404,7 +411,7 @@ step receipt). No output byte depends on it.
 
 **What is proven:** checkpoint/restart with bitwise-identical continuation
 is a property of the port, established in the full-physics proof harness
-(`src/hexcore/drivers/run_cuda_v841_full_physics_x4.py`): a host checkpoint is taken
+(`woof/hex/drivers/run_cuda_v841_full_physics_x4.py`): a host checkpoint is taken
 mid-run in a fresh process, restored, and the restarted history file
 matches the uninterrupted run's byte for byte. The checkpoint schema is
 versioned (v3: it additionally carries GF's per-step advective-forcing
@@ -571,8 +578,10 @@ deck** (one receipt per `bdyMask` digest, shipped or presented through
 configuration class, keyed on zone width, column count, finest edge,
 timestep and kernel set. The finest minted classes are
 `graded-869m-dt5-z7` and `graded-711m-dt5-z7`, so a 100 m corridor at
-dt 0.5 s (`graded-117m-dt0.5-z7` in the same grammar) holds no mint and is
-refused.
+dt 0.5 s (`graded-117m-dt0.5-z7` in the same grammar) holds no mint. The
+forecast records that (`"matched": false` in its receipt) and runs on: no
+recorded comparison shows these kernels reproduce it. The deck receipt tool
+refuses it.
 
 With the experimental lane open (`WOOF_HEX_EXPERIMENTAL_DT=1`, which the
 forecast door's experimental-timestep flag also sets), such a class is
@@ -595,9 +604,11 @@ it reuses a receipt that instrument already wrote. Either way it
 cross-checks the deck against the measured geometry and stamps it with the
 measured class. The deck's verdicts are never edited, so a failing deck
 stays refused. An unminted class is stamped only with `--experimental-dt`.
-`woof hex forecast --preflight` runs the same regional gate on the files
-before the dycore starts, prints a `REGIONAL class=... evidence=...` line,
-and records the verdict under `regional_admission` in the receipt.
+`woof hex forecast --preflight` asks the same regional check on the files
+before the dycore starts, prints a `REGIONAL ...` line and records the answer
+under `regional_admission` in the receipt. A setup no proven class admits is a
+`PREFLIGHT WARNING` (listed in `preflight_warnings`) and exit 0, as the
+forecast itself runs; files it cannot measure still refuse.
 
 ## 6.9 Cycling: following weather from one cycle to the next
 

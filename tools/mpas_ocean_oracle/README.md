@@ -10,13 +10,18 @@ configs and the 1-D dimension arrays, and it carries no arithmetic.
 `mpas_ocn_constants.F` is compiled verbatim for its `ocnConfigs` pointer.
 
 `run_pgrad_hmix.F90` drives `ocn_vel_pressure_grad_tend` (every
-`config_pressure_gradient_type`) and `ocn_vel_hmix_tend` (del2, Leith and del4,
-through `ocn_vel_hmix_del2`, `_leith` and `_del4`), byte-unmodified, with
-`mpas_constants.F` (gravity, pii). The stubs add the del4 scratch fields
-(`field2DReal`, `mpas_allocate_scratch_field`), `mpas_threading` and
-`mpas_log`, which drops informational lines and stops on an error or critical
-one. The tensor hmix forms are not driven: the operator modules they call
-(`mpas_vector/matrix/tensor_operations`) are stand-ins that stop by name.
+`config_pressure_gradient_type`) and `ocn_vel_hmix_tend` (del2, Leith, del4
+and the del2 and del4 tensor forms, through `ocn_vel_hmix_del2`, `_leith` and
+`_del4`), byte-unmodified, with `mpas_constants.F` (gravity, pii). The tensor
+forms' operators are cut verbatim (awk ranges in build.sh) out of
+`src/operators/mpas_{matrix,vector,tensor}_operations.F` into
+`mpas_ocn_vel_hmix_operators_cut.F` (module heads in `operators_cut_head.F90`;
+the routines need no domain or block framework); stubs.F90 is compiled with
+`-DMPAS_OCEAN_OPERATORS_VERBATIM` so its stand-ins for those modules drop out
+(the seaice, coupler and MALI builds keep them). The stubs add the scratch
+fields (`field2DReal`, `field3DReal`, `mpas_allocate_scratch_field`),
+`mpas_threading` and `mpas_log`, which drops informational lines and stops on
+an error or critical one.
 
 `run_tendency.F90` drives `ocn_tend_vel` and `ocn_tend_thick` from
 `mpas_ocn_tendency.F` (byte-unmodified), with every term they call compiled
@@ -53,7 +58,11 @@ vertical stencils cut out of `src/operators/mpas_tracer_advection_helpers.F`).
 and `ocn_tracer_hmix_tend` (the four mixing modules verbatim).
 `run_tend_tracer.F90` drives `ocn_tend_tracer` with `mpas_ocn_tendency.F`
 compiled in `eos/` against the real tracer modules, bulk forcing,
-diagnostics and equation of state. `stubs_unported.F90` stands in for the
+diagnostics and equation of state, and the tracer packages: interior
+restoring, exponential decay, ideal age and TTD verbatim, the surface
+restoring and ohlmann00's variable short wave cut verbatim (awk ranges in
+build.sh) without their monthly-forcing readers (`surface_restoring_cut_head.F90`,
+`sw_variable_cut_head.F90`). `stubs_unported.F90` stands in for the
 modules no oracle compiles; `stubs_tendency.F90` keeps the stand-ins the
 tendency oracle uses for modules others compile for real.
 `run_vmix.F90` drives `ocn_vmix_init` and `ocn_vmix_implicit` (`mpas_ocn_vmix.F`
@@ -82,6 +91,14 @@ bolus velocity, its transport and its vectors under `config_use_standardGM`), th
 fractions and the time-level shift. stubs.F90 carries the time manager on
 whole seconds, the two-level shift and initialisation (`NAME`/`NAME@2`), and
 character and real scalar fields.
+`run_init.F90` drives the init mode in its own build directory (`init/`): the
+vertical grids, the cell markers and the baroclinic_channel, lock_exchange and
+overflow setups compiled verbatim, `ocn_init_routines_compute_mesh_scaling` cut
+out of `mpas_ocn_init_routines.F` (`init_routines_cut_head.F90`); its
+`oracle_init_piece` config picks the cases (`case`) or the shared machinery
+(`shared`: every grid, the partial bottom cells, the thickness from the bottom
+depth, the markers, the maximum mesh density and the mesh scaling). It calls
+`powf`/`sinf`/`tanhf` (RKIND 4) and `pow`/`sin`/`tanh` (RKIND 8).
 `run_diagnostics.F90`, `run_tracer_advection.F90`, `run_tracer_hmix.F90`, `run_tend_tracer.F90`, `run_vmix.F90`, `run_vert_transport.F90`, `run_btr_subcycle.F90`, `run_split_step.F90` and `run_forward.F90` read and write
 `oracle_stream.F90`'s self-describing streams.
 
@@ -102,13 +119,16 @@ pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" 
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece tracer_advection
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece tracer_hmix
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece tend_tracer
+pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece tend_tracer_forcing
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece vmix
+pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece vmix_tanh
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece vert_transport
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece btr_subcycle
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece split_step
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece forward
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece split_step_gm
 pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece forward_gm
+pixi run -e default python tools/mpas_ocean_oracle/make_fixture.py "$BUILD_DIR" --piece init
 ```
 
 build.sh checks `SOURCES.sha256` and builds `run_oracle_r4` and
@@ -126,6 +146,6 @@ pixi run -e default python -m pytest tests/test_mpas_ocean_tend_parity.py tests/
     tests/test_mpas_ocean_vmix_parity.py tests/test_mpas_ocean_vert_transport_parity.py \
     tests/test_mpas_ocean_btr_subcycle_parity.py tests/test_mpas_ocean_split_step_parity.py \
     tests/test_mpas_ocean_forward_parity.py tests/test_mpas_ocean_split_step_gm_parity.py \
-    tests/test_mpas_ocean_forward_gm_parity.py
+    tests/test_mpas_ocean_forward_gm_parity.py tests/test_mpas_ocean_init_parity.py
 pixi run -e default woof hex ocean verify
 ```

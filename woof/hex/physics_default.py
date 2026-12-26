@@ -10,7 +10,8 @@ reasons in the table).
 
 ArWen physics stays selectable and unchanged: ``--physics-suite arwen_mpas_column`` takes the road a bare run took
 before 0.4.6, byte for byte (``forecast_door.resolve_door_physics``).  Any other hex suite, a ``--physics
-KEY=VALUE`` override (except a service backend selector, :func:`service_backend_keys`), an explicit ``--convection`` scheme or an explicit ``--physics-backend`` row names physics
+KEY=VALUE`` override (except a service backend selector, :func:`service_backend_keys`, or a WRF add-on option
+that stacks on any suite, :data:`WRF_ADDON_KEYS`), an explicit ``--convection`` scheme or an explicit ``--physics-backend`` row names physics
 on its own and is never overridden by this default.
 
 Regional cold-start doors also supply a context to ``ensure``. First-match recipe rows
@@ -165,13 +166,28 @@ def service_backend_keys() -> frozenset[str]:
 #: counts only keys the default route's service rows list.  On a run that names no lake service they are refused
 #: by name at configuration, never read as physics.
 LAKE_SERVICE_KEYS = frozenset({"lake_state_source", "lake_state_path", "lake_state_accept_licence"})
+#: WRF ``&physics`` options that the MPAS suite route lays on top of whatever suite runs, choosing none of its schemes
+#: (user decision 2026-12-23): slope_rad / topo_shading / shadlen (mpasphys.topo_shortwave_v842.KEYS), ra_sw_eclipse /
+#: ghg_input (mpasphys.wrf_radiation_v842.KEYS), swint_opt / couple_farms (mpasphys.swint_v842.KEYS, the WRF
+#: spellings of the swint/FARMS services whose backend selectors already name no physics), the RRTMG aerosol keys
+#: aer_opt and its aer_* knobs (mpasphys.aerosol_rad_v842.KEYS) and solar_tsi_opt with its source and mode
+#: (mpasphys.solar_forcing_v842.TSI_KEYS).  ``--physics slope_rad=1`` alone keeps the default MPAS suite, as a service
+#: selector does; beside any other physics choice nothing changes.  HRRR's alb_sol is not one: it needs
+#: config_sfc_albedo, a scheme setting the default suite does not carry, so it still names physics.
+WRF_ADDON_KEYS = frozenset({"slope_rad", "topo_shading", "shadlen", "ra_sw_eclipse", "ghg_input",
+                            "swint_opt", "couple_farms",
+                            "aer_opt", "aer_type", "aer_aod550_opt", "aer_angexp_opt", "aer_ssa_opt", "aer_asy_opt",
+                            "aer_auxinput15_interval", "aer_aod550_val", "aer_angexp_val", "aer_ssa_val",
+                            "aer_asy_val", "aer_auxinput15",
+                            "solar_tsi_opt", "solar_tsi_source", "solar_tsi_mode"})
 
 
 def override_names_physics(text: Any) -> bool:
-    """Whether one ``--physics KEY=VALUE`` override names physics: every key but a service backend selector does."""
+    """Whether one ``--physics KEY=VALUE`` override names physics: every key but a service backend selector, a lake
+    service key and a WRF add-on option (:data:`WRF_ADDON_KEYS`) does."""
     key = str(text).split("=", 1)[0].strip().casefold()
     # The CLM lake service's initial-state keys ride on it the same way (clm_lake_v842.KEYS): they choose no scheme.
-    return key not in service_backend_keys() and key not in LAKE_SERVICE_KEYS
+    return key not in service_backend_keys() and key not in LAKE_SERVICE_KEYS and key not in WRF_ADDON_KEYS
 
 
 def _flag_value(items: Sequence[str], index: int) -> str:
@@ -209,19 +225,51 @@ def names_physics(flags: Sequence[Any] | None) -> bool:
     return False
 
 
+def _names_les_dynamics(flags: Sequence[Any] | None) -> bool:
+    """Whether the request selected MPAS's prognostic large-eddy dynamics."""
+    items = _unwrap(flags or ())
+    index = 0
+    while index < len(items):
+        item = str(items[index])
+        name, equals, value = item.partition("=")
+        if name == "--dynamics":
+            if not equals and index + 1 < len(items):
+                index += 1
+                value = str(items[index])
+            if str(value).split("=", 1)[0].strip().casefold() == "config_les_model":
+                return True
+        index += 1
+    return False
+
+
+def _add_les_column_defaults(items: list[str]) -> list[str]:
+    """Make the LES request explicit without replacing any caller-selected scheme."""
+    if not _names_les_dynamics(items):
+        return items
+    selected = set(physics_overrides(items))
+    defaults = (
+        "config_pbl_scheme=off",
+        "config_convection_scheme=off",
+        "config_gwdo_scheme=off",
+    )
+    return [*items, *(f"--physics={item}" for item in defaults if item not in selected)]
+
+
 def ensure(flags: Sequence[Any] | None, finest_dx_m: float | None = None, *,
            context: Mapping[str, Any] | None = None) -> list[str]:
     """Append the matching table recipe when no physics is named; preserve explicit requests."""
     items = [str(item) for item in flags or ()]
     if names_physics(items):
-        return items
+        return _add_les_column_defaults(items)
     from .global_door import forecast_arg_physics
     mode = forecast_arg_physics(_unwrap(items)).get("mode")
     # An explicit proof mode keeps the pre-promotion request, including its native suite.
     rule = default_rule(finest_dx_m, context=context if mode in (None, "correct") else None)
-    return [*items, f"--physics-suite={rule['suite']}",
-            *([f"--physics-mode={rule['mode']}"] if "mode" in rule and mode is None else []),
-            *([f"--physics-profile={rule['profile']}"] if "profile" in rule else [])]
+    return _add_les_column_defaults([
+        *items, f"--physics-suite={rule['suite']}",
+        *([f"--physics-mode={rule['mode']}"] if "mode" in rule and mode is None else []),
+        *([f"--physics-profile={rule['profile']}"] if "profile" in rule else []),
+    ])
 
 
 def physics_overrides(flags: Sequence[Any] | None) -> list[str]:
@@ -259,6 +307,8 @@ def init_flags(flags: Sequence[Any] | None) -> list[str]:
     if named.get("profile"):
         return ["--physics-profile", named["profile"]]
     suite = named.get("suite")
+    if suite is None and named.get("backend") == "mpasphys":
+        return []  # The forecast uses the native MPAS suite and its case-7 start.
     picks = [item for override in physics_overrides(flags) for item in ("--physics", override)]
     if suite is None and picks and not named.get("namelist"):
         suite = DEFAULT_SUITE
@@ -268,7 +318,9 @@ def init_flags(flags: Sequence[Any] | None) -> list[str]:
         # A suite whose model initializes with its own producer (RRFS-MPAS: hrrrv5 and the rrfs_* suites, RUC on
         # nine soil levels).  THE BREAKAGE IT PREVENTS: `woof hex regional --forecast-arg=--physics-suite=hrrrv5`
         # built MPAS-A's Noah four-layer case-7 init for a RUC suite, because hrrrv5 is listed with MPAS's own suites.
-        return ["--physics-suite", suite]
+        # The run's physics mode goes with it: the producer carries init findings (IN7) that exact mode leaves out.
+        mode = named.get("mode")
+        return ["--physics-suite", suite, *(["--physics-mode", mode] if mode else [])]
     return []
 
 

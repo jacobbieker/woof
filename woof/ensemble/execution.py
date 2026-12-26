@@ -268,6 +268,36 @@ def execute_member_packing(plan, execute_batch, *, control=None):
     return tuple(results[(batch.wave, batch.device_id)] for batch in plan.batches)
 
 
-__all__ = ["WAIT_POLL_SECONDS", "MemberStopRequested", "MemberRunControl",
+class _WavePlan:
+    """The cards of a plan and the batches of some of its waves."""
+
+    def __init__(self, plan, first_wave, end_wave):
+        self.cards = plan.cards
+        self.batches = tuple(batch for batch in plan.batches if first_wave <= batch.wave < end_wave)
+
+
+def execute_adaptive_waves(plan, execute_batch, *, checkpoints, check, control=None):
+    """Run an adaptive roster's waves in order; stop when ``check`` says so.
+
+    ``checkpoints`` lists ``(end_wave, members_done)`` from
+    ``woof.ensemble.packing.pack_member_waves``. Inside one adaptive wave the
+    cards refill their own queues exactly as :func:`execute_member_packing`
+    does. The next adaptive wave starts only after this one has joined and
+    ``check(members_done)`` returned False, so the rule always sees exactly
+    the first ``members_done`` members of the roster, whatever order the
+    cards finished in. Returns the executed ``(batch, result)`` rows and the
+    member count the run stopped at.
+    """
+    results, first_wave, done = [], 0, 0
+    for end_wave, members_done in checkpoints:
+        results.extend(execute_member_packing(_WavePlan(plan, first_wave, end_wave), execute_batch,
+                                              control=control))
+        first_wave, done = end_wave, members_done
+        if check(members_done):
+            break
+    return tuple(results), done
+
+
+__all__ = ["WAIT_POLL_SECONDS", "execute_adaptive_waves", "MemberStopRequested", "MemberRunControl",
            "current_run_control", "member_run_scope", "member_label",
            "name_failing_members", "failed_member_rows", "execute_member_packing", "execute_concurrent_members"]

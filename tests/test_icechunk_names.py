@@ -155,3 +155,17 @@ def test_resumed_old_store_keeps_native_names_and_mixing_is_refused(tmp_path):
     assert result.returncode == 0, result.stderr
     named, result = _write(tmp_path, later, names_on=False, store=named, mode='append')
     assert result.returncode != 0 and 'refusing to mix names' in result.stderr
+
+
+def test_chem_pm_dust_and_smoke_diagnostics_are_named_without_cams_units():
+    """The 3-D ug m-3 PM fields are not given CAMS' single-level kg m-3 names
+    and carry no unit conversion (docs/dev/URBAN-AEROSOL-PLAN.md P1b)."""
+    wrf = names.table()['routes']['wrf']
+    expected = {'PM2_5_DRY': 'dry_particulate_matter_2.5um_concentration',
+                'PM10': 'dry_particulate_matter_10um_concentration',
+                'DUST_SFC': 'near_surface_dust_concentration',
+                'SMOKE_SFC': 'near_surface_smoke_concentration',
+                'SMOKE_COLUMN': 'total_column_smoke'}
+    assert {k: wrf['variables'][k] for k in expected} == expected
+    assert not set(expected) & set(wrf['conversions'])
+    assert 'particulate_matter_2.5um' not in wrf['variables'].values()

@@ -681,7 +681,7 @@ def test_les_vertical_spec():
         plan_hex.les_vertical_spec(20)
 
 
-def test_experimental_controls_are_refused(tmp_path):
+def test_experimental_controls_are_refused(tmp_path, monkeypatch):
     with pytest.raises(plan_hex.HexPlanRefusal, match="--hex-density"):
         _plan(tmp_path, density="raster")
     with pytest.raises(plan_hex.HexPlanRefusal, match="--hex-forcing-wrfout"):
@@ -694,8 +694,18 @@ def test_experimental_controls_are_refused(tmp_path):
         _xplan(tmp_path, density="voronoi")
     with pytest.raises(plan_hex.HexPlanRefusal, match="whole number"):
         _xplan(tmp_path, hours=0.0002)
+    # 1.2.4's millisecond-quantum admission finds a step at 5 m (0.012 s), and
+    # the dx that finds none (< ~0.4 m) takes ~30 s to search, so the refusal
+    # wording is pinned with the admission answering "no step".
+    from woof.hex import dt_admission
+    real = dt_admission.largest_courant_divisor_dt
+    monkeypatch.setattr(
+        dt_admission, "largest_courant_divisor_dt",
+        lambda *a, **k: dict(real(*a, **k), largest_admissible_dt_seconds=None,
+                             radiation_steps_at_that_dt=None))
     with pytest.raises(plan_hex.HexPlanRefusal, match="no timestep"):
-        _xplan(tmp_path, dx_m=5.0)
+        _xplan(tmp_path, dx_m=5.0, vram_gib=100000.0)
+    monkeypatch.undo()
     with pytest.raises(plan_hex.HexPlanRefusal, match="drop the flag"):
         _xplan(tmp_path, dx_m=937.5)
     with pytest.raises(plan_hex.HexPlanRefusal, match="f009"):

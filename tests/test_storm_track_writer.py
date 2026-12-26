@@ -1090,8 +1090,11 @@ def test_an_absolute_path_inside_the_runs_own_directory_is_ours(tmp_path):
     assert target.read_text(encoding="utf-8").strip() == tw.CSV_HEADER
 
 
+
 def test_a_missing_tc_bridge_is_announced_when_the_file_opens(tmp_path, monkeypatch, capsys):
-    """Without the TC bridge every surface row is skipped; say so at open, once."""
+    """Without the TC bridge every surface row is skipped (a 24 h moving-nest
+    run wrote only the header); say so at open, once.
+    Brought from jacobbieker/woof#479 (Apache-2.0)."""
     monkeypatch.setattr(tw, "missing_tc_bridge", lambda: "install this release's TC bridge library")
     writer = _writer(tmp_path)
     assert writer.bridge_missing == "install this release's TC bridge library"

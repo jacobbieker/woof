@@ -50,6 +50,7 @@ pub mod history;
 pub mod hostprep;
 pub mod hosttables;
 pub mod init;
+pub mod keep;
 pub mod rrfs_init;
 pub mod lbc;
 pub mod rrfs_lbc;
@@ -81,6 +82,11 @@ pub use error::{MpasError, MpasResult};
 /// every digest it refuses against -- comes from here.
 pub fn sha256_file(path: &Path) -> MpasResult<String> {
     source_digest::digest(path)
+}
+
+/// SHA-256 of an already-opened file descriptor (never re-resolving a path).
+pub fn sha256_open_file(file: &mut std::fs::File) -> MpasResult<String> {
+    source_digest::digest_open_file(file)
 }
 
 fn sha256_file_uncached(path: &Path) -> MpasResult<String> {

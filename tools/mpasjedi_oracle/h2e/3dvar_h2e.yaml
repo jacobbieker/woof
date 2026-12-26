@@ -1,0 +1,148 @@
+# H2e oracle lane (woof.hex.var exact mode): the 3dvar ctest's scaled 10 m wind space (Surface U,V: VertInterp with
+# the hofx scaling GeoVaL wind_reduction_factor_at_10m) with no linear operator of its own, so the minimisation uses
+# UFO's linear VertInterp, whose settraj reads the scaling GeoVaL at vals(0,:).  MPASstatic B, no UFO filters, two
+# outer loops of 10 DRPCG iterations, each loop's increment written.  The first surface location has no wind, so
+# the sonde and satwind spaces, whose first locations do, are scaled too (not a physical choice): they show what the
+# word before the array does to the costs.  Run by ../dump_h2e.sh.
+test:
+  float relative tolerance: 0.00000001
+  integer tolerance: 0
+  reference filename: testoutput/h2e_3dvar.ref
+  log output filename: testoutput/h2e_3dvar.run
+  test output filename: testoutput/h2e_3dvar.run.ref
+cost function:
+  cost type: 3D-Var
+  time window:
+    begin: '2018-04-14T21:00:00Z'
+    length: PT6H
+  geometry:
+    nml_file: "./Data/480km/namelist.atmosphere_2018041500"
+    streams_file: "./Data/480km/streams.atmosphere"
+  analysis variables: &incvars
+  - air_temperature
+  - water_vapor_mixing_ratio_wrt_moist_air
+  - eastward_wind
+  - northward_wind
+  - air_pressure_at_surface
+  background:
+    state variables:
+    - air_temperature
+    - water_vapor_mixing_ratio_wrt_moist_air
+    - eastward_wind
+    - northward_wind
+    - air_pressure_at_surface
+    - air_potential_temperature
+    - dry_air_density
+    - u
+    - water_vapor_mixing_ratio_wrt_dry_air
+    - air_pressure
+    - landmask
+    - seaice_fraction
+    - snowc
+    - skin_temperature_at_surface
+    - ivgtyp
+    - isltyp
+    - snowh
+    - vegetation_area_fraction
+    - eastward_wind_at_10m
+    - northward_wind_at_10m
+    - lai
+    - smois
+    - tslb
+    - pressure_p
+    filename: "./Data/480km/bg/mpasout.2018-04-15_00.00.00.nc"
+    date: &analysisdate '2018-04-15T00:00:00Z'
+  background error:
+    covariance model: MPASstatic
+    date: *analysisdate
+  observations:
+    observers:
+    - obs space:
+        name: Surface U,V
+        obsdatain:
+          engine:
+            type: H5File
+            obsfile: Data/ufo/testinput_tier_1/sfc_obs_2018041500_m.nc4
+        obsdataout:
+          engine:
+            type: H5File
+            obsfile: Data/os/obsout_h2e_3dvar_sfc_wind.nc4
+        simulated variables: [windEastward, windNorthward]
+      obs operator:
+        name: VertInterp
+        observation alias file: testinput/obsop_name_map.yaml
+        vertical coordinate: height_above_mean_sea_level
+        observation vertical coordinate: height
+        interpolation method: linear
+        hofx scaling field: wind_reduction_factor_at_10m
+        hofx scaling field group: GeoVaLs
+        variables:
+        - name: windEastward
+        - name: windNorthward
+      obs error:
+        covariance model: diagonal
+    - obs space:
+        name: Radiosonde
+        obsdatain:
+          engine:
+            type: H5File
+            obsfile: Data/ufo/testinput_tier_1/sondes_obs_2018041500_m.nc4
+        obsdataout:
+          engine:
+            type: H5File
+            obsfile: Data/os/obsout_h2e_3dvar_sondes.nc4
+        simulated variables: [windEastward, windNorthward]
+      obs operator:
+        name: VertInterp
+        observation alias file: testinput/obsop_name_map.yaml
+        hofx scaling field: wind_reduction_factor_at_10m
+        hofx scaling field group: GeoVaLs
+      obs error:
+        covariance model: diagonal
+    - obs space:
+        name: Satwind
+        obsdatain:
+          engine:
+            type: H5File
+            obsfile: Data/ufo/testinput_tier_1/satwind_obs_2018041500_m.nc4
+        obsdataout:
+          engine:
+            type: H5File
+            obsfile: Data/os/obsout_h2e_3dvar_satwind.nc4
+        simulated variables: [windEastward, windNorthward]
+      obs operator:
+        name: VertInterp
+        observation alias file: testinput/obsop_name_map.yaml
+        hofx scaling field: wind_reduction_factor_at_10m
+        hofx scaling field group: GeoVaLs
+      obs error:
+        covariance model: diagonal
+output:
+  filename: "Data/states/mpas.h2e_3dvar.$Y-$M-$D_$h.$m.$s.nc"
+  stream name: analysis
+variational:
+  minimizer:
+    algorithm: DRPCG
+  iterations:
+  - geometry:
+      nml_file: "./Data/480km/namelist.atmosphere_2018041500"
+      streams_file: "./Data/480km/streams.atmosphere"
+    ninner: '10'
+    gradient norm reduction: 1e-10
+    online diagnostics:
+      write increment: true
+      increment:
+        state component:
+          filename: "./Data/states/mpas.h2e_3dvar.inc1.$Y-$M-$D_$h.$m.$s.nc"
+          stream name: control
+  - geometry:
+      nml_file: "./Data/480km/namelist.atmosphere_2018041500"
+      streams_file: "./Data/480km/streams.atmosphere"
+    ninner: '10'
+    gradient norm reduction: 1e-10
+    online diagnostics:
+      write increment: true
+      increment:
+        state component:
+          filename: "./Data/states/mpas.h2e_3dvar.inc2.$Y-$M-$D_$h.$m.$s.nc"
+          stream name: control

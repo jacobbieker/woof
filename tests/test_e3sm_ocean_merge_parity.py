@@ -25,6 +25,7 @@ THE BREAKAGES THESE PREVENT
 """
 from __future__ import annotations
 
+import ast
 import os
 import subprocess
 import sys
@@ -105,13 +106,41 @@ def test_the_isotopes_and_unsplittable_names_are_refused():
         pom.plan(dict(oo.GCASE, fractions=["afrac", "ifrac", "ofrac", "ifrad"]))
 
 
+def _code_names_the_merge(source: str) -> bool:
+    """Whether ``source``'s code (imports, names, attributes, strings) names the merge; docstrings and comments
+    are prose and may cite it."""
+    tree = ast.parse(source)
+    prose = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            words = [node.module, *(a.name for a in node.names)]
+        elif isinstance(node, ast.Import):
+            words = [a.name for a in node.names]
+        elif isinstance(node, ast.Constant) and id(node) not in prose:
+            words = [node.value]
+        else:
+            words = [getattr(node, "id", None), getattr(node, "attr", None)]
+        if any(isinstance(w, str) and "prep_ocn_merge_e3sm" in w for w in words):
+            return True
+    return False
+
+
+@pytest.mark.parametrize("source", [
+    "from woof.hex.coupled import prep_ocn_merge_e3sm", "from .prep_ocn_merge_e3sm import merge",
+    "import woof.hex.coupled.prep_ocn_merge_e3sm as m", "importlib.import_module('.prep_ocn_merge_e3sm', p)",
+    "mod.get_function('prep_ocn_merge_e3sm')", "coupled.prep_ocn_merge_e3sm.merge()"])
+def test_the_merge_guard_sees_every_use(source):
+    assert _code_names_the_merge(source)
+
+
 def test_the_coupled_step_does_not_call_the_merge():
-    """Opt-in: nothing under woof/ imports the merge but its own oracle module."""
+    """Opt-in: only the coupler interval and the merge's own oracle modules use it under woof/."""
+    assert not _code_names_the_merge('def f():\n    """As ``prep_ocn_merge_e3sm.cu``."""  # prep_ocn_merge_e3sm\n')
     users = [p for p in (ROOT / "woof").rglob("*.py")
-             if "prep_ocn_merge_e3sm" in p.read_text(encoding="utf-8")
-             and p.name not in ("prep_ocn_merge_e3sm.py", "e3sm_ocean_merge_oracle.py")
+             if p.name not in ("prep_ocn_merge_e3sm.py", "e3sm_ocean_merge_oracle.py")
              and p.relative_to(ROOT).as_posix() not in ("woof/hex/coupled/interval_e3sm.py",
-                                                    "woof/verify/e3sm_coupler_interval_oracle.py")]
+                                                    "woof/verify/e3sm_coupler_interval_oracle.py")
+             and _code_names_the_merge(p.read_text(encoding="utf-8"))]
     assert users == []
 
 

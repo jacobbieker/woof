@@ -2,7 +2,7 @@
 """WRF 4.8.0 Shin-Hong column replay: write inputs, read outputs, compare words.
 
     python -m tools.shinhong480_oracle.columns corpus IN.bin [MANIFEST.json]
-    python -m tools.shinhong480_oracle.columns compare IN.bin WRF-OUT.bin REPORT.json
+    python -m tools.shinhong480_oracle.columns compare IN.bin WRF-OUT.bin REPORT.json [GENERATION]
     python -m tools.shinhong480_oracle.columns time IN.bin REPORT.json
 
 ``corpus`` writes v2 records (the format run_shinhong480_columns.F90 reads)
@@ -22,7 +22,8 @@ Captured engine columns (``capture.py``) use the same record layout.
 
 ``compare`` runs woof.core.shinhong.launch_shinhong_480 on every record and
 compares each output word with the native WRF 4.8.0 objects' (bit pattern;
-NaN counted by geometry).  ``time`` measures the 4.8.0 and 4.6.1 kernels on
+NaN counted by geometry); GENERATION ``wrf_481`` runs the 4.8.1 statements
+against the native WRF 4.8.1 objects' output (corpus.wrf481-out.bin.gz).  ``time`` measures the 4.8.0 and 4.6.1 kernels on
 the same columns.  Nothing here knows a tolerance.
 """
 from __future__ import annotations
@@ -166,24 +167,41 @@ def write_out(outs, recs, path):
                                 "<f4").tobytes())
 
 
-def _groups(recs):
+def _groups(recs, *, by_dx=True):
     g = {}
     for i, r in enumerate(recs):
         s = r["scalars"]
-        key = (r["nz"], float(s["dt"]), float(s["dx"]), r["flags"], r["topo"])
+        key = (r["nz"], float(s["dt"]), float(s["dx"]) if by_dx else None,
+               r["flags"], r["topo"])
         g.setdefault(key, []).append(i)
     return g
 
 
-def run_port(recs, *, generation="wrf_480"):
+def run_port(recs, *, generation="wrf_480", column_dx=False):
+    """Run the port over ``recs``, one launch per group of shared scalars.
+
+    ``column_dx=True`` (4.8 generations) does not group by ``dx``: each
+    launch hands the kernel one spacing per column (the scheme's
+    ``dxmeter(its:ite)``, the per-cell form a hex mesh uses), so columns
+    that share every other launch scalar share a launch whatever their
+    spacing.
+    """
+    if generation not in ("wrf_481", "wrf_480", "wrf_461"):
+        raise ValueError("generation must be 'wrf_481', 'wrf_480' or "
+                         f"'wrf_461', got {generation!r}")
+    if column_dx and generation == "wrf_461":
+        raise ValueError("the 4.6.1 scheme takes one dx, dy per launch")
     import cupy as cp
-    if generation == "wrf_480":
+    if generation in ("wrf_480", "wrf_481"):
         from woof.core.shinhong import launch_shinhong_480
     else:
         from woof.core.shinhong import launch_shinhong
 
     res = [None] * len(recs)
-    for (nz, dt, dx, flags, topo), idx in sorted(_groups(recs).items()):
+    groups = _groups(recs, by_dx=not column_dx)
+    for (nz, dt, dx, flags, topo), idx in sorted(
+            groups.items(), key=lambda item: tuple(
+                -1.0 if v is None else v for v in item[0])):
         n = len(idx)
 
         def lev(name):
@@ -196,18 +214,20 @@ def run_port(recs, *, generation="wrf_480"):
 
         pin = np.stack([recs[i]["p_interface"] for i in idx], axis=1)
         pin = cp.asarray(np.ascontiguousarray(pin.reshape(nz + 1, 1, n)))
+        if column_dx:
+            dx = sfc("dx")
         common = dict(psfc=sfc("psfc"), znt=sfc("znt"), ust=sfc("ust"),
                       hfx=sfc("hfx"), qfx=sfc("qfx"), wspd=sfc("wspd"),
                       br=sfc("br"), psim=sfc("psim"), psih=sfc("psih"),
                       xland=sfc("xland"), u10=sfc("u10"), v10=sfc("v10"),
                       corf=sfc("corf"), dt=dt)
-        if generation == "wrf_480":
+        if generation in ("wrf_480", "wrf_481"):
             out = launch_shinhong_480(
                 lev("u"), lev("v"), lev("theta"), lev("qv"), lev("qc"),
                 lev("qi"), lev("p"), pin, lev("pi"), lev("dz"), lev("tke"),
                 rthraten=lev("rthraten"), dx=dx,
                 nonlocal_flux=bool(flags & 1), scu_mixing=bool(flags & 2),
-                ke_dissipation=bool(flags & 4),
+                ke_dissipation=bool(flags & 4), generation=generation,
                 uoce=sfc("uoce"), voce=sfc("voce"),
                 topo=(sfc("ctopo"), sfc("ctopo2")) if topo else None,
                 **common)
@@ -323,7 +343,10 @@ def _main(argv):
         runs = {
             "wrf_461": lambda: launch_shinhong(*args, dt=dt, dx=dx, dy=dx,
                                                tke_diag=1, **S),
-            "wrf_480": lambda: launch_shinhong_480(*args, dt=dt, dx=dx, **S),
+            "wrf_480": lambda: launch_shinhong_480(*args, dt=dt, dx=dx,
+                                                   generation="wrf_480", **S),
+            "wrf_481": lambda: launch_shinhong_480(*args, dt=dt, dx=dx,
+                                                   generation="wrf_481", **S),
         }
         rep = {"ncol": ncol, "nz": nz, "dt": dt, "dx": dx, "ms": {}}
         for name, fn in runs.items():
@@ -394,11 +417,14 @@ def _main(argv):
     if cmd == "compare":
         recs = read_v2(argv[2])
         wrf = read_wrf_out(argv[3], recs)
-        port = run_port(recs)
+        gen = argv[5] if len(argv) > 5 else "wrf_480"
+        port = run_port(recs, generation=gen)
+        rep_gen = gen
         write_out(port, recs, Path(argv[4]).with_suffix(".port-out.bin"))
         rep = compare(recs, wrf, port)
         import os
         rep["GPUWM_WRF_EXACT"] = os.environ.get("GPUWM_WRF_EXACT", "")
+        rep["generation"] = rep_gen
         import cupy as cp
         name = cp.cuda.runtime.getDeviceProperties(0)["name"]
         rep["device"] = name.decode() if isinstance(name, bytes) else name

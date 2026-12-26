@@ -27,10 +27,13 @@ Pure planning: no download, no CUDA.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 import hashlib
 import json
+from pathlib import Path
 
 CONTRACT = "gpuwm-ensemble-wofs-ladder.v1"
 DEFAULT_MEMBERS = 36
@@ -77,6 +80,47 @@ PHYSICS_ARMS = (
     ("morrison-myj", {"mp_physics": 10, "bl_pbl_physics": 2, "sf_sfclay_physics": 2, **_NO_SCALAR_MIX}),
     ("wsm6-ysu", {"mp_physics": 6, "bl_pbl_physics": 1, "sf_sfclay_physics": 91, **_NO_SCALAR_MIX}),
 )
+
+#: The arm order for a Thompson-family base (aerosol-aware mp 28, the 3 km default since 3.0.8; plain mp 8;
+#: Thompson-GH mp 38). Over :data:`PHYSICS_ARMS` the five base and lagged members of a 10-member GFS ladder were
+#: Thompson and the five fill members took thompson-ysu/-mynn/-myj, nssl2m-ysu and nssl2m-mynn: no Morrison
+#: member at all, and the first fill arm repeated the base's microphysics. This order puts a different
+#: microphysics family on each early fill arm, so 10 members carry Thompson, NSSL and Morrison microphysics.
+#: Every other base (Morrison included) keeps :data:`PHYSICS_ARMS` unchanged.
+THOMPSON_FAMILY_MP_PHYSICS = frozenset({8, 28, 38})
+_ARM = dict(PHYSICS_ARMS)
+THOMPSON_BASE_PHYSICS_ARMS = (
+    ("base", {}),
+    ("nssl2m-mynn", _ARM["nssl2m-mynn"]),
+    ("thompson-ysu", _ARM["thompson-ysu"]),
+    ("morrison-ysu", {"mp_physics": 10, "bl_pbl_physics": 1, "sf_sfclay_physics": 91, **_NO_SCALAR_MIX}),
+    ("nssl2m-ysu", _ARM["nssl2m-ysu"]),
+    ("thompson-myj", _ARM["thompson-myj"]),
+    ("morrison-myj", _ARM["morrison-myj"]),
+    ("wsm6-ysu", _ARM["wsm6-ysu"]),
+    ("thompson-mynn", _ARM["thompson-mynn"]),
+)
+del _ARM
+
+
+def arms_for_base(mp_physics, arms=PHYSICS_ARMS):
+    """The physics arm set for a base config with ``mp_physics``.
+
+    Only the default set is reordered; an arm set a caller, an adapter row or a model row names is kept.
+    """
+    if arms is PHYSICS_ARMS and mp_physics in THOMPSON_FAMILY_MP_PHYSICS:
+        return THOMPSON_BASE_PHYSICS_ARMS
+    return arms
+
+
+def base_mp_physics(raw):
+    """The root domain's ``mp_physics`` in a config payload (a [[domain]] row overrides [shared]), or None."""
+    shared = raw.get("shared") if isinstance(raw.get("shared"), dict) else {}
+    domains = [row for row in (raw.get("domain") or []) if isinstance(row, dict)]
+    root = next((row for row in domains if row.get("parent_id", 0) in (0, None) and row.get("grid_id", 1) == 1),
+                domains[0] if domains else {})
+    value = root.get("mp_physics", shared.get("mp_physics"))
+    return value if type(value) is int else None
 
 RUNG_SOURCE = "source-member"
 RUNG_LAGGED = "time-lagged"
@@ -488,6 +532,8 @@ def ladder_for_payload(raw, options) -> WofsLadder:
     cycle = _utc(str(fetch["cycle"]))
     source = str(fetch["source"])
     table = raw.get("ensemble") or {}
+    # "base" is this config's own suite: a Thompson-family base takes the arm order that keeps a Morrison member.
+    options = replace(options, arms=arms_for_base(base_mp_physics(raw), options.arms))
     if options.family_weights is None and table.get("family_weights") is not None:
         options = replace(options, family_weights=table["family_weights"])
     if table.get("sources"):
@@ -501,6 +547,68 @@ def ladder_for_payload(raw, options) -> WofsLadder:
             options = replace(options, provider=owner.provider_of(fetch))
     return plan_ladder(source=source, cycle=cycle, start=start, end=end, options=options,
                        per_member_sources=per_member)
+
+
+#: The expansion scope of the ``woof go`` / ``woof ensemble`` call in
+#: progress (:func:`expansion_scope`): the files :func:`expand_config` wrote
+#: beside the user's config, and whether a run folder was claimed.
+_EXPANSION = ContextVar("gpuwm_wofs_expansion", default=None)
+
+
+@contextmanager
+def expansion_scope(args):
+    """Remove the expanded ladder files of a launch that claimed no run folder.
+
+    :func:`prepare_launch` writes the expanded config (and its ladder, and
+    the companion namelist copy) beside the user's config, so that relative
+    paths in it stay valid and a real run's receipt can name it.  A dry run,
+    and a launch refused before its run folder is claimed, run nothing that
+    reads them afterwards.  Breakage it prevents: every dry run, and every
+    refused run, left two files with a fresh random name beside the user's
+    config (`woof ensemble CONFIG --members 1000 --dry-run`, 8 Dec 2026).
+    A launch that claimed its run folder keeps them: its receipt names the
+    expanded config.
+    """
+    import sys
+
+    state = {"written": [], "claimed": False}
+    token = _EXPANSION.set(state)
+    try:
+        yield state
+    except BaseException:
+        _remove_unclaimed(state)
+        raise
+    else:
+        written = _remove_unclaimed(state)
+        if written and getattr(args, "dry_run", False):
+            names = ", ".join(path.name for path in written)
+            print(f"wofs ladder: dry run: a real run writes {names} beside "
+                  f"{written[0].parent} (a new name each run); this dry run left none there",
+                  file=sys.stderr, flush=True)
+    finally:
+        _EXPANSION.reset(token)
+
+
+def _remove_unclaimed(state):
+    written = [Path(path) for path in state["written"]]
+    if state["claimed"]:
+        return []
+    for path in written:
+        path.unlink(missing_ok=True)
+    return written
+
+
+def expansion_claimed():
+    """A run folder was claimed: the expanded files of this launch stay."""
+    state = _EXPANSION.get()
+    if state is not None:
+        state["claimed"] = True
+
+
+def _expansion_wrote(*paths):
+    state = _EXPANSION.get()
+    if state is not None:
+        state["written"].extend(Path(path) for path in paths if Path(path) not in state["written"])
 
 
 def expand_config(config, options, *, into=None):
@@ -523,11 +631,28 @@ def expand_config(config, options, *, into=None):
     changed["ensemble"] = ladder.ensemble_table(raw.get("ensemble"))
     from woof.experiment import load_experiment
     from woof.source_coverage import config_source_coverage_refusal
-    experiment = load_experiment(config)
-    for family in ladder.source_specs():
-        refusal = config_source_coverage_refusal(experiment, family["source"])
-        if refusal:
-            raise LadderRefusal(f"family {family['source']}: {refusal}")
+    target = Path(into) if into is not None else config.with_name(
+        f"{config.stem}.wofs{len(ladder.members)}.toml")
+    # The experiment is read from the expanded copy. An authored [ensemble] table with recipe = "wofs" names no
+    # member_variants until this ladder writes them, so loading the source config refused it ("member_variants must
+    # contain one named record for every requested member"; 3 km Iowa wofs check, 26 Nov 2026).
+    target.write_text(emit_experiment_toml(changed), encoding="utf-8")
+    _expansion_wrote(target)
+    companion = config.with_name(config.stem + ".namelist.wps")
+    if companion.is_file():
+        shutil.copyfile(companion, target.with_name(target.stem + ".namelist.wps"))
+        _expansion_wrote(target.with_name(target.stem + ".namelist.wps"))
+    try:
+        experiment = load_experiment(target)
+        for family in ladder.source_specs():
+            refusal = config_source_coverage_refusal(experiment, family["source"])
+            if refusal:
+                raise LadderRefusal(f"family {family['source']}: {refusal}")
+    except BaseException:
+        target.unlink(missing_ok=True)
+        if companion.is_file():
+            target.with_name(target.stem + ".namelist.wps").unlink(missing_ok=True)
+        raise
     # Bind every member to its own source chain and selection owner.
     from woof.ensemble.recipe_door import plan_recipe, member_fetch
     from woof.ensemble.request import EnsembleRequest
@@ -577,14 +702,10 @@ def expand_config(config, options, *, into=None):
         changed.pop("case_data", None)
 
     changed.setdefault("shared", {}).setdefault("nwp_diagnostics", 1)
-    target = Path(into) if into is not None else config.with_name(
-        f"{config.stem}.wofs{len(ladder.members)}.toml")
     target.write_text(emit_experiment_toml(changed), encoding="utf-8")
-    companion = config.with_name(config.stem + ".namelist.wps")
-    if companion.is_file():
-        shutil.copyfile(companion, target.with_name(target.stem + ".namelist.wps"))
     (target.with_name(target.stem + ".ladder.json")).write_text(
         json.dumps(ladder.describe(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    _expansion_wrote(target.with_name(target.stem + ".ladder.json"))
     return target, ladder
 
 
@@ -603,7 +724,8 @@ def summary_lines(ladder) -> list:
     return lines
 
 
-__all__ = ["CONTRACT", "DEFAULT_MEMBERS", "PHYSICS_ARMS", "LadderRefusal", "WofsOptions",
+__all__ = ["CONTRACT", "DEFAULT_MEMBERS", "PHYSICS_ARMS", "THOMPSON_BASE_PHYSICS_ARMS",
+           "THOMPSON_FAMILY_MP_PHYSICS", "arms_for_base", "base_mp_physics", "LadderRefusal", "WofsOptions",
            "WofsLadder", "LadderMember", "plan_ladder", "surface_draw", "ladder_for_payload",
            "expand_config", "per_member_route", "selection_owner", "source_population",
            "summary_lines"]

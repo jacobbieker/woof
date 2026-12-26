@@ -284,3 +284,15 @@ def test_an_adaptive_restart_checks_the_frames_valid_time():
         check_adaptive_restart_frame({**good, "valid_time": "2026-01-02_01:00:00"}, schedule, row_dt=30.0)
     with pytest.raises(ValueError, match="history frame"):
         check_adaptive_restart_frame({**good, "adaptive": {"elapsed": "1800"}}, schedule, row_dt=30.0)
+
+
+def test_a_carried_alarm_is_due_at_its_own_phase():
+    clock = HexAdaptiveClock(_options(), end=Fraction(7200),
+                             periods=[(Fraction(1800), Fraction(900)), (Fraction(3600), Fraction(-2700))])
+    due = []
+    while not clock.finished:
+        clock.propose()
+        clock.commit(vert_rate=0.0, horiz_rate=0.0)
+        if clock.elapsed == clock.deadline() or clock.elapsed % 900 == 0:
+            due.append(clock.elapsed)
+    assert {Fraction(900), Fraction(2700), Fraction(4500), Fraction(6300), Fraction(7200)} <= set(due)

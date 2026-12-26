@@ -82,6 +82,10 @@ That is the good case: a wheel, in site-packages, and pip can replace
 it. Only the third line needs the network: it reads `this install is
 behind it` when a newer release exists, and it is dropped altogether
 when the index cannot be reached, or when you pass `--offline`.
+The upgrade command follows the tool that installed the wheel, as its
+`INSTALLER` record says: an environment made by uv, which has no pip,
+is told `uv pip install --python '<that interpreter>' --upgrade woof`,
+and an install with no such record is given both commands.
 
 The other answer that matters is a tree pip did not install:
 
@@ -340,8 +344,9 @@ ra_sw_physics = 4
 ```
 
 or pick a profile whose two radiation streams are both on;
-`morrison-mp10-ysu-mm5-noah-kf-rte-rrtmgp-v1` is the wizard's default
-and is one of them. The full table of shipped profiles, with a column
+`morrison-mp10-ysu-mm5-noah-kf-rte-rrtmgp-v1` (the wizard's default at
+4 km and coarser) and `thompson-mp28-mynn-gsd41-mynn-ruc-rrtmg-legacy-v1`
+(its default from 1 km to 4 km) are two of them. The full table of shipped profiles, with a column
 saying which are valid overnight, is in
 [PHYSICS.md](PHYSICS.md#nocturnal-validity).
 

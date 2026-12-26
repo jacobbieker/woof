@@ -118,7 +118,11 @@ tests/test_verify_release_build_tree.py  needs Git on PATH; it checks real track
 # Ensemble member decks (lane/283-ensemble-batch) skip whole modules when
 # their device or native preparation library is absent.
 tests/test_ensemble_batch_bookkeeping_gpu.py  needs a CUDA device; it is skipped when GPUWM_NO_LOCAL_GPU is set, and a GPU leg with the device runs its member bookkeeping word comparisons.
+tests/test_publish_dist_shape_agreement.py  checks the engine's own PyPI publication (four engine wheels and their companion pairs); Recast WOOF publishes through its own release workflows, so the contract has nothing to check here.
+tests/test_native_abi_preflight.py  needs Linux; it checks the Linux ELF natives' GLIBC and GLIBCXX symbol versions with readelf, and no other platform builds an ELF native.
 tests/test_ensemble_recentered_gpu.py  needs a CUDA device and CuPy; it is skipped when GPUWM_NO_LOCAL_GPU is set, and a GPU leg with the device runs its recentered member field comparisons.
+# The PyTorch front on the card (woof.ad.torch, the opt-in [torch] / [torch-cu12] extras).
+tests/test_ad_torch_gpu.py  needs PyTorch, CuPy and a CUDA card; it is skipped without them, and a GPU leg with the [torch] extra installed runs the front's checks on storm32 and the kernel compile with PyTorch loaded.
 tests/test_ensemble_physical_preparation.py  needs WOOF_ENSEMBLE_PREPARATION_BRIDGE bound to the built tools/grib1_bridge preparation library; a leg that builds the bridge and sets the variable runs it.
 tests/test_ensemble_recipe_door_gpu.py  needs a CUDA device, the live provider network (WOOF_NETWORK_TESTS=1) and the WPS geography tree; a card leg that sets the variable runs both front-door recipe ensembles.
 tests/test_ensemble_go_door_gpu.py  needs a CUDA device, the live provider network (WOOF_NETWORK_TESTS=1) and the WPS geography tree; a card leg that sets the variable runs `woof go CONFIG --members N` for real and stops it with Ctrl-C.
@@ -166,6 +170,7 @@ tests/test_remote_completion_transition.py  needs Linux pidfd ownership (os.pidf
 tests/test_local_da_obs_tables.py  needs the shared observation-table package (arwen_global.obs_table), which no extra of this tree installs; the deck adapts that package's row type and operators, so nothing in a fresh clone restores it.
 tests/test_local_da_windows_status_publication.py  holds the Windows file-sharing contract of the status publication (os.name is nt); on every other platform the contract does not exist and the deck skips by name.
 tests/test_wrfout_unicode_recovery.py  holds the Windows contract for history files under folders with non-ASCII letters (os.name is nt), where NetCDF-C cannot open the path; on every other platform the path opens and the deck skips by name. tests/test_wrfout_native_validation.py sends a file through the same native route on any platform.
+tests/test_engine_death_names_inputs.py  needs POSIX signals and shell scripts: an engine stand-in killed by a named signal must be reported with its signal and inputs; runs on the Linux CPU lanes and skips on Windows.
 
 # Independent met_em fixtures are generated locally; reading them needs native decode.
 tests/test_metem_ingest.py    needs netCDF4 and the compiled Rust rw_netcdf decoder; build tools/rustwx and set WOOF_RW_NETCDF to execute this deck.
@@ -208,7 +213,16 @@ tests/test_mynn_mixlength2.py  needs a CUDA device for its CUDA column compariso
 # tools/battery/gpu_shard_files.txt is a statement.
 tests/test_ensemble_spp_runtime_gpu.py  needs a CUDA device and WOOF_TEST_RUNTIME_CASE_CONFIG (staged on the release node); with both, its SPP member arm builds a public EnsembleRequest with stochastic controls, which the 2.8.5 calibration refusal (woof/ensemble/calibration_admission.py) refuses, so 1 of its 3 tests fails until that arm reaches the stochastic path through a door the refusal admits; it joins tools/battery/gpu_shard_files.txt SHARD 1w when it does.
 tests/test_ensemble_wrf_seed_labels_runtime_gpu.py  needs a CUDA device and WOOF_TEST_RUNTIME_CASE_CONFIG (staged on the release node); with both, its 2 tests build a public EnsembleRequest with SPPT controls (one arm adds SKEBS), which the 2.8.5 calibration refusal (woof/ensemble/calibration_admission.py) refuses, so both fail until they reach the stochastic path through a door the refusal admits; it joins tools/battery/gpu_shard_files.txt SHARD 1w when they do.
-tests/test_ensemble_tiny_domain_gpu.py  needs a CUDA device and the staged May-1999 ERA5 case data with its reference bundle under GPUWM_CASE_DATA_ROOT, which is not staged on the release node; it is marked slow, so every battery leg's marker expression deselects it.
+tests/test_ensemble_tiny_domain_gpu.py  needs a CUDA device and the staged May-1999 ERA5 case data with its reference bundle under GPUWM_CASE_DATA_ROOT, which is not staged on the release node; it is marked slow, so every battery leg's marker expression deselects it. It runs on one card, with GPUWM_CASE_DATA_ROOT set, through the slow device gate: python -m tools.battery.extra_gpu --run (or python -m pytest -m "gpu and slow" tests/test_ensemble_tiny_domain_gpu.py).
+tests/test_multigpu_forced_gpu.py  needs a CUDA device and is marked slow (the FORCED rung: 1, 2 and 4 ranks against the resident digest), so every battery leg's marker expression deselects it; it is in SLOW_DEVICE_FILES (tests/test_gpu_shard_manifest.py) and python -m tools.battery.extra_gpu --run runs it. One card is enough: gate_forced places rank r on card r % ndev, so one card gates the geometry and forcing arithmetic with same-device copies; a leg with four visible cards (CUDA_VISIBLE_DEVICES=0,1,2,3) puts the ranks on separate cards, and tools/battery/multigpu_crossdevice.sh is the physical cross-card battery.
+# tests/test_preflight.py::test_the_recorded_local_frames_match_the_driver is marked slow (3.0.15): it
+# compiles every kernel module through NVRTC, and on a cold CuPy cache it outlasted the device leg's 900 s
+# pytest-timeout (REL-BOX-3015, RTX PRO 6000, inside NVRTC on an urban module,
+# the 337th to 341st of 364 in compile order). The file is on
+# tools/battery/gpu_shard_files.txt, so tools.battery.extra_gpu skips it; one card runs it with:
+#   python -m pytest -p no:cacheprovider -m "gpu and slow" --timeout=3600 \
+#       tests/test_preflight.py::test_the_recorded_local_frames_match_the_driver
+# A test id cannot be an entry here (tests/test_must_run_gates.py::test_the_tree_declares_no_test_exception).
 
 # Module-level skips added on the 2.8.8 and 2.8.9 lines without an entry here
 # (declared by lane/stale-tests-289, each with the commit that added it).
@@ -232,7 +246,12 @@ tests/test_metal_launch_ordering.py  needs the mlx package (an Apple-silicon Met
 tests/test_metal_mapped_host_memory.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (198ab0d62).
 tests/test_metal_memory_order.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (6db8a85a5).
 tests/test_metal_translation_gaps.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (234f3525d).
+tests/test_metal_conditional_common_type.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (67952fe35).
 tests/test_metal_r2_translation.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (the hex R2 suite on Metal).
+tests/test_metal_generic_view_args.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (FU-2, space-generic view arguments).
+tests/test_metal_view_ctor_pointer.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (FU-4, a view constructed over a returned pointer).
+tests/test_metal_facade_base.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (facade ndarray.base by buffer, the regional recorder's view roots).
+tests/test_metal_ad_tape_spaces.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (FU-3, reverse-mode tape address spaces).
 tests/test_metal_hex_translation.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (c5bb90602).
 tests/test_metal_facade_hex.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (16a201877).
 tests/test_metal_aot.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can.
@@ -240,6 +259,7 @@ tests/test_metal_ext_build_lock.py  needs the mlx package (an Apple-silicon Meta
 tests/test_metal_facade_device_copy.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (3d401509d).
 tests/test_metal_facade_get_out.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (19cb1f543).
 tests/test_metal_facade_inplace_arith.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (9566d7978).
+tests/test_metal_facade_complex_parts.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (FU-3b, complex .real/.imag views).
 tests/test_metal_facade_ready_uploads.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (bed8ae6ca).
 tests/test_metal_table_resolution.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (d2dd11b76).
 tests/test_posted_model_source.py  needs WOOF_POSTED_TEST_INPUTS naming real posted GRIB2 files and WOOF_POSTED_TEST_LIBRARY naming a built native GRIB2 reader, neither of which ships in this repository; a leg that stages both runs it (9c5ebdda9).
@@ -248,7 +268,6 @@ tests/test_tui_worker.py  runs woof/tui_worker.py as a child process, and the Re
 tests/test_cumulus_rain_number.py  needs CuPy and a CUDA device (it seeds the fed rain number on the card); CPU legs skip the module, which a leased GPU leg runs (6aed31a31).
 tests/test_nudging_gpu.py  needs WOOF_DOWNSCALE_GPU_TEST=1 inside a GPU pool lease: it runs the captured nudging operator on a CUDA device, which no hosted leg has (6aed31a31).
 tests/test_nudging_forecast_gpu.py  needs WOOF_DOWNSCALE_GPU_TEST=1 inside a GPU pool lease: it checks WRF's nudging masks and cadence on a CUDA device, which no hosted leg has (6aed31a31).
-tests/test_timeline_qualification_receipts.py  imports tools/timeline/verify_qualification.py, which imports the speed-lane bench harness (tools/bench), and RELEASE-EXCLUDE.txt drops that harness from the public export; the module skips by that rule there, and every development tree runs it.
 tests/test_host_backend.py  needs a host C++ compiler (clang++, g++ or c++) on PATH to build the host backend's kernels; every hosted leg has one, so it runs there (029d11853).
 # Module-level skips added on the 2.9.12 / 3.0.0 line without an entry here
 # (declared by the 3.0.0 fix batch, each with the commit that added it).
@@ -289,6 +308,7 @@ tests/test_nemo_traldf_parity.py  needs the NEMO opt-in (WOOF_ENABLE_NEMO=1 and 
 tests/test_nemo_traqsr_parity.py  needs the NEMO opt-in (WOOF_ENABLE_NEMO=1 and the CeCILL source under optional/nemo, which no default build or wheel carries); a leg that opts in runs it against the opt-in's committed oracle fixtures (b9172a396).
 tests/test_nemo_trazdf_parity.py  needs the NEMO opt-in (WOOF_ENABLE_NEMO=1 and the CeCILL source under optional/nemo, which no default build or wheel carries); a leg that opts in runs it against the opt-in's committed oracle fixtures (96f9c6507).
 tests/test_wrfchem_pnnl_activate_parity.py  needs the WRF-Chem PNNL opt-in (WOOF_ENABLE_WRFCHEM_PNNL=1 and the Battelle/PNNL-terms source under optional/wrfchem_pnnl, which no default build or wheel carries); a leg that opts in runs it against the opt-in's committed oracle fixtures, with WOOF_WRF_SOURCE for erfc_num_recipes (Numerical Recipes, never shipped).
+tests/test_gsi_lightning_parity.py  needs the GSI lightning opt-in (WOOF_ENABLE_GSI_LIGHTNING=1 and the LGPL-3.0 source under optional/gsi_lightning, which no default build or wheel carries); a leg that opts in runs it against the opt-in's committed oracle fixtures.
 tests/test_publish_dist_shape_agreement.py  skips its whole module on purpose: it pins the engine's four-wheel publication contract, and Recast WOOF publishes through its own release workflows, so the contract does not apply to this tree (0878721c5).
 tests/test_release_metal_workflow.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (f510e900d).
 tests/test_wrf_hydro_baseflow_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (b3f15c645).
@@ -300,6 +320,7 @@ tests/test_wrf_hydro_gw2d_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF
 tests/test_wrf_hydro_namelist.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (84a1aa221).
 tests/test_wrf_hydro_overland_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (a4bef7971).
 tests/test_wrf_hydro_reservoir_da_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (e13e752ac).
+tests/test_wrf_hydro_restart_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it against the opt-in's committed oracle fixtures.
 tests/test_wrf_hydro_subsurface_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (edd7ade39).
 
 # woof go on the hex engine (woof.go_hex), end to end.
@@ -332,3 +353,31 @@ tests/test_strict_held_slots_no_mixing.py  needs GPUWM_WRF_EXACT=1 (the strict b
 tests/test_shinhong480_replay_gpu.py  needs GPUWM_WRF_EXACT=1 set before import: it grades the WRF 4.8.0 Shin-Hong replay under the opt-in strict arithmetic only, which a default process never installs; the strict GPU leg runs it (0e7c9c9310).
 tests/test_seal_check.py  needs the release cut tooling (tools/release/cut/drivers/seal_check.py) and RELEASE-EXCLUDE.txt, which the public snapshot does not carry; every leg on the private tree runs it.
 tests/test_build_drops_release_excluded.py  needs RELEASE-EXCLUDE.txt, which the public snapshot does not carry (and with it nothing to drop); every leg on the private tree runs it.
+# 3.0.6 shared-host card lock folder (fix/306-shared-host-global-hints).
+tests/test_card_lock_folder_shared.py  needs POSIX folder modes and an account that is not root: on Windows there are no such modes, and root writes any folder, so the refusal it checks cannot happen; the Linux CPU leg (a non-root runner) runs it.
+# 3.0.13 regional speed decks and the shared-card lock: module-level skips that were not declared.
+tests/test_multi_run_card_sharing.py  needs POSIX file locks: the counted card lock it checks does not exist on Windows; every Linux leg runs it.
+tests/test_regional_fast_physics_gpu.py  needs a CUDA device and CuPy; it is skipped without them, and the GPU shard leg (tools/battery/gpu_shard_files.txt) runs it.
+tests/test_rrtmg_fast_gpu.py  needs a CUDA device and CuPy; it is skipped without them, and the GPU shard leg (tools/battery/gpu_shard_files.txt) runs it.
+tests/test_thompson_fast_pow_gpu.py  needs a CUDA device and CuPy; it is skipped without them, and the GPU shard leg (tools/battery/gpu_shard_files.txt) runs it.
+tests/test_rrtmg_mcica_cloudy_gpu.py  needs a CUDA device and CuPy; it is skipped without them, and the GPU shard leg (tools/battery/gpu_shard_files.txt) runs it.
+# Module-level skips added by the Metal facade and WOOF-RDA merges without an entry here.
+tests/test_metal_facade_f64_device.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
+tests/test_metal_facade_f64_words.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
+tests/test_metal_facade_fast_matmul.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
+tests/test_metal_facade_fast_sort.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
+tests/test_metal_facade_fast_transcendentals.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
+tests/test_metal_facade_index_glue.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
+tests/test_hex_var_h5c_jhex.py  needs WOOF_MPASJEDI_H5C_DATA (the H5c J-hex MPAS-JEDI lane dumps, which no checkout carries); the mac and pb ran it with the dumps for the change that added it.
+tests/test_rda_contract.py  needs the recast-woof-rda/ source directory, which a checkout without that package does not carry; a leg whose checkout has it runs the contract guard (#1173).
+tests/test_hex_var_h3_bump.py  needs the bump opt-in (WOOF_ENABLE_BUMP=1 and the CeCILL-C source under optional/bump, which no default build or wheel carries); its MPAS-JEDI parity gates also need WOOF_MPASJEDI_H3_DATA (tools/mpasjedi_oracle/dump_h3.sh; pb: /mnt/NVME1/woof-work/mpasjedi/dumps/h3 plus the ctest Data files). The mac and pb ran it with both for the change that added it; tests/test_hex_var_h3.py covers DRPCG, GMRESR, the HexB chain and the door without it.
+tests/test_hex_var_h7_bump.py  needs the bump opt-in (WOOF_ENABLE_BUMP=1 and the CeCILL-C source under optional/bump, which no default build or wheel carries); its MPAS-JEDI EnVar parity gates also need WOOF_MPASJEDI_H7_DATA (tools/mpasjedi_oracle/dump_h7.sh; pb: /mnt/NVME2/woof-work/scratch/hexvarb/h7data). The mac and pb ran it with both for the change that added it; tests/test_hex_var_h7.py covers the ensemble covariances and RdaEnsembleB without it.
+# HealDA v2 torch kernel forms (woof/healda_torch.py).
+tests/test_healda_torch.py  needs PyTorch, which lives in the Earth2Studio interpreter and in no pixi environment of this tree; run it with that interpreter ($WOOF_EARTH2_PYTHON -m pytest tests/test_healda_torch.py). tools/healda_kernel_parity.py compares the same forms against the CUDA kernels on a card.
+tests/test_streamed_analysis_refl_melting.py  is skipped under GPUWM_WRF_EXACT=1, where the streamed analysis frame is WRF's own initial array and no melting rule is diagnosed; the default stage-1 leg runs it (78524ecc55).
+tests/test_lts_interface_damping_gpu.py  needs a CUDA device or Metal and WOOF_BACKEND=cuda or =mlx set before import; the device shard lists it, and it skips there unless the leg sets WOOF_BACKEND.
+tests/test_hex_var_window.py  its window cases need a CUDA device and WOOF_MPASJEDI_H7_DATA naming the oracle directory; the device shard lists it for its other cases, and the window cases skip there without the data.
+tests/test_cam_rad_v842_tables.py  its kernel case needs a CUDA device, a built librw_cam_tables, the pinned CAM tables, and either WOOF_CAM_V842_CAPTURE or gfortran with WOOF_MPAS_V842_SOURCE; the device shard lists it, and the case skips there without them.
+tests/test_nest_look_lts_metal.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (c0fae422a).
+tests/test_radtran_twostream_lambert.py  needs a host C++ compiler (clang++, g++ or c++) to build woof.radtran's host solver; any leg on a host with one runs it (c0b70ab4b).
+tests/test_netcdf_process_start_race.py  skips as a whole on Windows only: the race it tests needs the flock HDF5 takes on POSIX systems; every Linux and macOS leg runs it (23a11c848).

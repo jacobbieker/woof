@@ -46,6 +46,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import time
 import traceback
 from typing import Any, Mapping
@@ -55,6 +56,18 @@ import numpy as np
 RESTART_IDENTITY_NAME = "fullstep-lts-restart-identity.jsonl"
 RECEIPT_NAME = "fullstep-lts-receipt.json"
 _STATE = ("rho", "rho_theta", "rho_u", "rho_w")
+
+
+def _budget_receipt(interior_budget, series):
+    return None if interior_budget is None else {
+        **interior_budget,
+        "law": ("interior dry mass (bdyMaskCell == 0) plus the integrated accepted outflow through "
+                "the interior/zone edges is constant; the zone itself is forced by the boundary data"),
+        "relative_closure_max": max(
+            abs(row["interior_mass_plus_outflow"] / series[0]["interior_mass_plus_outflow"] - 1.0)
+            for row in series),
+        "interior_relative_change": series[-1]["interior_dry_mass"] / series[0]["interior_dry_mass"] - 1.0,
+        "outflow_relative": series[-1]["interior_boundary_outflow"] / series[0]["interior_dry_mass"]}
 
 
 def require_stochastic_support(value) -> None:
@@ -411,14 +424,47 @@ def installed(forecast, *, policy: Mapping[str, Any]):
         forecast.execute_forecast = previous
 
 
+def _arm_class_look(table_path, *, host, schedule, output_root, start_step, base_dt, top, stacks, layouts,
+                    class_meshes, n_global_cells, cp):
+    """The armed ``[hex_nests]`` look of a one-card class run (woof.hex.nest_look_lts), or None without a table.
+
+    The same arming as the fixed step (run_cuda_v841_forecast._arm_nest_trigger, woof.hex.nest_triggers.arm_loop)
+    on the global mesh; each class then joins with its own mesh, owned cells and ``cell_l2g``."""
+
+    if not table_path:
+        return None
+    from woof.hex import nest_look_dycore, nest_triggers
+    from woof.hex.nest_look_lts import LtsLook
+
+    mesh = host["prepared"].mesh
+    steps = int(schedule["steps"])
+    trigger = nest_triggers.arm_loop(
+        table_path, run_dir=Path(output_root), start_text=str(schedule["start_time"]), start_step=int(start_step),
+        dt_s=float(base_dt),
+        parent_seconds=(float(schedule["forecast_hours"]) * 3600.0 if schedule.get("forecast_hours") is not None
+                        else float(steps) * float(base_dt)),
+        mesh=mesh, owned_cells=int(mesh.n_cells),
+        available_sources=((["refl10cm"] if all(stack["backend"].computes_reflectivity() for stack in stacks)
+                            else []) + list(nest_look_dycore.SOURCES)),
+        cp=cp)
+    look = LtsLook(trigger, cp, n_cells=max(int(n_global_cells), int(mesh.n_cells)), top=int(top),
+                   classes=len(layouts))
+    names = list(host.get("scalar_names") or ())
+    qv_index = names.index("qv") if "qv" in names else None
+    for index, layout in enumerate(layouts):
+        look.add_class(index, cell_l2g=layout.cell_l2g, n_owned=int(layout.n_owned_cells),
+                       mesh=class_meshes[index], qv_index=qv_index)
+    return look
+
+
 def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, cache_root, output_root,
                          arwen_checkout, source_receipt, authority_receipt, fingerprint_every,
                          stop_on_refusal=False, grid_path=None, park_physics_tier=False,
                          required_free_bytes=None, local_timestep_classing_path=None,
                          fullstep_lts_options=None, cycling=None, devices=None,
                          memory_floor_by_device=None, iau=None, balance_series=False):
-    from woof.hex.fullstep_lts_admission import (admit_mesh_rates, metric_lengths, moving_region_requested,
-                                                require_class_clock)
+    from woof.hex.fullstep_lts_admission import (admit_mesh_rates, boundary_warning, metric_lengths, moving_region_requested,
+                                                require_class_clock, resumed_interface_damping)
 
     proof = forecast.proof
     # Moving variable-resolution region (woof.hex.moving_control).  Every hook below
@@ -427,6 +473,14 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
     # offset is 0, histories are written synchronously in the original order and
     # the receipt carries no moving keys.
     moving_requested = moving_region_requested()
+    # [hex_nests] (woof.hex.nest_look_lts): the class executor looks at macro boundaries on one card. A moving
+    # segment and the multi-card blocks are refused by name here, before any carrier or card is touched.
+    from woof.hex.nest_triggers import NEST_TRIGGERS_ENV, MOVING_REFUSAL, NestTriggerRefusal, arwen_route_refusal
+    nest_table = host.get("nest_triggers") or os.environ.get(NEST_TRIGGERS_ENV)
+    if nest_table and (moving_requested or os.environ.get("WOOF_HEX_MOVING_CHECKPOINT_IN")):
+        raise NestTriggerRefusal(MOVING_REFUSAL)
+    if nest_table and devices is not None and len(devices) > 1:
+        raise NestTriggerRefusal(arwen_route_refusal(samehost=True))
     moving_resume = None
     moving_weights = None
     moving_receipt = None
@@ -545,11 +599,20 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
     captures = set(int(step) for step in schedule["capture_steps"])
     from woof.hex.forecast_start import RadarSnapshots
     top = int(rates.max())
+    if nest_table:
+        # A look is taken at macro boundaries only: a cadence off them is refused before any class is built.
+        from woof.hex.nest_look_lts import table_cadence_refusal
+        cadence = table_cadence_refusal(nest_table, start_text=str(schedule["start_time"]), base_dt=base_dt, top=top)
+        if cadence is not None:
+            raise NestTriggerRefusal(cadence)
     radar = RadarSnapshots(output_root, schedule, base_dt, stride=top)
     events = {"run length": steps * base_dt,
               "radiation interval": float(host["constructor_values"]["radiation_seconds"])}
     for step in sorted(captures - {0}):
         events[f"history frame at base step {step}"] = step * base_dt
+    seals = set((cycling or {}).get("checkpoint_steps", ()))
+    for step in sorted(seals):
+        events[f"checkpoint at base step {step}"] = step * base_dt
     events.update(_boundary_events(host, steps * base_dt))
     clock = require_class_clock(base_dt, [top], events)
     if devices is not None and len(devices) > 1:
@@ -562,13 +625,13 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
             raise ValueError(
                 "IAU forcing is wired into the one-card class executor; the multi-card block "
                 "executor has no held-tendency hook and would drop the increment")
-        if cycling is not None:
-            raise ValueError("multi-card full-step LTS cannot checkpoint or apply DA: its class-to-rank state transfer does not persist backend accumulators or pending tendencies. Use one card for LTS cycling")
+        if cycling and (cycling.get("da_analysis") is not None or cycling.get("jedi_background")):
+            raise ValueError("multi-card full-step LTS has no DA analysis scatter or background writer")
         return _execute_multi(forecast, policy=policy, host=host, schedule=schedule, cache_root=cache_root,
                               output_root=output_root, arwen_checkout=arwen_checkout,
                               stop_on_refusal=stop_on_refusal, required_free_bytes=required_free_bytes,
                               rates=rates, rate_info=rate_info, clock=clock, devices=tuple(devices),
-                              memory_floor_by_device=memory_floor_by_device,
+                              memory_floor_by_device=memory_floor_by_device, cycling=cycling,
                               moving=dict(requested=moving_requested, resume=moving_resume,
                                           weights=moving_weights, receipt=moving_receipt,
                                           clock_offset=clock_offset, offset_steps=offset_steps))
@@ -666,6 +729,11 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
             from datetime import datetime
 
             host["regional"]["start_time"] = datetime.strptime(checkpoint["valid_time"], "%Y-%m-%d_%H:%M:%S")
+    damping, damping_source, _note = resumed_interface_damping(
+        checkpoint if moving_resume is None else moving_resume, classes_sealed=True)
+    for _line in (_note, boundary_warning(rates, damping)):
+        if _line is not None:
+            print(_line, file=sys.stderr, flush=True)
 
     result: dict[str, Any] = {}
     # The classes step one after another on this card, so their large work buffers share one
@@ -673,7 +741,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
     from woof.hex.class_work_arena import shared_large_work_buffers
     with scoped_physics_resources() as physics_scope, shared_large_work_buffers(cp) as work_arena:
         construct_started = time.perf_counter()
-        stacks, areas, physics_remaps = [], [], []
+        stacks, areas, physics_remaps, class_meshes = [], [], [], []
         mapped_physics_cache = {"target_landmask": host["constructor_values"]["landmask"]}
         for tables in plan.classes:
             class_cache = Path(cache_root) / f"class{tables.index}-of-{len(plan.classes)}"
@@ -692,6 +760,9 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                         backend_restart=(None if moving_weights is not None
                                          else moving_resume["backends"][tables.index]),
                         backend_initializer=(initialize_moving_backend if moving_weights is not None else None))
+                # gfs_v17: this class's host reads its own columns of the start (woof.hex.gfs_v17_lts).
+                from woof.hex import gfs_v17_lts
+                gfs_v17_lts.register_class(host, local_host, tables.layout)
                 stack = proof._construct_device_stack(
                     host=local_host, cache=cache, arwen_checkout=arwen_checkout,
                     backend_builder=forecast._backend_builder(host, arwen_checkout),
@@ -699,8 +770,11 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                 from woof.hex.arwen_surface_update import attach_host
                 attach_host(stack["backend"], host, schedule, output_root,
                             dt=base_dt, layout=tables.layout)
-                from woof.hex.spacewx_history import refuse_unwired as refuse_spacewx
-                refuse_spacewx(stack["backend"], "active full-step local time stepping (the class executor)")
+                # spacewx rows (woof.hex.spacewx_history): each class's seam evaluates its owned cells at a frame;
+                # every frame's monthly maps load now, before the time loop.
+                from woof.hex import spacewx_history
+                spacewx_history.preload(spacewx_history.backend_holders(stack["backend"]),
+                                        schedule["valid_times"].values())
                 if moving_resume is not None and moving_weights is not None:
                     from woof.hex.moving_ocean import restore_surface_backend
                     ocean_transfer = restore_surface_backend(stack["backend"], moving_resume,
@@ -717,6 +791,10 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                 from woof.hex.uh_layers import attach_rank
                 attach_rank(stack, local_host["prepared"].mesh, cp,
                             initial=start_step == 0 and moving_resume is None)
+                if start_step:
+                    from woof.hex.uh_layers import restore_words
+                    entry = checkpoint["classes"][len(stacks)]
+                    restore_words(stack.get("uh_layers"), entry.get("uh_layers", {}))
                 cp.cuda.get_current_stream().synchronize()
             edge_extent = int(stack["driver"].horizontal.nedges)
             stack["owned_health_extents"] = {
@@ -726,10 +804,16 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
             stack["scalar_names"] = host["scalar_names"]
             stacks.append(stack)
             areas.append(area[tables.layout.cell_l2g.astype(np.int64)])
+            class_meshes.append(local_host["prepared"].mesh)
         mapped_physics_cache.clear()
+        # gfs_v17: the whole mesh's step-1 interface pressure and cell areas for every class host.
+        from woof.hex import gfs_v17_lts
+        gfs_v17_lts.register_whole_mesh(stacks, layouts, area, scalar_names=host["scalar_names"],
+                                        first_step=start_step == 0 and moving_resume is None)
         shared_cache = KernelCache(capability=capability, cache_dir=str(Path(cache_root) / "fullstep-lts"))
         active = FullStepLtsActive(plan, [stack["driver"] for stack in stacks], base_dt=base_dt,
-                                   kernel_cache=shared_cache, area_cell=areas, dzw=dzw)
+                                   kernel_cache=shared_cache, area_cell=areas, dzw=dzw,
+                                   interface_damping=damping)
         if moving_resume is not None and moving_weights is None:
             from woof.hex.moving_checkpoint import restore_mailboxes
             restore_mailboxes(active,moving_resume)
@@ -746,6 +830,9 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
         elif ((moving_resume or checkpoint or {}).get("stochastic") is not None):
             raise ValueError("stochastic LTS restart cannot disable the carried member forcing")
         active.stochastic = stochastic
+        nest_look = _arm_class_look(nest_table, host=host, schedule=schedule, output_root=output_root,
+                                    start_step=start_step, base_dt=base_dt, top=top, stacks=stacks,
+                                    layouts=layouts, class_meshes=class_meshes, n_global_cells=n_global_cells, cp=cp)
         construct_seconds = time.perf_counter() - construct_started
         interior_budget = None
         if host.get("regional") is not None:
@@ -843,7 +930,9 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                         driver=stack["driver"], backend=stack["backend"], scalar_names=host["scalar_names"],
                         physics_geometry=stack["physics_geometry"], kernel_cache=stack["driver"].cache,
                         dt=seconds, previous_surface_updates=previous[index],
-                        dynamics_tendencies=forcing[index], refl_10cm_due=(end_step in captures or radar.due(end_step)),
+                        dynamics_tendencies=forcing[index],
+                        refl_10cm_due=(end_step in captures or radar.due(end_step)
+                                       or (nest_look is not None and nest_look.refl_due(end_step))),
                         before_phase_two=klass.exchanger.round_physics_candidate,
                         held_forcing=(member_forcing if stochastic is not None or iau_forcing is not None
                                       else None))
@@ -861,7 +950,12 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                     rank_update(stack)
             if first_call is not None and not first_call.done and index not in first_reads:
                 with physics_scope.rank(index, int(cp.cuda.Device().id)):
-                    first_reads[index] = f000_first_call.read_arwen_first_call(stack["backend"], cp)
+                    # A limited-area seam is one column wider than the local cells (the garbage column); the first call's fields are
+                    # cut to the local cells, as the one-card driver cuts them (solve_cells), so the coordinator assembles them over the
+                    # owned union.  THE BREAKAGE THIS PREVENTS (bake 2, 11 Dec 2026, a 3 km region on arwen_mpas_column on two cards):
+                    # 'rank 0 cell: entity axis 78728 is not an expected extent (77377, 78727)' at the first step.
+                    first_reads[index] = f000_first_call.read_arwen_first_call(
+                        stack["backend"], cp, solve_cells=int(layouts[index].n_local_cells))
             cadence = dict(stack["backend"].step_receipt()).get("cadence") or {}
             calls = class_calls[index]
             calls["steps"] += 1
@@ -949,27 +1043,54 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                     kinds={name: "cell" for name in arrays[0]}, native_pads=())
             radar.capture_from(step, source, proof, static)
 
+        def class_look(step: int) -> None:
+            # At a macro boundary every class stands on the committed state: each scatters its owned area
+            # cells into the look's global buffers on the card, then the one-card evaluator runs on them.
+            if nest_look.due(step):
+                device = int(cp.cuda.Device().id)
+                refl = {}
+                if nest_look.reads_refl:
+                    for index, stack in enumerate(stacks):
+                        with physics_scope.rank(index, device):
+                            refl[index] = stack["backend"].peek_history_refl10cm()
+                nest_look.look(step, refl=refl, drivers={index: stack["driver"] for index, stack in enumerate(stacks)})
+                if nest_look.reads_refl and step not in captures and not radar.due(step):
+                    # Formed only for the look: cleared so no later capture is handed this step's reflectivity.
+                    for index, stack in enumerate(stacks):
+                        with physics_scope.rank(index, device):
+                            stack["backend"].take_history_refl10cm()
+            nest_look.poll()
+
         def capture(step: int) -> None:
             nonlocal capture_seconds, write_seconds
             if not active.registers_empty():
                 raise RuntimeError(f"an interface register is not empty at history step {step}; "
                                    "the frame would be written between two halves of a transfer")
             began = time.perf_counter()
+            from woof.hex import spacewx_history
             for stack in stacks:
                 if getattr(stack["backend"], "wave_binding", None) is not None:
                     stack["backend"].wave_binding.service.output(clock_offset+step*base_dt)
             arrays = []
+            spacewx_rows = []
             for index, stack in enumerate(stacks):
                 with physics_scope.rank(index, int(cp.cuda.Device().id)):
                     arrays.append(_capture_rank(proof, host, stack, offset_steps + step, schedule["labels"][step]))
+                    spacewx_rows.append(spacewx_history.owned_fields(stack["backend"], schedule["valid_times"][step],
+                                                                     int(layouts[index].n_owned_cells)))
             kinds = {name: "edge" if name == "normal_u" else "cell" for name in arrays[0]}
             # a limited-area class frame strips the garbage column from every
             # cell field; normal_u keeps native's garbage edge (as the
             # same-host executor's regional ranks hand it over)
             native_pads = ("normal_u",) if host.get("regional") is not None else ()
             snapshot = {"arrays": assemble_owned_arrays(layouts, arrays, kinds=kinds, native_pads=native_pads),
-                        "receipt": {"step": step, "arwen_v2_surface_execution": {"last_noahmp_census": None}}}
-            del arrays
+                        "receipt": {"step": step, "arwen_v2_surface_execution": {"last_noahmp_census": None}},
+                        "scalar_names": tuple(host["scalar_names"]),
+                        "species_scheme": proof.species_scheme_of(host["scalar_names"])}
+            spacewx_fields = spacewx_history.gathered_fields(layouts, spacewx_rows)
+            if spacewx_fields:
+                snapshot["spacewx_fields"] = spacewx_fields
+            del arrays, spacewx_rows
             if step == 0 and moving_resume is None:
                 proof.overlay_f000_initialized_surface_diagnostics(
                     snapshot["arrays"], host["f000_surface_diagnostics"]["arrays"])
@@ -1015,6 +1136,10 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
 
         def publish(step: int, snapshot, boundary_done: bool = False) -> None:
             nonlocal write_seconds
+            # The frame's own clock (xtime) on every writer path, as the one-card forecast writes it.
+            snapshot["valid_time"] = schedule["valid_times"][step]
+            if schedule.get("start_time"):
+                snapshot["start_time"] = schedule["start_time"]   # and the run's start (config_start_time)
             radar.note_history(step)
             if step == 0 and first_call is not None:
                 snapshot["receipt"]["f000_first_call_diagnostics"] = (
@@ -1122,11 +1247,13 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                                    host=host, physics_scope=physics_scope)
 
         def write_checkpoint(step: int) -> None:
-            import pickle
+            from woof.hex.checkpoint_io import checkpoint_time, write_checkpoint as publish_checkpoint
 
+            valid_time = checkpoint_time(schedule, step)
+            label = valid_time.replace(":", ".")
             payload = lts_restart.download_checkpoint(
                 active=active, stacks=stacks, forcing=forcing, class_calls=class_calls, step=step,
-                label=schedule["labels"][step], valid_time=schedule["valid_times"][step],
+                label=label, valid_time=valid_time,
                 base_dt=base_dt, top=top, rates=rates, n_cells=n_global_cells, n_edges=n_global_edges,
                 global_state={**active.gather(_STATE),
                               **({} if active.scalars is None else {"scalars": active.scalars.gather()})})
@@ -1136,9 +1263,8 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                 from woof.hex.iau_native import IAU_WINDOW_KEY, window_record
 
                 payload[IAU_WINDOW_KEY] = window_record(iau)
-            target = Path(output_root) / f"checkpoint.{schedule['labels'][step]}.pkl"
-            with target.open("xb") as stream:
-                pickle.dump(payload, stream, protocol=5)
+            target = Path(output_root) / f"checkpoint.{label}.pkl"
+            publish_checkpoint(target, payload)
             del payload
             checkpoint_files[str(step)] = {"path": str(target), "bytes": target.stat().st_size,
                                            "sha256": proof.sha256_file(target),
@@ -1163,6 +1289,10 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
         started = time.perf_counter()
         done = start_step
         totals_every = max(top, int(round(3600.0 / base_dt / top)) * top)
+        # A SIGTERM stops the classes at the next macro boundary (registers empty, its frame captured), and the
+        # writes in flight drain below as on any exit (woof.hex.stop_signal).
+        from woof.hex.stop_signal import stepping as _stop_stepping
+        stop_loop = _stop_stepping('arwen-lts').__enter__()
         try:
             while done < steps:
                 if process_history is not None:
@@ -1230,18 +1360,25 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                       flush=True)
                 if done % totals_every == 0 or done == steps:
                     totals(done)
+                if nest_look is not None:
+                    class_look(done)
                 if radar.due(done) and done not in captures:
                     capture_radar(done)
+                if done in seals and done not in captures:
+                    write_checkpoint(done)
                 if done in captures:
                     capture(done)
                     if moving_control is not None and moving_control.at_frame(
                             model_seconds=clock_offset + done * base_dt, final=done >= steps, seal=recovery_seal,
                             wait_written=lambda step=done: drain_writes(until_step=step)):
                         break
+                stop_loop.boundary(where='macro boundary', step=int(done),
+                                   model_seconds=clock_offset + done * base_dt)
             if first_call is not None and held_f000:
                 first_call.put(None)  # the first macro was refused: publish f000 as captured
                 publish(0, held_f000.pop(), boundary_done=True)
         finally:
+            stop_loop.close(raise_pending=False)
             if first_call is not None:
                 first_call.put(None)
             radar.close()
@@ -1253,6 +1390,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                     process_history.close()
                 if history_writer is not None:
                     history_writer.shutdown(wait=True)
+        stop_loop.close()   # a SIGTERM after the last macro stops here, its frames written
         if refusal is None and not active.registers_empty():
             raise RuntimeError("an interface register is not empty at the end of the run")
         moving_export = None
@@ -1285,6 +1423,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
             "rate_assignment": rate_info,
             "rates_sha256": _sha(np.ascontiguousarray(rates)),
             "clock": clock,
+            "interface_damping": {"setting": damping, "source": damping_source},
             "active": active.receipt(),
             "class_physics": [
                 {"class": index, "rate": int(tables.rate), "step_seconds": stacks[index]["class_dt"],
@@ -1305,15 +1444,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                 "is never published"),
             "dry_mass_series": series,
             "dry_mass_relative_drift": abs(series[-1]["dry_mass"] / first_mass - 1.0),
-            "interior_budget": None if interior_budget is None else {
-                **interior_budget,
-                "law": ("interior dry mass (bdyMaskCell == 0) plus the integrated accepted outflow through "
-                        "the interior/zone edges is constant; the zone itself is forced by the boundary data"),
-                "relative_closure_max": max(
-                    abs(row["interior_mass_plus_outflow"] / series[0]["interior_mass_plus_outflow"] - 1.0)
-                    for row in series),
-                "interior_relative_change": series[-1]["interior_dry_mass"] / series[0]["interior_dry_mass"] - 1.0,
-                "outflow_relative": series[-1]["interior_boundary_outflow"] / series[0]["interior_dry_mass"]},
+            "interior_budget": _budget_receipt(interior_budget, series),
             "dry_mass_max_relative_excursion": max(abs(row["dry_mass"] / first_mass - 1.0) for row in series),
             "registers_empty_at_end": bool(active.registers_empty()),
             "restart_identity": str(identity_path),
@@ -1328,6 +1459,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
             "stochastic": None if stochastic is None else stochastic.receipt(),
             "iau": (None if iau_forcing is None else {**iau_receipt, **iau_forcing.receipt()}),
             "balance_series": (None if balance is None else str(balance.path)),
+            "nest_triggers": None if nest_look is None else nest_look.finish(output_root),
         }
         if (iau_forcing is not None and done * base_dt >= iau_forcing.window_start + iau_forcing.window
                 and not iau_forcing.receipt()["complete"]):
@@ -1374,7 +1506,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
 
 def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root, arwen_checkout,
                    stop_on_refusal, required_free_bytes, rates, rate_info, clock, devices,
-                   memory_floor_by_device=None, moving=None):
+                   memory_floor_by_device=None, moving=None, cycling=None):
     """The class executor across several cards of one host: every class cut into blocks.
 
     Same law as the one-card executor above, block by block: each block owns
@@ -1408,7 +1540,7 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
     import cupy as cp
 
     from woof.hex.cuda_fullstep_lts_multi import FullStepLtsMulti
-    from woof.hex.fullstep_lts_admission import metric_lengths
+    from woof.hex.fullstep_lts_admission import boundary_warning, metric_lengths, resumed_interface_damping
     from woof.hex.fullstep_lts_blocks import DEFAULT_MIN_BLOCK_CELLS, blocks_per_class, build_block_plan
     from woof.hex.fullstep_lts_classes import build_class_plan
     from woof.hex.drivers.samehost_forecast_v841 import _capture_rank
@@ -1455,7 +1587,8 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
         cells_on_edge=np.asarray(mesh.arrays["cellsOnEdge"]),
         cells_on_vertex=np.asarray(mesh.arrays["cellsOnVertex"]), area_cell=area,
         dc_edge_m=metric_lengths(mesh)[0], base_dt=base_dt,
-        edges_on_edge=mesh.arrays.get("edgesOnEdge"), n_edges_on_edge=mesh.arrays.get("nEdgesOnEdge"))
+        edges_on_edge=mesh.arrays.get("edgesOnEdge"), n_edges_on_edge=mesh.arrays.get("nEdgesOnEdge"),
+        replicated_cells=_garbage_donor(host, mesh, int(rates.size)))
     block_cells = int(policy.get("fullstep_lts_block_cells")
                       or os.environ.get("WOOF_HEX_FULLSTEP_LTS_BLOCK_CELLS", str(DEFAULT_MIN_BLOCK_CELLS)))
     counts = blocks_per_class(plan, len(devices), min_block_cells=block_cells)
@@ -1478,6 +1611,28 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
         raise RuntimeError("block plan is not in block order; stacks and drivers would be paired wrongly")
     layouts = [tables.layout for tables in bplan.blocks]
     block_devices = [int(tables.device) for tables in bplan.blocks]
+    from woof.hex.drivers import fullstep_lts_restart_v841 as lts_restart
+    from woof.hex.checkpoint_io import checkpoint_time, write_checkpoint
+
+    checkpoint = restart_receipt = None
+    start_step = 0
+    checkpoint_files = {}
+    seals = set((cycling or {}).get("checkpoint_steps", ()))
+    if cycling and cycling.get("restart_from") is not None:
+        import pickle
+        restart_path = Path(cycling["restart_from"])
+        with restart_path.open("rb") as stream:
+            checkpoint = pickle.load(stream)
+        start_step = lts_restart.validate_checkpoint(
+            checkpoint, base_dt=base_dt, top=top, rates=rates, plan=plan, bplan=bplan,
+            n_cells=int(layouts[0]._global_cells), schedule=schedule)
+        restart_receipt = dict(checkpoint=str(restart_path), step=start_step,
+                               valid_time=checkpoint["valid_time"], checkpoint_sha256=proof.sha256_file(restart_path))
+        if host.get("regional") is not None:
+            from datetime import datetime
+            host = dict(host, regional=dict(host["regional"],
+                        start_time=datetime.strptime(checkpoint["valid_time"], "%Y-%m-%d_%H:%M:%S")))
+    cold_start = checkpoint is None and moving_resume is None
     if same_partition:
         from woof.hex.moving_checkpoint import require_same_layouts
         require_same_layouts(layouts, moving_resume["layouts"])
@@ -1486,6 +1641,11 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                              f"{moving_resume['partition'].get('devices')}, this run's on {block_devices}")
     print(json.dumps({"fullstep_lts": {"rate_assignment": rate_info, "plan": plan.receipt(),
                                        "blocks": bplan.receipt(), "clock": clock}}), flush=True)
+    damping, damping_source, _note = resumed_interface_damping(
+        checkpoint if moving_resume is None else moving_resume, classes_sealed=True)
+    for _line in (_note, boundary_warning(rates, damping)):
+        if _line is not None:
+            print(_line, file=sys.stderr, flush=True)
     memory = []
     for device in sorted(set(devices)):
         # The per-card floor the same-host admission derived for these cards
@@ -1525,7 +1685,11 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                 local_host = class_physics_host(host, tables.layout, base_dt=base_dt, rate=tables.rate)
                 with physics_scope.rank(tables.gid, tables.device):
                     moving_kwargs: dict[str, Any] = {}
-                    if same_partition:
+                    if checkpoint is not None:
+                        entry = checkpoint["classes"][tables.gid]
+                        state, saved = lts_restart.class_restart_state(entry["state"])
+                        moving_kwargs = dict(state=state, saved_diagnostics=saved, backend_restart=entry["backend_state"])
+                    elif same_partition:
                         moving_kwargs = dict(backend_restart=moving_resume["backends"][tables.gid])
                     elif moving_resume is not None:
                         def initialize_moving_backend(backend, tables=tables):
@@ -1535,6 +1699,9 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                                     backend, moving_resume, moving_weights, tables.layout, base_dt=base_dt,
                                     rate=tables.rate, mapped_cache=mapped_physics_cache, target_mesh=mesh)
                         moving_kwargs = dict(backend_initializer=initialize_moving_backend)
+                    # gfs_v17: this block's host reads its own columns of the start (woof.hex.gfs_v17_lts).
+                    from woof.hex import gfs_v17_lts
+                    gfs_v17_lts.register_class(host, local_host, tables.layout)
                     stack = proof._construct_device_stack(
                         host=local_host, cache=cache, arwen_checkout=arwen_checkout,
                         backend_builder=forecast._backend_builder(host, arwen_checkout),
@@ -1542,8 +1709,11 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                     from woof.hex.arwen_surface_update import attach_host
                     attach_host(stack["backend"], host, schedule, output_root,
                                 dt=base_dt, layout=tables.layout)
-                    from woof.hex.spacewx_history import refuse_unwired as refuse_spacewx
-                    refuse_spacewx(stack["backend"], "active full-step local time stepping (the class executor)")
+                    # spacewx rows (woof.hex.spacewx_history): each block's seam evaluates its owned cells at a
+                    # frame; every frame's monthly maps load now, before the time loop.
+                    from woof.hex import spacewx_history
+                    spacewx_history.preload(spacewx_history.backend_holders(stack["backend"]),
+                                            schedule["valid_times"].values())
                     if moving_resume is not None and not same_partition:
                         from woof.hex.moving_ocean import restore_surface_backend
                         with physics_lock:
@@ -1556,7 +1726,10 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                         restore_local_atmosphere(stack["driver"], moving_resume["local_atmospheres"][tables.gid])
                     # Each block's own updraft-helicity layers (woof.hex.uh_layers.attach_rank), as on one card.
                     from woof.hex.uh_layers import attach_rank
-                    attach_rank(stack, local_host["prepared"].mesh, cp, initial=moving_resume is None)
+                    attach_rank(stack, local_host["prepared"].mesh, cp, initial=cold_start)
+                    if checkpoint is not None:
+                        from woof.hex.uh_layers import restore_words
+                        restore_words(stack.get("uh_layers"), entry.get("uh_layers", {}))
                     cp.cuda.get_current_stream().synchronize()
                 edge_extent = int(stack["driver"].horizontal.nedges)
                 stack["owned_health_extents"] = {
@@ -1577,8 +1750,17 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                 with cp.cuda.Device(device):
                     construct(rank)
         mapped_physics_cache.clear()
+        # gfs_v17: the whole mesh's step-1 interface pressure and cell areas for every block host.
+        from woof.hex import gfs_v17_lts
+        by_gid = sorted(bplan.blocks, key=lambda b: b.gid)
+        gfs_v17_lts.register_whole_mesh(stacks, [b.layout for b in by_gid], area, scalar_names=host["scalar_names"],
+                                        first_step=cold_start, devices=[b.device for b in by_gid])
         active = FullStepLtsMulti(bplan, [stack["driver"] for stack in stacks], base_dt=base_dt,
-                                  kernel_caches=lane_caches, area_cell=areas, dzw=dzw)
+                                  kernel_caches=lane_caches, area_cell=areas, dzw=dzw, interface_damping=damping)
+        interior_budget = None
+        if host.get("regional") is not None:
+            active_mask = np.asarray(mesh.arrays["bdyMaskCell"]).reshape(-1)[:int(layouts[0]._global_cells)] == 0
+            interior_budget = active.attach_interior_budget(active_mask, dzw, mesh.arrays["cellsOnEdge"])
         if same_partition:
             from woof.hex.moving_checkpoint import restore_lane_mailboxes
             restore_lane_mailboxes(active, moving_resume)
@@ -1605,6 +1787,18 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
             Path(output_root, "moving-remap.json").write_text(json.dumps(moving_receipt, indent=2) + "\n")
         class_calls = [{"steps": 0, "radiation": 0, "surface_pbl": 0, "cumulus": 0,
                         "radiation_times_seconds": []} for _ in stacks]
+        if checkpoint is not None:
+            lts_restart.restore_interface(active, checkpoint, interface=True)
+            for block, entry in zip(active.blocks, checkpoint["classes"], strict=True):
+                with cp.cuda.Device(block.device):
+                    forcing[block.gid] = lts_restart.restore_forcing(
+                        cp, entry["gf_dynamics_tendencies"], time_seconds=start_step * base_dt)
+                    class_calls[block.gid] = entry["class_calls"]
+                    cp.cuda.get_current_stream().synchronize()
+            del entry
+            checkpoint = None
+        # The cadence ledger spans the seal, but the TC timers start with this process.
+        tc_start_calls = [row["steps"] for row in class_calls]
         raw_exchange = os.environ.get("WOOF_HEX_FULLSTEP_LTS_RAW_EXCHANGE", "0") == "1"
 
         # F000's surface-layer diagnostics come from each block's first physics
@@ -1612,7 +1806,7 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
         # the frame is published after the first macro.
         from woof.hex import f000_first_call
         first_call = (f000_first_call.FirstCallHandoff()
-                      if (0 in captures and moving_resume is None and steps > 0) else None)
+                      if (0 in captures and cold_start and steps > 0) else None)
         first_reads: dict[int, Any] = {}
         held_f000: list[Any] = []
 
@@ -1642,7 +1836,12 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                     rank_update(stack)
             if first_call is not None and not first_call.done and gid not in first_reads:
                 with physics_scope.rank(gid, block.device):
-                    first_reads[gid] = f000_first_call.read_arwen_first_call(stack["backend"], cp)
+                    # A limited-area seam is one column wider than the local cells (the garbage column); the first call's fields are
+                    # cut to the local cells, as the one-card driver cuts them (solve_cells), so the coordinator assembles them over the
+                    # owned union.  THE BREAKAGE THIS PREVENTS (bake 2, 11 Dec 2026, a 3 km region on arwen_mpas_column on two cards):
+                    # 'rank 0 cell: entity axis 78728 is not an expected extent (77377, 78727)' at the first step.
+                    first_reads[gid] = f000_first_call.read_arwen_first_call(
+                        stack["backend"], cp, solve_cells=int(layouts[gid].n_local_cells))
             cadence = dict(stack["backend"].step_receipt()).get("cadence") or {}
             calls = class_calls[gid]
             calls["steps"] += 1
@@ -1759,7 +1958,9 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                 raise RuntimeError(f"an interface register is not empty at history step {step}; "
                                    "the frame would be written between two halves of a transfer")
             began = time.perf_counter()
+            from woof.hex import spacewx_history
             arrays: list[Any] = [None] * len(stacks)
+            spacewx_rows: list[Any] = [None] * len(stacks)
 
             def gather(rank: int) -> None:
                 for block in active.blocks:
@@ -1768,12 +1969,21 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                             arrays[block.gid] = {name: np.array(value, copy=True) for name, value in _capture_rank(
                                 proof, host, stacks[block.gid], offset_steps + step,
                                 schedule["labels"][step]).items()}
+                            spacewx_rows[block.gid] = spacewx_history.owned_fields(
+                                stacks[block.gid]["backend"], schedule["valid_times"][step],
+                                int(layouts[block.gid].n_owned_cells))
 
             active.ranks.call(gather)
             kinds = {name: "edge" if name == "normal_u" else "cell" for name in arrays[0]}
-            snapshot = {"arrays": assemble_owned_arrays(layouts, arrays, kinds=kinds, native_pads=()),
-                        "receipt": {"step": step, "arwen_v2_surface_execution": {"last_noahmp_census": None}}}
-            del arrays
+            native_pads = ("normal_u",) if host.get("regional") is not None else ()
+            snapshot = {"arrays": assemble_owned_arrays(layouts, arrays, kinds=kinds, native_pads=native_pads),
+                        "receipt": {"step": step, "arwen_v2_surface_execution": {"last_noahmp_census": None}},
+                        "scalar_names": tuple(host["scalar_names"]),
+                        "species_scheme": proof.species_scheme_of(host["scalar_names"])}
+            spacewx_fields = spacewx_history.gathered_fields(layouts, spacewx_rows)
+            if spacewx_fields:
+                snapshot["spacewx_fields"] = spacewx_fields
+            del arrays, spacewx_rows
             if step == 0 and moving_resume is None:
                 proof.overlay_f000_initialized_surface_diagnostics(
                     snapshot["arrays"], host["f000_surface_diagnostics"]["arrays"])
@@ -1798,6 +2008,10 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
 
         def publish(step: int, snapshot, boundary_done: bool = False) -> None:
             nonlocal write_seconds
+            # The frame's own clock (xtime) on every writer path, as the one-card forecast writes it.
+            snapshot["valid_time"] = schedule["valid_times"][step]
+            if schedule.get("start_time"):
+                snapshot["start_time"] = schedule["start_time"]   # and the run's start (config_start_time)
             radar.note_history(step)
             if step == 0 and first_call is not None:
                 snapshot["receipt"]["f000_first_call_diagnostics"] = (
@@ -1835,18 +2049,35 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
             return export_boundary_blocks(path, active=active, stacks=stacks, previous=previous, forcing=forcing,
                                           host=host, physics_scope=physics_scope)
 
+        def seal(step):
+            valid_time = checkpoint_time(schedule, step)
+            label = valid_time.replace(":", ".")
+            target = Path(output_root) / f"checkpoint.{label}.pkl"
+            payload = lts_restart.download_checkpoint(
+                active=active, stacks=stacks, forcing=forcing, class_calls=class_calls, step=step,
+                label=label, valid_time=valid_time, base_dt=base_dt, top=top, rates=rates,
+                n_cells=int(layouts[0]._global_cells), n_edges=int(layouts[0]._global_edges),
+                physics_scope=physics_scope,
+                global_state={**active.gather(_STATE),
+                              **({"scalars": active.gather_scalars()} if active.ntr else {})})
+            write_checkpoint(target, payload)
+            checkpoint_files[str(step)] = dict(path=str(target), bytes=target.stat().st_size,
+                                               sha256=proof.sha256_file(target), schema=lts_restart.CHECKPOINT_SCHEMA)
+
         try:
-            totals(0)
+            totals(start_step)
             if shock_on:
-                measure_pressure_shock(0)
+                measure_pressure_shock(start_step)
             # A segment resumed from a carrier does not re-capture its first frame (as on one card).
-            if 0 in captures and moving_resume is None:
+            if 0 in captures and cold_start:
                 capture(0)
             from woof.hex import time_ledger
             time_ledger.end_if_open("forecast.construct")
             started = time.perf_counter()
-            done = 0
+            done = start_step
             totals_every = max(top, int(round(3600.0 / base_dt / top)) * top)
+            from woof.hex.stop_signal import stepping as _stop_stepping
+            stop_loop = _stop_stepping('arwen-lts-multi').__enter__()   # as on one card (woof.hex.stop_signal)
             try:
                 while done < steps:
                     mark = time.perf_counter()
@@ -1889,20 +2120,27 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                         capture_radar(done)
                     if done in captures:
                         capture(done)
+                    if done in seals:
+                        seal(done)
+                    if done in captures:
                         if moving_control is not None and moving_control.at_frame(
                                 model_seconds=clock_offset + done * base_dt, final=done >= steps,
                                 seal=recovery_seal):
                             if not (done % totals_every == 0 or done == steps):
                                 totals(done)
                             break
+                    stop_loop.boundary(where='macro boundary', step=int(done),
+                                       model_seconds=clock_offset + done * base_dt)
                 if first_call is not None and held_f000:
                     first_call.put(None)  # the first macro was refused: publish f000 as captured
                     publish(0, held_f000.pop(), boundary_done=True)
             finally:
+                stop_loop.close(raise_pending=False)
                 if first_call is not None:
                     first_call.put(None)
                 radar.close()
                 loop_seconds = time.perf_counter() - started
+            stop_loop.close()
             if refusal is None and not active.registers_empty():
                 raise RuntimeError("an interface register is not empty at the end of the run")
             moving_export = None
@@ -1923,8 +2161,9 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                 "remap_shock_series": shock_rows,
             }
             from woof.hex.tc_flux import class_receipts as tc_class_receipts
-            tc_cost = tc_class_receipts(stacks, [row['steps'] for row in class_calls],
-                                       devices=block_devices)
+            tc_steps = [row["steps"] - initial
+                        for row, initial in zip(class_calls, tc_start_calls, strict=True)]
+            tc_cost = tc_class_receipts(stacks, tc_steps, devices=block_devices)
             lts_receipt = {
                 **({'tc_flux_by_block': tc_cost} if tc_cost else {}),
                 "schema": "gpuwm-hex.fullstep-lts-forecast/v2",
@@ -1935,6 +2174,7 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                 "rate_assignment": rate_info,
                 "rates_sha256": _sha(np.ascontiguousarray(rates)),
                 "clock": clock,
+                "interface_damping": {"setting": damping, "source": damping_source},
                 "active": active.receipt(),
                 "block_physics": [
                     {"block": t.gid, "class": t.index, "rate": int(t.rate), "card": t.device,
@@ -1942,6 +2182,7 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                      "owned_columns": int(t.layout.n_owned_cells), "local_columns": int(t.layout.n_local_cells),
                      **class_calls[t.gid]} for t in bplan.blocks],
                 "dry_mass_series": series,
+                **({} if interior_budget is None else {"interior_budget": _budget_receipt(interior_budget, series)}),
                 "dry_mass_relative_drift": abs(series[-1]["dry_mass"] / first_mass - 1.0),
                 "dry_mass_max_relative_excursion": max(abs(row["dry_mass"] / first_mass - 1.0) for row in series),
                 "registers_empty_at_end": bool(active.registers_empty()),
@@ -1979,6 +2220,9 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                 },
                 "snapshot_files": frame_records, "all_published_field_hashes": frame_hashes,
                 "physics_resource_scope": None,
+                **({} if cycling is None else {"jedi_contract": {
+                    "checkpoint_files": checkpoint_files, "restart": restart_receipt,
+                    "start_step": start_step, "background_files": {}}}),
             }
         finally:
             active.close()

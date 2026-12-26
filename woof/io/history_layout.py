@@ -89,6 +89,37 @@ _Z_STAGGERED_MASS_FIELDS = frozenset(
 CHEM_VAR_META: dict[str, tuple[str, str]] = {}
 
 
+P3_SPECIFIED_NC_DIAGNOSTICS = (
+    ("V_ICE", "p3_vmi"), ("D_ICE", "p3_di"), ("RHO_ICE", "p3_rhopo"),
+)
+P3_TWO_CATEGORY_DIAGNOSTICS = (
+    ("v_ice", "p3_vmi"), ("d_ice", "p3_di"), ("rho_ice", "p3_rhopo"),
+    ("v_ice2", "p3_vmi2"), ("d_ice2", "p3_di2"), ("rho_ice2", "p3_rhopo2"),
+)
+
+#: Hail-aware Thompson's (mp_physics = 38) graupel-hail size rows, as
+#: (history name, scratch slot).  stash_hail_size
+#: (woof/core/thompson_aerosol_state.py) writes them at initialization and on
+#: every output-due reflectivity call, and nothing reads them back.  One tuple
+#: for the history writer below and for the [tiles] transport
+#: (tilestream/output.py), so a tiled run carries every row it publishes.
+THOMPSON_HAIL_SIZE_DIAGNOSTICS = (
+    ("GRAUPEL_MVD", "mp_thompson_graupel_mvd"),
+    ("GRAUPEL_MVD_MAX", "mp_thompson_graupel_mvd_max"),
+    ("GRAUPEL_DENSITY", "mp_thompson_graupel_density"),
+)
+
+
+def p3_history_diagnostics(state):
+    """Map live P3 state to history names, retaining the existing MP52 spelling."""
+    if getattr(state, "qi2", None) is not None:
+        return P3_TWO_CATEGORY_DIAGNOSTICS
+    # MP50 is the only P3 package without transported droplet number.
+    if getattr(state, "qir", None) is not None and getattr(state, "nc", None) is None:
+        return P3_SPECIFIED_NC_DIAGNOSTICS
+    return ()
+
+
 def live_state_history_fields(state) -> dict[str, object]:
     """Map live model arrays to their WRF Registry history names.
 
@@ -101,8 +132,10 @@ def live_state_history_fields(state) -> dict[str, object]:
         value = getattr(state, name, None)
         if value is not None:
             fields[name] = value
-    if getattr(state, "gamu", None) is not None:
-        # SMS-3DTKE diagnostic, also requested in the native proof history.
+    if getattr(state, "tke", None) is not None:
+        # The prognostic TKE carrier (WRF's tke_2, history name TKE): km_opt=2
+        # and SMS-3DTKE (km_opt=5) allocate it.  Gating it on km_opt=5's gamu
+        # left a km_opt=2 history without TKE.
         fields["TKE"] = state.tke
     from woof.physics_registry import component_options
     for option in component_options('microphysics').values():
@@ -196,18 +229,14 @@ def live_state_history_fields(state) -> dict[str, object]:
         value = getattr(state, state_name, None)
         if value is not None:
             fields[output_name] = value
-    if getattr(state, "qi2", None) is not None and hasattr(state, "existing_scratch"):
-        for name, slot in (("v_ice", "p3_vmi"), ("d_ice", "p3_di"),
-                           ("rho_ice", "p3_rhopo"), ("v_ice2", "p3_vmi2"),
-                           ("d_ice2", "p3_di2"), ("rho_ice2", "p3_rhopo2")):
+    if hasattr(state, "existing_scratch"):
+        for name, slot in p3_history_diagnostics(state):
             value = state.existing_scratch(slot)
             if value is not None:
                 fields[name] = value
     existing = getattr(state, "existing_scratch", None)
     if existing is not None:
-        for output, slot in (("GRAUPEL_MVD", "mp_thompson_graupel_mvd"),
-                             ("GRAUPEL_MVD_MAX", "mp_thompson_graupel_mvd_max"),
-                             ("GRAUPEL_DENSITY", "mp_thompson_graupel_density")):
+        for output, slot in THOMPSON_HAIL_SIZE_DIAGNOSTICS:
             value = existing(slot)
             if value is not None:
                 fields[output] = value
@@ -820,6 +849,13 @@ def physics_history_fields(physics) -> dict[str, object]:
     ocean = getattr(physics, "ocean", None)
     if ocean is not None:
         output.update(ocean.history_fields())
+    # The lake columns' ice, water temperature and snow (sf_lake_physics = 1
+    # only): lakeini moves every lake cell off SEAICE, so without these a
+    # frozen lake reads as open water in the history.
+    if (getattr(physics, "lake", None) is not None
+            and "lake_columns" in physics.fields):
+        from woof.core.lake import lake_history_fields
+        output.update(lake_history_fields(physics.fields))
     # --wrf-hydro: SFCHEADRT, INFXSRT, SOLDRAIN (woof.wrf_hydro_route)
     wrf_hydro = getattr(physics, "wrf_hydro", None)
     if wrf_hydro is not None:
@@ -1021,6 +1057,43 @@ WRF_FILE_STATIC_HISTORY_FIELDS = (
     "MAPFAC_MX", "MAPFAC_MY", "MAPFAC_UX", "MAPFAC_UY", "MAPFAC_VX",
     "MAPFAC_VY", "MF_VX_INV", "CLAT", "VAR", "VAR_SSO",
     "SHDMAX", "SHDMIN", "PCB")
+
+
+#: WRF's &dynamics base-state constants as wrf.exe writes them to history
+#: (Registry.EM_COMMON:2905-2910 defaults; woof builds its base state on
+#: exactly these, with the run's ``base_temp``: woof.core.grid / woof.ingest.real).
+BASE_STATE_HISTORY_DEFAULTS = (
+    ("P00", 100000.0), ("TLP", 50.0), ("TISO", 200.0),
+    ("TLP_STRAT", -11.0), ("P_STRAT", 0.0))
+
+
+def vertical_history_fields(coord, cfg=None) -> dict[str, np.ndarray]:
+    """The vertical-coordinate and base-state words of a domain's history,
+    from the coordinate the model integrates on.
+
+    wrf.exe writes these to every frame (WRF_FILE_STATIC_HISTORY_FIELDS);
+    woof wrote them only for a domain that entered through a WRF file,
+    which carries them.  A domain prepared from GRIB (``woof go``'s mapped
+    route) had ZNU/ZNW and P_TOP and nothing else, so a WRFDA-style
+    analysis of its history (``woof var``) could not rebuild the column:
+    it needs DNW/RDNW/RDN, the hybrid C1..C4 pairs and the base state.  A
+    WRF file's own words still win where the caller merges both (the
+    file's are what WRF wrote).  Empty without a finalized coordinate.
+    """
+    if coord is None or getattr(coord, "p_top", None) is None:
+        return {}
+    out = {}
+    for name in ("DNW", "RDNW", "DN", "RDN", "FNM", "FNP",
+                 "C1H", "C2H", "C3H", "C4H", "C1F", "C2F", "C3F", "C4F"):
+        value = getattr(coord, name.lower(), None)
+        if value is not None:
+            out[name] = np.asarray(value, dtype=np.float32)
+    for name, value in BASE_STATE_HISTORY_DEFAULTS:
+        out[name] = np.asarray(value, dtype=np.float32).reshape(())
+    base_temp = getattr(getattr(cfg, "run", cfg), "base_temp", None)
+    out["T00"] = np.asarray(290.0 if base_temp is None else base_temp,
+                            dtype=np.float32).reshape(())
+    return out
 
 
 def _file_static_words(path, names) -> dict[str, np.ndarray]:
@@ -1288,9 +1361,8 @@ def produced_history_shapes(cfg, *, include_reflectivity: bool = True
         frame.update({name: getattr(state, attribute)
                       for name, attribute in MOISTURE_STATE_FIELDS.items()})
     frame.update(live_state_history_fields(state))
-    if cfg.mp_physics == 52:
-        for name in ("v_ice", "d_ice", "rho_ice", "v_ice2", "d_ice2", "rho_ice2"):
-            frame[name] = carrier(mass)
+    for name, _ in p3_history_diagnostics(state):
+        frame[name] = carrier(mass)
 
     if state.physics is not None:
         frame.update(physics_history_fields(state.physics))
@@ -1357,6 +1429,9 @@ def history_frame_bytes(cfg, selection=None, *,
     shapes.update(hub_history_shapes(
         selection, run.ny, run.nx, moist="QVAPOR" in shapes,
         droplet_number="QNCLOUD" in shapes))
+    # The per-level wind means likewise ([output] level_wind_mean).
+    from woof.core.level_wind_diag import level_wind_history_shapes
+    shapes.update(level_wind_history_shapes(selection, run.nz, run.ny, run.nx))
     # The wind-farm power rows likewise ([output] windfarm_turbines).
     from woof.core.windfarm_power_diag import windfarm_history_shapes
     shapes.update(windfarm_history_shapes(selection))

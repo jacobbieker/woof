@@ -184,6 +184,24 @@ def test_rows_are_bounded_by_the_budget(monkeypatch):
     assert moist_batch._transported_count(cfg) == 10
     import woof.wrf_exact
     # WRF-exact mode never batches (moist_batch.species_batch_rows returns 0)
+    # A large domain (state >= LARGE_DOMAIN_BYTES) is held to a sixty-fourth
+    # of its own state.
+    from woof.core.device_inventory import state_array_shapes
+    state = 4 * sum(int(np.prod(s)) for s in state_array_shapes(cfg).values())
+    assert state >= moist_batch.LARGE_DOMAIN_BYTES
+    cap = min(256 << 20, state >> 6)
     expected = 0 if woof.wrf_exact.ENABLED else min(
-        10, (256 << 20) // (field * (2 if moist_batch.fold_planes(cfg) else 1)))
+        10, cap // (field * (2 if moist_batch.fold_planes(cfg) else 1)))
+    if expected < 2:
+        expected = 0
     assert moist_batch.species_batch_rows(cfg) == expected
+
+
+def test_large_domain_takes_no_rows_at_the_headline_size():
+    """The 550x550x49 headline domain prices exactly as before the batch."""
+    from woof.core import moist_batch
+
+    cfg = RunConfig(nx=550, ny=550, nz=49, dx=3000., dy=3000., ztop=20000.,
+                    dt=10., run_seconds=60., moist=True, mp_physics=10,
+                    moist_adv_opt=1)
+    assert moist_batch.scratch_shapes(cfg) == {}

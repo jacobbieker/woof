@@ -82,12 +82,23 @@ def test_default_source_pin_unchanged():
     # sign inside #if defined(MYNN_BOULAC_DOWN_SIGN); the default arm compiles
     # the same program (test_mp8_frozen and test_spp_consumers record the same
     # re-pin, with the PTX receipt). Was a22ef22a.
-    assert hashlib.sha256(source.encode()).hexdigest() == "c30d06fb305940a7081070435271e4bf47f309cd767a4926007a5289a8561a5c"
+    # RE-PINNED for 3.0.8 (01): mynn_pbl.cu default arm moved by the differentiation-tool
+    # hooks; forward output identity: OPT-IN-FOLDS-2026-11-25/FOLD-kernels-two-arch.md. Was c30d06fb.
+    # RE-PINNED for 3.0.8 (k2arch p2): mynn_pbl.cu default arm moved by the differentiation-tool
+    # hooks; forward output identity: OPT-IN-FOLDS-2026-11-25/FOLD-k2arch-cloud-mynn.md. Was 53096ac0.
+    # RE-PINNED for 3.0.16: correct-mode MY2 (MYNN_COLUMN_MASS) and its post-conversion entry; the
+    # default arm compiles every entry to the same PTX (receipt named in test_mp8_frozen). Was 455c1ff0.
+    # RE-PINNED for 3.0.18: correct-mode MY3 (MYNN_FILL_HEAT_ONCE) in the tendency kernel; the
+    # default arm compiles every entry to the same PTX (receipt named in test_mp8_frozen). Was e07f4c69.
+    assert hashlib.sha256(source.encode()).hexdigest() == "09cf823f294520f19be0d2923a1aa567212ddd0e76cd654554a1c840c499169a"
 
 
 def test_export_arm_is_the_frozen_sibling_dmp_entry():
     source = _without_gsd41(_export_arm(_read("mynn_pbl.cu"), True))
-    assert hashlib.sha256(_dmp_entry(source).encode()).hexdigest() == "a83ed1f766e20c39b2e86eaaa71b3ce4e71ea8e062567ffa4316809817ad0085"
+    # RE-PINNED for 3.0.8 (01): mynn_pbl.cu plume-export DMP entry moved by the differentiation-tool
+    # hooks; forward output identity: OPT-IN-FOLDS-2026-11-25/FOLD-kernels-two-arch.md. Was a83ed1f7.
+    # RE-PINNED for 3.0.16: the MYNN_COLUMN_MASS block (gsd_41 only) sits beside the export lines. Was 7c4a137c.
+    assert hashlib.sha256(_dmp_entry(source).encode()).hexdigest() == "f842e9d60fb82f4fc16ab3cc53ae7c72e5b4ad91db017c733a41ab155dee73c5"
 
 
 def test_the_marker_is_actually_exercised():
@@ -142,7 +153,7 @@ def test_default_dmp_still_launches_the_original_module(shape):
         assert namespace["mynn_pbl_kernel"](*args, shape=shape) is original
     assert calls == [("mynn_pbl", "mynn_dmp_mf_columns", shape)] * 2
 
-    assert ('mynn_pbl_kernel("mynn_dmp_mf_columns", bl_mynn_version, '
-            '(nz, 1, ncol))') in core
+    assert ('mynn_pbl_kernel("mynn_dmp_mf_columns", bl_mynn_version, (nz, 1, ncol),\n'
+            '                                 mynn_column_mass=mynn_column_mass)') in core
     assert ('get_kernel("mynn_dmp_sibling", "mynn_dmp_mf_columns", '
             '(nz, 1, ncol))') in core

@@ -146,8 +146,19 @@ class HorizontalSnapshot:
     #: the reason to its refusal when a run requests a withheld field.
     #: ``None`` when nothing was withheld or the source does not say.
     withheld_fields: Mapping[str, str] | None = None
+    #: What the source's levels are, when a step after the mapping changed
+    #: ``PRES`` so that it no longer says: ``"isobaric"`` for a
+    #: pressure-level source whose ``PRES`` a roster member's anomaly scaled
+    #: with its surface (:mod:`woof.ensemble.roster_anomaly`).  ``None``
+    #: (every mapped snapshot): the initializer reads it off ``PRES``
+    #: (:func:`woof.ingest.real.source_column_assembly`).
+    source_levels: str | None = None
 
     def __post_init__(self) -> None:
+        if self.source_levels not in (None, "isobaric", "model"):
+            raise ValueError(
+                "source_levels must be None, 'isobaric' or 'model', got "
+                f"{self.source_levels!r}")
         if self.horizontal_operators is not None:
             object.__setattr__(
                 self, "horizontal_operators",
@@ -290,7 +301,8 @@ def global_longitude_period_columns(longitude, *, tolerance=1.0e-9):
 #: evaluates.  A declared family is a promise about what the source's
 #: coordinate arrays MEAN, so an unevaluated one has no safe reading --
 #: hence a named refusal here rather than degrees somewhere they are not.
-SUPPORTED_SOURCE_PROJECTIONS = ("lambert_conformal", "rotated_latitude_longitude")
+SUPPORTED_SOURCE_PROJECTIONS = ("lambert_conformal", "rotated_latitude_longitude",
+                                "polar_stereographic", "mercator")
 
 
 def declared_source_projection(snapshot):
@@ -1620,8 +1632,14 @@ def _coastal_surface_match(field, original, source_land, target_land,
                            donor_y, donor_x, fraction_y, fraction_x, *,
                            engine, native, workers, method, chain,
                            land_only=False, closed_edges=15,
-                           nearest_y=None, nearest_x=None):
-    """Map mixed coastal support in Rust while retaining all other bits."""
+                           nearest_y=None, nearest_x=None, reach=None):
+    """Map mixed coastal support in Rust while retaining all other bits.
+
+    ``reach`` is ``(limited, cells)`` from :func:`inland_air_reach`: a
+    water target flagged in ``limited`` takes no source water farther than
+    ``cells`` source cells and keeps ``original`` there, counted as
+    ``inland_beyond_reach``.
+    """
     from woof.ingest.cpu_backend import SURFACE_MATCH_COUNT_KEYS
 
     def host(value):
@@ -1629,15 +1647,21 @@ def _coastal_surface_match(field, original, source_land, target_land,
 
     from woof.ingest.cpu_backend import OpenSourceWindowEdge
 
+    beyond = []
+
     def run(edges):
-        return native.surface_match(
+        called = native.surface_match(
             host(field), host(original), _as_host_bool(source_land),
             host(donor_y), host(donor_x), host(fraction_y), host(fraction_x),
             _as_host_bool(target_land), chain, method=method,
             land_only=land_only, fill_value=0.0, closed_edges=edges,
             nearest_y=None if nearest_y is None else host(nearest_y),
             nearest_x=None if nearest_x is None else host(nearest_x),
-            workers=workers)
+            workers=workers, **({} if reach is None else {"reach": reach}))
+        if reach is None:
+            return called
+        beyond[:] = [int(np.sum(called[2]))]
+        return called[0], called[1]
 
     retried = None
     try:
@@ -1661,6 +1685,8 @@ def _coastal_surface_match(field, original, source_land, target_land,
         values, counts = run(15)
     tally = {key: int(np.sum(counts[:, slot]))
              for slot, key in enumerate(SURFACE_MATCH_COUNT_KEYS)}
+    if beyond and beyond[0]:
+        tally["inland_beyond_reach"] = beyond[0]
     if retried:
         tally["open_window_edge_retried"] = retried
     return engine.float32(values), tally
@@ -1950,6 +1976,10 @@ _MASKED_REPAIR_WORDING = (
      "inland water value(s) with no source water within "
      "INLAND_WATER_SOURCE_REACH_M took the daily-mean 2 m air temperature "
      "there (WRF use_tavg_for_tsk), instead of another basin's water"),
+    ("inland_beyond_reach",
+     "inland water value(s) with no source water within "
+     "INLAND_WATER_SOURCE_REACH_M kept the source's air over that place, "
+     "as WPS metgrid gives it, instead of another basin's air"),
     ("fill",
      "value(s) no usable source value reached kept METGRID.TBL "
      "fill_missing"),
@@ -2110,6 +2140,41 @@ def inland_water_targets(target_land, target_lake=None):
     if target_lake is not None:
         inland = inland | (np.asarray(target_lake, dtype=bool) & water)
     return inland
+
+
+def inland_air_reach(snapshot, target_land, target_lat, statics=None, *,
+                     lake=None):
+    """The coastal air fields' inland-water reach, ``(limited, cells)`` or None.
+
+    Coastal matching (:data:`_COASTAL_SURFACE_FIELDS`) gives a water target
+    the 2 m air of source water.  For inland water the source does not
+    resolve, the nearest source water is another basin's: a Kansas
+    reservoir on a GFS domain searched its way to the Gulf of Mexico and
+    started at 71 F at a 57 F December dawn, a dot on the hour-0 map and a
+    7 K warm, wet column over the lake (2026-12-03 12Z, 3 km, 600 km box
+    at 39N 98W).  Inside :data:`INLAND_WATER_SOURCE_REACH_M` the source
+    water is this water's own; beyond it the target keeps the unmasked
+    analysis, the source's air over that place, which is what WPS metgrid
+    gives every target of these fields.
+
+    Unlike :func:`inland_water_reach` this holds for every inland water
+    cell, land-use lakes included, whatever the route's skin search: the
+    skin temperature's WPS answer is the nearest source water, but the air
+    temperature's WPS answer is the unmasked one.  The lakes are
+    ``lake`` when given, else ``statics.lake``.  None when the target has
+    no inland water.
+    """
+    target_land = _as_host_bool(target_land)
+    if lake is None:
+        lake = None if statics is None else getattr(statics, "lake", None)
+    if lake is not None and np.shape(lake) != np.shape(target_land):
+        lake = None
+    limited = inland_water_targets(target_land, lake)
+    if not np.any(limited):
+        return None
+    cells = INLAND_WATER_SOURCE_REACH_M / source_cell_spacing_m(
+        snapshot, target_lat)
+    return limited, float(cells)
 
 
 def source_cell_spacing_m(snapshot, target_lat):
@@ -2351,7 +2416,7 @@ class DailyMeanAirTemperature:
         takes its posted leads and an archived cycle takes the whole day,
         whatever the download cache held.  Breakage it prevents: a nested
         HRRR run started while its cycle posted held its start state until
-        f023 posted (WOOF run_f530d559497471b8, 2026-10-29), and every
+        f023 posted (a recorded run, 2026-10-29), and every
         single domain until f017 of an hourly cycle; and, counted from the
         fetch's own progress, an archived cycle averaged 1 of 3 leads from a
         cold cache and 3 of 3 from a warm one (lake temperatures up to
@@ -2461,6 +2526,8 @@ def interpolate_era5_to_lambert(snapshot: Era5Snapshot, grid: ProjectedGrid, *,
                                 backend="cuda", workers=None,
                                 cpu_bridge=None,
                                 inland_water_search=None,
+                                target_lake=None,
+                                snow_statics=None,
                                 ) -> HorizontalSnapshot:
     """Interpolate every field in ``snapshot`` to mass/U/V Lambert points.
 
@@ -2495,6 +2562,16 @@ def interpolate_era5_to_lambert(snapshot: Era5Snapshot, grid: ProjectedGrid, *,
     temperature keeps metgrid's whole-array water search instead of the
     inland-water reach (:func:`inland_water_reach`); None limits every
     inland water cell, as before.
+
+    ``target_lake`` is the route's land-use lake mask on the mass grid,
+    for a route that declares no ``water_temperature_statics`` here (GFS
+    settles them later): a lake is inland water for the 2 m air
+    (:func:`inland_air_reach`) even where it touches the domain's edge.
+
+    ``snow_statics`` (:class:`woof.ingest.snow_placement.SnowStatics`) is
+    the grid's terrain and land ice, for a snapshot whose source has its
+    snow placed by height (``snapshot.snow_placement``).  Every other
+    snapshot ignores it.
     """
     from woof.ingest.preprocess_backend import resolve_preprocess_backend
 
@@ -2541,7 +2618,8 @@ def interpolate_era5_to_lambert(snapshot: Era5Snapshot, grid: ProjectedGrid, *,
                 source_orography_catalog=source_orography_catalog,
                 relative_humidity_convention=relative_humidity_convention,
                 backend=backend, workers=workers, cpu_bridge=cpu_bridge,
-                inland_water_search=inland_water_search)
+                inland_water_search=inland_water_search,
+                target_lake=target_lake, snow_statics=snow_statics)
 
     def operand(name, values):
         return (snapshot.operand(name, values)
@@ -2560,6 +2638,9 @@ def interpolate_era5_to_lambert(snapshot: Era5Snapshot, grid: ProjectedGrid, *,
     masked_chain = (_masked_chain_for_backend(engine)
                     if (masked_names | set(METGRID_NUMBER_FIELDS) | coastal_names).intersection(source_fields) else None)
     mass_coordinates: list = []
+    # The coastal air fields' inland-water reach, found once per snapshot
+    # at the first such field (inland_air_reach).
+    air_reach: list = []
 
     def masked_target_coordinates():
         # One pairing per snapshot: every masked field maps onto the same
@@ -2578,8 +2659,9 @@ def interpolate_era5_to_lambert(snapshot: Era5Snapshot, grid: ProjectedGrid, *,
         # the WPS-parity donor set is the binarized flag, not the fraction.
         source_land = source_landsea > 0.5
         # ... and the fraction ungrib threw away, kept for the second-chance
-        # land pass below.  Any cell the source says is PART land can carry a
-        # land surface state; ECMWF's IFS integrates a land tile there.
+        # land pass below of the skin and snow fields.  Soil takes none: a
+        # cell at fraction <= 0.5 carries the ocean's soil state (see the
+        # masked chain call below).
         source_partial_land = source_landsea > 0.0
     if target_landmask is None:
         if source_land is None:
@@ -2724,6 +2806,7 @@ def interpolate_era5_to_lambert(snapshot: Era5Snapshot, grid: ProjectedGrid, *,
                         "LANDSEA is required to interpolate masked fields")
                 source_land_host = _as_host_bool(source_land)
                 partial_land_host = _as_host_bool(source_partial_land)
+                no_partial_land_host = np.zeros_like(partial_land_host)
                 target_land_host = _as_host_bool(target_land)
                 if name in _MATCH_SURFACE_FIELDS:
                     chain = _WPS_FULL_CHAIN
@@ -2813,9 +2896,19 @@ def interpolate_era5_to_lambert(snapshot: Era5Snapshot, grid: ProjectedGrid, *,
                     water_temperature_statics,
                     whole_source_search=inland_water_search)
                           if mode == "skin" else None)
+                # Soil takes no fractional donor: WPS parity (ungrib
+                # make_zero_or_one, rrpr.F:869-876, and metgrid searches only
+                # the cells left land). An ECMWF cell at land fraction <= 0.5
+                # holds the ocean's soil state, not a land one: ARCO ERA5
+                # 2026-09-27 18Z has top-layer soil water 0.0000 at the median
+                # of every fraction bin up to 0.3, Marianas and Philippines.
+                # Taken here, it started Kiritimati at 0.000 from a 0.003 cell
+                # 300 km away. With no binarized land, island_soil_columns
+                # builds the column (skin temperature, field capacity).
                 called = native.wps_masked_chain(
                     layers, donors,
-                    None if mode == "plain" else partial_land_host,
+                    None if mode == "plain" else (
+                        no_partial_land_host if soil else partial_land_host),
                     target_y, target_x, targets, chain, mode=mode,
                     fill_value=np.nan if soil else fill,
                     physical_range=bounds, workers=chain_workers,
@@ -2889,11 +2982,15 @@ def interpolate_era5_to_lambert(snapshot: Era5Snapshot, grid: ProjectedGrid, *,
                     (len(snapshot.latitude), len(snapshot.longitude)),
                     target_y, target_x, method)
                 native, chain_workers = masked_chain
+                if not air_reach:
+                    air_reach.append(inland_air_reach(
+                        snapshot, target_land, mass_lat,
+                        water_temperature_statics, lake=target_lake))
                 out[output_name], coastal_counts = _coastal_surface_match(
                     field, out[output_name], source_land, target_land,
                     *geometry, engine=engine,
                     native=native, workers=chain_workers, method=method,
-                    chain=_WPS_FULL_CHAIN)
+                    chain=_WPS_FULL_CHAIN, reach=air_reach[0])
                 masked_repairs[output_name] = coastal_counts
                 operators[output_name] = method + ";coastal-matching:" + "+".join(_WPS_FULL_CHAIN)
             if name == "Z":
@@ -2926,6 +3023,29 @@ def interpolate_era5_to_lambert(snapshot: Era5Snapshot, grid: ProjectedGrid, *,
                 out[name + "_SFC"] = surface
             else:
                 out[name + "_SFC"] = out[name][int(np.argmax(snapshot.levels_hpa))]
+
+    if snapshot.snow_placement is not None and "SNOW" in out:
+        from woof.ingest.snow_placement import announce_placement, place_snow_by_height
+        from woof.ingest.soil_contract import MAPPED_SOIL_TEMPERATURE
+        if snow_statics is None:
+            # Without the terrain the snow of one mountain point would stay
+            # spread over every valley round it, in round spots.
+            raise ValueError(
+                f"{snapshot.snow_placement} has its snow placed by height, and this "
+                "route passed no terrain and land ice (snow_statics)")
+        soil_name = MAPPED_SOIL_TEMPERATURE
+        placed, placement_counts = place_snow_by_height(
+            {name: _as_host_float64(out[name]) for name in
+             ("SNOW", "SNOWH", "SKINTEMP", "SOURCE_OROGRAPHY", soil_name) if name in out},
+            {name: source_fields[name] for name in
+             ("SNOW", "LANDSEA", "SKINTEMP", "SOURCE_OROGRAPHY", soil_name)},
+            y=masked_target_coordinates()[0], x=masked_target_coordinates()[1],
+            land=_as_host_bool(target_land), statics=snow_statics, soil_name=soil_name)
+        for name, values in placed.items():
+            out[name] = engine.float32(values.astype(np.float32))
+        if placement_counts:
+            masked_repairs["SNOW"] = {**masked_repairs.get("SNOW", {}), **placement_counts}
+            announce_placement(placement_counts, source=snapshot.snow_placement, shape=mass_lat.shape)
 
     if fractional_recovery:
         signature = (mass_lat.shape, tuple(sorted(fractional_recovery.items())))
@@ -3061,6 +3181,7 @@ __all__ = [
     "interpolate_lake_skin_temperature",
     "DailyMeanAirTemperature",
     "INLAND_WATER_SOURCE_REACH_M",
+    "inland_air_reach",
     "inland_water_targets",
     "with_inland_air_temperature",
     "unrolled_source_ring",

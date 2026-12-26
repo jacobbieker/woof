@@ -122,7 +122,7 @@ BRIDGE_ABI_MARKERS = {
                          b"packing=ieee32,exact-integer verify=every-message grids=3.30,3.20,3.10,3.0"),
     "rw_icechunk": (b"rw_icechunk --request REQUEST.json schema=icechunk-output.request/v1 "
                     b"modes=run,append,finalize progress=jsonl native-arrays=v1 "
-                    b"names=woof.icechunk-names/v1"),
+                    b"names=woof.icechunk-names/v1 run-config=woof.run-config/v1"),
     "rw_ice_verify": b"gpuwm-ice-observation-binding.v1",
     "rw_fire_indices": b"GPUWM_FIRE_INDICES_V1",
     "rw_ocean": b"gpuwm.ocean.prepared/v1",
@@ -140,6 +140,9 @@ BRIDGE_ABI_MARKERS = {
         b"gpuwm-ensemble-diagnostic-reduce.v1\tf32-words\tf64-two-pass\t"
         b"member-order\tsha256\tmember-weights-v1"),
     "rw_probgrid": b"gpuwm-rw-probgrid-products-v1\tsevere\tprobability\tlow",
+    # The NBM snow-to-liquid ratio step's command line and outputs; its
+    # ``--abi`` prints it and the binary carries it as bytes.
+    "rw_nbm_slr": b"gpuwm-rw-nbm-slr.v1 --frame --hours snowlr_index.json GPUWM_NBM_SNOW_RATIO_DIR",
     "rw_verify": b"gpuwm.verify-visuals.request.v1",
     "rw_scorecard": b"gpuwm.obs-scorecard.manifest.v1",
     "rw_compare": b"gpuwm.reference-input.v1",
@@ -255,7 +258,7 @@ BRIDGE_ABI_MARKERS = {
     "gpuwm_mapped_engine": (
         b"gpuwm-mapped-engine-abi frameset=gpuwm-mapped-frameset-v1 "
         b"height-interfaces=1 window-fields=omega bound-clocks=window-start "
-        b"grib2-drt=0,2,3,4,40,41,42,50,51,61,200"),
+        b"grib2-drt=0,2,3,4,40,41,42,50,51,61,200,40000,40010"),
     # The static-field builder cdylib (tools/rustwx/crates/static-fields),
     # the default engine for the WPS-geogrid-equivalent statics from the
     # static-rust-port lanes on.  A library, so the literal is an
@@ -405,7 +408,8 @@ BRIDGE_ABI_MARKERS = {
     "rw_mpas_convert": (
         b"gpuwm-rw-mpas-convert-v1\tCONVERTED\tWINDOW\tWEIGHTS\tFINISHED"
         b"\tREMAP\tBUDGET\t--remap nearest|product\t--jobs N"
-        b"\t--terrain-authority FILE\t--window latlon:S,N,W,E,SPACING"),
+        b"\t--terrain-authority FILE\t--window latlon:S,N,W,E,SPACING"
+        b"\t--field-set record\t--views all|NAME,...\t--plan FILE"),
     # The ML dataset exporter behind `woof ml-export`.  The marker is the
     # request schema, the modes and the progress grammar, the literal that
     # changes when the contract does: a build predating it would read a
@@ -1062,9 +1066,27 @@ def legacy_bridge_dir() -> Path:
     files, breaking the other install that relied on them.  A pinned
     install now only READS a file here, and only when its bytes are the
     ones that install's own release pinned; it never writes here.
+
+    ``WOOF_BRIDGE_DIR`` (:data:`BRIDGE_DIR_ENV`) moves this folder, and
+    with it every versioned staging folder beneath it.  The breakage it
+    prevents: until 3.0.5 the folder was fixed under each account's
+    home, so a second account sharing one install on a shared host found
+    no bridges (``woof global doctor`` exit 1, ten gaps) and had to
+    download the same 452 MB again.  One account fetches into a shared
+    folder once, and every account that sets the variable to it reads
+    the same pinned bytes.
     """
 
+    override = (os.environ.get(BRIDGE_DIR_ENV) or "").strip()
+    if override:
+        return Path(override).expanduser()
     return Path.home() / ".woof" / "bridges"
+
+
+#: Override for :func:`legacy_bridge_dir`, the folder ``woof
+#: fetch-bridges`` stages into and every ladder reads.  ``woof doctor``
+#: names it beside the folder in use.
+BRIDGE_DIR_ENV = "WOOF_BRIDGE_DIR"
 
 
 #: Characters allowed in a versioned staging directory name.  A release
@@ -1128,12 +1150,30 @@ def staging_location_note() -> str:
 
     own = default_bridge_dir()
     if staged_version_tag() is None:
-        return (f"this engine stages bridges in {own} (the flat layout: "
+        note = (f"this engine stages bridges in {own} (the flat layout: "
                 "this install carries no release pins to version it by)")
-    return (f"this engine stages bridges in {own}, its own versioned "
-            f"directory; the shared flat {legacy_bridge_dir()} is read only "
-            "for a file whose bytes are this release's pin, and never "
-            "written")
+    else:
+        note = (f"this engine stages bridges in {own}, its own versioned "
+                f"directory; the shared flat {legacy_bridge_dir()} is read "
+                "only for a file whose bytes are this release's pin, and "
+                "never written")
+    return note + "; " + bridge_dir_override_note()
+
+
+def bridge_dir_override_note() -> str:
+    """Whether ``WOOF_BRIDGE_DIR`` chose the folder, in one clause.
+
+    For ``woof doctor``: an account on a shared host reads this line to
+    learn it can use another account's copy instead of downloading its
+    own.
+    """
+
+    if (os.environ.get(BRIDGE_DIR_ENV) or "").strip():
+        return (f"{BRIDGE_DIR_ENV} chose this folder; unset it to use "
+                f"{Path.home() / '.woof' / 'bridges'}")
+    return (f"set {BRIDGE_DIR_ENV} to a folder every account can read to "
+            "share one staged copy between the accounts of a shared host "
+            "(one account runs woof fetch-bridges into it)")
 
 
 def legacy_bridge_candidates(filename: str) -> tuple[Path, ...]:
@@ -2406,6 +2446,148 @@ def bridge_abi_matches(name: str, path: Path) -> tuple[bool, str]:
         "correctly; rebuild it from a matching checkout")
 
 
+# Additive entry points do not necessarily change the integer ABI. Check
+# them in the loaded function table, including the symbols used as static
+# markers by doctor. A string in a binary need not be an exported function.
+_REQUIRED_EXPORTS = {
+    "gpuwm_preprocess_cpu": (
+        "gpuwm_lake_state_coverage_f64", "gpuwm_lake_state_sample_f64",
+        "gpuwm_lake_state_nearest_f64", "gpuwm_lake_state_scores_f64",
+        "gpuwm_lake_state_diagnostic_f64", "gpuwm_lake_state_zero_roundoff_f64",
+        "gpuwm_lake_ndbc_temperature_f64", "gpuwm_lake_water_nearest_f64",
+        "gpuwm_regular_interp_f32", "gpuwm_surface_match_reach_f32",
+        "gpuwm_wrf_vert_interp_f32", "gpuwm_wps_masked_chain_reach_f64",
+        "gpuwm_wps_land_unit_scan_f64", "gpuwm_masked_bilinear_stencil_f64",
+        "gpuwm_masked_bilinear_blend_f64", "gpuwm_water_bodies_f64",
+        "gpuwm_water_repair_f64", "gpuwm_component_owner_f64"),
+    "netcdf_writer": ("gpuwm_ncwrite_write_record", "gpuwm_ncwrite_create_netcdf4",
+                      "gpuwm_ncwrite_nc4_write_record", "gpuwm_ncwrite_resume"),
+    "arwen_dfi": ("aw_dfi_submit_compiled_pass", "aw_dfi_weights", "aw_dfi_lifecycle"),
+    "rw_nextgen_output": ("rw_nextgen_output_call", "rw_nextgen_output_free"),
+    "rw_cu99_launch": ("gpuwm_cu99_launch_tiles", "gpuwm_cu99_plan_step"),
+    "rw_p3": ("gpuwm_p3_init_2mom", "gpuwm_p3_init_table2", "gpuwm_p3_last_error"),
+    "tc_frames_io": ("tc_frames_read", "tc_frames_publish", "tc_frames_overlay"),
+}
+
+
+def _bridge_refusal(name: str, path: Path, reason: str) -> StaleBridgeError:
+    override = _artifact_env_var(name)
+    remedy = ("Reinstall the matching woof platform wheel or replace this "
+              "file with the matching build.")
+    if override and os.environ.get(override):
+        remedy = f"Unset {override} or point it at the matching build."
+    return StaleBridgeError(f"Native bridge {name} at {path} {reason}. {remedy}")
+
+
+def checked_library(name: str, path: Path):
+    """Return the checked library handle and its reported ABI version."""
+    import ctypes
+    from woof import bridge_assets
+
+    version, required = bridge_assets.library_abi_for(name)
+    try:
+        with quiet_loader_errors():
+            library = ctypes.CDLL(str(path))
+    except OSError as error:
+        raise _bridge_refusal(name, path, f"cannot load ({error})") from None
+    entries = _REQUIRED_EXPORTS.get(name, ())
+    if name in BRIDGE_ABI_MARKERS:
+        entries += (BRIDGE_ABI_MARKERS[name].decode("ascii"),)
+    for symbol in (version, *entries):
+        if not hasattr(library, symbol):
+            raise _bridge_refusal(name, path, f"lacks function {symbol}")
+    probe = getattr(library, version)
+    probe.argtypes = []
+    probe.restype = ctypes.c_uint32
+    observed = probe()
+    if observed != required:
+        raise _bridge_refusal(name, path, f"has ABI {observed}, requires ABI {required}")
+    return library, observed
+
+
+def _check_manifest(artifact, path: Path, manifest: Path) -> None:
+    """Check the selected file, even if it replaces a missing wheel file."""
+    import json
+    from woof import bridge_assets
+
+    if not manifest.is_file():
+        return
+    try:
+        bundle = json.loads(manifest.read_bytes())
+        if (bundle["schema"] != "gpuwm-wheel-bridge-bundle-v1"
+                or bundle["platform"] != bridge_assets.host_platform()):
+            raise ValueError("wrong schema or platform")
+        row, = (item for item in bundle["artifacts"]
+                if item["artifact"] == artifact.name)
+        if (row["filename"] != path.name or row["kind"] != artifact.kind
+                or row["bytes"] != path.stat().st_size
+                or row["sha256"] != bridge_assets.sha256_file(path)):
+            raise ValueError("wrong file or digest")
+    except (KeyError, TypeError, ValueError, OSError):
+        raise _bridge_refusal(artifact.name, path, f"does not match {manifest}") from None
+
+
+def check_startup_bridges() -> None:
+    """Validate first choices before preparation, worker launch or GPU use.
+
+    Leave absent optional artifacts to their consumers. Never refresh a
+    stale selection or try a lower candidate to make this check pass.
+    """
+    from woof import bridge_assets
+    from woof.netcdf_bridge import NETCDF_NAME, netcdf_candidates, reader_abi_problem
+
+    fallback = []
+    pins = None
+    platform = bridge_assets.host_platform() or (
+        "win-x86_64" if os.name == "nt" else "linux-x86_64")
+    for artifact in bridge_assets.BUNDLED_ARTIFACTS:
+        name = artifact.name
+        if name == NETCDF_NAME:
+            candidates = netcdf_candidates()
+        elif artifact.kind == "library":
+            filename = bridge_assets.artifact_filename(artifact, platform)
+            if sys.platform == "darwin":
+                filename = f"lib{name}.dylib"
+            candidates = artifact_candidates(artifact.env_var, filename,
+                                             crate_relative=artifact.crate)
+        else:
+            continue
+        if os.environ.get(artifact.env_var) and not candidates[0].is_file():
+            raise _bridge_refusal(name, candidates[0], f"set by {artifact.env_var} is missing")
+        path = next((p for p in candidates if p.is_file()), None)
+        if path is None:
+            continue
+        status = checkout_build_status(path)
+        if status is not None and not status.current:
+            raise _bridge_refusal(name, path, "predates its checkout sources")
+        if _staged_rung(path.parent) or _staged_rung(path):
+            # Match the selected artifact, even when a shared symlink
+            # points outside the staging directory or renames its target.
+            if pins is None:
+                try:
+                    pins = bridge_assets.load_pins()
+                except bridge_assets.BridgeAssetError:
+                    raise _bridge_refusal(name, path, "has no readable release pins") from None
+            bundle = pins.bundle_for(bridge_assets.host_platform())
+            if pins.release and bundle:
+                pin = next((p for p in bundle.binaries if p.artifact == name), None)
+                if pin is None or not bridge_assets.matches_pin(path, pin):
+                    raise _bridge_refusal(name, path, "does not match this release's checksum")
+            if not artifact.on_demand:
+                _check_manifest(artifact, path, packaged_bridge_dir() / "BUNDLE.json")
+            fallback.append(str(path))
+        _check_manifest(artifact, path, path.parent / "BUNDLE.json")
+        if name == NETCDF_NAME:
+            problem = reader_abi_problem(path.resolve())
+            if problem:
+                raise _bridge_refusal(name, path, problem)
+        else:
+            checked_library(name, path.resolve())
+    if fallback:
+        print("woof: using verified fallback bridges: " + ", ".join(fallback),
+              file=sys.stderr)
+
+
 def fetched_on_demand(artifact: str | None) -> bool:
     """Is ``artifact`` one the platform wheel leaves to the bundle?
 
@@ -2492,20 +2674,28 @@ def fetch_on_demand(artifact: str) -> bool:
 def _fetch_on_demand_locked(artifact: str) -> bool:
     from woof import bridge_assets
     from woof.bridge_partial import fetch_partial
-    from woof.explain import warn
-
     destination = default_bridge_dir()
-    warn(f"{artifact} is fetched on demand: the platform wheel does not carry "
-         f"it, so its pinned copy is being staged from this release's bundle "
-         f"into {destination} before this run continues")
+    # Ordinary first-use staging, said as a progress line.  It was a
+    # `warning:` (3.0.11 fresh-install walk: every first run printed
+    # "warning: rw_soundings is fetched on demand ..."), which read as
+    # something wrong with a run that was doing what it should.  A failure
+    # is still said, by the door's own refusal (on_demand_failure).
+    print(f"note: staging {artifact} on first use: the platform wheel does "
+          f"not carry it, so its pinned copy is fetched from this release's "
+          f"bundle into {destination}", file=sys.stderr, flush=True)
+    bundle = None
     try:
         pins = bridge_assets.load_pins()
         bundle = pins.bundle_for(bridge_assets.host_platform())
         fetch_partial(pins, bundle, destination, [artifact],
                       progress=lambda message: print(message, file=sys.stderr))
     except (bridge_assets.BridgeAssetError, OSError) as error:
+        # The failure names the way round it: a site that cannot reach the
+        # release (offline, or before its assets are published) points
+        # woof at a local copy of the bundle.
         _ON_DEMAND_ATTEMPTS[artifact] = (
-            f"staging it from this release's bundle failed ({error})")
+            f"staging it from this release's bundle failed ({error}); "
+            + bridge_assets.offline_bundle_remedy(bundle))
         return False
     _ON_DEMAND_ATTEMPTS[artifact] = None
     return True
@@ -2599,7 +2789,10 @@ def artifact_remedy(*, env_var: str, filename: str, subject: str,
             "# carry it, and this one command stages it from this release's\n"
             "# prebuilt bundle, verified against the packaged pins:\n"
             f"  woof fetch-bridges --partial --artifact {artifact}\n"
-            "  # (plain `woof fetch-bridges` stages the whole bundle instead)\n"
+            "  # (plain `woof fetch-bridges` stages the whole bundle instead;\n"
+            "  # offline, or before this release's assets are published, add\n"
+            "  # --from FOLDER holding the bundle zip, or set\n"
+            "  # WOOF_BRIDGE_ASSET_URL_BASE=FOLDER for every run)\n"
             "  # Or build it from source instead -- the route that works on\n"
             "  # every platform, including ones with no published bundle.\n"
             "  # Uncomment these to take it:\n"
@@ -2749,6 +2942,7 @@ __all__ = [
     "BRIDGE_ABI_MARKERS", "bridge_abi_matches",
     "CheckoutBuildStatus", "StaleCheckoutBuildError", "checkout_build_status",
     "checkout_workspace_of", "require_current_checkout_build",
+    "BRIDGE_DIR_ENV", "bridge_dir_override_note",
     "BRIDGE_ENV", "CARGO_BUILD_HINT", "CLONE_DIR", "CRATE_RELATIVE",  # noqa: F822 -- module __getattr__
     "CPU_BRIDGE_ARTIFACT", "CPU_BRIDGE_ENV", "cpu_bridge_remedy",
     "REPOSITORY_URL", "RUSTWX_CRATE_RELATIVE", "WINDOWS_SHELL",

@@ -508,16 +508,16 @@
           "sha256": "204cc15c3a956e505e019f725c96ce90ed040d381afd9b1ed2d86fc86e251066"
         },
         "woof/core/thompson_entry.py": {
-          "bytes": 35331,
-          "sha256": "f315b39093f91832f87dd48df9cb7edd2c80faf42c02e8b65178588ed0fc88ba"
+          "bytes": 35352,
+          "sha256": "20b9d3192bdb39617180911bc5d1cbe063add5a9de39f2ec4b84b1b22d519f6a"
         },
         "woof/ingest/atmospheric_window.py": {
           "bytes": 10794,
           "sha256": "080484aa78b9422347e28877fadd182dd26e8c61a8bfe77cda7f95f5c07476ef"
         },
         "woof/ingest/cold_start_cpu.py": {
-          "bytes": 12536,
-          "sha256": "779c6575616d4dd851069b628f674039c96068e23bc2594d8f1f067e18f45aeb"
+          "bytes": 12543,
+          "sha256": "8f4e671731e08d9d4faef026fa37a1c9dd254e3b37793fef6c87b4a3f73f2cff"
         },
         "woof/ingest/cpu_backend.py": {
           "bytes": 84535,
@@ -610,7 +610,7 @@
     ],
     "workers": 8
   },
-  "proof_content_sha256": "7e61bfe50a538dfeab36015da36073ffb321423e15cc489133b9d9dd1fabd275",
+  "proof_content_sha256": "92f80af29f5755f1b4a9c404e83771f361be8ae8ceec0a5d95426b19ef93cd80",
   "schema": "gpuwm-mapped-direct-wrf-proof-v1",
   "soil_texture_downscale": {
     "advisory": false,

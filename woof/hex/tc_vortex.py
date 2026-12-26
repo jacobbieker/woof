@@ -64,9 +64,11 @@ def _merge_namespace(storm_merge: Sequence[str]):
     """The storm-merge declaration from its CLI words, through WOOF-ArWen's own parser (woof/storm_merge.py)."""
     import argparse
     from woof.storm_merge import add_arguments, declaration
+    from .mapped_intermediate import with_donor_in_band_supplement
     parser = argparse.ArgumentParser(add_help=False)
     add_arguments(parser)
-    return declaration(parser.parse_args(list(storm_merge)))
+    # The donor's in-band supplement, as the regional door binds it (mapped_intermediate.with_donor_in_band_supplement).
+    return declaration(with_donor_in_band_supplement(parser.parse_args(list(storm_merge))))
 
 
 def _wps_contract(policy: str, work: Path) -> Path:
@@ -107,7 +109,8 @@ def stage_source(row: dict[str, Any], inputs: Sequence[str], cycle, out_dir: Pat
         raise TcVortexRefusal("TC initialization needs --vortex-vitals and/or a storm merge; neither was given")
     out_dir = Path(out_dir).absolute()
     out_dir.mkdir(parents=True, exist_ok=True)
-    met = out_dir / f"MET:{cycle.when.strftime('%Y-%m-%d_%H')}"
+    from .init_sources import _met_name
+    met = out_dir / _met_name(cycle)
     work = out_dir / "tc-composition"
     if work.exists():
         raise TcVortexRefusal(f"{work} exists: a TC source stage is never reused partially; use a new directory")
@@ -254,8 +257,12 @@ def mesh_vortex(init: Path, vitals_record: dict[str, Any], *, static: Path | Non
     mslp = psfc * np.exp(9.80665 * ter / (287.04 * (tv + 0.5 * 0.0065 * ter)))
     lat0, lon0 = float(vitals_record["latitude_deg"]), float(vitals_record["longitude_deg"])
     near = _dist_m(lat, lon, lat0, lon0) <= search_km * 1000.0
-    if land is not None:
+    if land is not None and (near & (land == 0)).any():
         near &= land == 0
+    elif land is not None and near.any():
+        # 0.7.3: an inland storm is searched over land too (it was refused: "no water cell"), with one line.
+        print(f"woof hex: TC vortex: no water cell within {search_km} km of the vitals centre; searching land cells",
+              flush=True)
     if not near.any():
         raise TcVortexRefusal(f"{init}: no water cell within {search_km} km of the vitals centre")
     k = int(np.argmin(np.where(near, mslp, np.inf)))
@@ -286,12 +293,18 @@ def mesh_vortex(init: Path, vitals_record: dict[str, Any], *, static: Path | Non
 
 def check_mesh_vortex(diagnosis: dict[str, Any], *, max_centre_error_km: float = 60.0,
                       min_deficit_hpa: float = 2.0) -> None:
+    # 0.7.3: the two rule-of-thumb numbers (60 km, 2 hPa) are logged, not refused: an inland, coastal or weak storm
+    # meets them and still runs.  Only an init with no low at all at the vitals centre (deficit at or under zero) is
+    # refused, because the member would then forecast no storm.
     if diagnosis["centre_error_km"] > max_centre_error_km:
-        raise TcVortexRefusal(f"the hex init's vortex centre is {diagnosis['centre_error_km']} km from the vitals "
-                              f"(limit {max_centre_error_km} km): the relocated vortex did not reach the mesh")
+        print(f"woof hex: TC vortex: the init's centre is {diagnosis['centre_error_km']} km from the vitals "
+              f"(rule of thumb {max_centre_error_km} km); running", flush=True)
     deficit = diagnosis.get("central_deficit_hpa")
+    if deficit is not None and deficit <= 0.0:
+        raise TcVortexRefusal(f"the hex init holds no low at the vitals centre (deficit {deficit} hPa)")
     if deficit is not None and deficit < min_deficit_hpa:
-        raise TcVortexRefusal(f"the hex init holds no closed low at the vitals centre (deficit {deficit} hPa)")
+        print(f"woof hex: TC vortex: a weak low at the vitals centre (deficit {deficit} hPa, rule of thumb "
+              f"{min_deficit_hpa} hPa); running", flush=True)
 
 
 def vitals_record(path: Path, valid_time: str) -> dict[str, Any]:

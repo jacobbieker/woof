@@ -41,10 +41,8 @@ _LEAF = 1 << 20
 
 def threads() -> int:
     """Threads for one statistic: the usable cores, at most 64."""
-    try:
-        cores = len(os.sched_getaffinity(0))
-    except AttributeError:
-        cores = os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    cores = affinity_cpus()
     return max(1, min(64, int(cores)))
 
 

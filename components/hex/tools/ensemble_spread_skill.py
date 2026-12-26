@@ -139,19 +139,36 @@ def area_mean(x, rows):
     return float((x[m] * w[m]).sum() / w[m].sum())
 
 
-def fair_crps(members, obs):
-    """Fair ensemble CRPS per grid point (Ferro 2014): mean|x-y| - sum|xi-xj| / (2 N (N-1))."""
-    n = members.shape[0]
-    a = np.abs(members - obs[None]).mean(0)
-    s = np.sort(members, axis=0)
-    # sum_{i,j}|xi-xj| = 2 * sum_k (2k - n - 1) x_(k), k = 1..n
-    k = np.arange(1, n + 1)[:, None, None]
-    pair = 2.0 * ((2 * k - n - 1) * s).sum(0)
-    return a - pair / (2.0 * n * (n - 1))
+def fair_crps(members, obs, weights=None):
+    """Fair ensemble CRPS per grid point (Ferro 2014): mean|x-y| - sum|xi-xj| / (2 N (N-1)); with ``weights`` the
+    member-weighted form (woof.ensemble.weighted_scores), which equal masses reduce to this one."""
+    from woof.ensemble.weighted_scores import crps
+    return crps(members, obs, weights, fair=True)
 
 
-def score_ensemble(stack, analysis, control=None):
-    """stack: {var: (N,NY,NX) or tuple for winds}; analysis same keys (NY,NX)."""
+def member_weights(spec, names):
+    """``name=mass,...`` as one mass per name in ``names`` order; None without a spec (equal members)."""
+    if not spec:
+        return None
+    given = {}
+    for part in spec.split(","):
+        name, sep, mass = part.partition("=")
+        if not sep or name in given:
+            raise SystemExit(f"--weights takes distinct name=mass entries, got {part!r}")
+        given[name] = float(mass)
+    missing = [m for m in names if m not in given]
+    if missing:
+        raise SystemExit(f"--weights names no mass for {', '.join(missing)}")
+    return [given[m] for m in names]
+
+
+def score_ensemble(stack, analysis, control=None, weights=None):
+    """stack: {var: (N,NY,NX) or tuple for winds}; analysis same keys (NY,NX).
+
+    ``weights``: one mass per member. With them, the mean, spread, CRPS, member RMSE and the (1 + 1/N_eff)
+    consistency ratio are member-weighted and each scalar field also reports its PIT histogram; with none (or
+    equal masses) the words are the unweighted ones."""
+    from woof.ensemble import weighted_scores as ws
     res = {}
     for var in SCORED:
         if var not in analysis or var not in stack:
@@ -159,31 +176,39 @@ def score_ensemble(stack, analysis, control=None):
         if var.startswith("w"):
             (u, v), (ua, va) = stack[var], analysis[var]
             n = u.shape[0]
-            mu, mv = u.mean(0), v.mean(0)
+            mu, mv = ws.weighted_mean(u, weights), ws.weighted_mean(v, weights)
             err2 = (mu - ua) ** 2 + (mv - va) ** 2
-            var_ = u.var(0, ddof=1) + v.var(0, ddof=1)
+            var_ = ws.variance(u, weights) + ws.variance(v, weights)
             member_err2 = ((u - ua[None]) ** 2 + (v - va[None]) ** 2)
             crps = None
             ctrl = None if control is None else (control[var][0] - ua) ** 2 + (control[var][1] - va) ** 2
+            members_here = None
         else:
             x, y = stack[var], analysis[var]
             n = x.shape[0]
-            err2 = (x.mean(0) - y) ** 2
-            var_ = x.var(0, ddof=1)
+            err2 = (ws.weighted_mean(x, weights) - y) ** 2
+            var_ = ws.variance(x, weights)
             member_err2 = (x - y[None]) ** 2
-            crps = fair_crps(x, y)
+            crps = fair_crps(x, y, weights)
             ctrl = None if control is None else (control[var] - y) ** 2
+            members_here = (x, y)
+        factor = ws.consistency_factor(weights, n)
+        unequal = ws.normalized(weights, n) is not None
         row = {}
         for region, rows in REGIONS.items():
             rmse = np.sqrt(area_mean(err2, rows))
             spread = np.sqrt(area_mean(var_, rows))
+            member_rmse = [np.sqrt(area_mean(e, rows)) for e in member_err2]
             r = {"rmse_mean": rmse, "spread": spread, "ratio": spread / rmse if rmse else None,
-                 "consistency_ratio": np.sqrt((n + 1) / n) * spread / rmse if rmse else None,
-                 "member_rmse": float(np.mean([np.sqrt(area_mean(e, rows)) for e in member_err2]))}
+                 "consistency_ratio": (np.sqrt((n + 1) / n) if not unequal else factor) * spread / rmse if rmse else None,
+                 "member_rmse": float(np.mean(member_rmse) if not unequal
+                                      else np.average(member_rmse, weights=weights))}
             if crps is not None:
                 r["crps"] = area_mean(crps, rows)
             if ctrl is not None:
                 r["control_rmse"] = np.sqrt(area_mean(ctrl, rows))
+            if unequal and members_here is not None:
+                r["pit"] = ws.pit_histogram(members_here[0][:, rows, :], members_here[1][rows, :], weights)
             row[region] = r
         res[var] = row
     return res
@@ -314,6 +339,9 @@ def main():
     ap.add_argument("--cache", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--min-members", type=int, default=2)
+    ap.add_argument("--weights", default=None, metavar="NAME=MASS,...",
+                    help="one probability mass per member: the scores are member-weighted (weighted CRPS and PIT, "
+                         "reliability-weighted spread, the 1 + 1/N_eff spread-skill factor); default equal members")
     a = ap.parse_args()
     start = dt.datetime.strptime(a.start, "%Y-%m-%dT%H")
     members = a.members.split(",")
@@ -340,8 +368,12 @@ def main():
         for m, L, d in ex.map(gefs, [(m, L) for m in members for L in leads]):
             gefs_fields[(m, L)] = d
     log("fetched analyses and GEFS")
+    from woof.ensemble import weighted_scores as ws
+    mass = member_weights(a.weights, members)
     table = {"start": a.start, "members_requested": members, "leads": {}, "obs_error": OBS_ERROR,
-             "method": __doc__.split("\n\n")[1].strip()}
+             "method": __doc__.split("\n\n")[1].strip(),
+             **({} if mass is None else {"weighting": ws.receipt(mass, len(members)),
+                                          "member_masses": dict(zip(members, mass))})}
     for L in leads:
         stamp = valid[L].strftime("%Y-%m-%d_%H.%M.%S")
         hx, found = load_hex(a.extracts, members, stamp)
@@ -363,8 +395,8 @@ def main():
         if hex_ok and a.control in found:
             hctrl = with_wind({k: hx[k][found.index(a.control)] for k in keys})
         if hex_ok:
-            row["hex"] = score_ensemble(with_wind(dict(hx)), an, hctrl)
-        row["gefs"] = score_ensemble(with_wind(dict(gx)), an, gctrl)
+            row["hex"] = score_ensemble(with_wind(dict(hx)), an, hctrl, member_weights(a.weights, found))
+        row["gefs"] = score_ensemble(with_wind(dict(gx)), an, gctrl, member_weights(a.weights, gefs_members))
         if valid[L] in sondes:
             if hex_ok:
                 row["sondes_hex"] = score_sondes(hx, sondes[valid[L]])

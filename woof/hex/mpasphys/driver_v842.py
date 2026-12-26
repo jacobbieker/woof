@@ -30,8 +30,13 @@ from ..mpasdiag import afwa_diag_v842 as _afwa
 from ..mpasdiag import lightning_diag_v842 as _lightning
 from ..mpasdiag import hailcast_diag_v842 as _hailcast
 from ..mpasdiag import reduction_diag_v842 as _reduce
+from . import solar_forcing_v842 as _forcing
+from . import swint_v842 as _swint
 from . import wrfsolar_eps_v842 as _eps
+from . import spp_v842 as _spp
+from . import madwrf_v842 as _madwrf
 from . import clm_lake_v842 as _clm_lake
+from . import topo_shortwave_v842 as _topo
 
 SCHEMA = "mpas-port.physics-driver-v842/v1"
 _RELEASED_TENDENCIES = object()
@@ -54,6 +59,7 @@ PHYSICS_MODES = ("exact", "correct")
 #: Where the findings that act outside the MPAS suite route are closed (rows with "hex_route" below).
 _ENGINE_OWNER = "woof engine with woof.correct_mode (engine 2.9.0 and later)"
 _LBC_OWNER = "woof engine rw_mpas_lbc with --physics-mode (engine 2.9.0 and later)"
+_INIT_OWNER = "woof engine rw_mpas_init_v831 case 7 with physics_mode (the RRFS producer's init)"
 _IAU_OWNER = "hex IAU door (woof.hex.iau_v842 correct kernels wired into the forecast)"
 #: The slot implementations named more than once in the table below.
 _PBL_MYNN = "hex MYNN-EDMF boundary-layer port (bl_mynn)"
@@ -97,6 +103,30 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
             "breakage": "MYNN's saturation mixing ratio has a pole where the vapour pressure reaches the air "
                         "pressure; under the 80-level, 50 km lid (s2s80-v1) the top levels reach it, MYNN goes NaN "
                         "in one column and the dycore refuses the step (x1.40962 120 km, 2026-11-05T00 at step 51)"},
+    # OB5 (W09): ddmf_jpl's qcn reaches condensation_edmf unset (bl_mynn_subroutines.F90:7585-7589); correct
+    # mode starts it at 0 (bl_mynn_v842.MYNN_TEXT_CORRECTIONS).  Only config_mynn_edmf = 1 with config_mynn_edmf_dd = 1 reaches it.
+    "OB5": {"slots": {"pbl": ("bl_mynn",)},
+            "owners": {"pbl": _PBL_MYNN},
+            "breakage": "the downdraft's first condensation call reads an unset cloud water as its first guess"},
+    # OB6 (W09 policy, a read of a word nothing wrote): Noah-MP v5.0's dynamic VIC (config_noahmp_iopt_runsrf = 8,
+    # RunoffSurfaceDynamicVicMod.F90:157 and :234) passes DepthYTmp to RunoffSatExcessDynamicVic before setting it,
+    # and that call's result picks the iteration.  Exact mode keeps the compiler's leftover word; correct mode starts
+    # it at the depth that fills the top layers to saturation, capped at the inflow (the optional Noah-MP v5.0
+    # port's column.TEXT_CORRECTIONS says why).
+    "OB6": {"slots": {"land_surface": ("sf_noahmp",)},
+            "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
+            "breakage": "under dynamic VIC (iopt_runsrf = 8) and heavy inflow, Noah-MP picks its runoff iteration "
+                        "from an unset depth (the compiler's leftover stack word: zero, the previous call's value or "
+                        "a NaN)"},
+    # RP11: in the same routine's iteration 3, RunoffInfilExcessDynamicVic (RunoffSurfaceExcessDynamicVicMod.F90:77-79)
+    # raises VIC's infiltration-curve base 1 - (inflow - saturation excess)/(max capacity) past its domain: a
+    # negative base, a NaN from powf, and the routine's final MIN then sends all inflow to runoff.  Correct mode
+    # floors the base at 0 (every point at capacity), the routine's own other branch at that point.
+    "RP11": {"slots": {"land_surface": ("sf_noahmp",)},
+             "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
+             "breakage": "under dynamic VIC (iopt_runsrf = 8) and heavy inflow, Noah-MP's infiltration excess turns "
+                         "NaN where the inflow left after saturation excess exceeds the largest point capacity, and "
+                         "the cell then runs off all its inflow"},
     # RP4: refused at resolution, see resolve_namelist (native correct mode refuses it too).
     "RP4": {"slots": {}, "owners": {},
             "breakage": "config_mynn_tkeadvect resets TKE to the never-advected qke_adv every call"},
@@ -109,6 +139,14 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     "RP6": {"slots": {"land_surface": ("sf_noahmp",)},
             "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
             "breakage": "config_pbl_interval integrates the surface and PBL schemes interval/dt times too long"},
+    # RP10 (ice_regime.py): the MPAS and WRF MM5 surface layers put back the regime from before their ice call.
+    # It changes what nudging reads, not a slot, so it is no slot's to declare.
+    "RP10": {"slots": {}, "owners": {},
+             "hex_route": {"route": "nudging", "slot": "surface_layer", "lives": "hexcore.mpasphys.ice_regime",
+                           "owner": "hex nudging (woof.hex.mpasphys.ice_regime)",
+                           "what": "nudging reads the regime of the surface layer's ice call over thick sea ice"},
+             "breakage": "where ice covers at least half a cell, nudging reads the regime from before the ice call: 0 "
+                         "from a cold start, or the last open-water regime of a cell that froze"},
     # Findings that act OUTSIDE the MPAS suite route: the ArWen column route's engine corrections and the
     # IAU and boundary doors' findings.  One finding table for every route.  "slots" and "owners" stay empty
     # because no MPAS physics slot implements them, so the suite
@@ -144,6 +182,29 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                           "owner": _LBC_OWNER,
                           "what": "every boundary file must carry its own valid time"},
             "breakage": "a first-guess file of another valid time is accepted for a boundary time"},
+    "IN6": {"slots": {}, "owners": {},
+            "hex_route": {"route": "lbc", "slot": "lateral_boundary", "lives": "engine (rw_mpas_lbc --physics-mode)",
+                          "owner": _LBC_OWNER,
+                          "what": "first-guess relative humidity below zero read as zero before the vertical pass"},
+            "breakage": "the sixteen-point horizontal stencil returns relative humidity below zero beside air at "
+                        "0 %, and the boundary files carry negative water vapour, with the density and theta_m "
+                        "built from it"},
+    "IN7": {"slots": {}, "owners": {},
+            "hex_route": {"route": "init", "slot": "land_surface_init",
+                          "lives": "engine (rw_mpas_init_v831 case7 physics_mode)", "owner": _INIT_OWNER,
+                          "what": "the RUC soil-moisture rescale from a four-layer first guess sums the RUC column"},
+            "breakage": "the fork's RUC bucket (initialize_real.F:744-747) is the Noah bucket plus the eighth "
+                        "layer's water alone, so every RUC layer starts drier than its source (about 0.72 of it "
+                        "from IFS on the 9 Feb 2026 Northern Cape case: 0.133 became 0.084-0.098)"},
+    "IN8": {"slots": {}, "owners": {},
+            "hex_route": {"route": "init", "slot": "vertical_interpolation",
+                          "lives": "engine (rw_mpas_init_v831 case7 and case9 physics_mode)", "owner": _INIT_OWNER,
+                          "what": "temperature, moisture and wind interpolated on the first guess's surface level "
+                                  "and the levels above the source's ground, as real.exe does"},
+            "breakage": "the surface level is dropped and the isobaric levels the parent extrapolated under its "
+                        "terrain are kept, so over high ground in daytime the lowest model levels start several "
+                        "kelvin colder than the parent's own 2 m temperature (9 Feb 2026 Northern Cape, Upington: "
+                        "27.0 C at 9 m against IFS 33.5 C and 36.3 C observed)"},
     # WB3 (cluster mpas-water-budget): precip_to_MPAS divides rho_p by (1+qv), but microphysics_from_MPAS
     # already made rho_p the DRY density (zz*rho_zz), so precipitable water is 0.6 % low on average.  Every
     # microphysics implementation computes the diagnostic, so every one must declare it.
@@ -159,6 +220,9 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                                   "(wsm6_conservative_surface)"},
             "breakage": "WSM6 books the below-ground part of the falling cell at the flat mean while the remap "
                         "moves it with a sloped profile, so column plus surface water is not conserved"},
+    "WB1": {"slots": {"microphysics": ("mp_thompson", "mp_thompson_aerosols")},
+            "owners": {"microphysics": "hex Thompson cloud sedimentation"},
+            "breakage": "cloud droplets fall through the lowest face without a separate surface record"},
     "WB3": {"slots": {"microphysics": None},
             "owners": {"microphysics": {"mp_wsm6": _MP_WSM6,
                                         "mp_thompson": "hex Thompson microphysics port (mp_thompson)",
@@ -166,6 +230,24 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                                                                 "(mp_thompson_aerosols)",
                                         "mp_kessler": "hex Kessler microphysics port (mp_kessler)"}},
             "breakage": "precipitable water divides the dry density by (1+qv) a second time (0.6 % low, up to 1.3 %)"},
+    # OB1 (W09, hex-only): module_mp_thompson.F:1994, 2183 read t_Efrw/t_Efsw(idx, int(mvd_c*1e6)) with no upper clamp,
+    # past the 100-wide table once the droplet mean volume diameter reaches 101 um (prognostic nc, mp_thompson_aerosols).
+    # Correct mode clamps it at the table edge; exact mode keeps the read and refuses when one is counted.
+    "OB1": {"slots": {"microphysics": ("mp_thompson", "mp_thompson_aerosols")},
+            "owners": {"microphysics": {"mp_thompson": "hex Thompson microphysics port (mp_thompson)",
+                                        "mp_thompson_aerosols": "hex aerosol-aware Thompson microphysics port "
+                                                                "(mp_thompson_aerosols)"}},
+            "breakage": "the collection efficiency of cloud water by rain and snow reads past its 100x100 table when "
+                        "the droplet mean volume diameter reaches 101 um, so prr_rcw, pnc_rcw, prs_scw and pnc_scw "
+                        "take whatever follows the table in memory"},
+    # OB2 (W09, hex-only): KF TPMIX2/TPMIX2DD (module_cu_kfeta.F:2404-2431, 2691-2713) index the flat TTAB/QSTAB/THE0K
+    # lookup with IPTB/ITHTB unbounded; WRF prints a diagnostic and reads on.  Correct mode clamps IPTB to 1..219 and
+    # ITHTB to 1..249; exact mode keeps the read and refuses once one leaves the 110423-word buffer.
+    "OB2": {"slots": {"convection": ("cu_kain_fritsch",)},
+            "owners": {"convection": "hex Kain-Fritsch convection port (cu_kain_fritsch)"},
+            "breakage": "KF's saturation lookup reads the wrong table, or memory past the table buffer, where the "
+                        "lifting-condensation pressure or the equivalent potential temperature leaves the table range "
+                        "(about 12 % of one 11776-column test deck)"},
 })
 #: The reason every slot gap carries, and what the run does instead.
 GAP_REASON = "slot does not implement it"
@@ -383,6 +465,13 @@ class DriverConfig:
     #: WRF's --physics spacewx_ionosphere_opt / spacewx_aurora_opt keys (mpasdiag.spacewx_diag_v842): the space-weather
     #: history rows (a spacewx_diag_v842.SpacewxConfig), or None.  Not Registry options.
     spacewx_diagnostics: Any = None
+    #: --physics solar_sites / solar_history (mpasdiag.solar_sites_v842): the per-site PV window and the solar
+    #: history fields (a solar_sites_v842.SolarConfig), or None.  Not Registry options.
+    solar_output: Any = None
+    #: WRF-route solar_tsi_opt keys (--physics; a solar_forcing_v842.TsiConfig), or None.  Not Registry options.
+    solar_tsi: Any = None
+    #: WRF-route aer_opt 1 and 2 keys (--physics; an aerosol_rad_v842.AerosolConfig), or None.
+    aerosol_radiation: Any = None
     #: WOOF's &diagnostics config_output_diagnostics / config_auxhist3_interval / config_mean_diag / config_mean_freq /
     #: config_mean_interval / config_diurnal_diag / config_surface_energy_diag (mpasdiag.reduction_diag_v842): WRF's
     #: CLWRF, RASM and surface-energy reductions (a reduction_diag_v842.ReductionConfig), or None.  Not Registry options.
@@ -390,10 +479,22 @@ class DriverConfig:
     #: WOOF's &wrfsolar_eps group (wrfsolar_eps_v842): WRF-Solar EPS's multi_perturb hooks at the
     #: FARMS, Deng, Thompson and cloudiness seats, or None.  Not a Registry option.
     wrfsolar_eps: Any = None
+    #: WOOF's &spp group (spp_v842): WRF's spp_pbl pattern for the MYNN PBL and surface layer, or None.
+    #: Not a Registry option.
+    spp: Any = None
+    #: WRF's --physics ra_sw_eclipse / ghg_input keys (wrf_radiation_v842): the eclipse dimming and CAMtr gases of the
+    #: RRTMG slots (a wrf_radiation_v842.WrfRadiationInputs), or None.  Not Registry options.
+    wrf_radiation: Any = None
+    #: WOOF's &madwrf group (madwrf_v842): WRF-Solar MAD-WRF's hydrometeor tracers and their nudge
+    #: (madwrf_opt = 2), or None.  Not a Registry option.
+    madwrf: Any = None
     # Engine extension; never insert these keys into the native Registry.
     tc_surface: Mapping[str, str] = field(default_factory=dict)
     #: --ocean-mode pwp on this route (woof.hex.mpasphys.ocean_pwp_v842): the PWP column table the OML slot runs.
     ocean_pwp: Mapping[str, Any] = field(default_factory=dict)
+    ocean_coupled: Mapping[str, Any] = field(default_factory=dict)
+    #: --ocean-mode mpas-ocean (woof.hex.coupled.hex_atmosphere): MPAS-Ocean through E3SM's coupler in the OML slot.
+    ocean_mpas: Mapping[str, Any] = field(default_factory=dict)
     #: The selected MYNN suite version (``config_mynn_version``, the route table's ``mynn_versions``); "pinned"
     #: is the row's own CUDA entries.  Never written into the native Registry.
     mynn_version: str = "pinned"
@@ -412,6 +513,9 @@ class DriverConfig:
     #: path, accept_licence); None, nothing named, is lakeini from the skin temperature.  Engine extension;
     #: never written into the native Registry.
     lake_state: Mapping[str, Any] | None = None
+    #: WRF's slope_rad / topo_shading / shadlen (topo_shortwave_v842.configure), or None (off, the default).
+    #: Engine extension; never written into the native Registry.
+    topo_shortwave: Mapping[str, Any] | None = None
 
     def cpu_warning(self) -> str | None:
         """The loud start-up lines naming each active slot that runs on the CPU, or None when none does."""
@@ -503,13 +607,21 @@ class DriverConfig:
         defaults = {name: Backend(row["default_backend"])
                     for name, row in load_table()["mpasphys_v842"].get("services", {}).items()}
         if any(b != defaults.get(s, Backend.NATIVE_CPU) for s, b in self.service_backends.items()):
-            result["service_backends"] = {s: str(b) for s, b in self.service_backends.items()}
+            # LATE_SERVICES joined the table after receipts listed it whole: named only when on, so an older
+            # checkpoint of a run with another service moved still resumes.
+            result["service_backends"] = {s: str(b) for s, b in self.service_backends.items()
+                                          if not (s in _swint.LATE_SERVICES and b == defaults.get(s))}
         if self.cpu_slots:
             result["cpu_slots"] = [item.as_dict() for item in self.cpu_slots]
         if self.tc_surface:
             result["tc_surface"] = dict(self.tc_surface)
         if self.ocean_pwp:
             result["ocean_pwp"] = dict(self.ocean_pwp)
+        if self.ocean_coupled:
+            result["ocean_coupled"] = {k: self.ocean_coupled[k] for k in ("grid", "init", "coupling_seconds", "sst_match", "subcells", "sea_ice") if k in self.ocean_coupled}
+        if self.ocean_mpas:
+            # the run's inputs only (the native identity pins every path it names; the books file is an output)
+            result["ocean_mpas"] = {k: v for k, v in self.ocean_mpas.items() if k != "books"}
         if self.mmm:
             from .mmm_version import PINNED_OPTIONS
             # A pinned choice leaves the receipt word for word what it was before the option existed.
@@ -521,6 +633,9 @@ class DriverConfig:
         if self.lake_state:
             # Only runs that name a source carry it: every other receipt is word for word what it was.
             result["lake_state"] = dict(self.lake_state)
+        if self.topo_shortwave:
+            # Only runs with slope_rad on carry it: every other receipt is word for word what it was.
+            result["topo_shortwave"] = _topo.receipt(self)
         if self.closure:
             # Only runs with a closure on carry it: an off receipt is word for word what it was before the options.
             result["closure"] = dict(self.closure)
@@ -563,6 +678,12 @@ class DriverConfig:
             result["hailcast_diagnostics"] = self.hailcast_diagnostics.receipt()
         if self.spacewx_diagnostics is not None:
             result["spacewx_diagnostics"] = self.spacewx_diagnostics.receipt()
+        if self.solar_output is not None:
+            result["solar_output"] = self.solar_output.receipt()
+        if self.solar_tsi is not None:
+            result["solar_tsi"] = self.solar_tsi.receipt()
+        if self.aerosol_radiation is not None:
+            result["aerosol_radiation"] = self.aerosol_radiation.receipt()
         if self.acc_diagnostics is not None:
             o = self.acc_diagnostics
             result["acc_diagnostics"] = dict(prec_acc_dt=o.prec_acc_dt, acc_phy_tend=o.acc_phy_tend,
@@ -576,6 +697,13 @@ class DriverConfig:
             o = self.wrfsolar_eps
             result["wrfsolar_eps"] = dict(switches=list(o.switches), degree=o.degree,
                                           **{k: v for k, v in sorted(o.values.items())})
+        if self.spp is not None:
+            result["spp"] = dict(schemes=list(self.spp.schemes))
+        if getattr(self, "wrf_radiation", None) is not None:
+            # Only runs that name a key carry it: every other receipt is word for word what it was.
+            result["wrf_radiation"] = self.wrf_radiation.receipt()
+        if self.madwrf is not None:
+            result["madwrf"] = self.madwrf.receipt()
         return result
 
 
@@ -615,15 +743,28 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("RP9")
         if int(options.get("config_mynn_mixlength", 2)) == 1:
             active.add("RP8")
+        if int(options.get("config_mynn_edmf", 1)) == 1 and int(options.get("config_mynn_edmf_dd", 0)) == 1:
+            active.add("OB5")  # ddmf_jpl runs only inside bl_mynn_edmf (bl_mynn.F90:878-934)
     if on("seaice") and on("land_surface") and options.get("config_frac_seaice", False):
         active.add("RP3")
     if on("pbl") and selectors["pbl"] == "bl_mynn" and options.get("config_mynn_tkeadvect", False):
         active.add("RP4")
+    if on("land_surface") and selectors["land_surface"] == "sf_noahmp":
+        # Dynamic VIC runs only under config_noahmp_iopt_runsrf = 8 (SoilWaterMainMod.F90:150,169), a
+        # &physics_lsm_noahmp option this resolver does not read (Noah-MP's init does), so both findings follow
+        # the scheme: their text sits in RunoffSurfaceDynamicVic and leaves every other option's words unchanged.
+        active.add("OB6")
+        active.add("RP11")
     if interval_seconds(options.get("config_pbl_interval", "none")) is not None and (
             on("pbl") or on("surface_layer") or on("land_surface")):
         active.add("RP6")
     if on("microphysics"):
         active.add("WB3")
+        if selectors["microphysics"] in ("mp_thompson", "mp_thompson_aerosols"):
+            active.add("WB1")
+            active.add("OB1")
+    if on("convection") and selectors["convection"] == "cu_kain_fritsch":
+        active.add("OB2")
     if on("microphysics") and selectors["microphysics"] == "mp_wsm6":
         active.add("WB5")
     return frozenset(active - skip)
@@ -796,7 +937,12 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         if row["type"] == "real":
             options[key] = float(options[key])
     groups = parse_fortran_namelist(text)
-    _eps.refuse_madwrf(groups)          # MAD-WRF, by name, before the generic Registry refusal
+    madwrf = _madwrf.resolve(groups)    # MAD-WRF keys outside &madwrf, by name, before the generic Registry refusal
+    _spp.refuse_wrf_keys(groups)        # WRF's spp_* switches, by name, with this route's spelling
+    from .wrf_radiation_v842 import namelist_refusal as _wrf_radiation_refusal
+    refusal = _wrf_radiation_refusal([key for options in groups.values() for key in options])
+    if refusal is not None:             # WRF's ra_sw_eclipse / ghg_input: --physics only (wrf_radiation_v842)
+        raise ValueError(refusal)
     supplied = groups.get("physics", {})
     for name, value in supplied.items():
         key = name.casefold()
@@ -896,10 +1042,13 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
     hailcast = _hailcast.resolve(groups)
     reductions = _reduce.resolve(groups)
     multi_perturb = _eps.resolve(groups)
+    spp = _spp.resolve(groups)
 
     def record(config: DriverConfig) -> DriverConfig:
         _check_convective_cloud(config)
         _clm_lake.check(config)
+        _swint.check(config)
+        _forcing.check(config)
         if radtran is not None:
             config = _replace(config, radtran=radtran)
         if spectral != "none":
@@ -929,6 +1078,12 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         if multi_perturb is not None:
             config = _replace(config, wrfsolar_eps=multi_perturb)
             _eps.check(config)
+        if spp is not None:
+            config = _replace(config, spp=spp)
+            _spp.check(config)
+        if madwrf is not None:
+            config = _replace(config, madwrf=madwrf)
+            _madwrf.check(config)
         if library:
             return config
         return _replace(config, cpu_slots=cpu_slot_record(config, "mpasphys_v842", cpu_reasons, explicit))
@@ -992,6 +1147,10 @@ class Alarm:
             self.next_ring += ((target - self.next_ring) // self.period + 1) * self.period
 
 
+#: The slot option that tells a convection scheme its call is chosen on model time (PhysicsManager.model_time_convection).
+MODEL_TIME_CONVECTION = "woof_convection_model_time"
+
+
 @dataclass(frozen=True)
 class StepFlags:
     radiation_lw: bool = False
@@ -1019,6 +1178,11 @@ class PhysicsManager:
         self.alarms: dict[str, Alarm] = {}
         self.scheme_dt: dict[str, Fraction] = {}
         self.last_time: Fraction | None = None
+        #: True when the step varies (the adaptive step, adaptive_v842): the convection alarm, which rings on model
+        #: time, alone decides which steps run convection, and ``n_cu`` is derived from the live step each step.  A
+        #: scheme that also tests ``n_cu`` against the step number (Kain-Fritsch) is told so through the slot's
+        #: ``woof_convection_model_time`` option.  False on the fixed step, whose step count and alarm agree.
+        self.model_time_convection = False
         o = config.execution_options
         streams = dict(streams or {})
         for slot, key in (("radiation_lw", "config_radtlw_interval"),
@@ -1407,10 +1571,18 @@ class NativeDriverHooks:
                 operations.add("update_convection_step2")
             if farms_enabled(config):
                 operations.add("farms_sw")
+            if _swint.enabled(config, "swint_sw"):
+                operations.add("swint_sw")
+            if _swint.enabled(config, "farms_couple"):
+                operations.update(("farms_couple", "farms_uncouple"))
+            if _forcing.albedo_enabled(config):
+                operations.update(("solar_albedo", "solar_albedo_land", "solar_albedo_land_end"))
             if shcu_deng_enabled(config):
                 operations.update(("shcu_deng", "shcu_deng_tend"))
             if clm_lake_enabled(config):
                 operations.update(("clm_lake_init", "clm_lake"))
+            if _topo.enabled(config):
+                operations.update(_topo.OPERATIONS)
         if config.active("ngw") and not config.native_embedded("ngw"):
             operations.add("snapshot_gwdo_tendencies")
         return tuple(sorted(op for op in operations if op not in self.external
@@ -1513,6 +1685,8 @@ class PhysicsDriver:
         if slot in ("radiation_sw", "radiation_lw") and c.spectral_output != "none":
             # The slot's own copy only: the WOOF option is not a Registry config (configure()).
             options[_spectral.OPTION] = c.spectral_output
+        if slot == "convection" and getattr(self.manager, "model_time_convection", False):
+            options[MODEL_TIME_CONVECTION] = True
         service = next((name for name, row in load_table()["mpasphys_v842"].get("services", {}).items()
                         if slot is None and operation in row["operations"]), None)
         glue_backend = c.service_backends.get(service, Backend.NATIVE_CPU)
@@ -1589,6 +1763,11 @@ class PhysicsDriver:
             if c.active("cloudiness"):
                 glue("allocate_cloudiness")
                 run("cloudiness")
+        # WOOF-only: HRRR's alb_sol (services.solar_albedo, woof.hex.mpasphys.solar_forcing_v842): the land albedo at
+        # the call's sun, before the shortwave reads it, and its background for Noah below.
+        sun_albedo = _forcing.albedo_enabled(c)
+        if flags.radiation_sw and sun_albedo:
+            glue("solar_albedo")
         if flags.radiation_sw:
             glue("allocate_radiation_sw")
             run("radiation_sw")
@@ -1602,11 +1781,19 @@ class PhysicsDriver:
         for slot in ("radiation_sw", "radiation_lw"):
             if c.active(slot):
                 glue("deallocate_" + slot)
+        # WOOF-only: WRF's slope_rad (topo_shortwave_v842): the shortwave call's sun, diffuse fraction and shadow,
+        # held for the surface, before an every-step shortwave service rewrites the surface flux.
+        topo = _topo.enabled(c)
+        if topo and flags.radiation_sw:
+            glue("topo_sw_radiation")
         # WOOF-only: WRF-Solar FARMS (services.farms_sw, woof.hex.mpasphys.farms_v842) on EVERY step,
         # radiation steps included, after the radiation slots, as WRF's radiation driver runs it after
         # ENDIF Radiation_step under swint_opt = 2.  Off (the default) calls nothing.
         if farms_enabled(c):
             glue("farms_sw")
+        # WOOF-only: WRF's swint_opt = 1 (services.swint_sw, woof.hex.mpasphys.swint_v842) at the same seat.
+        if _swint.enabled(c, "swint_sw"):
+            glue("swint_sw")
         # RP6: pbl_due is False only in correct mode, between the calls config_pbl_interval sets.
         due = self.manager.pbl_due
         # RP6 (correct mode with config_pbl_interval): every step's precipitation is added to the window the
@@ -1619,32 +1806,75 @@ class PhysicsDriver:
             run("surface_layer")
             glue("deallocate_sfclayer")
         if c.active("oml") and due:
+            # slope_rad: WRF's ocean driver (OML and PWP) runs inside the surface driver's slope bracket and reads
+            # the slope flux (module_surface_driver.F:4486-4506, between :1987 and :4575 in WRF 4.8.1); MPAS calls
+            # the OML before the land surface, so it takes a bracket of its own.
+            if topo:
+                glue("topo_sw_adjust")
             run("oml")
+            if topo:
+                glue("topo_sw_restore")
         if c.active("land_surface") and due:
             if window:
                 glue("open_surface_precipitation_window")
+            # WOOF-only: WRF's couple_farms (services.farms_couple): FARMS's shortwave for the land and sea ice.
+            coupled = _swint.enabled(c, "farms_couple")
+            if coupled:
+                glue("farms_couple")
+            if sun_albedo:
+                glue("solar_albedo_land")
+            # slope_rad scales the flux the surface schemes read, FARMS's when coupled (inside the coupling).
+            if topo:
+                glue("topo_sw_adjust")
             if c.selectors["land_surface"] == "sf_noah":
                 glue("allocate_lsm")
             run("land_surface")
             if c.selectors["land_surface"] == "sf_noah":
                 glue("deallocate_lsm")
+            if sun_albedo:
+                glue("solar_albedo_land_end")
             if c.active("seaice"):
                 glue("allocate_seaice")
                 run("seaice")
                 glue("deallocate_seaice")
+            if topo:
+                glue("topo_sw_restore")
+            if coupled:
+                glue("farms_uncouple")
             if window:
                 glue("close_surface_precipitation_window")
             glue("atmphys_sfc_diagnostics")
+            # WOOF-only, opt-in: WRF-Hydro's exchange (wrf_hydro_v842), WRF's wrf_drv_HYDRO after the surface
+            # driver on the steps the land surface runs (module_first_rk_step_part1.F :1093-1097).  Bound only
+            # by --wrf-hydro; without it nothing is called.
+            if "wrf_hydro" in getattr(self.hooks, "external", {}):
+                glue("wrf_hydro")
         if getattr(c, 'tc_surface', None) and c.active("surface_layer") and due:
             glue("tc_surface_spray")
         # WOOF-only: WRF's CLM lake (services.clm_lake, woof.hex.mpasphys.clm_lake_v842) after the land surface,
         # sea ice and surface diagnostics and before the PBL, on the lake cells, on the land surface's steps, as
         # WRF's surface driver runs Lake after its LSM blocks (module_surface_driver.F:4394-4426).
         if clm_lake_enabled(c) and c.active("land_surface") and due:
+            # couple_farms: WRF's Lake reads the same SWDOWN as its land surface; gsw at the albedo Noah left.
+            coupled = _swint.enabled(c, "farms_couple")
+            if coupled:
+                glue("farms_couple")
+            # slope_rad: WRF's Lake reads the slope flux too (it runs before the restore, module_surface_driver.F).
+            if topo:
+                glue("topo_sw_adjust")
             glue("clm_lake")
+            if topo:
+                glue("topo_sw_restore")
+            if coupled:
+                glue("farms_uncouple")
         if c.active("pbl") and c.active("surface_layer") and due:
             glue("allocate_pbl")
             run("pbl")
+            # WOOF's &madwrf config_tracer_pblmix = 1 (madwrf_v842): WRF's post-PBL tracer diff4d on the
+            # PBL's own EXCH_H (module_pbl_driver.F:2305-2313).  Absent otherwise.
+            mixer = getattr(pools, "madwrf", None)
+            if mixer is not None:
+                mixer.after_pbl(pools, dt=float(self.manager.scheme_dt["pbl"]))
             glue("deallocate_pbl")
         # GWDO adds to the PBL tendencies (mpas_atmphys_driver_gwdo.F:540-547), so it follows the PBL.
         if c.active("gwdo") and due:

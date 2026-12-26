@@ -60,7 +60,7 @@ def test_native_noise_replays_identically_after_subbatch_change(monkeypatch):
     # This verifies the native state adapter contract using the same RNG API
     # as the installed model, without importing a CUDA runtime into the test.
     perturbations = ModuleType("earth2studio.perturbation")
-    perturbations.Zero = lambda: lambda x, coords: (x, coords)
+    perturbations.Zero = lambda: lambda x: x
     monkeypatch.setitem(sys.modules, "earth2studio", ModuleType("earth2studio"))
     monkeypatch.setitem(sys.modules, "earth2studio.perturbation", perturbations)
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())
@@ -78,12 +78,18 @@ def test_native_noise_replays_identically_after_subbatch_change(monkeypatch):
                              "state_attribute": "states"}}
     model = Native()
     operation = runner.member_perturbation(model, policy, [333, 334, 335])
-    operation(None, {"ensemble": np.array([0, 1, 2])})
+    xr = pytest.importorskip("xarray")
+
+    def members(labels):
+        # Earth2Studio 1.x hands perturbations a labelled field.
+        return xr.DataArray(np.zeros(len(labels)), dims=["ensemble"], coords={"ensemble": labels})
+
+    operation(members(np.array([0, 1, 2])))
     model.initialize(3, 2)
     batch = list(model.states)
     separate = []
     for i in range(3):
-        operation(None, {"ensemble": np.array([i])})
+        operation(members(np.array([i])))
         model.initialize(1, 2)
         separate.extend(model.states)
     assert batch == separate
@@ -159,7 +165,7 @@ def test_completed_batch_reuses_one_job_and_rejects_changed_identity(tmp_path, m
         fetched.append(key)
         return {"package_root": str(tmp_path / "sealed-weights")}
     monkeypatch.setattr(hf_fetch, "fetch", fetch_weights)
-    monkeypatch.setattr(earth2_run, "earth2_python", lambda: "isolated-python")
+    monkeypatch.setattr(earth2_run, "earth2_python", lambda *_: "isolated-python")
     prefix = ["pool-helper", "--cards", "1", "e2c-test", "--", "timeout", "600"]
     monkeypatch.setenv("WOOF_EARTH2_STAGE_PREFIX", json.dumps({"model": prefix}))
 
@@ -242,11 +248,15 @@ def test_workflow_backend_routes_parallel_files_with_member_seed(tmp_path):
     backend.executor = Executor()
     backend.pending = []
     backend.workers = 3
-    coords = OrderedDict(ensemble=np.array([1, 2]),
-                         lead_time=np.array([np.timedelta64(6, "h")]),
-                         lat=np.arange(2), lon=np.arange(2))
-    arrays = [np.array([np.full((1, 2, 2), 334), np.full((1, 2, 2), 335)])]
-    backend.write(arrays, coords, ["t2m"])
+    backend.axis_names = {}
+    xr = pytest.importorskip("xarray")
+    field = xr.DataArray(
+        np.array([np.full((1, 1, 2, 2), 334), np.full((1, 1, 2, 2), 335)], dtype=np.float32),
+        dims=["ensemble", "lead_time", "variable", "lat", "lon"],
+        coords=OrderedDict(ensemble=np.array([1, 2]),
+                           lead_time=np.array([np.timedelta64(6, "h")]),
+                           variable=np.array(["t2m"]), lat=np.arange(2), lon=np.arange(2)))
+    backend.write(field)
     assert len(submitted) == 2
     for offset, (_, args) in enumerate(submitted):
         path, arrays, coordinates, variables, member, seed, attributes, geolocation = args
@@ -321,14 +331,15 @@ def test_preparation_profile_uses_noise_batch_donor_variant(tmp_path):
 def test_physical_unit_noise_is_scaled_to_each_channel():
     # Breakage it prevents: SphericalGaussian(0.001) in physical units put +-0.001 kg/kg on
     # SFNO's q50 (878x its normalisation std) and its one member forecast 10-18 m/s winds
-    # from a 2.7 m/s calm by +6 h (WOOF run_e6a68e7fcc4ed58f).
+    # from a 2.7 m/s calm by +6 h (a recorded run).
     torch = pytest.importorskip("torch")
 
     class UnitNoise:
         noise_amplitude = torch.tensor([0.001])
 
-        def __call__(self, x, coords):
-            return x + self.noise_amplitude * torch.ones_like(x), coords
+        def __call__(self, x):
+            values = torch.as_tensor(x.values)
+            return x.copy(data=(values + self.noise_amplitude * torch.ones_like(values)).numpy())
 
     operation = UnitNoise()
     scaled = runner.scaled_noise(operation, "channel_spatial_std")
@@ -336,7 +347,8 @@ def test_physical_unit_noise_is_scaled_to_each_channel():
     x[..., 0, :, :] = torch.linspace(0, 1e-6, 32).reshape(4, 8)   # a q50-sized channel
     x[..., 1, :, :] = torch.linspace(5e4, 6e4, 32).reshape(4, 8)  # a z500-sized channel
     x[..., 1, 0, 0] = float("nan")                                  # missing points stay local
-    y, _ = scaled(x.clone(), {})
+    xr = pytest.importorskip("xarray")
+    y = torch.as_tensor(scaled(xr.DataArray(x.clone().numpy())).values)
     added = (y - x)[..., :, 1, 1].reshape(2)
     expected = [0.001 * float(x[0, 0, 0, 0].std(unbiased=False)),
                 0.001 * float(x[0, 0, 0, 1].flatten()[1:].std(unbiased=False))]

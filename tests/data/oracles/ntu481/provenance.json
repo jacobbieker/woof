@@ -1,0 +1,51 @@
+{
+ "builder": "tools/ntu_wrf481_oracle/build.sh (WRF's own preprocessing; object disassembly checked equal to the WRF 4.8.1 tree build's) + run_native.sh",
+ "inputs": "tools/ntu_wrf481_oracle/make_batches.py --nz 40 (tools/ntu_wrf461_oracle/make_columns.py regimes; restart batches); ntu_batches.json lists each batch's columns, ccnty, dt and steps",
+ "compiler": "GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0 in wrf-oracle:u2404, module flags -O2 -fno-fast-math -ffp-contract=off -fno-tree-vectorize (WRF configure.wrf FCOPTIM)",
+ "runtime_libm": "the same executables run in Ubuntu 26.04 (glibc 2.43-2ubuntu2.4): gfortran's LOG_GAMMA is the C library's lgammaf, correctly rounded from glibc 2.43",
+ "diagnostics": "every wrf481 output is has_reqc = has_reqi = has_reqs = 1, diagflag = .true., do_radar_ref = 1; the prognostic words are identical with all three off (batch A, both C libraries)",
+ "wrf481": {
+  "wrf_commit": "e209f84a1a811424990a8f2f373a0b77c0d35f0d",
+  "module_sha256": "34d0833287403aa03e7da4d5d5714e9f9ed7ea2ec8c27642538d6f39c04bab82",
+  "executable_sha256": "43fe938ffdb4702e12c8d9169643d6ca26054d8c50fdea644f4b71ac6ff3a59c"
+ },
+ "wrf480": {
+  "wrf_commit": "06d4240ae989cc3e50af412bb472df3d9048783c",
+  "module_sha256": "e94adbcb0a42c74c51674d47fa6b7d73697b5ec89dcd31c1f877ab00e29af7de",
+  "executable_sha256": "bbf69c3d0b117d2d447dde0fd8234ad2d45d0e36e923efb7e09c939964a78a7f",
+  "role": "harness control: ntu_version wrf_480 against native v4.8.0 under the same driver and C library"
+ },
+ "uncompressed_sha256": {
+  "batch_A.bin.gz": "bd0652751d402e8eeb63bf58cf1138e00e8b7913d43eb4823d166fcd3e2e2d69",
+  "batch_A.wrf481.out.gz": "8c30e6c363dd0c257dd92ba61d85909c7688a146215f21b76ad4df52286b5740",
+  "batch_C.bin.gz": "2c62fb54edeb3ff41b0de38c3de79888c2cedf422cc235ead448367d82394be7",
+  "batch_C.wrf480.out.gz": "3b23e45f27debd38b4b9bf509a6b0d65fcc31bab5cf1ffa6c38ea03c666665f7",
+  "batch_C.wrf481.out.gz": "bf1cacf4e486cb0697c1301ca8d85528140157f6e6d5a0ced86905b14cb1af05",
+  "batch_D.bin.gz": "66c0c9a907914e3f98ab1f47891f4cf85c0728718afc2fa7e2df56b545e01f1e",
+  "batch_D.wrf480.out.gz": "584cc6c2cc4d2a9345fd191dca7ebe0216852ead2ffc54f439a52c67d8fae64c",
+  "batch_D.wrf481.out.gz": "2dd478ca20b8bbd8022420e1237aedb2fa3590027704d19645a22e66690f0515",
+  "batch_E.bin.gz": "ee3a9cbcab1cb95b9288772bf610e3709d6883be03781a09ec3a27011122d550",
+  "batch_E.wrf480.out.gz": "566358d39b8182a58680a3fb4e85cc095eb5cc45f597aaadf8b6ebc0ceda14b6",
+  "batch_E.wrf481.out.gz": "4359e38eb468a0c2e1dedf39b7d825c395707879903c77a66cfa1224cfebbe44",
+  "batch_L.bin.gz": "168508c19688ff8ee8a2f9a1a7a36cf63ce7d8e6a6f1f66747c000ea7d5ce626",
+  "batch_L.wrf481.out.gz": "9483a60b9adcd9fd373c368d37e78b6b61d8e2a6360ad1e7154040872d5910a8"
+ },
+ "other_arms_words_differing_from_woof_wrf_481": {
+  "glibc 2.39 stock (lgammaf misrounds ~28%)": {
+   "A": 38819,
+   "C": 2071,
+   "D": 4470,
+   "E": 3706,
+   "L": 54448
+  },
+  "glibc 2.39 + correctly rounded lgammaf/tgammaf interposed (cr_gamma.c)": {
+   "A": 1308,
+   "C": 30,
+   "D": 150,
+   "E": 46,
+   "L": 4338
+  },
+  "note": "the residual crgamma words are glibc 2.39's other binary32 functions (erff, log10f, atanf), which 2.43 replaced"
+ },
+ "excluded_batch_B": "dt 60 s: one column (42) drifts by one ulp from step 1 at wrf_480 against native v4.8.0 as well (pre-existing, not a v4.8.1 change); and native v4.8.1 DBZM reads SMLF/GMLF/HMLF at levels where LARGE_DT did not run (uninitialised automatic arrays: stale stack words): two words in columns 56 and 59, which vanish when the native arrays are zeroed as WOOF's are"
+}

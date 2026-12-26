@@ -69,6 +69,25 @@ def test_object_test_picks_the_biggest_object():
     assert record[0, 0] == 1.0 and abs(lat - 35.5) < 0.05 and abs(lon + 97.5) < 0.05
 
 
+def test_objects_of_one_size_keep_the_cells_order_and_empty_slots_hold_zeros():
+    la, lo, coc, ne, area = _grid()
+    table = nt.resolve({"sustain_looks": 1, "when": [{"all": [
+        {"field": "storm_object", "op": ">=", "value": 45, "object_km2": 500}]}]})
+    geo = nt.area_geometry(table["area"], lat_rad=np.radians(la), lon_rad=np.radians(lo),
+                           area_cell=np.full(la.size, 1.2e8), cells_on_cell=coc, n_edges_on_cell=ne)
+    ev = nt.DeviceEvaluator(table, geo, nt.load_field_table())
+    centres = [(32.5, -102.0), (32.5, -98.0), (35.5, -100.0), (35.5, -96.0), (37.5, -94.0)]
+    refl = np.zeros((1, la.size), np.float32)
+    for lat, lon in centres:
+        refl[0, (np.abs(la - lat) < 0.15) & (np.abs(lo - lon) < 0.15)] = 50.0
+    refl[0, (np.abs(la - 30.5) < 0.05) & (np.abs(lo + 95.0) < 0.05)] = 50.0       # under the minimum size
+    ev.launch({"refl10cm": refl}, step=1, model_seconds=60.0)
+    record, _ = ev.ready()
+    slots = record[0, nt.RECORD_HEAD:nt.RECORD_HEAD + 4 * nt.OBJECT_SLOTS].reshape(-1, 4)
+    assert (slots[5:] == 0).all() and np.ptp(slots[:5, 3]) == 0 and slots[0, 3] > 500
+    np.testing.assert_allclose([nt._latlon(row[:3]) for row in slots[:5]], centres, atol=0.05)
+
+
 def test_a_field_the_route_does_not_form_is_refused(tmp_path):
     la, lo, coc, ne, area = _grid()
     table = nt.resolve({"when": [{"all": [{"field": "mucape", "op": ">=", "value": 2000}]}]})

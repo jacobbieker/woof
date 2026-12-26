@@ -71,15 +71,41 @@ def version_line() -> str:
     return f"{DISTRIBUTION_NAME} {__version__}"
 
 
+def installed_build() -> dict[str, object] | None:
+    """The installed wheel's build identity: the SHA-256 of its dist-info ``RECORD`` (which lists every file's own
+    SHA-256, so two builds of one version with any file changed differ) and the number of files it lists; ``None``
+    for a source checkout with no installed distribution.
+
+    THE BREAKAGE THIS PREVENTS (a runner on woof hex 0.7.6, 9 Dec 2026): a pre-release build and the published
+    0.7.6 both said ``0.7.6`` while 85 engine files differed, and nothing in ``version`` or ``doctor`` told them
+    apart; the published wheel's RECORD now names it."""
+
+    import hashlib
+    from importlib import metadata
+    from . import DISTRIBUTION_NAME
+    try:
+        record = metadata.distribution(DISTRIBUTION_NAME).read_text("RECORD")
+    except metadata.PackageNotFoundError:
+        return None
+    if not record:
+        return None
+    return {"record_sha256": hashlib.sha256(record.encode("utf-8")).hexdigest(),
+            "record_files": sum(1 for line in record.splitlines() if line.strip())}
+
+
 def _version(arguments: argparse.Namespace) -> int:
     from . import DISTRIBUTION_NAME, __version__
     from .forecast_door import PROJECT_ROOT
+    from .turbo_controls import FAST_PATH_KNOBS
 
     print(
         json.dumps(
             {
                 "distribution": DISTRIBUTION_NAME,
                 "version": __version__,
+                "build": installed_build(),
+                # the environment switches this build understands beyond GPUWM_FWD_SPEED (a patched build lists more)
+                "fast_path_knobs": list(FAST_PATH_KNOBS),
                 "package": str(Path(__file__).resolve().parent),
                 "source_checkout": (
                     str(PROJECT_ROOT) if PROJECT_ROOT is not None else None
@@ -487,6 +513,8 @@ def _add_render_parser(commands: argparse._SubParsersAction) -> None:
 #: * the differentiable-engine doors last (``tangent``, ``adjoint-test``, ``sensitivity``,
 #:   ``param-grad``): they replay a recorded forecast with its tangent and adjoint, so they come after the
 #:   doors that make forecasts.
+#: * hillclimb after them: it drives the forecast and derivative doors above (experimental, off by default);
+#:   ``ask`` last, the one-command front door of ``hillclimb investigate``.
 _DOORS: tuple[tuple[tuple[str, ...], Callable[[argparse._SubParsersAction], None]], ...] = (
     (("tc-verify",), _door(".tc_verify", "register_cli")),
     (("country",), _door(".country_door", "add_country_parser")),
@@ -494,9 +522,11 @@ _DOORS: tuple[tuple[tuple[str, ...], Callable[[argparse._SubParsersAction], None
     (("examples",), _door(".examples_door", "add_examples_parser")),
     (("verify-dycore", "verify-mpas"), _add_verify_parsers),
     (("doctor",), _door(".doctor", "add_doctor_parser")),
+    (("bench",), _door(".bench_report", "add_bench_parser")),
     (("mesh-plan",), _door(".mesh_plan_door", "add_mesh_plan_parser")),
     (("density",), _add_density_parser),
     (("mesh-check",), _add_mesh_check_parser),
+    (("mesh-rotate",), _door(".mesh_rotate_door", "add_mesh_rotate_parser")),
     (("oracle-gate",), _add_oracle_gate_parser),
     (("static-highres",), _add_static_highres_parser),
     (("surface-statics",), _door(".surface_statics", "add_surface_statics_parser")),
@@ -510,11 +540,14 @@ _DOORS: tuple[tuple[tuple[str, ...], Callable[[argparse._SubParsersAction], None
     (("surface-series",), _door(".surface_series", "add_surface_series_parser")),
     (("lbc",), _door(".hrrr_intermediate", "add_lbc_parser")),
     (("remap",), _door(".remap_door", "add_remap_parser")),
+    (("lbc-wait",), _door(".lbc_stream", "add_lbc_wait_parser")),
     (("forecast",), _door(".forecast_door", "add_forecast_parser")),
     (("moving",), _door(".moving_door", "add_moving_parser")),
+    (("amr",), _door(".refine_run", "add_amr_parser")),
     (("score",), _door(".observation_scorecard", "add_score_parser")),
     (("moving-ensemble", "ensemble"), _door(".ensemble", "add_ensemble_parser")),
     (("ensemble-prepare",), _door(".ensemble_prepare", "add_ensemble_prepare_parser")),
+    (("recentre",), _door(".recentre", "add_recentre_parser")),
     (("pair",), _door(".pair_door", "add_pair_parser")),
     (("swath",), _door(".swath.door", "add_swath_parser")),
     (("cycle",), _door(".cycle.door", "add_cycle_parser")),
@@ -524,6 +557,9 @@ _DOORS: tuple[tuple[tuple[str, ...], Callable[[argparse._SubParsersAction], None
     (("fetch-assets",), _door(".assets", "add_fetch_assets_parser")),
     (("render",), _add_render_parser),
     (("products",), _door(".products_door", "add_products_parser")),
+    (("redraw", "tiles", "globe", "globe-check", "store"), _door(".store_record", "add_store_parsers")),
+    (("levels",), _door(".store_levels", "add_levels_parser")),
+    (("globe-store",), _door(".globe_store", "add_globe_store_parser")),
     (("export",), _door(".export_door", "add_export_parser")),
     (("add-nest",), _door(".add_nest_door", "add_add_nest_parser")),
     (("global",), _door(".global_door", "add_global_parser")),
@@ -538,6 +574,11 @@ _DOORS: tuple[tuple[tuple[str, ...], Callable[[argparse._SubParsersAction], None
     (("ocean",), _door(".mpas_ocean.cli", "add_ocean_parser")),
     (("ice",), _door(".mpas_ice.cli", "add_ice_parser")),
     (("tangent", "adjoint-test", "sensitivity", "param-grad"), _door(".ad_doors", "add_ad_parsers")),
+    (("var",), _door(".var.door", "add_var_parser")),
+    (("var-cycle",), _door(".var.cycle", "add_var_cycle_parser")),
+    (("var-osse",), _door(".var.osse", "add_var_osse_parser")),
+    (("hillclimb",), _door(".hillclimb.door", "add_hillclimb_parser")),
+    (("ask",), _door(".hillclimb.investigate", "add_ask_parser")),
 )
 
 
@@ -546,8 +587,15 @@ _DOORS: tuple[tuple[tuple[str, ...], Callable[[argparse._SubParsersAction], None
 #: woof.output_formats as their parsers are built, so ``woof hex --help`` in an install without the engine
 #: (the public CI packaging job installs the wheel with --no-deps) died with ModuleNotFoundError instead of
 #: listing the doors.
-ENGINE_MISSING = ("needs the woof engine, which is not installed: pip install --force-reinstall 'recast-woof' "
-                  "(the engine and woof hex ship together in recast-woof)")
+#: The specifier comes from woof.hex.engine_pin (standard library only), so the floor is stated once: the 3.0.9
+#: literal written here stayed behind when 0.7.4 moved the floor to 3.0.10.
+def _engine_missing_text() -> str:
+    # (Recast WOOF) the engine and woof hex ship together in recast-woof, so the remedy names it without a version
+    return ("needs the woof engine, which is not installed: pip install --force-reinstall 'recast-woof' "
+            "(the engine and woof hex ship together in recast-woof)")
+
+
+ENGINE_MISSING = _engine_missing_text()
 
 
 def _engine_missing(error: BaseException) -> bool:
@@ -680,6 +728,22 @@ def _select_numerics(arguments: argparse.Namespace) -> None:
     arguments.numerics_source = source
 
 
+#: The map credit variable the render door reads (woof.hex.start_credit.SOURCE_CREDIT_ENV).
+SOURCE_CREDIT_ENV = "WOOF_HEX_SOURCE_CREDIT"
+
+
+def _credit_start_source(arguments: argparse.Namespace) -> None:
+    """Every map of a run started from a row whose licence asks for a credit carries it, when the host names none.
+
+    THE BREAKAGE THIS PREVENTS (WN2 on hex, 18 Dec 2026): WeatherNext 2's weights are CC BY 4.0 and its start is
+    ECMWF open data, both of which ask for a credit on every map; the maps of a hex zoom globe started from it said
+    "source: Hex forecast" alone."""
+    name = getattr(arguments, "source", None)
+    if isinstance(name, str) and name.strip():
+        from .start_credit import credit_start
+        credit_start(name, getattr(arguments, "cycle", None))
+
+
 def _fold_stochastic_switches(arguments: argparse.Namespace) -> None:
     """``--sppt/--no-sppt`` and ``--skeb/--no-skeb`` override the same keys of ``--stochastic`` JSON."""
     switches = {name: getattr(arguments, name) for name in ("sppt", "skeb")
@@ -687,7 +751,11 @@ def _fold_stochastic_switches(arguments: argparse.Namespace) -> None:
     if not switches or not hasattr(arguments, "stochastic"):
         return
     import json
-    current = json.loads(arguments.stochastic) if arguments.stochastic else {}
+    try:
+        current = json.loads(arguments.stochastic) if arguments.stochastic else {}
+    except json.JSONDecodeError as error:
+        from .forecast_door import stochastic_json_refusal
+        raise ValueError(stochastic_json_refusal(arguments.stochastic, error)) from None
     if not isinstance(current, dict):
         raise ValueError("--stochastic must be a JSON object")
     current.update(switches)
@@ -722,6 +790,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         # usage line and exit 2.
         print(version_line())
         return 0
+    # GPUWM_FWD_SPEED=1 is the one switch for the fastest supported configuration: the engine's binary32 GFS v17
+    # column words it covers are set here, before any door reads them, so every process the run starts has them
+    # (woof.hex.turbo_controls.FWD_SPEED_ENGINE_WORDS; a word the user set is kept).
+    from .turbo_controls import apply_fwd_speed_engine_words
+    apply_fwd_speed_engine_words(argv=argv)
     try:
         from woof.backend import consume_backend_option
         argv = consume_backend_option(argv, local_backend_commands=("verify-dycore",))
@@ -777,6 +850,7 @@ def _main_once(argv: Sequence[str]) -> int:
                     require_binary(row)
         _fold_stochastic_switches(arguments)
         _select_numerics(arguments)
+        _credit_start_source(arguments)
         if arguments.command in {"init", "lbc"}:
             from .time_ledger import stage
 
@@ -785,7 +859,26 @@ def _main_once(argv: Sequence[str]) -> int:
         return int(arguments.handler(arguments))
     except (MpasPortError, OSError, ValueError) as error:
         print(f"woof hex: {error}", file=sys.stderr)
+        if isinstance(error, MpasPortError):
+            _write_refusal(error)
         return 2
+
+
+#: A composing door (global) names a file here for each stage it runs; a stage that refuses by name
+#: (MpasPortError) writes its words to it, so the composing door records the stage as refused, not failed.
+REFUSAL_FILE_ENV = "WOOF_HEX_REFUSAL_FILE"
+
+
+def _write_refusal(error: BaseException) -> None:
+    import os
+    target = os.environ.get(REFUSAL_FILE_ENV)
+    if not target:
+        return
+    try:
+        from pathlib import Path
+        Path(target).write_text(str(error) + "\n", encoding="utf-8")
+    except OSError as failure:
+        print(f"woof hex: could not write the refusal to {target}: {failure}", file=sys.stderr)
 
 
 #: Door commands that hold the device.  Composing doors (global, regional, country) run these in a child
@@ -793,7 +886,7 @@ def _main_once(argv: Sequence[str]) -> int:
 #: (rolling 2.9.4 run, hex global-60km 24 h, 2026-10-21): the in-process forecast kept 11.6 GB of the card
 #: through products, export and observation fetches for scoring, more than 10 min at 0 % GPU, so no other
 #: job could admit on the card.  The stages after it are host work (Rust renderer, NetCDF export, scorer).
-DEVICE_COMMANDS = frozenset({"forecast"})
+DEVICE_COMMANDS = frozenset({"forecast", "recentre"})
 
 
 def run_stage(argv: Sequence[str], env: dict[str, str] | None = None) -> int:

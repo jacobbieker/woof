@@ -194,6 +194,7 @@ def test_driver_uses_rank_width_without_changing_other_state_policies(
     if rank_width is not None:
         mynn.bind_mynn_rank_chunk(driver.state, cfg, rank_width)
     driver.fields = {}
+    driver.multi_perturb = None
     driver.bldt_seconds = cfg.dt
 
     class ReachedSolver(Exception):

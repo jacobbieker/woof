@@ -92,11 +92,92 @@ def cuda_cache(*, maxsize=None, stream=False, ready=False):
 
         call.cache_clear = clear
         call.cache_info = cached.cache_info
+        # Read by code that rebuilds a factory in another namespace and must cache it the same way (woof hex's
+        # same-host rank scope). Breakage it prevents: the scope recognised only functools' cache_parameters, so its
+        # rank copies of every cuda_cache factory ran uncached; RRTMGP's McICA jump tables were rebuilt for every
+        # radiation chunk (a warm radiation call at 120 km on two ranks of one card took 175-272 ms, 70-72 ms cached).
+        call.cuda_cache_parameters = {"maxsize": maxsize, "stream": stream, "ready": ready}
         return call
     return decorate
 
 
 _READY_LOCK = RLock()
+
+#: Arrays allocated while a stream was capturing a CUDA graph.  A captured
+#: kernel keeps the device address it saw; when the Python array is dropped
+#: at the end of the capturing call, CuPy's pool hands that address to the
+#: next allocation and every replay of the graph writes into it.  The
+#: breakage this prevents (Track 6 audit R3, P1-5/P1-6): replays of captured
+#: YSU, MYNN and diff6 calls overwrote 1,440/5,184, 1,952/1,952 and 925/925
+#: floats of later arrays.  Kept for the life of the process (graphs hold the
+#: addresses as long as they live); release_capture_owned() is for teardown
+#: once no graph that used them will replay.
+_CAPTURE_OWNED: list = []
+_CAPTURE_LOCK = RLock()
+
+
+def retain_if_capturing(array):
+    """Return ``array``; when the current stream is capturing a CUDA graph, keep it alive for the process."""
+    if not type(array).__module__.startswith("cupy"):
+        return array  # host arrays (CPU fallback) are never captured
+    import cupy as cp
+    stream = cp.cuda.get_current_stream()
+    if stream.ptr and stream.is_capturing():
+        with _CAPTURE_LOCK:
+            _CAPTURE_OWNED.append(array)
+    return array
+
+
+#: One retained array per (kind, device, capturing stream, shape, dtype): every call captured on
+#: that stream gets the same array.  A capture of many model steps (the DFI passes capture each
+#: pass whole, in their own pool) then holds one work space per shape instead of one per call;
+#: before this, a call's scratch went back to the pool at its end and the next captured call took
+#: the same block, so retention per call would have grown the capture by one work space a step.
+#: Reuse is in stream order, as for the eager per-stream work spaces.
+_CAPTURE_SCRATCH: dict = {}
+
+
+def stream_capturing() -> bool:
+    """True while the current CuPy stream is capturing a CUDA graph."""
+    try:
+        import cupy as cp
+    except ImportError:
+        return False
+    stream = cp.cuda.get_current_stream()
+    return bool(stream.ptr) and bool(stream.is_capturing())
+
+
+def capture_scratch(kind: str, shape, dtype):
+    """``(key, kept)`` inside a graph capture, ``(None, None)`` outside one.
+
+    ``kept`` is the array retained for (kind, device, capturing stream, shape, dtype), or None the
+    first time; the caller then allocates it where its allocation is recorded and hands it to
+    :func:`keep_capture_scratch`."""
+    import cupy as cp
+    import numpy as np
+    stream = cp.cuda.get_current_stream()
+    if not (stream.ptr and stream.is_capturing()):
+        return None, None
+    dims = (int(shape),) if isinstance(shape, (int, np.integer)) else tuple(int(n) for n in shape)
+    key = (kind, int(cp.cuda.runtime.getDevice()), int(stream.ptr), dims, np.dtype(dtype).str)
+    with _CAPTURE_LOCK:
+        return key, _CAPTURE_SCRATCH.get(key)
+
+
+def keep_capture_scratch(key, array):
+    """Retain ``array`` for the process under ``key`` (from :func:`capture_scratch`); returns the kept one."""
+    with _CAPTURE_LOCK:
+        return _CAPTURE_SCRATCH.setdefault(key, array)
+
+
+def release_capture_owned() -> int:
+    """Drop every array kept by :func:`retain_if_capturing` and :func:`keep_capture_scratch`;
+    returns how many."""
+    with _CAPTURE_LOCK:
+        count = len(_CAPTURE_OWNED) + len(_CAPTURE_SCRATCH)
+        _CAPTURE_OWNED.clear()
+        _CAPTURE_SCRATCH.clear()
+    return count
 
 
 def cached_ready(cp, cache, key, factory):
@@ -114,3 +195,51 @@ def cached_ready(cp, cache, key, factory):
     if int(current.ptr) != source and not event.done:
         current.wait_event(event)
     return value
+
+
+class AddressTables:
+    """Device tables keyed by the device addresses they carry.
+
+    Callers that hand fresh arrays per call never hit, so the eager entries
+    are a least-recently-used set of ``maxsize``.  An entry built or served
+    while the current stream is capturing a CUDA graph is kept for the life
+    of the cache instead: the graph bakes its address in and replays it
+    without coming back here, so evicting it would free memory a replay
+    still reads.
+    """
+
+    def __init__(self, maxsize):
+        self.maxsize = int(maxsize)
+        self._recent = OrderedDict()
+        self._captured = {}
+
+    def get(self, key, build):
+        """The value for ``key``, built by ``build()`` on a miss."""
+        held = self._captured.get(key)
+        if held is not None:
+            return held
+        held = self._recent.pop(key, None)
+        if held is None:
+            held = build()
+        if _capturing():
+            self._captured[key] = held
+        else:
+            self._recent[key] = held
+            while len(self._recent) > self.maxsize:
+                self._recent.popitem(last=False)
+        return held
+
+    def __len__(self):
+        return len(self._recent) + len(self._captured)
+
+    def clear(self):
+        self._recent.clear()
+        self._captured.clear()
+
+
+def _capturing():
+    try:
+        import cupy as cp
+        return bool(cp.cuda.get_current_stream().is_capturing())
+    except Exception:                                   # pragma: no cover
+        return False

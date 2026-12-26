@@ -134,3 +134,68 @@ def test_one_global_firebrand_owner_survives_actual_streamed_sweeps_and_disk(tmp
     record_property("different_words",0)
     record_property("native_particle_steps",stream._spotting_owner.spotting.step_count)
     record_property("max_column_window",str(stream._spotting_owner.columns.max_window_shape))
+
+
+#: What the history alarm writes (module_firebrand_spotting.F, "at history output time") and resets a step later.
+HISTORY_FIELDS = {"FS_FUEL_SPOTTING_RISK", "FS_SPOTTING_LKHD", "FS_FRAC_LANDED", "FS_LANDING_MASK", "FS_FIRE_AREA",
+                  "FS_COUNT_LANDED_HIST", "FS_GEN_INST", "FS_COUNT_RESET"}
+SPOTTING = """fs_array_maxsize = 4096
+fs_firebrand_gen_lim = 50
+fs_firebrand_gen_dt = 1
+fs_firebrand_gen_mom3d_dt = 1
+fs_firebrand_max_life_dt = 14
+fs_firebrand_gen_prop_diam = 3.0
+"""
+
+
+@requires_gpu
+def test_fire_ideal_fills_the_landing_fields_at_each_history_time(tmp_path, monkeypatch):
+    """The example fire, its embers landing past the fire line."""
+    from pathlib import Path
+    import netCDF4
+    from woof.core import dycore
+    from woof.fire_ideal import run_ideal
+
+    example = Path(__file__).resolve().parents[1] / "examples" / "sfire-ideal"
+    text = (example / "fire.toml").read_text(encoding="utf-8")
+    step = dycore.step
+
+    def frames(name, extra=SPOTTING, alarm=True, **kwargs):
+        config = tmp_path / f"{name}.toml"
+        config.write_text(text.replace("[fire]\n", "[fire]\n" + extra), encoding="utf-8")
+        with monkeypatch.context() as patch:
+            if not alarm:
+                patch.setattr(dycore, "step", lambda state, cfg, fire_history_due=False: step(state, cfg))
+            run_ideal(config, sounding=example / "input_sounding", input_directory=example,
+                      outdir=tmp_path / name, run_seconds=7.0, **kwargs)
+        result = {}
+        for path in sorted((tmp_path / name).glob("wrfout*")):
+            with netCDF4.Dataset(path) as data:
+                data.set_auto_mask(False)
+                result[path.name[-8:]] = {key: np.asarray(value[:]) for key, value in data.variables.items()}
+        return result
+
+    def different(left, right):
+        assert set(left) == set(right)
+        return {key for key in left if left[key].tobytes() != right[key].tobytes()}
+
+    run = frames("run")
+    # Every 2 s, and the last step (7 s) off that interval.
+    assert list(run) == [f"00:00:0{second}" for second in (0, 2, 4, 6, 7)]
+    for time in ("00:00:04", "00:00:06", "00:00:07"):
+        assert run[time]["FS_FUEL_SPOTTING_RISK"].max() > 0, time
+        assert run[time]["FS_SPOTTING_LKHD"].max() == 1, time
+        # Counts since the last frame, outside the fire only.
+        landed = run[time]["FS_COUNT_LANDED_HIST"]
+        assert landed.max() > 0 and not landed[run[time]["FS_FIRE_AREA"] > 0].any(), time
+
+    silent = frames("silent", alarm=False)
+    changed = set().union(*(different(silent[time], run[time]) for time in run))
+    assert {"FS_FUEL_SPOTTING_RISK", "FS_SPOTTING_LKHD"} <= changed <= HISTORY_FIELDS
+
+    resumed = frames("resumed", restart=tmp_path / "run" / "gpuwmrst_d01_0001-01-01_00:00:04.npz")
+    assert list(resumed) == ["00:00:04", "00:00:06", "00:00:07"]
+    assert not set().union(*(different(run[time], resumed[time]) for time in resumed))
+
+    plain, quiet = frames("plain", extra=""), frames("quiet", extra="", alarm=False)
+    assert not set().union(*(different(plain[time], quiet[time]) for time in plain))

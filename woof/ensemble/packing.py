@@ -248,4 +248,37 @@ def pack_members(requested_members, cards, model, *, batched=True, reason="", st
                              () if max_ordinary_members_per_device is None else memory_capacities)
 
 
-__all__ = ["CardBudget", "MemberBatch", "MemberPackingPlan", "card_budgets_from_readings", "pack_members"]
+def pack_member_waves(wave_sizes, cards, model, **options):
+    """Pack an adaptive roster: each adaptive wave is packed on its own.
+
+    ``wave_sizes`` splits members 0..N-1 into consecutive groups (the
+    adaptive waves of woof.ensemble.adaptive). Each group is packed by
+    :func:`pack_members` with the same cards, model and options, so no
+    packing wave holds members of two groups, and the groups' packing waves
+    follow one another. Returns the complete N-member plan and, per group,
+    the packing wave after which its check runs and the members done then.
+    """
+    from dataclasses import replace
+    sizes = tuple(_integer(size, "adaptive wave members", positive=True) for size in wave_sizes)
+    if not sizes:
+        raise ValueError("an adaptive roster needs at least one wave")
+    requested = sum(sizes)
+    full = pack_members(requested, cards, model, **options)
+    batches, checkpoints = [], []
+    offset = wave = 0
+    for size in sizes:
+        group = pack_members(size, cards, model, **options)
+        batches.extend(replace(batch, wave=batch.wave + wave,
+                               member_indices=tuple(member + offset for member in batch.member_indices))
+                       for batch in group.batches)
+        wave += group.waves
+        offset += size
+        checkpoints.append((wave, offset))
+    plan = MemberPackingPlan(requested, full.cards, full.capacities, tuple(batches),
+                             full.inventory_id, full.inventory_ids,
+                             full.max_ordinary_members_per_device, full.memory_capacities)
+    return plan, tuple(checkpoints)
+
+
+__all__ = ["CardBudget", "MemberBatch", "MemberPackingPlan", "card_budgets_from_readings", "pack_members",
+           "pack_member_waves"]

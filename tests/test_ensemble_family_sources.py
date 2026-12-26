@@ -2,6 +2,7 @@
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
+from pathlib import PurePath
 from types import SimpleNamespace
 
 import pytest
@@ -58,8 +59,11 @@ def test_cli_choices_follow_registry_and_aliases(capsys):
 def test_parameterized_route_is_generic_table_data(tmp_path, monkeypatch):
     from woof import source_adapters as registry
     table = tmp_path / 'models.json'
+    # A complete row: its weights' licence class is part of the row the
+    # acquisition owner admits (woof.earth2_licensing.require_licence).
     table.write_text(json.dumps({'models': {'example': {
         'aliases': ['other'], 'profile': 'earth2-pl13-q-netcdf-v1', 'step_hours': 3,
+        'licence_class': 'permissive',
     }}}))
     # The synthetic table's rows are not earth2_run's: its acquisition owner
     # validates members against the earth2 table, so the row names none.
@@ -166,8 +170,10 @@ def test_owner_receives_parameterized_family_and_global_seed_context(monkeypatch
         return [None]  # a deterministic test owner; production owner owns noise grammar
     monkeypatch.setattr(w, 'selection_owner', lambda adapter: SimpleNamespace(ensemble_members=members))
     w.source_population('earth2-fcn3', START, members=18, base_seed=333, index_offset=18)
+    # The owner also hears the cycle it is asked about (c9418f89a4: ERA5's
+    # owner selects hourly analyses by it).
     assert seen == [{'provider': None, 'source': 'earth2-fcn3', 'members': 18,
-                     'base_seed': 333, 'index_offset': 18}]
+                     'base_seed': 333, 'index_offset': 18, 'cycle': START}]
 
 
 def _config(tmp_path, sources):
@@ -216,7 +222,8 @@ def test_generated_family_binds_one_batch_before_any_member_preparation(tmp_path
     assert {row['earth2_members'] for row in generated} == {'n0333,n0334,n0335'}
     assert [row['member'] for row in generated] == ['n0333', 'n0334', 'n0335']
     assert all(row['model'] == 'fcn3' for row in generated)
-    assert all(row['out'].endswith('/' + row['member']) for row in generated)
+    # The platform's separator (str(Path)): '\\' on Windows, where '/' + member never matched.
+    assert all(PurePath(row['out']).name == row['member'] for row in generated)
     assert all('earth2_members' not in row for row in fetches[3:])
 
 

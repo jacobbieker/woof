@@ -2,6 +2,7 @@
   "schema": "gpuwm.chem.source.v1",
   "name": "rave-3km",
   "kind": "emission",
+  "role": "fire_emission",
   "route": "rave-3km",
   "credential": null,
   "format": "netcdf",

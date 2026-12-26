@@ -18,11 +18,12 @@ senders carry) and for E3SM's aborts.
 from __future__ import annotations
 
 import hashlib
-import json
 import struct
 from pathlib import Path
 
 import numpy as np
+
+from .e3sm_oracle_io import load_calls, uniform as _uniform, word_mismatches
 
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_ocean_merge"
 VECTORS = ("a2x", "i2x", "r2x", "w2x", "g2x", "xao", "fractions", "x2o")
@@ -103,15 +104,6 @@ _SPECS = (
     ("abort_missing_late_field", _without(GCASE, "g2x", "Fogg_rofi"),
      dict(flux_epbalfact=1.0, per_cat=False, nutrients=False, wav="none"), 5, 1, True),
 )
-
-
-def _uniform(rng, low: float, high: float, n) -> np.ndarray:
-    """Uniform draws built from ``rng.random`` with separate numpy operations:
-    ``Generator.uniform`` and ``normal`` are C code a compiler may contract
-    into fused multiply-adds (clang does on arm64), so their words differ
-    between machines; ``random`` is exact and numpy's ufuncs round each
-    operation."""
-    return (rng.random(n) * (high - low)) + low
 
 
 def _fractions(rng, lsize: int, names: list[str]) -> np.ndarray:
@@ -212,23 +204,9 @@ def run_gpu(case: dict) -> list[np.ndarray]:
     return out
 
 
-def word_mismatches(a: np.ndarray, b: np.ndarray) -> int:
-    """Words that differ as bit patterns (so -0.0 != 0.0)."""
-    a, b = np.ascontiguousarray(a), np.ascontiguousarray(b)
-    if a.shape != b.shape or a.dtype.itemsize != b.dtype.itemsize:
-        return int(max(a.size, b.size))
-    word = np.dtype(f"u{a.dtype.itemsize}")
-    return int(np.count_nonzero(a.view(word) != b.view(word)))
-
-
 def load_fixture() -> tuple[dict[str, list[np.ndarray]], dict]:
     """The oracle's x2o per case and call, and the aborts (case -> the Fortran's stderr line)."""
-    data = np.load(FIXTURE_DIR / "oracle-r8.npz")
-    outputs: dict[str, list[np.ndarray]] = {}
-    for key in sorted(data.files, key=lambda k: (k.split("/")[0], int(k.split("/call")[1]))):
-        outputs.setdefault(key.split("/")[0], []).append(data[key])
-    aborts = json.loads((FIXTURE_DIR / "aborts.json").read_text(encoding="utf-8"))
-    return outputs, aborts
+    return load_calls(FIXTURE_DIR)
 
 
 def measure() -> dict[str, dict[str, int]]:

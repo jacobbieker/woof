@@ -41,7 +41,41 @@ _GROUPS = {
     # can observe a half-built pair, including after checkpoint recovery.
     "cumulus_clock": ("woof.core.cumulus_clock", ("_kernels",),
                       {"_ADVANCE": lambda: None, "_CLEAR": lambda: None}),
+    # TEMPO keeps one runtime per process, table set and level count (woof.core.tempo._runtime): the device
+    # table blob, the compiled module and the column work area, with no card or rank in the key. The breakage
+    # this prevents (tempo_edmf, 60 km, 2 cards, rank threads, 26 Nov 2026): the second card's rank launched
+    # TEMPO with the first card's blob and work area (cudaErrorIllegalAddress at step 2), and two thread ranks
+    # on one card shared one work area (hung after step 3). Rank processes never shared it.
+    "tempo": ("woof.core.tempo", ("_runtime",), {"_RUNTIME": dict}),
+    # Grell-Freitas (gfl, the WRF transcription): one column workspace, one work-stealing column counter (zeroed
+    # before each launch) and one SAVE error flag per card, with no rank in the key; the lane packer keeps small
+    # pointer tables it may clear. THE BREAKAGE THIS PREVENTS (REFS region ensemble, arwen_mpas_column, 30,120
+    # cells, two resident members of one roster on an RTX 5090, 7 Dec 2026): the members' GF launches, each on its
+    # own stream, shared the workspace and the counter, and the group stopped on "cumulus rthcuten contains a
+    # non-finite value" (or a faulted kernel) while each member alone ran clean.
+    "gf_lanes": ("woof.core.gfl_873b414", ("_column_scratch", "_next_column", "_saved_fct_error"),
+                 {"_SCRATCH": dict, "_NEXT": dict}),
+    "gf_pack": ("woof.core.gfl", ("_device_table",), {"_TABLES": dict}),
 }
+
+#: Groups an older engine may not carry; the scope covers them where the engine has them.
+_OPTIONAL_GROUPS = frozenset({"gf_lanes", "gf_pack"})
+
+
+def _group_modules():
+    modules = {}
+    for name, (module_name, functions, initializers) in _GROUPS.items():
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            if name in _OPTIONAL_GROUPS:
+                continue
+            raise
+        if name in _OPTIONAL_GROUPS and not (all(hasattr(module, f) for f in functions)
+                                             and all(hasattr(module, slot) for slot in initializers)):
+            continue
+        modules[name] = module
+    return modules
 
 
 #: Entrypoints wrapped by cuda_cache(maxsize=None) with neither stream
@@ -50,6 +84,10 @@ _DEVICE_KEYED_FACTORIES = frozenset({
     ("kernels", "load_module"), ("kernels", "load_module_int_defines"),
     ("kernels", "get_kernel"), ("kernels", "get_kernel_int_defines"),
 })
+
+
+#: (group, entrypoint) pairs already reported as running uncached in rank copies (once per process).
+_UNCACHED_WARNED: set = set()
 
 
 class PhysicsResourceScopeError(RuntimeError):
@@ -137,6 +175,8 @@ class _PhysicsResourceScope:
         self.aliases_restored = []
         self.dispatch_aliases = {}
         for name, (_module_name, functions, initializers) in _GROUPS.items():
+            if name in _OPTIONAL_GROUPS and name not in modules:
+                continue
             module = modules[name]
             originals = {function: getattr(module, function) for function in functions}
             for function, original in originals.items():
@@ -199,8 +239,18 @@ class _PhysicsResourceScope:
                 clone = FunctionType(base.__code__, namespace, base.__name__, base.__defaults__, base.__closure__)
                 clone.__kwdefaults__ = base.__kwdefaults__
                 functools.update_wrapper(clone, base, updated=())
+                device_cache = getattr(original, "cuda_cache_parameters", None)
                 if hasattr(original, "cache_parameters"):
                     clone = functools.lru_cache(**original.cache_parameters())(clone)
+                elif device_cache is not None:
+                    # woof.core.device_cache.cuda_cache (gpuwm 3.0.8 publishes its settings): the clone gets the
+                    # same device-keyed cache, with the same upload-ready and per-stream rules. The breakage this
+                    # prevents: only functools' cache_parameters was recognised, so the rank copies of every
+                    # cuda_cache factory ran uncached. RRTMGP's McICA jump tables were rebuilt for every radiation
+                    # chunk (169 x 36 ms = 6.1 s a radiation call, 30 km L127 on two B200s, 27 Nov 2026), and the
+                    # reflectivity and MYJ surface tables were uploaded again on every call.
+                    from woof.core.device_cache import cuda_cache
+                    clone = cuda_cache(**device_cache)(clone)
                 elif (group, name) in _DEVICE_KEYED_FACTORIES:
                     # woof.core.device_cache.cuda_cache(maxsize=None) keys its
                     # lru on the current device; it carries cache_info but no
@@ -213,6 +263,12 @@ class _PhysicsResourceScope:
                     # rank scope has one device, so an lru on the arguments
                     # is the same key space.
                     clone = functools.lru_cache(maxsize=None)(clone)
+                elif hasattr(original, "cache_info") and (group, name) not in _UNCACHED_WARNED:
+                    # An engine from before gpuwm 3.0.8's cuda_cache_parameters: the copy runs uncached, as before.
+                    _UNCACHED_WARNED.add((group, name))
+                    print(f"woof hex: {definition['module'].__name__}.{name} is cached per device in this woof but "
+                          "does not publish how (cuda_cache_parameters, woof 3.0.8); same-host rank copies of it "
+                          "run uncached and slower", file=sys.stderr, flush=True)
                 functions[name] = clone
             # Calls between cache factories use the same private namespace.
             namespace.update(functions)
@@ -266,8 +322,7 @@ def scoped_physics_resources(*, modules=None):
     call. Unscoped calls retain the original process cache behavior.
     """
     if modules is None:
-        modules = {name: importlib.import_module(module_name)
-                   for name, (module_name, _functions, _initializers) in _GROUPS.items()}
+        modules = _group_modules()
     scope = _PhysicsResourceScope(modules)
     changes = []
     reverse = {}

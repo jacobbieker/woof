@@ -28,7 +28,7 @@ def test_default_is_latest_and_pin_is_selectable():
     cfg = RunConfig(**_TINY, mp_physics=900)
     assert cfg.tempo_version == "v3.2.5" == tr.TEMPO_DEFAULT_VERSION
     assert cfg.tempo_hailhyperaware is True
-    assert set(tr.TEMPO_VERSIONS) == {"v3.2.5", "v3.0.3"}
+    assert set(tr.TEMPO_VERSIONS) == {"v3.2.5", "v3.0.3", "v3.0.5"}
     validate_run_config(dataclasses.replace(cfg, tempo_version="v3.0.3"))
     validate_run_config(dataclasses.replace(cfg, tempo_hailhyperaware=False))
 
@@ -65,8 +65,12 @@ def test_layouts_agree_and_v325_init_differs_only_in_roverrv():
 
 def test_ctx_layouts():
     assert tr.ctx_dtype("v3.0.3") is tr.CTX_DTYPE
-    assert tr.ctx_dtype("v3.2.5").names[-2:] == ("hailhyperaware_flag", "diagnostic_aerosols_flag")
+    assert tr.ctx_dtype("v3.2.5").names[-4:] == ("hailhyperaware_flag", "diagnostic_aerosols_flag",
+                                                 "rain_snow_closed_flag", "semi_sedi_decfl")
+    assert tr.ctx_dtype("v3.0.3").names[-2:] == ("rain_snow_closed_flag", "semi_sedi_decfl")
     assert tr.ctx_dtype("v3.2.5").itemsize == tr.CTX_DTYPE.itemsize + 8
+    # The C compiler lays TempoCtx out in whole doubles; the host struct must match it.
+    assert tr.ctx_dtype("v3.0.3").itemsize % 8 == 0 and tr.ctx_dtype("v3.2.5").itemsize % 8 == 0
 
 
 def test_pinned_generation_keeps_its_headers():

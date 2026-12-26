@@ -1,0 +1,16 @@
+<streams>
+<immutable_stream name="mesh" type="input" filename_template="init.nc" input_interval="initial_only" />
+<immutable_stream name="input" type="input" filename_template="init.nc" input_interval="initial_only" />
+<immutable_stream name="restart" type="input;output" filename_template="restart.$Y-$M-$D_$h.$m.$s.nc" filename_interval="output_interval" reference_time="0001-01-01_00:00:00" clobber_mode="truncate" input_interval="initial_only" output_interval="00:30:00" />
+<stream name="timeSeriesStatsCustomOutput" type="output" filename_template="timeSeriesStatsCustom.nc" filename_interval="none" reference_time="0001-01-01_00:00:00" clobber_mode="truncate" output_interval="00:05:00" >
+	<var name="xtime"/>
+	<var name="ssh"/>
+	<var name="normalVelocity"/>
+	<var name="layerThickness"/>
+	<var_array name="activeTracers"/>
+	<var name="vertVelocityTop"/>
+	<var name="kineticEnergyCell"/>
+	<var name="areaCell"/>
+	<var name="maxLevelCell"/>
+</stream>
+</streams>

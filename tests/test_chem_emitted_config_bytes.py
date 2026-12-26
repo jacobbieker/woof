@@ -64,6 +64,10 @@ def test_public_emitted_config_bytes_match_independent_staging(
     # bytes are read with the switch off, which the document omits.
     seaice = ("seaice_prognostic", "seaice_initial_thickness",
               "seaice_new_ice_thickness", "seaice_ocean_heat_flux")
+    # (A strict WRF process defaults it off: woof.config.RunConfig.)
+    exp = replace(exp, domains=tuple(replace(
+        domain, run=replace(domain.run, seaice_prognostic=True))
+        for domain in exp.domains))
     for domain, document in zip(
             exp.domains, experiment_config_document(exp)["domains"]):
         assert domain.run.seaice_prognostic is True
@@ -89,11 +93,34 @@ def test_public_emitted_config_bytes_match_independent_staging(
     # are read with both off, which the document omits.
     exp = replace(exp, domains=tuple(replace(
         domain, run=replace(domain.run, mynn_fixes_v61=False,
-                            mynn_boulac_down_sign=False))
+                            mynn_boulac_down_sign=False,
+                            mynn_column_mass=False,
+                            mynn_fill_heat_once=False))
         for domain in exp.domains))
     assert all(key not in domain["run"]
                for domain in experiment_config_document(exp)["domains"]
-               for key in ("mynn_fixes_v61", "mynn_boulac_down_sign"))
+               for key in ("mynn_fixes_v61", "mynn_boulac_down_sign", "mynn_column_mass",
+                           "mynn_fill_heat_once"))
+    # Declared default corrections and generations added after the baseline:
+    # FQ4 noah_smc_floor_booking (8410de9d1), RP-class rrtmg_lw_model_top
+    # (d742580ca), FQ17 rhs_ph_specified_x_fourth (326a859ce), FQ5
+    # thompson_rain_snow_closure (3906e5dd3), noah_land_ice_rain_runoff
+    # (d79f5b681), FQ9 noah_snow_series_conductivity (66d95759e), FQ13
+    # pd_adv_west_courant (4801054e8), FQ20 diff_6th_rate_per_second
+    # (b6cc523c6) and the WRF 4.8.1 MU relaxation (mu_relax_generation,
+    # 350a63746).  The pinned bytes are read with each off (the 4.7.1 MU
+    # relaxation), which the document omits.
+    later_off = dict(
+        noah_smc_floor_booking=False, rrtmg_lw_model_top=False,
+        rhs_ph_specified_x_fourth=False, thompson_rain_snow_closure=False,
+        noah_land_ice_rain_runoff=False, noah_snow_series_conductivity=False,
+        pd_adv_west_courant=False, diff_6th_rate_per_second=False,
+        mu_relax_generation="wrf_471")
+    exp = replace(exp, domains=tuple(replace(
+        domain, run=replace(domain.run, **later_off)) for domain in exp.domains))
+    assert all(key not in domain["run"]
+               for domain in experiment_config_document(exp)["domains"]
+               for key in later_off)
     if inactive_nondefaults:
         exp = replace(exp, domains=tuple(replace(
             domain, run=replace(domain.run, chem_adv_opt=2, kemit=17,

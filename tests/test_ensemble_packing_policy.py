@@ -53,3 +53,39 @@ def test_wofs_uses_live_memory_capacity_and_retains_explicit_cap():
     assert [batch.members for batch in plan.batches] == [14, 14, 8]
     assert ordinary_member_policy(EnsembleRequest(36, recipe="wofs",
         member_variants=[{"name": f"member-{i}"} for i in range(36)], max_ordinary_members_per_device=3), concurrent=True)[0] == 3
+
+
+def test_small_cuda_domains_take_the_measured_small_domain_cap():
+    from woof.ensemble.packing_policy import SMALL_DOMAIN_CAPS
+    request = EnsembleRequest(8)
+    for columns, expected in ((2_880, 8), (4_000, 8), (8_000, 4), (12_000, 4)):
+        cap, policy = ordinary_member_policy(request, concurrent=True, columns=columns, backend="cuda")
+        assert cap == expected and policy["source"] == "measured_small_domain_default"
+        assert policy["member_columns"] == columns
+    assert [cap for _ceiling, cap in SMALL_DOMAIN_CAPS] == [8, 4]
+
+
+def test_large_domains_other_backends_and_explicit_caps_keep_their_policy():
+    request = EnsembleRequest(8)
+    for columns, backend in ((32_000, "cuda"), (2_880, "mlx"), (2_880, "host"), (None, "cuda"), (2_880, None)):
+        cap, policy = ordinary_member_policy(request, concurrent=True, columns=columns, backend=backend)
+        assert cap == DEFAULT_ORDINARY_MEMBER_CAP and policy["source"] == "measured_default"
+    explicit = EnsembleRequest(8, max_ordinary_members_per_device=3)
+    assert ordinary_member_policy(explicit, concurrent=True, columns=2_880, backend="cuda")[0] == 3
+    for concurrent, members in ((False, 8), (True, 1)):
+        cap, _ = ordinary_member_policy(EnsembleRequest(members), concurrent=concurrent, columns=2_880, backend="cuda")
+        assert cap is None
+    wofs = EnsembleRequest(36, recipe="wofs", member_variants=[{"name": f"member-{i}"} for i in range(36)])
+    assert ordinary_member_policy(wofs, concurrent=True, columns=2_880, backend="cuda")[0] is None
+
+
+def test_member_columns_sum_every_domain_and_take_the_largest_member():
+    from types import SimpleNamespace as N
+    from woof.ensemble.packing_policy import member_columns
+
+    def experiment(*sizes):
+        return N(domains=[N(run=N(nx=nx, ny=ny)) for nx, ny in sizes])
+
+    assert member_columns([experiment((60, 48)), experiment((60, 48), (40, 40))]) == 2_880 + 1_600
+    assert member_columns([]) is None
+    assert member_columns([N()]) is None

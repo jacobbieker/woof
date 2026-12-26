@@ -69,6 +69,8 @@ def test_an_unknown_mode_is_refused_at_construction():
 
 def _cupy():
     cp = pytest.importorskip("cupy")
+    if getattr(cp, "__woof_facade__", False):
+        return cp                           # woof's Metal facade
     try:
         if cp.cuda.runtime.getDeviceCount() < 1:
             pytest.skip("no CUDA device visible")

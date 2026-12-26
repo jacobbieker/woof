@@ -1521,6 +1521,12 @@ def bind_native_pools(provider, call):
     nz = fields["kte"] - fields["kts"] + 1
     fields["rthraten"] = driver.adapter.radiation(tendencies["rthratenlw"][:nz],
                                                 tendencies["rthratensw"][:nz])
+    # WOOF-only SPP (spp_v842, &spp config_spp_pbl): WRF's spp_pbl = 1 with pattern_spp_pbl, which native
+    # MPAS fixes at 0 above; the module's own optional-pattern branch (module_bl_mynn.F:462-476) reads it.
+    spp = getattr(getattr(provider, "session", None), "spp", None)
+    if spp is not None:
+        fields["spp_pbl"] = 1
+        fields["pattern_spp"] = spp.column_grid(call.time_seconds, count, nz)
     return {"mynn_v842": {"provider": provider, "driver": driver,
                          "arguments": fields, "constants": constants}}
 
@@ -3666,6 +3672,8 @@ MynnArray<float, 1> dzinv = mynn_array<float, 1>(arena, {kts}, {kte});
 int k;
 MynnArray<float, 1> qkw = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> bp = mynn_array<float, 1>(arena, {kts}, {kte});
+// W09: the fill loops stop at kte-1, and bl_mynn_subroutines.F90:2349 reads bp(kte).
+bp(kte) = 0.f;
 MynnArray<float, 1> rp = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> df3q = mynn_array<float, 1>(arena, {kts}, {kte});
 float vkz;
@@ -4029,6 +4037,8 @@ MynnArray<float, 1> a = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> bet = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> b = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> ql = mynn_array<float, 1>(arena, {kts}, {kte});
+// W09: cloudpdf 2 never writes ql, and bl_mynn_subroutines.F90:2968 copies ql(kte-1) to ql(kte).
+for (int mynn_element=0; mynn_element < (ql).size(); ++mynn_element) { ql.linear(mynn_element) = 0.f; }
 MynnArray<float, 1> q1 = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> rh = mynn_array<float, 1>(arena, {kts}, {kte});
 double t3sq;
@@ -7644,6 +7654,8 @@ if (((mynn_abs(mpas_sub(qc, qcold))) < (diff))) { break; }
 thl = mpas_div(mpas_sub(t, mpas_mul(mpas_div(xlv, cp), qc)), exn);
 }
 // MPAS physics_mmm/bl_mynn_subroutines.F90:5892-6269
+// W09: a downdraft row below its allocation (bl_mynn_subroutines.F90:6233-6240 reads k-1; ent starts at kts+1) is 0.
+template<class T> __device__ float w09_below(int k, int lo, const MynnArray<T,2>& x, int i) { return k > lo ? x(k - 1, i) : 0.f; }
 __device__ __noinline__ void f_ddmf_jpl(int kts, int kte, float dt, MynnArray<float, 1> zw, MynnArray<float, 1> dz, MynnArray<float, 1> p, MynnArray<float, 1> u, MynnArray<float, 1> v, MynnArray<float, 1> th, MynnArray<float, 1> thl, MynnArray<float, 1> thv, MynnArray<float, 1> tk, MynnArray<float, 1> qt, MynnArray<float, 1> qv, MynnArray<float, 1> qc, MynnArray<float, 1> rho, MynnArray<float, 1> exner, float ust, float wthl, float wqt, float pblh, int kpbl, MynnArray<float, 1> edmf_a_dd, MynnArray<float, 1> edmf_w_dd, MynnArray<float, 1> edmf_qt_dd, MynnArray<float, 1> edmf_thl_dd, MynnArray<float, 1> edmf_ent_dd, MynnArray<float, 1> edmf_qc_dd, MynnArray<float, 1> sd_aw, MynnArray<float, 1> sd_awthl, MynnArray<float, 1> sd_awqt, MynnArray<float, 1> sd_awqv, MynnArray<float, 1> sd_awqc, MynnArray<float, 1> sd_awu, MynnArray<float, 1> sd_awv, MynnArray<float, 1> sd_awqke, MynnArray<float, 1> qc_bl1d, MynnArray<float, 1> cldfra_bl1d, MynnArray<float, 1> rthraten) {
 MynnFrame mynn_frame(arena);
 zw.rebase({kts});
@@ -8073,17 +8085,17 @@ for (k=qltop; ((-(1))) > 0 ? k <= (kts) : k >= (kts); k += ((-(1)))) {
 // bl_mynn_subroutines.F90:6234
 for (i=1; (1) > 0 ? i <= (ndown) : i >= (ndown); i += (1)) {
 // bl_mynn_subroutines.F90:6235
-edmf_a_dd(k) = mpas_add(edmf_a_dd(k), downa(((k) - (1)), i));
+edmf_a_dd(k) = mpas_add(edmf_a_dd(k), w09_below(k, kts, downa, i));
 // bl_mynn_subroutines.F90:6236
-edmf_w_dd(k) = mpas_add(edmf_w_dd(k), mpas_mul(downa(((k) - (1)), i), downw(((k) - (1)), i)));
+edmf_w_dd(k) = mpas_add(edmf_w_dd(k), mpas_mul(w09_below(k, kts, downa, i), w09_below(k, kts, downw, i)));
 // bl_mynn_subroutines.F90:6237
-edmf_qt_dd(k) = mpas_add(edmf_qt_dd(k), mpas_mul(downa(((k) - (1)), i), downqt(((k) - (1)), i)));
+edmf_qt_dd(k) = mpas_add(edmf_qt_dd(k), mpas_mul(w09_below(k, kts, downa, i), w09_below(k, kts, downqt, i)));
 // bl_mynn_subroutines.F90:6238
-edmf_thl_dd(k) = mpas_add(edmf_thl_dd(k), mpas_mul(downa(((k) - (1)), i), downthl(((k) - (1)), i)));
+edmf_thl_dd(k) = mpas_add(edmf_thl_dd(k), mpas_mul(w09_below(k, kts, downa, i), w09_below(k, kts, downthl, i)));
 // bl_mynn_subroutines.F90:6239
-edmf_ent_dd(k) = mpas_add(edmf_ent_dd(k), mpas_mul(downa(((k) - (1)), i), ent(((k) - (1)), i)));
+edmf_ent_dd(k) = mpas_add(edmf_ent_dd(k), mpas_mul(w09_below(k, kts, downa, i), w09_below(k, ((kts) + (1)), ent, i)));
 // bl_mynn_subroutines.F90:6240
-edmf_qc_dd(k) = mpas_add(edmf_qc_dd(k), mpas_mul(downa(((k) - (1)), i), downqc(((k) - (1)), i)));
+edmf_qc_dd(k) = mpas_add(edmf_qc_dd(k), mpas_mul(w09_below(k, kts, downa, i), w09_below(k, kts, downqc, i)));
 // bl_mynn_subroutines.F90:6241
 }
 // bl_mynn_subroutines.F90:6243
@@ -10104,6 +10116,12 @@ MYNN_TEXT_CORRECTIONS = {
          "tl = mpas_div(mpas_sub(qtke(k), zdo_sup), mpas_mul(beta, mpas_sub(theta(k), theta(izz))));", 1),
         ("tl = mpas_div(mpas_sub(qtke(iz), zdo_sup), mpas_mul(beta, mpas_sub(theta(izz), theta(iz))));",
          "tl = mpas_div(mpas_sub(qtke(iz), zdo_sup), mpas_mul(beta, mpas_sub(theta(iz), theta(izz))));", 1),
+    ),
+    # OB5 (W09): ddmf_jpl's qcn is read by condensation_edmf before any write (bl_mynn_subroutines.F90:7585-7589,
+    # call :8000); start it at 0 as the updraft does (:6766).
+    "OB5": (
+        ("float mindownw;\nfloat b;\nfloat qtn;\nfloat thln;\nfloat thvn;\nfloat qcn;\n",
+         "float mindownw;\nfloat b;\nfloat qtn;\nfloat thln;\nfloat thvn;\nfloat qcn = 0.f;\n", 1),
     ),
     "RP7": (
         ("delp(kts) = mpas_sub(psfc, mpas_div(mpas_add(mpas_mul(p(((kts) + (1))), dz(kts)), "

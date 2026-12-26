@@ -10,11 +10,14 @@ from source import cuda_source
 
 p = argparse.ArgumentParser()
 p.add_argument('work', type=Path)
-p.add_argument('--nvcc', default='/usr/local/cuda/bin/nvcc')
+p.add_argument('--nvcc', default=None, help='default: woof.cuda_toolkit.require_nvcc()')
 p.add_argument('--arch', default='sm_120')
 p.add_argument('--threads', type=int, default=4)
 p.add_argument('--mode', choices=('strict', 'fast'), default='strict')
 a = p.parse_args()
+if a.nvcc is None:
+    from woof.cuda_toolkit import require_nvcc
+    a.nvcc = require_nvcc()
 source = cuda_source(a.work)
 unit = a.work / ('mynn471-' + a.mode + '.cu')
 unit.write_text(source)

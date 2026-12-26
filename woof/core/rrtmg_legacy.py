@@ -125,11 +125,15 @@ from __future__ import annotations
 from woof.config import P3_MP_PHYSICS
 from woof.quirk_corrections import run_reads as _run_reads
 from woof.core.device_cache import cuda_cache
+from woof.wrf_exact import ENABLED as WRF_EXACT
 from woof.core.mp_column_schemes import SIX_MASS_TABLE_SCHEMES
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from functools import lru_cache, partial
 from pathlib import Path
+
+import math
 
 import numpy as np
 
@@ -138,10 +142,13 @@ from woof.core.mynn_radiation import (
     MERGE_QC_BELOW,
     MERGE_QI_BELOW,
     mynn_bl_cloud_active,
+    preserve_resolved_cloud,
     wrf_itimestep,
+    phase_elapsed,
 )
 
 from woof.core import rrtmg_legacy_prep as _prep
+from woof.core import transient_block as _transient
 from woof.core import rrtmg_legacy_device as _prep_device
 from woof.core import rrtmg_lw as _lw
 from woof.core import mcica_seed as _mcica_seed
@@ -206,6 +213,12 @@ _ADMITTED_AER_OPT = (0, 1, 2, 3)
 # kernels/rrtmg_legacy_solar.cu), which matches WRF bit for bit.
 # ---------------------------------------------------------------------------
 
+def _driver_rthraten_total(cfg, longwave, shortwave):
+    """RTHRATEN as the driver forms it, LW plus the wrapper's own SW, or
+    None where the caller re-forms it (default dry theta)."""
+    return longwave + shortwave if cfg.use_theta_m or WRF_EXACT else None
+
+
 def radconst(julian):
     """(declin, solcon) from WRF ``radconst`` at the FP32 julian."""
     j = F(julian)
@@ -217,7 +230,11 @@ def radconst(julian):
         sxlong = _DPD * (j + F(285.0))
     sxlong = sxlong * _DEGRAD
     arg = sinob * np.sin(sxlong)
-    declin = np.arcsin(arg)
+    # One correctly rounded binary32 arcsine on every host: the C library's binary64 asin, rounded once.
+    # NumPy's float32 np.arcsin is host-dependent: SVML on an AVX-512 host, else the C library's asinf,
+    # which is correctly rounded only from glibc 2.41.  One word of DECLIN parted two otherwise identical
+    # forecasts on two hosts at the first radiation call it fell on (tests/test_radconst_declin.py).
+    declin = np.float32(math.asin(float(arg)))
     djul = (j * F(360.0)) / F(365.0)
     rjul = djul * _DEGRAD
     two = F(2.0) * rjul
@@ -665,6 +682,50 @@ _LEGACY_NO_ICE_MICROPHYSICS = frozenset((0, 1, 3))
 
 _LEGACY_SNOW_ONLY_MICROPHYSICS = frozenset((95,))
 
+#: ``warm_rain`` (module_physics_init.F mp_init): set for Kessler only.
+_WARM_RAIN_MICROPHYSICS = frozenset((1,))
+
+
+def legacy_cold_rephase(mp_physics: int) -> bool:
+    """Do WRF's Dudhia SWRAD and RRTMLWRAD re-phase cold condensate?
+
+    Both copy the Registry moisture into 1-D columns and, where the scheme
+    has no ``F_QI`` and ``warm_rain`` is false, read cloud below 273.15 K
+    as ice and precipitation as snow (module_ra_sw.F:181-202,
+    module_ra_rrtm.F:1941-1960): WSM3 (mp=3), whose qc and qr hold ice and
+    snow below freezing, and Eta Ferrier (mp=95).  Not the passive scheme
+    (mp=0, ``moist:qv``): WRF has no cloud water to re-phase there, and
+    woof's harnesses that run mp=0 with condensate keep their ice.
+    """
+
+    selector = int(mp_physics)
+    return (selector != 0 and not legacy_cloud_fraction_flags(selector)[0]
+            and selector not in _WARM_RAIN_MICROPHYSICS)
+
+
+def rephase_cold_condensate(temperature, qc, qr, qi, qs, *, f_qs: bool,
+                            ice_from_cloud: bool = True):
+    """The radiation columns' cold re-phasing, on new arrays.
+
+    Below 273.15 K (``T1D(K) .lt. 273.15``, REAL) cloud water and rain are
+    zeroed, rain becomes snow unless the scheme carries its own (``F_QS``),
+    and cloud becomes ice when ``ice_from_cloud``.  Dudhia's SWRAD keeps
+    that ice.  RRTMLWRAD then overwrites the ice column with ``QI3D``
+    whenever the argument is present (module_ra_rrtm.F:1962-1968, not gated
+    on ``F_QI``), and the driver always passes ``moist(P_QI)``: for a
+    scheme without ice that is the zero dummy slot, so WRF's longwave sees
+    cold cloud as no condensate at all.  ``ice_from_cloud=False`` is that
+    arithmetic (``qi`` kept: woof's ice field, zero for these schemes).
+    """
+
+    import cupy as cp
+
+    cold = temperature < cp.float32(273.15)
+    zero = cp.float32(0.0)
+    ice = cp.where(cold, qc, qi) if ice_from_cloud else qi
+    snow = qs if f_qs else cp.where(cold, qr, qs)
+    return cp.where(cold, zero, qc), cp.where(cold, zero, qr), ice, snow
+
 
 def legacy_ice_active(mp_physics: int) -> bool:
     """WRF Registry ``F_QI`` **and** ``F_QS`` membership for ``cal_cldfra1``.
@@ -790,7 +851,7 @@ def legacy_radiation_vram_bytes(*, ncol, nz, p_top, column_chunk=None,
                                 ncol_day=None, lw_coefficients=None,
                                 longwave=True, shortwave=True,
                                 resident_threads=None, o3input=2,
-                                aer_opt=0, chem_optics_rows=0):
+                                aer_opt=0, chem_optics_rows=0, fast=False):
     """Peak transient device bytes of ONE adapter call.
 
     Composes the engines' own accurate pricing functions
@@ -820,6 +881,14 @@ def legacy_radiation_vram_bytes(*, ncol, nz, p_top, column_chunk=None,
     device and prices the unchanged workspace ceilings; None retains the
     engines' live-device behavior for existing direct callers.
 
+    ``fast`` prices GPUWM_RRTMG_FAST's fused kernels, which hold none of
+    the ordinary solvers' per-g-point slots.  False (the default) prices
+    the ordinary modules; None asks this process which the call will run
+    (:func:`woof.core.rrtmg_fast.legacy_fused`), which is what woof's own
+    estimator does; True prices the fused kernels wherever their layer
+    ceilings allow.  The chunk width is not the question here: the call
+    and :func:`legacy_wide_chunk_width` choose it on the ordinary price.
+
     ``aer_opt = 3`` adds what the SW span holds for the aerosol: the
     three (14 x nlay) optics slabs alive through the engine windows, the
     layer AOD and the two gathered Thompson number blocks (an upper bound:
@@ -831,6 +900,14 @@ def legacy_radiation_vram_bytes(*, ncol, nz, p_top, column_chunk=None,
     nlay_lw = _prep.compute_lw_nlayers(nz + 1, p_top)
     nlay_sw = nz + 1
     nday = ncol if ncol_day is None else int(ncol_day)
+    from woof.core import rrtmg_fast as _fast
+    if fast is None:
+        sw_fused, lw_fused = _fast.legacy_fused(nlay_sw, nlay_lw)
+    elif fast:
+        sw_fused = _fast.sw_fused_fits(nlay_sw, limit=_fast.SW_DEFAULT_DYNAMIC_SMEM)
+        lw_fused = nlay_lw <= _fast.LW_FUSED_MAXLAY
+    else:
+        sw_fused = lw_fused = False
     chunk = None if column_chunk is None else int(column_chunk)
     chunk_lw = chunk or _lw.batch_column_chunk(
         _lw.NGPTLW, _lw.LW_BATCH_COLUMN_CHUNK_CEILING,
@@ -871,7 +948,7 @@ def legacy_radiation_vram_bytes(*, ncol, nz, p_top, column_chunk=None,
                       min(nc_lw, _mcica.MCICA_DEVICE_COLUMN_CHUNK),
                       nlay_lw, _lw.NGPTLW, layout="column"))
         lw_eng = span_held_lw + window_lw + _lw.lw_batched_vram_bytes(
-            nc_lw, nlay_lw, mcica_layout="column")
+            nc_lw, nlay_lw, mcica_layout="column", fused=lw_fused)
         if chem_optics_rows:
             # Selected rows/met, Mie LW tau and padded LW tau coexist.
             extra = _r512(nc_lw * nz * (chem_optics_rows + 20) * f)
@@ -909,7 +986,7 @@ def legacy_radiation_vram_bytes(*, ncol, nz, p_top, column_chunk=None,
                       min(nc_sw, _mcica.MCICA_DEVICE_COLUMN_CHUNK),
                       nlay_sw, _sw.NGPTSW, layout="column"))
         sw_eng = span_held_sw + window_sw + _sw.sw_batched_vram_bytes(
-            nc_sw, nlay_sw, mcica_layout="column")
+            nc_sw, nlay_sw, mcica_layout="column", fused=sw_fused)
         if chem_optics_rows:
             # Four Mie wavelengths, converted bands and padded SW optics.
             extra = _r512(nc_sw * nz * (chem_optics_rows + 58) * f)
@@ -933,6 +1010,38 @@ def legacy_radiation_vram_bytes(*, ncol, nz, p_top, column_chunk=None,
 WIDE_CHUNK_FACTORS = (4, 2)
 #: Free device memory kept back beyond the priced transient.
 WIDE_CHUNK_MARGIN_BYTES = 1 << 30
+
+
+def legacy_borrowed_take_bytes(*, ncol, nz, p_top, resident_threads=None,
+                               longwave=True, shortwave=True):
+    """The most bytes one legacy engine window borrows from a transient
+    block (woof.core.transient_block) at the one-wave width a borrowing
+    call keeps: the window's McICA slabs plus the SW ``SWBatchScratch.take``
+    slots (the ``sw_batched_scratch_bytes`` slots less its three constant
+    slabs and the zero snow pair), or the McICA slabs plus the LW march
+    slots (``LW_SCRATCH_SLOTS``), whichever is larger."""
+    f = 4
+    nlay_lw = _prep.compute_lw_nlayers(nz + 1, p_top)
+    nlay_sw = nz + 1
+    take = 0
+    if longwave:
+        nc = min(int(ncol), _lw.batch_column_chunk(
+            _lw.NGPTLW, _lw.LW_BATCH_COLUMN_CHUNK_CEILING,
+            resident_threads=resident_threads))
+        g = nc * nlay_lw * _lw.NGPTLW
+        # The window's five McICA slabs carve the same lease first.
+        take = max(take, 5 * _r512(g * f)
+                   + 4 * _r512(g * f) + _r512(g) + 2 * _r512(nc * _lw.NGPTLW * f))
+    if shortwave:
+        nc = min(int(ncol), _sw.sw_batch_column_chunk(
+            nlay_sw, resident_threads=resident_threads))
+        s_nl = _r512(nc * nlay_sw * f)
+        s_gnl = _r512(nc * _sw.NGPTSW * nlay_sw * f)
+        s_bnl = _r512(nc * _sw.NBNDSW * nlay_sw * f)
+        # The window's eight McICA slabs carve the same lease first.
+        take = max(take, 8 * s_gnl + _sw.sw_batched_scratch_bytes(nc, nlay_sw)
+                   - s_gnl - s_nl - 3 * s_bnl)
+    return int(take)
 
 
 def legacy_saturation_chunk(resident_threads=None):
@@ -1475,6 +1584,22 @@ def release_waiting_ozone_links(outgoing, waiting) -> None:
 # The adapter.
 # ---------------------------------------------------------------------------
 
+def _borrowing_transient_block(method):
+    """Run a legacy radiation call borrowing its domain's transient block
+    where MYNN borrows it too (woof.core.transient_block.radiation_borrows):
+    the engines' per-window slots then share MYNN's bytes."""
+    from functools import wraps
+
+    @wraps(method)
+    def call(self, *, atmosphere, fields, state, cfg):
+        from woof.core.transient_block import borrowing, radiation_borrows
+        with borrowing(state.transient_block()
+                       if radiation_borrows(state, cfg) else None):
+            return method(self, atmosphere=atmosphere, fields=fields,
+                          state=state, cfg=cfg)
+    return call
+
+
 def _with_deferred_device_checks(method):
     """Run ``method`` inside one :func:`woof.core.deferred_device_checks.deferred` scope."""
     from functools import wraps
@@ -1779,6 +1904,31 @@ class RRTMGLegacyRadiation:
             return a.get()
         return np.asarray(a)
 
+    @contextmanager
+    def computing_columns(self, columns):
+        """Compute only ``columns`` (sorted flat indices into this call's
+        ny * nx grid) in the calls made inside this block.
+
+        The result keeps the grid's shapes.  The other columns hold the
+        filler a skipped column gets (zero tendencies and fluxes, the
+        driver's own boundary-flux and GLW words), and the caller fills them
+        before anything reads them: a split run's ranks exchange them from
+        the neighbours that own them (woof.core.radiation_columns).  Every
+        stage is per column (the class docstring and :data:`ADAPTER_SPAN_COLUMNS`),
+        so a computed column is the word the whole-grid call writes there.
+        """
+        previous = self.__dict__.get("_columns")
+        selected = np.ascontiguousarray(np.asarray(columns, dtype=np.int64))
+        if selected.ndim != 1 or (selected.size and (
+                np.any(np.diff(selected) <= 0) or selected[0] < 0)):
+            raise ValueError("radiation columns must be sorted, unique, "
+                             "non-negative flat indices")
+        self.__dict__["_columns"] = selected
+        try:
+            yield
+        finally:
+            self.__dict__["_columns"] = previous
+
     @classmethod
     def _vertical_weight_device(cls, value):
         """Keep canonical float32 weights on the device without conversion."""
@@ -2053,6 +2203,13 @@ class RRTMGLegacyRadiation:
         """
         if self.column_chunk is not None:
             return self.column_chunk
+        from woof.core.transient_block import current_block
+        if current_block() is not None:
+            # A call that borrows the domain's transient block (MYNN's
+            # workspace between its calls) keeps the one-wave width: a wide
+            # chunk would grow the block past MYNN's bytes for the whole run
+            # (woof.core.transient_block.radiation_borrows_config prices it).
+            return None
         import cupy as cp
         base = int(_lw.LW_BATCH_COLUMN_CHUNK)
         if base >= ncol:
@@ -2144,8 +2301,9 @@ class RRTMGLegacyRadiation:
     # The forecast call itself reads its guards once at its end too: the
     # scope above had come to wrap prepare_graph_times alone, so every
     # radiation call read each chunk's guard flags at once (56 host waits a
-    # call at 40,000 columns on an RTX A6000).
+    # call at 40,000 columns).
     @_with_deferred_device_checks
+    @_borrowing_transient_block
     def __call__(self, *, atmosphere, fields, state, cfg):
         import cupy as cp
 
@@ -2156,6 +2314,15 @@ class RRTMGLegacyRadiation:
         pressure = atmosphere["pressure"]
         nz, ny, nx = pressure.shape
         ncol = ny * nx
+        # computing_columns: the columns this call computes (None: all).
+        columns = self.__dict__.get("_columns")
+        inside = columns_d = None
+        if columns is not None:
+            if columns.size and int(columns[-1]) >= ncol:
+                raise ValueError("radiation columns exceed this call's grid")
+            inside = np.zeros(ncol, dtype=bool)
+            inside[columns] = True
+            columns_d = cp.asarray(columns)
         from woof.core.chem_radiation import prepare
         chem_aerosols = prepare(state, cfg)
         if self.latitude_deg.shape != (ny, nx):
@@ -2316,6 +2483,14 @@ class RRTMGLegacyRadiation:
         lon_flat = self.longitude_deg.reshape(-1)
         graph_time = (self._graph_times[float(state.elapsed_seconds)]
             if cp.cuda.get_current_stream().is_capturing() else None)
+        if graph_time is not None and columns is not None:
+            # BREAKAGE PREVENTED: under capture the day and night column
+            # lists come from graph_time (every column) while the loop bound
+            # is the subset's day count, so the shortwave would compute the
+            # wrong columns and leave owned ones at zero.
+            raise ValueError(
+                "a radiation column subset (computing_columns) cannot be "
+                "captured; the caller must make the whole-grid call")
         lat_d = self._graph_lat if graph_time is not None else cp.asarray(lat_flat)
         fnm_d = self._vertical_weight_device(state.fnm)
         fnp_d = self._vertical_weight_device(state.fnp)
@@ -2330,7 +2505,7 @@ class RRTMGLegacyRadiation:
                         "MYNN radiation coupling requires QC_BL, QI_BL, "
                         "and CLDFRA_BL")
                 g_bl[name] = _device_grid(fields[name], nz)
-            itimestep = wrf_itimestep(state.elapsed_seconds, cfg.dt)
+            itimestep = wrf_itimestep(phase_elapsed(state), cfg.dt)
             if type(itimestep) is not int or itimestep < 1:
                 raise ValueError(
                     "MYNN radiation itimestep must be a positive int")
@@ -2593,7 +2768,20 @@ class RRTMGLegacyRadiation:
                 # The ordinary arm retains its unsized-cloud policy.
                 keep_source_radii = ENABLED or source_bl or getattr(
                     cfg, "rrtmg_cloud_optics_form", "wrf_461") == "noaa_wrf39"
-                if source_bl:
+                if preserve_resolved_cloud():
+                    # EXPERIMENTAL, opt-in (GPUWM_MYNN_RADIATION_CLOUD=
+                    # preserve): the merge keeps the resolved cloud.
+                    _adapter_kernel("rla_mynn_preserve")(
+                        *blk(n),
+                        (np.int64(n), moist["qc"], moist["qi"], bl["qc_bl"],
+                         bl["qi_bl"], bl["cldfra_bl"], t3d,
+                         np.int32(1 if source_bl else 0), cldfra,
+                         null if keep_source_radii or radii["re_cloud"] is None
+                         else radii["re_cloud"],
+                         null if keep_source_radii or radii["re_ice"] is None
+                         else radii["re_ice"],
+                         np.int32(1 if ice_rule else 0)))
+                elif source_bl:
                     # GSD MYNN v4.1 hands radiation in-cloud QC_BL; its
                     # merge multiplies by CLDFRA_BL and splits the phase
                     # at radiation time (rla_mynn_gsd41).
@@ -2630,7 +2818,7 @@ class RRTMGLegacyRadiation:
                     fields=blocks, cfg=cfg, columns=lambda value: value)
 
             if mp_physics == 11:
-                cam_step = wrf_itimestep(state.elapsed_seconds, cfg.dt)
+                cam_step = wrf_itimestep(phase_elapsed(state), cfg.dt)
                 if cam_step != 1:
                     cldfra = cp.where(blocks["cam_cldfra_mp_all"] < F(.01),
                                      F(0), blocks["cam_cldfra_mp_all"])
@@ -2684,7 +2872,11 @@ class RRTMGLegacyRadiation:
         day_seconds = F(86400.0)
 
         # ---- LW: all columns, adapter chunk == engine chunk -----------
-        wide = self._wide_chunk(ncol, nz, p_top, int(np.count_nonzero(coszen > F(0.0))))
+        # Chunk width is workspace shape only (_wide_chunk), sized here to
+        # the columns this call computes.
+        lw_columns = ncol if columns is None else int(columns.size)
+        wide = self._wide_chunk(lw_columns, nz, p_top, int(np.count_nonzero(
+            (coszen > F(0.0)) if inside is None else ((coszen > F(0.0)) & inside))))
         chunk_lw = wide or _lw.LW_BATCH_COLUMN_CHUNK
         # Result grids live on the device for the whole call. Night SW
         # columns retain the driver's positive zero initialization.
@@ -2747,19 +2939,33 @@ class RRTMGLegacyRadiation:
         # covers only daylight ones, so it builds the cloud inputs for all
         # columns once more (cost only: chunk_inputs is per column and
         # touches nothing outside its own gathered blocks).
-        cldfra_cols = cp.empty((ncol, nz), dtype=cp.float32)
-        span_lw = adapter_span(chunk_lw, ncol)
-        for c0 in range(0, 0 if self.longwave else ncol, span_lw):
-            c1 = min(c0 + span_lw, ncol)
-            kw = chunk_inputs(slice(c0, c1))
-            cldfra_cols[c0:c1] = kw["cldfra3d"]
+        # Under computing_columns the skipped columns hold zero, not
+        # allocation words, until the caller fills them.
+        cldfra_cols = (cp.empty((ncol, nz), dtype=cp.float32) if columns is None
+                       else cp.zeros((ncol, nz), dtype=cp.float32))
+        span_lw = adapter_span(chunk_lw, lw_columns)
+        for c0 in range(0, 0 if self.longwave else lw_columns, span_lw):
+            c1 = min(c0 + span_lw, lw_columns)
+            part = slice(c0, c1) if columns_d is None else columns_d[c0:c1]
+            kw = chunk_inputs(part)
+            cldfra_cols[part] = kw["cldfra3d"]
             del kw
         # RunConfig.rrtmg_lw_model_top (correct-mode FQ6), resolved once
         # for the call: the longwave profile match only (the SW prep has no
         # such loop)
         lw_model_top = _run_reads(cfg, "rrtmg_lw_model_top")
-        for c0 in range(0, ncol if self.longwave else 0, span_lw):
-            c1 = min(c0 + span_lw, ncol)
+        # The longwave output kernel maps a contiguous run of columns; under
+        # computing_columns it writes compact grids over the computed
+        # columns (Exner gathered to match), scattered after the loop.
+        if columns_d is None:
+            lw_pi3d, lw_rth, lw_glw, lw_olr = g_pi3d, rthratenlw, glw, olr
+        else:
+            lw_pi3d = cp.ascontiguousarray(g_pi3d[:, columns_d])
+            lw_rth = cp.zeros((nz, lw_columns), dtype=cp.float32)
+            lw_glw = cp.zeros(lw_columns, dtype=cp.float32)
+            lw_olr = cp.zeros(lw_columns, dtype=cp.float32)
+        for c0 in range(0, lw_columns if self.longwave else 0, span_lw):
+            c1 = min(c0 + span_lw, lw_columns)
             # ``sel`` is the span's column selector, and the ONE site
             # woof/ensemble/batch_physics_init.py's member adapter rewrites
             # (to the member-interleaved device indices of logical columns
@@ -2768,8 +2974,11 @@ class RRTMGLegacyRadiation:
             # output kernel, which the adapter's kernel source interleaves.
             sel = slice(c0, c1)
             _mcica_seed.set_context(time_seconds=state.elapsed_seconds, base=c0)
+            if columns_d is not None:
+                sel = columns_d[c0:c1]
+                _mcica_seed.set_context(ids=sel)
             kw = chunk_inputs(sel)
-            cldfra_cols[c0:c1] = kw["cldfra3d"]
+            cldfra_cols[slice(c0, c1) if columns_d is None else sel] = kw["cldfra3d"]
             # The wrapper glue on the device: rrtmg_legacy_device holds
             # lwrad_prep_batch's statements bitwise
             # (tests/test_rrtmg_legacy_prep_device.py).  The McICA slabs
@@ -2801,6 +3010,7 @@ class RRTMGLegacyRadiation:
                         else sel[w0:w1])
                 tauaer = (pl["tauaer"][rows] if chem_aerosols is None else
                           chem_aerosols.legacy(wsel, int(pl["nlay"]), "lw"))
+                engine_window = _transient.open_window("rrtmg_lw_window")
                 mc = window(w0, w1)
                 res = _lw.gpu_rrtmg_lw_batched_device(
                     nc, pl["nlay"], pl["icld"], pl["play"][rows],
@@ -2831,9 +3041,9 @@ class RRTMGLegacyRadiation:
                 _adapter_kernel("rla_lw_out_grid")(
                     *blk(nc * nz),
                     (np.int32(nc), np.int32(nz), np.int32(nl), res["hr"],
-                     res["uflx"], res["dflx"], g_pi3d, day_seconds,
-                     np.int64(ncol), np.int64(c0 + w0), rthratenlw, glw,
-                     olr))
+                     res["uflx"], res["dflx"], lw_pi3d, day_seconds,
+                     np.int64(lw_columns), np.int64(c0 + w0), lw_rth, lw_glw,
+                     lw_olr))
                 for suffix, key, level in (
                         ("upt","uflx",-1),("uptc","uflxc",-1),
                         ("dnt","dflx",-1),("dntc","dflxc",-1),
@@ -2841,11 +3051,19 @@ class RRTMGLegacyRadiation:
                         ("dnb","dflx",0),("dnbc","dflxc",0)):
                     boundary_fluxes["lw"+suffix][wsel] = res[key][:,level]
                 del res
+                _transient.close_window(engine_window)
             del pl, window
+        if columns_d is not None:
+            rthratenlw[:, columns_d] = lw_rth
+            glw[columns_d] = lw_glw
+            olr[columns_d] = lw_olr
+            del lw_pi3d, lw_rth, lw_glw, lw_olr
 
         # ---- SW: driver-level zeroing (dossier section 3) + day gather
-        day_idx = np.nonzero(coszen > F(0.0))[0]
-        night_idx = np.nonzero(coszen <= F(0.0))[0]
+        day_idx = np.nonzero((coszen > F(0.0)) if inside is None
+                             else ((coszen > F(0.0)) & inside))[0]
+        night_idx = np.nonzero((coszen <= F(0.0)) if inside is None
+                               else ((coszen <= F(0.0)) & inside))[0]
         if self.shortwave and night_idx.size:
             # Wrapper-level night contract: COSZR + the SW_NIGHT_ZEROED
             # list.  None of these reach RadiationResult, but the write
@@ -2861,8 +3079,8 @@ class RRTMGLegacyRadiation:
                     or (_cuda_sw(self._sw_tables).batch_column_chunk(nz + 1)
                         if self.shortwave else _sw.SW_BATCH_COLUMN_CHUNK))
         stock_aer3 = self.aer_opt == 3 and cfg.rrtmg_aer3_source == "wrf_461"
-        aerosol_aod = cp.zeros((nz,ncol),cp.float32) if stock_aer3 else (cp.empty((nz,ncol),cp.float32) if self.aer_opt==2 else None)
-        aerosol_diag = cp.empty((ncol,4),cp.float32) if self.aer_opt==2 or stock_aer3 else None
+        aerosol_aod = cp.zeros((nz,ncol),cp.float32) if stock_aer3 or (columns is not None and self.aer_opt==2) else (cp.empty((nz,ncol),cp.float32) if self.aer_opt==2 else None)
+        aerosol_diag = (cp.empty((ncol,4),cp.float32) if columns is None else cp.zeros((ncol,4),cp.float32)) if self.aer_opt==2 or stock_aer3 else None
         if self.aer_opt == 2 and getattr(self, "user_aerosol_frames", None) is not None:
             # hex: the auxinput15 records already remapped to the mesh cells
             # (woof.hex.aerosol_inputs), selected by the same offset rule.
@@ -2973,6 +3191,7 @@ class RRTMGLegacyRadiation:
                 else:
                     aerosol_w = (None if aerosol is None
                                  else tuple(a[rows] for a in aerosol))
+                engine_window = _transient.open_window("rrtmg_sw_window")
                 mc = window(w0, w1)
                 # Built on the card: a host array here was one pinned-staged
                 # upload (and one CUDA event) per SW window (_window_tables).
@@ -3056,6 +3275,7 @@ class RRTMGLegacyRadiation:
                         ("dnb","swdflx",0),("dnbc","swdflxc",0)):
                     boundary_fluxes["sw"+suffix][selw] = res[key][:,level]
                 del res
+                _transient.close_window(engine_window)
             del ps, window, aerosol, diagnostic_cloud, diagnostic_aerosol
         if self.shortwave:
             # The engine's per-chunk workspace served every chunk of this
@@ -3075,9 +3295,13 @@ class RRTMGLegacyRadiation:
 
         # Preserve native RTHRATEN before the diagnostic subtraction. The
         # rounded LW + SW residual need not recover this same total.
-        # Dry theta keeps the established output and numerical contract.
-        rthraten_total = (rthratenlw + rthratensw
-                          if cfg.use_theta_m else None)
+        # Dry theta keeps the established output and numerical contract;
+        # strict mode keeps WRF's total there too.  The driver's RTHRATEN
+        # is LW plus the wrapper's SW (module_radiation_driver.F:2690-2696)
+        # and only the published RTHRATENSW is the residual; re-adding the
+        # residual to LW lost a word where the subtraction rounded
+        # (0x38000000 against 0x37ffffff at 19:36 on the 3 km case).
+        rthraten_total = _driver_rthraten_total(cfg, rthratenlw, rthratensw)
         # WRF v4.6.1 module_radiation_driver.F:2870 recovers SW from the
         # rounded total after the SW routine adds its heating to LW.
         # This diagnostic round trip is also part of the wrapper contract.

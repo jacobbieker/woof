@@ -31,6 +31,7 @@ from typing import Any
 
 from .host_identity import host_record
 from .errors import MpasPortError
+from .netcdf_lock import NETCDF
 
 SURFACE_LEVEL_TAG = 200100.0
 _PROFILE_FIELDS = {"TT", "RH", "SPECHUMD", "GHT", "PRES", "PRESSURE", "UU", "VV"}
@@ -211,6 +212,8 @@ class MetInventory:
     upper_air_levels: int
     surface_level_present: bool
     map_sources: tuple[str, ...] = ()
+    #: (latitude, longitude) spacing in degrees of the soil water's own grid; None off a regular latitude-longitude one.
+    soil_spacing_deg: tuple[float, float] | None = None
 
 
 #: The first guess's hydrometeor masses and numbers rw_mpas_init reads under
@@ -306,6 +309,188 @@ def masked_skintemp(arguments, engine) -> dict[str, Any]:
     return record
 
 
+#: The source's first two soil layers, by the WPS names the case-7 dispatch reads (GFS and GEFS 0-10 and 10-40 cm,
+#: ERA5 and IFS 0-7 and 7-28 cm). Their mean, the soil temperature about the 10 cm interface, is the lagged surface
+#: temperature a small lake follows (see inland_water_temperature).
+INLAND_WATER_SOIL_FIELDS = (("ST000010", "ST010040"), ("ST000007", "ST007028"))
+#: Liquid water: below this the source's second soil layer says the ground (and a small lake) is frozen.
+INLAND_WATER_FREEZING_K = 273.15
+
+
+def _latlon_index(projection, nx: int, lat, lon):
+    """Fractional 0-based source indices (x along longitude, y along latitude) of a regular lat-lon WPS grid."""
+    import numpy as np
+
+    dlon = float(projection.delta_longitude)
+    dlat = float(projection.delta_latitude)
+    # Longitudes east of the grid's start in [0, 360): MPAS stores lonCell in [0, 2 pi), a WPS grid may start west of 0.
+    east = np.mod(np.asarray(lon, dtype=np.float64) - float(projection.start_longitude), 360.0)
+    x = east / dlon + (float(projection.start_i) - 1.0)
+    y = (np.asarray(lat, dtype=np.float64) - float(projection.start_latitude)) / dlat + (float(projection.start_j) - 1.0)
+    return x, y
+
+
+def inland_water_temperature(landsea, soil1, soil2, skin, projection, lat_deg, lon_deg, *, radius: int = 2):
+    """Which water cells the source does not resolve, and the surface temperature each one takes.
+
+    ``landsea``, ``soil1``, ``soil2`` and ``skin`` are the source's LANDSEA (1 land, 0 water), first- and
+    second-layer soil temperature and SKINTEMP slabs, shaped ``(nx, ny)`` as :class:`WpsIntermediateReader` yields
+    them, on a regular lat-lon grid.
+    A cell is unresolved water when no LANDSEA=0 point lies in the ``2*radius`` square of source points about it
+    (radius 2 is the sixteen-point stencil: about 50 km for GFS 0.25 degree). Its temperature is the bilinear mean
+    of the first two soil layers at the four source points about it, which are land; where that is below freezing
+    the source's own skin there, capped at freezing.  Returns ``(unresolved, value)`` over the given cells.
+    """
+    import numpy as np
+
+    nx, ny = landsea.shape
+    global_x = abs(nx * float(projection.delta_longitude) - 360.0) < 1e-3
+    x, y = _latlon_index(projection, nx, lat_deg, lon_deg)
+    i0 = np.floor(x).astype(np.int64)
+    j0 = np.floor(y).astype(np.int64)
+    fx = (x - i0).astype(np.float64)
+    fy = (y - j0).astype(np.float64)
+
+    def at(field, ii, jj):
+        ii = np.mod(ii, nx) if global_x else np.clip(ii, 0, nx - 1)
+        return field[ii, np.clip(jj, 0, ny - 1)]
+
+    water_near = np.zeros(i0.shape, dtype=bool)
+    for di in range(1 - radius, radius + 1):
+        for dj in range(1 - radius, radius + 1):
+            water_near |= at(landsea, i0 + di, j0 + dj) < 0.5
+    inside = (y >= 0) & (y <= ny - 1)
+    if not global_x:
+        inside &= (x >= 0) & (x <= nx - 1)
+    unresolved = inside & ~water_near
+
+    def bilinear(field):
+        return ((1 - fx) * (1 - fy) * at(field, i0, j0) + fx * (1 - fy) * at(field, i0 + 1, j0)
+                + (1 - fx) * fy * at(field, i0, j0 + 1) + fx * fy * at(field, i0 + 1, j0 + 1))
+
+    lagged = 0.5 * (bilinear(soil1.astype(np.float64)) + bilinear(soil2.astype(np.float64)))
+    frozen = np.minimum(bilinear(skin.astype(np.float64)), INLAND_WATER_FREEZING_K)
+    value = np.where(lagged >= INLAND_WATER_FREEZING_K, lagged, frozen).astype(np.float32)
+    return unresolved, value
+
+
+def inland_water_pass(out: Path, met: Path, skin_record: dict[str, Any]) -> dict[str, Any]:
+    """Unresolved inland water takes a lake temperature, not an ocean temperature searched from far away.
+
+    THE BREAKAGE THIS FIXES (woof hex 0.7.6, convection_permitting zoom globe 96 to 3 km about 35.5N 97.5W, GFS
+    2026-12-08 06Z, 10 Dec 2026): ``--masked-skintemp yes`` (the default since 2 Nov 2026, see
+    :func:`masked_skintemp`) gives a water cell only LANDSEA=0 source points, ending in an unbounded search.  GFS 0.25
+    degree resolves none of the reservoirs of Texas, Oklahoma and Kansas, so each searched to the nearest GFS water
+    point: Possum Kingdom, Arrowhead, Kickapoo and Ray Roberts started at 292.4 K, Lake Meredith at 295.6 K, Texoma
+    and the Oklahoma lakes at 284.8-286.6 K, where the land beside them was 273-278 K; 1,087 water cells in the core
+    sat 11.2 K over their land neighbours on average. With sst_update off the value held all run: 827 of the 1,093
+    core cells whose 2 m temperature stood more than 2 K over their neighbours at 09Z were these lakes (+3.95 K
+    mean, the hot dots on the site's WOOF-against-HRRR sheet), and a 96 km Karakoram water cell at 35.6N 76.5E sat
+    at 297.0 K under 251 K air (sensible 641, latent 1,290 W/m2 at f006).
+
+    A water cell with no source water within the sixteen-point stencil takes the mean of the source's first two
+    soil layers (GFS 0-10 and 10-40 cm), the soil temperature about 10 cm: the lagged surface temperature a small lake
+    follows, in the place of WRF's daily-mean air temperature for lakes (metgrid TAVGSFC). Against the five USGS lake
+    and reservoir water-temperature gauges of the region that hour (Hubbard Creek TX 286.0 K, Cheney KS 281.6 K,
+    Maumelle and Winona AR 285.8 K, Storm Lake IA 277.3 K) it is -0.9 to +0.4 K; the 10-40 cm layer alone is +2.9 to
+    +3.1 K and the 0-10 cm layer -2.1 to -4.6 K, and the searched value stood +6.3 and +10.7 K at Hubbard Creek and
+    Cheney. Measured on one night start (06Z); the first layer carries part of the day's cycle, so a daytime start
+    sits warmer by part of it. Where it is below freezing the cell keeps the
+    source's skin there, capped at 273.15 K. Water the source resolves, ice-covered water and land are untouched.
+    Applies where masked skintemp applied; strict numerics (native case 7, unmasked) is untouched.
+    """
+    import numpy as np
+    from netCDF4 import Dataset
+
+    record: dict[str, Any] = {"applied": False}
+    if not skin_record.get("applied"):
+        record["reason"] = "masked skintemp not applied: water cells keep native case 7's unmasked skin"
+        return record
+    from .wps_intermediate import WpsIntermediateReader
+
+    wanted = {"LANDSEA", "SKINTEMP", *(name for pair in INLAND_WATER_SOIL_FIELDS for name in pair)}
+    slabs: dict[str, Any] = {}
+    with WpsIntermediateReader(met) as reader:
+        for field in reader.iter_fields(include=wanted):
+            slabs.setdefault(field.field.upper(), field)
+    soil_names = next((pair for pair in INLAND_WATER_SOIL_FIELDS if all(name in slabs for name in pair)), None)
+    missing = [name for name in ("LANDSEA", "SKINTEMP") if name not in slabs]
+    if missing or soil_names is None:
+        record["reason"] = (f"the first guess lacks {', '.join(missing) or 'its first two soil layers'} "
+                            f"({' or '.join('+'.join(pair) for pair in INLAND_WATER_SOIL_FIELDS)}); "
+                            "unresolved water keeps the searched value")
+        print(f"woof hex init: named gap: inland water pass {record['reason']}", file=sys.stderr)
+        return record
+    landsea, soil1, soil2, skin = slabs["LANDSEA"], slabs[soil_names[0]], slabs[soil_names[1]], slabs["SKINTEMP"]
+    grids = {(s.nx, s.ny, s.projection) for s in (landsea, soil1, soil2, skin)}
+    if landsea.projection.name != "latlon" or len(grids) != 1:
+        record["reason"] = ("the first guess is not one regular lat-lon grid; a projected regional source (HRRR, "
+                            "HRDPS) resolves its own lakes")
+        return record
+
+    with NETCDF, Dataset(out, "r+") as ds:
+        ds.set_auto_mask(False)
+        land = np.asarray(ds["landmask"][:]).reshape(-1)
+        n = land.size
+        flat = lambda name: np.asarray(ds[name][:]).reshape(-1)[:n]  # noqa: E731
+        ice = np.zeros(n, dtype=np.float32)
+        for name in ("xice", "seaice"):
+            if name in ds.variables:
+                ice = np.maximum(ice, flat(name))
+        water = np.flatnonzero((land == 0) & (ice <= 0))
+        lat = np.degrees(np.asarray(ds["latCell"][:], dtype=np.float64))[water]
+        lon = np.degrees(np.asarray(ds["lonCell"][:], dtype=np.float64))[water]
+        unresolved, value = inland_water_temperature(landsea.values, soil1.values, soil2.values, skin.values,
+                                                     landsea.projection, lat, lon)
+        cells = water[unresolved]
+        value = value[unresolved]
+        before = flat("sst")[cells].astype(np.float64)
+        for name in ("skintemp", "sst", "tmn", "tslb"):
+            if name not in ds.variables:
+                continue
+            var = ds[name]
+            data = np.asarray(var[:])
+            axis = var.dimensions.index("nCells")
+            index = [slice(None)] * data.ndim
+            index[axis] = cells
+            shape = [1] * data.ndim
+            shape[axis] = cells.size
+            data[tuple(index)] = value.reshape(shape)
+            var[:] = data
+    record.update(applied=True, soil_fields=list(soil_names), water_cells=int(water.size),
+                  cells_changed=int(cells.size),
+                  rule="no LANDSEA=0 source point in the sixteen-point stencil: mean of the first two soil layers, "
+                       "or below 273.15 K the source skin capped at 273.15 K",
+                  fields=["skintemp", "sst", "tmn", "tslb"])
+    if cells.size:
+        change = value.astype(np.float64) - before
+        record.update(sst_before_mean_k=round(float(before.mean()), 3), sst_after_mean_k=round(float(value.mean()), 3),
+                      change_min_k=round(float(change.min()), 3), change_max_k=round(float(change.max()), 3))
+    return record
+
+
+def soil_grid_spacing(field) -> tuple[float, float] | None:
+    """(latitude, longitude) spacing in degrees of a soil water record on a regular grid; None for any other record."""
+
+    grid = getattr(field, "projection", None)
+    if not field.field.startswith("SM") or getattr(grid, "name", None) != "latlon":
+        return None
+    return abs(grid.delta_latitude), abs(grid.delta_longitude)
+
+
+def first_guess_soil(met: Path) -> tuple[list[str], tuple[float, float] | None]:
+    """(field names, the soil water's grid spacing) of a decoded file, from its headers alone."""
+
+    from .wps_intermediate import WpsIntermediateReader
+
+    names, spacing = [], None
+    with WpsIntermediateReader(met) as reader:
+        for field in reader.iter_fields(load_values=False):
+            names.append(field.field)
+            spacing = soil_grid_spacing(field) or spacing
+    return names, spacing
+
+
 def scan_met_file(met: Path, *, nfglevels: int, start_time: str) -> MetInventory:
     from .wps_intermediate import WpsIntermediateReader
 
@@ -313,10 +498,12 @@ def scan_met_file(met: Path, *, nfglevels: int, start_time: str) -> MetInventory
     map_sources: set[str] = set()
     valid_times: set[str] = set()
     profile_levels: set[float] = set()
+    soil_spacing = None
     try:
         with WpsIntermediateReader(met) as reader:
             for field in reader.iter_fields(load_values=False):
                 names.add(field.field)
+                soil_spacing = soil_grid_spacing(field) or soil_spacing
                 map_sources.add(field.map_source)
                 valid_times.add(field.valid_time)
                 if field.field in _PROFILE_FIELDS:
@@ -344,8 +531,11 @@ def scan_met_file(met: Path, *, nfglevels: int, start_time: str) -> MetInventory
             f"the intermediate file {met} carries no ST*/SM*/SOILT*/SOILM* soil layers; "
             "tslb/smois cannot be initialized. Use a source/Vtable with the declared soil column"
         )
-    stamp = start_time[:13]
-    stamps = sorted(value[:13] for value in valid_times)
+    # To the hour, as always; to the minute for a minute start (an Earth-2 analysis at 07:40), so the 07:00 file
+    # cannot pass for it.
+    width = 13 if start_time[14:16] in ("", "00") else 16
+    stamp = start_time[:width]
+    stamps = sorted(value[:width] for value in valid_times)
     if stamps and stamp not in stamps:
         _refuse(
             f"--start-time {start_time} is not among met valid times {', '.join(stamps)}; "
@@ -357,6 +547,7 @@ def scan_met_file(met: Path, *, nfglevels: int, start_time: str) -> MetInventory
         upper_air_levels=len(profile_levels),
         surface_level_present=True,
         map_sources=tuple(sorted(map_sources)),
+        soil_spacing_deg=soil_spacing,
     )
 
 
@@ -375,7 +566,7 @@ def check_static_and_grid(static: Path, grid: Path | None) -> dict[str, Any]:
         _refuse(
             f"mesh static file {static} does not exist; it supplies the physical mesh and statics"
         )
-    with Dataset(static) as dataset:
+    with NETCDF, Dataset(static) as dataset:
         missing_dims = [
             name
             for name in ("nCells", "nEdges", "maxEdges", "nMonths")
@@ -399,7 +590,7 @@ def check_static_and_grid(static: Path, grid: Path | None) -> dict[str, Any]:
                 f"mesh grid file {grid} does not exist; native-free vertical construction requires "
                 "the grid/static pair minted together"
             )
-        with Dataset(grid) as dataset:
+        with NETCDF, Dataset(grid) as dataset:
             for name in ("nCells", "nEdges"):
                 if name not in dataset.dimensions:
                     _refuse(f"--grid {grid} has no {name} dimension; it is not an MPAS mesh")
@@ -435,7 +626,7 @@ def check_mesh_and_capsule(
                 f"compatibility {label} {path} does not exist; provide the native file or use "
                 "--vertical-spec for the native-free path"
             )
-    with Dataset(capsule) as dataset:
+    with NETCDF, Dataset(capsule) as dataset:
         missing = [
             name for name in ("nCells", "nVertLevels") if name not in dataset.dimensions
         ] + [name for name in _COMPATIBILITY_VARIABLES if name not in dataset.variables]
@@ -451,7 +642,7 @@ def check_mesh_and_capsule(
             )
         capsule_shape = tuple(int(value) for value in dataset.variables["zgrid"].shape)
         summary["nVertLevels"] = int(len(dataset.dimensions["nVertLevels"]))
-    with Dataset(reference) as dataset:
+    with NETCDF, Dataset(reference) as dataset:
         if "zgrid" not in dataset.variables:
             _refuse(
                 f"compatibility reference {reference} carries no zgrid; the capsule identity oracle cannot run"
@@ -514,7 +705,8 @@ def vertical_cache_dir(arguments: argparse.Namespace) -> Path | None:
     the same variable bytes as a freshly constructed one.
 
     ``--vertical-cache DIR`` or ``WOOF_HEX_VERTICAL_CACHE``; default
-    ``$WOOF_HEX_CACHE_ROOT/vertical`` or ``~/.cache/gpuwm-hex/vertical``;
+    ``$WOOF_HEX_CACHE_ROOT/vertical``, else ``$XDG_CACHE_HOME/gpuwm-hex/vertical``,
+    else ``~/.cache/gpuwm-hex/vertical``;
     ``off`` builds a fresh artifact beside the init as before.  An explicit
     ``--vertical-artifact`` is always built fresh.
     """
@@ -527,8 +719,8 @@ def vertical_cache_dir(arguments: argparse.Namespace) -> Path | None:
         return None
     if text:
         return Path(text).expanduser().absolute()
-    root = os.environ.get("WOOF_HEX_CACHE_ROOT")
-    return (Path(root) if root else Path.home() / ".cache" / "woof hex") / "vertical"
+    from .assets import hex_cache_root
+    return hex_cache_root() / "vertical"
 
 
 def _vertical_cache_key(arguments: argparse.Namespace) -> tuple[str, dict[str, Any]]:
@@ -561,7 +753,7 @@ def _stamped_already(artifact: Path, declarations: dict[str, Any]) -> dict[str, 
     from netCDF4 import Dataset
 
     stamp: dict[str, Any] = {}
-    with Dataset(artifact, mode="r") as dataset:
+    with NETCDF, Dataset(artifact, mode="r") as dataset:
         held = set(dataset.ncattrs())
         for key in STAMPED_DECLARATIONS:
             before = dataset.getncattr(key) if key in held else None
@@ -579,7 +771,7 @@ def _stamp_run_declarations(artifact: Path, declarations: dict[str, Any]) -> dic
     from .vertical_spec import encode_config_attribute
 
     stamp: dict[str, Any] = {}
-    with Dataset(artifact, mode="r+") as dataset:
+    with NETCDF, Dataset(artifact, mode="r+") as dataset:
         held = set(dataset.ncattrs())
         for key in STAMPED_DECLARATIONS:
             value = declarations[key]
@@ -753,7 +945,7 @@ def stamp_run_declarations(init: Path, declarations: dict[str, Any]) -> dict[str
 
     stamped: dict[str, Any] = {}
     present: dict[str, Any] = {}
-    with Dataset(init, mode="r+") as dataset:
+    with NETCDF, Dataset(init, mode="r+") as dataset:
         held = set(dataset.ncattrs())
         for key, value in declarations.items():
             if key in held:
@@ -847,8 +1039,9 @@ def add_init_parser(commands: Any) -> None:
     parser.add_argument("--vertical-artifact", type=Path, default=None, help="durable constructed artifact path, built fresh (default: the vertical cache)")
     parser.add_argument("--vertical-cache", default=None, metavar="DIR",
                         help="keep constructed vertical artifacts here between inits (default "
-                             "$WOOF_HEX_VERTICAL_CACHE, else $WOOF_HEX_CACHE_ROOT/vertical or "
-                             "~/.cache/gpuwm-hex/vertical; 'off' builds one beside the init)")
+                             "$WOOF_HEX_VERTICAL_CACHE, else $WOOF_HEX_CACHE_ROOT/vertical, else "
+                             "$XDG_CACHE_HOME/gpuwm-hex/vertical, else ~/.cache/gpuwm-hex/vertical; "
+                             "'off' builds one beside the init)")
     parser.add_argument("--capsule", type=Path, default=None, help="explicit compatibility-only native init-class capsule")
     parser.add_argument("--reference", type=Path, default=None, help="explicit compatibility-only native reference")
     parser.add_argument("--out", type=Path, help="init NetCDF to write")
@@ -896,6 +1089,10 @@ def add_init_parser(commands: Any) -> None:
                            "and the GSL drag statistics when it holds topo_ugwp_30s and topo_ugwp_2.5m")
     rrfs.add_argument("--rrfs-worker", type=Path, default=None,
                       help="rw_mpas_init_v831 (default $WOOF_HEX_RW_MPAS_INIT_V831, then the engine ladder)")
+    rrfs.add_argument("--physics-mode", choices=("correct", "exact"), default=None,
+                      help="correct (the default) applies the producer's init findings (IN7: the RUC soil-moisture "
+                           "rescale sums the RUC column; IN8: the first guess's surface level, no levels below "
+                           "its ground); exact keeps the fork's init_atmosphere word for word")
     rrfs.add_argument("--physics-pin-set", default=None,
                       help="source pin set of the suite route whose producer initializes this case")
     rrfs.add_argument("--lbc-met", action="append", default=None, metavar="TIME=MET",
@@ -905,15 +1102,21 @@ def add_init_parser(commands: Any) -> None:
     rrfs.add_argument("--lbc-dir", type=Path, default=None, help="where lbc.*.nc go (default: beside --out)")
     from .mpasphys.rrfs.cold_start_rrfs import add_boundary_recipe_argument
     add_boundary_recipe_argument(rrfs)
+    from .mpasphys.rrfs.cold_start_rrfs import add_aerosol_inputs_argument
+    add_aerosol_inputs_argument(rrfs)
     rrfs.add_argument("--ugwp-oro", choices=("gsl-oro", "hex-ugwp-oro"), default=None,
                       help="who makes ugwp_oro_data.nc (default: the producer row's, the GSL generator)")
     rrfs.add_argument("--deep-soil-temperature", choices=("era5", "islscp-i"), default=None,
                       help="deep-soil temperature of a fork static built here (default era5: soiltemp_era5_1deg, "
                            "permissive; islscp-i is NOAA's soiltemp_1deg, licence unclear, selected by name only)")
+    rrfs.add_argument("--ruc-soil-step", choices=("corrected", "1d6e370e"), default=None,
+                      help="how RUC's nine soil levels are made from a source's four soil layers: corrected (default) "
+                           "scales the water by the sum over all nine levels; 1d6e370e is the start program's own "
+                           "step, for comparison with NOAA's code ($WOOF_HEX_RUC_SOIL_STEP sets it on every start door)")
     parser.add_argument("--soil-remap", choices=("auto", "on", "off"), default="auto",
                         help="table-selected cold soil hydraulic conversion: auto (default) applies it where its "
                              "contract holds and otherwise keeps the cold-start soil, naming why; on refuses instead; "
-                             "off never applies it")
+                             "off never applies it, and keeps soil water from ECMWF fields as ECMWF publishes it")
     parser.add_argument("--soil-donor", type=Path, default=None,
                         help="co-located native soil analysis required by the hydraulic contract")
     parser.add_argument("--soil-contract", default=None, help="explicit packaged soil hydraulic table id")
@@ -923,6 +1126,22 @@ def add_init_parser(commands: Any) -> None:
     parser.add_argument("--deep-soil-model", default=None,
                         help="the deep-soil donor's soil model (a row of woof's land-state table, e.g. noah)")
     parser.add_argument("--deep-soil-donor", default=None, help="the deep-soil donor's source id, for the receipt")
+    parser.add_argument("--snow-analysis", choices=("off", "snodas"), default=None,
+                        help="opt-in observed snow at the start: snodas puts the SNODAS analysis (CONUS) on the "
+                             "covered land cells, as the WRF route does; default off, or $WOOF_HEX_SNOW_ANALYSIS "
+                             "(woof/hex/observed_snow_start.py)")
+    parser.add_argument("--snow-cover", choices=("off", "ims"), default=None,
+                        help="opt-in observed snow cover at the start: ims applies NCEP's IMS snow/no-snow "
+                             "correction (Northern Hemisphere) to the land cells, before --snow-analysis; "
+                             "default off, or $WOOF_HEX_SNOW_COVER (woof/ingest/snow_cover.py)")
+    parser.add_argument("--snow-da", choices=("off", "oi"), default=None,
+                        help="opt-in snow-depth data assimilation at the start: oi analyses WIS2 SYNOP snow depth "
+                             "onto the init's land cells (2-D OI, Brasnett 1999; not WRF), after --snow-cover and "
+                             "--snow-analysis; default off, or $WOOF_HEX_SNOW_DA (woof/ingest/snow_depth_da.py)")
+    parser.add_argument("--sea-ice-analysis", choices=("off", "osisaf", "nsidc"), default=None,
+                        help="opt-in observed sea ice at the start: the OSI SAF or NSIDC concentration analysis "
+                             "replaces the forcing's SEAICE before the engine reads it; default off, or "
+                             "$WOOF_HEX_SEA_ICE_ANALYSIS (woof/hex/observed_sea_ice_start.py)")
     parser.set_defaults(handler=run_init_command)
 
 
@@ -945,6 +1164,25 @@ def _deep_soil_remap(arguments: argparse.Namespace, out: Path, land_surface: str
         # the init the row declares; it is removed rather than forecast.
         out.unlink(missing_ok=True)
         _refuse(f"deep soil remap refused and the init was removed: {error}")
+
+
+def _source_soil(arguments: argparse.Namespace, out: Path, land_surface: str, fields,
+                 spacing_deg=None) -> dict[str, Any]:
+    """The source's soil water moved onto this init's land model (soil_wetness), with its receipt."""
+
+    from .cycle.soil_wetness import convert_source_soil
+    try:
+        receipt = convert_source_soil(out, fields=fields, land_surface=land_surface, spacing_deg=spacing_deg,
+                                      enabled=getattr(arguments, "soil_remap", "auto") != "off")
+    except Exception as error:
+        # The soil may be half written: the init is removed rather than forecast.
+        out.unlink(missing_ok=True)
+        _refuse(f"the source's soil water could not be converted and the init was removed: {error}")
+    if receipt.get("cells_converted"):
+        print(f"init: soil water moved from {receipt['source_soil_model']}'s soils to {receipt['target_soil_model']}'s "
+              f"at {receipt['cells_converted']:,} land cells (source soil class: {receipt['source_soil_class']})",
+              file=sys.stderr)
+    return receipt
 
 
 def _require_switches(arguments: argparse.Namespace) -> None:
@@ -1001,8 +1239,8 @@ def _soil_remap_off(arguments, reason):
     print(f"init: cold soil remap off: {reason}; the init keeps its cold-start soil", file=sys.stderr)
 
 
-def prepare_soil_remap(arguments, map_sources):
-    from .cycle.soil_wetness import source_contract
+def prepare_soil_remap(arguments, map_sources, fields=()):
+    from .cycle.soil_wetness import reads_as_published, source_contract, source_soil_model
     if getattr(arguments, "soil_remap", "auto") == "off":
         return None
     try:
@@ -1010,7 +1248,7 @@ def prepare_soil_remap(arguments, map_sources):
     except ValueError as error:
         _refuse(str(error))
     if contract is None:
-        if getattr(arguments, "soil_remap", "auto") == "on":
+        if getattr(arguments, "soil_remap", "auto") == "on" and reads_as_published(source_soil_model(fields)[0]):
             _refuse("--soil-remap on: no cold soil contract in the table covers this init's source "
                     f"({', '.join(map_sources) or 'none named'})")
         return None
@@ -1029,10 +1267,132 @@ def prepare_soil_remap(arguments, map_sources):
     return contract
 
 
+def _observed_snow(arguments: argparse.Namespace, out: Path) -> dict[str, Any]:
+    """The opt-in observed snow on the written init (woof/hex/observed_snow_start.py).
+
+    Three passes, each off by default: the IMS snow-cover correction (``--snow-cover ims``), then
+    the SNODAS pack (``--snow-analysis snodas``), which replaces it where SNODAS covers, then the
+    SYNOP snow-depth OI (``--snow-da oi``, woof/ingest/snow_depth_da.py) on what they left.  Reads and
+    writes the init with the door's own NetCDF writer; an analysis that cannot be read leaves the
+    init as written and says why in the receipt.  The cover pass's receipt is under ``snow_cover``,
+    the OI's under ``snow_da``.
+    """
+    import numpy as np
+    from .observed_snow_start import (SNOW_COVER_THRESHOLD_KG_M2, SNOW_WATER_CAP_KG_M2, cell_spacing_m,
+                                      overlay_cover, overlay_snow, parse_start_time, resolve_choice,
+                                      resolve_cover_choice)
+    try:
+        choice, chosen_by = resolve_choice(getattr(arguments, "snow_analysis", None))
+        cover_choice, cover_by = resolve_cover_choice(getattr(arguments, "snow_cover", None))
+        from woof.ingest.snow_depth_da import resolve_hex_choice as _da_choice
+        da_choice, da_by = _da_choice(getattr(arguments, "snow_da", None))
+    except ValueError as error:
+        _refuse(str(error))
+    if choice == "off" and cover_choice == "off" and da_choice == "off":
+        return {"choice": "off", "chosen_by": chosen_by}
+    result: dict[str, Any] = {"choice": choice, "chosen_by": chosen_by}
+    start = getattr(arguments, "start_time", None)
+    from netCDF4 import Dataset as _SnowDataset
+    with NETCDF, _SnowDataset(out, "r+") as dataset:
+        if start is None and "config_start_time" in dataset.ncattrs():
+            start = str(dataset.getncattr("config_start_time"))
+        missing = [name for name in ("latCell", "lonCell", "areaCell", "landmask", "snow", "snowh", "snowc")
+                   + (("ter",) if da_choice != "off" else ()) if name not in dataset.variables]
+        if missing or not start:
+            reason = (f"the init holds no {', '.join(missing)}" if missing else "the init's start time is unknown")
+            sys.stderr.write(f"woof hex init: observed snow not applied: {reason}\n")
+            if cover_choice != "off":
+                result["snow_cover"] = {"choice": cover_choice, "chosen_by": cover_by, "analysis": f"none: {reason}"}
+            if choice != "off":
+                result["analysis"] = f"none: {reason}"
+            if da_choice != "off":
+                result["snow_da"] = {"choice": da_choice, "chosen_by": da_by, "analysis": f"none: {reason}"}
+            return result
+
+        def plane(name):
+            values = dataset.variables[name][:]
+            return np.asarray(values[0] if values.ndim == 2 else values)
+
+        lat = np.degrees(np.asarray(dataset.variables["latCell"][:], dtype=np.float64))
+        lon = np.degrees(np.asarray(dataset.variables["lonCell"][:], dtype=np.float64))
+        spacing = cell_spacing_m(dataset.variables["areaCell"][:], float(getattr(dataset, "sphere_radius", 1.0)))
+        land = plane("landmask").reshape(-1) == 1
+        if "xice" in dataset.variables:
+            land &= plane("xice") < 0.5
+        valid_time = parse_start_time(start)
+        snow, snowh, snowc = plane("snow"), plane("snowh"), plane("snowc")
+        changed = False
+        if cover_choice != "off":
+            snow, snowh, snowc, cover = overlay_cover(
+                lat_deg=lat, lon_deg=lon, spacing_m=spacing, land=land, snow=snow, snowh=snowh,
+                snowc=snowc, valid_time=valid_time, chosen_by=cover_by)
+            result["snow_cover"] = cover
+            changed |= "land_cells_seen" in cover
+        if choice != "off":
+            snow, snowh, snowc, receipt = overlay_snow(
+                lat_deg=lat, lon_deg=lon, spacing_m=spacing, land=land, snow=snow,
+                snowh=snowh, snowc=snowc, valid_time=valid_time)
+            result.update(receipt)
+            changed |= "land_cells_covered" in receipt
+        if da_choice != "off":
+            # Last: the SYNOP snow-depth OI on the pack the passes above left (woof/ingest/snow_depth_da.py).
+            from woof.ingest.snow_depth_da import overlay_mesh
+            snow, snowh, snowc, da = overlay_mesh(
+                lat_deg=lat, lon_deg=lon, elev=plane("ter"), spacing_m=spacing, land=land, snow=snow,
+                snowh=snowh, snowc=snowc, valid_time=valid_time, chosen_by=da_by,
+                cap_kg_m2=SNOW_WATER_CAP_KG_M2, cover_threshold_kg_m2=SNOW_COVER_THRESHOLD_KG_M2)
+            result["snow_da"] = da
+            changed |= da.get("analysis") == "oi"
+        if changed:
+            for name, values in (("snow", snow), ("snowh", snowh), ("snowc", snowc)):
+                variable = dataset.variables[name]
+                if variable.ndim == 2:
+                    variable[0, :] = values
+                else:
+                    variable[:] = values
+    return result
+
+
+def _observed_sea_ice(arguments: argparse.Namespace, met: Path, out: Path) -> tuple[Path, dict[str, Any]]:
+    """The opt-in observed sea ice (woof/hex/observed_sea_ice_start.py): ``(met to read, receipt)``.
+
+    Off by default (the forcing's met, untouched).  Otherwise the met's -- and the surface met's --
+    SEAICE records are replaced in copies beside the init, and the copies are what the engine reads.
+    """
+    from datetime import datetime, timezone
+    from .observed_sea_ice_start import patch_met, resolve_choice
+    try:
+        choice, chosen_by = resolve_choice(getattr(arguments, "sea_ice_analysis", None))
+    except ValueError as error:
+        _refuse(str(error))
+    if choice == "off":
+        return met, {"choice": "off", "chosen_by": chosen_by}
+    if not getattr(arguments, "start_time", None):
+        _refuse("--sea-ice-analysis needs --start-time")
+    valid = datetime.strptime(arguments.start_time, "%Y-%m-%d_%H:%M:%S").replace(tzinfo=timezone.utc)
+    receipt: dict[str, Any] = {"choice": choice, "chosen_by": chosen_by}
+    patched = patch_met(met, out.with_name(out.name + f".seaice-{choice}.met"), valid_time=valid, analysis=choice)
+    receipt["met"] = patched
+    if patched.get("applied"):
+        met = Path(patched["met"])
+    sfc = getattr(arguments, "sfc_met", None)
+    if sfc is not None:
+        sfc = resolve_met_source(Path(sfc).expanduser())
+        patched_sfc = patch_met(sfc, out.with_name(out.name + f".seaice-{choice}.sfc.met"), valid_time=valid,
+                                analysis=choice)
+        receipt["sfc_met"] = patched_sfc
+        if patched_sfc.get("applied"):
+            arguments.sfc_met = Path(patched_sfc["met"])
+    if not patched.get("applied") and not receipt.get("sfc_met", {}).get("applied"):
+        sys.stderr.write(f"woof hex init: observed sea ice ({choice}) not applied: no lat-lon SEAICE record "
+                         "in the met or the surface met\n")
+    return met, receipt
+
+
 def run_init_command(arguments: argparse.Namespace) -> int:
     started = time.time()
     from .init_physics import init_selection
-    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, require_boundary_producer
+    from .mpasphys.rrfs.cold_start_rrfs import RrfsInitError, require_aerosol_producer, require_boundary_producer
     try:
         selection = init_selection(getattr(arguments, "physics_suite", None),
                                    getattr(arguments, "land_surface", None),
@@ -1040,9 +1400,27 @@ def run_init_command(arguments: argparse.Namespace) -> int:
                                    pin_set=getattr(arguments, "physics_pin_set", None),
                                    overrides=getattr(arguments, "physics", None))
         require_boundary_producer(getattr(arguments, "boundary_recipe", None), selection.get("producer"))
+        require_aerosol_producer(getattr(arguments, "aerosol_inputs", None), selection.get("producer"))
     except RrfsInitError as error:
         _refuse(str(error))
+    from .observed_snow_start import resolve_choice as _snow_choice, resolve_cover_choice as _cover_choice
+    try:
+        # Refuse a bad value before the init runs.
+        _snow_choice(getattr(arguments, "snow_analysis", None))
+        _cover_choice(getattr(arguments, "snow_cover", None))
+        from woof.ingest.snow_depth_da import resolve_hex_choice as _snow_da_choice
+        _snow_da_choice(getattr(arguments, "snow_da", None))
+    except ValueError as error:
+        _refuse(str(error))
     if selection.get("producer") is not None:
+        from .observed_sea_ice_start import resolve_choice as _sea_ice_choice
+        try:
+            _ice_choice = _sea_ice_choice(getattr(arguments, "sea_ice_analysis", None))
+        except ValueError as error:
+            _refuse(str(error))
+        if _ice_choice[0] != "off":
+            _refuse(f"observed sea ice ({_ice_choice[1]}={_ice_choice[0]}) is not available on a suite with its "
+                    "own init producer (RRFS-MPAS); run it without the option")
         # A suite whose model initializes with its own producer (RRFS-MPAS: the fork's
         # init_atmosphere, ported to rw_mpas_init_v831). Its recipe is the table row, so
         # the v8.4.2 numerical switches below do not apply to it.
@@ -1052,12 +1430,21 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         except RrfsInitError as error:
             _refuse(str(error))
         produced = Path(arguments.out).expanduser().absolute()
-        deep = _deep_soil_remap(arguments, produced, selection["producer"][1]["soil"]["land_surface"])
-        if deep is not None:
+        land_surface = selection["producer"][1]["soil"]["land_surface"]
+        deep = _deep_soil_remap(arguments, produced, land_surface)
+        snow = _observed_snow(arguments, produced) if code == 0 and produced.is_file() else None
+        snow_on = snow is not None and (snow["choice"] != "off" or "snow_cover" in snow or "snow_da" in snow)
+        added = {} if deep is None else {"deep_soil_remap": deep}
+        if land_surface == "noah":
+            added["source_soil"] = _source_soil(arguments, produced, land_surface,
+                                                *first_guess_soil(resolve_met_source(Path(arguments.met).expanduser())))
+        if snow_on:
+            added["observed_snow"] = snow
+        if added:
             provenance = (Path(arguments.receipt).expanduser() if getattr(arguments, "receipt", None)
                           else produced.with_name(produced.name + ".provenance.json"))
-            payload = json.loads(provenance.read_text())
-            payload["deep_soil_remap"] = deep
+            payload = json.loads(provenance.read_text()) if provenance.is_file() else {}
+            payload.update(added)
             payload["output"] = {"path": str(produced), "bytes": produced.stat().st_size,
                                  "sha256": _described(produced)["sha256"]}
             provenance.write_text(json.dumps(payload, indent=2, default=str) + "\n")
@@ -1080,6 +1467,7 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         _refuse(f"receipt directory {receipt_path.parent} does not exist; create it")
 
     met = resolve_met_source(arguments.met)
+    met, observed_sea_ice_receipt = _observed_sea_ice(arguments, met, out)
     from .hrrr_intermediate import uncovered_cells_refusal
     uncovered = uncovered_cells_refusal(met, Path(arguments.static))
     if uncovered:
@@ -1087,7 +1475,11 @@ def run_init_command(arguments: argparse.Namespace) -> int:
     inventory = scan_met_file(
         met, nfglevels=arguments.nfglevels, start_time=arguments.start_time
     )
-    soil_contract = prepare_soil_remap(arguments, inventory.map_sources)
+    from .hrrr_intermediate import moisture_switch_refusal
+    dry = moisture_switch_refusal(met, inventory.fields, arguments.use_spechumd)
+    if dry:
+        _refuse(dry)
+    soil_contract = prepare_soil_remap(arguments, inventory.map_sources, inventory.fields)
     engine = resolve_engine(arguments.engine)
     hydrometeors = first_guess_hydrometeors(arguments, engine, inventory.fields)
     skin = masked_skintemp(arguments, engine)
@@ -1188,7 +1580,7 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         )
     expected_soil = LAND_SURFACE_SOIL_LEVELS[arguments.land_surface or "noah"]
     from netCDF4 import Dataset as _InitDataset
-    with _InitDataset(out) as _written:
+    with NETCDF, _InitDataset(out) as _written:
         written_soil = len(_written.dimensions["nSoilLevels"]) if "nSoilLevels" in _written.dimensions else None
     if written_soil != expected_soil:
         # An rw_mpas_init that predates --land-surface parses and ignores it,
@@ -1222,6 +1614,10 @@ def run_init_command(arguments: argparse.Namespace) -> int:
                 print(f"init: cold soil remap had nothing to change: {result.get('reason')}", file=sys.stderr)
             soil_receipt = {**soil_receipt, "target_land_surface": arguments.land_surface, "applied": True, **result}
     deep_soil_receipt = _deep_soil_remap(arguments, out, arguments.land_surface)
+    observed_snow_receipt = _observed_snow(arguments, out)
+    source_soil_receipt = _source_soil(arguments, out, arguments.land_surface, inventory.fields,
+                                       inventory.soil_spacing_deg)
+    inland_receipt = inland_water_pass(out, met, skin)
     aerosol_receipt = None
     if selection["scalar_names"]:
         from .init_physics import initialize_species
@@ -1311,12 +1707,19 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         "first_guess_hydrometeors": {key: value for key, value in hydrometeors.items() if key != "argv"},
         "masked_skintemp": {key: value for key, value in skin.items() if key != "argv"},
         "deep_soil_remap": deep_soil_receipt,
+        "source_soil": source_soil_receipt,
+        "inland_water": inland_receipt,
         "physics_initialization": (aerosol_receipt if aerosol_receipt is not None
                                    else selection.get("physics_initialization")),
         "run_declarations": declarations,
         "output": _described(out),
         "door_seconds": round(time.time() - started, 3),
     }
+    if (observed_snow_receipt.get("choice") != "off" or "snow_cover" in observed_snow_receipt
+            or "snow_da" in observed_snow_receipt):  # an opt-in; the default receipt is what it was
+        receipt["observed_snow"] = observed_snow_receipt
+    if observed_sea_ice_receipt.get("choice") != "off":  # an opt-in; the default receipt is what it was
+        receipt["observed_sea_ice"] = observed_sea_ice_receipt
     receipt_path.write_text(
         json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False) + "\n",
         encoding="utf-8",

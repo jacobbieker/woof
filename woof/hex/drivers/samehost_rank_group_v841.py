@@ -137,9 +137,15 @@ def op_construct(ctx, *, local, attach, arwen_checkout, stop_on_refusal, compile
           ctx.physics_scope.rank(rank, device)):
         if device >= cp.cuda.runtime.getDeviceCount():
             raise ValueError(f"device {device} is not visible")
-        # Keep compiler images across forecasts. CuPy's source/options/compiler
-        # key includes every mesh dimension embedded into CUDA source.
-        rank_cache = Path(compile_cache_root) / f"rank{rank}"
+        # Share one verified CuPy image store across same-host ranks and prewarm so
+        # identical non-shape-specialized modules compile once instead of N times.
+        # CuPy keys entries by full source/options/compiler/arch (including baked shape
+        # constants) and publishes via atomic temp-file replace.
+        if (os.environ.get("WOOF_HEX_PER_RANK_CUPY_CACHE", "").strip().lower() in ("1", "true", "yes", "on")
+                and os.environ.get("WOOF_HEX_RANK_PROCESS")):
+            rank_cache = Path(compile_cache_root) / f"rank{rank}"
+        else:
+            rank_cache = Path(compile_cache_root)
         rank_cache.mkdir(parents=True, exist_ok=True)
         capability = require_cuda(device_id=device, min_compute=(12, 0), cache_dir=rank_cache)
         cache = KernelCache(capability=capability, cache_dir=rank_cache)
@@ -154,16 +160,44 @@ def op_construct(ctx, *, local, attach, arwen_checkout, stop_on_refusal, compile
         try:
             from woof.hex.cuda_suite_physics_v841 import bind_domain_ocean_ice
             bind_domain_ocean_ice(ctx.host.get("domain_ocean_ice", False))
+            _gfs_ref = attach if attach is not None else ctx.host
+            _gfs_init = _gfs_ref.get("surface_init_path")
+            if _gfs_init is not None:
+                _gfs_start = Path(str(_gfs_init) + ".gfs_v17.nc")
+                if _gfs_start.exists():
+                    from woof.core import gfs_v17_host as _gfs_v17_host
+                    from woof.hex import turbo_controls as _tc_lift
+                    _tc_lift.lift_engine_fwd_speed_shape_list()
+                    _gfs_mesh = _gfs_ref["prepared"].mesh
+                    _gfs_total = int(_gfs_mesh.dimensions["nCells"])
+                    _gfs_order = _gfs_mesh.arrays.get("cell_order_original")
+                    _gfs_ids = np.asarray(layout.cell_l2g, dtype=np.int64)
+                    _gfs_order = _gfs_ids if _gfs_order is None else np.asarray(_gfs_order, dtype=np.int64)[_gfs_ids]
+                    if int(local["constructor_values"]["n_columns"]) == len(_gfs_order) + 1:
+                        _donor = int(_gfs_mesh.attrs.get("regional_garbage_donor_cell", _gfs_total - 1))
+                        _pos = np.flatnonzero(_gfs_ids == _donor)
+                        if _pos.size == 1:
+                            _gfs_order = np.append(_gfs_order, _gfs_order[_pos[0]])
+                    _gfs_v17_host.register_start_file(_gfs_start, cells=_gfs_order, nmesh=_gfs_total)
             stack = proof._construct_device_stack(host=local, cache=cache, arwen_checkout=arwen_checkout,
                                                    backend_builder=forecast._backend_builder(ctx.host, arwen_checkout),
                                                    physics_rollback_snapshot=bool(stop_on_refusal),
                                                    **(restart.constructor_kwargs(restart_entry)
                                                       if restart_entry is not None else {}))
+            from woof.hex import turbo_controls as _tc_rg
+            if _tc_rg.fast_dycore_enabled():
+                from woof.hex.cuda_driver_fast_v841 import install_fast_driver_methods
+                from woof.hex.cuda_horizontal_fast_v841 import install_fast_horizontal_methods
+                install_fast_driver_methods(stack["driver"])
+                install_fast_horizontal_methods(stack["driver"].horizontal)
             from woof.hex.arwen_surface_update import attach_host
             attach_host(stack["backend"], attach if attach is not None else ctx.host, ctx.schedule, ctx.output_root,
                         dt=float(forecast.DT_SECONDS), layout=layout, wave_ranks=(ctx.rank, ctx.layouts))
-            from woof.hex.spacewx_history import refuse_unwired as refuse_spacewx
-            refuse_spacewx(stack["backend"], "a same-host rank run")
+            # spacewx_ionosphere_opt / spacewx_aurora_opt (woof.hex.spacewx_history): this rank's seam evaluates its
+            # owned cells at each frame (op_spacewx_take); every frame's monthly maps load now, before the time loop.
+            from woof.hex import spacewx_history as _spacewx_history
+            _spacewx_history.preload(_spacewx_history.backend_holders(stack["backend"]),
+                                     ctx.schedule["valid_times"].values())
             stack["restart_forcing"] = (restart.restore_forcing(restart_entry, stack)
                                          if restart_entry is not None else None)
             from woof.hex.partition_overlap_v841 import interior_edges
@@ -190,6 +224,20 @@ def op_construct(ctx, *, local, attach, arwen_checkout, stop_on_refusal, compile
             from woof.hex.uh_layers import attach_rank
             stack["uh_layers_receipt"] = attach_rank(stack, local["prepared"].mesh, cp,
                                                      initial=restart_entry is None)
+            if restart_entry is not None:
+                from woof.hex.uh_layers import restore_words
+                restore_words(stack.get("uh_layers"), restart_entry.get("uh_layers", {}))
+            # The GFS-format stream (WOOF_HEX_GFS_HISTORY, or a suite row that arms it) on this rank's owned cells;
+            # the coordinator gathers every rank's rows at each frame and writes one gfs-sfcf file (gfs_history).
+            # A resume continues the stream this rank's checkpoint entry carries.
+            from woof.hex import gfs_history as _gfs_history
+            from woof.hex.physics_suites import suite_gfs_history as _suite_gfs_history
+            stack["gfs_history_receipt"] = _gfs_history.attach_rank(
+                stack, cp, mesh=local["prepared"].mesh, n_owned=int(layout.n_owned_cells),
+                suite_enabled=_suite_gfs_history(getattr(ctx.host.get("physics"), "suite", None)),
+                initial=restart_entry is None,
+                t_seconds=float(stack["driver"].atmosphere.state.time_seconds),
+                dt_seconds=float(forecast.DT_SECONDS), restart=restart_entry)
         finally:
             # Construction also enqueues device-table uploads. Finish
             # them before a failed constructor releases scoped owners.
@@ -219,7 +267,15 @@ def op_describe(ctx):
             "has_forcing": ctx.forcing is not None}
 
 
-def op_setup_exchange(ctx, *, physics_rounds, regional):
+def op_setup_exchange(
+    ctx,
+    *,
+    physics_rounds,
+    regional,
+    skip_d1: bool = False,
+    skip_final_d: bool = False,
+    trim_round_b: bool = False,
+):
     """The rank's halo exchanger on its transport, bound to its driver.
 
     A limited-area rank exchanges its stage scalars before every scalar boundary adjust on EVERY rank
@@ -230,12 +286,28 @@ def op_setup_exchange(ctx, *, physics_rounds, regional):
     from woof.hex.partition_samehost_v841 import SameHostHaloExchanger
     from woof.hex.drivers.samehost_forecast_v841 import _exchange_before_scalar_boundary_adjust
 
-    exchanger = SameHostHaloExchanger(ctx.table, ctx.transport, expected_sequence=tuple(physics_rounds))
+    exchanger = SameHostHaloExchanger(
+        ctx.table,
+        ctx.transport,
+        expected_sequence=tuple(physics_rounds),
+        skip_d1=bool(skip_d1),
+        skip_final_d=bool(skip_final_d),
+        trim_round_b=bool(trim_round_b),
+    )
     driver = ctx.stack["driver"]
+    exchanger.scalar_comm = getattr(ctx, "scalar_comm", None)
     driver.halo_exchanger_v841 = exchanger
     exchanger.interior_edge_mask = ctx.stack["interior_edge_mask"]
     if regional:
         _exchange_before_scalar_boundary_adjust(driver.regional_v841, exchanger)
+    elif exchanger.scalar_comm is not None:
+        # The ordinary rank step is constructed independently of the single-card forecast.
+        # Bind after the exchanger so the planner can check for rank agreement.
+        from woof.hex import scalar_substep
+        scalar_substep.install(driver)
+    negotiate = getattr(ctx.transport, "negotiate_p2p", None)
+    if negotiate is not None:
+        negotiate()
     ctx.exchanger = exchanger
     return None
 
@@ -267,7 +339,12 @@ def op_release_preparation(ctx):
 
 def op_first_call(ctx):
     from woof.hex import f000_first_call
-    return f000_first_call.read_arwen_first_call(ctx.stack["backend"], ctx.cp)
+    # A limited-area seam is one column wider than the local cells (the garbage column); the first call's fields are
+    # cut to the local cells, as the one-card driver cuts them (solve_cells), so the coordinator assembles them over the
+    # owned union.  THE BREAKAGE THIS PREVENTS (bake 2, 11 Dec 2026, a 3 km region on arwen_mpas_column on two cards):
+    # 'rank 0 cell: entity axis 78728 is not an expected extent (77377, 78727)' at the first step.
+    return f000_first_call.read_arwen_first_call(ctx.stack["backend"], ctx.cp,
+                                                 solve_cells=int(ctx.layout.n_local_cells))
 
 
 def op_advance(ctx, *, step, refl_due, first, card_selection, last=False, expected_time=None):
@@ -286,6 +363,8 @@ def op_advance(ctx, *, step, refl_due, first, card_selection, last=False, expect
                    attrs={"step": step, "card_selection": card_selection})
         ctx.active_interval = True
     stack, exchanger = ctx.stack, ctx.exchanger
+    from woof.hex.turbo_controls import set_step_context as _turbo_set_step
+    _turbo_set_step(step, is_history=bool(refl_due or last))
     exchanger.begin_step(step)
     iau, index = ctx.iau_forcing, ctx.iau_index
     result = ctx.proof.execute_composite_step(driver=stack["driver"], backend=stack["backend"],
@@ -302,6 +381,10 @@ def op_advance(ctx, *, step, refl_due, first, card_selection, last=False, expect
     # After the boundary round: the halo edges around every owned cell's vertices hold this step's words.
     from woof.hex.uh_layers import rank_update
     rank_update(stack)
+    if stack.get("gfs_history") is not None:
+        from woof.hex import gfs_history as _gfs_history
+        _gfs_history.rank_update(stack, t_seconds=float(step) * float(ctx.forecast.DT_SECONDS),
+                                 dt_seconds=float(ctx.forecast.DT_SECONDS))
     ctx.previous = result.committed.surface_updates
     ctx.forcing = result.dynamics_tendencies
     return {"driver": asdict(result.committed.receipt),
@@ -353,6 +436,12 @@ def op_final(ctx):
         out["stochastic"] = driver.stochastic.receipt()
     if ctx.iau_forcing is not None:
         out["iau"] = ctx.iau_forcing.receipt()
+    if ctx.rank == 0 and ctx.stack is not None:
+        svc = getattr(ctx.stack.get("backend"), "_surface_updates", None)
+        ocn = getattr(svc, "ocean", None) if svc is not None else None
+        if ocn is not None and hasattr(ocn, "log_final_books"):
+            ocn.log_final_books()
+            out["coupled_ocean"] = ocn.receipt()
     return out
 
 
@@ -393,6 +482,60 @@ def couple_waves(group, *, initial=False):
         group.call("wave_roughness", per_rank=[{"values": None}] + [{"values": value} for value in values])
 
 
+def op_ocean_take(ctx):
+    """A rank other than 0: its owned coupled-ocean flux accumulators for the coupling window just ended."""
+    from woof.hex.ocean_coupled import CoupledOceanRankPeer
+    svc = getattr(ctx.stack["backend"], "_surface_updates", None)
+    ocn = getattr(svc, "ocean", None) if svc is not None else None
+    return ocn.take_pending() if isinstance(ocn, CoupledOceanRankPeer) else None
+
+
+def op_ocean_publish(ctx, *, payload=None, initial=False):
+    """A rank other than 0: receive sliced ownership/SST/currents/ice from rank 0 and publish locally."""
+    from woof.hex.ocean_coupled import CoupledOceanRankPeer
+    if payload is None:
+        return None
+    svc = getattr(ctx.stack["backend"], "_surface_updates", None)
+    ocn = getattr(svc, "ocean", None) if svc is not None else None
+    if isinstance(ocn, CoupledOceanRankPeer):
+        if initial:
+            ocn.receive_initial(payload)
+        else:
+            ocn.receive_update(payload)
+    return None
+
+
+def couple_ocean(group, *, initial=False, restoring=False):
+    """Coordinator's multi-rank coupled-ocean exchange: mirrors ``couple_waves``.
+
+    On ``initial=True`` (once before capture(0) and step 1), rank 0 sends each peer rank its
+    owned-cell ocean mask and initial ocean SST/currents/ice. After each step, if the coupling
+    window has completed (``ocean._couple_due``), rank 0 gathers every peer's 2D owned flux
+    accumulators, steps the single ocean once, and scatters updated sea-surface fields back.
+    No-op with coupled ocean off or one rank.
+    """
+    from woof.hex.ocean_coupled import CoupledOcean
+    ctx0 = group.contexts[0]
+    svc = getattr(ctx0.stack["backend"], "_surface_updates", None)
+    ocn = getattr(svc, "ocean", None) if svc is not None else None
+    if not isinstance(ocn, CoupledOcean) or not getattr(ocn, "_multi_rank", False):
+        return
+    if initial:
+        payloads = ocn.peer_initial_payloads(restoring=restoring)
+        group.call("ocean_publish", initial=True,
+                   per_rank=[{"payload": None}] + [{"payload": p} for p in payloads])
+        return
+    if not getattr(ocn, "_couple_due", False):
+        return
+    pending = group.call("ocean_take")[1:]
+    device, stream = ctx0.device_scope()
+    with device, stream:
+        updates = ocn.couple_rank_group(pending)
+        ctx0.cp.cuda.get_current_stream().synchronize()
+    group.call("ocean_publish", initial=False,
+               per_rank=[{"payload": None}] + [{"payload": u} for u in updates])
+
+
 def wave_output(group, endpoint):
     """Rank 0 writes the run's wave frame at an output boundary (the one-card route's capture does the same)."""
     ctx0 = group.contexts[0]
@@ -405,14 +548,69 @@ def wave_output(group, endpoint):
         ctx0.cp.cuda.get_current_stream().synchronize()
 
 
+def op_gfs_v17_interface_pressure(ctx, *, columns):
+    """Whether this rank's seam runs the gfs_v17 group (None: it does not), with the owned columns of the interface
+    pressure its host reads at step 1 when ``columns`` (``samehost_forecast_v841._gfs_v17_whole_mesh``)."""
+    reader = getattr(ctx.stack["backend"], "gfs_v17_interface_pressure", None)
+    if reader is None or not getattr(getattr(ctx.stack["backend"], "_seam", None), "_gfs_group", False):
+        return None
+    if not columns:
+        return {"pressure": None}
+    with ctx.cp.cuda.Device(ctx.device), (ctx.stream if ctx.stream is not None else nullcontext()):
+        value = reader(ctx.stack["driver"].atmosphere, ctx.host["scalar_names"])
+        owned = ctx.cp.asnumpy(value[:, : int(ctx.layout.n_owned_cells)])
+    return {"pressure": owned}
+
+
+def op_gfs_v17_whole_mesh(ctx, *, interface_pressure, cell_area):
+    """Register the whole mesh's gfs_v17 set-up values for this rank's host (woof.core.gfs_v17_whole_mesh)."""
+    from woof.core import gfs_v17_whole_mesh
+    gfs_v17_whole_mesh.register(interface_pressure=interface_pressure, cell_area=cell_area)
+    return None
+
+
+def op_gfs_geometry(ctx):
+    """This rank's owned latCell / lonCell / interface heights for the gfs-sfcf files (None: the stream is off)."""
+    return ctx.stack.get("gfs_geometry") if ctx.stack.get("gfs_history") is not None else None
+
+
+def op_gfs_take(ctx, *, step):
+    """This rank's GFS-format rows at a history frame (gfs_history.rank_take; None: the stream is off)."""
+    if ctx.stack.get("gfs_history") is None:
+        return None
+    from woof.hex import gfs_history as _gfs_history
+    with ctx.cp.cuda.Device(ctx.device), (ctx.stream if ctx.stream is not None else nullcontext()):
+        return _gfs_history.rank_take(ctx.stack, float(step) * float(ctx.forecast.DT_SECONDS))
+
+
+def op_spacewx_armed(ctx):
+    """Whether this rank's seam writes the space-weather rows (spacewx_ionosphere_opt / spacewx_aurora_opt)."""
+    from woof.hex import spacewx_history as _spacewx_history
+    return bool(_spacewx_history.backend_holders(ctx.stack["backend"]))
+
+
+def op_spacewx_take(ctx, *, valid_time):
+    """This rank's space-weather rows on its owned cells at a frame's valid time (spacewx_history.owned_fields;
+    None: the options are off)."""
+    from woof.hex import spacewx_history as _spacewx_history
+    if not _spacewx_history.backend_holders(ctx.stack["backend"]):
+        return None
+    with ctx.cp.cuda.Device(ctx.device), (ctx.stream if ctx.stream is not None else nullcontext()):
+        return _spacewx_history.owned_fields(ctx.stack["backend"], valid_time, int(ctx.layout.n_owned_cells))
+
+
 OPS = {
     "wave_take": op_wave_take, "wave_roughness": op_wave_roughness,
+    "ocean_take": op_ocean_take, "ocean_publish": op_ocean_publish,
     "release_preparation": op_release_preparation,
     "construct": op_construct, "initial_surface": op_initial_surface, "describe": op_describe,
     "setup_exchange": op_setup_exchange, "iau": op_iau, "collect_owned": op_collect_owned,
     "capture": op_capture, "first_call": op_first_call, "advance": op_advance, "clock": op_clock,
     "health": op_health, "compile_manifest": op_compile_manifest, "checkpoint": op_checkpoint,
     "collect_forcing": op_collect_forcing, "final": op_final,
+    "gfs_v17_interface_pressure": op_gfs_v17_interface_pressure, "gfs_v17_whole_mesh": op_gfs_v17_whole_mesh,
+    "gfs_geometry": op_gfs_geometry, "gfs_take": op_gfs_take, "spacewx_armed": op_spacewx_armed,
+    "spacewx_take": op_spacewx_take,
 }
 
 
@@ -450,6 +648,14 @@ def rank_host_parallelism(executor):
         return "one process per rank"
     gil = getattr(sys, "_is_gil_enabled", None)
     return "serialised (GIL)" if gil is None or gil() else "rank threads (free-threaded Python)"
+
+
+def boundary_serial_enabled() -> bool:
+    """Whether ``collect_owned`` runs rank by rank (``WOOF_HEX_BOUNDARY_SERIAL=1``) instead of all ranks at once."""
+    value = os.environ.get("WOOF_HEX_BOUNDARY_SERIAL", "0").strip()
+    if value not in ("0", "1"):
+        raise ValueError("WOOF_HEX_BOUNDARY_SERIAL must be 0 or 1; prevents an ambiguous boundary collection mode")
+    return value == "1"
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -511,10 +717,21 @@ class ThreadRankGroup:
                                    streams=self.streams)
         return self
 
-    def call(self, name, *, per_rank=None, **kwargs):
+    def call(self, name, *, per_rank=None, serial=None, **kwargs):
         operation = OPS[name]
-        return self.ranks.call(lambda rank: operation(self.contexts[rank], **kwargs,
-                                                      **({} if per_rank is None else per_rank[rank])))
+        if serial is None:
+            serial = boundary_serial_enabled() if name == "collect_owned" else False
+        elif serial and name != "collect_owned":
+            raise ValueError(f"serial execution is only supported for collect_owned, not {name!r}")
+        runner = self.ranks._call_serial if serial else self.ranks.call
+        values = runner(lambda rank: operation(self.contexts[rank], **kwargs,
+                                               **({} if per_rank is None else per_rank[rank])))
+        if name == "capture" and kwargs.get("deferred"):
+            # The streamed-frame face (.result() and .field(name)) on every executor.
+            from woof.hex.frame_transport import LocalFrame
+            values = [LocalFrame(value, rank) if hasattr(value, "result") else value
+                      for rank, value in enumerate(values)]
+        return values
 
     def step(self, step, *, dt, last, **kwargs):
         def advance(rank):
@@ -573,6 +790,53 @@ class _Ready:
 
     def result(self):
         return self.arrays
+
+    def field(self, name):
+        from concurrent.futures import Future
+        future = Future()
+        future.set_result(self.arrays[name])
+        return future
+
+    def release(self, name):
+        self.arrays.pop(name, None)
+
+
+def _attempt(function):
+    try:
+        return function(), None
+    except Exception as error:
+        return None, error
+
+
+class _LocalBoundary:
+    """Rank 0's own streamed boundary collection: its queued pinned copies and how each block is cut from them."""
+
+    def __init__(self, header, hosts, transfer):
+        self.header, self._hosts, self._transfer = header, hosts, transfer
+        self.rank = 0
+        self._done = False
+
+    @property
+    def names(self):
+        return [entry["path"] for entry in self.header["entries"]]
+
+    def field(self, name):
+        from concurrent.futures import Future
+        future = Future()
+        try:
+            if not self._done:
+                self._transfer.wait()
+                self._done = True
+            future.set_result(self._hosts[name])
+        except BaseException as error:
+            future.set_exception(error)
+        return future
+
+    def release(self, name):
+        self._hosts.pop(name, None)
+
+    def stats(self):
+        return dict(rank=0, transport="in process", kind="boundary", raw_bytes=None, wire_bytes=0, seconds=None)
 
 
 class RankProcessFailed(RuntimeError):
@@ -648,34 +912,129 @@ def _same(left, right):
 
 def replay_spec(door_replay):
     """What a rank process needs to rebuild this process's module state: the door's request and driver argv
-    (the mesh bind and the physics resolution are replayed), and every module constant as it is now."""
-    from woof.hex import numerics
+    (the mesh bind and the physics resolution are replayed), what the physics resolution registered here at run
+    time, and every module constant as it is now."""
+    from woof.hex import numerics, run_time_registry
     if door_replay is None:
         raise ValueError("one process per card on the WOOF-ArWen-physics route needs the door's request to rebuild "
                          "the forecast's module state in each rank process")
     return {"numerics": numerics.mode(), "repo": door_replay["repo"], "request": door_replay["request"],
             "driver_argv": list(door_replay["driver_argv"]), "constants": _module_constants(),
+            "registrations": run_time_registry.snapshot(),
+            "mesh_rows_text": mesh_rows_snapshot(),
             # The engine tree a run names is put on sys.path when it is first imported
             # (cuda_arwen_physics_v841); a rank process imports from the same places.
             "sys_path": list(sys.path)}
 
 
+def mesh_rows_snapshot() -> list[str]:
+    """The text of every runtime mesh-rows document this process reads ($WOOF_HEX_MESH_ROWS), for the rank requests."""
+    from woof.hex import mesh_rows
+    return [path.read_text() for path in mesh_rows.row_files() if path.is_file()]
+
+
+def adopt_mesh_rows(texts) -> list[str]:
+    """Make the forecast process's runtime mesh rows this rank process's own, when they are not on this host's disk.
+
+    THE BREAKAGE THIS PREVENTS (woof hex 0.7.6, gfs_v17 15 km on 16 cards over two boxes, 9 Dec 2026): the door
+    writes the own-mesh row (with the init's level count) beside --out on the lead host and names it in
+    $WOOF_HEX_MESH_ROWS; a joined host's ranks found no such file, bound the mesh from its grid and static alone,
+    and refused: "neither None nor ...native.static.nc declares nVertLevels".  The rows travel in the request and
+    are written under this host's temporary directory, so every host binds the row the lead bound.
+    """
+    from woof.hex import mesh_rows
+    if not texts or all(path.is_file() for path in mesh_rows.row_files()) and mesh_rows.row_files():
+        return []
+    import tempfile
+    folder = Path(tempfile.mkdtemp(prefix="gpuwm-hex-mesh-rows-"))
+    paths = []
+    for index, text in enumerate(texts):
+        path = folder / f"rows-{index}.json"
+        path.write_text(text)
+        paths.append(str(path))
+    os.environ[mesh_rows.MESH_ROWS_ENVIRONMENT] = os.pathsep.join(paths)
+    return paths
+
+
 def bootstrap(spec):
-    """Rebuild the forecast process's module state here: numerics, the door's mesh bind, the driver's physics
-    resolution, then every module constant the forecast process holds."""
+    """Rebuild the forecast process's module state here: numerics, the forecast process's run-time registrations,
+    the door's mesh bind, the driver's physics resolution, then every module constant the forecast process holds.
+
+    The registrations come first, as they did in the forecast process (the door resolves the physics before it
+    binds): the bind admits the run's convection request against them (woof.hex.run_time_registry)."""
     for entry in reversed(spec.get("sys_path") or ()):
         if entry not in sys.path:
             sys.path.insert(0, entry)
-    from woof.hex import numerics
+    from woof.hex import numerics, run_time_registry
     numerics.set_mode(spec["numerics"], source="same-host rank process request")
+    registered = run_time_registry.replay(spec.get("registrations"))
+    adopted = adopt_mesh_rows(spec.get("mesh_rows_text"))
     from woof.hex import forecast_door as door
     binding, driver = door._load_drivers(spec["repo"])
+    if adopted:
+        from woof.hex import mesh_rows as _mesh_rows
+        for path in adopted:
+            for name, row in _mesh_rows.apply_rows({}, binding.MeshBinding, rows=_mesh_rows.read_rows(path)).items():
+                binding.MESH_BINDINGS.setdefault(name, row)
     door._bind(binding, driver, spec["request"])
     args = driver.parse_args(spec["driver_argv"])
     driver.resolve_driver_physics(args)
     driver.resolve_physics_backend_row(args)
     record = _apply_module_constants(spec["constants"])
+    record["registrations_replayed"] = registered
     return driver, record
+
+
+#: Bytes a time when the lead streams a file to a joined host.
+FILE_CHUNK_BYTES = 64 * 2**20
+
+
+def lead_only_files(host) -> list[str]:
+    """Files a rank reads by path that only the lead host wrote: gfs_v17's start companion beside the physics init.
+
+    THE BREAKAGE THIS PREVENTS (woof hex 0.7.6, gfs_v17 15 km on 16 cards over two boxes, 9 Dec 2026): every rank of
+    the joined host refused at construct, "physics_order 'gfs_v17_group' runs GFS v17's physics group from the gfs_v17
+    start door's companion file (<physics-init>.gfs_v17.nc); none was given": the lead writes
+    ``<physics-init>.gfs_v17.nc`` on its own disk, and the joined host's ranks look for it by path on theirs.
+    """
+    init = (host or {}).get("surface_init_path")
+    if init is None:
+        return []
+    base = Path(str(init))
+    return sorted(str(path) for path in base.parent.glob(base.name + ".gfs_v17*") if path.is_file())
+
+
+def send_files(link, paths) -> None:
+    """Stream ``paths`` over ``link`` (chunks, then an empty chunk per file), in the order the plan names them."""
+    for path in paths:
+        with open(path, "rb") as handle:
+            while True:
+                chunk = handle.read(FILE_CHUNK_BYTES)
+                link.send(chunk)
+                if not chunk:
+                    break
+
+
+def receive_files(link, entries) -> list[str]:
+    """Write the files the lead streams (``entries``: [{"path", "bytes"}]) at the same paths on this host."""
+    written = []
+    for entry in entries:
+        target = Path(entry["path"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(target.name + ".partial")
+        size = 0
+        with open(partial, "wb") as handle:
+            while True:
+                chunk = link.recv()
+                if not chunk:
+                    break
+                handle.write(chunk)
+                size += len(chunk)
+        if size != int(entry["bytes"]):
+            raise RuntimeError(f"{target}: received {size} bytes of {int(entry['bytes'])} from the lead host")
+        os.replace(partial, target)
+        written.append(str(target))
+    return written
 
 
 class ProcessRankGroup:
@@ -683,7 +1042,7 @@ class ProcessRankGroup:
 
     executor = "processes"
 
-    def __init__(self, contexts0, devices, tables, *, job, timeout, owner_paths=()):
+    def __init__(self, contexts0, devices, tables, *, job, timeout, owner_paths=(), session=None, plan=None):
         from woof.hex.rank_processes import RankProcesses
         self.ctx = contexts0
         self.contexts = [contexts0]
@@ -691,9 +1050,19 @@ class ProcessRankGroup:
         self.size = len(self.devices)
         self.timeout = float(timeout)
         neighbours = {rank: [int(peer.peer) for peer in tables[rank].peers] for rank in range(self.size)}
+        # Several hosts: rank 0 starts only its own host's ranks; the others are started by their host
+        # (serve_joined_host) and link to rank 0 over TCP.  Halo socketpairs exist only between local ranks.
+        self.session, self.plan = session, plan
+        self.local = set(range(self.size)) if plan is None else set(plan.local_ranks(0))
+        self.remote = sorted(set(range(self.size)) - self.local)
+        neighbours = {rank: [peer for peer in peers if peer in self.local]
+                      for rank, peers in neighbours.items() if rank in self.local}
         self.neighbours = neighbours
         self.group = RankProcesses(self.devices, neighbours, module=MODULE, timeout=self.timeout,
-                                   job=str(job), owner_paths=owner_paths)
+                                   job=str(job), owner_paths=owner_paths,
+                                   ranks=sorted(self.local - {0}))
+        import threading
+        self._failure_lock = threading.Lock()
         self.failed = False
         self.failure = None
         self.time_seconds = None
@@ -721,15 +1090,43 @@ class ProcessRankGroup:
                                 threads=max(1, min(os.cpu_count() or 1, 32))) if sources else None)
         if shared is not None:
             self.group.shared_fd = shared.fd
+        if hasattr(self.group, "on_pre_kill"):
+            self.group.on_pre_kill(self._pre_kill_quiesce)
         self.group.on_failure(self._child_failed)
+        # A group made without __init__ (tests) is a one-host group.
+        session, local_ranks = getattr(self, "session", None), getattr(self, "local", None)
         try:
+            if session is not None:
+                # A joined host that exits non-zero stops this host's ranks as a failed local rank would.
+                if hasattr(session, "on_failure"):
+                    session.on_failure(self._child_failed)
+                # Each joined host learns its ranks and cards, then starts their processes; they link back here.
+                files = lead_only_files(getattr(self.ctx, "host", None))
+                plan = dict(host_of_rank=list(self.plan.host_of_rank), card_of_rank=list(self.plan.card_of_rank),
+                            timeout=self.timeout,
+                            files=[dict(path=path, bytes=os.path.getsize(path)) for path in files])
+                for host in range(1, len(self.plan.hosts)):
+                    session.host_link(host).send(plan)
+                    send_files(session.host_link(host), files)
             self.group.start()
             self.started = True
+            # This route has a separate frame channel. Use the idle local output sockets for
+            # one integer collective, keeping it out of the command and asynchronous frame streams.
+            if session is None and getattr(self.group, "output_links", None):
+                from woof.hex.rank_processes import ProcessComm
+                self.ctx.scalar_comm = ProcessComm(0, self.size, self.group.output_links)
+                for request in requests[1:]:
+                    request["scalar_ranks"] = self.size
+            for rank in getattr(self, "remote", ()):
+                self.group.step_links[rank] = session.rank_link("step", rank, self.timeout)
             self.halo_links = {peer: (self.group.halo_sockets[peer], self.group.halo_flags.pop(peer))
                                for peer in self.neighbours[0]}
+            self._open_frame_links(session)
 
             def send(rank):
-                self.group.step_links[rank].send(requests[rank], None if shared is None else shared.persistent_id)
+                # A rank on another host cannot map this host's shared objects: they travel in its request.
+                local = (local_ranks is None or rank in local_ranks) and shared is not None
+                self.group.step_links[rank].send(requests[rank], shared.persistent_id if local else None)
                 requests[rank] = None
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=max(1, self.size - 1), thread_name_prefix="hex-rank-request") as pool:
@@ -742,10 +1139,87 @@ class ProcessRankGroup:
         return {"rank_processes": [dict(rank=rank, pid=process.pid) for rank, process in self.group.processes.items()],
                 "rank_process_parent_pid": os.getpid()}
 
+    def _open_frame_links(self, session):
+        """Rank 0's receiver for every rank's frame data link (woof.hex.frame_transport): same-host ranks' shared
+        segments, other hosts' streams (each host's ranks share one staging budget)."""
+        from woof.hex.frame_transport import DataReceiver, StagingGroup
+        self.receivers = {}
+        self.frame_rows = []
+        for rank, sock in sorted((getattr(self.group, "data_sockets", None) or {}).items()):
+            self.receivers[rank] = DataReceiver(sock, rank=rank, shared=True, on_failure=self._data_failed)
+        if hasattr(self.group, "data_sockets"):
+            self.group.data_sockets = {}
+        remote = list(getattr(self, "remote", ()))
+        if remote and session is not None:
+            hosts = {}
+            for rank in remote:
+                hosts.setdefault(int(self.plan.host_of_rank[rank]), []).append(rank)
+            for host, ranks in sorted(hosts.items()):
+                budget = StagingGroup(len(ranks))
+                for rank in ranks:
+                    link = session.rank_link("data", rank, self.timeout)
+                    link.sock.settimeout(None)
+                    self.receivers[rank] = DataReceiver(link.sock, rank=rank, shared=False,
+                                                        on_failure=self._data_failed, budget_group=budget)
+
+    def _latch_failure(self, reason):
+        """Record the first originating failure atomically BEFORE publishing ``self.failed = True``."""
+        lock = getattr(self, "_failure_lock", None)
+        if lock is not None:
+            with lock:
+                if self.failure is None:
+                    self.failure = str(reason)
+                self.failed = True
+        else:
+            if self.failure is None:
+                self.failure = str(reason)
+            self.failed = True
+
+    def _data_failed(self, reason):
+        """A rank's frame data link broke: that frame has failed by name; the next command fails the run."""
+        self._latch_failure(reason)
+
+    def _streams(self, name, common):
+        if not getattr(self, "receivers", None) or len(self.receivers) != self.size - 1:
+            return False
+        if os.environ.get("WOOF_HEX_FRAME_STREAM", "1").strip() == "0":
+            return False
+        return (name == "capture" and bool(common.get("deferred"))) or name == "collect_owned"
+
+    def _local_collect(self):
+        """Rank 0's own boundary collection: queued pinned copies, cut on the boundary writer's thread."""
+        from woof.hex.drivers.samehost_identity_v841 import collect_owned_deferred
+        from woof.hex.snapshot_transfer import SnapshotTransfer
+        ctx = self.ctx
+        cp = ctx.cp
+        device, stream = ctx.device_scope()
+        with device, stream, ctx.physics_scope.rank(ctx.rank, ctx.device):
+            with SnapshotTransfer(cp) as transfer:
+                header, hosts = collect_owned_deferred(ctx.layouts, ctx.rank, ctx.stack, transfer.download)
+                transfer.seal()
+            began = time.perf_counter()
+            try:
+                (ctx.stream if ctx.stream is not None else cp.cuda.get_current_stream()).synchronize()
+            finally:
+                self.sync_seconds[0] += time.perf_counter() - began
+                self.sync_calls[0] += 1
+        header["form"] = "local"
+        return _LocalBoundary(header, hosts, transfer)
+
+    def _pre_kill_quiesce(self, reason) -> bool:
+        transport = self.ctx.transport
+        quiesce = getattr(transport, "quiesce_p2p_before_kill", None)
+        if quiesce is None:
+            return True
+        try:
+            return bool(quiesce(reason))
+        except Exception:
+            return False
+
     def _child_failed(self, reason):
-        self.failed = True
-        if self.failure is None:
-            self.failure = reason
+        self._latch_failure(reason)
+        if getattr(self, "session", None) is not None:
+            self.session.kill()   # every other host's process, and with it its ranks (parent-death signal)
         transport = self.ctx.transport
         if transport is not None:
             try:
@@ -757,10 +1231,18 @@ class ProcessRankGroup:
 
     def abort(self, reason):
         """Rank 0's own abort point (the coordinator thread): a child's failure need not end this process."""
+        self._aborted = True
+        # Latch the initiating cause BEFORE tearing down children so induced child EOF cannot mask it.
+        self._latch_failure(reason)
+        if not self._pre_kill_quiesce(reason):
+            # Rank 0 still holds un-drained P2P IPC imports: do NOT kill surviving child exporters
+            # while this CUDA context remains alive! Raise so caller unwinds/terminates rank 0 first.
+            from woof.hex.partition_samehost_transport_v841 import SameHostTransportError
+            raise SameHostTransportError(
+                f"rank 0 P2P IPC imports failed to drain/close during abort ({reason}); "
+                "refusing to kill surviving exporters while imports remain live"
+            )
         self.group.abort(reason)
-        self.failed = True
-        if self.failure is None:
-            self.failure = str(reason)
         if self.ctx.transport is not None:
             try:
                 self.ctx.transport.abort(reason)
@@ -769,8 +1251,8 @@ class ProcessRankGroup:
 
     # -- one command ---------------------------------------------------------------------------------------------
 
-    def _send(self, name, common, per_rank):
-        for rank in range(1, self.size):
+    def _send(self, name, common, per_rank, ranks=None):
+        for rank in (range(1, self.size) if ranks is None else ranks):
             kwargs = dict(common)
             if per_rank is not None:
                 kwargs.update(per_rank[rank])
@@ -778,10 +1260,27 @@ class ProcessRankGroup:
 
     def _receive(self, ranks=None):
         values, errors = {}, []
-        for rank in (range(1, self.size) if ranks is None else ranks):
-            try:
-                reply = self.group.step_links[rank].recv()
-            except Exception as error:
+        ranks = list(range(1, self.size) if ranks is None else ranks)
+        links = self.group.step_links
+        remote = [rank for rank in ranks if getattr(links[rank], "inband", False)]
+        replies = {}
+        if len(remote) > 1:
+            # Ranks on another host answer over TCP: each reply is read on its own thread (ProcessComm._gather0's
+            # pattern), so one slow link does not hold the others; replies are still taken in rank order.
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(32, len(remote)), thread_name_prefix="hex-rank-reply") as pool:
+                pending = {rank: pool.submit(links[rank].recv) for rank in remote}
+                for rank in ranks:
+                    if rank not in pending:
+                        replies[rank] = _attempt(links[rank].recv)
+                for rank, future in pending.items():
+                    replies[rank] = _attempt(future.result)
+        else:
+            for rank in ranks:
+                replies[rank] = _attempt(links[rank].recv)
+        for rank in ranks:
+            reply, error = replies[rank]
+            if error is not None:
                 errors.append(f"rank {rank}: {type(error).__name__}: {error}")
                 continue
             kind = reply[0]
@@ -815,18 +1314,70 @@ class ProcessRankGroup:
                 after()
         return result
 
-    def call(self, name, *, per_rank=None, after=None, **common):
+    def _call_serial(self, name, common, per_rank, after, stream, began):
+        """Run ``collect_owned`` one rank at a time (rank 0, then ranks 1..size-1 sequentially)."""
+        from woof.hex.frame_transport import FrameAck, LocalFrame
+        kwargs0 = dict(common)
+        if per_rank is not None:
+            kwargs0.update(per_rank[0])
+        try:
+            if stream and name == "collect_owned":
+                result0 = self._local_collect()
+            else:
+                result0 = self._local(name, kwargs0, after)
+        except BaseException as error:
+            self.abort(f"rank 0: {type(error).__name__}: {error}")
+            raise
+        send_common = dict(common, _frame_stream=True) if stream else common
+        values = {}
+        for rank in range(1, self.size):
+            try:
+                self._send(name, send_common, per_rank, ranks=(rank,))
+            except BaseException as error:
+                self.abort(f"rank {rank}: {type(error).__name__}: {error}")
+                raise
+            rank_values, errors = self._receive([rank])
+            if errors:
+                self.abort(errors[0])
+                raise RankProcessFailed(f"{name} failed on a rank process: " + "\n".join(errors))
+            value = rank_values[rank]
+            if stream and isinstance(value, FrameAck):
+                try:
+                    value = self.receivers[rank].frame(value)
+                except BaseException as error:
+                    self.abort(f"rank frame: {type(error).__name__}: {error}")
+                    raise
+            values[rank] = value
+        if stream:
+            acknowledged = time.perf_counter() - began
+            if name == "capture" and hasattr(result0, "result"):
+                result0 = LocalFrame(result0, 0)
+            self._frame_row(name, values, acknowledged)
+        return [result0] + [values[rank] for rank in range(1, self.size)]
+
+    def call(self, name, *, per_rank=None, after=None, serial=None, **common):
         from woof.hex.partition_executor_v841 import ExecutorError
         if self.failed:
             raise ExecutorError(f"a failed rank group cannot resume ({self.failure})")
-        self._send(name, common, per_rank)
+        if serial is None:
+            serial = boundary_serial_enabled() if name == "collect_owned" else False
+        elif serial and name != "collect_owned":
+            raise ValueError(f"serial execution is only supported for collect_owned, not {name!r}")
+        stream = self._streams(name, common)
+        began = time.perf_counter()
+        if serial:
+            return self._call_serial(name, common, per_rank, after, stream, began)
+        self._send(name, dict(common, _frame_stream=True) if stream else common, per_rank)
         local_error = None
         result0 = None
         try:
             kwargs = dict(common)
             if per_rank is not None:
                 kwargs.update(per_rank[0])
-            result0 = self._local(name, kwargs, after)
+            if stream and name == "collect_owned":
+                result0 = self._local_collect()
+            else:
+                result0 = self._local(name, kwargs, after)
         except BaseException as error:
             local_error = error
             self.abort(f"rank 0: {type(error).__name__}: {error}")
@@ -838,7 +1389,45 @@ class ProcessRankGroup:
         if errors:
             self.abort(errors[0])
             raise RankProcessFailed(f"{name} failed on a rank process: " + "\n".join(errors))
+        if stream:
+            from woof.hex.frame_transport import FrameAck, LocalFrame
+            try:
+                for rank in range(1, self.size):
+                    if isinstance(values[rank], FrameAck):
+                        values[rank] = self.receivers[rank].frame(values[rank])
+            except BaseException as error:
+                self.abort(f"rank frame: {type(error).__name__}: {error}")
+                raise
+            acknowledged = time.perf_counter() - began
+            if name == "capture" and hasattr(result0, "result"):
+                result0 = LocalFrame(result0, 0)
+            self._frame_row(name, values, acknowledged)
         return [result0] + [values[rank] for rank in range(1, self.size)]
+
+    def _frame_row(self, name, values, acknowledged):
+        """One receipt row per streamed frame: the forecast thread's wait, then (once every rank's words are here)
+        each rank's bytes and seconds, same host against TCP (printed to the forecast log as one JSON line)."""
+        import threading
+        frames = [values[rank] for rank in range(1, self.size)]
+        row = {"kind": "boundary" if name == "collect_owned" else "capture", "forecast_thread_seconds":
+               round(acknowledged, 3), "ranks": None}
+        self.frame_rows.append(row)
+        del self.frame_rows[:-64]
+
+        def watch():
+            for frame in frames:
+                for name_ in frame.names:
+                    try:
+                        frame.field(name_).exception()
+                    except Exception:
+                        pass
+            row["ranks"] = [frame.stats() for frame in frames]
+            tcp = [r for r in row["ranks"] if r["transport"] == "tcp"]
+            row["last_field_seconds"] = max((r["seconds"] or 0.0 for r in row["ranks"]), default=0.0)
+            row["tcp_raw_bytes"] = sum(r["raw_bytes"] for r in tcp)
+            row["tcp_wire_bytes"] = sum(r["wire_bytes"] for r in tcp)
+            print(json.dumps({"frame_transport": row}, default=str), flush=True)
+        threading.Thread(target=watch, name="hex-frame-receipt", daemon=True).start()
 
     # -- the coordinator's calls -------------------------------------------------------------------------------
 
@@ -886,7 +1475,16 @@ class ProcessRankGroup:
     def final(self):
         """Every rank's end-of-run receipts; a rank process that has stopped is named instead."""
         out = [OPS["final"](self.ctx)]
-        alive = [rank for rank in range(1, self.size) if self.group.processes[rank].poll() is None]
+        receivers = getattr(self, "receivers", None) or {}
+        if receivers:
+            out[0]["frame_transport"] = {
+                "law": "woof.hex.frame_transport: same-host ranks' frames read in place from their shared segments; "
+                       "other hosts' frames streamed on one TCP data link per rank, received in parallel",
+                "receivers": [receiver.receipt() for _, receiver in sorted(receivers.items())],
+                "frames": list(getattr(self, "frame_rows", []))}
+        # A rank on another host has no process here; its link answers for it (a stopped one fails the receive).
+        alive = [rank for rank in range(1, self.size)
+                 if rank not in self.group.processes or self.group.processes[rank].poll() is None]
         for rank in alive:
             try:
                 self.group.step_links[rank].send(("call", "final", {}))
@@ -897,43 +1495,141 @@ class ProcessRankGroup:
             out.append(values.get(rank, {"rank_process": "stopped before its final receipts", "errors": errors}))
         return out
 
-    def close(self):
+    def close(self, *, _suppress_failure: bool = False):
         if not self.started:
             return
-        self.group.rank0_responded()
         transport = self.ctx.transport
-        for rank in range(1, self.size):
-            try:
-                self.group.step_links[rank].send(("close",))
-            except Exception:
-                pass
-        # NCCL/RCCL communicator destruction may rendezvous with its peers.
-        # Join it before waiting for the children's close acknowledgements.
-        if transport is not None and getattr(transport, "collective_close", False):
-            transport.close()
+        receivers = list((getattr(self, "receivers", None) or {}).values())
+        first_error = None
+        collective_close_error = None
+        collective_closed = False
         records = {}
-        for rank in range(1, self.size):
+        codes = {}
+        try:
             try:
-                reply = self.group.step_links[rank].recv()
-                if reply and reply[0] == "closed":
-                    records[rank] = reply[1]
+                self.group.rank0_responded()
+            except BaseException as error:
+                first_error = error
+            for receiver in receivers:
+                try:
+                    receiver.begin_close()
+                except Exception:
+                    pass
+            for rank in range(1, self.size):
+                try:
+                    self.group.step_links[rank].send(("close",))
+                except Exception:
+                    pass
+            # NCCL/RCCL and P2P-IPC communicator destruction may rendezvous with peers.
+            # Join it before waiting for the children's close acknowledgements, while
+            # guaranteeing child reaping and supervisor teardown even if close raises.
+            if transport is not None and getattr(transport, "collective_close", False):
+                collective_closed = True
+                try:
+                    transport.close()
+                except BaseException as error:
+                    collective_close_error = error
+                    self._latch_failure(f"rank 0 transport close failed: {type(error).__name__}: {error}")
+                    if first_error is None:
+                        first_error = error
+            for rank in range(1, self.size):
+                try:
+                    reply = self.group.step_links[rank].recv()
+                    if reply and reply[0] == "closed":
+                        records[rank] = reply[1]
+                except Exception:
+                    pass
+            try:
+                codes = self.group.join(60.0 if not self.failed else 30.0)
+                if any(code != 0 for code in codes.values()):
+                    self.group.kill()
+            except BaseException as error:
+                if first_error is None:
+                    first_error = error
+                try:
+                    self.group.kill()
+                except Exception:
+                    pass
+        finally:
+            for receiver in receivers:
+                rrank = getattr(receiver, "rank", "?")
+                try:
+                    try:
+                        drain = getattr(receiver, "drain", None)
+                        if drain is not None and not self.failed and first_error is None:
+                            drain(timeout=5.0)
+                    finally:
+                        receiver.close()
+                except BaseException as error:
+                    self._data_failed(f"data receiver for rank {rrank} close failed ({type(error).__name__}: {error})")
+                    if not isinstance(error, Exception) and first_error is None:
+                        first_error = error
+                else:
+                    if getattr(receiver, "failure", None) is not None:
+                        self._data_failed(receiver.failure)
+                    elif getattr(receiver, "closed_unfinished", 0) > 0:
+                        self._data_failed(f"data receiver for rank {rrank} closed with "
+                                          f"{receiver.closed_unfinished} unfinished frame(s)")
+                    elif getattr(receiver, "_thread", None) is not None and receiver._thread.is_alive():
+                        self._data_failed(f"data receiver thread for rank {rrank} did not stop on close")
+                    elif getattr(receiver, "_return_thread", None) is not None and receiver._return_thread.is_alive():
+                        self._data_failed(f"data receiver return thread for rank {rrank} did not stop on close")
+            try:
+                self.group.close()
             except Exception:
                 pass
-        codes = self.group.join(60.0 if not self.failed else 30.0)
-        if any(code != 0 for code in codes.values()):
-            self.group.kill()
-        self.group.close()
-        if transport is not None:
-            transport.close()
-        from woof.hex.rank_processes import process_cpu_record
-        self.records = [process_cpu_record(0)] + [records.get(rank, dict(rank=rank, missing=True))
-                                                    for rank in range(1, self.size)]
+            if transport is not None and not collective_closed:
+                try:
+                    transport.close()
+                except BaseException as error:
+                    if first_error is None:
+                        first_error = error
+            self.started = False
+            session = getattr(self, "session", None)
+            if session is not None:
+                for rank in self.remote:
+                    codes[rank] = records.get(rank, {}).get("exit_code")
+                bad_any = {rank: code for rank, code in codes.items() if code != 0}
+                try:
+                    if bad_any or self.failed or first_error is not None:
+                        session.kill()
+                    else:
+                        session.finish()
+                except BaseException as error:
+                    if first_error is None:
+                        first_error = error
+        suppress = _suppress_failure or getattr(self, "_aborted", False)
+        try:
+            from woof.hex.rank_processes import process_cpu_record
+            rec0 = process_cpu_record(0)
+        except BaseException as error:
+            rec0 = {"rank": 0, "cpu_record_error": f"{type(error).__name__}: {error}"}
+            if first_error is None:
+                first_error = error
+        self.records = [rec0] + [records.get(rank, dict(rank=rank, missing=True))
+                                 for rank in range(1, self.size)]
         self.exit_codes = {str(rank): code for rank, code in codes.items()}
-        self.started = False
+        self.close_error = first_error
+        for rank, rec in sorted(records.items()):
+            ft_fail = (rec.get("frame_transport") or {}).get("failure") if isinstance(rec, dict) else None
+            if ft_fail:
+                self._latch_failure(f"rank {rank}: {ft_fail}")
+        child_close_errors = [
+            f"rank {r}: {rec['transport_close_error']}"
+            for r, rec in sorted(records.items())
+            if isinstance(rec, dict) and rec.get("transport_close_error")
+        ]
         bad = {rank: code for rank, code in codes.items() if code != 0}
-        if bad and not self.failed:
-            raise RuntimeError(f"rank processes failed: {bad} ({self.group.failure}); their tracebacks are in the "
-                               "forecast log")
+        if not suppress:
+            if first_error is not None:
+                raise first_error
+            if child_close_errors:
+                raise RuntimeError("rank transport close failed: " + "; ".join(child_close_errors))
+            if bad:
+                raise RuntimeError(f"rank processes failed: {bad} ({self.failure or self.group.failure}); their "
+                                   "tracebacks are in the forecast log")
+            if self.failed:
+                raise RuntimeError(f"rank group failed before close completed: {self.failure}")
 
     def __enter__(self):
         return self
@@ -942,7 +1638,7 @@ class ProcessRankGroup:
         if error is not None:
             self.abort(f"coordinator: {type(error).__name__}: {error}")
         try:
-            self.close()
+            self.close(_suppress_failure=error is not None)
         except BaseException as close_error:
             if error is None:
                 raise
@@ -977,18 +1673,48 @@ def worker(job, rank, spec_text):
     rank = int(rank)
     spec = json.loads(spec_text)
     idle = float(os.environ.get("WOOF_HEX_SAMEHOST_RANK_IDLE_SECONDS", "86400"))
-    link = Link(socket.socket(fileno=int(spec["step"])), timeout=idle, name=f"step-{rank}-0")
-    # The output link is the MPAS route's writer channel; this route gathers frames on the step link.
-    try:
-        socket.socket(fileno=int(spec["output"])).close()
-    except OSError:
-        pass
+    if "connect" in spec:
+        # A rank on a host other than rank 0's (woof.hex.multihost): its step link is TCP to rank 0, which sends
+        # its request there; the joined host's request socket carries nothing.
+        from woof.hex.multihost import connect as _connect
+        try:
+            socket.socket(fileno=int(spec["request"])).close()
+        except OSError:
+            pass
+        where = spec["connect"]
+        wait = float(where.get("timeout", 3600))
+        link = Link(_connect(where["address"], where["port"], where["token"], "step", rank, timeout=wait),
+                    timeout=idle, name=f"step-{rank}-0")
+        data = _connect(where["address"], where["port"], where["token"], "data", rank, timeout=wait)
+        data_shared = False
+    else:
+        link = Link(socket.socket(fileno=int(spec["step"])), timeout=idle, name=f"step-{rank}-0")
+        data = socket.socket(fileno=int(spec["data"])) if "data" in spec else None
+        data_shared = True
     ctx = None
     code = 0
+    sender = None
     try:
+        if data is not None:
+            from woof.hex.frame_transport import DataSender
+            data.settimeout(None)
+            sender = DataSender(data, rank=rank, shared=data_shared)
         shared = spec.get("shared")
         request = link.recv(None if shared is None else SharedObjectsView(int(shared)).resolve)
         ctx = _child_context(rank, spec, request)
+        if "output" in spec:
+            output = socket.socket(fileno=int(spec["output"]))
+            if request.get("scalar_ranks"):
+                from woof.hex.rank_processes import ProcessComm
+                scalar = Link(output, timeout=idle, name=f"scalar-{rank}-0")
+                ctx.scalar_comm = ProcessComm(rank, request["scalar_ranks"], {0: scalar})
+            else:
+                output.close()
+        ctx.frame_sender = sender
+        if sender is not None:
+            from woof.hex.frame_transport import cuda_register, cuda_unregister
+            sender.pool.unregister = cuda_unregister(ctx.cp)
+            sender.pool.register = cuda_register(ctx.cp)
         while True:
             try:
                 message = link.recv()
@@ -1014,31 +1740,84 @@ def worker(job, rank, spec_text):
                     except Exception:
                         pass
                 code = 1
+                print(json.dumps(dict(rank=rank, pid=os.getpid(), failed=text)), file=sys.stderr, flush=True)
                 try:
                     link.send(("error", text, trace))
                 except Exception:
-                    break
+                    pass
+                # The run cannot continue past a rank's failed command (ProcessRankGroup.call aborts the group on
+                # any error), so this rank ends now, with code 1: its exit is what the supervisor watches
+                # (RankProcesses._watch stops and reaps the other ranks, then releases rank 0's halo waits).
+                # THE BREAKAGE THIS PREVENTS (global 10 km L127, 8 B300 ranks, 2026-11-27): rank 6 raised at
+                # step 907, replied, and went back to wait for its next command; rank 0 was inside its own step
+                # waiting on the halo rounds rank 6 would never send, so it never read the reply, and seven ranks
+                # held their cards at full use until the run was killed by hand.
+                break
     except BaseException as error:
         traceback.print_exc()
         print(json.dumps(dict(rank=rank, pid=os.getpid(), failed=f"{type(error).__name__}: {error}")),
               file=sys.stderr, flush=True)
         code = 1
     finally:
-        record = process_cpu_record(rank)
-        record.update(exit_code=code)
+        close_error = None
+        if getattr(ctx, "scalar_comm", None) is not None:
+            ctx.scalar_comm.close()
+        if sender is not None:
+            # Another host's frames still on the wire are sent before this rank reports closed (rank 0's history
+            # writer waits for them); a same-host rank's segments stay readable in rank 0 after it exits.
+            try:
+                sender.close(3600.0 if code == 0 else 5.0)
+            except BaseException as error:
+                close_error = f"{type(error).__name__}: {error}"
+                if code == 0:
+                    code = 1
+            else:
+                if code == 0 and (sender.failure is not None or sender.pool.unregister_failures > 0):
+                    code = 1
+        transport_close_error = None
         if ctx is not None:
             if ctx.gc is not None:
-                ctx.gc.exit()
+                try:
+                    ctx.gc.exit()
+                except Exception:
+                    pass
             if ctx.transport is not None:
                 try:
                     ctx.transport.close()
-                except Exception:
-                    pass
+                except BaseException as error:
+                    transport_close_error = f"{type(error).__name__}: {error}"
+                    if code == 0:
+                        code = 1
+                    print(f"rank {rank}: transport close failed: {type(error).__name__}: {error}",
+                          file=sys.stderr, flush=True)
+        try:
+            record = process_cpu_record(rank)
+        except BaseException as error:
+            record = {"rank": rank, "cpu_record_error": f"{type(error).__name__}: {error}"}
+            if code == 0:
+                code = 1
+        record.update(exit_code=code)
+        if transport_close_error is not None:
+            record["transport_close_error"] = transport_close_error
+        if sender is not None:
+            try:
+                ft_receipt = sender.receipt()
+            except Exception as error:
+                ft_receipt = {"rank": rank, "receipt_error": f"{type(error).__name__}: {error}"}
+                if code == 0:
+                    code = 1
+                    record["exit_code"] = code
+            if close_error is not None:
+                ft_receipt["close_error"] = close_error
+            record["frame_transport"] = ft_receipt
         try:
             link.send(("closed", record))
         except Exception:
             pass
-        link.close()
+        try:
+            link.close()
+        except Exception:
+            pass
         sys.stdout.flush()
         sys.stderr.flush()
     return code
@@ -1077,7 +1856,9 @@ def _child_context(rank, spec, request):
     with cp.cuda.Device(0):
         ctx.transport = ProcessHaloTransport(request["tables"], devices_here, rank, links, xp=cp,
                                              timeout=float(request["timeout"]),
-                                             field_halo_indices=request["field_indices"])
+                                             field_halo_indices=request["field_indices"],
+                                             requested=request.get("process_transport"), nccl_uid=request.get("nccl_uid"),
+                                             p2p_config=request.get("p2p_config"))
     return ctx
 
 
@@ -1086,8 +1867,71 @@ def _child_context(rank, spec, request):
 _UNSCOPED = frozenset({"initial_surface", "describe", "setup_exchange", "clock"})
 
 
+def _child_streamed(ctx, name, kwargs):
+    """A streamed frame (``capture`` with deferred copies, or ``collect_owned``): download into a lease of this
+    rank's shared pool, fence, then reply with the frame's description only (woof.hex.frame_transport)."""
+    from woof.hex.frame_transport import lease_scope
+    cp, sender = ctx.cp, ctx.frame_sender
+    lease = sender.pool.lease("capture" if name == "capture" else "boundary")
+    lease.mark_dma_pending()
+    dma_synced = False
+    try:
+        scope = ctx.physics_scope.rank(ctx.rank, ctx.device)
+        with cp.cuda.Device(ctx.device), (ctx.stream if ctx.stream is not None else nullcontext()), scope, \
+                lease_scope(lease):
+            if name == "capture":
+                result = OPS["capture"](ctx, **kwargs)
+                transfer = None
+            else:
+                from woof.hex.drivers.samehost_identity_v841 import collect_owned_deferred
+                from woof.hex.snapshot_transfer import SnapshotTransfer
+                with SnapshotTransfer(cp) as transfer:
+                    header, hosts = collect_owned_deferred(ctx.layouts, ctx.rank, ctx.stack, transfer.download)
+                    transfer.seal()
+            began = time.perf_counter()
+            try:
+                (ctx.stream if ctx.stream is not None else cp.cuda.get_current_stream()).synchronize()
+            finally:
+                ctx.sync_seconds += time.perf_counter() - began
+                ctx.sync_calls += 1
+        if name == "capture":
+            arrays = result.result() if hasattr(result, "result") else result
+            result = None
+            dma_synced = True
+            lease.mark_dma_done()
+            return sender.publish("capture", arrays, lease)
+        transfer.wait()
+        dma_synced = True
+        lease.mark_dma_done()
+        derive = header["derive"]
+        if sender.shared:
+            header["form"] = "local"
+            arrays = hosts
+        else:
+            # Another host: send each owned block (owned entities and its tail), not the halo.
+            from woof.hex.drivers.samehost_identity_v841 import _derive_block
+            header["form"] = "owned"
+            arrays = {path: _derive_block(hosts[path], *derive[path], contiguous=False) for path in hosts}
+        return sender.publish("boundary", arrays, lease, header=header)
+    except BaseException:
+        if not dma_synced:
+            try:
+                with cp.cuda.Device(ctx.device):
+                    (ctx.stream if ctx.stream is not None else cp.cuda.get_current_stream()).synchronize()
+                dma_synced = True
+            except BaseException:
+                pass
+        if dma_synced:
+            lease.release()
+        else:
+            lease.taint()
+        raise
+
+
 def _child_call(ctx, name, kwargs):
     cp = ctx.cp
+    if kwargs.pop("_frame_stream", False) and getattr(ctx, "frame_sender", None) is not None:
+        return _child_streamed(ctx, name, kwargs)
     if name == "advance" and ctx.gc is not None and not ctx.gc._active:
         ctx.gc.enter()
     if name in ("clock", "describe", "setup_exchange"):
@@ -1120,3 +1964,39 @@ def _child_call(ctx, name, kwargs):
 
 if __name__ == "__main__":
     raise SystemExit(worker(sys.argv[1], sys.argv[2], sys.argv[3]))
+
+
+def serve_joined_host(arguments) -> int:
+    """A joined host of an engine-column ``--hosts`` run: start this host's ranks, wait for them, report.
+
+    Rank 0's host sends the plan (each rank's host and card); this host starts its own ranks as processes, each
+    linking to rank 0 over TCP and taking its whole request (module replay, registries, tables, its sliced inputs)
+    from rank 0 there, so this host prepares nothing itself.  This process exits with the worst rank code; rank 0's
+    host stopping stops it (the lifeline), and its rank processes die with it (parent-death signal).
+    """
+    from pathlib import Path as _Path
+    from woof.hex import multihost
+    from woof.hex.rank_processes import RankProcesses
+    session = multihost.current()
+    plan = session.host_link().recv()
+    # Files only the lead wrote (gfs_v17's start companion), at the same paths here, before any rank starts.
+    receive_files(session.host_link(), plan.get("files", []))
+    host = int(session.host_index)
+    local = [rank for rank, owner in enumerate(plan["host_of_rank"]) if int(owner) == host]
+    os.environ["WOOF_HEX_PROCESS_TRANSPORT"] = "nccl"
+    out = _Path(getattr(arguments, "out", None) or ".").resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    connect = dict(session.connect_spec(), timeout=float(plan["timeout"]))
+    group = RankProcesses(tuple(int(card) for card in plan["card_of_rank"]), {rank: [] for rank in local},
+                          module=MODULE, timeout=float(plan["timeout"]), job=str(out), ranks=local, connect=connect)
+    group.rank0_grace = None
+    print(json.dumps({"joined_host": host, "ranks": local, "cards": [plan["card_of_rank"][r] for r in local]}),
+          flush=True)
+    group.start()
+    for link in group.request_links.values():
+        link.close()
+    codes = group.join(30 * 24 * 3600.0)
+    session.finish()
+    worst = max((abs(int(code)) if code is not None else 1 for code in codes.values()), default=0)
+    print(json.dumps({"joined_host": host, "exit_codes": {str(k): v for k, v in codes.items()}}), flush=True)
+    return 0 if worst == 0 else 1

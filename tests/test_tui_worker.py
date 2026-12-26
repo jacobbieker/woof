@@ -20,6 +20,13 @@ pytestmark = pytest.mark.skipif(left_out_reason(WORKER) is not None,
                                 reason=left_out_reason(WORKER) or "")
 
 
+@pytest.fixture(autouse=True)
+def _the_worker_is_in_this_tree():
+    from _woof_snapshot import left_out
+    if left_out("woof/tui_worker.py"):
+        pytest.skip("runs woof/tui_worker.py, which the Recast WOOF tree leaves out; this case runs in the engine's tree")
+
+
 def _run(tmp_path, code, args=("probe",)):
     package = tmp_path / "woof"
     package.mkdir()

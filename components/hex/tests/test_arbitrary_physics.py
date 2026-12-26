@@ -197,12 +197,13 @@ def test_a_setting_only_woofs_dycore_reads_is_refused(engine_tree, override):
         ps.resolve_physics("arwen_mpas_column", {"km_opt": "4"}, engine_checkout=engine_tree)
 
 
-def test_km_opt_5_is_refused_by_name_on_mpas(engine_tree):
-    # SMS-3DTKE is WRF-only: MPAS-A v8.4.2 has no counterpart and the
-    # closure is built on WRF's C grid, so it is refused, not seamed.
-    with pytest.raises(ps.PhysicsSelectionRefusal, match="SMS-3DTKE") as caught:
-        ps.resolve_physics("arwen_mpas_column", {"km_opt": "5"}, engine_checkout=engine_tree)
-    assert [item.knob for item in caught.value.refusals] == ["km_opt"]
+def test_km_opt_5_resolves_to_the_sms3dtke_frame(engine_tree):
+    # A woof extension (docs/hex-km5.md): the resident LES frame, not an engine setting.
+    resolved = ps.resolve_physics("arwen_mpas_column", {"km_opt": "5"}, engine_checkout=engine_tree)
+    assert resolved.turbulence == "sms_3dtke"
+    assert "km_opt" not in resolved.settings
+    assert any("not an MPAS-A option" in note for note in resolved.notes)
+    assert ps.resolve_physics("arwen_mpas_column", {}, engine_checkout=engine_tree).turbulence is None
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +217,15 @@ def test_a_registry_cumulus_scheme_gets_its_names_without_a_row():
     assert convection_admission.label("cu_test_only_scheme") == "Test Only"
     assert convection_admission.gf_ishallow("cu_test_only_scheme") == 0
     decision = convection_admission.convection_decision(nominal_dx_m=30_000.0, requested="test-only")
-    assert decision["scheme"] == "cu_test_only_scheme" and decision["source"] == "explicit"
+    # A suite's own engine cumulus (gfs_v17's GFS SAS) is not an A/B arm overriding the ruling (0.7.6 walk), on a
+    # uniform mesh or a variable one.
+    assert decision["scheme"] == "cu_test_only_scheme" and decision["source"] == "suite"
+    assert "A/B" not in decision["note"] and "Test Only" in decision["note"]
+    variable = convection_admission.convection_decision(
+        nominal_dx_m=15_000.0, requested="test-only", coarsest_dx_m=60_000.0)
+    assert variable["source"] == "suite" and "A/B" not in variable["note"]
+    # A user's own pick among the ruled schemes stays an A/B arm.
+    assert convection_admission.convection_decision(nominal_dx_m=1_000.0, requested="gf")["source"] == "explicit"
     with pytest.raises(convection_admission.ConvectionAdmissionError, match="already registered"):
         convection_admission.register_engine_scheme(
             "cu_test_only_scheme", constructor_name="other", cu_physics=1, label="x")
@@ -472,6 +481,22 @@ def test_microphysics_off_forms_no_reflectivity_and_every_scheme_does():
     assert answers == {"mp_kessler": True, "off": False}
 
 
+def test_eta_and_mad_wrf_form_no_reflectivity_and_cam_mg_keeps_its_own():
+    """Eta (95) and MAD-WRF (96) stash no REFL_10CM (WRF writes none), so an
+    Eta hour stopped at its first radar step; CAM-MG (11) stashes WRF's zero
+    field itself and stays on."""
+
+    from types import SimpleNamespace
+
+    from woof.hex.cuda_suite_physics_v841 import PersistentSuiteCudaPhysicsBackendV841
+
+    answers = {
+        mp: PersistentSuiteCudaPhysicsBackendV841.computes_reflectivity(
+            SimpleNamespace(_constructor=SimpleNamespace(physics={"mp_physics": mp})))
+        for mp in (6, 11, 30, 95, 96)}
+    assert answers == {6: True, 11: True, 30: False, 95: False, 96: False}
+
+
 # ---------------------------------------------------------------------------
 # the claim sentence names the schemes the run executes
 # ---------------------------------------------------------------------------
@@ -541,3 +566,30 @@ def test_the_claim_names_the_selection_that_ran_not_the_frozen_batch():
     assert claim_for_physics(claim, resolved) == claim
     assert claim_for_physics(_BOUND_CLAIM, ps.resolve_physics(None, {})) is _BOUND_CLAIM
     assert claim_for_physics(_BOUND_CLAIM, None) is _BOUND_CLAIM
+
+
+def test_the_seal_hands_the_engine_the_run_length_only_with_the_solar_series():
+    """solar_tsi_opt / solar_ssi_opt read the solar series over the whole
+    forecast; the sealed generic entry hands the engine run_seconds then, and
+    every other selection's keywords (and identity) stay as they were."""
+
+    _plan_engine()
+    from woof.hex import cuda_suite_physics_v841 as suite
+
+    overrides = {"config_convection_scheme": "cu_grell_freitas", "config_gwdo_scheme": "off"}
+    resolved = ps.resolve_physics("arwen_mpas_column", overrides)
+    values = _generic_seam_values(int(resolved.column_profile["n_soil_levels"]))
+    mapped = suite.constructor_values_for(
+        values, row_name=resolved.backend_row, orographic_statistics=None, run_seconds=3600.0)
+    assert "run_seconds" not in mapped
+    plain = suite.seal_constructor(mapped)
+    assert "run_seconds" not in plain._generic_kwargs()
+    with pytest.raises(ValueError, match="run_seconds is sealed exactly when"):
+        suite.seal_constructor(dict(mapped, run_seconds=3600.0))
+    solar = dict(mapped, physics=dict(mapped["physics"], solar_ssi_opt=1,
+                                      solar_ssi_source="nrlssi2"), run_seconds=172800.0)
+    sealed = suite.seal_constructor(solar)
+    assert sealed._generic_kwargs()["run_seconds"] == 172800.0
+    assert sealed.identity_sha256 != plain.identity_sha256
+    with pytest.raises(ValueError, match="run_seconds is sealed exactly when"):
+        suite.seal_constructor({k: v for k, v in solar.items() if k != "run_seconds"})

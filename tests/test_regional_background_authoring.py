@@ -140,14 +140,28 @@ def test_every_automatic_owner_authors_consumable_exact_fetch_arguments(source):
     from woof.runplan import _fetch_arguments_from_hints
     from woof.cli import build_parser
     coverage = capability(source)['coverage'] or {}
-    point = ((coverage['south'] + coverage['north']) / 2,
-             (coverage['west'] + coverage['east']) / 2) if 'south' in coverage else (40., -100.)
+    if 'south' in coverage:
+        point = ((coverage['south'] + coverage['north']) / 2,
+                 (coverage['west'] + coverage['east']) / 2)
+    else:
+        # A grid-declared window (RRFS-ENS Hawaii and Puerto Rico): the centre of
+        # its own grid, not a CONUS point it may not cover.
+        from woof.source_adapters import get_source_adapter
+        from woof.source_coverage import window_centre
+        point = window_centre(get_source_adapter(source).coverage_window) or (40., -100.)
     request = replace(_request(source=source), epoch=_epoch_inside_an_era(source), point=point)
     text, _, _, background = configuration(request, derive_rung(request, 1))
     hints = tomllib.loads(text)['fetch']
     args = build_parser().parse_args(['fetch', *_fetch_arguments_from_hints(hints, out=Path('unused'))])
     selection = background['selection']
     assert args.source == selection['source']
-    assert args.cycle == selection['cycle'][:13]
-    assert args.hours == selection['fetch_leads'][-1] - selection['fetch_leads'][0]
+    if selection['time_axis'] == 'forecast_leads':
+        assert args.cycle == selection['cycle'][:13]
+        assert args.hours == selection['fetch_leads'][-1] - selection['fetch_leads'][0]
+    else:
+        # An analysis archive (NAM 218 from 2012) has valid times, not a source
+        # cycle with leads: the fetch names the first valid time and the span.
+        assert selection['cycle'] is None
+        assert args.cycle == selection['init'][:13]
+        assert args.hours == (len(selection['valid_times']) - 1) * (selection['forcing_interval_seconds'] // 3600)
     assert args.member == selection['member']

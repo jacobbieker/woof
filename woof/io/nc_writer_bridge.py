@@ -57,6 +57,7 @@ from __future__ import annotations
 import ctypes
 import os
 from pathlib import Path
+import threading
 from typing import Final
 
 import numpy as np
@@ -216,6 +217,13 @@ def resolve_ncwrite_bridge() -> Path:
 
 
 _LIBRARY: ctypes.CDLL | None = None
+#: One loader at a time.  Two threads that both found ``_LIBRARY`` unset
+#: each opened and bound their own handle and the second replaced the
+#: first, so a schema the first thread had already defined was refused
+#: mid-write ("this schema was defined on a netcdf-writer library that has
+#: since been replaced by a rebuild"): ensemble members in one process,
+#: each on its own thread, writing their first history frame together.
+_LOAD_LOCK = threading.RLock()
 
 
 def unavailable_reason() -> str | None:
@@ -231,9 +239,16 @@ def unavailable_reason() -> str | None:
 def load() -> ctypes.CDLL:
     """Load the library once and bind every signature."""
 
-    global _LIBRARY
     if _LIBRARY is not None:
         return _LIBRARY
+    with _LOAD_LOCK:
+        if _LIBRARY is not None:
+            return _LIBRARY
+        return _load_locked()
+
+
+def _load_locked() -> ctypes.CDLL:
+    global _LIBRARY
     path = resolve_ncwrite_bridge()
     library = ctypes.CDLL(str(path))
 
@@ -329,6 +344,111 @@ def _bind_netcdf4(library: ctypes.CDLL) -> None:
     _NETCDF4_BOUND = True
 
 
+#: The entry point the DEFAULT history writer (compressed frames) needs and
+#: a library built before compressed frames lacks.
+NETCDF4_ENTRY: Final[bytes] = b"gpuwm_ncwrite_create_netcdf4"
+
+#: The outcome of this process's one checkout rebuild, if it tried one:
+#: None before any attempt, "" after a build that worked, else the failure.
+_REBUILD_OUTCOME: str | None = None
+
+
+def _cargo() -> str | None:
+    """cargo on PATH, else rustup's default install location, else None."""
+
+    import shutil
+
+    found = shutil.which("cargo")
+    if found:
+        return found
+    home = os.environ.get("CARGO_HOME") or str(Path.home() / ".cargo")
+    candidate = Path(home) / "bin" / ("cargo.exe" if os.name == "nt" else "cargo")
+    return str(candidate) if candidate.is_file() else None
+
+
+def _rebuild_checkout_library(stale: Path) -> str:
+    """Build this checkout's netcdf-writer once; "" on success, else why not.
+
+    The breakage it prevents: a source checkout with no release pins reads
+    the shared flat ``~/.woof/bridges`` copy unjudged, and on a machine where
+    that copy predates compressed frames, every
+    default history frame from such a checkout was refused (a level-output
+    test and any plain run alike) although the checkout holds the source of
+    the library it needed.  The build goes into the checkout's own
+    ``tools/rustwx/target/release``, which the ladder reads first; the
+    shared copy is never written, because other installs may read it.
+    """
+
+    global _REBUILD_OUTCOME
+    if _REBUILD_OUTCOME is not None:
+        return _REBUILD_OUTCOME
+    import subprocess
+    import sys
+
+    from woof.rustwx import crate_dir
+
+    workspace = crate_dir()
+    if not (workspace / "Cargo.toml").is_file() or not (
+            workspace / "crates" / "netcdf-writer").is_dir():
+        _REBUILD_OUTCOME = "this install has no tools/rustwx checkout to build from"
+        return _REBUILD_OUTCOME
+    cargo = _cargo()
+    if cargo is None:
+        _REBUILD_OUTCOME = "no cargo was found on PATH or in ~/.cargo/bin"
+        return _REBUILD_OUTCOME
+    from woof.explain import warn
+
+    warn(f"{stale} predates compressed history frames (it exports no "
+         f"{NETCDF4_ENTRY.decode()}); building this checkout's netcdf-writer "
+         f"into {workspace / 'target' / 'release'} before the frame is "
+         "written (the stale file is left as it is)")
+    command = [cargo, "build", "--release", "--locked", "--offline",
+               "-p", "netcdf-writer"]
+    try:
+        done = subprocess.run(command, cwd=workspace, capture_output=True,
+                              text=True, timeout=1800)
+        if (done.returncode != 0 and "requires rustc" in (done.stderr or "")
+                and not os.environ.get("RUSTUP_TOOLCHAIN")):
+            # The workspace declares its rust-version; a machine whose
+            # rustup default is older (1.93.1 against the workspace's 1.94 on one test host) still
+            # has a newer stable beside it.
+            done = subprocess.run(command, cwd=workspace, capture_output=True,
+                                  text=True, timeout=1800,
+                                  env={**os.environ, "RUSTUP_TOOLCHAIN": "stable"})
+    except (OSError, subprocess.TimeoutExpired) as error:
+        _REBUILD_OUTCOME = f"`{' '.join(command[1:])}` could not run: {error}"
+        return _REBUILD_OUTCOME
+    if done.returncode != 0:
+        tail = " | ".join((done.stderr or done.stdout).strip().splitlines()[-3:])
+        _REBUILD_OUTCOME = (f"`cargo {' '.join(command[1:])}` in {workspace} "
+                            f"failed (exit {done.returncode}): {tail}")
+        return _REBUILD_OUTCOME
+    print(f"woof: built {workspace / 'target' / 'release' / library_names()[0]}",
+          file=sys.stderr)
+    _REBUILD_OUTCOME = ""
+    return _REBUILD_OUTCOME
+
+
+def _refresh_stale_checkout_library() -> str | None:
+    """Replace a loaded library that predates compressed frames, if this
+    is a checkout that can build one; None when it now has them, else why
+    it still does not.  An explicit override is never second-guessed."""
+
+    global _LIBRARY
+    path = resolve_ncwrite_bridge()
+    if os.environ.get(NCWRITE_BRIDGE_ENV):
+        return "it was named by " + NCWRITE_BRIDGE_ENV
+    why = _rebuild_checkout_library(path)
+    if why:
+        return why
+    _LIBRARY = None
+    load()
+    if not _NETCDF4_BOUND:
+        return (f"the rebuilt {resolve_ncwrite_bridge()} still exports no "
+                f"{NETCDF4_ENTRY.decode()}")
+    return None
+
+
 def netcdf4_unavailable_reason() -> str | None:
     """Why compressed NetCDF-4 frames cannot be written here, or None."""
 
@@ -340,9 +460,17 @@ def netcdf4_unavailable_reason() -> str | None:
     except Exception as error:  # noqa: BLE001 - the reason is the message
         return str(error)
     if not _NETCDF4_BOUND:
-        return (f"{resolve_ncwrite_bridge()} exports no "
+        stale = resolve_ncwrite_bridge()
+        try:
+            why = _refresh_stale_checkout_library()
+        except Exception as error:  # noqa: BLE001 - the reason is the message
+            why = f"{type(error).__name__}: {error}"
+        if why is None:
+            return None
+        return (f"{stale} exports no "
                 "gpuwm_ncwrite_create_netcdf4, so it predates compressed "
-                "history frames; rebuild tools/rustwx (cargo build --release "
+                f"history frames, and it was not rebuilt here ({why}); "
+                "rebuild tools/rustwx (cargo build --release "
                 "--locked --offline -p netcdf-writer), run `woof "
                 "fetch-bridges`, or write uncompressed frames with "
                 "GPUWM_HISTORY_COMPRESSION=none")
@@ -642,6 +770,7 @@ class ClassicSchema:
         self._handle = handle
         self._var_types: dict[int, int] = {}
         self._container = container
+        self._global_names: set[str] = set()
 
     def _check(self, status: int) -> None:
         if status != 0:
@@ -705,6 +834,15 @@ class ClassicSchema:
 
     def put_global_attr(self, name: str, value, dtype=None) -> None:
         self._put_att(-1, name, value, dtype)
+        self._global_names.add(name)
+
+    def _stamp_native_libm(self) -> None:
+        """Every file a run with WOOF_MAC_NATIVE_LIBM=1 writes says so (woof.core.mac_native_libm);
+        nothing is added otherwise, so default files are byte-identical."""
+        from woof.core import mac_native_libm
+        for name, value in mac_native_libm.output_attributes().items():
+            if name not in self._global_names:
+                self.put_global_attr(name, value)
 
     def put_var_attr(self, varid: int, name: str, value, dtype=None) -> None:
         self._put_att(int(varid), name, value, dtype)
@@ -712,6 +850,7 @@ class ClassicSchema:
     def create(self, path) -> ClassicWriter:
         """Create the file and hand back the writer. Consumes the schema."""
 
+        self._stamp_native_libm()
         raw = str(path).encode("utf-8")
         handle = self._live()
         self._handle = None  # the Rust side owns it from here
@@ -730,6 +869,7 @@ class ClassicSchema:
         function.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t,
                             ctypes.c_uint64]
         function.restype = ctypes.c_void_p
+        self._stamp_native_libm()
         raw = str(path).encode("utf-8")
         handle = self._live()
         self._handle = None
@@ -746,6 +886,12 @@ class ClassicSchema:
         reason = netcdf4_unavailable_reason()
         if reason is not None:
             raise NcWriteError(reason)
+        if self._library is not _LIBRARY:
+            raise NcWriteError(
+                "this schema was defined on a netcdf-writer library that has "
+                "since been replaced by a rebuild; define it again (ask "
+                "netcdf4_unavailable_reason() before ClassicSchema)")
+        self._stamp_native_libm()
         raw = str(path).encode("utf-8")
         handle = self._live()
         self._handle = None

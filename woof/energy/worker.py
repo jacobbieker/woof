@@ -634,10 +634,8 @@ def auto_slots_per_gpu(card_gib: float, margin_gib: float, gpus: int,
     from woof.energy.cost import VRAM_INTERCEPT_GIB
 
     if cpus is None:
-        try:
-            cpus = len(os.sched_getaffinity(0))
-        except (AttributeError, OSError):
-            cpus = os.cpu_count() or 1
+        from woof.hex.cpu_budget import affinity_cpus
+        cpus = affinity_cpus()
     by_memory = int(math.floor((card_gib - margin_gib) / VRAM_INTERCEPT_GIB))
     by_cpu = max(1, int(cpus) // max(1, gpus))
     return max(1, min(AUTO_MAX_SLOTS_PER_GPU, by_memory, by_cpu))

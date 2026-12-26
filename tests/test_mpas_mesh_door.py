@@ -1245,6 +1245,51 @@ def test_the_cli_carries_the_regional_window():
         parser.parse_args(["--spec", "s.json", "--regional-halo-rings", "-1"])
 
 
+# ---------------------------------------------------------------------------
+# 14. geometry 2 (EXPERIMENTAL): a front door on `woof mesh`, and the default
+#     argument vector unchanged
+# ---------------------------------------------------------------------------
+
+def test_the_default_request_names_no_geometry(generate_argv):
+    """THE BREAKAGE: every registered mesh was built on geometry 1 with no
+    geometry word.  A door that started sending `--geometry 1` (or 2) by
+    default would change what a bare `woof mesh` sends; the default
+    argument vector stays the one it always was."""
+
+    calls = generate_argv()
+    assert "--geometry" not in calls[0] and "--ramp-onset" not in calls[0]
+    assert mpas_mesh.geometry_words() == []
+
+
+def test_asking_for_geometry_2_passes_both_words_through(generate_argv):
+    calls = generate_argv(geometry=mpas_mesh.geometry_words(2, 1.0))
+    argv = calls[0]
+    assert argv[argv.index("--geometry") + 1] == "2"
+    assert float(argv[argv.index("--ramp-onset") + 1]) == 1.0
+
+
+def test_a_ramp_onset_without_geometry_2_is_refused_by_name():
+    for geometry in (None, 1):
+        with pytest.raises(mpas_mesh.MeshRequestError) as caught:
+            mpas_mesh.geometry_words(geometry, 1.0)
+        assert "--ramp-onset belongs to --geometry 2" in str(caught.value)
+    with pytest.raises(mpas_mesh.MeshRequestError):
+        mpas_mesh.geometry_words(2, 7.0)
+    with pytest.raises(mpas_mesh.MeshRequestError):
+        mpas_mesh.geometry_words(3)
+
+
+def test_the_cli_offers_geometry_and_defaults_to_none():
+    parser = mpas_mesh.build_parser()
+    base = ["--out", "g.nc", "--background-km", "120", "--cells", "2562"]
+    args = parser.parse_args(base)
+    assert args.geometry is None and args.ramp_onset is None
+    args = parser.parse_args(base + ["--geometry", "2", "--ramp-onset", "1"])
+    assert args.geometry == 2 and args.ramp_onset == 1.0
+    with pytest.raises(SystemExit):
+        parser.parse_args(base + ["--geometry", "3"])
+
+
 @pytest.mark.skipif(_mesh_binary() is None,
                     reason="rw_mpas_mesh is not built or staged here")
 def test_the_real_binary_plans_a_density_raster(tmp_path):
@@ -1307,3 +1352,71 @@ def test_the_real_binary_plans_a_regional_window(tmp_path):
     with pytest.raises(mpas_mesh.MeshRequestError, match="halo"):
         mpas_mesh.plan(spec=_GRADED, cells=3000, workdir=tmp_path,
                        regional_window=window, regional_halo_rings=1)
+
+
+@pytest.mark.skipif(_mesh_binary() is None,
+                    reason="rw_mpas_mesh is not built or staged here")
+def test_the_real_binary_plans_geometry_2_and_refuses_an_unknown_word(tmp_path):
+    """Run the exe.  The engine's generator used to keep any `--key value`
+    and read only the keys it knew, so `--geometry 2` was dropped and the
+    request planned and built on geometry 1.  It now plans geometry 2, and a
+    word it does not read is refused by name before any work."""
+
+    plan = mpas_mesh.plan(
+        spec=mpas_mesh.build_spec(background_km=480.0,
+                                  refine=["38.0,-92.0,1500,60,1080"]),
+        cells=20000, workdir=tmp_path,
+        geometry=mpas_mesh.geometry_words(2))
+    assert plan["dry_run"] is True
+    assert plan["geometry"] == 2
+    binary = _mesh_binary()
+    result = subprocess.run(
+        [str(binary), "--background-km", "480", "--cells", "162",
+         "--geometery", "2", "--dry-run"],
+        capture_output=True, text=True, errors="replace", timeout=120)
+    assert result.returncode != 0
+    assert "does not know the option --geometery" in result.stderr
+
+
+# ---------------------------------------------------------------------------
+# 13. the edge-ratio floor: on by default in the generator, named here only
+#     when the caller names it, and the reading printed
+# ---------------------------------------------------------------------------
+
+def test_the_default_request_names_no_edge_ratio_floor(generate_argv):
+    assert "--edge-ratio-floor" not in generate_argv()[0]
+    assert mpas_mesh.edge_ratio_words() == []
+
+
+def test_an_edge_ratio_floor_passes_through_and_is_bounded(generate_argv):
+    argv = generate_argv(edge_ratio=mpas_mesh.edge_ratio_words(0.2))[0]
+    assert float(argv[argv.index("--edge-ratio-floor") + 1]) == 0.2
+    for floor in (-0.1, 0.5):
+        with pytest.raises(mpas_mesh.MeshRequestError) as caught:
+            mpas_mesh.edge_ratio_words(floor)
+        assert "twelve pentagons" in str(caught.value)
+    args = mpas_mesh.build_parser().parse_args(
+        ["--out", "g.nc", "--background-km", "120", "--cells", "2562"])
+    assert args.edge_ratio_floor is None
+
+
+def test_the_door_prints_the_smallest_edge_ratio():
+    """THE BREAKAGE: a 2.39 million cell globe was handed out at 0.040 and
+    the door printed nothing about it."""
+
+    repaired = {"receipt": {
+        "mesh": {"min_dv_over_dc": 0.1545},
+        "edge_ratio": {"cells_moved": 3893, "min_dv_over_dc_before": 0.0401,
+                       "edges_below_floor_before": 929,
+                       "edges_below_floor_after": 0, "floor": 0.15}}}
+    line = mpas_mesh.edge_ratio_report(repaired)
+    assert "0.1545" in line and "0.0401" in line and "3,893 cells" in line
+    assert "still" not in line
+    untouched = {"receipt": {"mesh": {"min_dv_over_dc": 0.3945},
+                             "edge_ratio": {"cells_moved": 0}}}
+    assert mpas_mesh.edge_ratio_report(untouched) == (
+        "smallest dvEdge/dcEdge 0.3945")
+    short = json.loads(json.dumps(repaired))
+    short["receipt"]["edge_ratio"]["edges_below_floor_after"] = 2
+    assert "2 edges are still under 0.15" in mpas_mesh.edge_ratio_report(short)
+    assert mpas_mesh.edge_ratio_report({"receipt": {}}) is None

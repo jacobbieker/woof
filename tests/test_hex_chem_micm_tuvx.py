@@ -4,7 +4,9 @@ The switch is opt-in: the default block keeps CheMPAS-A's ``j_max * max(0, cos S
 test_hex_chem_micm_gpu.py, unchanged).  With ``"photolysis": "tuvx"`` each MICM photolysis rate names a reaction of
 a TUV-x configuration; the rate parameters a step hands MICM must be, word for word, woof.chem_tuvx's rates on the
 step's columns (completed above the model top, chem_micm_hex.tuvx_columns) at the layer mid-points, whatever the
-column batching.  The TUV-x port itself is graded against the oracle in tests/test_chem_tuvx_*.py.
+column batching.  The TUV-x port itself is graded against the oracle in tests/test_chem_tuvx_*.py.  These tests
+pin the host route (``WOOF_TUVX_HOST=1``); the device route (the corrected mode's default on CUDA and Metal) is
+tests/test_chem_tuvx_device.py's.
 """
 import datetime
 import json
@@ -55,6 +57,7 @@ def test_the_switch_maps_each_rate_to_a_tuvx_reaction(tmp_path):
      "jO2"),
     ({"tuvx": {"reactions": REACTIONS}}, "config and reactions"),
     ({"photolysis": {k: {"j_max": 1e-3} for k in REACTIONS}}, "only with"),
+    ({"tuvx": {"config": str(TUVX_CONFIG), "reactions": REACTIONS, "route": "gpu"}}, "tuvx.route"),
 ])
 def test_bad_switches_are_refused(tmp_path, change, match):
     raw = _raw(**change)
@@ -88,6 +91,7 @@ def test_a_step_hands_micm_the_ports_rates(tmp_path, monkeypatch):
     root = _data_root()
     if root is None:
         pytest.skip("the pinned TUV-x data are not cached here (woof.chem_tuvx_data.ensure() fetches them)")
+    monkeypatch.setenv(chem_micm_hex.TUVX_HOST_ENV, "1")
     raw = _raw(tuvx={"config": str(TUVX_CONFIG), "reactions": REACTIONS, "data": root})
     path = _write(tmp_path, raw)
     rt = chem_micm_hex.HexMicmChemistry(path, raw, "0" * 64, nlev=NZ, ncells=NC, offset=0, start_time=START,
@@ -146,7 +150,7 @@ def _spectrum_file(path, first):
     return path
 
 
-def test_solar_ssi_opt_scales_tuvxs_flux_word_for_word(tmp_path):
+def test_solar_ssi_opt_scales_tuvxs_flux_word_for_word(tmp_path, monkeypatch):
     """solar_ssi_opt = 1 (woof.spacewx.solar_spectrum, beyond TUV-x): the rates a step hands MICM are, word for
     word, the port's with the day's per-bin factor on the extraterrestrial flux; ones are the unscaled port, and
     without the option no spectrum is read."""
@@ -156,6 +160,7 @@ def test_solar_ssi_opt_scales_tuvxs_flux_word_for_word(tmp_path):
     root = _data_root()
     if root is None:
         pytest.skip("the pinned TUV-x data are not cached here (woof.chem_tuvx_data.ensure() fetches them)")
+    monkeypatch.setenv(chem_micm_hex.TUVX_HOST_ENV, "1")
     raw = _raw(tuvx={"config": str(TUVX_CONFIG), "reactions": REACTIONS, "data": root})
     path = _write(tmp_path, raw)
     ssi = _spectrum_file(tmp_path / "ssi.nc", (START - datetime.timedelta(days=1)).replace(hour=0))

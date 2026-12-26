@@ -315,7 +315,7 @@ def test_the_child_ladder_count_must_match_the_child_config(tmp_path):
 # --------------------------------------------------------------------------
 
 def test_offline_child_refuses_a_ladder_its_radiation_cannot_run(tmp_path):
-    """nz=257 + RRTMGP exceeds RTE+RRTMGP's 256-model-level bound.
+    """nz=1025 + RRTMGP exceeds RTE+RRTMGP's 1,024-model-level bound.
 
     (The bound was 128 radiation layers including the cap until the
     Planck-source kernel's fixed ``pfrac[128]`` became a one-layer window;
@@ -330,18 +330,18 @@ def test_offline_child_refuses_a_ladder_its_radiation_cannot_run(tmp_path):
     """
     path = tmp_path / "parent.nc"
     _deep_history(path, datetime(1974, 4, 3, 12), nz=8, p_top=5000.0)
-    child_znw = _ladder(257, 2.5)
+    child_znw = _ladder(1025, 2.5)
     initial = interpolate_parent_initial_state(
         path, _placement(), physics_binding=_physics_binding(tmp_path),
         backend="cpu", child_eta_levels=child_znw)
     with pytest.raises(OfflineChildContractError) as excinfo:
         build_offline_child_domain_state(
             initial,
-            _cfg(257, eta_levels=child_znw, ra_lw_physics=4, ra_sw_physics=4),
+            _cfg(1025, eta_levels=child_znw, ra_lw_physics=4, ra_sw_physics=4),
             array_module=np)
     message = str(excinfo.value)
-    assert "RTE+RRTMGP longwave requires model levels nz <= 256" in message
-    assert "257+13=270" in message
+    assert "RTE+RRTMGP longwave requires model levels nz <= 1024" in message
+    assert "1025+13=1038" in message
 
 
 def test_a_ladder_inside_the_radiation_cap_is_admitted(tmp_path):

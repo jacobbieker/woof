@@ -88,6 +88,8 @@ def split(msl: str) -> tuple[str, str] | None:
     unit = msl.split(UNIT_MARKER, 1)[1]
     if re.search(r"\bthreadgroup\b", unit):
         return None
+    if re.search(r">\s*\[\[kernel\]\]|\[\[host_name\(", unit):
+        return None     # a template kernel and its explicit instantiations: one library
     kernels = list(_KERNEL.finditer(msl))
     if not kernels:
         return None

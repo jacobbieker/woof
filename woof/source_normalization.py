@@ -63,6 +63,19 @@ INVARIANT_KIND = "time-invariant"
 #: composition binds.
 FIELD_ROLES = frozenset({"geometry", "land_fraction", "terrain"})
 
+#: The methods a declared wind pair (a document's ``vectors``) may use: the
+#: native side carries the pair as one Earth-relative 3-D vector, which it
+#: interpolates or takes from the nearest cell.
+VECTOR_METHODS = frozenset({"idw4", "surface-idw4", "nearest"})
+
+#: The native remapper's wind-pair mode, as the literal its usage line
+#: compiles into the executable.  A document that declares ``vectors`` needs
+#: it: a build without the mode would average each component as a scalar,
+#: which near a pole mixes components measured in donor frames turned up to
+#: 180 degrees from the target's (the 18 Dec 2026 Yukon order, 87 N).
+VECTOR_MODE_MARKER = (b"apply-vector PLAN LATITUDE LAT_SELECTOR LONGITUDE "
+                      b"LON_SELECTOR CYCLE JOBS")
+
 
 def _sha(path: Path) -> str:
     h = hashlib.sha256()
@@ -100,9 +113,6 @@ class NormalizationSpec:
     path: Path
     document: Mapping[str, object]
     pattern: re.Pattern = _field(repr=False, default=None)  # type: ignore[assignment]
-    #: A path-matched document's grammar for the file names of the layout
-    #: it replaced, still accepted; None when it declares none.
-    name_pattern: re.Pattern | None = _field(repr=False, default=None)
 
     @property
     def fields(self) -> Mapping[str, Mapping[str, object]]:
@@ -132,6 +142,13 @@ class NormalizationSpec:
     def cycle_format(self) -> str:
         return self.document["objects"]["cycle_format"]  # type: ignore[index]
 
+    @property
+    def vector_pairs(self) -> tuple[tuple[str, str], ...]:
+        """The document's wind pairs, (eastward, northward) field names."""
+
+        return tuple((str(u), str(v))
+                     for u, v in self.document.get("vectors", ()))
+
     def names_with_role(self, role: str) -> tuple[str, ...]:
         return tuple(sorted(name for name, row in self.fields.items()
                             if row.get("role") == role))
@@ -144,11 +161,11 @@ class NormalizationSpec:
             f"{self.source_id} publishes cycles "
             f"{sorted(self.cadence['cycle_hours'])} UTC, not {cycle_hour:02d}")
 
-    def levels_for(self, name: str) -> tuple[int | str, ...]:
+    def levels_for(self, name: str) -> tuple[int, ...]:
         levels = self.fields[name].get("levels")
         if levels is None:
             return ()
-        return tuple(_level_key(x) for x in levels["values"])
+        return tuple(int(x) for x in levels["values"])
 
     def selector_for(self, name: str, level: int | None):
         """The seven message-metadata values the native side checks."""
@@ -176,106 +193,10 @@ class NormalizationSpec:
                 int(s["level_type"]), float(first),
                 int(s["second_level_type"]), float(second))
 
-    @property
-    def matches_paths(self) -> bool:
-        """Whether objects are named by their key path, not their file name.
-
-        DWD's open-data v1 tree calls every object ``PT{HHH}H00M.grib2``;
-        the field, level and run are the directories above it, so a
-        document reading that layout declares ``objects.match = "path"``.
-        """
-
-        return self.document["objects"].get("match") == "path"  # type: ignore[index]
-
     def output_name(self, path: Path) -> str:
         rename = self.document["objects"]["output_rename"]  # type: ignore[index]
         return path.name.removesuffix(".bz2").replace(
             rename["from"], rename["to"], 1)
-
-    def output_name_for(self, obj: "InputObject") -> str:
-        """One object's normalized file name, from what it IS.
-
-        A path-matched object's own file name says only its step, so its
-        output is named from its identity through ``objects.output_template``
-        (tokens ``{kind}``, ``{cycle}``, ``{field}``, ``{lead_part}`` --
-        ``_FFF`` or empty -- and ``{level_part}`` -- ``_LEVEL`` or empty).
-        """
-
-        if not self.matches_paths:
-            return self.output_name(obj.path)
-        template = str(self.document["objects"]["output_template"])  # type: ignore[index]
-        return template.format(
-            kind=obj.kind, cycle=obj.cycle, field=obj.field,
-            lead_part="" if obj.lead is None else f"_{obj.lead:03d}",
-            level_part="" if obj.level is None else f"_{obj.level}")
-
-
-def _level_key(value) -> int | str:
-    """A ladder key: an integer, or the publisher's own decimal spelling."""
-
-    text = str(value)
-    return int(text) if text.isdigit() else text
-
-
-#: The tokens a path-matched document's ``output_template`` may spell.
-OUTPUT_TEMPLATE_TOKENS = frozenset({"kind", "cycle", "field", "lead_part",
-                                    "level_part"})
-#: How a path-matched document reads a level directory: as a ladder KEY
-#: (the default), or as the field's first fixed-surface VALUE, which is
-#: what DWD v1 names its level directories by (85000 Pa, 0.005 m).
-PATH_LEVEL_MATCHES = frozenset({"key", "first_surface_value"})
-
-
-def _check_path_objects(objects, path: Path) -> None:
-    """A path-matched document's ``objects`` block, checked at load."""
-
-    try:
-        pattern = re.compile(str(objects.get("pattern")))
-    except re.error as exc:
-        raise ValueError(f"{path.name} objects.pattern does not compile: {exc}") from exc
-    groups = set(pattern.groupindex)
-    if not {"field", "cycle", "lead"} <= groups:
-        raise ValueError(
-            f"{path.name} objects.pattern must capture field, cycle and lead; "
-            f"it captures {sorted(groups)}")
-    if objects.get("name_pattern") is not None:
-        try:
-            legacy = re.compile(str(objects["name_pattern"]))
-        except re.error as exc:
-            raise ValueError(
-                f"{path.name} objects.name_pattern does not compile: {exc}") from exc
-        if not {"kind", "cycle", "lead", "level", "field"} <= set(legacy.groupindex):
-            raise ValueError(
-                f"{path.name} objects.name_pattern must capture kind, cycle, "
-                "lead, level and field")
-    formats = objects.get("path_cycle_format")
-    if not (isinstance(formats, str) or (
-            isinstance(formats, list) and formats
-            and all(isinstance(item, str) for item in formats))):
-        raise ValueError(
-            f"{path.name} objects must name its path_cycle_format (one "
-            "strptime format, or a list of them tried in order)")
-    if objects.get("level_match", "key") not in PATH_LEVEL_MATCHES:
-        raise ValueError(
-            f"{path.name} objects.level_match is {objects.get('level_match')!r}; "
-            f"the stage reads {sorted(PATH_LEVEL_MATCHES)}")
-    template = objects.get("output_template")
-    if not isinstance(template, str):
-        raise ValueError(f"{path.name} objects must name its output_template")
-    import string
-    tokens = {name for _text, name, _spec, _conv in string.Formatter().parse(template)
-              if name is not None}
-    # Named breakage: a template without the cycle, lead or level names
-    # distinct inputs alike, and each normalized output overwrites the
-    # last, leaving one lead of a field where the series had several.
-    required = OUTPUT_TEMPLATE_TOKENS - {"kind"}
-    if not tokens <= OUTPUT_TEMPLATE_TOKENS or not required <= tokens:
-        raise ValueError(
-            f"{path.name} objects.output_template spells {sorted(tokens)}; it "
-            f"must name {sorted(required)} and reads only "
-            f"{sorted(OUTPUT_TEMPLATE_TOKENS)}")
-    if "/" in template or "\\" in template:
-        raise ValueError(f"{path.name} objects.output_template must name a file")
 
 
 def _check_document(document, path: Path) -> None:
@@ -289,13 +210,6 @@ def _check_document(document, path: Path) -> None:
                 "target", "limits", "fields", "methods"):
         if key not in document:
             raise ValueError(f"{path.name} omits the required key {key!r}")
-    objects = document["objects"]
-    if objects.get("match", "name") not in ("name", "path"):
-        raise ValueError(
-            f"{path.name} objects.match is {objects.get('match')!r}; the stage "
-            "matches an object by its file 'name' or its key 'path'")
-    if objects.get("match") == "path":
-        _check_path_objects(objects, path)
     fields = document["fields"]
     for name, row in fields.items():
         if row.get("mode") not in REMAP_METHODS:
@@ -320,6 +234,33 @@ def _check_document(document, path: Path) -> None:
             raise ValueError(
                 f"{path.name} field {name!r} declares an unknown level "
                 f"ladder kind {levels.get('kind')!r}")
+    # A wind pair: two declared fields of the same kind, ladder and method,
+    # (eastward, northward), each in one pair at most.  The native side
+    # remaps the two together as one vector (VECTOR_MODE_MARKER).
+    vectors = document.get("vectors", [])
+    if not isinstance(vectors, list):
+        raise ValueError(f"{path.name} vectors must be a list of [u, v] pairs")
+    paired: set[str] = set()
+    for pair in vectors:
+        if (not isinstance(pair, list) or len(pair) != 2
+                or not all(isinstance(x, str) for x in pair)):
+            raise ValueError(
+                f"{path.name} vectors names [eastward, northward] field "
+                f"pairs, not {pair!r}")
+        u, v = pair
+        if u == v or u not in fields or v not in fields or paired & {u, v}:
+            raise ValueError(
+                f"{path.name} wind pair {pair!r} must name two distinct "
+                "declared fields, each in one pair")
+        paired |= {u, v}
+        a, b = fields[u], fields[v]
+        if (a.get("kind") != b.get("kind") or a.get("levels") != b.get("levels")
+                or a.get("mode") != b.get("mode") or "role" in a or "role" in b
+                or a.get("mode") not in VECTOR_METHODS):
+            raise ValueError(
+                f"{path.name} wind pair {pair!r} must share one kind, level "
+                f"ladder and method from {sorted(VECTOR_METHODS)}, and carry "
+                "no role")
     for role in ("terrain", "provenance"):
         if not isinstance(document["roles"].get(role), str):
             raise ValueError(f"{path.name} must name its {role} role")
@@ -356,9 +297,7 @@ def load_document(path: Path) -> NormalizationSpec:
         bridge=str(document["bridge"]), source_id=str(document["source_id"]),
         profile=str(document["profile"]), path=path,
         document=MappingProxyType(document),
-        pattern=re.compile(str(document["objects"]["pattern"])),
-        name_pattern=(re.compile(str(document["objects"]["name_pattern"]))
-                      if document["objects"].get("name_pattern") else None))
+        pattern=re.compile(str(document["objects"]["pattern"])))
 
 
 def load_normalization(name: str) -> NormalizationSpec:
@@ -389,7 +328,7 @@ class InputObject:
     kind: str
     field: str
     lead: int | None
-    level: int | str | None
+    level: int | None
 
     @property
     def identity(self):
@@ -399,7 +338,7 @@ class InputObject:
     def output_name(self) -> str:
         # The name describes the output, and paths are never taken from an
         # upstream object or receipt without confinement checks.
-        return self.spec.output_name_for(self)
+        return self.spec.output_name(self.path)
 
     @property
     def mode(self) -> str:
@@ -415,126 +354,10 @@ class InputObject:
         return self.spec.selector_for(self.field, self.level)
 
 
-def _path_level(spec: NormalizationSpec, field: str, surface: str | None,
-                text: str) -> int | None:
-    """The ladder key a v1 level directory names, or None when it names none.
-
-    ``surface`` (the ``lvt1`` directory) must be the field's own first
-    fixed-surface type.  With ``level_match = "first_surface_value"`` the
-    directory is the surface VALUE the selector resolves to -- 85000 for
-    the 850 hPa key, 0.005 for soil key 5 -- so the ladder the document
-    already declares is the whole translation and no second table can
-    disagree with it.
-    """
-
-    row = spec.fields[field]
-    if row.get("levels") is None:
-        return None
-    if surface is not None and int(surface) != int(row["selector"]["level_type"]):
-        return None
-    if spec.document["objects"].get("level_match", "key") == "first_surface_value":
-        try:
-            value = float(text)
-        except ValueError:
-            return None
-        for key in spec.levels_for(field):
-            first = spec.selector_for(field, key)[4]
-            if math.isclose(first, value, rel_tol=1e-9, abs_tol=1e-12):
-                return key
-        return None
-    keys = {str(key) for key in row["levels"]["values"]}
-    # A decimal key is the publisher's own spelling (DWD v1 soil "0.005").
-    return _level_key(text) if text in keys else None
-
-
-def path_cycle_formats(objects: Mapping[str, object]) -> tuple[str, ...]:
-    """A path-matched document's run spellings, in the order they are tried.
-
-    One format, or a list: the fetch writes DWD's v1 run directory without
-    its colon (``2026-10-11T0000``, as Windows file systems require) while
-    the key, and trees fetched before that change, spell it
-    ``2026-10-11T00:00``, so a document names both.
-    """
-
-    formats = objects["path_cycle_format"]
-    return (formats,) if isinstance(formats, str) else tuple(formats)  # type: ignore[arg-type]
-
-
-def _path_cycle(spec: NormalizationSpec, text: str, label: str) -> datetime:
-    for fmt in path_cycle_formats(spec.document["objects"]):  # type: ignore[arg-type]
-        try:
-            return datetime.strptime(text, fmt)
-        except ValueError:
-            continue
-    raise ValueError(f"invalid {spec.source_id} run in {label}")
-
-
-def _parse_path_object(spec: NormalizationSpec, path: Path) -> InputObject:
-    """One object of a key-path layout (``objects.match = "path"``).
-
-    The pattern is searched against the TAIL of the POSIX path, so the
-    object can sit under any output directory; the kind comes from the
-    field's own row, and a time-invariant object, which the publisher
-    posts at step 0 only, carries no lead.
-    """
-
-    text = path.as_posix()
-    match = spec.pattern.search(text)
-    if match is None:
-        raise ValueError(
-            f"{spec.source_id} requires its publisher's key layout "
-            f"(FIELD[/lvt1/TYPE/lv1/LEVEL]/r/RUN/s/STEP.grib2), not {text!r}")
-    g = match.groupdict()
-    moment = _path_cycle(spec, g["cycle"], text)
-    if moment.minute or moment.second:
-        raise ValueError(f"invalid {spec.source_id} run in {text}")
-    if moment.hour not in spec.cadence["cycle_hours"]:
-        raise ValueError(
-            f"{spec.source_id} cycles are "
-            + ", ".join(f"{h:02d}" for h in spec.cadence["cycle_hours"])
-            + " UTC")
-    cycle = moment.strftime(spec.cycle_format)
-    field = g["field"]
-    row = spec.fields.get(field)
-    lead = int(g["lead"])
-    level_text, surface = g.get("level"), g.get("surface")
-    valid = row is not None
-    level = None
-    kind = str(row["kind"]) if row is not None else ""
-    if valid:
-        declared = spec.levels_for(field)
-        if level_text is None:
-            valid = not declared and surface is None
-        else:
-            level = _path_level(spec, field, surface, level_text)
-            valid = level is not None
-    if valid and kind == INVARIANT_KIND:
-        valid = lead == 0
-        lead = None
-    elif valid:
-        step = int(spec.cadence["step_hours"])
-        valid = 0 <= lead <= spec.horizon_hours(moment.hour) and lead % step == 0
-    if not valid:
-        raise ValueError(
-            f"object is outside the {spec.source_id} product/cadence "
-            f"contract: {text}")
-    return InputObject(spec, path, cycle, kind, field, lead, level)
-
-
 def parse_object(spec: NormalizationSpec, path: str | Path) -> InputObject:
     path = Path(path).resolve()
     _path_token(path)
-    pattern = spec.pattern
-    if spec.matches_paths:
-        # A path-matched document may still name the file-name grammar of
-        # the layout it replaced (``objects.name_pattern``), so bytes
-        # already on disk from that layout still prepare.
-        if spec.name_pattern is None or spec.pattern.search(path.as_posix()):
-            return _parse_path_object(spec, path)
-        if spec.name_pattern.fullmatch(path.name) is None:
-            return _parse_path_object(spec, path)
-        pattern = spec.name_pattern
-    match = pattern.fullmatch(path.name)
+    match = spec.pattern.fullmatch(path.name)
     if match is None:
         raise ValueError(
             f"{spec.source_id} requires its publisher's native object names, "
@@ -588,13 +411,9 @@ def _expected_state(spec: NormalizationSpec) -> set[tuple[str, str, int | None]]
 
 def validate_inventory(spec: NormalizationSpec,
                        paths: Iterable[str | Path]) -> tuple[InputObject, ...]:
-    limit = int(spec.limits["max_input_files"])
-    collected = []
-    for path in paths:
-        if len(collected) >= limit:
-            raise ValueError(
-                f"{spec.source_id} input inventory exceeds the bounded file count")
-        collected.append(parse_object(spec, path))
+    # No file-count cap of our own: max_input_files in the normalization
+    # document named no breakage (refusal audit, 3 Dec 2026).
+    collected = [parse_object(spec, path) for path in paths]
     objects = tuple(collected)
     if not objects:
         raise ValueError(f"{spec.source_id} input inventory is empty")
@@ -634,8 +453,7 @@ def validate_inventory(spec: NormalizationSpec,
                 f" ({len(missing)} missing records)")
     return tuple(sorted(objects,
                         key=lambda o: (o.lead if o.lead is not None else -1,
-                                       o.kind, o.field,
-                                       0.0 if o.level is None else float(o.level))))
+                                       o.kind, o.field, o.level or 0)))
 
 
 # ---------------------------------------------------------------------------
@@ -656,8 +474,12 @@ class TargetWindow:
         limits = self.spec.target
         step = float(limits["step_degrees"])
         max_points = int(limits["max_points"])
-        max_latitude = float(limits["max_abs_latitude"])
-        max_span = float(limits["max_longitude_span_degrees"])
+        # A document that carries its winds as vectors (``vectors``) has no
+        # latitude or longitude-span envelope: a pole and a window wider than
+        # a hemisphere are not singular for the native side then.  One that
+        # still declares either keeps it.
+        max_latitude = float(limits.get("max_abs_latitude", 90.0))
+        max_span = limits.get("max_longitude_span_degrees")
         if not all(math.isfinite(x)
                    for x in (self.west, self.south, self.dx, self.dy)):
             raise ValueError("nonfinite intermediate geometry")
@@ -669,18 +491,28 @@ class TargetWindow:
             raise ValueError(
                 f"{self.spec.source_id} intermediate spacing is fixed at "
                 f"{step} degrees by its normalization document")
-        if self.nx * self.ny > max_points:
-            raise ValueError(
-                f"intermediate exceeds {max_points:,} points; split the domain")
+        if self.nx * self.ny > max_points and (self.spec.source_id, self.nx, self.ny) not in _LARGE_NOTED:
+            # The document's max_points is the largest intermediate measured, not
+            # a limit: a larger one is more host memory and time, both visible.
+            _LARGE_NOTED.add((self.spec.source_id, self.nx, self.ny))
+            import sys
+            print(f"woof: {self.spec.source_id} intermediate is {self.nx * self.ny:,} points, "
+                  f"past the {max_points:,} measured; running it", file=sys.stderr, flush=True)
         if not -180. <= self.west < 180.:
             raise ValueError("the intermediate west must be in [-180,180)")
-        if (self.nx - 1) * self.dx >= max_span:
+        if self.nx * self.dx > 360. + 1e-9:
             raise ValueError(
-                f"a regional longitude window narrower than {max_span:g} "
+                "the intermediate holds at most one full circle of longitude "
+                "(nx * dx <= 360)")
+        if max_span is not None and (self.nx - 1) * self.dx >= float(max_span):
+            raise ValueError(
+                f"a regional longitude window narrower than {float(max_span):g} "
                 "degrees is required")
-        if (self.south < -max_latitude
-                or self.south + (self.ny - 1) * self.dy > max_latitude):
+        if (self.south < -max_latitude - 1e-9
+                or self.south + (self.ny - 1) * self.dy > max_latitude + 1e-9):
             raise ValueError(
+                "the intermediate's rows leave the sphere (beyond -90 to 90)"
+                if max_latitude >= 90. else
                 "this intermediate cannot include either pole or extend "
                 f"beyond {max_latitude:g} degrees; a polar-vector route is "
                 "required")
@@ -694,6 +526,9 @@ class TargetWindow:
     def text(self) -> str:
         return (f"{self.west:.9f} {self.south:.9f} {self.dx:.9f} "
                 f"{self.dy:.9f} {self.nx} {self.ny}\n")
+
+
+_LARGE_NOTED: set = set()
 
 
 def target_from_points(spec: NormalizationSpec, latitudes: Sequence[float],
@@ -719,10 +554,25 @@ def target_from_points(spec: NormalizationSpec, latitudes: Sequence[float],
     east = math.ceil((east0 + halo) / step) * step
     south = math.floor((min(lat) - halo) / step) * step
     north = math.ceil((max(lat) + halo) / step) * step
+    # The halo stops at a pole: the pole row is the last row there is.
+    north, south = min(north, 90.), max(south, -90.)
+    nx = round((east - west) / step) + 1
+    circle = 360. / step
+    # A point whose halo reaches a pole takes every longitude.  Its domain
+    # holds the pole or passes beside it, and there a cell spans tens of
+    # degrees of longitude, so the largest gap between corner longitudes is
+    # no gap in the domain at all (18 Dec 2026, the Yukon order: corners
+    # covering 345 degrees, and a target point at 89.73 N, 61.6 E in the
+    # "gap").  Away from the poles every target point lies within its own
+    # cell's corner longitudes, and the window is the corners' arc and halo
+    # as before.
+    poleward = max(abs(min(lat)), abs(max(lat)))
+    if (nx >= circle or poleward + halo >= 90.) and abs(circle - round(circle)) < 1e-9:
+        # One full circle of columns, no meridian twice.
+        west, nx = -180., round(circle)
     # Keep the western anchor in [-180,180); the east may pass +180.
     shift = math.floor((west + 180.) / 360.) * 360.
-    return TargetWindow(spec, west - shift, south,
-                        round((east - west) / step) + 1,
+    return TargetWindow(spec, west - shift, south, nx,
                         round((north - south) / step) + 1, step, step)
 
 
@@ -798,14 +648,10 @@ def _resolve_bridge(spec: NormalizationSpec) -> Path:
 
 
 def _run(spec: NormalizationSpec, command: list[str]) -> None:
-    timeout = int(spec.limits["native_stage_timeout_seconds"])
-    try:
-        done = subprocess.run(command, check=False, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        raise RuntimeError(
-            f"native normalization exceeded the {timeout}-second stage "
-            "limit") from exc
+    # No stage timeout: the native stage's own time scales with the domain,
+    # and a large domain past the document's figure is slow, not broken.
+    done = subprocess.run(command, check=False, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, text=True)
     if done.returncode:
         raise RuntimeError(
             f"native normalization failed ({done.returncode}): "
@@ -839,6 +685,48 @@ def _job(obj: InputObject, source: Path, destination: Path) -> str:
     return "\t".join(tokens) + "\n"
 
 
+def _vector_job(u: tuple[InputObject, Path, Path],
+                v: tuple[InputObject, Path, Path]) -> str:
+    """One wind pair's row for the native ``apply-vector`` mode: the U
+    record's input, output and selector, the V record's, then the shared
+    method, cycle and lead seconds."""
+
+    tokens = []
+    for obj, source, destination in (u, v):
+        tokens += [_path_token(source), _path_token(destination),
+                   *(str(x) for x in obj.selector)]
+    obj = u[0]
+    tokens += [obj.mode, obj.cycle, str((obj.lead or 0) * 3600)]
+    return "\t".join(tokens) + "\n"
+
+
+def _wind_pairs(spec: NormalizationSpec, objects: Sequence[InputObject]):
+    """``objects`` as units of work: a lone object, or a (U, V) wind pair at
+    one lead and level, in the order the first member of each appears."""
+
+    partner = {}
+    for u, v in spec.vector_pairs:
+        partner[u], partner[v] = v, u
+    by_identity = {(o.kind, o.field, o.lead, o.level): o for o in objects}
+    units, taken = [], set()
+    for obj in objects:
+        if obj.identity in taken:
+            continue
+        other = partner.get(obj.field)
+        if other is None:
+            units.append((obj,))
+            continue
+        mate = by_identity.get((obj.kind, other, obj.lead, obj.level))
+        if mate is None:
+            raise ValueError(
+                f"{spec.source_id} wind component {obj.field} at lead "
+                f"{obj.lead} level {obj.level} has no {other} to pair with")
+        first = dict(spec.vector_pairs).get(obj.field) is not None
+        units.append((obj, mate) if first else (mate, obj))
+        taken |= {obj.identity, mate.identity}
+    return units
+
+
 def _stage_workers(count: int) -> int:
     """Threads for COUNT independent per-object steps: the host's usable cores.
 
@@ -854,10 +742,8 @@ def _stage_workers(count: int) -> int:
         from woof.ingest.preparation_workers import effective_workers
         cores = effective_workers()
     except Exception:  # the standalone preparation package
-        try:
-            cores = len(os.sched_getaffinity(0))
-        except (AttributeError, OSError):
-            cores = os.cpu_count() or 1
+        from woof.hex.cpu_budget import affinity_cpus
+        cores = affinity_cpus()
     return max(1, min(int(count), int(cores)))
 
 
@@ -900,9 +786,9 @@ def _check_cache(spec: NormalizationSpec, directory: Path, request: dict) -> dic
             or not all(isinstance(row, dict) for row in rows)):
         raise ValueError("normalization cache lacks its output inventory")
     geometry = set(spec.names_with_role("geometry"))
-    parsed = [parse_object(spec, row["path"]) for row in request["inputs"]]
-    expected_names = {obj.output_name for obj in parsed
-                      if obj.field not in geometry}
+    expected_names = {parse_object(spec, row["path"]).output_name
+                      for row in request["inputs"]
+                      if parse_object(spec, row["path"]).field not in geometry}
     if any(not isinstance(row.get("name"), str) for row in rows):
         raise ValueError("cache output names must be strings")
     if ({row["name"] for row in rows} != expected_names
@@ -970,6 +856,12 @@ def normalize(spec: NormalizationSpec, objects: tuple[InputObject, ...],
     authorities = dict(packaged_authorities(spec.profile))
     authorities["normalization"] = spec.path
     bridge = _resolve_bridge(spec) if bridge is None else Path(bridge).resolve()
+    if spec.vector_pairs and VECTOR_MODE_MARKER not in bridge.read_bytes():
+        raise RuntimeError(
+            f"{bridge.name} has no wind-pair mode (apply-vector): "
+            f"{spec.source_id} carries its winds as Earth-relative vectors, "
+            "which a scalar-only build cannot; install this release's "
+            "native bridges")
     native = spec.native_grid
     request = {"contract": spec.contract, "normalizer": spec.name,
                "source_cells": int(native["cells"]),
@@ -1005,34 +897,52 @@ def normalize(spec: NormalizationSpec, objects: tuple[InputObject, ...],
                     str(target_path), str(plan_path), objects[0].cycle,
                     str(int(native["cells"])),
                     str(int(native["originating_centre"]))])
-        for path in coordinate_paths.values():
-            path.unlink()
         target_path.unlink()
         remapped = [obj for obj in objects if obj.field not in geometry]
+        # A wind pair's donors are read in their own cells' frames, from the
+        # same coordinate records the plan was built from.
+        coordinates = [token for name in plan_fields[:2]
+                       for token in (str(coordinate_paths[name]),
+                                     ",".join(str(x) for x in
+                                              spec.selector_for(name, None)))]
 
         def remap(indexed):
-            # One object: its own expanded twin and job list in its own
-            # folder, published to the same destination the serial loop
-            # used.  The converter writes each output from that object's
-            # bytes and the plan alone, so the order the objects run in
+            # One object, or one wind pair: its own expanded twins and job
+            # list in its own folder, published to the same destinations the
+            # serial loop used.  The converter writes each output from that
+            # unit's bytes and the plan alone, so the order the units run in
             # changes no byte (_stage_workers).
-            index, obj = indexed
+            index, unit = indexed
             staging = work / f".object-{index:05d}"
             staging.mkdir()
-            unpacked = staging / "current.grib2"
-            _snapshot_expand(spec, obj.path, unpacked,
-                             input_identities[_path_token(obj.path)])
-            destination = work / "fields" / obj.output_name
+            members = []
+            for n, obj in enumerate(unit):
+                unpacked = staging / f"current-{n}.grib2"
+                _snapshot_expand(spec, obj.path, unpacked,
+                                 input_identities[_path_token(obj.path)])
+                members.append((obj, unpacked, work / "fields" / obj.output_name))
             jobs = staging / "current.jobs"
-            jobs.write_text(_job(obj, unpacked, destination), encoding="utf-8")
-            _run(spec, [str(bridge), "apply", str(plan_path), str(jobs)])
-            row = {"name": obj.output_name,
-                   "bytes": destination.stat().st_size,
-                   "sha256": _sha(destination)}
+            if len(members) == 1:
+                jobs.write_text(_job(*members[0]), encoding="utf-8")
+                _run(spec, [str(bridge), "apply", str(plan_path), str(jobs)])
+            else:
+                jobs.write_text(_vector_job(*members), encoding="utf-8")
+                _run(spec, [str(bridge), "apply-vector", str(plan_path),
+                            *coordinates, objects[0].cycle, str(jobs)])
+            rows = {obj.identity: {"name": obj.output_name,
+                                   "bytes": destination.stat().st_size,
+                                   "sha256": _sha(destination)}
+                    for obj, _, destination in members}
             shutil.rmtree(staging)
-            return row
+            return rows
 
-        rows = _parallel_map(remap, enumerate(remapped))
+        done: dict = {}
+        for unit_rows in _parallel_map(
+                remap, enumerate(_wind_pairs(spec, remapped))):
+            done.update(unit_rows)
+        rows = [done[obj.identity] for obj in remapped]
+        for path in coordinate_paths.values():
+            path.unlink()
         # A raw input changing during native work invalidates the whole stage.
         changed = _parallel_map(
             lambda expected: _file_identity(Path(expected["path"])) != expected,

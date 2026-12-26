@@ -141,7 +141,7 @@ def declaring(**slots):
 
 
 def test_RP1_RP3_pristine_native_slots_are_named_gaps_not_refusals():
-    config = resolve_namelist(deck('convection_permitting', mode='correct', skip='WB3'))
+    config = resolve_namelist(deck('convection_permitting', mode='correct', skip='WB1,WB3,OB1'))
     # Native-cpu MYNN, sea ice and surface layer are pristine v8.4.2: RP1 and RP3 cannot be applied, so
     # they are left out of the run whole and listed (correct is the default, and a gap is never a refusal).
     assert config.corrections == frozenset()
@@ -155,17 +155,17 @@ def test_RP1_RP3_pristine_native_slots_are_named_gaps_not_refusals():
     assert seen and all(call.corrections == frozenset() for call in seen)
     # The published hex-cuda MYNN declares RP1 in its table descriptor: the table
     # settlement applies it, so selecting the hex-cuda slot closes the gap.
-    cuda_mynn = resolve_namelist(deck('convection_permitting', mode='correct', skip='RP3,WB3,RP7,RP9'),
+    cuda_mynn = resolve_namelist(deck('convection_permitting', mode='correct', skip='RP3,WB1,WB3,OB1,RP7,RP9'),
                                  backends={'pbl': 'hex-cuda'})
     assert cuda_mynn.corrections == {'RP1'} and cuda_mynn.gaps == ()
     # Implementations that declare the corrections apply them.
     backends = {'pbl': 'hex-cuda', 'seaice': 'hex-cuda', 'surface_layer': 'hex-cuda'}
-    cuda = resolve_namelist(deck('convection_permitting', mode='correct', skip='WB3,RP7,RP9'), backends=backends,
+    cuda = resolve_namelist(deck('convection_permitting', mode='correct', skip='WB1,WB3,OB1,RP7,RP9'), backends=backends,
                             declarations=declaring(pbl=('RP1',), seaice=('RP3',), surface_layer=('RP3',)))
     assert cuda.corrections == {'RP1', 'RP3'} and cuda.gaps == ()
     driver_for(cuda, 360, declare={'pbl': ('RP1',), 'seaice': ('RP3',), 'surface_layer': ('RP3',)})
     # A finding is applied whole or not at all: one slot without RP3 makes all of RP3 a gap.
-    partial = resolve_namelist(deck('convection_permitting', mode='correct', skip='WB3,RP7,RP9'), backends=backends,
+    partial = resolve_namelist(deck('convection_permitting', mode='correct', skip='WB1,WB3,OB1,RP7,RP9'), backends=backends,
                                declarations=declaring(pbl=('RP1',), seaice=('RP3',)))
     assert partial.corrections == {'RP1'}
     assert [(g.finding, g.slot, g.backend) for g in partial.gaps] == [('RP3', 'surface_layer', 'hex-cuda')]
@@ -177,7 +177,7 @@ def test_RP1_RP3_pristine_native_slots_are_named_gaps_not_refusals():
     with pytest.raises(RuntimeError, match='do not declare'):
         driver_for(cuda, 360, declare={'pbl': ('RP1',), 'seaice': ('RP3',)})
     # Skipping the findings is an explicit, receipted choice: no correction and no gap.
-    skipped = resolve_namelist(deck('convection_permitting', mode='correct', skip='RP1,RP3,RP7,RP9,WB3'))
+    skipped = resolve_namelist(deck('convection_permitting', mode='correct', skip='RP1,RP3,RP7,WB1,WB3,OB1,RP9'))
     assert skipped.corrections == frozenset() and skipped.gaps == ()
     driver_for(skipped, 360)
 
@@ -310,9 +310,11 @@ def test_RP6_noahmp_is_a_named_gap_until_it_steps_by_dt_pbl():
     config = resolve_namelist(noahmp)
     # Native Noah-MP steps by the model dt (noahmpinit.F:289), so the cadence cannot be applied to it: RP6 is
     # left out whole (the run keeps native's every-step calls) and named, closed by the Noah-MP port.
+    # OB6 and RP11 (Noah-MP's dynamic VIC) follow sf_noahmp and are named gaps on its native-cpu slot as well.
     assert config.corrections == frozenset()
     assert [(g.finding, g.slot, g.scheme, g.owner) for g in config.gaps] == [
-        ('RP6', 'land_surface', 'sf_noahmp', CORRECTIONS_V842['RP6']['owners']['land_surface'])]
+        (finding, 'land_surface', 'sf_noahmp', CORRECTIONS_V842[finding]['owners']['land_surface'])
+        for finding in ('OB6', 'RP11', 'RP6')]
     exact = resolve_namelist(noahmp.replace("config_physics_mode = 'correct'", "config_physics_mode = 'exact'"))
     sequences = []
     for each in (config, exact):
@@ -323,9 +325,9 @@ def test_RP6_noahmp_is_a_named_gap_until_it_steps_by_dt_pbl():
     noah = resolve_namelist(noahmp.replace('sf_noahmp', 'sf_noah'))
     assert noah.corrections == {'RP6'} and noah.gaps == ()
     driver_for(noah, 360)                     # native Noah already steps by dt_pbl (driver_lsm.F:726)
-    declared = resolve_namelist(noahmp, declarations=declaring(land_surface=('RP6',)))
-    assert declared.corrections == {'RP6'} and declared.gaps == ()
-    driver_for(declared, 360, declare={'land_surface': ('RP6',)})
+    declared = resolve_namelist(noahmp, declarations=declaring(land_surface=('RP6', 'OB6', 'RP11')))
+    assert declared.corrections == {'RP6', 'OB6', 'RP11'} and declared.gaps == ()
+    driver_for(declared, 360, declare={'land_surface': ('RP6', 'OB6', 'RP11')})
 
 
 def test_RP6_native_file_restart_is_a_named_gap_not_a_refusal():
@@ -365,11 +367,12 @@ def test_every_correction_names_its_breakage():
     # the findings that act on the ArWen route and the IAU and boundary doors ("hex_route", read by
     # woof.hex.correct_mode).  WB5 is on both: the hex-cuda WSM6 slot and the engine's WSM6.
     assert {k for k, row in CORRECTIONS_V842.items() if row['slots'] or k == 'RP4'} == {
-        'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'WB3', 'WB5'}
+        'OB1', 'OB2', 'OB5', 'OB6', 'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'RP11', 'WB1', 'WB3', 'WB5'}
     assert {k for k, row in CORRECTIONS_V842.items() if 'hex_route' in row} == {
-        'WB4', 'WB5', 'IN1', 'IN2', 'IN3', 'IN4', 'IN5'}
-    assert set(CORRECTIONS_V842) == {'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'WB3', 'WB4', 'WB5',
-                                     'IN1', 'IN2', 'IN3', 'IN4', 'IN5'}
+        'RP10', 'WB4', 'WB5', 'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8'}
+    assert set(CORRECTIONS_V842) == {'OB1', 'OB2', 'OB5', 'OB6', 'RP1', 'RP3', 'RP4', 'RP6', 'RP7', 'RP8', 'RP9', 'RP10', 'RP11',
+                                     'WB1', 'WB3', 'WB4', 'WB5',
+                                     'IN1', 'IN2', 'IN3', 'IN4', 'IN5', 'IN6', 'IN7', 'IN8'}
     assert all(row['breakage'] for row in CORRECTIONS_V842.values())
     assert Backend.NATIVE_CPU.value == 'native-cpu'
 

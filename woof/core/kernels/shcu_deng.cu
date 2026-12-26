@@ -152,7 +152,7 @@ __device__ __forceinline__ void deng_condload(
     float qtot = *qliq + *qice;
     float qnew = *qnewlq + *qnewic;
     float qest = 0.5f * (qtot + qnew);
-    float g1 = ((*wtw + boterm) - enterm) - (((2.0f * g) * dz) * qest) / 1.5f;
+    float g1 = ((*wtw + boterm) - enterm) - __fdiv_rn((((2.0f * g) * dz) * qest), 1.5f);
     if (g1 < 0.0f) g1 = 0.0f;
     float wavg = 0.5f * (sqrtf(*wtw) + sqrtf(g1));
     float conv = (rate * dz) / wavg;
@@ -165,7 +165,7 @@ __device__ __forceinline__ void deng_condload(
     *qlqout = ratio4 * dq;
     *qicout = (1.0f - ratio4) * dq;
     float pptdrg = 0.5f * ((oldq + qtot) - 0.2f * qnew);
-    *wtw = ((*wtw + boterm) - enterm) - (((2.0f * g) * dz) * pptdrg) / 1.5f;
+    *wtw = ((*wtw + boterm) - enterm) - __fdiv_rn((((2.0f * g) * dz) * pptdrg), 1.5f);
     if (fabsf(*wtw) < 1.E-4f) *wtw = 1.E-4f;
     *qliq = ratio4 * qtot + (ratio3 * 0.4f) * qnew;
     *qice = (1.0f - ratio4) * qtot + ((1.0f - ratio3) * 0.4f) * qnew;
@@ -242,7 +242,7 @@ __device__ __forceinline__ float deng_envirtht(float p1, float t1, float q1,
     const float c3 = 3114.834f, c4 = 0.278296f, c5 = 1.0723E-3f;
     float ee = fmaxf((q1 * p1) / (0.622f + q1), 1.e-9f);
     if (r1 < 1.E-6f) {
-        float tlog = gfk_log((ee / DENG_SVP1) / 1000.0f);
+        float tlog = gfk_log(__fdiv_rn(__fdiv_rn(ee, DENG_SVP1), 1000.0f));
         float tdpt = (DENG_SVP2 * DENG_SVPT0 - DENG_SVP3 * tlog)
                      / (DENG_SVP2 - tlog);
         float tsat = tdpt - ((0.212f + 1.571E-3f * (tdpt - t00))
@@ -250,17 +250,17 @@ __device__ __forceinline__ float deng_envirtht(float p1, float t1, float q1,
         float tht = t1 * deng_exner_pow(p00 / p1, q1);
         return tht * gfk_exp(((c1 / tsat - c2) * q1) * (1.0f + 0.81f * q1));
     } else if (fabsf(r1 - 1.0f) < 1.E-6f) {
-        float tlog = gfk_log(ee / 611.0f);
+        float tlog = gfk_log(__fdiv_rn(ee, 611.0f));
         float tfpt = 6150.0f / (22.514f - tlog);
         float tht = t1 * deng_exner_pow(p00 / p1, q1);
         float tsat = tfpt - ((0.182f + 1.13E-3f * (tfpt - t00))
                              - 3.58E-4f * (t1 - t00)) * (t1 - tfpt);
         return tht * gfk_exp(((c3 / tsat - c4) * q1) * (1.0f + 0.81f * q1));
     }
-    float tlog = gfk_log((ee / DENG_SVP1) / 1000.0f);
+    float tlog = gfk_log(__fdiv_rn(__fdiv_rn(ee, DENG_SVP1), 1000.0f));
     float tdpt = (DENG_SVP2 * DENG_SVPT0 - DENG_SVP3 * tlog)
                  / (DENG_SVP2 - tlog);
-    float tlogic = gfk_log(ee / 611.0f);
+    float tlogic = gfk_log(__fdiv_rn(ee, 611.0f));
     float tfpt = 6150.0f / (22.514f - tlogic);
     float tht = t1 * deng_exner_pow(p00 / p1, q1);
     float tsatlq = tdpt - ((0.212f + 1.571E-3f * (tdpt - t00))
@@ -300,8 +300,8 @@ __device__ __forceinline__ void deng_prof5(float eq, float* ee, float* ud) {
                        + sigma * (e45 - ey))
               - e45 * ((0.5f + (eq * eq) / 2.0f) - eq);
     }
-    *ee = *ee / fe;
-    *ud = *ud / fe;
+    *ee = __fdiv_rn(*ee, fe);
+    *ud = __fdiv_rn(*ud, fe);
 }
 
 /* ---------------------------------------------------------------- TPDDBG */
@@ -498,7 +498,7 @@ __device__ float deng_gamma(float x, int* status) {
         }
         res = xnum / xden + one;
         if (y1 < y) {
-            res = res / y1;
+            res = __fdiv_rn(res, y1);
         } else if (y1 > y) {
             for (int i = 1; i <= n; ++i) {
                 res = res * y;
@@ -681,9 +681,9 @@ __device__ void deng_shcu(
         pmix = pmix / dpthmx;
 
         rocpq = 0.2854f * (1.0f - 0.28f * qmix);
-        float tmix = thmix * gfk_pow(pmix / P00, rocpq);
+        float tmix = thmix * gfk_pow(__fdiv_rn(pmix, P00), rocpq);
         float emix = (qmix * pmix) / (0.622f + qmix);
-        float tlog = gfk_log((emix / DENG_SVP1) / 1000.0f);
+        float tlog = gfk_log(__fdiv_rn(__fdiv_rn(emix, DENG_SVP1), 1000.0f));
         float tdpt = (DENG_SVP2 * DENG_SVPT0 - DENG_SVP3 * tlog)
                      / (DENG_SVP2 - tlog);
         float tlcl = tdpt - ((0.212f + 1.571E-3f * (tdpt - T00))
@@ -718,9 +718,9 @@ __device__ void deng_shcu(
             *pblmax = zpbl;
             kpblmax = kpbl;
         }
-        float timeunv = gmt + xtime / 60.0f;
+        float timeunv = gmt + __fdiv_rn(xtime, 60.0f);
         if (timeunv >= 24.0f) timeunv = timeunv - 24.0f;
-        float timeloc = timeunv + xlong / 15.0f;
+        float timeloc = timeunv + __fdiv_rn(xlong, 15.0f);
         if (timeloc < 0.0f) timeloc = timeloc + 24.0f;
         if (timeloc >= 24.0f) timeloc = timeloc - 24.0f;
         if (fabsf(timeloc - 6.0f) < 0.01f) {
@@ -736,7 +736,7 @@ __device__ void deng_shcu(
         }
         kval = min(klcl - 1, kpbl);
         float wbar = C.w0avg0(kval);
-        float wtke = sqrtf((2.0f * emax) / 3.0f);
+        float wtke = sqrtf(__fdiv_rn((2.0f * emax), 3.0f));
         wpbltp = wbar + wtke;
         float wnh = 0.0f;
         if (*clddpthb > 4.0E3f) {
@@ -769,13 +769,13 @@ __device__ void deng_shcu(
         {
             float val = *clddpthb;
             float val1 = zpbl;
-            if (val / 1000.0f > 3.9f) {
+            if (__fdiv_rn(val, 1000.0f) > 3.9f) {
                 rad = 1500.0f;
             } else {
-                float ff = ((12.0f * val) / (4.0f - val / 1000.0f)) / 1000.0f;
+                float ff = __fdiv_rn(__fdiv_rn((12.0f * val), (4.0f - __fdiv_rn(val, 1000.0f))), 1000.0f);
                 float h = val1 * ff;
-                float b = -(0.5f * (7.0f + (2.0f * h) / 1000.0f));
-                rad = 0.5f * (-b - sqrtf(b * b - (12.0f * h) / 1000.0f));
+                float b = -(0.5f * (7.0f + __fdiv_rn((2.0f * h), 1000.0f)));
+                rad = 0.5f * (-b - sqrtf(b * b - __fdiv_rn((12.0f * h), 1000.0f)));
                 rad = (rad * 0.5f) * 1000.0f;
                 if (rad < 150.0f) rad = 150.0f;
                 if (rad > 1500.0f) rad = 1500.0f;
@@ -841,7 +841,7 @@ __device__ void deng_shcu(
         if (k == 1) {
             llc = 1;
         } else {
-            float dpth = ((100.0f * (rad - 150.0f)) / 27.0f) + 1000.0f;
+            float dpth = __fdiv_rn((100.0f * (rad - 150.0f)), 27.0f) + 1000.0f;
             if (dpth >= dpthmx1) {
                 llc = 1;
             } else {
@@ -902,10 +902,10 @@ __device__ void deng_shcu(
                 float r1;
                 if (tu(nk1) > TBFRZ) {
                     if (ttemp > TTFRZ) ttemp = TTFRZ;
-                    frc1 = (ttemp - tu(nk1)) / (TTFRZ - TBFRZ);
+                    frc1 = __fdiv_rn((ttemp - tu(nk1)), (TTFRZ - TBFRZ));
                     r1 = (ttemp - tu(nk1)) / (ttemp - TBFRZ);
                 } else {
-                    frc1 = (ttemp - TBFRZ) / (TTFRZ - TBFRZ);
+                    frc1 = __fdiv_rn((ttemp - TBFRZ), (TTFRZ - TBFRZ));
                     r1 = 1.0f;
                     iflag = 1;
                 }
@@ -922,12 +922,12 @@ __device__ void deng_shcu(
             float be, boterm, enterm, dzz;
             if (nk == k) {
                 be = (tv_ini + tvu(nk1)) / (tven_ini + tv0(nk1)) - 1.0f;
-                boterm = (((2.0f * (z0(nk1) - z_ini)) * g_) * be) / 1.5f;
+                boterm = __fdiv_rn((((2.0f * (z0(nk1) - z_ini)) * g_) * be), 1.5f);
                 enterm = 0.0f;
                 dzz = z0(nk1) - z_ini;
             } else {
                 be = (tvu(nk) + tvu(nk1)) / (tv0(nk) + tv0(nk1)) - 1.0f;
-                boterm = (((2.0f * dza(nk)) * g_) * be) / 1.5f;
+                boterm = __fdiv_rn((((2.0f * dza(nk)) * g_) * be), 1.5f);
                 enterm = ((2.0f * uer(nk)) * wtw) / upold;
                 dzz = dza(nk);
             }
@@ -1184,7 +1184,7 @@ __device__ void deng_shcu(
             pptice(n2) = 0.0f; detlq(n2) = 0.0f; detic(n2) = 0.0f;
             ratio2(n2) = 0.0f;
             float ee = (q0(n2) * C.p0(n2)) / (0.622f + q0(n2));
-            float tl = gfk_log((ee / DENG_SVP1) / 1000.0f);
+            float tl = gfk_log(__fdiv_rn(__fdiv_rn(ee, DENG_SVP1), 1000.0f));
             float td = (DENG_SVP2 * DENG_SVPT0 - DENG_SVP3 * tl) / (DENG_SVP2 - tl);
             float tsat = td - ((0.212f + 1.571E-3f * (td - T00))
                                - 4.36E-4f * (C.t0(n2) - T00)) * (C.t0(n2) - td);
@@ -1204,7 +1204,7 @@ __device__ void deng_shcu(
                 tu(n2) = 0.0f; qu(n2) = 0.0f; wu(n2) = 0.0f;
             }
             thta0(n2) = 0.0f; thtau(n2) = 0.0f;
-            ems(n2) = (dp(n2) * dxsq) / g_;
+            ems(n2) = __fdiv_rn((dp(n2) * dxsq), g_);
             emsd(n2) = 1.0f / ems(n2);
             tg(n2) = C.t0(n2); qqg(n2) = q0(n2); qcg(n2) = 0.0f; dca(n2) = 0.0f;
             dtfm(n2) = 0.0f; fxm(n2) = 0.0f; omg(n2) = 0.0f;
@@ -1215,7 +1215,7 @@ __device__ void deng_shcu(
         float pptmlt = 0.0f;
         int lvf = 0;
         for (int n2 = 1; n2 <= ltop; ++n2) {
-            ems(n2) = (dp(n2) * dxsq) / g_;
+            ems(n2) = __fdiv_rn((dp(n2) * dxsq), g_);
             emsd(n2) = 1.0f / ems(n2);
             dtfm(n2) = 0.0f;
             exn(n2) = deng_exner_pow(P00 / C.p0(n2), qdt(n2));
@@ -1300,7 +1300,7 @@ __device__ void deng_shcu(
         theted(lfs) = thtes(lfs);
         float dtmltd;
         if (ml > 0) {
-            dtmltd = ((0.5f * (qu(klcl) - qu(ltop))) * RLF) / cp_;
+            dtmltd = __fdiv_rn(((0.5f * (qu(klcl) - qu(ltop))) * RLF), cp_);
         } else {
             dtmltd = 0.0f;
         }
@@ -1545,7 +1545,7 @@ __device__ void deng_shcu(
                         dca(n2) = 0.0f;           /* DCA0 */
                         nstep = deng_nint(timec / dtt + 1.0f);
                         dtime = timec / (float)nstep;
-                        fxm(n2) = (omg(n2) * dxsq) / g_;
+                        fxm(n2) = __fdiv_rn((omg(n2) * dxsq), g_);
                     }
                     for (int ntc = 1; ntc <= nstep; ++ntc) {
                         for (int n2 = 1; n2 <= ltop; ++n2) {
@@ -1578,7 +1578,7 @@ __device__ void deng_shcu(
                                 }
                                 rl = rlx;
                                 float gm = gd / (1.0f + (rl / cpm) * dqssdt);
-                                float dtempdt = (((gd - gm) * omg(n2)) / C.rhoe(n2)) / g_;
+                                float dtempdt = __fdiv_rn((((gd - gm) * omg(n2)) / C.rhoe(n2)), g_);
                                 if ((qcpa(n2) - ((dtempdt * cp_) / rl) * dtime) <= 0.0f)
                                     dtempdt = qcpa(n2) / ((cp_ / rl) * dtime);
                                 float dthetadt = dtempdt * deng_exner_pow(P00 / C.p0(n2), q0(n2));
@@ -1661,7 +1661,7 @@ __device__ void deng_shcu(
                     for (int n2 = 1; n2 <= ltop; ++n2) {
                         exn(n2) = deng_exner_pow(P00 / C.p0(n2), qqg(n2));
                         tg(n2) = thtag(n2) / exn(n2);
-                        if (n2 > ml) dtfm(n2) = ((detlq(n2) * RLF) * emsd(n2)) / cp_;
+                        if (n2 > ml) dtfm(n2) = __fdiv_rn(((detlq(n2) * RLF) * emsd(n2)), cp_);
                         tg(n2) = tg(n2) + dtfm(n2) * timec;
                         tvg(n2) = tg(n2) * (1.0f + 0.608f * qqg(n2));
                     }
@@ -1697,7 +1697,7 @@ __device__ void deng_shcu(
                     qmix2 = qmix2 / dpthmx;
                     pmix2 = pmix2 / dpthmx;
                     rocpq = 0.2854f * (1.0f - 0.28f * qmix2);
-                    float tmix2 = thmix2 * gfk_pow(pmix2 / P00, rocpq);
+                    float tmix2 = thmix2 * gfk_pow(__fdiv_rn(pmix2, P00), rocpq);
                     es = deng_esliq(tmix2);
                     qs = (0.622f * es) / (pmix2 - es);
                     float ttlcl, pplcl;
@@ -1707,7 +1707,7 @@ __device__ void deng_shcu(
                         float dqssdt = ((qs * DENG_SVP2) * (DENG_SVPT0 - DENG_SVP3))
                                        / ((tmix2 - DENG_SVP3) * (tmix2 - DENG_SVP3));
                         float dq = (qmix2 - qs) / (1.0f + (rl * dqssdt) / cpm);
-                        tmix2 = tmix2 + (rl / cp_) * dq;
+                        tmix2 = tmix2 + __fdiv_rn(rl, cp_) * dq;
                         qmix2 = qmix2 - dq;
                         rocpq = 0.2854f * (1.0f - 0.28f * qmix2);
                         thmix2 = tmix2 * gfk_pow(P00 / pmix2, rocpq);
@@ -1717,7 +1717,7 @@ __device__ void deng_shcu(
                         const float qmin = 0.0f;
                         qmix2 = fmaxf(qmix2, qmin);
                         float emix2 = (qmix2 * pmix2) / (0.622f + qmix2);
-                        float tl = gfk_log((emix2 / DENG_SVP1) / 1000.0f);
+                        float tl = gfk_log(__fdiv_rn(__fdiv_rn(emix2, DENG_SVP1), 1000.0f));
                         float td = (DENG_SVP2 * DENG_SVPT0 - DENG_SVP3 * tl) / (DENG_SVP2 - tl);
                         ttlcl = td - ((0.212f + 1.571E-3f * (td - T00))
                                       - 4.36E-4f * (tmix2 - T00)) * (tmix2 - td);
@@ -1740,7 +1740,7 @@ __device__ void deng_shcu(
                     qenv = qqg(k) + (qqg(klcl) - qqg(k)) * dlp;
                     tven = tenv * (1.0f + 0.608f * qenv);
                     float tvbar = 0.5f * (tvg(k) + tven);
-                    float zlcl1 = z0(k) + ((r_ * tvbar) * gfk_log(C.p0(k) / pplcl)) / g_;
+                    float zlcl1 = z0(k) + __fdiv_rn(((r_ * tvbar) * gfk_log(C.p0(k) / pplcl)), g_);
                     float tvavg = 0.5f * (tven + tg(klcl) * (1.0f + 0.608f * qqg(klcl)));
                     pplcl = C.p0(klcl) * gfk_exp((g_ / (r_ * tvavg)) * (z0(klcl) - zlcl1));
                     theteu(k) = (tmix2 * deng_exner_pow(1.E5f / pmix2, qmix2))
@@ -2000,8 +2000,8 @@ __device__ void deng_shcu(
             }
             kr(kp1) = ((C.bbls0(k) * C.bbls0(k))
                        / (C.t0(k) * gfk_pow(P00 / C.p0(k), rocpq)))
-                      * ((fabsf(C.radl0(kradlmax)) * C.dzq(k)) / 15.0f
-                         + (fabsf(C.rads0(kradsmax)) * C.dzq(k)) / 50.0f);
+                      * (__fdiv_rn((fabsf(C.radl0(kradlmax)) * C.dzq(k)), 15.0f)
+                         + __fdiv_rn((fabsf(C.rads0(kradsmax)) * C.dzq(k)), 50.0f));
         }
         for (int k = k1000; k <= kamax + 1; ++k) {
             if (kdct + 1 != k1000)
@@ -2037,7 +2037,7 @@ __device__ void deng_shcu(
             float val1 = -((g_ * (lflux(kdcb) - lflux(kdcb - 1))) / dp(kdcb - 1));
             float val2 = (rhcr * qes(kdcb - 1) - q0(kdcb - 1)) / dtn;
             float val = fminf(val1, val2);
-            lflux(kdcb) = -((val * dp(kdcb - 1)) / g_);
+            lflux(kdcb) = -__fdiv_rn((val * dp(kdcb - 1)), g_);
         }
         for (int k = kdct; k >= kdcb; --k) {
             float area = fmaxf(C.cldareab(k) + C.dcaten(k) * dtn, 0.0f);
@@ -2058,8 +2058,8 @@ __device__ void deng_shcu(
             areadiff = fmaxf(areadiff, 0.0f);
             float clq = fmaxf(C.cldliqb(k) + C.qcdcten(k) * dtn, 0.0f);
             float c1 = -(((clq * dp(k)) / (g_ * dtn)) * 0.05f);
-            float fx1 = -((((C.rhoe(k) * kv(k)) * C.cldliqb(k)) / 15.0f) * areadiff);
-            float fx2 = -((((C.rhoe(k) * kr(k)) * C.cldliqb(k)) / 15.0f) * areadiff);
+            float fx1 = -((__fdiv_rn(((C.rhoe(k) * kv(k)) * C.cldliqb(k)), 15.0f)) * areadiff);
+            float fx2 = -((__fdiv_rn(((C.rhoe(k) * kr(k)) * C.cldliqb(k)), 15.0f)) * areadiff);
             float fx = fx1 + fx2;
             fx = fmaxf(fx, c1);
             if ((C.cldareab(k) + C.dcaten(k) * dtn) <= 1.0E-6f) continue;
@@ -2071,7 +2071,7 @@ __device__ void deng_shcu(
                 float val1 = -((g_ * fx) / dp(k - 1));
                 float val2 = (rhcr * qes(k - 1) - q0(k - 1)) / dtn;
                 float val = fminf(val1, val2);
-                fx = -((val * dp(k - 1)) / g_);
+                fx = -__fdiv_rn((val * dp(k - 1)), g_);
             }
             float area = fmaxf(C.cldareab(k) + C.dcaten(k) * dtn, 0.0f);
             if (area <= 1.0E-6f) continue;
@@ -2103,7 +2103,7 @@ __device__ void deng_shcu(
             float qout = q0(kdct + 1);
             float deltq = qin - qout;
             float ratio = delth / (DENG_XLV * deltq + 1.E-8f);
-            float rkapa = ((cp_ * 0.5f) * (C.t0(kdct) + C.t0(kdct + 1))) / DENG_XLV;
+            float rkapa = __fdiv_rn(((cp_ * 0.5f) * (C.t0(kdct) + C.t0(kdct + 1))), DENG_XLV);
             const float delta = 0.608f;
             float dqssdt, rlx;
             if (C.t0(kdct) > DENG_TO) {
@@ -2169,11 +2169,11 @@ __device__ void deng_shcu(
                 float sc3 = fmaxf(0.0f, C.qr0(k));
                 float sc7;
                 if (tout > DENG_TO) {
-                    sc7 = gfk_pow(((C.rhoe(k) * sc3) * ppi) / 1000.0f, 0.25f);
+                    sc7 = gfk_pow(__fdiv_rn(((C.rhoe(k) * sc3) * ppi), 1000.0f), 0.25f);
                 } else {
                     float rhos = 0.1f;
                     float ppis = 1.0f / ((PIE * N0S) * rhos);
-                    sc7 = gfk_pow(((C.rhoe(k) * sc3) * ppis) / 1000.0f, 0.25f);
+                    sc7 = gfk_pow(__fdiv_rn(((C.rhoe(k) * sc3) * ppis), 1000.0f), 0.25f);
                 }
                 float prc, pra;
                 if (tout < DENG_TO) {

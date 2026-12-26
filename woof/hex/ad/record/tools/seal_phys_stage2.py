@@ -154,11 +154,19 @@ KISS_JUMP_GPOINTS = (140, 112)
 SITE_TEXTS = {
     'mpasphys/streams_output_v842.py:426': (
         'cp.cuda.runtime.memcpyAsync(target.ctypes.data, stage.data.ptr, stage.nbytes,',
-        'cp.cuda.runtime.memcpyAsync(target.ctypes.data, source.data.ptr, source.nbytes,'),
+        'cp.cuda.runtime.memcpyAsync(target.ctypes.data, source.data.ptr, source.nbytes,',
+        # woof hex 0.7.4: the compact path's ordered downloads moved to _queue_ordered_download (a contiguous field
+        # straight to its pinned target, a strided one through a bounded slab); both are the same history output.
+        'cp.cuda.runtime.memcpyAsync(target.ctypes.data, wire.data.ptr, wire.nbytes,',
+        'cp.cuda.runtime.memcpyAsync(output.ctypes.data, source.data.ptr, output.nbytes,'),
     'mpasphys/device_pools_v842.py:106': (
         'packed=self.cp.ascontiguousarray(self.cp.asarray(selected)).reshape(selected.shape)',
         "packed=self.cp.asarray(selected, order='C').reshape(selected.shape)"),
     KISS_JUMP_SITE: (KISS_JUMP_TEXT,),
+    # The solve-region scrub descriptor tables (SCRUB_SITE): SolveRegionKernels.table()'s upload moved from line 443
+    # to 446 when the WOOF_HEX_HALO_TABLE_CACHE branch was put in front of it. THE BREAKAGE THIS PREVENTS: a fresh 3 km
+    # storm-box recording on the derivative route left 1,024 scrub uploads in upload_needs_live_rule (2026-11-26).
+    'cuda_solve_region_v841.py:443': ('found = cp.asarray(host)',),
     **{site: (text,) for site, (text, _values) in SOURCE_LITERALS.items()},
 }
 
@@ -267,7 +275,7 @@ def resident_output_initial(site, hexcore_src, rule=RESIDENT_OUTPUT_INITIAL):
 #: 1 h window from 12Z (25 steps of 150 s) refused at seal with 17 'upload_needs_live_rule' words at step 25, all at
 #: cuda_regional_forecast_v841.py:1255, the 13Z boundary file (a 30 km recording, 2026-11-18), so no
 #: limited-area window could cross a boundary-file hour; the example windows (15 and 16 min) never reach one.
-LBC_FILE_VALUES = ('cuda_regional_forecast_v841.py', 'return cp.ascontiguousarray(cp.asarray(picked).T)')
+LBC_FILE_VALUES = ('cuda_regional_forecast_v841.py', 'slab = cp.asarray(picked).T')
 
 
 RESET_ZERO_SITES = {('mpasphys/device_pools_v842.py:106', 'atm_reset_diagnostics')}

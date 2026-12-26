@@ -59,8 +59,10 @@ updated top level, ``dt*(-rdnw*F)/C(mu_new)`` (``nest_top_scalar_face_flux``,
 ``nest_top_scalar_apply``), so q = const telescopes against the mass the
 acoustic loop moved through the interface.  The lateral frame carries every
 moist scalar (:func:`woof.core.nest_fields.nest_field_kinds`); the top zone
-relaxes the dynamics only.  NOT carried: hydrometeor sedimentation through
-the interface (the child's microphysics sees a lid there).
+relaxes the dynamics only.  Hydrometeor sedimentation through the interface
+is carried with ``carry_fallout`` (:mod:`woof.core.partial_nest_fall`);
+without it the child's microphysics sees a lid there, and a two-way band
+loses that water.
 
 Mass budget (``mass_correction``)
 ---------------------------------
@@ -145,16 +147,84 @@ into :func:`woof.core.model.execute_experiment` through its ``steppers``
 mapping and the node coupler protocol (:class:`PartialNestCoupler`,
 :func:`woof.core.model.partial_nest_steppers`).
 
+Restart
+-------
+A tree checkpoint (woof.io.restart.write_tree_restart) is taken at a root
+step boundary, after every feedback of the step.  Each band writes its own
+member: the truncated child's state, physics carriers and held radiation,
+as any domain does.  The interface has nothing of its own to store there.
+The start planes ``a`` are snapshotted from the parent before its next step,
+the end planes ``b``, the top strip and the lateral tables are built by the
+FORCE after it, the held increments by the child's first stage, and the
+extended radiation column by each radiation call.  A resumed tree is rebuilt
+from the same prepared analysis (truncation, base-state residual and
+extended column included) before its members are restored, and its run is
+word for word the continuous one's.  ``stats`` and the interface budget's
+running maximum describe the current process, as NestCoupler's counters do.
+
+LES mixing (an urban LES leaf)
+-----------------------------
+km_opt 2 (1.5-order TKE) and 3 (3-D Smagorinsky) with diff_opt 2 and no PBL
+scheme (:func:`les_mixing`) run on the child with the dycore's own mixing
+package.  Their vertical fluxes close on a lid at the interface: the child's
+top is its model top, and the package applies WRF's model-top conditions
+there (zero stress and heat flux, TKE's wall dissipation constant at the top
+level).  The lid is wrong only by the parent's own mixing across the
+interface, which is negligible when the interface sits well above the
+boundary layer (the intended use: a 10 m leaf with its interface at 2-3 km
+and the buildings and boundary layer far below); the top zone relaxes u, v,
+theta, w and phi to the parent besides.  TKE stays the child's own: WRF
+gives ``tke`` no boundary or nest-interpolation flags (Registry.EM_COMMON
+``state real tke ... r``), so a full-depth WRF nest is not forced with it
+either, and its advection sees the interface as a lid, as the scalar
+kernels see any model top.  Obstacles (``obstacle_opt``) build their faces
+from the child's truncated levels; a building that reaches the top zone is
+refused by name (:func:`refuse_obstacles_in_top_zone`).
+
+A different scheme in the band
+------------------------------
+The band's ``mp_physics`` may differ from its parent's (Kessler in an urban
+LES leaf under a Thompson parent: 1.3x on CUDA and 1.6x on Metal for the
+leaf, accuracy-neutral in a nearly dry case, docs/dev/URBAN-LES-SPEED.md)
+when the edge is one-way and maps every child species from the parent's
+species of the same name (:func:`mixed_scheme_transition`): Kessler takes
+qv, qc and qr and the parent's ice and numbers are dropped, the matrix
+edge's own mapping.  Pairs whose edge diagnoses or converts a species are
+refused by name.
+
+With feedback = 1 only a Kessler band under a Thompson parent (MP1 -> MP8)
+is carried (:func:`mixed_scheme_feedback`).  The child's qv, qc and qr are
+restricted as they are, and the parent's rain number is the reverse edge's
+diagnosis from the child's rain on the child's grid
+(:func:`woof.core.microphysics_transition.launch_microphysics_edge_field`,
+the launch a full-depth nest's feedback takes), restricted after it.  The
+parent's qi, qs, qg and ni stay its own: Kessler holds no ice, which says
+nothing about the parent's, so a zero is not restricted onto it.  Under the
+footprint the parent's ice therefore meets the child's vapour and
+temperature; an LES leaf whose interface lies below the melting level has
+none there.  Supercooled water in the band makes this unstable: the parent
+freezes it, keeps the ice, and the next feedback restores the water
+(:func:`woof.core.partial_nest.two_way_kept_ice_note` warns at load).
+With ``carry_fallout`` and ``nest_keeps_parent_ice`` the parent's
+microphysics is held on the levels and columns the band feeds back
+(:mod:`woof.core.nest_held`): the ice kept there moves with the wind only,
+what falls from above enters the band as rain, and the band's rain is the
+parent's at the ground.
+A full-depth Kessler nest under Thompson keeps the same species, with the
+parent's microphysics held under it (:mod:`woof.core.nest_held`).
+
 Scope (refused by name in :func:`woof.core.partial_nest.validate_partial_nest`
-and :func:`refuse_child`): the default arithmetic build; no km_opt mixing on
-the child (the sixth-order horizontal filter is carried, and so is km_opt = 4
-with diff_opt = 1, WRF's real-data horizontal Smagorinsky: its fluxes run
+and :func:`refuse_child`): the default arithmetic build; km_opt mixing on
+the child only as the LES closures above, or as km_opt = 4 with
+diff_opt = 1, WRF's real-data horizontal Smagorinsky (its fluxes run
 along coordinate surfaces, none through the top; only its deformation's
 terrain-slope term at the top half level, inside the top zone, takes the
-lid's one-sided w-corner wind); no damp_opt=3 on
+lid's one-sided w-corner wind), the sixth-order horizontal filter always;
+no damp_opt=3 on
 the child (the parent keeps it when its layer lies above the interface,
-:func:`woof.core.partial_nest.child_damp_opt`); no emdiv; no IEVA; no TKE or
-chemistry scalars on the child; a periodic or specified parent.
+:func:`woof.core.partial_nest.child_damp_opt`); no IEVA; no
+chemistry or PBL scalars on the child (TKE only under km_opt 2); a periodic
+or specified parent.
 
 Map factors
 -----------
@@ -186,8 +256,9 @@ import numpy as np
 
 from woof.config import RunConfig
 from woof.core.kernels import get_kernel
+from woof.core.microphysics_transition import FEEDBACK_KEPT_SPECIES
 from woof.core.partial_nest import (PartialNestBand, PartialNestRefused,
-                                    interface_pressure, validate_partial_nest)
+                                    band_holds_parent, interface_pressure, validate_partial_nest)
 from woof.core.partial_nest_dyn import (Interface, TopForcing, add_top_face_flux,
                                         calc_ww_top, prepare_top_substep)
 from woof.core.state import DTYPE, DomainState
@@ -233,27 +304,162 @@ def moist_species(cfg: RunConfig) -> tuple[str, ...]:
     return tuple(k for k in nest_field_kinds(cfg) if k not in _FRAME_KINDS)
 
 
+def les_mixing(cfg: RunConfig) -> bool:
+    """Whether ``cfg`` is an LES closure the band carries: km_opt 2 (1.5-order
+    TKE) or 3 (3-D Smagorinsky), diff_opt 2 (full 3-D stress), no PBL scheme
+    (module docstring, "LES mixing")."""
+    return (int(getattr(cfg, "km_opt", 0)) in (2, 3)
+            and int(getattr(cfg, "diff_opt", 2)) == 2
+            and int(getattr(cfg, "bl_pbl_physics", 0)) == 0)
+
+
+def refuse_obstacles_in_top_zone(child: DomainState, cfg: RunConfig,
+                                 band: PartialNestBand) -> None:
+    """Refuse buildings that reach the band's top zone.
+
+    ``obstacle_opt`` builds its faces from the child's own (truncated)
+    levels, so a band carries them unchanged below its top zone.  A face in
+    the zone would fight the relaxation toward the parent, so any obstacle
+    face on the zone's levels (the interface down to ``strip_width`` levels
+    below it) is refused by name.
+    """
+    if not int(getattr(cfg, "obstacle_opt", 0) or 0):
+        return
+    from woof.core import obstacles
+    faces = getattr(child, "_obstacles", False)
+    if faces is False:
+        faces = obstacles.attach(child, cfg)
+    if faces is None:
+        return
+    nz, ny, nx = child.p.shape
+    nu, nv, _ = faces.counts
+    idx = np.asarray(_xp().asnumpy(faces.face), dtype=np.int64)
+    # The highest mass level an obstacle face touches: u and v faces sit on
+    # mass levels; the highest w face is a roof's top face, w level k above
+    # its top solid cell k - 1.
+    k_max = max(
+        int(idx[:nu].max() // (ny * (nx + 1))) if nu else -1,
+        int(idx[nu:nu + nv].max() // ((ny + 1) * nx)) if nv else -1,
+        int(idx[nu + nv:].max() // (ny * nx)) - 1 if idx.size > nu + nv else -1)
+    floor = nz - int(band.strip_width)
+    if k_max >= floor:
+        raise PartialNestRefused(
+            f"obstacles reach mass level {k_max} of the partial child, inside "
+            f"its top zone (mass levels {floor}..{nz - 1}, the band's "
+            f"strip_width = {band.strip_width} levels below the interface): "
+            "raise the interface (k_top) or narrow the zone")
+
+
+def mixed_scheme_transition(pcfg: RunConfig, ccfg: RunConfig,
+                            band: PartialNestBand, species) -> object | None:
+    """The band's mixed microphysics edge, resolved, or None for one scheme.
+
+    A band whose child runs another ``mp_physics`` than its parent (an urban
+    LES leaf with Kessler under a Thompson parent) is forced through its
+    frame and interface with the child's own species, taken by name from
+    the parent.  That is the matrix edge's mapping
+    (:func:`woof.core.microphysics_transition.resolve_microphysics_transition`)
+    only when every species the edge maps is a shared mass species of the
+    same name and the edge diagnoses nothing: the target then holds no
+    number or volume moment the band would have to diagnose.  With feedback
+    the reverse edge must be one the band carries
+    (:func:`mixed_scheme_feedback`).
+    """
+    mp_p, mp_c = int(getattr(pcfg, "mp_physics", 0)), int(getattr(ccfg, "mp_physics", 0))
+    if mp_p == mp_c or not species:
+        return None
+    from woof.core.microphysics_transition import resolve_microphysics_transition
+    try:
+        contract = resolve_microphysics_transition(pcfg, ccfg)
+    except ValueError as exc:
+        raise PartialNestRefused(f"the band's microphysics edge: {exc}") from exc
+    actions = [dict(a) for a in contract.species_actions()]
+    byname = {a["target_field"]: a for a in actions if a.get("target_field")}
+    unmapped = [q for q in species
+                if byname.get(q, {}).get("action") != "mapped"
+                or byname[q].get("source_field") != q]
+    if unmapped:
+        raise PartialNestRefused(
+            f"MP{mp_p} -> MP{mp_c} on a partial band: the edge does not map "
+            f"{unmapped} name for name from the parent's own species (it "
+            "diagnoses or converts them), which the band's frame and interface "
+            "do not; use a full-depth nest for this pair")
+    if int(band.feedback) and (mp_c, mp_p) not in _MIXED_FEEDBACK:
+        raise PartialNestRefused(
+            f"MP{mp_p} -> MP{mp_c} on a partial band with feedback = 1: "
+            "restricting the child's species onto a parent of another scheme "
+            "needs the reverse edge's diagnosis, which a band carries for a "
+            "Kessler child (mp_physics = 1) under a Thompson parent "
+            "(mp_physics = 8) only. "
+            "Set the band's feedback = 0 (one-way), or nest the leaf full-depth")
+    return contract
+
+
+#: Two-way mixed bands, (child, parent) mp_physics: the parent's moments
+#: the reverse edge diagnoses from the child, and the parent's species the
+#: child says nothing about, which stay the parent's own.
+_MIXED_FEEDBACK = {(1, 8): (("nr",), FEEDBACK_KEPT_SPECIES[1, 8])}
+
+
+def mixed_scheme_feedback(pcfg: RunConfig, ccfg: RunConfig,
+                          band: PartialNestBand, transition):
+    """``(reverse contract, diagnosed, kept)`` of a two-way mixed band, or
+    ``None`` (one scheme, or one-way).  ``diagnosed`` and ``kept`` with the
+    child's own species are the parent's whole moist inventory (checked)."""
+    if transition is None or not int(band.feedback):
+        return None
+    from woof.core.microphysics_transition import (
+        resolve_reverse_microphysics_transition)
+    diagnosed, kept = _MIXED_FEEDBACK[int(ccfg.mp_physics), int(pcfg.mp_physics)]
+    have = set(moist_species(ccfg)) | set(diagnosed) | set(kept)
+    # qke_adv is the PBL's scalar, not a hydrometeor: a band never feeds it
+    # back, whatever its microphysics.
+    parent = set(moist_species(pcfg)) - {"qke_adv"}
+    if parent != have:
+        raise PartialNestRefused(
+            f"MP{int(pcfg.mp_physics)} parent of a two-way mixed band carries "
+            f"{sorted(parent ^ have)} outside the band's "
+            "feedback inventory")
+    return (resolve_reverse_microphysics_transition(pcfg, ccfg), diagnosed, kept)
+
+
+def start_feedback_kept(pcfg: RunConfig, ccfg: RunConfig) -> tuple[str, ...]:
+    """The parent's species a Kessler band leaves alone in the nest-start
+    feedback, which runs full depth before the band is realized: all the
+    child does not hold but rain and cloud number, which follow its qr, qc.
+    The full-depth reverse edge would write them as the zero of an ice-free
+    child, over the whole column."""
+    if int(ccfg.mp_physics) != 1 or int(pcfg.mp_physics) == 1:
+        return ()
+    held = set(moist_species(ccfg)) | {"nr", "nc"}
+    return tuple(q for q in moist_species(pcfg) if q not in held)
+
+
 def refuse_child(cfg: RunConfig, state: DomainState) -> None:
     """What the running child does not carry (beyond the band's D0 rules)."""
     from woof.config import constant_k_mixing_active, wrf_mixing_package_active
     if not cfg.nested:
         raise PartialNestRefused("the partial child must be configured nested=True")
-    if cfg.emdiv > 0.0:
-        raise PartialNestRefused("emdiv is not carried on the partial child")
     if cfg.damp_opt == 3:
         raise PartialNestRefused("damp_opt=3 on the partial child")
     horizontal_only = int(cfg.km_opt) == 4 and int(getattr(cfg, "diff_opt", 2)) == 1
+    les = les_mixing(cfg)
     if ((wrf_mixing_package_active(cfg) or constant_k_mixing_active(cfg))
-            and not horizontal_only):
+            and not (horizontal_only or les)):
         raise PartialNestRefused(
             "km_opt mixing on the partial child is not carried through its top "
             "(its vertical fluxes close on a lid); the horizontal sixth-order "
-            "filter (diff_6th_opt) is, and so is km_opt = 4 with diff_opt = 1 "
+            "filter (diff_6th_opt) is, and so are km_opt = 4 with diff_opt = 1 "
             "(2-D Smagorinsky diffusing along coordinate surfaces, no flux "
-            "through the top)")
+            "through the top) and the LES closures km_opt = 2 (TKE) or 3 "
+            "(3-D Smagorinsky) with diff_opt = 2 and no PBL scheme, whose "
+            "lid at the interface is WRF's model-top lid (module docstring, "
+            "'LES mixing')")
     if int(getattr(cfg, "zadvect_implicit", 0) or 0):
         raise PartialNestRefused("IEVA (zadvect_implicit) on the partial child")
     for name in ("tke", "qke_adv", "chem"):
+        if name == "tke" and les and int(cfg.km_opt) == 2:
+            continue
         if getattr(state, name, None) is not None:
             raise PartialNestRefused(
                 f"{name} on the partial child: only the moist scalars cross its "
@@ -311,6 +517,7 @@ class PartialNest:
                                      f"interface is level {k}")
         if (ccfg.ny, ccfg.nx) != (band.ny, band.nx):
             raise PartialNestRefused("child extent differs from the band's")
+        refuse_obstacles_in_top_zone(child, ccfg, band)
         r = int(band.parent_grid_ratio)
         if abs(ccfg.dx * r - pcfg.dx) > 1e-6 * pcfg.dx:
             raise PartialNestRefused("child dx times the ratio is not the parent's dx")
@@ -324,6 +531,11 @@ class PartialNest:
         missing = [q for q in self.species if getattr(parent, q, None) is None]
         if missing:
             raise PartialNestRefused(f"a moist child needs its parent to carry {missing}")
+        #: The mixed microphysics edge (module docstring, "A different
+        #: scheme in the band"), or None when parent and child share one.
+        self.transition = mixed_scheme_transition(pcfg, ccfg, band, self.species)
+        #: Its feedback half: (reverse contract, diagnosed, kept), or None.
+        self.mixed_feedback = mixed_scheme_feedback(pcfg, ccfg, band, self.transition)
         from woof.core.nest_interp import bdy_width, register_nest
         self.regs = {
             s: register_nest(nri=r, nrj=r, i_parent_start=band.i_parent_start,
@@ -386,6 +598,13 @@ class PartialNest:
         self.w_top_coupled = z(ny, nx) if child.has_msf else None
         #: The radiation call's extended column (partial_nest_physics).
         self.extended = None
+        #: The parent's microphysics is held under this band.
+        self.holds_parent = band_holds_parent(band, pcfg, ccfg)
+        #: The parent's rain and ice through the interface, or None.
+        self.fall = None
+        if band.carry_fallout and self.species:
+            from woof.core.partial_nest_fall import attach
+            self.fall = attach(self)
         self.stats = {"forces": 0, "child_steps": 0, "feedbacks": 0,
                       "parent_seconds": 0.0, "child_seconds": 0.0,
                       "coupling_seconds": 0.0}
@@ -394,6 +613,15 @@ class PartialNest:
     def max_abs_mass_residual(self) -> float:
         """The largest |interface budget residual| seen (one device read)."""
         return float(self._max_adj[0])
+
+    def invalidate_forcing(self) -> None:
+        """Forget the current parent step's forcing (a restore moved the
+        clocks): the child steps again only after the next FORCE."""
+        self.parent_clock = None
+        self.frac_now = None
+        resident = getattr(self.child, "_lateral_boundary_device", None)
+        if resident is not None:
+            resident.valid = False
 
     # ------------------------------------------------------------------
     # shapes and coupled fields
@@ -638,6 +866,8 @@ class PartialNest:
         from woof.core import dycore
         t0 = time.perf_counter()
         top = ChildTop(self, child_clock)
+        if self.fall is not None:
+            self.fall.enter()
         self.frac_now = top.into
         dycore.step(self.child, self.ccfg, partial_top=top, **step_kwargs)
         self.frac_now = top.into + float(self.ccfg.dt) / float(self.pcfg.dt)
@@ -674,8 +904,12 @@ class PartialNest:
                 smoother(mu, reg_m, smooth_option=sm,
                          scratch=p.scratch(mu.shape, "partial_nest_smooth"))
             p.mup[...] = mu[0]
+        diagnosed = ()
         if "t" in kinds:
             kinds = kinds + self.species
+            if self.mixed_feedback is not None:
+                diagnosed = self.mixed_feedback[1]
+                kinds = kinds + diagnosed
         for kind in kinds:
             if kind == "mu":
                 continue
@@ -689,6 +923,14 @@ class PartialNest:
                 src = c.scratch(c.thp.shape, "partial_nest_theta")
                 src[...] = c.thp + (c.thb if c.thb.ndim == 3 else c.thb[:, None, None])
                 src -= _WRF_T0
+            elif kind in diagnosed:
+                # The parent's moment from the child's species, on the
+                # child's grid (nest.py _mapped_child_field).
+                from woof.core.microphysics_transition import (
+                    launch_microphysics_edge_field)
+                src = c.scratch(c.qv.shape, "partial_nest_mapped")
+                launch_microphysics_edge_field(self.mixed_feedback[0], c, kind,
+                                               out=src, coupled=False)
             else:
                 src = cp.ascontiguousarray(getattr(c, name)[:k])
             copy_fcn(lower, src, reg, spec_zone=spec)
@@ -790,8 +1032,12 @@ class ChildTop:
         n = self.nest
         c, cfg, top = n.child, n.ccfg, n.top
         n2 = cfg.ny * cfg.nx
+        # dycore's emdiv filter reads MUDF from this slot.  The band's holds
+        # the interface flux (advance_mu_th_top), and the mass above is
+        # constant, so it is the whole column's tendency, as WRF's is.
+        mudf = c.scratch(c.mup.shape, "acoustic_mudf") if cfg.emdiv > 0.0 else None
         top_launch = prepare_top_substep(
-            c, cfg, dtau, coefficients, n.iface, top,
+            c, cfg, dtau, coefficients, n.iface, top, mudf=mudf,
             theta_upwind=(n.face_scheme == "upwind"), nested_frame=True,
             predictor=n._predictor(dtau), w_top=n.w_top_coupled)
         coupled = n.w_top_coupled
@@ -829,6 +1075,14 @@ class ChildTop:
             return
         c, cfg = n.child, n.ccfg
         n2 = cfg.ny * cfg.nx
+        if n.holds_parent:
+            # The parent has frozen the rain above, so the mean with it is half
+            # of what the parent lifts out of the band, and the rest would be
+            # made from nothing: an outgoing face carries the band's own value.
+            cp, out = _xp(), ww_m[cfg.nz] < DTYPE(0.0)
+            for i, name in enumerate(n.species):
+                if name in ("qc", "qr"):
+                    n.q_above[i] = cp.where(out, getattr(c, name)[cfg.nz - 1], n.q_above[i])
         kernel = _kernel_d4("nest_top_scalar_face_flux")
         for i, name in enumerate(n.species):
             kernel(_blocks(n2), (_THREADS,),
@@ -868,11 +1122,12 @@ def child_config(pcfg: RunConfig, band: PartialNestBand, **overrides) -> RunConf
 
 
 def chain_experiment(root_cfg: RunConfig, bands_and_cfgs, *, run_seconds: float,
-                     time_step: int):
+                     time_step: int, time_step_fract=(0, 1)):
     """The minimal :class:`woof.experiment.ExperimentConfig` whose schedule
     the clock walks: the root and one domain per ``(band, ccfg)``, each the
     previous one's child (the children's levels do not enter the
-    schedule)."""
+    schedule).  ``time_step_fract`` is WRF's ``(time_step_fract_num,
+    time_step_fract_den)`` of the root step (a sub-second LES root)."""
     from datetime import datetime
     from woof.experiment import DomainConfig, ExperimentConfig, VerticalConfig
     root_run = dataclasses.replace(root_cfg, run_seconds=run_seconds, grid_id=1,
@@ -881,7 +1136,9 @@ def chain_experiment(root_cfg: RunConfig, bands_and_cfgs, *, run_seconds: float,
     domains = [DomainConfig(grid_id=1, parent_id=0, i_parent_start=1, j_parent_start=1,
                             parent_grid_ratio=1, parent_time_step_ratio=1,
                             history_interval_s=run_seconds, run=root_run,
-                            time_step=int(time_step))]
+                            time_step=int(time_step),
+                            time_step_fract_num=int(time_step_fract[0]),
+                            time_step_fract_den=int(time_step_fract[1]))]
     for n, (band, ccfg) in enumerate(bands_and_cfgs):
         child_run = dataclasses.replace(ccfg, run_seconds=run_seconds, grid_id=n + 2,
                                         output_interval_s=run_seconds,
@@ -901,14 +1158,16 @@ def chain_experiment(root_cfg: RunConfig, bands_and_cfgs, *, run_seconds: float,
 
 
 def two_domain_experiment(pcfg: RunConfig, ccfg: RunConfig, band: PartialNestBand,
-                          *, run_seconds: float, time_step: int):
+                          *, run_seconds: float, time_step: int,
+                          time_step_fract=(0, 1)):
     """:func:`chain_experiment` for one band (D3's entry)."""
     return chain_experiment(pcfg, ((band, ccfg),), run_seconds=run_seconds,
-                            time_step=time_step)
+                            time_step=time_step, time_step_fract=time_step_fract)
 
 
 def run(nests, *, run_seconds: float, time_step: int,
-        on_parent_step=None, on_child_step=None, root_step=None):
+        on_parent_step=None, on_child_step=None, root_step=None,
+        time_step_fract=(0, 1)):
     """Drive a root and its partial chain (one :class:`PartialNest` or a
     coarse-to-fine sequence, each band the next one's parent) through
     :func:`woof.core.clock.execute_schedule`: a parent first, its child
@@ -923,9 +1182,14 @@ def run(nests, *, run_seconds: float, time_step: int,
     for n in range(1, len(nests)):
         if nests[n].parent is not nests[n - 1].child:
             raise PartialNestRefused("a chain's band n must be band n-1's child")
+    if any(n.holds_parent for n in nests):
+        raise PartialNestRefused(
+            "a band that holds its parent's microphysics (Kessler under Thompson "
+            "with carry_fallout) steps through woof.core.model.execute_experiment")
     root = nests[0]
     exp = chain_experiment(root.pcfg, [(n.band, n.ccfg) for n in nests],
-                           run_seconds=run_seconds, time_step=time_step)
+                           run_seconds=run_seconds, time_step=time_step,
+                           time_step_fract=time_step_fract)
     schedule = build_schedule(exp)
     step_root = dycore.step if root_step is None else root_step
 
@@ -960,7 +1224,7 @@ class PartialNestCoupler:
     (``force``, the three-phase feedback, ``valid``) over one
     :class:`PartialNest` (:func:`woof.core.model.partial_nest_steppers`)."""
 
-    def __init__(self, nest: PartialNest, surface=None):
+    def __init__(self, nest: PartialNest, surface=None, *, node):
         self.nest = nest
         #: The node's full-depth :class:`woof.core.nest.NestCoupler` on a real
         #: tree, whose surface, soil and carried-physics feedback (WRF
@@ -970,15 +1234,24 @@ class PartialNestCoupler:
         #: idealized tree (no land surface).
         self.surface = surface
         self.valid = False
-        self.child_node = None
+        #: The band's node, as NestCoupler holds its own: a run resumed at
+        #: its stop tick writes its receipt without a FORCE.
+        self.child_node = node
+        #: woof.core.nest_held's edge protocol: the parent's scheme is held
+        #: on the levels and columns the band feeds back.
+        self.holds_parent_microphysics = nest.holds_parent
+        self.held_levels = slice(0, nest.k)
+        self.registrations = {"m": nest.regs[""]}
         self.force_count = 0
         self.first_parent_ticks = self.last_parent_ticks = None
         self.first_parent_step = self.last_parent_step = None
 
     def force(self, node) -> None:
         self.nest.force(node.clock, node.parent.clock)
+        if self.holds_parent_microphysics:
+            from woof.core.nest_held import mark_rain
+            mark_rain(self)
         node.clock.mark_force()
-        self.child_node = node
         ticks, step = int(node.parent.clock.ticks), int(node.parent.clock.step_count)
         if self.first_parent_ticks is None:
             self.first_parent_ticks, self.first_parent_step = ticks, step
@@ -991,23 +1264,36 @@ class PartialNestCoupler:
         receipt words (woof.runtime._write_microphysics_transition_receipt
         checks one force per parent step).  The band carries every moist
         species its child holds, through its lateral frame and its
-        interface: the parent's and the child's microphysics are one
-        scheme (a band is its parent's column)."""
+        interface, by name from the parent: one scheme on both, or a
+        one-way mixed edge that maps exactly those species
+        (:func:`mixed_scheme_transition`)."""
         from types import MappingProxyType
         node = self.child_node
-        if node is None:
-            raise RuntimeError("a partial band's receipt before its first FORCE")
         parent = node.parent
         parent_ticks = int(parent.clock.ticks)
         interval = int(parent.clock.step_ticks)
         start = (parent_ticks if self.first_parent_ticks is None
                  else int(self.first_parent_ticks) - interval)
+        transition = self.nest.transition
+        # A mixed edge records its species actions (ice and numbers dropped)
+        # as the full-depth NestCoupler receipt does; one scheme keeps the
+        # band's own words.
+        edge = {} if transition is None else dict(transition.receipt())
         return MappingProxyType({
+            **edge,
             "source_domain": int(parent.cfg.grid_id),
             "target_domain": int(node.cfg.grid_id),
             "requested_policy": str(getattr(node.cfg.run,
                                             "nest_microphysics_transition", "")),
-            "effective_policy": "partial-nest-band:every-moist-species",
+            "effective_policy": (
+                "partial-nest-band:every-moist-species"
+                if self.nest.transition is None
+                else "partial-nest-band:" + ("two-way:" if self.nest.mixed_feedback else "one-way:")
+                + str(self.nest.transition.policy_id)),
+            **({} if self.nest.mixed_feedback is None else {
+                "feedback_policy": str(self.nest.mixed_feedback[0].policy_id),
+                "feedback_diagnosed_species": list(self.nest.mixed_feedback[1]),
+                "feedback_parent_kept_species": list(self.nest.mixed_feedback[2])}),
             "species": list(self.nest.species),
             "observation_scope": "current_process_since_build_or_restore",
             "process_start_parent_ticks": start,
@@ -1029,6 +1315,27 @@ class PartialNestCoupler:
                     == self.last_parent_step - self.first_parent_step + 1)),
         })
 
+    def invalidate(self) -> None:
+        """Classify the band's forcing INVALID on restore (NestCoupler's
+        contract).  A tree checkpoint is taken at a root step boundary, where
+        every interface plane, strip and lateral table has served its last
+        child step: the parent's next step snapshots the start planes and
+        the FORCE after it builds the rest, so none is stored
+        (module docstring, "Restart")."""
+        self.valid = False
+        self.nest.invalidate_forcing()
+        if self.surface is not None:
+            self.surface.invalidate()
+
+    def reset_restart_observation(self) -> None:
+        """Begin a new forcing observation after a restore: the counters
+        describe the current process (transition_receipt's scope)."""
+        self.force_count = 0
+        self.first_parent_ticks = self.last_parent_ticks = None
+        self.first_parent_step = self.last_parent_step = None
+        if self.surface is not None:
+            self.surface.reset_restart_observation()
+
     def feedback_prepare(self, node, out) -> None:
         return None
 
@@ -1036,6 +1343,21 @@ class PartialNestCoupler:
         self.nest.feedback()
         if self.surface is not None and self.nest.band.feedback:
             self._surface_feedback(node)
+        if self.holds_parent_microphysics:
+            from woof.core.nest_held import deliver_rain
+            if self.surface is None:
+                self._rain_total(node)
+            deliver_rain(self)
+
+    def _rain_total(self, node) -> None:
+        """RAINNC under a holding band without surface feedback (the
+        idealized tree): the band's, as WRF feeds it back."""
+        from woof.core.nest_interp import copy_fcn
+        total = node.state.existing_scratch("mp_rainnc")
+        target = node.parent.state.existing_scratch("mp_rainnc")
+        if total is not None and target is not None:
+            copy_fcn(target, total, self.registrations["m"],
+                     spec_zone=node.cfg.run.spec_zone)
 
     def _surface_feedback(self, node) -> None:
         """The full-depth coupler's non-atmospheric feedback (its

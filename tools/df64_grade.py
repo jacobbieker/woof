@@ -247,7 +247,7 @@ int main(int argc, char** argv) {
     LD A = val(a), B = val(b), C = val(c);
     ftz(true);
     df64 ra = df_add(a, b), rs = df_sub(a, b), rm = df_mul(a, b), rd = df_div(a, b);
-    df64 rq = df_sqrt(df_make(fabsf(a.hi), a.hi < 0 ? -a.lo : a.lo)), rf = df_fma(a, b, c);
+    df64 rq = __woof_df_sqrt(df_make(fabsf(a.hi), a.hi < 0 ? -a.lo : a.lo)), rf = df_fma(a, b, c);
     ftz(false);
     double e;
     e = rel(val(ra), A + B); if (e > g[0].worst) g[0].worst = e;

@@ -17,10 +17,14 @@ from woof.remote_artifact_cache import Lease, _owned_directory
 SCHEMA = "arwen.native-plots.v1"
 STATUS_SCHEMA = "arwen.native-plot-progress.v1"
 SELECTIONS_SCHEMA = "arwen.native-plot-selections.v1"
-MAX_PANEL_BYTES = 32 * 1024**2
-MAX_GALLERY_BYTES = 256 * 1024**2
 #: The node renderer's own size bounds for one panel.
 MIN_RENDER_PIXELS, MAX_RENDER_PIXELS = 256, 4096
+#: One panel is at most a MAX_RENDER_PIXELS-square RGBA image, plus PNG framing:
+#: derived from the renderer's bound rather than set beside it.
+MAX_PANEL_BYTES = MAX_RENDER_PIXELS * MAX_RENDER_PIXELS * 4 + 16 * 1024**2
+#: No gallery total of our own: panels move one at a time, so a large selection
+#: or canvas is a longer transfer, not a failure (the old 256 MiB named none).
+MAX_GALLERY_BYTES = 2 ** 62
 RENDER_WIDTH, RENDER_HEIGHT = 1200, 900
 #: How many distinct galleries one job keeps. A reader may hold a few sizes or
 #: product sets at once; an unbounded set would render a job's whole history
@@ -112,8 +116,14 @@ def render_selection(record, request=None):
     layout = request.get("layout")
     if layout not in (None, "auto", "fixed"):
         raise ValueError("Native plot layout must be auto or fixed")
+    unsized = request.get("width") is None and request.get("height") is None
+    if layout is None and unsized:
+        # A gallery nobody sized is drawn on the domain's own canvas, as the
+        # run's other maps are: at 1200 x 900 a wide or tall domain sat as a
+        # box in the middle of its panel.
+        layout = "auto"
     if layout == "auto":
-        if request.get("width") is not None or request.get("height") is not None:
+        if not unsized:
             raise ValueError("Native plot auto layout sizes the domain canvas; omit width and height, or use fixed layout")
         presentation["layout"] = "auto"
     theme = request.get("theme")

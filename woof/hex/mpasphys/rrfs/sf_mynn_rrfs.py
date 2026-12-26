@@ -61,7 +61,7 @@ def module():
 
 def driver(mesh,diagnostics,surface,profiles,constants,*,itimestep,len_disp,xice_threshold,
            config_frac_seaice=False,config_do_restart=False,config_do_DAcycling=False,
-           sea_state=None):
+           sea_state=None,ice_regime=None):
     """RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_sfclayer.F:434-677,772-972,1325-1388 @1d6e370e."""
     import cupy as cp
     base=shared_scheme();n=surface['xland'].size
@@ -83,6 +83,8 @@ def driver(mesh,diagnostics,surface,profiles,constants,*,itimestep,len_disp,xice
     base.preprocess(packed,profiles,itimestep=initflag)
     base.run_packed(packed,scalars,itimestep=initflag,isfflx=1,isftcflx=0,iz0tlnd=0,spp_pbl=False)
     if config_frac_seaice:
+        if ice_regime is not None:      # correction RP10 (ice_regime.py): nudging's copy only
+            ice_regime.keep(packed[base.FIELDS.index('regime')],surface['xice'],xice_threshold)
         base.preprocess(sea,profiles,itimestep=initflag)
         base.run_packed(sea,scalars,itimestep=initflag,isfflx=1,isftcflx=0,iz0tlnd=0,spp_pbl=False)
         # RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_sfclayer.F:335-361,1364-1374 @1d6e370e
@@ -106,12 +108,13 @@ def launch_slot(call):
     """RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_sfclayer.F:1325-1388 @1d6e370e."""
     if (call.slot,call.scheme,str(call.backend))!=('surface_layer',SCHEME,BACKEND):
         raise ValueError('RRFS MYNN launcher requires surface_layer/sf_mynn/hex-cuda')
+    from ..ice_regime import holder
     p=call.pools;configs=p['configs']
     return driver(p['mesh'],p['diag_physics'],p['sfc_input'],p['atm_input'],p['constants'],
         itimestep=call.itimestep,len_disp=configs['config_len_disp'],
         xice_threshold=p['scalar_state']['xice_threshold'],
         config_do_restart=configs['config_do_restart'],config_do_DAcycling=configs['config_do_DAcycling'],
-        config_frac_seaice=call.options['config_frac_seaice'],sea_state=p['prepared'])
+        config_frac_seaice=call.options['config_frac_seaice'],sea_state=p['prepared'],ice_regime=holder(p))
 
 
 def register_backend(registry):

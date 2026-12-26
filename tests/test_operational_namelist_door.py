@@ -197,6 +197,18 @@ def test_chemistry_off_is_inert(tmp_path):
     assert "chem_opt = 0" in dropped[("chem", "biomass_burn_opt")]
 
 
+def test_fire_emission_off_on_the_smoke_set_is_refused(tmp_path):
+    # WRF emits no fire smoke at biomass_burn_opt = 0, while the smoke set
+    # would take its gbbepx default: refused rather than silently emitting.
+    import re
+
+    path = _input(tmp_path, lambda t: re.sub(
+        r"biomass_burn_opt\s*=\s*4,", "biomass_burn_opt = 0,", t))
+    with pytest.raises(NamelistRefusal) as caught:
+        import_namelists(_wps(tmp_path), path)
+    assert "takes the default source gbbepx" in str(caught.value)
+
+
 def test_history_cadence_switch_inside_the_run_is_carried(tmp_path):
     """history_interval2 / history_interval_change run as the fork runs
     them (2.9.4): 15 min history, hourly after the change."""

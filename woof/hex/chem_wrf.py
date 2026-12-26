@@ -43,9 +43,27 @@ source point to its nearest model point, which on a Voronoi mesh is the cell tha
 per-cell mass becomes a flux through WRF's cell area ``dx dy / msft^2`` with an area-equivalent map factor
 ``msft = sqrt(dx dy / areaCell)``, so each cell's own area divides its own mass.
 
-Processes that need a source the hex mesh cannot yet sample (GOCART sulfur's oxidant fields, SFIRE) and
-options whose coupling hex does not yet carry (aerosol-microphysics coupling, subgrid
-convective transport) are refused by name rather than run without their input.
+GOCART sulfur (chem.sulfur in gocart_simple and gocart_lite) reads three prescribed rows, WRF-Chem's
+background oxidants backg_oh, backg_h2o2 and backg_no3.  They are not hex scalars: each is a ``(nz, 1, ncells)``
+array beside the column state, filled once at the start from its data-store source (``cams-oxidants``, the
+start day's daily mean) by the same remap on the cell centres, whether or not ``chem_in_opt`` asks for the
+transported rows, and carried unchanged in the restart, as WRF-Chem reads ``wrfchemi_gocart_bg`` once into
+wrfinput.  The set's oxidant source joins ``chem_sources`` as the WRF namelist door adds it.  The cell
+centres feed the sulfur process's solar geometry (szangle), and the column's ``qi``, when the physics row
+carries it, joins ``qc`` in WRF's cloud fraction.
+
+``chem_conv_tr = 1`` under the column physics' cumulus scheme runs WRF-Chem's grelldrvct (convection.grell), which
+is column-local: the hex chem step hands it the same met and the WRF PhysicsDriver's ``raincv_b`` (convtrans_prep's
+average after Grell 3D or Grell-Devenyi, in the driver's fields), so it runs on the same terms as on a WRF grid.
+
+SFIRE's bulk smoke (``emission.sfire``, the ``sfire_smoke`` and ``sfire_smoke_mixed`` sets' ``fire_smoke`` row) takes
+its source from the fire patch (``woof.hex.fire_patch``, ``--fire-patch`` with ``[fire] fire_smoke = true`` on the
+MPAS suite route): the patch emits into the row before the step's transport, as WRF's fire driver does, and books
+the mass here (:meth:`HexWrfChemistry.fire_patch_smoke`: the SFIRE_SMOKE_* source records and the ``emitted``
+ledger).  A run whose set carries it without a fire patch to feed it is refused by name.
+
+Options whose coupling hex does not yet carry (aerosol-microphysics coupling) are refused by name rather than run
+without their input.
 """
 from __future__ import annotations
 
@@ -66,20 +84,29 @@ PORTED_PROCESSES = frozenset((
     "coupling.thompson", "emission.fire", "plumerise.freitas",
     # RADM2 / RADM2SORG (chem_opt 1/2): WRF-Chem's gas phase, Fast-TUV photolysis, anthropogenic emissions
     # (emiss_opt 3) and the MADE/SORGAM aerosol with its deposition, the WRF path's own modules.
-    "emission.radm2", "photolysis.ftuv", "chem.radm2", "drydep.sorgam", "aerosol.sorgam"))
+    "emission.radm2", "photolysis.ftuv", "chem.radm2", "drydep.sorgam", "aerosol.sorgam",
+    # bio_emiss_opt = 1: WRF-Chem's simple Guenther biogenics on the RADM2 rows (the WRF path's module).
+    "emission.biogenic",
+    # chem_conv_tr = 1: WRF-Chem's grelldrvct, column-local, closed on the column physics' RAINCV_B (the WRF
+    # PhysicsDriver's raincv_b).
+    "convection.grell",
+    # GOCART sulfur (gocart_simple, gocart_lite) on its prescribed background oxidant rows.
+    "chem.sulfur"))
 #: Process keys the hex mesh cannot run yet, and why.
-UNPORTED_PROCESSES = {
-    "chem.sulfur": "GOCART sulfur reads background oxidant source fields that are not yet remapped onto "
-                   "the hex mesh",
-    "emission.sfire": "SFIRE needs the WRF fire grid, which a Voronoi mesh does not have",
-}
+UNPORTED_PROCESSES = {}
+#: Process keys whose source is the fire patch (woof.hex.fire_patch, [fire] fire_smoke = true): it emits before
+#: the transport and books the mass through HexWrfChemistry.fire_patch_smoke; the column step does not run them.
+FIRE_PATCH_PROCESSES = frozenset(("emission.sfire",))
+FIRE_PATCH_REFUSAL = ("emission.sfire (WRF-SFIRE's bulk fire smoke) takes its source from the fire patch: run the "
+                      "MPAS suite route with --fire-patch whose [fire] sets fire_smoke = true")
 #: ``&chem`` keys carried with their WRF meaning, and their Python types.
 INT_KEYS = ("dust_opt", "seas_opt", "dmsemis_opt", "wetscav_onoff", "vertmix_onoff", "aer_op_opt",
             "kemit", "chem_conv_tr", "aer_drydep_opt", "aer_ra_feedback", "biomass_burn_opt",
-            "plumerisefire_frq", "spacewx_epp_opt")
-FLOAT_KEYS = ("chemdt", "dust_alpha", "dust_gamma", "dust_smtune", "dust_ustune")
+            "plumerisefire_frq", "spacewx_epp_opt", "bio_emiss_opt", "conv_tr_wetscav",
+            "conv_tr_aqchem")
+FLOAT_KEYS = ("chemdt", "dust_alpha", "dust_gamma", "dust_smtune", "dust_ustune", "bioemdt")
 #: WOOF's fire keys (woof.config.RunConfig), strings.
-STR_KEYS = ("fire_emission_mode", "plume_fire_properties", "spacewx_epp_source")
+STR_KEYS = ("fire_emission_mode", "plume_fire_properties", "spacewx_epp_source", "fire_diurnal_profile")
 #: WOOF's solar-proton NOx/HOx source (woof.spacewx.epp_chem) in the RADM2 rows: set here, beside the rows it
 #: feeds, since the column physics' config is judged before the chemistry joins it.  The polar caps come from
 #: the cells' own latitude and longitude (set_geography), whatever the radiation.
@@ -97,8 +124,9 @@ HEX_KEYS = ("chem_opt", "chem_sets", "geog_root", "aerosol_mp_coupling")
 #: WRF switches that ask for input chemistry from the rows' declared sources (woof.namelist_chem.SOURCE_KEYS).
 SOURCE_SWITCHES = ("chem_in_opt", "have_bcs_chem")
 #: WRF's anthropogenic-emission switch: emiss_opt = 3 (the eradmsorg package) enables each emission.radm2 row's
-#: first inventory, as the WRF namelist door does (woof.namelist_chem EMISSION_SWITCHES, FIRST_SOURCE_ONLY).
-EMISSION_SWITCHES = {"emiss_opt": {"emission.radm2": 3}}
+#: first inventory, and emiss_opt = 6 (gocart_ecptec) each emission.inventory (GOCART) row's, as the WRF namelist
+#: door does (woof.namelist_chem EMISSION_SWITCHES, FIRST_SOURCE_ONLY).
+EMISSION_SWITCHES = {"emiss_opt": {"emission.radm2": 3, "emission.inventory": 6}}
 #: Every key a wrf_chem block may carry.  ``chem_sources`` is WOOF's RunConfig key: a comma list that names the
 #: run's sources by hand (another inventory than a row's first, e.g. the offline ``synthetic-anthro``) and
 #: replaces the switches' choice, under the same chem law (woof.config.validate_chem_config).
@@ -210,9 +238,10 @@ def chem_sources(name, block):
     on = switches(block)
     burn = {"biomass_burn_opt": _int(block, "biomass_burn_opt", 0)}
     emiss = emission_switches(name, block)
-    if not any(on.values()) and not burn["biomass_burn_opt"] and not any(emiss.values()):
-        return ()
     sources = _sources_for(name, {**on, **burn, **emiss})
+    if not any(on.values()) and not burn["biomass_burn_opt"] and not any(emiss.values()):
+        # Only a sulfur set's oxidant source (the prescribed rows' input) is enabled with every switch off.
+        return sources
     if not any(on.values()):
         return sources
     if not sources:
@@ -259,11 +288,12 @@ def load_table(raw):
     for key in table.processes:
         if key in UNPORTED_PROCESSES:
             raise ValueError(f"wrf_chem set {name!r} runs {key}: {UNPORTED_PROCESSES[key]}")
-        if key not in PORTED_PROCESSES:
+        if key not in PORTED_PROCESSES and key not in FIRE_PATCH_PROCESSES:
             raise ValueError(f"wrf_chem set {name!r} runs {key}, which the hex route does not carry")
-    if table.prescribed:
-        raise ValueError(f"wrf_chem set {name!r} has prescribed rows {[r.name for r in table.prescribed]} "
-                         "that need source frames on the hex mesh")
+    unserved = [row.name for row in table.prescribed if not _prescribed_source(table, row)]
+    if unserved:
+        raise ValueError(f"wrf_chem set {name!r} has prescribed rows {unserved} whose enabled sources include "
+                         "no data-store source to fill them at the start on the hex mesh")
     if not table.transported:
         raise ValueError(f"wrf_chem set {name!r} transports no rows")
     if any(key in values for key in SPACEWX_KEYS):
@@ -274,6 +304,23 @@ def load_table(raw):
         except ConfigurationRefused as exc:
             raise ValueError(f"wrf_chem {exc}") from None
     return name, table, values
+
+
+def _require_prescribed(table, receipts, sources):
+    """Refuse a start whose receipts leave a prescribed row unfilled (it would stay zero)."""
+    filled = {name for receipt in receipts for name in receipt.get("rows", ())}
+    missing = [row.name for row in table.prescribed if row.name not in filled]
+    if missing:
+        raise ValueError(f"wrf_chem prescribed rows {missing} were not filled from {list(sources)}")
+
+
+def _prescribed_source(table, row):
+    """The data-store source that fills a prescribed row at the start, or None."""
+    for entry in row.boundary:
+        if entry["source"] in table.enabled_sources and entry.get("frames", "all") in ("all", "initial"):
+            source = table.sources.get(entry["source"])
+            return source if source is not None and source.acquisition is not None else None
+    return None
 
 
 def product_names(table):
@@ -433,6 +480,7 @@ class HexWrfChemistry:
         s.u, s.v = z(self.nlev, 1, nx + 1), z(self.nlev, 2, nx)
         s.fnm, s.fnp = cp.asarray(fnm, dtype=cp.float32), cp.asarray(fnp, dtype=cp.float32)
         s.use_theta_m = 0
+        s.chem_prep_version = self.cfg.chem_prep_version
         # A per-cell quantity (the fire source's mass per cell and hour) becomes a flux through WRF's cell
         # area dx dy / msft^2; this area-equivalent map factor makes that the Voronoi cell's own area.
         s.msft = cp.asarray(np.sqrt(float(cfg.dx) * float(cfg.dy) / np.asarray(area, dtype=np.float64)),
@@ -450,9 +498,25 @@ class HexWrfChemistry:
             setattr(s, ledger_attr(name), cp.zeros(n, dtype=cp.float64))
         setattr(s, ledger_attr("started"), cp.ones(1, dtype=cp.int32))
         self.serialized = [ledger_attr(name) for name in (*LEDGER_TOTALS, *LEDGER_BUCKETS)]
+        # Prescribed rows (GOCART's background oxidants) are column arrays, not hex scalars: filled once at
+        # the start (fill_prescribed) and carried in the restart, as WRF keeps them in wrfinput and restarts.
+        # No step writes them, so a step's rollback copy leaves them out.
+        self.prescribed_attrs = [row.state_attr for row in self.table.prescribed]
+        for attr in self.prescribed_attrs:
+            setattr(s, attr, z(*shape3))
+        #: the column's cloud ice, for chem.sulfur's cloud fraction (WRF reads moist(p_qi) when present)
+        self.reads_qi = bool(self.table.rows_for("chem.sulfur"))
+        s.qi = None
         seen = set()
+        #: True once a fire patch feeds the FIRE_PATCH_PROCESSES rows (fire_patch_smoke); without one the first
+        #: step refuses them by name.
+        self.fire_patch_bound = False
+        self.patch_sourced = frozenset(key for key, _ in chem_processes(self.table) if key in FIRE_PATCH_PROCESSES)
+        if self.patch_sourced and any(row.units != "ug kg-1" for row in self.table.rows_for("emission.sfire")):
+            # emission.sfire's own init check, which the skipped column init would have made.
+            raise ValueError("emission.sfire rows must carry ug kg-1 of dry air")
         for key, module in chem_processes(self.table):
-            if getattr(module, "TIMING", "post_step") != "post_step":
+            if getattr(module, "TIMING", "post_step") != "post_step" and key not in FIRE_PATCH_PROCESSES:
                 raise ValueError(f"wrf_chem process {key} runs before transport, which hex does not schedule")
             nrows = len(module.rows(self.table))
             for alloc in getattr(module, "ALLOCATES", ()):
@@ -592,6 +656,12 @@ class HexWrfChemistry:
         s.w[...] = columns["w"].reshape(nz + 1, 1, nc)
         for name in ("qv", "qc", "qr"):
             getattr(s, name)[...] = columns[name].reshape(nz, 1, nc)
+        if self.reads_qi and columns.get("qi") is not None:
+            if tuple(columns["qi"].shape) != mass or columns["qi"].dtype != np.float32:
+                raise ValueError(f"chemistry column qi must be float32 {mass}")
+            if s.qi is None:
+                s.qi = cp.empty((nz, 1, nc), dtype=cp.float32)
+            s.qi[...] = columns["qi"].reshape(nz, 1, nc)
         self.winds[0][...] = columns["u"].reshape(nz, 1, nc)
         self.winds[1][...] = columns["v"].reshape(nz, 1, nc)
         s.physics.fields = {**({} if physics_fields is None else physics_fields), **self.geography}
@@ -642,8 +712,12 @@ class HexWrfChemistry:
         getattr(s, ledger_attr("transport"))[...] += mass - current
         ctx = self.context(ktau, dt)
         self.ddvel[...] = 0
+        if self.patch_sourced and not self.fire_patch_bound:
+            raise ValueError(f"wrf_chem set {self.set_name!r}: {FIRE_PATCH_REFUSAL}")
         if not s.chem.initialized:
             for key, module in self.processes:
+                if key in self.patch_sourced:
+                    continue
                 missing = [name for name in getattr(module, "REQUIRES", ()) if not ctx.has(name)]
                 if missing:
                     raise RuntimeError(f"chem process {key} reads {missing}, which neither chem_prep nor "
@@ -651,7 +725,9 @@ class HexWrfChemistry:
                 module.init(ctx)
             s.chem.initialized = True
         index = {row.name: i for i, row in enumerate(self.rows)}
-        for _key, module in self.processes:
+        for key, module in self.processes:
+            if key in self.patch_sourced:
+                continue
             acted = [row for row in module.rows(self.table) if row.name in index]
             module.step(ctx, dt, ktau)
             if acted:
@@ -668,6 +744,29 @@ class HexWrfChemistry:
     def commit(self):
         self.pending = None
         self.steps += 1
+
+    def fire_patch_smoke(self, cells, expected_kg, injected_kg, injected_areal):
+        """Book the fire patch's smoke of this step (woof.hex.fire_patch.HexFirePatch.emit_smoke), emitted into the
+        emission.sfire row before the transport: per cell the fuel-derived source and the mass added (kg, float64)
+        and the areal mass added (kg m-2) into the SFIRE_SMOKE_FUEL_SOURCE / _INJECTED / _EMITTED records, as the
+        WRF route's chem_sfire_apply accumulates them, and the mass into the ``emitted`` ledger (and the ledger's
+        current mass, so the step's transport bucket stays the transport)."""
+        import cupy as cp
+        from woof.core.chem_state import ledger_attr, process_attr
+        from woof.core import chem_sfire
+        s = self.state
+        alloc = {item.name: item for item in chem_sfire.ALLOCATES}
+        acted = chem_sfire.rows(self.table)
+        if len(acted) != 1:
+            raise ValueError("the fire patch's smoke feeds one emission.sfire row")
+        index = [row.name for row in self.rows].index(acted[0].name)
+        getattr(s, process_attr(alloc["sfire_source_expected"]))[0, 0, cells] += expected_kg
+        getattr(s, process_attr(alloc["sfire_source_injected"]))[0, 0, cells] += injected_kg
+        areal = getattr(s, process_attr(alloc["sfire_source_areal"]))
+        areal[0, 0, cells] += (injected_areal * 1.0e9).astype(cp.float32)
+        total = injected_kg.sum()
+        getattr(s, ledger_attr("emitted"))[index] += total
+        getattr(s, ledger_attr("current"))[index] += total
 
     def set_geography(self, latitude_deg, longitude_deg):
         import cupy as cp
@@ -694,10 +793,36 @@ class HexWrfChemistry:
         if not receipts:
             raise ValueError(f"wrf_chem chem_in_opt = 1: none of {list(self.sources)} fills a row of set "
                              f"{self.set_name!r}")
-        for row in self.rows:
+        _require_prescribed(self.table, receipts, self.sources)
+        for row in (*self.rows, *self.table.prescribed):
             field = getattr(self.state, row.state_attr)
             if not bool(cp.all(cp.isfinite(field) & (field >= 0))):
                 raise ValueError(f"initial {row.name} from {list(self.sources)} is not a finite non-negative "
+                                 "mixing ratio")
+        self.initial_receipts = receipts
+        return receipts
+
+    def fill_prescribed(self, *, latitude, longitude, pressure, valid_time, cache_root=None, backend=None):
+        """The prescribed rows (GOCART's background oxidants) at the start, from their data-store sources
+        only, when ``chem_in_opt = 0`` leaves the transported rows at zero.  The same remap as
+        :meth:`fill_initial`, under a ``chem_sources`` that names just those sources, so no transported row
+        is written."""
+        from woof.chem_source_init import fill_boundary_sources
+        names = tuple(dict.fromkeys(_prescribed_source(self.table, row).name for row in self.table.prescribed))
+        if not names:
+            return []
+        lat, lon = (np.asarray(a, dtype=np.float64).reshape(1, self.ncells) for a in (latitude, longitude))
+        values = pressure.get() if hasattr(pressure, "get") else np.asarray(pressure)
+        receipts = fill_boundary_sources(
+            self.state, replace(self.cfg, chem_sources=",".join(names)), valid_time=valid_time,
+            latlon=(lat, lon), pressure=np.asarray(values, dtype=np.float32).reshape(self.nlev, 1, self.ncells),
+            cache_root=cache_root, backend=backend, frame="initial")
+        _require_prescribed(self.table, receipts, names)
+        for row in self.table.prescribed:
+            field = getattr(self.state, row.state_attr)
+            xp = __import__("cupy") if type(field).__module__.split(".")[0] == "cupy" else np
+            if not bool(xp.all(xp.isfinite(field) & (field >= 0))):
+                raise ValueError(f"prescribed {row.name} from {list(names)} is not a finite non-negative "
                                  "mixing ratio")
         self.initial_receipts = receipts
         return receipts
@@ -802,7 +927,8 @@ class HexWrfChemistry:
         import cupy as cp
         return {"mode": MODE, "config_sha256": self.digest, "steps": self.steps,
                 "provider": self.provider_receipt,
-                "arrays": {attr: cp.asnumpy(getattr(self.state, attr)) for attr in self.serialized}}
+                "arrays": {attr: cp.asnumpy(getattr(self.state, attr))
+                           for attr in (*self.serialized, *self.prescribed_attrs)}}
 
     def restore_payload(self, payload):
         import cupy as cp
@@ -812,10 +938,11 @@ class HexWrfChemistry:
         if isinstance(steps, bool) or not isinstance(steps, int) or steps < 0:
             raise ValueError("invalid chemistry restart step count")
         arrays = payload["arrays"]
-        if set(arrays) != set(self.serialized):
+        restored = (*self.serialized, *self.prescribed_attrs)
+        if set(arrays) != set(restored):
             raise ValueError("chemistry restart arrays differ from this configuration's")
         staged = {}
-        for attr in self.serialized:
+        for attr in restored:
             target = getattr(self.state, attr)
             value = cp.asarray(arrays[attr])
             if value.shape != target.shape or value.dtype != target.dtype:
@@ -981,6 +1108,16 @@ def attach_statics(runtime, *, lat_deg, lon_deg, landmask=None, fields=None, geo
               for name, value in fields.items()}
     attach_dust_static_fields(s, shaped)
     return receipt
+
+
+def attach_solar_geometry(runtime, *, lat_deg, lon_deg):
+    """The cell centres into chem.sulfur's szangle latitude and longitude (WRF hands gocart_chem_driver
+    XLAT/XLONG); nothing without a sulfur row."""
+    from woof.core.chem_statics import attach_solar_geometry as attach
+    shape = (1, runtime.ncells)
+    grid = SimpleNamespace(latlon_mass=lambda: (np.asarray(lat_deg, np.float64).reshape(shape),
+                                                np.asarray(lon_deg, np.float64).reshape(shape)))
+    attach(runtime.state, grid)
 
 
 def profile_hooks(table):
@@ -1217,7 +1354,7 @@ def columns_from_prep(prepared, *, pressure="pres_p"):
     its start (phase one)."""
     return {"pressure": getattr(prepared, pressure), "theta": prepared.th_p, "rho_dry": prepared.rho_dry,
             "z_interface": prepared.z_p, "qv": prepared.qv_p, "qc": prepared.qc_p, "qr": prepared.qr_p,
-            "u": prepared.u_p, "v": prepared.v_p, "w": prepared.w_p}
+            "u": prepared.u_p, "v": prepared.v_p, "w": prepared.w_p, "qi": getattr(prepared, "qi_p", None)}
 
 
 def build_column_backend(row, config, *, constructor, prep_geometry, kernel_cache, gwdo_static=None,
@@ -1271,6 +1408,7 @@ def attach(backend, host, driver):
     block = runtime.raw["wrf_chem"]
     runtime.provider_receipt = attach_statics(runtime, lat_deg=lat, lon_deg=lon, landmask=landmask,
                                               geog_root=block.get("geog_root"))
+    attach_solar_geometry(runtime, lat_deg=lat, lon_deg=lon)
     if (runtime.restart_provider_receipt is not None
             and runtime.restart_provider_receipt != runtime.provider_receipt):
         raise ValueError("chemistry restart source-file identity differs")
@@ -1287,12 +1425,16 @@ def attach(backend, host, driver):
             raise ValueError("wrf_chem starts from zero composition or from its sources; the rows carry "
                              "mass before the first step")
         prepared = None
-        if runtime.switches["chem_in_opt"]:
+        if runtime.switches["chem_in_opt"] or runtime.table.prescribed:
             from datetime import datetime, timezone
             prepared = backend._prepare(driver.atmosphere, runtime.species_row.names(), post_rk=False)
             start = datetime.strptime(host["start_time_text"], "%Y-%m-%d_%H:%M:%S").replace(tzinfo=timezone.utc)
-            runtime.fill_initial(driver.atmosphere.state.scalars, latitude=lat, longitude=lon,
-                                 pressure=prepared.pres_hyd_p, valid_time=start)
+            if runtime.switches["chem_in_opt"]:
+                runtime.fill_initial(driver.atmosphere.state.scalars, latitude=lat, longitude=lon,
+                                     pressure=prepared.pres_hyd_p, valid_time=start)
+            else:
+                runtime.fill_prescribed(latitude=lat, longitude=lon, pressure=prepared.pres_hyd_p,
+                                        valid_time=start)
         hooks = getattr(runtime, "processes", ())
         if any(getattr(module, "cold_start", None) is not None for _key, module in hooks):
             if prepared is None:

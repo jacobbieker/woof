@@ -1,0 +1,161 @@
+# H2a oracle lane (woof.hex.var GeoVaLs + UFO operators): MPAS-JEDI 4.0.1 hofx3d restricted to the
+# operators H2a ports (VertInterp, GnssroRefNCEP, SfcCorrected UKMO, Identity), each obs space
+# saving its GeoVaLs (GOMsaver).  dump_h2a.sh runs it with dump_f64.cc preloaded, which also
+# writes H(x) and the GeoVaLs in binary64.
+test:
+  float relative tolerance: 0.00000001
+  integer tolerance: 1
+  reference filename: testoutput/h2a_hofx3d.ref
+  log output filename: testoutput/h2a_hofx3d.run
+  test output filename: testoutput/h2a_hofx3d.run.ref
+time window:
+  begin: '2018-04-14T21:00:00Z'
+  length: PT6H
+geometry:
+  nml_file: "./Data/480km/namelist.atmosphere_2018041500"
+  streams_file: "./Data/480km/streams.atmosphere"
+state:
+  state variables:
+  - air_temperature
+  - water_vapor_mixing_ratio_wrt_moist_air
+  - eastward_wind
+  - northward_wind
+  - air_pressure_at_surface
+  - cloud_liquid_water
+  - cloud_liquid_ice
+  - rain_water
+  - snow_water
+  - graupel
+  - air_potential_temperature
+  - dry_air_density
+  - u
+  - water_vapor_mixing_ratio_wrt_dry_air
+  - air_pressure
+  - landmask
+  - seaice_fraction
+  - snowc
+  - skin_temperature_at_surface
+  - ivgtyp
+  - isltyp
+  - snowh
+  - vegetation_area_fraction
+  - eastward_wind_at_10m
+  - northward_wind_at_10m
+  - lai
+  - smois
+  - tslb
+  - cldfrac
+  filename: "./Data/480km/bg/mpasout.2018-04-15_00.00.00.nc"
+  date: '2018-04-15T00:00:00Z'
+observations:
+  observers:
+  - obs space:
+      name: Radiosonde
+      obsdatain:
+        engine:
+          type: H5File
+          obsfile: Data/ufo/testinput_tier_1/sondes_obs_2018041500_m.nc4
+      obsdataout:
+        engine:
+          type: H5File
+          obsfile: Data/os/h2a/obsout_sondes.nc4
+      simulated variables: [airTemperature, windEastward, windNorthward, specificHumidity]
+    obs operator:
+      name: VertInterp
+      observation alias file: testinput/obsop_name_map.yaml
+    obs filters:
+    - filter: GOMsaver
+      filename: Data/os/h2a/geovals_sondes.nc
+  - obs space:
+      name: Aircraft
+      obsdatain:
+        engine:
+          type: H5File
+          obsfile: Data/ufo/testinput_tier_1/aircraft_obs_2018041500_m.nc4
+      obsdataout:
+        engine:
+          type: H5File
+          obsfile: Data/os/h2a/obsout_aircraft.nc4
+      simulated variables: [airTemperature, windEastward, windNorthward, specificHumidity]
+    obs operator:
+      name: VertInterp
+      observation alias file: testinput/obsop_name_map.yaml
+    obs filters:
+    - filter: GOMsaver
+      filename: Data/os/h2a/geovals_aircraft.nc
+  - obs space:
+      name: GnssroRefNCEP
+      obsdatain:
+        engine:
+          type: H5File
+          obsfile: Data/ufo/testinput_tier_1/gnssro_obs_2018041500_s.nc4
+      obsdataout:
+        engine:
+          type: H5File
+          obsfile: Data/os/h2a/obsout_gnssroref.nc4
+      simulated variables: [atmosphericRefractivity]
+    obs operator:
+      name: GnssroRefNCEP
+      obs options:
+        use_compress: 0
+    obs filters:
+    - filter: GOMsaver
+      filename: Data/os/h2a/geovals_gnssroref.nc
+  - obs space:
+      name: SfcCorrected
+      obsdatain:
+        engine:
+          type: H5File
+          obsfile: Data/ufo/testinput_tier_1/sfc_obs_2018041500_m.nc4
+      obsdataout:
+        engine:
+          type: H5File
+          obsfile: Data/os/h2a/obsout_sfc.nc4
+      simulated variables: [stationPressure]
+    obs operator:
+      name: SfcCorrected
+      correction scheme to use: UKMO
+    obs filters:
+    - filter: GOMsaver
+      filename: Data/os/h2a/geovals_sfc.nc
+  - obs space:
+      name: Surface U,V
+      obsdatain:
+        engine:
+          type: H5File
+          obsfile: Data/ufo/testinput_tier_1/sfc_obs_2018041500_m.nc4
+      obsdataout:
+        engine:
+          type: H5File
+          obsfile: Data/os/h2a/obsout_sfc_uv.nc4
+      simulated variables: [windEastward, windNorthward]
+    obs operator:
+      name: VertInterp
+      vertical coordinate: height_above_mean_sea_level
+      observation vertical coordinate: height
+      interpolation method: linear
+      hofx scaling field: wind_reduction_factor_at_10m
+      hofx scaling field group: GeoVaLs
+      variables:
+      - name: windEastward
+      - name: windNorthward
+    obs filters:
+    - filter: GOMsaver
+      filename: Data/os/h2a/geovals_sfc_uv.nc
+  - obs space:
+      name: Surface T,Q,Ps Identity
+      obsdatain:
+        engine:
+          type: H5File
+          obsfile: Data/ufo/testinput_tier_1/sfc_obs_2018041500_m.nc4
+      obsdataout:
+        engine:
+          type: H5File
+          obsfile: Data/os/h2a/obsout_sfc_identity.nc4
+      simulated variables: [airTemperature, specificHumidity, stationPressure]
+    obs operator:
+      name: Identity
+      observation alias file: testinput/obsop_name_map.yaml
+    obs filters:
+    - filter: GOMsaver
+      filename: Data/os/h2a/geovals_sfc_identity.nc

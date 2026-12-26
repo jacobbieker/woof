@@ -22,6 +22,7 @@ views, names folders and writes one manifest.
 from __future__ import annotations
 
 import argparse
+import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import datetime as _dt
 import html as _html
@@ -38,6 +39,8 @@ import time
 from .errors import MpasPortError
 from . import engines
 from . import render_door
+from . import step_watch
+from .fine_regions import separate_regions, wide_window
 
 
 class ProductDoorError(MpasPortError):
@@ -45,6 +48,23 @@ class ProductDoorError(MpasPortError):
 
 
 MANIFEST_SCHEMA = "gpuwm-hex.products-manifest/v1"
+#: A view the converter refused by name (render_door.ConverterRefusal): it cannot be drawn, and a run whose other
+#: views were made ends 0 with it in the manifest's refused_views. THE BREAKAGE THIS PREVENTS (woof hex 0.7.12
+#: price-cliff leg B, 18 Dec 2026): one refused refined-core view made the products exit 1 and
+#: `mesh-plan --global-mesh --generate --run` return 2 after a finished forecast and 51 drawn global maps.
+VIEW_REFUSED_RC = 3
+#: A step the host-memory budget did not run (render_door.HostBudgetRefusal): named in the manifest's budget_refused
+#: with its measured need, never a failed run. A view's windowed or whole-run part so refused draws nothing and the
+#: view stands (the products pass draws the windowed leads no live part made, where the host then holds them); a live
+#: draw's other part so refused fails that part, so the products pass draws the frame again.
+BUDGET_REFUSED_RC = 4
+#: A live step the host budget deferred beside the running forecast (render_door.HostBudgetDeferral, first_look
+#: StepDeferred): the live draw's other views stand, the deferral is kept in the run's gate folder (first_look
+#: record_deferral), the first look names its frames in live-frames.json's "deferred", and the products pass draws that
+#: view's frames after the forecast. THE BREAKAGE THIS PREVENTS (hex zoom 600 km on 62 GB host, 2026-12-18, see
+#: first_look.BESIDE_FORECAST_ENV): a live import too big to sit beside the forecast was run anyway and the kernel
+#: killed the forecast with it.
+BUDGET_DEFERRED_RC = 5
 
 #: The standard map set.  The renderer's own slugs: a member a history
 #: cannot draw is named in the manifest with the catalog's reason, never
@@ -214,6 +234,206 @@ def severe_option_products(histories: list[Path]) -> tuple[str, ...]:
         except Exception:  # noqa: BLE001 -- a header that cannot be read requests nothing; the draw reports it
             continue
     return tuple(slug for name, slug in SEVERE_OPTION_PRODUCTS if name in carried)
+
+#: The maps a tropical cyclone's own view draws (woof.hex.tc_products): pressure and wind, the run's wind swath and
+#: the satellite picture, each with the track, centres and wind radii drawn over it.
+TC_PRODUCTS = ("mslp_10m_winds", "10m_wind_speed_and_direction", "10m_wind_run_max", "simulated_ir_satellite",
+               "precipitable_water")
+
+#: Maps a view gets because of what is in it: high ground, snow, sea ice. Each row is (why, the test on the view's
+#: cells, the maps). A new regime is a row. THE BREAKAGE THIS PREVENTS (render-anywhere items 36 and 39, 22 Nov
+#: 2026): at Everest and Lhasa, the world's highest snowfield, and over the Svalbard sea ice in polar night the
+#: products door rendered no snow, terrain, freezing-level or sea-ice map, though the render door draws every one from
+#: the same frames; only the California pipeline added three snow maps by hand.
+MOUNTAIN_M = 1500.0
+SNOW_DEPTH_M = 0.01
+SEA_ICE_FRACTION = 0.15
+#: A view whose cells are at least this share open water gets the sea-surface temperature map (render-anywhere item
+#: 45: no hex map showed the sea a tropical cyclone, a polar low or a cold-air outbreak runs over).
+OPEN_SEA_SHARE = 0.15
+#: The 700 hPa surface stands near 3,000 m: a view where most ground is higher has it underground almost everywhere
+#: (the Lhasa valley got an empty 700 hPa map), so the 700 hPa map is added only where most ground is below this.
+LEVEL_700_GROUND_M = 2800.0
+#: The 600 hPa surface stands near 4,200 m. A view whose ground reaches 3,000 m gets the 600 hPa map, the level read
+#: over high ground (render-anywhere item 29: the Lhasa valley, ground at 550-650 hPa, was offered only 500 hPa above
+#: its underground 850 and 700 hPa maps), unless most of its ground stands above 5,000 m, where 600 hPa is
+#: underground almost everywhere; where it is underground in part, the map masks it.
+LEVEL_600_MIN_GROUND_M = 3000.0
+LEVEL_600_GROUND_M = 5000.0
+REGIME_PRODUCTS = (
+    ("high ground", "terrain", ("terrain_height", "freezing_level", "snow_depth_total", "categorical_snow",
+                                "var:wrf_snow_level_ft")),
+    ("high ground under 700 hPa", "terrain_700", ("700mb_temperature_height_winds",)),
+    ("high ground under 600 hPa", "terrain_600", ("600mb_temperature_height_winds",)),
+    ("snow", "snow", ("snow_depth_total", "categorical_snow", "snow_column_max", "snowfall_window")),
+    ("sea ice", "ice", ("var:wrf_seaice",)),
+    ("open sea", "sea", ("var:wrf_sst",)),
+)
+
+
+#: The maps the refined-context view (the wider view around a zoom globe's core) leaves out under the opt-in "lite"
+#: list (WOOF_HEX_VIEW_PRODUCTS=lite; by default every view draws every map, as 0.7.6 does): the parcel
+#: family (surface, mixed-layer and most-unstable CAPE and CIN, with the fixed-layer STP and the 0-1 km EHI built on the
+#: same three ascents) and the storm-relative helicity and bulk shear maps. The core view draws them on every run.
+#: THE COST THIS REMOVES (zoom globe row, 96 -> 3 km zoom globe, 400 km core, convection_permitting, 6 h, gpuwm 3.0.14
+#: + woof hex 0.7.6, 8 vCPU cloud machine, 10 Dec 2026): the context view had 62 maps where the live pair had 45, and its
+#: catalog import (377-381 CPU s an hour over 1.30 M points) was the run's largest CPU stage; the parcel family cost 196
+#: CPU s per forecast hour of it (the three ascents), helicity and shear 10, their drawing 0.65 s a map. The default keeps
+#: every other map, the updraft-helicity set and the lightning threat included.
+CONTEXT_LEFT_OUT = ("sbcape", "mlcape", "mucape", "sbcin", "mlcin", "mucin", "stp_fixed", "ehi_0_1km",
+                    "srh_0_1km", "srh_0_3km", "bulk_shear_0_1km", "bulk_shear_0_6km")
+#: The per-view product lists an order may name instead (the site's per-view table and the order's choice), as JSON
+#: {view: [slugs]}: a view named draws only the members of its list, in the order the door builds; a view not named draws
+#: its whole set. Unset, empty or "full": every view its whole set (the default). "lite" (opt-in): refined-context
+#: less CONTEXT_LEFT_OUT, every other view whole.
+VIEW_PRODUCTS_ENV = "WOOF_HEX_VIEW_PRODUCTS"
+
+
+def view_products_table() -> dict:
+    """{view: ("keep" | "drop", slugs)} from VIEW_PRODUCTS_ENV, else the default (every view whole). A value that is
+    not "full", "lite" or a JSON object of slug lists stops the door with its reason (a run that silently made another
+    set than the one ordered is the breakage)."""
+    text = os.environ.get(VIEW_PRODUCTS_ENV, "").strip()
+    if not text or text.lower() == "full":
+        return {}
+    if text.lower() == "lite":
+        return {"refined-context": ("drop", frozenset(CONTEXT_LEFT_OUT))}
+    try:
+        table = json.loads(text)
+    except ValueError as error:
+        raise SystemExit(f"{VIEW_PRODUCTS_ENV} is not full, lite or JSON: {error}") from None
+    if not isinstance(table, dict) or not all(
+            isinstance(v, list) and all(isinstance(p, str) for p in v) for v in table.values()):
+        raise SystemExit(f"{VIEW_PRODUCTS_ENV} must be full, lite or a JSON object of slug lists, got {text[:200]}")
+    return {str(view): ("keep", frozenset(slugs)) for view, slugs in table.items()}
+
+
+def view_kept(name: str, products, table: dict) -> tuple:
+    """``products`` less what the view table leaves out of view ``name`` (all of them when the table has no row)."""
+    row = table.get(name)
+    if row is None:
+        return tuple(products)
+    how, slugs = row
+    return tuple(p for p in products if (p in slugs) == (how == "keep"))
+
+
+def _view_cells(lat_deg, lon_deg, window: str, mesh) -> "object | None":
+    """The mesh cells a view window frames (a boolean array), or None for a window this cannot read."""
+    import numpy as np
+
+    if window == "global":
+        return np.ones(lat_deg.shape, dtype=bool)
+    box = re.fullmatch(r"latlon:([-0-9.e]+),([-0-9.e]+),([-0-9.e]+),([-0-9.e]+)(,.*)?", window or "")
+    if box is not None:
+        south, north, west, east = (float(v) for v in box.groups()[:4])
+        span = (east - west) % 360.0 or 360.0
+        inside_lon = ((lon_deg - west) % 360.0) <= span + 1.0
+        return (lat_deg >= south) & (lat_deg <= north) & inside_lon
+    if window == "mesh":
+        from .fine_regions import mesh_regions
+        regions = mesh_regions(mesh)
+        if not regions:
+            return None
+        window = regions[0]["window"]
+    match = re.fullmatch(r"region:([-0-9.]+),([-0-9.]+),([0-9.]+),([0-9.]+)", window or "")
+    if match is None:
+        return None
+    clat, clon, width, height = (float(v) for v in match.groups())
+    lat, lon = np.radians(lat_deg), np.radians(lon_deg)
+    lat0, lon0 = math.radians(clat), math.radians(clon)
+    cosc = np.sin(lat0) * np.sin(lat) + np.cos(lat0) * np.cos(lat) * np.cos(lon - lon0)
+    east = EARTH_RADIUS_KM * np.cos(lat) * np.sin(lon - lon0)
+    north = EARTH_RADIUS_KM * (np.cos(lat0) * np.sin(lat) - np.sin(lat0) * np.cos(lat) * np.cos(lon - lon0))
+    return (cosc > 0) & (np.abs(east) <= 0.5 * width) & (np.abs(north) <= 0.5 * height)
+
+
+def view_tiles(window: str, requested: str) -> str:
+    """The ``--tiles`` mode a view is rendered with: the caller's for a regional window, ``none`` for the whole globe.
+
+    THE BREAKAGE THIS PREVENTS (render-anywhere item 17, reopened by verify-2, 22 Nov 2026): the whole globe of a
+    variable-resolution mesh is handed to the render door as a lat-lon window over every latitude and longitude
+    (``latlon:-90,90,-180,179.8,0.2``, global_window), not as ``global``; the view took the caller's ``--tiles auto``
+    for it, so the globe was rendered tiled and its click store was written on the picture's 0.2-degree grid: 1.42 GB
+    for 4 frames at the Cape, 1.55 GB at Svalbard, as before the far-field store was made. The whole globe is never
+    tiled, as ``--tiles`` says, whichever spelling its window takes."""
+    return "none" if render_door.whole_sphere_window(window) else requested
+
+
+def regime_fields(mesh, histories) -> "dict | None":
+    """Per cell: latitude and longitude (degrees), terrain (m), and whether the run holds snow or sea ice there in its
+    first or last frame. None when the frames cannot be read (no regime maps are added then)."""
+    try:
+        import numpy as np
+        from netCDF4 import Dataset
+
+        from woof.io.netcdf_serialization import open_written
+
+        from .netcdf_lock import NETCDF
+
+        frames = [Path(histories[0]), Path(histories[-1])] if histories else []
+        with NETCDF, Dataset(mesh) as grid:
+            lat = np.degrees(np.asarray(grid["latCell"][:], dtype=np.float64))
+            lon = np.degrees(np.asarray(grid["lonCell"][:], dtype=np.float64))
+        terrain = None
+        snow = np.zeros(lat.shape, dtype=bool)
+        ice = np.zeros(lat.shape, dtype=bool)
+        water = None
+        for frame in frames:
+            with NETCDF, open_written(frame) as data:
+                names = data.variables
+
+                def read(name):
+                    value = np.asarray(names[name][:], dtype=np.float64)
+                    return value[0] if value.ndim > 1 and value.shape[0] == 1 else value
+
+                if terrain is None:
+                    if "zgrid" in names:
+                        terrain = np.asarray(names["zgrid"][:, 0], dtype=np.float64)
+                    elif "ter" in names:
+                        terrain = read("ter")
+                if "snowh" in names:
+                    snow |= np.nan_to_num(read("snowh")) >= SNOW_DEPTH_M
+                if "snowfallac" in names:
+                    snow |= np.nan_to_num(read("snowfallac")) > 0.1
+                if "xice" in names:
+                    ice |= np.nan_to_num(read("xice")) >= SEA_ICE_FRACTION
+                if water is None and "xland" in names:
+                    water = np.nan_to_num(read("xland")) > 1.5
+                elif water is None and "landmask" in names:
+                    water = np.nan_to_num(read("landmask")) < 0.5
+        if terrain is None or terrain.shape != lat.shape:
+            return None
+        fields = {"lat": lat, "lon": lon, "terrain": terrain, "snow": snow, "ice": ice}
+        if water is not None and water.shape == lat.shape:
+            fields["water"] = water
+        return fields
+    except Exception:   # a frame this cannot read adds no regime maps; the standard set is drawn as before
+        return None
+
+
+def regime_products(fields, window: str, mesh) -> tuple[tuple[str, ...], list[str]]:
+    """The regime maps a view adds (REGIME_PRODUCTS), and why."""
+    if fields is None:
+        return (), []
+    cells = _view_cells(fields["lat"], fields["lon"], window, mesh)
+    if cells is None or not cells.any():
+        return (), []
+    import numpy as np
+
+    ground = fields["terrain"][cells]
+    tests = {"terrain": bool(ground.max() >= MOUNTAIN_M),
+             "terrain_700": bool(ground.max() >= MOUNTAIN_M and float(np.median(ground)) < LEVEL_700_GROUND_M),
+             "terrain_600": bool(ground.max() >= LEVEL_600_MIN_GROUND_M
+                                 and float(np.median(ground)) < LEVEL_600_GROUND_M),
+             "snow": bool(fields["snow"][cells].any()), "ice": bool(fields["ice"][cells].any()),
+             "sea": bool("water" in fields and float(np.mean(fields["water"][cells])) >= OPEN_SEA_SHARE)}
+    added: list[str] = []
+    why: list[str] = []
+    for reason, test, products in REGIME_PRODUCTS:
+        if tests[test]:
+            why.append(reason)
+            added += [p for p in products if p not in added]
+    return tuple(added), why
 
 
 def windowed_for_history(histories: list[Path], start: str) -> tuple[tuple[str, ...], dict[str, str]]:
@@ -518,8 +738,12 @@ def view_title(view: str, *, moving: bool = False) -> str:
     133-6.9 km) ... Δx 8.063 km`` and ``Around the core
     · 6 → 96 km`` one saying ``Δx 6.08 km``."""
 
+    numbered = re.fullmatch(r"refined-core-(\d+)", view)
     if moving and view == "refined-core":
         name = MOVING_CORE_TITLE
+    elif numbered:
+        # a mesh's second, third... fine region (woof.hex.fine_regions)
+        name = f"{VIEW_TITLES['refined-core']} {numbered.group(1)}"
     else:
         name = VIEW_TITLES.get(view) or " ".join(
             word[:1].upper() + word[1:] for word in re.split(r"[-_\s]+", view) if word)
@@ -542,15 +766,53 @@ def caller_view_label(text: str) -> str:
     label = re.sub(r"\s*\u2192\s*", "-", label)
     if not label:
         raise ProductDoorError("--view-label needs text after VIEW=")
-    if (len(label.replace(render_door.GRID_LABEL_SPACING_TOKEN, "0-000 km"))
-            > render_door.GRID_LABEL_MAX_CHARS):
-        raise ProductDoorError(
-            f"--view-label {label!r} is longer than {render_door.GRID_LABEL_MAX_CHARS} characters, "
-            f"the map headline's limit")
     if any(ord(ch) < 32 or ch == "|" for ch in label):
         raise ProductDoorError(
             f"--view-label {label!r} holds a control character or '|', the map metadata row's separator")
-    return label
+    shortened = fit_view_label(label)
+    if shortened != label:
+        print(f"PRODUCTS view label {label!r} is longer than the map headline's "
+              f"{render_door.GRID_LABEL_MAX_CHARS} characters once its spacing is filled in; drawn as {shortened!r}",
+              flush=True)
+    return shortened
+
+
+#: Words a shortened headline does not end on ("Svalbard and the" reads as cut; "Svalbard" does not).
+_LABEL_TAIL_WORDS = frozenset({"and", "the", "of", "to", "in", "on", "at", "by", "for", "a", "an", "&", "-",
+                               "de", "del", "la", "le", "les", "du", "des", "et", "y", "e", "da", "do", "und"})
+
+
+def fit_view_label(label: str) -> str:
+    """A view headline cut to whole words so it fits the converter's 32 characters with its spacing filled in.
+
+    ``{spacing}`` becomes the spacing of the cells the picture samples, which no caller can know ahead of the draw
+    ("4.1-52 km", at most :data:`SPACING_TEXT_ROOM` characters), so the name before it keeps the room the widest
+    spacing needs, as :func:`view_title` does for the door's own names. A label with no ``{spacing}`` is cut to its
+    whole words and ``...``.
+
+    THE BREAKAGE THIS PREVENTS (render-anywhere item 28, Svalbard, hex 0.6.2, 22 Nov 2026): ``--view-label
+    "arctic=Svalbard and the Arctic {spacing}"`` is 23 characters as typed and passed this door's check (which
+    filled in 8 characters), the converter filled in "4.1-52 km", refused the 33-character headline, and the whole
+    view was lost: no map for any product or hour, ``failed_views=arctic``. A label never costs a view now."""
+
+    limit = render_door.GRID_LABEL_MAX_CHARS
+    token = render_door.GRID_LABEL_SPACING_TOKEN
+    if token in label:
+        head, _, tail = label.partition(token)
+        room = limit - SPACING_TEXT_ROOM - len(tail.replace(token, ""))
+        if len(head.rstrip()) + (1 if head.endswith(" ") else 0) <= room:
+            return label
+        words = head.split()
+        while words and (len(" ".join(words)) + 1 > room or words[-1].lower() in _LABEL_TAIL_WORDS):
+            words.pop()
+        name = " ".join(words) if words else head.strip()[: max(0, room - 4)].rstrip() + "..."
+        return f"{name} {token}{tail.replace(token, '')}".strip() if name else f"{token}{tail}"
+    if len(label) <= limit:
+        return label
+    words = label.split()
+    while words and (len(" ".join(words)) + 3 > limit or words[-1].lower() in _LABEL_TAIL_WORDS):
+        words.pop()
+    return (" ".join(words) if words else label[: limit - 3].rstrip()) + "..."
 
 
 def view_labels(items) -> dict[str, str]:
@@ -688,14 +950,8 @@ def _source_short_name(display_name: str) -> str | None:
     return " ".join(kept) or None
 
 
-def brand_source(text: str | None, table: dict | None = None) -> str | None:
-    """The init source a receipt's ``init.source`` names, as the brand
-    writes it (``GFS``, ``ERA5``, ``HRRR``), or ``None``.
-
-    The doors write a source row's id or display name first (``gfs
-    2026-10-23T18; global row ...``, ``gfs analysis; moving run member
-    m0``), so the name is looked up in the init-source table; text that
-    names no row (``staged analysis``) gives no source rather than a guess."""
+def source_row(text: str | None, table: dict | None = None) -> dict | None:
+    """The init-source row a receipt's ``init.source`` words name first, or ``None`` (:func:`brand_source`)."""
 
     if not text:
         return None
@@ -710,14 +966,28 @@ def brand_source(text: str | None, table: dict | None = None) -> str | None:
     by_display = [row for row in rows if row.get("display_name")
                   and lowered.startswith(str(row["display_name"]).lower())]
     if by_display:
-        row = max(by_display, key=lambda r: len(r["display_name"]))
-        return _source_short_name(row["display_name"])
+        return max(by_display, key=lambda r: len(r["display_name"]))
     token = re.split(r"[\s;,]+", lowered, maxsplit=1)[0].replace("_", "-")
     for row in rows:
         if token in {str(n).strip().lower().replace("_", "-")
                      for n in (row.get("id"), *row.get("aliases", ())) if n}:
-            return _source_short_name(str(row.get("display_name") or "")) or str(row["id"]).upper()
+            return row
     return None
+
+
+def brand_source(text: str | None, table: dict | None = None) -> str | None:
+    """The init source a receipt's ``init.source`` names, as the brand
+    writes it (``GFS``, ``ERA5``, ``HRRR``), or ``None``.
+
+    The doors write a source row's id or display name first (``gfs
+    2026-10-23T18; global row ...``, ``gfs analysis; moving run member
+    m0``), so the name is looked up in the init-source table; text that
+    names no row (``staged analysis``) gives no source rather than a guess."""
+
+    row = source_row(text, table)
+    if row is None:
+        return None
+    return _source_short_name(str(row.get("display_name") or "")) or str(row["id"]).upper()
 
 
 def moving_controller(forecast_dir: Path | None) -> dict | None:
@@ -734,6 +1004,50 @@ def moving_controller(forecast_dir: Path | None) -> dict | None:
     except (OSError, ValueError):
         return None
     return state if isinstance(state, dict) and "segments" in state else None
+
+
+def moving_window_history(forecast_dir: Path | None, histories: list[Path], mesh: Path,
+                          init: Path | None) -> tuple[list[Path], dict[str, tuple[Path, Path | None]]]:
+    """The closed prefix of this moving member, with each frame's own grid and init.
+
+    Segment clocks retain the original run start, but a later segment stores only
+    its own times. Window products need the earlier segments too. Never borrow a
+    sibling roster member, a future segment, or a failed attempt beyond the next
+    segment's start. At a shared time the newer segment's carried state wins.
+    """
+    sources = {str(p): (mesh, init) for p in histories}
+    if forecast_dir is None or moving_controller(forecast_dir) is None:
+        return histories, sources
+    segment = Path(forecast_dir).resolve().parent
+    stamps = [frame_stamp(p) for p in histories]
+    if not stamps or any(s is None for s in stamps):
+        return histories, sources
+    first = min(stamps)
+    by_time = {}
+    for previous in sorted(segment.parent.glob("segment-*")):
+        if previous.name >= segment.name:
+            continue
+        try:
+            record = json.loads((previous / "command.json").read_text(encoding="utf-8"))
+            command = record["command"]
+            grid = Path(command[command.index("--grid") + 1])
+            initial = Path(command[command.index("--init") + 1])
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
+            raise ProductDoorError(f"cannot read moving window source {previous}/command.json: {error}") from error
+        folder = previous / "fc"
+        stored = (sorted(folder.glob("cuda-history.*.nc")) or sorted(folder.glob("history.*.nc"))
+                  or native_output_frames(folder))
+        earlier = [(frame_stamp(p), p) for p in stored]
+        earlier = [(stamp, p) for stamp, p in earlier if stamp is not None]
+        if earlier:
+            begin = min(stamp for stamp, _ in earlier)
+            by_time = {stamp: p for stamp, p in by_time.items() if stamp < begin}
+        for stamp, path in earlier:
+            if stamp is not None and stamp < first:
+                by_time[stamp] = path
+                sources[str(path)] = (grid, initial)
+    by_time.update({frame_stamp(p): p for p in histories})
+    return [by_time[stamp] for stamp in sorted(by_time)], sources
 
 
 def _mesh_row_spacing(mesh_name: str | None, mesh: Path | None,
@@ -1077,7 +1391,8 @@ def forecast_receipt(forecast_dir: Path | None) -> dict:
     if isinstance(doc, dict):
         return doc
     # An MPAS suite run writes no forecast-receipt.json; its request names the same three things: the grid
-    # (else the init, which carries the whole mesh), the init its input stream read, and its start.
+    # (else the init, which carries the whole mesh), the init its input stream read, and its start; and the
+    # door's --init-source text, which the brand names (run_brand_metadata).
     request = native_request(forecast_dir)
     if not request:
         return {}
@@ -1085,12 +1400,19 @@ def forecast_receipt(forecast_dir: Path | None) -> dict:
                  if isinstance(s, dict) and s.get("name") == "input" and s.get("input_file")), None)
     init = request.get("init") or init
     grid = request.get("grid") or init
-    start = request.get("start")
+    # The run's own start: a segment resumed from a checkpoint (--restart-from) starts at the checkpoint, and its
+    # request carries the run's start as initial_time (equal to start on a run that did not resume), as the forecast
+    # door's own product pass and the store record read it.  THE BREAKAGE THIS PREVENTS (resume-check
+    # the recorded run, 10 Dec 2026): resumed from f042, every frame before f042 was refused by the converter
+    # ("simulation start follows the frame valid time") and every end-pass view failed.
+    start = request.get("initial_time") or request.get("start")
+    source = request.get("init_source")
     synthesized: dict = {}
     if grid:
         synthesized["mesh"] = {"grid": str(grid)}
-    if init:
-        synthesized["init"] = {"path": str(init)}
+    if init or source:
+        synthesized["init"] = {**({"path": str(init)} if init else {}),
+                               **({"source": str(source)} if isinstance(source, str) and source else {})}
     if start:
         synthesized["schedule"] = {"start_time": str(start)}
     return synthesized
@@ -1126,6 +1448,44 @@ def receipt_text(receipt: dict, *keys: str) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def receipt_run_start(forecast_dir: Path | None) -> str | None:
+    """The run start a forecast folder's own receipt names, as ``YYYY-MM-DD_HH:MM:SS``, or ``None``.
+
+    Read from the forecast door's ``forecast-receipt.json`` (or an MPAS suite run's request), then the WOOF-ArWen route's
+    ``cuda-v841-forecast-receipt.json``: its ``schedule.start_time``, else a top-level ``start_time`` or
+    ``simulation_start`` (or the request's)."""
+
+    if forecast_dir is None:
+        return None
+
+    def stamped(value) -> str | None:
+        found = _STAMP.search(value.replace("T", "_")) if isinstance(value, str) else None
+        if not found:
+            return None
+        y, mo, d, h, mi, s = found.groups()
+        return f"{y}-{mo}-{d}_{h}:{mi}:{s}"
+
+    value = stamped(receipt_text(forecast_receipt(forecast_dir), "schedule", "start_time"))
+    if value:
+        return value
+    for name in (FORECAST_RECEIPT, "cuda-v841-forecast-receipt.json"):
+        path = Path(forecast_dir) / name
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(doc, dict):
+            continue
+        value = stamped(receipt_text(doc, "schedule", "start_time"))
+        if value:
+            return value
+        for key in ("start_time", "simulation_start"):
+            value = stamped(doc.get(key) or (doc.get("request") or {}).get(key))
+            if value:
+                return value
+    return None
+
+
 def simulation_start(explicit: str | None, forecast_dir: Path | None,
                      histories: list[Path]) -> str:
     """Run start: as given, else the forecast receipt's, else the earliest
@@ -1137,16 +1497,9 @@ def simulation_start(explicit: str | None, forecast_dir: Path | None,
         value = receipt_text(forecast_receipt(forecast_dir), "schedule", "start_time")
         if value and _STAMP.search(value.replace("T", "_")):
             return value
-        for name in (FORECAST_RECEIPT, "cuda-v841-forecast-receipt.json"):
-            path = Path(forecast_dir) / name
-            try:
-                doc = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            for key in ("start_time", "simulation_start"):
-                value = doc.get(key) or (doc.get("request") or {}).get(key)
-                if isinstance(value, str) and _STAMP.search(value.replace("T", "_")):
-                    return value
+        value = receipt_run_start(forecast_dir)
+        if value:
+            return value
     stamp = frame_stamp(histories[0])
     if stamp is None:
         raise ProductDoorError(
@@ -1406,6 +1759,47 @@ def window_centre(manifest: dict) -> tuple[float, float, float] | None:
     return None
 
 
+#: Default soundings a fine region takes from REGION_CITIES inside its own box, nearest its centre first.
+FINE_REGION_POINT_COUNT = 3
+#: The context view of separate fine regions: the box over all of them (twice the half-extent) and 30 per cent.
+FINE_CONTEXT_PER_HALF = 2.6
+
+
+def fine_union_centre(regions: list[dict]) -> tuple[float, float, float]:
+    """(lat, lon, half-extent km) of the box over every fine region: what the context view frames."""
+    xyz = [(math.cos(math.radians(r["lat"])) * math.cos(math.radians(r["lon"])),
+            math.cos(math.radians(r["lat"])) * math.sin(math.radians(r["lon"])),
+            math.sin(math.radians(r["lat"]))) for r in regions]
+    mean = [sum(axis) / len(xyz) for axis in zip(*xyz)]
+    norm = math.sqrt(sum(v * v for v in mean)) or 1.0
+    lat = math.degrees(math.asin(max(-1.0, min(1.0, mean[2] / norm))))
+    lon = math.degrees(math.atan2(mean[1], mean[0]))
+    half = max(great_circle_km(lat, lon, r["lat"], r["lon"]) + 0.5 * max(r["width_km"], r["height_km"])
+               for r in regions)
+    return lat, lon, half
+
+
+def fine_region_points(regions: list[dict]) -> list[tuple[str, float, float]]:
+    """Each fine region's default soundings: the cities of REGION_CITIES inside its box, nearest its centre first,
+    else the finest cell nearest its centre ("Core zoom centre", "Core zoom 2 centre", ...)."""
+    points: list[tuple[str, float, float]] = []
+    for number, region in enumerate(regions, start=1):
+        reach = 0.5 * min(region["width_km"], region["height_km"])
+        inside = sorted((p for p in REGION_CITIES
+                         if great_circle_km(region["lat"], region["lon"], p[1], p[2]) <= reach),
+                        key=lambda p: great_circle_km(region["lat"], region["lon"], p[1], p[2]))
+        if inside:
+            points += [p for p in inside[:FINE_REGION_POINT_COUNT] if p not in points]
+        else:
+            # The spec's own name for the region when it gives one (render-anywhere item 41), else the view's.
+            name = region.get("name") or view_title(
+                "refined-core" if number == 1 else f"refined-core-{number}").replace(
+                render_door.GRID_LABEL_SPACING_TOKEN, "").strip()
+            cell = region["centre_cell"]
+            points.append((f"{name} centre", cell["lat"], cell["lon"]))
+    return points
+
+
 #: Memory one frame in flight is budgeted, as a multiple of its history
 #: file.  MEASURED (2026-10-12, eight frames in flight): 78.2 GB resident
 #: for 30 km global frames whose history files are 1.24 GB (7.9 files per
@@ -1414,6 +1808,10 @@ def window_centre(manifest: dict) -> tuple[float, float, float] | None:
 FRAME_MEMORY_FACTOR = 8.0
 #: The share of the host's available memory frames in flight may plan on.
 FRAME_MEMORY_SHARE = 0.5
+#: Host memory one renderer pass (rw_wrfbatch) is planned at, at the least.  MEASURED (hex 0.7.6 walk, test host,
+#: 31 GB host, 120 km global with the ocean, 8 Dec 2026): the renderers the kernel killed held 9.6 and 11.7 GB
+#: anonymous memory; one view at a time rendered all 3,401 maps at a 16,671 MiB peak for the whole stage.
+RENDERER_MEMORY_BYTES = 12 * 1024 ** 3
 #: The converter's own ceiling (``rw_mpas_convert --jobs`` takes 1-64). Memory and cores bound it before that.
 #: THE BREAKAGE THIS PREVENTS (an Arizona zoom globe, 8 x RTX PRO 6000, 192 vCPU, 2 TB, woof hex 0.4.10,
 #: 2026-10-30): a fixed ceiling of 8 held each view to 8 frames at a time on a host whose memory and cores carry
@@ -1456,6 +1854,86 @@ def auto_frame_jobs(histories: list[Path], view_jobs: int, *,
     by_memory = int(FRAME_MEMORY_SHARE * available // max(1.0, per_frame * view_jobs))
     by_cores = cpus // (2 * view_jobs)
     return max(1, min(by_memory, by_cores, len(histories), MAX_FRAME_JOBS))
+
+
+def auto_renderer_jobs(histories: list[Path], view_jobs: int, *, available: int | None = None) -> int:
+    """Renderer passes (rw_wrfbatch) the views may run at once.
+
+    Each renderer sizes its own import lanes from three quarters of the host's available memory (no flag sets a
+    smaller budget), so renderers side by side each plan on most of the host.  They are bounded here by half of what
+    is available (the share :func:`auto_frame_jobs` plans the conversions on) at :data:`RENDERER_MEMORY_BYTES` or
+    :data:`FRAME_MEMORY_FACTOR` history files each, whichever is more, and by the views drawn side by side.  One when
+    the host's memory cannot be read.  The conversions are not held by this: they run side by side as before."""
+
+    if available is None:
+        available = available_memory_bytes()
+    view_jobs = max(1, view_jobs)
+    if available is None or not histories:
+        return 1
+    per_renderer = max(float(RENDERER_MEMORY_BYTES),
+                       FRAME_MEMORY_FACTOR * max(Path(h).stat().st_size for h in histories))
+    return max(1, min(view_jobs, int(FRAME_MEMORY_SHARE * available // per_renderer)))
+
+
+def budget_plan(histories: list[Path], ceiling: int, gate_dir, *, meminfo=None,
+                cpus: int | None = None) -> tuple[int, int, int, str] | None:
+    """The products pass's views side by side, frames each view converts at a time and renderer passes at once, from
+    the host-memory budget (first_look.ImportGate): the room under its target line beside what the host holds now, at
+    the largest step any view of this run has been measured to take (its live draws' converters, imports and renders,
+    GATE_DEFAULT_PEAK before any), with ``ceiling`` (--jobs) the most views. (views, frames, renderers, words); None
+    where the host's memory cannot be read. Every step still waits at the budget for its own measured need, so a plan
+    wider than the host's memory is held there, never run into it.
+
+    THE BREAKAGE THIS PREVENTS (a zoom globe run, 18 Dec 2026, see first_look.BUDGET_TARGET): the door's --jobs 8
+    made 8 views side by side, three series catalogs over all 73 frames at once, and the host ran out of memory."""
+    from . import first_look
+
+    total, available = (meminfo or first_look._meminfo)()
+    if total is None or available is None:
+        return None
+    gate = first_look.ImportGate(gate_dir)
+    room = available - (1.0 - first_look.BUDGET_TARGET) * total
+    one = first_look.BUDGET_HARD * total - (total - available)
+    step = gate.largest(below=one)
+    gib = lambda value: f"{value / 2 ** 30:.1f} GiB"  # noqa: E731
+    if step is None:
+        # Nothing measured in this run yet (a pass with no live draws before it): the views --jobs names, each step
+        # held at the budget at GATE_DEFAULT_PEAK until one of its kind is measured.
+        views = max(1, int(ceiling))
+        return (views, auto_frame_jobs(histories, views, cpus=cpus), auto_renderer_jobs(histories, views),
+                f"host budget: no step measured in this run yet, so --jobs {ceiling} views, each step held at the "
+                f"budget ({gib(max(0.0, room))} under the {first_look.BUDGET_TARGET:.0%} line of {gib(total)})")
+    views = max(1, min(max(1, int(ceiling)), int(max(0.0, room) // step)))
+    cpus = cpus or os.cpu_count() or 1
+    per_frame = FRAME_MEMORY_FACTOR * max((Path(h).stat().st_size for h in histories), default=0)
+    frames = max(1, min(int(max(0.0, room) // max(1.0, per_frame * views)), cpus // (2 * views),
+                        len(histories) or 1, MAX_FRAME_JOBS))
+    renderers = max(1, min(views, int(max(0.0, room) // max(step, RENDERER_MEMORY_BYTES))))
+    words = (f"host budget: {gib(max(0.0, room))} under the {first_look.BUDGET_TARGET:.0%} line of {gib(total)}, "
+             f"{gib(step)} the largest step measured a view; --jobs {ceiling} the ceiling")
+    return views, frames, renderers, words
+
+
+@contextlib.contextmanager
+def host_budget_env(args):
+    """The products pass's steps go through the host budget (first_look.ImportGate, the run's gate folder beside its
+    --out, the one its live draws used): WOOF_HEX_IMPORT_GATE set for the pass where nothing set it, on a host with
+    flock, unless WOOF_HEX_HOST_BUDGET=0, in a live draw (the first look names the gate to its draws itself, and
+    WOOF_HEX_LIVE_IMPORT_GATE=0 keeps them out of it) or for an ensemble's aggregate maps."""
+    from . import first_look
+
+    forecast = getattr(args, "forecast", None) or getattr(args, "forecast_dir", None)
+    out = Path(args.out) if getattr(args, "out", None) else (Path(forecast) / "products" if forecast else None)
+    name = first_look.LIVE_IMPORT_GATE_ENV
+    if (out is None or os.environ.get(name) or not first_look.BUDGET_ON or getattr(args, "ensemble", None)
+            or os.environ.get("WOOF_HEX_LIVE_DRAW") == "1" or os.name != "posix"):
+        yield None
+        return
+    os.environ[name] = str(out.parent / f"{out.name}.import-gate")
+    try:
+        yield os.environ[name]
+    finally:
+        os.environ.pop(name, None)
 
 
 #: The first look's receipt (woof/hex/first_look.py), read by ``--live-frames``.
@@ -1504,8 +1982,18 @@ def live_drawn(receipt: Path | str | None, out_case: Path, histories: list[Path]
             frames.append(path)
     if not frames:
         return None
+    deferred = {}
+    for view_name, entry in (doc.get("deferred") or {}).items() if isinstance(doc.get("deferred"), dict) else ():
+        names = (entry or {}).get("frames") if isinstance(entry, dict) else entry
+        if names:
+            deferred[str(view_name)] = {str(n) for n in names}
     return {"receipt": str(receipt), "frames": frames, "products": {str(p) for p in doc.get("products") or ()},
-            "windowed_live": doc.get("windowed_live") is True}
+            "windowed_live": doc.get("windowed_live") is True,
+            # Views whose windowed maps the core lane has drawn hour by hour (first_look): the pass keeps them.
+            "windowed_live_views": [str(v) for v in doc.get("windowed_live_views") or ()],
+            # Each view's frames a live draw deferred to this pass beside the running forecast (BUDGET_DEFERRED_RC):
+            # the pass draws them for that view.
+            "deferred": deferred}
 
 
 def _merge_views(parts: list[tuple[int, dict | None, str | None]]) -> tuple[int, dict | None, str | None]:
@@ -1531,6 +2019,10 @@ def _merge_views(parts: list[tuple[int, dict | None, str | None]]) -> tuple[int,
                 drawn.append(slug.strip())
         unavailable.update(m.get("products_unavailable") or {})
     merged.update(counts=counts, products_drawn=",".join(drawn), products_unavailable=unavailable)
+    # Each part wrote the store for its own frames: the hours any part could not write are the view's.
+    lost = [row for m in manifests for row in ((m.get("columns") or {}).get("failed") or ())]
+    if lost:
+        merged["columns"] = {**(merged.get("columns") or {}), "failed": lost}
     return rc, merged, refusal
 
 
@@ -1538,8 +2030,10 @@ def _render_view(*, histories, mesh, init, start, out_case, scratch_root, view,
                  window, products, size, model_label, remap, exes, basemap_dir,
                  keep_scratch, frame_jobs=1, source_label=None, part="",
                  tiles="none", grid_label=None, frame_cache=None, draw_latest=False,
-                 preserve_leads=None, incremental_import=False) -> tuple[int, dict | None, str | None]:
-    """One view through the render door in standard-set mode."""
+                 preserve_leads=None, incremental_import=False, history_sources=None,
+                 output_leads=None, overlays=None, columns=True, wind_arrows=None,
+                 quiver_reference=None) -> tuple[int, dict | None, str | None]:
+    """One view through the render door in standard-set mode (``overlays``: a renderer --overlays file)."""
 
     args = argparse.Namespace(
         history=[str(p) for p in histories], mesh=str(mesh),
@@ -1553,10 +2047,20 @@ def _render_view(*, histories, mesh, init, start, out_case, scratch_root, view,
         convert_exe=exes[0], renderer_exe=exes[1], remap=remap,
         standard_set=True, series=True, frame_jobs=frame_jobs, tiles=tiles, frame_cache=frame_cache,
         draw_latest=draw_latest, preserve_leads=preserve_leads, incremental_import=incremental_import,
-        minimum_window_hours={p: spec[1] for p, spec in WINDOWED_REQUIREMENTS.items()})
+        history_sources=history_sources, output_leads=output_leads,
+        minimum_window_hours={p: spec[1] for p, spec in WINDOWED_REQUIREMENTS.items()},
+        overlays=str(overlays) if overlays else None, columns=columns, wind_arrows=wind_arrows,
+        quiver_reference=quiver_reference)
     print(f"PRODUCTS view={view} window={window}", flush=True)
     try:
         rc = render_door.run_render(args)
+    except render_door.HostBudgetDeferral as error:
+        return BUDGET_DEFERRED_RC, None, str(error)
+    except render_door.HostBudgetRefusal as error:
+        return BUDGET_REFUSED_RC, None, str(error)
+    except render_door.ConverterRefusal as error:
+        # The converter refused this view's window by name: the view cannot be drawn, the others still can.
+        return VIEW_REFUSED_RC, None, str(error)
     except MpasPortError as error:
         return 2, None, str(error)
     except (OSError, ValueError) as error:
@@ -1839,7 +2343,119 @@ def write_index(out_case: Path, case: str, start: str, first: dict | None = None
     return path
 
 
+def store_switched_off(environ=None) -> bool:
+    """WOOF_HEX_STORE set to off, 0, no or false: keep no store (the products door's keep and the forecast door's
+    follower), as --no-store does."""
+    value = (os.environ if environ is None else environ).get("WOOF_HEX_STORE", "").strip().lower()
+    return value in ("off", "0", "no", "false")
+
+
+#: In a live draw (WOOF_HEX_LIVE_DRAW=1) every view but these runs its converters and renderers this much lower in CPU
+#: priority (nice), so a later hour's core maps go ahead of an earlier hour's context and globe on a full host. Kept
+#: under first_look.LIVE_ROOM_NICE (15), which counts as idle. THE WAIT THIS REMOVES (woof hex 0.7.6, 96 -> 3 km
+#: zoom globe on 8 cores, 9 Dec 2026): each hour's core maps waited behind the hour before's 1.3-1.6 M-point context
+#: and globe imports; the core is the view opened first.
+CORE_FIRST_VIEWS = ("refined-core",)
+BEHIND_THE_CORE_NICE = 4
+
+
+def live_part(environ=None) -> str:
+    """The part of one frame's live draw this process draws (WOOF_HEX_LIVE_PART, set by first_look's core lane, read
+    only in a live draw): "core" the refined-core view alone, "rest" every other view, "" the whole frame."""
+    environ = os.environ if environ is None else environ
+    if environ.get("WOOF_HEX_LIVE_DRAW") != "1":
+        return ""
+    value = environ.get("WOOF_HEX_LIVE_PART", "").strip().lower()
+    return value if value in ("core", "rest") else ""
+
+
+def live_core_series(environ=None) -> list[Path]:
+    """The frames over which this core-lane part (core or rest) draws its views' windowed maps at its hour
+    (WOOF_HEX_LIVE_SERIES, set by first_look), in time order; [] outside a part or with fewer than two."""
+    environ = os.environ if environ is None else environ
+    if live_part(environ) not in ("core", "rest"):
+        return []
+    series = [Path(p) for p in environ.get("WOOF_HEX_LIVE_SERIES", "").split(os.pathsep) if p.strip()]
+    return series if len(series) >= 2 else []
+
+
+def hourly_window_view(name: str) -> bool:
+    """The views whose windowed maps a core-lane part draws at its hour: the core (core part) and the globe, the
+    context and further fine regions (rest part). Never a tropical cyclone's view: its windows follow the storm
+    (moving_window_history), which only the products pass draws. THE BREAKAGE THIS PREVENTS (rec5 and rec6, 9 Dec
+    2026): the cyclone views took the hourly path in the rest parts, made 29 windowed maps each on a fixed window that
+    no run had before, and lost their f001 column files."""
+    return name in ("refined-core", "global", "refined-context") or name.startswith("refined-core-")
+
+
+def windows_drawn_live(live: dict | None, name: str) -> bool:
+    """Whether this run's core-lane parts have drawn view ``name``'s windowed maps hour by hour (first_look records
+    refined-core for core parts and rest-part-views for every view a rest part draws)."""
+    views = (live or {}).get("windowed_live_views") or ()
+    rest_view = name in ("global", "refined-context") or name.startswith("refined-core-")
+    return name in views or (rest_view and "rest-part-views" in views)
+
+
+def windowed_alone(products) -> tuple[str, ...]:
+    """The windowed maps of a product list, and nothing else: an incremental series import of them reads no snowfall
+    replay (rw_wrfbatch refuses an incremental import that integrates snowfall over neighbouring frames)."""
+    return tuple(p for p in products if p in WINDOWED_PRODUCTS)
+
+
+class _SeriesLock:
+    """One incremental series import of a view at a time (flock on the view's shared import store)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def __enter__(self):
+        import fcntl
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.handle = self.path.open("a")
+        with step_watch.waiting():      # another draw's import holds it
+            fcntl.flock(self.handle, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        self.handle.close()
+        return False
+
+
+def behind_the_core(name: str, environ=None) -> int | None:
+    """Lower the calling thread's CPU priority (and so every process it starts) by BEHIND_THE_CORE_NICE, up to 14, when
+    this is a live draw and ``name`` is not a core view; returns the new nice, or None when left alone."""
+    environ = os.environ if environ is None else environ
+    if environ.get("WOOF_HEX_LIVE_DRAW") != "1" or name in CORE_FIRST_VIEWS:
+        return None
+    try:
+        tid = threading.get_native_id()
+        now = os.getpriority(os.PRIO_PROCESS, tid)
+        target = min(14, now + BEHIND_THE_CORE_NICE)
+        if target > now:
+            os.setpriority(os.PRIO_PROCESS, tid, target)
+        return target
+    except (AttributeError, OSError):
+        return None
+
+
 def run_products(args) -> int:
+    from . import first_look
+
+    if first_look.beside_forecast():
+        # A first-look draw beside the running forecast: the kernel takes it, never the forecast, if the host still runs
+        # out of memory (its converters and renderers inherit this); the products pass draws it again.
+        first_look.yield_to_the_forecast()
+    # Every step of the pass through the host budget (host_budget_env): the live draws' measured peaks plan it.
+    # A step that does nothing is stopped and named, and so is the pass when nothing in it moves (woof.hex.step_watch).
+    with host_budget_env(args), step_watch.watching("PRODUCTS"), step_watch.step(step_watch.THE_PASS):
+        return _run_products(args)
+
+
+def _run_products(args) -> int:
+    if getattr(args, "ensemble", None):
+        # Experimental, opt-in: an ensemble's aggregate maps and scoring manifest (woof.hex.ensemble_products).
+        from .ensemble_products import run_from_args
+        return run_from_args(args)
     started = time.monotonic()
     named = getattr(args, "forecast", None)
     positional = getattr(args, "forecast_dir", None)
@@ -1878,8 +2494,11 @@ def run_products(args) -> int:
             f"{mesh_source} names a missing file: {mesh}. The converter places the "
             f"mesh's cells on the render grid from it; give the run's grid file "
             f"with --mesh.")
-    init_text = args.init or receipt_text(receipt, "init", "path")
-    init = Path(init_text) if init_text else None
+    # --init, else the receipt's init while it is there, else the run's own meta/zgrid.nc (woof.hex.run_vertical).
+    from .run_vertical import resolve_init
+    init, init_from = resolve_init(args.init, receipt_text(receipt, "init", "path"), forecast_dir, histories)
+    if init_from.startswith("the run's own"):
+        print(f"PRODUCTS zgrid from {init_from}: {init}", flush=True)
     if init is not None and not init.is_file():
         init_source = "--init" if args.init else f"{FORECAST_RECEIPT} (init.path)"
         raise ProductDoorError(
@@ -1889,7 +2508,8 @@ def run_products(args) -> int:
     start = simulation_start(args.simulation_start, forecast_dir, histories)
     option_products = severe_option_products(histories)
     extra_products = chemistry_products + option_products
-    windowed, windows_not_requested = windowed_for_history(histories, start)
+    window_histories, history_sources = moving_window_history(forecast_dir, histories, mesh, init)
+    windowed, windows_not_requested = windowed_for_history(window_histories, start)
     global_products = BASE_GLOBAL_PRODUCTS + tuple(p for p in windowed if p not in REGIONAL_WINDOWED_PRODUCTS)
     regional_products = BASE_GLOBAL_PRODUCTS + windowed + REGIONAL_EXTRA_PRODUCTS
     for slug, reason in windows_not_requested.items():
@@ -1916,6 +2536,7 @@ def run_products(args) -> int:
     out_case.mkdir(parents=True, exist_ok=True)
     convert_exe = render_door.resolve_convert_exe(args.convert_exe)
     renderer_exe = render_door.resolve_renderer_exe(args.renderer_exe)
+    render_door.wind_arrow_arguments(args, renderer_exe)  # refused here, before a frame is converted
     exes = (str(convert_exe), str(renderer_exe))
     print(f"PRODUCTS case={case} frames={len(histories)} start={start} out={out_case}", flush=True)
     live = live_drawn(getattr(args, "live_frames", None), out_case, histories, start)
@@ -1932,34 +2553,112 @@ def run_products(args) -> int:
     opening_scan.start()
 
     views: list[dict] = []
+    # Views this run leaves out by design, each with why (a wide core's context box): the manifest's views_not_drawn.
+    views_not_drawn: list[dict] = []
     # Each view's map headline: the caller's words where given, else the view's
     # own name and the spacing its pictures sample (view_title).
     captions = view_labels(getattr(args, "view_label", None))
     moving = moving_controller(forecast_dir) is not None
 
-    def view(name, window, products, size, tiles=None):
+    regimes = regime_fields(mesh, histories)
+    view_products = view_products_table()
+
+    # Steps the host budget did not run (render_door.HostBudgetRefusal), each named with its view, part and figures: the
+    # manifest's budget_refused. A whole-run or windowed part so refused draws nothing and its view stands; in a live
+    # draw any other part so refused fails, so the products pass draws that frame again.
+    budget_refused: list[dict] = []
+    # Live steps the host budget deferred beside the running forecast (BUDGET_DEFERRED_RC): the manifest's
+    # budget_deferred, and the run's gate folder's deferral list, which the first look carries to the products pass.
+    budget_deferred: list[dict] = []
+    live_draw = os.environ.get("WOOF_HEX_LIVE_DRAW") == "1"
+
+    def settled(name, part, result, frames=None):
+        rc, manifest, refusal = result
+        if rc == BUDGET_DEFERRED_RC:
+            from . import first_look
+
+            kind = part.lstrip("-") or "frames"
+            names = [Path(p).name for p in frames or ()]
+            budget_deferred.append({"view": name, "part": kind, "frames": names, "reason": refusal})
+            gate = os.environ.get(first_look.LIVE_IMPORT_GATE_ENV)
+            if gate:
+                first_look.record_deferral(gate, name, kind, names, refusal or "")
+            print(f"PRODUCTS view={name} part={kind} deferred to the products pass: {refusal}", flush=True)
+            return 0, None, None
+        if rc != BUDGET_REFUSED_RC:
+            return result
+        budget_refused.append({"view": name, "part": part.lstrip("-") or "frames", "reason": refusal})
+        print(f"PRODUCTS view={name} part={part.lstrip('-') or 'frames'} not drawn: {refusal}", flush=True)
+        if live_draw and part not in ("-windowed", "-series"):
+            return 2, None, refusal
+        return 0, None, None
+
+    def view(name, window, products, size, tiles=None, overlays=None, frames=None):
         view_started = time.monotonic()
+        behind_the_core(name)
+        extra, why = regime_products(regimes, window, mesh)
+        if extra:
+            products = tuple(dict.fromkeys((*products, *extra)))
+            print(f"PRODUCTS view={name} adds {', '.join(extra)} ({', '.join(why)})", flush=True)
+        left_out = [p for p in products if p not in view_kept(name, products, view_products)]
+        if left_out:
+            products = view_kept(name, products, view_products)
+            print(f"PRODUCTS view={name} leaves out {', '.join(left_out)} (WOOF_HEX_VIEW_PRODUCTS)",
+                  flush=True)
         if tiles is None:
-            tiles = getattr(args, "tiles", "auto") if window != "global" else "none"
+            tiles = view_tiles(window, getattr(args, "tiles", "auto"))
         common = dict(mesh=mesh, init=init, start=start, out_case=out_case, scratch_root=scratch_root, view=name,
                       grid_label=captions.get(name) or view_title(name, moving=moving),
                       window=window, size=size, model_label=args.model_label, remap=args.remap, exes=exes,
                       basemap_dir=args.basemap_dir, keep_scratch=args.keep_scratch, frame_jobs=frame_jobs,
                       source_label=getattr(args, "source_label", None), tiles=tiles,
-                      frame_cache=frame_cache)
-        if getattr(args, "draw_latest", False) or (live is not None and live.get("windowed_live")):
+                      frame_cache=frame_cache, overlays=overlays, wind_arrows=getattr(args, "wind_arrows", None),
+                      quiver_reference=getattr(args, "quiver_reference", None))
+
+        def draw(**kwargs):
+            # Every part through the host budget's settlement (settled): a refused step is named, never a failed run.
+            return settled(name, kwargs.get("part", ""), _render_view(**kwargs), kwargs.get("histories"))
+
+        if frames is not None and list(frames) != list(histories):
+            # A tropical cyclone named in this draw: its view draws every frame since its track began, the earlier
+            # hours included (woof.hex.tc_products.named_at), so a named storm's view starts where its track starts.
+            rc, manifest, refusal = draw(histories=list(frames), products=tuple(products) + chemistry_products,
+                                         **common)
+        elif getattr(args, "draw_latest", False) or (live is not None and live.get("windowed_live")):
             preserve = None if live is None else [render_door.lead_token(
                 int((_parse_stamp(frame_stamp(p)) - _parse_stamp(start)).total_seconds()), p.name)
                 for p in live["frames"]]
-            rc, manifest, refusal = _render_view(histories=histories,
-                products=tuple(dict.fromkeys((*products, *(
+            rc, manifest, refusal = draw(histories=histories,
+                products=view_kept(name, tuple(dict.fromkeys((*products, *(
                     p for p in WINDOWED_PRODUCTS
                     if p not in REGIONAL_WINDOWED_PRODUCTS or set(REGIONAL_EXTRA_PRODUCTS) <= set(products))))
-                ) + extra_products,
+                ), view_products) + extra_products,
                 draw_latest=getattr(args, "draw_latest", False), preserve_leads=preserve,
                 incremental_import=True, **common)
-        elif live is None:
-            rc, manifest, refusal = _render_view(
+        elif live is None and window_histories == histories and hourly_window_view(name) and live_core_series():
+            # A core-lane part: the hour's maps, and beside them the view's windowed maps at this hour over every hour
+            # closed so far, imported incrementally into the view's shared store (one import at a time). THE WAIT THIS
+            # REMOVES (woof hex 0.7.6 zoom globe, 9 Dec 2026): the windowed maps came from the products pass after
+            # the forecast, so the core set closed at 752 s, 200 s after the core's last hour, and the context view's
+            # series import (96 CPU s) was the run's last 29 s.
+            # The hour's own maps first (its frame converted into the frame cache), then the windows over the series,
+            # whose earlier frames the earlier parts converted: no two conversions of one frame at once.
+            hour = draw(histories=histories, products=tuple(products) + extra_products, **common)
+            parts = [hour]
+            # The windows the series closes (a one-frame draw's own product list requests none of them).
+            series = live_core_series()
+            windowed = tuple(p for p in view_kept(name, windowed_alone(windowed_for_history(series, start)[0]), view_products)
+                             if name != "global" or p not in REGIONAL_WINDOWED_PRODUCTS)
+            if windowed:
+                with _SeriesLock(Path(frame_cache) / name / "import-store.lock"):
+                    # No column store here: the hour's draw just wrote its hour's, and the earlier hours' are kept.
+                    # THE COST THIS REMOVES (rec5, 9 Dec 2026): the context's windowed part rewrote every hour's store,
+                    # 119.5 CPU s, and the globe's converted its column grid again, 27 CPU s, in the run's last minute.
+                    parts.append(draw(histories=series, products=windowed, part="-windowed",
+                                      draw_latest=True, incremental_import=True, columns=False, **common))
+            rc, manifest, refusal = _merge_views(parts)
+        elif live is None and window_histories == histories:
+            rc, manifest, refusal = draw(
                 histories=histories, products=tuple(products) + extra_products, **common)
         else:
             # The frames drawn live keep their pictures (the same door rendered them, byte for byte); this pass draws
@@ -1967,10 +2666,26 @@ def run_products(args) -> int:
             # by side. A view with nothing else to draw redraws the last frame, so it still names its window.
             whole_run = tuple(p for p in products if p in WINDOWED_PRODUCTS)
             per_frame = tuple(p for p in products if p not in WINDOWED_PRODUCTS) + extra_products
-            rest = redraw or ([] if whole_run else histories[-1:])
+            # The frames no live draw took, and this view's frames a live draw deferred to this pass.
+            deferred_here = ((live or {}).get("deferred") or {}).get(name) or set()
+            rest = ([p for p in histories if p.name not in live_names or p.name in deferred_here]
+                    if live is not None else histories) or ([] if whole_run else histories[-1:])
             jobs_here = []
-            if whole_run:
-                jobs_here.append(dict(histories=histories, products=whole_run, part="-series"))
+            if whole_run and live is not None and windows_drawn_live(live, name):
+                # The live core-lane parts have drawn these hour by hour into the view's incremental store: the pass
+                # keeps every map they made (preserve_leads) and draws only the leads none did, from the same store.
+                jobs_here.append(dict(histories=window_histories, products=whole_run, part="-series",
+                                      incremental_import=True, preserve_leads=[render_door.lead_token(
+                                          int((_parse_stamp(frame_stamp(p)) - _parse_stamp(start)).total_seconds()),
+                                          p.name) for p in live["frames"]]))
+            elif whole_run:
+                moving_options = {}
+                if window_histories != histories:
+                    origin = _parse_stamp(start)
+                    moving_options = dict(history_sources=history_sources, output_leads={
+                        int((_parse_stamp(frame_stamp(p)) - origin).total_seconds()) for p in histories})
+                jobs_here.append(dict(histories=window_histories, products=whole_run, part="-series",
+                                      **moving_options))
             if rest:
                 jobs_here.append(dict(histories=rest, products=per_frame, part="-rest"))
             # A chemistry or severe-option map the live draws did not make (its field reached the frames only
@@ -1983,7 +2698,8 @@ def run_products(args) -> int:
             results: list = [None] * len(jobs_here)
 
             def part(index):
-                result = _render_view(**jobs_here[index], **common)
+                with step_watch.step(f"view {name}"):
+                    result = draw(**jobs_here[index], **common)
                 if (jobs_here[index]["part"] == "-series" and result[0] and result[2]
                         and result[2].startswith("none of the standard products")):
                     result = (0, None, None)  # no whole-run map this history can draw: not a failed view
@@ -1997,10 +2713,12 @@ def run_products(args) -> int:
             for helper in helpers:
                 helper.join()
             if not any(r for r, _, _ in results) and all(m is None for _, m, _ in results):
-                results.append(_render_view(histories=histories[-1:], products=per_frame, part="-rest", **common))
+                results.append(draw(histories=histories[-1:], products=per_frame, part="-rest", **common))
             rc, manifest, refusal = _merge_views(results)
         record = {"view": name, "window": window, "rc": rc, "refusal": refusal,
                   "elapsed_seconds": round(time.monotonic() - view_started, 3)}
+        from .column_store import missing_line
+        record["soundings_missing"] = missing_line((manifest or {}).get("columns"))
         if refusal is not None and "no refined region" not in refusal:
             print(f"PRODUCTS view={name} refused: {refusal}", flush=True)
         if manifest is not None:
@@ -2045,12 +2763,23 @@ def run_products(args) -> int:
 
     jobs = max(1, int(getattr(args, "jobs", 3) or 1))
     requested = getattr(args, "frame_jobs", None)
-    if requested in (None, "auto"):
-        frame_jobs = auto_frame_jobs(histories, jobs)
+    gate_dir = os.environ.get("WOOF_HEX_IMPORT_GATE")
+    plan = budget_plan(histories, jobs, gate_dir) if gate_dir and not live_draw else None
+    if plan is not None:
+        # The products pass (and the worker's retry) plans from the host budget; --jobs is the ceiling on views.
+        jobs, frame_jobs, renderer_jobs, plan_words = plan
+        frame_jobs = frame_jobs if requested in (None, "auto") else render_door.checked_frame_jobs(requested)
     else:
-        frame_jobs = render_door.checked_frame_jobs(requested)
-    print(f"PRODUCTS views side by side={jobs} frames at a time per view={frame_jobs}",
-          flush=True)
+        plan_words = None
+        if requested in (None, "auto"):
+            frame_jobs = auto_frame_jobs(histories, jobs)
+        else:
+            frame_jobs = render_door.checked_frame_jobs(requested)
+        renderer_jobs = auto_renderer_jobs(histories, jobs)
+    print(f"PRODUCTS views side by side={jobs} frames at a time per view={frame_jobs} "
+          f"renderer passes at a time={renderer_jobs}" + (f" ({plan_words})" if plan_words else ""), flush=True)
+    renderer_gate = render_door.renderer_slots(renderer_jobs)
+    renderer_gate.__enter__()
     pool = ThreadPoolExecutor(max_workers=jobs, thread_name_prefix="view")
     pending = []
     # A LIMITED-AREA run holds data inside its own domain only, and the mesh
@@ -2066,14 +2795,71 @@ def run_products(args) -> int:
     if limited_area:
         print("PRODUCTS limited-area run: the mesh view frames the whole domain; "
               "no global or context view", flush=True)
-    if not args.no_global and not limited_area:
+    # The run's kept store (woof.hex.store_record), beside the views: every hour on every view of the mesh, each with the
+    # planes of the 'globe' keep profile (what the globe's tiles, the soundings, the catalog's maps and hex's own var:
+    # maps read; every plane with --store-record-all), under <case>/store, kept after the maps so any map or layer can
+    # be drawn again without the raw files
+    # (`woof hex redraw`). An hour already kept from the same history file is not kept twice, so the live draws of a
+    # running forecast extend it hour by hour. THE BREAKAGE THIS PREVENTS (store-is-the-record ground, 23 Nov 2026):
+    # the door imported each view into a scratch store and deleted it with the scratch once the maps were drawn, so
+    # no hex run kept a store.
+    store_future = None
+    # WOOF_HEX_STORE=off keeps no store, as --no-store does, for a host that never keeps one: the WOOF worker uploads
+    # the maps, the column store and the export and removes the run folder, so a kept store is never read. THE COST
+    # THIS REMOVES (woof hex 0.7.6, 96 -> 3 km zoom globe, 6 h, 8 cores, 9 Dec 2026): six tier views
+    # converted and imported every hour, 2,124 of the run's 10,175 CPU s, beside the maps on the same cores.
+    if not getattr(args, "no_store", False) and not store_switched_off():
+        from . import store_record
+
+        def keep_store() -> dict:
+            with step_watch.step("the kept store"):
+                return keep_the_store()
+
+        def keep_the_store() -> dict:
+            try:
+                # THE BREAKAGE THIS PREVENTS (globe-keep values check, 27 Nov 2026): the store this stage started was
+                # kept by the default profile whatever the forecast door was asked (--store-record-all was dropped).
+                record = store_record.Record(
+                    out_case, mesh=mesh, init=init, start=start, case=case, convert_exe=convert_exe,
+                    renderer_exe=renderer_exe, model_label=args.model_label, heavy=False, limited_area=limited_area,
+                    keep_profile=store_record.keep_profile_of(args),
+                    keep_planes=store_record.reader_planes(forecast_dir))
+                summary = store_record.keep_histories(record, histories)
+                index = record.refresh_index()
+                return {"root": str(record.root), **summary, "bytes": index.get("bytes"),
+                        "hours": index.get("hours_in_every_view"), "views": [v["name"] for v in record.views]}
+            except (store_record.StoreError, OSError, ValueError, KeyError) as error:
+                print(f"PRODUCTS store not kept: {error}", flush=True)
+                return {"refusal": str(error)}
+
+        store_future = ThreadPoolExecutor(max_workers=1, thread_name_prefix="store").submit(keep_store)
+    # A live draw split in two by the live drawer (first_look core lane): "core" draws the refined-core view alone,
+    # "rest" every other view (the context placed from the core's window already on disk). See live_part.
+    part = live_part()
+    if part:
+        print(f"PRODUCTS live part {part}: " + ("the refined-core view alone" if part == "core"
+                                               else "every view but refined-core"), flush=True)
+    if not args.no_global and not limited_area and part != "core":
         globe, globe_why = global_window(mesh, args.global_size)
         if globe_why:
             print(f"PRODUCTS global window {globe}: {globe_why}", flush=True)
         pending.append(pool.submit(view, "global", globe, global_products, args.global_size, "none"))
     refined_centre = None
     mesh_uniform = None
-    if not args.no_mesh_view and not limited_area and mesh_is_uniform_globe(mesh):
+    fine = None
+    # A fine region that covers most of the globe (fine_regions.wide_window answers 'global-mesh') is drawn as a uniform
+    # globe is: the global view at the mesh's spacing shows it, and the default regions zoom in.
+    globe_wide = None if (args.no_mesh_view or limited_area or separate_regions(mesh)) else wide_window(mesh)
+    globe_wide = globe_wide if globe_wide is not None and globe_wide[0].startswith("global") else None
+    if not args.no_mesh_view and not limited_area and globe_wide is not None:
+        views.append({"view": "refined-core", "window": globe_wide[0], "rc": 0, "elapsed_seconds": 0.0,
+                      "refusal": None, "note": f"the fine region is the globe's: {globe_wide[1]}"})
+        views_not_drawn.append({"view": "refined-core", "why": globe_wide[1]})
+        mesh_uniform = True
+        print(f"PRODUCTS refined-core not drawn: {globe_wide[1]}; the global view and the default regions instead",
+              flush=True)
+        regions = dict(DEFAULT_REGIONS)
+    elif not args.no_mesh_view and not limited_area and mesh_is_uniform_globe(mesh):
         # A quasi-uniform globe has no refined region, so no refined-core view: decided here from the mesh, not from
         # the converter refusing --window mesh (the converter of 0.6.0 draws the whole sphere for it instead).
         views.append({"view": "refined-core", "window": "mesh", "rc": 0, "elapsed_seconds": 0.0,
@@ -2084,7 +2870,26 @@ def run_products(args) -> int:
         print("PRODUCTS uniform mesh: no refined-core view; default regions instead", flush=True)
         regions = dict(DEFAULT_REGIONS)
     elif not args.no_mesh_view:
-        core_future = pool.submit(view, "refined-core", "mesh", regional_products, args.regional_size)
+        # Separate fine regions (Singapore and Sabah, the Cape and the Southern Ocean): the core view frames the
+        # largest (render_door, window 'mesh'), each other region is a view of its own, the context view frames them
+        # all, and each region has its default points (woof.hex.fine_regions; render-anywhere item 4).
+        fine = None if limited_area else separate_regions(mesh)
+        if fine is not None:
+            print(f"PRODUCTS fine regions: {len(fine)} separate; " + "; ".join(
+                f"{'refined-core' if i == 0 else f'refined-core-{i + 1}'} {r['window']} ({r['cells']} cells)"
+                for i, r in enumerate(fine)), flush=True)
+            # A region the spec names is headlined by its name (render-anywhere item 41), unless the caller gave one.
+            for i, r in enumerate(fine):
+                key = "refined-core" if i == 0 else f"refined-core-{i + 1}"
+                if r.get("name") and key not in captions:
+                    captions[key] = fit_view_label(f"{r['name']} {render_door.GRID_LABEL_SPACING_TOKEN}")
+        # A limited-area run's core at its own detail (limited_area_window); every other mesh keeps the converter's.
+        core_window, core_why = render_door.limited_area_window(mesh) if limited_area else ("mesh", None)
+        if core_why:
+            print(f"PRODUCTS refined-core window {core_window}: {core_why}", flush=True)
+        on_disk = live_view_manifest(out_case, "refined-core") if part == "rest" else None
+        core_future = (pool.submit(view, "refined-core", core_window, regional_products, args.regional_size)
+                       if on_disk is None else None)
         # The context view is placed from the core's window. When the live draws of this run already rendered the core
         # into this tree, its window is on disk, so the context starts beside the core's whole-run maps instead of
         # after them. THE BREAKAGE THIS PREVENTS (an Arizona zoom globe, 8 x RTX PRO 6000, woof hex 0.4.10,
@@ -2096,7 +2901,8 @@ def run_products(args) -> int:
         drawn_core = (live_view_manifest(out_case, "refined-core")
                       if live is not None or getattr(args, "history", None) else None)
         if drawn_core is not None:
-            pending.append(core_future)
+            if core_future is not None:
+                pending.append(core_future)
             rc, manifest, refusal = 0, drawn_core, None
         else:
             rc, manifest, refusal = core_future.result()
@@ -2114,9 +2920,28 @@ def run_products(args) -> int:
             if manifest is not None:
                 refined_centre = window_centre(manifest)
                 mesh_uniform = False
-            if refined_centre is not None and not limited_area:
+            if fine is not None:
+                # The other fine regions are views of their own; the context view frames them all.
+                for number, region in enumerate(fine[1:], start=2):
+                    regions[f"refined-core-{number}"] = region["window"]
+                refined_centre = fine_union_centre(fine)
+            # A core too wide for a projected window is drawn on lat-lon over the whole fine region
+            # (fine_regions.wide_window); a context box around it, capped at CONTEXT_MAX_EXTENT_KM, would be a smaller
+            # picture of the same ground, and the global view is already its context.
+            wide_core = None if (fine is not None or limited_area) else wide_window(mesh)
+            if refined_centre is not None and not limited_area and wide_core is not None:
+                south, north, west, east = (float(v) for v in wide_core[0].split(":", 1)[1].split(",")[:4])
+                why = ("the refined-core view already frames the whole fine region on lat-lon "
+                       f"({south:.1f} to {north:.1f} N, {west:.1f} to {east:.1f} E), wider than any context box; "
+                       "the global view is its context")
+                views_not_drawn.append({"view": "refined-context", "why": why})
+                print(f"PRODUCTS refined-context not drawn: {why}", flush=True)
+            elif refined_centre is not None and not limited_area:
                 lat, lon, half = refined_centre
-                extent, capped = context_extent_km(half)
+                # Separate fine regions: the context frames all of them with a margin, not 8 times their spread.
+                extent, capped = (context_extent_km(half) if fine is None
+                                  else (min(CONTEXT_MAX_EXTENT_KM, max(CONTEXT_MIN_EXTENT_KM,
+                                                                       FINE_CONTEXT_PER_HALF * half)), None))
                 if capped:
                     print(f"PRODUCTS context box {capped}", flush=True)
                 core_spec = (manifest.get("convert") or {}).get("window_spec") if manifest else None
@@ -2128,6 +2953,8 @@ def run_products(args) -> int:
     else:
         regions = {}
     regions.update(extra_regions)
+    if part == "core":
+        regions = {}
     for name, spec in regions.items():
         # The context view around a refined core is one picture, never tiles. THE BREAKAGE THIS PREVENTS (an
         # Arizona 96 -> 3 km zoom globe, 800 km core, 36 h, 8 x RTX PRO 6000, woof hex 0.4.10, 2026-10-30): the
@@ -2142,7 +2969,73 @@ def run_products(args) -> int:
         tiles = "none" if name == "refined-context" and getattr(args, "tiles", "auto") == "auto" else None
         pending.append(pool.submit(view, name, spec, regional_products, args.regional_size, tiles))
 
+    # Tropical cyclones the run holds: each track is a view of its own, drawn with its track, centres and wind radii
+    # (woof.hex.tc_products, render-anywhere item 25). A run with none gets no such view; a frame that cannot be read
+    # costs only this product, named in the manifest.
+    cyclones: dict = {}
+    # With a live-frames receipt the end pass draws the cyclone views over the frames no live draw took: each live draw
+    # made its own hour's, and the hours none reached had none (resume check, 10 Dec 2026:
+    # f059..f090 of three cyclone views after a resume from f090).
+    tc_draw = histories if live is None else redraw
+    tc_deferred = {n for view_name, names in ((live or {}).get("deferred") or {}).items()
+                   if view_name.startswith("tropical-cyclone") for n in names}
+    if live is not None and tc_deferred:
+        # and the frames a live draw deferred for a cyclone view (BUDGET_DEFERRED_RC)
+        tc_draw = [p for p in histories if p.name not in live_names or p.name in tc_deferred]
+    if not getattr(args, "draw_latest", False) and len(tc_draw) >= 1 and part != "core":
+        try:
+            from . import tc_products
+            # Naming needs the frames before this draw's own (a live hour's draw names one frame): every frame of the
+            # run so far is judged, each frame's centres found once (tc_products._cached_centres).
+            lead_of = lambda path: (_parse_stamp(frame_stamp(path)) - _parse_stamp(start)).total_seconds()  # noqa: E731
+            series = tc_products.frames_through(tc_draw, lead_of)
+            found = tc_products.find_tracks(series, lead_of, vertical=init,
+                                            cache=out_case / ".tropical-cyclone-centres")
+            named = tc_products.named_tracks(found)
+            tracks = [track for track, _ in named]
+            unnamed = [t for t in found if all(t is not n for n in tracks)]
+            written = tc_products.write_tracks(tracks, out_case / "tropical-cyclones.json", start=start,
+                                               candidates=unnamed, named_leads=[lead for _, lead in named])
+            cyclones = {"file": str(written), "tracks": len(tracks), "candidates": len(unnamed)}
+            print(f"PRODUCTS tropical cyclones: {len(tracks)} named track(s) over {len(series)} frame(s)" + "".join(
+                f"; tc-{i} {t[0]['lat']:.1f},{t[0]['lon']:.1f} -> {t[-1]['lat']:.1f},{t[-1]['lon']:.1f}, "
+                f"min {min(f['mslp_hpa'] for f in t):.1f} hPa, max {max(f['vmax10_kt'] for f in t):.0f} kt, "
+                f"named f{int(round(lead)):03d}"
+                for i, (t, lead) in enumerate(named, start=1)) + "".join(
+                f"; not named: {t[0]['lat']:.1f},{t[0]['lon']:.1f} {len(t)} fix(es), "
+                f"min {min(f['mslp_hpa'] for f in t):.1f} hPa, max {max(f['vmax10_kt'] for f in t):.0f} kt"
+                for t in unnamed), flush=True)
+            here = {lead_of(p) for p in tc_draw}
+            for number, (track, named_lead) in enumerate(named, start=1):
+                name = tc_products.view_name(number)
+                if not any(lead >= track[0]["lead_hours"] * 3600.0 - 1.0 for lead in here):
+                    continue  # this draw's frames all come before the track began
+                frames = None
+                if any(abs(lead - named_lead * 3600.0) < 1.0 for lead in here):
+                    # Named in this draw: the view also draws the track's earlier hours, which no draw has drawn.
+                    frames = [p for p in series if lead_of(p) in here
+                              or lead_of(p) >= track[0]["lead_hours"] * 3600.0 - 1.0]
+                if frames is None and live is not None:
+                    # The end pass: the frames no live draw took, from the track's start.
+                    frames = [p for p in tc_draw if lead_of(p) >= track[0]["lead_hours"] * 3600.0 - 1.0]
+                overlay = Path(scratch_root) / f"{name}.overlays.json"
+                overlay.parent.mkdir(parents=True, exist_ok=True)
+                overlay.write_text(json.dumps(tc_products.track_overlays(track)) + "\n", encoding="utf-8")
+                captions.setdefault(name, fit_view_label(
+                    f"Tropical cyclone {number} {render_door.GRID_LABEL_SPACING_TOKEN}"))
+                pending.append(pool.submit(view, name, tc_products.track_window(track),
+                                           TC_PRODUCTS if live is None else tuple(
+                                               p for p in TC_PRODUCTS if p not in WINDOWED_PRODUCTS),
+                                           args.regional_size, "none", overlay, frames))
+        except Exception as error:  # noqa: BLE001 -- one missing product, named, never the run's maps
+            cyclones = {"error": f"{type(error).__name__}: {error}"}
+            print(f"PRODUCTS tropical cyclones not found: {cyclones['error']}", flush=True)
+
     def draw_points() -> dict:
+        with step_watch.step("the point pictures"):
+            return draw_the_points()
+
+    def draw_the_points() -> dict:
         points_started = time.monotonic()
         lacking = histories_without_surface_pressure(histories)
         if lacking:
@@ -2164,6 +3057,10 @@ def run_products(args) -> int:
             points = region_default_points(check)
             on_mesh_already = True
             print(f"POINTS default: {len(points)} on this limited-area mesh: "
+                  + ", ".join(name for name, _, _ in points), flush=True)
+        elif fine is not None:
+            points = fine_region_points(fine)
+            print(f"POINTS default: {len(points)} over {len(fine)} fine regions: "
                   + ", ".join(name for name, _, _ in points), flush=True)
         elif refined_centre is not None:
             lat, lon, half = refined_centre
@@ -2193,9 +3090,12 @@ def run_products(args) -> int:
         raw = scratch_root / "points"
         raw.mkdir(parents=True, exist_ok=True)
         receipt = raw / "points.json"
+        # The line the start's licence asks for follows the model's name: a sounding is a picture of the run as its maps
+        # are. Not the brand, at the right: the drawer refuses one over 120 characters, and a named row reaches that.
+        from .start_credit import for_maps, on_source
         command = [str(points_exe), "--mesh", str(mesh), "--init", str(init),
                    "--out-dir", str(raw), "--simulation-start", start,
-                   "--model-label", args.model_label,
+                   "--model-label", on_source(args.model_label, for_maps(init, histories, forecast_dir)),
                    "--sounding-every-hours", str(args.sounding_every_hours),
                    "--points", ";".join(f"{n}@{la},{lo}" for n, la, lo in points),
                    "--json", str(receipt)]
@@ -2220,7 +3120,13 @@ def run_products(args) -> int:
                   "install the woof release that carries it", flush=True)
         command += ["--history", *[str(p) for p in histories]]
         print("POINTS $ " + " ".join(command), flush=True)
-        result = subprocess.run(command, capture_output=True, text=True, errors="replace")
+        try:
+            result = step_watch.run_watched(command, what="the point pictures (soundings and meteograms)")
+        except step_watch.StepStalled as error:
+            print(f"POINTS refused: {error}", flush=True)
+            return {"rc": step_watch.STALLED_RC, "points": points, "dropped": dropped, "invocation": command,
+                    "brand": brand, "brand_from": brand_from, "refusal": str(error),
+                    "elapsed_seconds": round(time.monotonic() - points_started, 3)}
         for line in (result.stdout or "").splitlines():
             if line.startswith(("POINT\t", "METEOGRAM\t", "FINISHED\t", "POINTS MISSING\t")):
                 print(f"POINTS {line}", flush=True)
@@ -2245,10 +3151,14 @@ def run_products(args) -> int:
     # The point pictures read the same frames as the views and wait on none
     # of them, so they draw beside the regional views.
     points_future = None if args.no_points else pool.submit(draw_points)
-    for future in pending:
-        future.result()
-    points_record = points_future.result() if points_future is not None else None
-    pool.shutdown()
+    try:
+        for future in pending:
+            future.result()
+        points_record = points_future.result() if points_future is not None else None
+        pool.shutdown()
+    finally:
+        renderer_gate.__exit__(None, None, None)
+    store_summary = store_future.result() if store_future is not None else {"skipped": "--no-store"}
     order = ["global", "refined-core", *regions]
     views.sort(key=lambda v: order.index(v["view"]) if v["view"] in order else len(order))
     if not args.keep_scratch:
@@ -2272,13 +3182,27 @@ def run_products(args) -> int:
             print(f"PRODUCTS reflectivity has echoes from {opening['reflectivity_from']} "
                   f"({opening['reflectivity_peak_dbz']} dBZ)", flush=True)
         print(f"PRODUCTS opening maps: {', '.join(opening['maps']) or 'none'}", flush=True)
-    failed_views = [v["view"] for v in views if v.get("rc") not in (0, None)]
+    # A view the converter refused by name (its window cannot be drawn) does not fail a run whose other views were made:
+    # it is named in refused_views with the converter's reason, and the run ends 0. With nothing else drawn it fails.
+    preserved_maps = sum((v.get("counts") or {}).get("preserved", 0) for v in views)
+    refused_views = [{"view": v["view"], "window": v.get("window"), "reason": v.get("refusal")}
+                     for v in views if v.get("rc") == VIEW_REFUSED_RC]
+    if refused_views and not rendered + preserved_maps:
+        refused_views = []
+    failed_views = [v["view"] for v in views if v.get("rc") not in (0, None)
+                    and not (v.get("rc") == VIEW_REFUSED_RC and refused_views)]
     from .wave_products import render as render_waves
     # Wave frames live in the forecast directory (<forecast>/waves/native). A products run
     # given only --history files has no forecast directory and so no wave frames.
     wave_products = None if forecast_dir is None else render_waves(forecast_dir, mesh, out_case,
         domain="mesh" if limited_area else "global",
         bounds=None if limited_area else (-180,180,-89.5,89.5))
+    from .coupled_ocean_products import render as render_ocean
+    # A coupled run's ocean state files live in <forecast>/coupled-ocean; an uncoupled run has none and draws nothing.
+    ocean_products = None if forecast_dir is None or limited_area else render_ocean(forecast_dir, out_case)
+    if ocean_products is not None:
+        print(f"PRODUCTS coupled ocean maps={len(ocean_products['maps'])} "
+              f"products={','.join(ocean_products['products'])}", flush=True)
     manifest = {
         "schema": MANIFEST_SCHEMA,
         "generated_utc": _dt.datetime.now(_dt.timezone.utc).isoformat(),
@@ -2291,17 +3215,26 @@ def run_products(args) -> int:
         "remap": args.remap,
         "view_jobs": jobs,
         "frame_jobs": frame_jobs,
+        "renderer_jobs": renderer_jobs,
         "views": views,
+        "tropical_cyclones": cyclones,
         "points": points_record,
         "chemistry_products": list(chemistry_products),
         "severe_option_products": list(option_products),
         "wave_products": wave_products,
+        **({"coupled_ocean_products": ocean_products} if ocean_products is not None else {}),
         "windows_not_requested": windows_not_requested,
         "maps_rendered": rendered,
         "first_maps": opening or None,
         "live_frames": ({"receipt": live["receipt"], "drawn_live": sorted(live_names),
                          "drawn_here": [p.name for p in redraw]} if live is not None else None),
         "failed_views": failed_views,
+        "refused_views": refused_views,
+        "views_not_drawn": views_not_drawn,
+        "budget_refused": budget_refused,
+        "budget_deferred": budget_deferred,
+        "budget_plan": plan_words,
+        "store": store_summary,
         "elapsed_seconds": round(time.monotonic() - started, 3),
     }
     index = write_index(out_case, case, start, opening or None)
@@ -2315,12 +3248,43 @@ def run_products(args) -> int:
     if index is not None:
         print(f"PRODUCTS index {index}", flush=True)
     soundings = len((points_record or {}).get("placed") or [])
+    # The store's state is on the last line too. THE BREAKAGE THIS PREVENTS (store-is-the-record proof, 24 Nov 2026):
+    # a run whose store stopped at F000 ended its log "failed_views=none", so nothing said the record was short.
+    if store_summary.get("skipped"):
+        store_state = "off"
+    elif store_summary.get("refusal"):
+        store_state = "NOT-KEPT"
+    elif store_summary.get("refused"):
+        store_state = f"INCOMPLETE({store_summary['refused']}-view-hours-not-kept)"
+    else:
+        store_state = "kept"
     print(f"PRODUCTS done maps={rendered} point_pictures={soundings} "
-          f"failed_views={','.join(failed_views) or 'none'} manifest={path}", flush=True)
+          f"failed_views={','.join(failed_views) or 'none'} store={store_state} manifest={path}", flush=True)
+    for refused in refused_views:
+        # One line a view, the converter's own reason on it: the run ends 0 with the views it could draw.
+        print(f"PRODUCTS refused view={refused['view']}: {refused['reason']}", flush=True)
+    for refused in budget_refused:
+        # One line a step the host budget did not run, with its measured need and the host's figures.
+        print(f"PRODUCTS budget refused view={refused['view']} part={refused['part']}: {refused['reason']}", flush=True)
+    for deferred in budget_deferred:
+        print(f"PRODUCTS budget deferred view={deferred['view']} part={deferred['part']} "
+              f"frames={','.join(deferred['frames'])}: {deferred['reason']}", flush=True)
+    if store_summary.get("refusal"):
+        print(f"PRODUCTS store NOT KEPT: {store_summary['refusal']}", flush=True)
+    if store_summary.get("root"):
+        print(f"PRODUCTS store {store_summary['root']}: hours {store_summary.get('hours')}, "
+              f"{(store_summary.get('bytes') or 0) / 1e6:.0f} MB, {store_summary.get('refused', 0)} view-hours "
+              f"not kept", flush=True)
+    for v in views:
+        if v.get("soundings_missing"):
+            print(f"PRODUCTS view={v['view']} {v['soundings_missing']}", flush=True)
     if failed_views or (points_record is not None and points_record.get("rc")):
         return 1
+    if store_summary.get("refusal") or store_summary.get("refused"):
+        return 1
     preserved = sum((v.get("counts") or {}).get("preserved", 0) for v in views)
-    return 0 if rendered + preserved + soundings > 0 else 1
+    # A live draw whose views were deferred to the products pass (budget_deferred) has not failed: the pass draws them.
+    return 0 if rendered + preserved + soundings > 0 or (live_draw and budget_deferred) else 1
 
 
 def add_products_arguments(parser) -> None:
@@ -2368,12 +3332,16 @@ def add_products_arguments(parser) -> None:
                         help="source credit printed on each map (1-160 printable ASCII "
                              "characters), e.g. which ensemble member it came from; default: "
                              "WOOF-HEX-A and the version, where the renderer supports it")
+    render_door.add_wind_arrow_arguments(parser)
     add_view_label_argument(parser)
     parser.add_argument("--global-size", default="1800x1000")
     parser.add_argument("--regional-size", default="1400x1000")
     parser.add_argument("--jobs", type=int, default=3, metavar="N",
                         help="views drawn side by side (default 3; each is its own "
-                             "converter and renderer pass over the frames)")
+                             "converter and renderer pass over the frames). Their renderer "
+                             "passes run side by side only where the host's available memory "
+                             "carries them (12 GB each at the least); otherwise one at a time "
+                             "while the conversions stay side by side")
     parser.add_argument("--frame-jobs", default="auto", metavar="N|auto",
                         help="frames each view converts and imports at a time. auto "
                              "(default): from the host's available memory and cores "
@@ -2394,6 +3362,14 @@ def add_products_arguments(parser) -> None:
                              "this pass draws missing maps and the points (the doors pass it)")
     parser.add_argument("--scratch", default=None, metavar="DIR")
     parser.add_argument("--keep-scratch", action="store_true")
+    parser.add_argument("--no-store", action="store_true",
+                        help="do not keep the run's store (<case>/store: every hour on every view of the mesh, with "
+                             "the 'globe' keep profile's planes, which `woof hex redraw` draws the globe's layers, "
+                             "the soundings and every offered map from after the raw files are gone); kept by default")
+    parser.add_argument("--store-record-all", dest="record_all", action="store_true",
+                        help="the store this stage starts keeps every plane the importer can make (the 'all' keep "
+                             "profile, as woof hex store --record-all); default: the 'globe' profile. Neither "
+                             "imports the ECAPE family")
     parser.add_argument("--keep-frame-cache", action="store_true",
                         help="leave this run's converted frames for a later pass to reuse (the live draws pass it; "
                              "the full pass reuses them and removes them)")
@@ -2401,6 +3377,8 @@ def add_products_arguments(parser) -> None:
     parser.add_argument("--convert-exe", default=None, metavar="FILE")
     parser.add_argument("--renderer-exe", default=None, metavar="FILE")
     parser.add_argument("--points-exe", default=None, metavar="FILE")
+    from .ensemble_products import add_ensemble_arguments
+    add_ensemble_arguments(parser)
 
 
 def add_products_parser(commands) -> None:

@@ -42,10 +42,17 @@ def test_the_scoped_readings_are_outside_the_cross_platform_ceiling():
         id(r) for r in kfr.KERNEL_LOCAL_FRAME_RECORDINGS}
     assert dict(pf.KERNEL_MAX_LOCAL_SIZE_BYTES) == kfr.frame_ceiling()
     # each scoped module is a module the ceiling prices, and the reading is
-    # wider than the ceiling (or it would not need scoping)
+    # wider than the ceiling (or it would not need scoping).  The exceptions
+    # are readings a cross-platform recording has since caught up with: the
+    # sm_89 production-image rows (upstream 1.2.0) read cam3_emissivity at the
+    # same 19,648 B as this sm_86 row, and upstream 1.2.10 reads snow_papers
+    # at the same 1,984 B.
     assert set(scoped) <= set(pf.KERNEL_MAX_LOCAL_SIZE_BYTES)
-    assert all(frame > pf.KERNEL_MAX_LOCAL_SIZE_BYTES[module]
+    assert all(frame >= pf.KERNEL_MAX_LOCAL_SIZE_BYTES[module]
                for module, frame in scoped.items())
+    assert {module for module, frame in scoped.items()
+            if frame == pf.KERNEL_MAX_LOCAL_SIZE_BYTES[module]
+            } == {"cam3_emissivity", "snow_papers"}
 
 
 @pytest.mark.parametrize("profile", [
@@ -74,9 +81,11 @@ def test_sm_86_prices_its_own_readings():
         replace(A6000, compile_platform=("86", "12.9.86"))) == priced
     # the readings the driver gate measured are no longer under-priced here
     assert pf.under_priced_kernel_frames(scoped, profile=A6000) == {}
+    # (the two caught-up readings equal the ceiling, so they are priced on
+    # every platform and under-priced on none)
     assert set(pf.under_priced_kernel_frames(
         scoped, profile=replace(A6000, compile_platform=("120", "13.4.92")))
-        ) == set(scoped)
+        ) == set(scoped) - {"cam3_emissivity", "snow_papers"}
 
 
 def test_admission_moves_only_on_sm_86():

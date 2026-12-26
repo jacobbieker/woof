@@ -104,6 +104,9 @@ pub struct TerrainSupplement {
 const BINDING_OPTIONAL_KEYS: [&str; 1] = ["companion"];
 /// `mapped_composition._COMPANION_KEYS`.
 const COMPANION_KEYS: [&str; 2] = ["fields", "vertical_extension"];
+/// `mapped_composition._COMPANION_OPTIONAL_KEYS`: the columns a companion
+/// lends whole on the composed ladder.
+const COMPANION_ALLOWED_KEYS: [&str; 3] = ["fields", "lent_columns", "vertical_extension"];
 /// `mapped_composition._COMPANION_VERTICAL_EXTENSIONS`.
 pub const COMPANION_VERTICAL_EXTENSIONS: [&str; 1] = ["above_primary_top"];
 /// `mapped_composition._COMPANION_VERTICAL_KINDS`.
@@ -116,6 +119,9 @@ const COMPANION_VERTICAL_KINDS: [&str; 1] = ["pressure"];
 pub struct Companion {
     pub vertical_extension: String,
     pub fields: Vec<String>,
+    /// Fields the primary does not publish at all, lent whole by the
+    /// companion at every level of the composed column (its condensate).
+    pub lent_columns: Vec<String>,
 }
 
 /// One `composition.field_sources[name]` binding.
@@ -141,6 +147,7 @@ impl Binding {
         let mut names = self.fields.clone();
         if let Some(companion) = &self.companion {
             names.extend(companion.fields.iter().cloned());
+            names.extend(companion.lent_columns.iter().cloned());
         }
         names
     }
@@ -527,7 +534,13 @@ fn validate_field_sources(
                     python_repr(name)
                 )));
             }
-            if !declared_bound.contains(name) && !vertical_merge.as_ref().is_some_and(|merge| merge.fields.contains_key(name)) {
+            // A field the primary marks `optional` may have a lender too:
+            // the primary's own record is used wherever its files carry one
+            // (`yield_to_primary`), so it still has one provider per start.
+            if !declared_bound.contains(name)
+                && !vertical_merge.as_ref().is_some_and(|merge| merge.fields.contains_key(name))
+                && !mapping.field(name)?.optional()?
+            {
                 return Err(mapping_invalid(format!(
                     "field {} has two providers: the primary mapping and \
                      contributing source binding {}",
@@ -587,7 +600,7 @@ fn validate_companion(
     label: &str,
     time_alignment: &str,
 ) -> Result<Companion> {
-    object(value, &format!("{label}.companion"), &COMPANION_KEYS, &COMPANION_KEYS)?;
+    object(value, &format!("{label}.companion"), &COMPANION_ALLOWED_KEYS, &COMPANION_KEYS)?;
     let extension = value
         .get("vertical_extension")
         .and_then(Node::as_str)
@@ -656,9 +669,36 @@ fn validate_companion(
             python_list_repr(&short)
         )));
     }
+    let lent_columns: Vec<String> = match value.get("lent_columns") {
+        None => Vec::new(),
+        Some(node) if node.is_array() && !node.items().is_empty() => node
+            .items()
+            .iter()
+            .map(|item| string(Some(item), &format!("{label}.companion.lent_columns[]")).map(str::to_owned))
+            .collect::<Result<Vec<String>>>()?,
+        Some(_) => {
+            return Err(mapping_invalid(format!(
+                "{label}.companion.lent_columns must be a non-empty list when declared"
+            )))
+        }
+    };
+    if lent_columns.iter().collect::<BTreeSet<&String>>().len() != lent_columns.len() {
+        return Err(mapping_invalid(format!("{label}.companion.lent_columns repeats a field")));
+    }
+    for name in &lent_columns {
+        if mapping.field(name).is_ok() {
+            return Err(mapping_invalid(format!(
+                "{label}.companion lends {} whole, but the primary mapping \
+                 declares it; a lent column is a field the primary does not \
+                 publish at any level",
+                python_repr(name)
+            )));
+        }
+    }
     Ok(Companion {
         vertical_extension: extension.to_owned(),
         fields: names,
+        lent_columns,
     })
 }
 
@@ -934,16 +974,26 @@ fn complete_donor_fields(mapping: &Mapping, mut collection: crate::assemble::Dec
                          names: &[String]) -> Result<crate::assemble::DecodedCollection> {
     use crate::derive::{CanonicalField, evaluate_derivation};
     use rayon::prelude::*;
-    let keys: Vec<_> = collection.source_cycles.keys().cloned().collect();
-    let values: Vec<Result<Vec<crate::assemble::DirectValue>>> = crate::threads::install(|| keys.par_iter().map(|key| {
+    // Each valid time's decoded values are MOVED into its completion, not
+    // copied: a companion holds the whole CONUS grid of every level it
+    // carries, and the copy cost seconds of every REFS member valid time.
+    let mut by_key: BTreeMap<crate::assemble::TimeKey, Vec<crate::assemble::DirectValue>> =
+        collection.source_cycles.keys().map(|key| (key.clone(), Vec::new())).collect();
+    for ((time, member, _name), value) in std::mem::take(&mut collection.direct) {
+        if let Some(group) = by_key.get_mut(&(time, member)) {
+            group.push(value);
+        }
+    }
+    let groups: Vec<(crate::assemble::TimeKey, Vec<crate::assemble::DirectValue>)> = by_key.into_iter().collect();
+    let values: Vec<Result<Vec<crate::assemble::DirectValue>>> = crate::threads::install(|| groups.into_par_iter().map(|(key, group)| {
+        let key = &key;
         let mut available: BTreeMap<String, CanonicalField> = BTreeMap::new();
-        for ((time, member, name), value) in &collection.direct {
-            if *time != key.0 || *member != key.1 { continue; }
-            let spec = mapping.field(name)?;
-            available.insert(name.clone(), CanonicalField {
-                name: name.clone(), units: spec.units_target()?.into(), axes: value.axes.clone(),
-                location: spec.location()?.into(), staggering: spec.staggering().into(), values: value.values.clone(),
-                missing_count: value.missing_count, source_references: value.references.clone() });
+        for value in group {
+            let spec = mapping.field(&value.name)?;
+            available.insert(value.name.clone(), CanonicalField {
+                name: value.name, units: spec.units_target()?.into(), axes: value.axes,
+                location: spec.location()?.into(), staggering: spec.staggering().into(), values: value.values,
+                missing_count: value.missing_count, source_references: value.references });
         }
         let mut pending: BTreeSet<_> = mapping.fields()?.into_iter()
             .filter(|field| field.derivation().is_some() && !available.contains_key(&field.name))
@@ -1011,7 +1061,8 @@ pub fn union_mapping(
             .get("fields")
             .filter(|node| node.is_object())
             .ok_or_else(|| mapping_invalid("contributing mapping.fields must be an object"))?;
-        for name in &binding.fields {
+        let lent: &[String] = binding.companion.as_ref().map_or(&[], |companion| companion.lent_columns.as_slice());
+        for name in binding.fields.iter().chain(lent.iter()) {
             let spec = donor_fields.get(name).ok_or_else(|| {
                 mapping_invalid(format!(
                     "contributing source binding {} borrows {} but the \
@@ -1104,6 +1155,36 @@ pub fn unpublished_record(
     }))
 }
 
+/// The bindings without the optional fields the primary published itself,
+/// and per binding the names it kept.  Twin of
+/// `mapped_composition._yield_to_primary`: ECMWF open data publishes snow
+/// water from 2025-11-20 12Z only, and one table has to start older cycles
+/// from a lender and newer ones from the source itself.
+pub fn yield_to_primary(
+    mapping: &Mapping,
+    bindings: &[Binding],
+    decoded: &BTreeSet<String>,
+) -> Result<(Vec<Binding>, BTreeMap<String, Vec<String>>)> {
+    let mut left = Vec::with_capacity(bindings.len());
+    let mut kept = BTreeMap::new();
+    for binding in bindings {
+        let mut own: Vec<String> = Vec::new();
+        for name in &binding.fields {
+            if decoded.contains(name) && mapping.field(name)?.optional()? {
+                own.push(name.clone());
+            }
+        }
+        let mut binding = binding.clone();
+        if !own.is_empty() {
+            own.sort();
+            binding.fields.retain(|name| !own.contains(name));
+            kept.insert(binding.name.clone(), own);
+        }
+        left.push(binding);
+    }
+    Ok((left, kept))
+}
+
 /// `mapping` without the named fields, in `fields` and in
 /// `target.required_fields`: an unpublished binding's fields are not on
 /// the composed frame, so the frame does not require them.
@@ -1156,6 +1237,12 @@ pub fn bind_manifest_member(
         .values()
         .map(|value| value.member.clone())
         .collect();
+    // Records that already encode exactly the declared member confirm it:
+    // nothing is overwritten (an RRFS ensemble member's GRIB, sealed with
+    // its own member through `--member-identity`, 2026-12-07).
+    if encoded == BTreeSet::from([Some(member.to_owned())]) {
+        return Ok(collection);
+    }
     if encoded != BTreeSet::from([None]) {
         let mut names: Vec<String> = encoded.into_iter().flatten().collect();
         names.sort();
@@ -1411,7 +1498,9 @@ pub fn run_compose(invocation: &Invocation, progress: &mut dyn FnMut(Value)) -> 
     // as `decode_composed_source` judges it against the composed decode.
     let mut composed_ladder: Vec<f64> = stream.vertical_values().to_vec();
     let mut extension_bytes: u64 = 0;
-    for binding in &composition.bindings {
+    let (bindings, primary_published) =
+        yield_to_primary(&mapping, &composition.bindings, stream.direct_names())?;
+    for binding in &bindings {
         let donor_path = &contributing[&binding.mapping_role];
         let donor = Mapping::load(donor_path)?;
         if donor.sha256 != binding.mapping_sha256 {
@@ -1470,6 +1559,36 @@ pub fn run_compose(invocation: &Invocation, progress: &mut dyn FnMut(Value)) -> 
             }
         }
         let donor_files = &supplements[&binding.data_role];
+        let own = primary_published.get(&binding.name);
+        if own.is_some() && binding.fields.is_empty() && binding.companion.is_none() {
+            let provenance_path = &provenance[&binding.provenance_role];
+            contributing_records.push(json!({
+                "binding": binding.name,
+                "source_id": binding.source_id,
+                "mapping": {"path": donor_path, "sha256": donor.sha256},
+                "data": donor_files
+                    .iter()
+                    .map(|path| json!({"path": path, "sha256": digests[path]}))
+                    .collect::<Vec<Value>>(),
+                "provenance": {
+                    "path": provenance_path,
+                    "sha256": provenance_digests[provenance_path],
+                },
+                "fields": [],
+                "primary_published": own,
+                "alignment": {
+                    "status": "PRIMARY_PUBLISHES",
+                    "reason": "the primary's own files carry every field this binding lends",
+                },
+            }));
+            donors.insert(binding.name.clone(), donor);
+            progress(json!({
+                "event": "composed_binding",
+                "binding": binding.name,
+                "fields": 0,
+            }));
+            continue;
+        }
         let mut decode_fields = binding.donor_fields();
         if (binding.grid_alignment == crate::regrid::ALIGNMENT
             || binding.grid_alignment == crate::regrid::EXACT_OR_REGRID)
@@ -1518,6 +1637,21 @@ pub fn run_compose(invocation: &Invocation, progress: &mut dyn FnMut(Value)) -> 
             }
         };
         let mut donor_collection = complete_donor_fields(&donor_partition, donor_collection, &decode_fields)?;
+        if binding.companion.is_some() {
+            // A companion donor is decoded whole for every listed time and held
+            // through the compose; it is priced as its own component, by the
+            // same rule as a per-time decode (2 x decoded + 3 x largest input
+            // object).  Held bytes alone priced 9.68 GB where one lead peaked
+            // at 11.04 GB (RRFS member m001 with its companion, 2026-12-07).
+            let held = donor_collection.direct.values()
+                .map(|value| (value.values.len() as u64).saturating_mul(8))
+                .fold(0u64, u64::saturating_add);
+            let object = donor_files.iter()
+                .map(|path| std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0))
+                .max().unwrap_or(0);
+            crate::threads::report_resident_component(
+                "mapped_compose_companion_donor", held.saturating_mul(2).saturating_add(object.saturating_mul(3)));
+        }
         crate::join::register_projected_subset(&mapping, &donor, &mut donor_collection)?;
         // Under EXACT_OR_REGRID the donor is regridded only when it does
         // not publish every primary point; on a shared lattice the borrow
@@ -1544,7 +1678,14 @@ pub fn run_compose(invocation: &Invocation, progress: &mut dyn FnMut(Value)) -> 
             progress(json!({"event": "horizontal_regrid", "binding": binding.name, "regrid": receipt}));
             (donor, Some(receipt))
         } else { (donor_collection, None) };
-        donor_collection.direct.retain(|(_, _, name), _| binding.fields.contains(name));
+        // Keep what the binding borrows: its own fields and, for a companion,
+        // the levels it stacks above the primary's top.  Keeping only
+        // `binding.fields` dropped a companion's air temperature, winds,
+        // height and humidity, so every rrfs-ens preparation was refused at
+        // the join ("decoded fields [...surface...] instead of the bound
+        // [...]") from 2.9.10 to 3.0.4 (3.0.5 front-door run).
+        let kept_names = binding.donor_fields();
+        donor_collection.direct.retain(|(_, _, name), _| kept_names.contains(name));
         let (plan, mut receipt) = crate::join::plan_bound_fields(
             &crate::join::PrimaryHeader {
                 latitude: stream.latitude(),
@@ -1569,6 +1710,9 @@ pub fn run_compose(invocation: &Invocation, progress: &mut dyn FnMut(Value)) -> 
         extension_bytes = extension_bytes.saturating_add(plan.extension_bytes());
         borrowed.push((plan, donor_collection));
         composed_names.extend(binding.fields.iter().cloned());
+        if let Some(companion) = &binding.companion {
+            composed_names.extend(companion.lent_columns.iter().cloned());
+        }
         let provenance_path = &provenance[&binding.provenance_role];
         let mut fields = binding.fields.clone();
         fields.sort();
@@ -1587,6 +1731,9 @@ pub fn run_compose(invocation: &Invocation, progress: &mut dyn FnMut(Value)) -> 
             "fields": fields,
             "alignment": receipt,
         }));
+        if let Some(own) = own {
+            contributing_records.last_mut().expect("just pushed")["primary_published"] = json!(own);
+        }
         if binding.fields.iter().any(|name| name == EXTERNAL_FIELD) {
             terrain_binding_receipt = Some(
                 contributing_records
@@ -1621,7 +1768,7 @@ pub fn run_compose(invocation: &Invocation, progress: &mut dyn FnMut(Value)) -> 
         series.source_cycles = stamped;
     }
 
-    let union = union_mapping(&mapping, &donors, &composition.bindings)?;
+    let union = union_mapping(&mapping, &donors, &bindings)?;
     let union = if unpublished.is_empty() {
         union
     } else {
@@ -1923,6 +2070,82 @@ mod tests {
     }
 
     #[test]
+    fn a_donor_completion_moves_each_decoded_array_and_keeps_its_values() {
+        // Breakage it prevents: the completion copied every decoded donor
+        // array, so a REFS member composed with its companion's condensate
+        // copied the companion's whole 3 km CONUS grid at every level (seven
+        // gigabytes) on each valid time before keeping a few levels of it.
+        let mapping = Mapping::load(&write("mv1.json", &companion_mapping("pressure", ""))).unwrap();
+        let time = chrono::NaiveDate::from_ymd_opt(2026, 12, 17).unwrap().and_hms_opt(18, 0, 0).unwrap();
+        let values = ndarray::ArrayD::from_shape_vec(
+            ndarray::IxDyn(&[2, 3, 4]), (0..24).map(|v| f64::from(v) * 0.25 + 200.0).collect()).unwrap();
+        let expected = values.clone();
+        let pointer = values.as_ptr();
+        let mut collection = crate::assemble::DecodedCollection {
+            latitude: vec![30.0, 31.0, 32.0],
+            longitude: vec![-80.0, -79.0, -78.0, -77.0],
+            vertical_values: vec![50000.0, 85000.0],
+            direct: BTreeMap::new(),
+            source_cycles: BTreeMap::new(),
+            grid_fingerprint: String::new(),
+            hybrid_a: Vec::new(),
+            hybrid_b: Vec::new(),
+            original_pressure_hpa: None,
+        };
+        collection.source_cycles.insert((time, None), time);
+        collection.direct.insert((time, None, "air_temperature".to_owned()), crate::assemble::DirectValue {
+            name: "air_temperature".to_owned(),
+            valid_time: time,
+            member: None,
+            source_cycle: time,
+            axes: vec!["vertical".to_owned(), "y".to_owned(), "x".to_owned()],
+            values,
+            missing_count: 0,
+            references: vec!["companion.grib2:3".to_owned()],
+        });
+        let completed = complete_donor_fields(&mapping, collection, &["air_temperature".to_owned()]).unwrap();
+        let value = &completed.direct[&(time, None, "air_temperature".to_owned())];
+        assert_eq!(value.values, expected);
+        assert_eq!(value.references, vec!["companion.grib2:3".to_owned()]);
+        assert_eq!(value.values.as_ptr(), pointer, "the completion copied the decoded array");
+    }
+
+    #[test]
+    fn a_lender_gives_only_the_optional_fields_the_primary_has_no_record_of() {
+        // Breakage it prevents: ECMWF open data publishes snow water from
+        // 2025-11-20 12Z only.  Without a lender an older cycle starts on
+        // bare ground; with one that always wins, a newer cycle loses the
+        // snow its own forecast carries.
+        let snow = |optional: &str| format!(
+            r#", "snow_water_equivalent": {{"selectors": [{{"parameter": "SWE"}}]{optional},
+                "source_axes": ["y", "x"], "target_axes": ["y", "x"],
+                "location": "surface", "units": {{"target": "kg m-2"}},
+                "missing": {{"kind": "reject"}}}}"#
+        );
+        let sources = companion_sources("valid_time_exact", r#""air_temperature""#)
+            .replace(r#"["land_fraction"]"#, r#"["land_fraction", "snow_water_equivalent"]"#);
+        let path = write("co1.json", &composition_document(TERRAIN_SUPPLEMENT, &sources));
+        let mapping = Mapping::load(&write(
+            "mo1.json", &companion_mapping("pressure", &snow(r#", "optional": true"#)))).unwrap();
+        let bindings = Composition::load(&path, &mapping).unwrap().bindings;
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<BTreeSet<String>>();
+
+        let (left, kept) = yield_to_primary(&mapping, &bindings, &names(&["air_temperature"])).unwrap();
+        assert_eq!(left[0].fields, vec!["land_fraction".to_owned(), "snow_water_equivalent".to_owned()]);
+        assert!(kept.is_empty());
+
+        let decoded = names(&["air_temperature", "snow_water_equivalent"]);
+        let (left, kept) = yield_to_primary(&mapping, &bindings, &decoded).unwrap();
+        assert_eq!(left[0].fields, vec!["land_fraction".to_owned()]);
+        assert_eq!(kept["companion"], vec!["snow_water_equivalent".to_owned()]);
+
+        // A field that is not optional still has exactly one provider.
+        let strict = Mapping::load(&write("mo2.json", &companion_mapping("pressure", &snow("")))).unwrap();
+        let refusal = Composition::load(&path, &strict).unwrap_err();
+        assert!(refusal.message.contains("'snow_water_equivalent' has two providers"), "{refusal}");
+    }
+
+    #[test]
     fn a_declared_companion_parses_as_composition_rows() {
         let mapping = Mapping::load(&write("mc1.json", &companion_mapping("pressure", ""))).unwrap();
         let path = write(
@@ -1939,6 +2162,28 @@ mod tests {
         assert_eq!(
             binding.donor_fields(),
             vec!["land_fraction".to_owned(), "air_temperature".to_owned()]
+        );
+    }
+
+    #[test]
+    fn lent_columns_parse_and_a_lent_field_the_primary_declares_is_the_python_sentence() {
+        // Breakage: the Rust sentence carried two runs of 18 spaces where the
+        // literal wrapped, so it no longer matched mapped_composition's.
+        let mapping = Mapping::load(&write("ml1.json", &companion_mapping("pressure", ""))).unwrap();
+        let lends = |lent: &str| {
+            companion_sources("valid_time_exact", &format!(r#""air_temperature"], "lent_columns": [{lent}"#))
+        };
+        let path = write("cl1.json", &composition_document(TERRAIN_SUPPLEMENT, &lends(r#""cloud_water_mixing_ratio""#)));
+        let composition = Composition::load(&path, &mapping).unwrap();
+        let companion = composition.bindings[0].companion.as_ref().unwrap();
+        assert_eq!(companion.lent_columns, vec!["cloud_water_mixing_ratio".to_owned()]);
+        assert!(composition.bindings[0].donor_fields().contains(&"cloud_water_mixing_ratio".to_owned()));
+        let path = write("cl2.json", &composition_document(TERRAIN_SUPPLEMENT, &lends(r#""air_temperature""#)));
+        let refusal = Composition::load(&path, &mapping).unwrap_err();
+        assert_eq!(
+            refusal.message,
+            "composition.field_sources.companion.companion lends 'air_temperature' whole, but the primary \
+             mapping declares it; a lent column is a field the primary does not publish at any level"
         );
     }
 
@@ -2281,6 +2526,12 @@ mod tests {
             .direct
             .values()
             .all(|value| value.member.as_deref() == Some("072")));
+    }
+
+    #[test]
+    fn a_producer_declared_member_equal_to_the_binding_confirms_it() {
+        let bound = bind_manifest_member(member_collection(Some("072")), "072").unwrap();
+        assert!(bound.direct.values().all(|value| value.member.as_deref() == Some("072")));
     }
 
     #[test]

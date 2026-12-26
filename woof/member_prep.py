@@ -458,6 +458,16 @@ def _resolve_grammar(
     return load_member_grammar(path), identity
 
 
+def cycle_label(cycle: datetime) -> str:
+    """The prepared tree's cycle folder: ``20261105T00Z``, and ``20261105T0740Z`` for a minute cycle."""
+    return cycle.strftime("%Y%m%dT%H%MZ" if cycle.minute else "%Y%m%dT%HZ")
+
+
+def cycle_stamp(cycle: datetime) -> str:
+    """The receipt's cycle: ``2026-11-05T00:00:00Z``, with the minute when the cycle has one."""
+    return cycle.strftime("%Y-%m-%dT%H:%M:00Z")
+
+
 def prepare_member(
     *,
     grammar_id: str | None = None,
@@ -488,8 +498,7 @@ def prepare_member(
 
     inputs_root = Path(inputs_root)
     output_root = Path(output_root)
-    cycle_label = cycle.strftime("%Y%m%dT%H") + "Z"
-    member_dir = output_root / grammar.name / cycle_label / member.member_id
+    member_dir = output_root / grammar.name / cycle_label(cycle) / member.member_id
     if member_dir.exists():
         raise MemberIdentityRefusal(
             f"{member_dir} already exists; this preparer never overwrites "
@@ -566,7 +575,7 @@ def prepare_member(
                         member.verification.forecast_generating_process_id),
                 },
             },
-            "cycle": cycle.strftime("%Y-%m-%dT%H:00:00Z"),
+            "cycle": cycle_stamp(cycle),
             "layout": grammar.layout,
             "counting_rule": (
                 "the declared member set is the sizing authority; the "

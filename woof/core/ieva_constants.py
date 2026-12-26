@@ -10,7 +10,7 @@ launcher (:mod:`woof.core.ieva`) and the local-frame pricing
 from __future__ import annotations
 
 #: ``IEVA_KMAX`` tiers, ascending; the first is the source's ``#ifndef``.
-IEVA_LEVEL_TIERS = (65, 129, 257)
+IEVA_LEVEL_TIERS = (65, 129, 257, 513, 1025)
 
 
 def level_tier(nz: int) -> int:

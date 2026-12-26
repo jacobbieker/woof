@@ -24,6 +24,7 @@ import tomllib
 import uuid
 
 from woof.ingest import boundary_stream as stream
+from woof.proc_identity import signal_group
 
 PREFIX_SCHEMA = "gpuwm-forcing-continuation-v1"
 SOURCE_SCHEMA = "gpuwm-forcing-continuation-source-v1"
@@ -34,7 +35,7 @@ CONTINUATION_ENV = "WOOF_CONTINUATION_PREFIX"
 #: --restart`` binds it at its pinned head (stage_cli.resolve_bundle) and its
 #: continuation re-prepares an identical head.  Callers that store prefixes
 #: for a resume (the WOOF worker's checkpoint inputs) read this marker:
-#: before it (gpuwm <= 2.9.8, run_515470d250a1060a) a stored prefix could
+#: before it (gpuwm <= 2.9.8, the recorded run) a stored prefix could
 #: never be resumed, so they store sealed inputs only.
 PREFIX_BINDS_AT_HEAD = True
 PRODUCER_LOCK_ENV = "WOOF_CONTINUATION_PRODUCER_LOCK_FILE"
@@ -180,7 +181,7 @@ def seal_prefix(prepared_root, checkpoint_seconds, output_root, *, source=None,
     # prefix never holds; the continuation's seal writes a fresh header and
     # export, so its copy refused as "continuation changes an immutable
     # prefix file: wrf-native-input/manifest.json" (found 2026-10-26 on the
-    # run_515470d250a1060a resume repro).  The seal is the export's author.
+    # the recorded run resume repro).  The seal is the export's author.
     from woof.native_domain_artifacts import WRF_EXPORT_DIRNAME
     excluded = {stream.STREAM_DIRNAME, stream.SEALED_HIERARCHY_DIRNAME,
                 stream.proof_document_name(head), "public-wrapper-result.json",
@@ -553,14 +554,14 @@ def continue_prefix(prepared_root, producer_root, *, producer_argv=None,
         if process is not None and process.poll() is None:
             if os.name != "nt":
                 import signal
-                os.killpg(process.pid, signal.SIGTERM)
+                signal_group(process.pid, signal.SIGTERM)
             else:
                 process.terminate()
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 if os.name != "nt":
-                    os.killpg(process.pid, signal.SIGKILL)
+                    signal_group(process.pid, signal.SIGKILL)
                 else:
                     process.kill()
                 process.wait(timeout=10)

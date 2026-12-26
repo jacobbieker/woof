@@ -31,9 +31,11 @@ from woof.config import ConfigurationRefused, RunConfig, validate_run_config
 from woof.hex.errors import ConfigurationRefusal
 
 ROOT = Path(__file__).resolve().parents[1]
-MPAS_PORTS = ("mpas_ocean", "mpas_ice", "mpas_seaice")
+MPAS_PORTS = ("mpas_ocean", "mpas_ocean_e3sm", "mpas_ice", "mpas_seaice")
 #: woof_* keys in the MPAS ports that are not corrections themselves
-NOT_CORRECTIONS = {"woof_v842_corrections", qc.UMBRELLA}
+NOT_CORRECTIONS = {"woof_v842_corrections", qc.UMBRELLA,
+                   "woof_budget_capture",  # a capture dict (tend_tracer_v842.BUDGET_CAPTURE), no numerics
+                   "woof_ppr"}  # the remap add-on's package directory name, not a key
 
 
 # --- the ledger ---------------------------------------------------------
@@ -152,13 +154,14 @@ def test_the_hex_keys_are_door_flags():
 
 
 def test_the_docs_list_every_correction():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    # the fork's specifics (the umbrella's paragraphs) live in docs/public/FORK.md
+    readme = (ROOT / "docs" / "public" / "FORK.md").read_text(encoding="utf-8")
     config = (ROOT / "docs" / "public" / "CONFIGURATION.md").read_text(encoding="utf-8")
     start = readme.index("woof_quirk_corrections")
-    # the window spans the umbrella's paragraphs: 6000 characters, as the MPAS-Seaice list grows
-    umbrella_readme = readme[start:start + 6000]
+    # the window spans the umbrella's paragraphs: 6400 characters, as the MPAS-Seaice list grows
+    umbrella_readme = readme[start:start + 6400]
     start = config.index("`woof_quirk_corrections` (default")
-    umbrella_config = config[start:start + 6000]
+    umbrella_config = config[start:start + 6400]
     for c in qc.CORRECTIONS:
         name = "--undriven-species-boundary" if c.key == "undriven_species_boundary" else c.key
         for text in (umbrella_readme, umbrella_config):
@@ -187,6 +190,15 @@ _WRF_SCHEMES = {
     "diff_metrics_seam_slope": dict(diff_opt=2, km_opt=2),
     "mynn_sfclay_q2_land_cap": dict(bl_pbl_physics=5, sf_sfclay_physics=5),
     "pd_adv_west_courant": dict(moist_adv_opt=1, moist=True, specified=True),
+    "rhs_ph_specified_x_fourth": dict(h_sca_adv_order=5, specified=True),
+    "afwa_ptype_cloud_top_intent": dict(afwa_diag_opt=1, afwa_ptype_opt=1, moist=True, output_interval_s=600),
+    "rrtm_lw_cold_cloud_ice": dict(ra_lw_physics=1, ra_sw_physics=1, moist=True, mp_physics=3),
+    "diff_6th_rate_per_second": dict(diff_6th_opt=2),
+    "wdm7_rain_fall_conserves_water": dict(mp_physics=26, moist=True),
+    "nest_keeps_parent_ice": dict(mp_physics=1, moist=True, nested=True),
+    "bioemi_ket_added_once": dict(chem_sets="radm2", chem_conv_tr=0, bio_emiss_opt=1, bl_pbl_physics=1, sf_sfclay_physics=1),
+    "noahmp_dvic_defined_start": dict(sf_surface_physics=4, opt_run=8, opt_infdv=1, bl_pbl_physics=1, sf_sfclay_physics=1),
+    "noahmp_dvic_capacity_base_floor": dict(sf_surface_physics=4, opt_run=8, opt_infdv=1, bl_pbl_physics=1, sf_sfclay_physics=1),
     "eps_deng_w_factor": dict(nx=16, ny=16, shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
                               multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
 }

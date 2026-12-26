@@ -317,8 +317,48 @@ def version_distribution():
     return candidates[0] if candidates else None
 
 
+def _sibling_checkout_version(distribution, root=None) -> str | None:
+    """This tree's own declared release, when the only distribution on the
+    path is an editable install of ANOTHER woof checkout.
+
+    A worktree run beside the shared environment (PYTHONPATH=<worktree>) is
+    that case: the environment's editable install points at one checkout
+    and the code executing is a sibling (on pb, a worktree of the bare
+    clone beside an install of another clone).  The executing tree's
+    ``pyproject.toml`` is the truth about it; the number in the other
+    checkout's metadata is merely the release that checkout was installed
+    at, and reporting it made the version-identity gate call a perfectly
+    ordinary worktree ambiguous whenever the two had moved apart.  Only an
+    editable install of a tree that itself holds the woof package counts:
+    a wheel, or metadata of anything else, keeps the borrowed number, so
+    the gate still refuses a stranger's.
+    """
+
+    other = editable_source_root(distribution)
+    root = _resolved(_Path(__file__).parent.parent if root is None else root)
+    if other is None or root is None or other == root:
+        return None
+    if not (other / PACKAGE_INIT).is_file():
+        return None
+    try:
+        from woof.provenance import pyproject_version
+
+        return pyproject_version(root)[0]
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
 def _installed_version() -> str:
-    distribution = version_distribution()
+    candidates = candidate_distributions()
+    owner = owning_distribution(candidates=candidates)
+    distribution = owner if owner is not None else (
+        candidates[0] if candidates else None)
+    if distribution is not None and owner is None:
+        # Nothing provides this code and another checkout's install lent
+        # its metadata.  provenance still flags the number as borrowed.
+        sibling = _sibling_checkout_version(distribution)
+        if sibling:
+            return sibling
     if distribution is not None:
         try:
             found = distribution.version

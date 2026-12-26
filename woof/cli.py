@@ -95,6 +95,8 @@ def _check_geography(args) -> str | None:
     (2.9.2 box door test).  The one function go refuses by,
     :func:`woof.go_cli.geography_refusal`, answers here too, with the same
     ``woof fetch-geog --config`` remedy, so check and go cannot disagree.
+    Where go fetches what is missing itself, check says what and how large
+    and passes: it downloads nothing.
     A prepared bundle (``--prepared-root``) carries its statics and is not
     asked, as go does not ask it.
     """
@@ -107,10 +109,16 @@ def _check_geography(args) -> str | None:
     except Exception:
         return None  # check_main names a config it cannot read
     from woof.geog_assets import config_geog_root
-    from woof.go_cli import go_stages_lake_depth_refusal
+    from woof.go_cli import GoRefusal, geography_fetch_note, geography_to_fetch
 
     try:
-        return go_stages_lake_depth_refusal(config_geog_root(Path(args.config)), config=Path(args.config))
+        root = config_geog_root(Path(args.config))
+        datasets = geography_to_fetch(root, config=Path(args.config))
+        if datasets:
+            print("woof check: " + geography_fetch_note(root, datasets), file=sys.stderr)
+        return None
+    except GoRefusal as refused:
+        return str(refused)
     except FileNotFoundError:
         # The datasets a run reads come from its WPS namelist.  A
         # configuration that names a namelist (or forcing) not on disk has
@@ -148,8 +156,13 @@ def _check_met_em_main(args) -> int:
         return 2
     from woof.metem_door import resolve_metem_run
 
+    tiles = getattr(args, "tiles", None)
+    tiles_vram_gib = getattr(args, "tiles_vram_gib", None)
     try:
-        run = resolve_metem_run(args.met_em)
+        # --tiles prices the run `woof run --met-em DIR --tiles MODE`
+        # makes: the same [tiles] table, written by the same function.
+        run = (resolve_metem_run(args.met_em) if tiles is None and tiles_vram_gib is None
+               else resolve_metem_run(args.met_em, tiles=tiles, tiles_vram_gib=tiles_vram_gib))
     except (ValueError, OSError) as error:
         print(f"{door}: {error}", file=sys.stderr)
         return 2
@@ -166,6 +179,9 @@ def _check_met_em_main(args) -> int:
     print(f"{door}: static fields come from the met_em files, so WPS_GEOG is "
           f"not read; boundaries priced every {interval:g} s (namelist.input "
           "interval_seconds)", file=sys.stderr)
+    for nest in getattr(run, "delayed_nests", ()):
+        # The same sentence `woof run --met-em` prints at plan review.
+        print(f"{door}: {nest.sentence(run.experiment.start_time)}.", file=sys.stderr)
     args._geography_blocker = None
     with tempfile.TemporaryDirectory(prefix="gpuwm-check-metem-") as scratch:
         args.config = Path(scratch) / "met_em.toml"
@@ -188,6 +204,10 @@ def combined_check_main(args):
     args._geography_missing_only = False
     if getattr(args, "met_em", None) is not None:
         return _check_met_em_main(args)
+    if getattr(args, "tiles", None) is not None or getattr(args, "tiles_vram_gib", None) is not None:
+        print("woof check: --tiles prices `woof run --met-em DIR --tiles`; a CONFIG "
+              "is priced with its own [tiles] table", file=sys.stderr)
+        return 2
     if args.config is None:
         print('woof check: CONFIG or --met-em DIR is required for preflight; bare inventory uses woof check --json', file=sys.stderr)
         return 2
@@ -254,6 +274,8 @@ energy_register_cli = _lazy_register("woof.energy.cli")
 fetch_register_cli = _lazy_register("woof.fetch")
 fire_static_register_cli = _lazy_register("woof.static.sfire")
 fire_ideal_register_cli = _lazy_register("woof.fire_ideal")
+fire_whatif_register_cli = _lazy_register("woof.fire_whatif")
+les_batch_register_cli = _lazy_register("woof.ensemble.les_batch")
 ideal_plan_register_cli = _lazy_register("woof.ideal_plan")
 geog_register_cli = _lazy_register("woof.geog_assets")
 go_register_cli = _lazy_register("woof.go_cli")
@@ -267,6 +289,7 @@ ml_export_register_cli = _lazy_register("woof.ml_export")
 icechunk_export_register_cli = _lazy_register("woof.icechunk_export")
 scoreboard_register_cli = _lazy_register("woof.scoreboard")
 grib2_export_register_cli = _lazy_register("woof.grib2_export")
+awips_export_register_cli = _lazy_register("woof.awips_export")
 multi_run_register_cli = _lazy_register("woof.multi_run")
 obs_register_cli = _lazy_register("woof.obs.cli")
 render_register_cli = _lazy_register("woof.render")
@@ -288,6 +311,7 @@ warm_kernels_register_cli = _lazy_register("woof.warm_kernels")
 kernels_register_cli = _lazy_register("woof.kernel_warm_pack")
 spectral_register_cli = _lazy_register("woof.verify.spectral_cli")
 cells_register_cli = _lazy_register("woof.cells.cli")
+cell_growth_register_cli = _lazy_register("woof.verify.cell_growth_cli")
 windfarm_register_cli = _lazy_register("woof.windfarm.cli")
 
 #: Discovered verification cases: name -> case module exposing
@@ -317,16 +341,16 @@ _GATES = cases.GateMapping()
 #: story the product leads with, and every documented example was CONUS
 #: with a positive latitude, so the failure was invisible until someone
 #: pointed the wizard at Sydney.
-_COORDINATE_FLAGS = frozenset({"--point", "--area"})
+_COORDINATE_FLAGS = frozenset({"--point", "--area", "--strip-point"})
 
 
-def _looks_like_coordinates(value: str) -> bool:
+def _looks_like_coordinates(value: str, *, max_fields: int = 4) -> bool:
     """A leading-minus token that is entirely comma-separated numbers."""
 
     if not value.startswith("-"):
         return False
     fields = value.split(",")
-    if not 1 <= len(fields) <= 4:
+    if not 1 <= len(fields) <= max_fields:
         return False
     try:
         for field in fields:
@@ -350,7 +374,7 @@ def _join_negative_coordinates(argv: list[str]) -> list[str]:
         token = argv[index]
         following = argv[index + 1] if index + 1 < len(argv) else None
         if (token in _COORDINATE_FLAGS and following is not None
-                and _looks_like_coordinates(following)):
+                and _looks_like_coordinates(following, max_fields=5 if token == "--strip-point" else 4)):
             joined.append(f"{token}={following}")
             index += 2
             continue
@@ -441,7 +465,7 @@ _LONG_RUNNING_COMMANDS = frozenset({
     # The unbundled stages run for exactly as long as the welded ones
     # they were split out of: preprocessing is minutes of static build,
     # the forecast is the forecast.
-    "prep", "sim", "warm-kernels", "fire-ideal",
+    "prep", "sim", "warm-kernels", "fire-ideal", "fire-whatif",
     # `woof ensemble` is `go` by another name; argparse stores the name
     # the reader typed, so the alias needs its own row to get the notice.
     "ensemble",
@@ -497,6 +521,32 @@ def _layer(error: BaseException, args) -> str:
 
     return render(str(error), explain=explain_enabled(args),
                   command=f"woof {args.command}")
+
+
+def _carried_remedy(error: BaseException) -> str | None:
+    """The remedy line a preparation refusal carries, for the print boundary.
+
+    A :class:`~woof.ingest.source_coverage.PreparationRefusal` keeps its
+    remedy apart from its message, and the doors that run preparation in
+    process (``woof downscale``) reach this boundary with it.  Breakage it
+    prevents (gpuwm 3.0.6, 2026-11-29): a 333 m downscale whose SoilGrids
+    download failed printed the failure alone, so neither the terminal nor
+    the local page said what to do.  ``None`` for any other error, for a
+    message that already states a remedy, and for the class's generic
+    ``woof prep`` remedy, which names a door the reader did not run.
+    """
+
+    from woof.ingest.source_coverage import PreparationRefusal
+
+    if not isinstance(error, PreparationRefusal):
+        return None
+    remedy = getattr(error, "remedy", None)
+    if (not isinstance(remedy, str) or not remedy.strip()
+            or remedy == PreparationRefusal.remedy
+            or "remedy:" in str(error).lower()):
+        return None
+    remedy = remedy.strip()
+    return remedy if remedy.lower().startswith("remedy:") else "remedy: " + remedy
 
 
 def _run_description() -> str:
@@ -556,8 +606,14 @@ def _register_run_parser(sub):
                          description=_run_description())
     from woof.output_formats import add_arguments
     add_arguments(run)
+    from woof.cli_numbers import positive_float
+    run.add_argument("--card", help="target card for tiled execution, e.g. 16gb")
+    run.add_argument("--vram-gib", type=positive_float,
+                     help="card capacity in GiB for tiled execution")
     from woof.ocean.settings import add_arguments as add_wave_arguments
     add_wave_arguments(run)
+    from woof.parent_strip import add_strip_arguments
+    add_strip_arguments(run)
     run.add_argument("config", type=Path, metavar="CONFIG", nargs="?",
                      help=_CONFIG_HELP)
     run.add_argument("--wrfinput", type=Path, metavar="DIR",
@@ -582,7 +638,11 @@ def _register_run_parser(sub):
                           "`end`; each must be a restart_interval instant of the run. "
                           "Absent writes every scheduled checkpoint")
     run.add_argument("--products", dest="render_products", default=None,
-                     help="WRF inputs: comma-separated map products, or none")
+                     help="WRF inputs: comma-separated map products, or none; "
+                          "'experimental' (EXPERIMENTAL, opt-in, e.g. 'all,experimental') "
+                          "adds the new winter maps and the ensemble's winter types")
+    from woof.colour_scales import add_argument as add_scale_argument
+    add_scale_argument(run)
     from woof.verification_visuals import add_argument as add_verification_argument
     add_verification_argument(run)
     run.add_argument("--benchmark", action="store_true",
@@ -592,13 +652,22 @@ def _register_run_parser(sub):
                           "rsl.out reports, and the process total "
                           "(also OUTDIR/benchmark-timing.json)")
     run.add_argument("--met-em", type=Path, metavar="DIR",
-                     help="WPS metgrid directory with met_em.d0*.nc and producing namelist.input; native WOOF-ArWen initialization")
+                     help="WPS metgrid directory with met_em.d0*.nc and producing namelist.input; native WOOF-ArWen initialization. "
+                          "A nest may start later than d01 (its met_em at its own start): with fine_input_stream = 2 it is "
+                          "born from its parent's state then, its terrain and land state from that met_em")
     run.add_argument("--soil-source", type=Path, default=None, metavar="DIR",
                      help="WRF inputs: original met_em and Vtable directory for automatic soil-water recovery; defaults to the input directory")
     run.add_argument("--rrtmg-variant", choices=("rrtmg_legacy", "rte-rrtmgp"), default=None,
                      help="WRF inputs: preserve legacy RRTMG by default; choose rte-rrtmgp to change radiation")
     from woof.ingest.lake_state import add_lake_state_arguments
+    from woof.wrfinput_door import add_edge_advection_argument, add_edge_hold_argument
+    add_edge_hold_argument(run)
+    add_edge_advection_argument(run)
     add_lake_state_arguments(run, prefix="WRF and met_em inputs: ")
+    run.add_argument("--qv-relaxation-mass", choices=("standard", "step_start"),
+                     help="WRF inputs only. Experimental step_start relaxes vapor "
+                          "with step-start dry mass. A 209 km rain band persisted "
+                          "in a 3 km test. Default is standard.")
     run.add_argument("--thompson-version", choices=("wrf_461", "wrf_44"), default=None,
                      help="WRF inputs: override the classic Thompson generation selected from producer TITLE")
     run.add_argument("--urban-ucm-generation", choices=("wrf_471","wrf_480"), default=None)
@@ -610,6 +679,16 @@ def _register_run_parser(sub):
                      help="met_em: native, wrf-auto, or explicit:PATH eta grid")
     run.add_argument("--vertical-levels", type=int, default=None,
                      help="met_em: requested level count for the selected vertical grid")
+    run.add_argument("--tiles", choices=("on", "auto"), default=None,
+                     help="met_em: write [tiles] mode into the run's configuration, as "
+                          "woof downscale --tiles does: 'on' always streams each domain "
+                          "through host memory a tile at a time, 'auto' streams a domain "
+                          "only when tilestream.autoplan says the card cannot hold it. "
+                          "Absent: no [tiles] table (a CONFIG carries its own)")
+    run.add_argument("--tiles-vram-gib", type=float, default=None, metavar="GIB",
+                     help="met_em, with --tiles: the card memory the tile planner may use "
+                          "([tiles] vram_budget_bytes), for a card shared with other work; "
+                          "absent, all of its free memory")
     run.add_argument("--run-seconds", type=float, default=None,
                      help="shorten a --wrfinput or --met-em run inside its forcing coverage")
     run.add_argument("--outdir", type=Path, default=Path("out/run"),
@@ -622,8 +701,9 @@ def _register_run_parser(sub):
              "which prepares on the CPU when the card reads busy or cannot "
              "hold it); pin it so two runs you compare start from the same "
              "preparation. Nests prepare on the card either way")
-    from woof.da.analysis_door import add_analysis_arguments
+    from woof.da.analysis_door import add_analysis_arguments, add_snow_da_argument
     add_analysis_arguments(run)
+    add_snow_da_argument(run)
     run.add_argument("--restart", type=Path, default=None, metavar="RST",
                      help="resume from a gpuwmrst restart file written by "
                           "an earlier run of the SAME config (only the "
@@ -658,7 +738,8 @@ def apply_history_compression(args) -> None:
 
 
 def build_parser(*, render_only: bool = False, preset_only: bool = False,
-                 run_only: bool = False, go_only: bool = False, race_only: bool = False) -> argparse.ArgumentParser:
+                 run_only: bool = False, go_only: bool = False, race_only: bool = False,
+                 var_only: bool = False) -> argparse.ArgumentParser:
     """The whole woof command surface, assembled.
 
     Split out of :func:`main` so the parser can be inspected without
@@ -691,6 +772,9 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
         add_explain_flag(sub.choices["go"])
         from woof.earth2_licensing import add_licence_argument
         add_explain_flag(sub.choices["go"])
+        # The full parser's order (build_parser's end), so both write the same help.
+        from woof.core import arwen_plus
+        arwen_plus.add_argument(sub.choices["go"])
         add_licence_argument(sub.choices["go"])
         return parser
     if run_only:
@@ -699,6 +783,8 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
         _register_run_parser(sub)
         _lazy_register("woof.supervisor")(sub)
         add_explain_flag(sub.choices["run"])
+        from woof.core import arwen_plus
+        arwen_plus.add_argument(sub.choices["run"])
         return parser
     _lazy_register("woof.nwpsuite.cli")(sub)
     if preset_only:
@@ -708,6 +794,13 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
         _lazy_register("woof.model_presets")(sub)
         add_explain_flag(parser)
         add_explain_flag(sub.choices["preset"])
+        return parser
+    if var_only:
+        # `woof var` (every analysis of a cycle) needs its own parser, not the
+        # other doors' registration (the domain wizard's help alone walks every
+        # source's mapping: ~2 s of each analysis's start on pb).
+        _lazy_register("woof.var_cli")(sub)
+        add_explain_flag(sub.choices["var"])
         return parser
     if render_only:
         # A live frame needs this parser and the common dispatch checks, not
@@ -719,6 +812,7 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     _lazy_register("woof.hubwind")(sub)
     preflight_register_cli(sub)
     _lazy_register("woof.ensemble.family_products")(sub)
+    _lazy_register("woof.verify.ensemble.cli")(sub)
     ingest_register_cli(sub)
     # Combined check policy (T3 handoff): the cheap CPU input/static/table
     # preflight runs first; only a zero return advances to the memory
@@ -730,6 +824,8 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     _lazy_register("woof.static.buildings_domain")(sub)
     _lazy_register("woof.fire_ignition")(sub)
     fire_ideal_register_cli(sub)
+    fire_whatif_register_cli(sub)
+    les_batch_register_cli(sub)
     ideal_plan_register_cli(sub)
     cds_credentials_register_cli = _lazy_register("woof.cds_credentials")
     cds_credentials_register_cli(sub)
@@ -773,10 +869,13 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     # A run's history frames into Icechunk: the export `go` runs beside
     # a forecast, and the door that resumes or completes it.
     icechunk_export_register_cli(sub)
+    _lazy_register("woof.io.run_config")(sub)
     _lazy_register("woof.earth2_export")(sub)
     _lazy_register("woof.soundings")(sub)
     scoreboard_register_cli(sub)
     grib2_export_register_cli(sub)
+    # Experimental and opt-in: the same history as radar-display volumes.
+    awips_export_register_cli(sub)
     simulated_radar_register_cli(sub)
     verification_visuals_register_cli(sub)
     enprod_register_cli(sub)
@@ -831,6 +930,9 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     # release-facing pages carry capability statements, this one carries
     # seconds.
     speedrun_register_cli(sub)
+    # The published benchmark rows' statistics, read from a finished run's
+    # own files (docs/benchmarks.md); it runs nothing.
+    _lazy_register("woof.bench_report")(sub)
     adapt_register_cli(sub)
     # The MPAS mesh generator's front door.  `rw_mpas_mesh` reproduced the
     # published NCAR meshes to 1e-11 and had no command anyone could type,
@@ -839,6 +941,9 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     model_presets_register_cli = _lazy_register("woof.model_presets")
     model_presets_register_cli(sub)
     certify_register_cli(sub)
+    # Tangent-linear and adjoint checks (woof.ad); nothing of it loads unless
+    # this command runs.
+    _lazy_register("woof.ad.cli")(sub)
     spectral_op_register_cli(sub)
     multi_run_register_cli(sub)
     report_register_cli(sub)
@@ -870,6 +975,7 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     kernels_register_cli(sub)
     spectral_register_cli(sub)
     cells_register_cli(sub)
+    cell_growth_register_cli(sub)
     lst = sub.add_parser(
         "cases", help="list the discovered verification cases and the "
                       "entry points each one declares")
@@ -945,6 +1051,10 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     imp.add_argument("input", type=Path, metavar="INPUT", nargs="?",
                      help="WRF namelist.input (domains/physics/dynamics/"
                           "bdy_control)")
+    imp.add_argument("--domain-sound-steps", action="store_true",
+                     help="Experimental, off by default. Import fixed-step WRF "
+                          "time_step_sound per domain (tested with 4,6). "
+                          "Zero, missing and adaptive counts stay automatic.")
     imp.add_argument("--output", type=Path, default=None, metavar="PATH",
                      help="write experiment TOML (WPS + WRF) or JSON (global ideal) here "
                           "(omit to print the report only)")
@@ -996,6 +1106,15 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
                           "scheme generations it runs (the same as "
                           "--wrf-version with that release; omitted, the "
                           "newest)")
+    imp.add_argument("--tiles", choices=("on", "auto"), default=None,
+                     help="write a [tiles] table with this mode into the TOML, as "
+                          "woof run --met-em --tiles and woof downscale --tiles do: "
+                          "'on' always streams each domain through host memory a tile "
+                          "at a time, 'auto' streams a domain only when the card cannot "
+                          "hold it. Absent: no [tiles] table")
+    imp.add_argument("--tiles-vram-gib", type=float, default=None, metavar="GIB",
+                     help="with --tiles: the table's vram_budget_bytes, the card memory "
+                          "the tile planner may use")
     imp.add_argument("--urban-ucm-generation", choices=("wrf_471", "wrf_480"), default=None,
                      help="single-layer urban numerical generation; omitted imports retain wrf_471")
     imp.add_argument("--urban-treeoption", type=int, choices=(0,1), default=None)
@@ -1030,12 +1149,21 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     # parser (check, run, resume).
     for subcommand_parser in sub.choices.values():
         add_explain_flag(subcommand_parser)
+    from woof.core import arwen_plus
+    for name in arwen_plus.COMMANDS:
+        if name in sub.choices:
+            arwen_plus.add_argument(sub.choices[name])
     from woof.earth2_licensing import add_licence_argument
     for name in ("fetch", "prep", "domain", "go", "ensemble", "source-intermediate", "earth2", "earth2-diagnose",
                  "hf-fetch"):
         if name in sub.choices:
             add_licence_argument(sub.choices[name])
     return parser
+
+
+#: The commands that run a forecast, whose door checks the experimental switches
+#: (:func:`woof.core.regional_speed.door`).
+FORECAST_COMMANDS = frozenset(("go", "ensemble", "run", "sim", "resume", "branch"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1086,22 +1214,70 @@ def main(argv: list[str] | None = None) -> int:
     if removed is not None:
         print(removed, file=sys.stderr)
         return 2
+    from woof.core import arwen_plus
     from woof.verification_visuals import verification_scope
     # None: `woof run --no-verify-visuals` sets the variable for its routes
     # in _dispatch_argv; this gives it back when the call returns.
     with explain_scope(False), licence_scope(_values(tokens, "--accept-licence")), \
-            verification_scope(None):
-        return _dispatch_argv(tokens)
+            verification_scope(None), arwen_plus.environment_scope():
+        try:
+            return _dispatch_argv(tokens)
+        except Exception as error:
+            named = device_out_of_memory_message(error)
+            if named is None:
+                raise
+            print(named, file=sys.stderr)
+            return 2
+
+
+_OUT_OF_MEMORY_MARKERS = (
+    "out of memory", "cudaerrormemoryallocation", "cuda_error_out_of_memory",
+    "failed to allocate", "insufficient memory")
+
+
+def device_out_of_memory_message(error: BaseException) -> str | None:
+    """The named refusal for a device allocation failure, else ``None``.
+
+    A forecast that passed memory admission can still run out of device
+    memory later, when other processes sharing the card grow; that used to
+    leave a traceback (or a bare "forecast failed (exit 2)" in a chain).  The
+    error and its causes are searched for a MemoryError (CuPy's
+    OutOfMemoryError is one) or the CUDA/Metal allocation-failure words.
+    """
+
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        text = f"{type(current).__name__}: {current}".lower()
+        if isinstance(current, MemoryError) or any(
+                marker in text for marker in _OUT_OF_MEMORY_MARKERS):
+            detail = str(current).strip().splitlines()[0][:300] if str(current).strip() else type(current).__name__
+            return (
+                "woof: OUT_OF_MEMORY: the run ran out of memory (device, or host if the allocation was host-side) "
+                f"after admission passed ({detail}). Memory admission prices this "
+                "run and what the card had free at the start; other processes "
+                "sharing the card that grew afterwards took the headroom. "
+                "Next: free the card (nvidia-smi shows who holds it), run fewer "
+                "jobs per card, or use a smaller grid or [tiles] store = 'host'.")
+        current = current.__cause__ or current.__context__
+    return None
 
 
 def _dispatch_argv(argv: list[str] | None = None) -> int:
+    from woof.components import dispatch_component
+    handled = dispatch_component(_rewrite_version_alias(
+        list(sys.argv[1:] if argv is None else argv)))
+    if handled is not None:
+        return handled
+    # Every `woof` command is one of ArWen's own doors: the fast defaults apply in this process
+    # (woof.core.regional_speed.arwen_door_scope; a program importing the engine's physics directly
+    # keeps 3.0.12's arithmetic unless it asks).
+    from woof.core import regional_speed as _regional_speed
+    _regional_speed.arwen_door_scope()
     from woof.table_assets import MissingTableAssets, TableAssetError
     tokens = _rewrite_version_alias(
         list(sys.argv[1:] if argv is None else argv))
-    from woof.components import dispatch_component
-    handled = dispatch_component(tokens)
-    if handled is not None:
-        return handled
     if tokens[:1] in (["resume"], ["branch"]) and "--help" not in tokens and "-h" not in tokens:
         # A hex run's directory answers first (woof.hex.continuation): its checkpoints are
         # `woof hex forecast --restart-from` files, not the WRF path's gpuwmrst_*.npz.
@@ -1110,6 +1286,13 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
         if handled is not None:
             return handled
     native_go_invocation = None
+    if tokens[:1] == ["ensemble-products"] and any(
+            token == "--members" or token.startswith("--members=") for token in tokens[1:]):
+        # EXPERIMENTAL: the pooled collector over member pool folders (woof.ensemble.pool), asked for by
+        # --members.  Without it this is the ordinary `woof ensemble-products MANIFEST` door: taking every call
+        # here made that door ask for --members (test_gap5_ensemble_products_refuses_a_mismatched_renderer_pair).
+        from woof.ensemble.pool import main as pooled_products
+        return pooled_products(tokens[1:])
     if (len(tokens) > 1 and tokens[0] == "go"
             and Path(tokens[1]).is_dir()
             and (Path(tokens[1]) / "namelist.input").is_file()):
@@ -1172,7 +1355,9 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
               build_parser(go_only=True)
               if tokens and tokens[0] == "go" else
               build_parser(race_only=True)
-              if tokens and tokens[0] == "race" else build_parser())
+              if tokens and tokens[0] == "race" else
+              build_parser(var_only=True)
+              if tokens and tokens[0] == "var" else build_parser())
     if not tokens:
         parser.print_help()
         return 0
@@ -1199,6 +1384,9 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
         print("")
 
     args = parser.parse_args(_join_negative_coordinates(tokens))
+    if args.command == "var":
+        # the command line itself: on Metal `woof var --4dvar` reruns it in a host-backend child
+        args._argv = list(tokens)
     if (args.command in ("go", "ensemble") and getattr(args, "config", None) is not None
             and (Path(args.config) / "namelist.input").is_file()):
         from woof.go_wrfinput import supplied_options
@@ -1241,6 +1429,10 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
         if (args.render_products is not None and args.wrfinput is None
                 and args.met_em is None):
             parser.error("--products requires --wrfinput or --met-em: the CONFIG run route does not consume this plot selection and would ignore the request")
+        if args.edge_advect_minutes is not None and args.wrfinput is None:
+            parser.error("--edge-advect-minutes requires --wrfinput")
+        if args.edge_hold is not None and args.wrfinput is None:
+            parser.error("--edge-hold requires --wrfinput. Set lbc_hydrometeor_envelope_km in CONFIG.")
         if args.soil_source is not None and args.wrfinput is None:
             parser.error("--soil-source supplies original soil layers for --wrfinput DIR")
         if args.run_seconds is not None and args.config is not None:
@@ -1253,6 +1445,8 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
             # the lake analysis would still be requested.
             parser.error("--lake-state is for --wrfinput or --met-em; set lake_state_source "
                          "(and lake_state_path) in CONFIG")
+        if args.qv_relaxation_mass is not None and args.wrfinput is None:
+            parser.error("--qv-relaxation-mass requires --wrfinput. Set qv_relaxation_mass in CONFIG.")
         if args.thompson_version is not None and (args.config is not None or args.met_em is not None):
             parser.error("--thompson-version is for WRF folders; set thompson_version in CONFIG")
         if getattr(args, "checkpoint_at", None) is not None and args.wrfinput is None:
@@ -1275,6 +1469,12 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
             parser.error("--vertical-levels is for --met-em inputs")
         if args.vertical_grid is not None and args.met_em is None:
             parser.error("--vertical-grid is for --met-em inputs")
+        if getattr(args, "tiles_vram_gib", None) is not None and getattr(args, "tiles", None) is None:
+            parser.error("--tiles-vram-gib sizes the [tiles] table --tiles writes; give --tiles too")
+        if getattr(args, "tiles", None) is not None and args.met_em is None:
+            # CONFIG carries its own [tiles] table (docs/public/TILES.md),
+            # and the --wrfinput door does not write one.
+            parser.error("--tiles is for --met-em inputs; a CONFIG sets [tiles] in its own table")
         if args.wrfinput is None:
             # Breakage it prevents: the CONFIG and met_em routes have no
             # analysis hook, so the bundle would be read by nothing and an
@@ -1284,6 +1484,11 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
                 refuse_unrouted(args, "CONFIG" if args.config is not None else "--met-em")
             except AnalysisDoorRefusal as error:
                 parser.error(str(error))
+        if args.wrfinput is None and args.snow_da is not None:
+            # Breakage it prevents: only the --wrfinput door reads it; a preparation
+            # takes WOOF_SNOW_DA=oi.
+            parser.error("--snow-da acts on --wrfinput inputs; a preparation from CONFIG or "
+                         "--met-em reads WOOF_SNOW_DA=oi")
         if args.preprocess_backend is not None and args.config is None:
             parser.error("--preprocess-backend pins CONFIG's preparation; the "
                          "--wrfinput and --met-em routes do not read it, so it "
@@ -1335,7 +1540,26 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
 
         from woof.ensemble.calibration_admission import refuse_public_arguments
         refuse_public_arguments(args)
+        # Check before the banner so a broken installation gets one refusal,
+        # even on a machine without a GPU. Keep planning and repair available.
+        if (args.command in FORECAST_COMMANDS or args.command in (
+                "downscale", "prep", "ingest", "static", "run-plan")):
+            queries = ("dry_run", "readiness", "print_command")
+            if args.command == "run-plan":
+                queries += ("catalog", "sources", "physics_profiles", "probe", "resolve", "estimate")
+            if not any(getattr(args, key, False) for key in queries):
+                from woof.bridges import check_startup_bridges
+                check_startup_bridges()
         announce(f"woof {args.command}")
+        # The experimental switches, at the door of every command that runs a forecast and before
+        # anything is fetched, prepared or written: under strict numerics a switch that is on is
+        # refused in one sentence (it used to reach the forecast stage of `woof go` and end there
+        # as a traceback, leaving a partial run folder); otherwise the switches on are said once.
+        if args.command in FORECAST_COMMANDS:
+            from woof.core import arwen_plus, regional_speed
+            arwen_plus.take_argument(args)
+            arwen_plus.refuse_command(args.command)
+            regional_speed.door()
         # THE front-door capability preflight, for every subcommand, in
         # one place.  After argparse (so `--help` is never refused) and
         # before dispatch (so nothing has fetched, spawned or allocated
@@ -1379,7 +1603,9 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
         # forecast stage `go` runs, the worker `run` supervises, the runner
         # `sim` and `downscale` host.  Their envelope admissions read it
         # there; set here once, it cannot be forgotten by one door.
-        from woof.core.resident_admission import memory_gate_override
+        from woof.core.resident_admission import (memory_gate_override,
+                                                   shared_gpu_scope)
+        from woof.tile_budget_scope import tile_budget_scope
 
         from woof.ocean.settings import launch_scope as waves_scope
         # --wrf-hydro / [wrf_hydro] (woof.wrf_hydro_route): the launch's
@@ -1388,7 +1614,11 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
         # --nn (woof.nn.launch): likewise, as WOOF_NN_CONFIG.
         from woof.nn.launch import launch_scope as nn_scope
         _config = getattr(args, "config", None)
-        with memory_gate_override(getattr(args, "no_memory_gate", False)), waves_scope(
+        # --allow-shared-gpu reaches the same processes, where a resident
+        # admission refused by a briefly busy card asks again before the run
+        # leaves the GPU road (resident_admission.admit_resident_retrying).
+        with tile_budget_scope(args), memory_gate_override(getattr(args, "no_memory_gate", False)), \
+                shared_gpu_scope(getattr(args, "allow_shared_gpu", False)), waves_scope(
                 getattr(args, "waves", None), getattr(args, "waves_options", None)), \
                 wrf_hydro_scope(getattr(args, "wrf_hydro", None),
                                 getattr(args, "wrf_hydro_output", None),
@@ -1396,7 +1626,8 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
                                             and Path(str(_config)).suffix == ".toml"
                                             and Path(str(_config)).is_file()) else None,
                                 members=getattr(args, "members", None),
-                                gpu_exchange=getattr(args, "wrf_hydro_gpu_exchange", None)), \
+                                gpu_exchange=getattr(args, "wrf_hydro_gpu_exchange", None),
+                                version=getattr(args, "wrf_hydro_version", None)), \
                 nn_scope(getattr(args, "nn", None) if args.command in ("run", "go") else None,
                          members=getattr(args, "members", None),
                          resume=bool(getattr(args, "restart_from", None)
@@ -1479,6 +1710,9 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
         # already one sentence -- which is most of them.
         print(f"woof {args.command}: "
               + _layer(error, args), file=sys.stderr)
+        remedy = _carried_remedy(error)
+        if remedy is not None:
+            print(remedy, file=sys.stderr)
         return 2
     except HighresRefusal as error:
         # [static.highres] refusals are user-facing documented outcomes
@@ -1501,6 +1735,10 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
             traceback.print_exception(error, file=sys.stderr)
         return 2
     except RuntimeError as error:
+        from woof.bridges import StaleBridgeError
+        if isinstance(error, StaleBridgeError):
+            print(f"woof {args.command}: {error}", file=sys.stderr)
+            return 2
         # StreamingRefused subclasses RuntimeError, so it lands in this
         # clause -- and used to fall through to the bare ``raise`` below:
         # a [tiles] configuration the config loader refuses (mode = 'on'
@@ -1687,13 +1925,25 @@ def _refuse_members_of_one_checkpoint(args) -> None:
 
 
 def _dispatch(args) -> int:
+    from woof.io import run_config
     from woof.output_formats import command_scope
-    with command_scope(args) as scope:
-        result = _dispatch_with_outputs(args)
-        return scope.finish(result) if scope else result
+    from woof.parent_strip import strip_scope
+    # Every Icechunk store this command writes records the run's resolved configuration
+    # (woof.io.run_config); built on first use.
+    run_config.activate_lazy(lambda: run_config.collect(args))
+    try:
+        with command_scope(args) as scope, strip_scope(args):
+            result = _dispatch_with_outputs(args)
+            return scope.finish(result) if scope else result
+    finally:
+        run_config.activate(None)
 
 
 def _dispatch_with_outputs(args) -> int:
+    # `--scale` (go, run, downscale, render): every render this process
+    # starts inherits the user's scales (woof.colour_scales).
+    from woof import colour_scales
+    colour_scales.install(args)
     if args.command in ("check", "fetch", "stream", "fetch-geog", "domain", "render",
                         "enprod", "downscale", "doctor", "fetch-tables",
                         "fetch-bridges", "setup", "prep", "sim", "go", "adapt",
@@ -1753,6 +2003,10 @@ def _dispatch_with_outputs(args) -> int:
     if args.command == "import-namelist":
         from woof.namelist_import import import_namelists
         if args.input is None:
+            if args.domain_sound_steps:
+                print("woof import-namelist --domain-sound-steps requires "
+                      "a WPS and WRF namelist pair.", file=sys.stderr)
+                return 2
             import json
             from dataclasses import asdict
             from woof.namelist_import import import_global_ideal_namelist
@@ -1783,6 +2037,7 @@ def _dispatch_with_outputs(args) -> int:
         try:
             toml_text, report = import_namelists(
                 args.wps, args.input, name=args.name,
+                domain_sound_steps=args.domain_sound_steps,
                 urban_ucm_generation=args.urban_ucm_generation,
                 urban_controls={key:getattr(args,key) for key in ("urban_treeoption","urban_ttscheme","urban_fvg","urban_table_dir") if getattr(args,key) is not None},
                 static_cache_root=(None if args.static_cache_root is None
@@ -1809,6 +2064,14 @@ def _dispatch_with_outputs(args) -> int:
             print("woof import-namelist: " + _layer(error, args),
                   file=sys.stderr)
             return 2
+        if getattr(args, "tiles", None) is not None or getattr(args, "tiles_vram_gib", None) is not None:
+            # The one writer of the table the met_em door uses too.
+            from woof.metem_door import with_tiles_table
+            try:
+                toml_text = with_tiles_table(toml_text, args.tiles, vram_gib=args.tiles_vram_gib)
+            except ValueError as error:
+                print(f"woof import-namelist: {error}", file=sys.stderr)
+                return 2
         if args.output is not None:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             # Atomic publication: a mid-write failure must never leave a
@@ -1862,11 +2125,20 @@ def _dispatch_with_outputs(args) -> int:
 
         continuation = tomllib.loads(experiment.path.read_text(encoding="utf-8"))
         if "case_data" not in continuation and is_experiment_toml(experiment.path):
+            from woof.resume import prepared_resume_command
+            try:
+                located = resolve_resume_checkpoint(
+                    args.outdir, args.from_checkpoint, config=experiment.path).checkpoint
+                command = prepared_resume_command(experiment.path, args.outdir, located)
+            except ValueError as reason:
+                command = ("woof sim PREPARED_ROOT --experiment-config CONFIG --restart "
+                           f"CHECKPOINT --outdir FRESH_DIR  # {reason}")
             raise ValueError(
-                "prepared-route forecasts resume with woof go CONFIG --restart CHECKPOINT "
-                "--prepared-root PREPARED --wps-namelist NAMELIST. Use the original prepared "
-                "folder and its bound config and WPS file; resume's declared-input route "
-                "cannot reconstruct that preparation's identity.")
+                "prepared-route forecasts (domain trees, chained preparations) resume from "
+                "their prepared bundle, which resume's declared-input route cannot "
+                "reconstruct. A resume always writes a fresh run folder; the run's own "
+                "folder is never written twice.\nNext, with the checkpoint and bundle found "
+                "in this run's tree:\n  " + command)
         # Locate only; every safety property of the resume (manifest
         # validation, config/setup/physics identity, complete tree set)
         # is the run machinery's own and runs on the path set here.
@@ -1945,6 +2217,10 @@ def _dispatch_with_outputs(args) -> int:
             recipe_door.refuse_unsupervised(args)
             return recipe_door.run_recipe_ensemble(args, request)
 
+    if (args.command == "run" and getattr(args, "member_pool", None)
+            and (args.wrfinput is None or args.met_em is not None)):
+        # Breakage it prevents: the flag would be read by nothing and the run would file no member.
+        raise ValueError("--member-pool files a --wrfinput forecast as one member; this run has no --wrfinput")
     if args.command == "run" and (args.wrfinput is not None or args.met_em is not None):
         from woof.wrfinput_forecast import run_wrf_forecast
         from woof.metem_forecast import run_metem_forecast
@@ -1961,7 +2237,14 @@ def _dispatch_with_outputs(args) -> int:
             raise ValueError("WRF input execution does not consume " + ", ".join(unsupported)
                              + "; remove these CONFIG supervision options")
         from woof.ensemble.door import request_for_inputs
-        ensemble_request = request_for_inputs(members=getattr(args, "members", None),
+        # EXPERIMENTAL --member-pool: one forecast (one bundle, one start) filed as a pooled-collector member; the
+        # ensemble of analyses runs one such process per member, each from its own analysis bundle.
+        member_pool = bool(getattr(args, "member_pool", None))
+        if member_pool and getattr(args, "members", None) not in (None, 1):
+            raise ValueError("--member-pool files one forecast as one member; drop --members")
+        ensemble_request = request_for_inputs(
+            override={"members": 1, "member_pool": True} if member_pool else None,
+            members=None if member_pool else getattr(args, "members", None),
             keep_member_files=getattr(args, "keep_member_files", None))
         from woof.da.analysis_door import request_from_args
         analysis_request = request_from_args(args)
@@ -1971,15 +2254,21 @@ def _dispatch_with_outputs(args) -> int:
                                health_debug=args.health_debug, gpu_uuid=args.gpu_uuid,
                                exclusive_gpu=not args.no_supervise,
                                rrtmg_variant=args.rrtmg_variant,
-                               **{key: getattr(args, key) for key in ("lake_state", "lake_state_path")
+                               **{key: getattr(args, key) for key in ("lake_state", "lake_state_path", "edge_hold", "edge_advect_minutes")
                                   if getattr(args, key, None) is not None},
                                **({} if getattr(args,"thompson_version",None) is None else {"thompson_version":args.thompson_version}),
+                               **({} if args.qv_relaxation_mass is None else {
+                                   "scheme_selectors": {"qv_relaxation_mass": args.qv_relaxation_mass}}),
                                **({} if args.wrfinput is None else {"urban_ucm_generation":args.urban_ucm_generation,"urban_controls":urban_controls}),
                                allow_shared_gpu=args.allow_shared_gpu,
                                **({} if ensemble_request is None else
                                   {"ensemble_request": ensemble_request.receipt()}),
                                **({"vertical_grid":args.vertical_grid,
-                                   "vertical_levels":args.vertical_levels}
+                                   "vertical_levels":args.vertical_levels,
+                                   **({} if getattr(args, "tiles", None) is None
+                                      else {"tiles": args.tiles}),
+                                   **({} if getattr(args, "tiles_vram_gib", None) is None
+                                      else {"tiles_vram_gib": args.tiles_vram_gib})}
                                   if args.met_em is not None else
                                   ({} if args.soil_source is None else {"soil_source": args.soil_source})),
                                **({"restart_from": args.restart_from}
@@ -1987,6 +2276,7 @@ def _dispatch_with_outputs(args) -> int:
                                **({"analysis": analysis_request}
                                   if args.met_em is None and analysis_request is not None else {}),
                                **({"benchmark": True} if args.benchmark else {}),
+                               **({"snow_da": args.snow_da} if args.snow_da is not None else {}),
                                **({"checkpoint_at": args.checkpoint_at}
                                   if getattr(args, "checkpoint_at", None) is not None else {}))
 

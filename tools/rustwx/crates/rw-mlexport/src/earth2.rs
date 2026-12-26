@@ -329,7 +329,7 @@ pub fn close_domain(
             },
         )?;
     }
-    zarr::write_group(&store,&json!({"Conventions":"CF-1.8","earth2studio_version":"0.19.0","grid_profile":profile,"initialization_time":crate::times::iso(d.init_time),"source":r.provenance.engine,"exporter":r.provenance.exporter_version}).as_object().unwrap().clone())?;
+    zarr::write_group(&store,&json!({"Conventions":"CF-1.8","earth2studio_version":"1.0.0","grid_profile":profile,"initialization_time":crate::times::iso(d.init_time),"source":r.provenance.engine,"exporter":r.provenance.exporter_version}).as_object().unwrap().clone())?;
     zarr::consolidate(&store)?;
     zarr::promote_v3(&store)?;
     Ok((bytes, omitted))

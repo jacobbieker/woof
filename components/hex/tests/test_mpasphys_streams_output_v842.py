@@ -3,6 +3,7 @@
 Synthetic words exercise storage only. These are not forecast identity proofs.
 """
 from datetime import datetime, timedelta
+from ctypes import memmove
 import os
 from types import SimpleNamespace
 
@@ -59,6 +60,50 @@ def session(*, resident):
 def stream():
     return Stream('output', ('output',), 'history.nc', 'none', '00:01:00',
                   ('scalars', 'Time', 'xtime', 'initial_time'))
+
+
+def test_ordered_download_caps_device_packing_and_keeps_words(monkeypatch):
+    class Array(DeviceArray):
+        @property
+        def data(self):
+            return SimpleNamespace(ptr=self.ctypes.data)
+
+    words = np.resize(np.array([0x80000000, 0x7fc12345, 1, 0x3f800000], np.uint32),
+                      (3, 4, 11))
+    arrays = (words[..., :-1], words[:, ::-1, ::2], np.asfortranarray(words),
+              words.copy(), words[:0])
+    targets = [np.empty(wire.shape, wire.dtype) for wire in arrays]
+    allocated, copied, events = [], [], []
+    stream = SimpleNamespace(ptr=23)
+
+    def empty(size, dtype):
+        allocated.append(size)
+        return np.empty(size, dtype).view(Array)
+
+    def memcpy(dst, src, count, direction, stream_ptr):
+        assert direction == 7 and stream_ptr == stream.ptr
+        copied.append(count)
+        memmove(dst, src, count)
+
+    def record(copy_stream):
+        assert copy_stream is stream
+        events.append('record')
+
+    cuda = SimpleNamespace(runtime=SimpleNamespace(memcpyAsync=memcpy, memcpyDeviceToHost=7),
+                           Event=lambda **_: SimpleNamespace(record=record,
+                                                            synchronize=lambda: events.append('wait')))
+    cp = SimpleNamespace(empty=empty, uint8=np.uint8, cuda=cuda)
+    monkeypatch.setattr(PhysicsStreams, 'DOWNLOAD_SLAB_BYTES', 32)
+    writer = PhysicsStreams.__new__(PhysicsStreams)
+    ready = writer._queue_ordered_download(cp, [(wire.view(Array), target)
+                                              for wire, target in zip(arrays, targets)], stream)
+    assert allocated == [32]
+    assert copied[-1] == words.nbytes and max(copied[:-1]) <= 32
+    assert events == ['record']
+    ready()
+    assert events == ['record', 'wait']
+    for actual, expected in zip(targets, arrays):
+        np.testing.assert_array_equal(actual, expected)
 
 
 def test_default_streams_retain_every_active_registry_member(tmp_path):
@@ -310,6 +355,24 @@ def test_background_failure_propagates_on_close(tmp_path):
     writer.write(step=0, dt=60, receipt={})
     with pytest.raises(OSError, match='encoder failed'):
         writer.close()
+    assert not list(tmp_path.glob('*.nc'))
+
+
+def test_background_validation_refuses_output_before_encoding(tmp_path):
+    state, _, _, start = session(resident=True)
+    writer = PhysicsStreams(state, (stream(),), tmp_path, final_time=start+timedelta(minutes=2))
+    encoded = []
+
+    def refuse():
+        raise ValueError('invalid frame state')
+
+    writer.output_validator = lambda: refuse
+    writer._encode = lambda *args: encoded.append(args)
+    writer.write(step=0, dt=60, receipt={})
+    with pytest.raises(ValueError, match='invalid frame state'):
+        writer.close()
+
+    assert not encoded
     assert not list(tmp_path.glob('*.nc'))
 
 
@@ -774,8 +837,8 @@ def test_acoustic_restart_words_are_retained_only_for_due_frames(tmp_path, bridg
 
 def test_a_route_declared_omission_leaves_the_hex_written_default_stream(tmp_path):
     """hrrrv5 hex region (2026-10-29): the RRFS fork's Registry lists the PV diagnostics in its default output stream,
-    the RRFS route computes none, and every suite-named run with no deck refused at its first write.  The route row's
-    default_streams_omit drops them from the streams hex writes; the row says why, and a deck is still held to them."""
+    the RRFS route computed none, and every suite-named run with no deck refused at its first write.  A route row's
+    default_streams_omit drops fields from the streams hex writes; the row says why, and a deck is still held to them."""
     import json
     from pathlib import Path
     import xml.etree.ElementTree as ET
@@ -791,10 +854,27 @@ def test_a_route_declared_omission_leaves_the_hex_written_default_stream(tmp_pat
     assert (tmp_path / 'plain' / 'stream_list.atmosphere.output').read_text().split() == ['theta', 'ertel_pv']
     table = json.loads((Path(__file__).resolve().parents[1] / '../../woof/hex/data/profiles/'
                         'mpas-physics-suites.v1.json').read_text(encoding='utf-8'))
-    omit = table['mpasphys_rrfs']['default_streams_omit']
+    omit = table['mpasphys_rrfs_44c0849']['default_streams_omit']
     write_default_streams(layout, tmp_path / 'rrfs' / 'streams.atmosphere', omit=omit)
     assert (tmp_path / 'rrfs' / 'stream_list.atmosphere.output').read_text().split() == ['theta']
-    assert table['mpasphys_rrfs_44c0849']['default_streams_omit'] == omit
+    # The 44c0849 row omits exactly the PV members its fork Registry lists in the default output stream (the six PV
+    # fields; its deck writes none).  The 1d6e370e row omits none: its deck (rrfs-workflow 08eee4ce
+    # convection_permitting/mesoscale_reference) writes the PV block and its budget, and ForkOutputDiagnostics
+    # computes all 17 (woof.hex.mpasphys.rrfs.pv_output_rrfs).
+    from woof.hex.mpasdiag.pv_v842 import BUDGET_FIELDS, PV_FIELDS
+    from woof.hex.mpasphys.rrfs.output_diagnostics_rrfs import ForkOutputDiagnostics
+    pv = set(PV_FIELDS) | set(BUDGET_FIELDS)
+    data = Path(__file__).resolve().parents[1] / '../../woof/hex/data'
+    root = ET.parse(data / 'mpasphys-framework-rrfs-44c0849/src/core_atmosphere/Registry.xml').getroot()
+    listed = [v.get('name') for s in root.findall('./streams/stream') if s.get('name') == 'output'
+              for v in s.findall('var')]
+    assert sorted(omit['output']['fields']) == sorted(name for name in listed if name in pv)
+    assert len(omit['output']['fields']) == 6
+    assert 'default_streams_omit' not in table['mpasphys_rrfs']
+    root = ET.parse(data / 'mpasphys-framework-rrfs/src/core_atmosphere/Registry.xml').getroot()
+    listed = {v.get('name') for s in root.findall('./streams/stream') if s.get('name') == 'output'
+              for v in s.findall('var')}
+    assert listed & pv == pv and pv <= ForkOutputDiagnostics.produced
 
 
 def test_a_default_stream_member_with_a_zero_length_dimension_is_left_out(tmp_path):
@@ -889,3 +969,20 @@ def test_restart_from_a_blank_initial_time_run_keeps_the_blank_and_its_time_word
     native.clock_state = SimpleNamespace(start_time=SimpleNamespace(stamp=lambda: '2023-03-31_18:00:00'))
     assert restore_state_time(native) == 21600.0
     assert float(pool['state', 'Time']) == 21600.0
+
+
+def test_stream_file_ids_do_not_depend_on_launch_clock_or_output_path(tmp_path, monkeypatch):
+    from woof.hex.mpasphys import stream_metadata_v842 as metadata
+
+    def run(tick, path, cells=3):
+        monkeypatch.setattr(metadata, "time", lambda: tick)
+        state, _, _, start = session(resident=False)
+        state.layout.dimensions['nCells'] = cells
+        with PhysicsStreams(state, (stream(),), tmp_path / path,
+                            final_time=start + timedelta(minutes=2)) as writer:
+            return writer.file_ids.next(), writer.file_ids.next()
+
+    first = run(1000, "first")
+    assert first == run(2000, "second")
+    assert first[0] != first[1]
+    assert first != run(1000, "different", 6)

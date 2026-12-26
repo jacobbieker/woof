@@ -39,8 +39,6 @@ def test_D16_source_local_metadata_is_editable(tmp_path):
     package = tmp_path / "woof"
     package.mkdir()
     (package / "__init__.py").write_text("")
-    # The project name is the published distribution's (recast-woof):
-    # pyproject_version binds only a project that publishes this package.
     (tmp_path / "pyproject.toml").write_text('[project]\nname="recast-woof"\nversion="2.8.8"\n')
     info = tmp_path / "recast_woof.egg-info"
     info.mkdir()
@@ -181,7 +179,8 @@ def test_D13_prepared_resume_names_the_correct_door(tmp_path, has_fetch, monkeyp
                  "--outdir", str(tmp_path / "out")])
     err = capsys.readouterr().err
     assert code == 2
-    assert "go CONFIG --restart" in err
+    # The refusal names the real door (woof sim on the prepared bundle, into a fresh run folder), not `go`.
+    assert "woof sim" in err and "--experiment-config" in err and "--restart" in err
     assert "--source era5" not in err
 
 

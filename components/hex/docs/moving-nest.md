@@ -1,5 +1,9 @@
 # Moving nests: a fine region that follows a storm
 
+A moving region runs on time-step classes. Since 23 Dec 2026 the divergence damping is off on the edges between two
+classes, which took away grid-scale noise there near the model top; runs from before have it. Figures, and which earlier
+results it touches: `fullstep-local-timestep.md`.
+
 `woof hex moving` keeps a fine region (for example 3 km, about 450 km in radius) inside a coarse
 global mesh (for example 48 km) on a moving storm. It is something MPAS-Atmosphere does not have.
 The dycore is the MPAS-exact port. The physics is whatever the case selects through the forecast
@@ -87,7 +91,9 @@ woof hex moving fixed   --case CASE.json --casedir case/ --out fixed/ --hours 48
   `physics_args`; `--cards` refuses that by name.
 - `--scripted-track` replaces the tracker's fixes, never the policy. It is for machinery tests, and
   the receipt says so.
-- `--resume` continues a run whose controller died.
+- `--resume` continues a run whose controller died. It starts from the newest recovery seal
+  (`--seal-every-hours`) of the forecast that was running. Without one it starts from the state the last move left on
+  disk or, when that move stayed in memory (a resident process), from the newest state on disk before it.
 - `--engine` runs a woof checkout instead of the installed engine.
 
 **Outputs.** In the run folder:
@@ -137,6 +143,35 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
   convection_permitting, 600 s step, a seal at 13:10 resumed to 14:00: every history and diag word after
   the seal equals the uninterrupted run, on one card and on two same-host ranks (31.6 M words each,
   0 different). Exact mode keeps native MPAS's restart (its physics clock starts again).
+  That mesh has one time step. On time-step classes the seal also keeps each class's own copies and physics, in
+  `seal-SSSSSSSS.pkl.lts/`, and a recovery is word for word there too. Before, it held the global state alone and a
+  recovery was 0.024 K rms off in theta after 30 min.
+  Measured on a 240/60 km member of 16,798 cells with steps of 75, 150 and 300 s: a run killed at 4 h, resumed from its
+  3 h seal and moved twice after it, to 6 h: every history, diag and tracker word equals the uninterrupted run. The
+  class state adds 238 MB to a 525 MB seal and about 2 s to its writing (2 s without it).
+  A seal written before that still resumes; the forecast log says in one line that it holds no class state and that the
+  run does not match the uninterrupted one word for word. A run with one time step writes no class files.
+- **Move times can vary between runs.** A move that can wait is put off to the next check while its member is still
+  being prepared, and that depends on how busy the machine is. So two runs of one case, or a run and its recovery, can
+  move at different frames, and from then on their words differ. `--repeatable-moves` (below) prevents it.
+  Without that option, prepare the members and their overlap operators beforehand in `--members`: those are ready at
+  once. A `move-deferred` line in
+  `controller.log` names a member that was not.
+- **`--repeatable-moves`** (off by default) makes when and where the region moves depend on the forecast alone. A
+  wanted move picks its member from the placement policy's centre and the centres already asked for, never from which
+  member is ready, and lands `--move-lead-checks` checks later (default 1), or at once when the storm cannot wait a
+  check. There the forecast waits for the member, at most `--hold-for-member-seconds`; `controller.log` says once what
+  it waits for, and `held_for_member_seconds` in `summary.json` adds up the waits. A member that fails or takes longer
+  stops the run; `--resume` prepares it again and continues. A planned move is still made when the storm turns back
+  meanwhile, and dropped only when the storm has left what the new region keeps safe. There is no `--member-fallback`
+  in this mode: it picks among the members that happen to be prepared, so a numerical failure is retried and then
+  stops the run. The cost is wall time: for each move, the preparation time less the time the forecast takes to reach
+  the landing check. Members on disk are reused only at exactly the chosen centre. The setting is kept in
+  `controller.json` with `--check-minutes`, `--reuse-km`, `--anticipate-moves` and `--anticipate-hours`; a resume
+  continues with it and refuses others.
+  Measured on CUDA (A6000; 16,798 cells, steps of 75, 150 and 300 s, 4.5 h, moves at 0.5, 1.5, 2.5 and 3.5 h):
+  with members ready at once and with members made 60 s late, all 30 frames are identical; the late run waited
+  47, 54, 64 and 58 s.
 - `woof hex moving check` (the same remap and dycore) passes: worst jolt 1.017.
 - Post-move jolt against a fixed-region run of the same case, per 225 s step: the largest surface
   pressure tendency is 1.38 times the fixed run's over the first 15 minutes and 0.69 times over
@@ -159,6 +194,8 @@ convection_permitting with every scheme on the GPU, 2 h, one 357 km move at 1 h)
 | Knob | Default | What it selects |
 |---|---|---|
 | `WOOF_HEX_MOVING_BALANCE` | `1` | `0` takes the previous thermodynamic remap path (the measured jolt) for comparison |
+| `WOOF_HEX_MOVING_BUDGET_GPU` | `0` | experimental: `1` takes the balance's column budget dot products on the card; a different summation order, so not word-identical to the default |
+| `case --static-zones FILE` | none | experimental: fixed areas drawn by the user (a JSON list of mesh-ask zones, or a mesh-ask row; geometry 2 only) held in every member while the fine region follows. Every member spec carries them unchanged and marks the regions about the centre `"moving": true`, which the move rotates about. The start member is generated and every later member is built in the frozen far field, so a static zone the changed band does not reach keeps its cells byte for byte; on an MPAS suite route the moves take the whole-domain overlap remap (the zone carry transfers no MPAS physics state). `moving plan --case C [--at LAT,LON]` prints a member's plan-only count |
 | `run --zone-carry` | off | frozen-far-field members built from the current member, with an exact carry outside the changed zone |
 | `run --whole-domain-remap` | off | use the physical-height all-domain transfer on corridor or frozen-far-field geometry too; useful for qualifying its constrained balance correction on historical corridor cases. The controller records the route and refuses a resume with a different route. |
 | `run --prelaunch` | on | start the next member's forecast before the move so its host preparation is hidden |
@@ -318,3 +355,28 @@ mesh order; each moved member binds its own mask. Old prepared 20-class
 inputs without this field are refused for TC exchange because lake
 identity cannot be reconstructed from category 17. Use identical prepared
 inputs for the TC ON/OFF comparison.
+
+To couple MPAS-Ocean v8.4.2 to a moving run (`--ocean-mode mpas-ocean`,
+experimental, plan M2), add an `mpas_ocean` block to the case before
+preparation:
+
+```json
+"mpas_ocean": {"reference_grid": "x1.655362.grid.nc", "vertical_grid": "60layerPHC"}
+```
+
+`reference_grid` is required. It is the moving region's geometry master:
+every member's ocean cell takes its depth as the exact-overlap mean of this
+grid's cells, with `min_pbc_fraction` 0, so the members rest at one volume.
+The optional keys `cache`, `bathymetry`, `analysis`, `vertical_grid`, `ssh`
+and `velocity` are passed to `python -m woof.hex.mpas_ocean.global_init_v842`.
+Preparation builds each member's own `NAME.ocean.init.nc` beside its init,
+and every segment gets `--ocean-mode mpas-ocean --mpas-ocean-init` for its
+member. Do not name `--mpas-ocean-init` in `physics_args` or `--forecast-arg`.
+At a move the carrier's coupled ocean is remapped onto the new member's
+ocean (`woof.hex.coupled.ocean_moving`). Volume, heat and salt are
+conserved to 1e-14, and the volume a band's new bathymetry holds
+differently is spread over the whole ocean. The atmosphere's window sums
+are remapped too, and the books, clock and window count carry on. The
+coupled run's receipt lists the moves with their cumulative global ssh
+shift, and a warning is logged beyond 1 cm. The coupled sea ice
+(`--mpas-ocean-sea-ice`) is refused on a moving run for now.

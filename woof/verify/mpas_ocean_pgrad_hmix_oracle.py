@@ -1,7 +1,9 @@
 """Cases and the stream layout for the MPAS-Ocean pressure-gradient and hmix oracle.
 
 ``tools/mpas_ocean_oracle/run_pgrad_hmix.F90`` drives MPAS-Model v8.4.2's
-``ocn_vel_pressure_grad_tend`` and ``ocn_vel_hmix_tend`` (del2, Leith, del4),
+``ocn_vel_pressure_grad_tend`` and ``ocn_vel_hmix_tend`` (del2, the del2
+tensor form, Leith, del4 and the del4 tensor form, with
+``mpas_tensor_operations`` and the matrix and vector operators behind it),
 compiled verbatim (gfortran -O0 -ffp-contract=off) at RKIND 4 and 8. This
 module writes the driver's input stream, reads its output stream, builds the
 cases and runs the GPU port the same way.
@@ -39,6 +41,10 @@ STATE_FIELDS = ("pressure", "montgomeryPotential", "zMid", "density", "potential
                 "inSituThermalExpansionCoeff", "inSituSalineContractionCoeff", "tracers", "divergence",
                 "relativeVorticity", "normalVelocity", "tangentialVelocity")
 OUT_FIELDS = ("tendPgrad", "tendHmix", "viscosity")
+#: a tensor case's extra stream (flags(6) = 1): these, then the two vector fields
+TENSOR_INTS = ("config_use_mom_del2_tensor", "config_use_mom_del4_tensor", "boundary")
+TENSOR_REALS = ("config_mom_del2_tensor", "config_mom_del4_tensor")
+TENSOR_FIELDS = ("edgeNormalVectors", "edgeTangentVectors")
 
 _BASE = {"config_density0": 1026.0, "config_common_level_weight": 0.5, "config_mom_del2": 10.0,
          "config_mom_del4": 5.0e9, "config_mom_del4_div_factor": 1.0, "config_Leith_parameter": 1.0,
@@ -67,10 +73,31 @@ CASES = (
     ("pgrad_off_leith", 20261126, 32, 16, "Jacobian_from_density", (1, 2),
      {"config_disable_vel_pgrad": True, "config_use_Leith_del2": True, "config_use_mom_del4": True},
      {"config_mom_del4": 0.0}),
+    # the tensor forms (C4); the last element is the tensor block (TENSOR_INTS / TENSOR_REALS)
+    ("zmid_del2_tensor", 20261211, 40, 20, "pressure_and_zmid", (1, 2), {}, {},
+     {"config_use_mom_del2_tensor": True, "config_mom_del2_tensor": 10.0}),
+    ("mont_del4_tensor", 20261212, 36, 18, "MontgomeryPotential", (1, 2), {}, {},
+     {"config_use_mom_del4_tensor": True, "config_mom_del4_tensor": 5.0e9}),
+    # every form at once, in ocn_vel_hmix_tend's order, viscosity summed over three of them
+    ("jdens_all_tensor", 20261213, 44, 26, "Jacobian_from_density", (1, 2),
+     {"config_use_mom_del2": True, "config_use_Leith_del2": True, "config_use_mom_del4": True}, {},
+     {"config_use_mom_del2_tensor": True, "config_mom_del2_tensor": 25.0,
+      "config_use_mom_del4_tensor": True, "config_mom_del4_tensor": 5.0e13}),
+    # boundary edges (cellsOnEdge names nCells+1, the arrays' last cell), del2 and Leith beside the tensors
+    ("boundary_tensor", 20261214, 36, 22, "Jacobian_from_TS", (1, 2),
+     {"config_use_mom_del2": True, "config_use_Leith_del2": True}, {},
+     {"config_use_mom_del2_tensor": True, "config_mom_del2_tensor": 10.0,
+      "config_use_mom_del4_tensor": True, "config_mom_del4_tensor": 2.0e10, "boundary": 1}),
+    # the tensor forms asked for with hmix disabled: nothing runs
+    ("tensor_hmix_off", 20261215, 32, 16, "pressure_and_zmid", (1, 2), {"config_disable_vel_hmix": True}, {},
+     {"config_use_mom_del2_tensor": True, "config_mom_del2_tensor": 10.0,
+      "config_use_mom_del4_tensor": True, "config_mom_del4_tensor": 5.0e13}),
 )
+_TENSOR_OFF = {"config_use_mom_del2_tensor": False, "config_use_mom_del4_tensor": False, "boundary": 0,
+               "config_mom_del2_tensor": 10.0, "config_mom_del4_tensor": 5.0e13}
 
 
-def make_case(name, seed, n_cells, n_levels, pgrad_type, tracer_index, flags, reals) -> dict:
+def make_case(name, seed, n_cells, n_levels, pgrad_type, tracer_index, flags, reals, tensor=None) -> dict:
     """One deterministic case, with magnitudes of a 10-30 km MPAS-Ocean mesh.
 
     The case covers:
@@ -83,6 +110,13 @@ def make_case(name, seed, n_cells, n_levels, pgrad_type, tracer_index, flags, re
     - ``dvEdge`` below ``0.25*dcEdge`` on some edges (del4's max);
     - Leith viscosities on both sides of ``config_Leith_visc2_max``;
     - padding past ``nEdgesOnCell`` that a correct port never reads.
+
+    A tensor case (``tensor`` given) draws, after all of that, unit
+    ``edgeNormalVectors`` and ``edgeTangentVectors`` (the tangent orthogonal
+    to the normal). With ``boundary`` the last cell, edge and vertex are
+    MPAS's boundary elements: every fifth edge's second cell is the last
+    cell, and no cell's edge list names the last edge (whose outer product
+    MPAS never forms).
     """
     rs = np.random.RandomState(seed)
     nc, nl = n_cells, n_levels
@@ -149,6 +183,19 @@ def make_case(name, seed, n_cells, n_levels, pgrad_type, tracer_index, flags, re
         "tendHmix": uniform(-1.0e-8, 1.0e-8, (ne, nl)),
         "viscosity": uniform(-1.0, 1.0, (ne, nl)),
     }
+    if tensor is not None:
+        case["tensor"] = {**_TENSOR_OFF, **tensor}
+        normal = uniform(-1.0, 1.0, (ne, 3))
+        normal /= np.sqrt((normal * normal).sum(axis=1))[:, None]
+        tangent = uniform(-1.0, 1.0, (ne, 3))
+        tangent -= (tangent * normal).sum(axis=1)[:, None] * normal
+        tangent /= np.sqrt((tangent * tangent).sum(axis=1))[:, None]
+        case["edgeNormalVectors"], case["edgeTangentVectors"] = normal, tangent
+        if case["tensor"]["boundary"]:
+            cells_on_edge[::5, 1] = nc
+            for c in range(nc):
+                row = edges_on_cell[c, :n_edges_on_cell[c]]
+                row[row == ne] = 1
     return case
 
 
@@ -162,13 +209,19 @@ def input_bytes(case: dict, precision: str) -> bytes:
     head = np.array([case["nCells"], case["nEdges"], case["nVertices"], case["maxEdges"], case["vertexDegree"],
                      case["nVertLevels"], case["nTracers"], case["indexT"], case["indexS"],
                      PGRAD_TYPES.index(case["pgradType"]) + 1], "<i4")
-    flags = np.array([int(case["flags"][k]) for k in FLAGS] + [0], "<i4")
+    tensor = case.get("tensor")
+    flags = np.array([int(case["flags"][k]) for k in FLAGS] + [int(tensor is not None)], "<i4")
     reals = np.array([case["reals"][k] for k in REALS]).astype(real)
     parts = [head.tobytes(), flags.tobytes(), reals.tobytes()]
     for name in INT_FIELDS:
         parts.append(np.ascontiguousarray(case[name], "<i4").tobytes())
     for name in MESH_REAL_FIELDS + STATE_FIELDS + OUT_FIELDS:
         parts.append(np.ascontiguousarray(case[name]).astype(real).tobytes())
+    if tensor is not None:
+        parts.append(np.array([int(tensor[k]) for k in TENSOR_INTS], "<i4").tobytes())
+        parts.append(np.array([tensor[k] for k in TENSOR_REALS]).astype(real).tobytes())
+        for name in TENSOR_FIELDS:
+            parts.append(np.ascontiguousarray(case[name]).astype(real).tobytes())
     return b"".join(parts)
 
 
@@ -193,36 +246,58 @@ def load_fixture(precision: str) -> dict[str, dict[str, np.ndarray]]:
     return _tend.load_fixture(precision, FIXTURE_DIR)
 
 
-def run_gpu(case: dict, precision: str) -> dict[str, np.ndarray]:
+def run_gpu(case: dict, precision: str, **corrections) -> dict[str, np.ndarray]:
     """Run woof.hex.mpas_ocean.pgrad_hmix_v842 on ``case`` as run_pgrad_hmix.F90
-    drives the Fortran."""
+    drives the Fortran: in exact mode (v8.4.2's words) unless ``corrections``
+    (``config_physics_mode``, ``woof_quirk_corrections`` or a correction's key)
+    say otherwise."""
+    import contextlib
+
     import cupy as cp
+    from woof import quirk_corrections
     from woof.hex.mpas_ocean import pgrad_hmix_v842 as ph
+    from woof.hex.mpas_ocean import tend_v842
 
     dtype = PRECISIONS[precision]
     dev = {name: cp.asarray(np.ascontiguousarray(case[name], np.int32)) for name in INT_FIELDS}
-    for name in MESH_REAL_FIELDS + STATE_FIELDS + OUT_FIELDS:
+    tensor = case.get("tensor", _TENSOR_OFF)
+    real_fields = MESH_REAL_FIELDS + STATE_FIELDS + OUT_FIELDS + (TENSOR_FIELDS if "tensor" in case else ())
+    for name in real_fields:
         dev[name] = cp.asarray(np.ascontiguousarray(case[name]).astype(dtype))
     flags, reals = case["flags"], case["reals"]
-    ph.vel_pressure_grad_tend(
-        mesh=dev, pressure=dev["pressure"], montgomery_potential=dev["montgomeryPotential"], z_mid=dev["zMid"],
-        density=dev["density"], potential_density=dev["potentialDensity"], tracers=dev["tracers"],
-        index_temperature=case["indexT"], index_salinity=case["indexS"], tend=dev["tendPgrad"],
-        config_pressure_gradient_type=case["pgradType"],
-        config_common_level_weight=reals["config_common_level_weight"],
-        config_density0=reals["config_density0"], config_disable_vel_pgrad=flags["config_disable_vel_pgrad"],
-        in_situ_thermal_expansion_coeff=dev["inSituThermalExpansionCoeff"],
-        in_situ_saline_contraction_coeff=dev["inSituSalineContractionCoeff"])
-    ph.vel_hmix_tend(
-        mesh=dev, divergence=dev["divergence"], relative_vorticity=dev["relativeVorticity"],
-        viscosity=dev["viscosity"], tend=dev["tendHmix"],
-        config_disable_vel_hmix=flags["config_disable_vel_hmix"],
-        config_use_mom_del2=flags["config_use_mom_del2"], config_mom_del2=reals["config_mom_del2"],
-        config_use_Leith_del2=flags["config_use_Leith_del2"],
-        config_Leith_parameter=reals["config_Leith_parameter"], config_Leith_dx=reals["config_Leith_dx"],
-        config_Leith_visc2_max=reals["config_Leith_visc2_max"],
-        config_use_mom_del4=flags["config_use_mom_del4"], config_mom_del4=reals["config_mom_del4"],
-        config_mom_del4_div_factor=reals["config_mom_del4_div_factor"])
+    viscosity_words = quirk_corrections.option({"config_physics_mode": "exact", **corrections},
+                                               ph.DEL4_TENSOR_VISCOSITY_KEY)
+    extents = contextlib.nullcontext()
+    if tensor["boundary"]:
+        # the arrays' last cell, edge and vertex are the boundary elements, outside every loop
+        extents = tend_v842.halo_extents(cells=[case["nCells"] - 1] * 4, edges=[case["nEdges"] - 1] * 4,
+                                         vertices=[case["nVertices"] - 1] * 4)
+    with extents:
+        ph.vel_pressure_grad_tend(
+            mesh=dev, pressure=dev["pressure"], montgomery_potential=dev["montgomeryPotential"],
+            z_mid=dev["zMid"], density=dev["density"], potential_density=dev["potentialDensity"],
+            tracers=dev["tracers"], index_temperature=case["indexT"], index_salinity=case["indexS"],
+            tend=dev["tendPgrad"], config_pressure_gradient_type=case["pgradType"],
+            config_common_level_weight=reals["config_common_level_weight"],
+            config_density0=reals["config_density0"], config_disable_vel_pgrad=flags["config_disable_vel_pgrad"],
+            in_situ_thermal_expansion_coeff=dev["inSituThermalExpansionCoeff"],
+            in_situ_saline_contraction_coeff=dev["inSituSalineContractionCoeff"])
+        ph.vel_hmix_tend(
+            mesh=dev, divergence=dev["divergence"], relative_vorticity=dev["relativeVorticity"],
+            normal_velocity=dev["normalVelocity"], tangential_velocity=dev["tangentialVelocity"],
+            viscosity=dev["viscosity"], tend=dev["tendHmix"],
+            config_disable_vel_hmix=flags["config_disable_vel_hmix"],
+            config_use_mom_del2=flags["config_use_mom_del2"], config_mom_del2=reals["config_mom_del2"],
+            config_use_Leith_del2=flags["config_use_Leith_del2"],
+            config_Leith_parameter=reals["config_Leith_parameter"], config_Leith_dx=reals["config_Leith_dx"],
+            config_Leith_visc2_max=reals["config_Leith_visc2_max"],
+            config_use_mom_del4=flags["config_use_mom_del4"], config_mom_del4=reals["config_mom_del4"],
+            config_mom_del4_div_factor=reals["config_mom_del4_div_factor"],
+            config_use_mom_del2_tensor=tensor["config_use_mom_del2_tensor"],
+            config_mom_del2_tensor=tensor["config_mom_del2_tensor"],
+            config_use_mom_del4_tensor=tensor["config_use_mom_del4_tensor"],
+            config_mom_del4_tensor=tensor["config_mom_del4_tensor"],
+            woof_del4_tensor_viscosity=viscosity_words)
     return {name: cp.asnumpy(dev[name]) for name in OUT_FIELDS}
 
 

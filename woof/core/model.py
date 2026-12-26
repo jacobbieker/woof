@@ -514,13 +514,15 @@ SCHEME_SCOPED_RUN_FIELDS: dict[int, tuple[str, ...]] = {
     # experiment fingerprint whether or not it changes a number.  It is
     # scoped here, and woof/config.py refuses a non-default value under
     # any other scheme, which is what makes the scoping lossless.
-    50: ("p3_backend",),
+    # p3_wet_ice_refl raises the reflectivity of melting and wet-growing ice
+    # (output only); woof/config.py refuses it under 52 and every other scheme.
+    50: ("p3_backend", "p3_wet_ice_refl"),
     # mp=51 runs the same three P3 arms (woof.config.P3_VARIANTS).
-    51: ("p3_backend",),
+    51: ("p3_backend", "p3_wet_ice_refl"),
     52: ("p3_backend",),
     # P3 three-moment ice reads the same selector ('cuda' or 'fused';
     # 'reference' is refused for it by name in woof/config.py).
-    53: ("p3_backend",),
+    53: ("p3_backend", "p3_wet_ice_refl"),
 }
 # Table-admitted column schemes: each row's switches are its scheme-scoped
 # fields, read from the row (woof.core.mp_column_schemes) rather than
@@ -735,6 +737,9 @@ def restart_identity_payload(exp) -> dict:
         # its interface.
         if domain.get("partial_nest") is None:
             domain.pop("partial_nest", None)
+        elif not domain["partial_nest"].get("carry_fallout", True):
+            # Off is the band of the checkpoints written before the key.
+            domain["partial_nest"].pop("carry_fallout")
         # A follower's reach bound takes the same convention one level
         # down: its default (None) drops out so every follower fingerprint
         # written before the key existed is unchanged, and a DECLARED
@@ -826,10 +831,26 @@ def restart_identity_payload(exp) -> dict:
             run.pop("relax_timescale_s", None)
         if not run.get("relax_w"):
             run.pop("relax_w", None)
+        if not run.get("rain_mix6_off"):
+            run.pop("rain_mix6_off", None)
+        # Theta relaxed on inflow cells only (experimental): off is every
+        # earlier fingerprint; on is another run.
+        if not run.get("relax_theta_inflow_only"):
+            run.pop("relax_theta_inflow_only", None)
+        # The isobaric ground floor (experimental, opt-in): off is every
+        # earlier fingerprint; on is another start and other boundaries.
+        if not run.get("vinterp_ground_floor"):
+            run.pop("vinterp_ground_floor", None)
         # The boundary hydrometeor envelope: 25 km is the constant every
         # earlier fingerprint served with; another value is another run.
         if run.get("lbc_hydrometeor_envelope_km", 25.0) == 25.0:
             run.pop("lbc_hydrometeor_envelope_km", None)
+        # The RUC snow energy closure (experimental, opt-in): off is every
+        # earlier fingerprint; on is another run.
+        if not run.get("ruc_snow_closure", False):
+            run.pop("ruc_snow_closure", None)
+        if run.get("qv_relaxation_mass") == "standard":
+            run.pop("qv_relaxation_mass")
         # New canopy controls bind selected nondefault physics while their
         # defaults preserve the older numerical-generation fingerprint.
         if run.get("urban_ucm_generation", "wrf_471") == "wrf_471":
@@ -975,6 +996,15 @@ def restart_identity_payload(exp) -> dict:
         if (run.get("sf_surface_physics", 0) != 4
                 or run.get("opt_snow_compact", 1) == 1):
             run.pop("opt_snow_compact", None)
+        # Blowing-snow sublimation (opt-in): "off" is every earlier fingerprint.
+        if run.get("blowing_snow", "off") == "off":
+            run.pop("blowing_snow", None)
+        # Per-cell cumulus spacing (opt-in): false is every earlier fingerprint.
+        if run.get("cumulus_cell_dx", False) is False:
+            run.pop("cumulus_cell_dx", None)
+        # Per-cell spacing on hex meshes: unset on every lat-lon run.
+        if run.get("physics_cell_dx") is None:
+            run.pop("physics_cell_dx", None)
         # The solar generation: wrf_461 is what every earlier fingerprint
         # ran, so it is omitted; the WRF 4.8 default is bound by name.
         if run.get("solar_generation", "wrf_461") == "wrf_461":
@@ -1055,6 +1085,11 @@ def restart_identity_payload(exp) -> dict:
         if (not run.get("grav_settling", 0)
                 or run.get("fogdes_version", "wrf_471") == "wrf_471"):
             run.pop("fogdes_version", None)
+        # WRF 4.8.0's chem_prep dry density: absent unless chem runs, and
+        # at wrf_471, the moist rho every earlier chem header ran.
+        if (not run.get("chem_sets")
+                or run.get("chem_prep_version", "wrf_471") == "wrf_471"):
+            run.pop("chem_prep_version", None)
         # WRF 4.8.1's RUC thin-snow ilnb: never in the identity.  The
         # forecast RUC column runs ilnb=1 at both generations
         # (woof.core.ruc_runtime.DEFINED_ILNB), so it moves no word.
@@ -1066,6 +1101,28 @@ def restart_identity_payload(exp) -> dict:
             run.pop("tempo_hailhyperaware", None)
         if run.get("tempo_hailhyperaware", True) is True:
             run.pop("tempo_hailhyperaware", None)
+        if run.get("tempo_rain_snow_limiter", "auto") == "auto":
+            run.pop("tempo_rain_snow_limiter", None)
+        for _key in ("satmedmf_precision", "gfs_sas_precision", "gfs_photochem_precision"):
+            if run.get(_key, "double") == "double":
+                run.pop(_key, None)
+        for _key in ("oz_phys_2015", "h2o_phys"):
+            if run.get(_key, False) is False:
+                run.pop(_key, None)
+        if run.get("satmedmf_options", "hr4") == "hr4":
+            run.pop("satmedmf_options", None)
+        if run.get("tempo_precision", "auto") == "auto":
+            run.pop("tempo_precision", None)
+        if run.get("physics_order", "wrf") == "wrf":
+            run.pop("physics_order", None)
+        if not run.get("tempo_inner_seconds", 0.0):
+            run.pop("tempo_inner_seconds", None)
+        if run.get("tempo_sedi_semi", -1) == -1:
+            run.pop("tempo_sedi_semi", None)
+        if not run.get("tempo_decfl", 0):
+            run.pop("tempo_decfl", None)
+        if not run.get("tempo_profile", ""):
+            run.pop("tempo_profile", None)
         if run.get("bl_mynn_gsd41_unsquared_qtke", False) is False:
             run.pop("bl_mynn_gsd41_unsquared_qtke", None)
         if run.get("bl_mynn_cloud_tendency_form", "wrf_461") == "wrf_461":
@@ -1280,10 +1337,47 @@ def experiment_fingerprint(exp, catalog) -> str:
             })
     if mixed_edges:
         payload["mixed_microphysics_transitions"] = mixed_edges
+    digest = _payload_digest(payload)
+    # Attribute access in a try, never reflection (the clock-module audit):
+    # a catalog that predates install-bound paths has no such method.
+    try:
+        install_bound = catalog.install_bound_run_provenance
+    except AttributeError:
+        install_bound = None
+    earlier = install_bound() if callable(install_bound) else None
+    if earlier is not None:
+        payload["input_catalog"] = _jsonable(earlier)
+        _INSTALL_BOUND_FINGERPRINTS[digest] = frozenset(
+            {_payload_digest(payload)})
+    return digest
+
+
+def _payload_digest(payload) -> str:
     encoded = json.dumps(
         payload, sort_keys=True, separators=(",", ":"),
         ensure_ascii=True).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+#: Fingerprint -> the digests a build before 3.0.17 gave the same run in
+#: this install; filled by :func:`experiment_fingerprint`.
+_INSTALL_BOUND_FINGERPRINTS: dict[str, frozenset[str]] = {}
+
+
+def install_bound_fingerprints(fingerprint) -> frozenset[str]:
+    """What a build before 3.0.17 wrote as this run's fingerprint, here.
+
+    Those builds hashed each packaged table's and GEOG index's absolute path
+    into the input catalog, so their checkpoints carry a digest that binds
+    the folders woof and its static data were installed in.  The digest is rebuilt for THIS install by
+    :meth:`woof.ingest.preflight.InputCatalog.install_bound_run_provenance`,
+    so such a checkpoint still resumes after an upgrade in the same folder,
+    with every other part of its identity checked as before.  One written
+    under another install cannot be matched (its folder is not recorded) and
+    is refused with that reason.  Empty when the route built no catalog.
+    """
+
+    return _INSTALL_BOUND_FINGERPRINTS.get(str(fingerprint), frozenset())
 
 
 def uses_modern_rrtmgp_workspace(exp) -> bool:
@@ -1394,8 +1488,8 @@ def _adapt_experiment_vertical_for_case(exp, case_data, catalog):
     return adapted
 
 
-def build_experiment(exp, case_data) -> ExperimentState:
-    """Build the all-resident domain tree parent before child.
+def build_experiment(exp, case_data, *, ranks=None) -> ExperimentState:
+    """Build the domain tree parent before child.
 
     The real root follows the existing Task-2 preparation path.  Each child
     then follows Task 12's WRF-order initialization and receives its own
@@ -1448,6 +1542,17 @@ def build_experiment(exp, case_data) -> ExperimentState:
         snapshots = runtime.forcing_snapshots(case_data, catalog)
     forcing_times = runtime.forcing_schedule(exp, case_data, snapshots)
     lbc_interval_s = _forcing_cadence_seconds(catalog)
+    resident_exp = exp
+    resident_domains = exp.domains
+    if ranks is not None:
+        from dataclasses import replace
+        ranks.admit_tree(exp, forcing_times, lbc_interval_s)
+        resident_domains = tuple(dc for dc in exp.domains if dc.grid_id not in ranks.split_ids)
+        # The resident sub-tree splits nothing: a [devices] domains list
+        # naming only split grids would name grids it no longer has.
+        from woof.core.devices import DEVICES_OFF
+        resident_exp = (replace(exp, domains=resident_domains, devices=DEVICES_OFF)
+                        if resident_domains else None)
     # Dormant (spawn-declared) nests are RESERVED but not INTEGRATED:
     # the memory plan, the shared arenas and the fingerprint below price
     # and bind the FULL experiment (a declared-but-never-triggered nest
@@ -1474,11 +1579,11 @@ def build_experiment(exp, case_data) -> ExperimentState:
                         else None))
     schedule = build_schedule(active, tick_clock)
     clocks = tick_clock.clocks()
-    estimate = estimate_experiment(
-        exp, forcing_interval_seconds=lbc_interval_s)
+    estimate = (estimate_experiment(resident_exp, forcing_interval_seconds=lbc_interval_s)
+                if resident_exp is not None else None)
     dycore_state_workspace = (
-        build_shared_dycore_state_workspace(exp.domains)
-        if len(exp.domains) > 1 else None)
+        build_shared_dycore_state_workspace(resident_domains)
+        if len(resident_domains) > 1 else None)
     if (dycore_state_workspace is not None
             and dycore_state_workspace.nbytes
             != estimate.dycore_state_workspace_bytes):
@@ -1486,8 +1591,8 @@ def build_experiment(exp, case_data) -> ExperimentState:
             "runtime shared dycore-state workspace drifted from the memory "
             f"ledger: {dycore_state_workspace.nbytes} != "
             f"{estimate.dycore_state_workspace_bytes} bytes")
-    arena = (build_shared_scratch_arena(exp.domains)
-             if len(exp.domains) > 1 else None)
+    arena = (build_shared_scratch_arena(resident_domains)
+             if len(resident_domains) > 1 else None)
     if arena is not None and arena.nbytes != estimate.scratch_arena_bytes:
         raise RuntimeError(
             "runtime scratch arena drifted from the memory ledger: "
@@ -1499,13 +1604,13 @@ def build_experiment(exp, case_data) -> ExperimentState:
     # its engine-default column_chunk=None contract -- so no workspace is
     # built (and no chunking attributes are stamped onto the adapter).
     radiation_workspace = (
-        build_radiation_workspace(exp)
-        if uses_modern_rrtmgp_workspace(exp) else None)
+        build_radiation_workspace(resident_exp)
+        if resident_exp is not None and uses_modern_rrtmgp_workspace(resident_exp) else None)
     flg_storage = 0
-    if any(radiation_scheme_ids(dc.run)[0] == 7 for dc in exp.domains):
+    if any(radiation_scheme_ids(dc.run)[0] == 7 for dc in resident_domains):
         from woof.core.flg_radiation import flg_radiation_vram_bytes
         flg_storage = sum(flg_radiation_vram_bytes(dc.run.nx*dc.run.ny,dc.run.nz)
-                          for dc in exp.domains if radiation_scheme_ids(dc.run)[0] == 7)
+                          for dc in resident_domains if radiation_scheme_ids(dc.run)[0] == 7)
     if (radiation_workspace is not None
             and radiation_workspace.nbytes + flg_storage != estimate.workspace_bytes):
         raise RuntimeError(
@@ -1517,7 +1622,7 @@ def build_experiment(exp, case_data) -> ExperimentState:
         shared_dycore_state_workspace_bytes=(
             0 if dycore_state_workspace is None
             else dycore_state_workspace.nbytes),
-        radiation_workspace=radiation_workspace)
+        radiation_workspace=radiation_workspace) if estimate is not None else None
 
     # Numbered among the grids that start with the run, the grid id said
     # beside it: a dormant (spawn-declared) nest ahead of an active one
@@ -1532,11 +1637,22 @@ def build_experiment(exp, case_data) -> ExperimentState:
                           index=grid_place[int(grid_id)], count=grid_count,
                           grid_id=int(grid_id), stderr=False)
 
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+
     with grid_step(exp.root.grid_id):
-        prepared_root = runtime.prepare_root_experiment_case(
-            exp, case_data, input_catalog=catalog,
-            forcing_by_time=snapshots, scratch_arena=arena,
-            dycore_state_workspace=dycore_state_workspace)
+        split_root = ranks is not None and exp.root.grid_id in ranks.split_ids
+        if split_root:
+            with TemporaryDirectory(prefix="initialization-", dir=ranks.outdir) as staging:
+                prepared_root = runtime.prepare_root_experiment_case(
+                    exp, case_data, input_catalog=catalog, forcing_by_time=snapshots,
+                    store_request=ranks.case_request(Path(staging) / f"d{exp.root.grid_id:02d}"))
+                prepared_root = ranks.restore_tree_case(prepared_root, exp.start_time)
+        else:
+            prepared_root = runtime.prepare_root_experiment_case(
+                exp, case_data, input_catalog=catalog,
+                forcing_by_time=snapshots, scratch_arena=arena,
+                dycore_state_workspace=dycore_state_workspace)
     # The raw decode is spent: the root's initial state and every
     # boundary frame are built from it above, and nothing below reads it.
     # The children about to be initialized -- and the mid-run delayed
@@ -1572,16 +1688,20 @@ def build_experiment(exp, case_data) -> ExperimentState:
     # The former frozen-Phase-4 anchor bytes encode the retired
     # semantics; the N-series ratchets regenerate against the seam-
     # closure anchor epoch (PROVENANCE.md "Root external-boundary dtbc").
-    bind_lateral_boundary_clock(root.state, root.clock)
+    if split_root:
+        ranks.attach_tree_grid(root, prepared_root)
+    else:
+        bind_lateral_boundary_clock(root.state, root.clock)
     nodes: dict[int, DomainNode] = {root_dc.grid_id: root}
     prepared_by_id = {root_dc.grid_id: prepared_root}
 
     from woof.core.cam_ozone import configure_cam_ozone
-    configure_cam_ozone(root.state, root_dc.run, exp=exp, dc=root_dc, grid=root.grid)
-    root_radiation = (root.state.physics.radiation_callable
-                      if root.state.physics is not None else None)
     from woof.core.radiation_composition import attach_modern_workspace
-    attach_modern_workspace(root_radiation, radiation_workspace)
+    if not split_root:
+        configure_cam_ozone(root.state, root_dc.run, exp=exp, dc=root_dc, grid=root.grid)
+        root_radiation = (root.state.physics.radiation_callable
+                          if root.state.physics is not None else None)
+        attach_modern_workspace(root_radiation, radiation_workspace)
 
     initial_perturbation_receipts = []
     if exp.perturbation is not None:
@@ -1598,14 +1718,18 @@ def build_experiment(exp, case_data) -> ExperimentState:
         # bubble by then -- so it takes no fresh analytic bubble.
         with grid_step(dc.grid_id):
             child_starts_at_t0 = clocks[dc.grid_id].spec.start_ticks == 0
+            split_child = ranks is not None and dc.grid_id in ranks.split_ids
             initialized = initialize_child(
                 dc, parent, catalog, exp.vertical,
                 source_orography=case_data.source_orography,
-                scratch_arena=arena,
-                dycore_state_workspace=dycore_state_workspace,
+                scratch_arena=None if split_child else arena,
+                dycore_state_workspace=None if split_child else dycore_state_workspace,
                 sfcp_to_sfcp=case_data.sfcp_to_sfcp,
                 initial_perturbation=(
-                    exp.perturbation if child_starts_at_t0 else None))
+                    exp.perturbation if child_starts_at_t0 else None),
+                **({"state_backend": "cpu",
+                    "preprocess_backend": case_data.preprocess_backend or "cpu"}
+                   if split_child else {}))
             if exp.perturbation is not None:
                 initial_perturbation_receipts.append(
                     dict(initialized.real.initial_perturbation)
@@ -1616,23 +1740,38 @@ def build_experiment(exp, case_data) -> ExperimentState:
                                   "from the analysis at its activation time, "
                                   "after the perturbation instant",
                     })
-            prepared = runtime.prepare_child_case(
-                initialized, dc, exp=exp, data=case_data,
-                forcing_times=forcing_times,
-                radiation_workspace=radiation_workspace,
-                # Legacy-RRTMG ozone routing (WRF computes o33d on the root
-                # domain only; children receive parent-interpolated fields):
-                # the child's adapter takes the parent's radiation callable
-                # as its ozone provider.  Inert for every other variant.
-                radiation_parent=parent.state.physics.radiation_callable)
+            parent_prepared = prepared_by_id[parent.cfg.grid_id]
+            try:
+                parent_store = parent_prepared.streamed_store
+            except AttributeError:   # only a streamed parent carries one
+                parent_store = None
+            parent_state = parent.state if parent_store is None else parent_store.template
+            radiation_parent = parent_state.physics.radiation_callable
+            if split_child:
+                from woof.ingest.case_store import seal_child_case
+                with TemporaryDirectory(prefix="initialization-", dir=ranks.outdir) as staging:
+                    prepared = seal_child_case(
+                        ranks.case_request(Path(staging) / f"d{dc.grid_id:02d}"), initialized, dc,
+                        exp=exp, data=case_data, forcing_times=forcing_times,
+                        radiation_parent=radiation_parent)
+                    del initialized
+                    prepared = ranks.restore_tree_case(prepared, exp.domain_start_time(dc.grid_id))
+            else:
+                prepared = runtime.prepare_child_case(
+                    initialized, dc, exp=exp, data=case_data,
+                    forcing_times=forcing_times,
+                    radiation_workspace=radiation_workspace,
+                    radiation_parent=radiation_parent)
         node = DomainNode(
-            cfg=dc, grid=initialized.grid, state=initialized.state,
+            cfg=dc, grid=prepared.grid, state=prepared.initial_result.state,
             clock=clocks[dc.grid_id], parent=parent,
             children=[], coupler=None)
         node.coupler = ConcreteNestCoupler(
             node, feedback=exp.feedback,
             smooth_option=exp.smooth_option)
         node._started = clocks[dc.grid_id].spec.start_ticks == 0
+        if split_child:
+            ranks.attach_tree_grid(node, prepared)
         parent.children.append(node)
         # The marker is present both before and after FORCE.  It makes the
         # restart setup fingerprint independent of rolling table contents.
@@ -1693,7 +1832,7 @@ def _resolve_pool_trim_policy(requested: bool | None) -> dict[str, object]:
         "reason": reason if requested is None else "Explicit allocator diagnostic override. " + reason,
         "windows_measurement": (
             "2026-07-17, four domains, five simulated minutes: 32% less wall time; "
-            "pool held at 21.5-23.4 GiB. See docs/da-ensemble-parallel.md."),
+            "pool held at 21.5-23.4 GiB."),
     }
 
 
@@ -1787,9 +1926,10 @@ def _admit_nest_activation(node, catalog, exp, *, streamed_owner=None):
         snapshot = _initial_snapshot(catalog, dc.start_time)
     except ValueError:
         return None
+    from woof.core.preflight import eclipse_window_of
     physics = sum(4 * math.prod(shape) for shape in physics_array_shapes(
-        dc.run, cam_ozone=int(dc.grid_id) in cam_ozone_domain_ids(exp)
-    ).values())
+        dc.run, cam_ozone=int(dc.grid_id) in cam_ozone_domain_ids(exp),
+        eclipse_window=eclipse_window_of(exp, dc)).values())
     price = price_nest_activation(dc.run, snapshot, physics_bytes=physics)
     terms = {text: int(price.terms.get(key, 0))
              for key, text in _ACTIVATION_TERM_NAMES}
@@ -2207,8 +2347,8 @@ def execute_experiment(
     if seam_experiment is None and context is not None:
         seam_experiment = context.get("experiment")
     spectral_seam = attach_seam(model, seam_experiment, steppers)
-    from woof.spectral_nudging import nudging_owner, require_bound_nudging
-    require_bound_nudging(model, seam_experiment)
+    from woof.spectral_nudging import refuse_unbound_analyses
+    refuse_unbound_analyses(model, seam_experiment)
     feedback_scratch = {
         node.cfg.grid_id: FeedbackScratch()
         for node in model.walk_parent_first() if node.parent is not None}
@@ -2246,7 +2386,9 @@ def execute_experiment(
         refuse_multiple_domains(len(model.nodes_by_grid_id))
         nn_seat = attach_nn_seat(
             model.root.state, model.root.cfg.run,
-            resume=float(getattr(model.root.state, "elapsed_seconds", 0.0)) > 0.0)
+            # hasattr, not getattr: tests/test_clock.py bans getattr in this module.
+            resume=hasattr(model.root.state, "elapsed_seconds")
+            and model.root.state.elapsed_seconds > 0.0)
     from woof.core import health_ledger, lagged_health
     health_policy = lagged_health.resolve_health_check(
         health_check, health_debug=health_debug)
@@ -2459,6 +2601,11 @@ def execute_experiment(
             validators[grid_id] = health_validator_for_domain(model, node)
             validators[grid_id].require_healthy(
                 phase=f"delayed-start.d{grid_id:02d}")
+        # A forcing route holding this nest for its opening (the tree's
+        # [radar_heating] for a nest opened at the run's first boundary)
+        # builds from the state the activation just made.
+        from woof.da.forecast_heating import activate_opened_nest
+        activate_opened_nest(model, node)
 
     #: Host wall each domain's STEP ops have taken since the run began,
     #: summed per grid.  Forwarded on every period commit so a reader can
@@ -2475,7 +2622,10 @@ def execute_experiment(
     step_ledgers = {}
 
     def ledger_for(grid_id):
-        if health_debug:
+        # Debug and strict keep immediate attribution: strict is the per-step
+        # readback that stops on the failing step, so a scheme's status word
+        # must be read inside the step, not deferred to the executor ledger.
+        if health_debug or health_policy.get("mode") == "strict":
             return None
         if grid_id not in step_ledgers:
             try:
@@ -2541,7 +2691,9 @@ def execute_experiment(
             if streamed_here is not None:
                 if node.cfg.run.nwp_diagnostics and not node.cfg.run.gsd_diagnostics:
                     streamed_here.scalars["_nwp_itimestep"] = clock.step_count + 1
-                streamed_here.impose_clock(node.state.elapsed_seconds)
+                streamed_here.impose_clock(
+                    node.state.elapsed_seconds,
+                    start_offset=node.state.domain_start_offset)
             # Lagged gate, resident domain: the schemes' status words are
             # ORed into the monitor's ledger on the device instead of each
             # being read back inside the step (woof.core.health_ledger),
@@ -2553,6 +2705,8 @@ def execute_experiment(
             if lagged_here:
                 health_monitor.begin_step(grid_id=grid_id,
                                           step=clock.step_count + 1)
+            from woof.core.nest_held import bind as bind_held_columns
+            bind_held_columns(node, feedback=not skip_feedback_path)
             with health_ledger.deferring(
                     health_monitor.ledger if lagged_here else step_ledger):
                 steppers.get(grid_id, step)(
@@ -2567,10 +2721,6 @@ def execute_experiment(
                         and clock.history_rings_within_step()),
                     **({"fire_history_due": clock.history_rings_within_step()}
                        if node.cfg.run.ifire == 2 else {}))
-            if not lagged_here and step_ledger is not None:
-                # One read for every scheme site of this step; raises the
-                # first site's own refusal.  Before anything downstream.
-                step_ledger.drain()
             if node.cfg.run.p_lev_diags or node.cfg.run.z_lev_diags:
                 committed_ticks = clock.ticks + clock.step_ticks
                 if io_manager is not None:
@@ -2578,10 +2728,14 @@ def execute_experiment(
             from woof.core.nest_round_trip import th_phy_m_t0_after_step
             th_phy_m_t0_after_step(node)
             refresh_model_time(node.state, clock, after_step=True)
-            # hasattr, not getattr: tests/test_clock.py bans getattr reflection here.
-            live_io_manager=model._io_manager if hasattr(model,'_io_manager') else None
-            if live_io_manager is not None and hasattr(live_io_manager,'submit_native_auxiliary'):
-                live_io_manager.submit_native_auxiliary(node,clock.ticks+clock.step_ticks)
+            # Attribute access in a try, never reflection (the clock-module
+            # audit): only the history writers carry native auxiliary alarms.
+            try:
+                native_aux = model._io_manager.submit_native_auxiliary
+            except AttributeError:
+                native_aux = None
+            if native_aux is not None:
+                native_aux(node,clock.ticks+clock.step_ticks)
             if node.cfg.run.tslist and node.cfg.run.max_ts_locs:
                 station_output(node).sample(clock)
             # Scientific accumulators see every committed domain step. This
@@ -2639,6 +2793,12 @@ def execute_experiment(
                                report, grid_id=grid_id,
                                step=clock.step_count + 1))
                 if failure is not None:
+                    from woof.vertical_step import stop_advice
+                    from woof.core.health import StepStabilityError
+                    advice = stop_advice(node.cfg.run, node.state)
+                    if advice:
+                        failure = StepStabilityError(f"{failure}{advice}", grid_id=grid_id,
+                                                     step=clock.step_count + 1, variable=failure.variable)
                     raise failure
             if not lagged_here and step_ledger is not None:
                 step_ledger.poll()
@@ -2786,14 +2946,16 @@ def execute_experiment(
                 validators[grid_id].require_healthy(
                     phase=f"pre-history.d{grid_id:02d}")
             node = model.node(grid_id)
-            from woof.spectral_nudging import (px_inputs_owner,
-                                               surface_fdda_owner)
-            for owner in (nudging_owner(node.state),
-                          px_inputs_owner(node.state),
-                          surface_fdda_owner(node.state)):
-                if owner is not None:
-                    owner.check_at_seam()
+            from woof.spectral_nudging import check_owners_at_seam
+            check_owners_at_seam(node.state)
             from woof.wrf_exact import ENABLED as wrf_exact
+            if wrf_exact:
+                try:
+                    streamed = node.state._streamed_domain
+                except AttributeError:   # a resident state has none
+                    streamed = None
+                if streamed is not None:
+                    node.state._wrf_history_has_children = bool(node.children)
             if wrf_exact and node.parent is not None:
                 # WRF writes a nest's frame at an instant it shares with its
                 # parent after the parent's next med_nest_force, whose
@@ -2828,6 +2990,8 @@ def execute_experiment(
                 io_manager.drain()
             status.pending_d2h = int(io_manager.pending)
         if restart_handler is not None:
+            # A published checkpoint must never outrun its strip records.
+            model._parent_strips = None if strips is None else strips.checkpoint()
             restart_handler(model, ticks)
             if (io_manager is not None and checkpoint_writer is not None
                     and checkpoint_writer.asynchronous
@@ -2855,6 +3019,10 @@ def execute_experiment(
             checkpoint_writer.record_loop_stall(time.perf_counter() - op_started)
 
     def on_period_end(period, clocks) -> None:
+        if strips is not None:
+            root = model.root
+            strips.capture(clocks[root.cfg.grid_id].step_count, root.state,
+                           steppers.get(root.cfg.grid_id))
         status.schedule_cursor = PERIOD_BEGIN
         status.prior_feedback_committed = status.pending_feedback == 0
         root_clock = clocks[model.root.cfg.grid_id]
@@ -2992,9 +3160,11 @@ def execute_experiment(
             moving_deadline = relocation_runner.next_deadline_ticks
         except AttributeError:
             moving_deadline = None
+        from woof.core.multihost import cfl_source as _hosts_cfl
         adaptive_driver = AdaptiveClockDriver(
-            model, cfl_source=take_wrf_cfl,
-            cfl_source_many=take_wrf_cfl_many,
+            model, cfl_source=_hosts_cfl(take_wrf_cfl),
+            # The batched read is one host's; several hosts fold per grid (woof.core.multihost.cfl_source).
+            cfl_source_many=(take_wrf_cfl_many if _hosts_cfl(take_wrf_cfl) is take_wrf_cfl else None),
             tick_den=model.schedule.clock.tick_den,
             carrier_source=lambda gid: (
                 None if _streamed(gid) is None
@@ -3010,6 +3180,10 @@ def execute_experiment(
             adaptive_driver.before_period = (
                 lambda: settle_health("before the adaptive step choice"))
 
+    # The parent's edge strips (upstream 1.2.10): the restart and period
+    # callbacks above read ``strips``; the schedule walk captures and closes it.
+    from woof.parent_strip import tree_strips
+    strips = tree_strips(model, output_directory, adaptive_driver)
     if restart_handler is not None:
         from woof.io.async_checkpoint import open_checkpoint_writer
         checkpoint_writer = open_checkpoint_writer(
@@ -3027,11 +3201,15 @@ def execute_experiment(
                        "domain_start": on_domain_start,
                        "period_begin": on_period_begin,
                        "period_end": on_period_end,
-                       "period_commit": on_period_commit})
+                       "period_commit": on_period_commit},
+            step_observer=step_observer, strips=strips)
         # The end of the run is a checkpoint of truth: the last steps'
         # records are read before anything reports the run complete.
         settle_health("at the end of the run")
         drain_health()
+        if station_outputs:
+            from woof.core.tslist import warn_absent_from_every_domain
+            warn_absent_from_every_domain(station_outputs)
     except BaseException as error:
         # Drained on every exit: the in-flight checkpoint (taken before
         # whatever failed) is finished and published, or removed whole.
@@ -3050,7 +3228,9 @@ def execute_experiment(
             for output in station_outputs:
                 cleanup.callback(output.close)
             if nn_seat is not None:
-                cleanup.callback(lambda: setattr(model, "_nn_column_receipt", nn_seat.close()))
+                def close_nn_seat():
+                    model._nn_column_receipt = nn_seat.close()
+                cleanup.callback(close_nn_seat)
             if health_monitor is not None:
                 model._health_check_policy = health_monitor.receipt(
                     health_policy)
@@ -3062,11 +3242,35 @@ def execute_experiment(
 
 
 def _run_schedule(model, *, schedule_dispatch, steppers, adaptive_driver,
-                  clocks, skip_feedback_path, start_period, callbacks):
+                  clocks, skip_feedback_path, start_period, callbacks,
+                  step_observer=None, strips=None):
     """Hand the executor's callbacks to the schedule walk (or a dispatcher)."""
     from woof.core.clock import execute_schedule
 
+    # OPT-IN STEP TIMER (WOOF_STEP_TIMING; woof/core/step_timer.py).  Off,
+    # from_environment() returns None and every name below keeps the object
+    # it was bound to above.  On, the ops are timed per stage on the card.
+    from woof.core.step_timer import from_environment as _step_timer_on
+    step_timer = _step_timer_on()
+    if step_timer is not None:
+        # Attribute access in a try, never reflection (the clock audit).
+        try:
+            _timer_sink = step_observer.__self__
+        except AttributeError:
+            _timer_sink = None
+        step_timer.leg_begin(sink=_timer_sink)
+        _keys = ("step", "force", "feedback_prepare", "feedback_commit",
+                 "feedback_finalize", "history", "restart", "period_begin",
+                 "period_commit")
+        _timed = step_timer.wrap_callbacks(
+            {k: callbacks[k] for k in _keys}, steppers)
+        callbacks = {**callbacks, **{k: _timed[k] for k in _keys}}
+
+    finished = False
     try:
+        if strips is not None:
+            root = model.root
+            strips.capture(root.clock.step_count, root.state, steppers.get(root.cfg.grid_id))
         if schedule_dispatch is not None:
             execution = schedule_dispatch(
                 model=model, schedule=model.schedule,
@@ -3102,17 +3306,20 @@ def _run_schedule(model, *, schedule_dispatch, steppers, adaptive_driver,
                 committed_initial_history_grid_ids=(
                     model._resume_committed_history_grid_ids
                     if bool(model._resumed) else ()))
+        finished = True
     finally:
-        if adaptive_driver is not None:
-            # THE FOLD IS A MODULE GLOBAL, so it outlives this run.  A
-            # second experiment in the same process -- a chained `woof
-            # go`, a test module -- would otherwise keep launching
-            # w_cfl_stat every RK stage for a run that never asked for
-            # it, hold 4.72 MB per domain, and read this run's row for a
-            # grid_id it reuses.  In a finally so a refused run releases
-            # it too.
-            from woof.core.dycore import reset_wrf_cfl_recording
-            reset_wrf_cfl_recording()
+        # The fold is a module global, so it outlives this run (a chained
+        # `woof go`, a test module); released here, in a finally, even when
+        # the run is refused.  The step timer's leg closes the same way.
+        from contextlib import ExitStack
+        with ExitStack() as cleanup:
+            if strips is not None:
+                cleanup.callback(strips.close, finished)
+            if step_timer is not None:
+                cleanup.callback(step_timer.leg_end)
+            if adaptive_driver is not None:
+                from woof.core.dycore import reset_wrf_cfl_recording
+                cleanup.callback(reset_wrf_cfl_recording)
     return execution
 
 
@@ -3259,7 +3466,7 @@ def realize_partial_nests(model, exp, coord, *, physics=None,
         # A real tree's node arrives with its full-depth NestCoupler, whose
         # surface feedback the band keeps (PartialNestCoupler.surface).
         surface = node.coupler if surface_feedback else None
-        node.coupler = PartialNestCoupler(nest, surface=surface)
+        node.coupler = PartialNestCoupler(nest, surface=surface, node=node)
         nests[int(node.cfg.grid_id)] = nest
     model._partial_nests = nests
     return nests

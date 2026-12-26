@@ -269,7 +269,8 @@ class GrellFreitasLi:
                 rqc = cp.ascontiguousarray(rqc + rqi)
             rqi = None
         rainc = plane(sca["raincv"])
-        if cfg.cu_rad_feedback:
+        # WRF's convtrans_prep: once a step, for feedback or for cu_diag alone.
+        if cfg.cu_rad_feedback or int(getattr(cfg, "cu_diag", 0)):
             from woof.core.g3 import run_g3_diag
             from woof.core.physics_inventory import cumulus_state_layout
             for key, (field_shape, dtype) in cumulus_state_layout(cfg).items():
@@ -280,7 +281,8 @@ class GrellFreitasLi:
             averages['clock'] = fields['g3_diag_clock']
             run_g3_diag(averages, cloud=grid(lev["gdc"]), ice=grid(lev["gdc2"]), rain=rainc,
                         temperature=atmosphere['temperature'], pressure=atmosphere['pressure'],
-                        qv=atmosphere['qv'], qc=atmosphere['qc'], qi=atmosphere['qi'],
+                        qv=atmosphere['qv'], qc=atmosphere['qc'],
+                        qi=atmosphere['qi'] if 'qi' in atmosphere else cp.zeros_like(atmosphere['qv']),
                         fqi=int(getattr(state, 'qi', None) is not None),
                         dt=float(_model_clock_dt(cfg)), curr_secs=float(state.elapsed_seconds),
                         avg_minutes=float(cfg.convtrans_avglen_m), adaptive=cfg.use_adaptive_time_step)
@@ -350,13 +352,20 @@ _TABLES = {}
 
 
 def _device_table(key, dtype):
-    """A small device table (source pointers, levels), uploaded once per distinct key."""
+    """A small device table (source pointers, levels), uploaded once per distinct key ON EACH CARD.
+
+    Keyed by the current card as _KERNELS is. Keyed by contents alone, a rank on card 1 was handed the level
+    table the rank on card 0 had uploaded (the levels are the same on both), and its pack kernel read card 0's
+    memory: cudaErrorIllegalAddress at the first GF step of a forecast split over two cards (cu_physics=3;
+    tests/test_multislab_hazards_gpu.py::test_multislab_step_identity[True-gf-91], 3.0.17 on two RTX PRO 6000).
+    """
     import cupy as cp
-    held = _TABLES.get((key, dtype))
+    slot = (cp.cuda.runtime.getDevice(), key, dtype)
+    held = _TABLES.get(slot)
     if held is None:
         if len(_TABLES) > 64:
             _TABLES.clear()
-        held = _TABLES[(key, dtype)] = cp.asarray(list(key), dtype=dtype)
+        held = _TABLES[slot] = cp.asarray(list(key), dtype=dtype)
     return held
 
 
@@ -376,8 +385,9 @@ def _pack_lanes(store, names, sources, *, ncol, n, index, nz):
         keep.append(source)
         pointers.append(source.data.ptr); levels.append(source.size // ncol)
     if n == 0:
-        # No active column: nothing to gather, and the kernel's slab count (n+127)/128 would be
-        # 0, a division by zero on CUDA (an illegal address, the all-False active mask).
+        # No active column (a cumulus_active_column mask with none set): nothing to gather, the
+        # store stays 0. The pack kernel's slab count is (n+127)/128, so n = 0 divided by zero
+        # and read sources[] at a garbage field index: cudaErrorIllegalAddress.
         return keep
     total = len(names) * store.shape[1] * kme * 128
     pack, _ = _kernels()

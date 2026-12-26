@@ -40,7 +40,7 @@ from woof.radtran.optics import _memo
 def _hu_read(name):
     blocks = []
     cur = None
-    for line in open(data.path("wc", name)):
+    for line in data.lines(data.path("wc", name)):
         if line.startswith("!"):
             if "micron < r <" in line:
                 s = line.replace("!", "").split()
@@ -174,7 +174,7 @@ def hu_stamnes(lam_nm: float, reff_um, *, cache: dict | None = None):
 
 def _fu_read(name):
     rows = []
-    for line in open(data.path("ic", "fu96", name)):
+    for line in data.lines(data.path("ic", "fu96", name)):
         s = line.split()
         if not s or s[0].startswith("#"):
             continue

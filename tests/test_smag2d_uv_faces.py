@@ -119,7 +119,8 @@ def _identity(boundary_mode):
 
 @requires_gpu
 @pytest.mark.parametrize("numerics", ["fast", "strict"])
-@pytest.mark.parametrize("boundary_mode", ["periodic", "specified", "nested"])
+@pytest.mark.parametrize("boundary_mode", ["periodic", "open_x", "open_y",
+                                           "specified", "nested"])
 def test_stored_coefficients_add_the_words_wrf_smag_hd_u_and_v_add(boundary_mode, numerics):
     if numerics == "fast" and os.environ.get("GPUWM_WRF_EXACT", "0") == "1":
         pytest.skip("GPUWM_WRF_EXACT=1 is strict numerics")
@@ -148,3 +149,26 @@ def test_disabled_route_returns_no_faces(monkeypatch):
     launch_wrf_smag2d_km(state, cfg, km, kh, time_t=False)
     monkeypatch.setenv("WOOF_SMAG_UV_FACES", "0")
     assert launch_wrf_smag_uv_faces(state, cfg, km, time_t=False) is None
+
+
+def test_preflight_prices_the_multi_row_face_pairs_only_when_the_launch_is_on(monkeypatch):
+    """WOOF_SMAG_MULTI=0 never takes the multi-row launch, so its face pairs
+    (smag_fx_n / smag_fy_n) are priced only for the stored TKE faces' pair 1."""
+    from dataclasses import replace
+
+    from woof.config import RunConfig
+    from woof.core import dycore, preflight
+    cfg = RunConfig(nx=16, ny=16, nz=30, dx=3000.0, dy=3000.0, dt=15.0,
+                    ztop=15000.0, run_seconds=60.0, moist=True, mp_physics=8,
+                    diff_opt=2, km_opt=4)
+    pairs = lambda: sorted(s for s in preflight.scratch_slot_registry(cfg)
+                           if s.startswith(("smag_fx_", "smag_fy_")))
+    monkeypatch.setattr(dycore, "SMAG_MULTI_ENABLED", True)
+    assert pairs() == ["smag_fx_1", "smag_fx_2", "smag_fx_3",
+                       "smag_fy_1", "smag_fy_2", "smag_fy_3"]
+    monkeypatch.setattr(dycore, "SMAG_MULTI_ENABLED", False)
+    assert pairs() == []  # km_opt=4 stores no TKE faces
+    cfg = replace(cfg, km_opt=2)
+    assert pairs() == ["smag_fx_1", "smag_fy_1"]
+    monkeypatch.setenv("WOOF_TKE_FACES", "0")
+    assert pairs() == []

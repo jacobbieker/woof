@@ -61,8 +61,12 @@ def test_a_non_empty_outdir_is_refused_before_the_card(tmp_path, monkeypatch, ca
     from woof.wrfinput_forecast import run_wrf_forecast
 
     _no_gpu(monkeypatch)
+    # The door stages the run's physics tables (tables._ensure_for_load on
+    # run.experiment) before plan review; this stand-in's experiment has
+    # no domain, so it needs none.
     monkeypatch.setattr(wrfinput_door, 'resolve_wrfinput_run',
-                        lambda *args, **kwargs: SimpleNamespace(experiment=None))
+                        lambda *args, **kwargs: SimpleNamespace(
+                            experiment=SimpleNamespace(domains=())))
     outdir = tmp_path / 'out'
     (outdir / 'wrfout').mkdir(parents=True)
     (outdir / 'wrfout' / 'wrfout_d01_2026-05-17_18_00_00').write_bytes(b'CDF')
@@ -83,8 +87,9 @@ def _adoption_door(monkeypatch, recorded):
     monkeypatch.setattr(
         wrfinput_door, 'resolve_wrfinput_run',
         lambda directory, **kwargs: SimpleNamespace(
-            experiment=None,
-            substitution_report=SimpleNamespace(substitutions=())))
+            substitution_report=SimpleNamespace(substitutions=()),
+            # No domain, so no physics table to stage (see above).
+            experiment=SimpleNamespace(domains=())))
     inputs = SimpleNamespace(experiment=SimpleNamespace(
         start_time=datetime.datetime(2026, 5, 17, 18, tzinfo=datetime.timezone.utc)))
     def prepare(run, directory, **kwargs):
@@ -160,7 +165,7 @@ def test_a_metem_resume_adopts_its_own_directory(tmp_path, monkeypatch):
         return inputs
 
     monkeypatch.setattr(metem_forecast, 'prepare_metem_run', prepare)
-    monkeypatch.setattr(metem_forecast, 'MetemInitialization', lambda inputs: object())
+    monkeypatch.setattr(metem_forecast, 'MetemInitialization', lambda inputs, **_: object())
 
     def run_prepared_tree(inputs, *, output_directory, **kwargs):
         recorded['outdir'] = canonical_path(output_directory)

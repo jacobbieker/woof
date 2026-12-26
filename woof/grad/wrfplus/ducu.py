@@ -30,6 +30,13 @@ RAINCV) is not produced: nothing the window carries reads it.
 
 Same conventions as :mod:`woof.grad.wrfplus.mkessler`; ``rthcuten`` and
 ``rqvcuten`` are overwritten on DUCU's columns and left on the ring.
+
+On CUDA outside exact mode (:mod:`._fused`) :func:`_record` takes the
+fused route instead: kernels/ducu.cu runs each (origin, column) parcel in
+a thread, its base and TL in one kernel and its adjoint in another, and
+sums the parcels over the origins in a fixed order (the words differ from
+the tape route's in the last bits).  Columns over :data:`FUSED_NZ_MAX`
+levels take the tape route.
 """
 
 from __future__ import annotations
@@ -40,7 +47,8 @@ import numpy as np
 
 from woof.core.constants import CP, EP2, G, RD, RV, SVP1, SVP2, SVP3, SVPT0
 
-from ._lintape import Tape
+from . import _fused
+from ._lintape import Tape, join
 from ._mode import base_only_active
 
 CU_STATE = ("rthcuten", "rqvcuten")
@@ -126,6 +134,8 @@ def _levels(T, xp, b, d, g):
 
 def _record(T, xp, b, geom: CUGeometry, d=None):
     """``d``: the inputs' tape variables (as :func:`mkessler._record`)."""
+    if _fused.active(xp) and b["t"].shape[0] <= FUSED_NZ_MAX:
+        return _fused_record(T, xp, b, geom, d)
     g = geom
     if d is None:
         d = {n: T.input(b[n].shape) for n in CU_ACTIVE}
@@ -285,8 +295,8 @@ def _record(T, xp, b, geom: CUGeometry, d=None):
             rrkpd = T.lin((af, T.lin((1.0, rrkd), (-1.0, evd))), (1.0 - af, rrkpd))
         rrkp = xp.where(act, rrk, rrkp)
     pad = xp.zeros_like(t0[:1])
-    dthdt = top_th + xp.concatenate([s_th, pad]) - xp.stack(rain_th)
-    dqvdt = top_qv + xp.concatenate([s_qv, pad]) + xp.stack(rain_qv)
+    dthdt = top_th + xp.concatenate([s_th, pad]) - join(xp, rain_th, stack=True)
+    dqvdt = top_qv + xp.concatenate([s_qv, pad]) + join(xp, rain_qv, stack=True)
     outd = {}
     if T.on:
         zl = T.lin(shape=pad.shape)
@@ -295,6 +305,70 @@ def _record(T, xp, b, geom: CUGeometry, d=None):
         outd["rthcuten"] = T.lin((1.0, top_thd), (1.0, T.cat([s_thd, zl], axis=0)), (-1.0, rt))
         outd["rqvcuten"] = T.lin((1.0, top_qvd), (1.0, T.cat([s_qvd, zl], axis=0)), (1.0, rq))
     return d, {"rthcuten": dthdt, "rqvcuten": dqvdt}, outd
+
+
+#: the fused kernels' level bound (their per-parcel branch masks are 64-bit);
+#: a taller column takes the tape route
+FUSED_NZ_MAX = 64
+
+
+def _fused_launch(xp, K, C, dtype):
+    """(kernel getter, grid, block) of kernels/ducu.cu for ``K`` levels and
+    ``C`` columns: a block holds DUCU_CPB columns' origins (about 128
+    threads; the origin-by-level sums and the 11 per-level quantities under
+    48 KiB of shared memory)."""
+    from .acoustic import _kernel
+    size = np.dtype(dtype).itemsize
+    cpb = max(1, min(128 // K, 49152 // ((K * (K + 1) + 11 * K) * size)))
+    defines = (("DUCU_NZ", K), ("DUCU_CPB", cpb))
+    grid = ((C + cpb - 1) // cpb,)
+    return (lambda name: _kernel("ducu", name, dtype, defines)), grid, (K, cpb)
+
+
+def _fused_params(g, dtype) -> tuple:
+    r = np.dtype(dtype).type
+    vals = (g.cp, g.rv, g.g, g.xlv, g.ep2, g.svp1, g.svp2, g.svp3, g.svpt0,
+            1000.0 * g.svp1, g.g / g.cp, g.svp3 / g.svp2, 1.0 / g.svp2, g.xlv / g.cp,
+            g.xlv * g.xlv, g.cp * g.rv)
+    return tuple(r(v) for v in vals)
+
+
+def _fused_record(T, xp, b, geom: CUGeometry, d=None):
+    """:func:`_record` as kernels/ducu.cu's fused kernels (:mod:`._fused`):
+    the base tendencies now and, when the tape is on, one
+    :meth:`Tape.custom` statement whose TL and adjoint are the TL and AD
+    kernels.  Capturable in a CUDA graph (device work only)."""
+    shape = tuple(b["t"].shape)
+    K = shape[0]
+    C = int(np.prod(shape[1:], dtype=np.int64))
+    dtype = b["t"].dtype
+    base = [xp.ascontiguousarray(b[n]) for n in CU_ACTIVE]
+    kern, grid, block = _fused_launch(xp, K, C, dtype)
+    prm = _fused_params(geom, dtype)
+    nc = np.int32(C)
+    rth, rqv = xp.empty(shape, dtype), xp.empty(shape, dtype)
+    kern("ducu_base")(grid, block, (*base, rth, rqv, nc, *prm))
+    out = {"rthcuten": rth, "rqvcuten": rqv}
+    if not T.on:
+        return d, out, {}
+    if d is None:
+        d = {n: T.input(shape) for n in CU_ACTIVE}
+
+    def tl(dxs):
+        dxs = [xp.ascontiguousarray(a, dtype=dtype) for a in dxs]
+        rthd, rqvd = xp.empty(shape, dtype), xp.empty(shape, dtype)
+        kern("ducu_tl")(grid, block, (*base, *dxs, rthd, rqvd, nc, *prm))
+        return [rthd, rqvd]
+
+    def ad(gs):
+        gs = [xp.zeros(shape, dtype) if a is None else xp.ascontiguousarray(a, dtype=dtype)
+              for a in gs]
+        ins = xp.empty((len(CU_ACTIVE),) + shape, dtype)
+        kern("ducu_ad")(grid, block, (*base, *gs, *ins, nc, *prm))
+        return list(ins)
+
+    oth, oqv = T.custom([d[n] for n in CU_ACTIVE], [shape, shape], tl, ad)
+    return d, out, {"rthcuten": oth, "rqvcuten": oqv}
 
 
 def _cols(traj, geom):

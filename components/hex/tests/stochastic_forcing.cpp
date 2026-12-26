@@ -77,6 +77,21 @@ int main() {
         for (int i=18; i<21; ++i) if (momentum[i]!=23) return 5;
         ++sppt_cases;
     }
+    {
+        // LAM edges: both cells missing stays unperturbed; one missing takes the other's factor.
+        const int lam[]={-1,-1, 2,-1};
+        std::vector<float> m(6,-3), r(6,1);
+        launch(2*levels,[&] {
+            force_edges(m.data(),r.data(),taper,unused,pattern,unused,
+                        unused,unused,lam,voe,unused,unused,1,3,6,1,
+                        cells,4,2,levels,1,0,0,.8f,0);
+        });
+        for (int k=0; k<levels; ++k) {
+            if (m[k]!=-3) return 6;
+            const double f=1+std::clamp((double)pattern[2],-.8,.8)*taper[k*4+2];
+            max_sppt_error=std::max(max_sppt_error,fabs(m[k+3]/-3.-f));
+        }
+    }
     // Tetrahedral primal/dual geometry. Determine orientation independently
     // from the signed scalar triple product used for the physical edge basis.
     const double xyz[][3]={{1,1,1},{1,-1,-1},{-1,1,-1},{-1,-1,1}};

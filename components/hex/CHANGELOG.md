@@ -1,5 +1,3471 @@
 # Changelog
 
+## 0.7.13
+
+Requires gpuwm 3.0.14 or later in the 3.x series. Runs on the published gpuwm 3.0.14, 3.0.15, 3.0.16, 3.0.17 and
+3.0.18; the WeatherNext starts below need gpuwm 3.0.18.
+
+New:
+- WeatherNext 2 starts, with gpuwm 3.0.18: `--source earth2-weathernext2` (and `-model2`, `-model3`, `-model4` at 0.25
+  degree, `-mini` at 1 degree) on every start door: `init-source`, `global` and its ensembles, the zoom globe of
+  `mesh-plan --run`, `regional` and `country`. The model starts from ECMWF IFS open data, GFS fills the levels above its
+  50 hPa top, and member k starts from WeatherNext 2 member k. The weights are CC BY 4.0: the receipt carries the
+  attribution and the maps the credit line. With an earlier woof every door says so before a mesh or a download.
+- `--earth2-input DIR` starts any generated source (`earth2-*`) from a sealed forecast that `woof fetch --source
+  earth2-MODEL` made, with no second inference. A regional or country run from a generated source now reads all its
+  boundary hours from one forecast; each hour was an inference of its own. tests/test_earth2_input.py.
+- The WeatherNext 2 Cyclones rows are `earth2-weathernext-cyclones` and `earth2-weathernext-cyclones-mini`, as gpuwm 3.0.18
+  names them. Under the names `earth2-weathernext2` and `earth2-weathernext2-mini` they were the Cyclones model until now.
+- `--compiled-tempo-smooth` (experimental, off by default) smooths the particle numbers as well: the rain number TEMPO
+  sees is at least `qr / m` drops per kg (`sqrt(nr^2 + (qr / m)^2)`, `m` ten times the drop mass of the largest rain
+  TEMPO keeps), and the ice number enters TEMPO in the share the gate gives cloud ice. The reverse of TEMPO's fall term
+  goes as one over the rain number, so trace rain with almost no drops (1.2e-7 kg/kg with 2.3e-6 drops per kg in a real
+  analysis) blew the gradient up, and trace ice entered TEMPO with all its crystals. A forecast and a gradient without
+  the option are unchanged. tests/test_ad_compiled_tempo_fast.py, tests/test_ad_compiled_tempo_fast_gpu.py.
+- GFS v17's physics from a generated start (experimental, runs only when named): `woof hex global --source earth2-MODEL
+  --forecast-arg=--physics-suite=gfs_v17` begins from the model's atmosphere on ERA5's surface and soil. Each of these
+  sources was refused with that suite. A plain run from them keeps its mesh's own physics, and its first line names the
+  words that choose `gfs_v17`. tests/test_gfs_v17_row_earth2.py.
+
+Faster, with the same numbers word for word:
+- The `gfs_v17` gradient (`sensitivity`, `param-grad`, `adjoint-test`, and `hillclimb investigate` and `edit` through
+  them), at 120 km on a 32 GB card:
+  - The check's forward runs take 4 to 6 s a step, where they took 37 to 41: they keep nothing, so the physics and the
+    microphysics run in the widest blocks of columns the card has room for. The binary64 ones take 5 to 6 s.
+  - A step of the dynamics whose tape does not fit the card is reversed in parts on the card, each from a forward of its
+    own. It went to files and back, 186 s a step, and takes 2 to 6 s. A card with no room for a part still uses files.
+    tests/test_ad_step_parts_cpu.py, tests/test_ad_offload_frees_card.py.
+  - The reverse of the microphysics takes columns of like length together and runs one column a block: 3.6 s a step for
+    40,962 columns. tests/test_ad_tempo_sweep_cpu.py.
+
+Results that change:
+- Starts from ECMWF fields (`ifs`, `ifs-0p1`, `ifs-ens`, `ifs-gfs-top`, the AIFS rows and `era5`) on Noah and on the
+  WOOF-ArWen route's Noah-MP begin with soil as wet as ECMWF's. ECMWF's land model keeps its water in other soils, with other
+  wilting points and field capacities, and every release with these starts copied the amount, so that the ground began
+  too wet in most places. The water now keeps its place between the two points, and above field capacity its place up to
+  saturation. At 60 km from the IFS of 28 July 2026 00Z the top layer over the US Plains holds 0.134 on average, where
+  it held 0.162. A woof with a map of ECMWF's soils takes the source's soil class from that map. The receipt names the
+  source's soil model and the conversion (`source_soil`), and `--soil-remap off` keeps ECMWF's amounts. Starts from GFS,
+  HRRR and RRFS are the same files as before. tests/test_source_soil_water.py.
+- `hrrrv5` and the other RUC suites start from GFS, GEFS, ECMWF and every other source with four soil layers with more
+  water in the ground than in 0.7.12. RUC's nine levels are made from the four layers by interpolation and a scaling of
+  the water. The scaling now uses the water of all nine levels, where it used the last level's alone, and the deep-soil
+  temperature sits at 3 m, where it took the third layer's place. Water from ECMWF's land model (the IFS rows,
+  `aifs-ifs-soil` and `era5`) is first moved to the soils RUC runs on, whose wilting points lie above Noah's; Noah and
+  the WOOF-ArWen route's Noah-MP keep their own soils. At 3 km over Iowa on 28 July 2026 12Z the top metre holds 173 mm from
+  GFS, where it held 129, and 197 mm from the IFS, where it held 145. `--ruc-soil-step 1d6e370e` on `init`, or
+  `WOOF_HEX_RUC_SOIL_STEP=1d6e370e` on any start door, gives every variable the values of 0.7.12. The receipt names the
+  step that ran and both amounts (`source_soil`). Starts with RUC's own nine levels (HRRR, RRFS) are unchanged. Measured
+  against stations, one summer day in each of two regions, as the mean absolute error of 3 km `hrrrv5` forecasts with
+  0.7.12's step and with this one. Iowa, 28 July 2026, 15Z to 00Z, about 62 stations: from GFS 3.36 to 1.86 C in 2 m
+  temperature and 7.12 to 5.11 C in dew point, from the IFS 5.98 to 4.17 C and 6.16 to 4.14 C. Eastern France, 7 July
+  2026, 09Z to 18Z, about 38 stations: from GFS 1.29 to 1.06 C and 4.33 to 3.07 C; from the IFS the dew point is better,
+  3.69 to 2.13 C, and temperature and wind are slightly worse, 1.23 to 1.45 C and 1.0 to 1.1 m/s. What remains: over
+  Iowa on that day forecasts from the IFS are 4 C too warm on average, and those from either start 4 to 5 C too dry in
+  dew point; over eastern France those from the IFS are 1.5 to 1.6 C too cool at 15Z and 18Z. tests/test_ruc_soil.py,
+  docs/rrfs-init.md.
+- Downloads that tried once now try again after a passing network fault: the cycle probe of `--cycle latest`, the S2S
+  climatology, energy, products and OLR files, the chemistry files, the preset assets, the `gfs_v17` GEFS and ERA5
+  files, the IBTrACS file, the observation cache, the stochastic GFS ranges and the bench's prepbufr. A reset, a
+  timeout, an HTTP 408, 425, 429 or 5xx, or a file cut short is tried up to four times, with pauses of 1, 2 and 4 s.
+  Any other answer, a 404 among them, stops at once as before. One reset used to end the run, and the S2S climatology
+  and the IBTrACS file could be kept cut short. tests/test_download_retry_sites.py.
+- A regional `gfs_v17` forecast starts on one card. It stopped before its first step: the start did not name its source,
+  and two of the physics' column inputs were read from the wrong place. tests/test_regional_gfs_v17_start_receipt.py,
+  tests/test_regional_gfs_v17_one_card_columns.py.
+- Every hour of a run is drawn on one colour scale per map and view. Each hour chose its own from its own field, so the
+  whole globe's 2 m temperature moved from -60 to 120 F to a lower range as Antarctica cooled, and the same sea changed
+  colour in the loop. A whole-globe map now keeps the fixed 2 m temperature colours in every run. `RUSTWX_SCALES` and
+  `RUSTWX_SCALE_HOLD` still choose. tests/test_one_colour_scale_per_run.py.
+- A region starts from a generated `earth2-*` forecast. It stopped at its first hour: the receipt written beside the
+  decoded file was counted as a second file. tests/test_boundary_member.py.
+- A limited-area forecast writes the 0-1, 0-2 and 0-3 km updraft helicity that its maps read. Nine maps of an RRFS
+  region were listed as unavailable without them. `--uh-layers` still chooses. tests/test_regional_uh_layers_default.py.
+- A region started from `era5` reads its boundary times around the region, where it decoded and exported the whole
+  globe before. One boundary time now writes 33 MB where it wrote 2.3 GB, and the init and boundary files hold the same
+  values. The download itself is not smaller, because the store keeps each hour whole, so on a slow connection the
+  start still takes as long as the download. A window wider than 180 degrees of longitude still reads the globe.
+  tests/test_era5_region_window.py.
+- The map of a single history frame is titled with the run's start and the frame's forecast hour. A frame of the one-card
+  route (`cuda-history.*.nc`) did not name the run's start, so the 13Z frame of a run from 12Z read "Init 13Z, F000".
+  tests/test_render_run_start.py, tests/test_history_frames.py.
+- An observation scoring pass that is still running no longer makes a run folder again after it was moved or deleted; it
+  ends and says so. tests/test_scorer_run_folder_moved.py.
+- `woof hex doctor` says one thing about the installed woof. On 3.0.15 to 3.0.17 its first line read as if the engine
+  were untested, and the next said it was tested. tests/test_engine_support.py.
+- The help of `woof hex param-grad --reverse compiled` no longer says that the two SAS constants are refused: they are
+  offered, and `--knobs` runs all ten by default. tests/test_ad_compiled_reverse.py.
+- A contour line no longer shows above the decimal point of its own label (engine patch 0064): with height lines every
+  1.5 dam, 142.5 could read as 142:5.
+- The build stops when the renderer it made lacks this release's map work, or when a renderer patch is in the tree and the
+  recipe does not apply it. tests/test_s2s_renderer_packaging.py.
+- The bundled renderer ends isobars at the map frame when a map is zoomed with its own `--bounds` (engine patch 0062). On
+  sea-level pressure and 2 m temperature maps they ran up to a grid cell's width over the frame, into the margin and the
+  colour bar. gpuwm 3.0.18 has the same fix. The maps of `woof hex products` and `render` are cut to their view before
+  they are drawn and do not change.
+- Whole-globe rain, snow and reflectivity maps of an ensemble have the globe's edge (the bundled renderer, engine patch
+  0060), as the wind and temperature maps of the same set do. A rectangle framed them before, because the map was cut to
+  the cells with rain in them. Maps of a region are unchanged.
+- `hillclimb edit`: the beyond-noise maps show the differences they are drawn for. Their colours reached to the one cell
+  with the largest difference. On a 60 km hrrrv5 set of physics edits the 2 m temperature map ran from -10 to 10 K for
+  differences mostly under 1 K, so it looked empty. A map now keeps one scale for every hour, which reaches the largest
+  difference in its window that a cell shares with most of its neighbours. Where a cell lies past it, that end of the
+  colour bar is pointed, and the line under the title gives the largest. The member's minus-control map of the field has
+  the same range; its bar was fitted to each hour by itself. `--products-only` redraws an older set.
+  tests/test_hillclimb_edit_noise.py.
+- Native-mesh maps from earlier releases had cell colours that did not match the colour bar; now they do. This concerns
+  every `mesh:` and `meshdiff:` map, `hillclimb edit`'s beyond-noise and envelope maps among them. Each band of the scale
+  was drawn in sixteen shades on the cells and in one on the bar, so a cell's colour could lie between two of the bar's
+  and be read as a smaller value, and the largest values had a colour that was not on the bar (the bundled renderer,
+  engine patch 0066). Maps already drawn keep the fault; drawing them again corrects them.
+- Pressure differences read in hPa and height differences in metres. They were labelled `1e-3 hPa`, `1e3 Pa` and
+  `1e3 gpm` (engine patch 0066).
+- Each band of a run-difference map has its own colour at every range (engine patch 0066). Rounding gave some bands the
+  colour of the band before: one band of the bars that end at 1, 0.5 and 0.25, and on the bar that ends at 0.1 the band
+  just below zero, which was light blue where it should be neutral. An end of the bar that values lie past is pointed.
+- The swath planner (`woof hex swath plan`, `woof hex cycle`) ends a storm's track where the storm is lost. A track's
+  reach grew with every hour without a feature and the track never closed, so a storm lost early could take a
+  different one far away hours later, and the plan put its swath across the gap. Each threat row now says how long its
+  feature may go unseen (`maximum_missed_frames`, `maximum_gap_hours`): one frame or 2 hours for convection, heavy rain,
+  damaging wind and fire weather, two frames or 6 hours for cyclones, winter storms and atmospheric rivers. The next
+  frame always joins, so a storm seen in every frame is followed as before. tests/test_swath_track_lost.py.
+- Height lines on pressure-level maps (925 to 200 hPa; the bundled renderer, engine patch 0059). The 850 and 700 hPa maps
+  had a thin line every 6 dam and the 925 hPa map every 10, so a flat day over a 3 km region showed one line, or none,
+  that read as a state border. These three levels now have a line every 3 dam, every 1.5 dam where the map's shorter
+  side is under 800 km and every 0.75 dam under 350 km. A whole-globe map has one every 6 dam. 600 hPa and above keep
+  6 dam, with 3 dam under 400 km and 1.5 dam under 150 km. Lines are 2 pixels wide, each second one 3, with a light
+  edge and at least one label; a whole-globe map has no edge, and its lines at 600 hPa and above stay 1 and 2 pixels.
+  The level and the view set the interval, never the hour's heights, so every hour of a run has the same one. Where a
+  deep low packs the lines closer than 6 pixels, only every second one is shown there, or every fourth.
+  gpuwm 3.0.18 has the same lines on its own maps; earlier woof releases have the old ones.
+  tests/test_height_line_interval.py.
+
+Fixed (on by default):
+- With `WOOF_HEX_AD_TAPE_ARENA_GIB` set (experimental, off by default), the arena stayed on the card after the reverse had
+  ended, because the adjoint's tables of the mesh were kept as views of it. They are copied now. A 240 km `gfs_v17`
+  gradient from 0.7.12 with the arena on equals the one with it off word for word. Code that keeps one engine and its
+  arena over several steps could be given an earlier table in place of the one it asked for; the commands make a new
+  engine for each step. tests/test_ad_offload_frees_card.py.
+- `--check-precision f64` runs again. Since 0.7.6 every `gfs_v17` gradient asked for it stopped with a TypeError at the
+  check's first binary64 forward. tests/test_ad_gfs_v17_coupled_cpu.py, tests/test_ad_gfs_v17_check_precision.py.
+- The microphysics' reverse of the `gfs_v17` gradient runs on a 24 GB card of compute capability 8.9. The build for those
+  cards went wrong where columns of one block took different branches, and stopped with "tape overflow" or an illegal
+  memory access. All 40,962 columns of a 120 km step were reversed on that card; no whole gradient has been run on it.
+  tests/test_ad_tempo_sweep_cpu.py.
+- A start's options are all checked before its first download. A blended start (`init-source --source hrrr-gfs` and the
+  other named blends) runs its two halves side by side, and the init stage made its own checks last: ordered with
+  `convection_permitting` and no `--vertical-spec`, it had fetched 1.4 GB in its first 45 seconds and went on, to stop at
+  "--vertical-spec is required to build the init". It now stops in 3 seconds with nothing fetched. The same holds for a
+  mesh file that is not there, a `--geog` the suite does not read, an unknown suite, profile or scheme, a vertical spec
+  that disagrees with the start, `--case-template` without its companions, a lead the inside source does not publish
+  (or cannot decode with the hour after it), and a blend pointed at its own output. tests/test_start_options_before_fetch.py.
+- A blend's inside half takes the run's single scheme choices (`--physics KEY=VALUE`), as its outside half does. Without
+  them its init carried the suite's own species, so the inside source's region kept the outside source's values of the
+  picked scheme's species. tests/test_start_options_before_fetch.py.
+- A map step that makes no progress is stopped and its view named. A converter, import or render that uses no processor
+  time and moves no bytes for 600 seconds is stopped, its view fails by name and the other views go on; a products pass
+  whose own threads are held inside a library names the views left open, with the line each stands at, and ends with
+  exit 6 instead of waiting without end. `WOOF_HEX_STEP_STALL_S` sets the limit, 0 turns it off
+  ([the product door](docs/products-door.md)). tests/test_step_watch.py.
+- The `gfs_v17` gradient's card price counts what the physics' reverse still holds beside the dynamics' reverse. At 120 km
+  `sensitivity`, `param-grad` and `adjoint-test` ask 36,322 MiB with the tape on the card, where they asked 30,556, and
+  22,981 MiB with host offload. A 32 GB card therefore takes host offload by itself; a 15-step window that took the tape
+  there ran out of card memory 12 minutes in. `sensitivity` and `param-grad` take host offload on a larger card too. A 15-step
+  window has run to its end that way on a 32 GB card, and its gradient passed its check (`hillclimb investigate`, below).
+  tests/test_ad_gfs_v17_dynamics_room.py.
+- The `gfs_v17` gradient at 120 km fits the card memory its price states. The physics' reverse kept two large tapes on the
+  card together that it reads one after the other, and loaded TEMPO's 934 MiB of tables twice: with the card held to
+  24,100 MiB the window ran out, though it was priced at 22,981. On a card under 60 GB each tape now goes once it is read.
+  The same window runs there, the card reading 23,200 MiB at most, and all its numbers are those of the whole 32 GB card
+  (3 steps, chunks of 2,048 and of 1,024 columns; a 32 GB card held to that size, not a 24 GB one). At 240 km the physics' reverse takes 8,156 MiB
+  of the card's pool in place of 11,438, in chunks of 1,024 columns. tests/test_ad_gfs_v17_tapes_in_turn.py.
+- The door no longer asks a 24 GB card for 25 GB of disk a step at 120 km. The step is reversed in parts on the card and
+  writes none. tests/test_ad_gfs_v17_dynamics_room.py.
+- `woof hex render` and `woof hex products` take `--quivers`, `--curved-quivers` and `--quiver-reference KT`, as `woof
+  render` does: wind arrows scaled by speed, with a key, in place of barbs. Off unless asked for.
+  tests/test_render_door_wind_arrows.py.
+- `woof hex hillclimb edit` with an `aim` scores each place by the whole edit its member is given: temperature, vapour,
+  the rebuilt column's density and the balanced wind. It counted the temperature alone. The wind of a `balanced` edit,
+  the default, can outweigh it, so the aim could ask for the sign that does the opposite of its goal. GFS 16 December
+  2026 12Z, gradient at 120 km, edits at 60 km, mean surface pressure within 300 km after 36 minutes: the edit the old
+  aim promised 118 Pa of fall raised it by 69 Pa, and the edit of the new one, 91 Pa of fall predicted, lowered it by
+  126 Pa. `aim.json` gives the parts of the prediction (`predicted_parts`). An aim whose window is too long for its gradient
+  to carry the edit's fields is refused while the set is planned, with the steps that fit. tests/test_hillclimb_edit_aim.py.
+- The same `aim`: a set run again into its folder, whose sensitivity job then stopped, placed
+  the aimed edit by the earlier run's gradient. It now places none and says the job stopped. The job stopped there every
+  time, because the folder still held the first run's start; that is cleared first. A gradient withheld by its own check
+  is named as that, where the message was "wrote no gradient". tests/test_hillclimb_edit_aim.py.
+- `woof hex hillclimb investigate`:
+  - A question is planned when one like it has run from start to finish and its report answered it. Can be asked: what
+    caused this (a low, rain); would another start have caught it (a low); a forecast (a low). Refused while planning,
+    by name: would another start have caught the rain; what caused the temperature; what caused the wind; would
+    another start have caught the wind; would another start have caught the temperature; any question about a high;
+    any question about where the rain fell; any question about a box's mean surface pressure; was it the physics; how
+    uncertain is it; is it a bias; what if; zoom in; a forecast's rain, 10 m wind or 2 m temperature. Each refusal
+    gives the reason, and a command that works where there is one. 0.7.12 planned them all. [The
+    guide](docs/hillclimb-investigate.md#what-can-be-asked) has the list, and `hillclimb investigate templates` prints
+    it. tests/test_hillclimb_investigate.py.
+  - "What caused the rain in the North Sea" is read as a question about rain. The word "north" made it one about where
+    the rain fell, and "too low" or "high wind" made a question about temperature or wind one about a low or a high.
+    tests/test_hillclimb_investigate.py.
+  - A forecast whose last hour has not been analysed yet says that nothing has been compared. Its report listed that
+    hour's analysis among its inputs. tests/test_hillclimb_investigate.py.
+  - The follow-up of a question keeps the question's quantity. After a question about rain or wind it was about the
+    low with the largest error. tests/test_hillclimb_investigate.py.
+  - Every card takes the gradient of a "what caused this" question on the 120 km mesh. The plan offered the case's own mesh on
+    cards of 48 GB and up: at 60 km that window needs about 330,000 MiB of host memory and more than 7 hours, and its start
+    kept a background hour of the control run, which the driver refuses. A plan whose gradient needs more card or host
+    memory than the machine has is refused before its first forecast, with the figure. A 3 h window at 120 km
+    took 29 minutes on a 32 GB card in a shared machine, with 44,621 MiB of host memory
+    ([the investigate guide](docs/hillclimb-investigate.md)).
+  - The gradient's lease asks for the host memory of the route it runs: 52,311 MiB instead of 57,739 for a 120 km window of
+    15 steps, so a card queue on a shared 128 GB machine no longer holds it back.
+  - `--dry-run` changes nothing in the session. On an approved plan it wrote "failed", and the run was then refused; and it
+    recorded 0 seconds for a gradient that never ran, which the session's next plan quoted.
+  - Maps that are compared share one colour scale, taken from the area in view. Each had its own, so a small error map and a
+    large one looked alike.
+  - A start comparison also reports the pressure error over the area around a low, beside the two central pressures.
+  - The gradient of a "what caused this" question starts from the run's own state at that hour. The start made from a
+    forecast's frame set turbulence energy to 0.2 m2 s-2 at every level and took ozone, soil, snow and skin temperature
+    from the forecast's first hour; 69 hours into one 120 km run the land's skin temperature was 7.8 K (root mean square)
+    from the run's own. It now carries all of them. A frame without one of these fields keeps the old value, and the
+    report names it. What no frame holds (the canopy's water and the water table among them) is listed in
+    [the investigate guide](docs/hillclimb-investigate.md). tests/test_gfs_v17_run_surface.py.
+  - The gradient places the edits when its check does not find it wrong and a 1 K edit, up and down, gets between 0.7 and 1.3
+    of what it predicts; the report gives that share. The few columns where the model departs most from it get no edit. A gradient
+    that is wrong, or whose share is outside that range, ends the question with a report: no edit, no member, no cause.
+    It stopped with no report before.
+  - A 3 h gradient now passes that check at 120 km: a 1 K edit got 0.90 of what it predicts, up and down, where it got under
+    1 % (one case). Over 1 h, `sensitivity` takes a damped reverse by itself and holds the particle sizes the radiation
+    reads, so the gradient leaves out what a change in them does. It then gives temperature only. Up to 1 h the
+    reverse is as before.
+  - A confirmed "what caused this" answer says in its first line what share of the run's error the 1 K edits moved. It names
+    no cause of the error. On the first case asked, a low 10.9 hPa too deep, the share was 8 %.
+  - A "what caused this" question about rain is judged by the rain in the edited forecasts. It was judged by their surface
+    pressure, and its map and report called the gradient one of surface pressure. The plan and the report now say that the
+    gradient is of water vapour and only chooses where the edits go, and over which hours the rain is counted.
+    tests/test_hillclimb_investigate.py.
+  - `investigate`, `sensitivity` and `param-grad` offer a gradient window where one was run: its mesh, its quantity and no
+    more card memory than the card has. Anything else, 60 km among it, is refused before any card time, with the longest that
+    was run. A "what caused this" question about rain has its 3 h window; one about temperature is refused while planning,
+    because none passed. A plan whose 60 km forecast needs more than the card has (31,600 MiB) is refused while planning. A
+    card over 32 GB takes the 32 GB card's route, `hillclimb grad` the finest mesh that was run. `WOOF_AD_STABILIZE` set by
+    the user runs any window, and the receipt says beside the check's verdict that none like it was run. The table is in [the
+    investigate guide](docs/hillclimb-investigate.md#where-the-gradient-is-taken). `WOOF_AD_STABILIZE=0` or `1` sets the
+    reverse at any length. tests/test_ad_gfs_v17_door.py, tests/test_ad_gfs_v17_record_replay.py.
+  - The check's double precision runs no longer stop when a column leaves the state its held switches were recorded in: that
+    column takes its own switches, and the check says how many did. tests/test_ad_gfs_v17_sensitivity_fields.py.
+  - The quoted time counts the gradient's check and gives the gradient, the check and the edits apart. 0.7.12 printed
+    about 35 minutes for a 3 h window at 120 km and left the check out; on that release the check alone runs the window
+    forward about 36 times, more than 5 hours at the 38 s a step measured on 2 steps. The question now takes the short
+    check (`sensitivity --check one`; `--full-check` runs the full one), and the same window quotes about 25 minutes, 19
+    for the gradient and 5 for the check on a 32 GB card: a rain question's own gradient took 1,473 s there. A session no longer
+    counts a step's wait in a card queue as the step's own time in its next quote, and the report gives the wait apart.
+  - `run QDIR --resume --redo maps` runs a finished question's steps again; it was refused as "done, not approved".
+    tests/test_hillclimb_investigate.py.
+- `--source earth2-graphcast-operational` and `earth2-graphcast-small` were listed as opt-in starts and refused on every
+  woof, because their rows named the licence the weights had before. Google DeepMind now licenses them CC BY 4.0, and the
+  rows say so; `--accept-licence 'CC BY 4.0'` takes them. tests/test_earth2_input.py.
+- Maps and receipts carry the credit the start's licence asks for. Starts from ECMWF open data, ICON, GEM, ERA5 and the
+  CC BY 4.0 weights other than WeatherNext 2 named no credit; `products` and `render` on a finished run dropped the one
+  its forecast had drawn; and soundings, ensemble, sensitivity and edit-set maps had none. A line set in `WOOF_HEX_SOURCE_CREDIT`
+  still replaces it. docs/init-sources.md lists the lines. tests/test_start_credit.py.
+- A first run that compiles its kernels itself keeps the compiles inside a host-memory budget: half of what is free at the
+  start, and for the `gfs_v17` derivative doors only what is free past the window's own price. One worker a core was
+  planned at 1 GB each; on a 24-core machine 25 of them held 51 GB beside a 120 km window and the machine ran out. Each
+  kernel now counts at its own size, the large ones take turns, and a compile process that dies loses no other
+  kernel's work. `WOOF_KERNEL_PLAN_MEMORY_MIB` sets a lower limit. The kernel packs of the release avoid these compiles
+  where they fit the card and the CUDA version. tests/test_compile_memory.py.
+- The refusal for a missing `nvcc` (`WOOF_GFS_V17_ANALYTICAL_AD=1`) names only what works, the CUDA toolkit's `nvcc` on
+  PATH. It also named `recast-woof[fast-adjoint]`, an extra no woof release has. tests/test_ad_gfs_v17_samf_nvcc.py.
+- Every netCDF file the package opens beside other threads is opened under one lock, the two history writers'
+  in-process fallbacks included. The netCDF library is not safe to call from two threads at once: 0.7.12 closed this for
+  the maps, and a forecast whose writer process could not start still wrote its frames outside the lock.
+  tests/test_netcdf_lock_threads.py.
+- `woof hex sensitivity --suite gfs_v17` says how far the model follows the gradient at the size of an edit, and offers it
+  by that. In a 24 minute window at 120 km, 69 hours into a GFS forecast, the model answers a 1 K change by about 0.90 of
+  what 0.7.12's gradient predicts, and 0.7.12 and the releases before it call that a failed check. Nine tenths of that miss
+  is the boundary layer in the first step, in 25 of 40,962 columns; in each of them the scheme run alone has the derivative
+  the gradient gives, and it answers in proportion only below 0.1 to 0.00001 K. The check now reports two things. The first
+  is the share of the prediction a 1 K change gets: 0.93 in the same window from the forecast's own state (below), and 0.99
+  with 18 columns left out. The second is whether the derivative is right, read in double precision at 1e-5 K and below
+  with the radiation's random cloud sub-columns and the microphysics' switches held as the derivative holds them. In that
+  window it is: along one direction over every field the model gives 0.9999 of the prediction at 1e-5 and at 1e-6 K. That
+  direction judges temperature, density and horizontal momentum; vapour and vertical momentum are too small a part of it.
+  A gradient that is wrong there is refused. One those sizes cannot judge is offered where changes of 1 K and 0.3 K, up and
+  down, get between 0.7 and 1.3 of the prediction (HOLDS AT THE SIZE OF AN EDIT); the line says what could not be judged,
+  and the file and the map keep their names. `--proof` is unchanged ([how to read it](docs/gfs-v17-sensitivity.md)).
+  tests/test_ad_gfs_v17_sensitivity_fields.py.
+- Each field of `woof hex sensitivity --suite gfs_v17` carries its own verdict. One field that could not be judged withheld
+  them all: in the guide's own example (120 km, 2 steps) the temperature gradient agreed with the model to 1 %, and its map
+  was saved as `NOT-JUDGEABLE` because of the vapour, the density and the momentum. A field that passed now keeps its name, one
+  that was not judged goes to `sensitivity.UNCHECKED.nc`, marked there, and the last line names both. A field found wrong
+  still refuses them all. tests/test_ad_gfs_v17_sensitivity_fields.py.
+- `woof hex param-grad --suite gfs_v17` judges a multiplier that 1 +/- 0.3, 0.1 and 0.03 cannot judge again at 1 +/- 1e-6 and
+  1e-7, in double precision with the microphysics' switches held, and reads the offered ones together the same way. At 240 km
+  over 2 steps temperature's multiplier, the largest by nine times, read 0.998, 1.038 and 1.021 of the prediction and was
+  withheld, so a question about the physics would have changed the zonal wind's. Its derivative is right: 0.99996. It is
+  now offered (RIGHT DERIVATIVE, THE FORWARD BENDS) with what a change of 0.1 and 0.3 gets beside it. One of which the model
+  gives less than 0.7 or more than 1.3 of the prediction there is not offered, however exact: in one 120 km run of 2 steps turbulence
+  energy's multiplier was exact at 1 +/- 1e-6, and the model gave -5 % to 11 % of it at 0.1 and 0.3. Where the small
+  sizes cannot judge one either, it is offered if the model gives 0.7 to 1.3 of the prediction at 1 +/- 0.3 and 0.1, up and
+  down (HOLDS AT THE SIZE OF AN EDIT): its derivative has then not been checked exactly, and the output says so. One
+  found wrong is refused, and `--proof`, `--branch-judge` and `--check-precision f64` are unchanged.
+  tests/test_ad_gfs_v17_door_taylor.py, tests/test_hillclimb_investigate.py.
+- `woof hex sensitivity --suite gfs_v17` reads each secondary field (vapour, density, the two momenta) at sizes its own
+  change can be seen at. The steps were capped at a three-hundredth of the field's root mean square, where a change in
+  vertical momentum or vapour stays under the rounding of a 60 km forecast, so the field was withheld however good its
+  gradient. They now go up to a tenth of it where the first sizes resolve nothing; the 1% bar and the two sizes it must
+  hold over are unchanged. tests/test_ad_gfs_v17_sensitivity_fields.py.
+- The kernel pack builder (`tools/build_kernel_packs.py`) waits only for the compiles it started. Another child of the same
+  process that ended first stopped the build with a `KeyError`. tests/test_hex_aot.py.
+
+## 0.7.12
+
+Requires gpuwm 3.0.14 or later in the 3.x series. Runs on the published gpuwm 3.0.14, 3.0.15, 3.0.16 and 3.0.17.
+P3 with a convection scheme and the ensemble percentile maps need gpuwm 3.0.16, and ICON starts on the RUC land
+surface need 3.0.15 (manual section 9.7). `--ad-preset 6h` needs a woof with the six-hour preset; none published
+has it.
+
+Results that change:
+- A plain `woof hex mesh-plan --global-mesh --run` from a source with a `gfs_v17` start (`gfs`, `ifs`, `gefs`, `era5`,
+  `icon` and the other sources whose `woof hex global` run takes `gfs_v17`) runs GFS v17 (`gfs_v17`), by the same rule
+  and with the same words as `woof hex global`. Through 0.7.11 it ran `convection_permitting` with
+  `hrrr-like-aerosol`. Its first line names the suite, why, and the words that run the earlier default
+  (`--physics-suite convection_permitting --forecast-arg=--physics-profile=hrrr-like-aerosol`); a plan that does not
+  fit the card says the same in its refusal. A 60 km globe with a 30 km CONUS box, which 0.7.11 ran on one 32 GB card
+  with that default, is asked 34,020.7 MiB under `gfs_v17` and is refused on that card with those words. A named
+  `--physics-suite` wins. Regional and blended starts, local time stepping and a plan with no `--source` keep the
+  earlier default and say why.
+  tests/test_mesh_plan_door_defaults.py, tests/test_global_vr_mesh_plan.py.
+- A `forecast --restart-from --da-analysis` restart on the WOOF-ArWen route, in correct mode (the default), inserts the
+  analysis only in the columns and edges where it differs from the background the checkpoint names, and keeps the
+  checkpoint's own state everywhere else, as the MPAS suite route already did. It recoupled every column, so an
+  analysis equal to its background did not continue its own forecast: on a 60 km `gfs_v17` globe (GFS 16 Dec 2026
+  12Z, restart at 12 h, one 96 GB card) the MSLP of such a restart differed from the uninterrupted run by up to
+  4.0 hPa six hours later. The same restart's MSLP and 2 m temperature now equal the uninterrupted run's at 18 and
+  24 h. A checkpoint names the background the run wrote at its instant, with that file's SHA-256. In
+  `--physics-mode exact` every column is still recoupled, as MPAS-A does. The insertion rule is the MPAS suite
+  route's own (tests/test_mpas_suite_limited_area.py).
+- `gfs_v17`'s gravity-wave drag takes its vertical coordinate from the vertical grid, not from the start's mean over
+  every column, so a change to one column of a start (an edited start, a finite-difference check's perturbation) no
+  longer moves the drag of every column, and the derivative windows take the same coordinate. A plain `gfs_v17` forecast
+  changes at round-off level: at 120 km (x1.40962, GFS 16 Dec 2026 12Z, 6 h) theta moved by 0.083 K rms, against 0.070 K
+  between a run and its one-ulp twin, and surface pressure by 8.0 Pa against 8.2 Pa. What remains in an edit's far field
+  is float32 round-off that physics thresholds amplify: on that case a one-ulp theta change in one cell and a 1 K edit
+  give the same far field (beyond 10,000 km the median column-maximum theta difference is 0.015 K for both), so edit
+  differences are read against a one-ulp twin. tests/test_gfs_v17_drag_coordinate.py.
+
+Fixed (on by default):
+- Tropical-cyclone views: a storm's track ends where the storm is lost. A track's reach grew 60 km for every hour
+  without a centre and the track never closed, so a different low found up to 42 hours later and more than 2,000 km
+  away joined it, and the map had one straight line across the gap (a 72 h global variable-mesh order: TC-1 lost its
+  centre at f023 and took a low 2,234 km away at f065). A track now ends after 6 hours with no centre, or three frame
+  intervals where frames are further apart; a storm moving at real speeds, or a weak centre missed for a frame or two,
+  keeps one track. `tropical-cyclones.json` names the rule (`track_gap_hours`, `track_missed_frames`, `link_km`,
+  `link_km_per_hour`). tests/test_tc_track_gap.py.
+- A global row run on a producer suite (`woof hex global --physics-suite hrrrv5`, or `rrfs_*`) built the four-level
+  Noah start and stopped at the forecast door. The global door now names the producer suite and its geography to the
+  init, and that start has its own folder beside the default one. tests/test_global_door_producer_init.py.
+- `rrfs_v2_tempo_candidate` is priced from its own runs: by the forecast door on one card, by `mesh-plan`, and for
+  each rank of a run split over several cards. It was priced from the footprint row alone, whose per-column slope came
+  from lighter physics: a 610,089-cell 48 km to 3 km globe on two 32 GB cards was asked 28,107.9 MiB a rank plus a
+  3,203.2 MiB margin, so an idle card would have admitted it, and one 305,412-column member (the size of such a rank)
+  ran out of a whole 32 GB card at its second step. On one 32 GB card (gpuwm 3.0.16, 1 h) the 79,052-, 157,560- and
+  230,005-column members held 16,806, 22,086 and 28,196 MiB and had been asked 10,011 to 18,429 MiB. Two 32 GB cards
+  are now refused for that globe and four are admitted (25,770 MiB a card asked); eight ask 18,566 MiB a card, where
+  the ranks held 17.2 to 17.7 GB. Every other suite keeps its price.
+  tests/test_rrfs_v2_tempo_candidate_price.py.
+- A run over several cards that the driver's memory floor refuses after the door admitted it now says that the card's
+  free memory fell in between, names that card, and gives the one per-card sum both gates use. It reported the
+  whole-run single-card price as the driver's floor and called the two gates a defect (a 610,089-cell mesh on two
+  32 GB cards, after another process took about 360 MiB of the first card).
+  tests/test_driver_floor_refusal_words.py.
+- A physics release download that arrives short, when the connection closes before all its bytes, is fetched again,
+  as a gateway time-out already was. Before, the short file failed its checksum and stopped the forecast (a 3 km
+  regional run among many concurrent downloads, 17 Dec 2026). tests/test_fetch_transient_retry.py.
+- `woof hex regional --members` draws every member's maps hour by hour while the forecast runs, as the global
+  ensemble door and the one-member regional door already do. Before, no member had a map until the forecast's last
+  output time. Three REFS members from 17 Dec 2026 06Z (a 220 km region at 3 km, `hrrrv5`, 6 h, one 32 GB card) made
+  their first map 34 s after the forecast stage started and all 7 hours of each member while the forecast ran; the
+  products pass that follows kept those hours and made the rest, the soundings and the whole-run maps, in 7.2 to
+  7.5 s a member. When the products stage follows in the same invocation (the default), each member's forecast group
+  starts a first look per member, also with `--prepare-ahead` and for a member tried again alone. Its receipt
+  `RUN/members/<key>/live-frames.json` is written before the first frame and recorded as `members[].live_frames` in
+  `RUN/ensemble.json`. A run with `--no-products` or `--stage forecast` draws nothing live, as before.
+  tests/test_regional_ensemble.py.
+- A storm-following case with static zones (experimental, opt-in since 0.7.7) gets through its first move. The
+  move's operator took a cell as copied only when the two members declared its area to within 1e-14 of the cell, and
+  the first member, rebuilt from the generated start's centres, declares the same polygons a few ulps of the unit
+  sphere apart (up to 3.3e-9 of a 3 km cell), so the changed zone was nearly the whole globe and its overlap stopped
+  at "overlap area marginals failed to converge": the GFS 9 Dec 2026 00Z Labrador low with a Nova Scotia 3 km zone
+  stopped at 0 h. A copied cell is now the same generator with the same neighbours and declared areas within 32 ulps,
+  carried at the donor's area, so every donor column closes and a copied value moves by at most that rounding; only
+  the band the move changed is overlapped (24,775 of the member's 123,727 cells on that move). With this and the
+  three fixes below, that case runs its 6 h on one 32 GB card: moves at 0, 0.5, 2 and 3.5 h land 22 to 31 km from the
+  fix that decided each, and every member carries the zone's 12,507 cells over, none regenerated. Moving runs without
+  static zones, and the zone carry of the WOOF-ArWen route, are unchanged. tests/test_moving_static_zones.py.
+- A storm-following run no longer dies at random with a segmentation fault in HDF5 at a move. The resident process
+  prepared the next member's files on one thread while the forecast wrote its tracker frame and, as a segment closed,
+  the run's vertical-grid file on another, and netCDF-C and HDF5 are not thread-safe (a 6 h Labrador low run lost one
+  segment to it and was retried). Every netCDF call the process makes beside the preparation now holds one process
+  lock, for the call only; the preparation's own computing does not hold it. Three runs of a storm-following case to
+  1 h, each preparing its 0.5 h move inside the running forecast, ended 0 with no failed segment, and the 3 h `hrrrv5`
+  3 km speed case writes the same 26 files. tests/test_moving_resident.py, tests/test_netcdf_lock_threads.py.
+- Stages that run side by side in one process no longer use netCDF files at the same moment: the two halves of a blended
+  start, the two intermediates of a split start, the orographic statistics beside an init, and the pair check of a zoom
+  ensemble's starts beside the next member's start. netCDF-C and HDF5 are not thread-safe, so two of them at once could
+  crash the process or leave it running without end. These were found by reading every thread the package starts and by
+  recording every file the processor tests open; none was seen to fail in a run. They now hold the same process lock as
+  the moving runs. The evidence is a test and a record. Eight threads reading frames at once failed 10 of 10 times
+  without the lock and passed 10 of 10 with it. Of the 22 netCDF opens in the products step of a 120 km global run, an
+  unreleased version of this code made 6 without the lock; this release makes none. Repeats of that step show nothing
+  either way: the unreleased version also finished 3 of 3. tests/test_netcdf_lock_threads.py.
+- A storm-following run whose target is already off the start region's safe interior at 0 h starts on the member
+  centred on it, at 0 h, from that member's own analysis. The move was decided at 0 h but made at the first check,
+  30 minutes later, with the storm outside the interior meanwhile (a Labrador low 111 km from the region's centre, and
+  the run reported "incomplete"). tests/test_moving_run_lifecycle.py.
+- A moving case with static zones titles its maps right: the core that follows the target is "Moving core" and each
+  static zone carries its own name. The products door read the order of a mesh's fine regions only from a
+  `resolution-spec.json`, which moving members do not have, so the largest region came first and a Nova Scotia zone
+  was drawn as "Moving core". The door now reads the spec named for the grid (`NAME.spec.json`) and puts a moving
+  case's core first. tests/test_fine_regions.py.
+- `mesh-plan --global-mesh` prices `gfs_v17` in the state the run will hold, as the forecast and global doors price
+  it: binary32, the default since 0.7.6; binary64 under `--numerics strict` (on the plan or in `--forecast-arg`),
+  `GPUWM_WRF_EXACT=1`, `WOOF_HEX_GFS_V17_FAST_DEFAULT=0`, `GPUWM_FWD_SPEED=0` or `WOOF_GFS_V17_FP32_POOL=0`. It priced
+  the binary64 state, so the 60 km globe the global door runs on one 32 GB card (163,842 cells) read "does not fit"
+  at 47,558.8 MiB, where the door asks 31,600 MiB and a 1 h run on 0.7.10 held 27,286 MiB; the plan now asks the
+  door's 31,600 MiB. A 60 km globe with a 30 km CONUS box (184,939 cells) was asked 52,289.9 MiB a card ("fits 3
+  cards") and is now asked 34,020.7 MiB: one 48 GB or 96 GB card, or two 32 GB cards. A `state` line, and
+  `physics_state` in the JSON, name the key and why. The plan also names host memory (`host_memory` in the JSON, a
+  `host memory` line): the largest host peak that runs of the same physics held, what those runs covered (the whole
+  `--generate --run` command, or the forecast stage alone), and whether that peak was read at the plan's size or
+  scaled by cells (derived). A physics with no run on record gets no figure.
+  tests/test_mesh_plan_gfs_v17_state_and_host.py.
+- The `gfs_v17` card price has no step at a shape that completed. A mesh a few columns larger than a completed shape
+  asked the whole curve plus the margin, and an out-of-memory floor that later completed runs contradict still priced
+  the curve; now it asks a few columns' rise more, and between two shapes that completed the ask runs straight. A 60 km
+  globe with a 1 x 1 degree 30 km box (164,098 cells, GFS 18 Dec 2026 00Z, 1 h) was asked 35,161.5 MiB, over the
+  31,642.6 MiB an idle 32 GB card reads; the plan and the forecast door now ask 31,629.4 MiB, and the run completed on
+  such a card holding 27,406 MiB, with 262 maps. Every shape that completed keeps its ask, and only the `gfs_v17` keys
+  move. Two binary32 ranks on one card at 55 levels ask more from 500,000 columns, by up to 1,161.1 MiB at 1,000,000.
+  tests/test_gfs_v17_price_cliff.py, tests/test_gfs_v17_admission.py.
+- `mesh-plan --global-mesh --run` and `global` give their card back to a card queue when the forecast ends, before
+  they wait for the live maps of the last hours; they gave it back at the command's end. On a 60 km globe with a
+  30 km CONUS box on one 32 GB card the card had sat idle for 3 min 51 s after the forecast; now it goes back within
+  2 s of the forecast's end, and the next job in that queue started on it 52 s later. A queue that offers a phase file
+  (`CARD_QUEUE_PHASE`, or the site prefix's `PHASE`) is told too: the lease drops to what its tree still holds.
+  tests/test_mesh_plan_door_defaults.py.
+- A process started without the card (the first look's draws and the live export, the products after a door gives
+  its card back, the forecast door's detached products, a moving run's products redraw) draws its rasters and its
+  soundings on the CPU (`GPUWM_SOUNDINGS_RENDERER=cpu`), so no draw holds a context on the card beside or after the
+  forecast. The first look's draws inherited the card, which showed 508 to 2,154 MiB after the forecast while only
+  the first look and the products ran, none of it in the forecast's admission; and the sounding renderer draws through
+  Vulkan, which an empty `CUDA_VISIBLE_DEVICES` does not hide, so a 508 MiB context showed on a card already given
+  back while the products rendered soundings. Drawn alternately in one lease, the 174 maps of one 12 h frame took 33.9
+  and 44.5 s on the CPU against 35.3 and 45.8 s with the card visible. tests/test_mesh_plan_door_defaults.py.
+- Several windows exported into one `--out` keep a receipt and a column store each. The first keeps
+  `export-receipt.json` and `columns/`; every other view's are `export-receipt.VIEW.json` and `columns.VIEW/`. Before,
+  the second window's receipt replaced the first's, and its column store kept the first window's soundings. A window
+  given no `--view` whose default folder another window holds is filed as `VIEW-w2`; before, it replaced that window's
+  frames. A frame another window listed as ready is not replaced without `--overwrite`.
+  tests/test_export_two_windows.py.
+- `gfs_v17` derivative doors (`tangent`, `adjoint-test`, `sensitivity`, `param-grad`): the reverse gives back the
+  pinned host memory of its tape when it ends, and the host memory price counts that pinned memory. The reverse keeps
+  the part of its tape past its card share in pinned host memory, which stayed held through the built-in check's
+  comparison forwards, and the price counted anonymous memory only: a 60 km `param-grad` of 2 steps on a 96 GB card
+  with a 62 GB host was priced at 42,880 MiB, admitted, and ended by the kernel in its reverse at 60,722 MiB. With the
+  release, a 1-step 60 km reverse dropped its shared memory from 25.6 to 2.4 GB when it ended. The price is refitted to
+  runs at 240, 120 and 60 km read as the kernel counts them (anonymous plus shared): it reads 71,317 MiB for that
+  2-step window, so such a host is refused before anything runs, in one sentence naming the parts, and 62,042 MiB at
+  1 step. The available host memory is read under the process's cgroup limits, so a container or a card-queue lease
+  is judged by its limit. tests/test_ad_gfs_v17_pinned_tape.py, tests/test_ad_gfs_v17_host_price.py.
+- A variable-resolution globe whose fine region reaches past the converter's 90 degree horizon (its refined region,
+  every cell within twice the finest spacing, from its centre) draws its refined-core maps on a lat-lon grid over the
+  region's fine cells at their own spacing, where `rw_mpas_convert --window mesh` refused it. A 120 km globe with a
+  60 km box 50 S-50 N, 160 W-4 W reached 102.76 degrees: its products exited 1 and `mesh-plan --global-mesh --generate
+  --run` returned 2 after a finished forecast. Run again on one 32 GB card, the same command ends 0 with 172 maps, 100
+  of them on the core's lat-lon frame. The same window serves `export --window mesh`. Such a core has no
+  refined-context view, and the products manifest names it in `views_not_drawn` with why.
+  tests/test_wide_region_views.py.
+- A view the converter refuses by name (its own `rw_mpas_convert:` reason, exit 1) no longer fails a products run whose
+  other views were drawn: the run ends 0, the manifest's `refused_views` names the view and the reason, a line
+  `PRODUCTS refused view=NAME: REASON` says it, and the `mesh-plan --global-mesh --run` receipt carries it as
+  `products_refused_views`. A converter crash or signal still fails the run. tests/test_wide_region_views.py.
+- `mesh-plan --global-mesh` (and `--global-mesh --shape`) no longer prints "building it as a limited area (a global
+  variable-resolution mesh is the other choice)" for a zone reaching 60 to 90 degrees from its centre: it builds a
+  global mesh, and the line said otherwise, three times. A limited area keeps the line, once. tests/test_zone_words.py.
+- A zone of a global mesh reaching 90 degrees or more from its centre was refused with "use woof hex mesh-plan
+  --global-mesh", which the run already was. A `lat_lon_box` zone that wide is now priced and built as boxes side by
+  side, each within 85 degrees of its own centre: one fine region. Built whole, the generator made a 150 x 240 degree
+  box as its complement (60 km over 95 % of the cells outside it), because it takes the side of an outline holding its
+  corners' centre; in pieces the same box is 60 km over 99.9 % of its cells, and its 1 h `gfs_v17` run on one 32 GB
+  card ended 0. Any other shape that wide is refused with why and what works (zones that each stay within 90 degrees
+  of their own centre, or a `lat_lon_box`). tests/test_zone_words.py.
+- A fine region whose fine cells span 270 degrees of longitude or more, or reach past 75 degrees of latitude, has no
+  refined-core view: the global view (at the mesh's own spacing) and the default regions (North America, Europe) draw
+  it, as on a uniform globe, and the products manifest names it in `views_not_drawn` with why; `export --window mesh`
+  takes the whole sphere at the mesh's spacing. That 150 x 240 degree box in a 120 km globe was drawn as a whole-globe
+  picture with a blank lens where its 71 degree gap fell. A narrower wide region keeps its lat-lon frame, with its
+  margin stopped at 75 degrees of latitude, where a lat-lon picture starts to stretch toward the pole.
+  tests/test_zone_words.py.
+- A first `woof hex global` run no longer stops when NCAR's server cannot be reached: each global mesh row names a
+  second source, the same pinned archive on the WOOF-ArWen geography mirror, which the mesh stage asks when NCAR does not
+  serve the pinned bytes; a part one source left is resumed from the next, and the fetch receipt names the source that
+  served. On a fresh machine with NCAR's server unreachable the 60 km mesh stage finished from the mirror in 51 s,
+  where 0.7.11 stopped at "Connection refused". tests/test_global_door.py.
+- The preparation cache keeps a filesystem reserve of 10 % of the disk, at least 10 GiB and now at most 100 GiB. On a
+  7.3 TB data disk the reserve was more than the disk had free, so no entry was stored and every run prepared its
+  inputs again. A store that would take a disk below the reserve is still refused. tests/test_prep_cache.py.
+- One row file named twice in `WOOF_HEX_MESH_ROWS` is read once. The `gfs_v17` start of the sensitivity door put
+  the plan's row file in front of the same file its caller named, and the bind refused "two runtime row files". Two
+  different files that register one name are still refused. tests/test_forecast_door_analysis.py.
+- gpuwm 3.0.17 is an engine this release was tested with: `woof hex doctor` names it so, and its row in the
+  published-engine table records the same eight files moved from the 3.0.14 pin as 3.0.16, its tag agreeing with its
+  three wheels. The release's engine measurement now reads a tag's file again when one on-demand fetch fails, and
+  stops after three failed reads, where it recorded the file absent at the tag. tests/test_engine_support.py,
+  tests/test_engine_pin.py, tests/test_measure_tag_blobs.py.
+- A forecast stops within seconds of a SIGTERM: at once before its steps start, and while it steps at the next step
+  boundary, after that step's frame, with its files closed and `forecast-stopped.json` (signal, status 143, where,
+  seconds to stop) written. A moving run that starts over at 0 h waited out the controller's 60 s grace and was
+  killed (62 s); it now stops in 3.07 s. The door no longer waits for its store follower after a stop: a 3 h `hrrrv5`
+  3 km run sent SIGTERM 15 s in took 38.64 s and kept an F000 whose hpbl, hfx and lh were all zero; it now stops in
+  9.44 s with an F000 equal to the plain run's. A second SIGTERM stops at once. A run with no signal writes the same
+  files. tests/test_forecast_sigterm_stop.py.
+- `woof hex doctor` fails when it cannot read the CuPy compiler identity the kernel packs are keyed by, and reads it
+  on CuPy 14.3, which no longer has the key earlier CuPy releases gave (`woof.hex.cuda_backend.cupy_compat`). The
+  `gpu-cu12` and `gpu-cu13` extras accept CuPy 14.3: the 3 h `hrrrv5` 3 km speed case on CuPy 14.3.0 wrote the same
+  26 files (4,043 variables) as on 14.2.0, in 386 s cold and 234 s warm. gpuwm 3.0.17 still asks for CuPy below
+  14.3, so with it the pair installs 14.2, and no prebuilt kernel pack exists for 14.3 yet. tests/test_cupy_identity.py.
+- `gfs_v17`'s card price carries the drag coordinate's step-1 copy on gpuwm 3.0.14 to 3.0.17: one interface field of
+  the whole mesh in the state's width (35.0 MiB at 60 km and 560.0 MiB at 15 km in binary32; 70.0 and 1,120.0 MiB in
+  binary64), once for each rank process on a card. The ADMISSION lines, the `mesh-plan` memory lines and a refusal
+  name it. The 60 km binary32 run still asks 31,600 MiB on a 32 GB card; the 120 km binary32 run asks 13,120.8 MiB,
+  from 13,112.0. Nothing is added with a woof that reads the coordinate without the copy.
+  tests/test_gfs_v17_step_one_copy_price.py.
+- `gfs_v17` derivative doors (`param-grad`, `sensitivity`, `adjoint-test`): before each step's dynamics reverse the
+  window gives back what the physics' reverse left on the card until the room the door's card price gives the
+  dynamics is free. A `param-grad` window of 2 steps at 120 km, priced 30,556 MiB on a 32 GB card, ran out of card
+  memory in its first step's dynamics reverse; it now completes its reverse there (card peak 30,720 MiB). The card and
+  host prices are unchanged. tests/test_ad_gfs_v17_dynamics_room.py.
+- A long run's products no longer run the host out of memory. On a 72 h zoom globe (a 3 km core on 48 km, 297,474 cells,
+  11 views, a 124.8 GiB host) the windowed catalogs' memory doubled hour by hour from about F045 until the host ran out
+  and thousands of maps were lost. Both causes are fixed. The bundled renderer's incremental frame records each carried
+  every earlier frame of their lane; a record now names its own frame, as `frame-source-NNNNN.json` (engine patch 0057),
+  and the 2-5 km updraft-helicity run maximum is carried from one draw of the store to the next, as the 10 m wind's is
+  (engine patch 0058). And the products started any step alone however large: every memory-heavy products step (each
+  view's converter, catalog and render, in the live draws and the products pass alike) now goes through one host-memory
+  budget shared by every woof hex process on the host. Steps side by side keep the host under 70 % of its memory and
+  one step alone may take it to 90 %, each planned from the peaks this run's steps of the same kind held; a step the
+  host cannot give room is refused by name, listed in the products manifest's `budget_refused`, and the pass draws every
+  other map and ends 0. `WOOF_HEX_HOST_BUDGET=0` runs the products pass outside the budget. Replayed hour by hour
+  through the budget with the fixed renderer, that run's global and core views held their windowed catalogs at 0.12 to
+  0.71 GiB to F072 and refused nothing. Maps are unchanged where they were drawn. tests/test_host_budget.py.
+- Live maps no longer take the memory a running forecast needs. On a 96 -> 3 km zoom globe with a 600 km core (256,130
+  cells, `hrrrv5` with Grell-Freitas) on one 96 GB card with a 62 GB host, the kernel killed the forecast at hour 4
+  together with the live renderer, whose global-view import held 23.5 GB. The budget had admitted that import alone up
+  to 90 % of the host beside the forecast, planned it at a 12 GiB default until one had run (such a zoom's global
+  view is drawn on an 1800 x 901 grid at 55 levels: 20 to 23.5 GB an import), drawn the f000 first look outside the
+  budget, and kept no room for the forecast. Now the first look reads the forecast's resident memory every 5 s, and
+  every step of every live draw, the f000 first look's included, keeps room for the forecast to grow (10 % over the
+  most it has held, 1 GiB at the least) and runs only under the 70 % line while the forecast runs. An import not yet
+  seen is priced from its frame's grid (270 bytes a grid point). An import that does not fit runs on 4 or 2
+  threads instead of 8, with the same pictures and 23 to 28 % less memory; one that fits on no thread count is
+  deferred with one line naming why, the live draw's other views stand, and the products pass draws that view's frames
+  after the forecast (the products manifest's `budget_deferred`). A live step still running when the host goes over 95 %
+  beside the forecast is stopped and deferred the same way, and a live draw is the kernel's first choice if the host
+  still runs out of memory. The budget reads a memory cgroup's limit where the run has one. Maps are unchanged; some are
+  drawn after the forecast instead of beside it. tests/test_live_draw_beside_forecast.py, tests/test_products_door.py.
+- A regional forecast split over several cards no longer stops at its first boundary read on free-threaded Python (3.14t)
+  with "BufferError: cannot close exported pointers exist". The thread tasks that gather a rank's rows still held the
+  mapped file's array when the map was closed; the reading thread now holds the only reference and drops it first. A 1 km
+  nest and the 180 m nest inside it (803,132 cells, 2 model hours) ran on two cards with the fix. A forecast on one card
+  does not use this read. tests/test_classic_read_rows_close.py.
+- A `gfs_v17` moving region (off by default, `WOOF_HEX_GFS_V17_MOVING=1`) runs through its moves. Three stops are fixed:
+  the first move was refused where the start's sea ice and the GFS start disagreed ("carried ice volume has no carried
+  ice area"); a new cell with no overlapping old cell of its surface type took its surface from a column of another type;
+  and a land cell beside an ice sheet took a land-ice column's soil. The last two ended in non-finite densities minutes
+  after the move. With the fixes a 15 km region in a 60 km globe (GFS 3 Dec 2026 00Z) ran 3 h with 5 moves and no
+  non-finite value. Moves with other physics suites compute as before. tests/test_moving_seaice.py,
+  tests/test_gfs_v17_lts_moving.py.
+
+Changed (same output, less waiting):
+- The resident wind reconstruction checks the sealed mesh geometry once per cell instead of once per level and cell
+  (`WOOF_HEX_WINDS_CELL_CHECK`). With a 3 km region's inputs (129,042 cells) on a 96 GB card a call took 1.10 ms
+  against 4.85 ms, with the same 7.6 million values in each output, and a whole 3 h `hrrrv5` forecast wrote equal
+  history and diagnostic files with it on and off (26 files, 4,043 variables). tests/test_winds_cell_v841.py.
+- A warm restart reads its checkpoint carrier in parallel 64 MiB blocks, and the whole file is still verified before
+  anything is unpickled (`WOOF_HEX_CARRIER_PARALLEL_READ`); checkpoints seal arrays of 64 KiB and more after the
+  pickle stream, each on a page boundary, and a restart takes them as views of the verified buffer instead of a second
+  copy (`WOOF_HEX_CARRIER_OUT_OF_BAND`). A 4.57 GB carrier was read in 6.6 to 7.9 s against 44 to 56 s front to back
+  on a shared host. Carriers written before load as before. tests/test_warm_start_reads.py.
+- A DA-cycling restart decodes its analysis fields in one bridge run (`WOOF_HEX_CONTRACT_BATCH_READS`), starts that
+  decode beside the load of the restart carrier (`WOOF_HEX_DA_ANALYSIS_PREFETCH`), and hashes the analysis on its own
+  thread. tests/test_contract_batch_reads.py.
+- Each of these is on by default, and `=0` turns it off; forecasts run with each on and off wrote the same files.
+- The kernel packs a fresh install downloads are rebuilt for this release (`kernel-packs-v0.7.12`): each of the six
+  compiler families adds 8 images, the wind cell check's module (`WOOF_HEX_WINDS_CELL_CHECK`) in its two option sets
+  on 4 architectures; every other image is the 0.7.10 packs' own. With the 0.7.10 packs that module
+  would compile on first use. docs/kernel-packs.md.
+
+Added (experimental, off by default):
+- `python -m woof.hex.torch_bridge.training.station_seed` writes the station loss derivatives that
+  `native_column_gradient --seed` reads, from an ordinary forecast, its start, a column checkpoint and matched reports
+  (the column-correction fit's `--seed` file, which no command wrote before). docs/differentiable/TRAINING.md,
+  tests/test_station_seed_reader.py.
+- Experimental, opt-in PyTorch weather interface. Map pressure-level tensors to and from Hex, drive a regional
+  window with differentiable boundaries, use a coupled GFS window, and save or reopen a hillclimb recipe and its
+  checked parameters. Train a stepwise network on the evolving regional columns. For partitioned forecasts the
+  learned correction reads each rank's own cells. See docs/differentiable/WEATHER.md
+  and tests/test_torch_weather.py.
+- The experimental radar loss compares simulated and observed radial velocity, including folded observations.
+- `woof hex mesh-rotate --grid G [--static S] --center-lat LAT --center-lon LON --out DIR` moves a one-cap variable
+  global mesh's fine area to a new centre, builds its static there from the geography (a static is never rotated),
+  checks the pair, and writes `mesh-rotate-receipt.json` with the spacing at the new centre. The cap's centre comes
+  from the generator spec beside the grid, else from the cells; a mesh with more than one fine area is refused by name.
+  A 610,089-cell 48 km to 3 km mesh moved to 28.4N 80.6W, its static rebuilt, in 33.6 s, with 3,012 m spacing at
+  the new centre (median 3,043 m within 100 km); a mesh with a 3 km core and a second 3 km zone was refused in 0.9 s.
+  tests/test_mesh_rotate.py.
+- `woof hex hillclimb`: a frozen `gfs_v17` 60 km benchmark and the tools to test a changed configuration against the
+  default, for people and agents. A plain run with hillclimb unused is unchanged, and no default comes from it. Two
+  recipes were submitted to the 15 locked cases and neither scored above the default. The composite (higher is better,
+  five-day forecasts, a development build of this release) was -0.130698 for the default, -0.130832 with the cloud
+  water and cloud ice tendencies scaled by 1.05 and 1.020416, and -0.132324 with that change and a trained column
+  correction. Its words:
+  - options (`options`, `schema`): the catalogue of every engine option, generated from the engine's own tables (every
+    door's flags, the MPAS-A dynamics options, the `GPUWM_*` words, the `gfs_v17` suite row and its 13 tendency
+    multipliers, the WOOF-ArWen namelist contract), with type, range, default, cost, gradient and whether a recipe may set
+    it: 114 of 3,675 may, 18 of them with a gradient. An option no rule names is listed as unreviewed and not allowed.
+    tests/test_hillclimb_options.py.
+  - recipe (`validate`, `hash`): a recipe (`gpuwm-hex-hillclimb-recipe/1`) names options and a start; it is checked
+    against the catalogue, every refusal named, and identified by a canonical hash. tests/test_hillclimb_options.py.
+  - bench (`bench`, `verify`): 30 frozen cycles from December 2024 to November 2025 (20 for development, 10 locked for
+    the final test, and a 10-day block of 12-hourly cycles for start modes); truth packs from open data with every
+    input hashed (GFS analyses, ERA5, the WeatherBench 2 climatology, withheld GDAS radiosonde, aircraft and surface
+    observations with NCAR ds351.0 aircraft dumps under CC BY 4.0, GPCP daily rain); scorer v1, a composite of z500
+    anomaly correlation at days 3 and 5, MSLP and 850 hPa temperature RMSE, radiosonde, aircraft and surface RMSE and
+    daily rain ETS, scored against frozen NOAA GFS forecasts; receipts with tree and output digests; and `verify`,
+    which runs a receipt again and compares its bytes on the same card class, or its scores within a tolerance across
+    classes; the tolerance comes from receipts of one recipe on two card classes (`bench tolerance`, with a
+    leave-one-out check), and across classes the composite decides, a single term beyond its own limit being a
+    warning. Starts (cold from any init source, cold with a WOOF-RDA analysis correction, warm-cycled, warm-recentred)
+    are built once per case, and a start whose inputs include one valid after the case's start is refused.
+    tests/test_hillclimb_bench.py, tests/test_hillclimb_bench_starts.py, tests/test_hillclimb_bench_correction.py.
+  - edit (`edit --spec EDITS.json --out RUN`): balanced state edits run beside an unedited control from one base (a
+    global row or a `mesh-plan` variable mesh, a source, a cycle, a suite, a length), each through the forecast door
+    with the base's own arguments, with difference maps against the control and a receipt. Edits: a thermal or moisture
+    change in a region and pressure layer, with mass rebuilt by the start's own hydrostatic relation and a balanced
+    wind; a vortex put in or its axisymmetric part taken out; a feature shifted; an open-water sea-surface temperature
+    patch; physics constants. Each member's first hour is set beside the control's surface-pressure tendency and its
+    hydrostatic balance beside the start's, and a member that jolts is named. On a 60 km `gfs_v17` globe (24 h, one
+    96 GB card) a warm layer, a vortex, and a trough shifted 300 km as a layer and as a column each added 0.03 to
+    0.48 hPa an hour to the first hour's mean surface-pressure tendency. An aim places an edit where the sensitivity
+    door's gradient is largest; its window is 2 to 4 steps, since the reverse grows with its steps. A set of two or
+    more members runs one more forecast, the noise twin: the control's start with theta one float32 ulp higher in one
+    cell near the edits. Its difference from the control is what round-off alone grows into, so the maps and the
+    receipt give each member's difference beside the twin's envelope and mark the cells within noise
+    (docs/hillclimb-edit.md, "The noise twin"); `--no-noise` turns it off. Each forecast of a set has its own scratch
+    tree, so a set split over cards (`--devices 0,0`) runs. tests/test_hillclimb_edit.py,
+    tests/test_hillclimb_edit_noise.py.
+  - climb (`propose`, `run`, `score`, `grad`, `status`): from the default recipe, a step along the gradient of the 13
+    multipliers (`param-grad --suite gfs_v17` on the case's start, or `grad --from` a gradient made on another card), a
+    line search along it, then single moves, on development cases only; each run through the card queue
+    `WOOF_HEX_POOL_RUN` names (without one, on the visible card), scored by a paired case bootstrap, inside a card-hour
+    budget and a stop rule. tests/test_hillclimb_climb.py.
+  - comparing and scheduling trials on the development cases (`compare`, `maps`, `trials`, `moves`, `screen`, `batch`):
+    the weighted terms and field changes behind a score difference; paired maps from the reduced runs, without a
+    card; a library of per-case statistics with a paired interval on the pooled score; recipes combined, bracketed and
+    tested for interaction; how well short leads or fewer cases rank recipes against the five-day score; and matched
+    cases run in waves over several cards (a preview unless `--execute`). docs/manual/hillclimb.md,
+    docs/hillclimb-agents.md, tests/test_hillclimb_compare.py, tests/test_hillclimb_trials.py,
+    tests/test_hillclimb_screen.py, tests/test_hillclimb_batch.py, tests/test_hillclimb_moves.py.
+  - learned corrections (`train`, `register`, `fast`): a small column network with bounded temperature, vapour and wind
+    rates, trained through the 60 km `gfs_v17` adjoint or on stored 120 km trajectories inside a set number of minutes,
+    and run in a forecast by a recipe's `ml.*` options. Weights are registered by content hash with a manifest of their
+    training cases, and weights trained on a locked case are refused. No weights ship. A short fit is aimed at the
+    drift of its own windows, not at a five-day score: the one correction submitted, fitted on one 360 s step of one
+    case, scored below the same physics without it on the 20 development cases and on the locked ones. Needs the torch
+    extra.
+    tests/test_hillclimb_ml.py, tests/test_hillclimb_fast.py.
+  - tools (`tools`, `mcp`): the agent tools as a manifest and as a stdio JSON-RPC server (MCP `tools/list` and
+    `tools/call`); docs/hillclimb-agents.md is the agents' guide. tests/test_hillclimb_options.py.
+  - investigate (`investigate plan | approve | run | report | propose | templates | schema | session`, and
+    `woof hex ask "QUESTION"`): a question about a forecast is matched by a playbook, without a language model, to the
+    experiment that answers it (the `gfs_v17` adjoint over the 3 h before the lead with targeted, opposite-signed and
+    decoy edits; a start comparison; a physics multiplier trial; a spread set; the bench's cases scored for a bias; a
+    what-if edit; a zoom globe; a forecast). The plan shows exact commands, a quote from rates read on the card class,
+    the result that would confirm or reject the idea, and every input with its valid time; a forecast input after the
+    case's start is refused. It runs supervised (plan, approve, run) or inside a hard budget, and writes an evidence
+    report: the result against the stated test, a confidence with caveats, maps, numbers and every command. Asked
+    whether an IFS start would have caught a low that a 60 km `gfs_v17` run from GFS 15 Dec 2026 00Z made 10.9 hPa
+    too deep at day 3, it answered no on that one case: from the IFS start the low was 9.5 hPa too deep, and the two
+    starts differed by 1.3 hPa. A start from an hour inside a run converts the surface categories of columns whose
+    sea ice formed or melted since the run's start, by the engine's own sea-ice rule.
+    `examples/investigate/quickstart.sh` installs, fetches and asks a first question.
+    tests/test_hillclimb_investigate.py.
+- `WOOF_HEX_TENDENCY_MULTIPLIERS=theta=0.98,qv=1.01` scales, in a forward run, the phase-one physics tendencies that
+  `param-grad --suite gfs_v17` differentiates; the forecast receipt records it when set. Unset, nothing is added.
+  docs/gfs-v17-sensitivity.md, tests/test_hillclimb_options.py.
+- `WOOF_HEX_START_SEA_PATCH` adds a per-cell sea-surface temperature change on open water to a `gfs_v17` start's
+  ocean temperatures. The `gfs_v17` start takes its sea from the GFS surface analysis, so a change written into the
+  init alone never reached the run. tests/test_hillclimb_edit.py.
+- `WOOF_HEX_BALANCE_REGIONS` makes `--balance-series` also sample named cell sets; unset, the sampler is as before.
+  tests/test_hillclimb_edit.py.
+- `forecast --background-hours H[,H...]` writes the background file at the named hours only (WOOF-ArWen route, one
+  card; the MPAS suite route refuses it by name). A background is 1.1 GB at 60 km and a restart needs one: a 72 h
+  60 km `gfs_v17` forecast on one 32 GB card that wrote one at every frame took 1,488 s of door time, against 399 s
+  for a plain run of the same length and 622.5 s for one that wrote it, and a checkpoint, at hour 69 only. The
+  background is written with a history frame, so an hour that is not a history time is refused by name.
+  docs/cli-options.md, tests/test_background_hours.py.
+
+Known limit:
+- Where no prebuilt kernel pack matches the installed NVRTC, or the pack cannot be downloaded, a first run compiles the
+  shipped kernels in up to one worker process per core. The host-memory price of a `gfs_v17` derivative window does not
+  count those workers. On one 24-core machine, 25 of them held 51 GB beside a 120 km window's own 25 GB, and the host ran
+  out of memory. `WOOF_KERNEL_PLAN_WORKERS=N` limits the workers.
+
+## 0.7.11
+
+Requires gpuwm 3.0.14 or later in the 3.x series. Runs on the published gpuwm 3.0.14, 3.0.15 and 3.0.16.
+The code is 0.7.10's; only the GPU extras change.
+
+Fixed (on by default):
+- The `gpu-cu12` and `gpu-cu13` extras hold CuPy below 14.3. CuPy 14.3.0 (17 Dec 2026) removed
+  `cupy.cuda.compiler._get_cupy_cache_key`, which the kernel prewarm and the prebuilt kernel packs' identity read,
+  so a fresh `pip install "recast-woof[gpu-cu12]==0.7.10"` took 14.3.0 and its first forecast stopped on an
+  AttributeError. With the bound pip takes CuPy 14.2, also beside gpuwm 3.0.16's open bound. The `ad` and `rocm`
+  extras already pinned 14.2.0.
+
+## 0.7.10
+
+Requires gpuwm 3.0.14 or later in the 3.x series. Runs on the published gpuwm 3.0.14, 3.0.15 and 3.0.16.
+P3 with a convection scheme and the ensemble percentile maps need gpuwm 3.0.16, and ICON starts on the RUC land
+surface need 3.0.15 (manual section 9.7). `--ad-preset 6h` needs a woof with the six-hour preset; none published
+has it.
+
+Results that change:
+- P3 and ISHMAEL on a regional mesh finer than 4 km (a 3 km region, its graded rim included) run no convection scheme
+  by default, as HRRR and RRFS do at 3 km; Grell-Freitas there made false bands of echo and a weak stratiform shield.
+  `--convection gf` still runs it. Thompson, hex's default suite, global meshes and zoom globes are unchanged. The
+  run's log names the 4,000 m rule that turned the scheme off. tests/test_p3_convection_off.py,
+  tests/test_bind_convection_line.py.
+
+Fixed (on by default):
+- `--pbl-cadence SECONDS` on the MPAS suite route is refused by name. That route takes its PBL interval from the physics
+  namelist (`config_pbl_interval`) and never read the flag, so a run with it went on as if it had not been given and no
+  receipt named it. `auto` is still accepted. tests/test_pbl_cadence_suite_route.py.
+- `adjoint-test --suite gfs_v17` under `WOOF_AD_STABILIZE=1` gives its own verdict. It printed `FAIL`, exit 3, for
+  what the stabilisation is: its gradient is the derivative of the held and damped model, and at 240 km over one step
+  the forward's change read a steady 0.954 to 0.968 of it at all 9 sizes. The line did not say the stabilisation was
+  on. It now begins with the policy, and the Taylor check runs the exact tangent of the same window along the same
+  direction and judges the forward's ratio in the band that the exact slope over the stabilised slope sets, with the
+  usual bar of 0.01 (240 km, 1 step: factor 0.964, band 0.954 to 0.973). Inside it, steady, the verdict is `STABILISED
+  AGREES`, exit 0; outside it, still `FAIL`. The dot, squares, species and zero checks are unchanged, and nothing
+  changes without the variable. tests/test_ad_gfs_v17_stabilised_verdict.py.
+- A forecast's receipt records the `WOOF_HEX_*` speed switches set for it (`speed_switches`), `WOOF_HEX_FAST_WAVE5`
+  among them, as docs/fast-mode.md says. Nothing wrote the key before, so a run of record with such a switch left no
+  trace of it. A run with none set writes the receipt it wrote before. tests/test_forecast_receipt_speed_switches.py.
+- A `gfs_v17` start fetches GFS's soil-colour tiles again when a request is reset, dropped or timed out, as its ozone
+  ranges and fix files already were. Before, one dropped request among the six stopped the start: a two-rank 120 km
+  run from GFS 16 Dec 2026 12Z stopped at "Remote end closed connection without response". The start's other
+  downloads (the donor files a non-GFS source builds from) are tried again the same way. A missing file (HTTP 404)
+  still stops at once. tests/test_gfs_v17_soil_color_retry.py.
+- A physics table fetched on its own (MPAS's OZONE_PLEV.TBL among them) is fetched again when the request is reset,
+  cut short or answered 408, 425, 429 or 5xx, as the larger table sets already were. Before, one reset stopped the
+  forecast at "could not fetch ... Connection reset by peer" (a 3 km regional run, 17 Dec 2026). A 404 still stops at
+  once with the same advice. tests/test_fetch_transient_retry.py.
+
+Changed (same output, less waiting):
+- A regional forecast waits less on the card, with the same output. The specified-zone overwrite keeps its two driving
+  buffers from step to step instead of allocating and zero-filling two whole-mesh edge fields at every recover
+  (WOOF_HEX_SPECZONE_REUSE), and the boundary tendency adjust and reset read the driving state into kept buffers the
+  same way, 38 cell and 18 edge fills a step fewer (WOOF_HEX_BOUNDARY_DRIVING_REUSE). A run alone on its card batches
+  its long-wave and short-wave radiation columns by its free memory, as a single run's policy does, not 1,024 at a
+  time; members that share a card keep the 1,024 cap (WOOF_HEX_RADIATION_WIDE). MYNN-EDMF counts the card pool's idle
+  blocks when it chooses its whole-batch arena, so it no longer falls back to the 512 MiB workspace on a card whose
+  free memory sits in that pool (WOOF_HEX_MYNNEDMF_IDLE_POOL). Each is on by default; `=0` turns it off. A 3 h hrrrv5
+  forecast of a 3 km region (129,042 cells, fast numerics), run from the installed wheel on one 32 GB card twice with
+  all four on and twice with all four off, wrote the same history and diagnostic files in all four runs (26 files,
+  4,043 variables), the same as 0.7.9's; its time stepping took 205 and 192 s on against 206 and 200 s off, which
+  does not separate from the spread between repeats.
+  tests/test_forecast_host_waits.py, tests/test_boundary_driving_reuse.py, tests/test_mynn_arena_idle_pool.py.
+- The kernel packs a fresh install downloads are rebuilt for this release (`kernel-packs-v0.7.10`): kernel sources moved
+  with the card-wait changes above, so each of the six compiler families carries 16 new images (4 kernel modules on 4
+  architectures) and drops the 8 that no source compiles any more; every other image is the 0.7.8 packs' own, byte for
+  byte. With the 0.7.8 packs those 4 modules would compile on first use. docs/kernel-packs.md.
+- A warm restart checks its sealed moving carrier in 64 MiB blocks on up to 8 threads before it unpickles it, instead
+  of waiting on one whole-file hash on one thread (WOOF_HEX_CARRIER_BLOCK_DIGESTS, on by default; `=0` turns it off).
+  A checkpoint now also records each block's sha256 beside the whole file's; carriers written before read as before.
+  With a 4.57 GB carrier on a 96 GB-card host the load took 4.39 s against 5.17 s, and a 3 h run from it wrote the
+  same history and diagnostic files either way. tests/test_carrier_block_digests.py.
+- The host's block-parallel copies and writes hand their blocks to a pool of threads kept for the life of the process,
+  one per width, instead of starting and joining up to 32 threads on every call (WOOF_HEX_HOST_POOL, on by default;
+  `=0` turns it off). Every block still finishes before the call returns, and the first failure in block order is
+  raised. On a 96 GB-card host a 3 h hrrrv5 run of a 3 km region (129,042 cells) wrote the same files with it on and
+  off, cold and from a restart, and reached its first dynamics step 0.6 to 0.8 s sooner.
+  tests/test_host_kept_pool.py.
+
+Added (experimental, off by default):
+- `--ad-preset 6h` on `tangent`, `adjoint-test`, `sensitivity` and `param-grad` (`--suite gfs_v17`) runs the
+  derivative under woof's six-hour stabilisation preset: the moist, land-surface and orographic-drag holds with
+  stronger damping (docs/gfs-v17-sensitivity.md). It needs a woof with that preset (`WOOF_AD_STAB_PRESET`); on one
+  without it, gpuwm 3.0.14 to 3.0.16 among them, the word is refused by name before any card. The door writes the
+  preset before its strict restart, records it and the policy in `receipt.json`, and refuses an environment that sets
+  another preset or `WOOF_AD_STABILIZE=0`. On 9 Dec 2026 a two-step run with a woof build that has the preset
+  (60 km, one 96 GB card) kept the forward, both tangent steps and the second reverse step finite; no run over 6 h
+  has been made.
+  tests/test_ad_gfs_v17_preset_door.py.
+- The compiled reverse's card tape can store its snapshots compressed: `HEX_AD_TAPE_COMPRESSION=int8_block` (about a
+  third of the bytes of binary32) or `fp16_scaled` (about half). The gradient is that of the rounded saved inputs,
+  not the exact one; the FCT limiters, non-float buffers, halo exchanges and host-offload snapshots stay exact. Unset,
+  the tape is the same bytes as before. One dry-dynamics step at 120 km (40,962 cells, 55 levels, one 32 GB card,
+  gpuwm 3.0.16) held a 6.32 GB tape unset, 1.93 GB with `int8_block` and 3.39 GB with `fp16_scaled`; the gradient's
+  relative L2 difference from the unset one was at most 7.1e-5 and 4.6e-6 per prognostic field, and unset it was the
+  same bytes as 0.7.9's. docs/differentiable/COMPILED-REVERSE.md, tests/test_ad_compressed_steptape.py.
+- `WOOF_HEX_FAST_WAVE5=1`: the Wave-5 dynamics and transport kernels for a global `gfs_v17` run in fast mode, which a
+  plain `gfs_v17` run takes by default. Values move at binary32 rounding. A region, another suite, strict numerics or a
+  run with fast mode turned off refuses it; unset, every kernel and launch is the same. On a 120 km globe (GFS 8 Dec
+  2026 12Z, 12 h, gpuwm 3.0.16, one 32 GB card) a run with it differed from one without by 0.18 K RMS in 2 m
+  temperature and 10 Pa RMS in surface pressure, and `=0` wrote the same files as unset, byte for byte. Its time per
+  forecast hour (0.61 and 0.64 s, against 0.65 and 0.67 s without) did not separate from the spread between repeats.
+  tests/test_fast_wave5.py.
+- `WOOF_HEX_HISTORY_WRITER_NICE=N` (1 to 19, Linux) runs the two history writers at a lower CPU priority. The files
+  are the same; its effect on speed is not measured. tests/test_history_writer_priority.py.
+- `WOOF_HEX_GFS_V17_WATER_TABLE_BALANCE=1` puts a `gfs_v17` start's water table where each land cell's 1-2 m soil
+  layer is in balance with it, instead of the cold start's 2.5 m (aquifer 4900 mm) on every land cell, from which GFS
+  v17's groundwater wets or drains that layer in the first hours. On a 120 km globe (GFS 8 Dec 2026 12Z, gpuwm 3.0.16)
+  the layer's land mean then gained 0.004 in 6 h against 0.052, and the South American afternoon ran 0.06 to 0.19 K
+  warmer at the stations, up to 9.2 K in single Amazon cells. Unset, the start is the same as before.
+  tests/test_gfs_v17_water_table.py.
+
+## 0.7.9
+
+Requires gpuwm 3.0.14 or later in the 3.x series. Runs on the published gpuwm 3.0.14, 3.0.15 and 3.0.16.
+P3 with a convection scheme and the ensemble percentile maps need gpuwm 3.0.16, and ICON starts on the RUC land
+surface need 3.0.15 (manual section 9.7).
+
+Fixed (on by default):
+- A coupled ocean with its own sea ice on `gfs_v17` (`--ocean-mode coupled --coupled-ocean-sea-ice mevp`, experimental)
+  runs. With 0.7.8 and gpuwm 3.0.15 and 3.0.16 it stopped at its first step with "RestartManifestError: PhysicsDriver
+  attribute 'gfs_diagnostics' is not classified in the restart manifest": the coupled ice for the gfs-sfcf `icec` and
+  `icetk` rows was handed over on woof's driver, whose restart manifest refuses an attribute it does not know. It is
+  now kept on hex's own side, and the rows read the same ice. `tempo_edmf` was not affected.
+  tests/test_ocean_coupled_gfs_v17_driver_untouched.py.
+- With that coupled sea ice, a frame's history `xice` and gfs-sfcf `icec` show one ice cover, the ice after that
+  step's coupling. `xice` held the ice the step's physics ran on, one coupling earlier: at 01Z of a 120 km globe the
+  two differed in 1,902 cells by up to 0.003. Only the history `xice` changes; with gpuwm 3.0.16 every other field of
+  the forecast is byte-identical. tests/test_ocean_coupled_gfs_v17_driver_untouched.py.
+- The `gfs_v17` derivative doors were priced under what they hold at 240 km: `param-grad` was admitted on a card with
+  between 20,512 and about 22,200 MiB free and ran out of memory in its reverse, and the tangent stage of
+  `adjoint-test` held 21,878 MiB, over the 20,512 `tangent` was priced at. The price left out the Noah-MP land
+  surface's adjoint, which only a reverse holds (its tape, 1,024 MiB a sweep of 1,024 columns, and its arrays, from
+  woof's own shapes), and the derivative kernels' larger thread stacks, which CUDA keeps for every thread the card
+  can hold (4,528 bytes more a thread in a reverse, 6,656 with a tangent: 1,128 and 1,658 MiB on a 32 GB card; the
+  door reads the card's own count). Both are now in the price (240 km on that card: `sensitivity` and `param-grad`
+  22,796 MiB, `tangent` 22,253, `adjoint-test` 23,353, all were 20,512). Each further seed lane of `adjoint-test` is
+  now priced at what it holds, its own gradients (416 MiB a lane at 240 km with the margin, was 4,850), so more seeds
+  run at once where they fit: on a 32 GB card at 240 km, all 3. tests/test_ad_gfs_v17_paramgrad_price.py.
+
+Changed (same output, less waiting):
+- A region from a packaged source (RRFS, a REFS member) starts its forecast sooner. Its download runs beside the mesh,
+  the init starts once the start's lead is composed, and the other leads and their boundary hours are written while the
+  init and the forecast run, on any suite (hrrrv5's boundaries come from its own producer, one hour at a time). A REFS
+  member region (3 km, 30,120 cells, 6 h, hrrrv5, default numerics, gpuwm 3.0.16) reached its first step 57 s after the
+  door started on a 16 GB card (49 s with its mesh from the cache), where 0.7.8 took 131 s. Every history file, the init
+  and every boundary file hold the same values and attributes as before; only the `file_id` each writer draws at random
+  per file differs, as it does between two runs of 0.7.8. `--boundary-stream off` keeps the old order.
+  tests/test_lead_stream.py.
+- A region's mesh is reused when the same plan was built before on the host: `mesh-plan --generate`'s files are kept
+  in a cache keyed on the plan (its words, woof hex's code, the mesh and static engines, the vertical declaration and the
+  geography's file list), and every file is checked against its sha256 before a run reads it. The cache is `mesh/`
+  under the cache root (docs/caches.md), about 0.5 GB for a 3 km region of 30,000 cells; WOOF_HEX_MESH_CACHE names
+  another folder, and `off` generates every time. tests/test_mesh_cache.py.
+- A regional forecast waits less on the host, with the same output. Each boundary file's receipt is checked once, ahead
+  of the forecast, and again only if the file changes (WOOF_HEX_LBC_VERIFY_AHEAD); HAILCAST's kernels are read ahead
+  and its hail model runs beside the forecast on a second stream (WOOF_HEX_HAILCAST_PACK_AHEAD,
+  WOOF_HEX_HAILCAST_SIDE_STREAM); the physics pools' fields are laid out on the card, not the host
+  (WOOF_HEX_POOL_UPLOAD_ON_CARD); and the time ledger is written by a background thread (WOOF_HEX_LEDGER_BACKGROUND).
+  Each is on by default; `=0` turns it off. A 3 h hrrrv5 forecast of a 3 km region (129,042 cells, fast numerics) on one
+  32 GB card took 230 and 226 s, against 246 and 247 s with all five off (two pairs from the installed wheel, woof
+  3.0.16); construction and the first step took 19 and 16 s, against 30 and 28 s. The four runs wrote identical history
+  and diagnostic files, variable by variable (26 files, 4,043 variables). tests/test_forecast_host_waits.py.
+- gpuwm 3.0.16 has its own engine row: the eight files that moved from the 3.0.14 pin are recorded, and its radiation
+  helpers are a measured set, so a forecast on it no longer prints that they are not. It runs the same path as
+  before.
+
+## 0.7.8
+
+Requires gpuwm 3.0.14 or later in the 3.x series. Runs on the published gpuwm 3.0.14 and 3.0.15; its tests and a forecast
+ran on a gpuwm 3.0.16 release candidate. P3 with a convection scheme and the ensemble percentile maps need gpuwm 3.0.16,
+and ICON starts on the RUC land surface need 3.0.15 (manual section 9.7).
+
+Fixed (on by default):
+- An ensemble's members complete their start as a single forecast does, on `global`, `regional` and zoom globes. With
+  `tempo_edmf` every member was refused ("init carries a partial model species row"); woof hex 0.7.7 does the same.
+  With `arwen_thompson_column`, or aerosol-aware Thompson picked by `--physics`, members from a GFS start ran without
+  aerosols, so such ensembles change: a member now starts with the climatological aerosols its single forecast has. No
+  other field of a start moves. tests/test_gfs_v17_roster_start.py.
+- `global-cycle` took `--waves`, `--wind-farms`, `--vertical-spec`, `--chemistry-config`, `--lagged`, `--stochastic`,
+  `--sppt`, `--skeb`, `--memory-margin`, the map labels and other flags it shares with `global`, 22 in all, and ignored
+  them: cycles run with them before this release ran without them, and nothing said so. Each cycle's run now gets them.
+  `--work-dir`, `--lead-hours`, `--from-last-hour` and `--staged` cannot hold for every cycle and are refused by name.
+  tests/test_global_percentiles.py.
+- `global` without `--members` refuses `--stochastic-seed`, which it ignored, and says in one line that
+  `--members-per-card`, `--cards-per-member`, `--init-jobs` and `--prepare-ahead` act only with `--members`.
+- A coupled ocean with its own sea ice (`--ocean-mode coupled --coupled-ocean-sea-ice mevp`, experimental) runs. It
+  stopped at its first step with KeyError 'coupled_ice_temp'. tests/test_coupled_ice_temp.py.
+- `physics-resources fetch` repairs an installed physics release that lost a file. It refused with "is absent or
+  differs from pinned sha256", though `doctor` names it as the remedy. tests/test_physics_resources_fetch.py.
+- A run on a cold kernel cache could hang (14 and 56 min seen), holding a module's lock while waiting for its prewarm's
+  copy, which needed it. It now lends the lock meanwhile; dead or stopped holders are taken over.
+- A region from ICON west of Greenwich (over the Americas) runs. Since 0.7.7 it stopped at its first boundary hour with
+  "gdt101_remap plan refused icon". tests/test_icon_window_longitudes.py.
+- P3 with a convection scheme no longer fills the map with false 25 to 30 dBZ echo. The convection scheme gives ice mass
+  without a particle number, and P3 held that ice at its largest size. The fix is in gpuwm 3.0.16; with an older woof a
+  P3 run with convection on is refused by name before any download. With gpuwm 3.0.16 a P3 start also keeps the
+  analysis's snow and graupel as P3's ice.
+- A region can be cut from a regional run on ArWen physics (`regional --parent-*`), whatever its suite. It stopped with
+  "u=None is refused", because those runs' history files lacked the wind on cell edges. They now hold it (`normal_u`, as
+  global runs' do) and grow by about 41 %: 14.5 MB a frame on a region of 27,769 cells. No other field changes.
+  Runs made before 0.7.8 have to be run again to be cut. tests/test_regional_from_parent.py.
+- A P3 region can be cut from a P3 parent run, whose frames hold no separate snow or graupel; it stopped with "qs=None is
+  refused". It takes the parent's rime at its start and along its boundaries, where its graupel and hail arrived as
+  unrimed snow. Under a parent of another scheme, the parent's snow and graupel become P3's ice.
+  tests/test_handover_numbers.py.
+- A scheme the run's MPAS physics suite does not have is refused before any download, with the suite that runs it. P3 on
+  a region's default suite downloaded and prepared everything, then stopped. tests/test_scheme_routes.py.
+- A default run with a WSM6-family scheme no longer stops on a snow ratio a rounding step above 1 (one stopped at
+  4,590 s on 1.00000048). Strict numerics keeps the tight bound.
+- `config_dynamics_split_steps` takes any positive count on every suite. The MPAS suites refused any but 1 and 3.
+- A radiation interval the timestep does not divide runs at the nearest whole number of steps, as WRF does, and says so
+  in one line. It was refused, MPAS-A's own 720 s step with 1800 s radiation included; that pair runs every 3 steps.
+- Step receipts name the physics schemes and the gravity-wave drag the run selected. They listed an older set.
+- `gfs_v17` under `--numerics strict` is priced with its double-precision radiation. At 120 km and 127 levels it was
+  admitted on a 32 GB card and then ran out of memory. The prices now add the measured strict increment.
+  tests/test_strict_radiation_pricing.py.
+- `gfs_v17` at 120 km and 127 levels is admitted on an idle 32 GB card; it was refused "short by 0.0 MiB".
+- The 60 km `gfs_v17` globe runs on one 32 GB card that nothing else uses; 0.7.5 to 0.7.7 refused it there. Two 24 h runs
+  held 28,262 and 28,306 MiB, one from the start that had run out of memory on 0.7.5. The door asks 31,600 MiB free.
+  tests/test_gfs_v17_admission.py.
+- RRFS v2 (`rrfs_v2_dev`) zoom globes are priced from that suite's own runs, the same at the forecast door and in
+  `mesh-plan`, with `--plan-only` too, which ignored a named suite. A 400 km core asks 28,855 MiB and a 650 km core
+  45,105 MiB; they were admitted at 13,984 and 21,958 MiB and held 21,164 and 35,933 MiB.
+  tests/test_zoom_rrfs_v2_dev_price.py.
+- Ensemble doors price each member as the forecast door prices it alone. On the 60 km globe a 96 GB card now takes 2
+  `gfs_v17` members, where 4 were planned and one alone held 37,713 MiB.
+- A prepared file set staged twice under the same key in the prep store is read again. Every reader refused it, and the
+  400 km zoom template was built again before each start. tests/test_source_objects_and_stage_digests.py.
+- The header of a single map keeps every word whole: title, details and source line. The canvas grows by a row where it
+  must; the map keeps its size. In multi-panel maps, comparison sheets and postage stamp pages every panel stands at one
+  height.
+- Pressure-level maps and the 0 C isotherm map of a regional, country or moving run leave the area outside the region
+  blank, as the surface maps do. Since 0.6.2 it was filled with tan and labelled "850 hPa is below ground", or with grey
+  and "no 0 C level above the ground". Inside the region, ground higher than the level is still tan.
+- A wide region on a fixed canvas has no empty band above its header, and its colour bar is as tall as the map.
+- The 10 m wind and each precipitation window have one colour scale on every map and run: wind to 60 kt, 1 h
+  precipitation to 3 in, 3 h to 6 in, 6 h to 8 in, longer windows to 15 in. Ensemble rain maps show the light amounts
+  they had merged into one colour.
+- Whole-globe ensemble maps fill their canvas.
+- Ensemble maps write their valid time in words ("5 members | Valid Mon 14 Dec 00Z").
+- The refusal of an ICON start on a RUC suite with woof older than 3.0.15 reads as plain sentences.
+- `param-grad --reverse compiled` runs from a start that holds no cloud ice; it stopped with KeyError 'qi'.
+- `param-grad --suite gfs_v17` no longer offers a physics multiplier whose check agrees at the coarse step sizes and
+  disagrees at the finest. tests/test_ad_gfs_v17_door_taylor.py.
+- `adjoint-test --suite gfs_v17` reads a start-species pair against the tangent's own rounding, as it reads the random
+  pair; `--proof` keeps the strict bar. tests/test_ad_gfs_v17_species_transpose.py.
+- The compiled adjoint on several ranks or a limited area keeps the gradient on edges that lie only in a rank's halo.
+  Checked by a one-card test; no gradient over several cards was run.
+- Under `WOOF_AD_STABILIZE=1`, `adjoint-test` compares the same operator on both sides, and the window's price covers
+  the memory the stabilisation adds; a 60 km window ran out of memory on a 96 GB card.
+- `mesh-plan --global-mesh` quotes `gfs_v17` and `tempo_edmf` minutes from runs of those suites themselves. A 60 km
+  `gfs_v17` globe for 24 h on one 96 GB card was quoted 430 s from another suite's rate; it is now quoted 132 s from a
+  run at 3.28 s a forecast hour, and the plan says that a first run adds about 6 minutes of kernel compile. Where these
+  suites were not timed, the plan names the suite whose rate it uses. tests/test_card_fit_runtime_rows.py.
+- Step receipts of an WOOF-route run name the radiation column chunk the run used. The width was only printed where
+  no record kept it. `WOOF_HEX_RRTMGP_CHUNK` widens the chunk by default on cards of 64 GiB and up, as it has since
+  0.7.0; the 0.7.0 notes listed it as opt-in. tests/test_radiation_chunk_v841.py.
+- A `gfs_v17` run with a `--radiation-seconds` other than 3600 says that its radiation still runs every hour and the
+  interval only bounds the time step. The docs said the option changed the radiation.
+  tests/test_gfs_v17_radiation_default.py.
+
+Changed (same output, less waiting):
+- The kernel packs a fresh install downloads are rebuilt for this release (`kernel-packs-v0.7.8`): the 0.7.6 packs'
+  images and 84 more per compiler, for kernels added since. A default first run still compiles some modules: on a
+  24 GB card with NVRTC 12.9, 10 to 54 a door, 0 to 3 fewer than with the 0.7.6 packs.
+- The static of a new mesh is built on every core. It is byte-identical to 0.7.7's (sha256 compared). A 284,354-cell
+  zoom globe takes 8 to 14 s, where it took 35 to 45 s, and the 60 km globe 6 to 8 s, where it took 30 to 33 s.
+- A start from ICON fetches its 121 files 12 at a time, one connection each: 11 to 14 s from ICON 12 Dec 2026 12Z, where
+  0.7.7 took 40 to 124 s on the same host in alternating runs. When the server is quick both take about 10 s. If the
+  server asks for fewer requests, the count is halved. WOOF_HEX_SOURCE_OBJECTS_AT_ONCE sets another count.
+
+Added (experimental, off by default):
+- Ensemble percentile maps: `--ensemble-percentiles` on `regional --members`, `global --members`,
+  `mesh-plan --global-mesh --members` and `products --ensemble` draws the 10th, 25th, 50th, 75th and 90th percentiles
+  across the members of 1, 3 and 6 h and total precipitation, 10 m wind and 10 m gust, with gust mean, spread, extremes
+  and chance maps. On `global --members` it also draws the other ensemble maps, which that command leaves to
+  `products --ensemble` without it. `--ensemble-percentiles-only` draws the percentile maps alone. Needs gpuwm 3.0.16 and
+  at least five members; without either the other maps are drawn and the receipt says why.
+  tests/test_ensemble_products.py, tests/test_global_percentiles.py.
+- `products --ensemble RUN --ensemble-frames export` reads the member frames a `global --members` run exported instead
+  of converting each member's history again; `export-only` never converts. The maps are the same.
+  tests/test_ensemble_frames_export.py.
+- A tendency table (`WOOF_HEX_EXTERNAL_TENDENCY`) runs on a forecast split over several ranks, and its wind corrections
+  reach the edges on both sides of the split. Two ranks sharing one card give the one-rank answer in every word; two
+  separate cards were not run. `examples/seam-wind` in the repository fits a wind correction across a split. A run
+  without a table is unchanged. tests/test_ad_external_tendency.py.
+- `python -m woof.hex.torch_bridge.training.native_column_gradient` no longer refuses by name, as 0.7.4 to 0.7.7 did:
+  with `WOOF_HEX_EXTERNAL_STATION_BINDING=1` the recording receipt names the station fields it needs. A fit still
+  cannot be completed from this package: no command writes its station seed file (`--seed`).
+  docs/differentiable/TRAINING.md.
+
+## 0.7.7
+
+Requires gpuwm 3.0.14 or later in the 3.x series.
+
+Fixed (on by default):
+- rrfs_v2_dev on a zoom globe from a 4-soil-level start was refused at the forecast's mesh check since 0.7.1
+  ("n_soil_levels=4, column physics requires 9"), after the whole globe was prepared. A door's own mesh row now
+  binds with the suite's soil width (RUC's nine; the start is converted for it), in memory only: no rows file is
+  rewritten. A preflight and a resident member roster bind the same way, and roster members whose start's soil is
+  not the suite's are converted as a one-member run's is. A start made on another vertical grid than the mesh's
+  is refused by name. Shipped rows are unchanged. tests/test_forecast_door_zoom_soil.py.
+  An ICON, ICON-EU or ICON-D2 start on rrfs_v2_dev also needs gpuwm 3.0.15, whose rw_mpas_init carries the RUC
+  soil-start fix; with gpuwm 3.0.14 that start is refused at the soil start.
+- `woof hex mesh-plan --global-mesh --card l40s` (and every other card with no measured row: a100, a100-80gb,
+  a100-40gb, h200, mi300x) stopped at once with KeyError since 0.7.3: `--card` offered these cards, but the
+  global-mesh and zoom-globe pricing read only the measured card table. They are now priced from their published
+  CUDA properties and labelled derived, as the region door already did. Measured cards price as before.
+  tests/test_every_offered_card_prices.py.
+- A start from ICON, ICON-EU or ICON-D2 on a suite with the RUC land surface (rrfs_v2_dev, hrrrv5) with woof older
+  than 3.0.15 is refused before any preparation, in one line that names the fix (gpuwm 3.0.15 or later, a GFS or IFS
+  start, or a suite without RUC). It used to be prepared in full and then stop in woof's rw_mpas_init with "RUC
+  requires finite samples on increasing source depths". The source rows declare it (ruc_soil_needs_gpuwm).
+  tests/test_icon_ruc_refusal.py.
+- A `regional` region from a table source (ICON-EU, ICON-D2, a GFS or IFS region on a suite with no producer of
+  its own) starts its forecast once its first two boundary times are written and streams the rest, like the
+  `country` door; `lbc --stream --stream-interval-hours 3` streams a series 3 h apart (IFS, ICON past f078).
+  `regional --boundary-stream off` keeps the old order. tests/test_regional_boundary_stream.py.
+- A streamed `regional` run that is run again in the same work dir (a provider 503 on a boundary time) fetches again:
+  each attempt clears the earlier attempt's stream files before its decode starts, and reuses the times that
+  attempt finished (receipt and sha256). A failed time refuses with init-source's own last line. The boundary
+  window is sized from the plan's coverage reach and checked on every path; a cull it cannot serve decodes the
+  whole domain. tests/test_regional_boundary_stream.py.
+- A `country` region from hourly table boundaries (ICON, GFS, ERA5) starts its forecast once its start and next
+  hour's boundary files are written; the later hours are fetched and written while it runs (`lbc --stream`), in
+  order: two at a time for a row served one object per stream (DWD), as many as before for byte-range rows
+  (GFS). A failed or late hour stops the forecast with the endpoint's own exit, as the preparation did. An ICON
+  boundary hour is remapped and decoded only in a window around the region (`init-source --remap-window`, the same lattice points), and every
+  https read keeps its connection alive. On one real ICON 06Z order (100 x 100 km, 3 km, 24 h, on a home node)
+  the region was prepared in 105 s instead of 1,071 s, with the start state and all 25 boundary files identical;
+  a GFS region through the same door gives identical files. `country --boundary-stream off` keeps the old order.
+  tests/test_region_boundary_stream.py.
+- A download copied on several connections no longer leaves a `.part` file behind: when the first copy completes,
+  a copy still waiting on a silent host is cut at once, instead of after 60 s, or never when the command
+  ended first. tests/test_fetch_stall_hedge.py.
+- A zoom ensemble no longer ends in a segmentation fault while it derives its members' starts: two members
+  derived at once in different preparation threads opened their inits with netCDF4 together, and the
+  netCDF-C and HDF5 libraries are not thread-safe. The derived starts now take the process's netCDF lock.
+  tests/test_zoom_roster.py.
+- `woof hex physics-resources build --build-native-library` from a source checkout no longer stops at once
+  with "attempted relative import with no known parent package": the Thompson referee tool, which the command
+  loads by path, imports the aerosol auxiliary pin by its absolute name. tests/test_referee_tool_imports.py.
+- A map whose header is narrower than its source line (a tall region map, a long licence credit) draws the line
+  whole: it is fitted to the header, at no less than 0.65 of its size, instead of being cut to "Init ICON 202..."
+  or ending in "...". A line the header showed whole is drawn with the same bytes as before. Renderer patch 0043
+  (`docs/s2s/engine-patches/0043-renderer-source-label-fit.patch`) in the prebuilt helpers.
+- With MYNN surface physics and Noah, correct mode bounds the post-land-surface 2 m humidity between
+  `min(qsfc, qv1)` and `1.05 qv1`. Exact mode keeps the native calculation. tests/test_mpas_q2_mynn_bound.py.
+- The command reference indexes options by subcommand and explains member selection for blends and zoom rosters.
+- `--hosts`, several machines (each fix is checked by its named test on one machine, not by a run across two):
+  - device-memory admission on the WOOF-ArWen route priced each lead card with the ranks the placement plan puts on it on
+    that host, where it priced card N of every host as one card and refused runs that fit (tests/test_multihost_admission_per_host.py);
+  - the lead's runtime mesh rows (an own mesh's row with the init's level count) travel in every rank request, where a
+    joined host bound the mesh with no level count and refused (tests/test_multihost_mesh_rows_travel.py);
+  - the lead streams the files a joined host's ranks read by path and only the lead wrote (the gfs_v17 start's
+    companion), where every joined rank refused gfs_v17 at construct (tests/test_multihost_lead_files.py);
+  - a joined host that exits non-zero stops the lead's ranks, where they waited in their halo exchange
+    (tests/test_multihost_host_failure_stops_lead.py).
+- `regional --stage lbc` returns a complete boundary series (a producer suite returned before its later boundary
+  files existed). tests/test_regional_lbc_series_complete.py.
+- Several-rank gfs-sfcf frames are queued instead of written on rank 0 inside the step. tests/test_gfs_history_ranks_async.py.
+- `init-source` names a host that cannot be reached (refused, no route, unresolved, a refusing proxy) after three
+  tries, instead of waiting out every retry. tests/test_init_source_unreachable.py.
+- `version` names the installed build (RECORD digest and file count) and the fast-path settings it reads. tests/test_version_build_identity.py.
+- `physics-resources fetch` stages an RRFS pin set that has no release asset (the hrrrv5 route) from its source.
+  tests/test_physics_resources_fetch_rrfs.py.
+- `doctor` names what the first hrrrv5 forecast downloads (the RRFS physics tables, size and count) and where the
+  staged aerosol climatology comes from. tests/test_doctor_hrrrv5_downloads.py.
+- `mesh-plan --card rtx-5080` is priced in the measured 16 GiB class (`16gib-70sm`) instead of refused by name;
+  no rtx-5080 itself was measured. tests/test_mesh_plan_card_rtx5080.py.
+- For `hrrr-gfs` and `rrfs-gfs`, the zoom start checks the intermediate grid and tries a fitted cut when the
+  whole-map cut extends beyond the source. tests/test_blend_cut_holds_native_grid.py.
+
+- A blended start (`hrrr-gfs`, `rrfs-gfs`): inland open water takes the outside start's water surface (sea-surface
+  temperature, skin, deep soil and soil temperature) instead of HRRR's lake-model surface (`blend.water_from`, default
+  outside; `inside` keeps the old blend); the ocean keeps the blend. Water the first guess does not resolve takes the
+  mean of the source's first two soil layers, not an ocean value searched from far away.
+  tests/test_blend_water_from_outside.py, test_blend_ocean_keeps_blend.py, test_init_inland_water.py.
+- The first frame's 2 m temperature is held between the start skin and the lowest level (widened by 2 K), and its 2 m
+  humidity between the lowest level and saturation at the skin, else the start file's own. tests/test_f000_two_metre_first_call.py.
+- A blended zoom start overlaps both halves and the inside templates. A core outside the inside map is refused
+  before mesh generation. tests/test_blend_start_beside.py, test_blend_outside_core_refused.py.
+- A blended start (`hrrr-gfs`, `rrfs-gfs`) carries HRRR's land cover, canopy water and snow with its depth onto the
+  inside half before the blend, so they take the start's weights; they had been written onto the blended start, on
+  every land cell inside HRRR's grid, the part where the start is the outside source alone and the taper included.
+  tests/test_blend_start_beside.py.
+- A blend over an ensemble inside row (`refs-gfs`, `refs-gefs`) without an inside member is refused
+  before mesh generation.
+  tests/test_blend_members.py.
+- `init-source` reads the decoded first guess before the init, and a pressure-level `z` is read as ECMWF's geopotential
+  height. tests/test_init_first_guess_check.py.
+- A unit-sphere grid file gives its nominal spacing in metres (0.7.6 returned radians of arc).
+  tests/test_mesh_file_spacing_unit_sphere.py.
+- `mesh-plan` prices a plain MPAS suite on one card from every card class's measured runs, plus each card's own fixed
+  term; the 32 GB out-of-memory floor of 0.4.9 is retired. tests/test_plan_one_card_peak_across_cards.py.
+- Co-tenancy rows name the run and the suite they were measured on, and a variable-resolution globe has its own kind.
+  tests/test_co_tenancy_vr_globe_rows.py.
+- On a split `arwen_mpas_column` region the first call cuts fields to each rank’s cells. tests/test_site_rows_077.py.
+- A `gefs` start from a 00Z cycle reaches f840 (3-hourly to f240, then 6-hourly). tests/test_site_rows_077.py.
+- hrrrv5 zoom globes start the GSL drag statistics beside the static and the decode, and a configured store keeps the
+  RRFS fork static, restamped to the run's valid time. tests/test_site_rows_077.py.
+- Maps:
+  - a limited-area mesh whose spacing grows outward is converted at its core's spacing, not the median of every cell;
+  - on grids finer than 10 km the 2 m isotherms are drawn every 10 F from a 25 km smoothed field at every hour, where a
+    3 km map ringed cities and reservoirs and the lines came and went between hours;
+  - a long source label keeps its credit whole on the fixed canvases;
+  - every renderer thread and pool takes a 32 MiB stack (or a larger `RUST_MIN_STACK`): a renderer on a heavily loaded
+    host stopped with a stack overflow;
+  - live draws: the core view's maps first, the other views behind them at lower priority, draw threads sized to the
+    host and every core once the forecast has ended, and a memory gate on the wider views' imports;
+  - a tropical cyclone is named after three fixes in a row over two hours meet the naming floors over tropical water,
+    and the end pass of a run with live draws draws the cyclone views;
+  - a resumed run's end pass counts from the run's own start, not the checkpoint;
+  - static maps (terrain height) are drawn at every hour of a series.
+  tests/test_site_rows_077.py.
+- `pair` passes negative switches and repeated values in order to both forecasts. tests/test_pair_door.py.
+- `forecast` and `pair` honor `--wave-options` and `--wave-input`. Waves stay off by default. tests/test_wave_forecast_options.py.
+- Global runs with split scalar transport and substeps enabled now agree on the substep count across cooperating
+  ranks on one host. The vertical check previously ran only on a single card. Each additional pass exchanges the
+  scalar and limiter halos. Limited transport also checks the sum of outgoing dry mass through all faces, which
+  can exhaust a donor even with both vertical face Courant numbers below one. This applies to the native MPAS
+  and ArWen physics routes. Regional runs and the exact-mode default are unchanged. See tests/test_scalar_substep.py.
+- TEMPO 3.0.3 and 3.2.5 now integrate water vapour using dry density once. This corrects low precipitable water in
+  humid columns. It changes the diagnostic only.
+- With prognostic graupel volume enabled, TEMPO now converts between cubic metres per dry kilogram in the model and
+  litres per dry kilogram in the scheme, including when diagnosing reflectivity from model state. For older native
+  restarts holding litres per dry kilogram, divide the saved volume by 1000 once or skip correction TP9 to retain the
+  old convention.
+- Limited-area MPAS-A updraft helicity sums its vertices in native single-block order, on one card and across
+  same-host ranks, as MPAS-A 8.4.2 does. Before, the sum's order differed from native and the field differed in
+  its last bits (at most about 3e-8 m2 s-2). tests/test_limited_area_helicity.py.
+- A fitted HRRR blended start could omit valid cells when two sides were trimmed for the same corner. The start now
+  rechecks the sides and restores coverage where the original interpolation grid still covers every cell and edge.
+  This applies to native MPAS physics and `arwen_mpas_column`. tests/test_blend_box_fits_region.py.
+- A strict forecast after a fast kernel compile in the same process could have multiply-add contraction enabled. Both
+  engines now agree on the mode before lookup or reject a conflict. tests/test_numerics.py.
+- Native stream file identifiers now depend on simulation metadata. Starting the same run at a different wall-clock
+  time no longer changes those attributes. tests/test_mpasphys_streams_output_v842.py.
+- Local time step diagnostics now reduce packet throughput, withheld outflow and clamped mass in a fixed block order
+  on one or several devices. The checkpoint layout is unchanged. Wheel builds discover the local time step kernels and
+  their reduction images for single and multi-card runs. tests/test_lts_ordered_totals.py.
+- Regional boundary files stay available after a change into the native forecast directory. Both existing files and
+  streamed arrivals accept a relative boundary directory. tests/test_lbc_stream.py.
+- Fast RUC forecasts now deliver liquid canopy overflow to snow-covered soil once, in rate units, and return stored
+  water when vegetation cover falls below the interception threshold. Strict replay keeps the reference formulas.
+  tests/check_ruc_canopy.py.
+- In correct mode, native CUDA Thompson and aerosol Thompson report cloud water settling through the bottom face
+  separately from rain, and the forecast receipt records the amount accumulated since start or resume. Aerosol
+  Thompson uses dry air density once when computing precipitable water. Exact mode keeps the native formulas.
+  tests/test_thompson_cloud_fallout.py, tests/check_thompson_precipw.py.
+- On fixed meshes, a checkpoint at an outer step between history frames now leaves the output times and unfinished
+  updraft helicity maxima intact on both the native and WOOF-ArWen column routes. Moving meshes still require a history
+  time. tests/test_between_frame_restart.py.
+- Experimental full-step local time stepping now keeps the rate classes and their state across a checkpoint on the
+  same split, with native or WOOF-ArWen column physics; resumed TC surface timing counts only calls after the seal. Fixed
+  regional runs carry the boundary donor on each block and exchange scalar neighbours before relaxation. A partitioned
+  column run with `--preflight --no-card` checks the start without opening a GPU. tests/test_split_lts_restart.py,
+  tests/test_fullstep_lts_blocks.py, tests/test_preflight_no_card.py.
+- Column dry mass, coupled potential temperature and tracer totals use a fixed vertical order and carry rounding
+  residuals across rank boundaries. Regional local time stepping keeps interior fluxes through a restart and uses the
+  stored row width on padded blocks. Older regional seals without the running fluxes cannot resume on this route.
+  tests/test_split_layout_probe.py, tests/test_split_lts_restart.py.
+- Adjoint (opt-in): the compiled halo tangent overwrites stale values when the sending rank has a zero tangent, and
+  the reverse exchange includes single precision and restores padded levels; concurrent reverse workers have separate
+  scratch storage on each device; the adjoint mesh partitioner handles the missing neighbour on one-based regional
+  meshes with open boundaries. tests/test_ad_sparse_halo_gpu.py, tests/test_ad_rank_tape_gpu.py,
+  tests/check_ad_partition.py.
+
+New (experimental, off by default)
+- A zoom-globe ensemble in one command: `mesh-plan --global-mesh --generate --run --members SPEC [--lagged H,...]`,
+  members on one mesh and static. docs/zoom-ensemble.md.
+- Select the inside member with `refs-gfs --member N`, the outside member with `hrrr-gefs --outside-member M`,
+  or both with `refs-gefs --member N --outside-member M`.
+- On `global --members` and `regional --members`, `--prepare-ahead` queues forecasts as starts become ready.
+- The zoom roster door: `mesh-plan --global-mesh --generate --run --roster ROSTER.json` runs the hex rows of a
+  `gpuwm.roster.v1` member table; `--prepare-only` makes every start on the host's cores and stops before any card.
+  docs/zoom-roster.md.
+- Static zones beside a following region: `moving case --static-zones` holds drawn areas in every member while the
+  region follows.
+- A painted spacing grid zone (`spacing_grid`, geometry 2): a lat-lon raster of km per texel, expanded into the mesh
+  generator's spacing-grid region. Needs an `rw_mpas_mesh` built with engine-patches/rw-mpas-spacing-grid.patch.
+- `WOOF_HEX_NOAH_URBAN_THERMAL`: the Noah urban cells' thermal mode (soil, or a given DF1).
+- `WOOF_HEX_VIEW_PRODUCTS=lite` leaves the parcel, helicity and shear maps out of a zoom globe's context view; a JSON
+  object names each view's maps.
+- `RUSTWX_THUMBS=1`: a 480 px JPEG beside every map, under the map's own name.
+- `init-source --source hrrr-gfs-gfssoil` (alias `hrrr-gfs-soil-gfs`): hrrr-gfs with the GFS init's soil kept
+  (soil temperature, soil moisture, liquid soil water), so HRRR gives the air, the skin and the condensate and GFS
+  the soil column under them. A blend row may now name such fields (`blend.keep_outside`); the receipt lists them as
+  `fields_kept_outside`. tests/test_blend_keep_outside.py.
+- `WOOF_HEX_UH_RANK_ORDER=native`: same-host MPAS-A ranks sum updraft helicity in the native partition's order,
+  for comparisons with a native run on the same partition. Unset, each rank sums in one card's order.
+- `WOOF_HEX_EXPERIMENTAL_BUDGET` records per-rank native column totals, limited tracer fluxes and physics transfers
+  for hourly accounting. tests/test_native_column_budgets.py, tests/test_hourly_budgets.py.
+- `tests/split_equals_whole.py` compares saved fields, physics calls, column health and local step totals across ranks
+  and restarts. tests/test_split_equals_whole.py checks the comparison with changed data.
+- `tools/audit_reference_fields.py` checks paired NetCDF outputs stored value by field and hour; the report includes
+  missing files, unpaired fields and incompatible arrays. tests/test_audit_reference_fields.py.
+
+
+## 0.7.6
+
+Fixed (on by default):
+- A plain `woof hex global --row global-120km-morrison` run from GFS ran its steps and then stopped at its first
+  history write ("snapshot refl10cm is non-finite"). GFS carries snow and graupel mass but no ns or ng, the start
+  sets those numbers to zero, and the hour-0 reflectivity the scheme's between-steps operator forms of that state was
+  non-finite in 747,027 of 2,252,910 values on the 120 km L55 globe. Such an hour-0 frame now carries the allocated
+  default, as native MPAS-A writes at the initial time, with the reason in the frame's provenance; a finite one is
+  kept as before. Diagnostic only; no state value moves.
+- With gpuwm 3.0.14: `--compiled-tempo` on a card of compute capability 12.x with CuPy for CUDA 13 failed one dot
+  test of `tests/test_ad_compiled_tempo_fast_gpu.py` on the real 3 km start (z_interface 1.13e-4 against its 1e-4
+  bar). The cause is NVRTC 13 building woof's generated TEMPO reverse wrong for compute capability 12.x, as
+  NVRTC 12 does on a larger scale: one column of the 30,120 misses its own tangent by 0.2 to 0.7 % in every field
+  (up to 4.0e-4 on qr with other random directions), with NVRTC 13.2 and 13.5 alike, cubin or compute_120 PTX. The
+  engine now builds that reverse as compute_89 PTX on every 12.x card under every NVRTC (every field at most
+  6.3e-6), and links the PTX for the card with nvJitLink when the driver is older than the NVRTC; the zero-tape
+  module follows the same rule. All 24 pass under CUDA 13 (test_ad_compiled_tempo_twin_build.py checks the
+  installed engine's rule).
+- A plain coupled global run (`woof hex global --row global-120km --forecast-arg=--ocean-mode=coupled`) built the
+  ocean and then stopped inside its first step on "the physics step 720 s does not divide the coupling window 900 s".
+  A coupled run that names no step now takes the largest step at or below its default that divides the window and
+  the radiation interval, and says so on its timestep line (450 s at 120 km, 300 s at 60 km; 30, 15 and 10 km keep
+  180, 90 and 60 s), on the global door, the forecast door and both physics routes; a named `--dt` or namelist
+  `config_dt` that does not divide the window is refused before the ocean, the init or the mesh is built, naming the
+  nearest steps that do (`--forecast-arg=--dt=450`). A run without the coupled ocean plans and runs the same step as
+  before. tests/test_ocean_coupled_step.py.
+- The `snowfall_window` maps of every run on the RRFS RUC land model (hrrrv5 among them) read "No snowfall accumulated
+  in this window" where snow fell: that land model writes the run-total snowfall depth `snowfallac` in metres of snow
+  (its Registry labels it mm), and the bundled converter passed it unscaled to the frame's `SNOWFALLAC`, which the
+  renderer reads in mm, so 51 mm of snow was drawn as 0.05 mm, under the map's first 0.1 in step. The converter now reads
+  `snowfallac` times 1000 (engine-patches/rw-mpas-snowfallac-units.patch; rw_mpas_convert, rw_mpas_keepplan and
+  rw_mpas_levels rebuilt and re-pinned at engine-bridges-v0.7.6). On a 3 km hrrrv5 regional run over Montana from
+  8 Dec 2026 17Z the 20Z map now shows 0.5 to 2 in over Glacier, the Flathead and the Purcells, its largest value
+  51.0 mm (2.0 in) equal to the history's own `snowfallac` at that cell (4.6 mm of liquid in `snownc`); the start
+  hour, with no snow fallen, still says no snowfall.
+- Every plain morrison global row from a GFS start (`woof hex global --row global-120km-morrison`) stopped at its
+  first step: the start carries qi, qs, qg and the numbers nr and ni, the morrison row appends ns and ng, and the
+  forecast refused the start as "a partial model species row". A start that carries every mass of the row and
+  lacks only its trailing number species now runs, with those numbers starting at zero; a start missing a mass, or a
+  number inside the row, still refuses.
+- A blended start (`--source rrfs-gfs` or `hrrr-gfs`, regional or zoom globe) over Washington and Oregon got no RRFS
+  west of the Cascades: the cut was always the one lat-lon box inscribed in the source's whole Lambert map (25.0-49.65
+  N, 123.1-71.9 W), whose west side the map's south-west corner pins, so the coast, Puget Sound and the Willamette
+  valley lay outside it. The door now also fits a box to the region the start is for (a limited-area mesh's
+  interior, a zoom globe's refined core, or `--blend-core`), plans both cuts on the mesh and takes the one that gives
+  the region more of the inside source, and reports the region's share (stderr line, `region_share` in the receipt).
+  3 km regional at 45.6 N 120.6 W from RRFS 2026-12-08 12Z (rrfs-gfs, 400 km taper): the cut's west side moves from
+  122.4 W to 125.6 W, RRFS weight over the interior from 7.0 % to 11.3 % of its area, at Portland from 0 to 0.61, at
+  Salem and Eugene 0.51, at Astoria 0.27; Seattle stays near 0 (0.03, the map's north edge), Spokane goes from 0.15 to
+  0.02. Where the whole-map box gives the region as much (the middle of CONUS) it is kept and the start is unchanged.
+  The zoom globe's automatic start now takes the blend for a core the fitted box holds (150 km about Portland).
+  tests/test_blend_box_fits_region.py.
+- `woof hex global` checked `--history-every-minutes` against a step of its own that knew neither TEMPO's
+  150 s cap on an WOOF-route suite nor the Grell-Freitas arm's 300 s cap: `--forecast-arg=--physics-suite=
+  tempo_edmf` on the 60 km globe runs at 150 s while the door checked 360 s, so `--history-every-minutes 6` was
+  admitted and then refused by the forecast door after the init had run, and 5 min was refused before any
+  stage (also `rrfs_v2_tempo_candidate`, `--physics config_microp_scheme=mp_tempo`, `--convection gf`). The
+  global door now reads the step from the forecast flags it hands on, as the forecast door resolves it, and the
+  plan's `step` records it. The gfs_v17 half (open item 7 of 30 Nov: 600 s checked where the suite ran 720 s at
+  120 km) was fixed on 1 Dec 2026 (ee0f0ef3, 66f51872). test_global_door_history_step.py, CPU tier.
+- A plain global run lost its global maps: the products door adds the 600 hPa map to every view whose ground
+  reaches 3,000 m, every global view among them, and no woof renderer through 3.0.14 has a 600 hPa recipe, so the
+  renderer refused the view's product list. The standard map set now names a map the installed renderer cannot
+  draw as unavailable, with that reason, and draws the rest; a map asked for by name still refuses.
+- On the quasi-uniform 15, 30 and 60 km globes (x1.2621442, x1.655362, x1.163842) a plain `woof hex render`
+  (window `mesh`) rendered a 6,700 km box over the North Pacific in place of the globe, and every whole-globe map was
+  centred on 175 W. The cells near the mesh's 12 pentagons are up to 1.35 times finer than the rest, and the fine
+  region finder took them as 12 separate fine regions; the 120 km globe, at 1.23, was one region. A mesh whose coarsest
+  cell is within 1.5 times its finest is now one region, so `mesh` frames the whole globe, centred on 0, and the
+  products door makes no region views of it. Variable meshes, at least twice finer in their regions, are unchanged.
+- A geography root holding a directory link to its own ancestor (test host WPS_GEOG: `landuse_30s/landuse_30s ->
+  landuse_30s`) stopped a plain regional run in its static step with exit 2, and regional.log and status.json said
+  only "the mesh stage exited 2". The regional, global and add-nest doors and the mesh-point static step now refuse
+  such a tree by name before any stage: the refusal gives the link, the folder it names, and says to remove or
+  replace the link. Nothing in the tree is changed; a tree without cycles keeps the same static cache key.
+- gfs_v17 and the other WOOF-route rows rendered no sea-surface temperature map: their history frames carried no
+  water mask (`xland`) and a plain run no `sst`, so the products stage never found open sea, and a coupled-ocean
+  run's `sst` held the land cells' surface temperature, so an SST map drawn through the render door filled the
+  continents. Every WOOF-route frame now carries the init's `xland` and `sst` as MPAS-A writes it, 0 K over land
+  (a coupled ocean's `sst` over water, 0 K over land); the map door adds `var:wrf_sst` to views over open sea and
+  draws it over water only, as on the MPAS physics rows. test_arwen_history_water_mask.py, CPU tier.
+- `ifs` and `aifs` starts (ifs, ifs-0p1, ifs-gfs-top, ifs-ens, aifs, aifs-ifs-soil, aifs-ens): the init set every
+  water cell whose source skin was below 271 K to sea-ice concentration 1, over the same cycle's GFS analysis ICEC
+  that these starts carry as their sea-ice input (MPAS's 271 K rule ran on the first guess's skin, because that
+  input holds no SST), and the `gfs_v17` history's `icec` (and `xice`, and the ice class of `land`) showed that init
+  ice while the `gfs_v17` physics ran on GFS's concentration. The 271 K rule now applies only to an SST the surface
+  input carries, so the init, and the MPAS and RRFS physics routes that run on it, keep GFS's concentration; and
+  the `gfs_v17` history's sea ice is the GFS physics' own concentration at every frame, 0 h included (woof
+  3.0.14). ECMWF open data publishes no sea-ice concentration (IFS: thickness only; AIFS: no sea-ice field;
+  8 Dec 2026 00Z indexes), so the GFS analysis stays the sea ice of these starts.
+- A plain `woof hex global --source gfs` run (gfs_v17) stopped in its static step with "The read operation timed
+  out" when the engine's fetch of the cycle's two MERRA-2 months (2 x 1.02 GB) into an empty cache stalled once. The
+  staging of the gfs_v17 fix files and MERRA-2 months is now tried again on a transient network failure (reset,
+  timeout, short read, HTTP 408/425/429/5xx), as the O3MR fetch is; any other answer stops at once.
+- A plain hrrrv5 run (correct mode, fast numerics) was 5.5-5.8 % slower per forecast hour than in 0.7.3 from 0.7.4 on,
+  all of it in the MYNN-EDMF boundary layer: its workspace was held to 512 MiB on every call, so each batch of columns
+  ran as about four smaller launches (3 km regional hrrrv5, 120,315 cells, one 96 GB card: 17.6 MYNN launches a step
+  instead of 4.9, the kernel 48.2 ms a step instead of 35.4). A card with room keeps the whole batch workspace again,
+  one launch a batch as in 0.7.3; a card on which less than a quarter of its memory would stay free keeps the 512 MiB
+  bound. The values are the same, bit for bit, either way (every scratch slot sees the same columns in the same order).
+  `WOOF_HEX_MYNNEDMF_RESIDENT_MB` sets the workspace (0 = the whole batch). `GPUWM_FWD_SPEED=1` runs its own MYNN and
+  is unchanged.
+- The benchmark ledger page (`docs/benchmark-ledger.md`) carried hand-written sentences where its source,
+  `benchmarks/kentucky-regional.md.in`, still held `[measured: ...]` slots, so the page no longer matched what
+  `tools/bench/render_benchmarks.py` generates and `--check` failed. The sentences are now in the source, stating
+  only what the receipts record (no completed 250 m two-card forecast; no two-card timing of the weighted 381 km
+  cut), and the renderer refuses a source that still holds an unfilled slot or a TODO.
+- `--physics-mode exact` took the scalar transport sub-steps added in 0.7.4 whenever the step's vertical Courant
+  number passed 1, which native MPAS-A v8.4.2 does not take, so such an exact run left native's arithmetic and paid
+  a second transport pass (a 24 h 120 km `convection_permitting` run at 600 s sub-stepped on 100 or more of its 144
+  steps). An exact run now takes one transport step per model step, as native does; correct mode (the default)
+  keeps the sub-steps. `WOOF_HEX_SCALAR_SUBSTEP=1` asks for them in exact mode.
+- hrrrv5 (and every suite on the RRFS fork's `cld_fraction_mynn`): the first radiation call of a fresh start saw no
+  cloud, so the first 15 minutes of every forecast started from an init file had clear-sky sunshine at the ground
+  under every cloud the start held. The fork's cloudiness driver takes MYNN's cloud fraction whenever itimestep > 0
+  and MPAS starts itimestep at 1, so its own first-call branch (cloud where the condensate is) never ran, while MYNN
+  had not yet diagnosed any cloud. Correct mode now runs that branch on the first call of a fresh start (fork
+  correction RC1). On a 3 km Alabama case of 6 Dec 18Z with 78% cloud cover, a start from the straight run's 18:36
+  state was at 18:48, against the straight run, +324 W/m2 surface shortwave and +0.65 K 2 m air (domain means) and
+  +1.62 K land skin; with RC1 +18 W/m2, -0.07 K and +0.01 K. The straight run's own first 15 minutes now see 96%
+  radiation cloud cover (0% before) and change; exact mode, restarts, DA-cycled starts and `--restart-from`
+  continuations are unchanged (a continuation was and stays bit-identical to the straight run).
+  `--physics-correct-skip RC1` restores native.
+- `--sppt`/`--skeb` on `hrrrv5` ran the hex defaults (amplitude 0.5, 500 km, no smooth bound, 18-25 km taper), not
+  NOAA's RRFS v2 ensemble settings that the RRFS route documents (one scale 0.8 / 450 km / 6 h, smooth bound, 15-27 km
+  taper): the runtime chose the base by the row name `mpasphys_rrfs`, and `hrrrv5` runs on `mpasphys_rrfs_44c0849`;
+  and an ensemble member's options (`stochastic.member_options`, SPPT+SKEB on by default for more than one member) were
+  a full configuration that overrode any base. Every RRFS suite row now takes the preset as its base; the forecast
+  door resolves the run's configuration once before the card is asked, so the memory price is the configuration that
+  runs; `member_options` returns only the keys it sets. With both schemes off, and on the WOOF-ArWen route, nothing changes.
+- `--stochastic` text that is not a JSON object (`off`, `none`, an empty value) passed the forecast door and stopped in the
+  runtime after the card was granted, with only "Expecting value: line 1 column 1". The door now refuses it in one line
+  before any card is asked. The global and regional `--members` doors ended on the same bare line (the regional door
+  after its mesh and member preparation); both now refuse it at plan, before any mesh or preparation.
+- Under the RRFS preset the SPPT scale kept seed 53 whatever the run named, so on `hrrrv5` with SPPT alone
+  `--stochastic-seed` changed nothing. A run's own seed now moves the preset's scale seeds (seed 53 keeps the preset
+  as published).
+- The gfs-sfcf writer's parallel encoder at 60 km with 127 levels (default numerics and `GPUWM_FWD_SPEED=1`) stopped
+  on "history encoder: HDF5 has no open dataset /ugrd" and every later frame of the run was written on one thread;
+  it now finds the dataset, gives a field on the unlimited Time its record before a straight chunk write, keeps the
+  flush points the history writer keeps, and reads its fast-I/O layouts with the file's unlimited Time (at 30 km the
+  fixed Time of 1 chunked the levels differently and the first gfs-sfcf frame never closed). Values are the plain
+  path's.
+- `--ocean-mode coupled` with the `gfs_v17` suite (the default of a plain global run) built the ocean and never
+  stepped it (0 couplings): the window sums came only from the Noah-MP sea-ice hook, which the GFS suite does not run.
+  A gfs_v17 step now hands the ocean its open-water fluxes from the GFS physics pool, and the ocean's top level goes
+  back to the suite's NSST reference temperature and water skin.
+- The moving-region remap's overlap build started one process per core (512 on a 512-core host, which failed with
+  BlockingIOError); it now starts at most 64 workers, one per 512 target cells, and the operator is the same bytes.
+- The WRF-format export wrote SEAICE as NaN where the Rust converter's sea-ice remap (`rw_mpas_convert`, upstream fix
+  owned by the converter) had no donor; land gaps (`LANDMASK >= 0.5`) are now set to 0 as WRF writes land, while
+  water gaps are filled from the nearest valid water SEAICE cell rather than zeroed beside coastal sea ice.
+- 3 km regional `hrrrv5` runs stopped in their first ten minutes (published 0.7.5, 3 km Greenfield case of
+  2024-05-21 18Z with a 220 km core, default numerics: step 28 on the CUDA-graph path and on the eager path, 814,495
+  non-finite edge winds). The single-process regional route hands its physics tendencies to the dynamics in arrays
+  one column wider than the mesh (`ncells + 1`), but the RK assembly kernels pinned at 0.7.1 bytes index rows of
+  `ncells`, so level k of a cell took the tendencies of the cell k places along: the MYNN boundary-layer heating
+  became a growing two-level oscillation. The assembly now runs strided kernels (in `driver_rrfs.py`; the pinned
+  kernel file is unchanged) whenever the output is padded. The same case now runs 6 h on both paths: no non-finite
+  value in any history or diagnostic field, the low-level potential-temperature second difference at most 2.71 K
+  (0.93 K at the start), and the eager and graph paths write the same values bit for bit (26 files, 4,082 variables).
+- `--ocean-mode coupled`: the ocean wrote its sea surface temperature over inland lakes and ice-covered coasts that the
+  ocean grid holds (Great Slave Lake, Balkhash, the Amur estuary). The ocean now owns only hex's connected open sea,
+  each cell by its ocean fraction; inland water (157 cells at 120 km), land and, with held sea ice, the ice-covered
+  sea keep hex's own surface; a sea cell the ocean grid lacks keeps the uncoupled surface and is counted in the start
+  line. Measured (120 km gfs_v17, 1 h, coupled minus
+  uncoupled): skin temperature on land and inland water exactly unchanged at the start, at most 0.0005 K on inland
+  water and 0.53 K on one land cell at 1 h.
+- `--ocean-mode coupled` with the `gfs_v17` suite and held sea ice wrote the ocean's SST over an ice cell's skin in
+  the 0 h frame (120 km, 1 degree ocean: 56.3 N 163.2 E, MPAS sea ice 0.81, skin 277.03 K coupled against
+  257.39 K uncoupled): the start publish chose open water from the GFS start's ice fraction alone. A cell now
+  takes the ocean's SST at the start only where the init's MPAS ice fraction, the GFS ice fraction and slmsk all
+  say open water, and the opt-in `--coupled-ocean-sst-match` leaves out the same ice cells; the uncoupled path is
+  unchanged. Test: `tests/test_ocean_coupled_start_ice_skin.py` (CPU).
+- `--ocean-mode coupled` with gpuwm-global 0.5.1 stopped at its start on a bare TypeError; the door now names the
+  gpuwm-global the coupler needs (0.5.2 or later) and `gpuwm-hex[ocean]` asks for it.
+- `woof hex global`: --help says --row, --cycle and --work-dir are required (except with --list) and the refusal
+  names each missing one; a refused attempt's forecast folder moves aside so the same command runs again; the first
+  line names the precision this run uses; --physics-row's help and doctor no longer call the MPAS suite the global
+  default; a scorer left waiting for future observations says on the terminal until when and how to run without it.
+- `gfs_v17` admission: 120 km with the binary32 state is admitted on a shared 24 GB card (0.7.5 asked 18,521.8 MiB
+  free; plain 6 h runs of 5 Dec held 11,734 to 11,920 MiB, and the door now asks 13,112 MiB). The 60 km binary32
+  refusal on a 32 GB card stands.
+- gfs_v17 history frames wrote `psfc` as 100,000 Pa in every cell after the start frame (0.7.0 to 0.7.5): the GFS v17
+  physics group never set the surface pressure the history reads. Each step now writes the surface pressure its
+  physics read, as the WRF surface driver does on every other suite. Maps, products and scores read
+  `surface_pressure` and are unchanged (120 km globe, hour 1: `psfc` read 100000.0 in all 40,962 cells while
+  `surface_pressure` ran from 51,798 to 103,930 Pa; with the fix the two differ by at most 498 Pa, the last step's
+  change).
+- gfs_v17 `gfs-sfcf` files carried 21 all-zero flux fields at every hour (`ulwrf_avetoa`, the surface and
+  top-of-atmosphere radiation means, the clear-sky fluxes, `gflux`, `gflux_ave`, `albdo_ave`, `cnwat`) and `shdmax`
+  90 / `shdmin` 10 in every cell: the stream read WOOF-ArWen surface-driver fields the GFS v17 physics group never writes.
+  On gfs_v17 those rows now read the fluxes the suite publishes (`ulwrf_avetoa` from the history's `olr`; `dswrf`,
+  `dlwrf` and their means from `swdown` and `glw`) or are left out of the file and named in its `gfs_absent`
+  attribute (a global gfs_v17 run from GFS: `ulwrf_avetoa` read 0 while `olr` read 78 to 409 W/m2). Every other
+  suite is unchanged.
+- gfs_v17 history frames wrote `qfx` as 0 in every cell while `lh` averaged 82.7 to 98.7 W/m2 (binary64 and binary32
+  GFS state alike): the GFS v17 host publishes no moisture flux. The frame's `qfx` is now `lh` / 2.5e6 J/kg, the
+  host's own relation between the two. The six MPAS drag diagnostics (`dusfcg`, `dvsfcg`, `dtaux3d`, `dtauy3d`,
+  `rubldiff`, `rvbldiff`), written as zeros because the MPAS drag does not run under gfs_v17 (its drag is the GFS
+  host's own), are left out of gfs_v17 frames. Every other suite is unchanged.
+- The products stage ran every view's renderer at once, each planning on three quarters of the host's available
+  memory: a 120 km global run with the ocean on a 31 GB host had renderers killed for memory and the stage exited 1.
+  Renderer passes are now bounded by half of the available memory at 12 GB or more each (one at a time on a 31 GB
+  host, at most `--jobs`); the conversions still run side by side. The count is printed on the `PRODUCTS views side
+  by side=` line and kept as `renderer_jobs` in the manifest. A renderer the kernel kills is named as out of memory,
+  with `--jobs 1` as the way out, instead of being reported by its last raster line.
+- `global-120km-high-top` on the global door ran gfs_v17 with the row's RRTMG options; it now runs the row's own
+  physics (`arwen_mpas_column`) and says so. A row whose arm is not mpas, or whose vertical declaration binds a
+  radiation pair, keeps its suite.
+- `woof hex global --list` printed `physics=mpas` for rows a plain run runs with gfs_v17, the suite table called
+  gfs_v17 opt-in, and the wall-time estimate priced a gfs_v17 run at another suite's 5.5 s an hour. `--list` now
+  prints the suite a plain run takes (`plain_run_suite` in the sources JSON), and the estimate reads the suite the
+  forecast runs.
+- A global run started again after a forecast killed part-way stopped twice (`--out` exists, then the physics-init file
+  exists). It now stops once, naming `forecast/` and every `forecast.physics-init.nc*` beside it, and gives
+  `--forecast-arg=--restart-from=<last checkpoint>` when a checkpoint exists; a physics-init file with no `forecast/`
+  beside it is moved aside under a timestamp, not deleted.
+- A full temporary folder ended a plain global run in a traceback that blamed a valid KIM/UGWP statistics file. A
+  NetCDF file whose read fails with an OS or decode error is now refused by name (the mesh, the error and the
+  temporary folder), and the run exits 2.
+- A gfs_v17 start killed by a signal was reported as `the gfs_v17 start failed: (no message)`. The message now names
+  the exit status or the signal, and on SIGKILL names the out-of-memory killer.
+- A misspelled `--vertical-spec` ended on a bare `[Errno 2]`; the plan now refuses it and lists the packaged names, as
+  `--help` does.
+- On one card, the global door prices a gfs_v17 forecast against the card's free memory before the mesh, the static
+  and any download, and refuses there; a 16 GB card was refused only after about 9.5 min of first-run downloads. The
+  refusal names `GPUWM_FWD_SPEED=1` and `--physics-row mpas` and says whether each fits. A named card (`--devices`),
+  same-host ranks and ensembles are left to the forecast door.
+- When a global stage refuses, `status.json` records `refused` with the refusal's words; it recorded `failed` with
+  "the forecast stage exited 2".
+- With `GPUWM_FWD_SPEED=1`, gfs_v17 on the 127-level grid is never priced above the default binary64 state; it was
+  priced at 42,768.5 MiB against binary64's 31,642.6 MiB, so 32 GB cards were refused only with the switch on.
+- A gfs_v17 memory refusal offers a smaller `--memory-margin` only where margin 0 would fit, and otherwise says what
+  margin 0 needs. Where a completed run caps the price, the refusal quotes that run.
+- `mesh-plan --card` prices one-card fit against the free memory the forecast door read on an idle card of that class
+  (16 GB class 15,610.5 MiB, 32 GB class 31,642.6 MiB, 96 GB class 96,691.6 MiB), not the nameplate, so a 3 km
+  `hrrrv5` region it calls a fit is one the forecast door admits. Each card of the 2-, 4- and 8-card rows and of the
+  global plans (`--global-mesh`, `--cards N`) is priced against the same reading, and the plan's memory line names
+  the budget; a 2-card 16 GB row needing 15,611 to 16,303 MiB a card said it fit. A several-card row held up by a
+  measured run no longer adds the footprint model's margin over that run's own 10 per cent.
+- A run on a mesh of its own (`--grid`/`--static`) given `--scratch` on an WOOF-route suite stopped before any card:
+  the mesh's row file was written into `--scratch`, which the door then refused as a folder of unknown owner. The row
+  file is now written beside `--out`.
+- A gfs_v17 run's log called its GFS SAS convection an A/B arm overriding the ruling; it now names it as the suite's
+  own scheme. No selected scheme changes.
+- `add-nest` finds the staged WPS_GEOG (`GPUWM_WPS_GEOG`, then `~/.local/share/woof/WPS_GEOG`) without `--geog`, as
+  the regional door does; a prep that ends early quotes its last log line.
+- A regional run made one `--stage` at a time kept only the last stage in `regional-receipt.json`; every stage of the
+  same plan is now kept, with each invocation's stages, outcome and seconds.
+- After `woof fetch-bridges`, hex finds `rw_soundings` in the installed woof release's staging folder (no other
+  release's folder is read); `doctor`'s remedy names that folder.
+- A coupled-ocean run says, right after `coupled ocean active`, that the coupled ocean sets the SST of its coupled sea
+  cells and that the engine's `no ocean model (sf_ocean_physics = 0)` line above it names the engine's own ocean
+  option. The coupled-ocean page installs `gpuwm-global[ocean]` beside `gpuwm-hex[ocean]` and names
+  `gpuwm-ocean fetch`.
+- Fast mode no longer prints `time ledger: cannot append ... unknown C1 stage`; a stage the installed engine's
+  taxonomy does not know is left out of the time ledger (the forecast summary carries the graph fallback reasons).
+- A DA-cycling restart (`--da-analysis`, or `--analysis BUNDLE` with `--restart-from`) runs on a forecast split over
+  same-host ranks on the ArWen physics route. Before, it was refused, so an analysis-started forecast on a mesh one
+  card does not hold (the 15 km globe) could not run at all. The analysis is recoupled on the whole mesh as on one
+  card, cut to every rank's columns and halos, and replaces each rank's dycore state and saved diagnostics; each
+  rank's physics restart state and pending tendencies resume from its checkpoint, as on one card
+  (`docs/manual/12-same-host-ranks.md`). `--jedi-background` on those ranks is refused in one line before the run
+  takes a card (it came from the rank driver only after the door's whole preparation): the ranks do not assemble
+  the global background. The MPAS physics route was not refused and is unchanged.
+- A DA-cycling restart (`--da-analysis`) on a forecast split over same-host ranks on the ArWen physics route is
+  refused in one line before the run takes a card; the same refusal came from the rank driver only after the door's
+  whole preparation. The MPAS physics route recouples on the whole mesh and is not refused.
+- Regional runs label their figures from what ran. The plan (`mesh-plan --point`, the regional mesh stage) prices
+  the step the regional forecast runs, its `--dt row` (18 s on a 3 km region), where it said 20 s for hrrrv5, and
+  names the hrrrv5 deck step beside it. Soundings and meteograms of an MPAS-suite run name the init source in their
+  brand (`WOOF Hex · Region 3 km · Init HRRR 8 Dec 2026 17Z`). The log, events and closing line of a
+  `--fine-dx-m 3000` run name `point-3000m`, not the table row `point-937m`. The kernel warm cache keys the TEMPO
+  headers one directory above their tree (`../glibc_flt64.cuh`) by their bytes, so the TEMPO modules are served
+  warm where every regional forecast compiled them again with up to five `warm artifact bypass` warnings; a bypass
+  that remains is one debug-log line. With gpuwm 3.0.14: soundings and meteograms name the spacing of the cells the
+  maps draw by the maps' rule, finest first, so a region's boundary rings no longer set it (`hex 3-6.9 km` beside
+  `Core zoom 3-6.9 km`, where they read `hex 6.2-3 km`); wind barbs are drawn only where the wind is defined, not on
+  unshaded ground past a region's rim; and the maps of an `add-nest` nest carry `hex` and
+  `source: hex 0.7.6 WOOF-ArWen nest` where they carried the engine's `WOOF 3.0.13`. No forecast value changes: the 3 km
+  hrrrv5 region of 8 Dec 2026 17Z, 2 h, writes the same values in all 927 variables of its 6 frames with and
+  without this change.
+- `gefs` starts carried no cloud: the `gefs` row decoded none of GEFS's hydrometeor records, so the first hour cleared
+  and cooled (the 0.7.5 known issue: land 2 m temperature -0.54 K over the first hour, against -0.25 K from the `gfs`
+  start of 4 Dec 2026 00Z). A GEFS v12 member posts its cloud water (CLMR, in pgrb2b, 26 levels from 1000 to 10 hPa)
+  and no cloud ice, rain, snow or graupel in pgrb2a, pgrb2b or pgrb2s. The `gefs` row now decodes CLMR with the `gfs`
+  row's hydrometeor Vtable and the init starts from it, as from GFS's own (120 km `gfs_v17`, 8 Dec 2026 12Z, member 0:
+  cloud water in 31% of columns at the start, against 34% from the `gfs` start; before, none). Cloud ice, rain, snow
+  and graupel start at zero from `gefs`, because GEFS posts none of them.
+- gfs_v17 starts from `era5`, `ifs` and `icon` carried the source's glacier store as snow: ERA5 and IFS hold 10 m of
+  water on every glacier point and their 0.25 degree grids spread part of it onto the points beside, which the era5 row
+  replaced by 600 kg m-2 only where it was a full 10 m (on 27 Nov 2026 00Z, 60 km, 6 h: 126 cells held more than
+  500 kg m-2 above a `gfs` start, up to 4,984; `ifs` 8 cells, `icon` 2). Every source now starts its glaciers as a
+  `gfs` start does: GFS's glacier points keep the GFS analysis's own snow water and depth, and a source's glacier store
+  (10 m and its spread above 1,000 kg m-2; ICON's ice-type land) and its margin (more than 600 kg m-2 within 1 degree)
+  are left out, so GFS land that is not glacier takes the nearest seasonal snow. The `gfs` start is unchanged.
+- With `XDG_CACHE_HOME` pointed at another disk, `woof hex init-source` (and every door that builds an init) still
+  wrote its vertical cache, about 25 GB for a 15 km mesh, to `~/.cache/gpuwm-hex/vertical`, and a 15 km init stopped
+  on a full home disk. The static, digest, wave-input, KIM-GWD and gfs_v17 fix-file and start caches ignored
+  `XDG_CACHE_HOME` the same way. These caches now take one rule: `WOOF_HEX_CACHE_ROOT`, else
+  `$XDG_CACHE_HOME/gpuwm-hex`, else `~/.cache/gpuwm-hex` (unchanged when neither is set); file digests stay per
+  user and do not move with `WOOF_HEX_CACHE_ROOT`, as before. Compiled CUDA kernels stay in
+  `~/.cache/gpuwm-hex/cuda` unless `CUPY_CACHE_DIR` names another folder. The cache folders are listed in
+  `docs/caches.md`.
+- The scalar sub-step planner's one-launch maximum is read from a buffer of its own call, not one shared per card,
+  and the per-cell reference it is held to refuses an `rdzw` whose length is not the level count, as the planner
+  does.
+- `tests/test_gfs_sfcf_encoder_shapes.py` run alone builds the history encoder (`rust/history-deflate`) instead of
+  skipping its three cases.
+- `woof hex products` on a coupled-ocean run rendered no ocean: no SST, SST change, currents, sea level or sea ice (the
+  0.7.6 coupled maps came from standalone scripts), and on the gfs_v17 route with `--coupled-ocean-sea-ice mevp` the
+  gfs-sfcf `icec` kept the start's analysis ice at every hour while the physics ran on the coupled ice (`icetk` was
+  absent). The products stage now finds the coupler's daily `RUN/coupled-ocean/state-*.npz` and draws, with the
+  package renderer, `ocean/sst`, `sst_change` (from the first state), `current_speed`, `sea_level` and, under mEVP,
+  `ice_concentration` and `ice_thickness` (rows of `data/coupled-ocean-products.v1.json`; land empty), and the
+  gfs-sfcf `icec` and `icetk` carry the coupled concentration and thickness. An uncoupled run's products are
+  unchanged. test_coupled_ocean_products.py, CPU tier.
+
+- `cfs` starts: snow on sea ice had no snow depth. CFS publishes snow depth (SNOD) over land only, a GRIB bitmap
+  masking every water and sea-ice point, while its snow water covers the sea ice; those points reached the start with
+  no depth and took the builder's 100 kg m-3 fallback (559,823 donor points on 2 Dec 2026 18Z). Snow water on water and
+  sea ice now takes GFS v17's own sea-ice snow density (330 kg m-3, the density its sea ice applies every step), and
+  land snow water with zero published depth GFS v17's Noah-MP cold-start rule (depth = snow water / 1000 kg m-3); land
+  depth CFS publishes is used as published. `gfs-gdex` starts read from the 0.25 degree file take the same rule. The
+  first lines name the counts.
+
+Fixed under `--numerics strict` (the proof mode against native MPAS-A; default numerics byte-identical):
+- Strict runs moved their scalars in sub-steps when the vertical Courant number passed 1 (on by default since 0.7.4),
+  which native MPAS-A v8.4.2 never does: on the 60 km `mesoscale_reference` case (x1.163842, GFS 2024-05-21 00Z)
+  steps 1 to 5 took 2 sub-steps and the 1 h history differed from CPU MPAS-A in 134,387,813 values. Strict numerics
+  now moves scalars once a step unless `WOOF_HEX_SCALAR_SUBSTEP=1` asks for sub-steps; fast numerics keeps them on.
+- The strict YSU orographic drag took its wind-sector angle (bl_gwdo.F90:338) from glibc 2.39's classic atan2f. The
+  pinned reference links glibc 2.43's correctly rounded atan2f (CORE-MATH), which differs by one ULP on 7,049,140 of
+  40,000,016 probe pairs; on a sector boundary that ULP picks other orographic statistics for the whole column. On
+  the same 60 km case started from the 0.7.5 door's analysis (with GFS ice, snow and graupel) one column flipped
+  at step 61 (19.35 S 14.83 E, NINT argument 1.4999998) and the 7 h history differed in 57,832,798 values. Strict
+  numerics now takes `cm_atan2f`, a CUDA transcription of CORE-MATH cr_atan2f (0 of the 40,000,016 pairs differ from
+  glibc 2.43; `tools/strict_seed_columns/atan2f_cr_probe.py`).
+- With both, under strict numerics and exact physics, on the 60 km `mesoscale_reference` case (x1.163842, GFS
+  2024-05-21 00Z, one card, 24 h, from two starting analyses), hex equals unmodified CPU MPAS-A v8.4.2 (gfortran 15.2,
+  strict flags, glibc 2.43, 16 ranks) bit for bit in every hourly history output, the 8, 16 and 24 h restarts and
+  every diagnostic but `updraft_helicity_max`, which native itself changes with its rank count (12 against 16 ranks);
+  in that one hex equals the one-process native run at 0 to 3 h.
+- The strict TEMPO lookup-table refusal sent a run to `--native-physics-tables`, which passes only with the pinned fork
+  files; it now also names `--physics-resources PACKET`, whose `mp_tempo.lookup_sha256` admits the tables it records.
+
+Changed:
+- `gfs_v17` runs the binary32 fast path by default: a plain `gfs_v17` run (from the global door, or named on any door)
+  under the default fast numerics takes what `GPUWM_FWD_SPEED=1` gives, with the engine's three binary32 GFS columns
+  (`WOOF_SATMEDMF_FAST_FLOAT`, `WOOF_SATMEDMF_SCALAR_PROMOTE`, `WOOF_SAS_FAST_FLOAT`), and with the experimental
+  fast parts that move values (`WOOF_HEX_FAST_NATIVE_MATH`, `WOOF_HEX_FAST_GFS_FOLD`,
+  `WOOF_HEX_MOVING_BUDGET_GPU`) off unless named. The first line says "binary32, the gfs_v17 default" and the receipt
+  records `WOOF_HEX_GFS_V17_FAST_DEFAULT=1`. `WOOF_HEX_GFS_V17_FAST_DEFAULT=0` returns to the binary64 default of
+  0.7.5, the same bytes as before the change; `GPUWM_FWD_SPEED=0` and `--numerics strict` (the proof mode) also keep
+  binary64, and a switch the user set is never overridden. Other suites are unchanged. Measured against the binary64
+  default at 60 km from GFS 2026-12-08 12Z: the two states agree to 0.1 K at the hottest land cells of the
+  dry-season known issue below. At 60 km (55 levels, 360 s, GFS 2026-12-08 12Z, one 96 GB card, gpuwm 3.0.13) the plain
+  default runs at 3.39 s a forecast hour with a warm kernel cache, the mean hourly sum of step times over hours 2 to 6
+  of a 6 h run, step 1 12.9 s; `GPUWM_FWD_SPEED=1` alone ran 3.31 s on the same case, and the binary64 state
+  (`=0`) 7.89 s over steps 2 to 30 of a 3 h run with a cold cache. On the timing table's own cycle (GFS 2024-05-21
+  00Z, the same mesh, card class and engine, warm cache, hours 2 to 6) the default runs 3.27 s a forecast hour (two
+  runs, 3.280 and 3.262 s, bit for bit equal), `GPUWM_FWD_SPEED=1` alone 3.273 s and the binary64 state 7.480 s.
+  Step times leave out writing the history files. docs/gfs-v17.md has the timing table.
+- The engine floor is gpuwm 3.0.14 (`gpuwm>=3.0.14,<4`), a release-policy minimum: the 0.7.6 fixes whose engine
+  halves first ship in 3.0.14 need it. The sixteen engine files the port binds, its radiation helper set and the
+  published-engine table were measured again with the 3.0.14 wheels: none of the sixteen moved from 3.0.13, so the
+  seam stays measured at 3.0.13. The REFS member starts need 3.0.13 or later.
+
+- Several hosts, in the text only: the 0.6.2 entry said no speed was claimed for several hosts while the manual
+  (`docs/manual/12-same-host-ranks.md`, ranks on several hosts) gave a timing table; both now state the one
+  multi-host speed measured, with its scope. 26 Nov 2026, a 0.7.0 candidate build (cae222c2e, gpuwm 3.0.8 candidate
+  f4fa3f5996), not run again on 0.7.6: 15 km (x1.2621442), 127 levels with a 45 km lid, `tempo_edmf`, the
+  2026-11-25 12Z analysis, 3 h of 90 s steps, fast numerics, the limiter one species a pass. 16 ranks on two machines
+  of eight 96 GB cards of compute capability 12.0 over EFA took 2.49 s a step (median of steps 2-120; mean 2.89)
+  against 4.86 s (mean 5.44) for 8 ranks on one such machine, each run once; the fullest card held 71.2 GiB against
+  94.9 GiB. The step times are the runs' own per-step log lines; those logs name the machines, so they stay in the
+  project's run records and are not shipped.
+
+With gpuwm 3.0.14:
+- A start for the `gfs_v17` physics built by the engine's gfs_v17 start takes a glacier cell's land fields from
+  glacier points and every other land cell's from non-glacier land points, with soil moisture held at the cell's
+  own porosity (the engine's fix). Starts for the other physics are unchanged.
+- The compiled reverse's TEMPO module is built by the engine's compiler rule (below).
+
+With gpuwm 3.0.13:
+- A hex run keeps the engine's 3.0.12 arithmetic: gpuwm 3.0.13's five new fast-numerics defaults apply only inside
+  woof's own commands, and every hex door measured on 3.0.13 writes the same values, bit for bit, as on 3.0.12 (regional default and
+  hrrrv5, the WOOF-ArWen route, zoom and global MPAS-route runs, a GEFS member start, the export, the dycore adjoint).
+  `WOOF_FAST_DEFAULTS=1` (or one switch by name) turns them on for a hex run; they reach only the WOOF-ArWen route (fast
+  RRTMG radiation, and fast Thompson powers with `mp_thompson`), a change the size of a one-ulp nudge to one start
+  value after 1 h.
+
+New: `woof hex bench report RUN_DIR [--statistic single-card|regional|global] [--json]` reads a finished run's
+`native-runtime-timings.json` or `timeline.jsonl` and prints seconds per forecast hour by the named statistic, with the
+files, step range, dt, cards, cells, levels, suite and versions it read; it runs nothing. `docs/benchmarks.md` is now the
+recipe for each speed row; the earlier generated tables moved to `docs/benchmark-ledger.md`.
+
+Changed (no forecast value moves):
+- The scalar sub-step plan folds its vertical Courant count to the maximum on the card in one launch (the same
+  binary64 arithmetic; no per-cell array, no second pass): the plan and every value are unchanged.
+- The fast dynamics fill their per-driver caches on the first fast step on every mesh, not only before the subcycle
+  graphs' capture (a mesh above 40,962 cells refilled them every step).
+- The moving-region remap builds its overlap operator serially below 4,096 target cells unless
+  `WOOF_HEX_OVERLAP_THREADS` names a count (the same operator bytes; avoids process-pool startup overhead on small
+  meshes).
+- Fast dycore wires the bit-exact vorticity-only kernel (`vorticity_only_fast_v841`) into `solve_vorticity`, and
+  `bdy_state_at_3stage_scatter_f32` follows eager `regional_lbc_state_at_v841` FMA/FTZ rounding in both fast and
+  strict numerics: eager and CUDA graphs wrote the same values bit for bit on a 6 h 3 km `r220` `hrrrv5` run (26 files,
+  4,082 variables).
+
+Changed under `GPUWM_FWD_SPEED=1` (no forecast value moves):
+- The fast MYNN boundary layer keeps one workspace of at most 3,600 MiB (`WOOF_HEX_MYNN_FAST_ARENA_MB`) and walks the
+  columns through it; the fast scalar transport keeps its scratch within 1,536 MiB
+  (`WOOF_HEX_FAST_TRANSPORT_BUDGET_MB`) and reuses it across chunks and stages; CUDA graphs are skipped in automatic
+  mode on single-card meshes above 250,000 cells. On the 3 km 300 km core (51,660 cells, past the workspace's column
+  cap), 1 h: the same values bit for bit with both caps as with neither (6 files, 942 variables), card peak 18,172 MiB against
+  18,930 MiB. Fast mode on a regional hrrrv5 mesh is priced at 1,700 MiB plus 1.135 times default numerics, and a
+  30 km binary32 gfs_v17 run is admitted on one 96 GB card.
+
+New (experimental, off by default; `GPUWM_FWD_SPEED=1` turns each on, its own switch `=0` keeps it off, strict
+numerics refuses it by name):
+- `WOOF_HEX_FAST_NATIVE_MATH`: the MPAS physics carriers, the UGWP non-stationary drag and the pinned MYNN surface
+  layer (`config_mynn_version='pinned'`) use CUDA's binary32 elementary functions instead of the glibc-exact ones. On the 3 km hrrrv5 Greenfield case (GFS 2024-05-21 18Z) at
+  3 min the RMS differences were 2.7e-4 K in theta, 1.3e-4 K in 2 m temperature, 1.2e-4 m/s in 10 m wind and
+  0.015 Pa in surface pressure; on 120 km gfs_v17 nothing moved.
+- `WOOF_HEX_FAST_GFS_FOLD`: the gfs-sfcf stream folds its averages, extremes and 10 m wind maximum in one binary32
+  kernel a step. On 120 km gfs_v17 runs from GFS and IFS (4 Dec 2026 00Z, 6 h) the averaged surface heat fluxes moved
+  by about 1e-4 W/m2 (6.1e-5 to 1.22e-4 W/m2 across cards and frames) and wind10m_max by 1.9e-6 m/s; history frames
+  were unchanged, and checkpoints were unchanged for the default 1 h buckets (`fhzero_hours=1.0`, where whole-hour
+  checkpoints are written right after buckets empty; multi-hour buckets such as `WOOF_HEX_GFS_FHZERO=6` carry binary32
+  sums in mid-bucket checkpoints).
+- `GPUWM_FWD_SPEED=1` also sets woof's binary32 GFS v17 column switches it covers (`WOOF_SATMEDMF_FAST_FLOAT`,
+  `WOOF_SATMEDMF_SCALAR_PROMOTE`, `WOOF_SAS_FAST_FLOAT`) when they are unset, so the boundary layer and the
+  deep and shallow convection columns run in binary32 under the one fast switch; a switch the user set, `=0`
+  included, is kept. The fast switch's members are listed in docs/fast-mode.md.
+- `WOOF_HEX_MOVING_BUDGET_GPU` (existing) follows `GPUWM_FWD_SPEED` when unset, and reads the balance diagnostics on
+  the card; the balanced columns move in their last binary64 bits.
+- Limited-area fast dynamics (hrrrv5 3 km), part of `WOOF_HEX_FAST_DYCORE` (docs/fast-mode.md): on one card the
+  acoustic substep runs the unfused pair instead of the fused kernel (`WOOF_HEX_FAST_AC_FUSED_COL=1` or `=0` decides
+  on any route; global and multi-card runs keep the fused kernel); at 59 levels the column solve is the 59-level split
+  solve (`WOOF_HEX_ACOUSTIC_L59_SPLIT=0` keeps the generic one), which gives the generic solve's words compiled
+  without contraction and differs by about 1.5e-7 of the field's largest value in fast numerics; the scalar
+  boundary stage keeps at most four scratch buffers per stream, keyed by shape, type and host thread, instead of one
+  more at every change of shape; on a multi-rank run a rank alone on its card keeps its idle pool blocks while a
+  tenth of the card is free (any of `WOOF_HEX_POOL_RELEASE`, `GPUWM_HEX_RELEASE_HEADROOM`,
+  `GPUWM_HEX_POOL_RELEASE_MIN_BYTES` set restores the default rules; no value depends on it). On a 3 km hrrrv5
+  California case (59,419 cells x 59 levels, 1 h, one 96 GB card) the steady step was 83.1 ms against 85.2 ms
+  (warm runs), the dynamics median 74.8 ms against 76.3 ms, the card peak 23,497 MiB against 23,507 MiB. The
+  contraction differences grow through the convection over the hour, as any binary32 difference does: at 1 h the
+  2 m temperature differed by 0.039 K RMS (0.55 K at most), 10 m wind by 0.010 m/s RMS (0.42 m/s at most) and
+  composite reflectivity by 1.1 dBZ RMS, at single cells up to 38 dBZ, with correlations of 0.99997, 0.99999 and
+  0.996. On a 3 km hrrrv5 run over the central United States (558,999 cells x 59 levels, GFS 2026-10-31 12Z, 1 h,
+  one 96 GB card) fast mode took 195.7 s against 202.8 s, the steady step 866.7 ms against 870.0 ms, the card peak
+  88,903 MiB against 89,153 MiB; there the generic unfused solve took 878.5 ms a step, so the split solve gives 1.3 %
+  over it, and the fused kernel's dynamics median (596.8 ms) stays below the unfused pair's (602.7 ms). At 1 h the
+  2 m temperature differed by 0.077 K RMS, 10 m wind by 0.014 m/s RMS and composite reflectivity by 1.3 dBZ RMS,
+  every value finite. The plain default is unchanged bit for bit (all 628
+  variables of the hour-0 and hour-1 files). `GPUWM_FWD_SPEED=1` runs and forecast receipts record
+  `WOOF_HEX_ACOUSTIC_L59_SPLIT` and `WOOF_TEMPO_REGIONAL_DRY` when set.
+
+New (experimental, off by default): recentring an ensemble on a supplied analysis, on the GPU, on any mesh
+(`docs/recentre.md`):
+- `woof hex recentre --analysis A.nc --ensemble RUN` makes every member that ran `a + (x_i - mean)` in place,
+  water and snow as a ratio to the members' mean by default (`--recenter-humidity relative`; `specific` is
+  additive and refuses a negative member), number concentrations always as a ratio. On a limited-area mesh the
+  increment tapers to zero over the boundary zone (`bdyMaskCell`: 1 inside, 5/6 .. 1/6 over the relaxation rows,
+  0 on the specified rows) and the member's boundary frame at the start takes the same increment. Members that
+  start dry take the analysis's cloud. Each member's own start is kept in `<member>/recentre/before/`, with a
+  receipt per member and the spread before and after in `RUN/recentre-receipt.json`. No card: one line, exit 2.
+- `woof hex regional --recenter-on A.nc [--recenter-humidity ...]` (with `--members`) is the same step as a
+  stage of a region ensemble, between the boundaries and the forecasts; alone, or `--recenter-humidity` without
+  `--recenter-on`, it is refused before any download or mesh. `--stage recentre` / `--skip recentre` (and
+  `ensemble-products`) are accepted on the regional door; a single region refuses `--stage recentre` and
+  `--stage ensemble-products` by name and runs with either `--skip`, which has nothing to skip. The recentred first
+  boundary frame gets its ready marker resealed, so the forecast admits it.
+- `woof hex ensemble --analysis` calls the same GPU code (the numpy recentre left the run path; the same values
+  bit for bit on the fields it moved). It now also moves number concentrations, TKE, the reconstructed and
+  10 m winds, pressure, 2 m temperature and humidity, and liquid soil moisture, which it used to take from the
+  analysis, and tapers over a boundary zone when the mesh has one.
+
+New (experimental, off by default): a regional ensemble in one command (`docs/regional-ensemble.md`):
+- `woof hex regional --members SPEC [--lagged H,...]` runs one region from many starts: the mesh once, every
+  member's start and boundaries through the regional door in its own folder (`RUN/members/<key>`), the forecasts
+  in groups resident on a card (`forecast --members` rosters), every member's maps, then the ensemble's maps.
+  `--source rrfs-ens --members all,rrfs,hrrr --lagged 0,6` is NOAA's CONUS REFS set as 14 members (the five REFS
+  members of the cycle and of the cycle 6 h before at +6 h, and the deterministic RRFS and HRRR of both).
+  `RUN/ensemble.json` (`gpuwm-hex.regional-ensemble/v1`) names every member, its group, card, stage times and
+  outcome, and every lost member with the stage and error that lost it; the others run on. `--init-jobs`,
+  `--members-per-card`, `--cards-per-member` and the stochastic options are the global door's own. Off: a
+  `regional` run without `--members` writes the same files, bit for bit.
+- Measured rows for regional members on a 32 GB card: 3 resident hrrrv5 members of a 30,120-cell 59-level cull
+  (24,416 MiB), and 3 resident WOOF-route members of the 55-level cull (row from 1 member 10,016 MiB and
+  2 members 17,386 MiB). On the REFS case 14 WOOF-route
+  members ran in groups of 3,3,3,3,2 (resident peaks 24,752-25,260 MiB); one group of three stopped in its first
+  steps on a pad-column validation failure (an open shared-state race) and its members ran alone.
+- `--members-per-card auto` runs WOOF-route regional members one a card until that race is fixed (each stopped group
+  was rerun member by member); `--members-per-card N` still packs N, and the hrrrv5 route and global ensembles keep
+  their priced groups.
+
+Fixed (on by default): resident WOOF-route members of one roster (`forecast --members`, `global --members`,
+`regional --members`) failed together while each alone ran: the engine's Grell-Freitas transcription keeps one
+column workspace, one column counter and one error flag per card, which resident members shared (non-finite
+cumulus tendencies), and a physics phase boundary could shrink the CUDA local-memory store under another member's
+queued kernels (kernel Xid 13, "SKEDCHECK05_LOCAL_MEMORY_TOTAL_SIZE"). Each resident member now has its own GF
+caches (the same-host physics scope, as same-host rank threads already had for the other schemes), and a roster
+keeps its local-memory store for the run. A one-member, one-rank forecast takes neither path and is unchanged.
+
+Fixed in the REFS member starts and regional ensembles (each with a test that fails before):
+- Every REFS member start had q2 = rh2 = 0 over the whole mesh, on both routes (the engine's member compositions wrote
+  no 2 m RH); with gpuwm 3.0.13 the member's own 2 m RH is written and read.
+- `regional --members`: the deterministic extras (rrfs, hrrr, -l06) name their model, spacing, cycle and lead on their
+  maps; `--boundary-member` pairs over the members that take the boundary row's edges (an extra keeping its own edges
+  had its member dropped without a word); AIFS ENS members read `pf1`..`pf50` and `pf3` parses.
+- The country door keeps refusing `--source hrrr --lead-hours` (the hrrr row's forecast block is the regional door's).
+- The MPAS rank gate prices one context's stochastic arrays (it predates this release).
+- The renderer family is built from the paired engine's tag (`rw_wrfbatch` and `rw_ensbatch` together, with
+  `rw_hex_points`, `rw_soundings`, `rw_wxtiles` and `rw_mpas_columns`; `rw_hexpath` and `rw_s2s` keep their bytes),
+  so the REFS ensemble maps draw every postage stamp with its member's field and title; the launcher line of
+  `rw_wrfbatch --abi-version` names the engine commit it was built from.
+- `products --ensemble` keeps each member's provenance whole in the ensemble manifest (it kept a fixed list of keys and
+  dropped the rest), and the family products split members by `provenance.parent_family` when a member names one.
+- `products --ensemble` refuses in one line an `rw_ensbatch` whose `rw_wrfbatch` beside it is not from the same build
+  (`rw_ensbatch` draws its postage stamps through that program; with a mismatched pair every stamp came out empty,
+  with exit 0).
+- `products --ensemble` draws no postage page for `temperature2_below_freezing`: its member planes are the 2 m
+  temperature, so its page repeated the 2 m temperature page. Its mean, probability and paintball
+  maps are unchanged.
+- Each postage stamp's title names its member and the cycle it started from (`m001 12Z`; a lagged member
+  `m003-l06 06Z`; a cycle on another day `m004 07/18Z+18h`).
+- `ensemble-products.json` names the two renderers that rendered the maps, `ensbatch_exe` and `renderer_exe` (the
+  `rw_wrfbatch` that `rw_ensbatch` launches for the stamps), each with its sha256.
+
+New (experimental, off by default): a region starts from one NOAA REFS member.
+- `woof hex regional --source rrfs-ens --member m003 [--lead-hours L] --cycle C`: any of m001-m005, any 00/06/12/18Z
+  cycle from 2026-09-09 12Z, any lead to f060; the member's own hourly leads are the boundaries by default
+  (`--boundary-source rrfs` or `gfs` otherwise). `--start-condensate companion` lends the deterministic RRFS clouds to a
+  member, which otherwise starts dry; `--source-cache DIR` shares the deterministic companion between members. Both
+  physics routes (hrrrv5 / rrfs_* and the MPAS-A / WOOF-ArWen suites). Needs gpuwm 3.0.13 (the member compose), refused by
+  name on an older engine. A member differs from the deterministic RRFS only below 250 hPa: docs/refs-members.md.
+- `--lead-hours` now starts `rrfs` and `hrrr` at a later lead too (rows declare the leads they post); a time-lagged start
+  fetches only its own leads. `--boundary-interval-hours` on a row read hourly through its own door (rrfs, rrfs-ens, hrrr)
+  is refused, as it was ignored.
+- Measured on the 3 km 41.5N 75.0W r220 km region (30,120 cells), 6 h, one 32 GB card: m003 00Z hrrrv5 card peak 8,570 MiB
+  (the deterministic start 8,510), m003 18Z +6 h hrrrv5 8,494 MiB, m003 00Z WOOF-ArWen 9,720 MiB, m003 18Z +6 h WOOF-ArWen
+  9,850 MiB, m003 00Z hrrrv5 with the companion condensate 8,576 MiB (its compose peaks at 21.7 GB host against 10.7-11.6
+  GB for a plain member); a plain rrfs run writes the same values, bit for bit, as before (29 files, 2,917 variables) and the same 398
+  maps.
+
+New (experimental, off by default) in `--ocean-mode coupled`:
+- The MPAS physics route couples too (`mesoscale_reference`, `convection_permitting`), with the same ownership,
+  exchange and books as the gfs_v17 and WOOF-ArWen routes.
+- `--coupled-ocean-sea-ice mevp` runs the ocean's 5-category mEVP sea ice and hands its concentration, thickness and
+  surface temperature to the atmosphere (default: hex's held sea ice).
+- `--coupled-ocean-start-currents geostrophic` starts the ocean with currents. gpuwm-global 0.5.2's `ocean build-init`
+  writes u = v = 0 (the 1 degree RTOFS start of 20 Nov 2026: sea level -2.04 to +1.43 m, no current), so a coupled run
+  spent its first day spinning them up. With the option, where the start file carries no currents the coupler gives
+  the ocean the surface geostrophic current of the start's own sea level on its C-grid faces, decaying with depth
+  (500 m e-folding), zero within 5 degrees of the equator and ramped in over the next 5, capped at 2.5 m/s, on all three
+  physics routes; a start file with its own currents keeps them. Default `none`: the start is the file's own, byte for
+  byte. test_ocean_coupled_start_currents.py (CPU tier). Measured on 120 km gfs_v17 with the 1 degree tripolar ocean
+  (RTOFS start 2026-12-07 00Z, held ice, dt 450 s, 24 h): the start's surface current is 0.062 m/s on average, at
+  most 1.02 m/s; at 24 h the open-water SST between 60S and 60N against OISST v2.1 of 7 Dec (8 Dec not yet published)
+  has bias -0.146 K and RMSE 0.517 K with the option and -0.142 K and 0.513 K from rest (the start: -0.188 K, 0.492 K).
+  From rest the currents reach the same mean speed within the day (0.133 against 0.129 m/s); no SST gain is claimed.
+- That sea ice in brackish coastal water is held on the path a coupled run takes on a card, the fused tripolar step
+  of gpuwm-global (>=0.5.2 bounds new ice salinity there): one 900 s step at 5.57 and 2 psu under -15 C air grows
+  under 5 cm of ice (`tests/test_ocean_coupled_mevp_fused_brackish.py`, card tier; with the fused bound taken out of
+  the installed package it fails).
+- Wind stress and surface currents are rotated between the mesh and the tripolar grid; land runoff is routed to the
+  nearest owned coastal sea; the gfs_v17 non-solar flux takes the water emissivity on the downward longwave.
+- The books gate each window on the gross flux (it cannot cross zero in a day), print at the start what is coupled to
+  what and at the end the run's totals; a run split over several cards on one machine gathers the surface fluxes to
+  the ocean's rank.
+- Measured on 120 km gfs_v17 with the 1 degree tripolar ocean, `GPUWM_FWD_SPEED=1`, 5 days: 480 couplings on one
+  16 GB card in 344 s held, card peak 13,076 MiB; heat and water handed over against taken 1.1e-17 and 0 of the gross
+  flux over the run (worst window 3.0e-16 and 1.3e-16); the ocean's heat content recomputed from its daily state files
+  changed by the books' total ocean heat sources to 3.8e-8 over the 5 days; resumed from its 48 h checkpoint, the run
+  wrote a 54 h history file byte for byte the uninterrupted run's. The MPAS route at 120 km, 24 h: 96 couplings, books
+  to 0 of the gross flux. mEVP sea ice at default numerics, 5 days: books and heat content as closed, no non-finite
+  value; one cell with almost no ice cover kept a sliver of ice whose thickness rose to 47 m (not yet cleaned up).
+
+New (experimental, off by default) in the adjoint doors:
+- `--reverse compiled --compiled-model regional-moist` on `adjoint-test` and `sensitivity`: the compiled reverse of a
+  regional moist step on one card, in binary32. The step is the v841 dynamical core on a limited-area mesh with the
+  eight TEMPO scalars transported, then TEMPO v3.2.5 with GFS v17 settings (the woof engine's twin, not hrrrv5's
+  RRFS-fork TEMPO), its heating handed to the next step's dynamics. The whole lateral-boundary zone (specified and
+  relaxation rows) is held at the driving states of `--case` (a forecast's history files, interpolated in time):
+  clamped, with its cotangent zero, which is not MPAS's relaxation. It has no boundary layer, land, radiation or
+  convection; it differentiates its own forward, not `woof hex forecast`. `adjoint-test` on it is a
+  finite-difference check of the gradient block by block at three perturbation sizes (the model has no
+  tangent-linear). On the 30,120-cell 3 km case (15 minutes, dt 20 s, J the mean theta_m of levels 1-20, a 32 GB
+  compute capability 12.0 card, 23,860 MiB): rho, rho_theta, rho_w, qv and the whole state agree with finite
+  differences to 0.98-1.00 at three sizes along each block's gradient; rho_u reads 0.85 there; the condensate
+  0.80-0.90; the hydrometeor numbers are not resolved by that J. Forward 6.9 s, reverse 19.6 s. The door asks for
+  about 27,020 MiB of free card memory on that case (the measured peak scaled by cells x levels, plus 10 %) and
+  refuses a card with less by name before the model is built (a 16 GB or 24 GB card there); a step that still runs
+  out of card memory stops with the door's named error. A second check from
+  a separate run of the same start (other measures, smooth random directions as well as gradients) read rho_u 0.98
+  along the same J's gradient, the dynamics blocks 0.96-1.03, and the moisture blocks weak: qv 0.80 along the
+  gradient of a rho_u-squared measure, the condensate 0.82-0.85 and 1.21-1.23 under two measures; switching the
+  lagged heating off made it worse, not better. Weak, by name: the moisture blocks, and rho_u on one start; the
+  cause is not found. docs/differentiable/COMPILED-REVERSE.md says what it is and is not, with both checks.
+  Without the option nothing changes: on the 30,120-cell 3 km case (REFS 2026-12-07 00Z, hrrrv5, 30 min) the forecast
+  writes the same values (941 variables, 310,754,582 values, 0 differ), the compiled route still refuses the
+  limited-area mesh with the same text, and the window route's 12 km example row writes the same sensitivity.
+- `--inner-physics simplified` (with `--inner-physics-keep radiation,boundary-layer,land`): SIMPLIFIED linearised
+  physics for an inner loop, run after TEMPO every step, each scheme a hand-written binary32 forward kernel with its
+  exact reverse: a grey broadband radiation, a bulk Louis surface layer with a K-profile boundary layer (implicit
+  mixing of theta, qv and the edge wind), and a two-layer force-restore skin and soil temperature on land. These are
+  NOT adjoints of RRTMG, MYNN-EDMF, the MYNN surface layer or the RUC land model; the model they make is a different
+  forward from the hrrrv5 forecast. `tskin` and `tsoil` join the state (two more adjoint-test blocks and
+  sensitivity fields), and `--metric t2m`, `q2m`, `u10`, `v10` come from its 2 m / 10 m diagnostics.
+  On the 30,120-cell 3 km case (dt 20 s), with all three on, every state block's gradient agrees with finite
+  differences within 10 % except the condensate and the numbers (as on the model alone): J = t2m over 15 minutes,
+  whole state 0.993, rho 0.979, rho_theta 0.985, rho_u 0.95, rho_w 1.000, qv 0.90-0.95, tskin and tsoil 1.000;
+  over 30 minutes, whole state 0.96. Started cold from the init file, qv reads 0.58-0.65 (weak, documented). With
+  the sun up (the same state, its clock moved to local noon) t2m over land reads qv 1.10-1.15 (weak, documented),
+  the other blocks 0.94-1.01. The condensate and number gradients are not checked: the reverse gives condensate a
+  sensitivity where there is none (the TEMPO twin's derivative at zero condensate). `--inner-physics-keep` with
+  land but without radiation is refused by name: its 15-minute gradient left its finite difference (rho_theta
+  0.035, qv 0.0002). One coupled step and the 2 m / 10 m diagnostics match centred differences in double to
+  1.4e-7 on the real case.
+  docs/differentiable/COMPILED-REVERSE.md has the tables, and what the schemes are and are not. Two defects were
+  fixed on the way in. The local Richardson number is now smoothed over three interfaces: with each interface's
+  own, the reverse grew a two-level theta mode and the 15-minute gradient was 20 to 1,000 times its finite
+  difference. The boundary-layer kernels keep the K-profile and the Thomas solvers out of line, because NVRTC 12.9
+  miscompiles them inlined.
+  Without the option nothing changes. On the same case, the 30-minute hrrrv5 forecast writes the same values (941
+  variables, 310,754,582 values, 0 differ). The regional moist model's sensitivity, accumulated in binary64, is the
+  same bytes in every field.
+- The gfs_v17 adjoint test's per-species transpose pairs take the generated rule for the temperature's reverse and
+  tangent (T = theta x exner) in their multi-seed batches, as the single-seed reverse does; they kept a hand chain
+  rule.
+
+New (experimental, off by default) in the compiled reverse (`--reverse compiled`):
+- `--compiled-dycore-kernels hoisted` on `adjoint-test` and `sensitivity` (engine:
+  `run_dycore_uncheckpointed_adjoint(..., dycore_kernels="hoisted")`): faster binary32 reverses of ten kernels of
+  the dry dynamical-core step (the theta and w edge fluxes, the vector momentum, the transport edge values and
+  finish, the acoustic column sweep and post-sweep w, PV/APVM and the terrain w recovery). Each thread holds 4 or 8
+  levels of an edge or cell and adds to its neighbours with atomics; every other kernel keeps its gather reverse.
+  With host offload, only the inputs those reverses read are copied to the host. It is the same derivative, not
+  byte-equal to the default and not bit-repeatable: adjoint-test judges its repeat by relative difference (bar 1e-4)
+  and prints the default reverse's gradient beside it. It needs `--reverse-precision f32` and a gradient type of f32
+  (taken when `--ad-grad-prec` is absent) and is refused by name with f64, on several cards and on the window route.
+  Measured at 120 km (`x1.40962`, 45 levels, dt 60 s, GFS 2026-12-04 00Z, one 32 GB Blackwell card of compute
+  capability 12.0, shared with other work):
+  against the default reverse 1.4e-7 to 2.3e-6 by state block; adjoint-test PASS (dots 1.7e-7 and 7.8e-7, repeat
+  2.3e-6 relative); over 15 minutes against centred finite differences, the same ratios as the default reverse to
+  4 digits in every block; one step's backward 166 ms against 150 ms in the card tape, 5.15 s against 3.20 s in host
+  offload with 16.7 GB against 11.3 GB copied to the host; each of the ten kernels 1.16x to 2.02x faster a call.
+  At 60 km (`x1.163842`, 55 levels, dt 300 s, 15 minutes, host offload with the snapshots on disk, through the
+  engine on the same 32 GB card): against the default reverse 9.4e-7 to 3.7e-5 by state block; against centred
+  finite differences the same ratios as the default reverse to 4 digits (rho 0.9974, rho_theta 1.0002, rho_u
+  1.0006, all blocks 1.0019 at their best size; moisture 0.92 to 0.93 in both reverses); card peak 10.9 GB; the
+  three steps' reverse 1,774 s against 3,342 s. The door still refuses 60 km at 55 levels on a 32 GB card (its
+  host-offload price comes from an earlier build). The 3 km regional check waits for the regional compiled model.
+  Not shipped: the hoisted reverse of the theta finish (slower than its gather reverse, 1.315 against 1.019 ms a
+  call), and three reverses in the source this came from (acoustic rs/ts, acoustic ru, divergence damping) that were
+  never dispatched or run there.
+- `tools/ad/compiled_reverse_fd_check.py`: the compiled gradient of the sensitivity metric against centred finite
+  differences of the forward, state block by state block, at three perturbation sizes, through the step-checkpointed
+  reverse. At 120 km over 15 minutes (default reverse), AD/FD at its best size of the three: rho 1.0002, rho_theta
+  0.9960, rho_u 0.9973, rho_w 1.0005, all blocks together 1.0011; moisture 0.93 to 1.07 (in the dry step the metric
+  barely depends on moisture, and the binary32 forward's rounding dominates its difference). A size whose perturbed
+  forward the engine refuses is kept in `fd.json` as a refused row and the other sizes run (on a 120 km start of
+  2026-12-08 the forward refuses eps 1e-2 on rho). The tool is in the source package (sdist) and the repository,
+  not in the wheel.
+- Python calls with no door yet: `freeze_fct_limiter_ad=True` on `run_dycore_uncheckpointed_adjoint`,
+  `run_dycore_revolve_adjoint`, `halo_ad.run_multi_rank_dycore_adjoint` and `NativeCompiledAdjointEngine` holds
+  the flux-corrected transport limiter fixed in the reverse: the forward is unchanged, the reverse of the transport
+  with the limiter's weights as the forward computed them is kept, and no derivative is taken through the limiter's
+  bounds and ratios (scale in, scale out, minimum, maximum) in the five FCT gather kernels. It is for windows of
+  many steps, where the derivative through those bounds can grow without limit. It needs the gather reverse
+  (`use_fast_gather=True`; refused by name without it). With the flag absent the reverse is the one before it.
+- Host offload of the compiled reverse (`offload_intermediates=True`), two switches read when the engine opens, so
+  every door that opens one takes them from the environment: `WOOF_HEX_AD_DEAD_TAPE_PRUNE=1` (or `dead_tape_prune=True`)
+  copies to the host only the primal inputs each gather reverse reads (`PRIMAL_READ_INDICES`, a row for each of the 77
+  gather kernels), and `WOOF_HEX_AD_TAPE_ARENA_GIB=G|auto` (or `tape_arena_gib`) keeps those snapshots in one
+  card-resident arena of G GiB instead of host memory (`auto`: 55 % of free card memory on a card of 40 GiB or more;
+  the run says in one log line why the arena is off). A gather kernel with no row, and a row that leaves out an input
+  its reverse reads, stop by the kernel's name; a kernel with no gather reverse keeps every input and is listed in the
+  run's info. The reverse kernels are the same ones. Measured on 120 km `x1.40962` (55 levels, 3 steps of 600 s,
+  binary64, a 32 GB Blackwell card, 8 Dec 2026): record plus backward 17.88 s a step with both off, 4.19 s with
+  pruning, 2.63 s with pruning and an 8 GiB arena; the gradient 0 differing words in every block against both off
+  and against the build without the switches; the forward with them off the same bytes. On 60 km `x1.163842` (55
+  levels, 3 steps of 300 s, binary32, one 96 GB Blackwell card): 99.5 s a step with both off, 28.9 s with pruning
+  (3.4x), the gradient 0 differing words of 99.3 million against both off and against the build without the
+  switches. docs/differentiable/COMPILED-REVERSE.md.
+
+New (experimental, off by default) on the compiled reverse's regional moist model (`--reverse compiled
+--compiled-model regional-moist`; docs/differentiable/COMPILED-TEMPO.md):
+- `--compiled-tempo zero-tape`: the same TEMPO v3.2.5 forward (bit for bit the generated twin's) with a faster
+  reverse: a hand-written reverse of the semi-Lagrangian sedimentation in place of its mini-tape (pinned to the
+  generated text it was checked against; refused by name on any other), one record a step, binary32 hand-over
+  arithmetic and the sedimentation scratch kept between steps. On every column of the 30,120-cell 3 km start
+  (RRFS 2026-12-07 00Z, a 24 GB Ada card of compute capability 8.9): 0 forward values differ from the generated
+  twin, the reverse is within 3.2e-6 (relative L2) of the generated reverse and is its equal in the dot test against the generated tangent (worst
+  field 5.9e-6 for both), and TEMPO's forward and reverse take 46.3 ms a step against 100.9 ms.
+- `--compiled-tempo-smooth [Q]`: the derivative of a SMOOTHED TEMPO, not of TEMPO: qc, qr, qi, qs and qg enter TEMPO
+  as `q r^3/(1+r^3)`, `r = q/Q` (Q 5e-6 kg/kg by default, qi at least 1e-5), the rest passes it untouched, and the
+  theta-change clamp becomes `lim tanh(d/lim)`. It changes the inner model's forward. Its reverse is the
+  transpose of the tangent of its own forward (dot test worst 2.2e-6 on the same columns).
+- Over a 15-minute window of the regional moist model on that region (a 32 GB Blackwell card of compute capability
+  12.0), zero-tape gives the generated gradient (relative L2 at most 9.7e-5 per block) and its reverse takes 10.1 to 10.4 s against 17.4 to 20.1 s. Against
+  centred differences of a theta_m mean, both hold for rho, rho_theta, rho_u, qv and condensate scaled as blocks (AD/FD
+  0.986 to 1.003 at 1e-3 and 1e-2; condensate 1.05 at 1e-4) and fail for rho_w, the number concentrations and value-by-value random
+  perturbations; the smoothing does not change which hold (docs/differentiable/COMPILED-TEMPO.md).
+- Either option is refused by name off the regional moist model (the window route, `--dycore-only`). With neither
+  option, the model, its forward and its reverse are as before.
+- The options together on `--compiled-model regional-moist` (docs/differentiable/COMPILED-REVERSE.md, "The options
+  together"): `--compiled-dycore-kernels hoisted` now runs on the regional model's step engine as well (refused by
+  name there with `--ad-grad-prec f64`), and `--compiled-tempo` / `--compiled-tempo-smooth` reach the model through
+  the door. On the 30,120-cell 3 km case over 15 minutes (45 steps of 20 s, a 32 GB card of compute capability
+  12.0): hoisted and zero-tape take the reverse from 15.5 s to 8.9 s (forward 4.9 s and 4.6 s), and from 16.0 s to
+  9.4 s with `--inner-physics simplified`; with the simplified physics, hoisted and zero-tape the door's
+  finite-difference check passes on theta_m (rho 0.995, rho_theta 0.993, rho_u 0.90, rho_w 1.000, qv 0.99, tskin
+  and tsoil 1.000, whole state 0.995) and on t2m (whole state 0.993). Weak, by name: `--compiled-tempo-smooth`,
+  whose 15-minute gradient fails on theta_m (rho 0.71 with the simplified physics, 0.39 without; it holds over 5
+  minutes), and the door says so on a window longer than 300 s. Under strict numerics the regional model's
+  binary32-accumulated reverse parts by up to 1.1e-3 from one reverse to the next (2e-6 under the default fast
+  numerics, the same bytes with `--ad-grad-prec f64`); documented, cause not found. With every option off the
+  regional model's binary64 sensitivity is the same bytes as before they were joined.
+- Fixed with gpuwm 3.0.14: on a card of compute capability 12.0 with CuPy for CUDA 12, 9 of the 24 cases of
+  `tests/test_ad_compiled_tempo_fast_gpu.py` failed: NVRTC 12 built woof's generated TEMPO reverse wrong for compute
+  capability 12.x (its own tangent's dot test missed by up to 4.0e-3 in theta, the smoothed reverse by up to 3.9e-3
+  in qc). woof hex builds its zero-tape module by the engine's compiler rule
+  (`tempo325_ad_fast.twin_compile_target`), which gpuwm 3.0.14 carries: compute_89 PTX under NVRTC 12 on compute
+  capability 12.x. With gpuwm 3.0.14 on a 32 GB card of compute capability 12.0 with CuPy for CUDA 12 (NVRTC 12.9),
+  24 of 24 pass on the real 3 km start and 24 of 24 on the built columns.
+- Known issue: with CuPy for CUDA 13 (NVRTC 13.5) on the same card, 23 of 24 pass on the real start: one z_interface
+  dot test misses by 1.13e-4 against its 1e-4 bar.
+
+Fixed in an experimental option, off by default:
+- `--physics config_tempo_math=mixed` on the `hrrrv5` route (hex's own TEMPO column, v3.0.3 and v3.2.5, with its
+  saturation, condensation, snow-moment, gamma, nucleation and reflectivity arithmetic in binary64) wrote NaN in 18 to
+  21 % of `refl10cm` on a 3 km forecast, and was refused by name from 0.7.0 on. The binary64 `tempo_pow` went in
+  after the fast column's generic mixed-kind `tempo_pow` template, so a call with a binary64 base and a binary32
+  exponent (the rain and graupel intercepts of the reflectivity, the snow number) took the template, which then
+  called itself without end, and NVRTC deleted the code. The binary64 maths now go in before the template, and the
+  option runs again: on a 3 km hrrrv5 region (558,999 cells, 59 levels, GFS 2026-10-31 12Z, 1 h, one 96 GB card)
+  0 of 9,523,271,420 values in its 10 history and diagnostic files are not finite, and its reflectivity and
+  precipitation maps show the default run's bands. It changes forecast values and has not been compared with
+  observations; strict numerics refuses it, and `WOOF_TEMPO_MIXED_PRECISION=1` selects it on this route too. With
+  it unset, the default and strict TEMPO kernel sources are byte-identical to before (12 of 12).
+  `tests/test_tempo_mixed_refl_gpu.py`. docs/physics-suites.md, "Column arithmetic options".
+
+Known issues:
+- On a coupled-ocean run ten lake and Arctic cells keep the skin temperature in the coupled `sst` (Great Bear,
+  Great Slave and Balkhash lakes, the north Caspian, a Labrador lake, the Ob/Taz gulf and two Canadian Arctic cells,
+  among the inland lake and unmapped sea cells the coupler leaves alone): two small spots near 0 F on the SST map at
+  120 km; the rest of the ocean is the coupled ocean's.
+- The door prices a coupled-ocean global run as it prices the same run uncoupled, so the ocean's card memory is
+  not in the estimate: a 120 km `gfs_v17` run coupled to the 1 degree ocean held 13,674 MiB on the card against
+  11,573 MiB predicted plus a 1,539 MiB margin (GFS 2026-12-07 00Z, 1 h). A card with little room beyond the
+  estimate can run out of memory on a coupled run.
+- In the first 10 minutes of a `tempo_edmf` cold start the 2 m specific humidity dips slightly below zero (down to
+  -0.0012 kg/kg) and reflectivity reaches 59 to 67 dBZ in places; both have settled by 1 h (60 km, GFS 2026-12-08
+  00Z, 150 s step, history every 5 minutes).
+- Whole-globe sea-surface temperature and sea-ice maps (`var:wrf_sst`, `var:wrf_seaice`) show a thin horizontal
+  line in the land colour across the Arctic near 80 N, edge to edge, on every mesh size: it is drawn by the
+  renderer's land mask, not missing data, and the field on either side of it is the model's; other maps, and
+  regional views that do not reach 180 W, are not affected.
+- `gfs_v17` runs warm over dry-season afternoon land, in the binary32 default and in the binary64 state
+  (`WOOF_HEX_GFS_V17_FAST_DEFAULT=0`) alike: on a 60 km run (x1.163842, 55 levels) from GFS 2026-12-08 12Z, at 16Z the 2 m
+  temperature reached 42.5 C at 13.5 S 43.2 W (north-east Brazil), against 38.1 C in NOAA's GFS 4 h forecast from the
+  same analysis; at the station cells it read 45.1 C at Teresina (38 C observed) and 42.7 C at Imperatriz (31 C
+  observed), and the skin reached 84 C at 16.3 S 43.8 W; the two states agree there to 0.1 K. The latent heat flux
+  stays near 20 W/m2 against about 230 W/m2 in NOAA's GFS, because the land model's canopy resistance (the Jarvis
+  form, which uses leaf temperature) closes transpiration once the leaf passes about 323 K in the first hour. Measured
+  on this case only (docs/gfs-v17.md).
+- On cards of compute capability 8.6 and 8.9 (the Ampere and Ada families, the 48 GB class
+  among them) the `gfs_v17` derivative commands (`tangent`, `adjoint-test`, `sensitivity`, `param-grad`) stop at the
+  TEMPO twin's first record with cudaErrorIllegalAddress and write no numbers (gpuwm 3.0.13, a real 120 km start, a
+  24 GB card of compute capability 8.9: 40 of 41 blocks of columns stop); a card of compute capability 12.0 runs
+  every cell of the same start. The forecast itself is not
+  affected.
+- On `--physics-row mpas`, in correct and exact modes alike, the history's `q2` and `qsfc` can be negative over high
+  snow and sea ice, as in native MPAS-A v8.4.2 (120 km globe, hours 1 and 2: `q2` below 0 in up to 58 of 40,962
+  cells, `qsfc` in up to 423).
+- Regional runs label some figures inconsistently: the plan prints a 20 s step where the forecast runs 18 s,
+  soundings and maps give different spacing ranges for the same mesh, the map brand omits the init source, a 3 km
+  run's event row is tagged `point-937m`, the kernel warm cache prints up to five `warm artifact bypass` warnings,
+  and nest maps carry the engine's `WOOF 3.0.13` label; no forecast value is affected.
+- On a machine with an empty kernel cache, the first `gfs_v17` run compiles the `gfs_v17` engine kernels that the
+  kernel packs do not carry (the SAMF T16 convection modules among them) through NVRTC once, on one host thread,
+  while the other ranks wait: about 4.7 minutes (282 s) on an 8-card 60 km run (x1.163842, 55 levels, GFS
+  2024-05-21 00Z, one 96 GB card a rank). Later runs on that machine read the cache; no forecast value changes.
+
+The 0.7.5 known issues stand (as 0.7.5 measured them, with gpuwm 3.0.10 or 3.0.11; not measured again on
+0.7.6):
+- `gefs` starts carry GEFS's cloud water only: cloud ice, rain, snow and graupel start at zero, because GEFS v12 posts
+  none of them.
+- `icon` starts: the deepest soil layer (1 to 2 m) wets in the first hours (land mean 0.340 to 0.385 over 6 h, 4 Dec
+  2026 00Z); the upper three layers move less than 0.001.
+- Top soil under snow warms 5 to 10 K in the first hour, from every source, `gfs` included (60 km, GFS 2 Dec 2026
+  18Z: 4,364 land cells change more than 5 K in hour 1, nearly all under snow).
+- `era5` starts carry ERA5's own snow analysis, which over the Tibetan Plateau puts snow on 89 % of non-glacier land
+  above 3,000 m where the GFS analysis has 33 %: at 6 h the 2 m temperature there is up to about 12 K below a `gfs`
+  start of the same time (120 km, 27 Nov 2026 00Z; 81 % of land cells within 2 K elsewhere).
+- `cfs` starts: CFS's own snow depth is zero or missing on 559,823 donor points that hold snow water; the start gives
+  them depth at 100 kg m-3 (2 Dec 2026 18Z).
+- The `gfs_v17` adjoint test: every pair passes at 240 km, one step; at two steps and at 120 km some pairs read over
+  the bar.
+
+## 0.7.5
+
+Pairs with gpuwm 3.0.10 (the installation minimum). gpuwm 3.0.11 adds the two engine fixes named below; on 3.0.10
+everything here runs, with those two gaps.
+
+Default changed: 0.7.4 made `gfs_v17` the plain `woof hex global` default from GFS starts; it is now the default
+from every init source that has a `gfs_v17` start, ensembles included (no suite, namelist or physics option named, a
+row whose physics names no overrides):
+`gfs` (the default source) and `gfs-rrfs` from the GFS analysis itself, and `ifs`, `ifs-0p1`, `ifs-gfs-top`,
+`ifs-ens`, `aifs`, `aifs-ifs-soil`, `aifs-ens`, `gefs` (one member or `--members`), `icon`, `cfs`, `gfs-gdex`, `era5`
+and `era5-cds` through the shared start builder below. Its first line says so, names what `GPUWM_FWD_SPEED=1` changes
+(binary64 to binary32 column physics, faster and with less card memory) and names the mesh's earlier default suite as
+the way back. A source with no `gfs_v17` start (the generated `earth2-*` rows, regional sources) and a run with local
+time stepping keep the mesh's earlier default suite, and the first line says why. A named suite always wins
+(`--forecast-arg=--physics-suite=NAME`). Without `GPUWM_FWD_SPEED=1` the suite needs more card memory than the earlier
+default on the same mesh: the plan of a plain 15 km run now asks eight 96 GB cards where it asked four. The other
+doors (`forecast`, `regional`, `moving`, `s2s`) are unchanged.
+
+New:
+- The `gfs_v17` start from init sources other than GFS: one shared builder (`woof.hex.gfs_v17_builder`). Each source
+  is a row in its own file (`woof/hex/gfs_v17_rows/`: `ecmwf.py`, `gefs.py`, `icon.py`, `cfs_gdex.py`, `era5.py`),
+  named by the new `gfs_v17_start` column of `init-sources.v1.json`. The builder puts the source's own surface, soil
+  and ozone into the two inputs the engine's start reads (a surface file shaped like the GFS surface analysis, and an
+  ozone file): fields are remapped by surface type, soil layers go to GFS's four by depth overlap, and soil moisture
+  keeps its place between wilting point, field capacity and saturation of the source's land model and of the target
+  Noah-MP soil type. For the fields a source does not have it uses only the substitutes its row names (the GFS
+  analysis of the start time or up to 6 h before, the suite's ozone climatology, Koren frozen-soil liquid); the start
+  stops if a field has neither, and the run's first lines list every substitute used. gfs and gfs-rrfs starts are
+  unchanged: same engine command, and a byte-identical start file.
+- Starts before 22 Mar 2021 12Z (the first GFS netCDF surface analysis in NOAA's bucket) take GFS's fixed land fields
+  and surface diagnostics from the same month, day and hour of the nearest year the bucket holds, with the NSST
+  profile cold-started; the first lines name the year. `cfs` reaches back to 2011 and `gfs-gdex` to 2015. Forecasts
+  of a year before 2020 need gpuwm 3.0.11 (its CO2 tables for 1957-2019); on 3.0.10 they stop at the first radiation
+  step naming the missing table.
+- `cfs` and `gfs-gdex` read their own surface and soil, and Zobler soil types (GFS before v16, CFSv2) with Noah's
+  soil knots. `icon` fetches ICON's own soil type (time-invariant, `ICONSOIL` in `Vtable.ICON.rw`) so its moisture is
+  scaled by TERRA's soil knots.
+
+Changed on variable meshes only:
+- `gfs_v17` on variable meshes (docs/gfs-v17.md, "Variable meshes, local time stepping and moving regions"): each
+  cell takes the GFS drag row of its own size on a mesh whose spacing varies at least twofold, with an engine that
+  carries the per-cell rows (neither gpuwm 3.0.10 nor gpuwm 3.0.11 carries them); with an engine
+  without them a variable mesh keeps one row for its mean spacing, as before. A quasi-uniform mesh is unchanged:
+  60 km x1.163842 L55, GFS 3 Dec 2026 00Z, 3 h, before and after gave 0 different values of 448,271,016. The
+  WOOF-route drag takes the same per-cell rows.
+
+Refused by name (0.7.4 refused every local time stepping and every moving region with gfs_v17):
+- `--fullstep-local-timestep` alone (the shadow observer) now runs with gfs_v17; `--local-timestep` stays refused
+  (that driver has no gfs_v17 wiring).
+- `gfs_v17` under active local time stepping and in moving regions (each message says what runs instead);
+  `GPUWM_HEX_GFS_V17_ACTIVE_LTS=1` and `WOOF_HEX_GFS_V17_MOVING=1` run them anyway. The code behind the switches:
+  each class reads its own columns of the start; a moving member builds its own `gfs_v17` start, and a move carries
+  the GFS physics state by table rows (`woof.hex.moving_gfs_v17`), where fill values and surface-type fields take one
+  coherent donor column of the new cell's GFS surface type and are never averaged. The shadow observer
+  (`--fullstep-local-timestep` alone) runs and writes the fixed step's history byte for byte.
+
+Fixed (on by default):
+- A plain `woof hex global` run from `--source gfs-rrfs` (gfs_v17 by default since 0.7.4) stopped at the start:
+  "the gfs_v17 start needs the analysis O3MR; the init receipt names no pgrb2 URL to fetch it from". That source
+  fetches the whole pgrb2 with no index, so its O3MR records are already on disk; the start now hands the engine that
+  file. A `gfs` start, whose O3MR is fetched by byte range, is unchanged.
+- The `gfs_v17` start's analysis-ozone fetch tries each request up to four times on a transient network failure
+  (a reset, a timeout, a short read, HTTP 408, 425, 429 or 5xx). A plain 60 km run from `--source gfs` (4 Dec
+  2026 00Z) had stopped at its start when one of its 41 ozone range requests was reset.
+- `gfs_v17` at 60 km on one 32 GB card with the binary32 state (`GPUWM_FWD_SPEED=1` or `WOOF_GFS_V17_FP32_POOL=1`)
+  is refused before the start, naming what it needs free. It had been admitted from runs made before the scalar
+  sub-steps of 0.7.4: a plain 6 h run from GFS 4 Dec 2026 00Z sub-stepped its scalars and ran out of memory on
+  a 32 GB card twice, at 3.4 h and 4.6 h. The same start ran 6 h on one 96 GB card.
+- `gfs_v17` ensembles (`--members`, every source): each member now makes its own `gfs_v17` start (before, every
+  member stopped with "none was given"), and members read netCDF variables by name inside a roster (before, every
+  member stopped at its first radiation step with "'DatasetOwner' object is not subscriptable").
+- A resumed `gfs_v17` run on several ranks continues the GFS-format files' averages, extremes and bucket amounts from
+  its rank checkpoints, as one card does (each rank's checkpoint entry now carries its part of the stream). Before,
+  they started again at the resume.
+- A `gfs_v17` move no longer copies the first old class's GFS physics state into every new class.
+- `cfs` inits stopped with HTTP 404 (NCEI posts CFS days late and names its index by era); NOAA's bucket comes first
+  and each index name is tried in turn. `gfs-gdex`, and the `gfs` source's archive mirror, reach GDEX through OSDF
+  first: data.gdex.ucar.edu sends a certificate chain that did not verify on the hosts tested.
+- The `gfs_v17` builder: snow depth always agrees with snow water (depth with no snow water, at snow edges, made a
+  snow layer with no ice and a NaN first step), and with `soil_below="gfs-donor"` only the source's part of a layer
+  is scaled by soil type (the GFS part was scaled a second time).
+- `woof hex doctor` in a build that folds the engine into this package's own distribution called that engine
+  "OUTSIDE this release's range, which pip would not have installed" on a plain install (the folded engine carries
+  the build's version); it now names the engine as folded, and the separate engine range as not applying to it.
+
+Needs gpuwm 3.0.11 (the 0.7.4 known issue; on 3.0.10 these show as before):
+- The `gfs_v17` history's soil (`smois`, `tslb`, `sh2o`) and snow depth follow the model's own land state, and the
+  0 h frame shows the start's snow (on 3.0.10 the soil fields hold their start values and the 0 h frame shows the
+  init's snow, which the ncep-gfs decode doubles; the model state itself is right on both).
+
+Known issues (every plain run named here ran 6 h at 60 km on 55 levels with 0 non-finite cells; each item is what its
+maps and numbers show against a `gfs` start of the same time):
+- `gefs` starts carry no cloud: the `gefs` object decodes no hydrometeor records, so the first hour clears and cools
+  (land 2 m temperature over the first hour -0.54 K, against -0.25 K from the `gfs` start of 4 Dec 2026 00Z).
+- `icon` starts: the deepest soil layer (1 to 2 m) wets in the first hours (land mean 0.340 to 0.385 over 6 h, 4 Dec
+  2026 00Z), towards the start's equilibrium moisture; the upper three layers move less than 0.001.
+- `ifs` and `aifs` starts: the `gfs_v17` history's `icec` shows the init's sea ice, 1 wherever the source's skin over
+  water is below 271 K; the `gfs_v17` physics runs on GFS's ice concentration.
+- Top soil under snow warms 5 to 10 K in the first hour, from every source, `gfs` included (60 km, GFS 2 Dec 2026
+  18Z: 4,364 land cells change more than 5 K in hour 1, nearly all under snow).
+- `era5` starts: glacier points carry ERA5's own snow water (up to 4,984 kg m-2 above the `gfs` start's at 6 h on 126
+  cells; `ifs` 8 cells, `icon` 2), and at 6 h the 2 m temperature differs from a `gfs` start by up to about 8 to 10 K
+  over the Tibetan Plateau and under 2 K nearly everywhere else (27 Nov 2026 00Z).
+- `cfs` starts: CFS's own snow depth is zero or missing on 559,823 donor points that hold snow water; the start gives
+  them depth at 100 kg m-3 (2 Dec 2026 18Z).
+- `gfs_v17` on variable meshes takes one drag row for the mesh's mean spacing with gpuwm 3.0.10 and 3.0.11 (above).
+- `gfs_v17` with `--local-timestep` or active local time stepping, and in moving regions, is refused by name (above).
+- The 0.7.4 known issue of the `gfs_v17` adjoint stands unchanged: every pair passes at 240 km, one step; at two
+  steps and at 120 km some pairs read over the bar.
+
+## 0.7.4
+
+Pairs with gpuwm 3.0.10 (the installation minimum). A run that names no new option takes the 0.7.3 path apart from
+the fixes listed under "Fixed". With the installation minimum at gpuwm 3.0.10, whose binary32 `gfs_v17` host has no
+shape list of its own, the lift 0.7.3 added for gpuwm 3.0.9
+(`woof.hex.turbo_controls.lift_engine_fwd_speed_shape_list`) changes nothing on a supported install.
+
+Default changed: a plain `woof hex global` run from a GFS start (`--source gfs`, the default source) runs the
+`gfs_v17` suite (GFS v17 physics), and its first line says so. A plain run names no suite,
+namelist or physics option, takes a row whose physics names no overrides and is not an ensemble. From any other
+source a plain run keeps the mesh's earlier default suite and its first line says why (gfs_v17's start reads the GFS
+pgrb2 file, its index and the sfcanl surface analysis; `gfs-rrfs` gives the pgrb2 file whole, with no index, so it keeps
+the earlier default too). A named suite always wins:
+`--forecast-arg=--physics-suite=NAME`. Without `GPUWM_FWD_SPEED=1` the suite's column physics runs in binary64, which
+needs more card memory than the earlier default on the same mesh. The other doors are unchanged.
+
+Refusals that named no breakage, removed. Each case below ran into a refusal in 0.7.3; it now runs, with one line
+where what it does was not measured. Runs that were admitted before take the same path as before.
+- `woof hex forecast` on an MPAS mesh of the user's own (MPAS-Tools, JIGSAW, NCAR x1/x5 meshes, a centre's grid): a mesh that is
+  not a registered row is described from its grid, static and init files and bound like any row.
+- A registered mesh with a rebuilt grid or static (own init_atmosphere, other geography, a netCDF rewrite), and a
+  regional row on a re-cut grid: the byte and bdyMask digests are recorded, not refused. A file that is not readable
+  netCDF is still refused by name.
+- `woof hex regional`: the contract deck no longer runs in front of the forecast (`--stage contract` runs it on
+  request, and its failure is a line); a physics namelist `config_dt` other than the row step runs with one line.
+- `--init-source` defaults to the init file's path.
+- A cull whose parent has no row runs; the missing lineage is printed.
+- Compiled adjoint (`--reverse compiled`) on any card and any mesh size; the host offload above 60,000 cells is priced
+  on the card in hand; the orographic-drag parameter evaluator runs off sm_120; a `sas_pgcon` tangent runs (it is
+  zero).
+- Derivative doors: a card that can load an image runs it (CUDA binary compatibility, not string equality); images
+  rebuilt for the card or toolchain in hand run with their digest recorded; sm_90 rows and doors outside the measured list, meshes
+  above the largest window class, the coarse gradient route off its shown targets, rank splits above 8 cards and the
+  live tape above 2,000,000 nodes run with one line each; the 3 km limited-area class needs 13,312 MiB (it was an
+  unsourced 16,384); limited-area gradient maps are no longer silently coarsened. A window longer than one
+  measured failing on such a card is still refused for the gradient doors (adjoint-test runs it).
+- `param-grad --gradient-mesh NAME` runs on the companion mesh itself, labelled as the companion model's number.
+- `--hrrrv5-rules experimental` runs on whole windows, with its measured dot-test drift printed.
+- The fast gfs_v17 adjoint runs on `adjoint-test` (sensitivity and param-grad still refuse it).
+- TEMPO over an WOOF-route suite at an explicit `--dt` above 150 s runs sub-stepped; the 150 s default stays.
+- Decimal timesteps (7.2, 4.8, 3.6, 2.4, 1.8 s: MPAS's 6 s per km below 2 km) run: the step clocks allow a few ulps.
+- The advective Courant estimate (an assumed 125 m/s wind) is a line; the acoustic bound still refuses.
+- Meshes whose worst dvEdge/dcEdge is between 1e-3 and 0.02 run with one line.
+- Ensembles: members per card and roster size have no upper bound; past the co-tenancy table the priced memory
+  decides; S2S takes any member count; LTS members, per-member physics and mixed-card grants are packed on the
+  measured peak plus margin.
+- MPAS device admission: a price from no measured row is a line, not a refusal; co-tenant ranks take
+  `--memory-margin`, and their fixed per-rank term is no longer scaled by levels.
+- Local time stepping on a forked dycore row (RRFS) runs with one line; LTS stage counts follow the schedule, so
+  RRFS's four acoustic sub-steps run.
+- Chemistry on a limited-area mesh runs on both routes: the scalar rows past the boundary series (the chemistry
+  tracers) take zero (clean-air) inflow in the specified and relaxation zones; a plume entering from outside the
+  domain is not represented.
+- An init made by the other RRFS producer pin runs with one line (strict numerics still refuses it).
+- WSM6, Thompson and aerosol Thompson take any number of levels (the 256 cap was a capacity).
+- An engine whose radiation helper files are no measured set runs its published radiation path; any CUDA glacier
+  label is accepted; YSU's shared math header digest is recorded; HAILCAST runs kernels that are no compared set as
+  the generation its launcher takes.
+- Installing beside any gpuwm 3.x: the range is `gpuwm>=3.0.10,<4`. No hex-side NVRTC or numcodecs ceiling.
+- Warm starts and cycles with SST and sea-ice update on.
+- Fast acoustic on regional multi-card runs and above 127 levels (both fell back to the slow path without a word).
+- `--horiz-mixing 2d_fixed` (zero coefficients) runs as no mixing, with one line.
+- TC diagnostics on a regional cold start; TC member runs for inland, coastal or weak storms (only no low at all
+  refuses); TC surface exchange under local time stepping.
+- gfs_v17 on a limited-area mesh over several cards runs with one line.
+- Mesh planning: `--card` prices four more card models from their published properties (derived); zones finer than 50 m, backgrounds coarser
+  than 480 km and outlines to 90 degrees build with one line; the transition-band pre-check is skipped with its reason
+  when the dry run cannot decide it (the build applies it).
+- Swaths above the policy's cell ceiling are planned and priced on the granted card.
+- Topology placement above 8 cards keeps rank order; the partitioned two-card tool admits any architecture NVRTC
+  compiles for.
+- No caps on verification receipt size, SPPT scales, kernel-pack entries or ERA5 chunk size; a speculative class with
+  no measured finest edge runs; the full-step LTS observer's driver-source pin is a line; the moving-region height
+  remap's 128 eps roundoff bounds are a line up to 2^15 times them (a corrupted map still refuses).
+Kept, with the failure named: tangent and param-grad split across cards (they have no gather of rank outputs; only
+sensitivity does). Kept: a pinned timestep that does not divide the radiation interval (the engine's own integer
+cadence counter, woof.core.mpas_column_batch, refuses it after the card is reserved). Kept: the sm_120 pin of the
+FTZ, dual-run and x1 proof harnesses, which refuses only parts newer than sm_120: those files' bytes are held by
+recorded evidence (dual-run capsules, FTZ transcripts, FROZEN_TOOL_SHA256, EXPECTED_RUNNER_SHA256), so editing them
+would void that evidence (tests/test_arch_admission.py names the four).
+
+Experimental, opt-in (off by default):
+- `--ocean-mode coupled` on `forecast` (and `woof.hex.ocean_coupled.forecast`) couples hex to gpuwm-global's dynamic ocean (`pip install "gpuwm-hex[ocean]"`): the 1440 x 1080 x 75 tripolar ocean at its 900 s step, or the 1 degree ocean, every 900 s, on the atmosphere's card or on `--coupled-ocean-device K`. The exchange is gpuwm-global's conservative remap (hex is its `mpas_voronoi` row; the ocean's wet mask is the one coastline; only hex's open-sea cells exchange). Every window prints and asserts the books: heat and water handed over against taken, below 1e-12 relative. Sea ice stays hex's (held cover); restoring is off in the coupled ocean; the WOOF-physics route only (the MPAS route refuses it by name); one rank for the atmosphere. Off by default: nothing of it is imported without the flag. Doc: `docs/coupled-ocean.md`. Heat and fresh water are remapped with the coastline spread (the difference between hex's own cell areas and their overlap with ocean water spread evenly over the wet ocean, ArWen Global's rule), so the books close on what hex itself lost and the ocean takes all of it; the spread's size is printed every window. A mesh that does not cover the ocean (a regional mesh) is refused by name. Needs gpuwm-global 0.5.0 or later, whose exchange carries the spread (`Exchange(atm_area_m2=)`); an older one is refused by name.
+- `--hrrrv5-rules experimental` runs every window on the double-precision cloud tangent (`latest/img/ti2.tlf.cubin`,
+  the 120 km rows' own, already in the row file every door fetches) in place of the 3 km and 12 km rows' float32
+  tangent, the one the 0.7.0 3 km window with the switch failed the drift bar on (8 of 8 directions one-signed).
+  Where the 3 km storm box runs a `--cloud-derivative` rule (gated, number: the default), the switch runs that
+  rule's own double-precision tangent (its `tlfd64` image, in the same pinned file) in place of its float32 one.
+  `adjoint-test --hrrrv5-rules experimental` prints the verdict on every hrrrv5 row; `tangent`, `sensitivity`,
+  `param-grad` and `SensitivitySession` print one line on a row whose table entry names no passing `adjoint-test`
+  with it, and refuse by name a row whose entry names a failing one. The 3 km storm box's row names its pass: on a
+  96 GB card, 3 steps, 8 directions, the whole-state dot read 2.4e-09 relative (+0.02 roundings, bar 4).
+- `--cumulus cu_grell_freitas` runs on the adjoint doors: the Grell-Freitas derivative (the five kernels of
+  `gf_mpas_v842`, generated from the forward's own source) is built into a copy of the 3 km storm box's kernel set
+  with those five rows added, a pinned download of its own (release `ad-assets-v0.7.4`), which the 3 km storm box and
+  its 12 km cut run in place of their own set when the word is given. `adjoint-test` runs it and prints the verdict;
+  `tangent`, `sensitivity` and `param-grad` print one line on a row with no passing `adjoint-test` with it; any
+  other row refuses it by name. Known limit: on the 12 km cut (2024-05-21 15Z, 15 steps, a 96 GB card) the recording
+  with it stops after about 12 minutes with "pair cannot seal" (432 kernel arguments unresolved); no run with it has
+  passed yet on either row.
+- `adjoint-test` and `sensitivity --reverse compiled --cards A,B,...` run the dry dynamical core step as one rank on
+  each card through the multi-rank halo adjoint (`woof.hex.ad.compiled.halo_ad`), with the one-card door's tests plus
+  the halo transpose test; each rank's memory share is priced and each card's architecture is named against
+  `ARCHS_CHECKED`. `--ad-grad-prec` with more than one card is refused by name. One card runs as before. On a 120 km
+  start (a 24 GB card of compute capability 8.9, two ranks on one card) its tangent and adjoint dots equal the direct `halo_ad` calls to the float
+  (dot 1.385e-15, halo transpose 1.393e-15); on a 96 GB card of compute capability 12.0, dot 4.8e-14.
+- `param-grad --reverse compiled` gives the gradients of stated scalars of one call of the MYNN surface layer, GSL
+  orographic drag, GFS SAS and UGWP non-orographic drag on a real start's columns to ten scheme constants
+  (`woof.hex.ad.compiled.param_ad`); `--knobs`, `--columns`, `--reverse-precision`, `--check`. `sas_pgcon`, asked for,
+  is one line (no released output depends on it); the orographic constants off sm_120 run with one line. The default
+  `--reverse window` is unchanged.
+- Compiled reverse records: sm_89 in `ARCHS_CHECKED` (a 24 GB card, 120 km, host offload: f64 worst dot 1.604e-14, f32
+  1.104e-05, repeat 0 B, zero 0) and the 210,178-cell variable 60-15 km mesh in `SIZES_CHECKED` (a whole-step door
+  run in card tape on a 96 GB sm_120 card, 55 levels, dt 90 s: f64 worst dot 2.54e-15, card peak 61.4 GiB).
+- One regional or large-eddy forecast across the cards of one host: `--devices 0,1` on `woof hex regional` and
+  `woof hex forecast` (the same option as `--samehost-devices`). The forecast door now builds the partition itself, so
+  no layout file is needed. Each named card is checked against its free memory before any CUDA context opens; a
+  domain that does not fit is refused by name with the card, its free memory and the number of cards it needs.
+  Two-process regional `hrrrv5` runs on 80 GB cards are priced from measured ranks.
+- The MPAS physics route supports `3d_smagorinsky` and `prognostic_1.5_order` on ranks of one host. With varying
+  surface fluxes, each rank sends the owned fluxes for the columns shared with its neighbors. It also sends the owner
+  eddy viscosities and the completed mixing tendencies.
+- `--samehost-partition balanced-halo` chooses among work-balanced layouts by halo size, and
+  `--samehost-column-cost-model tempo-start` weights the cut by the microphysics work in the start state. Without
+  these options the layouts are byte-identical to 0.7.1.
+- `WOOF_HEX_CACHE_BOUNDARY_FORCING_INDICES=1` reuses the regional boundary-forcing indices on split runs.
+- `GPUWM_HEX_PHASE_MEMORY_PEAK=1` reports the highest sampled CUDA memory reading and the live and idle CuPy pool
+  sizes at that sample in each forecast rank's receipt.
+- Regional speed switches, each off by default and with no speed claim in this release: `GPUWM_HEX_MYNN_CADENCE_SECONDS=N`
+  (MYNN called every N seconds instead of every step; fields change), `WOOF_HEX_FAST_REGIONAL_ACOUSTIC=1` (a
+  regional acoustic path for an untaped one-card step), `WOOF_HEX_MYNN_HRRRV5_COLUMNS=1` (a MYNN kernel specialized
+  to the `hrrrv5` columns), `WOOF_HEX_INLINE_SCRUB=1` (regional host and word-copy fast paths),
+  `WOOF_HEX_ASYNC_CHECKPOINT=1` and `WOOF_HEX_ASYNC_OUTPUT_CHECKS=1` (checkpoint writes and output checks
+  on a worker thread).
+- `WOOF_HEX_HALO_STATIC_TEMPLATE=1`: each halo round layout's pack and unpack table is uploaded once and the fields'
+  addresses are passed at launch, so rotating scratch buffers no longer miss the address-keyed cache. The same bytes
+  move.
+- `WOOF_HEX_FAST_TR_OVERLAP=1`, with `GPUWM_FWD_SPEED=1` on several cards: the first limiter pass's old-level source
+  and min/max run while the stage-3 scalar exchange is in flight, and the stage-3 flux sums while the state exchange is
+  in flight. The same kernels on the same inputs.
+- `WOOF_HEX_MOVING_BUDGET_GPU=1` computes the moving-region balance's column budget dot products on the card instead
+  of with NumPy. The sums are taken in a different order, so the balanced state is not word-identical to the default.
+- `woof hex forecast --preflight --no-card` reads a start on a host with no card and leaves the card's questions to
+  the host that runs the forecast (exit 0 when the start reads).
+- The start gradient of a split window read as one gradient. A start field's gradient is every copy of the field
+  summed, plus on one card the start cell winds folded into dJ/du; `python -m woof.hex.ad.start_gradient compare`
+  reads a one-card and a split window field by field, and `sensitivity --keep-gradient` writes one card's u.npy by
+  the same rule. `python -m woof.hex.ad.rank_map` writes a split recording's rank maps from the recording's own
+  boundary record. `adjoint-test` stays on one card.
+- Segmented checkpointed window training (`woof.hex.torch_bridge.segmented`): a long window trained as segments, one
+  segment's tape on the card at a time, the gradient equal to the whole window's to rounding. The torch bridge
+  imports without PyTorch.
+- The surface-flux slot (`WOOF_HEX_SURFACE_FLUX_TABLE`), the exact derivative overlay of the binary32 upper damping,
+  `--cloud-derivative number-taped` on the 3 km storm row and `--boundary-layer training-live` on generated hrrrv5
+  rows.
+- `--ad-grad-prec {f64,f32,auto}` on `adjoint-test` and `sensitivity` with `--reverse compiled` (before, the compiled
+  route read the word but no parser registered it). f64 stays the default; without `--reverse compiled` the word is
+  refused by name. The compiled doors write the gradient type, as asked and as resolved, into `receipt.json`.
+- `--branch-judge` on `adjoint-test` and `param-grad --suite gfs_v17`. Each comparison forward also records its
+  discrete branch choices (convection top and trigger, boundary-layer and surface switches, microphysics branches, the
+  transport limiter's floors); where the +h and -h forwards switch branches in some columns the check is also judged
+  on the columns that kept theirs, at most 5 per cent of the region set aside, each set-aside column named in the
+  receipt. A result offered that way reads `AGREES ON N OF M COLUMNS`; multipliers that set aside different columns
+  are judged again on the columns common to all. `tangent` and `sensitivity` refuse the word by name. Without it the
+  four doors run as in 0.7.2.
+- Experimental, opt-in: training a correction through the native forecast (docs/differentiable/TRAINING.md).
+  `python -m woof.hex.torch_bridge.training.train_case` takes the gradient of a METAR 2 m temperature and dewpoint
+  loss with respect to the surface-flux correction's weights through a recorded window, after replaying every
+  boundary against the forecast; `smooth_step`, `ordinary_step`, `check_direction`, `bowen` and the other modules
+  of `woof.hex.torch_bridge.training` propose, judge and check updates. The forecast door's `--training-smooth
+  capture|replay --training-decisions DIR` (and `--training-cloud-onset hold-radius`) fix the cloud decisions of a
+  training trajectory; `--tempo-image f08-active` on the derivative doors runs live boundary-layer cloud inputs.
+  `python -m woof.hex.torch_bridge.column_tendency encode --steps N` writes a trained column-tendency checkpoint for
+  `WOOF_HEX_EXTERNAL_TENDENCY`. Without these options and modules every forecast and derivative command runs as
+  in 0.7.1. Fitting new column-tendency weights (`native_column_gradient`) is refused by name in this release: it
+  needs a change to ad/external_tendency.py, one of the files gpuwm 3.0.9 pins.
+- Experimental, opt-in: `WOOF_HEX_PREPARE_OVERLAP=1` starts the background kernel compiles before the physics
+  init step on every run, so they overlap (unset, this happens in fast mode only, as in 0.7.1; `0` keeps 0.7.0's
+  order). It reorders work only.
+
+Fixed (on by default):
+- `mesh:` maps of a global mesh, drawn on a whole-globe map, were coloured only in a band around the equator.
+  Toward the poles they showed only dark cell outlines. The map stretches each cell east-west toward the poles, so
+  those cells were wide enough to be outlined while still too short to show any colour under the outline. A cell
+  is now outlined only when its smaller side has room for it. The renderer (`rw_wrfbatch`, with `rw_hex_points`
+  and `rw_wxtiles` built from the same source) is now at release `engine-bridges-v0.7.4`.
+- `tree/ad/phys/mynn/build_v611.sh` looked for the sources one folder too high (`tree/tree/src`) and stopped with
+  "No module named 'hexcore'" before generating anything; it now takes the repository root.
+- `mesh-plan`, `regional` and `add-nest` plans on the WOOF-ArWen route now ask at least the card memory the forecast door
+  asks for the suite: on one card the door's one-card price, on several the price of the card holding the largest rank.
+  Before, a `gfs_v17` plan was priced from the route's other suites only, so it could pick a card the door then refused.
+- A checkpoint seal now returns the card blocks its downloads left idle in the memory pool before the next step.
+  The 180 m Kentucky LES (1,379,066 cells x 59 levels, one 180 GB card) ran out of card memory on the first step after
+  its hourly full-state checkpoint, with the pool holding 189.1 GB against an estimate of 173,535 MiB. Not yet
+  re-run at that size.
+- `--physics-suite arwen_mpas_column --physics-backend mynn_ruc_gsl_column` could not run: with no suite profile
+  the door said the run reads no drag statistics and refused `--orographic-statistics` as unread, while the
+  backend, given none, refused to run its GSL drag on zeros. The door now reads the statistics the backend's own
+  profile row names, and finds or builds `<mesh>.ugwp_oro_data.nc` beside `--grid` as for every GSL-drag run.
+- The adjoint with host offload of its inputs (`WOOF_HEX_GFS_V17_OFFLOAD=1`) grew on the card every round: each
+  reverse restored the mesh connectivity at a new device pointer, so the transpose cache, keyed by pointer, built
+  and kept a new table set each time (+25 MiB per adjoint at 240 km; at 120 km memory grew about 380 MiB per
+  adjoint). The cache now keys on the arrays' bytes, so a restored copy finds the tables of the first.
+- `--reverse compiled` in host offload (chosen where the card tape does not fit, such as 120 km on a 24 GB card)
+  stopped in its first gather reverse with `AttributeError: '_BufToken' object has no attribute 'device'`.
+- The SAS parameter evaluator compiles against gpuwm 3.0.9 and later (`identifier "sas_real" is undefined`).
+- The SAS parameter evaluator's column workspace has the installed SAS's slot count (56 from gpuwm 3.0.8; it was 54,
+  so its kernels wrote past it, and its reverse failed its checks: joint dot rel 1.45 at 120 km). With it the SAS
+  constants pass `--check` against gpuwm 3.0.9 (120 km, all 40,962 columns, sm_120: joint dot rel 5.7e-14).
+- The compiled gather reverses keep their loaded functions per card: keyed by name only, the second card of a
+  multi-rank reverse in one process launched the first card's function.
+- Fast mode (`GPUWM_FWD_SPEED=1`) was admitted on a card's memory priced as default numerics. On the 3 km regional
+  hrrrv5 route it holds about 1.45 times as much (four cards: 43.0 to 43.8 GB a card against 30.2 to 30.7), so a
+  558,999-cell 1100 km mesh was admitted on one 96 GB card and ran out of memory. Both memory gates now price fast
+  mode from a measured row per route, suite and configuration (`device_admission.FWD_SPEED_MEMORY_ROWS`); a shape
+  with no row is priced as before.
+- The regional contract deck (`woof hex regional --stage contract`, and the cycle's deck) started eight deck
+  processes on one card whatever their size, so a CONUS 3 km cull (2,295,995 cells) ran out of a 96 GB card's
+  memory. It now runs the first deck alone, prices the others by the memory it held against the card's free
+  memory, and runs a deck that still runs out of memory beside others again alone. `--workers N` keeps a fixed
+  count.
+- Global runs on one card move their scalars in sub-steps when a model step's scalar vertical Courant number passes 1
+  (MPAS-A's split transport takes the whole step at once, and its limiter is monotone only at or under 1). A step at
+  or under 1 is unchanged.
+  One card, the global route; `WOOF_HEX_SCALAR_SUBSTEP=0` turns it off. docs/gfs-v17.md.
+- A run on several hosts (`--hosts`) now prices each host's cards on the ranks that host runs. The memory admission
+  took each host's ranks in rank order, but the run places ranks on hosts by the halo plan (`plan_ranks`), which is
+  not rank order, so a host could be admitted on ranks it does not run; and a host joined over ssh was priced as
+  host 0. Four hosts of eight cards (32 ranks) are pinned by `tests/test_multihost_four_hosts.py`.
+- A checkpoint seal no longer holds the model's pools twice. Each seal copied every pool on the card into host
+  memory that nothing else uses, and that memory stayed held for the rest of the run, as did the freed seal copies.
+  A seal now reads the card's values straight into its own copy and gives the memory back once the seal is written.
+  The sealed values are unchanged.
+- Regional rim winds: the regional transfer's mass-continuity projection rewrote the prescribed edges at the cut,
+  which gave spikes in the forced rim. It now acts on unforced interior edges only. On a 21,759-cell, 59-level, 180 m
+  HRRR replay the rim wind's 99th percentile and maximum went from 18.75 and 27.91 m/s to 5.17 and 6.67 m/s, the rim
+  equal to the direct parent transfer, dry-mass error 3.2e-11.
+- Regional memory, with no change to any field: in allocation replays the TEMPO phase workspace went from 3.36 to
+  0.84 GB and the MYNN-EDMF arena from 2,146 to 537 MB, and at 1,445,511 x 59 the start-up upload, history packing and
+  checkpoint publication staging from 2,928, 651 and 325 MiB to 11, 16 and 0 MiB. Physics sources are built at their
+  padded stride, which removes the 4,230,978,048-byte allocation that stopped a 1,379,066-cell start.
+- The regional door keeps the row's own suite when `--forecast-arg` sets MPAS namelist options or the MPAS backend
+  without naming a suite (0.7.1's first known issue: the forecast ran the forecast door's default suite and the
+  large-eddy closure stopped at startup). A large-eddy dynamics argument keeps that suite and adds the boundary-layer,
+  convection and drag schemes off unless the caller named them. MPAS physics with large-eddy closures: the LES and
+  scalar mixing settings now work under `--physics`, and an explicit `mpasphys` backend keeps MPAS cold
+  initialization through the regional door.
+- After initialization the regional door stamps its generated mesh rows with the start file's `nVertLevels` and
+  `nSoilLevels` (59 and 9 for `hrrrv5`) instead of the generator's 55 and 4, so the WOOF-ArWen route no longer stops on
+  `rho shape (59, N) != (55, N)`. An init without the two dimensions is refused by name.
+- RUC soil levels: the forecast door sets a suite row's soil width from its land surface before the mesh bind compares
+  it, so a nine-level row binds `mynn_ruc_gsl_column` (before, it was refused with "column physics requires 4", and a
+  four-level row stopped at host preparation). A limited-area row with four soil levels is refused for
+  `mynn_ruc_gsl_column` before any file is read or CUDA opens, naming the nine-soil producer row as the remedy.
+- A region cut from a kept `hrrrv5` run with `woof hex regional --parent-*` takes the parent start's vertical grid
+  (L59 to 25,878.7 m) and its nine soil layers: before, the child took the row's L55 / 30 km capsule and four soil
+  layers, and the init stage stopped. `--vertical-spec` is accepted with a producer suite when a parent is given.
+- A `hrrrv5` region cut from a kept hex run (`woof hex regional --parent-*`) could not start: its start is the
+  parent state moved onto the nest, which carries no `landusef`, `soilf` or `lai12m`, and the forecast refused it
+  ("start files must carry the Registry dimensions nlcat ... nscat"). The producer's own static is now built on the
+  nest grid and the fields the suite reads are added to the start (6 s for 205,292 cells).
+- A nest whose parent was only a little wider than itself stopped at its boundary stage: the parent cut around the
+  nest (a 120 km cap plus seven rings) reached the regional parent's outermost ring. The cut is a speed-up only; the
+  boundaries are now remapped from the whole parent there, as with `--parent-subset off`.
+- The conservative remap refused a 180 m nest at its start ("declared spherical areas differ beyond FP32 metric
+  rounding: 9.77e-07"): the double-precision area of a 143 m cell is not exact to FP32 rounding. The bound is now
+  the larger of FP32 rounding and eight double-precision units over the smallest cell's solid angle; kilometre
+  meshes keep the FP32 bound.
+- The rank gates of a same-host run passed the fast-mode shape gate a bare request, so every same-host regional
+  `hrrrv5` run was classified as "suite=unspecified, domain=global, levels=-1" (in 0.7.1 that refused fast
+  numerics on two cards). The gate now reads the suite, init and boundary from the run's arguments.
+- Two-card regional `hrrrv5` ranks on 96 GB compute-capability-12.0 cards are priced from a measured row (three runs,
+  138,269 to 371,985 local columns per card); the global row priced them 30-38 % above what the cards held and refused
+  regional domains two cards hold. Outside the measured range the general rows still price the rank.
+- The start-up peer-to-peer byte check wrote its test words on a different stream from the copy it checked, so it
+  could report wrong words and turn card-to-card halos off on a working link. The writes are now ordered on the copy
+  stream.
+- Multi-card halo rounds refuse, by name, two fields whose storage overlaps so that a halo received into one would
+  land on the other's owned values (before, such a round overwrote them: 1,024 of 1,024 owned words on each of two
+  ranks in the audit case). Rank-process (shared memory) and NCCL halo transports hold a round's buffers and fields
+  from before its first copy is queued, and a failed transport waits for its copy streams before it releases pinned
+  host memory or the round's buffers. The halo descriptor cache of a round with more than 16 fields is keyed on the
+  packet layout as well as the field addresses.
+- `gfs_v17` on several ranks writes the GFS-format files: every rank folds its own cells and the forecast process
+  writes one `gfs-sfcf.<valid>.nc` beside each history frame, as a one-card run does (before, a run on several ranks
+  wrote none). A resumed run on several ranks starts the files' averages, extremes and bucket amounts again at the
+  resume. A fault in the gather or the writer stops the stream with its reason, never the forecast.
+- Native `hrrrv5` and other MPAS-suite forecasts use `--radiation-seconds` for both longwave and shortwave radiation.
+  A different interval given in the same command or namelist is refused by name.
+- `--convection` on the MPAS suite route was accepted and not read (the receipt said `config_convection_scheme =
+  'off'`). An explicit `--convection` now becomes `config_convection_scheme` (`gf` is `cu_grell_freitas`, `ntiedtke`
+  is `cu_ntiedtke`); `auto` keeps the suite's choice; a different `--physics config_convection_scheme` beside it is
+  refused by name.
+- HRRR starts on RUC-land suites carry HRRR's live land from the start hour's surface file: green cover, canopy water,
+  and snow water with its depth as one pair, the depth held in RUC's density range. Before, the start kept its init's
+  snow water at 200 kg m-3, half HRRR's depth (16 Jan 2024 12Z over Iowa: 2 m temperature +2.2 K at +1 h where HRRR
+  held -0.9 K), and at snow edges the pair read up to 1.8e10 kg m-3 and RUC's first step stopped. The door prints
+  `LAND SOURCE` and writes `land_source` in its receipt. `WOOF_HEX_HRRR_SURFACE`: `carry` (unset), `table` (the
+  init's own land), `rrfs` (RRFS's whole land; a failure stops).
+- GF-Li's mid-level plume was switched on or off for every column by the spacing of the first cell of each rank's
+  partition. Correct mode (the default) gives each column the decision of its own spacing (fork correction `GL1`;
+  `--physics-correct-skip GL1` turns it off). Exact mode and a mesh whose cells are all on one side of 4.5 km run the
+  single native launch as before.
+- A Hex with Regional nest (`add-nest`) was forced every hour whatever its parent wrote, so a storm moving along the
+  nest's edge showed a 40-55 dBZ band in its edge rows. Its boundaries now come at the parent's history spacing;
+  `--cadence-minutes` or `--cadence-hours` picks a coarser whole multiple.
+- A RUC soil replay took the start time of the last cycle initialised on the same mesh, and the forecast then refused
+  its own start. The replay keeps its source init's start time.
+- The queued observation scorer, still fetching observations after its run ended, wrote into the run folder after
+  the folder was removed, and the next forecast into that folder stopped on "output root must be absent". The scorer
+  now stops and writes nothing when its run folder was removed or replaced.
+- `--preflight` on a host whose card is missing or too small stopped before the start was read. The card's questions
+  are now reported beside the start's, and the driver's read of the start always runs.
+- `woof hex regional` with `hrrrv5` samples the 15-arc-second land-use grid more densely on meshes finer than the
+  data. At 250 m, the old sampling left cells without land-use fractions and the forecast stopped at the first RUC
+  step.
+- The default host-preparation cache evicts old entries before a write and keeps at least 10 GiB or 10% of its
+  filesystem free, whichever is larger. `WOOF_HEX_PREP_CACHE_MAX_GB` still sets an explicit cache policy.
+- Same-host rank threads stage the namelist and the stream inputs whole (write and rename): a thread that found the
+  file while another was still copying it read a short file and refused it as different.
+- WOOF-ArWen route step receipts: the phase-one provenance and source manifest named one fixed engine commit and its
+  source hashes whatever engine ran. They are now hashed from the woof tree the process imports.
+- An init stage run again (it reuses the products it downloaded the first time) wrote a receipt with no index
+  address for the GFS pgrb2 file, so a `gfs_v17` start from it stopped with "the init receipt names no pgrb2 URL"
+  before fetching the analysis ozone. A reused or staged product now records the addresses its plan names.
+- `gfs_v17` with `GPUWM_FWD_SPEED=1` or `WOOF_HEX_FAST_IO=1`: the GFS-format (`gfs-sfcf`) writer's prefetch
+  handed the history encoder each field on cells with the wrong transposed flag, and each binary64 field from a
+  copy, so the encoder dropped every prefetched job and queued it again. Once a frame had more fields than the
+  encoder's window (3 per worker) the writer stopped: on a 24-core host a 60 km run stopped at hour 1 with the
+  hour-0 file never closed. The prefetch now hands over the buffer the writer writes.
+- The engine seam record (the sha256 of the 16 woof files the ArWen physics route reads) is measured again on
+  published gpuwm 3.0.9, whose seam bytes gpuwm 3.0.10 carries unchanged (`tools/repin_source_tables.py`,
+  `verification/engine-verdicts/repin-309-20261204.json`). 12 of the 16 had not been recorded again since 2.9.7, so a
+  seam check of an installed 3.0.x engine named them as moved.
+- `woof hex doctor` on a fresh install exited 1 because the mesh-static geography was not yet fetched. The absent
+  archive is now reported as the first-run step with its command (`woof fetch-geog --datasets mesh`) and does not set
+  the exit code; a dataset folder present without its index (an interrupted extraction) is still a required gap.
+- Moving regions: on the CPU remap path a source column with 256 layers took the surface interface value for its top
+  samples (a uint8 layer index wrapped); on CUDA a remap's target-area copy could be read by a product on another
+  stream before its upload finished. Both are fixed. `woof hex moving check` now fails, with reasons in the receipt,
+  on evidence it cannot grade (negative, non-finite or overflowing peaks, a missing arm, a short window, move budgets
+  with missing or repeated timestamps, a substituted tracer list) where it passed or stopped with an exception. The
+  balance's column solver works in 4,096-column tiles with 11 work planes instead of 17 full-width ones; its words
+  equal 0.7.1's.
+- Derivatives, default path: the tangent of the binary32 vertical theta flux formed one coefficient as the difference
+  of two products of about 300 K, while its reverse formed it in binary64. The tangent now runs that rule in binary64.
+  `adjoint-test --suite gfs_v17` at 240 km, one step: the end-of-window ice-number pair went from -195.53 to -1.89
+  roundings (bar 4); the forward is unchanged.
+- Derivatives, default path, `gfs_v17` window: the window's tangent now runs in binary64. Each tangent rule that has a
+  binary64 form runs it and keeps its tangent buffers in binary64; the scalar transport and its flux limiter keep the
+  binary32 rule, so their branches stay the binary32 forward's. Before, the binary32 tangent's own rounding, built up
+  over the dynamics, was larger than the bar against a reverse that adds up in binary64, although each launch alone
+  passed. `adjoint-test --suite gfs_v17` at 240 km, one step: end-of-window snow went from -25.32 to -0.29 roundings,
+  graupel from -22.08 to +0.23, rain from -6.04 to -0.32 (bar 4); every pair the door reads is inside the bar (worst
+  0.89); the forward is unchanged. New engine word `NativeCompiledAdjointEngine(tangent_precision="f64")`; other
+  routes keep the binary32 tangent.
+- Derivatives, `gfs_v17` doors with host offload (`WOOF_HEX_GFS_V17_OFFLOAD=1`, which the door also turns on when the
+  step's tape does not fit the card): every reverse stopped on "'_BufToken' object has no attribute 'device'"; the
+  engine now restores every recorded array before it hands a reverse rule its arguments (240 km, one tangent and one
+  adjoint, offload off and on: all 9,022,872 adjoint output words equal). The offload spill is priced from its
+  measured size (0.0028 MiB per cell-level, was 0.0012).
+- Derivatives, `adjoint-test --suite gfs_v17`: the batched seed adjoints are sized from the card's free memory as well
+  as the host's, and on a card out-of-memory the unfinished seeds are retried at half the width. With the analytical
+  route asked for and no compiler for its fast convection kernels, the doors refuse by name before anything is built.
+- Derivatives, `gfs_v17` window: the interface TKE the boundary layer hands the convection and the host temperature
+  take derivative rules generated from their forward kernels (`tools/ad/gen_window_rules.py --check`) in place of
+  rules written by hand; a moved forward kernel is refused by name.
+- `adjoint-test --suite gfs_v17`: when a squares pair cannot be judged (both sides exactly 0) and none fails, the line
+  names it (`NOT JUDGEABLE: rho_w`) instead of saying `(over the bar)`. `sensitivity --suite gfs_v17` lists, or on a
+  check that did not pass renames, only the PNGs it rendered (before, every PNG under its output folder's `map-*` folders,
+  another writer's included). A split window's rank gather keeps a field's relocated and reused copies across steps.
+- The helper licence notice generator names the engine's public commit (the tag of the declared engine version) for
+  the observation scorer by default, instead of the commit of the checkout it ran in.
+- The window runner's reverse on the direct-to-disk checkpoint tier no longer holds whole copies of a
+  checkpoint in host memory: store, restore and the redo check go through 16 MiB buffers. On the 3 km storm box's
+  one-hour reverse (240 steps, 10.61 GB a checkpoint) host memory had reached 75.01 GiB and the run was stopped at
+  reverse step 119; with this change it finished all 240 steps at a 35.01 GiB peak with every forward digest
+  matched (docs/differentiable/RUNNER.md, section 5). `AD_BOUNDED_DISK_CHECKPOINTS=0` restores the earlier path.
+- The history writer no longer runs out of memory on a large mesh. The bundled `rw_mpas_stream` (gpuwm 5c0788584,
+  release engine-bridges-v0.7.4) keeps every NetCDF-4 chunk at or under 4 MiB. Before, a field was chunked along its
+  last two axes only, so the North America 3 km ozone climatology (13.45 M cells x 59 x 12, 38.1 GB) was two 20.7 GB
+  chunks, and the compressed history write was killed at a 56 GiB memory limit with no file. It now writes in 30.9 s
+  holding 9.4 GiB. A conus3km-shaped hrrrv5 frame encodes in 23-42 s on every core, where it took 72.6 s. Every
+  value, dimension and attribute is the same; a compressed file's chunk layout differs for fields whose chunks were
+  larger than 4 MiB. On by default.
+
+Changed (faster, same output):
+- The regional blend (`init-source --outside-init`, the step `regional` runs on a limited-area start) cuts the
+  outside init once instead of twice (the second, identical cut is a hard link), and on a classic-format init reads
+  and writes only the cut's cells on threads, copies the outside init in parallel pieces and matches cells by sorted
+  keys. On NOAA conus3km (2,341,818 cells, 32.4 GB start, 12 threads) the blend stage went from 1,055 s to 444 s and
+  the whole start chain from 2,654 s to 1,172 s; the blended `init.nc` is the same bytes. A netCDF-4 init takes the
+  old route.
+- The bundled `rw_mpas_mesh` (gpuwm 96eedf6efa, release engine-bridges-v0.7.4) cuts a parent by mapping it instead of
+  reading it whole, and copies on every core in batches bounded by `RW_MPAS_CULL_BUFFER_GIB` (default 8). The cut of
+  the conus3km start held 8.36 GiB instead of 36.95 GiB, with the same output. `woof hex cull` and the blend hand it
+  the parent's digest when this host has already hashed that file, so the parent is not read again for the receipt.
+- The rank layouts of a same-host run are built per partition over its own cells (6.0 GiB instead of 8.3-8.8 GiB at
+  40 ranks on conus3km); the layout files are the same bytes.
+- The products door finds a mesh's fine regions in one pass: 397.8 s to 2.8 s on conus3km, the same regions.
+- `adjoint-test --dot-redraw` no longer passes a dot test whose redraw windows are incomplete (a missing dot, a
+  nonfinite reverse or an invalid window); under the strict bar each size is judged at that bar.
+
+Docs:
+- Four passages that described less than ships were rewritten from the code: the full-physics rows run on all four
+  adjoint commands (COVERAGE-BY-SUITE.md); Hopper (9.0) runs the 3 km storm box with its own images (FIRST-HOUR.md,
+  differentiable/README.md); RRFS v2's own namelist imports with no refusal, `config_mynn_mixaerosols = 1` admitted
+  (physics-suites.md); the column-suite seam carries New Tiedtke at 20 km and coarser (physics-suites.md).
+- The sensitivity pages match the code: the transpose pairs are checked for each of the ten scalars; the engine's
+  column check runs the after-microphysics and TEMPO twins; the SA-TKE-EDMF twin comes from this package's live tape.
+- `docs/gfs-v17.md` and `docs/differentiable/COMPILED-REVERSE.md` name the derivative rules of the `gfs_v17` window
+  and the compiled step that are still written by hand, and the test that checks each.
+
+Corrected:
+- The 0.7.1 notes said the frame transport's shared host-memory pool runs only in fast mode; it runs in every run with
+  rank processes (the 0.7.1 entry below is corrected).
+
+Refused by name:
+- `--cumulus cu_grell_freitas` on a compute capability 9.0 card stops before any download: the Grell-Freitas kernel
+  set holds 12.0 images only.
+- `gfs_v17` with local time stepping (`--local-timestep`, `--fullstep-local-timestep`): the local-time-stepping driver
+  has no gfs_v17 wiring yet. `woof hex moving` with gfs_v17 in `--physics-arg`: a move does not carry gfs_v17's own
+  state yet. Both stop before anything is built.
+- `WOOF_HEX_HALO_OPT=1` (skipped scalar exchanges and trimmed state exchanges) stops the run with its three open
+  faults named.
+
+Known issues:
+- `--ad-grad-prec f32`, or `auto` where it picks f32: the gradient's words differ from run to run (cause not yet
+  traced), so the door's repeat test reads FAIL. On x1.163842 (45 levels, one step, a 96 GB card of compute capability
+  12.0) the dot read 1.8e-07 and 4.5e-07 (bar 1e-4) with about 105 MB of the gradient differing between two runs; f64
+  read PASS (dot 8.0e-08, repeat 0 bytes).
+- `adjoint-test --suite gfs_v17` on the default path passes every pair at 240 km, one step, but not beyond it yet: at
+  240 km, two steps, the random whole-state pair reads +178.17 roundings (bar 4) while every species pair and square
+  is inside the bar; at 120 km, two steps, start-of-window snow reads +9.41 and the random pair +5.99. A sensitivity
+  through those pairs is not checked to the bar.
+- `--branch-judge` at 120 km (x1.40962, 55 levels, two steps): with the TKE, theta or cloud water perturbed alone,
+  every one of the 40,962 columns changed branch between the +h and -h forwards, so the judge reads NOT JUDGEABLE
+  there.
+- `gfs_v17` history with gpuwm 3.0.10: every frame carries the start's soil moisture and soil temperature, and the
+  hour-0 frame the init's snow depth doubled (60 km, GFS and GEFS starts, 6 h). The model's own land state is not
+  affected; the write-back to the history fields is the engine's, and its fix is in the engine.
+- Kain-Fritsch with Kessler microphysics still stops at the start (60 km, one card): 'MPAS coupling missing
+  species ['qs']'; the convection coupling asks for species Kessler does not carry. The check is in a file
+  gpuwm 3.0.10 pins, so it moves with the release that re-pins it.
+- A chain of `gfs_v17` tangents and adjoints with host offload kept more card memory after each adjoint. The mesh
+  transpose tables behind most of it are fixed (above): at 240 km, one step, the card memory in use after each of
+  five adjoints reads 5,050 to 5,054 MiB, where it grew 25 MiB a round before. About 1 MiB a round is still kept,
+  cause not yet found. The 120 km chain that grew about 380 MiB a round (9,219 to 12,569 MiB over nine adjoints)
+  was measured again over ten adjoints of a 120 km two-step window with host offload on: once settled it keeps
+  about 2 MiB a round (11,525 to 11,534 MiB over the last six).
+- On one machine, four-card 15 km `gfs_v17` runs with the binary32 state ended in a host reset three times while the
+  host's other cards were busy, and completed with those cards idle; the cause is not yet found.
+
+Tests:
+- GPU tier: the nine tape-free reverses of the horizontal mixing, each the transpose of its tangent and equal to its
+  taped reverse on a synthetic edge-case mesh and on x1.40962 in binary64 and binary32 gradients, and no binary64
+  instruction in the binary32 module (tests/test_ad_mixing_fast_gather.py).
+- GPU tier: the binary64 tangent of the vertical theta flux (tests/test_ad_tangent_binary64.py).
+- GPU tier: the split theta edge flux in binary64, and the binary64 window tangent, each the transpose of its
+  reverse on a synthetic mesh where the binary32 tangent is not (tests/test_ad_tangent_binary64_edge_flux.py); the
+  flux limiter's tangent at a limiter ratio the binary32 forward rounds to exactly 1: +0.21 roundings kept in binary32,
+  +1,676,272.67 in binary64 (tests/test_ad_tangent_binary32_transport.py).
+
+## 0.7.3
+
+Requires gpuwm>=3.0.9,<3.1.
+
+Fixed:
+- Experimental, off by default: with gpuwm 3.0.9 installed, `GPUWM_FWD_SPEED=1` still refused every `gfs_v17` run but
+  three shapes ('refused for unproven GFS v17 shape'), because that engine carries a shape list of its own; 0.7.2
+  removed only the list on the woof hex side. The drivers now replace the engine's shape check, in the process that
+  builds the GFS v17 host, with one that keeps the strict-numerics refusal and nothing else. Later engines carry no
+  such list and are left untouched. Shapes outside the measured ones have not been measured by this release.
+
+## 0.7.2
+
+Requires gpuwm>=3.0.9,<3.1.
+
+Changed:
+- Experimental, off by default: `GPUWM_FWD_SPEED=1` (and `WOOF_HEX_FAST_DYCORE=1`) no longer refuses a run for its
+  shape. 0.7.1 admitted five named combinations of suite, mesh, level count and card count and refused every other
+  with 'refused for unproven shape'; the list recorded what had been run, not what was known to fail. Fast mode now
+  runs on any suite, mesh, level count and card count, global and regional, with or without local time stepping.
+  Strict numerics still refuses it. Shapes outside the five have not been measured by this release.
+
+## 0.7.1
+
+Requires gpuwm>=3.0.9,<3.1 (3.0.9 carries the engine half of the forward-speed work that this release's fast mode
+calls).
+
+Added:
+- Experimental, off by default: `GPUWM_FWD_SPEED=1` admits two more shapes, each from a run on record: global
+  `gfs_v17` at 55 levels on x1.2621442 (15 km) on four cards of one host, and `hrrrv5` at 59 levels on the
+  2,341,818-cell CONUS 3 km mesh on eight cards of one host. 30 km on one card stays refused, as in woof
+  3.0.9. The shapes admitted in
+  0.7.0 stay admitted; any other shape, `--numerics strict` and local time stepping are refused by name, as before.
+  Fast mode now also uses faster dynamics, acoustic and scalar-transport kernels and a start-up that compiles kernels
+  while the physics initialization runs. With the switch unset none of these run, and the start-up keeps the 0.7.0
+  order. Each rank process's frame transport now keeps its frames in a few large shared host-memory arenas (one pool
+  per rank, growing from 64 MiB to at most 4 GiB an arena, `WOOF_HEX_FRAME_ARENA_MAX_MIB`); this pool is not part of
+  fast mode: it runs in every run with rank processes, with or without the switch. (Corrected in 0.7.4: these notes
+  first said the pool ran only in fast mode.)
+- Experimental, off by default, only with `GPUWM_FWD_SPEED=1`: `WOOF_HEX_P2P_HALO=1` sends a same-host multi-card
+  run's halos straight from card to card (CUDA peer-to-peer IPC) instead of through shared host memory.
+- Experimental, off by default: `gfs_v17` start fields can be kept in `~/.cache/gpuwm-hex/gfs-v17-start-cache/`,
+  keyed by the sha256 of every input, and reused by a later run from the same inputs. `WOOF_HEX_GFS_V17_CACHE=1`
+  turns this on; `GPUWM_FWD_SPEED=1` turns it on unless that variable is set to 0.
+- Experimental, opt-in (the derivative commands on `gfs_v17`): `adjoint-test` checks each moisture species on its
+  own transpose pair, at the window end and on the returned start gradient; before, the species shared one pair, so
+  vapour was not checked apart. `sensitivity` checks `dJ_dqv`, `dJ_drho`, `dJ_drho_u` and `dJ_drho_w` by default,
+  each along its own direction, and offers each field whose check passes; a field that does not pass goes to
+  `sensitivity.UNCHECKED.nc` with its reason.
+- Experimental, off by default: a second `gfs_v17` tangent (record and replay) with `WOOF_GFS_V17_ANALYTICAL_AD=1`;
+  `tangent` runs with it and checks its result. Its reverse pass does not yet match the tangent, so `adjoint-test`, `sensitivity` and
+  `param-grad` refuse the switch by name, and 60 km over 2 steps is refused by name on a 96 GB card.
+  `WOOF_AD_STABILIZE=1` adds damping meant for long windows.
+
+Fixed:
+- The large-eddy closure (`config_les_model`) on a limited-area mesh: the first dynamics step stopped with an
+  array shape error, because the closure wrote one column too few into the regional arrays. It now runs.
+- Python 3.11: a run whose ranks are separate processes on one host (the multi-rank frame path) stopped when rank 0 read
+  another rank's frame, with "a bytes-like object is required, not '_SegmentToken'". The object that hands rank 0 the
+  frame's shared memory only worked on Python 3.12 and later. It now works on 3.11, the oldest Python this package
+  supports, and the frame's memory is still handed back when its last array is dropped.
+- `gfs_v17` derivative checks (`tangent`, `sensitivity`): some fields have ratios inside the house's 2 % band of 1 at
+  three or more sizes over a decade, but those ratios vary by more than 2 % from size to size, and no resolved
+  smaller size reads against them. Such a field now reads NOT JUDGEABLE: it is withheld, with its reason. Before,
+  it read FAIL. So the same derivative read NOT JUDGEABLE or FAIL depending on whether that variation fell just
+  under or just over 2 %. On the 120 km two-step tangent, `rho_w_tl` varied by 1.90 % on 0.7.0 and by 2.11 % on
+  0.7.1. The command then printed FAIL, exited 3 and withheld `theta_m_tl` and `rho_tl`, though both agree to first
+  order. The bar and the 2 % band are unchanged, and a derivative 3 % off still fails.
+- `woof hex regional` with `GPUWM_FWD_SPEED=1`: the contract stage's strict class mint and deck inherited the
+  fast-mode switches and stopped, since fast mode refuses strict numerics. They now run without them.
+- `gfs_v17` at 60 km with `WOOF_GFS_V17_FP32_POOL=1` on one 32 GB card: the door asked for 31,642.6 MiB free,
+  all the free memory an idle 32 GB card shows, and refused such cards by a fraction of a MiB. It now asks for
+  30,548 MiB, the largest whole-card peak of the four runs on such a card.
+- Runs on several ranks of one host: frame buffers are unregistered and released as their frames are written, so
+  less pinned host memory is held at the end of a run. `WOOF_HEX_BOUNDARY_SERIAL=1` (off by default) collects
+  the boundary fields one rank at a time, for a host short of memory.
+- Runs on several ranks with an empty kernel cache: each kernel module is compiled once, under a file lock in the
+  cache folder, and the other ranks read that copy. Before, ranks compiling the same module at the same time could
+  get different bytes and stop the run. `WOOF_HEX_NVRTC_FLOCK=0` turns the lock off.
+- The history writer: when the writer process dies, each unfinished frame's memory map is released at once, and a
+  frame whose hand-over fails no longer keeps its slot.
+- The store keeper: where a run writes durable marks, an hour is kept only when its mark names the file's own size
+  and modification time; a mark that does not match is refused, with the reason.
+- The kernel compile pool: a queued compile taken back by another thread no longer waits on a lock held by its own
+  callback.
+- The physics initialization: a soil replay refuses an input whose sha256 differs from its provenance record, and
+  the new initial state is written to a private file and then renamed into place.
+- Python 3.14 prints no SyntaxWarning for the package.
+
+Known issue: the regional door refuses the large-eddy closure when it is given as a physics option
+(`--forecast-arg=--physics=config_les_model=...`), with 'not RunConfig fields'. Given as a dynamics option
+(`--forecast-arg=--dynamics=config_les_model=...`) it runs, with `--forecast-arg=--physics-suite=convection_permitting`
+restated and the boundary-layer scheme off: a `--forecast-arg` replaces the row's own forecast arguments, and
+without the suite the forecast stops at startup.
+
+Known issue: on one machine, four-card 15 km `gfs_v17` runs with the binary32 state ended in a host reset three
+times while the host's other cards were busy, and completed with those cards idle; the cause is not yet found.
+
+## 0.7.0
+
+Requires gpuwm>=3.0.8,<3.1 (0.6.2 took 3.0.0 and newer; 3.0.8 is the first engine with the GFS v17 physics group
+that `--physics-suite gfs_v17` calls). The renderer, ensemble renderer, sounding renderer and history converter the wheel bundles are rebuilt, and the
+data-tile packer `rw_wxtiles` joins them (release `engine-bridges-v0.7.0`): the renderer family from woof
+5bf7ed8ca24 with renderer patches 0002 to 0025, the converter from woof f717cd5e2c with its patches, in the
+publish image. Patch 0015 is rebased onto the round-5 H and L rules (0011), which it had dropped, and no longer
+clears a contour-fill list that source does not have. Patch 0017 and `engine-patches/rw-mpas-globe-line.patch` carry
+the engine's globe work into them (the packer's reader rule `pack --inside` and whole-Earth highs and lows, contour
+planes read between grid points, the store's `--keep-profile globe` and `--keep-planes`, the six named-only chart
+rows, one style a plane for a run's tiles, the converter's `--views`), and four programs join the wheel:
+`rw_mpas_levels` and `rw_mpas_keepplan` beside the converter, `rw_mpas_columns` and `rw_hexpath` beside the
+renderer; `woof hex levels` finds them in the wheel. The other engine bridges are the ones 0.6.2 pinned.
+
+Added:
+- Experimental: the derivative commands on NVIDIA cards of compute capability 9.0 (Hopper), for one row, from images compiled for that family (one more pinned download, fetched only on such a card). Read from one run of each on one 140 GB card of compute capability 9.0, single precision, each from a plan recorded on such a card (`--init`, with `--case` on a limited-area row, or `--plan` naming one): `adjoint-test`, `tangent`, `sensitivity` and `param-grad` on the 3 km storm box (`--row hrrrv5-q3.96.38278.n40.60w91.30`) over windows of up to 15 steps (`adjoint-test`), 15 steps (`tangent`), 15 steps (`sensitivity`), 2 steps (`param-grad`): `adjoint-test` 1 step: whole-state dot -0.02 roundings against a bar of 4, card peak 110,292 MiB, 386 s; 2 steps: whole-state dot -0.12 roundings against a bar of 4, card peak 117,766 MiB, 517 s; 15 steps: whole-state dot -0.62 roundings against a bar of 4, card peak 125,482 MiB, 1577 s; `tangent` 1 step: whole-state dot -0.02 roundings against a bar of 4, card peak 72,150 MiB, 77 s; 2 steps: whole-state dot -0.12 roundings against a bar of 4, card peak 117,766 MiB, 234 s; 15 steps: whole-state dot -0.62 roundings against a bar of 4, card peak 125,482 MiB, 752 s; `sensitivity` 1 step: whole-state dot -0.02 roundings against a bar of 4, card peak 85,386 MiB, 201 s; 2 steps: whole-state dot -0.12 roundings against a bar of 4, card peak 92,880 MiB, 237 s; 15 steps: whole-state dot -0.62 roundings against a bar of 4, card peak 102,028 MiB, 823 s; `param-grad` 1 step: whole-state dot +0.01 roundings against a bar of 4, card peak 118,252 MiB, 165 s; 2 steps: whole-state dot +3.08 roundings against a bar of 4, card peak 118,274 MiB, 216 s; window lengths run: 1, 2 and 15 steps (a length between them is admitted and was not run by itself). These are runs of the row's default routes; no other route (`--boundary-layer`, `--cloud-derivative`) was run on such a card. On this family the 3 km storm box runs the launch-fused kernel set with six rewritten dynamics reverse rows, without the rewritten backward kernels the 12.0 default route of the 3 km box names, and the drag's direct image is left out by name. Of its 164 derivative images, 128 carry 9.0 code assembled from the shipped image's own PTX with a byte control (the same PTX gives a shipped family's code byte for byte), 16 from their own PTX without that control, and 12 were rebuilt from their recorded source with a byte control; 4 are built, with a control, from another shipped image of the row that the set's record names, and 4 carry code from the first build on such a machine, of which the row launches one (`moist_edge_coefficients_v841_f32`, the image of another kernel set); 5 run another shipped image than the set's own (listed in the table as stand-ins). Every image was assembled with the options its shipped image records. `SM90-IMAGES.json` in the set lists each image. `param-grad` runs the parameter bundle, whose boundary-layer and sea-ice images were built for this family from the recipes of the shipped 12.0 images (the sea-ice recipe gives the shipped 12.0 image byte for byte; the boundary-layer recipe gives other bytes that read the same numbers on a 12.0 card); its other images carry code from the first build on such a machine. On this family a command asks for the card memory its run of that window length held on the 143,771 MiB card (up to 141,818 MiB: about 2 GB to spare), so a smaller card is refused before the window starts; no smaller 9.0 card was run. Every other row (the 12 km box and the 120 km global mesh among them) and a longer window are refused by name before any download. The door admits a card family only from a table entry that names the rows, doors and window lengths run on such a card (`arch_packs` in `woof/hex/data/ad-doors.v1.json`, written by `tools/ad_arch_pack.py`, which also checks each image against its shipped twin). The 12.0 doors run as before; on every card a derivative recording (`--init`) on a mesh finer than 4 km now leaves the hail diagnostics out, which have no derivative rows and kept a 3 km recording from sealing.
+- Experimental, opt-in: `--physics-suite gfs_v17` (on the global door `--forecast-arg=--physics-suite=gfs_v17`) runs
+  GFS v17's physics on the hex engine's MPAS dynamics: the schemes and call order of ufsatm's
+  `suite_FV3_GFS_v17_p8_ugwpv1_tempo` (UFS develop) with the RRTMGP radiation group, called each step as GFS's
+  physics group (`physics_order = "gfs_v17_group"`) from woof's CUDA ports of ccpp-physics 8b1a00854f. That is the
+  radiation group every hour, the two-pass surface loop (surface layer, NSST, Noah-MP as GFS runs it, sea ice),
+  SA-TKE-EDMF, UGWP v1 with the GSL drag suite, ozone and water-vapour photochemistry and SAMF deep and shallow
+  convection, with TEMPO at GFS v17's settings after the dynamics. It is the TEMPO and RRTMGP configuration of that
+  suite family, not the operational GFS v17 (Thompson, RRTMG). Its settings are one table row, each value with its
+  source (`docs/physics-suites.md`, `docs/gfs-v17.md`), and its radiation runs every hour unless `--radiation-seconds`
+  says otherwise. Measured on one card per run: 60 km at 55 levels held 40,923 MiB at its peak on a 96 GB card (hours 2 to
+  6 took 6.82 to 7.07 s each, median 6.94 s), and with `WOOF_GFS_V17_FP32_POOL=1` (the GFS physics state in binary32; values change) 60 km ran
+  on a 32 GB card that had 31,642.6 MiB free (four runs, peaks 26,668 to 30,548 MiB); the door admits that shape
+  only with at least that much free, so it refuses a 32 GB card with less; `docs/gfs-v17.md` gives every measured shape, what each card class holds and the restart commands.
+  On several cards of one host (`--devices`), two, three and four ranks wrote the one-rank history value for value
+  at 60 km, and 30 km ran 6 h on two and on three 96 GB cards (28.74 and 19.64 s a forecast hour); a resume on
+  several ranks continues the run in the same work directory or another one. Known issue under investigation:
+  on one machine, four-card 15 km runs with `WOOF_GFS_V17_FP32_POOL=1` ended in a host reset three times while the
+  host's other cards were busy (twice at the last step of a six-hour run, once at step 3 of a one-hour run); the
+  same one-hour run completed alone on two sets of four cards. `GPUWM_FWD_SPEED=1` is not offered at 15 km in this
+  release.
+- Experimental, opt-in, with `gfs_v17`: the init door writes `<physics-init>.gfs_v17.nc` beside the unchanged init
+  (GFS v17's surface, land, sea-ice and ozone start fields, made from the GFS analysis), and the prepare stage builds
+  the drag suite's orographic statistics on the mesh and fetches NOAA's fix files and the MERRA-2 aerosol months into
+  `~/.cache/woof/gfs_v17/`, each checked by size and sha256, before a card is taken (`WOOF_GFS_RADIATION_DATA=DIR`
+  reads a local copy; `WOOF_OFFLINE=1` never fetches). No NOAA file is inside a wheel.
+- Experimental, opt-in by name: `--vertical-spec gfs-v17-l127`, GFS v17's 127 layers to 79.3 km as an MPAS height
+  grid (MPAS's 30 km hybrid transition, with a top sponge). `gfs_v17` has run 24 h on it at 120 km on a 32 GB card and
+  at 60 km on one 96 GB card (84,199 MiB at its peak; hours 2 to 24 took 17.63 to 18.14 s each, median 17.87 s).
+- Experimental, opt-in, with `gfs_v17`: a GFS-format history stream, `gfs-sfcf.<valid>.nc` beside each history frame,
+  with GFS's names, units and time operations, written off the forecast thread (`WOOF_HEX_GFS_HISTORY=0` leaves it
+  out). One-card runs only in this release: a run on several ranks writes the ordinary history and prints a line
+  saying the GFS-format files are a one-card output.
+- Experimental, opt-in: `--physics gfs_v17_drag=true --physics config_gwdo_scheme=off` runs GFS v17's drag (UGWP v1
+  with the GSL drag suite) on an WOOF-route column suite in place of the engine's orographic drag; asking for both
+  drags is refused by name.
+- Experimental, opt-in: `adjoint-test --ad-backend livetape` also checks SA-TKE-EDMF as `gfs_v17` runs it. Its
+  tangent-linear and adjoint kernels are generated from the engine's forward source and pinned to it, with two held
+  forms as named options (`gfs_v17_tempo_heldk`: diffusivities held; `gfs_v17_tempo_held_massflux`: diffusivities and
+  mass fluxes held). The same twin is the SA-TKE-EDMF piece of woof's column check of the `gfs_v17` step
+  (`woof adjoint-test --suite gfs_v17`) and of the derivative commands' `gfs_v17` window (next entry).
+- Experimental, opt-in: the four derivative commands on `gfs_v17`, `woof hex tangent | adjoint-test |
+  sensitivity | param-grad --suite gfs_v17 --mesh MESH --init RUN`, where RUN is the folder of a `woof hex global`
+  run made with `--forecast-arg=--physics-suite=gfs_v17`, its analysis files still in place. Each runs the coupled
+  step (the MPAS dynamics, transport and horizontal mixing with their derivative rules, and the GFS v17 physics
+  group's tangent-linear and adjoint twins, generated from the engine's forward source and pinned to it) over a
+  window of the forecast's own steps from that start, on one card, the physics in column chunks. Each ends with
+  its own check: the derivative against the window run again from the start nudged by +h and -h along a
+  direction, on a ladder of sizes down to the measure's noise floor, plus the tangent against the adjoint and a
+  zero direction (`adjoint-test` reads one transpose pair a field; the moisture species share one, so vapour is not
+  checked apart; `sensitivity` offers `dJ_dtheta_m` and writes the rest to `sensitivity.UNCHECKED.nc` unless
+  `--check-all`). It prints PASS, AGREES TO FIRST ORDER (the measured agreement is stated; exit 0), FAIL (exit 3)
+  or NOT JUDGEABLE (exit 4; the result is not offered and its files are kept as `NAME.NOT-JUDGEABLE`); `--proof`
+  offers a result only on PASS. One limit is known: the adjoint of the step that hands the microphysics' precipitation to the land surface of the next step fails an independent transpose check over the forecast window (read at one and at two steps; its matched pair passes), so a sensitivity that passes through that hand-over is not verified to the transpose bar in this release. Read on this release's code at 120 km (x1.40962, 55 levels, 720 s steps, GFS
+  2024-05-21 00Z) over 2 steps, one 96 GB card each: `tangent` AGREES TO FIRST ORDER (centred ratio 0.995308 to 1.001971 at
+  7 sizes, h 1 to 0.001; 25,206 MiB on the card, 82 min); `sensitivity` AGREES TO FIRST ORDER (0.995475 to
+  0.999564 at 4 sizes, h 0.00316 to 0.0001; 68,766 MiB, 86 min). `adjoint-test` and `param-grad` did not
+  complete their check on this release's code before it was cut; on earlier builds of the same window
+  `adjoint-test` read AGREES TO FIRST ORDER (woof engine af58fd3b2e) and `param-grad` AGREES, with the vapour
+  and turbulence-energy multipliers NOT JUDGEABLE and not offered (woof engine 9628f11f60). Not offered: the tangent's `qv_tl`, `rho_u_tl` and `rho_w_tl`
+  (NOT JUDGEABLE, written to `tangent.UNCHECKED.nc`) and the sensitivity fields other than `dJ_dtheta_m` (not
+  checked, written to `sensitivity.UNCHECKED.nc` unless `--check-all`). The
+  window's plan-route words (`--row`, `--plan`, `--case`, `--cumulus`, `--boundary-layer` and the like), several
+  cards or ranks, `--physics-mode correct` and a measure other than `theta_m`, `theta`, `qv` and `ps` are refused
+  by name before any card is taken, and so is a card or host too small for the window. No `gfs_v17` derivative
+  command was run on a card of another family than compute capability 12.0. With the commands unused no
+  forecast changes (`docs/gfs-v17-sensitivity.md`).
+- Experimental, opt-in docs tool: `docs/mesh-studio/index.html`, an offline page that draws refinement regions, counts their cells with the mesh generator's own rule (geometry 2 and 1) and exports the `custom.json` that `mesh-plan --spec` takes; nothing in the package reads it (`docs/mesh-studio.md`).
+- Experimental, off by default: `GPUWM_FWD_SPEED=1` (with gpuwm 3.0.8's own switch of the same name; sub-switches `WOOF_HEX_FAST_DYCORE`, `WOOF_HEX_FAST_IO`, `WOOF_HEX_WARM_PARENT_INCLUDES`) runs a faster forward on the three shapes below: fast MPAS dynamics kernels, a faster lossless history writer and warm header caching, and on `gfs_v17` the engine's binary32 GFS physics and radiation (values change). It runs three shapes only, each with fast numerics: global `gfs_v17` at 55 levels on x1.163842 (60 km) on one card and on x1.655362 (30 km) on two cards of one host (`--devices`), and `hrrrv5` on one regional mesh, a 59,419-cell California variable mesh (3 km over Los Angeles to 6.8 km) at 59 levels on one card; `--numerics strict`, other suites, meshes, level counts and rank counts, and local time stepping are refused by name. With the switch on, the per-step check of the model state runs at the first step and at history steps only. Measured on one 96 GB card, hourly history, after the first step: 3.2 s a forecast hour over 24 h against 6.73 s over 6 h with the switch off, 44,025 MiB at the peak, 0 non-finite values; at hour 6 against the run without it, surface pressure differs by 5.38 Pa RMSE and 2 m temperature by 0.264 K RMSE. At 30 km on two 96 GB cards, hourly history and radiation, 2 h, after the first step: 16.3 s a forecast hour against 26.0 s with the switch off, 64,826 MiB at the peak on a card against 83,479 MiB, 0 non-finite values; with the switch unset its 3 of 3 files are the same, byte for byte, as those of the code before this shape was admitted. On the `hrrrv5` mesh, one 96 GB card, 15 s steps, 1 h: the hour from the first history file to the hour-1 file took 24.3 to 25.9 s against 34.2 to 42.6 s with the switch off, 22,723 MiB at the peak against 16,527 MiB, 0 non-finite values; at hour 1 against the run without it, 2 m temperature differs by 0.040 K RMSE and composite reflectivity by 1.23 dBZ RMSE; with the switch unset every variable of its 5 files is the same as before the shape was admitted (636 of 636). With the switch unset, against the same code before the switch was added: `gfs_v17` (60 km, 6 h) and `tempo_edmf` (60 km, 2 h) wrote every file the same, byte for byte (14 of 14 and 3 of 3 files); `hrrrv5` (a 3 km region, 1 h) wrote every variable the same (626 of 626 variables in its 4 files, each variable's values compared by sha256), while none of its 4 files is the same byte for byte.
+- Experimental, off by default: `adjoint-test --dot-redraw` measures whole-window rounding at three sizes of each direction and prints it as a diagnostic beside the fixed bar, which stays the verdict (a reading outside the measured rounding fails the check, one inside it passes nothing); it also checks each end field separately against the fixed bar. See `docs/differentiable/GUIDE.md`.
+- Experimental, opt-in: `woof hex globe-store RUN --out STORE_DIR` (and `woof.hex.globe_store.write_store`) writes a finished run's globe store, every field in a frame with the derived set and pressure levels on every level and hour in rw-store's native-mesh layout, the store the globe page reads, with the engine's own writer (`rw_mpas_store` and `rw_store_mesh` from engine 06099559ba, now in the wheel), on both history routes and on global, variable and limited-area meshes; each hour file is read back whole (`validate --deep --cross`). No forecast and no other door changes. With `--previews` (experimental, off by default) it also writes the store's low-detail level, `rw_store_preview` (now in the wheel): a look of the whole-Earth cube texels to their mesh cells and, an hour, every map record's own codes at those cells, made from the file it names and checked code for code, from which the globe page draws a whole-Earth first picture before the whole map is read.
+- `woof hex lbc-wait LBC_DIR` waits until every scheduled boundary hour of a regional run is complete (each admitted by its ready receipt, in order) and exits 1 naming a failed producer or the timeout, for callers that read the boundaries outside the forecast while the background producer is still writing them.
+- On the suite route with the engine's prognostic sea ice, a column whose ice melts or forms during the run is reclassified before the step's physics (melted ice to open water, new ice to sea ice), and that classification is what the Noah-MP census is checked against; before, a melted column ran as glacier over open ocean and the census check stopped the run. A rank process whose step raises now exits, so the other ranks stop with its error instead of waiting on their halo exchanges.
+- A `tempo_edmf` (WOOF-route) run writes its vertical grid once beside its history, `meta/zgrid.nc` (zgrid, ter, land mask, vegetation type and the vertical coefficients the run read; the frames are unchanged), so `store`, `globe`, `products` and `levels` make height-based products from a kept run without its init. `--history-field` on that route takes `cldfrac` (the radiation's own cloud fraction), `swdnb` and `snownc`; `cldfrac_bl` is taken with the MYNN boundary layer only, and any other name is refused by name.
+- `--profile NAME` on `globe`, `tiles` and `redraw --tiles` draws a named product set from the table `woof/hex/data/globe-profiles.v1.json` (`globe-demo`: sixteen layers opening on simulated infrared, the six chart rows drawn only when named, vapour transport out). `woof hex globe-check DIR` is the publish gate an uploader runs before an upload and after its files and its manifest: every plane decodes, no listed fill is blank, no listed hour is missing, no published key gets new bytes, every checksum matches. The native levels log is written to the folder's private state, not the published `levels/` folder.
+- Resident pointer tables and one shared read-only zero plane are reused across steps instead of rebuilt (0 bytes at 60 km, tempo_edmf and the default suite, default and strict numerics; `WOOF_HEX_CACHE_PTR_TABLES=0` rebuilds them every step).
+- Experimental, opt-in speed words (`woof/hex/turbo_controls.py`), each 0 bytes on its own at 60 km (`tempo_edmf`, default and strict numerics, where the code runs): `GPUWM_HEX_GLOBAL_ACOUSTIC_FUSION=1` (one cell-local acoustic kernel on global meshes up to 144 levels), `WOOF_HEX_FCT_TRACER_HOIST=1`, `WOOF_HEX_PV_APVM_HOIST=1`, `GPUWM_HEX_FUSED_DAMP_RU_MULTI=1` (the fused damping/ru pair on several ranks), `WOOF_HEX_RRTMGP_CHUNK=auto|engine|N` (RRTMGP's column chunk widened on cards of 64 GiB and up, as the legacy RRTMG chunk already is). These drop a protection and stay off: `WOOF_HEX_DEFER_HEALTH_LEDGER=1` (non-finite checks read later, after the step has been committed), `WOOF_HEX_NO_ROLLBACK=1` (no boundary export, so a refused step cannot restore the last committed state and `--stop-on-refusal` has nothing to write), `WOOF_HEX_VALIDATE_CADENCE=N` (the recovered-state and finite-scalar checks skipped between history steps), `GPUWM_HEX_SINGLE_PASS_CLAMP=1` (the WSM6 carriers are clamped in the pass that validates them, so a refused step has already been partly clamped), `WOOF_HEX_DEFER_RUC_SYNC=1` (RUC's error word read only on step 1).
+- Experimental, off by default: `--ngw` on `forecast` (the same switch as `--physics config_ngw_scheme=true`,
+  MPAS's own key, also read from a namelist) adds UGWP v1's non-stationary (non-orographic) gravity-wave drag to the
+  `tempo_edmf` suite, the one suite it was run on; the frozen default row `arwen_mpas_column` refuses it by name.
+  It is the tree's own CUDA port of the drag the `hrrrv5` route runs (NOAA-GSL UGWP, Apache-2.0), added to phase one
+  after the orographic drag; on its replay columns at 55 and 127 levels the added tendencies match the native Fortran
+  word for word. Launch flux: `--physics config_knob_ugwp_tauamp=PA` (default 0.13e-3, MPAS's). With it off the
+  forecast is byte-identical (120 km, 127 levels: 7 frames, 1,033,384,324 words; 60 km, 55 levels, from the
+  installed wheels: 7 frames, 1,821,265,684 values; 0 differ in either); with it on, two same-host ranks write the
+  one-card forecast word for word (120 km, 55 levels, 2 h). On an MPAS suite route the switch, in any of its
+  spellings, is refused unless the UGWP drag suite runs (`config_gwdo_scheme=bl_ugwp_gwdo`), since MPAS would switch
+  it off; `--ngw` beside a namelist or `--physics` that says it is off is refused as two values. Device admission
+  now prices the drag's local-memory store (its per-thread frame times the card's resident threads, once per rank
+  process on a card, and never under the member's measured run alone with the drag when several rank processes
+  share a card), so a run that cannot hold it is refused by name before the forecast starts. Measured on one case
+  (120 km, `l127-v2`, GFS 2026-11-25 12Z, against the GFS analyses), it does not fix the fast top-level winds it was
+  built for: the 1.5 hPa wind-speed bias at +12 h stays at +1.70 to +1.71 m/s from 0.13e-3 to 3e-3 Pa (off +1.71)
+  and its RMSE rises with the amplitude. Cost at that shape on one 32 GB card, read from two paired runs: 15.8 to
+  16.2 ms of card time a step, a median step 3.7 to 6 % longer (0.492 to 0.511 s, 0.498 to 0.530 s), a card peak
+  4.3 to 7.1 GB higher (a local-memory store of about 8.5 GB at 127 levels), and a first call that compiles the
+  kernel for the run's level count (8 to 500 s in these runs, under a second once the kernel store holds it). A
+  restarted run's first drag call has no rain (the previous step's is not carried); restart and local time stepping
+  have not been run with it on. docs/physics-suites.md, "Non-orographic drag".
+- Experimental, opt-in: `--physics config_mynn_math=fast` on the `hrrrv5` route runs MYNN-EDMF v6.1.1's
+  double-precision operations in single precision, with FMA contraction and CUDA's fast exp, log and pow, and keeps
+  its compiled image on disk (`$XDG_CACHE_HOME/gpuwm-hex/mynn-fast`). It changes forecast values and has not been
+  compared with observations; the default, `exact`, is unchanged, and strict numerics refuses `fast`. With woof
+  3.0.8, `--physics satmedmf_precision=single` and `--physics gfs_sas_precision=single` do the same for the
+  `tempo_edmf` suite's SA-TKE-EDMF and GFS SAS columns. docs/physics-suites.md, "Column arithmetic options".
+- Experimental, opt-in: with gpuwm 3.0.8, `--physics tempo_precision=mixed` on the `tempo_edmf` suite runs the
+  engine's TEMPO with its work area, lookup tables and process rates in single precision and its saturation,
+  condensation, snow-moment, gamma-function, nucleation, autoconversion, reflectivity and freezing-rain arithmetic in
+  double precision. It changes forecast values and has not been compared with observations; the default is
+  unchanged, and strict numerics refuses it. `--physics config_tempo_math=exact` on the `hrrrv5` route runs the exact
+  double-precision TEMPO column in fast numerics, for comparison runs; `config_tempo_math=mixed` there is refused by
+  name (its reflectivity was not finite on a 3 km forecast).
+- Experimental, off by default: `--history-codec deflate-fast` on the forecast doors (both hex routes) writes
+  history with libdeflate level 1 streams under the same filters (shuffle plus deflate, HDF5 filter 1), chunks and
+  attributes. Every value is the default file's; the bytes differ. Every netCDF-4 reader opens it unchanged.
+  `WOOF_HEX_HISTORY_CODEC` is the same switch; a codec the build lacks is refused by name. On the MPAS physics
+  route (`hrrrv5`, the default suite) the history writer is the stream bridge `rw_mpas_stream`, rebuilt for it
+  (below); the door asks the bridge's own `--abi` line whether it writes the codec, and a bridge without it is
+  refused by name before step 1 (before, a default-suite run started and stopped at its first history write,
+  and an `hrrrv5` run wrote its history as zlib level 1 with no word).
+- The bundled stream bridge `rw_mpas_stream` (the MPAS physics route's history and diagnostics writer) is rebuilt
+  from gpuwm 5bf7ed8ca24 with the engine's direct encode and the `deflate-fast` codec (release
+  `engine-bridges-v0.7.0`): a compressed frame goes to the writer straight from the handoff, with no spool file and
+  no second copy, and its files are the files of before byte for byte (`RW_MPAS_STREAM_COMPRESSED_SPOOL=1` keeps
+  the spooled path); it compiles in libdeflate (MIT) for the opt-in codec.
+- The engine-column (WOOF-physics) route runs across hosts with `--hosts` (process ranks): each joined host starts
+  its own ranks, each rank takes its request from rank 0 over TCP, halos go over NCCL with rank 0's id, and rank 0
+  writes every output. Before, `--hosts` refused the route ("its ranks share one host's memory"). One host is
+  unchanged.
+- `--memory-margin FRACTION` on the forecast and global doors replaces the one-card admission's 10 % margin over
+  the measured peak; the door prints a warning whenever it admits under the default.
+- Derivative rules for the four CuPy elementwise kernels TEMPO's fast-table conversion launches once, at its table
+  setup (absolute value, a float64-to-float32 copy, copysign by a host scalar, and select), and the recorder's
+  coverage of them. A broadcast input view to the absolute-value or select rule is refused by name: its adjoint
+  would add into one word from many threads in no fixed order, so two runs would differ. No plan shipped with this
+  release records these kernels; a plan that does needs this release's runner, and the adjoint door names the
+  kernel when an older runner would meet it.
+- Experimental, opt-in, off by default: `--reverse compiled` on `adjoint-test` and `sensitivity` (and
+  `SensitivitySession(..., reverse="compiled")`) runs the tangent and adjoint of the dry v8.4.1 dynamical core step
+  (dynamics and scalar transport, no physics) through compiled derivative rules, one per kernel of the step (NVRTC
+  only), on one card, started from a real grid and init file with `--dycore-only --grid G --init I`. `adjoint-test`
+  prints the whole-step dot test, the repeat and zero tests and the count of kernels without a rule; `sensitivity`
+  writes the gradient of a mean of `theta_m` or `rho_theta` over a region. Scope: compute capability 12.0 only (every
+  other, 8.9 included, is refused by name before any card); meshes up to 60 km. At 60 km the recording stays on the
+  card and needs about 55 GiB free at 55 levels (its measured whole-card peak, 51,532 MiB, plus 10 %), so a smaller
+  card is refused by name with that need. 30 km, the
+  variable meshes and every larger mesh are refused by name, as are more than one card or rank, a row or plan
+  (physics), every physics word and `--ad-backend livetape` with it. The default `--reverse window` is unchanged, and
+  the forecast imports nothing of the compiled reverse. Checked at 120 km on the built wheel (45 levels, dt 60 s):
+  f64 dots 5.8e-16 and 0, f32 dots 9.2e-8 and 4.8e-7, repeat 0 B and zero 0 in both; the true-double whole step at
+  55 levels reads 1.83e-14 with the forward untouched. At 60 km (55 levels, dt 360 s, one step) the door's whole-step
+  check passed on a 96 GB card: worst dot 8.980e-16 in double precision, 0 bytes differ between two adjoint runs, the
+  adjoint of zero 0.0, no kernel without a rule. Every FCT limiter takes its branches from the forward's float output. Where the default
+  forecast fuses dry-step kernels, the observed step runs the separate kernels, which give the same output words.
+  [docs/differentiable/COMPILED-REVERSE.md](docs/differentiable/COMPILED-REVERSE.md).
+- Experimental, opt-in, Python calls with no door yet: on the compiled reverse, `woof.hex.ad.compiled.halo_ad` gives
+  the exact transpose of the dynamical core's halo exchange and the tangent and reverse of the dry step over several
+  ranks (`build_partitioned_dry_dycores`, `run_multi_rank_dycore_adjoint`). The halo transpose's dot test reads
+  1.9e-15 to 9.8e-15 at 60 km and 30 km on 2 and 4 ranks; at 120 km on 2 ranks the forward equals the one-card
+  forward to the bit and the whole-step dot reads 1.8e-14 in double. Known limits: on 2 ranks the gradient of the
+  scalars differs from the one-card gradient (relative L2 6.4e-3 at 120 km, the dynamics fields 1e-6 or less), not
+  yet explained; the multi-rank reverse has no memory plan, so 60 km on 2 or 4 ranks does not fit one 32 GB card.
+  `woof.hex.ad.compiled.param_ad` gives tangents and reverses with respect to ten physics constants of four schemes
+  (the MYNN surface layer, the GSL orographic drag, GFS SAS and the UGWP non-orographic drag; `PARAM_SPECS`,
+  `ParamTLContext`) over one scheme call's arrays: their dot tests pass in double and single precision on a real
+  60 km start, and the tangents agree with finite differences on its smooth columns. Refused by name: a tangent on
+  `sas_pgcon` (no output of the SAS depends on it), the MYNN surface and SAS evaluators under strict numerics, and
+  the orographic drag evaluator off compute capability 12.0. `run_rrtmgp_chunked` is a radiation forward with no
+  gradient, whose cloudy fluxes do not depend on the chunk size.
+- Adjoint doors, `--hrrrv5-rules experimental` (opt-in): the switch's recording route `hrrrv5-rules` (the derivative forms with the forecast's fused pair add and two-month ozone, `WOOF_HEX_OZONE_MONTHS=pair-always`) is in the tree, and in this release every door refuses the switch by name before any card (next entry); `--record-route hrrrv5-rules` without the switch is refused by name. Defaults unchanged.
+- Experimental, off by default: `--hrrrv5-rules experimental` on `tangent`, `adjoint-test`, `sensitivity` and
+  `param-grad` (and `words=["--hrrrv5-rules", "experimental"]` in `SensitivitySession`) gives the recording and the
+  window exact rules for the forecast route's paired tendency add (`add_pair_inplace_f32`), the two-month ozone
+  interpolation (`ozone_time_pair`) and MYNN's correct-mode moisture conversions (`mynn_pre_rp1`, `mynn_post_rp1`),
+  and identity rules for the six HAILCAST diagnostic kinds. Without the switch every recording and window is what it
+  was. The published rows record the plain pair add and the twelve-month ozone, so the paired-add and ozone rules are
+  reached only by a recording on the forecast's own kernel forms (`--record-route forecast`), and the RP1 rules only
+  by a correct-mode plan, which the doors refuse. A plan sealed with the switch is refused by a door run without it.
+  [docs/differentiable/HRRRV5-RULES.md](docs/differentiable/HRRRV5-RULES.md). In this release the doors refuse the
+  switch by name for whole windows: the one whole 3 km window run with it failed the dot test's drift bar (8 of 8
+  directions one-signed), so its rules are checked at kernel level only.
+- In the source tree only, built into no image and wired into no door: Grell-Freitas cumulus derivative kernels
+  (generator, `ad.entry/v1` specs and kernel-set rows) and build recipes for the MYNN v6.1 sources. A recording with
+  `--cumulus cu_grell_freitas` is refused by the recorder, which names the Grell-Freitas kinds; correct mode stays
+  refused by the doors.
+- An experimental physics suite, `tempo_edmf`, off by default (`--physics-suite tempo_edmf`): TEMPO v3.2.5 with the
+  scale-aware TKE moist EDMF boundary layer (SA-TKE-EDMF) over the revised MM5 surface layer, GFS SAS deep and NSCV
+  shallow convection, Noah-MP, the GSL orographic drag and RTE+RRTMGP. Every scheme is an existing engine port with
+  its own parity record; the combination has not been compared with any reference model or scored against
+  observations. It runs on the engine's generic column seam and needs an engine that admits SA-TKE-EDMF at a positive
+  boundary-layer cadence: gpuwm 3.0.8, this release's floor (3.0.7 and older refuse it, and `physics resolve` says so
+  in the engine's words). Two hex spellings come with it,
+  `bl_satmedmf` and `cu_gfs_sas`, and one pairing: SA-TKE-EDMF over the GFS or MYNN surface layer is refused by name,
+  because those layers do not publish the `fm` and `fh` its closure divides by. A suite row may now name engine
+  settings (`settings`); they are typed and judged as a `--physics` override of the same key would be, and an
+  override of the same key wins. No other suite resolves differently.
+- An experimental second adjoint back end, `--ad-backend livetape` (off by default; `plan` stays the default and is
+  unchanged): the tangent-linear and adjoint of the SA-TKE-EDMF column kernels of `tempo_edmf`, generated from the
+  engine's own column source by operator overloading (`python -m woof.hex.ad.livetape.generate`, with the sources'
+  sha256 and notices in each file), compiled through NVRTC, and checked by `adjoint-test --ad-backend livetape` on the
+  arguments a real forecast passed, captured through the engine's launch observer. It offers no
+  whole-step adjoint: `tangent` and `sensitivity` refuse it by name. `docs/differentiable/livetape.md`.
+- `woof.hex.storm_regions` (`python -m woof.hex.storm_regions`): storm-shaped fine regions for one global mesh from
+  guidance fields (24 h rain, wind and gust maxima, lowest pressure, 850 hPa vorticity, CAPE, land mask): finds the
+  storms, fits each an oriented ellipse, ranks them toward land and coasts, adds them while the generator's own
+  geometry-2 count stays within a cell budget, and writes the halving-ladder spec `mesh-plan --global-mesh --spec`
+  builds; `follow` moves each storm to a later window's guidance for the next mesh.
+- The `icon` start row reads DWD's current open-data tree (`/weather/nwp/v1/`), one uncompressed object a field,
+  and two limited-area start rows are new for the regional door: `icon-eu` and `icon-d2`, each with a coverage
+  window (a region outside it is refused before the mesh is built) and GFS above the source's top. A global mesh
+  or a country region refuses them by name.
+- Experimental, opt-in: `woof hex ensemble --analysis PATH --recenter-humidity relative` (and
+  `woof.hex.ensemble.recenter(..., humidity="relative")`) recentres water vapour, condensate and snow on the ground
+  as a ratio to the members' mean, so a drier analysis under a moister member spread stays non-negative where the
+  additive form refuses the member; the members' mean is still the analysis, a negative vapour value in a start is
+  read as zero, every other field stays additive, and the default (`additive`) is unchanged
+  (docs/hourly-ensemble.md).
+- Experimental, opt-in: `WOOF_HEX_HISTORY_STATIC_ONCE=1` makes MPAS-route history streams write the ozone
+  climatology (`ozmixm`, `pin`; no Time axis) in their first file only: later hourly files leave it out and name
+  the first in the global attribute `static_fields_file`; every field they write is the whole file's word for word
+  (`woof/hex/mpasphys/history_static.py`). At North America 3 km that is 38.1 GB of a 166.4 GB frame no longer
+  copied, gathered or compressed each hour. `=all` writes every field without a Time axis once except
+  `latCell`/`lonCell`; any other value is refused by name. Unset (the default), every history file carries every
+  field, as in 0.6.2; exact mode writes native's list in every file.
+
+Changed (written values):
+- **The hour-0 2 m temperature and humidity are the model's own first diagnosis.** On the 120 km globe (x1.40962,
+  55 levels, GFS 2026-11-20 00Z, default suite) hour-0 `t2m` differs from 0.6.2's in all 40,962 cells and `q2` in
+  40,951; the hour-1 history is word for word 0.6.2's.
+- **Updraft helicity is cyclonic in either hemisphere:** south of the equator the layers take the cyclonic
+  (negative) vorticity, so `updraft_helicity_max` there differs from 0.6.2's; north of it nothing changes.
+- The 2 m dewpoint and humidity stand-in takes its surface pressure from the hypsometric equation.
+- **A state moved onto another mesh keeps its surface pressure where the ground changes.** The transfer
+  (`woof.hex.analysis_remap`, `forecast --analysis --remap`, the nest's start and a cycled storm-following globe's
+  next mesh) now samples each target level at its own physical height and extends each donor below its ground
+  hydrostatically with its lowest theta held, then reconciles the global totals: the moving nest's own setting.
+  It stretched each donor column from its ground to the target's before, so a column moved under ground 800 m
+  higher kept its old column mass. On a 118,594-cell globe with two 3 km regions (Alps, Himalaya) whose ladders
+  moved 100 km east, GFS 2026-11-22 06Z run 3 h on the first mesh, the moved state's surface pressure against its
+  donors' moved hydrostatically to the new ground: 108.6 hPa at the worst cell (Bhutan Himalaya, ground +805 m),
+  7.7 hPa RMS before; 1.9 hPa and 0.07 hPa RMS now, dry mass to 2.4e-11. `--height-remap terrain`
+  (`--remap-height terrain` on the forecast door) keeps the previous map by name. The receipt says how far the move
+  left each column, as `surface_pressure_step`.
+  An initialized template now takes the moved state's own surface pressure and precipitable water, so the
+  forecast's first frame is the start's, not the template's. The same check started a forecast from each: in the
+  first three minutes the stretched start shed 41 hPa on average over the 2,125 cells whose ground moved more than
+  200 m (112 hPa at the most); the default 0.07 hPa (0.7 hPa at the most). `--height-remap absolute-local` stopped at
+  its first step (non-finite winds).
+
+Changed (doors and maps):
+- The product door keeps the run's store, hour by hour while the forecast runs, each cell as itself; `woof hex
+  redraw` draws from the store alone and `woof hex tiles RUN` tiles a kept run cell for cell. A forecast that stops
+  keeps the hours it wrote.
+- Maps read anywhere on Earth: southern-hemisphere wind barbs, whole-globe maps drawn about the run's fine region,
+  units by place, ladders wide enough for the planet, below-ground levels marked, soundings and summit charts by
+  place, sea-surface temperature and sea ice over water only, and the 600 and 700 hPa maps only where the ground
+  stands below them. The renderer and converter carry these as engine patches 0005 to 0015 and the converter
+  patches beside them, built into this release's engine bridges.
+- Each separate fine region is its own view, points and export grid; fine regions split on the mesh's finest
+  plateau and by distance alone; tropical cyclone tracks come from the run's own fields.
+- `mesh-plan --physics-suite` prices (and with `--run` forecasts) the suite the run will use.
+- An hrrrv5 init on a stock install fetches the fork-static datasets its geography root lacks from their pinned
+  public sources (size and SHA-256 checked) before it refuses; `doctor` reports the fork-static geography.
+- A missing CuPy at the forecast and init doors names the GPU extra to install.
+
+Changed:
+- The derivative doors (`tangent`, `adjoint-test`, `sensitivity`, `param-grad`) refuse a suite with no derivative
+  by name and with the reason, before any card or download: every WOOF-route column suite, and the MPAS-A suites
+  other than `hrrrv5` and `gfs_v17`. `gfs_v17` runs in its own window (Added, above); with an engine that has no
+  GFS v17 derivative package, or where it cannot be imported (no CuPy or no card), or whose twins leave a piece of
+  the step uncovered, it is refused by name, and the reason says how far the twins go.
+  The live tape refuses a capture made on another suite or with another SA-TKE-EDMF option set.
+- The dry-air mass diagnostic runs one thread per column, and WOOF-route phases read their scheme health words in
+  one drain before the phase returns; forecast output is unchanged.
+- The history writer's queue depth (frames in flight, the bound, the step's slot wait) is a
+  `forecast.output.history.queue` mark on the run timeline.
+- History frames are written by one long-lived writer process per forecast that reads the assembled frame in
+  place from a tmpfs frame map (no spool copy, no writer start per frame). Every chunk is compressed on every core
+  ahead of HDF5. Chunks HDF5 writes inside a write go straight in, in its own order; those it holds in its chunk
+  cache go through that cache with their bytes already made. So the default file is HDF5's own file: the same
+  SHA-256 as the candidate's on 60 km L127 frames with and without the `xtime` clock, with ocean and wind-farm
+  fields, through both writer routes, and on the real 15 km L127 frame. `WOOF_HEX_HISTORY_FLUSH_POINTS=on`
+  (experimental, off by default) also writes the cached chunks straight; values, header and properties stay
+  HDF5's, but the layout can move by a few KB (a 60 km frame with its clock was 1,536 B larger). The writer starts
+  on the first field while the rest of the frame is still being copied into the map. A `--wind-farms` frame is
+  written again (the encoder had refused its wind fields), a frame that cannot get map room fails by name at
+  `WOOF_HEX_HISTORY_ROOM_WAIT_SECONDS` (it waited forever), a full disk is named with its folder and free bytes
+  (it said "NetCDF: HDF error"), and a writer that dies gives its frames' tmpfs maps back. The durable
+  mark follows the last byte; the whole-file SHA-256 follows the mark. Frames and boundaries leave rank processes
+  through reusable shared memory and, from other hosts, a data link per rank received in parallel; fields are
+  assembled one by one as they arrive. When the writer falls behind, the forecast waits with one plain line and the
+  seconds land in `wall_accounting.history_slot_wait`; the output memory bound is printed at start.
+  `WOOF_HEX_HISTORY_PIPELINE=off`, `WOOF_HEX_FRAME_STREAM=0` and `WOOF_HEX_BOUNDARY_STREAMED=0` restore the old
+  paths. The store follower keeps an hour when its durable mark appears.
+- History files reach the disk with `O_DIRECT`, through no page cache: the writer processes start HDF5 with the
+  package's own file driver `gpuwm_direct` (built into the history encoder library), which keeps every rule of
+  HDF5's `sec2` driver that decides a byte or an address, so the file is HDF5's own file. Compressed chunks go to
+  the disk from reused aligned buffers on 8 threads; small writes are held as whole pages (at most 128 MiB) and
+  written the same way at close. The driver holds at most about 1.1 GiB in the writer (one pool of 1 GiB of aligned
+  buffers counted at their allocated size, and the held pages), counted in the printed output memory bound. The
+  whole-file SHA-256 after the durable mark drops each block from the page cache once hashed, so a frame leaves
+  none of its file there. A probe writes one file through the driver before the first frame, and each history file
+  first rewrites its own first page with one `O_DIRECT` write; a build, process or disk without it writes with
+  `sec2` (starting the writeback behind it with `sync_file_range` where the process has no driver) and says why in
+  one line. HDF5 loads the driver only from a folder this user alone can write. A failed frame names the errno the
+  driver met (a full disk with its folder and free bytes; any other disk error by name) where it said "NetCDF: HDF
+  error". A write with no memory for its aligned buffer goes through the page cache as `sec2` writes it (the same
+  bytes, said in one line) instead of aborting the writer process. The hidden temporary file of a writer that died
+  is removed when the next writer on the host writes in that folder. The MPAS
+  route's stream bridge does not write through HDF5's file driver, so it refuses `gpuwm_direct` by name and takes
+  the writeback route. `WOOF_HEX_HISTORY_DIRECT=behind|off` chooses the `sec2` routes;
+  `WOOF_HEX_HISTORY_DIRECT=image` (experimental, off by default) has HDF5 write a tmpfs image that is copied to the
+  disk with `O_DIRECT` (it holds the whole file in memory). A real 15 km L127 frame (13.5 GB) is written in about two thirds of the previous writer's time, with the same SHA-256.
+- **A large start spends less host time before the cards work, and builds the same words.** Measured on the 15 km
+  globe (x1.2621442, 55 levels, four same-host ranks) with the job held to 8 cores of a busy 192-core host, three
+  alternating pairs of runs: from the command to the launch of the rank processes 94.7, 104.4 and 89.5 s before,
+  87.0, 94.7 and 74.5 s after; the payload projection 27.6 to 38.0 s before, 17.5 to 20.8 s after; host CPU
+  418 to 504 s before, 366 to 440 s after. `woof hex init` on the same mesh: the door's work outside the init
+  engine 64.7 s before, 36.3 s after (condensate balance 29.7 to 12.1 s, the output's SHA-256 27.6 to 18.3 s); the
+  engine's own 139 to 189 s is not changed here. One card at 60 km shows no measurable change in time to the first
+  step (one run each on a shared card: 35.6 s before, 38.3 s after): that start is card work. What changed:
+  - the classic netCDF reader swapped each 16 MiB block with `ndarray.byteswap`, which keeps the interpreter lock
+    for the whole call, so blocks read on many threads were swapped one at a time; they are swapped by NumPy's
+    byte-reversing copy, which releases it;
+  - `cpu_budget.available_cpus` re-read the container's quota files for every blocked host copy (3.3 s of the
+    main thread at 15 km); a reading is reused for five seconds, and affinity is still read every time;
+  - the payload projection opened a worker per field up to the host's core count (about 150 threads on 8 cores)
+    and sorted every partition's id list under the lock to look for a repeated id; its pool follows the CPUs the
+    process may use, and the repeat check marks flags instead of sorting;
+  - the halo tables were built twice from the same layouts, and two pool hydrations that start together each
+    hashed every payload file (30 GB at 15 km, twice); each is done once;
+  - the kernel plan's compile pool is held to the container's CPU quota, which affinity does not show;
+  - the init door's condensate balance solves its blocks on host threads from the classic file's stored words and
+    writes each block's words from its own thread (netCDF4 still serves a file that is not classic netCDF, one
+    thread, and Windows); a file of 1 GiB or more is read on a second thread ahead of its SHA-256.
+  Identity: every array handed to the ranks or the dycore (38,672 at four ranks, 1,114 on one card) and every
+  rank pool file (586) has the SHA-256 it had, at 60 km (x1.163842) and at 15 km; the 60 km and 15 km init files
+  have the SHA-256 they had.
+
+Fixed:
+- When woof's on-demand download of an engine it serves from its release bundle fails (another build served,
+  an HTTP error, a SHA-256 mismatch), the refusal now names woof's own reason, the engine and the remedy
+  (`woof fetch-bridges`, or `WOOF_BRIDGE_ASSET_URL_BASE`) on one line, instead of only "not found".
+- A global row resumed from its own checkpoint (`woof hex global ... --forecast-arg=--restart-from=CHECKPOINT`) runs:
+  the previous forecast folder is moved aside and the checkpoint is read from there. Before, the resume was refused
+  because the forecast folder already existed.
+- `init-source --lead-hours H` on an RRFS-GFS blend (a time-lagged start from an earlier cycle's forecast hour) was
+  refused by the RRFS intermediate's hours rule, after the whole GFS half had run. One start hour at a lead is now
+  admitted; a boundary series must still start at hour 0 and be contiguous.
+- **A regional storm merge on `gfs` (`woof hex regional --source gfs --storm-merge gfs-pressure ...`) runs through
+  to the forecast.** Three stops met it, each after the mesh: the donor was composed with no in-band surface
+  supplement ("missing native_surface"), the init stage read a table-road decode receipt that a start on the
+  composition road never writes, and the plan named the row's hourly table step where the composition writes a
+  boundary every 3 h. The donor now takes its source's in-band role on its own files
+  (`woof.fetch_routes.in_band_supplement_role`; a donor without one, HAFS, still names its roles with
+  `--storm-merge-supplement`, and a role the caller binds is kept), and the TC vortex merge binds it the same way; a
+  composition start builds its init on the source's own soil (`--soil-remap off`, as any start without a staged
+  cold-soil donor); and the plan states the step the road writes, refusing a different `--boundary-interval-hours`
+  by name. The merge program `rw_storm_merge` is in no wheel: the plan now stages it from the installed woof
+  release's bridge bundle, or refuses before the mesh naming `woof fetch-bridges --partial --artifact
+  rw_storm_merge` and `GPUWM_STORM_MERGE_BIN`; it had stopped after the mesh asking for a source build. The init and
+  step changes hold for `--source-parameters`, which takes the same road. Plans and runs that take no composition do
+  not change.
+- **A region's lateral boundaries carry the driving model's water vapour on every boundary road.** A global row with
+  a mapped composition (`gfs`) reaches a region through its table leads (its Vtable's RH, `use_spechumd: no`) unless
+  composition is asked for, and through the composition (SPECHUMD) with that road's own first guess otherwise; the
+  plan applied this to the start row only. The boundary row kept the composition road with the table road's switch,
+  so on `woof hex regional --source rrfs` (its default GFS boundaries) and on any `--boundary-source gfs` split
+  from the start (another start row, or another `--boundary-cycle`), every boundary file's `lbc_qv` was 0 and the
+  boundary zone dried out. This was so in every release from 0.4.12, the first with the `rrfs` row, through 0.6.1;
+  0.6.2 stopped these runs earlier, at the intermediate stage, until the 0.7.0 line reopened the road: `regional
+  --point 46.25,-93.65 --source rrfs --cycle 2026-11-25T18 --hours 6` (the default 937.5 m point row, 57,810 cells)
+  wrote three boundary files, every `lbc_qv` 0 at all 2,738 boundary cells, and the Minneapolis cell's 2 m dewpoint
+  fell from 17 F to -94 F in 3 h. That road also wrote a boundary every 3 h where the plan asked for one every hour.
+  Both series now go through one rule; a split boundary series takes no cold land donor. The same command writes
+  seven hourly boundary files whose column water vapour at the 2,738 boundary cells is a median 1.000 of the GFS's
+  own (its specific humidity integrated over pressure; 5th to 95th percentile within 0.93 and 1.07 at 18Z, 21Z and
+  00Z), and the Minneapolis cell, which lies in the boundary zone, holds a 2 m dewpoint of 3 to 4 F from the first
+  hour on, where the GFS boundary carries 1.09 to 1.13 g/kg at the lowest level. `lbc`, `lbc --stream`, a producer
+  suite's boundaries and `init` refuse by name a first guess read with `use_spechumd no` that carries SPECHUMD and
+  no RH, and the boundary door refuses, and sets aside, a boundary file whose `lbc_qv` is 0 at every cell and level.
+  Plain `--source gfs` and the country door do not move: from an install with this change, a 6 h run of each
+  (`regional --point 46.25,-93.65 --source gfs`, 57,810 cells; `country --point 46.25,-93.65 --radius-km 300
+  --fine-dx-m 3000`, 41,071 cells; a 24 GB card) wrote every history and diagnostic variable identical to the run
+  before it (1,778 and 1,757 variables; only each file's own id differs).
+- The one-card door prices a `tempo_edmf` (WOOF-route) run from its measured runs at every mesh size and level
+  count, drag off and on, and the same-host gate prices several rank processes of one such member on a card the same
+  way. With one mesh size a level count, the door had scaled the 60 km runs through zero columns, so 120 km at 127
+  levels (`l127-v2` and `l127-v3`) was priced 14,044 MiB required against card peaks of 19,428 to 19,560 MiB, and
+  21,040 MiB with `--ngw` against 26,614: a card with room between the price and the peak admitted a run that then
+  ran out of memory. The price is now the larger of each level count's runs and a line through the completed runs
+  (9,152 MiB plus 2,098 bytes a column a level), plus the one 10 % margin: 120 km at 127 levels needs 21,516 MiB
+  free (29,275 with `--ngw`), 120 km at 55 levels 15,025 (17,288 with `--ngw`; that run held 14,370), 60 km at 55
+  levels 29,899 (its largest run held 27,181), 60 km at 127 levels 55,861 (the line: a 3 h run measured 45,256 MiB
+  on a 96 GB card, 53,140 with `--ngw`). Two rank processes on one card are never priced under the member alone at their columns
+  plus what a second process was measured to add (two 120 km 55-level ranks held 18,338 MiB, 23,251 with `--ngw`).
+  A refusal names the runs and the ways on: more cards, a larger card, or a smaller `--memory-margin`.
+- `mesh-plan --global-mesh` prices a run with `--fullstep-local-timestep` (the shadow, its default mode) from that
+  mode's own measured runs: one card, 55 levels, both physics routes, graded globes of 14,090 to 227,074 cells on
+  32 GB cards and of 14,090 and 56,610 cells on 16 GB cards (1 h from GFS 25 Nov 2026 12Z). It had priced the
+  shadow as the fixed step, whose curve for the GFS cold-start recipe (`convection_permitting` with
+  `hrrr-like-aerosol`) carries one 96 GB run's ratio to the plain suite down to every smaller size, so a 32 GB card
+  was asked 23,720 MiB for the 240 -> 60 km globe (14,090 cells) whose forecast held at most 4,266 MiB, a smaller
+  card refused or queued it, and one card refused the two 60 -> 15 km globes outright (asked 52,251 and 65,113
+  MiB; their runs held 20,434 and 23,992 MiB at 180,994 and 227,074 cells). The price is now straight between
+  the shadow's measured sizes, from the runs measured with the card memory nearest the card's from above, plus the
+  one 10 % margin; never under device admission, what the forecast door asks at its start or the fixed step's own
+  runs (the next entry), and, more than 1 % past the largest run, never under the fixed step's price. On a 32 GB
+  card the 14,090-cell globe asks 7,919 MiB (the door's own ask at its start), 120 -> 30 km (56,610 cells) 11,335
+  (the door's ask there, which prices the shadow with the card's legacy row), and the two 60 -> 15 km globes 22,477
+  and 26,393; on a 16 GB card 7,919 and 11,335. On the WOOF-ArWen route (`arwen_mpas_column`) the shadow held more than
+  its fixed-step price at the smaller globes and is now priced over what it held: 11,722 MiB at 14,090 cells on a
+  32 GB card (held 10,656; the fixed-step price was 8,353) and 5,933 on a 16 GB card (held 4,424, and 5,394 at the
+  fixed step; 2,380), and 24,326 and 28,111 MiB at the two 60 -> 15 km globes on a 32 GB card, over the fixed step's
+  runs there. `--fullstep-lts-mode active`, cards over 32 GB, other level counts and strict numerics keep the price
+  they had.
+- On one card, the fixed step on a graded globe is priced from its own measured runs, by `mesh-plan --global-mesh`
+  and, on the WOOF-ArWen route, by the forecast door's ask at its start: 1 h from GFS 25 Nov 2026 12Z, 55 levels,
+  `arwen_mpas_column` and the GFS cold-start recipe (`convection_permitting` with `hrrr-like-aerosol`), the
+  14,090- to 227,074-cell globes on 32 GB cards and the 14,090- and 56,610-cell globes on 16 GB cards. On the WOOF-ArWen
+  route the door had asked a 32 GB card for 5,183, 8,418, 14,875 and 17,224 MiB at 14,090, 56,610, 180,994 and
+  227,074 cells, where the fixed step's runs held 10,656, 12,364, 22,116 and 25,554 MiB, and a 16 GB card for 2,380
+  MiB at 14,090 cells, where the run held 5,394: a card with room between the ask and the peak was admitted for a
+  run that could run out of card memory, and the plan was under the runs as well (8,353 MiB at 14,090 cells and
+  21,884 at 180,994 on a 32 GB card). The door now asks a 32 GB card for 11,722, 13,600, 24,328 and 28,109 MiB at
+  those sizes and a 16 GB card for 5,933 and 7,940 at 14,090 and 56,610 cells, and the plan the same within 2 MiB
+  at its predicted cell counts; with
+  `--fullstep-local-timestep` (the shadow) the door asks no less than the shadow's runs and the fixed step's. For
+  the GFS recipe on 32 GB cards the plan had carried one 96 GB run's ratio to the plain suite down to every smaller
+  size: it asked 23,720, 29,350, 52,251 and 65,113 MiB at those four sizes (one card refused at the two largest),
+  where the runs held 4,266, 9,856, 20,408 and 23,966. It now asks 7,919, 11,335, 22,448 and 26,364 MiB, and a 16 GB
+  card 7,919 and 11,335 at 14,090 and 56,610 cells (it had asked 7,198 and 13,154; the runs held 3,254 and 6,894).
+  The rule is the shadow's, from runs measured with the card memory nearest the card's from above (a card's own runs
+  first where they reach the size): straight between measured sizes plus the one 10 % margin, never under a measured
+  run, device admission or the door's own ask at its start (read as the door reads it: with the card's legacy row
+  for an experiment profile or the shadow; the plan had read a compact row there, 10,162 MiB at 56,610 cells on a
+  32 GB card against the door's 11,335, and asked the shadow 10,831), and more than 1 % past the largest run never
+  under the price before.
+  Cards over 32 GB, other suites and level counts, strict numerics, `--fullstep-lts-mode active` and several cards
+  keep the price they had. Pricing only: a 14,090-cell WOOF-ArWen leg from an install with this change wrote both frames
+  byte-identical to the leg before it (16 GB card).
+- A broken install, whose `woof/hex/cuda_driver.py` is not the source the full-step LTS shadow was audited against,
+  is refused before anything is prepared when the shadow will run: by `mesh-plan --global-mesh` (before the price,
+  the mesh, the static and the initial conditions) and by `forecast` on both physics routes (before the device
+  admission and the step binding), naming the file and both digests. It had passed the plan and built the mesh,
+  static and initial conditions, and refused only when the forecast built its driver on a card. The check when
+  the forecast starts stays.
+- **Under `--geometry 2` the mesh generator's build receipt reports each region's spacing as built.** Its
+  `region_attainment` row was read on geometry 1's spacing blend, not on the ramp the mesh is built under: the
+  Mesh Studio multi-hazard design (2.25 / 3 / 3 km asked) was reported at 3.071 / 3.894 / 3.966 km, unmet, while
+  the built grid's median cells inside the three regions are 2.246 / 3.006 / 2.986 km. The row now reads
+  2.250 / 3.000 / 3.000 km, within 0.5 % of those medians, and `rw_mpas_mesh --dry-run` prints it under geometry 2
+  as well. The grid is unchanged, and geometry 1 writes the same bytes. The bundled `rw_mpas_mesh` is rebuilt
+  (release `engine-bridges-v0.7.0`).
+- **Soundings, the CIN maps and the composites take CAPE, CIN, LFC and EL from the parcel's dominant buoyant layer,
+  and CIN is the negative area from the parcel's start up to that layer's LFC.** A parcel with no LFC has no CIN:
+  "--" on the sounding, blank on the sbcin, mlcin and mucin maps; the composites read it as 0. Before, the sounding
+  printed SHARPpy's sum of every negative layer below 500 hPa, the stable air above a shallow cloud's top included,
+  and the maps summed every negative layer up to the topmost buoyant layer. Every sounding carries the legend line
+  "CIN: below LFC of main buoyant layer" (renderer patch 0018).
+- **The EL maps and planes are the same dominant layer's top, missing without an LFC.** They gave the top of the
+  highest buoyant layer, often a thin one aloft. A CIN, LFC or EL map with nothing to draw says "No parcel reaches
+  its LFC" ("No equilibrium level reaches 4 km" for the EL), no longer "No values to plot" (renderer patch 0019).
+- **A parcel that starts saturated has its LCL and LFC heights, and a buoyant layer whose EL is not above its LFC,
+  or that holds no positive area, is no longer the parcel's layer** (renderer patch 0020).
+- **The skew-T shades CIN only from the parcel's start to its LFC and CAPE only from the LFC to the EL; a parcel
+  with no LFC is not shaded.** Before, every stable layer of the trace up to 100 hPa was shaded as CIN, also under
+  a table reading "--" (renderer patch 0021).
+- **A sounding taken against the Bunkers left mover (`sm=blm`) keeps the true right mover in its Bunkers Right
+  row**, on the drawn board and in the tables JSON, and the left row reads "Bunkers Left (SM)". Before, the chosen
+  motion was written over the right row, so the left mover was printed in both, and the JSON gave the right mover's
+  value under the label "Bunkers Left" (renderer patch 0022).
+- **The mixed-layer parcel is the pressure-weighted mean of its lowest 100 hPa**: its potential temperature and mixing
+  ratio, each hPa of air weighing the same, on the soundings (renderer patch 0023), the maps and point meteograms
+  (renderer patch 0024) and the globe store's mixed-layer rows. Before, SHARPpy's "exact" mean averaged the level
+  values, so where a column has many thin levels near the ground that air counted several times over. On the 60 km
+  globe (x1.163842, 55 levels, GFS 2026-11-26 18Z, +0 to +6 h) the store's ML CAPE moved to a median 0.90 to 0.95 of
+  its old value where it was over 100 J/kg; on the soundings at 202 points ML CAPE moved by a median of +4 to +5 %
+  (they now average the mixing ratio itself, no longer the dewpoint), and every profile, surface-based and
+  most-unstable parcel stayed the same. Of the 99 maps the front door draws for that run at +6 h, 97 are
+  byte-identical, every surface-based and most-unstable map among them; the ML CAPE and CIN maps move, the point
+  meteograms' ML CAPE to a median 0.85 of its old value at 52 points over 100 J/kg. Since renderer patch 0025 (next
+  entry) a point reads one ML CAPE on its map, its meteogram and its sounding.
+- **One parcel for every map, point sounding, meteogram and click sounding** (renderer patch 0025). The CAPE, CIN,
+  LCL, LFC and EL maps and the composites built on them, the point soundings and meteograms and the click soundings
+  all lift the click soundings' parcel, SHARPpy's parcel trace as sharprs `parcelx` lifts it, on the column's own
+  levels, and a run's one column is no longer put on 25 hPa levels before its click sounding lifts it. Before, one
+  column was lifted three ways: the maps in 10 hPa pressure steps, the point soundings and meteograms along a MetPy
+  moist adiabat, the click soundings by SHARPpy's trace on 25 hPa levels. On the 60 km globe at +6 h, with the same
+  native column at 202 points through the point soundings and the click soundings, the mixed-layer CAPE was a median
+  84 J/kg apart at the 56 points over 100 J/kg; now the surface-based and mixed-layer CAPE and CIN are identical at
+  all 202 points (within 0.05 J/kg), and the most-unstable CAPE at 181; at the other 21 the point keeps its floor of
+  the surface-based or mixed-layer CAPE, which the most unstable parcel's is under (by up to 52 J/kg). With patch
+  0025, 91 of the 99 maps the front door draws for that run at +6 h are byte-identical; the surface-based,
+  mixed-layer and most-unstable CAPE and CIN maps, the 0-1 km EHI and the fixed-layer STP move.
+- **The globe store's sea-level pressure is reduced from the model's own ground at every height** (the vertical
+  grid's lowest interface), no longer from the static file's terrain, and no cell over ground above 1,500 m is left
+  empty. On the 60 km globe the 7,330 high-ground cells (Greenland, Tibet, the Andes, the Rockies, East Africa,
+  Antarctica) now hold 975 to 1,053 hPa, and every other cell is unchanged within one coding step (0.01 hPa).
+- **The globe store leaves the surface heat fluxes out of +0 h**, as it does radiation: at lead 0 they are the land
+  model's first call on the initial state, not a forecast flux. They are written from +1 h.
+- **`rw_mpas_store check` (`globe-store --check`) accepts exactly the rows the writer leaves out of an hour by
+  design**, by asking the writer's own rule. Before, it exited 1 at every +0 h with 0 misses, and the door let
+  that set through by hand; the door now reads check's exit code as it is. On the 60 km globe every hour 0 to 6
+  checks with rc 0 and 0 misses.
+- **A TEMPO run whose frames have no radar field gets its radar in the globe store**: for a frame with TEMPO's
+  hydrometeors and no `refl10cm` (an `hrrrv5` run without `--history-field refl10cm`), the writer computes the 10 cm
+  reflectivity on every level, composite reflectivity, echo top and the column maximum with TEMPO v3.2.5's own
+  diagnostic and the run's hail setting, and each row's source says it is computed. Before, such a store had no
+  radar. On the 20 km TEMPO globe (1,472,532 cells, 127 levels, +12 h), whose frames do hold the model's field, the
+  computed composite against the model's own reads correlation 0.99997 and RMSE 0.056 dBZ. A frame of another
+  microphysics gets none: on the 60 km globe with Thompson (the default suite) the computed composite against the
+  model's own column maximum read RMSE 4.6 to 5.2 dBZ and fewer than half its cells over 30 dBZ, so the default run's
+  store is unchanged in its radar rows.
+- WOOF-route runs with a surface service (a surface series beside the run, or `--ocean-mode prognostic` or `pwp`)
+  no longer stop at their first Noah-MP call. The sea-ice hook took the step's Noah-MP census from the engine's host
+  layout cache, which the engine's device-resident layout never builds, so the call ended in an AttributeError.
+  The census is now the surface service's own classification, which every water or ice conversion refreshes; it
+  is still checked against the census the engine publishes.
+  On the column-suite rows (`--physics-suite`, e.g. `tempo_edmf`) the history frame now carries that service
+  too: once ice formed or melted, the next frame was checked against the starting classification and the run
+  stopped ("metadata surface classification changed"; on the 60 km mesh the sea-ice count rose by 113 columns in the first hour),
+  and the frames lacked the SST, skin SST, deep-soil and ocean fields the frozen WOOF-ArWen rows write.
+- `--columns` (on `levels` and `globe --levels`) works on a history of the MPAS-physics route. Its level planes take the cell-centre winds from MPAS-A's `uReconstructZonal` and `uReconstructMeridional` where the history has no `u_zonal`/`v_meridional` (`engine-patches/rw-mpas-levels-mpas-winds.patch`, built into `rw_mpas_levels`; the hour's marker names the carrier), so u, v, wind speed and the wind barbs are written for that route as well; its columns are written without reflectivity, which that route's history does not hold, and the summary line names it. Before, the columns refused "the level planes offer no u". A failed `style` or `index` step of the columns is named as that step, no longer listed as hours -1 and -2. `levels` and `--levels` take the vertical grid from the init the run's forecast receipt names when the run folder holds no zgrid file, as the store and the products already did; on a run folder of that route `globe --levels` refused every hour "ter: variable not found". The tile folder's `manifest.json` names the levels and columns once they are written after the tiles; before, a new folder's manifest, written while tiling, named neither.
+- A 127-level globe with its lid at 45 km now damps the winds of its top levels. That grid's declaration (vertical-spec/v1)
+  carried no runtime settings, so its forecast had no Rayleigh damping of u and no top diffusion, and its w-damping
+  started at the door's 22 km instead of the declaration's 35 km. A new schema, vertical-spec/v3, carries the sponge
+  alone, without the v2 block's legacy radiation, so it runs on `tempo_edmf` (RTE+RRTMGP) as well. The packaged
+  `l127-v2` (`--vertical-spec l127-v2` on `global` and `s2s`) is the same grid with Rayleigh damping of u on the top
+  6 levels at 5 days, top diffusion 0.2 on the top 8 levels and w-damping from 35 km. On a 120 km run of that grid
+  (`tempo_edmf`, GFS 2026-11-25 12Z, against the GFS 0.25-degree analyses) the global-mean wind speed at 1.5 hPa runs
+  +1.14 m/s fast at +6 h and +1.71 at +12 h, against +1.94 and +2.61 without the sponge; the temperature error from
+  1.5 to 10 hPa is the same to within 0.01 K or smaller. The remaining excess is the top levels' polar-night jet speeding up faster
+  than the analysis: `tempo_edmf` has no non-orographic gravity-wave drag. A v1 declaration keeps its digest and runs
+  as before; the global door says in one line when a lid at 40 km or higher has no sponge. The regional door refuses
+  a declaration with forecast controls, which it never ran.
+- The 127-level globe has a grid whose lid does not run its top winds fast: `--vertical-spec l127-v3` (`global`
+  and `s2s`). On `l127-v2` the rigid lid sits at 45 km, inside the stratopause, and reflects the waves that reach it
+  (zonal wavenumber 1 first: the diurnal tide in sunlit latitudes, the planetary wave of the polar night), so the
+  top ~2 km carry them about twice as strong as the analysis while the zonal-mean flow is right. `l127-v3` keeps
+  `l127-v2`'s levels up to 26.3 km and spreads the other 31 to a lid at 66.3 km (1.4 km layers at 45 km), with
+  the same sponge on its own top levels. On a 120 km `tempo_edmf` run (GFS 2026-11-25 12Z, against the GFS
+  0.25-degree analyses) the global-mean wind speed at 1.5 hPa runs +0.49 m/s fast at +12 h (RMSE 2.68) against
+  +1.71 (5.83) on `l127-v2`; the temperature RMSE from 1.5 to 10 hPa is lower at +6 and +12 h (1.5 hPa 1.65 K
+  against 4.32), and the temperature bias at 3-10 hPa is 0.05-0.4 K warmer. Measured on one 120 km case over
+  12 h; not yet run at 60 km. `l127-v3` is the 127-level grid the door's help and notes name; `l127-v2` keeps
+  its digest, stays selectable by name and runs as before; the global door says in one line when a sponged lid lies at 40-50
+  km. No damping at a 45 km lid removed the excess without slowing the winds at 3-5 hPa.
+- An init for a grid whose lid is above 50 km keeps the analysis above 1 hPa. The GRIB decoder kept isobaric levels
+  only down to 100 Pa (WPS's default PMIN), so GFS's levels from 0.7 to 0.01 hPa were dropped and the init
+  extrapolated above 1 hPa: on the 66.3 km grid its top level started 36.6 K too warm against the analysis (global
+  mean), 1.3 K with every level kept. Every grid with its lid at or below 50 km decodes as before; a source decoded
+  without the isobaric writer is refused for such a grid.
+- Experimental, off by default: the eddy sponge, `--dynamics config_rayleigh_damp_eddy_levels=N` with
+  `config_rayleigh_damp_eddy_timescale_days` on the WOOF-ArWen route (`--physics-suite`, e.g. `tempo_edmf`; the MPAS
+  suite route refuses it by name): Rayleigh damping of the top
+  N levels' departure from the zonal mean (2-degree latitude bands, exact integer band sums), leaving the zonal-mean
+  flow alone; same-host ranks add their band sums before damping (checked with two rank threads on the CPU, not run
+  on cards). On `l127-v2` (120 km) it cuts the 1.5 hPa speed excess at +12
+  h from +1.71 to +0.68 m/s with 6 levels at 1 day and to +0.06 with 12, but it also removes the analysis's own
+  waves: the 1.5 hPa speed RMSE rises (5.83 to 6.02 and 6.15), and with 12 levels or more the winds at 3-5 hPa slow
+  (3 hPa speed bias -0.87 against -0.18 at +12 h). Refused on a limited-area mesh.
+- Same-host ranks cache the engine's device-keyed factories again. The rank scope re-cached only functools caches, so every rank copy of a `woof` `cuda_cache` factory ran uncached: RRTMGP's McICA jump tables were rebuilt for every radiation chunk (a warm radiation call 175-272 ms becomes 70-72 ms at 120 km on two ranks), and the reflectivity and MYJ surface tables were uploaded on every call. Needs gpuwm 3.0.8's `cuda_cache_parameters`; 0 bytes changed.
+- Same-host ranks (`--samehost-devices`) start again: every such run stopped before its first step with "installed() got an unexpected keyword argument 'tables'" after the halo tables were handed on to save a second build.
+- A 15 km 127-level history frame no longer takes about five minutes to write: the parallel deflate store no longer
+  fills with chunks no one claims (on the 26 Nov 15 km frame, 450 to 527 of 707 chunks fell back to one thread);
+  now every chunk is compressed ahead, with no misses and no orphans.
+- **On several cards the monotonic limiter's species a pass now follows the cards, chosen before the run.** It was a
+  fixed 7, so `tempo_edmf` at 15 km and 127 levels on eight 96 GB cards ran out of memory at step 2. The door now
+  takes, once for every rank, the widest width up to today's 7 at which every card's price fits its free memory (the
+  one-card law: whole species' transport workspaces in what the largest rank leaves free) and prices each card at
+  it; where no width fits it refuses in seconds. 55-level runs keep 7 and today's schedule; the receipt names the
+  width and why. On the MPAS route the ledger rows price one width, so the width stays 7 there.
+  `WOOF_HEX_LIMITER_BATCH` and `WOOF_HEX_LIMITER_SPECIES_PER_PASS` still decide when set.
+- **`woof hex render` on a plain pip install ends with its soundings and exit status 0.** No wheel carried
+  `rw_soundings`, so a render made every map and exited 1 with "DOOR soundings missing for N hour(s): ...
+  RendererUnavailable: the sounding renderer (rw_soundings) is not built or not found" (0.6.2 too). The wheel
+  now bundles it beside the renderer (built with it from the same patched source, release
+  `engine-bridges-v0.7.0`), and the column store the render, products and export doors write points woof at
+  it (`$WOOF_SOUNDINGS` and `$WOOF_HEX_RW_SOUNDINGS` still win). `woof hex doctor` names it.
+- **A run on several cards no longer stops rank 1 when its physics names an engine cumulus.** With
+  `config_convection_scheme=cu_kain_fritsch` or `cu_tiedtke` on any suite, or with the `tempo_edmf` suite, the rank
+  processes (the Linux default) started without what the forecast process registered when it resolved the physics,
+  and rank 1 stopped with "convection request ... is not one of ...". Each rank process now registers it before its
+  mesh bind. `tempo_edmf` at 60 km on 2 and 4 cards writes the same history, value for value, as on one card.
+- **TEMPO in correct mode, the default, no longer makes water where its depletion limiters act** (correction TP7,
+  v3.0.3 and v3.2.5): a limiter that scaled one part of the rain-snow or rain-ice collection left the other parts
+  whole, so the column gained water. The whole collection is now scaled by the one ratio. Exact mode keeps the
+  upstream text byte for byte; `config_physics_correct_skip='TP7'` runs the upstream limiter in correct mode.
+- The 120 km adjoint row (`hrrrv5-x1.40962`) asks the host memory its own check holds, 110,592 MiB. It asked
+  81,920 MiB, so a host with 82 to 100 GB free was admitted and could run out of memory.
+- Every door that counts cards (the forecast door's rank admission on both routes, the plan, `mesh-plan`, the
+  ensemble door's `--cards-per-member auto`) keeps 10 % over a rank's price, as the one-card door does over a run's
+  peak: on empty 96 GB cards 24 km needs 2, 15 km 4, 13 km 5 and 10 km 8. A split that would fill its cards runs
+  only with the explicit `--memory-margin`, which the refusal names (15 km on 3 cards, tempo_edmf at 15 km and 127
+  levels on 8); WOOF-route ranks are priced at the init's level count.
+- A history frame of an WOOF-route suite (`tempo_edmf`) labels every species of the run's own row with its units
+  and long name, and its `refl10cm_provenance` names the run's microphysics; frames had labelled only the six WSM6
+  species and named WSM6.
+- `woof hex global --devices 0` (one named card) runs the forecast alone on that card. It stopped on the same-host
+  path, which needs two rank devices.
+- Every door that counts cards for an MPAS-route globe (the plan door, `mesh-plan`, the lease helper and the ensemble
+  door's `--cards-per-member auto`) reads the rank ledger: on empty 96 GB cards the 24, 15 and 13 km globes need 2, 4 and 5 cards. The plan
+  door said 3, 6 and 7.
+- A rank process lets go of each halo round's fields once the round's fence is queued, as rank threads do. It kept
+  them until the next step: at 60 km two ranks sharing a card held 14,516 and 14,452 MiB, now 12,040 and 12,138 MiB,
+  and the forecast is the same. `WOOF_HEX_HALO_FIELD_RELEASE=completion` keeps the old behaviour.
+- `tempo_edmf` (and any TEMPO selection on the WOOF-ArWen route) on several cards with rank threads
+  (`--samehost-ranks threads`) stopped at step 2 with an illegal address: the engine keeps one TEMPO runtime per
+  process (its device tables, compiled module and column work area), so the second card's rank used the first
+  card's. Each rank now holds its own, as it already did for the other engine caches that omit a card; rank
+  processes, the default, and one-card runs are unchanged.
+- A generic-seam selection whose engine plan transports a scalar the microphysics selector's declared row does not
+  (SA-TKE-EDMF's `tke_edmf`) sizes the scalar block from the plan's row and starts that scalar where the engine does
+  (0.2 m2 s-2). It stopped at its first step ("the selection's species row ... not the scalar block ..."). Every
+  other selection's block is unchanged.
+- The 120 km full-physics adjoint row (`--row hrrrv5-full-x1.40962`, and rows made with `--suite hrrrv5-full` on a
+  global mesh) runs the cloud scheme's tangent in double precision (`ti2.tlf.cubin`), as the default 120 km row
+  does. It ran the float32 dual-number tangent against the block reverse, whose partial derivatives are double, so
+  the two sides differed by a fixed rounding of each coefficient that does not change sign with the test direction:
+  `adjoint-test --row hrrrv5-full-x1.40962 --steps 1 --dot-directions 8` read 6 of 8 directions positive, mean
+  +0.04 roundings at standard error 0.01, and failed the drift bar (0.6.2 printed the same numbers). The limited-area
+  rows keep the float32 tangent. Measured on a 96 GB card with a 0.7.0 development wheel of 30 Nov 2026 (an earlier engine revision than the
+  release), the changed row passed: 4 of 8
+  directions positive, mean -0.00 roundings at standard error 0.01 (864 s, card peak 76,116 MiB, host peak
+  102,024 MiB), while the float32 tangent on the same card still read 6 of 8 positive, mean +0.04, and failed the
+  drift bar. The full-physics rows are offered.
+- `--cumulus cu_grell_freitas` on the adjoint doors is refused by name before any card is taken. It ran a recording
+  of about 12 minutes on a whole card and then stopped at sealing with a message that did not name the scheme: this
+  release builds no Grell-Freitas derivative into any image (3 km hrrrv5 storm box).
+- A physics selection the engine refuses at every positive boundary-layer cadence is refused when it resolves, in the
+  engine's words, instead of passing `physics resolve` and stopping the forecast door a few seconds later at host
+  preparation (exit 2, one line naming the error, the traceback written to a file). The column seam always runs a positive cadence, and gpuwm 3.0.6 refuses one
+  for the scale-aware TKE moist EDMF boundary layer (`config_pbl_scheme=ccpp-tke-edmf`) and for the UW boundary layer
+  with aerosol-aware Thompson. Selections the engine runs at the seam's cadence resolve as before.
+- `woof.hex.initialization.assemble_prognostic_state` is vectorised: the hydrostatic iteration and the initial vertical momentum ran Python loops over every cell, level and edge slot. At 55 levels, 40,962 cells take 1.3 s, not 31 s, and 163,842 cells 7.4 s, not 127 s (one CPU host); every output word, and the first failure reported, is what 0.6.2 gave. On a CPU whose NumPy sends float64 `power` to SVML (AVX-512), the power is taken one value at a time so the words still match.
+- An `hrrrv5` zoom globe started from RRFS no longer stops at the soil handover ("nonpositive soil temperature"):
+  open-water columns the export leaves unset are handed over as missing. It stopped every such globe on 0.6.2.
+- An RRFS region with GFS edges no longer stops with "a mapped regional source needs --from-plan": the mapped
+  intermediate road takes the cull grid the regional door passes.
+- A regional rerun in the folder of a killed run stops before its forecast, naming the folder, the output files it
+  holds and the two ways on (remove `forecast/`, which keeps the earlier stages, or a new `--work-dir`). Before, it
+  said only "the forecast stage exited 2", and the `FileExistsError` behind it was in a timings file.
+- gpuwm 3.0.8's radiation helpers are admitted (its HRRR-suite memory work moved `rrtmg_lw.py`, `rrtmg_sw.py` and
+  `rrtmg_mcica.py`, and later `wrf_ozone.py` for an opt-in ozone route that is off by default); on them every
+  WOOF-route forecast stopped with "unknown or mixed woof execution source set".
+- gpuwm 3.0.8's HAILCAST kernels are admitted: its stone model keeps its seven column arrays in a workspace the
+  launch passes (one more kernel argument) instead of each thread's local frame. Hex pinned only the older bytes, so
+  on that engine every forecast with cells of 4 km or finer went on without its HAILCAST hail fields. Both kernel
+  generations are checked against the same 94 Fortran storm columns.
+- The regional door passes the run's physics suite to the intermediate on every road (an `hrrrv5` region from
+  HRRR was built with four Noah soil layers on 0.6.2), and the HRRR `--grid` box counts edges as well as cells.
+- A column-store hour that fails is written again; one that fails twice fails the door, which names the hour.
+- Manual 11.10's Grell-Freitas region command carries its `--work-dir`.
+- **Several-card runs on the MPAS route are admitted from what their ranks hold.** A rank alone on its card is
+  priced by a ledger (`woof.hex.mpasphys.rank_ledger`) from the partition's real columns instead of a curve through
+  one-card runs. The 15 km globe (x1.2621442) was refused on two 96 GB cards as needing 487.5 GB on one card (the
+  whole mesh on one card was asked 265.9 GB); it is refused there as 187.7 GB a card and admitted on four, where
+  it ran. Runs of 132,000 to 590,000 columns a card were priced 4 to 14 GiB under what their cards held. The door
+  says on stderr when it admits a rank under its comfortable size.
+- With `--no-self-dot`, `tangent`, `sensitivity`, `param-grad` and `adjoint-test` still read the answer-check verdict
+  kept for the same operator: a kept failing verdict makes the receipt read `valid: false` and `passed: false` (it
+  read `passed: true` with `valid: null`). No window runs; a kept passing verdict leaves the receipt not checked.
+- A recording made as several rank threads on one card (`record --ranks N`, the doors' `--record-ranks N`) seals and
+  is cut into its rank plans. It was refused at sealing for the selected divergence damping every rank thread runs,
+  though the windows of its rank plans run that kind with the owner-reduced row the split door adds; a one-card
+  recording that runs the kind is still refused by name.
+- `--reverse compiled` refuses a limited-area mesh by name before it takes a card. It is the global dry
+  dynamical-core step, with no rule for the lateral-boundary driving, the specified and relaxation zones or the
+  regional solve, and it took a limited-area `--grid` and differentiated a model with open lateral edges. A
+  limited-area gradient runs on the default `--reverse window` with a limited-area row.
+- On the experimental compiled reverse, the taped rules of two FCT limiter kernels
+  (`fct_horizontal_low_order_scale_elem_v841`, `fct_finish_elem_v841`) take their clamp and positivity branches
+  from the forward's float output, as their tangents and gather reverses already did. They recomputed those branches
+  in double, so a Python call that runs the taped rules (`use_fast_gather=False`) gave a reverse that was not the
+  transpose of the tangent: on the launch arguments of one step from the real 120 km start, the horizontal scale's
+  taped rule differed from its gather reverse by 3.5e-02 and the finish's by 7.2e-03 (relative, in double). Both now
+  agree with their gather reverses to 3e-17 and with the transpose of the tangent to 3e-15 on those launches (a
+  32 GB card). The doors run the gather reverses, which are unchanged, and the forecast is unchanged.
+- An `hrrrv5` forecast (and every suite that starts from its own producer) refuses by name, before it takes a card or
+  fetches its physics tables, a start whose files lack the land-category dimensions the suite reads (`nlcat`,
+  `nscat`), and names `woof hex init --physics-suite <suite> --geog <dir>` as the way on. Such a start (hex's own
+  init with `--land-surface ruc`, which the four-level soil refusal used to suggest) took the card and the tables,
+  then stopped on `KeyError: 'nscat'`; the soil refusal now names the producer's init for these suites.
+- A recording on the derivative route (`record`, and the doors' recordings) runs the dynamical-core forms its
+  derivative rows are of again. The 0.7.0 speed fold made the forecast launch re-tiled and fused acoustic and
+  transport kernels by default, which have no derivative rows, so a fresh recording was refused at sealing. The
+  two re-tilings get their own switches (`WOOF_HEX_ACOUSTIC_RU_CHUNK`, `WOOF_HEX_VERTICAL_FLUX_HOIST`, on by
+  default; 0 gives the kernel each re-tiles, with the same output words), and the recording routes set these and
+  the fold's three switches to 0. A forecast's own kernels are unchanged.
+
+- **Starts no longer carry negative water vapour.** The init takes relative humidity from the source grid to the
+  mesh with the sixteen-point stencil it uses for every profile field, as MPAS's init does. That stencil is not
+  monotone: beside air whose relative humidity is 0 it returns values below zero, and the column made them negative
+  water vapour (`0.01 * rs * relhum`) and built the density and the hydrostatic column from it. A plain `gfs` start
+  on the 60 km globe (GFS 27 Nov 2026 06Z, the default suite) held 6,548 of 9,011,310 cell-levels of negative water
+  vapour, down to -0.16 g/kg, and 2,522 down to -0.18 g/kg with `--physics-suite hrrrv5`; 7,912 of its 8,772
+  negative first-guess values were at or above 100 hPa. The GFS relative humidity itself is never below zero
+  (minimum 0 on all 34 levels). Relative humidity below zero is now read as zero after the horizontal step, as
+  specific humidity and the hydrometeors already were, in the init of every suite and the RRFS suites' boundaries
+  (both from gpuwm 3.0.8), in every other suite's boundaries (the bundled `rw_mpas_lbc`, rebuilt with the same
+  change; release `engine-bridges-v0.7.0`; IN6 of the boundary door's correct mode, the default) and in the batched
+  member init (`woof.hex.init_gpu`). The same two starts now hold none; only the 8,162 of 163,842 columns whose
+  interpolated relative humidity went below zero change, with the vertical velocity of their neighbours, and a start
+  without any, such as `regional --point 34.0,-118.3 --source rrfs --cycle 2026-11-27T06`, has the same value in
+  every variable. A `gfs` region at Fairbanks (`regional --point 64.8,-147.7 --source gfs --cycle 2026-11-27T06`)
+  had 3,413, 1,511 and 278 boundary values of negative water vapour in its first three boundary hours and now has
+  none; only those three files' water vapour, density and vertical velocity change.
+- **`woof hex lbc --physics-mode exact` writes the engine's exact boundaries.** `rw_mpas_lbc` reads a missing
+  `--physics-mode` as correct, and the boundary door passed nothing in exact mode, so an exact series was written
+  in correct mode (IN4 and IN5; IN6 with the rebuilt engine) while its receipt named no correction. The door now
+  passes `--physics-mode exact` to an engine that speaks it: at Fairbanks the door's exact series is the engine's
+  exact mode word for word, its 3,413, 1,511 and 278 negative values kept. In correct mode the door's receipt lists
+  only the corrections the engine's own receipt names, so an older `rw_mpas_lbc` without IN6 shows it as a named gap.
+
+Changed (speed; the written files are the same bytes):
+- **The acoustic step and scalar transport take fewer kernel launches; every file is the same bytes, in fast and
+  strict numerics.** On one card the divergence damping of an acoustic substep runs inside the next substep's
+  momentum update; the acoustic column solve is one kernel for columns of up to 144 levels (the four kernels above
+  that); the regional scalar transport's edge values and update run 8 levels to a thread; the vertical scalar flux
+  runs one thread per interface; the global edge-value kernel no longer launches a thread per tracer per edge that
+  returns at once. On several cards the damping keeps its own kernel (a halo exchange sits between the two).
+- **History and diagnostics frames of the MPAS-physics routes are written faster; every file is the same bytes.**
+  On a 24 km globe over 8 cards (released 0.6.2, 6 h, hourly history, a 192-core host) the forecast thread spent
+  81.6 s on history beside 80.6 s of physics and dynamics: a frame took 36 to 45 s to encode, one fell due about
+  every 12 s, two were allowed in flight, and the forecast waited 63.5 s for its writer. What changed:
+  - the number of frames in flight follows the host: never fewer than two, one more per eight cores the process
+    may run on up to eight, and a frame beyond the second only while free host memory holds it three times within
+    half of what is free. The queue is still bounded, the forecast still waits when it is full, and a frame that
+    fails still fails the run. `WOOF_HEX_HISTORY_FRAMES_IN_FLIGHT=N` sets the bound outright (1: each frame is
+    finished before the next is captured);
+  - a frame's raw words are handed to `rw_mpas_stream` on up to 16 threads, not one field after another
+    (`WOOF_HEX_STREAM_HANDOFF_THREADS`, 1 for one by one), and the RRFS contract's writer now hands them over in
+    memory (`WOOF_HEX_STREAM_HANDOFF`, as the v8.4.2 contract's does) and publishes its file by rename instead of
+    writing it a second time;
+  - on several ranks, rank 0 assembles the global frame straight into the files the bridge reads, so the frame
+    is not copied again before it is encoded (`WOOF_HEX_STREAM_FRAME_MAPS=0` assembles in ordinary memory, as
+    does a handoff folder with no room for the frame twice over);
+  - a field the card does not hold (the mesh, a field with no device binding yet) is read once from the
+    framework's live storage, several at a time, into storage the writer reuses, where every frame copied it
+    twice, one field after another, on the forecast thread.
+  The run receipt gains `output_stage_seconds` (what the forecast thread waited for and what the writer did, by
+  stage) and each `output_capture` and `streams` row its own stage seconds; `publish-and-streams` rows gain
+  `synchronize_seconds` and `write_seconds`.
+- The repository's top-level `engine-patches/rw-mpas-stream-direct-compressed.patch`, which the bundled bridge
+  does not carry, makes `rw_mpas_stream` hand a compressed frame to its writer straight from the handoff, with no
+  spool file and no second copy; the same bytes. It takes effect only when the bridge is rebuilt with it and its
+  pins are moved.
+
 ## 0.6.2
 
 Requires gpuwm>=3.0.0,<3.1. The kernel packs are new (release `kernel-packs-v0.6.2`): the TEMPO fix below changes
@@ -13,7 +3479,7 @@ Changed:
   no mesh with an obtuse triangle; the same ask is more columns, and the plan counts them: a few per cent on a zoom
   globe, and on the 3 km storm box over eastern Iowa (`woof hex regional --point 40.6,-91.3 --radius-km 300
   --fine-dx-m 3000 --background-km 96`) 51,671 columns against 38,278, whose forecast took 27.5 s of step loop a
-  forecast hour against 20.8 s (2 h, one RTX PRO 6000). The 3 km CONUS zoom globe (1,959,938 cells) is one command,
+  forecast hour against 20.8 s (2 h, one 96 GB card of compute capability 12.0). The 3 km CONUS zoom globe (1,959,938 cells) is one command,
   `mesh-plan --global-mesh --point 38.5,-96.5 --fine-dx-m 3000 --radius-km 2100 --background-km 96 --card
   rtx-pro-6000 --cards 4 --generate`: grid and static in 110 s on a 24-core host, with no obtuse triangle and no cell
   of four edges.
@@ -22,15 +3488,15 @@ Changed:
 - The mesh generator runs on at most 32 threads when nothing sets `RAYON_NUM_THREADS`
   (`RW_MPAS_MESH_MAX_THREADS` changes the cap); the mesh it writes is the same on any thread count.
 - **Seven speed words for several-rank runs, each on unless set to 0; none changes a word written.**
-  `GPUWM_HEX_LIMITER_BATCH` (the multi-rank monotonic limiter carries 7 species a pass: 13 tracers take two limiter
-  halo exchanges a step, not thirteen), `GPUWM_HEX_HALO_PARALLEL_RECV` (each peer's halo receive on its own stream),
+  `WOOF_HEX_LIMITER_BATCH` (the multi-rank monotonic limiter carries 7 species a pass: 13 tracers take two limiter
+  halo exchanges a step, not thirteen), `WOOF_HEX_HALO_PARALLEL_RECV` (each peer's halo receive on its own stream),
   `WOOF_HEX_HALO_TABLE_CACHE` (halo descriptor tables kept and uploaded from pinned memory),
-  `WOOF_HEX_PUBLISH_LEAN` and `GPUWM_HEX_PUBLISH_FAST` (the host pools downloaded only when something reads them,
+  `WOOF_HEX_PUBLISH_LEAN` and `WOOF_HEX_PUBLISH_FAST` (the host pools downloaded only when something reads them,
   and transposed on the card), `GPUWM_HEX_RESTART_RELEASE` (a same-host resume lets go of the whole-globe copy once
-  every rank has its share) and `GPUWM_HEX_DIRECT_SHARD_RESTORE` (a resume from rank shards on the same ranks and
+  every rank has its share) and `WOOF_HEX_DIRECT_SHARD_RESTORE` (a resume from rank shards on the same ranks and
   partitions restores each rank from its own shard; rank 0 no longer assembles the globe). With every word set to 0
   a run is the bytes it was. They were made for many-card runs and change no speed on one card: two ranks of the
-  3 km storm box over eastern Iowa on one RTX PRO 6000 step at 37 to 39 s a forecast hour with them on or off, as
+  3 km storm box over eastern Iowa on one 96 GB card of compute capability 12.0 step at 37 to 39 s a forecast hour with them on or off, as
   0.6.1 does.
 - Updraft helicity on several same-host ranks is the same, word for word, as on one card: each rank sums a seam
   cell's vertex terms in one card's order (it differed in the last place at the seams).
@@ -96,7 +3562,7 @@ Fixed:
 
 Text corrected:
 - The 12 km `adjoint-test`'s time on the README's first screen and in the first-hour page is 5 to 13 minutes (418 to
-  708 s on builds of 0.6.1 and 769 s on 0.6.2's, on one RTX 5090); it said 5 to 11.
+  708 s on builds of 0.6.1 and 769 s on 0.6.2's, on one 32 GB card of compute capability 12.0); it said 5 to 11.
 - The guarded route's reading (0.996 to 1.000) names its step sizes and the build it was measured on, and the
   per-species check names its full setting (`AD_DOT_SELF=1 AD_DOT_PLANES=scalars`) and that it misses on rain at
   12 km.
@@ -117,12 +3583,12 @@ Added:
   `WOOF_HEX_PER_RANK_OUTPUT=1` (each rank writes its own cells),
   `WOOF_HEX_PER_RANK_START=1` and `WOOF_HEX_START_SHARDS=DIR` (no whole-globe start held in memory). Every host
   needs NCCL, which no gpu extra installs: `pip install nvidia-nccl-cu12` in the same environment. Shown with the
-  120 km globe, 6 h with a 3 h seal, one rank on an RTX 4090 host and one on an RTX 5070 Ti host on a home network:
-  in strict numerics the words of two ranks on one RTX PRO 6000 (0 of 706,509,363 history and diagnostics words
+  120 km globe, 6 h with a 3 h seal, one rank on a host with a 24 GB card of compute capability 8.9 and one on a host with a 16 GB card of compute capability 12.0 on a home network:
+  in strict numerics the words of two ranks on one 96 GB card of compute capability 12.0 (0 of 706,509,363 history and diagnostics words
   different) and, resumed from each host's own seal, of the run that never stopped (0 of 302,789,727); in fast
   numerics, the default, the door's ssh start and a launcher's start write the same words and the resume is exact,
-  but fast words depend on the card family, so they match a one-host run only on the same families. No speed is
-  claimed for several hosts.
+  but fast words depend on the card family, so they match a one-host run only on the same families. These 0.6.2
+  runs were not timed; the one multi-host speed measured since is in the 0.7.6 entry.
 - A start row `ifs-gfs-top`, selected by name only: ECMWF IFS open data at 0.25 degree with NCEP GFS above 50 hPa.
 - **Three surface and boundary-layer closures on the hrrrv5 suite, each off unless named, one at a time:** a
   surface-flux network (`--physics config_surface_flux_net=r4_a50`), a neural boundary layer
@@ -147,7 +3613,7 @@ Added:
   forecast goes on without these fields. Runs on several cards and runs resumed from a checkpoint give the same fields
   as one card and a run that never stopped. `WOOF_HEX_HAILCAST=0` turns it off, `=1` runs it in every cell,
   `WOOF_HEX_HAILCAST_VERSION=wrf_461` takes WRF 4.6.1's stones. It costs time where it runs: on the 3 km storm box
-  over eastern Iowa (38,278 cells, HRRR 2024-05-21 15Z, 2 h, one RTX PRO 6000) the step loop took 20.8 s a forecast
+  over eastern Iowa (38,278 cells, HRRR 2024-05-21 15Z, 2 h, one 96 GB card of compute capability 12.0) the step loop took 20.8 s a forecast
   hour with it and 18.2 to 18.4 s with `WOOF_HEX_HAILCAST=0`, as 0.6.1 does (18.2 to 18.7 s); with it off that
   run's words are 0.6.1's. `woof hex render --products hail_max_hailcast,hail_max_surface,hail_max_column` draws
   them (they are not in the default map set): the converter the wheel bundles, which the door runs before any woof
@@ -278,7 +3744,7 @@ Added as an option, not a default:
   temperature measure placed on the storm cell reads 0.996 to 1.000 of the gradient's prediction (centred, at steps
   0.1 to 0.01, measured on a 0.6.0 build with this row added), where the default
   route is 2.2 per cent short. It is not the default: the README's 12 km command ends NOT PASSED (UNRESOLVED) on it
-  (466 s, card peak 23,610 MiB, on one RTX 5090, on a pre-release build of 0.6.1). `docs/differentiable/LIMITS.md` has both readings.
+  (466 s, card peak 23,610 MiB, on one 32 GB card of compute capability 12.0, on a pre-release build of 0.6.1). `docs/differentiable/LIMITS.md` has both readings.
 
 Text corrected:
 - **The README's first install command stopped on a system Python** (`error: externally-managed-environment`, Ubuntu
@@ -317,16 +3783,16 @@ Text corrected:
 Requires gpuwm>=3.0.0,<3.1.
 
 Headline, each with its scope:
-- **NOAA's hrrrv5 configuration, bit for bit.** A plain `woof hex forecast --physics-suite hrrrv5` runs NOAA's hrrrv5 deck, the configuration of RRFS v2. With `--physics-mode exact --numerics strict` its one-hour forecast on a limited-area mesh matches the patched native RRFS-MPAS 44c0849 reference in every stored word: on a 12 km cut of 2,890 cells through the plain door, with NOAA's 12 km cumulus on as the deck runs it, 0 of 86,751,014 words differ in 27 of 27 history, diagnostics and restart files; on a 3 km storm box of 38,278 cells through the plain door, 0 of 624,931,668 words differ in 11 of 11 files. Each hour starts from the HRRR 2024-05-21 15Z start and ran once, one process on one RTX 5090. The reference is 44c0849 built with a strict GNU recipe plus four labelled lines where native reads a value it never set (`docs/differentiable/GUIDE.md`, section 7). The default forecast (correct mode, fast numerics) is not bit for bit, by design, and other meshes, dates and lengths are not claimed by this line.
-- **The tangent-linear and adjoint of NOAA's exact configuration.** `woof hex tangent`, `adjoint-test`, `sensitivity` and `param-grad` differentiate the exact-mode hrrrv5 forecast (`--physics-mode exact`, dynamics and physics), not the correct-mode forecast `woof hex forecast` runs by default. A gradient of correct mode is refused in one sentence, because this release has no derivative of the corrected arithmetic. The derivative commands run on NVIDIA cards of compute capability 12.0 only (GeForce RTX 50 series, RTX PRO Blackwell): the 12 km example on a 32 GB card, the 3 km and 120 km examples on a 96 GB card. The forecast also runs on older families: on one RTX 4090 the 12 km hour above matches the same reference in every word of the same 27 files (0 of 86,751,014 different).
-- **How the derivative is checked, in plain words.** Two separate checks. The window check asks whether the adjoint is the transpose of the tangent-linear model: the two sides of its dot cannot agree to better than about one single-precision rounding, so a direction is inside when they agree within 4 roundings, and 8 or more directions must also not lean one way. On the 12 km example the README's direction reads +0.63 roundings, and seeds 1 to 8 read within 4 roundings with no one-signed drift (worst +2.26, mean +0.35, standard error 0.34; `adjoint-test --dot-directions 8`), through the command on one RTX 5090 with exit status 0; twelve seeded directions of the same window with the transport limiter's derivative live (the row holds it by default) read within 4 roundings, worst 3.38, mean -0.15, standard error 0.38. The gradient test asks whether the gradient predicts the forecast: the forecast is run again from the perturbed start at several step sizes, and a direction is inside when the real change is within 1 per cent of the change the gradient predicts. On the 12 km example the temperature bump and the steepest descent are inside and near-ground moisture is about 2 to 4 per cent short (named by the command); on the 3 km example the default route ends PASS at the row's own step sizes (0.3 to 0.03): the bump is inside (3.7e-04 from 1) and the steepest descent inside (1.9e-03 from 1), and the exact route ends FAIL; on the 120 km examples, over a 1-step window, the plain row ends PASS on the bump and near-ground moisture and the full-physics row ends PASS on three directions.
+- **NOAA's hrrrv5 configuration, bit for bit.** A plain `woof hex forecast --physics-suite hrrrv5` runs NOAA's hrrrv5 deck, the configuration of RRFS v2. With `--physics-mode exact --numerics strict` its one-hour forecast on a limited-area mesh matches the patched native RRFS-MPAS 44c0849 reference in every stored word: on a 12 km cut of 2,890 cells through the plain door, with NOAA's 12 km cumulus on as the deck runs it, 0 of 86,751,014 words differ in 27 of 27 history, diagnostics and restart files; on a 3 km storm box of 38,278 cells through the plain door, 0 of 624,931,668 words differ in 11 of 11 files. Each hour starts from the HRRR 2024-05-21 15Z start and ran once, one process on one 32 GB card of compute capability 12.0. The reference is 44c0849 built with a strict GNU recipe plus four labelled lines where native reads a value it never set (`docs/differentiable/GUIDE.md`, section 7). The default forecast (correct mode, fast numerics) is not bit for bit, by design, and other meshes, dates and lengths are not claimed by this line.
+- **The tangent-linear and adjoint of NOAA's exact configuration.** `woof hex tangent`, `adjoint-test`, `sensitivity` and `param-grad` differentiate the exact-mode hrrrv5 forecast (`--physics-mode exact`, dynamics and physics), not the correct-mode forecast `woof hex forecast` runs by default. A gradient of correct mode is refused in one sentence, because this release has no derivative of the corrected arithmetic. The derivative commands run on NVIDIA cards of compute capability 12.0 only: the 12 km example on a 32 GB card, the 3 km and 120 km examples on a 96 GB card. The forecast also runs on older families: on one 24 GB card of compute capability 8.9 the 12 km hour above matches the same reference in every word of the same 27 files (0 of 86,751,014 different).
+- **How the derivative is checked, in plain words.** Two separate checks. The window check asks whether the adjoint is the transpose of the tangent-linear model: the two sides of its dot cannot agree to better than about one single-precision rounding, so a direction is inside when they agree within 4 roundings, and 8 or more directions must also not lean one way. On the 12 km example the README's direction reads +0.63 roundings, and seeds 1 to 8 read within 4 roundings with no one-signed drift (worst +2.26, mean +0.35, standard error 0.34; `adjoint-test --dot-directions 8`), through the command on one 32 GB card of compute capability 12.0 with exit status 0; twelve seeded directions of the same window with the transport limiter's derivative live (the row holds it by default) read within 4 roundings, worst 3.38, mean -0.15, standard error 0.38. The gradient test asks whether the gradient predicts the forecast: the forecast is run again from the perturbed start at several step sizes, and a direction is inside when the real change is within 1 per cent of the change the gradient predicts. On the 12 km example the temperature bump and the steepest descent are inside and near-ground moisture is about 2 to 4 per cent short (named by the command); on the 3 km example the default route ends PASS at the row's own step sizes (0.3 to 0.03): the bump is inside (3.7e-04 from 1) and the steepest descent inside (1.9e-03 from 1), and the exact route ends FAIL; on the 120 km examples, over a 1-step window, the plain row ends PASS on the bump and near-ground moisture and the full-physics row ends PASS on three directions.
 - **What the derivative holds, by name.** On the 12 km row the boundary layer's seven species outputs (the tendencies of cloud water, cloud ice and snow, and of cloud-droplet, ice and the two aerosol numbers) are held in both sweeps, the fix for single-precision scatter in the window check, and the cumulus scheme (New Tiedtke) is held by name: with its derivative live the 12 km window check misses by tens to hundreds of roundings, growing with the window, so the cumulus derivative waits for a double-precision form. The 12 km row and the 120 km default row hold the transport limiter's coefficients; the 3 km row's default route differentiates the limiter (its exact derivative) on windows up to 30 minutes, the example's 59 steps among them, and holds it on longer ones; the 120 km full-physics row differentiates it. The 12 km and 3 km rows hold the boundary layer's mixing length and the plume's own speed, area and condensation, and the lateral-boundary driving data (zero tangent; the relax zone is differentiated), and the 3 km default cloud route holds two riming terms (below); the 120 km default row holds the boundary layer's turbulence closure and whole plume and also radiation and cloud fraction; the 120 km full-physics row differentiates the plume, its speed on a ramp; both 120 km rows and the 60 km class hold the mountain-drag closure. The 120 km full-physics row's boundary layer runs `floored` by default: the live mixing's turbulence-energy path is bounded where the turbulence speed goes to zero (factor q*q/(q*q + 0.25), the forecast unchanged), because without the floor its descent reads OUTSIDE. Each receipt names what its row holds (`row_what`), and `docs/differentiable/LIMITS.md` lists every measured limit.
 - **Measures on the storm itself are not covered by a PASS.** The PASSes of this release are for the README's measures (low-level temperature and moisture averaged over circles of 100 to 150 km radius). Read on the storm itself with `adjoint-test --metric`: on the 12 km example a rain-water measure fails (finite difference 0.118 against 0.01; read centred on both signs, the real change is 1.036 to 1.038 of the gradient's prediction at steps 0.1 and 0.03) and an updraft measure is unresolved (0.88 to 1.05); on a 3 km storm cell an updraft measure fails along the steepest descent (1.008 to 1.023), and so does a low-level temperature measure on the same cell (finite difference 0.245 against 0.01; the descent 1.022 to 1.025). The transpose passes on each. `sensitivity`, `adjoint-test` and `param-grad` print the row's measured line before they run for `qr`, `qc` and `w`; `LIMITS.md`, "Storm measures", has the readings.
 
 New, the forecast:
 - A plain `--physics-suite hrrrv5` forecast runs NOAA's hrrrv5 deck: the rrfs-workflow `parm/hrrrv5` namelist and, on a mesh within 1.2 times one of NOAA's spacings (12 km, 3 km, 1.25 km), that mesh's step, sub-steps and radiation interval (12 km: 60 s, 2 sub-steps, 30 minutes; 3 km: 20 s, 4 sub-steps, 15 minutes). The spacing is read from the init file when no `--mesh` is given, and the door prints the row it took. Any other mesh keeps the door's own step.
 - New Tiedtke convection with the TEMPO cloud scheme runs on the card on the RRFS 44c0849 route (`config_convection_scheme = 'cu_ntiedtke'` with `config_gfl_sub3d = 1`, NOAA's 12 km cumulus).
-- The README has a table of card families: what the forecast and the derivative commands were measured on. The forecast's 12 km hour on NOAA's hrrrv5 deck matches the native reference word for word on an RTX 5090 (Blackwell) and on an RTX 4090 (Ada Lovelace); the derivative commands run on Blackwell only.
+- The README has a table of card families: what the forecast and the derivative commands were measured on. The forecast's 12 km hour on NOAA's hrrrv5 deck matches the native reference word for word on a 32 GB card of compute capability 12.0 (Blackwell) and on a 24 GB card of compute capability 8.9 (Ada Lovelace); the derivative commands run on Blackwell only.
 - Correct mode, the default, fixes seven inherited RRFS defects wherever the scheme it runs still has them: MY1 (MYNN-EDMF's surface vapour-flux limiter deleted every downward moisture flux, dew and frost; upstream NCAR/MYNN-EDMF f3c9d9e), MY2 (MYNN surface air density from the virtual temperature; eb5029c), SF1 (the MYNN surface layer's cold-start reset only on a cold start), TP1 (TEMPO condensation stopped above an exactly saturated level; NCAR/TEMPO 881614f), TP2 (graupel volume from rain-ice collection missed its litre factor; 92aafb9), TP3 (TEMPO's first-call initialisation in every column; 4b40a93) and TP4 (the cloud-water over-depletion limiter scales the riming graupel volume with its mass; 71588d1). On NOAA's hrrrv5 pin set correct mode already runs TEMPO v3.2.5 and MYNN-EDMF v6.1.1, whose own text carries six of the seven; this release adds TP4 to TEMPO v3.2.5. `--physics-mode exact` keeps every one of them: its source texts are unchanged.
 - Correct mode also takes MYNN-EDMF's upstream fixes for the ice-branch potential-temperature tendency and the condensate return (e447691, 87af8c6) and the boundary-layer height search and surface potential temperature (27da0f0) on the pinned scheme, and TEMPO's snow-moments correction (ace0eae: the mass moment at bm_s = 2), in the forecast and in the first frame's reflectivity. Exact mode is unchanged.
 - The init door names each recipe switch it ignores.
@@ -339,8 +3805,8 @@ New, the forecast:
 - The source package carries `CHANGELOG.md`; `tools/native_dry_reference/run_native_case.sh` takes its MPI runtime and Python from `PATH` (no default folder).
 
 New, the differentiable engine:
-- The differentiable engine: the tangent-linear and adjoint model of the exact-mode forecast step, dynamics and physics, through four commands, `woof hex tangent`, `adjoint-test`, `sensitivity` and `param-grad`. It runs on one card of compute capability 12.0 (GeForce RTX 50 series, RTX PRO Blackwell); on a card of any other family the commands stop before the example downloads. Scope and limits: `docs/differentiable/README.md`.
-- Three examples, fetched once on first use. Start with the 12 km cut of the storm box (row `hrrrv5-q12.96.2890.n40.60w91.30`, 2,890 cells, 15 steps of 60 s), which runs on a 32 GB card such as the RTX 5090; the README's first command is its `adjoint-test`. The 3 km storm box over a 15-minute window (`--row hrrrv5-q3.96.38278.n40.60w91.30`, 38,278 cells, 59 steps) and a 120 km global example of three steps (row `hrrrv5-x1.40962`; `--row hrrrv5-full-x1.40962` runs the same case with radiation and cloud in and the transport limiter differentiated, not held) need a 96 GB card. Install with `pip install "recast-woof[ad]"` in a Python 3.14 environment: the `ad` extra pins the CuPy and CUDA toolkit versions the examples replay.
+- The differentiable engine: the tangent-linear and adjoint model of the exact-mode forecast step, dynamics and physics, through four commands, `woof hex tangent`, `adjoint-test`, `sensitivity` and `param-grad`. It runs on one card of compute capability 12.0; on a card of any other family the commands stop before the example downloads. Scope and limits: `docs/differentiable/README.md`.
+- Three examples, fetched once on first use. Start with the 12 km cut of the storm box (row `hrrrv5-q12.96.2890.n40.60w91.30`, 2,890 cells, 15 steps of 60 s), which runs on a 32 GB card of compute capability 12.0; the README's first command is its `adjoint-test`. The 3 km storm box over a 15-minute window (`--row hrrrv5-q3.96.38278.n40.60w91.30`, 38,278 cells, 59 steps) and a 120 km global example of three steps (row `hrrrv5-x1.40962`; `--row hrrrv5-full-x1.40962` runs the same case with radiation and cloud in and the transport limiter differentiated, not held) need a 96 GB card. Install with `pip install "recast-woof[ad]"` in a Python 3.14 environment: the `ad` extra pins the CuPy and CUDA toolkit versions the examples replay.
 - The answer check that `tangent`, `sensitivity` and `param-grad` print is a consistency check of the adjoint against the tangent-linear model, not a measure of how well the gradient predicts the forecast; `adjoint-test` makes that measure along its test directions. A measure built on radar reflectivity does not pass the gradient check, and the commands refuse it by name.
 - Which code the derivative is of: the boundary layer's is of MYNN-EDMF c6d08709 (the code RRFS 44c0849 runs) and the surface layer's is of the MYNN surface layer v6.0.0, where a plain hrrrv5 forecast runs v6.1.1 and v6.1.0. A sensitivity in a cloud-topped boundary layer is that of the older boundary layer; the two surface layers differ only at the first step of a run.
 - `adjoint-test` compares the gradient with the real model's change along four test directions (a temperature bump, the gradient's own descent direction, near-ground moisture and a smooth draw; `--directions` picks them) and prints each per step size. A PASS needs none outside the bar and two independent ones resolved; a direction the forecast cannot resolve is printed UNRESOLVED and never counts.
@@ -352,7 +3818,7 @@ New, the differentiable engine:
 - The per-launch transpose check of a replay builds its topology tables from the run's own mesh and refuses a stored table of another mesh by name.
 - `sensitivity` draws its map over the whole globe. Every receipt names how its plan was recorded and the boundary of the plan at which the window end was read (`window_end_boundary`); `tangent` also writes the edge wind `u` at the window end.
 - A perturbation that is zero on every cell is refused by name. A bump, bump level or metric region that misses the row's mesh is refused before the example downloads, from the mesh file alone (2 MB for the 12 km cut).
-- On a card of another family the commands say which cards run the row (compute capability 12.0: GeForce RTX 50 series, RTX PRO Blackwell), which family the card is, and how much free memory the row needs. On the 12 km cut, as on the other examples, another Python or a missing `ad` extra is refused before any download, naming the file and what to install.
+- On a card of another family the commands say which cards run the row (compute capability 12.0), which family the card is, and how much free memory the row needs. On the 12 km cut, as on the other examples, another Python or a missing `ad` extra is refused before any download, naming the file and what to install.
 - `adjoint-test --box` takes the box as its metric region: the default circle went in beside it, and the two were refused together.
 - `--card N` counts within a `CUDA_VISIBLE_DEVICES` a scheduler has already set. `WOOF_HEX_NO_LOCAL_GPU=1` stops every command before it reads a card, finds a runner or downloads anything.
 - `WOOF_HEX_PAIR_ADD=plain` and `WOOF_HEX_OZONE_MONTHS=all` select the forecast forms used to record plans.
@@ -362,10 +3828,10 @@ New, the differentiable engine:
 - The 3 km storm row's default boundary-layer route (tape-free) differentiates the boundary layer's turbulence closure, the plume's heat, moisture and momentum and the returned boundary-layer height (of MYNN-EDMF c6d08709, under a weak-shear rule at 1e-5 s-2); the exact route (`--boundary-layer taped`) holds them, so the two differ by design and the command prints no fast-against-exact figure. `adjoint-test` and `tangent` run the row's boundary-layer route, the linear model a plain `sensitivity` runs, and say which (`--boundary-layer taped` tests the held form); the 12 km example row runs the same default route on each command it offers (`tangent`, `adjoint-test`, `sensitivity`; it refuses `param-grad`, which has not been run on it). The README's first command, `adjoint-test` on the 12 km example, passes with it (bump and descent inside the bar); near-ground moisture is about 2 to 4 per cent short there (unresolved at the command's step sizes; the held plume speed and condensation), and the held form fails along the descent and near-ground moisture directions.
 - `sensitivity --boundary-layer guarded` on the 3 km storm row: the exact route with the boundary layer's mixing differentiated under a weak-shear guard, a named option for near-ground wind questions over short windows (not the default; the command says what was shown and what was not).
 - The 3 km storm row's default cloud derivative is the number route (`--cloud-derivative number`): it holds the snow riming ratio where riming is slow and the riming fall-speed boost where a trace of cloud water would carry it to its cap, lets rain drop number and cloud droplet number follow the forecast, gives the rain-snow and rain-graupel collection tables their own slope between bins, and holds snow and cloud-ice deposition only where it would add the species' own mass within 200 s. It runs with the row's transport limiter live on windows up to 30 minutes; a longer window holds the limiter, runs the `gated` route and says so in one line. `--cloud-derivative gated` runs the first two holds with both numbers held at their forecast values; `--cloud-derivative shipped` runs the derivative without those holds. The global rows keep their own cloud images.
-- `adjoint-test --plant-error KERNEL:SCALE` plants a known error in the backward code on purpose (`boundary-layer`, `acoustic` or `advection`; the adjoint side only), to show the transpose check catching it: it ends exit status 4 when the error is caught and 5 when it is not. On the 12 km example through the command on one RTX 5090, `boundary-layer:1.01` read 66.8 roundings against the bar of 4 and `acoustic:1.01` 271.5 roundings, each exit status 4; `advection` was not run on a card.
+- `adjoint-test --plant-error KERNEL:SCALE` plants a known error in the backward code on purpose (`boundary-layer`, `acoustic` or `advection`; the adjoint side only), to show the transpose check catching it: it ends exit status 4 when the error is caught and 5 when it is not. On the 12 km example through the command on one 32 GB card of compute capability 12.0, `boundary-layer:1.01` read 66.8 roundings against the bar of 4 and `acoustic:1.01` 271.5 roundings, each exit status 4; `advection` was not run on a card.
 - `examples/differentiable/run-32gb.sh` and `run-96gb.sh` end with the highest exit status of their commands. With every card hidden, `run-32gb.sh` printed three one-sentence refusals and ended 0, so a run where nothing ran read as a success; it now ends 2.
-- The 12 km example row states 47,104 MiB of host memory (was 46,080): the release check `adjoint-test --directions all --dot-directions 8` peaked at 46,681 MiB on one RTX 5090 host.
-- The bit-for-bit claim can be walked: `docs/differentiable/GUIDE.md` section 7 rebuilds NOAA's patched reference from the source distribution's `tools/rrfs_44c0849_reference/` (`make_ref.sh` fetches RRFS-MPAS 44c0849 and its submodules at their pins, `SOURCE-PINS.json` names them, `rebuild.sh` builds it, `make_deck.py` renders NOAA's deck, `compare_outputs.py` compares every stored word). Steps 0 to 5 walked from an empty folder reproduced the reference of record's binaries byte for byte; the six-hour `x1.2562` hrrrv5 run from 2023-03-31 12Z, one process, read 0 of 129,420,310 stored words different from native with NOAA's published TEMPO tables (history 25,664,457, diagnostics 3,982,153, restart 99,773,700), on one RTX 5090 with its kernels already compiled.
+- The 12 km example row states 47,104 MiB of host memory (was 46,080): the release check `adjoint-test --directions all --dot-directions 8` peaked at 46,681 MiB on a host with one 32 GB card of compute capability 12.0.
+- The bit-for-bit claim can be walked: `docs/differentiable/GUIDE.md` section 7 rebuilds NOAA's patched reference from the source distribution's `tools/rrfs_44c0849_reference/` (`make_ref.sh` fetches RRFS-MPAS 44c0849 and its submodules at their pins, `SOURCE-PINS.json` names them, `rebuild.sh` builds it, `make_deck.py` renders NOAA's deck, `compare_outputs.py` compares every stored word). Steps 0 to 5 walked from an empty folder reproduced the reference of record's binaries byte for byte; the six-hour `x1.2562` hrrrv5 run from 2023-03-31 12Z, one process, read 0 of 129,420,310 stored words different from native with NOAA's published TEMPO tables (history 25,664,457, diagnostics 3,982,153, restart 99,773,700), on one 32 GB card of compute capability 12.0 with its kernels already compiled.
 - `tangent`, `adjoint-test`, `sensitivity` and `param-grad` say which forecast their linear model is of: the exact-mode one (`--physics-mode exact`, the mode every plan is recorded in), where `woof hex forecast` runs correct mode by default; each receipt names it (`physics_mode`). `--physics-mode correct` is refused before any download, because this build has no derivative rows of the corrected arithmetic. The recorder refuses `--physics-mode correct` among the words after `--` (it used to record the correct-mode forecast and label it exact), and the commands refuse a plan whose recorded forecast words end on another mode.
 - The adjoint commands judge what the command asked before the machine's state: the card's family and whole size, Python and the `ad` extra, and a bump or region off the mesh are said before free card memory, host memory and disk. On a busy machine a wrong install or a point off the mesh was first told to free memory.
 - On the 3 km storm row `adjoint-test`, `tangent` and `param-grad` state the host memory of their own window length on this host (they keep every step boundary, in host memory up to 0.4 of what is available) and are refused in one sentence on a host that cannot hold them: at 59 steps under 102,948 MiB available. Between that and the runner's default store (0.4 of what is available, which needs 158,958 MiB at 59 steps) they run with a smaller store in memory (`--bstore-ram-gib`, said in the output) and the rest in the run folder. `adjoint-test` there had stated 110,592 MiB and held 254,885 to 262,306 MiB on 512 GiB hosts; on a 499 GiB host it stated 303,410 MiB and held 278,824 MiB (19 of 60 boundaries in memory), PASS. A first `sensitivity --steps 59` with its answer check on that host held 240,043 MiB, its reverse sweep 191.3 s and 630.4 s in all, one 96 GB card. The row's default route asks the card for 96,600 MiB (was 96,000; a first `sensitivity` with its answer check held 96,214 MiB).
@@ -544,7 +4010,7 @@ Changed:
 - Simulated radar during a hex forecast reads its radar columns from each committed state, and its backpressure waits follow the radar consumer's real progress, so radar keeps pace with the run.
 - Hex products keep pace with a fast forecast: live frames are drawn side by side and converted once, a zoom globe's whole-globe view and its context view are converted at their pictures' pixels (no context tiles unless asked), and the frame cache leaves 10 % of its disk free. A whole globe finer than its picture is drawn on the picture's grid, so its renderer's memory no longer grows with the mesh.
 - A zoom globe's `export --window global` is a stack, each region at the detail the model has there (the sphere at the outer spacing, a lat-lon box per ring, the core on its own box with the usual coordinates), and `export --follow` writes it beside the forecast. `woof hex regional` draws each frame as it lands.
-- Storm-following regions on the MPAS-physics route move about four times faster: the forecast process stays on the card across moves, prepares the next region while the current one runs and hands the state over in memory (about 45 s to about 11 s per move on one RTX 5090). Output is unchanged; `--no-resident` keeps one process per segment.
+- Storm-following regions on the MPAS-physics route move about four times faster: the forecast process stays on the card across moves, prepares the next region while the current one runs and hands the state over in memory (about 45 s to about 11 s per move on one 32 GB card of compute capability 12.0). Output is unchanged; `--no-resident` keeps one process per segment.
 
 Fixed:
 - GFS starts on the Noah land model (the MPAS-physics default) from cycles after 2026-10-28 no longer stop at init ('soil contract does not cover this analysis date'): the cold-soil contract is keyed on the GFS analysis itself (its model, soil layers and land model, read off the donor file) instead of an end date, so an unchanged GFS keeps the soil remap.
@@ -596,7 +4062,7 @@ Fixed:
 - Hex starts from HRRR: 10 m wind and 2 m humidity are filled on regional boxes west of Greenwich; HRRR's own cloud, rain and ice numbers and its RUC soil nodes reach the start; the HRRR crop stops at HRRR's edge instead of refusing.
 - Hex starts from HRRR with no whole HRRR file on disk download the records their decoder reads (cloud, rain and ice numbers, 2 m humidity and the analysed aerosols) instead of failing at the intermediate stage.
 - On the RRFS suites the first history frame carries reflectivity (`refl10cm`, its column maximum and the 1 km level) from TEMPO's own operator instead of zeros; the exact mode keeps native MPAS's zero. On a multi-card run it is formed in column slabs (1.3 GB on rank 0's card at any mesh size; it was 8 GB on NOAA's conus3km), not from a whole copy of the global start state beside the first step.
-- A regional run on the `hrrr-like-aerosol` default fits a 24 GB card (RTX 4090) where it fits: admission prices it from a measured run on that card instead of refusing it.
+- A regional run on the `hrrr-like-aerosol` default fits a 24 GB card of compute capability 8.9 where it fits: admission prices it from a measured run on that card instead of refusing it.
 - `woof hex regional` runs RRFS `hrrrv5` end to end (`--forecast-arg=--physics-suite=hrrrv5`): RUC initial and boundary files, the resolved namelist staged, GSL drag statistics on any mesh, and no uncomputed or empty fields in the default streams; an initial file whose land soil came out at 0 K is refused by name.
 - Same-host rank processes exchange halos with one socket header per field set instead of one per round, and check the round order in shared memory (output unchanged).
 - Region and nest triggers on updraft (`wmax`), CAPE (`mucape`) and 2-5 km updraft helicity (`uh25`) arm and fire on both physics routes; they were refused at arm, so only reflectivity triggers worked.
@@ -643,7 +4109,7 @@ Fixed:
 - Ensemble members start faster: kernels are cached box-wide and planned once per configuration, the doors import only what the command needs, and the dycore loader reads on host threads.
 - The MPAS v8.4.2 WSM6 microphysics runs on the GPU: its maths header ships with the package (it was missing since 0.4.1).
 - `mesoscale_reference` (WSM6) runs about 3x faster in fast numerics: each column runs on one warp with its levels across the lanes, fast arithmetic, and the WSM6 constants initialised once per card. Strict numerics is unchanged.
-- YSU boundary-layer columns run in one launch instead of 128 at a time (output unchanged): `mesoscale_reference` on a 96 -> 3 km zoom globe (149,322 cells) steps in 0.33 s instead of 1.32 s on one RTX PRO 6000, the same as `convection_permitting`.
+- YSU boundary-layer columns run in one launch instead of 128 at a time (output unchanged): `mesoscale_reference` on a 96 -> 3 km zoom globe (149,322 cells) steps in 0.33 s instead of 1.32 s on one 96 GB card of compute capability 12.0, the same as `convection_permitting`.
 - A `mesoscale_reference` run no longer compiles the corrected WSM6 kernel on one core at start: the kernel packs carry it.
 - New Tiedtke convection keeps one pipeline per card, so same-host ranks no longer rebuild it every step or read another card's.
 - The IAU increment a DA member builds at start-up is written on all cores with its header defined once, so a DA member reaches its first kernel in seconds instead of half a minute; the increment file and its receipt are unchanged.
@@ -654,7 +4120,7 @@ Fixed:
 - RRFS `hrrrv5` runs on several cards of one host, and each rank reads only its own rows of the boundary files.
 - Multi-card runs validate the device mesh once and expand output stream field lists once, so 8 same-host ranks are no longer held back by host checks; `--samehost-transport peer` is honoured instead of silently dropped. RRFS start-up runs its stages off one core.
 - Multi-card runs no longer re-check the mesh and stream lists every step (r700 8 cards: 0.276 -> 0.224 s per step).
-- RRFS-MPAS (`hrrrv5`) on several cards runs one process per card too: 60 km global on 8 RTX 5090s steps at 3.9-4.6 s per forecast hour (was 6.8 s), 30 km 15.2 s (was 19.5 s), and 8 cards now beat 4. Same output words as rank threads in strict numerics at a fixed card count.
+- RRFS-MPAS (`hrrrv5`) on several cards runs one process per card too: 60 km global on eight 32 GB cards of compute capability 12.0 steps at 3.9-4.6 s per forecast hour (was 6.8 s), 30 km 15.2 s (was 19.5 s), and 8 cards now beat 4. Same output words as rank threads in strict numerics at a fixed card count.
 - Rank processes get their start-up inputs at once (60 km 8 cards 16.2 s to 2.1 s, 30 km 70 s to 6.7 s of start-up).
 - Limited-area RRFS ranks read each boundary file once per process and read the next one ahead off the step path (boundary-hour step 11.2 -> 2.3 s on 2 cards, output unchanged).
 - `--samehost-transport peer|staged` is honoured on the MPAS-physics and RRFS rank routes (it was replaced by `auto`); a peer request runs the ranks as threads, where device peer copies exist.
@@ -665,10 +4131,10 @@ Fixed:
 - The RRFS door reads the deck's invariant file by default (land use and soil category at sea-ice cells).
 - RUC's snow temperature in thin snow no longer depends on an undefined value.
 - An `hrrrv5` run on a plain install no longer stops at the MYNN-EDMF slot: its CUDA image is built for the run's device on first use.
-- RRFS TEMPO microphysics is about 12x faster: one warp per column with the substeps inside one kernel. An hrrrv5 step on x1.2562 (RTX 5090, fast numerics) goes from 0.263 s to 0.084 s, with identical output in both numerics modes. The kernel joins the prebuilt kernel-pack inventory, so release packs carry it instead of a new box compiling it on one core at the first step.
-- RRFS MYNN-EDMF boundary layer is about 3x faster in fast numerics and 7x in strict numerics (its operations inline, its scratch arrays laid out per warp, and its strict image compiled with optimisation), and the RRFS scalar transport runs one thread per level. An hrrrv5 step on x1.2562 (RTX 5090) goes from 0.088 s to 0.070 s in fast numerics and from 0.337 s to 0.118 s in strict numerics, with identical output in both modes.
-- RRFS `hrrrv5` boundary layer and RUC land surface hand data to their schemes through persistent device buffers and a few fused copy launches per call, instead of about 2,000 small copies and launches per step, and RUC no longer reads two words back from the GPU at every call. An hrrrv5 step on x1.2562 (RTX 5090, fast numerics) goes from 0.071 s to 0.059 s, with identical output in both numerics modes.
-- RRFS `hrrrv5` radiation is about 8x cheaper: the longwave slot no longer builds per-column profile views that nothing reads, and the shortwave aerosol optics run one thread per column and level. On x1.40962 (RTX 5090, fast numerics) a radiation step goes from 1.60 s to 0.51 s and the mean step from 0.98 s to 0.46 s, with identical output in both numerics modes.
+- RRFS TEMPO microphysics is about 12x faster: one warp per column with the substeps inside one kernel. An hrrrv5 step on x1.2562 (32 GB card of compute capability 12.0, fast numerics) goes from 0.263 s to 0.084 s, with identical output in both numerics modes. The kernel joins the prebuilt kernel-pack inventory, so release packs carry it instead of a new box compiling it on one core at the first step.
+- RRFS MYNN-EDMF boundary layer is about 3x faster in fast numerics and 7x in strict numerics (its operations inline, its scratch arrays laid out per warp, and its strict image compiled with optimisation), and the RRFS scalar transport runs one thread per level. An hrrrv5 step on x1.2562 (32 GB card of compute capability 12.0) goes from 0.088 s to 0.070 s in fast numerics and from 0.337 s to 0.118 s in strict numerics, with identical output in both modes.
+- RRFS `hrrrv5` boundary layer and RUC land surface hand data to their schemes through persistent device buffers and a few fused copy launches per call, instead of about 2,000 small copies and launches per step, and RUC no longer reads two words back from the GPU at every call. An hrrrv5 step on x1.2562 (32 GB card of compute capability 12.0, fast numerics) goes from 0.071 s to 0.059 s, with identical output in both numerics modes.
+- RRFS `hrrrv5` radiation is about 8x cheaper: the longwave slot no longer builds per-column profile views that nothing reads, and the shortwave aerosol optics run one thread per column and level. On x1.40962 (32 GB card of compute capability 12.0, fast numerics) a radiation step goes from 1.60 s to 0.51 s and the mean step from 0.98 s to 0.46 s, with identical output in both numerics modes.
 - The UGWP gravity-wave drag ports ship again, so RRFS hrrrv5's drag (`bl_ugwp_gwdo`) runs on the GPU with no opt-in. `--licence-opt-in ugwp-held` is retired: a run that still names it is told so and runs normally.
 - The engine programs the package bundles are rebuilt from gpuwm 2.9.10: maps of a history that leaves the terrain unset reduce sea-level pressure from the run's initial terrain (an RRFS 3 km frame showed a tangle of isobars around an 868 hPa low), sea-level pressure is smoothed over high ground, a limited-area mesh's boundary rings are left blank, composite reflectivity includes parameterised convection, map frames are written lossless-compressed (a 3 km frame 1.23 GB -> 306 MB), history frames are written about 4x faster with the same bytes, and RRFS boundary files carry the 2.9.10 numbers.
 
@@ -865,7 +4331,7 @@ New:
   contract floor (anchored, with no pin: the contract was first measured
   there), and a card of any other architecture runs unanchored and its
   receipts say so.
-- sm_89 holds an anchor (an RTX 4090, 2026-09-24): the numerical contract
+- sm_89 holds an anchor (a 24 GB card of compute capability 8.9, 2026-09-24): the numerical contract
   measured against sm_120, 123 records identical, with two named
   deviations: the guard-cost timing control (timing only, 1.274725x
   against the borrowed 1.25x ceiling, bitwise identity held) and the
@@ -935,8 +4401,8 @@ Changed:
   woof/core/kernels/__init__.py, woof/core/microphysics.py,
   woof/core/physics.py, woof/core/rrtmg_legacy.py, woof/io/restart.py);
   the column batch, the seam document and the Noah-MP files did not, and
-  the composed glacier unit is unchanged. Measured through the seam on an
-  RTX 5090: the seam A/B is 500 of 500 arrays byte-identical on both
+  the composed glacier unit is unchanged. Measured through the seam on a
+  32 GB card of compute capability 12.0: the seam A/B is 500 of 500 arrays byte-identical on both
   profiles and both arms under the published 2.7.4 and 2.8.0, and a
   10-minute forecast on a 12,795-cell 937.5 m point cull wrote both history
   frames byte-identical under the two engines; the cull's contract deck is
@@ -949,7 +4415,7 @@ Changed:
   --stop-on-refusal, the one option that reads it. It copied every persisted
   seam array to the host before every step (447 MB and 192 copies a step on
   a 43,884-cell mesh, about 24 ms of host time). Measured on that
-  mesh, one session on an RTX 5090: 0.2678 to 0.2367 s a step, 3.21 to 2.84
+  mesh, one session on a 32 GB card of compute capability 12.0: 0.2678 to 0.2367 s a step, 3.21 to 2.84
   minutes per simulated hour. Every history
   frame is byte-identical. Without --stop-on-refusal a refused step ends the
   run as before, and the receipt records the seam as retired rather than
@@ -994,7 +4460,7 @@ Fixed:
   a clean venv, standing outside any checkout: the contract deck on a
   937.5 m point cull passed (8 of 8 decks bitwise, 22 of 22 kernels) in
   126 s, and a 10-minute forecast on it ran 120 steps of 5 s in 50.0 s of
-  integration (73 s door wall, shared RTX 5090), receipt kind "installed".
+  integration (73 s door wall, shared 32 GB card of compute capability 12.0), receipt kind "installed".
 - The cycle door no longer requires --gpuwm-checkout, runs the contract deck
   from the package, and its subprocesses import the hexcore the parent runs.
 - Further physics-backend rows arrive through the woof.hex.rows entry-point
@@ -1121,7 +4587,7 @@ Fixed:
   launched each kernel twice with two event synchronizes and a stream
   synchronize: 36 host stalls and 10.7 ms of repeated device work a step.
 - Measured on the 43,884-cell 937.5 m point cull (55 levels, dt 5 s, HRRR
-  15Z, one hour = 720 steps) on an RTX 5090, both arms in one session on
+  15Z, one hour = 720 steps) on a 32 GB card of compute capability 12.0, both arms in one session on
   the same card: the composite step 0.3143 s before, 0.2957 s after
   (1.06x; integration 228.7 s to 215.3 s), the health gate 56.2 s to
   0.2 s an hour, the loop as a user waits for it 0.3973 to 0.3011 s per
@@ -1137,7 +4603,7 @@ Fixed:
   records what moved and that the point class was re-minted at it.
 - The campaign's changes measured together: the tree with the cadence, hostpath
   and local-time-stepping changes merged runs the 3 h point-cull forecast (2,160 steps, HRRR
-  15Z, RTX 5090, both arms in one session) at 0.2978 s per step against the
+  15Z, 32 GB card of compute capability 12.0, both arms in one session) at 0.2978 s per step against the
   untouched 0.3.0 tree's 0.3193 (1.07x; the loop as a user waits for it
   679.6 s against 864.7 s, 1.27x; door 728 s against 907 s), with all four
   history frames byte-identical, the contract deck at the merged kernel set
@@ -1156,7 +4622,7 @@ Fixed:
   momentum kernel gathers a once-per-run reference wind instead of
   evaluating cosf/sinf per neighbour per stage. The local-timestep unit
   gathers the two regional acoustic kernels it derives in their element
-  form. Measured on the 43,884-cell point cull (RTX 5090): the change's own
+  form. Measured on the 43,884-cell point cull (32 GB card of compute capability 12.0): the change's own
   one-hour pair in one session 0.3146 to 0.2836 s per step (1.11x) with
   both frames byte-identical; the landed tree's 3 h arm (2,160 steps)
   0.2617 s per step after the first against the integrated tree's 0.2978
@@ -1213,7 +4679,7 @@ Fixed:
   unit by the same asserted gather), every driven boundary cell is held at
   rate 1 and a class interface touching the driven zone is refused by
   name. On the culls the doors make this leaves one class and the run is
-  byte-identical to the default; measured on the RTX 5090, with an
+  byte-identical to the default; measured on the 32 GB card of compute capability 12.0, with an
   interface forced into the interior it is 1.07x slower, so the option
   stays off by default on every mesh class. docs/local-timestep-lam.md.
 - An explicit local-timestep classing's receipt reports the instrument's
@@ -1438,7 +4904,7 @@ New:
   forecast --lbc-dir` integrates a culled regional mesh behind boundary
   files built from its own coarse parent, with WSM6, Grell-Freitas, YSU,
   YSU-GWDO, revised-MO, NoahMP, cloud fraction and RRTMG all attached.
-  Measured on a 10 GiB RTX 3080: six hours, 1,080/1,080 steps, 13 history
+  Measured on a 10 GiB card of compute capability 8.6: six hours, 1,080/1,080 steps, 13 history
   frames on 11,020 cells, peak 6,224 MiB, median 0.271 s/step, 343 rendered
   products. Against a global full-physics run over the same ground at t+6 h:
   theta 1.117 K RMS (r = 0.999973), precipitation r = 0.95, reflectivity
@@ -1719,7 +5185,7 @@ Changed:
   on it is how the 170 SM row outlived its tree. Cells admitted: the 32 GiB
   part 270,915 -> 277,297; the 16 GiB part 111,524 -> 109,919; the 10 GiB
   part 42,934 -> 37,892.
-- The RTX 3080 tier row re-borrows its slope from the merged tip
+- The 10 GiB card of compute capability 8.6 tier row re-borrows its slope from the merged tip
   (2,483.0 MiB + 98,748 B/cell). The fixed term is a property of the card and
   the slope a property of the build, so a BORROWED slope must be the current
   build's; the fixed term is re-derived from that card's own measured
@@ -1750,7 +5216,7 @@ either as open.)*:
   Until it does, the 512 MiB headroom is not spendable and graded meshes want
   margin above what the row returns.
 - Two registered meshes (`x1.40962` and `v15.150.38857`) move from admitted
-  to refused on the DEFAULT row on a 10 GiB RTX 3080, which the 08-25
+  to refused on the DEFAULT row on a 10 GiB card of compute capability 8.6, which the 08-25
   row admitted. The refusal is conservative rather than correct: the default
   row carries the 170 SM card's fixed term, and that card was measured
   running `x1.40962` at a 6,340.5 MiB peak. Its own row admits the mesh with
@@ -1766,7 +5232,7 @@ Fixed:
   classifying a mesh as a regional cull on the PRESENCE of the triple made a
   closed sphere a bounded disk and refused it for being a sphere: Euler
   characteristic 2, boundary rings 1..7 empty. Measured on `v20.80.151649`,
-  RTX 5090: bound clean, refused at load. Every generated-static row was
+  32 GB card of compute capability 12.0: bound clean, refused at load. Every generated-static row was
   affected; the published statics are native-made and carry no triple, which
   is why no test caught it. The test is now a boundary ZONE, a nonzero mask
   value, and an incomplete triple is still refused on presence.
@@ -1786,7 +5252,7 @@ Changed:
   place that computes the retired arm, tests refuse any governing surface
   that quotes it as a requirement and any shipped caller of it, and
   `FLOOR_DERIVATION` records the decision, the finding and the measured
-  consequence. Measured on an RTX 5090: the 224,210-cell graded mesh is
+  consequence. Measured on a 32 GB card of compute capability 12.0: the 224,210-cell graded mesh is
   admitted on device memory (26,511.7 MiB predicted against 31,642.6 MiB
   free) where the proxy demanded more than the card holds, the 32 GiB part
   carries 270,915 cells against the proxy's 210,952, and a 1 h full-physics
@@ -1916,7 +5382,7 @@ Fixed:
   re-derived. The kernels live in their own translation unit and under their
   own names so the global lane's sources stay byte-identical and every
   archived compile manifest, FTZ audit count and receipt that pins them
-  stays valid. Proved on the 16 GiB proving card (RTX 5070 Ti, sm_120) by
+  stays valid. Proved on the 16 GiB proving card (compute capability 12.0) by
   `tools/run_cuda_regional_contract.py` against the native-culled reference
   mesh: 8 of 8 contract decks bitwise identical over 10,443,332 float32
   values compared as raw bit patterns, 22 of 22 kernels covered with no
@@ -1941,7 +5407,7 @@ Fixed:
   forecast modules and in the GWDO guards, and the sealed WOOF-ArWen constructor
   read that rebound value, but the dycore takes its outer step from
   `config.config_dt` and the configuration was built from its dataclass
-  default. MEASURED (2026-08-26, the 32 GiB proving card (RTX 5090)): a mesh row declaring 100 s
+  default. MEASURED (2026-08-26, the 32 GiB proving card of compute capability 12.0): a mesh row declaring 100 s
   bound clean, allocated 18,820 MiB, spent 285 s and died inside composite
   step 0 with `post-RK candidate time must equal the exact step endpoint:
   120.0 != 100.0`. The forecast host now builds its configuration at the bound
@@ -1971,8 +5437,8 @@ Fixed:
   166,376 values on the reference cull. Those eight sites are fixed in the
   next entry.
 - The eight shared literal divisors are gone, and the rewrite is an
-  architecture boundary rather than a property of one stack. MEASURED on an
-  RTX 3080 (sm_86, NVRTC 13.0.48 `CL-36260728`, CUDA driver 13030):
+  architecture boundary rather than a property of one stack. MEASURED on a
+  10 GiB card of compute capability 8.6 (sm_86, NVRTC 13.0.48 `CL-36260728`, CUDA driver 13030):
   one compiler, one option set, one source, NVRTC emits `div.rn.f32`
   against the literal for every target up to `compute_90` and `mul.rn.f32`
   by the literal's float32 reciprocal from `compute_100` up, which covers
@@ -1988,7 +5454,7 @@ Fixed:
   every payload digest is byte-unchanged, measured on sm_86 against the CPU
   authority on the reference regional bytes.
 - The `transport_vertical_flux` divergence is explained in full, not
-  partly. Reproduced independently on the RTX 3080 by running the shipped
+  partly. Reproduced independently on the 10 GiB card of compute capability 8.6 by running the shipped
   kernel and an instruction-level emulation of the higher target's
   arithmetic on the same reference bytes: the shipped kernel matches the CPU
   authority's `_atmosphere_vertical_flux` at all 166,376 values, and the
@@ -2049,11 +5515,11 @@ Fixed:
   retired floor (an asserted 24 GiB scaled linearly per cell) refused
   meshes the measured row says fit and admitted x1.40962 below its measured
   peak; both retired breakages are test-pinned facts. Per-card rows at the
-  converged stack measured the same day: RTX 5070 Ti two-point fit
+  converged stack measured the same day: 16 GB card of compute capability 12.0 two-point fit
   1,774.0 MiB + 115,143 B/cell (x1 6,272 / u96 8,802 MiB, u96 rc 0 under
-  the new floor); RTX 3080 x1 6,340.5 MiB device-view, fixed 2,289.6 MiB
+  the new floor); 10 GiB card of compute capability 8.6 x1 6,340.5 MiB device-view, fixed 2,289.6 MiB
   with the slope borrowed and said so, x1.40962 is now admitted on the
-  10 GiB RTX 3080, where the superseded row refused it. No 12 GiB card
+  10 GiB card of compute capability 8.6, where the superseded row refused it. No 12 GiB card
   was measured: the 12 GiB tier figure ships as a DECLARED
   DERIVATION, labeled `DERIVED, NOT MEASURED`, and the label is
   test-pinned.
@@ -2097,7 +5563,7 @@ Fixed:
 - **A generated variable-resolution mesh completes a full-physics
   forecast** -- the first in this project. Registry row `v20.80.151649`
   carries 20 km resolution in its core inside an 80 km background at
-  151,649 cells, and ran 6 h at dt 120 s on one RTX 5090: 180/180 steps,
+  151,649 cells, and ran 6 h at dt 120 s on one 32 GB card of compute capability 12.0: 180/180 steps,
   rc 0, finite at every step, 621.6 s wall, 19,226 MiB peak (0.57 % under
   the capacity model's prediction). Run twice, all seven history frames
   byte-identical. The uniform mesh at that resolution would be 1,472,535
@@ -2243,8 +5709,7 @@ New:
 - The engine seam pin moves to the woof release line and verifies 16/16
   clean, so an engine checkout at the pinned commit satisfies the pins
   as cut.
-- A per-allocation device-memory ledger. Measured 2026-08-24 on an RTX
-  5070 Ti: x1.40962 peaks at 5,604.0 MiB with the engine's device-sized
+- A per-allocation device-memory ledger. Measured 2026-08-24 on a 16 GB card of compute capability 12.0: x1.40962 peaks at 5,604.0 MiB with the engine's device-sized
   radiation chunks.
 
 Fixed:

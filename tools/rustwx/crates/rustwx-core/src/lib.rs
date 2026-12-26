@@ -151,12 +151,44 @@ pub enum GridProjection {
     Other {
         template: u16,
     },
+    /// A flat model plane with no place on the earth: WRF's `MAP_PROJ = 0`
+    /// (`MAP_PROJ_CHAR = "Cartesian"`), the idealized cases (em_les,
+    /// em_quarter_ss, ...) and `gpuwm les-batch` histories.
+    ///
+    /// On a grid carrying this projection the coordinate arrays of its
+    /// [`LatLonGrid`] are NOT degrees: `lat_deg` holds kilometres north and
+    /// `lon_deg` kilometres east of the domain's south-west (staggered)
+    /// corner, one value per mass point.  Every consumer that would place
+    /// the grid on the earth (basemap, place names, georeference, great
+    /// circle distances) must branch on [`GridProjection::is_cartesian`]
+    /// first; a map is drawn on x/y kilometre axes.
+    ///
+    /// THE BREAKAGE THIS PREVENTS (gpuwm 3.0.11 user runs, 4 Dec 2026):
+    /// `woof render` refused every `gpuwm les-batch` history ("variable not
+    /// found in WRF file: XLAT"), because the renderer could only draw a grid
+    /// placed in latitude and longitude and an idealized history has none
+    /// (WRF's own em_les writes XLAT = XLONG = 0 everywhere).
+    Cartesian {
+        dx_m: f64,
+        dy_m: f64,
+    },
 }
 
 impl GridProjection {
     pub fn is_projected(&self) -> bool {
         !matches!(self, Self::Geographic)
     }
+
+    /// The grid is a flat model plane: its coordinates are kilometres, not
+    /// degrees (see [`GridProjection::Cartesian`]).
+    pub fn is_cartesian(&self) -> bool {
+        matches!(self, Self::Cartesian { .. })
+    }
+}
+
+/// Whether an optional grid projection is a flat model plane.
+pub fn is_cartesian_projection(projection: Option<&GridProjection>) -> bool {
+    projection.is_some_and(GridProjection::is_cartesian)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -397,7 +429,27 @@ pub enum CanonicalField {
     ModelSnowfall,
     Snowfall10to1,
     SnowfallKuchera,
+    SnowfallCobb,
     SnowfallLiquidEquivalent,
+    /// Model snow liquid (SNOWNC, no graupel) per saved interval times the
+    /// National Blend of Models snow-to-liquid ratio valid for it.
+    SnowfallNbmRatio,
+    /// The last 24 h of a since-start snowfall: the since-start total at
+    /// the frame minus the one 24 h earlier (10:1, Kuchera, the land
+    /// model's own snow, the NBM ratio).
+    Snowfall10to1Day,
+    SnowfallKucheraDay,
+    ModelSnowfallDay,
+    SnowfallNbmRatioDay,
+    /// Liquid since the run start by precipitation type, the ensemble's
+    /// definitions (rw-wrfbatch `ptype_series`): each saved interval's
+    /// precipitation takes the type at its end.  Snow is the SNOWNC
+    /// counter alone (no graupel); sleet, freezing rain and rain (not
+    /// freezing) split the precipitation counters by the type flags.
+    SnowLiquidAccumulation,
+    IcePelletsAccumulation,
+    FreezingRainAccumulation,
+    RainAccumulation,
     SnowDepth,
     SnowDepthChange,
     ProbabilityOfPrecipitation,
@@ -458,6 +510,18 @@ pub enum CanonicalField {
     LightningThreat2,
     LightningThreat3,
     Pr92FlashRate,
+    /// The model's own convective available potential energy, as its
+    /// diagnostics write it (MPAS-A's `cape`), J/kg.
+    ModelCape,
+    /// The model's own convective inhibition (MPAS-A's `cin`), J/kg,
+    /// held negative as every CIN chart is.
+    ModelCin,
+    /// Outgoing longwave radiation at the top of the atmosphere, W/m^2.
+    OutgoingLongwaveRadiationFlux,
+    /// The model's own grid-scale (microphysics) snow and ice that reached
+    /// the ground since the run began, liquid equivalent, mm (MPAS and WRF
+    /// `snownc`/SNOWNC).
+    GridScaleSnowAccumulation,
 }
 
 impl CanonicalField {
@@ -491,7 +555,17 @@ impl CanonicalField {
             Self::ModelSnowfall => "model_snowfall",
             Self::Snowfall10to1 => "snowfall_10to1",
             Self::SnowfallKuchera => "snowfall_kuchera",
+            Self::SnowfallCobb => "snowfall_cobb",
             Self::SnowfallLiquidEquivalent => "snowfall_liquid_equivalent",
+            Self::SnowfallNbmRatio => "snowfall_nbm_ratio",
+            Self::Snowfall10to1Day => "snowfall_10to1_24h",
+            Self::SnowfallKucheraDay => "snowfall_kuchera_24h",
+            Self::ModelSnowfallDay => "model_snowfall_24h",
+            Self::SnowfallNbmRatioDay => "snowfall_nbm_ratio_24h",
+            Self::SnowLiquidAccumulation => "snow_liquid_accumulation",
+            Self::IcePelletsAccumulation => "ice_pellets_accumulation",
+            Self::FreezingRainAccumulation => "freezing_rain_accumulation",
+            Self::RainAccumulation => "rain_accumulation",
             Self::SnowDepth => "snow_depth_total",
             Self::SnowDepthChange => "snow_depth_change",
             Self::ProbabilityOfPrecipitation => "probability_of_precipitation",
@@ -541,6 +615,10 @@ impl CanonicalField {
             Self::LightningThreat2 => "lightning_threat_2",
             Self::LightningThreat3 => "lightning_threat_3",
             Self::Pr92FlashRate => "pr92_flash_rate",
+            Self::ModelCape => "model_cape",
+            Self::ModelCin => "model_cin",
+            Self::OutgoingLongwaveRadiationFlux => "outgoing_longwave_radiation_flux",
+            Self::GridScaleSnowAccumulation => "grid_scale_snow_accumulation",
 
             Self::CloudWaterMixingRatio => "cloud_water_mixing_ratio",
             Self::RainWaterMixingRatio => "rain_water_mixing_ratio",
@@ -582,7 +660,17 @@ impl CanonicalField {
             Self::ModelSnowfall => "Model Snowfall",
             Self::Snowfall10to1 => "10:1 Snowfall",
             Self::SnowfallKuchera => "Kuchera Snowfall",
+            Self::SnowfallCobb => "Cobb Snowfall",
             Self::SnowfallLiquidEquivalent => "Snowfall Liquid Equivalent",
+            Self::SnowfallNbmRatio => "NBM-ratio Snowfall",
+            Self::Snowfall10to1Day => "24 h Snowfall, 10:1",
+            Self::SnowfallKucheraDay => "24 h Snowfall, Kuchera Ratio",
+            Self::ModelSnowfallDay => "24 h Snowfall, Model Snow",
+            Self::SnowfallNbmRatioDay => "24 h Snowfall, NBM Snow Ratio",
+            Self::SnowLiquidAccumulation => "Snow Since the Start (Liquid)",
+            Self::IcePelletsAccumulation => "Sleet Since the Start (Liquid)",
+            Self::FreezingRainAccumulation => "Freezing Rain Since the Start (Liquid)",
+            Self::RainAccumulation => "Rain Since the Start (Not Freezing)",
             Self::SnowDepth => "LSM Snow Depth",
             Self::SnowDepthChange => "LSM Snow Depth Change",
             Self::ProbabilityOfPrecipitation => "Probability of Precipitation",
@@ -632,6 +720,10 @@ impl CanonicalField {
             Self::LightningThreat2 => "Lightning threat LTG2",
             Self::LightningThreat3 => "Lightning threat LTG3",
             Self::Pr92FlashRate => "PR92 maximum-updraft flash rate",
+            Self::ModelCape => "Model CAPE",
+            Self::ModelCin => "Model CIN",
+            Self::OutgoingLongwaveRadiationFlux => "Outgoing Longwave Radiation",
+            Self::GridScaleSnowAccumulation => "Grid-scale Snow Accumulation",
 
             Self::CloudWaterMixingRatio => "Cloud Water Mixing Ratio",
             Self::RainWaterMixingRatio => "Rain Water Mixing Ratio",
@@ -665,7 +757,9 @@ impl CanonicalField {
             Self::IntegratedVaporTransportV => "kg m-1 s-1",
 
             Self::TotalPrecipitation => "kg/m^2",
-            Self::ModelSnowfall | Self::Snowfall10to1 | Self::SnowfallKuchera | Self::SnowfallLiquidEquivalent | Self::SnowDepth | Self::SnowDepthChange => "mm",
+            Self::ModelSnowfall | Self::Snowfall10to1 | Self::SnowfallKuchera | Self::SnowfallLiquidEquivalent | Self::SnowfallNbmRatio | Self::SnowfallCobb | Self::SnowDepth | Self::SnowDepthChange => "mm",
+            Self::Snowfall10to1Day | Self::SnowfallKucheraDay | Self::ModelSnowfallDay | Self::SnowfallNbmRatioDay => "mm",
+            Self::SnowLiquidAccumulation | Self::IcePelletsAccumulation | Self::FreezingRainAccumulation | Self::RainAccumulation => "mm",
             Self::ProbabilityOfPrecipitation => "%",
             Self::Visibility => "m",
             Self::FogFlag => "1",
@@ -711,6 +805,9 @@ impl CanonicalField {
             Self::LightningThreat2 => "flashes km^-2 (5 min)^-1",
             Self::LightningThreat3 => "flashes km^-2 (5 min)^-1",
             Self::Pr92FlashRate => "flashes s^-1 cell^-1",
+            Self::ModelCape | Self::ModelCin => "J/kg",
+            Self::OutgoingLongwaveRadiationFlux => "W/m^2",
+            Self::GridScaleSnowAccumulation => "mm",
 
             Self::CloudWaterMixingRatio
             | Self::RainWaterMixingRatio
