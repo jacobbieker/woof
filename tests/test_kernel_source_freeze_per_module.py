@@ -1019,7 +1019,7 @@ BASELINE_PINNED: dict[str, str] = {
     # RE-PINNED 2026-11-23 (FQ7 thompson_lamc_updated_rc): #ifdef THOMPSON_LAMC_UPDATED_RC block only; without the define the unit's program is unchanged (tests/test_thompson_lamc_updated_rc.py).
     "thompson_aerosol_warm":
         # RE-PINNED 2026-12-26 (FQ26 thompson_warm_rime_to_rain): #ifdef THOMPSON_WARM_RIME_TO_RAIN block only; without the define the unit's program is unchanged (tests/test_thompson_warm_rime_to_rain.py strips it to the previous pin). Previously 6339fdd6.
-        '6db76afb1fd3ff5eea528ba67694bce1554bdc38ffdb57e8452ecaa4606b7e8b',
+        '9ab91732a31fbc5f4918e60247fc6387626e23ff58aa93f759db67e926ac14ea',
     # 02cfd5301 feat(les): km_opt=2 restart carrier, lateral-boundary arm, TKE budget
     "tke_budget":
         "c7f6dc37f15b25fccbea50deef0c6d595c08b2ee4762f14eef169b654d54fccb",
@@ -1825,8 +1825,7 @@ PINNED_HEADERS = {
     # balance helpers the source kernels share
     # (thompson_aa_rain_balance_tendency, thompson_aa_ice_balance_tendency);
     # previously dce2673c68a7a0f8.
-    # RE-PINNED 2026-12-26 (FQ26 thompson_warm_rime_to_rain): #ifdef THOMPSON_WARM_RIME_TO_RAIN block only; without the define the unit's program is unchanged (tests/test_thompson_warm_rime_to_rain.py strips it to the previous pin). Previously db1c6687.
-    "thompson_aerosol_common.cuh": '7e7852e39d63431a80b9da1850337eb44b37a42f28c462bff73fd92602d09be1',
+    "thompson_aerosol_common.cuh": 'db1c6687cf13c5785d078f6daee2b917c8cec77dc1ee30992f2d99644f3e1abb',
     # 399b1c017: glibc 2.43 float32 trig (Arm sinf/cosf, CORE-MATH tanf/
     # asinf/acosf/atanf) for the urban BEP column, generated and proven by
     # tools/glibc_trig_flt32_proof/.

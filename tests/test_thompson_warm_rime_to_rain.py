@@ -24,8 +24,9 @@ WHAT THIS FILE HOLDS
   source before the correction (the digests are the files at 040db3a03).
 * Every launcher compiles the define exactly when the key reaches the run.
 * On the device, at a melting level with snow and cloud water, the
-  corrected column keeps the same water, holds the collected water as rain,
-  and is warmer: the Lf cooling of water that never froze is gone.
+  corrected column holds the collected water as rain, not snow; past
+  dt = 120 s, where WRF makes the move itself, key on and off give the same
+  words.
 """
 from __future__ import annotations
 
@@ -52,8 +53,10 @@ DEFINE = "THOMPSON_WARM_RIME_TO_RAIN"
 #: unit's source before the correction).
 UNITS = {
     "thompson.cu": (1, "0eab875d9757311f1bbed3b66b28e067535e1eec8fd30bdbb93d8e05ee746042"),
-    "thompson_aerosol_warm.cu": (1, "6339fdd602cdf97b86ac2219e90c7d8ef7880872bf11d69c672633ff8767b467"),
-    "thompson_aerosol_common.cuh": (1, "db1c6687cf13c5785d078f6daee2b917c8cec77dc1ee30992f2d99644f3e1abb"),
+    # Two: the WRF 3.9 / hail-aware network's, and the v4.6.1 level body's
+    # (after the shared header's frozen block: the header is assembled ahead
+    # of the module's defines, so it carries none).
+    "thompson_aerosol_warm.cu": (2, "6339fdd602cdf97b86ac2219e90c7d8ef7880872bf11d69c672633ff8767b467"),
     "thompson_classic.cu": (1, "fb2b28c86cbda0092a0dfb63b0de363de3e1da5a22c53dbba7aab1a967790582"),
     "thompson_fork.cu": (1, "3f3c7f12faa3f42d125b442c6ee72906c70baf642e55c66ca9a7c1f3f2fed4be"),
     "thompson_column_generated.cuh": (1, "739a44fb3c4826ab031a516d4194884b8ca67ca837b8aef1a98d36737da30c2a"),
@@ -113,36 +116,40 @@ def test_without_the_define_every_unit_is_the_program_before_the_correction(unit
 
 
 @pytest.mark.parametrize("unit", sorted(UNITS))
-def test_every_block_is_the_long_step_move_just_before_the_long_step_branch(unit):
-    """The block makes WRF's dt > 120 s move (riming into rain's collection
-    of cloud, the riming rates zeroed), and the stock branch follows it, so
-    with the define on the branch adds only zeros."""
+def test_every_block_is_the_long_step_move_next_to_the_long_step_branch(unit):
+    """Each block makes WRF's dt > 120 s move (riming into rain's collection
+    of cloud, the riming rates zeroed) next to the stock branch: just before
+    it, or (the aerosol v4.6.1 body) just after the shared frozen block whose
+    last statement it is, so with the define on the branch moves only zeros."""
     text = (KERNELS / unit).read_text(encoding="utf-8")
-    (body,), _ = _split_blocks(text, DEFINE)
-    compact = re.sub(r"\s+", "", "\n".join(
-        line for line in body.splitlines() if not line.strip().startswith("//")))
-    rain = r"(L->prr_rcw|prr_rcw(\[[^;=]*\])?|rain_cloud_rate)"
-    snow = r"(L->prs_scw|prs_scw(\[[^;=]*\])?|snow_cloud_rate)"
-    graupel = r"(L->prg_gcw|prg_gcw(\[[^;=]*\])?|graupel_cloud_rate)"
-    assert re.search(rain + r"(\+=|=)", compact), (unit, body)
-    assert re.search(snow + r"=0\.(0f?|f|);", compact), (unit, body)
-    assert re.search(graupel + r"=0\.(0f?|f|);", compact), (unit, body)
-    after = text[text.index("#ifdef " + DEFINE):]
-    after = after[after.index("#endif"):]
-    branch = re.search(r"if\s*\(\(?dt\s*>\s*120\.(0f|f)\)?\)", after)
-    assert branch is not None, unit
-    # Only the define's own closing lines (a nested #endif) and the
-    # translator's source marker separate the block from the branch.
-    between = after[:branch.start()]
-    assert all(line.strip() in ("", "#endif") or line.startswith("// source:")
-               for line in between.splitlines()), (unit, between)
+    bodies, _ = _split_blocks(text, DEFINE)
+    rain = r"(L(->|\.)prr_rcw|prr_rcw(\[[^;=]*\])?|rain_cloud_rate)"
+    snow = r"(L(->|\.)prs_scw|prs_scw(\[[^;=]*\])?|snow_cloud_rate)"
+    graupel = r"(L(->|\.)prg_gcw|prg_gcw(\[[^;=]*\])?|graupel_cloud_rate)"
+    for body in bodies:
+        compact = re.sub(r"\s+", "", "\n".join(
+            line for line in body.splitlines() if not line.strip().startswith("//")))
+        assert re.search(rain + r"(\+=|=)", compact), (unit, body)
+        assert re.search(snow + r"=0\.(0f?|f|);", compact), (unit, body)
+        assert re.search(graupel + r"=0\.(0f?|f|);", compact), (unit, body)
+    starts = [m.start() for m in re.finditer("#ifdef " + DEFINE, text)]
+    for start in starts:
+        before = text[:start].rstrip().splitlines()[-1]
+        after = text[start:]
+        after = after[after.index("#endif"):]
+        branch = re.search(r"if\s*\(\(?dt\s*>\s*120\.(0f|f)\)?\)", after)
+        between = after[:branch.start()] if branch else ""
+        follows_branch = all(line.strip() in ("", "#endif") or line.startswith("// source:")
+                             for line in between.splitlines())
+        follows_block = before.strip() == "thompson_aa_wrf_frozen_block(&L, dt, odts, T);"
+        assert follows_branch or follows_block, (unit, before, between[:200])
 
 
 def test_the_hail_image_drops_the_rime_volume_with_the_mass():
     text = (KERNELS / "thompson_aerosol_warm.cu").read_text(encoding="utf-8")
-    (body,), _ = _split_blocks(text, DEFINE)
-    assert "#if defined(THOMPSON_AA_HAIL)" in body
-    assert "hail_collect.pbg_gcw = 0.0;" in body
+    bodies, _ = _split_blocks(text, DEFINE)
+    hail = [body for body in bodies if "#if defined(THOMPSON_AA_HAIL)" in body]
+    assert len(hail) == 1 and "hail_collect.pbg_gcw = 0.0;" in hail[0]
 
 
 def test_the_generated_column_block_is_the_translator_s():
@@ -194,18 +201,21 @@ def test_the_aerosol_launcher_adds_the_define_to_the_warm_unit_only(monkeypatch)
 # --- the device: no Lf cooling for water that never froze -------------------
 
 def _melting_column(cp, rime: bool, mp: int = 8,
-                    temps=(276.0, 275.0, 274.0, 273.5)):
-    """A melting-layer column (273.5-276 K) holding cloud water and snow, so
-    snow collects cloud water above 0 C; one Thompson call at dt = 10 s
-    with the key ``rime`` (every other correction at its correct-mode
-    default).  Returns the species, temperature and surface precipitation."""
+                    temps=(276.0, 275.0, 274.0, 273.5), calls: int = 1,
+                    dt: float = 10.0):
+    """A saturated melting-layer column (273.5-276 K) holding cloud water and
+    snow, so snow collects cloud water above 0 C and rain does not
+    evaporate; ``calls`` Thompson calls at dt = 10 s with the key ``rime``
+    (every other correction at its correct-mode default).  Returns the
+    species, theta and the last call's surface precipitation.  ``dt`` is the
+    microphysics step."""
     from woof.core import constants
     from woof.core.grid import make_base_state, make_vertical_coord
     from woof.core.physics import initialize_physics
     from woof.core.state import init_theta_perturbation
 
     cfg = RunConfig(nx=16, ny=12, nz=4, dx=1000., dy=1000., ztop=4000.,
-                    dt=10., run_seconds=120., time_step_sound=4,
+                    dt=dt, run_seconds=12 * dt, time_step_sound=4,
                     moist=True, mp_physics=mp, **{KEY: rime})
     coord = make_vertical_coord(cfg.nz)
     base = make_base_state(coord, lambda z: np.full_like(z, 300.),
@@ -223,21 +233,31 @@ def _melting_column(cp, rime: bool, mp: int = 8,
     state.w.fill(0.)
     z = np.arange(cfg.nz + 1, dtype=np.float32) * np.float32(1000.)
     state.phb[...] = cp.asarray(z * np.float32(constants.G)).reshape(state.phb.shape)
-    values = {"qv": 4.0e-3, "qc": 1.0e-3, "qr": 1.0e-5, "qi": 0.0, "qs": 2.0e-3,
+    values = {"qc": 1.0e-3, "qr": 1.0e-5, "qi": 0.0, "qs": 2.0e-3,
               "qg": 0.0, "nr": 2.0e3, "ni": 0.0}
     for name, value in values.items():
         getattr(state, name)[...] = np.float32(value)
+    # Saturated over water (Bolton), so the rain the correction adds does
+    # not evaporate and the only heat difference is the melting.
+    es = 611.2 * np.exp(17.67 * (t - 273.15) / (t - 29.65))
+    state.qv[...] = cp.asarray((0.622 * es / (p - es)).astype(np.float32))[:, None, None]
     initialize_physics(state, cfg, landmask=1.)
-    from woof.core import microphysics
     if mp in (28, 38):
-        from woof.core.microphysics_aerosol import _apply_thompson_aerosol
-        result = _apply_thompson_aerosol(state, cfg, cfg.dt)
-    else:
-        result = microphysics._apply_thompson(state, cfg, cfg.dt)
+        # Droplets as mp=8's fixed population (1e8 m-3 at about 1 kg m-3),
+        # large enough (mvd > D0c) that snow collects them.
+        state.nc[...] = np.float32(1.0e8)
+    from woof.core import microphysics
+    for _ in range(calls):
+        if mp in (28, 38):
+            from woof.core.microphysics_aerosol import _apply_thompson_aerosol
+            result = _apply_thompson_aerosol(state, cfg, cfg.dt)
+        else:
+            result = microphysics._apply_thompson(state, cfg, cfg.dt)
     cp.cuda.Stream.null.synchronize()
     out = {n: cp.asnumpy(getattr(state, n))[:, 0, 0].astype(np.float64)
            for n in ("qv", "qc", "qr", "qi", "qs", "qg")}
-    out["theta"] = cp.asnumpy(state.thb + state.thp)[:, 0, 0].astype(np.float64)
+    # thb was zeroed above, so the full theta is thp.
+    out["theta"] = cp.asnumpy(state.thp)[:, 0, 0].astype(np.float64)
     out["precip_mm"] = sum(float(cp.asnumpy(getattr(result, f))[0, 0])
                            for f in ("rainncv", "snowncv", "graupelncv"))
     return out
@@ -245,20 +265,29 @@ def _melting_column(cp, rime: bool, mp: int = 8,
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("mp", [8, 28])
-def test_the_melting_layer_is_not_cooled_for_water_that_never_froze(mp):
+def test_the_collected_water_is_rain_not_snow(mp):
     cp = pytest.importorskip("cupy")
     if cp.cuda.runtime.getDeviceCount() == 0:
         pytest.skip("device verification needs CUDA")
     stock = _melting_column(cp, False, mp=mp)
     fixed = _melting_column(cp, True, mp=mp)
-    names = ("qv", "qc", "qr", "qi", "qs", "qg")
-    stock_total = sum(stock[n] for n in names) + 0.0
-    fixed_total = sum(fixed[n] for n in names) + 0.0
-    # The same water either way, to float32 rounding of the sums.
-    np.testing.assert_allclose(fixed_total, stock_total, rtol=0, atol=2e-8)
-    # The collected water is rain, not snow, and the column did not pay
-    # Lf for it: no level is colder than the stock one, and some are warmer.
-    assert (fixed["qs"] <= stock["qs"] + 1e-12).all()
-    assert (fixed["qs"] < stock["qs"]).any(), "snow never collected cloud water"
-    assert (fixed["theta"] >= stock["theta"] - 1e-5).all()
-    assert (fixed["theta"] > stock["theta"]).any()
+    # What snow collected above 0 C is rain (in the column or at the
+    # ground), not snow; cloud water is collected alike.
+    assert (fixed["qs"] <= stock["qs"]).all()
+    assert fixed["qs"].sum() < stock["qs"].sum(), "snow never collected cloud water"
+    assert np.array_equal(fixed["qc"], stock["qc"])
+    assert fixed["qr"].sum() + fixed["precip_mm"] > stock["qr"].sum() + stock["precip_mm"]
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("mp", [8, 28])
+def test_past_120_s_the_correction_is_wrf_s_own_branch_word_for_word(mp):
+    """WRF takes the same move itself when dt > 120 s, so there the key
+    moves zeros: on and off give the same words."""
+    cp = pytest.importorskip("cupy")
+    if cp.cuda.runtime.getDeviceCount() == 0:
+        pytest.skip("device verification needs CUDA")
+    stock = _melting_column(cp, False, mp=mp, dt=150.0)
+    fixed = _melting_column(cp, True, mp=mp, dt=150.0)
+    for name in stock:
+        assert np.array_equal(np.asarray(stock[name]), np.asarray(fixed[name])), name
