@@ -4127,7 +4127,7 @@ class PhysicsDriver:
         # RunConfig.kf_convective_snow_ratio (FQ27): the frozen share is held
         # with PRATEC (KF-CuP's kernel writes the held array in place).
         frozen_new = getattr(self.cumulus_callable, "convective_frozen_fraction", None)
-        if (self.cu_frzfrac is not None and frozen_new is not None
+        if (getattr(self, "cu_frzfrac", None) is not None and frozen_new is not None
                 and frozen_new.data.ptr != self.cu_frzfrac.data.ptr):
             cp.copyto(self.cu_frzfrac, frozen_new, where=eligible)
         # WRF assigns NCA only when a column triggers (2570, 2573); a
@@ -4208,7 +4208,7 @@ class PhysicsDriver:
                     remainder, clock_dt - remainder) > 1.0e-6 * clock_dt):
                 return
         dt = DTYPE(clock_dt)
-        if self.cu_frzfrac is not None:
+        if getattr(self, "cu_frzfrac", None) is not None:
             # RunConfig.kf_convective_snow_ratio (FQ27): the convective rain
             # this advance hands RAINBL (below: max(PRATEC,0)*DT, or KF-CuP's
             # held RAINCV word) and its frozen part, for the land surface's
@@ -5893,7 +5893,7 @@ class PhysicsDriver:
         SR history field stays the microphysics'.  Without a scheme SR
         (frpcpn false) Noah types all precipitation from the lowest-level
         temperature, convective included, and nothing is blended."""
-        if self.cu_frzfrac is None or not use_scheme_sr:
+        if getattr(self, "cu_frzfrac", None) is None or not use_scheme_sr:
             return
         from woof.core.kf import convective_snow_ratio_blend
         f = self.fields
@@ -5903,7 +5903,7 @@ class PhysicsDriver:
 
     def _clear_convective_snow_ratio(self) -> None:
         """FQ27: the land surface consumed RAINBL; its convective parts go too."""
-        if self.cu_frzfrac is not None:
+        if getattr(self, "cu_frzfrac", None) is not None:
             self.cu_pending_conv[...] = 0.0
             self.cu_pending_frozen[...] = 0.0
 

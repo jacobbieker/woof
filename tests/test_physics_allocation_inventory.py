@@ -2438,3 +2438,8 @@ _PHYSICS_ALLOCATION_INVENTORY["woof/core/thompson_deep.py"] = {}
 # scheme's fields. The PX surface layer (#1718) allocates nothing on the card.
 _PHYSICS_ALLOCATION_INVENTORY["woof/core/blowing_snow.py"] = {"step": 1}
 _PHYSICS_ALLOCATION_INVENTORY["woof/core/pxsfclay.py"] = {}
+
+# KF convective snow ratio (FQ27): launch_kf's (ny, nx) frozen share output,
+# and KF-CuP's own (ny, nx) holder for a direct caller with no driver.
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/kf.py']['launch_kf'] += 1
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/kf.py']['__call__'] += 1
