@@ -35,6 +35,31 @@ suite route, by mesh spacing and regional recipe).  WRF's digital-filter keys
 (``dfi_opt``, ``dfi_nfilter``, ...) go to the forecast door's ``--dfi-*``
 flags (:mod:`woof.hex.dfi`): DFL on the region, the MPAS suite route.
 
+The forecast door's opt-ins go to the same door flags, each checked here by
+the door's own reading (its refusals, word for word) before anything is
+built:
+
+* ``[nudging]`` (or its legacy alias ``[spectral_nudging]``; go's
+  ``--nudging off|grid|spectral`` switches it as on the WRF engine) ->
+  ``--nudging`` (:mod:`woof.hex.nudging`), whose analyses the regional door
+  takes from the region's own boundary series, every ``gfdda_interval_m``;
+* ``[wrf_hydro]`` (and go's ``--wrf-hydro*`` flags, which win over it) ->
+  ``--wrf-hydro*`` (:mod:`woof.wrf_hydro_route`);
+* ``use_adaptive_time_step`` with WRF's ``target_cfl``, ``target_hcfl``,
+  ``max_step_increase_pct`` and ``starting/max/min_time_step`` ->
+  ``--adaptive-timestep on`` and its ``--adaptive-*`` flags
+  (:mod:`woof.hex.adaptive_dt`; WRF's -1 takes hex's defaults from the mesh
+  row's step);
+* ``w_damping`` / ``w_crit_cfl`` -> ``--w-damping`` / ``--w-crit-cfl``;
+* ``inflow_perturbation`` and its seed, amplitude scale and faces ->
+  ``--inflow-perturbation*``;
+* ``spp_pbl`` (and ``spp_conv``, ``spp_lsm``) -> ``--physics spp_*=1`` on
+  the WOOF column route when physics selectors are written, else the MPAS
+  suite route's ``&spp`` group (:mod:`woof.hex.mpasphys.spp_v842`) in the
+  route namelist beside ``&diagnostics``.
+
+A run that writes none of them makes the regional command it always made.
+
 WHAT IS REFUSED.  Every other key and table is refused by name, with the
 parity-matrix item (``HEX-WRF-PARITY.md``) that will add it: a key hex does
 not read would otherwise run the hex defaults under the name of your setting.
@@ -63,15 +88,13 @@ STAGE_MAP: Mapping[str, tuple[str, ...]] = {
 }
 
 #: Tables the hex route reads.  ``[output]`` is read for its format keys only.
-READ_TABLES = ("model", "experiment", "projection", "domain", "shared", "fetch", "output", "static")
+READ_TABLES = ("model", "experiment", "projection", "domain", "shared", "fetch", "output", "static", "nudging",
+               "spectral_nudging", "wrf_hydro")
 
 #: Tables with no hex equivalent on the go route yet, each with the matrix item that adds it.
 REFUSED_TABLES: Mapping[str, str] = {
     "ensemble": "go ensembles on hex are matrix item 3.3 (stream, multi-run and go-job for hex); "
                 "`woof hex global --members` runs hex members today",
-    "nudging": "grid and spectral nudging on hex are matrix item 5.1",
-    "spectral_nudging": "grid and spectral nudging on hex are matrix item 5.1",
-    "wrf_hydro": "WRF-Hydro on hex is the in-flight hex hydro item P7",
     "relocation": "a moving nest on hex is `woof hex moving` (matrix A.9); its go route is matrix item 3.3",
     "perturbation": "initial theta bubbles are WRF idealized-case inputs; hex ideal cases are matrix A.8 "
                     "(partial, no user door)",
@@ -109,12 +132,11 @@ OUTPUT_KEYS = ("formats", "icechunk_store", "icechunk_delete_after_commit")
 _VERTICAL = ("hex takes its vertical grid from the regional row's vertical_spec (countries/tc55-v1.json); "
              "a WRF eta ladder has no hex mapping yet (3.1 follow-up)")
 _STEP = ("hex steps at the mesh row's dt (`--dt row`), the step its regional class is minted at; "
-         "adaptive stepping is matrix item 4.1")
+         "use_adaptive_time_step = true runs WRF's adaptive step from it (`--adaptive-timestep on`)")
 KEY_REASONS: Mapping[str, str] = {
     **{key: _VERTICAL for key in ("nz", "e_vert", "eta_levels", "ztop", "p_top", "hybrid_opt", "etac",
                                   "auto_levels_opt", "max_dz", "dzbot", "dzstretch_s", "dzstretch_u")},
-    **{key: _STEP for key in ("time_step", "time_step_fract_num", "time_step_fract_den",
-                              "use_adaptive_time_step")},
+    **{key: _STEP for key in ("time_step", "time_step_fract_num", "time_step_fract_den")},
     "max_dom": "nests are N/A on the mesh (matrix A.9): one variable-resolution mesh",
     "partial_nest": "a partial nest on hex is matrix item 5.6",
     "spec_bdy_width": "hex's regional zones are MPAS's fixed nSpecZone=2/nRelaxZone=5 (matrix A.9)",
@@ -123,14 +145,32 @@ KEY_REASONS: Mapping[str, str] = {
     "blend_width": "hex's regional zones are MPAS's fixed nSpecZone=2/nRelaxZone=5 (matrix A.9)",
     "feedback": "nest feedback is N/A on the mesh (matrix item 5.8)",
     "smooth_option": "nest feedback smoothing is N/A on the mesh (matrix item 5.8)",
-    **{key: (f"SPP on hex is `woof hex forecast --physics {key}=1` on the generic column seam (matrix item 5.4); "
-             "the go route has no mapping yet") for key in ("spp_conv", "spp_pbl", "spp_lsm")},
     "multi_perturb": "WRF-Solar EPS on hex is the MPAS suite route's &wrfsolar_eps (`woof hex forecast --physics config_multi_perturb=true ...`, global and regional, matrix item 5.5); the go route has no mapping yet",
-    "grid_fdda": "grid and spectral nudging on hex are matrix item 5.1",
-    "w_damping": "w_damping on hex is `woof hex forecast --w-damping` (matrix item 4.2); the go route has no mapping yet",
-    "inflow_perturbation": ("inflow perturbation on hex is `woof hex forecast --inflow-perturbation` on a regional "
-                            "mesh (matrix item 5.7); the go route has no mapping yet"),
+    "grid_fdda": ("WRF's &fdda controls on the go route are the [nudging] table (mode = \"grid\" for grid_fdda = 1, "
+                  "\"spectral\" for 2), which hex reads"),
 }
+
+#: [shared]/[[domain]] keys that become forecast-door flags (_forecast_options), each read at the door's own words.
+W_DAMPING_KEYS = ("w_damping", "w_crit_cfl")
+INFLOW_KEYS = ("inflow_perturbation", "inflow_perturbation_seed", "inflow_perturbation_amplitude_scale",
+               "inflow_perturbation_faces")
+#: WRF's adaptive-step keys -> the forecast door's --adaptive-* flags; WRF's -1 (and an unwritten key) is hex's
+#: default from the mesh row's step.  Read with use_adaptive_time_step = false only at their WRF defaults.
+ADAPTIVE_FLAGS = {"target_cfl": "--adaptive-target-cfl", "target_hcfl": "--adaptive-target-hcfl",
+                  "max_step_increase_pct": "--adaptive-max-increase-pct"}
+ADAPTIVE_STEPS = {"starting_time_step": "--adaptive-starting-dt", "max_time_step": "--adaptive-max-dt",
+                  "min_time_step": "--adaptive-min-dt"}
+ADAPTIVE_DEFAULTS: Mapping[str, Any] = {"target_cfl": 1.2, "target_hcfl": 0.84, "max_step_increase_pct": 5,
+                                        "starting_time_step": -1, "starting_time_step_den": 0, "max_time_step": -1,
+                                        "max_time_step_den": 0, "min_time_step": -1, "min_time_step_den": 0,
+                                        "step_to_output_time": True, "adaptation_domain": 1}
+ADAPTIVE_KEYS = ("use_adaptive_time_step", *ADAPTIVE_DEFAULTS)
+SPP_KEYS = ("spp_conv", "spp_pbl", "spp_lsm")
+FORECAST_KEYS = (*W_DAMPING_KEYS, *INFLOW_KEYS, *ADAPTIVE_KEYS, *SPP_KEYS)
+#: The [nudging] table a go run hands the forecast door's --nudging, beside the region outline.
+NUDGING_CONFIG = "go-nudging.toml"
+#: go's --wrf-hydro flags, read as the WRF engine reads them (the command line wins over a [wrf_hydro] table).
+WRF_HYDRO_FLAGS = ("wrf_hydro", "wrf_hydro_output", "wrf_hydro_gpu_exchange", "wrf_hydro_version")
 
 
 #: [static.highres] terrain_source values -> ``woof hex regional --terrain-source``.  The WRF registry ids
@@ -228,7 +268,7 @@ def configured_engine(config) -> str:
 #: ``render_products`` takes ``none`` (end at the history frames).
 READ_FLAGS = frozenset({"config", "outdir", "dry_run", "cycle", "card", "prepare_only", "render_products",
                         "output_config", "output_format", "icechunk_store", "icechunk_delete_after_commit",
-                        "explain", "command", "handler", "func"})
+                        "explain", "command", "handler", "func", "nudging", *WRF_HYDRO_FLAGS})
 
 #: go flags with no hex route yet, by the matrix item that adds them.
 FLAG_ITEMS: Mapping[str, str] = {
@@ -236,8 +276,7 @@ FLAG_ITEMS: Mapping[str, str] = {
     "members": "3.3 (go ensembles for hex; `woof hex global --members` today)",
     "storm_nests": "A.9 (nests are N/A on the mesh; `woof hex moving` follows storms)",
     "nest_at": "A.9 (nests are N/A on the mesh; `woof hex add-nest` hangs a WRF child)",
-    "nudging": "5.1 (grid and spectral nudging on hex)",
-    "hydro": "P7 (hex hydro)",
+    "hydro": "NextGen hydro has no hex coupling (WRF-Hydro routing on hex is [wrf_hydro] or --wrf-hydro)",
     "lakes": "1.4 follow-up (hex lakes: `--physics sf_lake_physics=1` with `--surface-statics` on the WOOF column route)",
     "wind_farms": "3.1 follow-up (`woof hex forecast --wind-farms` exists; go does not forward it yet)",
     "tiles": "A.17 (out-of-core tiles are N/A on the mesh)",
@@ -321,9 +360,234 @@ def _diagnostics_literal(key: str, value: Any, logical: bool) -> tuple[str | Non
     return "'" + str(value).replace("'", "") + "'", None
 
 
-def diagnostics_namelist(diagnostics: Mapping[str, str]) -> str:
-    """The &diagnostics namelist a go run's severe-weather keys become."""
-    return "&diagnostics\n" + "".join(f" {option} = {text}\n" for option, text in diagnostics.items()) + "/\n"
+def diagnostics_namelist(diagnostics: Mapping[str, str], spp: Mapping[str, str] | None = None) -> str:
+    """The route namelist a go run's severe-weather keys (&diagnostics) and MPAS-suite SPP switches (&spp) become;
+    a run without SPP writes the &diagnostics group alone, as it always did."""
+    text = ""
+    for group, options in (("diagnostics", diagnostics), ("spp", spp or {})):
+        if options:
+            text += f"&{group}\n" + "".join(f" {option} = {value}\n" for option, value in options.items()) + "/\n"
+    return text
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _forecast_options(features: Mapping[str, Any], *, physics: Mapping[str, Any]
+                      ) -> tuple[list[str], dict[str, str], list[str]]:
+    """The forecast-door flags WRF's w_damping, inflow perturbation, adaptive-step and SPP keys become, the &spp
+    options for the MPAS suite route, and the refusals, read through the door's own resolvers (their words)."""
+    from types import SimpleNamespace
+
+    from woof.hex.forecast_door import ForecastDoorRefusal, _resolve_inflow_perturbation, _resolve_w_damping
+
+    where = "[shared]/[[domain]]"
+    flags: list[str] = []
+    spp_options: dict[str, str] = {}
+    refusals: list[str] = []
+    # w_damping / w_crit_cfl -> --w-damping / --w-crit-cfl
+    if any(key in features for key in W_DAMPING_KEYS):
+        switch, crit = features.get("w_damping", 0), features.get("w_crit_cfl")
+        if not _number(switch) or switch not in (0, 1):
+            refusals.append(f"{where} w_damping = {switch!r}: WRF's w_damping is 0 or 1")
+        elif crit is not None and not _number(crit):
+            refusals.append(f"{where} w_crit_cfl = {crit!r}: a Courant number")
+        else:
+            try:
+                limit = _resolve_w_damping(SimpleNamespace(w_damping=bool(switch), w_crit_cfl=crit))
+            except ForecastDoorRefusal as error:
+                refusals.append(f"{where} w_damping/w_crit_cfl: {error}")
+            else:
+                if limit is not None:
+                    flags.append("--w-damping")
+                    if crit is not None:
+                        flags.append(f"--w-crit-cfl={float(crit)!r}")
+    # inflow_perturbation and its controls -> --inflow-perturbation*
+    if any(key in features for key in INFLOW_KEYS):
+        switch = features.get("inflow_perturbation", False)
+        seed = features.get("inflow_perturbation_seed")
+        scale = features.get("inflow_perturbation_amplitude_scale")
+        faces = features.get("inflow_perturbation_faces")
+        if not isinstance(switch, bool):
+            refusals.append(f"{where} inflow_perturbation = {switch!r}: true or false")
+        elif seed is not None and (not _number(seed) or not isinstance(seed, int)):
+            refusals.append(f"{where} inflow_perturbation_seed = {seed!r}: a non-negative integer")
+        elif scale is not None and not _number(scale):
+            refusals.append(f"{where} inflow_perturbation_amplitude_scale = {scale!r}: a number")
+        else:
+            try:
+                options = _resolve_inflow_perturbation(SimpleNamespace(
+                    inflow_perturbation=switch, inflow_perturbation_seed=seed,
+                    inflow_perturbation_amplitude_scale=scale, inflow_perturbation_faces=faces))
+            except ForecastDoorRefusal as error:
+                refusals.append(f"{where} inflow_perturbation: {error}")
+            else:
+                if options is not None:
+                    flags.append("--inflow-perturbation")
+                    for key, value in (("seed", seed), ("amplitude-scale", scale), ("faces", faces)):
+                        if value is not None:
+                            flags.append(f"--inflow-perturbation-{key}={value!r}" if key == "amplitude-scale"
+                                         else f"--inflow-perturbation-{key}={value}")
+    # use_adaptive_time_step and WRF's adaptive controls -> --adaptive-timestep on and --adaptive-*
+    adaptive = features.get("use_adaptive_time_step", False)
+    if not isinstance(adaptive, bool):
+        refusals.append(f"{where} use_adaptive_time_step = {adaptive!r}: true or false")
+    elif not adaptive:
+        for key, default in ADAPTIVE_DEFAULTS.items():
+            if key in features and (features[key] != default
+                                     or isinstance(features[key], bool) != isinstance(default, bool)):
+                refusals.append(f"{where} {key} = {features[key]!r}: read only with use_adaptive_time_step = true "
+                                "(it would be accepted and never read)")
+    else:
+        flags.append("--adaptive-timestep=on")
+        for key, flag in ADAPTIVE_FLAGS.items():
+            if key in features:
+                value = features[key]
+                if not _number(value) or (key == "max_step_increase_pct" and not isinstance(value, int)):
+                    refusals.append(f"{where} {key} = {value!r}: a number")
+                else:
+                    flags.append(f"{flag}={value!r}" if isinstance(value, float) else f"{flag}={value}")
+        from fractions import Fraction
+        for key, flag in ADAPTIVE_STEPS.items():
+            whole, den = features.get(key, -1), features.get(key + "_den", 0)
+            if not (_number(whole) and isinstance(whole, int) and _number(den) and isinstance(den, int)):
+                refusals.append(f"{where} {key} = {whole!r} / {key}_den = {den!r}: whole numbers (WRF's rational "
+                                "pair)")
+            elif whole == -1 and den == 0:
+                continue  # WRF's unset: hex's default from the mesh row's step (woof.hex.adaptive_dt)
+            elif whole <= 0 or den < 0:
+                refusals.append(f"{where} {key} = {whole} / {key}_den = {den}: a step is a positive number of "
+                                "seconds (or -1 for hex's default from the mesh row's step)")
+            else:
+                flags.append(f"{flag}={Fraction(whole, den) if den else Fraction(whole)}")
+        if features.get("step_to_output_time", True) is not True:
+            refusals.append(f"{where} step_to_output_time = {features['step_to_output_time']!r}: hex's adaptive "
+                            "step always lands on every history frame (woof.hex.adaptive_dt has no frame "
+                            "interpolation)")
+        if features.get("adaptation_domain", 1) != 1:
+            refusals.append(f"{where} adaptation_domain = {features['adaptation_domain']!r}: a hex go run is one "
+                            "domain (1)")
+    # spp_conv / spp_pbl / spp_lsm -> --physics spp_*=1 (WOOF column route) or &spp (MPAS suite route)
+    chosen = []
+    for key in SPP_KEYS:
+        if key in features:
+            value = features[key]
+            if not _number(value) or value not in (0, 1):
+                refusals.append(f"{where} {key} = {value!r}: WRF's {key} is 0 or 1")
+            elif value:
+                chosen.append(key)
+    if chosen and physics:
+        flags += [f"--physics={key}=1" for key in chosen]
+    elif chosen:
+        from woof.hex.mpasphys.spp_v842 import GROUP, resolve
+        try:
+            resolve({GROUP: {f"config_{key}": True for key in chosen}})
+        except ValueError as error:
+            refusals.append(f"{where} {', '.join(chosen)}: {error}")
+        else:
+            spp_options = {f"config_{key}": ".true." for key in chosen}
+    return flags, spp_options, refusals
+
+
+def nudging_table(row: Mapping[str, Any]) -> str:
+    """The [nudging] TOML the forecast door's --nudging reads (woof.hex.nudging.load_config)."""
+    lines = ["[nudging]"]
+    nested = {}
+    for key in sorted(row):
+        if isinstance(row[key], dict):
+            nested[key] = row[key]
+        else:
+            lines.append(f"{key} = {json.dumps(row[key])}")
+    for key, table in nested.items():
+        for name in sorted(table, key=str):
+            lines.append(f"\n[nudging.{key}.{json.dumps(str(name))}]")
+            value = table[name]
+            for inner in sorted(value) if isinstance(value, dict) else ():
+                lines.append(f"{inner} = {json.dumps(value[inner])}")
+    return "\n".join(lines) + "\n"
+
+
+def _nudging_request(document: Mapping[str, Any], mode: str | None) -> tuple[str | None, list[str]]:
+    """The [nudging] table (go's --nudging switch applied as the WRF engine applies it) the forecast door reads, or
+    None when nudging is off; refused, before anything is built, in woof.hex.nudging's own words."""
+    if "nudging" in document and "spectral_nudging" in document:
+        return None, ["[nudging] and [spectral_nudging]: choose one [nudging] table; [spectral_nudging] is its "
+                      "legacy alias"]
+    row = document.get("nudging", document.get("spectral_nudging"))
+    if mode == "off":
+        return None, []
+    if mode is not None:
+        row = dict(row or {})
+        row.update(enabled=True, mode=mode)
+        if mode == "grid":
+            row["convention"] = "wrf"
+    if row is None:
+        return None, []
+    if not isinstance(row, dict):
+        return None, [f"[nudging]: must be a table, got {row!r}"]
+    try:
+        table = nudging_table(row)
+    except (TypeError, ValueError) as error:
+        return None, [f"[nudging]: {error}"]
+    import tempfile
+
+    from woof.hex.nudging import load_config, refusals
+
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / NUDGING_CONFIG
+        path.write_text(table, encoding="utf-8")
+        try:
+            controls = load_config(path)
+        except (ValueError, TypeError) as error:
+            return None, [f"[nudging]: {error}"]
+    if controls is None:
+        return None, []  # enabled = false: off, as on the WRF engine
+    problems = refusals(controls, limited_area=True)
+    if problems:
+        return None, [f"[nudging]: {problem}" for problem in problems]
+    return table, []
+
+
+def _wrf_hydro_request(document: Mapping[str, Any], args, source: str) -> tuple[dict[str, Any] | None, list[str]]:
+    """WRF-Hydro's settings: go's --wrf-hydro* flags over the [wrf_hydro] table (woof.wrf_hydro_route), or None."""
+    from woof.wrf_hydro_route import VERSIONS, read_table
+
+    table = None
+    if "wrf_hydro" in document:
+        try:
+            table = read_table(Path(source))
+        except ValueError as error:
+            return None, [str(error)]
+        if table is None:
+            return None, [f"[wrf_hydro] in {source}: the table is read from the TOML file itself, which could not be "
+                          "read"]
+
+    def flag(name):
+        return None if args is None else getattr(args, name, None)
+
+    namelist, output = flag("wrf_hydro"), flag("wrf_hydro_output")
+    gpu, version = flag("wrf_hydro_gpu_exchange"), flag("wrf_hydro_version")
+    if namelist is None and table is not None:
+        namelist, output = table["namelist"], output or table.get("output_dir")
+    if gpu is None and table is not None:
+        gpu = table["gpu_exchange"]
+    if version is None and table is not None:
+        version = table["version"]
+    if namelist is None:
+        refusals = []
+        if gpu is not None:
+            refusals.append("--[no-]wrf-hydro-gpu-exchange without --wrf-hydro: there is no exchange to place")
+        if version is not None:
+            refusals.append("--wrf-hydro-version without --wrf-hydro: there is no routing to select")
+        if output is not None:
+            refusals.append("--wrf-hydro-output without --wrf-hydro: there is no routing to write")
+        return None, refusals
+    if version is not None and version not in VERSIONS:
+        return None, [f"--wrf-hydro-version {version!r}: use one of {list(VERSIONS)}"]
+    return {"namelist": str(Path(namelist).expanduser().absolute()),
+            "output": None if output is None else str(Path(output).expanduser().absolute()),
+            "gpu_exchange": gpu, "version": version}, []
 
 
 def _chem_reason(key: str) -> str | None:
@@ -426,8 +690,11 @@ def _terrain_request(static: Any, *, source: str, base_dir: Path) -> tuple[dict[
             "max_dx_m": config.max_dx_m}, []
 
 
-def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict[str, Any]:
-    """The hex request a go TOML makes, every unread key refused by name (all at once)."""
+def read_request(document: Mapping[str, Any], *, source: str = "CONFIG", args=None) -> dict[str, Any]:
+    """The hex request a go TOML makes, every unread key refused by name (all at once).
+
+    ``args`` are go's parsed flags: ``--nudging`` and ``--wrf-hydro*`` change what the tables ask, as on the WRF
+    engine."""
 
     refusals: list[str] = []
     for name in document:
@@ -455,6 +722,7 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
     physics: dict[str, Any] = {}
     observation: dict[str, Any] = {}
     dfi: dict[str, Any] = {}
+    features: dict[str, Any] = {}  # FORECAST_KEYS: forecast-door opt-ins (_forecast_options)
     physics_keys = _physics_keys()
     # WRF's severe-weather diagnostics (AFWA, lightning, HAILCAST, nwp_diagnostics) run on the MPAS v8.4.2 suite
     # route's &diagnostics; the go run hands them to the regional door as a --physics-namelist holding only that
@@ -494,6 +762,9 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
         if key in DFI_FLAG_KEYS or key in DFI_OTHER_KEYS:
             dfi[key] = value
             continue
+        if key in FORECAST_KEYS:
+            features[key] = value
+            continue
         refusals.append(_key_refusal("domain", key))
     shared = document.get("shared") or {}
     for key, value in shared.items():
@@ -517,6 +788,12 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
                 refusals.append(f"{key} is {value!r} in [shared] and {dfi[key]!r} in [[domain]]; "
                                 "a hex mesh runs one digital filter")
             dfi.setdefault(key, value)
+            continue
+        if key in FORECAST_KEYS:
+            if key in features and features[key] != value:
+                refusals.append(f"{key} is {value!r} in [shared] and {features[key]!r} in [[domain]]; "
+                                "a hex mesh runs one setting")
+            features.setdefault(key, value)
             continue
         refusals.append(_key_refusal("shared", key))
     output = document.get("output") or {}
@@ -560,6 +837,22 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
             refusals.append(f"[experiment] {key}: the hex route needs it")
     dfi_flags, dfi_refusals = _dfi_request(dfi, physics=physics, hours=experiment.get("run_seconds"))
     refusals.extend(dfi_refusals)
+    forecast_flags, spp, option_refusals = _forecast_options(features, physics=physics)
+    refusals.extend(option_refusals)
+    nudging, nudging_refusals = _nudging_request(document, getattr(args, "nudging", None))
+    refusals.extend(nudging_refusals)
+    wrf_hydro, hydro_refusals = _wrf_hydro_request(document, args, source)
+    refusals.extend(hydro_refusals)
+    if "--adaptive-timestep=on" in forecast_flags:
+        # The forecast door's own list of what the adaptive step cannot run with (woof.hex.adaptive_dt.INCOMPATIBLE).
+        from types import SimpleNamespace
+
+        from woof.hex.adaptive_dt import refusal as adaptive_refusal
+        problem = adaptive_refusal(SimpleNamespace(
+            adaptive_timestep="on", nudging=nudging, wrf_hydro=None if wrf_hydro is None else wrf_hydro["namelist"],
+            obs_nudging=dict(observation) if observation.get("obs_nudge_opt", 0) else None))
+        if problem is not None:
+            refusals.append(f"use_adaptive_time_step = true: {problem}")
     if diagnostics and physics:
         refusals.append(
             f"{', '.join(o[len('config_'):] for o in diagnostics)} with physics selectors "
@@ -598,7 +891,12 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
             # Only a run that asks for a severe-weather diagnostic carries the key: every other request is unchanged.
             **({"diagnostics": diagnostics} if diagnostics else {}),
             # Only a run that turns the digital filter on carries the key.
-            **({"dfi": dfi_flags} if dfi_flags else {})}
+            **({"dfi": dfi_flags} if dfi_flags else {}),
+            # Only a run that asks for a forecast-door opt-in carries its key: every other request is unchanged.
+            **({"forecast_flags": forecast_flags} if forecast_flags else {}),
+            **({"spp": spp} if spp else {}),
+            **({"nudging": nudging} if nudging is not None else {}),
+            **({"wrf_hydro": wrf_hydro} if wrf_hydro is not None else {})}
 
 
 def _scoped(terrain: dict[str, Any] | None, dx_m: float) -> dict[str, Any] | None:
@@ -745,10 +1043,22 @@ def regional_argv(request: Mapping[str, Any], args, config: Path, *, shape: Path
         argv += [f"--forecast-arg=--physics={key}={text}"]
     if request.get("obs_nudging") is not None:
         argv += [f"--forecast-arg=--obs-nudging={work_dir(args, config) / OBS_NUDGING_CONFIG}"]
-    if request.get("diagnostics"):
+    if request.get("diagnostics") or request.get("spp"):
         argv += [f"--forecast-arg=--physics-namelist={diagnostics_path(shape)}"]
     for key, value in (request.get("dfi") or {}).items():
         argv += [f"--forecast-arg=--{key.replace('_', '-')}={value}"]
+    argv += [f"--forecast-arg={flag}" for flag in request.get("forecast_flags") or ()]
+    if request.get("nudging") is not None:
+        # The regional door nudges toward the region's own boundary series (no --nudging-analysis named).
+        argv += [f"--forecast-arg=--nudging={work_dir(args, config) / NUDGING_CONFIG}"]
+    hydro = request.get("wrf_hydro")
+    if hydro is not None:
+        output = hydro["output"] or str(work_dir(args, config) / "wrf_hydro_output")
+        argv += [f"--forecast-arg=--wrf-hydro={hydro['namelist']}", f"--forecast-arg=--wrf-hydro-output={output}"]
+        if hydro["gpu_exchange"] is not None:
+            argv += ["--forecast-arg=--" + ("" if hydro["gpu_exchange"] else "no-") + "wrf-hydro-gpu-exchange"]
+        if hydro["version"] is not None:
+            argv += [f"--forecast-arg=--wrf-hydro-version={hydro['version']}"]
     from woof.output_formats import argument_values
     argv += argument_values(args)
     if request.get("output_table") and getattr(args, "output_config", None) is None:
@@ -777,7 +1087,7 @@ def plan(args, *, config: Path | None = None, document: Mapping[str, Any] | None
     if document is None:
         raise HexGoRefusal(f"{config} is not a readable experiment TOML")
     refuse_flags(args)
-    request = read_request(document, source=str(config))
+    request = read_request(document, source=str(config), args=args)
     root = work_dir(args, config)
     shape = root / "go-region.json"
     polygon = region_polygon(request["projection"], request["nx"], request["ny"], request["dx_m"])
@@ -795,9 +1105,10 @@ def plan(args, *, config: Path | None = None, document: Mapping[str, Any] | None
             "fine_dx_m": request["dx_m"], "hours": request["hours"], "physics": request["physics"],
             # Only a [static.highres] terrain block adds the key: every other go plan is unchanged.
             **({"terrain": request["terrain"]} if request.get("terrain") else {}),
-            **({"diagnostics_namelist": diagnostics_namelist(request["diagnostics"])}
-               if request.get("diagnostics") else {}),
+            **({"diagnostics_namelist": diagnostics_namelist(request.get("diagnostics") or {}, request.get("spp"))}
+               if request.get("diagnostics") or request.get("spp") else {}),
             **({"obs_nudging": table} if table is not None else {}),
+            **({"nudging": request["nudging"]} if request.get("nudging") is not None else {}),
             "work_dir": str(root), "regional_argv": argv,
             "command": "woof hex " + " ".join(shlex.quote(part) for part in argv)}
 
@@ -821,6 +1132,8 @@ def launch(args, *, observer=None) -> int:
     (root / "go-hex-plan.json").write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
     if "obs_nudging" in value:
         (root / OBS_NUDGING_CONFIG).write_text(value["obs_nudging"], encoding="utf-8")
+    if "nudging" in value:
+        (root / NUDGING_CONFIG).write_text(value["nudging"], encoding="utf-8")
     print(f"go: engine hex, {value['name']}: {value['command']}", flush=True)
     from woof.hex.cli import main as hex_main
 

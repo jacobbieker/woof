@@ -2125,7 +2125,9 @@
             "corrections": [
               "OB1",
               "WB1",
-              "WB3"
+              "WB3",
+              "FQ5",
+              "FQ7"
             ],
             "bind": "bind_native_pools",
             "constant_aliases": {
@@ -2145,7 +2147,8 @@
             "corrections": [
               "OB1",
               "WB1",
-              "WB3"
+              "WB3",
+              "FQ5"
             ],
             "bind": "bind_native_pools",
             "resources": {
@@ -2194,7 +2197,8 @@
             "module": "kain_fritsch_v842",
             "call": "launch",
             "corrections": [
-              "OB2"
+              "OB2",
+              "FQ11"
             ],
             "bind": "bind_native_pools",
             "resources": {
@@ -2252,7 +2256,10 @@
           },
           "bl_ysu": {
             "module": "ysu_v842",
-            "call": "launch_slot"
+            "call": "launch_slot",
+            "corrections": [
+              "FQ2"
+            ]
           }
         }
       },
@@ -2275,7 +2282,9 @@
             "module": "sf_mynn_v842",
             "call": "launch_slot",
             "corrections": [
-              "RP3"
+              "RP3",
+              "FQ3",
+              "FQ10"
             ],
             "profiles": {
               "u3d": "u_p",
@@ -2331,6 +2340,11 @@
           "sf_noah": {
             "module": "noah_v842",
             "call": "run_slot",
+            "corrections": [
+              "FQ4",
+              "FQ8",
+              "FQ9"
+            ],
             "bind": "bind_native_pools",
             "resources": {
               "module": "noah_v842",
@@ -2485,6 +2499,9 @@
           "rrtmg_lw": {
             "module": "rrtmg_lw_v842",
             "call": "radiation_lw_slot",
+            "corrections": [
+              "FQ6"
+            ],
             "bind": "bind_native_pools",
             "resources": {
               "module": "rrtmg_lw_v842",
