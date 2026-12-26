@@ -46,11 +46,15 @@ def params_of(z):
     return {k: z["params"][..., i] for i, k in enumerate(names)}
 
 
-def build(z, mode="exact"):
+def build(z, mode="exact", fixes=None):
+    """The grid and a :class:`Crest`; ``fixes`` (a crest._FIX bit mask) overrides the mode's corrections."""
     from woof.hex.flood.crest import Crest
     g = grid_of(z)
     routing = "kinematic" if str(z["routing"]) == "kw" else "linear"
-    return g, Crest(g, params_of(z), routing=routing, dt_seconds=int(z["dt_seconds"]), mode=mode)
+    model = Crest(g, params_of(z), routing=routing, dt_seconds=int(z["dt_seconds"]), mode=mode)
+    if fixes is not None:
+        model._mode = np.int32(fixes)
+    return g, model
 
 
 def route_fields(model, h):
@@ -72,10 +76,10 @@ def route_fields(model, h):
     return out
 
 
-def run(z, mode="exact", steps=None):
+def run(z, mode="exact", steps=None, fixes=None):
     """Yield (step, water-balance outputs, routing state) as host numpy."""
     import cupy as cp
-    g, model = build(z, mode)
+    g, model = build(z, mode, fixes)
     forcing = z["forcing"]
     for s in range(forcing.shape[0] if steps is None else steps):
         model.water_balance(cp.asarray(g.node_values(forcing[s, 0])), cp.asarray(g.node_values(forcing[s, 1])))
@@ -159,8 +163,8 @@ def test_exact_mode_is_ef5_word_for_word(name):
     assert_exact(name)
 
 
-def _steps(name, mode):
-    return [(wb, route) for _, wb, route in run(load(name), mode)]
+def _steps(name, mode, fixes=None):
+    return [(wb, route) for _, wb, route in run(load(name), mode, fixes=fixes)]
 
 
 def test_c1_linear_discharge():
@@ -181,12 +185,14 @@ def test_c1_linear_discharge():
 
 def test_c2_kinematic_hillslope_interflow_units():
     """CREST-C2: correct mode converts a hillslope cell's interflow (mm/s over km2) with x 1000, not / 3.6; channel
-    cells and the routing state are EF5's."""
+    cells and the routing state are EF5's (C4, which changes the routing state, is held off here)."""
     pytest.importorskip("cupy")
+    from woof.hex.flood.crest import _FIX
     for name in ("plane16_kw", "branch_kw"):
         channel = load(name)["node_channel"].astype(bool)
         changed = False
-        for s, ((_, ex), (_, co)) in enumerate(zip(_steps(name, "exact"), _steps(name, "correct"))):
+        c2 = _steps(name, "correct", fixes=_FIX["C2"])
+        for s, ((_, ex), (_, co)) in enumerate(zip(_steps(name, "exact"), c2)):
             for k in ex:
                 if k != "discharge":
                     assert same_words(ex[k], co[k]), f"{name} step {s}: {k}"
@@ -219,6 +225,69 @@ def test_c3_linear_channel_depth():
     wet = channel & (arrived > 0)
     assert wet.any()
     assert np.all(if_b[wet, 0] <= if_a[wet, 0]) and np.any(if_b[wet, 0] < if_a[wet, 0])
+
+
+def _chain(n=12):
+    """A straight east-flowing chain of ``n`` 500 m cells, one outlet (synthetic)."""
+    return D8Grid(np.ones((1, n), np.int64), np.arange(n, dtype=np.int64)[None, :],
+                  (100.0 - 0.5 * np.arange(n))[None, :], [(n - 1, 0)], cell_size=500.0)
+
+
+def _chain_budget(mode, threshold, rate_mm_h, steps=100, dt=300):
+    """(inflow, outflow + stored) volume in m3 after ``steps`` of uniform overland runoff on the chain.
+
+    The kinematic state's storage is alpha0 pq^0.6 dx (per unit width) on a hillslope cell, and alpha0 po^0.6 dx
+    plus alpha pq^beta (m2, per unit length) on a channel cell; widths and lengths are the cell's hor_len.
+    """
+    import cupy as cp
+    from woof.hex.flood.crest import Crest
+    g = _chain()
+    prm = dict(wm=100.0, b=1.0, im=0.0, ke=1.0, fc=10.0, iwu=50.0, under=1.0, leaki=0.1, th=threshold, isu=0.0,
+               alpha=2.0, beta=0.6, alpha0=1.5)
+    model = Crest(g, prm, routing="kinematic", dt_seconds=dt, mode=mode)
+    runoff, zero = cp.full(g.n, np.float32(rate_mm_h / 3600.0), cp.float32), cp.zeros(g.n, cp.float32)
+    dx = g.hor_len.astype(np.float64)
+    inflow_rate = rate_mm_h / 3600.0 / 1000.0 * float((dx * dx).sum())
+    outflow = 0.0
+    for _ in range(steps):
+        model.route(runoff, zero)
+        outflow += dt * float(cp.asnumpy(model.discharge)[g.downstream < 0].astype(np.float64).sum())
+    h = model.to_host()
+    pq, po = h["pq"].astype(np.float64), h["po"].astype(np.float64)
+    stored = np.where(h["channel"].astype(bool), dx * dx * 1.5 * po ** 0.6 + dx * 2.0 * pq ** 0.6,
+                      dx * dx * 1.5 * pq ** 0.6).sum()
+    return steps * dt * inflow_rate, outflow + float(stored)
+
+
+@pytest.mark.parametrize("threshold", [-1.0, 1.0e6], ids=["channel", "hillslope"])
+@pytest.mark.parametrize("rate_mm_h", [0.5, 5.0, 50.0])
+def test_c4_kinematic_solve_converges(threshold, rate_mm_h):
+    """CREST-C4: EF5's kinematic Newton solve stops at |residual| < 0.01 (m or m2), so a step that brings less
+    than that to a cell (here up to 4 mm in 5 minutes) is solved by q = 0 and the water is lost, or is passed
+    straight through with no storage; correct mode solves the cell equation to convergence and the routing keeps
+    its volume to float32 rounding."""
+    pytest.importorskip("cupy")
+    inflow, accounted = _chain_budget("correct", threshold, rate_mm_h)
+    assert abs(accounted - inflow) <= 1e-5 * inflow
+    inflow, accounted = _chain_budget("exact", threshold, rate_mm_h)
+    assert abs(accounted - inflow) > 0.05 * inflow
+
+
+def test_c4_changes_only_the_kinematic_routing():
+    """C4 leaves the water balance and the interflow table alone; with C1-C3 held as EF5 does them it changes
+    only the routed flows."""
+    pytest.importorskip("cupy")
+    from woof.hex.flood.crest import _FIX
+    name = "branch_kw"
+    changed = False
+    for s, ((wb_ex, ex), (wb_c4, c4)) in enumerate(zip(_steps(name, "exact"),
+                                                      _steps(name, "correct", fixes=_FIX["C4"]))):
+        for k in WB_FIELDS:
+            assert same_words(wb_ex[k], wb_c4[k]), f"step {s}: water balance {k}"
+        for k in ("target0", "target1", "amount0", "amount1", "nex_time"):
+            assert same_words(ex[k], c4[k]), f"step {s}: {k}"
+        changed |= not same_words(ex["pq"], c4["pq"])
+    assert changed
 
 
 @pytest.mark.parametrize("option,value,word", [
