@@ -7655,15 +7655,21 @@ and `SWDOWNC`/`SWDDNIC` are MISSING unless `swint_opt = 2`.
 WRF 4.8.1's radiation driver fills `SWDDIR`, `SWDDIF` and `SWDDNI` for a
 shortwave scheme with no direct beam of its own from the empirical
 Ruiz-Arias et al. (2010) diffuse fraction
-(`module_radiation_driver.F:2882-2914`). The WRF route runs it for Dudhia
-(`ra_sw_physics = 1`) and GSFC (2) when something reads it:
-`swint_opt = 1` (its fit is anchored on `SWDDIR`), tslist
-`solar_diagnostics = 1`, and `[output] solar_sites`. BEP+BEM uses the same
-expression (`woof/core/ruiz_arias.py`). Graded against WRF 4.8.1's own
+(`module_radiation_driver.F:2882-2914`). The WRF route runs it on every
+radiation call for Dudhia (`ra_sw_physics = 1`) and GSFC (2), and history
+carries `SWDDIR`, `SWDDIF` and `SWDDNI` for both, as WRF writes them. It
+also feeds `swint_opt = 1` (its fit is anchored on `SWDDIR`), tslist
+`solar_diagnostics = 1`, and `[output] solar_sites`. Every other history
+field and every prognostic word is unchanged; restart and streamed output
+carry the three fields like RRTMG's. An urban run (`sf_urban_physics > 0`)
+keeps the urban coupler's own split, so BEP+BEM's words do not move; there
+the driver runs the split only for those consumers and history carries
+none of the three. CLWRF's `SUNSHINE` (`output_diagnostics = 1`) still
+reads a zero `SWDDNI` for Dudhia and GSFC unless one of those consumers is
+on. BEP+BEM uses the same expression (`woof/core/ruiz_arias.py`). Graded against WRF 4.8.1's own
 statements, cut unchanged and built with WRF's GNU flags
 (`tools/ruiz_arias_wrf481_oracle`): within a few float32 spacings of
-`SWDOWN`, the backend's `exp`/`pow`/`asin` against glibc's. Runs without
-those consumers, and their history, are unchanged. `swint_opt = 1` with
+`SWDOWN`, the backend's `exp`/`pow`/`asin` against glibc's. `swint_opt = 1` with
 CAM, GFDL and the other non-RRTMG schemes stays refused.
 
 ### Station-file checks
