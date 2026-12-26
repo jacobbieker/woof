@@ -417,7 +417,8 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
                  soil_moisture=None, xice_threshold=None,
                  fractional_seaice=None, orographic_statistics=None,
                  wsm6_hail_opt=0, generation=None, cell_area_m2=None,
-                 physics_mode=None, physics_correct_skip=()):
+                 physics_mode=None, physics_correct_skip=(),
+                 settings_before_1_2_13=False):
         # ---- pure validation FIRST (no device allocation before it) ----
         # Correct mode (woof/correct_mode.py): None is the engine default
         # (correct; exact under GPUWM_WRF_EXACT=1).  The resolution authors
@@ -426,6 +427,10 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
         correct = correct_mode.resolve(
             physics_mode, physics_correct_skip,
             source="MpasColumnSuitePhysics physics_mode")
+        # A run that goes on from an older build's checkpoint keeps its settings.
+        correct_settings = correct.settings
+        if settings_before_1_2_13:
+            correct, correct_settings = correct_mode.before_1_2_13(correct)
         if not isinstance(n_levels, numbers.Integral) or n_levels < 3:
             raise ValueError(
                 f"n_levels must be an integer >= 3, got {n_levels!r}")
@@ -595,7 +600,7 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
             radt_minutes=cadences["radt_minutes"],
             bldt=cadences["bldt_minutes"],
             cudt_minutes=cadences["cudt_minutes"],
-            **correct.settings)
+            **correct_settings)
         if generation_assignments:
             import dataclasses
             from woof.config import validate_run_config
@@ -607,7 +612,7 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
                 f"the engine resolves {soil_layer_count(cfg)} soil layers "
                 f"for land_surface_scheme={land_surface_scheme!r}, the row "
                 f"declares {n_soil}")
-        if correct.mode != "exact" and cadences["stepra"] > 1:
+        if correct.mode != "exact" and cadences["stepra"] > 1 and not settings_before_1_2_13:
             # The sun at the ground follows its height on every step, as MPAS's own suites on a host do and HRRR runs
             # (swint_opt = 1).  THE BREAKAGE THIS PREVENTS: with 15 minute radiation calls the ground's sunshine stood
             # still and then jumped, up to 33 W/m2 off in clear air.

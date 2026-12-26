@@ -415,7 +415,7 @@ as a finding applied to a scheme that still runs the defect.
 from __future__ import annotations
 
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Iterable, Mapping
 
 #: ``physics.mode`` values.  Anything else is refused by name: a typo must
@@ -1663,6 +1663,29 @@ def resolve(mode: str | None = None,
     applied = tuple(c.finding for c in CORRECTIONS if c.finding not in skipped)
     return CorrectModeResolution(
         mode=mode, skipped=tuple(skipped), applied=applied)
+
+
+#: What WOOF 1.2.13 added: whole findings, and keys of a finding that was there before.
+FINDINGS_OF_1_2_13 = ("GF1", "TK1", "KF2", "SA1", "UW1")
+KEYS_OF_1_2_13 = (
+    "cumulus_dry_mass_coupling", "cumulus_rain_ends_with_hold",
+    "shallow_dry_mass_coupling",
+    *(key for finding in FINDINGS_OF_1_2_13
+      for key in CORRECTIONS_BY_FINDING[finding].keys))
+
+
+def before_1_2_13(resolution: CorrectModeResolution
+                  ) -> tuple[CorrectModeResolution, dict[str, bool]]:
+    """``resolution`` as a WOOF before 1.2.13 made it, and its settings: for a
+    run that goes on from such a build's column checkpoint."""
+
+    applied = tuple(finding for finding in resolution.applied
+                    if finding not in FINDINGS_OF_1_2_13)
+    settings = {key: on and key not in KEYS_OF_1_2_13
+                for key, on in resolution.settings.items()}
+    keys_on = tuple(key for key, on in settings.items() if on)
+    return (replace(resolution, applied=applied, keys_on=keys_on),
+            settings)
 
 
 def resolution_of(cfg) -> CorrectModeResolution:

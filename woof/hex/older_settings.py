@@ -1,0 +1,86 @@
+"""The settings of a WOOF before 1.2.13, kept by a forecast that goes on from its column checkpoint.
+
+THE BREAKAGE THIS PREVENTS: 1.2.13 gave the column routes more of the init's land fields, sunshine that follows the sun
+between radiation calls (swint_opt = 1), and more corrections. All of them are in the sealed constructor's digest or the
+seam's identity, so ``--restart-other-build`` refused every column checkpoint of an earlier build. The sealed constructors'
+``before_1_2_13`` is the same run as that build sealed it.
+"""
+from __future__ import annotations
+
+import ast
+from collections.abc import Mapping
+from functools import lru_cache
+from types import MappingProxyType
+from typing import Any
+
+#: ``--physics`` keys the correct-mode hex route sets by itself since 1.2.13, beside the engine's corrections.
+SUNSHINE_KEY = "swint_opt"
+
+
+def later_keys() -> tuple[str, ...]:
+    from woof.correct_mode import KEYS_OF_1_2_13
+    return KEYS_OF_1_2_13
+
+
+def without_later_keys(physics: Mapping[str, Any], *, sunshine: bool) -> dict[str, Any]:
+    """``physics`` without the keys 1.2.13 added; ``sunshine``: the sealing set swint_opt, not the run."""
+    drop = {*later_keys(), *((SUNSHINE_KEY,) if sunshine else ())}
+    return {key: value for key, value in physics.items() if key not in drop}
+
+
+def plan_without_later_keys(plan: Any, *, sunshine: bool) -> Any:
+    """:func:`without_later_keys` on a sealed ``plan_identity``, which holds the plan's read-only mapping as its text."""
+    if isinstance(plan, str):
+        inside = ast.literal_eval(plan.removeprefix("mappingproxy(").removesuffix(")"))
+        return str(MappingProxyType(plan_without_later_keys(inside, sunshine=sunshine)))
+    if "physics" not in plan:
+        return plan
+    return {**plan, "physics": without_later_keys(plan["physics"], sunshine=sunshine)}
+
+
+def runs_older(words: Mapping[str, Any], live: Mapping[str, Any]) -> bool:
+    """Whether a seam identity (``words``) names none of the 1.2.13 corrections where this run's (``live``) does."""
+    from woof.correct_mode import FINDINGS_OF_1_2_13
+    for entry, later in (("physics_correct", FINDINGS_OF_1_2_13), ("physics", later_keys())):
+        now, then = set(live.get(entry) or ()) & set(later), set(words.get(entry) or ()) & set(later)
+        if now:
+            return not then
+    return False
+
+
+def constructor_of(constructor: Any, payload: Any, live: Any) -> Any | None:
+    """``constructor`` in the older form when an older build's settings wrote ``payload``, else None."""
+    make = getattr(constructor, "before_1_2_13", None)
+    seam = payload.get("seam") if isinstance(payload, Mapping) else None
+    identity = payload.get("identity") if isinstance(payload, Mapping) else None
+    words = seam.get("identity") if isinstance(seam, Mapping) else None
+    if make is None or not all(isinstance(item, Mapping) for item in (identity, words, live)):
+        return None
+    if constructor.physics_mode != "exact":
+        return make() if runs_older(words, live) else None
+    written = identity.get("constructor_identity_sha256")
+    if written == constructor.identity_sha256:
+        return None
+    older = make()       # exact mode has no corrections to tell by: only the land fields differ
+    return older if older is not None and older.identity_sha256 == written else None
+
+
+def kept(before: Any, after: Any, land: bool) -> list[str]:
+    """What the older settings change, from the two seams' configurations."""
+    from woof.correct_mode import in_effect
+    out = ["the land values it started with"] if land else []
+    if getattr(before, SUNSHINE_KEY, 0) == 1 and getattr(after, SUNSHINE_KEY, 0) != 1:
+        out.append("sunshine at the ground held between radiation calls (swint_opt = 0)")
+    off = [key for key in in_effect(before)["keys"] if key in later_keys() and getattr(after, key, False) is not True]
+    if off:
+        out.append("the corrections " + ", ".join(off) + " off")
+    return out
+
+
+@lru_cache(maxsize=None)
+def say(settings: tuple[str, ...]) -> None:
+    print("note: a WOOF before 1.2.13 wrote the start of this forecast, and it goes on with that build's settings: "
+          f"{'; '.join(settings) or 'none that act here'}. A new forecast uses this build's.", flush=True)
+
+
+__all__ = ["SUNSHINE_KEY", "constructor_of", "kept", "later_keys", "plan_without_later_keys", "runs_older", "say", "without_later_keys"]
