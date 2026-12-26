@@ -2428,10 +2428,10 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   the baseline's Noah-MP. (An earlier version of this page said they evaporate 47 and
   38 times what Noah-MP does. That was wrong: the matrix took the mean of
   the first and last frame's flux, and the first step's is far too
-  large.) The hex route gives them no moisture availability, so both take
-  the default of 1. For slab that is a wet surface everywhere; whether it
-  explains Pleim-Xiu too is not shown. Treat both as not usable on hex
-  over land.
+  large.) The cause was their moisture availability, 1 (a wet surface) in
+  every cell. Each cell now takes its land type's own value
+  from LANDUSE.TBL, as on the WRF route; see "Land-type moisture for slab
+  and Pleim-Xiu on hex" below.
   Their failure of the matrix's water budget came from that estimate too.
   The matrix now sums evaporation over every step. No row in the evidence
   files had failed on water, so no verdict there turns into a pass;
@@ -4270,6 +4270,35 @@ the spacing, and WRF's, which this seam runs, does between 12 and 1 km.
 Each is one case, compared with MPAS's drag, not with observations.
 Details: [mpas-seam.md](../mpas-seam.md).
 
+### Land-type moisture for slab and Pleim-Xiu on hex (default change)
+
+On the hex column route the slab (`sf_surface_physics = 1`) and Pleim-Xiu (`7`) land surfaces ran with a moisture
+availability of 1, a wet surface, in every cell. In correct and exact mode they now take each land type's own value
+from LANDUSE.TBL for the season, as WRF does, so before this an exact run with them was not WRF's. The values match
+WRF 4.8.1's own `landuse_init` word for word for every MODIS category, both seasons and both hemispheres, sea ice
+included; snow does not change them there either. WRF picks the season by the domain's centre latitude, hex by each
+cell's. In correct mode `--physics landuse_mavail=false` goes back; exact mode refuses it. Runs with other land
+surfaces do not change.
+
+First hour of a summer case (5 km, 149 levels, 3,531 cells, start 18 UTC, CUDA), mean over the mesh:
+
+| land surface | evaporation before | now |
+|---|---|---|
+| slab | 1.47 mm | 0.57 mm |
+| Pleim-Xiu | 2.36 mm | 0.68 mm |
+| Pleim-Xiu, `pxlsm_smois_init = 0` | not run | 0.32 mm |
+| Noah-MP, for comparison | 0.16 mm | 0.16 mm |
+
+Both still evaporate more than Noah-MP there. For Pleim-Xiu about two thirds of the excess comes from
+`pxlsm_smois_init = 1`, WRF's default, which replaces the init's soil moisture on the first step by one computed
+from the land type. Set it to 0 when the init has soil moisture you trust, such as GFS's or a land analysis. One
+case and one hour; not compared with observations.
+
+A checkpoint written before this goes on with its 1, in exact mode too, and says so in one line. Where its build's
+version or engine source files differ from this one's it also needs `--restart-other-build`, which exact mode refuses. A
+checkpoint that contradicts a named `landuse_mavail` is refused (on several cards without naming the key), and a run
+started with the key resumes with the same key.
+
 ### Per-cell spacing for the surface-layer gust on hex meshes (opt-in)
 
 `--physics physics_cell_dx=true` also gives the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu surface
@@ -5783,10 +5812,12 @@ the parent's levels below, so that water is gone. With the key the parent's
 fallout through the interface enters the band's top level during the same
 parent step, species by species with the numbers (and, for 38, the graupel
 volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
-Morrison (10), WSM6 (6) or Kessler (1) in band and parent, and with Kessler under
+Morrison (10), WSM6 (6), WSM7 (24), WDM6 (16), WDM7 (26) or Kessler (1) in band and parent, and with Kessler under
 Thompson 8, where everything enters as rain and the band's top level gives up
-the heat of fusion. With any other scheme, and with Thompson 28's
-`thompson_version = "wrf_39_noaa"`, the default is off and `carry_fallout =
+the heat of fusion. WSM3 (3), WSM5 (4) and WDM5 (14) also take it
+when the key is set; the default is off there, and loading such a band says so. With any other scheme, with Thompson 28's
+`thompson_version = "wrf_39_noaa"`, and with WDM7's
+`wdm7_rain_fall_conserves_water = false` under `wdm7_version = "wrf_481"`, the default is off and `carry_fallout =
 true` is refused by name. **Use a full-depth nest for those schemes in
 storms**: loading such a band prints a warning with the size of the loss,
 which for a two-way WSM6 band, before WSM6 was supported, was 77% and 185% of
@@ -5813,6 +5844,16 @@ The other schemes in the same two storms, water error as a share of the rain:
 | aerosol-aware Thompson (28) | -17.6% / -2.2% / -0.4% | -31.7% / +0.8% / -0.9% |
 | hail-aware Thompson (38) | -36.4% / -0.2% / -0.1% | -79.4% / +0.9% / +1.4% |
 | WSM6 (6) | -77% / -2.4% / +0.5% | -185% / +2.2% / +2.8% |
+| WSM7 (24) | -23.9% / -1.9% / -0.1% | -61.2% / +1.0% / +0.5% |
+| WDM6 (16) | -19.4% / -0.9% / +0.5% | -196% / +6.0% / +5.1% |
+| WDM7 (26) | -22.7% / -0.04% / +0.2% | -111% / +3.4% / +3.0% |
+| WSM3 (3), off by default | -8.9% / +9.9% / +1.4% | -355% / -3.5% / +2.3% |
+| WSM5 (4), off by default | -5.6% / +4.6% / +0.7% | -191% / +5.6% / -8.8% |
+| WDM5 (14), off by default | +15.7% / +38.9% / +3.1% | -1052% / +98% / +42% |
+
+The second storm rains little with WSM3, WSM5 and WDM5 (0.6e9 to 3.9e9 kg), so its
+shares are large there. In the supercell a band with one of these three gains
+water with the key on.
 
 A WSM6 band also needs a change in its own call. WRF's WSM6 deletes what falls
 in the top two levels of a column: its remap looks for the level above and
@@ -5820,7 +5861,15 @@ stops one short. A full-depth column has nothing falling there; a band's top is
 inside the storm. With `carry_fallout` the band's call keeps that water. Every
 other WSM6 run, and a band without the key, keeps WRF's words. Of two WSM6
 bands with different `k_top` over the same parent columns only the first
-takes the fallout; the other warns when it is loaded.
+takes the fallout; the other warns when it is loaded. WDM5, WDM6 and WDM7
+delete the same water in their top two levels and get the same change with the
+key; WSM3, WSM5 and WSM7 do not delete it. Each of the seven sums its fallout
+in a kernel unit of its own, compiled only for a parent with such a band.
+
+No other scheme is supported in a partial-depth nest: rain and ice that fall
+through its top are lost. Among them are UDM (27), spectral bin (30), Jensen-Ishmael (55), NTU (56),
+CAM-MG (11), NSSL one-moment (19 and 21), Ferrier (5, 15 and 95). Use a
+full-depth nest with them.
 
 With Thompson 8, graupel is 98% of what falls through in the supercell, and 79% in the second
 storm (snow 20%). Its melting also cools the band, which a band without the

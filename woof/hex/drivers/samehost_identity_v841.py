@@ -29,6 +29,8 @@ _PADDED_CARRIERS = frozenset(
 )
 _EXPECTED_METADATA = (
     "identity/constructor_identity_sha256",
+    # the same digest of the rank's own columns, without the land surface's moisture availability
+    "identity/constructor_identity_without_mavail",
     "identity/n_columns",
     "surface_updates/identity/cells",
     "surface_updates/classification/",

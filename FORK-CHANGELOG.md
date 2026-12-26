@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- **Changes results** of hex column-route runs with the slab or Pleim-Xiu land surface, in correct and exact mode:
+  each cell takes its land type's moisture availability from LANDUSE.TBL, as WRF does, not 1 (a wet surface). In a
+  summer case the first hour's evaporation fell from 1.47 to 0.57 mm (slab) and from 2.36 to 0.68 mm (Pleim-Xiu).
+  New hex setting `landuse_mavail`: `false` goes back, in correct mode. Older checkpoints
+  keep their 1.
 - The hex RRFS fork route applies, in correct mode (the default), the MPAS suite route's findings where the fork
   runs the same scheme text: FQ2 (YSU), FQ3 and FQ10 (MYNN surface layer), FQ4, FQ8 and FQ9 (Noah), FQ5 and FQ26
   (Thompson) on the 1d6e370e row, and FQ3, FQ10 and FQ6 (RRTMG longwave) on both rows. Default RRFS results change
@@ -274,6 +279,11 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM7 (24), WDM6 (16) and WDM7 (26), on
+  by default there in correct mode. A two-way band lost 19 to 196% of the rain in two test storms; now the water error is
+  0.04 to 6.0% (full-depth nest: 0.1 to 5.1%). `carry_fallout = false` restores the old results; exact mode is unchanged.
+- `carry_fallout = true` in a `partial_nest` table now also works with WSM3, WSM5 and WDM5 (3, 4, 14). Off by
+  default there. FORK.md lists the schemes that a partial-depth nest does not support.
 - **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM6 (6), on by default there in
   correct mode. A two-way band lost 77% and 185% of the rain in two test storms; now the water error is 2.4% and 2.2%
   (full-depth nest: 0.5% and 2.8%). The band's WSM6 call then also keeps what falls in its top two levels, which WRF's
