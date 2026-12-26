@@ -3530,6 +3530,39 @@ exact mode keeps WRF's reading word for word. The receipt's
 `afwa_diagnostics` block names `correct_mode: ["FQ18"]` when it is
 applied; exact-mode receipts are unchanged.
 
+### The same findings on the RRFS fork route
+
+The RRFS fork (pins 1d6e370e and 44c0849) carries MPAS v8.4.2's own text for
+YSU and the MYNN surface layer (`physics_mmm` is MMM-physics a4baf7f3, the
+v8.4.2 tag) and for Noah, Thompson and RRTMG longwave (`physics_wrf`, byte
+for byte), and its slots run the shared v8.4.2 ports. Correct mode (the
+default) applies the findings those texts carry, under the same ids, as rows
+of the fork's correction table (`woof.hex.mpasphys.rrfs.fork_corrections`,
+skip with `--physics-correct-skip`); exact mode applies none and stays word
+for word the fork's.
+
+| Fork row | Slot / scheme | Findings |
+|---|---|---|
+| 1d6e370e | `bl_ysu` | FQ2 |
+| 1d6e370e, 44c0849 | `sf_mynn` | FQ3, FQ10 |
+| 1d6e370e | `sf_noah` | FQ4, FQ8, FQ9 |
+| 1d6e370e | `mp_thompson` | FQ5, FQ26 |
+| 1d6e370e, 44c0849 | `rrtmg_lw` | FQ6 |
+
+RRTMG longwave runs in every RRFS suite, hrrrv5 included, so FQ6 changes the
+default RRFS results. Not applied: FQ7 (no aerosol-aware Thompson on the
+fork rows), FQ11 (no Kain-Fritsch), and the fork's own schemes, which are
+different texts: MYNN-SFC v6.0.0 (`sf_mynnsfclay`) already starts `psih2` at
+`zt/L` and has no Q2 cap; TEMPO and MYNN-EDMF carry their own rows.
+
+On x1.2562 (GFS 2026-12-20 00Z, dt 300 s, 1 h, CUDA) exact mode is 0
+differing words against main for rrfs_convection_permitting and
+rrfs_mesoscale_reference. Correct mode against main after 1 h (max / rms):
+convection_permitting T2 1.85 / 0.12 K, HFX 12 / 0.33 W m-2, PBLH 62 / 2.1 m,
+OLR 11 / 0.44 W m-2, skin T 3.4 K; mesoscale_reference T2 2.7 / 0.14 K, HFX
+13 / 0.60 W m-2, PBLH 218 / 8.3 m, OLR 22 / 2.1 W m-2. Metal applies the same
+findings, and its correct-minus-exact change matches CUDA's.
+
 ### Hex reads outside an allocation: refusals and zeroed scratch (W09)
 
 Where the pinned MPAS source reads outside an array, or a word nothing wrote, hex no longer carries the read

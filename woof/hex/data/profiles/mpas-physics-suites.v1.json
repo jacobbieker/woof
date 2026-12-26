@@ -3144,6 +3144,10 @@
           "mp_thompson": {
             "module": "rrfs.thompson",
             "call": "run_slot",
+            "corrections": [
+              "FQ5",
+              "FQ26"
+            ],
             "bind": "bind_native_pools",
             "resources": {
               "module": "table_resources_v842",
@@ -3255,7 +3259,10 @@
           },
           "bl_ysu": {
             "module": "ysu_v842",
-            "call": "launch_slot"
+            "call": "launch_slot",
+            "corrections": [
+              "FQ2"
+            ]
           },
           "bl_mynn": {
             "module": "rrfs.bl_mynn",
@@ -3307,6 +3314,10 @@
           "sf_mynn": {
             "module": "rrfs.sf_mynn_rrfs",
             "call": "launch_slot",
+            "corrections": [
+              "FQ3",
+              "FQ10"
+            ],
             "profiles": {
               "u3d": "u_p",
               "v3d": "v_p",
@@ -3369,6 +3380,11 @@
           "sf_noah": {
             "module": "rrfs.noah",
             "call": "run_slot",
+            "corrections": [
+              "FQ4",
+              "FQ8",
+              "FQ9"
+            ],
             "bind": "bind_native_pools",
             "post_lsm_diagnostics": "run_native_diagnostics",
             "resources": {
@@ -3518,6 +3534,9 @@
           "rrtmg_lw": {
             "module": "rrfs.radiation_rrfs",
             "call": "longwave_slot",
+            "corrections": [
+              "FQ6"
+            ],
             "bind": "bind_native_pools",
             "resources": {
               "module": "rrfs.radiation_rrfs",
@@ -6650,9 +6669,9 @@
       "slot": "driver",
       "scheme": null,
       "backend": null,
-      "reason": "fork native-defect correction inventory has not been qualified",
+      "reason": "the MPAS v8.4.2 RP/OB/WB findings have not been qualified on the fork (its FQ findings on byte-identical scheme text are applied: woof.hex.mpasphys.rrfs.fork_corrections)",
       "owner": "hex RRFS fork physics ports (their correction inventory)",
-      "breakage": "Applying v8.4.2 corrections without fork source and replay qualification would change the pinned v8.3.1/GSL behavior."
+      "breakage": "Applying the remaining v8.4.2 corrections without fork source and replay qualification would change the pinned v8.3.1/GSL behavior."
     }
   },
   "experimental_profiles": {
@@ -6904,6 +6923,10 @@
           "sf_mynn": {
             "module": "rrfs.sf_mynn_rrfs",
             "call": "launch_slot",
+            "corrections": [
+              "FQ3",
+              "FQ10"
+            ],
             "profiles": {
               "u3d": "u_p",
               "v3d": "v_p",
@@ -7070,6 +7093,9 @@
           "rrtmg_lw": {
             "module": "rrfs.radiation_rrfs",
             "call": "longwave_slot",
+            "corrections": [
+              "FQ6"
+            ],
             "bind": "bind_native_pools",
             "resources": {
               "module": "rrfs.radiation_rrfs",
@@ -11625,9 +11651,9 @@
       "slot": "driver",
       "scheme": null,
       "backend": null,
-      "reason": "fork native-defect correction inventory has not been qualified",
+      "reason": "the MPAS v8.4.2 RP/OB/WB findings have not been qualified on the fork (its FQ findings on byte-identical scheme text are applied: woof.hex.mpasphys.rrfs.fork_corrections)",
       "owner": "hex RRFS fork physics ports (their correction inventory)",
-      "breakage": "Applying v8.4.2 corrections without fork source and replay qualification would change the pinned v8.3.1/GSL behavior."
+      "breakage": "Applying the remaining v8.4.2 corrections without fork source and replay qualification would change the pinned v8.3.1/GSL behavior."
     },
     "route_default": ["hrrrv5"],
     "resolver_arguments": {
