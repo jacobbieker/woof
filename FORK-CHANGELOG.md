@@ -18,6 +18,9 @@ releases and is kept as upstream wrote it.
   layer, as the WRF route's `afwa_ptype_cloud_top_intent` does; WRF's `.and.`/`.eqv.` precedence re-takes it at
   every level that is not a saturated continuation. Exact mode and `--physics-correct-skip FQ18` keep WRF's words.
   Only runs with `config_afwa_ptype_opt` change; the receipt's `afwa_diagnostics` names `correct_mode: ["FQ18"]`.
+- AFWA precipitation type, correct mode (FQ18, both routes): a cold precipitating column with no level above 80 % RH
+  has no cloud top under the corrected reading; it now keeps WRF's literal cloud top. Before, its rain, snow, ice,
+  freezing-rain and snowfall accumulators turned NaN for the rest of the run. Exact mode is unchanged.
 - Hex RRFS fork dycore: correction FQ30 (correct mode, the default). Under `config_horiz_mixing = '2d_fixed'`,
   u and w are now mixed at `config_h_mom_eddy_visc2`, which MPAS reads and never uses: it mixes momentum at
   `config_h_theta_eddy_visc2`. Exact mode and `--physics-correct-skip FQ30` keep MPAS's words. Default runs

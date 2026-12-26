@@ -1322,8 +1322,10 @@ dicts).
   re-taken at every level that is not a saturated continuation, so a
   cold column with a dry layer under a saturated top types as freezing
   rain. The option keeps the evident intent, rh > 80 and not already
-  saturated (snow for that column); off (exact mode) it is WRF's
-  reading word for word (finding FQ18). The hex AFWA diagnostics on the
+  saturated (snow for that column); a cold precipitating column with no
+  level above 80% RH has no such top and keeps WRF's literal one (before,
+  its precipitation-type accumulators turned NaN for the rest of the run);
+  off (exact mode) it is WRF's reading word for word (finding FQ18). The hex AFWA diagnostics on the
   MPAS v8.4.2 suite route apply the same correction under the run's
   `config_physics_mode` (`--physics-mode`): on in correct mode unless
   `--physics-correct-skip FQ18` names it, WRF's reading in exact mode.

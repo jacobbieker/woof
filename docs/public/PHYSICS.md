@@ -4156,10 +4156,11 @@ weaker than `.and.`, so this reads `(rh > 80 .and. saturation) .eqv. .false.`
 and re-takes the cloud top at every level that is not both moist and already
 saturated, dry levels included. The CUDA kernel (`afwa_ptype` in
 `woof/core/kernels/afwa_diagnostics.cu`, shared by both routes) takes a
-`cloud_top_intent` argument: 0 is WRF's literal reading (exact mode, and the
-hex route), 1 is the evident intent, `rh > 80 && !saturation`, which the WRF
-route passes in correct mode. Columns with a dry gap between two moist layers
-can get another precipitation type; `tests/test_afwa_ptype_wrf471_literal.py`
+`cloud_top_intent` argument: 0 is WRF's literal reading (exact mode on both
+routes), 1 is the evident intent, `rh > 80 && !saturation`, which both routes
+pass in correct mode. Columns with a dry gap between two moist layers
+can get another precipitation type; a column with no level above 80% RH keeps
+WRF's literal cloud top; `tests/test_afwa_ptype_wrf471_literal.py`
 pins both readings against a transcription of the Fortran.
 
 On the hex MPAS v8.4.2 suite route, `&diagnostics config_afwa_*_opt` runs the
