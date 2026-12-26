@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 77789,
+   "collected_total": 77835,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 12,
@@ -4472,7 +4472,11 @@
     "tests/test_hex_noahmp_v5_optin.py": 11,
     "tests/test_metal_strict_inline_policy.py": 5,
     "tests/test_var_radar_file.py": 8,
-    "tests/test_wrf_hydro_lastobs_diversions.py": 5
+    "tests/test_wrf_hydro_lastobs_diversions.py": 5,
+    "tests/test_hex_regional_nudging.py": 4,
+    "tests/test_hex_var_desroziers.py": 7,
+    "tests/test_hex_var_varqc_families.py": 27,
+    "tests/test_namelist_tempo_wrf48.py": 8
    }
   },
   "always": {
