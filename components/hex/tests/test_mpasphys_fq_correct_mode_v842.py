@@ -3,8 +3,8 @@
 MPAS v8.4.2's YSU (FQ2), MYNN surface layer (FQ3, FQ10), Noah (FQ4, FQ8, FQ9), Thompson (FQ5, FQ7), RRTMG
 longwave (FQ6) and Kain-Fritsch (FQ11) carry the quirks the WRF route corrects (woof.correct_mode,
 docs/public/FORK.md).  Each hex-cuda slot declares its findings in the suite table and applies them in correct
-mode only; exact mode compiles the unchanged text.  CPU checks here; the device words are in
-test_mpasphys_fq_correct_mode_gpu_v842.py.
+mode only; exact mode compiles the unchanged text.  CPU checks here; the forecast words (exact mode byte
+identical to main, correct-mode differences per field) are in the PR's x1.2562 gate on CUDA and Metal.
 """
 import pytest
 
