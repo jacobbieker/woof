@@ -1493,6 +1493,40 @@ is also a quirk correction, so it is on in correct mode):
   operators match MPAS-8.4.2's own lines, compiled natively, bit for
   bit.
 
+### exact-cr: exact-mode physics with correctly rounded trig (opt-in)
+
+`WOOF_EXACT_CR=1` runs exact mode's physics with correctly rounded binary64
+sin, cos, atan and asin in place of glibc 2.39's
+(`woof/core/kernels/cr_trig64_g239.cuh`: woof's `wcr_sin`/`wcr_atan`,
+CORE-MATH's `cr_cos` and `cr_asin`, all MIT). It needs no LGPL code and
+ships in the wheels. Each call is within 1 ulp of glibc's word, and glibc's
+words differ on 0.02-0.16 % of arguments. A run is therefore within
+rounding of exact mode, but NOT word-exact. Receipts carry an `exact_cr`
+block saying so (`woof.core.glibc239_gpu.CR_LABEL`).
+
+- **What it lifts.** Every refusal that `WOOF_GLIBC239_LIBM64=1` lifts, and
+  nothing else: MALI, MPAS-Ocean and MPAS-Seaice RKIND 8, and E3SM's
+  coupler flux, interval and orbital albedo in exact mode. Wherever the
+  glibc opt-in would prepend its transcription, this prepends the correctly
+  rounded header instead.
+- **Interaction with the glibc opt-in.** Setting both is refused by name.
+- **Correct mode.** Its words are unchanged, because both routes are
+  correctly rounded (with the sphere mesh fit's correctly rounded asin of
+  the corrected-mode change above).
+- **Out of scope.** The TEMPO glibc tables (binary32) and the strict
+  powf/cuda_powf opt-ins.
+- **The gate.** `woof.verify.exact_cr_gate` and `tests/test_exact_cr.py`
+  run each gated RKIND 8 fixture family twice, once under
+  `WOOF_GLIBC239_LIBM64=1` and once under exact-cr, and pin how far the
+  outputs move (`tests/data/exact_cr_ulps.json`: words differing, largest
+  ulp distance, largest error relative to the field's largest word). The
+  per-call bound is 1 ulp. Fields downstream of an ill-conditioned fit
+  (MPAS's `deriv_two` on a sphere) move further in ulps of small words,
+  and their relative error is pinned. The planar standard cases are
+  unchanged after 10 steps. soma (32 km sphere, spun up from rest) moves
+  furthest: 34 % of its words differ, by up to 1e-9 relative
+  (`vertVelocityTop`).
+
 ### Run-to-run determinism is an opt-in
 
 By default, data assimilation and

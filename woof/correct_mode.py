@@ -1369,9 +1369,10 @@ def run_receipt(configs: Mapping[int, object]) -> dict:
     arithmetic it ran rather than leaving it to the defaults of the build
     that reads it later (and a strict run says exact was forced)."""
 
-    from woof.core import mac_native_libm, metal_cuda_libm
+    from woof.core import glibc239_gpu, mac_native_libm, metal_cuda_libm
     native = mac_native_libm.receipt()
     cuda_libm = metal_cuda_libm.receipt()
+    exact_cr = glibc239_gpu.receipt()
     from woof.ocean.seaice import thickness_prior_receipt
     ice_thickness = thickness_prior_receipt()
     return {
@@ -1382,6 +1383,8 @@ def run_receipt(configs: Mapping[int, object]) -> dict:
                     for grid_id, cfg in sorted(configs.items())},
         # WOOF_MAC_NATIVE_LIBM=1 only: "not exact: native macOS libm"
         **({"mac_native_libm": native} if native is not None else {}),
+        # WOOF_EXACT_CR=1 only: "exact-cr: ... not word-exact"
+        **({"exact_cr": exact_cr} if exact_cr is not None else {}),
         # WOOF_METAL_CUDA_LIBM=1 only: CUDA's binary64 libm words in woof.ad's units on Metal
         **({"metal_cuda_libm": cuda_libm} if cuda_libm is not None else {}),
         # WOOF_SEA_ICE_THICKNESS=hemisphere only: the hemisphere thickness prior on ocean ice

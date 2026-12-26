@@ -215,8 +215,14 @@ def module_source(precision: str = "r4", trig: str = "cr") -> str:
     return prelude + math + "\n" + body
 
 
+def _route() -> str | None:
+    """The process's glibc-named trig (glibc239_gpu.route): a cache key, so glibc and exact-cr kernels never mix."""
+    from woof.core import glibc239_gpu
+    return glibc239_gpu.route()
+
+
 @lru_cache(maxsize=None)
-def _module_on(device: int, precision: str, options: tuple[str, ...], trig: str):
+def _module_on(device: int, precision: str, options: tuple[str, ...], trig: str, route: str | None = None):
     import cupy as cp
     from woof.nvrtc_ptx_cache import compile_using_nvrtc
 
@@ -231,7 +237,8 @@ def _module_on(device: int, precision: str, options: tuple[str, ...], trig: str)
 def _launch(precision: str, name: str, n: int, args: tuple, trig: str = "cr") -> None:
     import cupy as cp
     if n > 0:
-        _module_on(cp.cuda.Device().id, precision, launch_options(), trig if precision == "r8" else "cr") \
+        _module_on(cp.cuda.Device().id, precision, launch_options(), trig if precision == "r8" else "cr",
+                   _route() if precision == "r8" and trig == "glibc" else None) \
             .get_function(name)(((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
 
 

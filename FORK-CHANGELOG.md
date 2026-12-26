@@ -669,6 +669,13 @@ releases and is kept as upstream wrote it.
     (at most 577 ulp, Metal's pow). On the MPAS-physics path's skin range, 180-340 K, the share is 49.9 % on
     the host (at most 2 ulp) and 99.4 % on Metal (at most 594 ulp).
   - No pinned digest or tolerance moved; exact mode and the glibc opt-in are unchanged.
+- exact-cr (`WOOF_EXACT_CR=1`, opt-in): exact mode's physics with correctly rounded binary64
+  sin/cos/atan/asin in place of glibc 2.39's (MIT, no LGPL; in the wheels). Each call is
+  within 1 ulp of glibc's word, and the run is not word-exact. Receipts carry an `exact_cr`
+  block, and setting it together with `WOOF_GLIBC239_LIBM64=1` is refused by name. It lifts
+  exactly the refusals the glibc opt-in lifts. `tests/test_exact_cr.py` runs every gated
+  RKIND 8 fixture family under both opt-ins and pins the distance
+  (`tests/data/exact_cr_ulps.json`). No default change.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
   measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;

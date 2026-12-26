@@ -190,12 +190,15 @@ def kernel_base(numerics: str | None = None) -> tuple[str, ...]:
 
 def receipt_block() -> dict[str, object]:
     """What a receipt records about the numerics a run compiled with."""
-    from woof.core import mac_native_libm
+    from woof.core import glibc239_gpu, mac_native_libm
     current = mode()
     native = mac_native_libm.receipt()
+    exact_cr = glibc239_gpu.receipt()
     return {
         # WOOF_MAC_NATIVE_LIBM=1 only: "not exact: native macOS libm"
         **({"mac_native_libm": native} if native is not None else {}),
+        # WOOF_EXACT_CR=1 only: "exact-cr: ... not word-exact"
+        **({"exact_cr": exact_cr} if exact_cr is not None else {}),
         "mode": current,
         "kernel_base_options": list(kernel_base(current)),
         "flags": list(STRICT_KERNEL_BASE[1:]) + ["--ftz=false", "--prec-div=true", "--prec-sqrt=true"]

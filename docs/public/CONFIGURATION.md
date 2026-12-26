@@ -2328,6 +2328,9 @@ WPS geography and preparation command.
   sphere it is needed only in exact mode (word-exact parity); exact mode without it is refused by name. Corrected
   mode (default) runs without it, with correctly rounded sin/cos and asin, within rounding of the
   glibc words. No existing default result changes: those runs were refused before. Planar r8 is unchanged.
+- `WOOF_EXACT_CR=1` (exact-cr, opt-in, MIT, in wheels): exact mode's physics with correctly rounded binary64
+  sin/cos/atan/asin in place of glibc's. It lifts exactly the refusals `WOOF_GLIBC239_LIBM64=1` lifts. Each call is
+  within 1 ulp of glibc's, and the run is not word-exact (receipts carry `exact_cr`). Setting both is refused by name.
 - `global_init_v842` CLI options: `--cache`, `--bathymetry`, `--analysis`, `--start-time` (default: the
   atmosphere init's xtime), `--name`, `--ssh zero|analysis`, `--velocity rest|analysis`,
   `--vertical-grid` (default `60layerPHC`).

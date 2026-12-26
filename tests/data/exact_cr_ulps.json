@@ -1,0 +1,112 @@
+{
+ "about": "exact-cr (WOOF_EXACT_CR=1) against exact mode (WOOF_GLIBC239_LIBM64=1) on each gated RKIND 8 fixture family: words compared, words differing, the largest ulp distance and the largest |cr - exact| / max|exact| of any array (woof.verify.exact_cr_gate). Bounds: the largest measured on Mac host, Metal and CUDA (2026-12-21).",
+ "measured_on": [
+  "host",
+  "metal",
+  "cuda (aero RTX 3070, sm_86)"
+ ],
+ "families": {
+  "e3sm_coupler_interval": {
+   "words": 120850,
+   "differing": 0,
+   "max_ulp": 0,
+   "max_rel": 0.0
+  },
+  "e3sm_flux_atmocn": {
+   "words": 89856,
+   "differing": 6,
+   "max_ulp": 4,
+   "max_rel": 8.282872733803807e-18
+  },
+  "e3sm_ocean_split_step": {
+   "words": 4657897,
+   "differing": 0,
+   "max_ulp": 0,
+   "max_rel": 0.0
+  },
+  "e3sm_ocnalb": {
+   "words": 75154,
+   "differing": 6,
+   "max_ulp": 1,
+   "max_rel": 1.1151030043841717e-20
+  },
+  "mali_thermal_solver": {
+   "words": 129088,
+   "differing": 0,
+   "max_ulp": 0,
+   "max_rel": 0.0
+  },
+  "mali_time_integration_fe": {
+   "words": 432063,
+   "differing": 0,
+   "max_ulp": 0,
+   "max_rel": 0.0
+  },
+  "mpas_ocean_deriv_two": {
+   "words": 64104,
+   "differing": 985,
+   "max_ulp": 442064,
+   "max_rel": 1.963935836506013e-15
+  },
+  "mpas_ocean_forward_cvmix": {
+   "words": 564484,
+   "differing": 0,
+   "max_ulp": 0,
+   "max_rel": 0.0
+  },
+  "mpas_ocean_init": {
+   "words": 742847,
+   "differing": 3,
+   "max_ulp": 2,
+   "max_rel": 6.946825485269859e-24
+  },
+  "mpas_ocean_split_step": {
+   "words": 224516,
+   "differing": 8,
+   "max_ulp": 5,
+   "max_rel": 1.5796645993122464e-17
+  },
+  "mpas_ocean_split_step_cvmix": {
+   "words": 388887,
+   "differing": 0,
+   "max_ulp": 0,
+   "max_rel": 0.0
+  },
+  "mpas_ocean_standard_cases": {
+   "words": 13324728,
+   "differing": 4528590,
+   "max_ulp": 319319785418693,
+   "max_rel": 9.88969037263045e-10
+  },
+  "mpas_ocean_tendency": {
+   "words": 9720,
+   "differing": 0,
+   "max_ulp": 0,
+   "max_rel": 0.0
+  },
+  "mpas_seaice_coupling_prep": {
+   "words": 19733,
+   "differing": 0,
+   "max_ulp": 0,
+   "max_rel": 0.0
+  },
+  "mpas_seaice_dedd": {
+   "words": 277567,
+   "differing": 0,
+   "max_ulp": 0,
+   "max_rel": 0.0
+  },
+  "mpas_seaice_mesh_init": {
+   "words": 12974,
+   "differing": 1,
+   "max_ulp": 1,
+   "max_rel": 5.509157380515775e-23
+  },
+  "mpas_seaice_radiation": {
+   "words": 221879,
+   "differing": 0,
+   "max_ulp": 0,
+   "max_rel": 0.0
+  }
+ }
+}

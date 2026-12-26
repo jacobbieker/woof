@@ -22,13 +22,17 @@ come from the same sources) for every ``atan`` and ``asin`` argument and every `
 of ``branred.c`` rounds some reductions differently
 (``tools/glibc239_libm_gpu/verification.log``).
 
-Corrected-mode routes with no correctly rounded path of their own (the
-E3SM coupler's flux psimhu atan and orbital albedo) take, without this
-opt-in, ``cr_trig64_g239.cuh`` (:func:`route` with ``corrected=True``,
-:func:`cr_header_text`): the same ``g239::g239_*`` names over woof's
-``wcr_sin``/``wcr_atan`` (``f64cr.cuh``) and CORE-MATH's ``cr_cos``
+exact-cr (``WOOF_EXACT_CR=1``, opt-in): exact-mode physics with correctly
+rounded binary64 trig in place of glibc's. Wherever this opt-in would
+prepend the transcription, :func:`header_text` prepends
+``cr_trig64_g239.cuh`` instead: the same ``g239::g239_*`` names over
+woof's ``wcr_sin``/``wcr_atan`` (``f64cr.cuh``) and CORE-MATH's ``cr_cos``
 (``cr_cos_flt64.cuh``) and ``cr_asin`` (``cr_asin_flt64.cuh``), all
-permissive. Each call is within 1 ulp of glibc's word; not word-exact.
+permissive. Each call is within 1 ulp of glibc's word, so a run is within
+rounding of exact mode, and NOT word-exact (:data:`CR_LABEL`). It lifts
+exactly the refusals this opt-in lifts, and both at once are refused by
+name. Corrected-mode routes that have no correctly rounded path of their
+own take the same text (:func:`route` with ``corrected=True``).
 """
 from __future__ import annotations
 
@@ -39,8 +43,12 @@ VARIABLE = "WOOF_GLIBC239_LIBM64"
 SOURCE_VARIABLE = "WOOF_GLIBC239_LIBM64_SOURCE"
 #: The macro a kernel unit sees when the transcription is prepended
 MACRO = "WOOF_GLIBC239_TRIG64"
+#: exact-cr: correctly rounded trig in place of the transcription
+CR_VARIABLE = "WOOF_EXACT_CR"
 #: The macro a kernel unit sees when the correctly rounded stand-ins are prepended (with :data:`MACRO`)
 CR_MACRO = "WOOF_TRIG64_CR"
+#: What a receipt and a parity claim say about an exact-cr run
+CR_LABEL = "exact-cr: exact-mode physics, correctly rounded binary64 trig (within 1 ulp per call), not word-exact"
 #: The kernel headers :func:`cr_header_text` composes, in order
 CR_HEADERS = ("f64cr.cuh", "cr_cos_flt64.cuh", "cr_asin_flt64.cuh", "cr_trig64_g239.cuh")
 
@@ -55,13 +63,27 @@ def enabled() -> bool:
     raise ValueError(f"{VARIABLE}={value!r}; expected 1 (opt in) or unset")
 
 
+def cr_requested(environ=None) -> bool:
+    """True when ``WOOF_EXACT_CR=1`` (exact-cr), False when unset or 0."""
+    value = (os.environ if environ is None else environ).get(CR_VARIABLE, "").strip().lower()
+    if value in ("", "0", "off", "false"):
+        return False
+    if value in ("1", "on", "true"):
+        return True
+    raise ValueError(f"{CR_VARIABLE}={value!r}; expected 1 (opt in) or unset")
+
+
 def route(corrected: bool = False) -> str | None:
     """The binary64 trig a glibc-gated kernel compiles: ``'glibc239'`` (the opt-in transcription),
-    ``'cr'`` (``corrected``: a corrected-mode route with no correctly rounded path of its own), or None
-    (refused)."""
-    if enabled():
+    ``'cr'`` (exact-cr, or ``corrected`` for a corrected-mode route with no correctly rounded path of its
+    own), or None (refused). Both opt-ins at once are refused by name."""
+    glibc, cr = enabled(), cr_requested()
+    if glibc and cr:
+        raise ValueError(f"{VARIABLE}=1 and {CR_VARIABLE}=1 are both set: the first gives glibc's words, the "
+                         "second the correctly rounded ones; set one")
+    if glibc:
         return "glibc239"
-    return "cr" if corrected else None
+    return "cr" if cr or corrected else None
 
 
 def cr_header_text() -> str:
@@ -71,6 +93,13 @@ def cr_header_text() -> str:
     return "\n".join((root / name).read_text(encoding="utf-8") for name in CR_HEADERS) + "\n"
 
 
+def receipt(environ=None) -> dict | None:
+    """The block a run receipt carries under exact-cr, else None."""
+    if not cr_requested(environ):
+        return None
+    return {"variable": CR_VARIABLE, "label": CR_LABEL, "exact": False}
+
+
 def header_path() -> Path:
     return Path(os.environ.get(SOURCE_VARIABLE) or
                 Path(__file__).resolve().parents[2] / "tools" / "glibc239_libm_gpu" / "glibc239_trig_flt64.cuh")
@@ -78,7 +107,7 @@ def header_path() -> Path:
 
 def header_text(kind: str | None = None) -> str:
     """The trig ``kind`` names (default :func:`route`): the transcription behind its macro (raises when the
-    checkout lacks it), or for ``'cr'`` :func:`cr_header_text`."""
+    checkout lacks it), or under exact-cr :func:`cr_header_text`."""
     if (kind or route()) == "cr":
         return cr_header_text()
     path = header_path()
@@ -123,4 +152,5 @@ __device__ __forceinline__ double g239_atan2(double y, double x)
 def refusal_suffix() -> str:
     """The sentence a refusal ends with: how to opt in."""
     return (f"; set {VARIABLE}=1 in a source checkout to use the opt-in LGPL transcription of glibc's "
-            "(see NOTICE)")
+            f"(see NOTICE), or {CR_VARIABLE}=1 (exact-cr) for the correctly rounded functions, within 1 ulp "
+            "of glibc's and not word-exact")
