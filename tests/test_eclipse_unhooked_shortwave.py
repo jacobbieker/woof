@@ -130,6 +130,9 @@ def test_exact_mode_is_the_undimmed_scheme_and_correct_mode_dims(sw):
     """Exact mode: every shortwave word equals the no-eclipse run's (WRF's
     driver hands these schemes no obscur, so its fluxes are the scheme's
     own).  Correct mode: SWDOWN is that times 1 - obscur, as before FQ32."""
+    from woof import backend
+    if sw == 3 and backend.active() == "mlx":
+        pytest.skip("CAM radiation is refused on Metal by name (woof/core/cam3.py)")
     import cupy as cp
     clear, _, _ = _radiate(cp, sw, on=False, eclipse=0)
     exact, obscur, ecobsc = _radiate(cp, sw, on=False)
@@ -138,6 +141,8 @@ def test_exact_mode_is_the_undimmed_scheme_and_correct_mode_dims(sw):
     assert obscur_c.tobytes() == obscur.tobytes()
     # The obscuration is still published (WRF copies obscur out either way).
     assert ecobsc.tobytes() == obscur.tobytes()
+    # on the domain's (ny, nx), also for FLG, whose adapter holds flat columns
+    assert ecobsc.shape == clear["swdown"].shape
     assert set(exact) == set(clear) and {"swdown", "rthratensw"} <= set(exact)
     for name in clear:
         assert exact[name].tobytes() == clear[name].tobytes(), name

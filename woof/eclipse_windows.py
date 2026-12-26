@@ -212,11 +212,20 @@ class EclipseRadiation:
             start = start.astimezone(timezone.utc).replace(tzinfo=None)
         if not eclipses_during(start, start+timedelta(seconds=cfg.run_seconds)):
             return None
-        return cls(radiation)
+        return cls(radiation, shape=(int(cfg.ny), int(cfg.nx)))
 
-    def __init__(self, radiation):
+    def __init__(self, radiation, shape=None):
         self.start_time = radiation.start_time
-        self.geometry = EclipseGeometry(radiation.latitude_deg, radiation.longitude_deg)
+        latitude, longitude = radiation.latitude_deg, radiation.longitude_deg
+        # An adapter that holds its columns flat (FLG's (ny*nx,) row-major
+        # grids) still publishes ECOBSC/ECMASK and dims (ny, nx) fields:
+        # view its grids on the domain's shape (a reshape of a contiguous
+        # device grid still aliases it).
+        if shape is not None and getattr(latitude, "ndim", 2) == 1 \
+                and latitude.size == shape[0] * shape[1]:
+            latitude = latitude.reshape(shape)
+            longitude = longitude.reshape(shape)
+        self.geometry = EclipseGeometry(latitude, longitude)
         self.base_fields = None
         self.base_heating = None
         self.base_diagnostics = None
