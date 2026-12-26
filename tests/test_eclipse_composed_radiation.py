@@ -108,6 +108,7 @@ def _radiate(lw, sw, eclipse=1, variant="rrtmg_legacy"):
     out = {name: cp.asnumpy(driver.fields[name]).copy()
            for name in ("swdown", "gsw") if name in driver.fields}
     out["rthratensw"] = cp.asnumpy(driver.rthratensw).copy()
+    out["rthratenlw"] = cp.asnumpy(driver.rthratenlw).copy()
     return driver, out, obscur
 
 
@@ -136,9 +137,17 @@ def test_rrtmg_shortwave_is_dimmed_once_with_any_longwave(lw, variant, native):
     assert composed.radiation_callable.native_eclipse is native
     assert obscur_c.tobytes() == obscur.tobytes()
     assert set(got) == set(want) and {"swdown", "rthratensw"} <= set(got)
-    for name in want:
+    for name in set(want) - {"rthratenlw", "rthratensw"}:
         assert np.abs(want[name]).max() > 0.0, name
         assert got[name].tobytes() == want[name].tobytes(), name
+    # The published RTHRATENSW is WRF's driver residual (LW + SW) - LW
+    # (module_radiation_driver.F), so it carries the rounding of whichever
+    # longwave the run uses: equal to the 4/4 pair's within that rounding,
+    # never a (1-obscur) factor away.
+    sw_got, sw_want = got["rthratensw"], want["rthratensw"]
+    assert np.abs(sw_want).max() > 0.0
+    total = np.maximum(np.abs(want["rthratenlw"]), np.abs(got["rthratenlw"])) + np.abs(sw_want)
+    assert (np.abs(sw_got - sw_want) <= 2 * np.spacing(total.astype(np.float32))).all()
 
     # Once, as WRF: SCON*(1-obscur) is linear in every shortwave flux, so the
     # dimmed SWDOWN is the undimmed one times (1-obscur), not its square.
