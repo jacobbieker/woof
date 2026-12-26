@@ -508,7 +508,7 @@ STATE_REBUILT_ATTRS = frozenset({
     "_mp_held_windows",
     # The bands that measure this parent's fallout through their interface:
     # bound when the band is built, empty between its parent's steps.
-    "_mp_fall_through",
+    "_mp_fall_through", "_mp_fall_inline", "_mp_fall_open_top",
     # The receipt's count of a mixed-scheme nest's start conversion, set when
     # the nest is built (woof.ingest.nest_init): no model state.  Without the
     # row a parent-started mixed-microphysics nest could write no checkpoint.
@@ -1581,6 +1581,12 @@ DRIVER_CHECKPOINT_ONLY_ATTRS = frozenset({"olr", "cldfra", "radiation_flux_diagn
 DRIVER_HELD_FORCING_ATTRS = frozenset({"gf_rthblten", "gf_rqvblten"})
 
 DRIVER_REBUILT_ATTRS = frozenset({
+    # Whether this radiation call's SWDDIR/SWDDIF/SWDDNI came from the
+    # driver's Ruiz-Arias split (woof.core.ruiz_arias): set by every
+    # radiation call before anything reads it (the urban split on the same
+    # step); initialize_physics starts it False.  The split fields
+    # themselves ride ``fields``.
+    "_swdd_from_split",
     # WRF v4.8.0 MYNN-SFC call-site scratch (woof.core.mynnsfc_b66187f):
     # the constant dx2d, absent-optional scratch, pointer tables and the
     # surface driver's own call-local CQS, which mynnsfc_driver overwrites
@@ -1812,7 +1818,7 @@ DRIVER_REBUILT_ATTRS = frozenset({
     # Dynamics forcing is integrator-owned: the restart-carried state pair
     # on ARW, or buffers refilled before phase 1 on MPAS. Column spacing is
     # static constructor input. Raw PBL forcing is serialized above.
-    "gf_rthdynten", "gf_rqvdynten", "gf_dx_column", "column_dx_differs", "gf_active_column",
+    "gf_rthdynten", "gf_rqvdynten", "gf_dx_column", "column_dx_differs", "drag_keeps_one_spacing", "gf_active_column",
     # The Shin-Hong passenger-repair advisory latch (task #206): a
     # print-once flag, not state.  Rebuilt False at driver init, so a
     # resumed run that needs the repair says so once again -- an
@@ -1936,6 +1942,10 @@ RADIATION_CALLABLE_CONTAINERS = frozenset({
     # call workspaces. inputs is the adapter's fully overwritten pack.
     "column", "inputs",
     "chunk_workspace",
+    # RTE+RRTMGP's table-bounded pressure and temperature columns inside a
+    # captured graph (RRTMGPRadiation._gas_bound_out): scratch, overwritten by
+    # every firing before the kernels read it; eager radiation never makes it.
+    "_gas_bound_buffers",
     # Legacy-RRTMG adapter containers, all rebuild-on-load: _C (the LW
     # coefficient dict) and _sw_tables/_cuda_sw/_ozone_climo are
     # digest-checked deterministic loads of packaged assets performed at
@@ -3636,6 +3646,9 @@ def _drop_default_off_run_keys(values: dict) -> None:
         values.pop("tempo_hailhyperaware", None)
     if values.get("tempo_hailhyperaware", True) is True:
         values.pop("tempo_hailhyperaware", None)
+    for _aware in ("tempo_aerosolaware", "tempo_hailaware"):
+        if values.get(_aware, True) is True:
+            values.pop(_aware, None)
     # The TEMPO limiter echoes only when a run named one (absent = "auto").
     if values.get("tempo_rain_snow_limiter", "auto") == "auto":
         values.pop("tempo_rain_snow_limiter", None)
@@ -3812,6 +3825,24 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # which every earlier header ran.
     if values.get("nest_keeps_parent_ice", False) is False:
         values.pop("nest_keeps_parent_ice", None)
+    # The biogenic ket added once (FQ23): absent while off, which every
+    # earlier header ran.
+    if values.get("bioemi_ket_added_once", False) is False:
+        values.pop("bioemi_ket_added_once", None)
+    # Thompson's warm rime to rain (FQ26): absent while off, which every
+    # earlier header ran.
+    if values.get("thompson_warm_rime_to_rain", False) is False:
+        values.pop("thompson_warm_rime_to_rain", None)
+    # DYNAMIC_VIC's defined YD start (FQ28): absent while off, which every
+    # earlier header ran.
+    if values.get("noahmp_dvic_defined_start", False) is False:
+        values.pop("noahmp_dvic_defined_start", None)
+    # RR2's floored infiltration-curve base (FQ29): likewise.
+    if values.get("noahmp_dvic_capacity_base_floor", False) is False:
+        values.pop("noahmp_dvic_capacity_base_floor", None)
+    # DYNAMIC_VIC's floored I_0 moisture (FQ31): likewise.
+    if values.get("noahmp_dvic_i0_moisture_floor", False) is False:
+        values.pop("noahmp_dvic_i0_moisture_floor", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -4019,7 +4050,16 @@ CHEM_FORK_RUN_DEFAULTS = {"simple_dir_fdb": 0, "enh_vermix": False,
                           "inventory_temporal_profiles": "edgar",
                           # The fire diurnal profile at its default (the
                           # solar curve, every run before the key).
-                          "fire_diurnal_profile": "solar"}
+                          "fire_diurnal_profile": "solar",
+                          # WRF's biogenic switch at its default (none, every
+                          # run before the key) and its cadence.
+                          "bio_emiss_opt": 0, "bioemdt": 0.0,
+                          # The convective transport's updraft switches at
+                          # WRF's defaults (every run before the keys).
+                          "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
+                          # The UoC dust model at WRF's default (every run
+                          # before the key).
+                          "dust_schme": 2}
 
 
 def _drop_inert_fire_block(values: dict) -> None:
@@ -5250,14 +5290,15 @@ def _driver_manifest(driver, *, streaming=False, state_shape=None,
         raise RestartManifestError(
             "restart of a run coupled to an external ocean is not ported: the "
             "ocean's state and the coupling-interval average are not checkpointed")
-    # --wrf-hydro (woof.wrf_hydro_route): likewise left to the digest's own
-    # inventory and refused for a checkpoint.
+    # --wrf-hydro (woof.wrf_hydro_route): left to the digest's own inventory;
+    # a checkpoint carries it under wrf_hydro/ (_wrf_hydro_manifest).  A
+    # streamed ([tiles]) inventory splits the mass grid the routing couples
+    # whole, and is refused.
     hydro_coupled = getattr(driver, "wrf_hydro", None) is not None
-    if hydro_coupled and not digest:
+    if hydro_coupled and streaming:
         raise RestartManifestError(
-            "restart, a checkpoint or a streamed ([tiles]) inventory of a run coupled to "
-            "WRF-Hydro (--wrf-hydro) is not ported: the routing state (routing-grid soil and "
-            "heads, channel, lakes, buckets) is not carried")
+            "a streamed ([tiles]) inventory of a run coupled to WRF-Hydro (--wrf-hydro) is not "
+            "ported: the routing couples the whole mass grid, not a tile of it")
     for name in sorted(vars(driver)):
         if (coupled and name == "external_ocean") or (hydro_coupled and name == "wrf_hydro"):
             continue
@@ -5304,6 +5345,8 @@ def _driver_manifest(driver, *, streaming=False, state_shape=None,
     manifest.update(_tracer_pbl_manifest(driver))
     manifest.update(_fire_manifest(driver))
     manifest.update(_hydro_manifest(driver))
+    if not digest:
+        manifest.update(_wrf_hydro_manifest(driver))
     manifest.update(_ocean_manifest(driver))
     for tend_name in _live_driver_tendency_attrs(driver):
         tend = getattr(driver, tend_name)
@@ -5418,6 +5461,48 @@ def _tracer_pbl_manifest(driver):
 def _hydro_manifest(driver):
     hydro = getattr(driver, "hydro", None)
     return {} if hydro is None else {f"hydro/{key}": value for key, value in hydro.arrays.items()}
+
+
+def _wrf_hydro_manifest(driver):
+    """--wrf-hydro's exchange planes and routing state (woof.wrf_hydro_route)."""
+    seam = getattr(driver, "wrf_hydro", None)
+    if seam is None:
+        return {}
+    return {f"wrf_hydro/{key}": value for key, value in seam.checkpoint_arrays().items()}
+
+
+def _validate_wrf_hydro_payload(stored, header, driver):
+    """A checkpoint's WRF-Hydro routing against the resuming run, before any
+    mutation: both or neither, and then the same tree, options, grids,
+    steps, start and domain.  A checkpoint without the routing resumes a
+    coupled run only when its hydro.namelist restarts the routing from a
+    HYDRO_RST file (RESTART_FILE), as WRF restarts it."""
+    seam = getattr(driver, "wrf_hydro", None)
+    incoming = {key[len("wrf_hydro/"):]: value for key, value in stored.items()
+                if key.startswith("wrf_hydro/")}
+    metadata = (header.get("driver") or {}).get("wrf_hydro")
+    if seam is None:
+        if incoming or metadata is not None:
+            raise RestartMismatchError(
+                "restart carries WRF-Hydro routing state (--wrf-hydro) but this run is not "
+                "coupled to WRF-Hydro; resume it with the same --wrf-hydro hydro.namelist")
+        return
+    if not incoming and metadata is None:
+        if seam.restarts_from_file():
+            if getattr(seam.routing, "reservoir_da", None) is not None:
+                raise RestartMismatchError(
+                    "WRF-Hydro (--wrf-hydro) restart cannot continue: lake_option 3 reservoirs "
+                    "restarted from RESTART_FILE into a resumed forecast are not ported (their "
+                    "observation clock is the forecast's start)")
+            return
+        raise RestartMismatchError(
+            "this run is coupled to WRF-Hydro (--wrf-hydro) but the restart carries no routing "
+            "state; resuming would start the routing cold mid-run.  Resume without --wrf-hydro, "
+            "or name a HYDRO_RST file in the hydro.namelist's RESTART_FILE")
+    try:
+        seam.validate_checkpoint(metadata, incoming)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RestartMismatchError(f"WRF-Hydro (--wrf-hydro) restart cannot continue: {exc}") from exc
 
 
 def _checkpoint_ocean(driver):
@@ -5837,6 +5922,9 @@ def _prepare_restart(path, state, cfg, *, run_trackers=None,
         hydro = getattr(driver, "hydro", None)
         if hydro is not None:
             driver_header["hydro"] = hydro.checkpoint_metadata()
+        wrf_hydro = getattr(driver, "wrf_hydro", None)
+        if wrf_hydro is not None:
+            driver_header["wrf_hydro"] = wrf_hydro.checkpoint_metadata()
         ocean = _checkpoint_ocean(driver)
         if ocean is not None:
             from woof.ocean.checkpoint import snapshot as ocean_snapshot
@@ -6267,6 +6355,11 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'diff_6th_rate_per_second': False,
     'wdm7_rain_fall_conserves_water': False,
     'nest_keeps_parent_ice': False,
+    'bioemi_ket_added_once': False,
+    'thompson_warm_rime_to_rain': False,
+    'noahmp_dvic_defined_start': False,
+    'noahmp_dvic_capacity_base_floor': False,
+    'noahmp_dvic_i0_moisture_floor': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -6787,6 +6880,9 @@ def _require_config_match(stored_config: dict, cfg, path, *,
         if key == "tempo_profile":
             stored = "" if stored is absent else stored
             live = "" if live is absent else live
+        if key in ("tempo_aerosolaware", "tempo_hailaware"):
+            stored = True if stored is absent else stored
+            live = True if live is absent else live
         if key in ("tempo_version", "tempo_hailhyperaware"):
             # Read by TEMPO alone; a header without the generation ran v3.0.3,
             # whose hail switch does not exist (absent = the default True).
@@ -7070,6 +7166,8 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "cu_gf_version": "wrf_461",
                           "tempo_version": "v3.0.3",
                           "tempo_hailhyperaware": True,
+                          "tempo_aerosolaware": True,
+                          "tempo_hailaware": True,
                           "tempo_rain_snow_limiter": "auto",
                           "satmedmf_precision": "double",
                           "satmedmf_options": "hr4",
@@ -7106,6 +7204,11 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "diff_6th_rate_per_second": False,
                           "wdm7_rain_fall_conserves_water": False,
                           "nest_keeps_parent_ice": False,
+                          "bioemi_ket_added_once": False,
+                          "thompson_warm_rime_to_rain": False,
+                          "noahmp_dvic_defined_start": False,
+                          "noahmp_dvic_capacity_base_floor": False,
+                          "noahmp_dvic_i0_moisture_floor": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,
@@ -7489,7 +7592,7 @@ RESTART_MEMBER_NAMESPACES = (
     "diag/", "held/", "pbl/", "radiation/",
     # The dedicated stochastic validator checks the exact spectrum inventory,
     # member, recipe and process metadata before this namespace closure.
-    "stochastic/", "fire/", "hydro/", "ocean/", "trajectory/", "feedback_base/", "feedback_geography/", "longstep/",
+    "stochastic/", "fire/", "hydro/", "wrf_hydro/", "ocean/", "trajectory/", "feedback_base/", "feedback_geography/", "longstep/",
 )
 
 
@@ -7964,9 +8067,19 @@ def _terrain_clock_default_flip(stored, live, *, to="local_face") -> bool:
 #: cadence before the field; so2so4_qc_threshold: WRF's qc > 0;
 #: inventory_temporal_profiles: its default, read for an absent key as the
 #: configuration match does, see CHEM_FORK_RUN_DEFAULTS).
+#: Chem process arrays (``chemdiag_<name>``) added to an existing set after
+#: its checkpoints existed, with the RunConfig switch, and its off value, that
+#: decides whether the process reads them.  emission.biogenic's e_bio joined
+#: the RADM2 sets with bio_emiss_opt (default 0, which reads nothing).
+LATE_CHEM_PROCESS_ARRAYS = {"chemdiag_bio_e_bio": ("bio_emiss_opt", 0)}
+
+
 LATE_DEFAULT_RUN_FIELDS = {"photdt": 0.0, "so2so4_qc_threshold": 0.0,
                            "inventory_temporal_profiles": "edgar",
-                           "fire_diurnal_profile": "solar"}
+                           "fire_diurnal_profile": "solar",
+                           "bio_emiss_opt": 0, "bioemdt": 0.0,
+                           "conv_tr_wetscav": 1, "conv_tr_aqchem": 1,
+                           "dust_schme": 2, "fire_crown": 0, "fire_crown_cbh": 0.0}
 
 
 def _identity_matches_under_current_rules(header, model) -> bool:
@@ -10607,6 +10720,14 @@ def _validate_restart(path, state, cfg, *,
         state._wrf_th_phy_m_t0 = cp.empty_like(state.thp)
     expected_state = {name for name in serialized_state_attrs(state)
                       if getattr(state, name, None) is not None}
+    # A process array added after checkpoints of its set existed, read only
+    # with its switch on: a checkpoint written before it lacks it, and with
+    # the switch off it keeps the zeros it was allocated with, which nothing
+    # reads (LATE_CHEM_PROCESS_ARRAYS).
+    for name, (switch, off) in LATE_CHEM_PROCESS_ARRAYS.items():
+        if (name in expected_state and name not in stored_state
+                and getattr(cfg, switch, off) == off):
+            expected_state.discard(name)
     if set(stored_state) != expected_state:
         missing = expected_state - set(stored_state)
         detail = ""
@@ -10652,6 +10773,7 @@ def _validate_restart(path, state, cfg, *,
     driver = getattr(state, "physics", None)
     _validate_member_namespaces(stored, state, driver, path, format_version, cfg=cfg)
     _validate_hydro_payload(stored, header, driver)
+    _validate_wrf_hydro_payload(stored, header, driver)
     _validate_ocean_payload(stored, header, driver)
     driver_keys = [key for key in stored
                    if key.startswith(("driver/", "fields/", "cumulus/", "held/", "pbl/"))]
@@ -10982,6 +11104,18 @@ def _restore_driver(stored, header, state, driver, elapsed, asarray,
         for key, target in hydro.arrays.items():
             target[...] = asarray(stored[f"hydro/{key}"])
         hydro.restore_metadata(header["driver"]["hydro"])
+
+    wrf_hydro = getattr(driver, "wrf_hydro", None)
+    wrf_hydro_meta = (header.get("driver") or {}).get("wrf_hydro")
+    if wrf_hydro is not None and wrf_hydro_meta is None:
+        # RESTART_FILE restarts the routing at the resume time (validated)
+        wrf_hydro.resume_from_file(elapsed)
+    if wrf_hydro is not None and wrf_hydro_meta is not None:
+        wrf_hydro.restore_checkpoint(
+            wrf_hydro_meta,
+            {key[len("wrf_hydro/"):]: value for key, value in stored.items()
+             if key.startswith("wrf_hydro/")},
+            asarray)
 
     _ls_meta = (header.get("driver") or {}).get("longstep")
     if _ls_meta is not None:

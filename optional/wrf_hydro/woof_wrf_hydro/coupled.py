@@ -27,7 +27,10 @@ coupled run: SUBRTSWCRT and OVRTSWCRT (rt_option 1 and 2), channel_option 1
 and 2 (Route_Link reaches, Muskingum and Muskingum-Cunge, woof_wrf_hydro.channel:
 the reach branch of drive_CHANNEL with UDMP_OPT = 0, lake outlet reaches
 routing level-pool or pass-through lakes, or lake_option 3's reservoirs, in
-the reach branch's reservoir call), channel_option 3
+the reach branch's reservoir call; with UDMP_OPT = 1 the NWM user-defined
+mapping, woof_wrf_hydro.udmp: RunOffDisag, drive_CHANNEL_RSL's lateral
+inflow from udmap_file's weights and its reach loop, and the NHDPlus bucket
+simp_gw_buck_nhd for GWBASESWCRT 1 and 4), channel_option 3
 with level-pool or pass-through lakes or lake_option 3's persistence/level-pool
 hybrid and RFC-forecast reservoirs (woof_wrf_hydro.reservoir_da), GWBASESWCRT
 0, 1, 2 and 3.  GWBASESWCRT = 3 is the 2-D aquifer (woof_wrf_hydro.gw2d):
@@ -40,18 +43,34 @@ get_basn_area runs for every GWBASESWCRT > 0 and writes the bucket's
 basns_area, which only GWBASESWCRT 1/2 allocate, and stops with a
 segmentation fault.  This driver computes what follows (the oracle stands in
 zero-length bucket arrays; none of it is read by the aquifer).  Refused by
-name here or in the namelist mapper: UDMP_OPT = 1 (the NWM user-defined
-mapping, drive_CHANNEL_RSL),
-GWBASESWCRT = 3 with AGGFACTRT > 1 or gwsoilcpl > 0
-without SUBRTSWCRT/OVRTSWCRT, restarts (RESTART_FILE,
-rst_typ = 1), sys_cpl other than 2, rtFlag = 0 (no SUBRTSWCRT, OVRTSWCRT
+name here or in the namelist mapper: UDMP_OPT = 1 with channel_option 3
+or GWBASESWCRT = 2 or 3, channel_bypass, GWBASESWCRT = 3 with AGGFACTRT > 1 or gwsoilcpl > 0
+without SUBRTSWCRT/OVRTSWCRT, the per-process binary restart (rst_bi_in or
+rst_bi_out = 1), sys_cpl other than 2, rtFlag = 0 (no SUBRTSWCRT, OVRTSWCRT
 or GWBASESWCRT), channel-only modes.
 
-``version = "wrf_481"`` (opt-in; the default ``"wrf_471"`` keeps WRF 4.7.1's
-words) follows WRF 4.8.1's hydro/, which differs from 4.7.1's in one routed
-word: the reach commit keeps a Route_Link reservoir reach's outflow
-(woof_wrf_hydro.channel), where 4.7.1 overwrites it with zero; it also reads
-an empty ``diversions_file`` (woof_wrf_hydro.namelist).
+Restarts, as WRF-Hydro makes them (woof_wrf_hydro.restart_file): every
+rst_dt minutes from the start (or, with rst_dt <= 0, at 00:00 on the first
+of a month) HYDRO_out writes ``HYDRO_RST.<date>_DOMAIN<igrid>`` into the
+output directory; a non-empty RESTART_FILE (relative to the namelist) is
+read at the end of HYDRO_ini, the LSM grid's soil, ponding and drainage
+too with rst_typ = 1, whose first exchange then keeps them in place of
+WRF's (module_wrf_HYDRO.F90 :191-202); the bucket's levels with
+GW_RESTART = 1; RSTRT_SWC = 1 zeroes the stream and lake accumulations after
+the start time's output.  woof's own checkpoints carry more than a HYDRO_RST
+file (:meth:`WrfHydroCoupled.checkpoint_arrays`): a resumed forecast takes
+the words of one never stopped.
+
+``version`` names the WRF-Hydro tree: ``"wrf_481"`` (the default) follows
+WRF 4.8.1's hydro/, ``"wrf_471"`` (selectable) WRF 4.7.1's.  They differ in
+one routed word: 4.8.1's reach commit keeps a Route_Link reservoir reach's
+outflow (woof_wrf_hydro.channel), where 4.7.1 overwrites it with zero; 4.8.1
+also reads ``diversions_file`` (woof_wrf_hydro.diversions: HYDRO_ini reads
+a named file, and drive_CHANNEL_RSL diverts Muskingum-Cunge reaches' upstream
+inflows with it).  Streamflow nudging (UDMP_OPT = 1, woof_wrf_hydro.nudging)
+runs with or without temporal and bias persistence; with persistence a
+``nudgingLastObs.<date>.nc`` file is read at the start and written beside
+each HYDRO_RST file.
 
 Output, at out_dt as HYDRO_out schedules it (with the t0 frame when
 t0OutputFlag = 1): ``frxst_pts_out.txt`` in output_chrt's channel_option 3
@@ -67,6 +86,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
+
+from woof.io.netcdf_serialization import NETCDF4_IO_LOCK
 
 from . import grid_transform, namelist, routing_domain
 from ._compile import raw_module
@@ -94,6 +115,14 @@ def snap(routing_dt, hydro_dt):
     return routing_dt
 
 
+def _nint(x) -> int:
+    """Fortran's NINT: the nearest integer, halves away from zero."""
+    import math
+
+    x = float(x)
+    return int(math.floor(x + 0.5)) if x >= 0 else -int(math.floor(-x + 0.5))
+
+
 def refusals(cfg, groups):
     """What the coupled driver does not run, by name (before any file is read)."""
     nl = groups["hydro_nlist"]
@@ -105,9 +134,16 @@ def refusals(cfg, groups):
         raise namelist.UnportedOption(
             "SUBRTSWCRT = OVRTSWCRT = GWBASESWCRT = 0: rtFlag is 0 (config.F90 :933) and "
             "wrf_cpl_HYDRO returns without routing anything")
-    if str(nl.get("restart_file", "") or "") or int(nl.get("rst_typ", 0)) == 1:
-        raise namelist.UnportedOption("RESTART_FILE / rst_typ = 1: restarting WRF-Hydro's "
-                                      "routing state is not ported")
+    for key in ("rst_typ", "rst_bi_in", "rst_bi_out", "rstrt_swc", "gw_restart"):
+        # config.F90 :265-283: "hydro.namelist ERROR: Invalid <key> specified"
+        if int(nl.get(key, 0)) not in (0, 1):
+            raise ValueError(f"{key} = {nl[key]!r}: WRF-Hydro stops (\"hydro.namelist ERROR: "
+                             f"Invalid {key} specified\")")
+    for key in ("rst_bi_in", "rst_bi_out"):
+        if int(nl.get(key, 0)) == 1:
+            raise namelist.UnportedOption(
+                f"{key} = 1: the per-process binary restart (RESTART_IN_bi/RESTART_OUT_bi) is "
+                "not ported; the NetCDF HYDRO_RST file (rst_bi_in = rst_bi_out = 0) is")
     if cfg.gwbaseswcrt == 3 and cfg.gwsoilcpl > 0 and not (cfg.subsurface or cfg.overland):
         raise namelist.UnportedOption(
             "gwsoilcpl > 0 without SUBRTSWCRT or OVRTSWCRT: gwSoilFlux reads the routing "
@@ -118,7 +154,7 @@ class WrfHydroCoupled:
     """HYDRO_ini, then one :meth:`exchange` per LSM step."""
 
     def __init__(self, namelist_path, *, ix, jx, zs, vegtyp, soltyp, hydro_dt, start,
-                 output_dir=None, version="wrf_471"):
+                 output_dir=None, version=namelist.VERSIONS[0]):
         import cupy as cp
 
         from . import baseflow, diffusive, levelpool, overland, subsurface
@@ -138,6 +174,26 @@ class WrfHydroCoupled:
         self.dtrt_ch = snap(cfg.dtrt_ch, hydro_dt)
         self.start = start
         self.elapsed = 0
+        # HYDRO_rst_in's sincedate, RESTART_OUT_nc's Since_Date
+        self.since_date = start
+        # rt_domain's out_counts, his_out_counts and rst_counts (module_RT.F90 :512-514)
+        self.out_counts, self.his_out_counts, self.rst_counts = 0, 0, 1
+        # RT_DOMAIN%initialized: wrf_cpl_HYDRO's first call is the one rst_typ = 1 changes
+        self.initialized = False
+        # HYDRO_ini's HYDRO_out and RSTRT_SWC reset, made at the first exchange
+        # (the state they read is the same until then)
+        self.initial_output_pending = True
+        self.restart_file = str(nl.get("restart_file", "") or "").strip()
+        # read_rt_nlst: RESTART_FILE empty sets rst_typ to 0 (config.F90 :796)
+        self.rst_typ = int(nl.get("rst_typ", 0)) if self.restart_file else 0
+        self.rst_dt = float(nl.get("rst_dt", 0) or 0)
+        self.rstrt_swc = int(nl.get("rstrt_swc", 0))
+        self.gw_restart = int(nl.get("gw_restart", 0))
+        if self.restart_file and not (path.parent / self.restart_file).is_file():
+            # config.F90 :252-254
+            raise routing_domain.MissingInput(
+                f"RESTART_FILE {self.restart_file!r} (relative to {path.parent}): WRF-Hydro "
+                "stops (\"hydro.namelist ERROR:= Hydro RESTART_FILE not found.\")")
         self.out_dt = int(nl.get("out_dt", 60)) * 60
         self.t0_output = int(nl.get("t0outputflag", 1)) == 1
         self.igrid = int(nl.get("igrid", 1))
@@ -153,6 +209,7 @@ class WrfHydroCoupled:
         z = lambda shape=(jxrt, ixrt): cp.zeros(shape, cp.float32)  # noqa: E731
         # the LSM-side copies (RT_DOMAIN's SMC, SH2OX, INFXSRT, SOLDRAIN, SICE)
         self.smc, self.sh2ox, self.sice = (z((nsoil, jx, ix)) for _ in range(3))
+        self.stc = z((nsoil, jx, ix))    # RT_DOMAIN's STC: WRF's TSLB, kept for HYDRO_RST
         self.infxsrt, self.soldrain, self.head_lsm = z((jx, ix)), z((jx, ix)), z((jx, ix))
         # disaggregateDomain's weights: LandRT_ini :1640-1641
         self.infxswgt = cp.full((jxrt, ixrt), F(1.0) / F(dom.aggfactrt * dom.aggfactrt),
@@ -200,7 +257,31 @@ class WrfHydroCoupled:
         self.qstrm_ts, self.qstrm_acc, self.lake_ts = z(), z(), z()
         self.qinflowbase = z()
         self.bucket = None
-        if cfg.gwbaseswcrt in (1, 2):
+        self.udmap = self.nhd = self.nudging = None
+        if cfg.udmp:
+            # UDMP_OPT = 1: udmap_file's mapping and the NHDPlus bucket (woof_wrf_hydro.udmp)
+            from .udmp import NhdBucket, UserDefinedMapping
+
+            self.udmap = UserDefinedMapping(
+                dom.udmp, nlinksl=dom.reaches["nlinksl"], ix=ix, jx=jx, agg=dom.aggfactrt,
+                area_lsm=self.static["area_lsm"], dist9=self.static["dist9"],
+                infxswgt=self.infxswgt, overland=cfg.overland, subsurface=cfg.subsurface)
+            nl_ = dom.reaches["nlinksl"]
+            self.qout_nhd = cp.zeros(nl_, cp.float32)   # qout_gwsubbas, 0 without a bucket
+            if cfg.nudging:
+                from .nudging import StreamNudging
+
+                self.nudging = StreamNudging(self.groups, base=path.parent, reaches=dom.reaches,
+                                             dt=int(F(hydro_dt)),   # lsmDt = nlst%dt
+                                             channel_option=cfg.channel_option)
+            if dom.nhd_buckets is not None:
+                B = dom.nhd_buckets
+                self.nhd = NhdBucket(B, mapping=self.udmap, basns_area=dom.udmp["basns_area"],
+                                     gwbaseswcrt=cfg.gwbaseswcrt, bucket_loss=cfg.bucket_loss)
+                self.z_nhd = d(B["z_init"])
+                self.qin_nhd = cp.zeros(nl_, cp.float32)
+                self.qloss_nhd = cp.zeros(nl_, cp.float32)
+        elif cfg.gwbaseswcrt in (1, 2):
             b = dom.buckets
             self.bucket = baseflow.GroundwaterBucket(
                 gwbaseswcrt=cfg.gwbaseswcrt, gwsubbasmsk=b["gwsubbasmsk"],
@@ -268,13 +349,92 @@ class WrfHydroCoupled:
             n = len(net["chanxi"])
             self.hlink, self.cvol = d(net["hlink"]), d(net["cvol"])
             self.qlink1, self.qlateral = cp.zeros(n, cp.float32), cp.zeros(n, cp.float32)
-        self._boundary_prev = None
+        # HYDRO_ini's init_diversions (WRF 4.8.1): read whenever diversions_file is
+        # named; drive_CHANNEL_RSL applies it on Muskingum-Cunge reaches only
+        self.diversions = self._div_tables = None
+        if cfg.io.get("diversions_file"):
+            from .diversions import Diversions
+
+            nudging_nl = self.groups.get("nudging_nlist", {})
+            self.diversions = Diversions(
+                cfg.io["diversions_file"], base=path.parent,
+                # nlst%timeSlicePath: NUDGING_nlist's in a nudging build, else its default
+                timeslice_path=nudging_nl.get("timeslicepath", "./nudgingTimeSliceObs/"),
+                linkid=dom.reaches["linkid"] if self.reaches else [])
+            if cfg.udmp and cfg.channel_option == 2 and self.diversions.active:
+                self._div_tables = tuple(d(a, a.dtype) for a in self.diversions.tables())
+        # nlst%DTCT where no diffusive channel carries it (config.F90 :828)
+        self._dtct = F(cfg.dtrt_ch)
         self.budget_log = None
         if self.output_dir is not None:
             self.output_dir.mkdir(parents=True, exist_ok=True)
-            if self.t0_output:
+        if self.restart_file:
+            self._read_restart_file(path.parent / self.restart_file)
+        self._fingerprint = self._static_fingerprint()
+
+    def _read_restart_file(self, path):
+        """HYDRO_rst_in: RESTART_IN_nc after the rest of HYDRO_ini."""
+        import cupy as cp
+
+        from . import restart_file
+
+        got = restart_file.read(self, path, rst_typ=self.rst_typ, gw_restart=self.gw_restart)
+        if got["his_out_counts"] is not None:
+            self.his_out_counts = got["his_out_counts"]
+        # DTCT = min(DTCT, DTRT_CH), or DTRT_CH when the file's is not positive
+        # (module_HYDRO_io.F90 :6739-6744); DTRT_CH is the namelist's here,
+        # before wrf_cpl_HYDRO snaps it
+        dtct = got["DTCT"] if got["DTCT"] is not None else self.dtct()
+        dtct = min(F(dtct), F(self.cfg.dtrt_ch)) if dtct > F(0) else F(self.cfg.dtrt_ch)
+        if self.channel is not None and not self.reaches:
+            self.channel.dtct[...] = cp.float32(dtct)
+        else:
+            self._dtct = F(dtct)
+        since = got["Since_Date"]
+        self.since_date = (datetime.strptime(since[:19], "%Y-%m-%d_%H:%M:%S")
+                           if since else self.start)
+        self.out_counts = 1              # RESTART_IN_nc's MPP_LAND "temporary fix"
+
+    def resume_clock(self, elapsed_seconds) -> None:
+        """A forecast resumed from a checkpoint without routing state, the
+        routing restarted from RESTART_FILE: WRF-Hydro's clock starts at the
+        resume time, as a WRF restart's does (startdate = olddate = the
+        restart time).  lake_option 3's reservoirs read their observations
+        from the start they were built with, and are refused here."""
+        if self.reservoir_da is not None:
+            raise ValueError("lake_option 3 reservoirs (reservoir_da) restarted from RESTART_FILE "
+                             "into a resumed forecast: their observation clock is the forecast's "
+                             "start, not the resume time")
+        if not self.initial_output_pending or self.elapsed:
+            raise ValueError("the routing has already run; its clock cannot move")
+        self.start = self.start + timedelta(seconds=int(round(float(elapsed_seconds))))
+        if self.since_date < self.start and not self.restart_file:
+            self.since_date = self.start
+
+    def dtct(self) -> np.float32:
+        """nlst%DTCT: the diffusive wave's adaptive channel step, else DTRT_CH."""
+        if self.channel is not None and not self.reaches:
+            return F(self.channel.dtct.get()[0])
+        return F(self._dtct)
+
+    def now(self) -> datetime:
+        """nlst%olddate: the routing's clock."""
+        return self.start + timedelta(seconds=self.elapsed)
+
+    def _initial_output(self):
+        """The end of HYDRO_ini: HYDRO_out (with HYDRO_rst_out when restarted,
+        which writes nothing at the start time), then RSTRT_SWC's reset."""
+        # a restart whose file holds his_out_counts > 0 writes nothing (its
+        # out_date is a whole output step after the start time)
+        if self.his_out_counts == 0:      # HYDRO_out's outflag at the start time
+            self.out_counts += 1
+            self.his_out_counts += 1
+            if self.t0_output and self.output_dir is not None:
                 self._write_outputs()
-            self.out_counts = 1
+        if self.rstrt_swc == 1:
+            self.ostate.to_lake.fill(0)
+            self.qstrm_acc.fill(0)
+        self.initial_output_pending = False
 
     def _init_reaches(self, dom, lake_mask, lakes):
         """channel_option 1/2: ReachRouting over Route_Link's reaches, every
@@ -285,7 +445,11 @@ class WrfHydroCoupled:
 
         R, net = dom.reaches, dom.network
         nl = R["nlinksl"]
-        ns = max(len(net["chanxi"]), nl)
+        udmp = self.cfg.udmp
+        # rt_allocate's nlinksize; under UDMP_OPT = 1 NLINKS counts the channel
+        # pixels and is raised to NLINKSL (module_RT.F90 :77-81)
+        nnodes = net["nnodes"] if udmp else len(net["chanxi"])
+        ns = max(nnodes, nl)
 
         def pad(a, t=np.float32, fill=0):
             out = np.full(ns, fill, t)
@@ -298,28 +462,46 @@ class WrfHydroCoupled:
                                          "bw", "tw", "tw_cc", "n_cc", "channk")}
         # node pixels to reaches through LLINKIDINDX (routing_domain._reaches),
         # on the lake mask disaggregateDomain leaves
-        lake_reach = np.where(lake_mask > 0, R["lake_reach"], -9999)
+        if udmp:
+            nodes = dict(ch_lnkrt_sl=np.zeros((1, 1), np.int64),
+                         lake_mskrt=np.zeros((1, 1), np.int32), chanxi=np.ones(ns, np.int64),
+                         chanyj=np.ones(ns, np.int64), node_area=cp.zeros(ns, cp.float32))
+        else:
+            nodes = dict(ch_lnkrt_sl=R["reach_sl"],
+                         lake_mskrt=np.where(lake_mask > 0, R["lake_reach"], -9999),
+                         chanxi=net["chanxi"], chanyj=net["chanyj"],
+                         node_area=pad(net["node_area"]))
         self.channel = channel.ReachRouting(
-            channel_option=self.cfg.channel_option, ch_lnkrt_sl=R["reach_sl"],
-            lake_mskrt=lake_reach, chanxi=net["chanxi"], chanyj=net["chanyj"],
-            node_area=pad(net["node_area"]), linkid=R["linkid"], to_node=R["to_node"],
-            nlinksl=nl, typel=pad(R["typel"], np.int32), lakes=lakes, lake_lookup=lake_of,
-            version=self.cfg.version, reservoir_da=self.reservoir_da, **props)
+            channel_option=self.cfg.channel_option, **nodes, linkid=R["linkid"],
+            to_node=R["to_node"], nlinksl=nl, typel=pad(R["typel"], np.int32), lakes=lakes,
+            lake_lookup=lake_of, version=self.cfg.version, reservoir_da=self.reservoir_da,
+            rsl=udmp, **props)
         self.qlink1, self.qlink2 = pad(R["qlink1"]), pad(R["qlink2"])
         self.hlink = pad(R["hlink"], fill=-999.0)        # rt_allocate's HLINK = -999
         self.cvol = cp.zeros(ns, cp.float32)
         self.qlateral, self.velocity, self.qloss = (cp.zeros(ns, cp.float32) for _ in range(3))
 
     # -- the coupling call ---------------------------------------------------
-    def exchange(self, *, smois, sh2o, infxsrt, soldrain, sfcheadrt) -> None:
+    def exchange(self, *, smois, sh2o, infxsrt, soldrain, sfcheadrt, tslb=None) -> None:
         """One wrf_cpl_HYDRO call; ``smois``/``sh2o`` (nsoil, jx, ix) and
-        ``sfcheadrt`` (jx, ix) are written in place."""
+        ``sfcheadrt`` (jx, ix) are written in place.  ``tslb`` (nsoil, jx, ix),
+        when given, is the soil temperature RT_DOMAIN's STC copies, which
+        only HYDRO_RST files carry."""
         import cupy as cp
 
-        cp.copyto(self.smc, smois)
-        cp.copyto(self.sh2ox, sh2o)
-        cp.copyto(self.infxsrt, infxsrt)
-        cp.copyto(self.soldrain, soldrain)
+        if self.initial_output_pending:
+            if self.nudging is not None:     # init_stream_nudging's lastObs read
+                self.nudging.start(self.start)
+            self._initial_output()
+        if self.initialized or self.rst_typ != 1:
+            # rst_typ = 1: the first call keeps the soil fields HYDRO_RST gave
+            # (module_wrf_HYDRO.F90 :191-202)
+            if tslb is not None:
+                cp.copyto(self.stc, tslb)
+            cp.copyto(self.smc, smois)
+            cp.copyto(self.sh2ox, sh2o)
+            cp.copyto(self.infxsrt, infxsrt)
+            cp.copyto(self.soldrain, soldrain)
         before = self._budget_state() if self.budget_log is not None else None
         self._hydro_exe()
         cp.copyto(smois, self.smc)
@@ -329,6 +511,7 @@ class WrfHydroCoupled:
             self.budget_log.append(self._budget_terms(before))
         self.soldrain.fill(0)            # HYDRO_exe :746-747
         self.sstate.end_hydro_step()
+        self.initialized = True
 
     def _hydro_exe(self) -> None:
         import cupy as cp
@@ -345,6 +528,8 @@ class WrfHydroCoupled:
                 dist9=s["dist9"], infxswgt=self.infxswgt, lksatfac=s["lksatfac"],
                 ch_netrt=s["ch_netrt"], sh2owgt=self.sh2owgt, elrt=s["elrt"],
                 soiltyp=s["soiltyp"], lake_mskrt=self.lake_mask, out=self.gt_out)
+        if self.udmap is not None and self.ov is None:
+            self.udmap.disaggregate(self.infxsrt, self.udmap.landrunoff)   # RunOffDisag
         infx = self.gt_out["infxsubrt"]
         if self.sub is not None:
             g = self.gt_out
@@ -354,7 +539,12 @@ class WrfHydroCoupled:
             self.ov.route(o, infx, self.qx, self.qy, dt=self.dt, dtrt_ter=self.dtrt_ter)
             infx.fill(0)
         else:
-            if self.sub is not None:
+            if self.udmap is not None:
+                # UDMP_OPT = 1: landRunOff takes the subsurface's spill; INFXSRT
+                # is not re-aggregated (HYDRO_exe :643-650)
+                if self.sub is not None:
+                    cp.copyto(self.udmap.landrunoff, infx)
+            elif self.sub is not None:
                 ix, jx = self.dom.ix, self.dom.jx
                 _k("hyd_runoff_aggregate")((((ix * jx) + 127) // 128,), (128,), (
                     infx, self.infxsrt, np.int32(ix), np.int32(jx),
@@ -364,6 +554,9 @@ class WrfHydroCoupled:
         cp.copyto(self.qstrm_ts, o.to_channel)
         self.qstrm_acc += self.qstrm_ts
         cp.subtract(o.to_lake, lake_dum, out=self.lake_ts)
+        if self.nhd is not None:
+            self.nhd.step(z=self.z_nhd, qin=self.qin_nhd, qout=self.qout_nhd,
+                          qloss=self.qloss_nhd, soldrain=self.soldrain, dt=self.dt)
         if self.bucket is not None:
             self.bucket.step(z=self.z_gw, qin=self.qin_gw, qout=self.qout_gw,
                              qinflowbase=self.qinflowbase, infxsrt=self.infxsrt,
@@ -376,7 +569,17 @@ class WrfHydroCoupled:
             gw.hydro_step(surface_head=o.head, gwsoilcpl=cfg.gwsoilcpl, elrt=s["elrt"],
                           soiltyp=g["soiltyprt"], smcrt=g["smcrt"], smcmaxrt=g["smcmaxrt"],
                           sldpth=self.dom.sldpth, zsoil=self.dom.zsoil)
-        if self.reaches:
+        if self.udmap is not None:
+            # drive_CHANNEL_RSL
+            if self.nudging is not None:        # setup_stream_nudging(0) at nlst%olddate
+                self.nudging.setup(self.start + timedelta(seconds=self.elapsed))
+            self.udmap.lateral(qlateral=self.qlateral, qstrmvolrt=self.qstrm_ts,
+                               qout_bucket=self.qout_nhd, dt=self.dt)
+            self.channel.route_rsl(qlink1=self.qlink1, qlink2=self.qlink2, hlink=self.hlink,
+                                   qlateral=self.qlateral, velocity=self.velocity,
+                                   qloss=self.qloss, dt=self.dt, dtrt_ch=self.dtrt_ch,
+                                   nudging=self.nudging, diversions=self._div_tables)
+        elif self.reaches:
             self.channel.route(qlink1=self.qlink1, qlink2=self.qlink2, hlink=self.hlink,
                                qlateral=self.qlateral, velocity=self.velocity, qloss=self.qloss,
                                qstrmvolrt=self.qstrm_ts, qinflowbase=self.qinflowbase,
@@ -398,11 +601,38 @@ class WrfHydroCoupled:
                 agg=self.dom.aggfactrt, head_rt=o.head, dist9=s["dist9"], smcrt=g["smcrt"],
                 smcmaxrt=g["smcmaxrt"], sice=self.sice, head_lsm=self.head_lsm,
                 sh2ox=self.sh2ox, smc=self.smc, infxswgt=self.infxswgt, sh2owgt=self.sh2owgt)
-        # HYDRO_time_adv and HYDRO_out
+        # HYDRO_time_adv, then HYDRO_out(did, 1): HYDRO_rst_out, then the history
         self.elapsed += int(round(float(self.dt)))
-        if self.output_dir is not None and self.elapsed == self._next_output():
-            self._write_outputs()
+        self._restart_out()
+        if self.elapsed == self._next_output():
+            if self.output_dir is not None:
+                self._write_outputs()
             self.out_counts += 1
+            self.his_out_counts += 1
+
+    def _restart_out(self):
+        """HYDRO_rst_out (module_HYDRO_drv.F90 :54-125): a HYDRO_RST file every
+        rst_dt minutes from the start (every step when the step is longer),
+        and, with rst_dt <= 0, at 00:00:00 on the first of a month after the
+        start.  Written into the output directory; without one the count
+        still advances."""
+        from . import restart_file
+
+        now = self.now()
+        if float(self.dt) > self.rst_dt * 60:        # nint(dt * rst_counts), REAL
+            seconds = _nint(F(self.dt) * F(self.rst_counts))
+        else:                                       # nint(rst_dt * 60 * rst_counts), REAL*8
+            seconds = _nint(self.rst_dt * 60 * self.rst_counts)
+        due = self.rst_dt > 0 and self.start + timedelta(seconds=seconds) == now
+        if due:
+            self.rst_counts += 1
+        elif not (self.rst_dt <= 0 and now.day == 1 and (now.hour, now.minute, now.second)
+                  == (0, 0, 0) and f"{self.start:%Y-%m-%d_%H:%M}" != f"{now:%Y-%m-%d_%H:%M}"):
+            return
+        if self.output_dir is not None:
+            restart_file.write(self, self.output_dir / restart_file.file_name(now, self.igrid))
+            if self.nudging is not None:       # output_nudging_last_obs (persistence only)
+                self.nudging.write_last_obs(self.output_dir, now)
 
     def _next_output(self):
         step = int(round(float(self.dt))) if float(self.dt) > self.out_dt else self.out_dt
@@ -418,6 +648,11 @@ class WrfHydroCoupled:
                      qstrm_acc=self.qstrm_acc, qinflowbase=self.qinflowbase)
         if self.bucket is not None:
             named.update(z_gw=self.z_gw, qin_gw=self.qin_gw, qout_gw=self.qout_gw)
+        if self.nhd is not None:
+            named.update(z_gw=self.z_nhd, qin_gw=self.qin_nhd, qout_gw=self.qout_nhd,
+                         qloss_gw=self.qloss_nhd)
+        if self.nudging is not None:
+            named.update(nudge=self.nudging.nudge, **self.nudging.persistence_arrays())
         if self.gw2d is not None:
             g = self.gw2d
             named.update(gw_head=g.ho, gw_excess=g.excess, qsgwrt=g.qsgwrt, qdarcyrt=g.qdarcyrt,
@@ -435,6 +670,168 @@ class WrfHydroCoupled:
                 named.update(reservoir_ri=self.reservoir_da.ri, reservoir_rf=self.reservoir_da.rf)
         out.update({f"wrf_hydro/{k}": v for k, v in named.items()})
         return out
+
+    # -- woof checkpoints ---------------------------------------------------
+    def checkpoint_arrays(self) -> dict:
+        """Every array the routing carries from one exchange to the next,
+        by name, the live device arrays (a resume writes into them in place).
+        A woof checkpoint holds all of them, more than a HYDRO_RST file (which
+        leaves out, for example, the reaches' lateral inflow and velocity, the
+        bucket fluxes, the reservoirs' state and the aquifer's working head),
+        so that a resumed run takes the same words as one never stopped."""
+        named = dict(smc=self.smc, sh2ox=self.sh2ox, sice=self.sice, stc=self.stc,
+                     infxsrt=self.infxsrt, soldrain=self.soldrain, head_lsm=self.head_lsm,
+                     infxswgt=self.infxswgt, sh2owgt=self.sh2owgt, qx=self.qx, qy=self.qy,
+                     qstrm_ts=self.qstrm_ts, qstrm_acc=self.qstrm_acc, lake_ts=self.lake_ts,
+                     qinflowbase=self.qinflowbase)
+        named.update({f"rt_{k}": v for k, v in self.gt_out.items()})
+        st, o = self.sstate, self.ostate
+        named.update(zwattablrt=st.zwattablrt, qsubrt=st.qsubrt, qsubbdryrt=st.qsubbdryrt,
+                     qsubbdrytrt=st.qsubbdrytrt, head_rt=o.head, retention=o.retention,
+                     to_channel=o.to_channel, to_lake=o.to_lake, boundary_flux=o.boundary_flux,
+                     overland_totals=o.totals)
+        if self.bucket is not None:
+            named.update(z_gw=self.z_gw, qin_gw=self.qin_gw, qout_gw=self.qout_gw)
+        if self.nhd is not None:
+            named.update(z_nhd=self.z_nhd, qin_nhd=self.qin_nhd, qout_nhd=self.qout_nhd,
+                         qloss_nhd=self.qloss_nhd)
+        if self.udmap is not None:
+            named.update(landrunoff=self.udmap.landrunoff)
+            if self.nhd is None:
+                named.update(qout_nhd=self.qout_nhd)
+            if self.nudging is not None:
+                named.update(nudge=self.nudging.nudge, **self.nudging.persistence_arrays())
+            if self._div_tables is not None:
+                # init_diversions' gauge flows, fixed when the run started
+                named.update(diversion_kind=self._div_tables[0],
+                             diversion_value=self._div_tables[1],
+                             diversion_dest=self._div_tables[2])
+        if self.gw2d is not None:
+            g = self.gw2d
+            named.update(gw_ho=g.ho, gw_h=g.h, gw_convgw=g.convgw, gw_excess=g.excess,
+                         gw_qsgwrt=g.qsgwrt, gw_qdarcyrt=g.qdarcyrt, gw_qgw_chanrt=g.qgw_chanrt,
+                         gw_qsgw=g.qsgw, gw_e=g.e, gw_hycond=g.hycond)
+        if self.channel is not None:
+            L = self.channel.lakes
+            named.update(qlink1=self.qlink1, hlink=self.hlink, cvol=self.cvol,
+                         qlateral=self.qlateral, lake_resht=L.resht, lake_qlakei=L.qlakei,
+                         lake_qlakeo=L.qlakeo)
+            if self.reaches:
+                named.update(qlink2=self.qlink2, velocity=self.velocity, qloss=self.qloss)
+            else:
+                ch = self.channel
+                named.update(dtct=ch.dtct, **{f"channel_work{k}": a for k, a in
+                                              enumerate(ch._work)},
+                             **{f"channel_lakework{k}": a for k, a in
+                                enumerate(ch._lakework)})
+            if self.reservoir_da is not None:
+                named.update(reservoir_ri=self.reservoir_da.ri, reservoir_rf=self.reservoir_da.rf)
+        return named
+
+    def identity(self) -> dict:
+        """What a resumed run must share with the checkpointed one: the tree,
+        the routing options, the grids, the steps, the clock's origin and the
+        static domain (a digest of what HYDRO_ini built)."""
+        import dataclasses
+        import json
+
+        cfg = {k: v for k, v in dataclasses.asdict(self.cfg).items() if k != "io"}
+        out = dict(version=self.cfg.version, config=cfg, lsm_shape=list(self.shape),
+                   routing_shape=list(self.rt_shape), nsoil=int(self.dom.nsoil),
+                   hydro_dt=float(self.dt), dtrt_ter=float(self.dtrt_ter),
+                   dtrt_ch=float(self.dtrt_ch), start=self.start.isoformat(),
+                   domain_sha256=self._fingerprint,
+                   nudging=self.nudging.fingerprint() if self.nudging is not None else None)
+        if self.diversions is not None:
+            # the file and timeslice path it was read with (the flows themselves
+            # are checkpoint arrays: a resume keeps the ones the run started with)
+            out["diversions"] = dict(file=self.cfg.io["diversions_file"],
+                                     applied=self._div_tables is not None)
+        return json.loads(json.dumps(out, default=str))
+
+    def _static_fingerprint(self) -> str:
+        import hashlib
+
+        h = hashlib.sha256()
+        dom = self.dom
+        parts = [dom.elrt, dom.ch_netrt, dom.slope, dom.sdir, dom.retention, dom.lake_mask,
+                 dom.vegtyp, dom.soiltyp, dom.lksat, dom.nexp, dom.smcmax1, dom.smcref1,
+                 dom.smcwlt1, dom.dist]
+        for group in (dom.network, getattr(dom, "reaches", None), dom.lakes, dom.buckets,
+                      dom.gw2d, dom.udmp, dom.nhd_buckets):
+            if isinstance(group, dict):
+                parts += [group[k] for k in sorted(group)
+                          if isinstance(group[k], np.ndarray) and group[k].dtype != object]
+        for a in parts:
+            if a is None:
+                continue
+            a = np.ascontiguousarray(a)
+            h.update(f"{a.dtype.str}{a.shape}".encode())
+            h.update(a.tobytes())
+        return h.hexdigest()
+
+    def checkpoint_metadata(self) -> dict:
+        """The clocks and counters a resume restores, and :meth:`identity`."""
+        return dict(identity=self.identity(), elapsed=int(self.elapsed),
+                    out_counts=int(self.out_counts), his_out_counts=int(self.his_out_counts),
+                    rst_counts=int(self.rst_counts), initialized=bool(self.initialized),
+                    initial_output_pending=bool(self.initial_output_pending),
+                    since_date=self.since_date.isoformat(), dtct=float(self._dtct),
+                    reservoir_time=(float(self.reservoir_da.time)
+                                    if self.reservoir_da is not None else None),
+                    gw2d_istep=int(self.gw2d.istep) if self.gw2d is not None else None,
+                    nudging=self.nudging.state() if self.nudging is not None else None)
+
+    def validate_checkpoint(self, metadata, arrays) -> None:
+        """Raise ValueError naming what a checkpoint and this run do not share."""
+        if not isinstance(metadata, dict) or "identity" not in metadata:
+            raise ValueError("the checkpoint has no WRF-Hydro routing metadata")
+        theirs, ours = metadata["identity"], self.identity()
+        if theirs.get("version") != ours["version"]:
+            raise ValueError(f"WRF-Hydro version is {theirs.get('version')!r} in the checkpoint "
+                             f"and {ours['version']!r} in this run (--wrf-hydro-version)")
+        a, b = theirs.get("config", {}), ours["config"]
+        for key in sorted((set(a) | set(b)) - {"version"}):
+            if a.get(key) != b.get(key):
+                raise ValueError(f"WRF-Hydro routing option {key} is {a.get(key)!r} in the "
+                                 f"checkpoint and {b.get(key)!r} in this run's hydro.namelist")
+        for key in sorted((set(theirs) | set(ours)) - {"config", "version"}):
+            if theirs.get(key) != ours.get(key):
+                raise ValueError(f"WRF-Hydro {key} is {theirs.get(key)!r} in the checkpoint and "
+                                 f"{ours.get(key)!r} in this run")
+        want = self.checkpoint_arrays()
+        missing, extra = sorted(set(want) - set(arrays)), sorted(set(arrays) - set(want))
+        if missing or extra:
+            raise ValueError(f"the checkpoint's WRF-Hydro routing state differs from this run's "
+                             f"(missing {missing}, extra {extra})")
+        for name, target in want.items():
+            got = arrays[name]
+            if tuple(got.shape) != tuple(target.shape) or np.dtype(got.dtype) != np.dtype(
+                    target.dtype):
+                raise ValueError(f"WRF-Hydro routing array {name} is {got.dtype}{tuple(got.shape)} "
+                                 f"in the checkpoint and {target.dtype}{tuple(target.shape)} here")
+
+    def restore_checkpoint(self, metadata, arrays, asarray=None) -> None:
+        """Write a validated checkpoint into this run, in place."""
+        import cupy as cp
+
+        asarray = asarray or cp.asarray
+        for name, target in self.checkpoint_arrays().items():
+            target[...] = asarray(arrays[name])
+        self.elapsed = int(metadata["elapsed"])
+        self.out_counts = int(metadata["out_counts"])
+        self.his_out_counts = int(metadata["his_out_counts"])
+        self.rst_counts = int(metadata["rst_counts"])
+        self.initialized = bool(metadata["initialized"])
+        self.initial_output_pending = bool(metadata["initial_output_pending"])
+        self.since_date = datetime.fromisoformat(metadata["since_date"])
+        self._dtct = F(metadata["dtct"])
+        if self.reservoir_da is not None:
+            self.reservoir_da.time = float(metadata["reservoir_time"])
+        if self.gw2d is not None:
+            self.gw2d.istep = int(metadata["gw2d_istep"])
+        if self.nudging is not None:
+            self.nudging.restore_state(metadata["nudging"])
 
     def _sum(self, a, area=None):
         import cupy as cp
@@ -459,6 +856,8 @@ class WrfHydroCoupled:
         if self.bucket is not None:
             # a bucket holds z (mm) over its basin's cells, ct * the mean cell area
             st["bucket"] = self._sum(self.z_gw * self.bucket_cells, self.bucket.area) / 1000.0
+        if self.nhd is not None:      # z (m) over the reach's basin area, where it has a bucket
+            st["bucket"] = self._sum(self.z_nhd * (self.nhd.mask == 1), self.nhd.area)
         if self.gw2d is not None:
             # the active aquifer's drainable water above its bottom (LTYPE = 1)
             g = self.gw2d
@@ -482,6 +881,10 @@ class WrfHydroCoupled:
             boundary_ov=-(after["boundary_ov"] - before["boundary_ov"]),
             boundary_sub=-(after["boundary_sub"] - before["boundary_sub"]),
             soldrain=before["soldrain"])
+        if self.nhd is not None:
+            terms["bucket_in"] = self._sum(self.qin_nhd)
+            terms["bucket_out"] = self._sum(self.qout_nhd + self.qloss_nhd) * float(self.dt)
+            terms["bucket_change"] = after["bucket"] - before["bucket"]
         if self.bucket is not None:
             terms["bucket_in"] = self._sum(self.qin_gw) * float(self.dt)
             terms["bucket_out"] = self._sum(self.qout_gw) * float(self.dt)
@@ -553,7 +956,7 @@ class WrfHydroCoupled:
                     ("latitude", net["chlat"], "f4", "degrees_north"),
                     ("longitude", net["chlon"], "f4", "degrees_east"),
                     ("frxst_pts", net["frxst"], "i4", "1"))
-        with netCDF4.Dataset(str(path), "w") as ds:
+        with NETCDF4_IO_LOCK, netCDF4.Dataset(str(path), "w") as ds:
             ds.createDimension("station", n)
             ds.createDimension("time", 1)
             ds.model_output_valid_time = when.strftime("%Y-%m-%d_%H:%M:%S")
@@ -572,7 +975,7 @@ class WrfHydroCoupled:
 
         planes = self.history_planes()
         jxrt, ixrt = self.rt_shape
-        with netCDF4.Dataset(str(path), "w") as ds:
+        with NETCDF4_IO_LOCK, netCDF4.Dataset(str(path), "w") as ds:
             ds.createDimension("time", 1)
             ds.createDimension("y", jxrt)
             ds.createDimension("x", ixrt)

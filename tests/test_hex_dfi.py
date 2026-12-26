@@ -70,7 +70,6 @@ def test_backward_windows_are_held_to_wrfs_limits_and_whole_steps(options, messa
 
 
 @pytest.mark.parametrize("change, message", [
-    (dict(dfi_savehydmeteors=1), "dfi_savehydmeteors = 1"),
     (dict(dfi_nfilter=9), "dfi_nfilter must be 0..8"),
     (dict(dfi_cutoff_seconds=0), "dfi_cutoff_seconds must be a positive integer"),
     (dict(dfi_fwdstop_seconds=0), "forward stop must follow the analysis"),
@@ -231,8 +230,10 @@ def test_door_refuses_run_shapes_the_legs_do_not_cover(monkeypatch, key, value, 
 
 def test_door_refuses_other_backends(monkeypatch):
     from woof import backend
+    monkeypatch.setattr(backend, "active", lambda: "host")
+    assert "runs on CUDA or Metal" in dfi.door_refusal(Namespace(dfi_opt=1))
     monkeypatch.setattr(backend, "active", lambda: "mlx")
-    assert "runs on CUDA" in dfi.door_refusal(Namespace(dfi_opt=1))
+    assert dfi.door_refusal(Namespace(dfi_opt=1)) is None
 
 
 def test_two_legs(monkeypatch, tmp_path):

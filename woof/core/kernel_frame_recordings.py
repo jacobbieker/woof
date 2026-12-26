@@ -2180,7 +2180,7 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
         "and 13.4.92, sm_120 288 B at 13.4.92).  Re-read on any device by "
         "tests/test_noah_mosaic_driver.py::"
         "test_the_mosaic_units_compile_to_the_frames_they_are_priced_at.",
-    # P3 one-category (mp_physics = 50), priced at 0 B.
+    # P3 one-category (mp_physics = 50), priced at its widest spill.
     #
     # WHY IT CANNOT HAVE A ROW: the unit is ``noahmp_leaves.cu`` +
     # ``p3.cu`` assembled by ``woof/core/p3_device.p3_source()``.
@@ -2192,7 +2192,7 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
     # for it would be a value nothing measured, which is exactly what the
     # ``complete`` flag above exists to refuse.
     #
-    # WHY THE 0 B IS STRUCTURAL, not lucky: ``p3.cu`` declares no
+    # WHY THE FRAME IS SMALL: ``p3.cu`` declares no
     # per-thread column array anywhere.  All eighteen ``(nk, ncol)``
     # companions -- twelve carriers and six of shared sedimentation
     # workspace, 72 B per grid cell -- live in the global workspace
@@ -2206,19 +2206,20 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
     # ``p3k_kloopmain``, sits at 244 registers and the fused
     # ``p3k_fused_process`` at 250, against a 255-register ceiling, so a
     # different architecture or NVRTC build can spill where sm_120 /
-    # 13.x did not.  A spill would make the priced 0 B under-charge by the
-    # whole frame times the resident-thread capacity, and nothing in the
-    # ``.cu`` enumeration would notice.  The leg that does notice, on any
+    # 13.x did not, and several do.  A frame above both the priced one and
+    # the default stack would under-charge by the difference times the
+    # resident-thread capacity, and nothing in the ``.cu`` enumeration
+    # would notice.  The leg that does notice, on any
     # box with a device, is ``tests/test_p3_cuda_gpu.py::
     # test_the_composed_unit_compiles_to_the_frame_it_is_priced_at``.
     "p3_composed":
-        "Two-category instantiations measured at 64 B maximum on G2 sm_120, "
-        "NVRTC 12.9.86, 2026-10-08; category-1 kernels remain 0 B. "
+        "Priced at 376 B, the widest strict build over NVRTC 12.8.93, "
+        "12.9.86, 13.0.88 and 13.4.92 on sm_75 to sm_120 (12.8.93, sm_100), "
+        "2026-12-23; 96 B on an RTX A6000 at 13.4.92. "
         "noahmp_leaves.cu + p3.cu, assembled by "
         "woof/core/p3_device.p3_source(); p3.cu cannot compile standalone "
         "(it borrows the tree's one glibc r_pow/r_exp/r_log), so no *.cu "
-        "enumeration reaches it.  Priced 0 B from a single sm_120 / cupy "
-        "14.2.0 reading, 2026-08-29; re-audited on any device by "
+        "enumeration reaches it.  Re-audited on any device by "
         "tests/test_p3_cuda_gpu.py::"
         "test_the_composed_unit_compiles_to_the_frame_it_is_priced_at.",
     # The legacy-RRTMG pair.  Not this lane's site: their provenance,
@@ -4730,6 +4731,66 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
         measured="2026-12-12", complete=False,
         frames=MappingProxyType({**E3_STANDALONE_FRAMES, "kf_old": 264})),
 ),)
+
+# morrison_refl_dry: one point per thread, no local array, fast and strict alike.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "morrison_refl_dry" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="pb", device="NVIDIA RTX A6000", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-23",
+    complete=False, frames=MappingProxyType({"morrison_refl_dry": 0})),)
+
+# chem_ctrans_grell (chem_conv_tr = 1, convection.grell): its column arrays
+# live in a launcher-sized global workspace, so no local frame.  Production
+# loader (woof.core.kernels.load_module), aero's RTX 3070 Laptop sm_86, NVRTC
+# 13.4.92 (CuPy 14.2.0), 2026-12-23, both GPUWM_WRF_EXACT modes: 0 B, 254
+# registers.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "chem_ctrans_grell" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-23",
+    complete=False, frames=MappingProxyType({"chem_ctrans_grell": 0})),)
+
+# km5_hex (hex SMS-3DTKE operators): every export read through get_kernel and
+# CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES in a fresh process, fast and strict
+# (GPUWM_WRF_EXACT=1) alike, 2026-12-24.
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-24",
+    complete=False, frames=MappingProxyType({"km5_hex": 0}),
+    strict_recording=KernelFrameRecording(
+        box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+        nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-24",
+        complete=False, frames=MappingProxyType({"km5_hex": 0}))),)
+
+# afwa_turbulence (afwa_turb_opt: Knapp-Ellrod layers, llturb and the hex mesh
+# deformation): both exports read through get_kernel and
+# CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES in a fresh process, fast and strict
+# (GPUWM_WRF_EXACT=1) alike, 2026-12-24: 0 B, 46 registers.
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-24",
+    complete=False, frames=MappingProxyType({"afwa_turbulence": 0}),
+    strict_recording=KernelFrameRecording(
+        box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+        nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-24",
+        complete=False, frames=MappingProxyType({"afwa_turbulence": 0}))),)
+
+# chem_dust_uoc (dust_opt = 4, emission.dust): qf03's sediment-flux and
+# dust-flux size arrays per cell.  Production loader
+# (woof.core.kernels.load_module), aero's RTX 3070 Laptop sm_86, NVRTC 13.4
+# (CuPy), 2026-12-26, both GPUWM_WRF_EXACT modes: chem_dust_uoc 2,720 B
+# (255 registers), chem_dust_uoc_psd and chem_dust_uoc_carry 0 B.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False) if "chem_dust_uoc" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
+    nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-26",
+    complete=False, frames=MappingProxyType({"chem_dust_uoc": 2720})),)
 
 # 2026-11-09, test host B (RTX 5090, sm_120, NVRTC 12.9.86), read with
 # `tools/measure_noahmp_frames.py measure` (fresh process, no launch).  The

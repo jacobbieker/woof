@@ -1669,7 +1669,7 @@ Takes no options of its own.
 | `--wps-namelist PATH` | with --prepared-root: the exact WPS authority required by a single-domain portable bundle |
 | `--wrf-hydro HYDRO.NAMELIST` | couple WRF-Hydro's routing (the opt-in under optional/wrf_hydro, WOOF_ENABLE_WRF_HYDRO=1) to the LSM as WRF built with WRF_HYDRO does, from this hydro.namelist; distinct from --hydro (NextGen) |
 | `--wrf-hydro-output DIR` | where --wrf-hydro writes frxst_pts_out.txt and its CHRTOUT/RTOUT files (default: wrf_hydro_output in the working directory) |
-| `--wrf-hydro-version {wrf_471,wrf_481}` | the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero) |
+| `--wrf-hydro-version {wrf_481,wrf_471}` | the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero) |
 | `--wrfinput DIR` | run a stock real.exe directory containing namelist.input, wrfinput_d0N and wrfbdy_d01 through the shared WRF forecast route |
 
 ## `woof ensemble-products`
@@ -2186,7 +2186,7 @@ Takes no options of its own.
 | `--wps-namelist PATH` | with --prepared-root: the exact WPS authority required by a single-domain portable bundle |
 | `--wrf-hydro HYDRO.NAMELIST` | couple WRF-Hydro's routing (the opt-in under optional/wrf_hydro, WOOF_ENABLE_WRF_HYDRO=1) to the LSM as WRF built with WRF_HYDRO does, from this hydro.namelist; distinct from --hydro (NextGen) |
 | `--wrf-hydro-output DIR` | where --wrf-hydro writes frxst_pts_out.txt and its CHRTOUT/RTOUT files (default: wrf_hydro_output in the working directory) |
-| `--wrf-hydro-version {wrf_471,wrf_481}` | the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero) |
+| `--wrf-hydro-version {wrf_481,wrf_471}` | the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero) |
 | `--wrfinput DIR` | run a stock real.exe directory containing namelist.input, wrfinput_d0N and wrfbdy_d01 through the shared WRF forecast route |
 
 ## `woof go-job`
@@ -4157,7 +4157,7 @@ The WOOF-RDA door, there when WOOF-RDA is installed (`pip install "recast-woof[r
 | `--waves-options JSON` | wave source_pack, nf, nd, coarsening, interval_seconds, render_interval_seconds, roughness_feedback and stations |
 | `--wrf-hydro HYDRO.NAMELIST` | couple WRF-Hydro's routing (the opt-in under optional/wrf_hydro, WOOF_ENABLE_WRF_HYDRO=1) to the LSM as WRF built with WRF_HYDRO does, from this hydro.namelist; distinct from --hydro (NextGen) |
 | `--wrf-hydro-output DIR` | where --wrf-hydro writes frxst_pts_out.txt and its CHRTOUT/RTOUT files (default: wrf_hydro_output in the working directory) |
-| `--wrf-hydro-version {wrf_471,wrf_481}` | the WRF-Hydro tree --wrf-hydro follows: wrf_471 (WRF 4.7.1's hydro/, the default) or wrf_481 (WRF 4.8.1's: a reservoir reach on Route_Link reaches passes its outflow downstream, which 4.7.1 overwrites with zero) |
+| `--wrf-hydro-version {wrf_481,wrf_471}` | the WRF-Hydro tree --wrf-hydro follows: wrf_481 (WRF 4.8.1's hydro/, the default: a reservoir reach on Route_Link reaches passes its outflow downstream) or wrf_471 (WRF 4.7.1's, which overwrites that outflow with zero) |
 | `--wrfinput DIR` | WRF real.exe directory containing wrfinput_d0*, wrfbdy_d01 and producing namelist.input (instead of CONFIG) |
 
 ## `woof run-plan`
@@ -5169,6 +5169,22 @@ Takes no options of its own.
 | `--unit-product` | whose flash rate unit to use: 'from-flashes' (default: the unit of the flashes' own product), 'wrfda' (WRFDA's 81 km2 per 1800 s), or a product key (mtg-li-lfl, glm); a product without a unit is refused |
 | `--w-base` | w profile base, m (default 1000) |
 | `--w-top` | w profile top, m (default 15000) |
+
+## `woof var-radar-obs`
+
+| option | what it does |
+|---|---|
+| `--cells` | block size, model columns a side (default 3; an odd size puts the report at its centre) |
+| `--edge` | leave out this many columns at the edges (default 1) |
+| `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
+| `--first-guess` | the WRF first guess of the analysis (the grid) |
+| `--min-dbz` | a weaker mean is written as echo-free (default 0) |
+| `--min-fraction` | the part of a block's cells a level needs (default 0.5) |
+| `--mrms CACHE` | take reflectivity from MRMS, fetched into this directory (33 objects), not from --radar-grid |
+| `--mrms-offline` | read --mrms's directory only |
+| `--out` | the file to write (ob.radar, ob01.radar, ...) |
+| `--radar-grid` | a gpuwm-obs.radar-grid file on the first guess's grid; repeatable |
+| `--time` | the observations' time, UTC (e.g. 2026-05-20T21:00Z) |
 
 ## `woof verify`
 

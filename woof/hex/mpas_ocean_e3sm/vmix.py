@@ -43,6 +43,8 @@ GOTM_REDI_KEY = "woof_e3sm_gotm_redi"
 GOTM_SURFACE_KEY = "woof_e3sm_gotm_surface"
 #: correction key: Bougeault and Andre's length where GOTM's is negative
 GOTM_LENGTH_KEY = "woof_e3sm_gotm_length"
+#: correction key: where Bougeault and Andre's two searches end
+GOTM_LENGTH_SEARCH_KEY = "woof_e3sm_gotm_length_search"
 
 #: vertical-mixing options the E3SM lane does not carry yet, with the value it carries
 NOT_CARRIED: dict = {}
@@ -131,6 +133,11 @@ def gotm_length_in_layer(configs: dict) -> bool:
     return _corrected(configs, GOTM_LENGTH_KEY, "negative", "layer")
 
 
+def gotm_length_by_energy(configs: dict) -> bool:
+    """``woof_e3sm_gotm_length_search``: 'gotm' (E3SM) or 'energy'."""
+    return _corrected(configs, GOTM_LENGTH_SEARCH_KEY, "gotm", "energy")
+
+
 def gotm_cold_start(*, mesh: dict, state: dict, configs: dict) -> None:
     """GOTM's starting turbulence, for a run that is no restart (``ocn_vmix_gotm_init``)."""
     closure = gotm(configs)
@@ -143,6 +150,7 @@ def check_config(configs: dict) -> None:
     gotm_keeps_redi(configs)
     gotm_clears_surface(configs)
     gotm_length_in_layer(configs)
+    gotm_length_by_energy(configs)
     closure = gotm(configs)
     if closure is not None:
         closure.check_config(configs)
@@ -203,7 +211,8 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
     def gotm_coefs() -> None:
         closure.coefs_build(mesh=m, state=state_pool, velocity=u, layer_thickness=h, diagnostics=d, configs=configs,
                             dt=dt, clear_surface=gotm_clears_surface(configs),
-                            length_layer=gotm_length_in_layer(configs))
+                            length_layer=gotm_length_in_layer(configs),
+                            length_search=gotm_length_by_energy(configs))
 
     if cvmix.kpp_on(configs) or closure is not None:
         cvmix.mixing_inputs(mesh=m, layer_thickness=h, tracers=tracers, tracers_level1=tracers_level1,

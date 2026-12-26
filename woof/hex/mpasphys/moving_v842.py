@@ -1192,6 +1192,10 @@ class MovingRoute:
         ice = getattr(session, 'ice_regime', None)
         if ice is not None and ice.value is not None:
             payload['nudging_ice_regime'] = ice.snapshot()      # correction RP10; absent from every other carrier
+        if getattr(dycore, 'madwrf', None) is not None:
+            # &madwrf (madwrf_v842): the options, the nudge clock and the held PBL rates; the tracer rows ride in
+            # state.scalars.  Absent from every other carrier, whose words are unchanged.
+            payload['madwrf'] = dycore.madwrf.restart_state(seconds_since_start=float(model_seconds))
         if getattr(dycore, 'obs_nudging', None) is not None:
             # --obs-nudging: WRF's report book (reports, weights, ratios, step clock), which a resume continues.
             # Absent from every other carrier, whose words are unchanged.
@@ -1208,11 +1212,24 @@ class MovingRoute:
         if getattr(session, 'solar_sites', None) is not None:
             # --physics solar_sites: the open window and the panels' snow.  Absent from every other carrier.
             payload['solar_sites'] = session.solar_sites.restart_state()
+        if getattr(session, 'topo_shortwave', None) is not None:
+            # --physics slope_rad=1 (topo_shortwave_v842): the held radiation call the surface reads until the next
+            # shortwave call.  Absent from every other carrier, whose words are unchanged.
+            payload['topo_shortwave'] = session.topo_shortwave.restart_state()
+        if getattr(session, '_wrf_eclipse_history', None) is not None:
+            # --physics ra_sw_eclipse=1 (wrf_radiation_v842): WRF's eclipse fields, as WRF's restart carries them.
+            # Absent from every other carrier.
+            from .wrf_radiation_v842 import CARRIER_KEY
+            payload[CARRIER_KEY] = session._wrf_eclipse_history.restart_state()
         if getattr(dycore, 'obstacles', None) is not None:
             # --obstacle-opt (woof.hex.obstacles): the settings and the product's sha256; a resume checks them
             # (check_restart_identity).  Absent from every other carrier, whose words are unchanged.
             from ..obstacles import checkpoint_identity
             payload['obstacles'] = checkpoint_identity(dycore)
+        if getattr(dycore, 'fire_patch', None) is not None:
+            # --fire-patch (woof.hex.fire_patch): the settings and the fire grid word for word; a resume restores
+            # it (HexFirePatch.restore) and refuses another patch.  Absent from every other carrier.
+            payload['fire_patch'] = dycore.fire_patch.checkpoint_state()
         return payload, dict(
             physics_fields=len(rows), physics_words=int(sum(np.asarray(v).size for v in pools.values())),
             state={k: list(v.shape) for k, v in state.items()})

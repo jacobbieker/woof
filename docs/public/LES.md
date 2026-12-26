@@ -375,7 +375,7 @@ These are limits of the current build, not opinions about LES.
   | RTE+RRTMGP, longwave and shortwave | `nz <= 1024`, plus the cap layers | 1,024 |
   | WSM3 / WSM5 / WSM6 / WSM7 / WDM5 / WDM6 / WDM7 microphysics | `nz <= 1024` (column workspace) | 1,024 |
   | Kessler / Morrison / NSSL-2 / Milbrandt-Yau | `nz <= 256` | 256 |
-  | Thompson / Thompson-aerosol, UDM, RCON | `nz <= 1024` (Metal: Thompson does not compile at 1,024, see FORK.md; RCON not at all) | 1,024 |
+  | Thompson / Thompson-aerosol, UDM, RCON | `nz <= 1024` (RCON does not compile on Metal) | 1,024 |
   | terrain drag (`gwd_opt` 1 or 3) | `nz <= 256` | 256 |
   | Shin-Hong / MYJ / SASE PBL | `nz <= 256` | 256 |
   | legacy RRTMG shortwave, P3, YSU, MYNN, UW PBL, Kain-Fritsch, Grell-Freitas, New Tiedtke | none | 1,024 (the solver's) |
@@ -388,6 +388,13 @@ These are limits of the current build, not opinions about LES.
   1,024 rows for Thompson, UDM, RCON and the acoustic solve are upstream
   3.0.18's; the fork lifts both longwave rows, RTE+RRTMGP shortwave and the
   implicit vertical advection (`zadvect_implicit`) to the same depth.
+
+  Default Grell-Freitas (`cu_physics = 3`) can return NaN on thin layers, and
+  so does WRF. Its downdraft formula overflows once the layers near the start
+  of the downdraft are thinner than about a tenth, in pressure, of the depth
+  below it. In tests on 72 real columns, evenly spaced grids were finite to
+  300 levels and gave NaN in 2 or 3 columns at 400 to 1,024. Use another
+  cumulus scheme, or none, above 300 levels.
 
   §2 prices what the vertical grid costs: at 128 the resolved fraction is
   0.921, and the nested child's shared 49-level grid gives up 4.8 points

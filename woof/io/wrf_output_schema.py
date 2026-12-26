@@ -1918,10 +1918,11 @@ REGISTRY_VAR_META: dict[str, tuple[str, str]] = {
     # WRF v4.7.1 Registry.EM_COMMON CANWAT has the history flag h.
     "CANWAT": ("CANOPY WATER", "kg m-2"),
     "SWDOWN": ("DOWNWARD SHORT WAVE FLUX AT GROUND SURFACE", "W m-2"),
-    "ECOBSC": ("SOLAR ECLIPSE OBSCURATION FRACTION", "1"),
+    # Registry.EM_COMMON (WRF 4.8.x) ECOBSC / ECMASK, verbatim.
+    "ECOBSC": ("ECLIPSE OBSCURITY", "dimensionless"),
     "ELAT_TRACK": ("ECLIPSE LAT", "degrees"),
     "ELON_TRACK": ("ECLIPSE LON", "degrees"),
-    "ECMASK": ("ECLIPSE MASK: 0 NONE, 1 PARTIAL, 2 TOTAL, 3 ANNULAR", "1"),
+    "ECMASK": ("ECLIPSE MASK", "dimensionless"),
     "GLW": ("DOWNWARD LONG WAVE FLUX AT GROUND SURFACE", "W m-2"),
     # Registry.EM_COMMON:1839, transcribed verbatim beside its two
     # surface-flux neighbours.  ``ij`` mass grid, no stagger, real -- so

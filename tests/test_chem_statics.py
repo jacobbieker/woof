@@ -68,3 +68,40 @@ def test_every_real_preparation_route_attaches_the_chem_statics(route):
     source = (Path(__file__).resolve().parents[1] / route).read_text(
         encoding="utf-8")
     assert "attach_chem_statics(initial_result.state, grid," in source, route
+
+
+def test_soilctop_reaches_the_uoc_planes():
+    """SOILCTOP's categories 1-12 land in the UoC dust planes (dust_opt = 4
+    reads them; written for every dust run so one prepared state serves all)."""
+    from woof.core.chem_statics import UOC_SOILCTOP_NAMES, attach_dust_static_fields
+    table = load_sets(chem_names("gocart_simple"), ())
+    state = _state(table)
+    top = np.arange(16 * 12, dtype=np.float64).reshape(16, 3, 4) / 1000.0
+    ones = np.ones((3, 4))
+    attach_dust_static_fields(state, {"EROD": np.stack([ones] * 3), "CLAYFRAC": ones,
+                                      "SANDFRAC": ones, "SOILCTOP": top})
+    by_name = {a.name: a for a in chem_dust.ALLOCATES}
+    for k, name in enumerate(UOC_SOILCTOP_NAMES):
+        np.testing.assert_array_equal(getattr(state, process_attr(by_name[name])),
+                                      top[k].astype(np.float32))
+
+
+def test_hex_uoc_soil_texture_is_the_cells_dominant_category():
+    """An MPAS mesh carries one soil category per cell: under dust_opt = 4 the
+    hex statics write it as the whole top-soil fraction."""
+    from woof.hex.chem_wrf import attach_statics
+    table = load_sets(chem_names("gocart_simple"), ())
+    state = _state(table, ny=1, nx=5)
+    runtime = SimpleNamespace(state=state, table=table, ncells=5,
+                              cfg=SimpleNamespace(dust_opt=4))
+    ones = np.ones(5)
+    fields = {"EROD": np.stack([ones] * 3), "CLAYFRAC": ones, "SANDFRAC": ones}
+    receipt = attach_statics(runtime, lat_deg=ones, lon_deg=ones, fields=fields,
+                             isltyp=np.array([1, 12, 14, 3, 16]))
+    assert "soil_top_cat" in receipt
+    by_name = {a.name: a for a in chem_dust.ALLOCATES}
+    plane = lambda k: getattr(state, process_attr(by_name[f"dust_soilctop_{k}"]))[0]
+    np.testing.assert_array_equal(plane(1), [1, 0, 0, 0, 0])
+    np.testing.assert_array_equal(plane(12), [0, 1, 0, 0, 0])
+    np.testing.assert_array_equal(plane(3), [0, 0, 0, 1, 0])
+    assert sum(plane(k)[2] + plane(k)[4] for k in range(1, 13)) == 0

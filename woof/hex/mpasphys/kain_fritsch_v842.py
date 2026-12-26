@@ -2428,6 +2428,12 @@ CORRECT_MODE_SOURCE = {
                   f"{head} = kf_min(kf_max((int({var}) + 1), 1), {top}); // L{line}", 1)
                  for head, var, top, lines in (("iptb", "tp", 219, (2406, 2693)), ("ithtb", "tth", 249, (2417, 2703)))
                  for line in lines),
+    # FQ11 (the WRF route's kf_capped_downdraft_rain_floor): when the downdraft is capped (DDINC = TRPPT/TDER,
+    # L1536-1543) binary32 TDER*DDINC can round above TRPPT, and the bare PPTFLX = TRPPT - TDER (L1546) then
+    # publishes a few ulp of negative RAINCV for the whole NCA window.  Correct mode floors it at zero, the
+    # float64 answer.
+    "FQ11": (("    pptflx = __fsub_rn(trppt, tder); // L1546",
+              "    pptflx = fmaxf(__fsub_rn(trppt, tder), 0.0f); // L1546 FQ11", 1),),
 }
 #: Exact mode (OB2 not applied): the upstream reads stay and each column whose reads leave the flat 110423-word
 #: buffer is counted in ``kf_oob``; run_packed refuses a nonzero count.  Reads that stay in the buffer but land in
@@ -2445,16 +2451,20 @@ OOB_PRELUDE = """__device__ unsigned int kf_oob[1];
 
 
 def cuda_source(corrections=()) -> str:
-    """CUDA_SOURCE for a run: OB2 applied (clamped indexes), or the exact text plus the out-of-buffer count."""
+    """CUDA_SOURCE for a run: OB2 applied (clamped indexes), or the exact text plus the out-of-buffer count;
+    FQ11 (the rain-flux floor) when named."""
+    source = CUDA_SOURCE
+    if "FQ11" in corrections:
+        source = _substitute(source, CORRECT_MODE_SOURCE["FQ11"])
     if "OB2" in corrections:
-        return _substitute(CUDA_SOURCE, CORRECT_MODE_SOURCE["OB2"])
-    return OOB_PRELUDE + _substitute(CUDA_SOURCE, OOB_GUARD)
+        return _substitute(source, CORRECT_MODE_SOURCE["OB2"])
+    return OOB_PRELUDE + _substitute(source, OOB_GUARD)
 
 
 def _substitute(source, rows):
     for old, new, count in rows:
         if source.count(old) != count:
-            raise RuntimeError(f"kain_fritsch_v842: the OB2 text {old!r} occurs {source.count(old)} times, not {count}")
+            raise RuntimeError(f"kain_fritsch_v842: the correct-mode text {old!r} occurs {source.count(old)} times, not {count}")
         source = source.replace(old, new)
     return source
 

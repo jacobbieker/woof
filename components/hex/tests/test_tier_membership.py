@@ -301,6 +301,12 @@ DUAL_TIER_ALLOWED: dict[str, str] = {
     "tests/test_mpas_madwrf_v842.py":
         "tier 1 takes the &madwrf group, refusals, admission and the appended rows; tier 3 "
         "takes the WRF route's nudge kernel on the rows on the device",
+    "tests/test_mpas_wrf_radiation_v842.py":
+        "tier 1 takes the --physics keys, refusals, gases and eclipse hour; tier 3 takes the RRTMG "
+        "slots and the eclipse geometry on the device",
+    "tests/test_mpas_wrf_eclipse_history_v842.py":
+        "tier 1 takes the history rows, attach, checkpoint words, LTS gather and writer; tier 3 takes "
+        "the slot's obscuration and the WRF route's eclipse on the device",
     "tests/test_aerosol_workspace.py":
         "tier 1 takes the tiled launch's full-field, bounded-workspace plan; tier 3 takes the aerosol "
         "workspace tiles bitwise on the device",
@@ -348,6 +354,8 @@ DUAL_TIER_ALLOWED: dict[str, str] = {
     "tests/test_arwen_ngw.py":
         "tier 1 takes the non-orographic drag's switch, refusals, hook places and admission term; tier 3 takes its "
         "tendencies word for word against the native UGWP oracle on the device",
+    "tests/test_rrfs_gfl_thin_layers_gpu.py":
+        "tier 1 takes the max/min text shared with the WRF route; tier 3 takes the words of native MPAS on a card",
 }
 
 

@@ -327,10 +327,13 @@ def test_wb4_dry_mass_budget_fails_in_exact_mode_and_closes_in_correct_mode():
 # ------------------------------------------------- WB5 in WDM6 (development branch) --
 WDM6_CU = ROOT / "woof" / "core" / "kernels" / "wdm6.cu"
 
-#: sha256 of kernels/wdm6.cu on integrate/2.9.0 before correct mode
-#: (0bf505764) -- the arithmetic exact mode must keep.
-WDM6_290_SHA256 = (
-    "add2512fb3ad047bc0fff4a89e85e9a22f278266ac7f4aaa4ccc58f9f853e6d7")
+#: sha256 of kernels/wdm6.cu with the correct-mode block taken out: the unit exact
+#: mode compiles.  Its words are graded against WRF's WDM6 by
+#: tests/test_wdm6_wrf461_oracle.py; re-pin only after that passes under
+#: GPUWM_WRF_EXACT=1.
+WDM6_EXACT_SHA256 = (
+    "1eb5ef4fe5dd03a0c400721227974ce6"
+    "c60f85af10d70a12cd7a288cf915f4bb")
 
 
 def _strip_wdm6_correct_block(text: str) -> str:
@@ -341,11 +344,12 @@ def _strip_wdm6_correct_block(text: str) -> str:
     return out
 
 
-def test_wb5_wdm6_exact_mode_is_the_2_9_0_kernel_byte_for_byte():
+def test_wb5_wdm6_exact_mode_is_the_oracle_graded_unit():
     """With WDM6_PLM_SURFACE undefined the preprocessor hands NVRTC exactly
-    the 2.9.0 translation unit (the WRF v4.6.1 word-for-word WDM6)."""
+    the pinned translation unit: an edit meant for correct mode that reaches
+    exact mode changes it."""
     stripped = _strip_wdm6_correct_block(WDM6_CU.read_text(encoding="utf-8"))
-    assert hashlib.sha256(stripped.encode("utf-8")).hexdigest() == WDM6_290_SHA256
+    assert hashlib.sha256(stripped.encode("utf-8")).hexdigest() == WDM6_EXACT_SHA256
 
 
 def test_wb5_wdm6_exact_mode_compiles_the_same_image():

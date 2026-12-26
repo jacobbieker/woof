@@ -93,7 +93,10 @@ def test_committed_words_exact_unchanged_and_correct_clamped(libs):
 def call(lib_table, kind, x):
     lib, table = lib_table
     x = np.array(x, np.float32)
-    lib.kf_host_helper(kind, x, table)
+    # The exact build reads past the table on purpose; give those reads memory of ours, or they can segfault.
+    padded = np.zeros(4 * table.size, np.float32)
+    padded[:table.size] = table
+    lib.kf_host_helper(kind, x, padded)
     return x
 
 

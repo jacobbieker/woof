@@ -1101,6 +1101,9 @@ def restart_identity_payload(exp) -> dict:
             run.pop("tempo_hailhyperaware", None)
         if run.get("tempo_hailhyperaware", True) is True:
             run.pop("tempo_hailhyperaware", None)
+        for _aware in ("tempo_aerosolaware", "tempo_hailaware"):
+            if run.get(_aware, True) is True:
+                run.pop(_aware, None)
         if run.get("tempo_rain_snow_limiter", "auto") == "auto":
             run.pop("tempo_rain_snow_limiter", None)
         for _key in ("satmedmf_precision", "gfs_sas_precision", "gfs_photochem_precision"):
@@ -2386,7 +2389,9 @@ def execute_experiment(
         refuse_multiple_domains(len(model.nodes_by_grid_id))
         nn_seat = attach_nn_seat(
             model.root.state, model.root.cfg.run,
-            resume=float(getattr(model.root.state, "elapsed_seconds", 0.0)) > 0.0)
+            # hasattr, not getattr: tests/test_clock.py bans getattr in this module.
+            resume=hasattr(model.root.state, "elapsed_seconds")
+            and model.root.state.elapsed_seconds > 0.0)
     from woof.core import health_ledger, lagged_health
     health_policy = lagged_health.resolve_health_check(
         health_check, health_debug=health_debug)
@@ -3226,7 +3231,9 @@ def execute_experiment(
             for output in station_outputs:
                 cleanup.callback(output.close)
             if nn_seat is not None:
-                cleanup.callback(lambda: setattr(model, "_nn_column_receipt", nn_seat.close()))
+                def close_nn_seat():
+                    model._nn_column_receipt = nn_seat.close()
+                cleanup.callback(close_nn_seat)
             if health_monitor is not None:
                 model._health_check_policy = health_monitor.receipt(
                     health_policy)

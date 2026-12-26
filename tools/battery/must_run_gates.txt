@@ -320,6 +320,7 @@ tests/test_wrf_hydro_gw2d_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF
 tests/test_wrf_hydro_namelist.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (84a1aa221).
 tests/test_wrf_hydro_overland_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (a4bef7971).
 tests/test_wrf_hydro_reservoir_da_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (e13e752ac).
+tests/test_wrf_hydro_restart_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it against the opt-in's committed oracle fixtures.
 tests/test_wrf_hydro_subsurface_parity.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (edd7ade39).
 
 # woof go on the hex engine (woof.go_hex), end to end.
@@ -367,6 +368,7 @@ tests/test_metal_facade_fast_matmul.py  needs the mlx package (an Apple-silicon 
 tests/test_metal_facade_fast_sort.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
 tests/test_metal_facade_fast_transcendentals.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
 tests/test_metal_facade_index_glue.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can (#1187).
+tests/test_metal_facade_integer_math.py  needs the mlx package (an Apple-silicon Metal host, pixi environment mlx); the macOS mlx leg runs it, and no CUDA or Linux leg can.
 tests/test_hex_var_h5c_jhex.py  needs WOOF_MPASJEDI_H5C_DATA (the H5c J-hex MPAS-JEDI lane dumps, which no checkout carries); the mac and pb ran it with the dumps for the change that added it.
 tests/test_rda_contract.py  needs the recast-woof-rda/ source directory, which a checkout without that package does not carry; a leg whose checkout has it runs the contract guard (#1173).
 tests/test_hex_var_h3_bump.py  needs the bump opt-in (WOOF_ENABLE_BUMP=1 and the CeCILL-C source under optional/bump, which no default build or wheel carries); its MPAS-JEDI parity gates also need WOOF_MPASJEDI_H3_DATA (tools/mpasjedi_oracle/dump_h3.sh; pb: /mnt/NVME1/woof-work/mpasjedi/dumps/h3 plus the ctest Data files). The mac and pb ran it with both for the change that added it; tests/test_hex_var_h3.py covers DRPCG, GMRESR, the HexB chain and the door without it.

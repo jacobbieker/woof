@@ -179,9 +179,13 @@ closure=  # and GOTM's
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_constants.F"
 "${fc[@]}" "${flags[@]}" "${e3sm}/share/util/shr_kind_mod.F90"
 "${fc[@]}" "${flags[@]}" "${e3sm}/share/util/shr_const_mod.F90"
+# -ffrontend-optimize inlines mpas_poly_fit_2's MATMUL: at -O0 it calls
+# libgfortran's, whose variant (FMA or not) is picked by the CPU at run time
+# (gfortran keeps that call for matrices over -finline-matmul-limit, which
+# none here is; run_split_step.F90's _gfortran_matmul_r4/r8 stop a run that makes it)
 for unit in mpas_matrix_operations mpas_vector_operations mpas_geometry_utils mpas_rbf_interpolation \
         mpas_spline_interpolation mpas_vector_reconstruction; do
-    "${fc[@]}" "${flags[@]}" "${framework}/operators/${unit}.F"
+    "${fc[@]}" "${flags[@]}" -ffrontend-optimize "${framework}/operators/${unit}.F"
 done
 "${fc[@]}" "${flags[@]}" "${ocean}/shared/mpas_ocn_config.F"
 "${fc[@]}" "${flags[@]}" "${ocean}/shared/mpas_ocn_constants.F"
@@ -254,7 +258,7 @@ done
 {
     echo "gfortran: $("${fc[@]}" --version | head -1)"
     echo "cc: $("${cc[@]}" --version | head -1)"
-    echo "flags: ${flags[*]:1} (r8: without -DSINGLE_PRECISION)"
+    echo "flags: ${flags[*]:1} (r8: without -DSINGLE_PRECISION); the operators add -ffrontend-optimize"
     echo "host: $(uname -srm)"
     cat libm.txt
 } > "${build_dir}/TOOLCHAIN.txt"

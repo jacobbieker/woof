@@ -39,6 +39,10 @@ import pytest
 # The battery's compile-option, oracle and replay tests pin the strict route, the one that is bitwise to
 # native MPAS, so the battery names strict, and so does every subprocess it starts.  Tests of the fast
 # default select it themselves (test_numerics.py).
+_NUMERICS_OVERRIDDEN = [
+    f"{_name}={os.environ[_name]}"
+    for _name in ("WOOF_HEX_NUMERICS", "GPUWM_NUMERICS", "WOOF_NUMERICS")
+    if os.environ.get(_name, "strict").strip().lower() not in ("", "strict")]
 os.environ["WOOF_HEX_NUMERICS"] = "strict"
 os.environ["WOOF_DETERMINISTIC"] = "1"   # the battery grades words (woof/determinism.py)
 os.environ["GPUWM_NUMERICS"] = "strict"
@@ -244,6 +248,83 @@ def _pinned_lane_names_its_versions(request):
         return
     with pinned_lane():
         yield
+
+
+def _cupy_installed() -> bool:
+    try:
+        return importlib.util.find_spec("cupy") is not None
+    except Exception:
+        return False
+
+
+CUPY_INSTALLED = _cupy_installed()
+_SKIPPED_FOR_THE_ABSENT_DEVICE_STACK: list[str] = []
+_SEAM_NOT_IMPORTABLE = "generic column seam could not be imported in this process"
+
+
+def _the_absent_device_stack(error: BaseException) -> str | None:
+    """Why this failure is only the absent cupy, or None for every other failure.
+
+    Two exact shapes, each of which names what is missing: a ``ModuleNotFoundError`` for ``cupy`` itself (an engine
+    function importing the device module when it is called), and the door's ``PhysicsSelectionRefusal`` saying that
+    the engine's generic column seam could not be imported here (that module imports cupy).  Anything else, from any
+    test, is raised unchanged.
+    """
+    if isinstance(error, ModuleNotFoundError):
+        if (error.name or "").split(".")[0] == "cupy":
+            return "imports cupy when it is called"
+        return None
+    if type(error).__name__ == "PhysicsSelectionRefusal" and _SEAM_NOT_IMPORTABLE in str(error):
+        return "needs the generic column seam, which imports the device stack"
+    return None
+
+
+def _skip_for_the_absent_device_stack(item, error: BaseException) -> None:
+    if CUPY_INSTALLED:
+        return
+    why = _the_absent_device_stack(error)
+    if why is None:
+        return
+    _SKIPPED_FOR_THE_ABSENT_DEVICE_STACK.append(item.nodeid)
+    pytest.skip(f"no cupy in this install; this test opens no device but {why}")
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_setup(item):
+    """A fixture reaching the absent cupy skips by name, as the call hook below does."""
+    try:
+        return (yield)
+    except BaseException as error:
+        _skip_for_the_absent_device_stack(item, error)
+        raise
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    """A test that is not marked ``gpu`` (it opens no device) but reaches cupy only through a lazy import skips.
+
+    Where cupy is installed every condition is false and the failure is raised unchanged; the skips are counted in
+    the terminal summary, never silent.
+    """
+    try:
+        return (yield)
+    except BaseException as error:
+        _skip_for_the_absent_device_stack(item, error)
+        raise
+
+
+def pytest_terminal_summary(terminalreporter) -> None:
+    """One line when the run was asked for other numerics than the strict set above."""
+    if _SKIPPED_FOR_THE_ABSENT_DEVICE_STACK:
+        terminalreporter.write_sep(
+            "=", f"{len(_SKIPPED_FOR_THE_ABSENT_DEVICE_STACK)} test(s) skipped at call for the absent cupy")
+        for node in _SKIPPED_FOR_THE_ABSENT_DEVICE_STACK:
+            terminalreporter.write_line(f"  {node}")
+    if _NUMERICS_OVERRIDDEN:
+        terminalreporter.write_sep("=", "these tests ran in STRICT numerics")
+        terminalreporter.write_line(
+            f"  components/hex/tests/conftest.py overrides {', '.join(_NUMERICS_OVERRIDDEN)}. "
+            "A test of the fast route selects it itself (test_numerics.py).")
 
 
 def pytest_configure(config: pytest.Config) -> None:
