@@ -53,8 +53,9 @@ _DEVICE_THREADS: dict[tuple[str, int], set[int]] = {}
 
 
 def graphs_allowed() -> bool:
-    """False when ``WOOF_PHYSICS_CUDA_GRAPH`` is set to 0."""
-    return os.environ.get(ENV, "").strip().lower() not in _FALSY
+    """False when ``WOOF_PHYSICS_CUDA_GRAPH`` is set to 0, or the runtime captures no graph."""
+    from woof.hip_backend import supports_graphs
+    return os.environ.get(ENV, "").strip().lower() not in _FALSY and supports_graphs()
 
 
 def shared_card(name: str, device: int) -> bool:

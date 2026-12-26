@@ -428,7 +428,22 @@ def supports_graphs():
     import cupy as cp
     # CuPy currently documents stream capture as unsupported on HIP. Existing
     # callers already have a normal stream fallback; use that on ROCm.
-    return not cp.cuda.runtime.is_hip
+    # The host backend records nothing (its begin_capture raises): its callers
+    # launch each step directly.
+    from woof import backend
+    return backend.active() != "host" and not cp.cuda.runtime.is_hip
+
+
+class DirectSteps:
+    """In a graph's place where the runtime captures none: each ``launch`` runs ``steps()``."""
+
+    def __init__(self, steps):
+        self._steps = steps
+
+    def launch(self, stream=None):
+        import cupy as cp
+        with stream if stream is not None else cp.cuda.get_current_stream():
+            self._steps()
 
 
 def compile_fingerprint():
