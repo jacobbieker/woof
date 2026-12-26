@@ -27,8 +27,9 @@
 // mixed-kind assignments round where the Fortran rounds.
 //
 // The kernel is compiled with -fmad=false and IEEE division in strict mode
-// (GPUWM_WRF_EXACT=1: gpuwm.wrf_exact.STRICT_OPTIONS); the default mode
-// compiles the same source with the same non-contracting arithmetic.
+// (GPUWM_WRF_EXACT=1: gpuwm.wrf_exact.STRICT_OPTIONS).  Default (fast)
+// numerics compiles the same source without -fmad=false, so multiply-adds
+// fuse; division and square root stay IEEE.
 //
 // CONDENSE and DEPOSIT retain WRF's convergence conditions and iteration
 // order.  No partial adjustment is returned from an artificial iteration cap.

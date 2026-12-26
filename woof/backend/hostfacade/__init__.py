@@ -578,7 +578,18 @@ def _module(name, **attrs):
     return m
 
 
+class _NoPlan:
+    """``cupyx.scipy.fft.get_fft_plan`` here: NumPy's FFTs need no plan."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 cupyx.scipy = _module("cupyx.scipy",
+    fft=_module("cupyx.scipy.fft", get_fft_plan=lambda *a, **k: _NoPlan()),
     special=_module("cupyx.scipy.special", **{n: _scipy_on_host("special", n)
                                               for n in ("erf", "erfc", "gamma", "gammaln")}),
     ndimage=_module("cupyx.scipy.ndimage", **{n: _scipy_on_host("ndimage", n) for n in (
@@ -586,7 +597,8 @@ cupyx.scipy = _module("cupyx.scipy",
         "map_coordinates", "zoom", "median_filter", "binary_dilation", "binary_erosion",
         "distance_transform_edt")}))
 #: the facade's own submodules, for `import cupyx.scipy.special` (backend._FacadeFinder)
-SUBMODULES = {"cupyx.scipy": cupyx.scipy, "cupyx.scipy.special": cupyx.scipy.special,
+SUBMODULES = {"cupyx.scipy": cupyx.scipy, "cupyx.scipy.fft": cupyx.scipy.fft,
+              "cupyx.scipy.special": cupyx.scipy.special,
               "cupyx.scipy.ndimage": cupyx.scipy.ndimage, "cupy.linalg": linalg, "cupy.fft": fft,
               "cupy.random": random, "cupy.testing": testing}
 
