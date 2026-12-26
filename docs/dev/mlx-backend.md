@@ -618,6 +618,13 @@ processes. Its words do not change between processes (the 48
 `wb5_native_columns` cases, both modes, and the start reflectivity). The
 fully inlined build gave no words to compare with, because it never built.
 
+Grell-Freitas (`cu_physics = 3`, known by `gfl_lane_columns`, and the hex
+RRFS route's copy, known by `gfl_columns`) builds out of line too. Fully
+inlined, its cold build took 17 to 60 minutes on an M3 Max, and a first
+forecast waited for all of it. Out of line it takes about 2 minutes, and
+`tests/test_gfl_873b414_gpu.py` gives the native driver's words, strict and
+fast.
+
 The partial-depth band (Phase D5) keeps its own measurements:
 
 - `components/hex/tests/test_partial_nest_oracle_v841.py`: the device
