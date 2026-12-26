@@ -140,8 +140,9 @@ def test_a_file_an_older_method_made_is_superseded(tmp_path):
     two = _written(tmp_path / "two.ugwp_oro_data.nc", "hex-ugwp-oro/2")
     new = _written(tmp_path / "new.ugwp_oro_data.nc", ugwp_oro.METHOD)
     rrfs = _written(tmp_path / "rrfs.ugwp_oro_data.nc", "")
+    newer = _written(tmp_path / "newer.ugwp_oro_data.nc", "hex-ugwp-oro/4")
     assert ugwp_oro.superseded(old) and ugwp_oro.superseded(two)
-    assert not ugwp_oro.superseded(new) and not ugwp_oro.superseded(rrfs)
+    assert not ugwp_oro.superseded(new) and not ugwp_oro.superseded(rrfs) and not ugwp_oro.superseded(newer)
 
 
 def test_ensure_makes_an_older_methods_file_anew(tmp_path, monkeypatch):

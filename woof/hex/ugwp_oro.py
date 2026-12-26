@@ -330,7 +330,11 @@ def superseded(path: str | Path) -> bool:
     THE BREAKAGE THIS PREVENTS: a file hex-ugwp-oro/1 made (its "ls" set a fraction of MPAS-A's on a coarse mesh)
     sat beside the grid or in the preparation store, and every later run read it as present."""
     method = str((_recorded(Path(path))[1] or {}).get("method") or "")
-    return method.startswith(METHOD_NAME + "/") and method != METHOD
+    if not method.startswith(METHOD_NAME + "/"):
+        return False
+    version = method[len(METHOD_NAME) + 1:]
+    # Only an OLDER method is made anew: a newer woof's file is not rewritten in an older one's form.
+    return not version.isdigit() or int(version) < int(METHOD.rsplit("/", 1)[1])
 
 
 def _content_digest(path: Path) -> str:
