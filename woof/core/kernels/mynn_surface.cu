@@ -178,6 +178,35 @@ __device__ __noinline__ real mynn_li_etal_2010(
     return fminf(fmaxf(zl, 1.0f), 20.0f);
 }
 
+#if defined(MYNN_ZOLRI_SOLVE) && !defined(MYNN_SFCLAY_GSL_WRF39)
+// Fast numerics (gpuwm.core.mynn_surface.zolri_solve_enabled): the search below creeps to its answer in ever smaller
+// steps, and where 19 are not enough WRF takes its own first guess, a z/L several times too large. The answer is where a
+// step returns its own guess, between 0 and the 20 the caller allows; past that, it is the 20.
+__device__ __noinline__ real mynn_zolrib_root(
+    real ri, real za, real z0, real zt, real logz0, real logzt)
+{
+    real low = 0.0f, high = ri < 0.0f ? -20.0f : 20.0f, z = high;   // |z/L| grows to high
+    for (int n = 0; n < 40; ++n) {
+        real z20 = z * z0 / za, z3 = z + z20, zt3 = z * zt / za, psit2, psix2;
+        if (ri < 0.0f) {
+            psit2 = fmaxf(logzt - (mynn_psih_unstable(z3) - mynn_psih_unstable(zt3)), 1.0f);
+            psix2 = fmaxf(logz0 - (mynn_psim_unstable(z3) - mynn_psim_unstable(z20)), 1.0f);
+        } else {
+            psit2 = fmaxf(logzt - (mynn_psih_stable(z3) - mynn_psih_stable(zt3)), 1.0f);
+            psix2 = fmaxf(logz0 - (mynn_psim_stable(z3) - mynn_psim_stable(z20)), 1.0f);
+        }
+        real step = ri * (psix2 * psix2) / psit2;
+        if (fabsf(step) > fabsf(z)) low = z; else high = z;
+        if (low == high) break;
+        z = 0.5f * (low + high);
+    }
+    return z;
+}
+#define MYNN_ZOLRIB_GIVEUP mynn_zolrib_root(ri, za, z0, zt, logz0, logzt)
+#else
+#define MYNN_ZOLRIB_GIVEUP mynn_li_etal_2010(ri, za / z0, z0 / zt)
+#endif
+
 __device__ __noinline__ real mynn_zolrib(
     real ri, real za, real z0, real zt, real logz0, real logzt, real zol1,
     const real* __restrict__ psi_tab = nullptr)
@@ -207,7 +236,7 @@ __device__ __noinline__ real mynn_zolrib(
         ++iteration;
     }
     if (iteration == 20 && fabsf(zolold - result) > 0.01f)
-        result = mynn_li_etal_2010(ri, za / z0, z0 / zt);
+        result = MYNN_ZOLRIB_GIVEUP;
     return result;
 }
 
@@ -560,16 +589,16 @@ void mynn_surface_column(
     const real* __restrict__ ocean_z0,
 #endif
     const real* __restrict__ psi_tab,
-#ifdef PHYSICS_CELL_DX
-    const real* __restrict__ dx_column, int itimestep, int isfflx, int isftcflx, int n)
-#else
-    real dx, int itimestep, int isfflx, int isftcflx, int n)
+#ifdef MYNN_SFCLAY_DX2D
+    // One spacing per column (an unstructured mesh, as MPAS passes dx_p).
+    const real* __restrict__ dx2d,
 #endif
+    real dx, int itimestep, int isfflx, int isftcflx, int n)
 {
     int idx = blockIdx.x * blockDim.x + threadIdx.x;
     if (idx >= n) return;
-#ifdef PHYSICS_CELL_DX
-    const real dx = dx_column[idx];  // RunConfig.physics_cell_dx
+#ifdef MYNN_SFCLAY_DX2D
+    dx = dx2d[idx];
 #endif
 
     const real cp = 1004.5f, grav = 9.81f, r = 287.0f, rv = 461.6f;

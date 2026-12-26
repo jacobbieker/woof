@@ -25,7 +25,7 @@ def test_run_config_battery_marks_an_exact_run(monkeypatch):
     monkeypatch.setattr("woof.dfi_control.validate_dfi", lambda cfg: (_ for _ in ()).throw(StopIteration))
 
     class Cfg:
-        pass
+        mp_physics = 0
     try:
         config.validate_run_config(Cfg())
     except StopIteration:

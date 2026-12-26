@@ -40,6 +40,8 @@ from datetime import timedelta
 
 import numpy as np
 
+from woof.chem_inventory_frames import frames_for_context, is_inventory
+
 KEY = "emission.inventory"
 LEDGER = "emitted"
 #: The kernel translation units step() launches (priced by the preflight).
@@ -145,10 +147,16 @@ def launch_inventory_add(rho_phy, alt, dz8w, fields, emis, terms, *,
 
 
 def _valid_time(ctx):
-    start = getattr(ctx.cfg, "start_time", None)
+    """The step's valid time, or ``None`` where the run names no start.
+
+    A forecast's RunConfig carries no ``start_time`` (the chem state may);
+    the annual inventory (:mod:`woof.chem_inventory_frames`) is the same at
+    every time and reads none, so its run must not stop for want of one.
+    """
+    start = (getattr(ctx.cfg, "start_time", None)
+             or getattr(getattr(ctx.state, "chem", None), "start_time", None))
     if start is None:
-        raise ValueError("emission.inventory needs cfg.start_time to pick "
-                         "an emission frame")
+        return None
     return start + timedelta(seconds=float(ctx.clock.curr_secs))
 
 
@@ -224,9 +232,12 @@ def check_user_inventories(table) -> None:
 
 
 def init(ctx):
+    """Refuse what cannot emit, and read every annual inventory before the
+    first step, so a missing file stops here."""
     check_user_inventories(ctx.table)
     for term in _terms(ctx):
-        if not _annual_inventory(term.source) and ctx.frames is None:
+        if (not _annual_inventory(term.source) and ctx.frames is None
+                and not is_inventory(ctx.table.sources[term.source])):
             raise ValueError(
                 f"row {term.row!r} takes inventory emissions from the "
                 f"enabled source {term.source!r}, but this run has no source "
@@ -234,6 +245,17 @@ def init(ctx):
     conflict = inventory_conflict(ctx.table)
     if conflict:
         raise ValueError(conflict)
+    for term in _terms(ctx):
+        _term_frame(ctx, term, _valid_time(ctx))
+
+
+def _term_frame(ctx, term, valid_time):
+    """One term's device frame: the domain's own inventory provider for an
+    annual inventory, else the driver's frames (or a table's own pinned
+    archives, woof.chem_inventory_frames.frames_for_context)."""
+    if _annual_inventory(term.source):
+        return inventory_frame(ctx, term.source, term.field, valid_time)
+    return frames_for_context(ctx).at(term.source, term.field, valid_time)
 
 
 def temporal_profiles(cfg) -> str:
@@ -319,9 +341,7 @@ def step(ctx, dt, ktau):
         return
     when = _valid_time(ctx)
     fields = [ctx.field(ctx.table.row(t.row)) for t in terms]
-    emis = [inventory_frame(ctx, t.source, t.field, when)
-            if _annual_inventory(t.source)
-            else ctx.frames.at(t.source, t.field, when) for t in terms]
+    emis = [_term_frame(ctx, t, when) for t in terms]
     kemit = int(getattr(ctx.cfg, "kemit", WRF_KEMIT_DEFAULT))
     launch_inventory_add(ctx.met("rho"), ctx.met("alt"), ctx.met("dz8w"),
                          fields, emis, terms, kemit=kemit,

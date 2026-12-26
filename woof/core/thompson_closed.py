@@ -40,9 +40,22 @@ header defines it, and the sm_120 skip branch into the derivative, so the closed
 The generator reads the closed diff alone: the adjoint differentiates the closed form, whose values the
 sm_120 form gives on every input.
 
+THE RAIN-SNOW TABLE (3.0.20).  The same switch chooses the table of rain and snow collecting each other: with it, one made with
+the snow moment the column steps with (woof.table_kernels.rain_snow, thompson_runtime.snow_moment_table); without it, WRF's.
+
+THE FALL (3.0.20).  With the switch on, every fall uses the dry air the layer had when the step began (kernels/thompson_fall.cu), so
+the ground gets what the layers lose.
+
+THE MELTING AND THE FOG (24 Dec 2026; WB14 and WB15 of woof.correct_mode).  Snow and graupel melt by the heat the air conducts
+to them less the heat their vapour takes, ``K (T - T0) - Lv D (rho_vs(T0) - rho_v)``.  WRF writes the last bracket as a
+difference of mixing ratios: the vapour's heat was too large by 1/rho, so at 500 hPa ice stayed dry in air that should melt it,
+and too small near sea level.  The closed form multiplies it by the air's density, as TEMPO's does.  And cloud water falls in
+one pass however long the step is: a thin layer handed on more than it held, and the floor at zero made water of the rest
+(0.001 to 0.015 mm in one step of 300 or 600 s).  Its fall is held at the layer's depth in the step.
+
 THE SWITCH.  On in a fast-numerics process that entered one of WOOF-ArWen's doors (``woof``, the
 prepared runners; :func:`woof.core.regional_speed.arwen_door_scope`).  Off, without a word,
-under strict numerics and ``GPUWM_WRF_EXACT=1``: those runs keep WRF's limiter word for word,
+under strict numerics, ``GPUWM_WRF_EXACT=1`` and ``physics.mode = "exact"``: those runs keep WRF's limiter word for word,
 which is what the strict port promises.  The regional adjoint's tape does not change it: a
 forecast recorded by the adjoint runs the limiter the same forecast runs without it, and the
 adjoint differentiates that limiter (its closed twin, generated from this form by
@@ -64,6 +77,7 @@ DIFF_UNITS = {
     "thompson_aerosol_cold.cu": "thompson_aerosol_cold.cu.diff",
     "thompson_aerosol_warm.cu": "thompson_aerosol_warm.cu.diff",
     "thompson_aerosol_common.cuh": "thompson_aerosol_common.cuh.diff",
+    "thompson_aerosol_sed.cu": "thompson_aerosol_sed.cu.diff",
 }
 #: ordinary file name -> its sm_120 speed diff in kernels/closed/, applied by the forward on top of the
 #: closed form (SPEED above); the regional adjoint's generator does not read it
@@ -78,7 +92,10 @@ def enabled() -> bool:
     raw = os.environ.get(ENV, "").strip()
     if raw == "0":
         return False
+    from woof import correct_mode
     if raw == "1":
+        if correct_mode.exact_run():
+            raise ValueError(f"{ENV}=1 is refused with physics.mode = 'exact': that run is WRF's Thompson word for word")
         if regional_speed.wrf_exact_requested() or regional_speed._mode_now() == "strict":
             raise ValueError(f"{ENV}=1 is refused under strict numerics and WRF-exact: "
                              "those runs are WRF's Thompson word for word")
@@ -91,7 +108,7 @@ def enabled() -> bool:
 def door_fix_holds() -> bool:
     """Whether a fix that is on by default holds in this process, whatever is attached to it: the
     process entered a WOOF-ArWen door (which marks it ``WOOF_FAST_DEFAULTS``) under fast numerics, and
-    is not strict or WRF-exact.  ``WOOF_FAST_DEFAULTS=0`` turns the fast arithmetic off inside a door
+    is not strict or WRF-exact, nor runs ``physics.mode = "exact"``.  ``WOOF_FAST_DEFAULTS=0`` turns the fast arithmetic off inside a door
     and leaves the fixes on.
 
     THE BREAKAGE THIS PREVENTS (3.0.16 cut, 15 Dec 2026): the closed limiter also asked whether the
@@ -103,7 +120,8 @@ def door_fix_holds() -> bool:
     from woof.core import regional_speed
     if not os.environ.get(regional_speed.FAST_DEFAULTS_ENV, "").strip():
         return False
-    return not (regional_speed.wrf_exact_requested() or regional_speed._mode_now() == "strict")
+    from woof import correct_mode
+    return not (correct_mode.exact_run() or regional_speed.wrf_exact_requested() or regional_speed._mode_now() == "strict")
 
 
 def default_fix_holds() -> bool:

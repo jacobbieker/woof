@@ -46,7 +46,7 @@ EXPECTED_SOURCE_SHA256 = {
     # dimensions. The read-only velocity alias checks below still apply.
     # Re-derived at the upstream 1.2.0/1.2.1 sync (2026-12-04): the merged host-side bytes.
     SRC / "cuda_driver.py": (
-        "76131f4b90de4ae0fbc899961fd09c6ea7215af205ce32b63431e0aa03573d20"
+        "42eddc9ee9376044aeb5ee05a9a2236ae1427c6f533541976b2339cd1bd0bfdf"
     ),
     SRC / "cuda_horizontal.py": (
         "97b3ec1656518db03bccfe14c4fbf562dd7a407994ca31c8e2d4462943881b9c"

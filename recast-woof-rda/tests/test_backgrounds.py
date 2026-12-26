@@ -147,9 +147,18 @@ def test_fork_routing_cold_start(tmp_path):
     rec = _receipt(tmp_path, "2026-02-09_06:00:00", background_source="ifs", lbc_source="ifs")
     with pytest.raises(RefusedInputError, match="XTIME MISMATCH on cold start"):
         R.resolve_init_routing(background="ifs", mesh_receipt_path=rec, t0_dt=t0, window_minutes=15)
-    # upstream's backgrounds keep upstream's routing (no cold-start check, receipt without sources)
-    rec = _receipt(tmp_path, "2026-02-09_06:00:00")
-    rt = R.resolve_init_routing(background="rrfs", mesh_receipt_path=rec, t0_dt=t0, window_minutes=15)
+    # upstream's backgrounds keep upstream's routing: its own time check, a receipt without sources
+    with pytest.raises(RefusedInputError, match="XTIME MISMATCH on bg_beg_nc"):
+        R.resolve_init_routing(background="rrfs", mesh_receipt_path=_receipt(tmp_path, "2026-02-09_06:00:00"),
+                               t0_dt=t0, window_minutes=15)
+    rec = _receipt(tmp_path, "2026-02-09_11:45:00")
+    with pytest.raises(RefusedInputError, match="XTIME MISMATCH on bg_end_nc"):
+        R.resolve_init_routing(background="rrfs", mesh_receipt_path=rec, t0_dt=t0, window_minutes=15)
+    rec = _receipt(tmp_path, "2026-02-09_12:00:00")
+    for name in ("b.nc", "e.nc"):
+        _write_xtime(tmp_path / name, "2026-02-09_11:45:00" if name == "b.nc" else "2026-02-09_12:00:00")
+    rt = R.resolve_init_routing(background="rrfs", mesh_receipt_path=rec, t0_dt=t0, window_minutes=15,
+                                bg_beg_nc=tmp_path / "b.nc", bg_end_nc=tmp_path / "e.nc")
     assert rt["lbc_source"] == "rrfs" and "background_source" not in rt
 
 

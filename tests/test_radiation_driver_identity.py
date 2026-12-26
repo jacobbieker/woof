@@ -65,7 +65,19 @@ def test_off_radiation_options_keep_complete_public_document_bytes():
                       rrtmg_lw_model_top=False,
                       thompson_rain_snow_closure=False,
                       thompson_lamc_updated_rc=False,
-                      thompson_warm_rime_to_rain=False)
+                      thompson_warm_rime_to_rain=False,
+                      # The recorded documents carry the rigid lid, then the
+                      # default; the top is open by default since 4acdea8bad.
+                      top_lid=True)
+    # Every loader puts a run that names no radiation phase on the phase its
+    # settings leave to it, and the public documents omit exactly that value
+    # (5da5dc2d9f).  This RunConfig is built by hand, so the test does what
+    # the loaders do; the phase it lands on depends on the process's numerics
+    # mode and corrections, which other tests in the same worker may set.
+    from woof.radiation_phase import with_default_phase
+    exp = replace(exp, domains=tuple(
+        replace(domain, run=with_default_phase(domain.run, False))
+        for domain in exp.domains))
     on = domain_config_document(
         _experiment(terrain_clock="measured", solar_generation="wrf_461").root)["run"]
     assert "hydrometeor_handover_numbers" in on

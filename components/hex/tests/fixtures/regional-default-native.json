@@ -338,7 +338,6 @@
         "corrections": [
           "RP1",
           "RP7",
-          "RP9",
           "WB3"
         ],
         "correct_skip": [],
@@ -347,7 +346,6 @@
           "applied": [
             "RP1",
             "RP7",
-            "RP9",
             "WB3"
           ],
           "skipped": [],
@@ -360,7 +358,7 @@
               "scheme": "sf_noah",
               "backend": "hex-cuda",
               "runs": "native MPAS v8.4.2 behaviour for this finding (as exact mode)",
-              "breakage": "fractional sea-ice cells lose their ice temperature between calls (up to 29 K)"
+              "breakage": "on cells only partly under sea ice the ice surface starts each step from the mean of ice and water, as MPAS-A v8.4.2 does, so it is too warm in cold air; whole ice, open water and land are not touched"
             }
           ]
         }
@@ -484,7 +482,6 @@
         "corrections": [
           "RP1",
           "RP7",
-          "RP9",
           "WB3"
         ],
         "correct_skip": [],
@@ -493,7 +490,6 @@
           "applied": [
             "RP1",
             "RP7",
-            "RP9",
             "WB3"
           ],
           "skipped": [],
@@ -506,7 +502,7 @@
               "scheme": "sf_noah",
               "backend": "hex-cuda",
               "runs": "native MPAS v8.4.2 behaviour for this finding (as exact mode)",
-              "breakage": "fractional sea-ice cells lose their ice temperature between calls (up to 29 K)"
+              "breakage": "on cells only partly under sea ice the ice surface starts each step from the mean of ice and water, as MPAS-A v8.4.2 does, so it is too warm in cold air; whole ice, open water and land are not touched"
             }
           ]
         }

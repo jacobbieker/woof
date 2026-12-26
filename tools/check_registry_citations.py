@@ -265,7 +265,7 @@ RESOLVED: dict[str, tuple[str, str]] = {
     # lines more, to :1437, and development branch (the topo_wind arm,
     # shinhong_column_body<TOPO>, and sh_tanhf above the body) 161 more,
     # to :1598.  Anchor unchanged.
-    "kernels/shinhong.cu:1602": (
+    "kernels/shinhong.cu:1603": (
 
         "woof/core/kernels/shinhong.cu",
         "kpbl < kte"),

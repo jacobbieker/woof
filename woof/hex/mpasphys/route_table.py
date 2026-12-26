@@ -96,11 +96,22 @@ def register_resident_target(row_key: str, target: Mapping[str, str]) -> None:
 
 
 def resident_targets(config: Any) -> tuple[Mapping[str, str], ...]:
-    """The slot selections the row's resident glue admits (empty when it declares none)."""
+    """The slot selections the row's resident glue admits (empty when it declares none).
+
+    A target names one scheme for each slot; a slot that names a list admits each of them with every choice of the
+    target's other slots."""
+    from itertools import product
     row = resident_row(config)
-    if not row:
-        return ()
-    return tuple(row.get('targets', ())) + REGISTERED_TARGETS.get(getattr(config, 'table_key', DEFAULT_ROW), ())
+    found = []
+    declared = tuple(row.get('targets', ())) if row else ()
+    registered = REGISTERED_TARGETS.get(getattr(config, 'table_key', DEFAULT_ROW), ()) if row else ()
+    for target in (*declared, *registered):
+        schemes = [(slot, (value,) if isinstance(value, str) else tuple(value)) for slot, value in target.items()]
+        for picked in product(*(values for _, values in schemes)):
+            choice = {slot: scheme for (slot, _), scheme in zip(schemes, picked)}
+            if choice not in found:
+                found.append(choice)
+    return tuple(found)
 
 
 def resident_glue_present(config: Any) -> bool:

@@ -3870,11 +3870,10 @@ def np_rhs_ph_hadv(meta, cfg):
     everywhere when periodic and with WRF's specified narrowing
     otherwise, y rows 1/ny-2 2nd order (:1882-1906), rows 2/ny-3 4th
     order (:1819-1850), interior [3, ny-4]; x cols 1/nx-2 2nd order
-    (:2023-2048), cols 2/nx-3 NOTHING (the 4th-order x pickups are gated
-    on open_xs/open_xe only, :1973/:1997, binding v4.6.1 quirk; with
-    RunConfig.rhs_ph_specified_x_fourth, correct-mode FQ17, they take y's
-    fourth-order pickup),
-    interior [3, nx-4]; spec rows/cols themselves get nothing.
+    (:2023-2048), cols 2/nx-3 4th order as the rows have, or NOTHING under
+    strict numerics as in WRF (its 4th-order x pickups are gated on
+    open_xs/open_xe only, :1973/:1997), interior [3, nx-4]; spec rows/cols
+    themselves get nothing.
 
     ``meta`` is an :func:`s_meta` snapshot.  Returns the (nz+1, ny, nx)
     contribution ADDED to ``rph_t`` (full levels 1..nz; the surface row is
@@ -3963,8 +3962,9 @@ def np_rhs_ph_hadv(meta, cfg):
         hx[:, :, nx - 3:] = 0.0
         hx[:, :, 1] = h2x[:, :, 1]
         hx[:, :, nx - 2] = h2x[:, :, nx - 2]
-        if getattr(cfg, "rhs_ph_specified_x_fourth", False) is True:
-            # correct-mode FQ17: cols 2 / nx-3 take y's fourth-order pickup
+        from woof.numerics import strict_promised
+        fourth = getattr(cfg, "rhs_ph_specified_x_fourth", None)
+        if fourth is True or (fourth is None and not strict_promised()):
             d4x = cdiff(2, 8.0, -1.0, 0.0, 12.0)
             for col in (2, nx - 3):
                 hx[:, :, col] = (hcoef[:, 0] * rdx * csx[:, :, col]
@@ -4115,12 +4115,16 @@ def np_wrf_real_vert_interp(field, surface_value, source_pressure,
       level when one is retained, otherwise the surface).
     * A target above the source top is fatal (:6495-6502).
 
-    ``ground_floor`` (RunConfig ``vinterp_ground_floor``, experimental, not
-    WRF): a target above the ground never takes the lower of the two
-    overlapping parabolas when that parabola reaches a level the source
-    placed below the ground; it takes the upper one alone, as WRF does
-    wherever the lower one does not fit.  Targets below the ground and the
-    linear band are unchanged.
+    ``ground_floor`` (RunConfig ``vinterp_ground_floor``, not WRF): a target
+    above the ground never takes the lower of the two overlapping parabolas
+    when that parabola reaches a level the source placed below the ground; it
+    takes the upper one alone, as WRF does wherever the lower one does not
+    fit.  Above the first source level it takes no parabola through a ground
+    value that lies closer under that level than half the next gap (such a
+    parabola overshoots by tens of kelvins under an inversion), and a target
+    whose stencil holds the ground value stays between the two values around
+    it, above the ground and below it (a valley under the source's own
+    ground).  The linear band is unchanged.
 
     ``field``/``source_pressure`` are ``(nsource, ny, nx)`` bottom-up
     (strictly descending pressure) WITHOUT the surface; ``surface_value``/
@@ -4229,6 +4233,9 @@ def np_wrf_real_vert_interp(field, surface_value, source_pressure,
                     fits_upper = found + 2 <= count - 1
                     floor = isfc if (ground_floor and found >= isfc) else 0
                     fits_lower = found - 1 >= floor
+                    if (ground_floor and fits_upper and found == isfc + 1
+                            and x[isfc] - x[found] < 0.5 * (x[found] - x[found + 1])):
+                        fits_lower = False
                     if fits_upper and fits_lower:
                         upper = _np_lagrange_interp(
                             x[found:found + 3], oy[found:found + 3], 2, xt)
@@ -4246,6 +4253,9 @@ def np_wrf_real_vert_interp(field, surface_value, source_pressure,
                     else:
                         raise ValueError(
                             "no second-order window fits the column")
+                    if ground_floor and isfc - 2 <= found <= isfc + 1:
+                        ends = sorted((oy[found], oy[found + 1]))
+                        out[kt, j, i] = min(max(out[kt, j, i], ends[0]), ends[1])
                 else:
                     out[kt, j, i] = _np_lagrange_interp(
                         x[found:found + 2], oy[found:found + 2], 1, xt)

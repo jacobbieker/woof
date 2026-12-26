@@ -142,3 +142,13 @@ def test_the_init_door_writes_the_overlay_and_off_touches_nothing(cached, tmp_pa
     with netCDF4.Dataset(path) as d:
         snow = np.asarray(d["snow"][0])
     assert np.allclose(snow[[0, 1]], 500.0) and snow[6] == 2.0 and snow[7] == 2.0
+
+
+@pytest.mark.parametrize("named,reason", [("off", "--snow-analysis=off"), ("snodas", "--snow-analysis=snodas")])
+def test_the_analysis_is_laid_once(tmp_path, monkeypatch, named, reason):
+    """The start's own analysis stands aside where --snow-analysis lays it as published, or asks for none."""
+    from woof.hex import numerics, snow_analysis
+    monkeypatch.setattr(numerics, "keeps_original", lambda: None)
+    monkeypatch.delenv(snow_analysis.ENV, raising=False)
+    record = snow_analysis.observed_snow(tmp_path / "absent.nc", "2023-04-27_12:00:00", named=named)
+    assert record["applied"] is False and record["reason"].startswith(reason)

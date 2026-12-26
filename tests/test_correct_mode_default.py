@@ -72,7 +72,16 @@ def test_exact_mode_authors_every_key_off():
                             "pbl_boulac_down_sign": False,
                             **dict.fromkeys(_FQ_KEYS, False),
                             "mynn_column_mass": False,
-                            "mynn_fill_heat_once": False}
+                            "mynn_fill_heat_once": False,
+                            "cumulus_dry_mass_coupling": False,
+                            "cumulus_rain_ends_with_hold": False,
+                            "gf_closed_column": False,
+                            "tiedtke_closed_budget": False,
+                            "kf_closed_heat": False,
+                            "sas_closed_budget": False,
+                            "nscv_closed_budget": False,
+                            "shallow_dry_mass_coupling": False,
+                            "uwshcu_surface_rain": False}
     assert res.applied == ()
     assert "forced_by" not in res.receipt()
 
@@ -93,8 +102,17 @@ def test_correct_mode_sets_every_registered_key():
                             "pbl_boulac_down_sign": True,
                             **dict.fromkeys(_FQ_KEYS, True),
                             "mynn_column_mass": True,
-                            "mynn_fill_heat_once": True}
-    assert res.receipt()["applied_findings"] == ["WB1", "WB4", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ, "MY2", "MY3"]
+                            "mynn_fill_heat_once": True,
+                            "cumulus_dry_mass_coupling": True,
+                            "cumulus_rain_ends_with_hold": True,
+                            "gf_closed_column": True,
+                            "tiedtke_closed_budget": True,
+                            "kf_closed_heat": True,
+                            "sas_closed_budget": True,
+                            "nscv_closed_budget": True,
+                            "shallow_dry_mass_coupling": True,
+                            "uwshcu_surface_rain": True}
+    assert res.receipt()["applied_findings"] == ["WB1", "WB4", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ, "MY2", "MY3", "GF1", "TK1", "KF2", "SA1", "UW1"]
 
 
 def test_correct_skip_drops_one_correction():
@@ -113,7 +131,16 @@ def test_correct_skip_drops_one_correction():
                             "pbl_boulac_down_sign": True,
                             **dict.fromkeys(_FQ_KEYS, True),
                             "mynn_column_mass": True,
-                            "mynn_fill_heat_once": True}
+                            "mynn_fill_heat_once": True,
+                            "cumulus_dry_mass_coupling": True,
+                            "cumulus_rain_ends_with_hold": True,
+                            "gf_closed_column": True,
+                            "tiedtke_closed_budget": True,
+                            "kf_closed_heat": True,
+                            "sas_closed_budget": True,
+                            "nscv_closed_budget": True,
+                            "shallow_dry_mass_coupling": True,
+                            "uwshcu_surface_rain": True}
     assert res.receipt()["physics.correct_skip"] == ["WB5"]
 
 
@@ -124,7 +151,7 @@ def test_the_default_is_correct_in_a_default_process():
         pytest.skip("strict process; see the strict subprocess test")
     assert correct_mode.PHYSICS_MODE_DEFAULT == "correct"
     assert correct_mode.resolve() == correct_mode.resolve("correct")
-    assert correct_mode.resolve(None, ["WB4"]).applied == ("WB1", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ, "MY2", "MY3")
+    assert correct_mode.resolve(None, ["WB4"]).applied == ("WB1", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ, "MY2", "MY3", "GF1", "TK1", "KF2", "SA1", "UW1")
 
 
 def test_strict_wrf_mode_forces_exact_and_records_it():
@@ -239,7 +266,7 @@ def test_wb5_spans_wsm6_and_wdm6_and_a_one_key_arm_reads_as_itself():
                     **{**correct_mode.resolve("correct").settings,
                        "wsm6_conservative_surface": False})
     receipt = correct_mode.resolution_of(arm).receipt()
-    assert receipt["applied_findings"] == ["WB1", "WB4", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ, "MY2", "MY3"]
+    assert receipt["applied_findings"] == ["WB1", "WB4", "WB5", "HN1", "SN1", "MY1", "ML1", *_FQ, "MY2", "MY3", "GF1", "TK1", "KF2", "SA1", "UW1"]
     assert receipt["keys"] == {"thompson_cloud_surface_booking": True,
                                "ntiedtke_dry_mass_coupling": True,
                                "wdm6_conservative_surface": True,
@@ -253,7 +280,16 @@ def test_wb5_spans_wsm6_and_wdm6_and_a_one_key_arm_reads_as_itself():
                             "pbl_boulac_down_sign": True,
                             **dict.fromkeys(_FQ_KEYS, True),
                             "mynn_column_mass": True,
-                            "mynn_fill_heat_once": True}
+                            "mynn_fill_heat_once": True,
+                            "cumulus_dry_mass_coupling": True,
+                            "cumulus_rain_ends_with_hold": True,
+                            "gf_closed_column": True,
+                            "tiedtke_closed_budget": True,
+                            "kf_closed_heat": True,
+                            "sas_closed_budget": True,
+                            "nscv_closed_budget": True,
+                            "shallow_dry_mass_coupling": True,
+                            "uwshcu_surface_rain": True}
 
 
 def test_run_receipt_names_each_domains_mode():
@@ -295,15 +331,26 @@ def test_run_receipt_says_which_corrections_reached_the_run():
         ({"mp_physics": 4}, ["WB5"], ["wsm5_conservative_surface"]),
         ({"mp_physics": 24}, ["WB5"], ["wsm7_conservative_surface"]),
         ({"mp_physics": 10}, ["HN1"], ["hydrometeor_handover_numbers"]),
+        ({"mp_physics": 6, "cu_physics": 1}, ["WB4", "WB5", "FQ11", "KF2"],
+         ["cumulus_dry_mass_coupling", "cumulus_rain_ends_with_hold",
+          "wsm6_conservative_surface", "kf_capped_downdraft_rain_floor", "kf_closed_heat"]),
+        # Strict numerics, this suite's own, keeps WRF's Grell column: GF1 is listed, not applied.
+        ({"mp_physics": 6, "cu_physics": 3}, ["WB4", "WB5"] + ([] if correct_mode.matched_text() else ["GF1"]),
+         ["cumulus_dry_mass_coupling", "wsm6_conservative_surface"]
+         + ([] if correct_mode.matched_text() else ["gf_closed_column"])),
         ({"mp_physics": 6, "cu_physics": 16}, ["WB4", "WB5"],
          ["ntiedtke_dry_mass_coupling", "wsm6_conservative_surface"]),
+        ({"mp_physics": 6, "cu_physics": 6}, ["WB4", "WB5", "TK1"],
+         ["cumulus_dry_mass_coupling", "wsm6_conservative_surface",
+          "tiedtke_closed_budget"]),
     )
     for schemes, findings, keys in cases:
         cfg = RunConfig(**{**_TINY, **schemes}, **correct)
         block = correct_mode.run_receipt({1: cfg})["domains"]["1"]
         assert block["physics.mode"] == "correct"
         assert block["applied_findings"] == findings, schemes
-        assert block["uncorrected"] == [], schemes
+        assert block["uncorrected"] == (
+            ["GF1"] if correct_mode.matched_text() and schemes.get("cu_physics") == 3 else []), schemes
         assert block["in_effect"] == {"findings": findings, "keys": keys}, schemes
     exact = RunConfig(**_TINY, **correct_mode.resolve("exact").settings)
     assert correct_mode.run_receipt({1: exact})["domains"]["1"]["in_effect"] == {
@@ -483,8 +530,8 @@ def test_every_carrier_scheme_is_a_shipped_scheme():
                "diff_opt": {1, 2},
                # FQ13: advect_scalar_pd's moisture transport
                "moist_adv_opt": {1},
-               # FQ16: Deng's shallow cumulus, under WRF-Solar EPS
-               "shcu_physics": {5},
+               # validate_shallow_cumulus's own list, but the no-op
+               "shcu_physics": {2, 3, 4, 5, 6},
                # FQ17: rhs_ph's sixth-order branch
                "h_sca_adv_order": {5, 6},
                # FQ18: AFWA's precipitation type
@@ -508,14 +555,18 @@ def test_every_carrier_scheme_is_a_shipped_scheme():
     *(("mp_physics", v) for v in _shipped("microphysics")),
     *(("cu_physics", v) for v in _shipped("cumulus"))])
 def test_no_shipped_scheme_runs_a_registered_defect_in_correct_mode(
-        selector, value):
+        selector, value, monkeypatch):
     """THE GATE.  For every shipped microphysics and cumulus scheme, a
     default (correct-mode) configuration lists no uncorrected finding.
     Breakage prevented: a receipt reading as WB1/WB5 applied while the
     selected scheme still ran the defect (2.9.0's WSM3, WSM5 and WSM7), and
-    a future port of a registered defect shipping without its correction."""
+    a future port of a registered defect shipping without its correction.
+    Strict numerics alone keeps WRF's Grell column (GF1) and says so."""
     cfg = RunConfig(**{**_TINY, selector: value},
                     **correct_mode.resolve("correct").settings)
+    if correct_mode.matched_text() and (selector, value) in (("cu_physics", 3), ("cu_physics", 5), ("cu_physics", 93)):
+        assert correct_mode.uncorrected(cfg) == ["GF1"]
+        monkeypatch.setattr(correct_mode, "matched_text", lambda: False)
     assert correct_mode.uncorrected(cfg) == []
     assert correct_mode.uncorrected_notice({1: cfg}) is None
 
@@ -659,6 +710,23 @@ def test_my1_outside_mynn_does_not_move_the_echo_or_digest():
     mynn = RunConfig(**_MYNN)
     if not correct_mode.STRICT:
         assert restart.configuration_echo(mynn)["mynn_fixes_v61"] is True
+
+
+def test_new_tiedtke_is_supplied_the_mass_of_vapour_the_driver_adds():
+    """THE BREAKAGE THIS PREVENTS: divided by (1+r)^2, the vapour New Tiedtke's shallow closure spends under cloud base
+    was 1.25 % short of the vapour supplied (223 real columns)."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from woof.core.ntiedtke import NtPipeline
+
+    r = np.array([[0.018, 0.012], [0.009, 0.002]])
+    dr = np.array([[2e-8, -1e-8], [3e-8, 1e-9]])
+    moist_mass = np.array([[900.0, 800.0], [700.0, 600.0]])
+    slots = {"qvf": r.copy(), "pqte": dr.copy()}
+    NtPipeline.correct_forcing(SimpleNamespace(w=SimpleNamespace(nz=2, bind=lambda name, _base: slots[name])))
+    np.testing.assert_allclose(slots["pqte"] * moist_mass, moist_mass / (1.0 + r) * dr, rtol=1e-14)
 
 
 # ------------------------------------------------------------------ FQ12 --

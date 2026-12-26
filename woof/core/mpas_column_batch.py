@@ -998,6 +998,8 @@ class MpasColumnBatchPhysics:
         if dx_column is not None:
             self._driver.gf_dx_column = cp.asarray(
                 dx_column.reshape(1, ncol))
+        from woof.core.physics_cell_dx import columns_differ
+        self._driver.column_dx_differs = columns_differ(dx_column, cfg.dx)
         if active_column is not None:
             self._driver.gf_active_column = cp.asarray(
                 active_column.reshape(1, ncol))

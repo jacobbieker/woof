@@ -10,6 +10,9 @@ import subprocess
 import sys
 
 import pytest
+from types import SimpleNamespace
+
+from conftest import requires_cupy
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -153,13 +156,46 @@ def test_D12_stale_physics_proof_names_prepare_again(tmp_path):
         parts = selection["registry_physics"]["parts"]
         key = next(key for key in parts if key.startswith("components.microphysics.options."))
         parts[key] = "0" * 64
-    with pytest.raises(ValueError, match="Prepare again"):
+    with pytest.raises(ValueError, match="Prepare again.*woof go CONFIG without --prepared-root"):
         runner._validate_front_door_physics_proof(proof, source="gfs",
             profile=runner.PHYSICS_PROFILE, cfg=load_experiment(fixture.experiment).root.run)
 
 
+def test_go_refuses_an_old_start_with_the_command_that_prepares_it_again(monkeypatch, tmp_path):
+    from woof import go_cli, prepared_single_domain_forecast as single
+
+    def stale(*args, **kwargs):
+        raise ValueError("physics differs. Prepare again")
+
+    monkeypatch.setattr(single, "_validate_front_door_physics_proof", stale)
+    bundle = {"payload": {"physics": {}}, "layout": "single", "source": "gfs",
+              "document": tmp_path / "bundle" / "proof.json"}
+    config = tmp_path / "forecast.toml"
+    with pytest.raises(go_cli.GoRefusal) as refused:
+        go_cli._refuse_start_of_other_physics(
+            bundle, SimpleNamespace(root=SimpleNamespace(run=None)), config)
+    assert go_cli.printable(["woof", "go", str(config)]) in str(refused.value)
+
+
+def test_go_refuses_an_old_start_before_anything_long(monkeypatch):
+    """The check sits ahead of the fetch, the output folder and the runtime."""
+    import inspect
+
+    from woof import go_cli
+
+    source = inspect.getsource(go_cli._registered_launch)
+    check = source.index("_refuse_start_of_other_physics(bundle")
+    for later in ("declared_forcing_fetch(", ".mkdir(", "run_plan("):
+        if later in source:
+            assert check < source.index(later), later
+
+
+# NEEDS CUPY INSTALLED, and opens no device: `woof resume` asks for CuPy at its
+# front door before it reads the configuration, so without it that door answers.
+@requires_cupy
 @pytest.mark.parametrize("has_fetch", [True, False])
-def test_D13_prepared_resume_names_the_correct_door(tmp_path, has_fetch, monkeypatch, capsys):
+def test_D13_prepared_resume_takes_a_go_configuration(tmp_path, has_fetch):
+    """It named another command for every one of them; now it asks only for the checkpoint."""
     config = tmp_path / "experiment.toml"
     emitted = cli("domain", "--point=38.5,-98", "--point-extent-km", "90",
                   "--root-dx", "3", "--vram-gib", "96", "--source", "gfs",
@@ -167,21 +203,10 @@ def test_D13_prepared_resume_names_the_correct_door(tmp_path, has_fetch, monkeyp
     assert emitted.returncode == 0, emitted.stderr
     if not has_fetch:
         config.write_text(config.read_text().split("[fetch]", 1)[0])
-    # The host fact this door reads first: a GPU runtime is installed.  On
-    # an install without one (a CPU-only runner), the front door's
-    # capability preflight refuses `resume` for CuPy before the handler
-    # reads the configuration; that refusal is covered by the capability
-    # tests.  Pinned here so the route refusal under test is reached.
-    from woof import capabilities
-    from woof.cli import main
-    monkeypatch.setattr(capabilities, "require_for_command", lambda command: None)
-    code = main(["resume", str(config), "--from", str(tmp_path / "checkpoint.npz"),
-                 "--outdir", str(tmp_path / "out")])
-    err = capsys.readouterr().err
-    assert code == 2
-    # The refusal names the real door (woof sim on the prepared bundle, into a fresh run folder), not `go`.
-    assert "woof sim" in err and "--experiment-config" in err and "--restart" in err
-    assert "--source era5" not in err
+    answer = cli("resume", config, "--from", tmp_path / "checkpoint.npz", "--outdir", tmp_path / "out")
+    assert answer.returncode == 2
+    assert "checkpoint.npz does not exist" in answer.stderr
+    assert "case_data" not in answer.stderr and "--source era5" not in answer.stderr
 
 
 def test_D19_prepared_readiness_validates_the_supplied_tree(tmp_path):

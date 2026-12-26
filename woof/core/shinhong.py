@@ -27,11 +27,12 @@ from __future__ import annotations
 from typing import Mapping
 
 import numpy as np
-import cupy as cp
 
 from woof.core.cumulus_cell_dx import dx_argument, is_column
 from woof.core.kernels import get_kernel, get_kernel_int_defines
-from woof.core.state import DTYPE
+# CuPy, or None on a machine without it (woof.core.state): planning a physics selection imports this module and
+# touches no card, so CuPy is needed only where the card is used.
+from woof.core.state import DTYPE, cp
 from woof.core.ysu import _launch_output_validation
 from woof.physics_vertical_contract import (
     outside_vertical_bounds, refuse_vertical_levels)

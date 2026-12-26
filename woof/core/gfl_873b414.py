@@ -10,6 +10,7 @@ Licence: GFL is NOAA code (US government); WRF's public-domain statement.
 
 from functools import lru_cache
 from pathlib import Path
+from woof.core.device_cache import module_cache
 
 SCHEME = "cu_grell_freitas_li"
 WRF_PIN = "06d4240ae989"
@@ -43606,7 +43607,7 @@ extern "C" void gfl_columns_host(int ncol,const unsigned long long* ptrs,const u
 
 '''
 
-def cuda_source():
+def cuda_source(closed_heat=False):
     """The kernel source: the engine's float32 maths, the support header, the transcription, the entry.
 
     expf/logf/powf/sinf are the engine's glibc transcriptions (the same words as
@@ -43616,6 +43617,9 @@ def cuda_source():
     (gf_wrf_tgamma). atanf and log10f are reached only by
     calc_cldfraction_monan / calc_cu_reflectivity, which WRF v4.8.0's driver
     never calls.
+
+    ``closed_heat`` closes the column's heat (woof/core/gf_closed_column.py), what a
+    default forecast runs; False is WRF's own text.
     """
     from woof.core import kernels
     from woof import wrf_exact
@@ -43632,8 +43636,10 @@ def cuda_source():
     # only, the same operations in the same order (on Metal, with the passed-on locals in
     # device memory: gfl_lanes.metal_locals).
     from woof.core import gfl_lanes
+    from woof.core.gf_closed_column import close_column_heat
+    scheme = close_column_heat(_SCHEME_SOURCE) if closed_heat else _SCHEME_SOURCE
     return (header + '\n' + double + '\n' + extra + '\n' + trig + '\n' + log10 + '\n'
-            + gfl_lanes.lower(_SUPPORT, _SCHEME_SOURCE, _ENTRY, metal=_metal()))
+            + gfl_lanes.lower(_SUPPORT, scheme, _ENTRY, metal=_metal()))
 
 
 def _metal():
@@ -43641,8 +43647,8 @@ def _metal():
     return backend.active() == "mlx"
 
 
-@lru_cache(maxsize=None)
-def _module(device):
+@module_cache(maxsize=None)
+def _module(device, closed_heat=False):
     """The transcription through the engine's cached no-FTZ loader (disk cache, kernel packs, manifest).
 
     Every operation is spelled with an _rn intrinsic (GFReal), so fast and strict
@@ -43651,7 +43657,7 @@ def _module(device):
     import cupy as cp
     from woof.core.kernels import compile_no_ftz
     with cp.cuda.Device(device):
-        return compile_no_ftz(cuda_source(), module_key=MODULE_KEY, filename='gfl_873b414_lanes.cu', device=device)
+        return compile_no_ftz(cuda_source(closed_heat), module_key=MODULE_KEY, filename='gfl_873b414_lanes.cu', device=device)
 
 
 MODULE_KEY = 'woof.core.gfl_873b414.lanes'
@@ -43720,7 +43726,7 @@ def _saved_fct_error(device):
         return cp.zeros(1, dtype=cp.uint32)
 
 
-def launch_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None):
+def launch_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, closed_heat=False):
     """Run WRF v4.8.0's cu_grell_freitas_li once per column, one column per thread.
 
     Arrays are column-major batches: surface [ncol], level [ncol, nz+1] (WRF's
@@ -43733,7 +43739,8 @@ def launch_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None):
     one fused copy) and every level word moves back after the call (one fused
     copy), so callers holding [ncol, levels] arrays see the routine's words
     unchanged. The forecast adapter (woof/core/gfl.py) packs straight into the
-    lane placement and calls :func:`launch_lane_columns`.
+    lane placement and calls :func:`launch_lane_columns`. ``closed_heat`` False is
+    WRF's own text; a forecast in the default numerics passes True.
     """
     import cupy as cp
     vertical = (1, nz + 1, 1, nz + 1, 1, nz) if vertical is None else tuple(int(v) for v in vertical)
@@ -43752,7 +43759,8 @@ def launch_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None):
     table = cp.asarray([fields[name].data.ptr for name in names], dtype=cp.uint64)
     if names and ncol:
         _relayout(device, table, store, ncol, levels, to_lanes=True)
-    out = launch_lane_columns(lane_fields, ncol=ncol, nz=nz, saved_fct_error=saved_fct_error, vertical=vertical)
+    out = launch_lane_columns(lane_fields, ncol=ncol, nz=nz, saved_fct_error=saved_fct_error, vertical=vertical,
+                              closed_heat=closed_heat)
     if names and ncol:
         _relayout(device, table, store, ncol, levels, to_lanes=False)
     return out
@@ -43767,7 +43775,7 @@ def lane_shape(ncol, levels):
     return (-(-max(ncol, 1) // LANES), levels, LANES)
 
 
-def launch_lane_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None):
+def launch_lane_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, closed_heat=False):
     """:func:`launch_columns` on level fields already in the lane placement (:func:`lane_shape`).
 
     Surface fields are [ncol] words and scalars one word, as for launch_columns.
@@ -43810,7 +43818,7 @@ def launch_lane_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None
     if ncol == 0:
         return {'diagnostics': diagnostics, 'scratch_highwater': highwater, 'saved_fct_error': saved_fct_error}
     capacity = _share_bytes(levels, vertical[5] - vertical[4] + 1)
-    kernel = _module(device).get_function('gfl_lane_columns')
+    kernel = _module(device, bool(closed_heat)).get_function('gfl_lane_columns')
     # The spill pool first, so the scratch is sized from the memory left after it.
     spill_bytes = SPILL_SHARES * capacity
     spill, entries = _spill_pool(device, spill_bytes, -(-ncol // LANES))

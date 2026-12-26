@@ -90,9 +90,17 @@ def bit_report(wrf, woof):
     return differ, int(np.abs(_ordered(wrf) - _ordered(woof)).max())
 
 
+def with_published_shortwave(fields):
+    """Add WRF's published RTHRATENSW, RTHRATEN - RTHRATENLW in REAL."""
+    for key in [k for k in fields if k.endswith("/rthraten")]:
+        fields[key + "sw"] = np.subtract(
+            fields[key], fields[key + "lw"], dtype=np.float32)
+    return fields
+
+
 @pytest.fixture(scope="module")
 def wrf():
-    return dict(np.load(FIXTURE / "wrf461.npz"))
+    return with_published_shortwave(dict(np.load(FIXTURE / "wrf461.npz")))
 
 
 @pytest.fixture(scope="module")

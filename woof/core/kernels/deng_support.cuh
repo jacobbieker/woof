@@ -34,6 +34,12 @@ template<class T> __device__ T lake_pow(T x,int n){
 }
 // Native libm emulation is confined to strict replay. Forecasts use CUDA
 // REAL32 intrinsics, so replay's internal double arithmetic is not a GPU cost.
+#ifdef DENG_TABLE_GOES_ON
+// Air beyond the Kain-Fritsch table goes on along its last cell, as in kf.cu (KF_LAST_CELL).
+#define DENG_LAST_CELL(cell,part,at,cells) cell=cell<1?1:(cell<(cells)?cell:(cells));part=at-(float)(cell-1);
+#else
+#define DENG_LAST_CELL(cell,part,at,cells)
+#endif
 #ifdef GPUWM_DENG_FAST
 __device__ float lake_pow(float x,float y){return powf(x,y);}
 __device__ float lake_exp(float x){return expf(x);}

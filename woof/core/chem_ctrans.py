@@ -154,13 +154,40 @@ def active(cfg) -> bool:
             and int(getattr(cfg, "cu_physics", 0) or 0) > 0)
 
 
-def refusal_reason(cfg, table) -> str | None:
-    """The chem law's reason to refuse chem_conv_tr on this config, or None."""
+def serves(cfg, table) -> bool:
+    """This port runs the transport: WRF-Chem runs grelldrvct for this
+    scheme and package, and nothing it needs is missing.  Any other cumulus
+    scheme's transport is woof.core.chem_convective's."""
+    return active(cfg) and refusal_reason(cfg, table) is None
+
+
+def refusal_at_door(cfg, table) -> str | None:
+    """:func:`refusal_reason` as a configuration meets it.  A run that
+    promises WRF's words has no transport where WRF has none; any other run
+    has woof.core.chem_convective there, so only a value WRF has not, or a
+    WRF-Chem package with no cumulus scheme, is refused."""
+    from woof.correct_mode import matched_text
+
+    if matched_text() or not active(cfg):
+        return refusal_reason(cfg, table)
+    return switch_refusal(cfg)
+
+
+def switch_refusal(cfg) -> str | None:
+    """A chem_conv_tr switch outside WRF's 0 and 1, or None."""
     for name in ("chem_conv_tr", "conv_tr_wetscav", "conv_tr_aqchem"):
         value = getattr(cfg, name, 0)
         if value not in (0, 1):
             return (f"{name}={value!r}: WRF's switch is 0 or 1 "
                     "(Registry/registry.chem:3831-3833)")
+    return None
+
+
+def refusal_reason(cfg, table) -> str | None:
+    """Why grelldrvct's port does not run on this config, or None."""
+    why = switch_refusal(cfg)
+    if why:
+        return why
     if (int(getattr(cfg, "chem_conv_tr", 0) or 0) == 1
             and int(getattr(cfg, "cu_physics", 0) or 0) == 0
             and _selects_wrf_chem_opt(cfg)):
@@ -325,7 +352,7 @@ def refusal(cfg):
     from woof.chem_table import load
 
     table = load(cfg)
-    return None if table is None else refusal_reason(cfg, table)
+    return None if table is None else refusal_at_door(cfg, table)
 
 
 def _raincv(ctx):

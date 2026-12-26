@@ -143,8 +143,10 @@ def wheel_venv(tmp_path_factory):
         (Path(inner) / "_outer_environment.pth").write_text(
             "".join(line + "\n" for line in outer), encoding="utf-8")
     subprocess.run(
+        # --ignore-installed: an environment that holds this same version
+        # already would make pip answer "already satisfied" and install nothing.
         [str(python), "-m", "pip", "install", "--no-deps", "--no-index",
-         str(wheels[-1])],
+         "--ignore-installed", str(wheels[-1])],
         check=True, capture_output=True, text=True, timeout=1800)
     return venv, work
 

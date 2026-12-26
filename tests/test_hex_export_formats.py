@@ -1,7 +1,7 @@
 """``woof hex export --grib2`` / ``--earth2``: the WRF path's writers over the hex export frames.
 
 The door hands the frames it just filed (``wrfout_d0N``, WRF names, a regular lat-lon grid) to
-``woof.grib2_export`` and ``woof.earth2_export`` unchanged.  The first group of tests holds the wiring
+``woof.grib2_export`` (by ``woof.hex.grib2_door``) and ``woof.earth2_export``.  The first group of tests holds the wiring
 (no binary needed); the second runs the real ``rw_grib2export`` / ``rw_mlexport`` over a small synthetic
 frame set and reads the files back (eccodes for GRIB2, xarray for the Earth2 zarr), comparing the values
 with the NetCDF frames.  They skip where a binary is not built or eccodes is not installed.
@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from woof import bridges, earth2_export, grib2_export, ml_export
-from woof.hex import export_door
+from woof.hex import export_door, grib2_door
 
 NX, NY, NZ = 8, 6, 5
 FRAME = "wrfout_d01_2026-09-29_{hour:02d}_00_00"
@@ -103,19 +103,32 @@ def test_formats_are_off_by_default_and_the_receipt_has_no_formats_row(tmp_path)
     assert export_door.export_formats(args, [tmp_path / "wrfout_d01_x"], tmp_path) == {}
 
 
-def test_grib2_goes_to_the_wrf_exporter_with_the_frames_and_its_defaults(tmp_path, monkeypatch):
+def test_grib2_goes_to_the_wrf_exporter_with_the_frames_and_its_defaults(tmp_path):
     seen = []
-    monkeypatch.setattr(grib2_export, "main", lambda ns: seen.append(ns) or 0)
+
+    def invoke(request):
+        seen.append(request)
+        (Path(request["out"]) / "wrfsfc_d01.grib2").write_bytes(b"GRIB")
+        return 0
+
     frames = [tmp_path / "wrfout_d01_2026-09-29_00_00_00", tmp_path / "wrfout_d01_2026-09-29_01_00_00"]
-    rows = export_door.export_formats(_args(grib2=True, grib2_levels="850,500", grib2_fields="all"), frames, tmp_path)
-    (namespace,) = seen
-    request = grib2_export.build_request(namespace)
+    args = _args(grib2=True, grib2_levels="850,500", grib2_fields="all")
+    delivered = [{"view": "global", "frame": str(f)} for f in frames]
+    (row,) = grib2_door.write_grids(delivered, tmp_path, field_set="full", invoke=invoke,
+                                    options=export_door.grib2_options(args))
+    (request,) = seen
     assert request["inputs"] == [str(f.resolve()) for f in frames]
-    assert request["out"] == str((tmp_path / "grib2").resolve())
+    assert request["out"] == str((tmp_path / "global" / "grib2").resolve())
     assert request["levels"] == [850, 500] and request["fields"] == "all" and request["packing"] == "complex"
     # Everything not named is the WRF path's own default.
     assert request["definitions"] == "woof" and request["winds"] == "grid" and request["post_device"] == "auto"
-    assert rows["grib2"]["frames"] == 2 and rows["grib2"]["exit"] == 0 and "earth2" not in rows
+    assert row["files"] == 1 and export_door.export_formats(args, frames, tmp_path) == {}
+    # --grib2-out names the folder that holds the grids; no option given leaves the request as the exporter has it.
+    (row,) = grib2_door.write_grids(delivered, tmp_path, field_set="surface", invoke=invoke, root=tmp_path / "g",
+                                    options=export_door.grib2_options(_args(grib2=True)))
+    assert row["folder"] == str(tmp_path / "g" / "global") and seen[-1]["fields"] == "surface"
+    with pytest.raises(export_door.ExportDoorError, match="whole hPa"):
+        export_door.grib2_options(_args(grib2=True, grib2_levels="850,x"))
 
 
 def test_earth2_goes_to_the_wrf_exporter_with_profile_consumer_and_channels(tmp_path, monkeypatch):
@@ -135,9 +148,9 @@ def test_earth2_goes_to_the_wrf_exporter_with_profile_consumer_and_channels(tmp_
 
 
 def test_a_failing_writer_is_an_export_error_not_a_silent_success(tmp_path, monkeypatch):
-    monkeypatch.setattr(grib2_export, "main", lambda ns: 3)
-    with pytest.raises(export_door.ExportDoorError, match="export-grib2 exited 3"):
-        export_door.export_formats(_args(grib2=True), [tmp_path / "wrfout_d01_x"], tmp_path)
+    monkeypatch.setattr(earth2_export, "main", lambda ns: 3)
+    with pytest.raises(export_door.ExportDoorError, match="earth2 export exited 3"):
+        export_door.export_formats(_args(earth2="e2s-latlon-0.25"), [tmp_path / "wrfout_d01_x"], tmp_path)
 
 
 def test_formats_refuse_follow_mode(tmp_path):
@@ -163,8 +176,8 @@ def test_grib2_reads_back_in_eccodes_and_equals_the_netcdf_frame(frames, tmp_pat
     eccodes = pytest.importorskip("eccodes")
     netCDF4 = pytest.importorskip("netCDF4")
     out = tmp_path / "export"
-    rows = export_door.export_formats(_args(grib2=True), frames, out)
-    folder = Path(rows["grib2"]["out"])
+    (row,) = grib2_door.write_grids([{"view": "global", "frame": str(f)} for f in frames], out, field_set="full")
+    folder = Path(row["folder"])
     assert sorted(p.name for p in folder.glob("*.grib2")) == sorted(
         f"wrf{kind}_d01_20260929T{hour:02d}0000Z.grib2" for hour in (0, 1) for kind in ("prs", "sfc"))
     with netCDF4.Dataset(frames[1]) as ds:

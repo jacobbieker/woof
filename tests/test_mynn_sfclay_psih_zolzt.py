@@ -46,19 +46,20 @@ ORACLE = REPO / "tests" / "data" / "oracles" / "mynn" / "surface-layer.csv"
 #: buffer (same words) and touches no opt-in block; re-pinned at the
 #: upstream 1.2.10 merge, which adds upstream's MYNN_ZOLRI_SOLVE fast-numerics
 #: block (previously c16a77aa), and again when the anisotropic helpers
-#: took psi_tab (previously 4f92cf25).
-PRE_OPT_IN_SHA256 = "461089db13148f1d42f6ec4fa446911fc99709424e77a4c151af2148f1046af6"
+#: took psi_tab (previously 4f92cf25), and at the upstream 1.2.13 merge, whose
+#: fast-numerics search takes the root WRF's give-up misses (previously 461089db).
+PRE_OPT_IN_SHA256 = "c53c0c9fd9743623328cf780aeeb2aefb89e07053de790f335d648ac3811f84a"
 
 _BLOCK = re.compile(r"#ifdef MYNN_SL_PSIH_ZOLZT\n.*?#endif\n", re.S)
 #: the later FQ10 block is not part of the unit pinned before this key
 _Q2_BLOCK = re.compile(r"#ifdef MYNN_SL_Q2_LAND_CAP\n.*?#endif\n", re.S)
-# physics_cell_dx's per-column spacing; the #else arm is the original line.
-_CELL_DX_BLOCK = re.compile(r"#ifdef PHYSICS_CELL_DX\n(?:(?!#endif).*\n)*?(?:#else\n((?:(?!#endif).*\n)*))?#endif\n")
+# The per-column spacing, compiled only where the cells differ.
+_CELL_DX_BLOCK = re.compile(r"#ifdef MYNN_SFCLAY_DX2D\n(?:(?!#endif).*\n)*?(?:#else\n((?:(?!#endif).*\n)*))?#endif\n")
 
 
 def without_cell_dx(source):
     text, blocks = _CELL_DX_BLOCK.subn(lambda m: m[1] or "", source)
-    assert blocks == 2 and "PHYSICS_CELL_DX" not in text
+    assert blocks == 2 and "MYNN_SFCLAY_DX2D" not in text
     return text
 
 #: Outputs psih2/psih10 reach: the 2 m / 10 m diagnostics only.

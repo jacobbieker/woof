@@ -90,7 +90,7 @@ from woof.nn.manifest import FieldSpec
 
 #: MPAS's ``rvord`` in float32, as the couplers take it (461.6 / 287).
 RV_OVER_RD = np.float32(np.float32(461.6) / np.float32(287.0))
-#: bdyMaskCell of the first specified-zone ring (woof.hex.nudging.SPECIFIED_ZONE_FIRST_RING).
+#: bdyMaskCell of the first specified-zone ring (woof.hex.fdda_nudging.SPECIFIED_ZONE_FIRST_RING).
 SPECIFIED_ZONE_FIRST_RING = 6
 MOISTURE = ("qv", "qc", "qr", "qi", "qs", "qg")
 
@@ -664,7 +664,7 @@ def attach(coupling, *, config, mesh, n_cells: int, vertical, dt: float, executi
                          sphere_radius=(getattr(mesh, "attrs", None) or {}).get("sphere_radius"))
     if resumed:
         check_carried(seat.identity(), carried)
-    if settings.tap_target == "nudging" and getattr(coupling, "nudging", None) is None:
+    if settings.tap_target == "nudging" and getattr(coupling, "fdda", None) is None:
         raise NNConfigError(
             f"--nn {settings.source}: tap_target = \"nudging\" records the analysis nudging's increment, and "
             "this run has no analysis nudging (add --nudging CFG --nudging-analysis INIT ...)")

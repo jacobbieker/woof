@@ -1,6 +1,6 @@
 {
   "source": "gpuwm/core/kernels/kessler.cu",
-  "source_sha256": "e22b6b948f0d2c04da3c167ae6aad12c90e9ed6396c3df737d07405b3d7d4b48",
+  "source_sha256": "6476a1e2d1e6e29cb25c2a817ad82570eb4f09827cfc34bb9fcc2206b24ea21b",
   "scalar_type": "real",
   "kernels": [
     {

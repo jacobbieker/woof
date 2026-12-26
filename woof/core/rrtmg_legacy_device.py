@@ -26,7 +26,7 @@ _PREFLIGHTED = set()
 
 @lru_cache(maxsize=None)
 def _gpu_module(device, cloud_form="wrf_461", radii_units="meters",
-                model_top=False):
+                model_top=False, ice_size=False):
     """Direct NVRTC PTX load, no RawModule and no explicit -arch option.
 
     CuPy supplies the architecture itself. Duplicating it fails on NVRTC
@@ -47,6 +47,8 @@ def _gpu_module(device, cloud_form="wrf_461", radii_units="meters",
     if model_top:
         # RunConfig.rrtmg_lw_model_top (correct-mode FQ6), LW profile only
         options += ("-DRRTMG_LW_MODEL_TOP=1",)
+    if ice_size:
+        options += ("-DRP_ICE_SIZE=1",)
     with cp.cuda.Device(device):
         ptx, _ = compiler.compile_using_nvrtc(
             source, options, None,
@@ -190,8 +192,10 @@ def _prep(sw, kw):
                       ("tsk", "emiss", "xland", "xice", "snow", "xlat"))}
     device = cp.cuda.runtime.getDevice()
     gpu_preflight()
+    # The scheme's row of woof.core.ice_size, or None: WRF's words.
+    sizes = k["cloud_sizes"]
     mod = _gpu_module(device, k["rrtmg_cloud_optics_form"], radii_units,
-                      False if sw else bool(k.get("model_top", False)))
+                      False if sw else bool(k.get("model_top", False)), sizes is not None)
     if sw:
         night = cp.empty(ncol, cp.uint8)
         mod.get_function("rp_day")(((ncol+127)//128,), (128,),
@@ -238,7 +242,8 @@ def _prep(sw, kw):
             *(surf[n] for n in ("xland", "xice", "snow")), *_tables(device),
             *(out[n] for n in ("plev", "tlev", "play", "tlay", "hgt", "h2ovmr",
                               "o3vmr", "o31d", "pdel")),
-            *(cloud[n] for n in ("cldfrac", "clwpth", "ciwpth", "cswpth", "rel", "rei", "res")))
+            *(cloud[n] for n in ("cldfrac", "clwpth", "ciwpth", "cswpth", "rel", "rei", "res")),
+            *(() if sizes is None else ref.table_sizes(sizes)))
     mod.get_function("rp_prep")(((ncol+127)//128,), (128,), args)
     out["tsfc"] = surf["tsk"].copy()
     for n, value in gases.items():

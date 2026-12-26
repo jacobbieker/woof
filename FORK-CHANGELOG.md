@@ -7,6 +7,24 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Upstream WOOF 1.2.12 and 1.2.13 (gpuwm 3.1.0, gpuwm-hex 0.8.0). **Default results change for every forecast and
+  every WOOF-RDA analysis**: about 70 new repairs of WRF's and MPAS's physics, starts and boundaries, 32-bit kernels
+  on the hex route, and an open model top on the WRF route (`top_lid = false`). Exact mode takes none of the repairs.
+  - **Prepare again:** a start prepared by an earlier release is refused before any long work, and the message names
+    the command. A one-domain checkpoint of the WRF route may continue under fast numerics; a strict or nested one
+    continues only in the release that wrote it. Finish a running campaign on its present release.
+  - **Physics mode decides about repairs.** Upstream switches most of them by the numerics mode alone, so
+    `physics.mode = "exact"` under fast numerics ran them. Here exact mode never does, on the WRF route, the hex
+    routes and in the preparation (Python and Rust). Correct mode under strict numerics keeps the original words, as
+    upstream has it; the fork's own correction keys still apply there.
+  - **Repairs both sides had act once.** Where upstream's is compiled the fork's is silent: FQ1 (GF1), FQ2 (the
+    land-heat flux), FQ5 and FQ26 (Thompson's closed limiter), FQ17 (the geopotential's boundary order).
+  - **Five hex correction ids changed**, because upstream uses them for other findings: the fork's IN7, RP9, RP10,
+    RP11 and RP12 are now FQ34, FQ35, FQ36, FQ37 and FQ38.
+  - **Packaging.** `recast-woof`'s native programs moved to `recast-woof-rda`, which has no macOS build. `metal-woof`
+    is still one wheel: it holds the macOS programs and WOOF-RDA itself. Installed over `recast-woof` or
+    `recast-woof-rda` it is refused by name, with the lines that repair the environment. Every pixi environment
+    installs WOOF-RDA from the checkout. NVIDIA's NCCL comes only with the GPU extras; the container image leaves it out.
 - WOOF-RDA's regional 4D-Var runs again: it stopped at its first adjoint step (`Unhandled kernels in compiled
   adjoint`) since the transport step computes the moisture-advection rate for the cumulus schemes (#1667). The
   4D-Var's physics runs no cumulus scheme, so the two kernels need no derivative there.

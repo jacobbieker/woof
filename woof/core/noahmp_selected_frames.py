@@ -54,8 +54,10 @@ READINGS = (
      # 3.0.0 fix batch 4 (wetland tail): read 272 on sm_120 with NVRTC 13.4.92
      # (fast and strict); the 352 read on NVRTC 12.9.86 for the previous source
      # stays the price until this source is read on the table's platform.
-     # 1.1.7 fork merge: identity carried as for glacier above.
-     'e5dfb2e1e43499301d3669f4d15d5ddca90df733c1cc8f1cda34f43d78f83ae4', 352),
+     # 22 Dec 2026: compiled by NVRTC 12.9.86 for sm_120 it states 352 B, as the text before it.
+     # 1.2.13 fork merge: that text plus the fork's WRF_HYDRO, dynamic VIC and opt_tksno blocks; the price
+     # is carried to its identity until it is read (tools/measure_selected_noahmp_frames.py).
+     'b823b8fed1927d14e9f1d2ac763b18714d1839d0a6afbf34c2b17fc69ea5fa29', 352),
     ('noahmp_thermal', 'noahmp_thermal_composed',
      # Unchanged source: NVRTC 13.4.92 reads 368, the table platform read 416.
      '5d0d3fc9d1602f3786558f17a5a554d39449861308d417a922bde6c656036b91', 416),

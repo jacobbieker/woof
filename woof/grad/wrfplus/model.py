@@ -776,8 +776,8 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
     geo = GeoGeometry(nz, ny, nx, quarter_rdx=float(f32(0.25 / dx)),
                       quarter_rdy=float(f32(0.25 / dy)), cfn=cfn, cfn1=cfn1, order=hsca,
                       has_msf=msf,
-                      # bit 2: rhs_ph_specified_x_fourth (FQ17), as the primal
-                      specified=D.geopotential_specified_flag(cfg) if spec else 0)
+                      # the word the primal reads (dycore.geopotential_edge)
+                      specified=D.geopotential_edge(cfg) if spec else 0)
     wd = None
     if cfg.w_damping == 1:
         wd = WDampGeometry(nz, ny, nx, dt=float(f32(cfg.dt)),

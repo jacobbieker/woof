@@ -48,6 +48,7 @@ def mpas_geometry_tables(init_nc_path: str) -> dict:
         if zgrid.ndim == 3:
             zgrid = zgrid[0]
         bdy = np.asarray(ds["bdyMaskCell"][:], dtype=np.int32) if "bdyMaskCell" in ds.variables else np.zeros(nCells, dtype=np.int32)
+        land = np.asarray(ds["landmask"][:]).reshape(-1).astype(np.int8) if "landmask" in ds.variables else None
 
     lat_deg = np.degrees(lat) if np.max(np.abs(lat)) <= 3.2 else lat
     lon_deg = np.degrees(lon) if np.max(np.abs(lon)) <= 6.5 else lon
@@ -121,6 +122,7 @@ def mpas_geometry_tables(init_nc_path: str) -> dict:
         lon_deg=lon_deg,
         z_mid_np=z_mid,
         z_agl_np=z_agl,
+        land_np=land,
     )
 
 

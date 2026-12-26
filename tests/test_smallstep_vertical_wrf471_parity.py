@@ -236,6 +236,28 @@ def test_vertical_selector_invokes_native_callable_once(monkeypatch):
     assert calls == [("advance_w_phi", (2,), (128,), ("vertical",))]
 
 
+#: The words are a property of the compiler's card family: in a*b + c*d NVRTC picks the product it fuses, and for
+#: advance_w sm_89 picks the other one than sm_120 in two sums. A row holds the words that differ from vertical-native.json's;
+#: a family without a row is graded against vertical-native.json itself.
+CARD_RECEIPTS = {"12.0": None, "8.9": "vertical-native.rtx4090"}
+
+
+def _card_receipt():
+    import _card_pins
+    stem = CARD_RECEIPTS.get(_card_pins.device_compute_capability())
+    if stem is None:
+        return {}, {}
+    receipt = json.loads((ORACLE_DIR / f"{stem}.json").read_text(encoding="utf-8"))
+    with np.load(ORACLE_DIR / f"{stem}.npz", allow_pickle=False) as words:
+        return receipt["advance_w"], dict(words)
+
+
+def test_vertical_card_receipt_arrays_are_pinned():
+    for stem in filter(None, CARD_RECEIPTS.values()):
+        receipt = json.loads((ORACLE_DIR / f"{stem}.json").read_text(encoding="utf-8"))
+        assert hashlib.sha256((ORACLE_DIR / f"{stem}.npz").read_bytes()).hexdigest() == receipt["arrays_sha256"]
+
+
 def measure_vertical():
     """Each case's distances from compiled WRF, and its output words."""
     measured, outputs = {}, {}
@@ -268,10 +290,15 @@ def output_sha256(value) -> str:
 def vertical_measurements():
     # CUDA's output words are frozen as arrays in the reference archive;
     # another backend's pin (woof.verify.platform_pins) records their digests.
-    baseline = json.loads(pin_path(ORACLE_DIR / "vertical-native.json").read_text(encoding="utf-8"))
+    path = ORACLE_DIR / "vertical-native.json"
+    baseline = json.loads(pin_path(path).read_text(encoding="utf-8"))
+    card_rows, card_words = _card_receipt() if pin_path(path) == path else ({}, {})
+    for name, rows in card_rows.items():
+        baseline["cases"][name]["advance_w"].update(rows)
     measured, outputs = measure_vertical()
     native_word_identity = {}
-    with np.load(ORACLE_DIR / "vertical-reference.npz", allow_pickle=False) as refs:
+    with np.load(ORACLE_DIR / "vertical-reference.npz", allow_pickle=False) as archive:
+        refs = {**archive, **card_words}
         for name, got in outputs.items():
             if "native_sha256" in baseline:
                 native_word_identity[name] = {field: output_sha256(value) == baseline["native_sha256"][name][field]

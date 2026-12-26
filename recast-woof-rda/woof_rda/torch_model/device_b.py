@@ -7,8 +7,8 @@ once. Then, on the device:
 
   * ``W_smooth`` (symmetric, nodes x nodes), the vertical Cholesky factor ``L_v`` and the thermal-wind operator
     ``D_thermo`` are dense matmuls;
-  * ``G_east`` / ``G_north`` (the tangent-plane gradients, self plus ten neighbours per node) and ``P_interp`` (k=4
-    nodes-to-cells weights) are gathers of the neighbours times the weights (``device_ops.DeviceSparse``); their
+  * ``G_east`` / ``G_north`` (the tangent-plane gradients, self plus ten neighbours per node) and ``P_interp`` with the
+    wind's ``P_uu``..``P_vv`` (nodes-to-cells weights) are gathers of the neighbours times the weights (``device_ops.DeviceSparse``); their
     adjoints (``G^T``, ``P^T``, the scatter-adds of the host's ``@ G`` / ``@ P``) are gathers of the transposed rows,
     summed in a fixed order, so the adjoint is deterministic and no atomics are used.
 
@@ -87,6 +87,11 @@ class DeviceBalancedSphericalB:
         self.G_east, self.G_east_T = DeviceSparse.pair(host.G_east, device, dtype)
         self.G_north, self.G_north_T = DeviceSparse.pair(host.G_north, device, dtype)
         self.P, self.P_T = DeviceSparse.pair(host.P_interp, device, dtype)
+        # the wind is read as arrows: each of u and v from both parts at the nodes
+        self.P_uu, self.P_uu_T = DeviceSparse.pair(host.P_uu, device, dtype)
+        self.P_uv, self.P_uv_T = DeviceSparse.pair(host.P_uv, device, dtype)
+        self.P_vu, self.P_vu_T = DeviceSparse.pair(host.P_vu, device, dtype)
+        self.P_vv, self.P_vv_T = DeviceSparse.pair(host.P_vv, device, dtype)
 
     def _smooth_3d(self, a):
         return (self.L_v @ a) @ self.WT
@@ -106,12 +111,13 @@ class DeviceBalancedSphericalB:
         v_node = self.G_east(psi) + self.G_north(chi)
         T_node = self.D_thermo @ (psi * self.f_eff[None, :]) + T_u
         Ps_node = self.ps_geo_coeff * psi[0] + Ps_u
-        return {"u": self.P(u_node), "v": self.P(v_node), "T": self.P(T_node), "qv": self.P(qv_u),
-                "p_sfc": self.P(Ps_node)}
+        return {"u": self.P_uu(u_node) + self.P_uv(v_node), "v": self.P_vu(u_node) + self.P_vv(v_node),
+                "T": self.P(T_node), "qv": self.P(qv_u), "p_sfc": self.P(Ps_node)}
 
     def adjoint(self, dx_bar: Mapping[str, Any]):
         c = self.cfg
-        u_b, v_b = self.P_T(dx_bar["u"]), self.P_T(dx_bar["v"])
+        u_b = self.P_uu_T(dx_bar["u"]) + self.P_vu_T(dx_bar["v"])
+        v_b = self.P_uv_T(dx_bar["u"]) + self.P_vv_T(dx_bar["v"])
         T_b, qv_b = self.P_T(dx_bar["T"]), self.P_T(dx_bar["qv"])
         Ps_b = self.P_T(dx_bar["p_sfc"])
         psi_b = (self.D_thermo.T @ T_b) * self.f_eff[None, :]

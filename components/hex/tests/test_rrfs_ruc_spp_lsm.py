@@ -38,8 +38,8 @@ def test_exact_source_unchanged_and_operator_is_one_insert():
     assert src.count("hydro(k) = __fmul_rn(hydro(k), __fadd_rn(1.f, rstochcol(k)));") == 1
     assert "rstochcol(k)" not in ruc.CUDA_SOURCE
     assert ruc.SPP_LSM_OPERATOR_ID == core_spp.OPERATOR_ID == mpspp.RUC_SPP_OPERATOR
-    fast = ruc.fast_cuda_source(True)
-    assert fast.count("hydro(k) = ruc_fmul(hydro(k), ruc_fadd(1.f, rstochcol(k)));") == 1
+    fast = ruc.fast_cuda_source(spp_lsm=True)
+    assert fast.count("hydro(k) = __fmul_rn(hydro(k), __fadd_rn(1.f, rstochcol(k)));") == 1
     assert "rstochcol(k)" not in ruc.fast_cuda_source()
 
 

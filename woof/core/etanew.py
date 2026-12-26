@@ -26,12 +26,12 @@ from __future__ import annotations
 
 import weakref
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 
 from woof.core.etanew_tables import TABLE_WORDS, load_tables
+from woof.core.device_cache import module_cache
 
 MODULE_KEY = "woof.core.etanew:etanew"
 #: Both modes retain WRF operation order and gradual underflow.
@@ -66,14 +66,14 @@ def module_options() -> tuple[str, ...]:
 
 def module_source() -> str:
     """The exact source string NVRTC compiles."""
-    from woof.core.kernels import _preamble
+    from woof.core.kernels import _preamble, fast_fix_text
 
     root = Path(__file__).parent / "kernels"
-    return _preamble() + "".join(
+    return _preamble() + fast_fix_text("etanew") + "".join(
         (root / name).read_text(encoding="utf-8") for name in _SOURCES)
 
 
-@lru_cache(maxsize=None)
+@module_cache(maxsize=None)
 def _module(device: int, options: tuple[str, ...]):
     import cupy as cp
     from woof import nvrtc_ptx_cache as compiler
@@ -323,9 +323,10 @@ def apply(state, cfg, dt: float, *, refl_10cm_due: bool = False):
                   rainncv, sr, dt,
                   restart_state=state.etanew_restart_state,
                   tbpvs=state.etanew_tbpvs, tbpvs0=state.etanew_tbpvs0)
-    # WRF's ETAMP_NEW call has no radar diagnostic. History membership
-    # excludes this package rather than borrowing another particle distribution.
     moist_physics_finish(state, cfg, th, dt)
+    if refl_10cm_due:
+        from woof.core.moment_refl import stash
+        stash(state, cfg)
     return MicrophysicsDiagnostics(rainnc=rainnc, rainncv=rainncv, sr=sr)
 
 

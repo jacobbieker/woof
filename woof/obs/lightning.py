@@ -447,5 +447,5 @@ def register_cli(sub) -> None:
                    help="flash rate per this time; default: the product's unit")
     p.add_argument("--min-confidence", type=float, default=None,
                    help="drop LI flashes whose flash_filter_confidence is below this")
-    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--out", required=True, type=Path, help="the file to write the gridded flash rates to")
     p.set_defaults(func=_main)

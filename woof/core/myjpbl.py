@@ -33,20 +33,30 @@ words depend on it.
 
 from __future__ import annotations
 
-import cupy as cp
 import numpy as np
 
-from woof.core.kernels import get_kernel
-from woof.core.pbl_level_tiers import tiered_kernel
+from woof.core.kernels import get_kernel, get_kernel_int_defines
+from woof.core.pbl_level_tiers import SHIPPED_KMAX, kmax_tier
 from woof.core.physics_inventory import (MYJ_BLOCK, MYJ_TILE_BLOCKS_PER_SM,
                                           MYJWS_SLOTS, myj_workspace_floats)
-from woof.core.state import DTYPE
+# CuPy, or None on a machine without it (woof.core.state): planning a physics selection imports this module and
+# touches no card, so CuPy is needed only where the card is used.
+from woof.core.state import DTYPE, cp
 from woof.physics_vertical_contract import (
     QNSE_VERTICAL_LEVEL_BOUNDS, outside_vertical_bounds,
     refuse_vertical_levels)
 
 #: The launch block IS the workspace's lane width (``MYJWS_LANES``).
 _TPB = MYJ_BLOCK
+
+
+def _column_kernel(module, function, given_flux, dry_rates, tier=()):
+    """WRF's text, or with the column budgets closed (woof.core.pbl_budget): ``given_flux`` puts the published surface
+    fluxes in the lowest row, ``dry_rates`` returns the water per unit of dry air. ``tier`` is the unit's level capacity
+    above its shipped one (woof.core.pbl_level_tiers)."""
+    defines = tuple(tier) + (("PBL_GIVEN_FLUX", 1),) * bool(given_flux) + (("PBL_DRY_RATES", 1),) * bool(dry_rates)
+    return get_kernel_int_defines(module, function, defines) if defines else get_kernel(module, function)
+
 
 #: Deepest column the launcher accepts, equal to the kernel's ``MYJ_KMAX``
 #: refusal guard (kept in step by ``tests/test_myj_port.py``).  No array is
@@ -95,7 +105,8 @@ def myj_tile_columns(fn, ncol: int) -> int:
 
 
 def launch_myj_pbl(columns, surface, state, tke, outputs, *,
-                   dtturbl: float, flqi: bool) -> None:
+                   dtturbl: float, flqi: bool, given_flux: bool = False,
+                   dry_rates: bool = False) -> None:
     """Run one MYJ PBL step in place.
 
     ``tke`` is the scheme's carried TKE_MYJ column, read as ``2*TKE`` on
@@ -145,7 +156,7 @@ def launch_myj_pbl(columns, surface, state, tke, outputs, *,
             raise ValueError("launch_myj_pbl requires same-shape contiguous "
                              "surface arrays (float32, kpbl int32)")
     n = int(np.prod(shape))
-    kernel = get_kernel("myjpbl", "myjpbl_column")
+    kernel = _column_kernel("myjpbl", "myjpbl_column", given_flux, dry_rates)
     # The column arrays live in a global workspace sized to the columns in
     # flight (a tile), not to the card's whole resident-thread capacity,
     # and to the runtime nz.  Tiles keep the one-thread-one-column mapping,
@@ -164,11 +175,13 @@ def launch_myj_pbl(columns, surface, state, tke, outputs, *,
                np.int32(n), ws, np.int32(wskp)))
     for col0 in range(0, n, tile):
         blocks = (min(tile, n - col0) + _TPB - 1) // _TPB
-        kernel((blocks,), (_TPB,), args + (np.int32(col0),))
+        kernel((blocks,), (_TPB,), args + (np.int32(col0),)
+               + ((surface["hfx"], surface["qfx"]) if given_flux else ()))
 
 
 def myj_pbl_step(columns, surface, state, tke, *,
-                 dtturbl: float, flqi: bool) -> dict:
+                 dtturbl: float, flqi: bool, given_flux: bool = False,
+                 dry_rates: bool = False) -> dict:
     """Allocate MYJ's output set, run one step, and return the outputs.
 
     The returned dict carries the WRF names the kernel writes plus the
@@ -184,7 +197,7 @@ def myj_pbl_step(columns, surface, state, tke, *,
     outputs["mixht"] = cp.empty(shape, dtype=DTYPE)
     outputs["kpbl"] = cp.empty(shape, dtype=cp.int32)
     launch_myj_pbl(columns, surface, state, tke, outputs,
-                   dtturbl=dtturbl, flqi=flqi)
+                   dtturbl=dtturbl, flqi=flqi, given_flux=given_flux, dry_rates=dry_rates)
     outputs.update(
         du=outputs["rublten"], dv=outputs["rvblten"],
         dtheta=outputs["rthblten"], dqv=outputs["rqvblten"],
@@ -270,17 +283,20 @@ def _require_planes(arrays, nz, shape, who):
                 f"{shape[1]}) columns")
 
 
-def _qnse_kernel(func: str, nz: int):
+def _qnse_kernel(func: str, nz: int, given_flux: bool = False, dry_rates: bool = False):
     """``qnsepbl.cu``'s ``func`` at the ``QNSE_KMAX`` tier of an ``nz``
     column: the unchanged source up to 128 levels, its 256 tier above
     (woof.core.pbl_level_tiers)."""
-    return tiered_kernel("qnsepbl", func, "QNSE_KMAX", nz, get_kernel)
+    tier = kmax_tier(nz)
+    return _column_kernel("qnsepbl", func, given_flux, dry_rates,
+                          () if tier == SHIPPED_KMAX else (("QNSE_KMAX", tier),))
 
 
 def launch_qnse_pbl(columns, surface, state, tke, outputs, *,
                     dtturbl: float, mfshconv: bool = False,
                     mf_state=None, mf_outputs=None,
-                    diagnostics=None, native_tile: bool = True) -> None:
+                    diagnostics=None, native_tile: bool = True,
+                    given_flux: bool = False, dry_rates: bool = False) -> None:
     """Run one QNSE PBL step in place, the mass flux first when asked.
 
     WRF's order (module_pbl_driver.F:1515-1557): the five BL tendencies
@@ -334,7 +350,7 @@ def launch_qnse_pbl(columns, surface, state, tke, outputs, *,
         else:
             # Never written when diag == 0; CuPy cannot marshal a null.
             planes = (outputs["el_myj"], outputs["el_myj"])
-        kernel = _qnse_kernel("mfshconv_column", nz)
+        kernel = _qnse_kernel("mfshconv_column", nz, given_flux, dry_rates)
         args = (tuple(columns[name] for name in MFSHCONV_COLUMN_INPUTS) + (tke,)
             + tuple(surface[name] for name in MFSHCONV_SURFACE_INPUTS)
             + (mf_state["rc_mf"],)
@@ -355,19 +371,21 @@ def launch_qnse_pbl(columns, surface, state, tke, outputs, *,
     else:
         for name in _QNSE_TENDENCIES:
             outputs[name].fill(0)
-    _qnse_kernel("qnsepbl_column", nz)(
+    _qnse_kernel("qnsepbl_column", nz, given_flux, dry_rates)(
         (blocks,), (_TPB,),
         tuple(columns[name] for name in QNSE_COLUMN_INPUTS) + (tke,)
         + tuple(surface[name] for name in QNSE_SURFACE_INPUTS)
         + tuple(state[name] for name in QNSE_PBL_INOUT)
         + tuple(outputs[name] for name in QNSE_PBL_COLUMN_OUTPUTS)
         + tuple(outputs[name] for name in QNSE_PBL_SURFACE_OUTPUTS)
-        + (DTYPE(dtturbl), np.int32(nz), np.int32(n)))
+        + (DTYPE(dtturbl), np.int32(nz), np.int32(n))
+        + ((surface["qfx"],) if given_flux else ()))
 
 
 def qnse_pbl_step(columns, surface, state, tke, *, dtturbl: float,
                   exch_h, exch_m, mfshconv: bool = False, mf_state=None,
-                  mf_outputs=None, diagnostics=None, native_tile: bool = True) -> dict:
+                  mf_outputs=None, diagnostics=None, native_tile: bool = True,
+                  given_flux: bool = False, dry_rates: bool = False) -> dict:
     """Allocate QNSE's outputs, run one step, return them with the aliases
     :func:`couple_ysu_tendencies` consumes (the same arrays, not copies).
 
@@ -385,7 +403,7 @@ def qnse_pbl_step(columns, surface, state, tke, *, dtturbl: float,
     launch_qnse_pbl(columns, surface, state, tke, outputs, dtturbl=dtturbl,
                     mfshconv=mfshconv, mf_state=mf_state,
                     mf_outputs=mf_outputs, diagnostics=diagnostics,
-                    native_tile=native_tile)
+                    native_tile=native_tile, given_flux=given_flux, dry_rates=dry_rates)
     outputs.update(du=outputs["rublten"], dv=outputs["rvblten"],
                    dtheta=outputs["rthblten"], dqv=outputs["rqvblten"],
                    dqc=outputs["rqcblten"])

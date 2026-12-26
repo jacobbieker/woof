@@ -657,8 +657,10 @@ def register_cli(obs_sub) -> None:
     common.add_argument("--var", help="variable in the forecast file")
     common.add_argument("--out", help="write the JSON record here")
     d = sub.add_parser("depth", parents=[common], help="bias/RMSE/MAE of snow depth or SWE against SYNOP or SNOTEL")
-    d.add_argument("--obs", choices=("wis2", "snotel"), required=True)
-    d.add_argument("--quantity", choices=("depth", "swe"), default="depth")
+    d.add_argument("--obs", choices=("wis2", "snotel"), required=True,
+                   help="the observations: SYNOP reports from WIS2, or SNOTEL stations")
+    d.add_argument("--quantity", choices=("depth", "swe"), default="depth",
+                   help="snow depth, or snow water equivalent (default: %(default)s)")
     d.add_argument("--fc", required=True, help="forecast NetCDF, or 'snodas' to cross-verify the SNODAS analysis")
     d.add_argument("--scale", type=float, default=1.0, help="factor taking the forecast variable to metres")
     d.add_argument("--bbox", help="SOUTH,NORTH,WEST,EAST")
@@ -666,11 +668,13 @@ def register_cli(obs_sub) -> None:
     p = sub.add_parser("ptype", parents=[common], help="precipitation-type contingency, HSS and ETS against SYNOP")
     p.add_argument("--fc", required=True, help="forecast NetCDF of class codes, or 'mrms'")
     p.add_argument("--bbox", help="SOUTH,NORTH,WEST,EAST")
-    p.add_argument("--window-h", type=float, default=1.0)
+    p.add_argument("--window-h", type=float, default=1.0, help="SYNOP window width in hours")
     s = sub.add_parser("seaice", parents=[common], help="extent error and IIEE against OSI SAF OSI-401")
     s.add_argument("--fc", required=True, help="forecast NetCDF (concentration fraction) or 'persistence'")
-    s.add_argument("--hemisphere", choices=("nh", "sh"), default="nh")
-    s.add_argument("--threshold", type=float, default=0.15)
+    s.add_argument("--hemisphere", choices=("nh", "sh"), default="nh",
+                   help="northern or southern hemisphere (default: %(default)s)")
+    s.add_argument("--threshold", type=float, default=0.15,
+                   help="ice concentration from which a cell counts as ice (default: %(default)s)")
     for parser in (d, p, s):
         parser.set_defaults(func=_run)
 

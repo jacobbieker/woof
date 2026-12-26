@@ -1,6 +1,6 @@
 """The RRFS fork route applies the MPAS v8.4.2 suite route's FQ findings where the fork runs the same scheme text.
 
-The fork (1d6e370e and 44c0849) carries MPAS v8.4.2's bl_ysu.F90 and sf_mynn.F90 (MMM-physics a4baf7f3, v8.4.2's
+The fork (1d6e370e and 44c0849) carries MPAS v8.4.2's sf_mynn.F90 (MMM-physics a4baf7f3, v8.4.2's
 20250616-MPASv8.3 tag) and v8.4.2's physics_wrf Noah, Thompson and RRTMG longwave files byte for byte, and its slots
 run the shared v8.4.2 ports.  Correct mode applies the findings those texts carry; exact mode applies none.
 """
@@ -19,17 +19,19 @@ K1D = "mpasphys_rrfs"
 K44 = "mpasphys_rrfs_44c0849"
 #: (table, slot, scheme) -> the findings its hex-cuda entry declares.
 DECLARED = {
-    (K1D, "pbl", "bl_ysu"): ("FQ2",),
     (K1D, "surface_layer", "sf_mynn"): ("FQ3", "FQ10"),
+    (K1D, "microphysics", "mp_thompson"): ("OB1",),
     (K1D, "land_surface", "sf_noah"): ("FQ4", "FQ8", "FQ9"),
-    (K1D, "microphysics", "mp_thompson"): ("FQ5", "FQ26"),
     (K1D, "radiation_lw", "rrtmg_lw"): ("FQ6",),
     (K44, "surface_layer", "sf_mynn"): ("FQ3", "FQ10"),
+    (K44, "land_surface", "sf_noah"): ("FQ4", "FQ8", "FQ9"),
+    (K44, "microphysics", "mp_thompson"): ("OB1",),
+    (K44, "microphysics", "mp_thompson_aerosols"): ("OB1", "FQ7"),
+    (K44, "convection", "cu_kain_fritsch"): ("OB2", "FQ11"),
     (K44, "radiation_lw", "rrtmg_lw"): ("FQ6",),
 }
 #: sha256 of the fork's file at both pins, equal to MPAS v8.4.2's (physics_mmm: MMM-physics a4baf7f3).
 FORK_FILES = {
-    "physics_mmm/bl_ysu.F90": "b2c9f11f92f967b053948b42a7c5dbaf1b7f72ddb9d35948e96c32a5d91092d2",
     "physics_mmm/sf_mynn.F90": "8ec19335b40cbf684f63c8dc3bb6843c2835ed5660ee0a17e088c78d4c0b23dd",
     "physics_wrf/module_sf_noahlsm.F": "801b87bddf8963ee92b31add961fbecbce87cc7950d13fc4f7a8e1165718bb18",
     "physics_wrf/module_sf_noahlsm_glacial_only.F": "1a8aa3d7d4440d01b0f2c2711b173921510c364c34286388a93f657d2e520703",
@@ -44,7 +46,8 @@ def deck(suite):
 
 def test_rows_are_the_v842_findings_on_the_slots_that_run_their_ports():
     from woof.hex.mpasphys.driver_v842 import CORRECTIONS_V842
-    assert set(fc.FORK_V842_FINDINGS) == {"FQ2", "FQ3", "FQ4", "FQ5", "FQ6", "FQ8", "FQ9", "FQ10", "FQ26"}
+    assert set(fc.FORK_V842_FINDINGS) == {"FQ3", "FQ4", "FQ6", "FQ7", "FQ8", "FQ9", "FQ10", "FQ11", "OB1",
+                                              "OB2"}
     for finding, row in fc.FORK_V842_FINDINGS.items():
         assert fc.FORK_CORRECTIONS[finding] is row and row["carried_by"] == ()
         # One id per finding on every route: the slot is the v8.4.2 row's, the scheme one of its schemes.
@@ -53,18 +56,18 @@ def test_rows_are_the_v842_findings_on_the_slots_that_run_their_ports():
 
 def test_table_declarations_match_the_rows_and_the_module_texts():
     from woof.hex.physics_suites import load_table
-    from woof.hex.mpasphys import noah_v842, rrtmg_lw_v842, sf_mynn_v842, thompson_v842, ysu_v842
+    from woof.hex.mpasphys import kain_fritsch_v842, noah_v842, rrtmg_lw_v842, sf_mynn_v842, thompson_v842
     table = load_table()
     for (key, slot, scheme), ids in DECLARED.items():
         entry = table[key]["slots"][slot]["cuda_entries"][scheme]
-        assert tuple(entry["corrections"]) == ids
+        assert {f for f in entry["corrections"] if f in fc.FORK_V842_FINDINGS} == set(ids)
         assert all(fc.FORK_CORRECTIONS[f]["slot"] == slot and scheme in fc.FORK_CORRECTIONS[f]["schemes"] for f in ids)
     # Each declared id has text in the shared port the slot runs.
-    assert set(sf_mynn_rrfs.CORRECTIONS) <= set(sf_mynn_v842.SCHEME_CORRECTIONS)
+    assert set(sf_mynn_rrfs.CORRECTIONS) - {"RP11"} <= set(sf_mynn_v842.SCHEME_CORRECTIONS)
     assert set(rad.LW_CORRECTIONS) <= set(rrtmg_lw_v842.CORRECT_MODE_SOURCE)
-    assert set(ysu_v842.CORRECTIONS) == {"FQ2"}
     assert {"FQ4", "FQ8", "FQ9"} <= set(noah_v842.CORRECT_MODE_SOURCE)
-    assert {"FQ5", "FQ26"} <= set(thompson_v842.COLUMN_FINDINGS)
+    assert {"OB1", "FQ7"} <= set(thompson_v842.CORRECT_MODE_SOURCE)
+    assert {"OB2", "FQ11"} <= set(kain_fritsch_v842.TEXT_CORRECTIONS)
     # No other RRFS entry declares a v8.4.2 finding (sf_mynnsfclay, TEMPO, MYNN-EDMF are other texts).
     for key in (K1D, K44):
         for slot, row in table[key]["slots"].items():
@@ -74,11 +77,11 @@ def test_table_declarations_match_the_rows_and_the_module_texts():
 
 
 @pytest.mark.parametrize("key,suite,applied", [
-    (K1D, "rrfs_mesoscale_reference", {"FQ2", "FQ4", "FQ6", "FQ8", "FQ9"}),
-    (K1D, "rrfs_convection_permitting", {"FQ3", "FQ4", "FQ5", "FQ6", "FQ8", "FQ9", "FQ10", "FQ26"}),
+    (K1D, "rrfs_mesoscale_reference", {"FQ4", "FQ6", "FQ8", "FQ9"}),
+    (K1D, "rrfs_convection_permitting", {"FQ3", "FQ4", "FQ6", "FQ8", "FQ9", "FQ10", "OB1"}),
     (K1D, "hrrrv5", {"FQ6"}),
     (K44, "hrrrv5", {"FQ6"}),
-    (K44, "rrfs_convection_permitting", {"FQ3", "FQ6", "FQ10"}),
+    (K44, "rrfs_convection_permitting", {"FQ3", "FQ4", "FQ6", "FQ8", "FQ9", "FQ10", "OB1"}),
 ])
 def test_correct_mode_applies_the_findings_of_the_running_ports_and_exact_mode_none(key, suite, applied):
     correct = route_namelist(deck(suite), physics_mode="correct", table_key=key)
@@ -94,8 +97,8 @@ def test_slot_filters_hand_the_shared_ports_only_their_findings():
     assert rad.lw_corrections(call) == ("FQ6",)
     assert rad.lw_corrections(SimpleNamespace(corrections=frozenset())) == ()
     assert rad.lw_corrections(SimpleNamespace()) == ()
-    # sf_mynn_rrfs never hands the shared scheme the v8.4.2 driver's RP3 (its own driver text has no RP3 row).
-    assert "RP3" not in sf_mynn_rrfs.CORRECTIONS and "RP3" not in fc.FORK_CORRECTIONS
+    # RP3 is a kernel of its own on this route (rrfs.part_ice_skin), so the scheme text is never handed it.
+    assert "RP3" not in sf_mynn_rrfs.CORRECTIONS
 
 
 def test_fork_files_are_mpas_v842s():

@@ -41,7 +41,7 @@ built:
 
 * ``[nudging]`` (or its legacy alias ``[spectral_nudging]``; go's
   ``--nudging off|grid|spectral`` switches it as on the WRF engine) ->
-  ``--nudging`` (:mod:`woof.hex.nudging`), whose analyses the regional door
+  ``--nudging`` (:mod:`woof.hex.fdda_nudging`), whose analyses the regional door
   takes from the region's own boundary series, every ``gfdda_interval_m``;
 * ``[wrf_hydro]`` (and go's ``--wrf-hydro*`` flags, which win over it) ->
   ``--wrf-hydro*`` (:mod:`woof.wrf_hydro_route`);
@@ -491,7 +491,7 @@ def _forecast_options(features: Mapping[str, Any], *, physics: Mapping[str, Any]
 
 
 def nudging_table(row: Mapping[str, Any]) -> str:
-    """The [nudging] TOML the forecast door's --nudging reads (woof.hex.nudging.load_config)."""
+    """The [nudging] TOML the forecast door's --nudging reads (woof.hex.fdda_nudging.load_config)."""
     lines = ["[nudging]"]
     nested = {}
     for key in sorted(row):
@@ -510,7 +510,7 @@ def nudging_table(row: Mapping[str, Any]) -> str:
 
 def _nudging_request(document: Mapping[str, Any], mode: str | None) -> tuple[str | None, list[str]]:
     """The [nudging] table (go's --nudging switch applied as the WRF engine applies it) the forecast door reads, or
-    None when nudging is off; refused, before anything is built, in woof.hex.nudging's own words."""
+    None when nudging is off; refused, before anything is built, in woof.hex.fdda_nudging's own words."""
     if "nudging" in document and "spectral_nudging" in document:
         return None, ["[nudging] and [spectral_nudging]: choose one [nudging] table; [spectral_nudging] is its "
                       "legacy alias"]
@@ -532,7 +532,7 @@ def _nudging_request(document: Mapping[str, Any], mode: str | None) -> tuple[str
         return None, [f"[nudging]: {error}"]
     import tempfile
 
-    from woof.hex.nudging import load_config, refusals
+    from woof.hex.fdda_nudging import load_config, refusals
 
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / NUDGING_CONFIG

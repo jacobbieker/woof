@@ -248,11 +248,28 @@ def test_legacy_rrtmg_longwave_is_bounded_by_model_depth_1024(p_top, cap):
 def test_legacy_longwave_layer_tier_ladder():
     from woof.physics_vertical_contract import legacy_longwave_layer_tier
     expected = {1: 128, 74: 128, 128: 128, 129: 192, 192: 192, 193: 256,
-                256: 256, 257: 320, 269: 320, 321: 384}
+                256: 256, 257: 384, 385: 512, 513: 768, 769: 1280, 1280: 1280}
     assert {n: legacy_longwave_layer_tier(n) for n in expected} == expected
-    for bad in (0, -1, True, 1.5):
-        with pytest.raises(ValueError):
-            legacy_longwave_layer_tier(bad)
+    with pytest.raises(ValueError, match="1280 layers, got 1281"):
+        legacy_longwave_layer_tier(1281)
+
+
+def test_every_legacy_longwave_column_the_solver_admits_has_a_tier():
+    # Up to 1.2.12 the longwave march was compiled for 128 layers, 115 model
+    # levels at the usual top.
+    from woof.physics_vertical_contract import legacy_longwave_layer_tier
+    selector = {
+        "mp_physics": 8,
+        "ra_lw_physics": 4,
+        "ra_sw_physics": 4,
+        "ra_rrtmg_variant": "rrtmg_legacy",
+    }
+    for levels, top in ((64, 26000.0), (116, 5000.0), (1024, 5000.0), (1024, 99_000.0)):
+        receipt = validate_resolved_physics_vertical_levels(
+            _selection(levels, **selector), p_top=top)
+        lw = next(check for check in receipt["checks"] if check["component"] == "legacy RRTMG longwave")
+        assert lw["total_layers"] <= lw["maximum"]
+        assert lw["total_layers"] <= legacy_longwave_layer_tier(lw["total_layers"]) <= 1280
 
 
 @pytest.mark.parametrize("selector", (

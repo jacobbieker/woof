@@ -213,6 +213,14 @@ def test_modes_and_for_run_check_the_whole_window(tmp_path):
     assert si.SolarVariability.for_run(_cfg(), datetime(2024, 5, 10)) is None
 
 
+def test_the_absolute_mode_divides_by_the_constant_of_the_runs_own_sun(tmp_path):
+    path = _csv(tmp_path, [("2024-05-10", 1361.0), ("2024-05-11", 1361.0)])
+    for generation, constant in (("almanac", 1361.0), ("wrf_480", 1370.0), ("wrf_461", 1370.0)):
+        cfg = _cfg(solar_tsi_opt=1, solar_tsi_source=str(path), solar_generation=generation)
+        sv = si.SolarVariability.for_run(cfg, datetime(2024, 5, 10, 6))
+        assert sv.factor(0.0) == pytest.approx(1361.0 / constant), generation
+
+
 def test_scale_moves_every_shortwave_output_and_no_longwave(tmp_path):
     from types import SimpleNamespace
     sv = si.SolarVariability(si.read_series(_csv(tmp_path, [("2024-05-10", 1360.0)])),

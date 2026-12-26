@@ -4,10 +4,12 @@ A graded hex mesh hands the engine its finest spacing as ``dx``, so every
 coarser cell is treated as a fine one.  The schemes in :data:`SERVED` can
 read the per-column spacing the cumulus schemes already have instead (the
 driver's ``gf_dx_column``, metres).  Their kernels then compile with
-:data:`CELL_DX_DEFINE`; without it each unit is the program it was.
+their own define (``TD_DX_COLUMN``, ``MYNN_SFCLAY_DX2D``, ...); without it
+each unit is the program it was.
 
-* unset (the default): the orographic drag reads each cell's spacing wherever
-  the columns differ from ``dx``, in correct and exact mode;
+* unset (the default): the orographic drag, the MM5, revised MM5 and MYNN
+  surface layers and the MYNN PBL read each cell's spacing wherever the
+  columns differ from ``dx``, in correct and exact mode;
 * ``false``: one spacing for every cell, the rule before 2026-12-23;
 * ``true``: every selected scheme it serves.  Refused where there is none.
 
@@ -26,9 +28,6 @@ switch, ``cumulus_cell_dx`` (:mod:`woof.core.cumulus_cell_dx`).
 from __future__ import annotations
 
 import functools
-
-#: The line the drag's per-column units start with; their compiler options stay the same.
-CELL_DX_DEFINE = "#define PHYSICS_CELL_DX 1\n"
 
 #: ``(config key, value): what reads the spacing there``.
 SERVED = {
@@ -132,11 +131,20 @@ def physics_dx(cfg, driver, shape):
     return driver_column(driver, shape, "physics_cell_dx")
 
 
-def drag_dx(cfg, driver, shape):
-    """The orographic drag's ``dx``: :func:`physics_dx`, or by default the column spacing where it varies."""
-    if (getattr(cfg, "physics_cell_dx", None) is not None or drag_spacing(cfg) != "per cell"
-            or not getattr(driver, "column_dx_differs", False)
-            or getattr(driver, "drag_keeps_one_spacing", False)):
+def cell_dx(cfg, driver, shape):
+    """The spacing a scheme of :data:`SERVED` reads (PhysicsDriver.cell_spacing).
+
+    Unset, a host whose cells differ gives each column its own, as MPAS does; ``true`` asks for it by name
+    (:func:`physics_dx`) and ``false`` keeps ``cfg.dx``."""
+    if getattr(cfg, "physics_cell_dx", None) is not None:
         return physics_dx(cfg, driver, shape)
+    if (not getattr(driver, "column_dx_differs", False)
+            or getattr(driver, "drag_keeps_one_spacing", False)):
+        return cfg.dx
     from woof.core.cumulus_cell_dx import driver_column
     return driver_column(driver, shape, "physics_cell_dx")
+
+
+def drag_dx(cfg, driver, shape):
+    """The orographic drag's ``dx`` (:func:`cell_dx`)."""
+    return cell_dx(cfg, driver, shape)

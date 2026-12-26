@@ -87,7 +87,7 @@ def _shared(name: str) -> str:
 #: declaration's frame word is replaced by 0 as well, so no word of the routine depends on the frame (nothing reads
 #: it: every path sets DepthYTmp before its first read).
 #:
-#: RP11: RunoffInfilExcessDynamicVic (RunoffSurfaceExcessDynamicVicMod.F90:77-79), iteration 3's infiltration excess,
+#: FQ37: RunoffInfilExcessDynamicVic (RunoffSurfaceExcessDynamicVicMod.F90:77-79), iteration 3's infiltration excess,
 #: raises 1 - (WaterInSoilSfc - RunoffSatExcess)/(InfilRateMax*TimeStep) to InfilExpB + 1.  That is VIC's
 #: infiltration curve, defined while the inflow left after saturation excess is below the largest point capacity; the
 #: iteration reaches depths where it is above (iteration 3 runs only when InfilSfcMax*TimeStep < WaterInSoilSfc), and
@@ -99,7 +99,7 @@ def _shared(name: str) -> str:
 #: routine's own other branch (:81), so the curve is continuous at the point it leaves its domain; words where the
 #: base is not negative are unchanged.
 #:
-#: RP12: the same routine's infiltration capacity WaterDepthInit = WaterDepthMax*(1 - (1 - (WaterDepthTop/
+#: FQ38: the same routine's infiltration capacity WaterDepthInit = WaterDepthMax*(1 - (1 - (WaterDepthTop/
 #: WaterDepthSatTop)**(1/(1+InfilFacDynVic)))) raises the top layers' relative moisture to a fractional power.  A soil
 #: substep can leave the summed top-layer moisture WaterDepthTop negative (a very dry cell under light rain); the base
 #: is then negative, powf gives a NaN capacity, and the cell's runoff is NaN.  Correct mode floors the moisture the
@@ -108,7 +108,7 @@ def _shared(name: str) -> str:
 #: the step infiltrates, is untouched; words where it is not negative are unchanged.  The WRF route's FQ31
 #: (woof.core.noahmp_kernel_sources.DVIC_TEXT_CORRECTIONS) is the same correction.
 TEXT_CORRECTIONS = {
-    "RP11": (
+    "FQ37": (
         ("  if ((depthytmp >= depthyinit)) {\n"
          "    runoffinfilexcess = NMP_FSUB(NMP_FSUB(waterinsoilsfc, runoffsatexcess), NMP_FMUL(NMP_FMUL(infilratemax, "
          "timestep), NMP_FSUB(1.0f, NMP_POWF(NMP_FSUB(1.0f, NMP_FDIV(NMP_FSUB(waterinsoilsfc, runoffsatexcess), "
@@ -122,7 +122,7 @@ TEXT_CORRECTIONS = {
          "    runoffinfilexcess = NMP_FSUB(NMP_FSUB(waterinsoilsfc, runoffsatexcess), NMP_FMUL(NMP_FMUL(infilratemax, "
          "timestep), NMP_FSUB(1.0f, NMP_POWF(nmp_capacitybase, NMP_FADD(infilexpb, 1.0f)))));\n", 1),
     ),
-    "RP12": (
+    "FQ38": (
         ("NMP_POWF(NMP_FDIV(waterdepthtop, waterdepthsattop), ",
          "NMP_POWF(NMP_FDIV(nmp_max_float(waterdepthtop, 0.0f), waterdepthsattop), ", 6),
     ),
