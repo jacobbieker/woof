@@ -7285,6 +7285,11 @@ is Apache-2.0. Its optional LGPL NCEPLIBS-bufr installer is never
 installed or called, and nothing is added to the wheel. No default
 changes ([docs/public/EARTH2.md](EARTH2.md#aida-windborne-weathermesh-5c-analysis)).
 
+`WOOF_AIDA_HOST=fast` (opt-in) threads AIDA's CPU stages or moves them to
+the GPU, with word-identical output: 21.7 s instead of 67.9 s per analysis
+in a loaded process on a busy RTX A6000 host
+([docs/public/EARTH2.md](EARTH2.md#faster-cpu-stages-opt-in)).
+
 On an RTX A6000 at 2026-11-05T00 (NNJA), the analysis took 124 s with an
 11.5 GiB GPU peak. Against NNJA sondes within 1.5 h, the RMS of O-A was
 1.49 K for T and 2.98 m/s for v, against 1.39 K and 2.87 m/s for HealDA v2
