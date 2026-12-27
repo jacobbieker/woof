@@ -77,8 +77,20 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
+--- include/proj/nn.hpp (Copyright (c) 2015 Dropbox, Inc.) and
+    src/projections/patterson.cpp (Copyright (c) 2014 Bojan Savric) ---
+
+Licensed under the Apache License, Version 2.0: the text is LICENSE.
+
+--- src/wkt1_generated_parser.c, src/wkt2_generated_parser.c ---
+
+Written by GNU Bison (Copyright (C) Free Software Foundation, Inc.).  Its
+special exception allows a larger work that contains the parser skeleton to be
+distributed under terms of its own choice, as here.
+
 --- copyright lines of the PROJ sources ---
 
+Copyright 2011-2014 Morelli Informatik
 Copyright (C) 1984, 1989-1990, 2000-2015, 2018-2020 Free Software Foundation,
 Copyright (c) 1995, Gerald Evenden
 Copyright (c) 1999-2008, Frank Warmerdam
