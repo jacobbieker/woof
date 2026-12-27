@@ -243,7 +243,23 @@ def _level(nest):
 
 @requires_gpu
 @pytest.mark.gpu
-@pytest.mark.parametrize("mp", [8, 9, 18, 26, 38])
+def test_heat_of_fusion_is_the_schemes_own():
+    """By value: Goddard's ``alf`` (3.336e9 erg/g, gsfcgce_constants), WSM/WDM's xls - xl(T) and XLF0."""
+    import cupy as cp
+    from woof.core.partial_nest_balance import heat_of_fusion
+    t = cp.asarray([250.0, 280.0], dtype=cp.float32)
+
+    def value(mp):
+        return _host(cp.broadcast_to(cp.asarray(heat_of_fusion(mp, t)), t.shape))
+    for mp, expected in {7: 3.336e5, 97: 3.336e5, 2: 3.5e5, 8: 3.34e5, 10: 3.353e5, 18: 333690.6}.items():
+        np.testing.assert_allclose(value(mp), expected, rtol=1e-6, err_msg=str(mp))
+    for mp in (3, 4, 6, 14, 16, 24, 26):
+        np.testing.assert_allclose(value(mp), [3.5e5 - 2343.6 * 23.15, 3.5e5], rtol=1e-5, err_msg=str(mp))
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("mp", [7, 8, 9, 18, 26, 38])
 def test_other_condensate_pays_and_gives_back_its_heat(mp):
     """Rain that froze after the parent lifted it is paid from the ice it became: the cell's water and
     enthalpy both change by what left as rain, mean sizes stay, and vapour pays nothing."""
