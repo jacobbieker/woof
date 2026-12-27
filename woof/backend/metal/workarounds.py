@@ -22,6 +22,8 @@ class Rewrite:
     scope: str
     marker: str
     edits: tuple[tuple[str, str], ...]
+    #: A function that carries this is a generated twin with its own types: Metal builds it as it stands.
+    twin: str
 
 
 # Noah's SSTEP under WRF_HYDRO (woof/core/kernels/noah.cu, noah_sstep<HYDRO>).  Writing SMC through the
@@ -33,6 +35,8 @@ class Rewrite:
 # every word of the CUDA unit (0 ULP on the WRF -DWRF_HYDRO oracle, both numerics modes).
 _NOAH_SSTEP = Rewrite(
     name="noah_sstep local SMC",
+    # the tangent-linear and adjoint of the Noah column (woof/ad/regional, tests/test_ad_regional_metal_words.py)
+    twin="    ad_t wplus = 0.0f;\n",
     scope="__device__ static void noah_sstep(",
     marker="noah_wplus_up(s0, wplus, smcmax, -zsoil[0], 0, infxs1rt);",
     edits=(
@@ -85,7 +89,7 @@ def apply(source: str) -> str:
                 raise WorkaroundDrift(f"Metal workaround {rewrite.name!r}: {rewrite.marker!r} is not inside a "
                                       f"{rewrite.scope!r} definition; update woof/backend/metal/workarounds.py")
             body = source[head:tail]
-            if "ad_t wplus" in body:      # Noah's generated derivative: no WRF_HYDRO, and its own words
+            if rewrite.twin in body:
                 start = tail
                 continue
             for old, new in rewrite.edits:

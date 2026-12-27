@@ -5942,6 +5942,30 @@ so its shares are large there. In the supercell a band with one of the schemes
 that are off by default gains water with the key on. Milbrandt-Yau gains water in
 a full-depth nest: WRF 4.8.1's own scheme makes that water.
 
+**Use a full-depth nest where hail or graupel near the interface matters.** With the key, the largest hail
+and graupel within two levels of a band's top can pass both the full-depth nest's and that of the band without the key for
+some minutes. In the supercell above, for four schemes (a run and its repeat with a start changed by up to
+1e-4 K; "above both" counts only what exceeds the difference between the two):
+
+| within two levels of the interface | largest value: key on / off / full-depth nest | above both for | by up to | repeat differs by up to |
+|---|---|---|---|---|
+| WDM7 (26), hail in the parent | 23.8 / 21.3 / 15.3 g/kg | 20 min, later 7 min | 6.9 g/kg | 2.6 g/kg |
+| WDM6 (16), graupel in the parent | 18.1 / 16.1 / 14.5 g/kg | 6 min, then three spells of 3.5 to 6.5 min | 3.4 g/kg | 1.1 g/kg |
+| WSM7 (24), hail in the band | 24.4 / 22.8 / 15.9 g/kg | 16 min, later 4 min | 4.0 g/kg | 1.1 g/kg |
+| Goddard (7), graupel in the parent | 3.2 / 2.1 / 2.5 g/kg | 8 min, later 3.5 min | 0.45 g/kg | 0.37 g/kg |
+| Goddard (7), hail in the parent | 14.1 / 16.3 / 14.4 g/kg | 4.5 min | 2.1 g/kg | 1.5 g/kg |
+
+All values stayed bounded and every run finished. With WDM6, WDM7 and WSM7 much of the excess over the
+full-depth nest is there without the key too. The key stays on by default with these schemes, because without it
+the band loses far more water. The water error as a share of the rain, supercell / second storm:
+
+| two-way band | key on | key off | full-depth nest |
+|---|---|---|---|
+| WDM6 (16) | -0.9% / +6.0% | -19.4% / -196% | +0.5% / +5.1% |
+| WDM7 (26) | -0.04% / +3.4% | -22.7% / -111% | +0.2% / +3.0% |
+| WSM7 (24) | -1.9% / +1.0% | -23.9% / -61.2% | -0.1% / +0.5% |
+| Goddard (7) | +2.8% / +1.6% | -28.9% / -82.3% | +0.2% / -1.8% |
+
 **Use a full-depth nest with Milbrandt-Yau in storms.** With the key, hail and
 graupel grew without limit at the band's top: 1.2 kg of hail per kg of air after 18
 minutes of the supercell, and the run stopped. The cause is not known yet. So `carry_fallout = true` is refused there, and
