@@ -102,6 +102,9 @@ WOOF_SHFL(long long) WOOF_SHFL(unsigned long long) WOOF_SHFL(float) WOOF_SHFL(do
 #undef WOOF_SHFL
 
 // libm: the C names CUDA provides, binary32 and binary64
+#ifndef NULL
+#define NULL nullptr   // NVRTC defines it too (vendored CFE)
+#endif
 #define WOOF_F1(n) float n##f(float); double n(double); float n(float);
 #define WOOF_F2(n) float n##f(float, float); double n(double, double); float n(float, float);
 WOOF_F1(sqrt) WOOF_F1(cbrt) WOOF_F1(exp) WOOF_F1(exp2) WOOF_F1(exp10) WOOF_F1(expm1)
