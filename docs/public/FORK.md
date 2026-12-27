@@ -3662,10 +3662,10 @@ Nothing in a forecast changes. The entries still take the one nominal cell spaci
   checkpoints record both builds and the files that differ.
 - A checkpoint from before WOOF 1.2.13 goes on with the settings it ran with,
   and one line says so: the land values it started with, sunshine held
-  between radiation calls (`swint_opt = 0`), and without the corrections
-  1.2.13 added (GF1, KF2, SA1, TK1, UW1 and the dry-mass keys of WB4). A
-  checkpoint it writes later resumes without the option. Where the default
-  convection scheme of the mesh changed as well (regions of 3 to 4 km, meshes
+  between radiation calls (`swint_opt = 0`), WRF's sun
+  (`solar_generation = wrf_480`), and without the corrections 1.2.13 added
+  (GF1, KF2, SA1, TK1, UW1 and the dry-mass keys of WB4). A checkpoint
+  it writes later resumes without the option. Where the default convection scheme of the mesh changed as well (regions of 3 to 4 km, meshes
   that reach below 3 km), the refusal names both schemes: give the old one
   with `--physics config_convection_scheme=`.
 
