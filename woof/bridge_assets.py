@@ -2643,6 +2643,13 @@ def stage_from_loose_files(source_dir: Path, bundle: BundlePin, dest: Path,
             progress(f"woof fetch-bridges: staged {staged_assets} map "
                      f"asset file(s) under {dest / ASSET_ROOT}")
         if missing_assets:
+            texts = f"{ASSET_ROOT}/{LICENCE_ROOT}/"
+            if any(path.startswith(texts) for path in missing_assets):
+                warn(f"{source_dir} carries no licence texts ({texts}) for "
+                     "these programs; `woof fetch-bridges` stages them")
+                missing_assets = [path for path in missing_assets
+                                  if not path.startswith(texts)]
+        if missing_assets:
             warn(f"{source_dir} carries no {ASSET_ROOT}/ tree for "
                  f"{len(missing_assets)} pinned map asset file(s); the "
                  "renderer will draw plots without coastlines or borders "

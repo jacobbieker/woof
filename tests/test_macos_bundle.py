@@ -166,7 +166,15 @@ def test_an_archive_has_the_texts_of_what_it_links_and_no_others():
     assert "Los Alamos" not in hydro["NOTICE"] and "PROJ 9.7.1" in hydro["NOTICE"] and "licenses/HYDRO-PROJ" in hydro["NOTICE"]
     assert "aws-lc-sys" in ice["THIRD-PARTY.txt"] and "aws-lc-sys" not in hydro["THIRD-PARTY.txt"]
     assert "OBJC2" in rustwx["THIRD-PARTY.txt"].upper() and "windows-sys" not in rustwx["THIRD-PARTY.txt"]
+    # Fonts, ported code and data in our own crates, and the code of others inside PROJ.
+    assert "Inter Project" in rustwx["THIRD-PARTY.txt"] and "Lynker" in texts["tools/nextgen_output"]["THIRD-PARTY.txt"]
     for crate, held in texts.items():
+        if "hydro-proj " in held["THIRD-PARTY.txt"]:
+            assert all(who in held["NOTICE"] for who in ("Charles Karney", "Niels Lohmann", "MOHAPATRA")), crate
+        if "grib-core " in held["THIRD-PARTY.txt"]:
+            assert "ECMWF" in held["NOTICE"], crate
+        if crate == "tools/hydro_world_init":
+            assert "NOAA-OWP/cfe" in held["NOTICE"]
         assert held["LICENSE"] == (ROOT / "LICENSE").read_text(), crate
         assert "Rust executables and libraries (woof.bridge_assets" not in held["NOTICE"], crate
     assert "Natural Earth" in module.map_texts()["NOTICE"].decode()

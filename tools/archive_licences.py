@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = "aarch64-apple-darwin"
 TEXT_NAME = re.compile(r"(?i)^(un)?licen[cs]e|^copying|^copyright|^notice|^patents|^third.party.notices"
-                       r"|[-_.]licen[cs]e(\.\w+)?$|^(ofl|ufl)\.txt$|^hack-regular\.txt$")
+                       r"|[-_.](licen[cs]e|notice)(\.\w+)?$|^(ofl|ufl)\.txt$|^hack-regular\.txt$")
 NOT_TEXT = {".rs", ".py", ".c", ".h", ".go", ".sh", ".pl", ".cmake", ".toml", ".json", ".ttf"}
 #: NOTICE entries about the distribution as a whole: they count or list every
 #: artifact, and what they say of a crate THIRD-PARTY.txt says in full.
@@ -90,6 +90,20 @@ def crate_texts(package: dict) -> list[Path]:
     return []
 
 
+def own_texts(package: dict) -> list[Path]:
+    """The licence and notice files in the folder of a crate of ours: of code ported into it, fonts and data."""
+    place = folder(package)
+    held = subprocess.run(["git", "-C", str(place), "ls-files"], capture_output=True, text=True, check=True).stdout.split("\n")
+    found = []
+    for path in (place / name for name in held if name):
+        inside = path.relative_to(place).parts
+        if (TEXT_NAME.search(path.name) and path.suffix.lower() not in NOT_TEXT and not {"vendor", "tests"} & set(inside)
+                and not path.name.startswith("THIRD-PARTY-LICENSES")     # the collections beside the maps
+                and not any((place.joinpath(*inside[:depth]) / "Cargo.toml").is_file() for depth in range(1, len(inside)))):
+            found.append(path)
+    return sorted(found)
+
+
 def notice_entries(text: str) -> list[str]:
     """NOTICE by its ruled lines, a heading between two of them with what follows it."""
     parts = [part.strip("\n") for part in re.split(r"(?m)^(?:-{20,}|={20,})$", text)]
@@ -114,6 +128,7 @@ def called(packages: list[dict], programs: list[str]) -> set[str]:
             names |= {place.as_posix(), package["name"], *CALLED.get(package["name"], ())}
         elif "crates-io" not in place.parts:
             # tools/rustwx/vendor/<project>
+            names.add(package["name"])
             names.add("/".join(place.parts[:place.parts.index("vendor") + 2]))
     return names
 
@@ -150,14 +165,15 @@ def texts(crate: str, programs: list[str]) -> dict[str, bytes]:
     packages = linked(crate, programs)
     listed, bodies = [], {}
     for package in packages:
-        if ours(package):
-            listed.append(f"{package['name']} {package['version']}: WOOF's own; LICENSE and NOTICE")
-            continue
-        found, numbers = crate_texts(package), []
+        found, numbers = own_texts(package) if ours(package) else crate_texts(package), []
         for path in found:
             body = path.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n").strip("\n")
             digest = hashlib.sha256(body.encode()).hexdigest()
             numbers.append(bodies.setdefault(digest, (len(bodies) + 1, body))[0])
+        if ours(package):
+            also = f", text {', '.join(map(str, sorted(set(numbers))))}" if numbers else ""
+            listed.append(f"{package['name']} {package['version']}: WOOF's own; LICENSE and NOTICE{also}")
+            continue
         grant = package["license"] or "see the text"
         if not numbers and "Apache-2.0" not in grant:
             mit = grant == "MIT" and package.get("repository")
