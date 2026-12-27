@@ -116,13 +116,26 @@ def seam_checkpoint_corrections(cfg, identity, stored):
     return (replace(cfg, **dict.fromkeys(off, False)) if off else cfg), mine, tuple(off)
 
 
-def receipt_without(receipt, keys):
-    """A correct-mode receipt without the findings of ``keys``, which a resume keeps off."""
+def findings_of(keys):
+    """The findings whose correct-mode keys are among ``keys``."""
     from woof.correct_mode import CORRECTIONS
-    off = {c.finding for c in CORRECTIONS if set(c.keys) & set(keys)}
-    if not off or not receipt:
+    return {c.finding for c in CORRECTIONS if set(c.keys) & set(keys)}
+
+
+def receipt_without(receipt, keys):
+    """A correct-mode receipt, the engine's or the hex adapter's (which holds
+    the engine's), without ``keys`` and their findings: a resume keeps them off."""
+    if not keys or not receipt:
         return receipt
-    return {**receipt, "applied_findings": [f for f in receipt["applied_findings"] if f not in off]}
+    off, block = findings_of(keys), dict(receipt)
+    for name in ("applied", "applied_findings"):
+        if name in block:
+            block[name] = [f for f in block[name] if f not in off]
+    if "keys" in block:
+        block["keys"] = {k: v for k, v in block["keys"].items() if k not in keys}
+    if "engine" in block:
+        block["engine"] = receipt_without(block["engine"], keys)
+    return block
 
 
 def _keys_set(text):

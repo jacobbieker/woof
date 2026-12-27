@@ -3276,6 +3276,10 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         prepare_restart_ice(fresh, (payload["seam"] or {}).get("arrays") or {})
         fresh.restore_state(payload["seam"])
         self._seam = fresh
+        if kept_off := getattr(fresh, "_kept_off", ()):
+            from woof.checkpoint_corrections import findings_of
+            from .correct_mode import record_kept_off
+            record_kept_off(findings_of(kept_off))
         self._follow_scheme_rule(scheme_rule)
         self._wave_restart = payload.get("waves")
         if getattr(self, "wave_binding", None) is not None:

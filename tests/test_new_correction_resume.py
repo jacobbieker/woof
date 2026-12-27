@@ -284,7 +284,7 @@ def test_what_the_user_set_is_in_no_document(tmp_path):
 @pytest.mark.parametrize("names", ("findings", "keys"))
 def test_an_older_hex_column_checkpoint_resumes_without_the_correction(tmp_path, key, finding, names):
     """The hex column engines name their corrections in the checkpoint's identity, two ways."""
-    from woof.checkpoint_corrections import receipt_without, seam_checkpoint_corrections
+    from woof.checkpoint_corrections import seam_checkpoint_corrections
     cfg = _loaded(tmp_path, key, f"{key} = true")[1].domains[0].run
 
     def identity(on):
@@ -294,9 +294,28 @@ def test_an_older_hex_column_checkpoint_resumes_without_the_correction(tmp_path,
     kept, after, off = seam_checkpoint_corrections(cfg, mine, identity(False))
     assert after == identity(False) and off == (key,) and getattr(kept, key) is False
     assert mine == identity(True) and getattr(cfg, key) is True         # a refusal later leaves the engine as it was
-    receipt = {"mode": "correct", "applied_findings": ["FQ1", finding, "WB1"]}
-    assert receipt_without(receipt, off)["applied_findings"] == ["FQ1", "WB1"]
-    assert receipt_without(receipt, ()) is receipt
     # a checkpoint that ran it, and one of another mode, are left to the identity comparison
     for stored in (identity(True), {}):
         assert seam_checkpoint_corrections(cfg, mine, stored) == (cfg, identity(True), ())
+
+
+@pytest.mark.parametrize("key,finding", (("gf_thin_layer_downdraft", "FQ33"), ("gf_grid_cloud", "FQ39")))
+def test_the_receipts_of_such_a_resume_do_not_name_the_correction(key, finding):
+    """The hex adapter's own receipt block, the engine's inside it, and the run record the forecast door writes."""
+    from woof.checkpoint_corrections import findings_of, receipt_without
+    from woof.hex import correct_mode
+    correct_mode.reset_run_record()
+    try:
+        block = correct_mode.engine_settings("correct")["receipt"]
+        assert finding in block["applied"] and finding in block["engine"]["applied_findings"]
+        assert block["engine"]["keys"][key] and finding in correct_mode.run_record("correct")["applied"]
+        kept = receipt_without(block, (key,))
+        assert set(block["applied"]) - set(kept["applied"]) == {finding}
+        assert set(block["engine"]["applied_findings"]) - set(kept["engine"]["applied_findings"]) == {finding}
+        assert set(block["engine"]["keys"]) - set(kept["engine"]["keys"]) == {key}
+        assert receipt_without(block, ()) is block and finding in block["applied"]
+        correct_mode.record_kept_off(findings_of((key,)))
+        assert finding not in correct_mode.run_record("correct")["applied"]
+        assert correct_mode.run_record("correct")["applied"] == kept["applied"]
+    finally:
+        correct_mode.reset_run_record()
