@@ -42,7 +42,24 @@ The last column of the first table says whether `GPUWM_NUMERICS=strict` alone, w
 
 **Item 1** has three parts that must change together.
 
-- *The floor.* In the first two steps of a WDM5 squall line it added 1.2 and 1.5 × 10⁵ kg of cloud water per step in default mode. That was the model's whole gain: the same transport in double precision, without the floor, conserved the total. A trial in ordinary exact mode added 1.8 × 10⁵ kg in one step. The negative values arise before the transport, from the mixing tendencies. The sixth-order filter (`diff_6th_opt = 2`) checks the direction of a flux but not whether the cell holds that much water. WRF has the same check (`module_big_step_utilities_em.F` 6469–6480). That the filter alone is the source still awaits a run without it.
+- *The floor.* It was measured on a 1 km squall line of 90 minutes (900 steps), on one GPU, with the rest of the model unchanged. The table gives the water made (+) or lost (−) in kg, with its share of the rain:
+
+  | Run | Transport and mixing | Scheme | Rain |
+  |---|---|---|---|
+  | WDM5 (14), default mode | +2.83 × 10⁸ (20 %) | −9.5 × 10⁴ | 1.41 × 10⁹ |
+  | WDM5, sixth-order filter off | −8.2 × 10⁴ | −6.4 × 10⁴ | 1.53 × 10⁹ |
+  | WDM5, strict process | +1.4 × 10⁴ | +1.32 × 10⁸ (9.5 %) | 1.38 × 10⁹ |
+  | Thompson (8), default mode | +3.8 × 10⁷ (0.3 %) | not from the floor | 1.26 × 10¹⁰ |
+  | Thompson, filter off | −7.7 × 10⁴ | not from the floor | 1.43 × 10¹⁰ |
+  | P3 (50), default mode | +4.5 × 10⁷ (1.2 %) | +3.9 × 10⁴ | 3.80 × 10⁹ |
+  | P3, filter off | +2.3 × 10⁴ | +4.7 × 10⁴ | 3.63 × 10⁹ |
+  | P3, strict process | +1.8 × 10⁴ | −7.6 × 10⁷ (see below) | 5.68 × 10⁹ |
+
+  The whole storm was not run in ordinary exact mode. Over the first ten steps with WDM5 it gained 1.80 × 10⁶ kg there, against 1.85 × 10⁶ kg in default mode.
+
+  In all three schemes the negative values come from the sixth-order filter alone (`diff_6th_opt = 2`): it checks the direction of a flux but not whether the cell holds that much water. WRF has the same check (`module_big_step_utilities_em.F` 6469–6480). In the strict process the transport conserves water. WDM5 then sets the negatives to zero and gains as much, one stage later. P3 returns them to vapour, so no water is added. The strict runs also differ from default ones by WRF's other rules, so their rain cannot be compared directly.
+
+  P3's loss in the strict process is a separate matter. In the first step it sits in columns with strongly falling ice, and one third of it in columns without any negative value.
 - *NSSL (18).* Its ordinary version floors vapour, masses and numbers at the end (`final_bounds`, `core/kernels/nssl2_fused_gs_default.cu` 514, called at 3246). The strict version and WRF have no such floor. WRF later returns the residue to vapour.
 - *Checks that stop a run.* An ordinary process refuses negative water in the health check (`core/health.py` 484–575) and in RTE+RRTMGP (`core/rrtmgp.py` 1806, 2437, 3696, 3719). In a strict process the health check allows WRF's negatives, and the radiation reads them as zero (5739).
 
