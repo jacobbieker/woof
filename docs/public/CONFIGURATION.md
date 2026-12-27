@@ -454,7 +454,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 512,
+**Which keys a `[[domain]]` table may override.** Exactly these 514,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -492,8 +492,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
     nest_keeps_parent_ice  gf_thin_layer_downdraft  temf_calm_exchange_floor
-    morrison_aero_vapour_limit
-    woof_quirk_corrections  mynn_sfclay_psih_zolzt
+    morrison_aero_vapour_limit  woof_quirk_corrections  mynn_sfclay_psih_zolzt
     urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
@@ -513,14 +512,14 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     momentum_adv_opt  tke_budget  sase_flux_diag  hmix_k_diag  surface_energy_diag
     rrtmg_spectral_output  radtran_wavelengths  radtran_interval_s  radtran_umu
     radtran_phi  radtran_mol_abs_param  radtran_solver  radtran_streams
-    radtran_pseudospherical  radtran_aerosol  multi_perturb
-    pert_farms  pert_farms_albedo  pert_farms_aod  pert_farms_angexp
-    pert_farms_aerasy  pert_farms_qv  pert_farms_qc  pert_farms_qs  pert_deng
-    pert_deng_qv  pert_deng_qc  pert_deng_t  pert_deng_w  pert_thom  pert_thom_qv
-    pert_thom_qc  pert_thom_qi  pert_thom_qs  pert_thom_ni  pert_cld3  pert_cld3_qv
-    pert_cld3_t  spdt  pert_mynn  pert_mynn_qv  pert_mynn_qc  pert_mynn_t
-    pert_mynn_qke  pert_noah  pert_noah_qv  pert_noah_t  pert_noah_smois
-    pert_noah_tslb  inflow_perturbation  inflow_perturbation_seed
+    radtran_pseudospherical  radtran_aerosol  multi_perturb  pert_farms
+    pert_farms_albedo  pert_farms_aod  pert_farms_angexp  pert_farms_aerasy
+    pert_farms_qv  pert_farms_qc  pert_farms_qs  pert_deng  pert_deng_qv
+    pert_deng_qc  pert_deng_t  pert_deng_w  pert_thom  pert_thom_qv  pert_thom_qc
+    pert_thom_qi  pert_thom_qs  pert_thom_ni  pert_cld3  pert_cld3_qv  pert_cld3_t
+    spdt  pert_mynn  pert_mynn_qv  pert_mynn_qc  pert_mynn_t  pert_mynn_qke
+    pert_noah  pert_noah_qv  pert_noah_t  pert_noah_smois  pert_noah_tslb
+    inflow_perturbation  inflow_perturbation_seed
     inflow_perturbation_amplitude_scale  inflow_perturbation_faces  target_cfl
     target_hcfl  max_step_increase_pct  starting_time_step  starting_time_step_den
     max_time_step  max_time_step_den  min_time_step  min_time_step_den
