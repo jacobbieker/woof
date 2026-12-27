@@ -3981,7 +3981,8 @@ def _partial_nest_band(dom: dict, *, grid_id, source, is_root, ratio, tratio,
 
     from woof.core import partial_nest_balance, partial_nest_fall
     if "carry_fallout" not in table:
-        on, note = partial_nest_fall.default_choice(band, parent.run, run, siblings)
+        on, note = partial_nest_fall.default_choice(band, parent.run, run, siblings,
+                                                     balance=table.get("balance_water", True))
         band = replace(band, carry_fallout=on)
         if note is not None:
             warn_once(f"band-fallout-lost-{grid_id}", f"domain grid_id = {grid_id}: {note}")

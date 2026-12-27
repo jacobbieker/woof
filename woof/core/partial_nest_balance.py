@@ -111,7 +111,10 @@ def unmeasured(pcfg, ccfg) -> str | None:
 
 #: The schemes whose water budget the balance brought closer to a full-depth nest's in two test storms
 #: (supercell, line), each with that measurement.  Only these have it on by default.
-ON_BY_DEFAULT: dict[int, str] = {}
+ON_BY_DEFAULT: dict[int, str] = {
+    14: ("WDM5, water error as a share of the rain, both keys / neither / full-depth nest: "
+         "supercell +5.5% / +20.9% / +3.8%, line storm +8.3% / -763% / +31.2%"),
+}
 LOST = ("Water that the wind carries through the top of this partial-depth band is then made or lost "
         "there; a full-depth nest (no partial_nest table) does not have this.")
 #: Two test storms each lose more water with the balance alone than with neither key.

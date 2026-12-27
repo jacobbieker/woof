@@ -5892,9 +5892,21 @@ full-depth nest has +0.1%. In P3's line storm mixing and relaxation at the band'
 
 In correct mode it is on by default only for schemes whose water it brought closer to a full-depth
 nest's in two test storms, and only with `carry_fallout`: alone it takes away a gain at the top that
-hides part of the fallout the band loses. No scheme is on that list yet. `balance_water = true` turns it
-on for any other scheme, and the run says that this is not measured. With WDM5 (14)
-`balance_water = true` without `carry_fallout = true` is refused.
+hides part of the fallout the band loses. The list holds WDM5 (14), and there both keys go together: unset, both
+are on, or both off where the balance is off (`balance_water = false`, or a case of the next paragraph).
+`balance_water = true` turns it on for any other scheme, and the run says that this is not measured. With WDM5
+`balance_water = true` with `carry_fallout = false` is refused.
+
+| two-way WDM5 band, water error as a share of the rain (water still owed counts as error) | supercell, 2 h | line storm, 90 min |
+|---|---|---|
+| both keys (the default) | +5.5% | +8.3% |
+| `carry_fallout` only | +47.9% | +47.6% |
+| `balance_water` only (refused) | -24.2% | -797% |
+| neither key (the old default) | +20.9% | -763% |
+| full-depth nest | +3.8% | +31.2% |
+
+About half of the supercell's error with both keys is there without any nest: the 1 km parent alone ends at +3.0%.
+With both keys the rain at the ground is 1% below the full-depth nest's in the supercell and 7% above it in the line storm.
 
 The balance is off for a one-way band, in exact mode and with
 `woof_quirk_corrections = "none"`. It supports `moist_adv_opt` and
@@ -5915,7 +5927,8 @@ volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
 Morrison (10), WSM6 (6), WSM7 (24), WDM6 (16), WDM7 (26), Lin (2), Goddard (7 and 97)
 or Kessler (1) in band and parent, and with Kessler under
 Thompson 8, where everything enters as rain and the band's top level gives up
-the heat of fusion. WSM3 (3), WSM5 (4), WDM5 (14), SBU-YLin (13) and NSSL two-moment (18) also take it
+the heat of fusion. With WDM5 (14) it is on by default together with `balance_water` (above), and off where that is off.
+WSM3 (3), WSM5 (4), SBU-YLin (13) and NSSL two-moment (18) also take it
 when the key is set; the default is off there, and loading such a band says so. With Milbrandt-Yau (9),
 with any other scheme, with Thompson 28's
 `thompson_version = "wrf_39_noaa"`, and with WDM7's
@@ -5954,7 +5967,7 @@ The other schemes in the same two storms, water error as a share of the rain:
 | Goddard (97) | -20.0% / +4.6% / +0.3% | -188% / +0.03% / -4.8% |
 | WSM3 (3), off by default | -8.9% / +9.9% / +1.4% | -355% / -3.5% / +2.3% |
 | WSM5 (4), off by default | -5.6% / +4.6% / +0.7% | -191% / +5.6% / -8.8% |
-| WDM5 (14), off by default | +15.7% / +38.9% / +3.1% | -1052% / +98% / +42% |
+| WDM5 (14), without `balance_water` | +15.7% / +38.9% / +3.1% | -1052% / +98% / +42% |
 | SBU-YLin (13), off by default | -13.2% / +13.5% / +0.3% | -297% / +26.8% / +6.3% |
 | Milbrandt-Yau (9), the key is refused | +16.4% / stopped / +12.5% | -77.7% / not run / +8.1% |
 | NSSL two-moment (18), off by default | -14.2% / +6.4% / -0.2% | -46.0% / +0.5% / -0.8% |

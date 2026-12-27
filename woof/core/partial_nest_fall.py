@@ -80,7 +80,8 @@ def fields_of(mp: int) -> tuple:
 #: Schemes whose own column kernel sums the fallout, in :func:`fields_of`'s order.
 INLINE = (2, 3, 4, 6, 7, 13, 14, 16, 24, 26, 97)
 #: Carried when the key is set, and not by default: a storm's water budget does
-#: not close with them.
+#: not close with the fallout alone.  Those that
+#: :data:`woof.core.partial_nest_balance.ON_BY_DEFAULT` lists have both keys on by default.
 NOT_BY_DEFAULT = (3, 4, 9, 13, 14, 18)
 #: Measured and taken, and refused all the same, with the reason.
 UNSTABLE = {
@@ -149,12 +150,13 @@ def _shares_columns(band, other) -> bool:
         for s, n in (("i_parent_start", "nx"), ("j_parent_start", "ny"))))
 
 
-def default_choice(band, pcfg, ccfg, siblings=()):
+def default_choice(band, pcfg, ccfg, siblings=(), balance=True):
     """``(on, note)`` for a configured band that does not set the key: on in
     correct mode where the pair is carried; ``note`` says that the water is
     lost where it is not, or is ``None``.  ``siblings``: the parent's other
-    bands so far."""
+    bands so far.  ``balance``: false where the band sets ``balance_water = false``."""
     from woof import correct_mode
+    from woof.core import partial_nest_balance
     from woof.quirk_corrections import CORRECTIONS
     # woof_quirk_corrections = 'none' reaches a run as its keys, all off.
     corrected = any(getattr(ccfg, c.key) == c.corrected
@@ -177,6 +179,10 @@ def default_choice(band, pcfg, ccfg, siblings=()):
     if why is None and pair[0] in NOT_BY_DEFAULT:
         why = (f"carry_fallout is not on by default with mp_physics {pair[0]}; "
                "carry_fallout = true turns it on")
+        if pair[0] in partial_nest_balance.ON_BY_DEFAULT:
+            without = (partial_nest_balance.why_not(band, pcfg, siblings) if balance else "balance_water = false")
+            why = without and (f"with mp_physics {pair[0]} carry_fallout is on by default only together with "
+                               f"balance_water, which is off: {without}; carry_fallout = true turns it on alone")
     if why is None and pair[0] in INLINE and any(
             other.carry_fallout and int(other.k_top) != int(band.k_top)
             and _shares_columns(band, other) for other in siblings):
@@ -237,6 +243,7 @@ def keep_checkpoint_fallout(experiment, restart):
                 from woof.explain import warn
                 warn(f"{said} and the resumed run keeps it.")
                 dc = replace(dc, partial_nest=replace(band, carry_fallout=kept))
+                object.__setattr__(dc.partial_nest, "balance_set", band.balance_set)
                 parent = next(d for d in experiment.domains if d.grid_id == dc.parent_id)
                 # The loader asked this of the other setting.
                 note = two_way_kept_ice_note(dc.partial_nest, parent.run, dc.run)

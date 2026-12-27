@@ -83,10 +83,18 @@ def test_the_balance_goes_with_the_fallout(tmp_path, monkeypatch):
         return band.carry_fallout, band.balance_water
     assert keys() == (True, False)                                   # Thompson: not on the list
     assert keys("k_top = 21, balance_water = true") == (True, True)
-    assert keys(mp=14) == (False, False)
+    assert keys(mp=14) == (True, True)                               # WDM5: on the list
+    assert keys("k_top = 21, balance_water = true", mp=14) == (True, True)
+    assert keys("k_top = 21, carry_fallout = true", mp=14) == (True, True)
+    # The fallout alone gains water: neither key where the balance is off.
+    assert keys("k_top = 21, balance_water = false", mp=14) == (False, False)
+    assert keys("k_top = 21, carry_fallout = false", mp=14) == (False, False)
+    assert keys("k_top = 21, feedback = 0", mp=14) == (False, False)
+    assert keys("k_top = 21, carry_fallout = true, balance_water = false", mp=14) == (True, False)
+    assert keys(d02='woof_quirk_corrections = "none"', mp=14) == (False, False)
     assert keys("k_top = 21, carry_fallout = true, balance_water = true", mp=14) == (True, True)
     with pytest.raises(ValueError, match="balance_water = true needs carry_fallout = true with mp_physics 14"):
-        _loaded(tmp_path, "k_top = 21, balance_water = true", mp=14)
+        _loaded(tmp_path, "k_top = 21, carry_fallout = false, balance_water = true", mp=14)
     thompson = NS(mp_physics=8)
     assert "not measured" in balance.unmeasured(thompson, thompson)
     monkeypatch.setitem(balance.ON_BY_DEFAULT, 8, "a test")
@@ -103,8 +111,9 @@ def test_the_balance_goes_with_the_fallout(tmp_path, monkeypatch):
 
 def test_every_scheme_on_the_list_carries_its_fallout_and_its_measurement():
     from woof.core.partial_nest_balance import ON_BY_DEFAULT
-    from woof.core.partial_nest_fall import NOT_BY_DEFAULT, UNSTABLE
-    assert not set(ON_BY_DEFAULT) & (set(NOT_BY_DEFAULT) | set(UNSTABLE))
+    from woof.core.partial_nest_fall import FALLING, UNSTABLE
+    assert set(ON_BY_DEFAULT) == {14}                                # another scheme: the user decides
+    assert set(ON_BY_DEFAULT) <= set(FALLING) - set(UNSTABLE)
     assert all("supercell" in text and "line" in text for text in ON_BY_DEFAULT.values())
 
 
@@ -139,6 +148,18 @@ def test_the_default_and_a_resume(tmp_path, monkeypatch):
         assert restart_identity_payload(kept) == restart_identity_payload(written)
         with pytest.raises(PartialNestRefused, match="sets balance_water"):
             keep_checkpoint_fallout(asked if written is off else off, tmp_path / "c.npz")
+    # WDM5's checkpoint from before both defaults goes on with neither key, and says so for each.
+    old = _loaded(tmp_path, "k_top = 21, carry_fallout = false", mp=14)
+    monkeypatch.setattr(restart, "read_restart_header", lambda path: {
+        "experiment_fingerprint_components": {"experiment_identity": restart_identity_payload(old)}})
+    said.clear()
+    kept = keep_checkpoint_fallout(_loaded(tmp_path, mp=14), tmp_path / "c.npz")
+    assert not key(kept) and not kept.domain(2).partial_nest.carry_fallout
+    assert restart_identity_payload(kept) == restart_identity_payload(old)
+    assert [text.count("carry_fallout = false") + 2 * text.count("balance_water = false")
+            for text in said if "resumed run keeps it" in text] == [1, 2]
+    with pytest.raises(PartialNestRefused, match="sets balance_water = true"):
+        keep_checkpoint_fallout(_loaded(tmp_path, "k_top = 21, balance_water = true", mp=14), tmp_path / "c.npz")
 
 
 @requires_gpu

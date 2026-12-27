@@ -9,8 +9,11 @@ releases and is kept as upstream wrote it.
 
 - `balance_water` in a `partial_nest` table, for two-way partial-depth bands: the parent's first level above the
   band is given the water that the band's top moved, not what the parent's own wind moved there. The difference was
-  made or lost. In correct mode it is on by default only for schemes measured in two test storms, and none is listed
-  yet, so no result changes; `balance_water = true` turns it on. With WDM5 it needs `carry_fallout = true`.
+  made or lost. In correct mode it is on by default only for schemes measured in two test storms; `balance_water = true`
+  turns it on for others. **Default results change for two-way WDM5 (14) bands**: `carry_fallout` and `balance_water`
+  are now both on there. The water error in the two storms goes from +20.9% and -763% of the rain to +5.5% and +8.3%
+  (full-depth nest: +3.8% and +31.2%). `balance_water = false` restores the old results; a checkpoint keeps the
+  settings it was written with. Exact mode is unchanged.
 - Upstream WOOF 1.2.12 and 1.2.13 (gpuwm 3.1.0, gpuwm-hex 0.8.0). **Default results change for every forecast and
   every WOOF-RDA analysis**: about 70 new repairs of WRF's and MPAS's physics, starts and boundaries, 32-bit kernels
   on the hex route, and an open model top on the WRF route (`top_lid = false`). Exact mode takes none of the repairs.
