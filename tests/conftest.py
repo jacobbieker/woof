@@ -1131,8 +1131,9 @@ def _isolated_fetch_connection_slots(tmp_path_factory):
 
 
 #: Variables a door writes into this process's own environment for the work it starts: a door's --scale terms
-#: (woof.colour_scales.install) and woof go --hosts (woof.go_cli.go_main, experimental).
-_DOOR_WRITTEN_ENVIRONMENT = ("RUSTWX_SCALES", "WOOF_HOSTS")
+#: (woof.colour_scales.install), woof go --hosts (woof.go_cli.go_main, experimental), and the mark a file with
+#: physics.mode = "exact" sets (woof.correct_mode.mark_exact_run).
+_DOOR_WRITTEN_ENVIRONMENT = ("RUSTWX_SCALES", "WOOF_HOSTS", "WOOF_PHYSICS_EXACT")
 
 
 @pytest.fixture(autouse=True)

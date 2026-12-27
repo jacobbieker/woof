@@ -3846,17 +3846,14 @@ def _lw_coalesced_source(chain):
     return chain
 
 
-def _gpu_module(tier=LEGACY_LONGWAVE_LAYER_TIERS[0]):
-    return _gpu_module_of(tier, _plain_library())
-
-
 @cuda_cache(maxsize=None)
-def _gpu_module_of(tier, plain):
+def _gpu_module(tier=LEGACY_LONGWAVE_LAYER_TIERS[0], plain=False):
     """Compile the translation unit via NVRTC DIRECTLY and load the PTX.
 
     ``tier`` is the unit's compile-time ``RLW_MAXLAY`` (see
     :func:`_at_depth`); each value is its own module, compiled once per
-    device and kept in the direct-NVRTC disk cache.
+    device and kept in the direct-NVRTC disk cache.  ``plain`` is the caller's
+    :func:`_plain_library`, so each math library has its own module too.
 
     cupy.RawModule cannot be used here: CuPy's _compile_with_cache_cuda
     appends '-ftz=true' AFTER user options unconditionally (verified in
@@ -3900,7 +3897,8 @@ def _gpu_kernel_ordinary_at(name, tier):
     import cupy as cp
     key = (int(cp.cuda.Device().id), name, tier, _plain_library())
     if key not in _GPU_KERNELS:
-        module = _gpu_module() if tier == LEGACY_LONGWAVE_LAYER_TIERS[0] else _gpu_module(tier)
+        module = _gpu_module(tier, True) if key[3] else (
+            _gpu_module() if tier == LEGACY_LONGWAVE_LAYER_TIERS[0] else _gpu_module(tier))
         _GPU_KERNELS[key] = module.get_function(name)
     return _GPU_KERNELS[key]
 

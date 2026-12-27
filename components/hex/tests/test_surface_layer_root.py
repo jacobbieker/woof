@@ -59,6 +59,10 @@ def test_exact_mode_keeps_the_schemes_own_search(monkeypatch):
     assert b32.surface_root(mmm.SOURCE) != mmm.SOURCE
     monkeypatch.setenv("WOOF_PHYSICS_EXACT", "1")
     assert b32.surface_root(mmm.SOURCE) == mmm.SOURCE
+    monkeypatch.setattr(b32, "form", lambda numerics=None: "fast")
+    exact = b32.default_text(mmm.SOURCE)
+    monkeypatch.delenv("WOOF_PHYSICS_EXACT")
+    assert b32.default_text(mmm.SOURCE) != exact             # nor from the text a run before it composed
 
 
 def answer(ri, za, z0, zt):

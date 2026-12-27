@@ -368,13 +368,20 @@ def _drop_unread(text: str) -> str:
 _BINARY64_KERNEL = re.compile(r"__global__\s+(?:__launch_bounds__\([^)]*\)\s*)?void\s+\w+\s*\([^{;)]*\bdouble\b")
 
 
-@functools.lru_cache(maxsize=None)
 def default_text(text: str, numerics: str | None = None) -> str:
     """``text``, one scheme's composed module text, in the form this process runs (:func:`form`): :func:`fast_text`
     in a default run, unchanged under strict numerics and with the binary32 part off. The kernel packs name the form.
 
     A text whose own kernel takes binary64 arguments is returned as it is: its caller holds binary64 arrays, so such a
     scheme is converted with its caller (none is on a default path; tests/test_default_is_binary32.py holds that)."""
+
+    from woof.physics_repairs import process_mode
+    return _default_text(text, numerics, process_mode())
+
+
+@functools.lru_cache(maxsize=None)
+def _default_text(text: str, numerics: str | None, mode: str) -> str:
+    """:func:`default_text`; ``mode``, which :func:`surface_root` reads, is part of the key."""
 
     if form(numerics) != "fast":
         return text

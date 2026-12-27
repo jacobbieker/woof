@@ -165,6 +165,9 @@ def module(waves=False, corrections=()):
     from ..stable_surface import form
     if form() != 'mynn':
         key = key + (form(),)
+    from woof.physics_repairs import process_mode
+    if process_mode() == "exact":
+        key = key + ('exact',)
     if key not in _MODULES:
         arch = _compilation_target(dev, xp=cp)
         obj = function.Module()

@@ -1229,6 +1229,9 @@ def _module(corrections=frozenset(), waves=False):
     device = cp.cuda.runtime.getDevice()
     from .stable_surface import form
     key = (device, frozenset(corrections).intersection(TEXT_CORRECTIONS), waves, form(corrections=corrections))
+    from woof.physics_repairs import process_mode
+    if process_mode() == "exact":
+        key += ("exact",)
     if key not in _MODULES:
         # CuPy 14.2's RawModule cache appends -ftz=true after caller options.
         # NATIVE-DEFECT-POLICY.md's shared FTZ defect requires bypassing that
