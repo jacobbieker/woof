@@ -1694,7 +1694,8 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     counts.update({stream: None for stream in not_loaded})  # denied, so never counted
     _progress(clock, f"observations fetched in {time.perf_counter() - begin:.1f}s: {counts}")
     if not any(counts.values()):
-        raise ValueError(f"no observations in the window around {request['init']}; "
+        denied = f" outside the denied {', '.join(not_loaded)}" if not_loaded else ""
+        raise ValueError(f"no observations in the window around {request['init']}{denied}; "
                          "an analysis from no observations is refused")
     binning = None
     if request["model_class"] == "HealDAv2":

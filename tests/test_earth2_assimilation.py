@@ -179,6 +179,9 @@ def test_a_denied_stream_is_not_fetched(fake_runtime, monkeypatch, tmp_path):
     assert fake_runtime["frames"] == (list(range(3)), None, None, list(range(2)), list(range(1)))
     assert result["observations"]["counts"] == {"prepbufr": 3, "gpsro": None, "satwnd": None, "atms": 2, "amsua": 1}
     assert result["ensemble"]["members"][0]["deny"] == {"satwnd": "not loaded", "gpsro": "not loaded"}
+    fake_runtime["rows"]["value"] = [0, 0, 0]
+    with pytest.raises(ValueError, match="outside the denied gpsro, satwnd"):
+        _assimilate(_request(tmp_path, ensemble={"deny": ["satwnd", "stream:gpsro"]}))
 
 
 def test_an_analysis_from_no_observations_is_refused(fake_runtime, tmp_path):
