@@ -221,12 +221,13 @@ source built for Apple silicon. It never touches `publish.yml` or
   (`tools/stage_wheel_bridges.py --platform macos-arm64`) and copied into
   the wheel's export. No sdist is built.
 - **Bundle:** the programs the wheel does not carry, and the map data, are
-  packed as `gpuwm-bridges-metal-v<version>-macos-arm64.zip`
-  (`tools/metal_parts.py`): one archive for each native workspace, one for the
-  maps, and one with LICENSE, NOTICE and `licenses/`, which woof fetches along
-  with any program. An archive's name holds the checksum of its content. The
-  wheel lists every archive's checksum and the release that holds it.
-  `rw_href` is left out: it needs an NVIDIA card.
+  packed as `woof-macos-arm64-<part>-<checksum of the content>.zip`
+  (`tools/metal_parts.py`): one archive for each native workspace and one for
+  the maps. Each carries the licence texts of what is in it, and no others
+  (`tools/archive_licences.py`): LICENSE, the entries of NOTICE that apply, and
+  the texts of the crates linked into its programs. The wheel lists every
+  archive's checksum and the release that holds it. `rw_href` is left out: it
+  needs an NVIDIA card.
 - **Reuse:** an archive that an earlier version's release holds is used from
   there and not attached again. That version must be on PyPI, the file must
   come from GitHub Actions, and a fresh download must have the recorded size
@@ -234,7 +235,11 @@ source built for Apple silicon. It never touches `publish.yml` or
   doubt the version attaches its own copy. **So never delete a `metal-v`
   release or a file on one: newer versions fetch from it.** Unchanged programs
   come out the same because `build_native.py build --input-stamps` stamps them
-  with the last commit that changed their sources, not with HEAD.
+  with the last commit that changed what they are built from, not with HEAD:
+  the workspace with its Cargo.lock, the shared crates and data it reads, and
+  the compiler and flags in `tools/metal_build.toml`. When `pixi.lock` gets a
+  new Rust, name it there; a test says so. `woof doctor` and
+  `woof fetch-bridges --list` say which release a program belongs to.
 - **Smoke:** the wheel is installed into a fresh venv outside the checkout;
   it must report `metal-woof` at the tag's version, carry its bridges and
   import the MLX stack, stage the bundle from a folder, whole and one program at

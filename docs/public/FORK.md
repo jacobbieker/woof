@@ -8200,9 +8200,10 @@ unpacks the current set again.
 `woof scoreboard` and `woof tc-tracks`, are not in the wheel. The first command that
 needs one fetches it from the fork's GitHub releases, with the licence texts, and
 checks it against the checksum in the wheel. The wheel names the release: this
-version's, or an earlier one's where the files have not changed since. `woof fetch-bridges` fetches all of them, about
-190 MB, for a machine that will be offline. The files of a new version can
-appear a few minutes after the version itself. `rw_href` (`woof href`,
+version's, or an earlier one's where the files have not changed since.
+`woof fetch-bridges` fetches all of them, about 155 MB, for a machine that will be
+offline, and `woof fetch-bridges --list` says which release each belongs to. The
+files of a new version can appear a few minutes after the version itself. `rw_href` (`woof href`,
 `woof sref`) is not among them: it needs an NVIDIA card.
 
 **What it leaves out.** Compiled NVIDIA kernels, and the reference data that

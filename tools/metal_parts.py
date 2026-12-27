@@ -3,8 +3,9 @@
     python tools/metal_parts.py pack --out DIR
     python tools/metal_parts.py pin --version X.Y.Z.N --parts DIR --out PINS.json [--no-reuse]
 
-The parts are the map data, the licence texts, and the on-demand programs of
-each native workspace.  ``pack`` writes one archive per part from this
+The parts are the map data and the on-demand programs of each native
+workspace, each with the licence texts of what is in it
+(tools/archive_licences.py).  ``pack`` writes one archive per part from this
 checkout's release builds.  A part is named by its content: the names and
 SHA-256 of the files in it.
 
@@ -19,18 +20,24 @@ GitHub or PyPI does not answer, this version attaches its own copy.
 Reuse needs unchanged programs to come out of the build byte for byte the same.
 They carry the commit they were built from, so ``build_native.py build
 --input-stamps`` stamps the last commit that changed what the workspace is
-built from (:func:`input_commit`), not HEAD.
+built from (:func:`input_commit`), not HEAD: its folder with Cargo.lock and
+.cargo/config.toml, the shared crates and data it reads
+(``NATIVE_BUILD_INPUTS``), and the compiler and flags (:data:`BUILD`).  Apple's
+C compiler and SDK come with GitHub's machine and are in no commit; if they
+change the programs, the parts are new by their content.
 """
 from __future__ import annotations
 
 import argparse
 import functools
 import hashlib
+import http.client
 import json
 import os
 import subprocess
 import sys
 import time
+import tomllib
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -39,19 +46,26 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from tools import archive_licences  # noqa: E402
 from woof import bridge_assets, bridges  # noqa: E402
 
 PLATFORM = bridge_assets.METAL_PLATFORM
 PREFIX = "woof-macos-arm64-"
 UPLOADER = "github-actions[bot]"
 PYPI = "https://pypi.org/pypi/metal-woof/json"
-#: In every part, for one who unpacks it by hand: the licence, and where the
-#: other texts are.  woof itself fetches the licence part with every program.
-#: (All texts in every part would make every part new whenever one changes.)
-READ_ME = "LICENCES.txt"
-FOR_HAND = {"LICENSE": (ROOT / "LICENSE").read_bytes(), READ_ME: (b"Programs and data of WOOF (Apache-2.0) with third-party components.\n"
-           b"Licence texts and notices: the woof-macos-arm64-licences-*.zip of the same or an earlier\n"
-           b"metal-v release, and LICENSE, NOTICE and licenses/ in https://github.com/jacobbieker/woof\n")}
+#: The compiler and the flags of the published build.
+BUILD = "tools/metal_build.toml"
+NO_ANSWER = (OSError, ValueError, KeyError, TypeError, http.client.HTTPException, subprocess.CalledProcessError)
+
+
+def build_settings() -> dict[str, str]:
+    """The environment of the build, from :data:`BUILD`; refuses another compiler than the one named there."""
+    named = tomllib.loads((ROOT / BUILD).read_text(encoding="utf-8"))
+    said = subprocess.run(["rustc", "--version"], capture_output=True, text=True, check=True).stdout
+    if said.split()[1] != named["rust"]:
+        raise SystemExit(f"metal_parts: this is {said.strip()}, {BUILD} names {named['rust']}; if pixi.lock has a new "
+                         "one, name it there: the commit then marks every program as changed")
+    return named["env"]
 
 
 @functools.lru_cache(maxsize=None)
@@ -59,10 +73,10 @@ def input_commit(crate: str) -> str:
     """The last commit that changed what ``crate`` is built from; HEAD where that is not provably the same build."""
     head = _git("rev-parse", "HEAD")
     inputs = bridge_assets.NATIVE_BUILD_INPUTS.get(crate)
-    if inputs is None:
+    if inputs is None or _git("status", "--porcelain", "--untracked-files=no"):
         return head
     excluded = [f":(exclude){path}" for path in bridge_assets.NATIVE_BUILD_INPUT_EXCLUSIONS.get(crate, ())]
-    found = _git("log", "-1", "--format=%H", "HEAD", "--", *inputs, *excluded)
+    found = _git("log", "-1", "--format=%H", "HEAD", "--", BUILD, *inputs, *excluded)
     same = found and bridge_assets.native_input_difference(ROOT, crate, found, head) is None
     return found if same else head
 
@@ -77,14 +91,26 @@ def contents() -> dict[str, list[tuple[str, Path, str | None]]]:
     """Part name to its ``(member, file, artifact or None)``."""
     from tools.build_bridge_bundle import collect_assets
     from tools.stage_wheel_bridges import source_path
-    under = f"{bridge_assets.ASSET_ROOT}/{bridge_assets.LICENCE_ROOT}"
-    texts = [ROOT / "LICENSE", ROOT / "NOTICE", *sorted(p for p in (ROOT / "licenses").rglob("*") if p.is_file())]
-    parts = {"licences": [(f"{under}/{path.relative_to(ROOT).as_posix()}", path, None) for path in texts],
-             "maps": [(member, path, None) for member, path in collect_assets()]}
+    parts = {"maps": [(member, path, None) for member, path in collect_assets()
+                      if not path.name.startswith("THIRD-PARTY-LICENSES")]}   # of the programs, not of the maps
     for artifact in bridge_assets.metal_artifacts():
-        parts.setdefault(Path(artifact.crate).name.replace("_", "-"), []).append(
+        parts.setdefault(_part(artifact.crate), []).append(
             (bridge_assets.artifact_filename(artifact, PLATFORM), source_path(artifact, PLATFORM), artifact.name))
     return parts
+
+
+def _part(crate: str) -> str:
+    return Path(crate).name.replace("_", "-")
+
+
+def licence_members(part: str) -> dict[str, bytes]:
+    """The part's licence texts, under a folder of its own in the staging folder."""
+    programs: dict[str, list[str]] = {}
+    for artifact in bridge_assets.metal_artifacts():
+        if _part(artifact.crate) == part:
+            programs.setdefault(artifact.crate, []).append(artifact.name)
+    texts = archive_licences.map_texts() if part == "maps" else archive_licences.texts(*next(iter(programs.items())))
+    return {f"{bridge_assets.ASSET_ROOT}/{bridge_assets.LICENCE_ROOT}/{part}/{name}": data for name, data in texts.items()}
 
 
 def content_name(name: str, files: dict[str, str]) -> str:
@@ -101,14 +127,13 @@ def pack(out: Path) -> list[Path]:
         for member, _, artifact in members:
             if artifact is not None:
                 verify_build(artifact, member, payloads[member])
-        payloads |= FOR_HAND
+        payloads |= licence_members(name)
         target = out / content_name(name, {m: hashlib.sha256(data).hexdigest() for m, data in payloads.items()})
         with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for member, data in payloads.items():
                 info = zipfile.ZipInfo(member, date_time=(1980, 1, 1, 0, 0, 0))
                 info.compress_type = zipfile.ZIP_DEFLATED
-                info.external_attr = (0o100644 if member.startswith(bridge_assets.ASSET_ROOT) or member in FOR_HAND
-                                      else 0o100755) << 16
+                info.external_attr = (0o100644 if member.startswith(bridge_assets.ASSET_ROOT) else 0o100755) << 16
                 archive.writestr(info, data)
         made.append(target)
         print(f"{target.name}: {len(members)} files, {target.stat().st_size:,} B")
@@ -193,7 +218,7 @@ def reusable(own: Path, rows: list[tuple[str, dict]]) -> tuple[str, Path] | None
             if members_of(copy) != wanted:
                 raise ValueError("other files than this build's")
             return tag, copy
-        except (OSError, ValueError, KeyError, RuntimeError, zipfile.BadZipFile) as error:
+        except (*NO_ANSWER, RuntimeError, zipfile.BadZipFile) as error:
             copy.unlink(missing_ok=True)
             print(f"{own.name} on {tag} is not reused: {error}")
     return None
@@ -205,7 +230,7 @@ def pin(version: str, folder: Path, out: Path, reuse: bool) -> dict:
     if reuse:
         try:
             held = held_files(bridge_assets.METAL_RELEASES_URL.split("github.com/")[1].split("/releases")[0])
-        except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        except NO_ANSWER as error:
             print(f"::warning::nothing is reused, GitHub or PyPI gave no usable answer: {error!r}")
     artifacts = {bridge_assets.artifact_filename(row, PLATFORM): row.name for row in bridge_assets.metal_artifacts()}
     parts, listed = [], []
@@ -216,19 +241,20 @@ def pin(version: str, folder: Path, out: Path, reuse: bool) -> dict:
             release, copy = earlier
             os.replace(copy, path)
         size, digest = path.stat().st_size, bridge_assets.sha256_file(path)
-        members = {name: row for name, row in members_of(path).items() if name not in FOR_HAND}
+        members = members_of(path)
+        with zipfile.ZipFile(path) as archive:
+            stamps = {stamp for name in members if name in artifacts
+                      for stamp in bridge_assets.embedded_source_revisions(archive.read(name))}
         row = [{"bytes": bytes_, "sha256": sha, **({"path": name} if name not in artifacts else
                                                    {"artifact": artifacts[name], "filename": name})}
                for name, (bytes_, sha) in members.items()]
-        parts.append({"release": release, "bundle": {"filename": path.name, "bytes": size, "sha256": digest},
+        parts.append({"release": release, "source_revision": stamps.pop() if len(stamps) == 1 else None, "bundle": {"filename": path.name, "bytes": size, "sha256": digest},
                       "binaries": [r for r in row if "artifact" in r], "assets": [r for r in row if "path" in r]})
         listed.append({"filename": path.name, "bytes": size, "sha256": digest, "release": release})
-    # Data first: a fetch that breaks off has the licence texts before any program.
-    parts.sort(key=lambda part: bool(part["binaries"]))
     pinned = {pin["artifact"] for part in parts for pin in part["binaries"]}
-    if pinned != set(artifacts.values()) or not all(any(p["assets"] and n in p["bundle"]["filename"] for p in parts)
-                                                    for n in ("-maps-", "-licences-")):
-        raise SystemExit(f"metal_parts: {folder} does not hold every part once; missing "
+    licensed = all(any("/" + bridge_assets.LICENCE_ROOT + "/" in pin["path"] for pin in part["assets"]) for part in parts)
+    if pinned != set(artifacts.values()) or not licensed or not any(not part["binaries"] for part in parts):
+        raise SystemExit(f"metal_parts: {folder} does not hold every part with its licences; missing "
                          f"{sorted(set(artifacts.values()) - pinned)}")
     document = {"schema": bridge_assets.PINS_SCHEMA, "release": tag, "platforms": {PLATFORM: {"parts": parts}},
                 "note": "Written by tools/metal_parts.py from the parts this version uses; each names the release that "

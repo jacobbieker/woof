@@ -71,9 +71,10 @@ def build(names: list[str], input_stamps: bool = False) -> int:
     env = dict(os.environ)
     if input_stamps:
         sys.path.insert(0, str(ROOT))
-        from tools.metal_parts import input_commit
-        # C and C++ objects: their file times stay out of the linked programs.
-        env["ZERO_AR_DATE"] = "1"
+        from tools.metal_parts import build_settings, input_commit
+        env.update(build_settings())
+        for flags in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CFLAGS", "CXXFLAGS", "LDFLAGS"):
+            env.pop(flags, None)
     if sys.platform.startswith("linux"):
         # The build-native task's own compiler choice (pyproject.toml).
         env.update(CC="gcc", CXX="g++", CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER="gcc")

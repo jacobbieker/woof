@@ -158,7 +158,8 @@ WHEEL_PLATFORMS = SUPPORTED_PLATFORMS + (METAL_PLATFORM,)
 #: version names, for each part, the release that holds it: its own, or an
 #: earlier one that holds the same bytes (tools/metal_parts.py).
 METAL_RELEASE_PREFIX = "metal-v"
-#: In the staging folder, beside the maps; every fetch brings them.
+#: In the staging folder, beside the maps: a folder of texts for each part,
+#: which comes along with any program of it.
 LICENCE_ROOT = "licences"
 METAL_RELEASES_URL = "https://github.com/jacobbieker/woof/releases/download"
 
@@ -1286,6 +1287,8 @@ class BundlePart:
 
     release: str
     archive: BundlePin
+    #: The last commit that changed what its programs are built from.
+    source_revision: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1367,7 +1370,8 @@ def _bundle_in_parts(key: str, raw: object, release: str) -> BundlePin:
         holder = _string(entry, "release", key)
         _require(holder.startswith(METAL_RELEASE_PREFIX) and "/" not in holder,
                  f"{key}: a part names {holder!r}, which is no metal-woof release")
-        parts.append(BundlePart(holder, _bundle_pin(key, entry, data_only=bool(entry.get("assets")))))
+        parts.append(BundlePart(holder, _bundle_pin(key, entry, data_only=bool(entry.get("assets"))),
+                                entry.get("source_revision")))
     names = [pin.filename for part in parts for pin in part.archive.binaries]
     names += [pin.path for part in parts for pin in part.archive.assets]
     _require(len(names) == len(set(names)), f"{key}: two parts hold the same file")
@@ -1512,6 +1516,21 @@ def part_pins(pins: BridgePins, part: BundlePart) -> BridgePins:
     """``pins`` for one part alone: the release that holds it."""
 
     return BridgePins(part.release, {}, held_for=pins.release)
+
+
+def where_from(pins: BridgePins, bundle: BundlePin) -> str:
+    """Which release a version's programs belong to, and which hold the files."""
+
+    if not bundle.parts:
+        return ""
+    held: dict[str, int] = {}
+    for part in bundle.parts:
+        held[part.release] = held.get(part.release, 0) + len(part.archive.binaries)
+    older = ", ".join(f"{count} from {release}" for release, count in sorted(held.items())
+                      if release != pins.release and count)
+    return (f"all {len(bundle.binaries)} belong to {pins.release}"
+            + (f"; unchanged since an earlier version and fetched from its release: {older}" if older else "")
+            + "; the commit a program names is the last that changed its sources, which can be older")
 
 
 def not_there_yet(pins: BridgePins, error: object) -> str:
@@ -2650,9 +2669,9 @@ def stage_from_dir(source_dir: Path, bundle: BundlePin, dest: Path,
             return [path for archive in held
                     for path in stage_from_dir(source_dir, archive, dest,
                                                progress=progress)]
-        if source_dir.is_file():
+        if source_dir.is_file() or not any((source_dir / pin.filename).is_file() for pin in bundle.binaries):
             raise BridgeAssetError(
-                f"{source_dir} is none of this version's files, which are "
+                f"{source_dir} is or holds none of this version's files, which are "
                 + ", ".join(part.archive.filename for part in bundle.parts))
     archive = source_dir if source_dir.is_file() else source_dir / bundle.filename
     if archive.is_file():
@@ -2961,6 +2980,10 @@ def _print_listing(pins: BridgePins, bundle: BundlePin, dest: Path) -> None:
                   f"({archive.bytes / (1024 * 1024):.1f} MiB)")
     except BridgeAssetError as error:
         print(f"woof fetch-bridges: bundle URL unavailable: {error}")
+    if bundle.parts:
+        print(f"woof fetch-bridges: {where_from(pins, bundle)}")
+    origin = {pin.filename: f", from {part.release}" + (f", commit {part.source_revision[:12]}" if part.source_revision else "")
+              for part in bundle.parts for pin in part.archive.binaries}
     print(f"woof fetch-bridges: destination {dest}")
     staged, stale, absent = classify_destination(dest, bundle)
     states: dict[str, str] = {}
@@ -2970,7 +2993,7 @@ def _print_listing(pins: BridgePins, bundle: BundlePin, dest: Path) -> None:
             states[pin.filename] = state
     for pin in bundle.binaries:
         print(f"  {states[pin.filename]:<8} {pin.filename} "
-              f"({pin.bytes:,} B)")
+              f"({pin.bytes:,} B{origin.get(pin.filename, '')})")
     print(f"woof fetch-bridges: {len(staged)} of "
           f"{len(bundle.binaries)} artifacts already staged and pin-valid")
     if bundle.assets:
@@ -3026,7 +3049,8 @@ def _fetch_bridges_main(args) -> int:
                     if not bundle.parts:
                         source = source if source.is_file() else source / bundle.filename
                     if not source.exists():
-                        raise BridgeAssetError(f"--from names no {bundle.filename}: {source}")
+                        raise BridgeAssetError(
+                            f"--from names no {'such file or folder' if bundle.parts else bundle.filename}: {source}")
                 fetch_partial(pins, bundle, dest, getattr(args, "artifact", None),
                               source_archive=source)
                 return 0
@@ -3276,7 +3300,7 @@ __all__ = [
     "SOURCE_REV_MARKER", "STALE_POLICIES", "STALE_POLICY_ENV",
     "StagedPinStatus", "forget_pin_memo", "refresh_staged_bundle",
     "staged_pin_status", "stale_policy",
-    "METAL_PLATFORM", "BundlePart", "metal_artifacts", "part_pins",
+    "METAL_PLATFORM", "BundlePart", "metal_artifacts", "part_pins", "where_from",
     "SUPPORTED_PLATFORMS", "WHEEL_PLATFORMS", "wheel_host_platform", "artifact_filename", "asset_url_base",
     "bundle_url", "classify_assets", "classify_destination",
     "download_bundle", "embedded_source_revisions", "fetch_bundle",

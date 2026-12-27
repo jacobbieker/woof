@@ -436,8 +436,12 @@ jobs:
     name: attach the macOS programs to the GitHub release
     needs: [resolve, publish]
     # Also after a failed upload: PyPI can hold the wheel although the step
-    # failed.  The script attaches only when PyPI serves this run's wheel.
-    if: ${{ !cancelled() && contains(fromJSON('["success", "failure"]'), needs.publish.outputs.upload) }}
+    # failed.  "Re-run failed jobs" then finds the version published and skips
+    # the upload, so a later attempt attaches after a skipped one too.  The
+    # script attaches only when PyPI serves this run's wheel.
+    if: >-
+      ${{ !cancelled() && (contains(fromJSON('["success", "failure"]'), needs.publish.outputs.upload)
+      || (github.run_attempt > 1 && needs.publish.outputs.upload == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

@@ -6,7 +6,6 @@ import hashlib
 import importlib.util
 import json
 import subprocess
-import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -106,6 +105,8 @@ def parts(monkeypatch, tmp_path):
     monkeypatch.setattr(module, "published_versions", lambda: {"1.2.3.3"})
     monkeypatch.setattr(module, "held_files", lambda repository: {})
     monkeypatch.setattr(module, "download", lambda url, target: target.write_bytes(module.served[url]))
+    monkeypatch.setattr(module.archive_licences, "texts",
+                        lambda crate, programs: {"LICENSE": b"l", "NOTICE": f"of {crate}".encode()})
     head, module.served = module._git("rev-parse", "HEAD"), {}
 
     def build(folder, change=""):
@@ -134,21 +135,49 @@ def _earlier(module, monkeypatch, files, tag="metal-v1.2.3.3", **changed):
     monkeypatch.setattr(module, "held_files", lambda repository: rows)
 
 
-def test_the_parts_hold_every_program_the_maps_and_every_licence_text(parts, tmp_path):
+def test_the_parts_hold_every_program_and_the_maps_each_with_its_licences(parts, tmp_path):
     made = parts.build("one")
     bundle, releases = _pinned(parts, tmp_path / "one", tmp_path / "pins.json")
     assert {p.artifact for p in bundle.binaries} == {a.name for a in bridge_assets.metal_artifacts()}
-    assert set(releases) == set(made) >= {"maps", "licences", "rustwx"} and set(releases.values()) == {TAG}
-    under = f"{bridge_assets.ASSET_ROOT}/{bridge_assets.LICENCE_ROOT}/"
-    texts = {p.relative_to(ROOT).as_posix() for p in (ROOT / "licenses").rglob("*") if p.is_file()} | {"LICENSE", "NOTICE"}
-    assert {p.path.removeprefix(under) for p in bundle.assets if p.path.startswith(under)} == texts
-    assert not bundle.parts[0].archive.binaries and not bundle.parts[1].archive.binaries
-    for path in made.values():
-        with zipfile.ZipFile(path) as held:
-            assert {"LICENSE", "LICENCES.txt"} <= set(held.namelist())
+    assert set(releases) == set(made) >= {"maps", "rustwx"} and set(releases.values()) == {TAG}
+    for name in made:
+        assert {p.path for p in bundle.assets} >= {f"assets/licences/{name}/LICENSE", f"assets/licences/{name}/NOTICE"}
     made["rustwx"].unlink()
-    with pytest.raises(SystemExit, match="every part once"):
+    with pytest.raises(SystemExit, match="every part with its licences"):
         _pinned(parts, tmp_path / "one", tmp_path / "pins.json")
+
+
+def _needs_cargo():
+    import shutil
+    if shutil.which("cargo") is None:
+        pytest.skip("needs cargo to read the lock files")
+
+
+def test_an_archive_has_the_texts_of_what_it_links_and_no_others():
+    _needs_cargo()
+    module = _load("tools/archive_licences.py")
+    held = {}
+    for row in bridge_assets.metal_artifacts():
+        held.setdefault(row.crate, []).append(row.name)
+    texts = {crate: {name: data.decode() for name, data in module.texts(crate, programs).items()}
+             for crate, programs in held.items()}        # a crate without a text would stop here
+    rustwx, hydro, ice = (texts[f"tools/{name}"] for name in ("rustwx", "hydro_world", "rw_icechunk"))
+    assert "Los Alamos" in rustwx["NOTICE"] and "SIL OPEN FONT LICENSE" in rustwx["NOTICE"].upper()
+    assert "Los Alamos" not in hydro["NOTICE"] and "PROJ 9.7.1" in hydro["NOTICE"] and "licenses/HYDRO-PROJ" in hydro["NOTICE"]
+    assert "aws-lc-sys" in ice["THIRD-PARTY.txt"] and "aws-lc-sys" not in hydro["THIRD-PARTY.txt"]
+    assert "OBJC2" in rustwx["THIRD-PARTY.txt"].upper() and "windows-sys" not in rustwx["THIRD-PARTY.txt"]
+    for crate, held in texts.items():
+        assert held["LICENSE"] == (ROOT / "LICENSE").read_text(), crate
+        assert "Rust executables and libraries (woof.bridge_assets" not in held["NOTICE"], crate
+    assert "Natural Earth" in module.map_texts()["NOTICE"].decode()
+
+
+def test_a_notice_entry_that_does_not_apply_changes_no_archive():
+    module = _load("tools/archive_licences.py")
+    text = ("WOOF\n\nCopyright\n\nThe head.\n" + "-" * 74 + "\nOne\n\nAbout tools/a/x.\n" + "-" * 74
+            + "\nTwo\n\nAbout tools/ab.\n")
+    assert module.notice(text, {"tools/a"}) == module.notice(text.replace("About tools/ab.", "Other words."), {"tools/a"})
+    assert "tools/a/x" in module.notice(text, {"tools/a"}) and "tools/ab" not in module.notice(text, {"tools/a"})
 
 
 def test_only_the_changed_part_is_new(parts, tmp_path, monkeypatch):
@@ -164,7 +193,7 @@ def test_only_the_changed_part_is_new(parts, tmp_path, monkeypatch):
     assert set(releases.values()) == {TAG}
 
 
-@pytest.mark.parametrize("fault", ["size", "digest", "no digest", "gone", "other bytes", "other files", "cut off"])
+@pytest.mark.parametrize("fault", ["size", "digest", "no digest", "gone", "other bytes", "other files", "cut off", "broken answer"])
 def test_an_earlier_file_that_is_not_right_is_not_reused(parts, tmp_path, monkeypatch, fault):
     made = parts.build("one")
     changed = {"size": {"size": 3}, "digest": {"digest": "sha256:" + "0" * 64}, "no digest": {"digest": None}}
@@ -174,6 +203,10 @@ def test_an_earlier_file_that_is_not_right_is_not_reused(parts, tmp_path, monkey
     if fault == "gone":
         def download(url, target):
             raise OSError("HTTP Error 404")
+        monkeypatch.setattr(parts, "download", download)
+    elif fault == "broken answer":
+        def download(url, target):
+            raise parts.http.client.IncompleteRead(b"")
         monkeypatch.setattr(parts, "download", download)
     elif fault == "other bytes":
         parts.served[url] = data[:-1] + b"x"
@@ -220,33 +253,108 @@ def test_a_workspaces_stamp_is_the_last_commit_that_changed_its_sources(monkeypa
     stamp = module.input_commit("tools/tc_vitals")
     if stamp != head:
         assert bridge_assets.native_input_difference(ROOT, "tools/tc_vitals", stamp, head) is None
+        if not module._git("status", "--porcelain", "--untracked-files=no"):
+            assert stamp in module._git("log", "--format=%H").split()
     assert module.input_commit("tools/unknown") == head
     module.input_commit.cache_clear()
     monkeypatch.setattr(bridge_assets, "native_input_difference", lambda *a: "something changed")
     assert module.input_commit("tools/tc_vitals") == head
 
 
-def test_one_program_brings_the_licence_texts_and_a_whole_fetch_everything(parts, tmp_path, monkeypatch):
+def test_shared_files_and_the_compiler_change_the_stamp_and_others_do_not(tmp_path, monkeypatch):
+    module = _load("tools/metal_parts.py")
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+
+    def commit(path):
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        with (tmp_path / path).open("a") as out:
+            out.write("x\n")
+        module._git("add", "-A")
+        module._git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", path)
+        module.input_commit.cache_clear()
+        return module._git("rev-parse", "HEAD")
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for path in ("tools/nextgen_output/src/lib.rs", "tools/nextgen_output/Cargo.lock", "tools/nextgen_output/.cargo/config.toml",
+                 "tools/rustwx/crates/netcdf-writer/src/lib.rs", "tools/rustwx/Cargo.lock",
+                 "tools/rustwx/vendor/crates-io/zip/src/lib.rs", "woof/data/surface_analyses.json", "tools/metal_build.toml"):
+        now = commit(path)
+        assert module.input_commit("tools/nextgen_output") == now, path
+    for path in ("NOTICE", "woof/cli.py", "tools/hydro_world/src/main.rs", "pixi.lock"):
+        assert commit(path) != now and module.input_commit("tools/nextgen_output") == now, path
+    (tmp_path / "NOTICE").write_text("edited")
+    module.input_commit.cache_clear()
+    assert module.input_commit("tools/nextgen_output") == module._git("rev-parse", "HEAD")
+
+
+def test_the_named_compiler_is_the_locked_one_and_another_is_refused(monkeypatch):
+    import re
+    import tomllib
+    module = _load("tools/metal_parts.py")
+    named = tomllib.loads((ROOT / module.BUILD).read_text())
+    lock = (ROOT / "pixi.lock").read_text()
+    lock = lock[lock.index("\n  mlx:"):] if "\n  mlx:" in lock else lock
+    assert re.search(r"osx-arm64/rust-([\d.]+)-", lock)[1] == named["rust"], f"name pixi.lock's Rust in {module.BUILD}"
+    flow = (ROOT / ".github/workflows/publish-metal.yml").read_text()
+    assert f'MACOSX_DEPLOYMENT_TARGET: "{named["env"]["MACOSX_DEPLOYMENT_TARGET"]}"' in flow
+    for version, refused in ((named["rust"], False), ("1.0.0", True)):
+        monkeypatch.setattr(module, "subprocess", SimpleNamespace(
+            run=lambda *a, version=version, **k: SimpleNamespace(stdout=f"rustc {version} (x)\n")))
+        if refused:
+            with pytest.raises(SystemExit, match="names"):
+                module.build_settings()
+        else:
+            assert module.build_settings()["ZERO_AR_DATE"] == "1"
+
+
+def test_every_way_of_fetching_brings_the_licence_texts(parts, tmp_path, monkeypatch):
     from woof.bridge_partial import fetch_partial
-    before = parts.build("one")
-    _earlier(parts, monkeypatch, [before["licences"], before["maps"]])
+    made = parts.build("one")
     bundle, _ = _pinned(parts, tmp_path / "one", tmp_path / "pins.json")
     pins = bridge_assets.load_pins(tmp_path / "pins.json")
     monkeypatch.setenv(bridge_assets.ASSET_URL_BASE_ENV, str(tmp_path / "one"))
     dest = tmp_path / "dest"
     quiet = {"progress": lambda _: None}
     fetch_partial(pins, bundle, dest, ["rw_hail"], **quiet)
-    licences = dest / bridge_assets.ASSET_ROOT / bridge_assets.LICENCE_ROOT
-    assert (dest / "rw_hail").is_file() and (licences / "NOTICE").read_bytes() == (ROOT / "NOTICE").read_bytes()
-    assert not (dest / "rw_soundings").exists() and not list(dest.glob(".texts-*"))
+    texts = dest / "assets/licences/rustwx"
+    assert (dest / "rw_hail").is_file() and (texts / "NOTICE").read_bytes() == b"of tools/rustwx"
+    assert not (dest / "rw_soundings").exists() and [p.name for p in texts.parent.iterdir()] == ["rustwx"]
     assert fetch_partial(pins, bundle, dest, ["rw_hail"], **quiet) == []
+    (texts / "NOTICE").unlink()
+    assert fetch_partial(pins, bundle, dest, ["rw_hail"], **quiet) == [texts / "NOTICE"]
     bridge_assets.fetch_bundle(pins, bundle, dest, **quiet)
     assert bridge_assets._estate_complete(dest, bundle)
-    by_hand = tmp_path / "by-hand"
-    assert bridge_assets.stage_from_dir(tmp_path / "one", bundle, by_hand, **quiet)
-    assert bridge_assets._estate_complete(by_hand, bundle)
-    with pytest.raises(bridge_assets.BridgeAssetError, match="none of this version's files"):
-        bridge_assets.stage_from_dir(tmp_path / "pins.json", bundle, by_hand, **quiet)
+    whole, one = tmp_path / "whole", tmp_path / "single"
+    assert bridge_assets.stage_from_dir(tmp_path / "one", bundle, whole, **quiet)
+    assert bridge_assets._estate_complete(whole, bundle)
+    assert bridge_assets.stage_from_dir(made["rustwx"], bundle, one, **quiet)
+    assert (one / "rw_hail").is_file() and (one / "assets/licences/rustwx/NOTICE").is_file()
+    (tmp_path / "empty").mkdir()
+    for nothing in (tmp_path / "pins.json", tmp_path / "empty"):
+        with pytest.raises(bridge_assets.BridgeAssetError, match="none of this version's files"):
+            bridge_assets.stage_from_dir(nothing, bundle, one, **quiet)
+
+
+def test_doctor_and_the_list_say_which_release_a_program_belongs_to(parts, tmp_path, monkeypatch, capsys):
+    from woof import doctor
+    made = parts.build("one")
+    _earlier(parts, monkeypatch, [made["tc-vitals"]])
+    bundle, _ = _pinned(parts, tmp_path / "one", tmp_path / "pins.json")
+    _on_a_mac(monkeypatch, tmp_path / "pins.json")
+    monkeypatch.setenv("WOOF_BRIDGE_DIR", str(tmp_path / "one"))
+    pins = bridge_assets.load_pins()
+    bridge_assets._print_listing(pins, bundle, tmp_path / "none")
+    said = capsys.readouterr().out
+    head = parts._git("rev-parse", "HEAD")[:12]
+    assert f"rw_hail ({(tmp_path / 'built/rw_hail').stat().st_size:,} B, from {TAG}, commit {head})" in said
+    assert "rw_tc_vitals (" in said and f"from metal-v1.2.3.3, commit {head})" in said
+    belongs = f"all {len(bundle.binaries)} belong to {TAG}; unchanged since an earlier version"
+    assert belongs in said and "2 from metal-v1.2.3.3" in said
+    where = bridge_assets.where_from(pins, bundle)
+    assert where in said
+    fetched = tmp_path / "fetched"
+    bridge_assets.stage_from_dir(tmp_path / "one", bundle, fetched, progress=lambda _: None)
+    monkeypatch.setattr(bridges, "default_bridge_dir", lambda: fetched)
+    assert where in doctor._staged_estate_check().detail
 
 
 @pytest.mark.parametrize("whole", [True, False])
@@ -256,10 +364,10 @@ def test_a_missing_file_names_the_release_it_was_looked_for_on(parts, tmp_path, 
     from woof.bridge_partial import fetch_partial
     monkeypatch.delenv(bridge_assets.ASSET_URL_BASE_ENV, raising=False)
     made = parts.build("one")
-    _earlier(parts, monkeypatch, [made["licences"], made["maps"]])
+    _earlier(parts, monkeypatch, [made["rustwx"], made["aerosol-grid"]])
     bundle, releases = _pinned(parts, tmp_path / "one", tmp_path / "pins.json")
     pins = bridge_assets.load_pins(tmp_path / "pins.json")
-    assert releases["licences"] == "metal-v1.2.3.3"
+    assert releases["rustwx"] == "metal-v1.2.3.3"
 
     def opener(request):
         raise HTTPError(request.full_url, 404, "no", {}, None)
@@ -396,7 +504,8 @@ def test_only_the_attach_job_may_write_and_only_after_the_upload():
     assert rights["publish"] == {"contents": "read", "id-token": "write"}
     jobs = flow["jobs"]
     assert jobs["attach-bundle"]["if"] == (
-        """${{ !cancelled() && contains(fromJSON('["success", "failure"]'), needs.publish.outputs.upload) }}""")
+        """${{ !cancelled() && (contains(fromJSON('["success", "failure"]'), needs.publish.outputs.upload) """
+        """|| (github.run_attempt > 1 && needs.publish.outputs.upload == 'skipped')) }}""")
     assert jobs["attach-rehearsal"]["if"] == "needs.resolve.outputs.publish != 'true'"
     assert jobs["publish"]["outputs"] == {"upload": "${{ steps.upload.outcome }}"}
     build, = [s for s in jobs["build"]["steps"] if "build_native.py build" in s.get("run", "")]

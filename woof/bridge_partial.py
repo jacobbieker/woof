@@ -73,40 +73,22 @@ def _add_companions(wanted: set) -> None:
 
 
 def _fetch_from_parts(pins, bundle, dest: Path, wanted: set, *, progress, urlopen_fn, source):
-    """The licence texts whole, then the wanted programs from the parts that hold them."""
+    """Each wanted program from the part that holds it, with that part's licence texts."""
     from . import bridge_assets as assets
     _add_companions(wanted)
     folder = None if source is None else Path(source)
     installed = []
-    for part in sorted(bundle.parts, key=lambda part: bool(part.archive.binaries)):
-        archive, held = part.archive, assets.part_pins(pins, part)
-        names = {pin.artifact for pin in archive.binaries} & wanted
-        texts = any(pin.path.startswith(f"{assets.ASSET_ROOT}/{assets.LICENCE_ROOT}/") for pin in archive.assets)
-        if not names and (not texts or assets._estate_complete(dest, archive)):
+    for part in bundle.parts:
+        names = {pin.artifact for pin in part.archive.binaries} & wanted
+        if not names:
             continue
         given = None
         if folder is not None:
-            given = folder if folder.is_file() else folder / archive.filename
-            if given.name != archive.filename or not given.is_file():
-                raise assets.BridgeAssetError(f"--from names no {archive.filename}: {folder}")
-        if names:
-            installed += fetch_partial(held, archive, dest, names, progress=progress, urlopen_fn=urlopen_fn,
-                                       source_archive=given)
-            continue
-        # A folder of this call's own: two programs may ask at the same time.
-        dest.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix=".texts-", dir=dest) as work:
-            given = given or assets.verified_local_archive(archive)
-            if given is None:
-                given = Path(work) / archive.filename
-                try:
-                    assets.download_bundle(assets.bundle_url(held, archive), given, expected_bytes=archive.bytes,
-                                           progress=progress, urlopen_fn=urlopen_fn or assets._default_urlopen)
-                except assets.BridgeAssetError as error:
-                    raise assets.BridgeAssetError(f"{error}{assets.not_there_yet(held, error.__context__)}") from error
-            assets.verify_pinned_file(given, expected_bytes=archive.bytes, expected_sha256=archive.sha256,
-                                      label=archive.filename)
-            installed += assets.stage_from_bundle(given, archive, dest, progress=progress)
+            given = folder if folder.is_file() else folder / part.archive.filename
+            if given.name != part.archive.filename or not given.is_file():
+                raise assets.BridgeAssetError(f"--from names no {part.archive.filename}: {folder}")
+        installed += fetch_partial(assets.part_pins(pins, part), part.archive, dest, names, progress=progress,
+                                   urlopen_fn=urlopen_fn, source_archive=given)
     return installed
 
 
@@ -125,7 +107,10 @@ def fetch_partial(pins, bundle, dest: Path, artifacts=None, *, progress=print, u
     _add_companions(wanted)
     selected = [pin for pin in bundle.binaries if pin.artifact in wanted]
     missing = [pin for pin in selected if not assets.matches_pin(dest / pin.filename, pin)]
-    if not missing:
+    under = f"{assets.ASSET_ROOT}/{assets.LICENCE_ROOT}/"
+    texts = [pin for pin in getattr(bundle, "assets", ())
+             if pin.path.startswith(under) and not assets.matches_pin(dest / pin.path, pin)]
+    if not missing and not texts:
         return []
     # A bundle on this machine (WOOF_BRIDGE_ASSET_URL_BASE naming a folder,
     # or fetch-bridges --from) is read in place: an offline site, or one
@@ -142,6 +127,13 @@ def fetch_partial(pins, bundle, dest: Path, artifacts=None, *, progress=print, u
     try:
         with reader, tempfile.TemporaryDirectory(prefix=".partial-", dir=dest) as work, zipfile.ZipFile(reader) as archive:
             names = archive.namelist()
+            for pin in texts:       # before the programs they belong to
+                if names.count(pin.path) != 1 or archive.getinfo(pin.path).file_size != pin.bytes:
+                    raise assets.BridgeAssetError(f"partial fetch needs one ZIP member {pin.path} of {pin.bytes} B")
+                temp = Path(work) / "text"
+                temp.write_bytes(archive.read(pin.path))
+                assets._install_asset(temp, dest / pin.path, pin)
+                installed.append(dest / pin.path)
             for pin in missing:
                 if names.count(pin.filename) != 1:
                     raise assets.BridgeAssetError(f"partial fetch needs one ZIP member {pin.filename}")
