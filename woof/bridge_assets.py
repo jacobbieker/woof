@@ -2448,6 +2448,13 @@ def _bundle_members(archive: Path) -> list[str]:
                                f"archive: {error}")
 
 
+def _data_kind(bundle: BundlePin) -> str:
+    texts = {pin.path.startswith(f"{ASSET_ROOT}/{LICENCE_ROOT}/")
+             for pin in bundle.assets}
+    return ("licence" if texts == {True} else
+            "map and licence" if True in texts else "map asset")
+
+
 def stage_from_bundle(archive: Path, bundle: BundlePin, dest: Path,
                       *, progress) -> list[Path]:
     """Extract, verify and install every pinned artifact from ``archive``.
@@ -2532,10 +2539,12 @@ def stage_from_bundle(archive: Path, bundle: BundlePin, dest: Path,
         staged_assets = len(verified) - binary_count
         if staged_assets:
             progress(
-                f"woof fetch-bridges: staged {staged_assets} map asset "
+                f"woof fetch-bridges: staged {staged_assets} {_data_kind(bundle)} "
                 f"file(s) ({asset_bytes / (1024 * 1024):.1f} MiB) under "
-                f"{dest / ASSET_ROOT}; the renderer finds them there "
-                "without any environment variable")
+                f"{dest / ASSET_ROOT}"
+                + ("" if _data_kind(bundle) == "licence" else
+                   "; the renderer finds them there without any environment "
+                   "variable"))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return installed
@@ -3103,7 +3112,7 @@ def _stage_hex_helpers(args) -> int:
 def _print_verified(bundle: BundlePin, dest: Path, staged: list,
                     held_assets: list) -> None:
     print(f"woof fetch-bridges: all {len(staged)} artifacts and "
-          f"{len(held_assets)} map asset file(s) at {dest} verified "
+          f"{len(held_assets)} {_data_kind(bundle)} file(s) at {dest} verified "
           "(exact size + SHA-256); nothing to fetch")
     for note in _override_warnings(bundle):
         print(note)
@@ -3198,7 +3207,7 @@ def _stage_estate(args, pins: BridgePins, bundle: BundlePin,
              "plots without coastlines or borders unless it finds them "
              "elsewhere")
     elif bundle.assets:
-        print(f"woof fetch-bridges: {len(bundle.assets)} map asset file(s) "
+        print(f"woof fetch-bridges: {len(bundle.assets)} {_data_kind(bundle)} file(s) "
               f"verified under {dest / ASSET_ROOT}")
     for note in _override_warnings(bundle):
         print(note)

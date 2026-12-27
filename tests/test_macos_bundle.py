@@ -350,6 +350,9 @@ def test_every_way_of_fetching_brings_the_licence_texts(parts, tmp_path, monkeyp
     whole, one = tmp_path / "whole", tmp_path / "single"
     assert bridge_assets.stage_from_dir(tmp_path / "one", bundle, whole, **quiet)
     assert bridge_assets._estate_complete(whole, bundle)
+    kinds = {name: bridge_assets._data_kind(part.archive) for part in bundle.parts
+             for name in ("maps", "rustwx") if f"-{name}-" in part.archive.filename}
+    assert kinds == {"maps": "map and licence", "rustwx": "licence"}
     assert bridge_assets.stage_from_dir(made["rustwx"], bundle, one, **quiet)
     assert (one / "rw_hail").is_file() and (one / "assets/licences/rustwx/NOTICE").is_file()
     (tmp_path / "empty").mkdir()
