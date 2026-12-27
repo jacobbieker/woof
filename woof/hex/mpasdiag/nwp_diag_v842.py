@@ -54,12 +54,12 @@ Definitional differences from the WRF route:
   ``cal_helicity`` needs the structured grid's staggered metrics; the optional 0-1/0-2/0-3 km layers are
   woof.hex.uh_layers.
 * W_MEAN is a WOOF definition, not MPAS's (MPAS-A v8.4.2 has no W_MEAN) and not WRF's word for word (WRF selects
-  its full levels by eta, which a height-coordinate mesh does not have).  WRF 4.7.1 module_diag_nwp.F:315-365
+  its full levels by eta, which a height-coordinate mesh does not have).  WRF 4.7.1 module_diag_nwp.F lines 315-365
   sums w over the full levels with ``znw`` in [0.5, 0.8], adds that column mean to W_MEAN every step and divides by
   the interval's step count on the step before the write.  Here the full levels are the ones whose interface pressure
   over the column's surface interface pressure, ``p8w(k) / p8w(1)``, is in [0.5, 0.8] (both ends included, the
   comparison WRF makes on ``znw``): the closest match to WRF's dry hydrostatic eta.  ``p8w`` is WRF's phy_prep
-  interface pressure on the mesh column (module_big_step_utilities_em.F:4861-4936: the ``fzm``/``fzp`` weights
+  interface pressure on the mesh column (module_big_step_utilities_em.F lines 4861-4936: the ``fzm``/``fzp`` weights
   inside, the height extrapolations at the surface and the top; every product and sum rounded on its own).  The rest
   is WRF's: each step adds ``(sum of w over the layer, bottom up) / (number of levels in it)``, and the published
   word is that sum divided by the number of steps folded in the interval (WRF's ``w_mean / idump``; counted, so it

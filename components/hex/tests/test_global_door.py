@@ -385,6 +385,7 @@ def test_an_unpinned_mesh_is_never_fetched(tmp_path):
 
 def test_a_published_meshs_ready_static_is_fetched_and_needs_no_geography(tmp_path, monkeypatch):
     """A first 120 km run downloaded and unpacked 31 GiB of geography to make one 75 MB file."""
+    monkeypatch.setattr(global_door, "static_geog_argv", lambda named: [])     # a host with its own geography builds
     table = _local_table(tmp_path, b"grid")
     value = _mesh_plan(tmp_path, table)
     body = b"static bytes"

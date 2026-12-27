@@ -26,6 +26,11 @@ releases and is kept as upstream wrote it.
       A default fast hex run gets not only faster arithmetic but also the engine's repairs for Thompson, MYNN and RUC,
       which hex runs did not have before, and `--fast off` takes both away. (Suites on the engine's own schemes, such
       as `arwen_thompson_column`; MPAS's suites do not use those.) An older run that is continued keeps its old physics;
+    - a hex mesh whose finest cell is under 5 km calls radiation every 10 to 15 minutes (12 at 3 km), no longer every 30:
+      `--radiation-seconds 1800`. Exact mode keeps 30;
+    - a regional `woof hex forecast` on the engine's own suites runs no convection scheme where its finest cell is under
+      4 km; the limit was 3 km: `--convection cu_grell_freitas`. Upstream measured six 3 km regions over 6 h against radar:
+      fractions skill score at 20 dBZ 0.617 without the scheme and 0.591 with it (HRRR 0.586), better in five of six;
     - every regional `woof hex forecast` treats water at its edge in another way:
       - the limited step now moves vapour, cloud and rain in the outer rings 3 to 5 too, and the pull toward the boundary
         files takes from a cell no more than it holds: `WOOF_HEX_MPAS_LT1=0`. On a 200 km box at 5 km the first step

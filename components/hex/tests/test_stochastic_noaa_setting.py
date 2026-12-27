@@ -137,10 +137,10 @@ def test_a_member_keeps_its_draws_and_an_older_checkpoint_of_the_smooth_bound_is
     import hashlib
     assert config.member_seed == int.from_bytes(hashlib.sha256(b"gpuwm-hex.stochastic/v3:3:711").digest()[:8], "little")
     # A run on the hard clip goes on from a checkpoint of 0.7.15: the same words.
-    before = {k: v for k, v in json.loads(config.json()).items() if k not in ("restart_required", "surface_levels")}
+    before = {k: v for k, v in json.loads(config.json()).items() if k not in ("restart_required", "surface_levels", "branch")}
     assert json.loads(config.state_json()) == before
     smooth = StochasticConfig(sppt=True, logit=True)
-    older = {k: v for k, v in json.loads(smooth.json()).items() if k not in ("restart_required", "surface_levels")}
+    older = {k: v for k, v in json.loads(smooth.json()).items() if k not in ("restart_required", "surface_levels", "branch")}
     assert json.loads(smooth.state_json()) != older
 
 
