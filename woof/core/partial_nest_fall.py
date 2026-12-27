@@ -182,7 +182,8 @@ def default_choice(band, pcfg, ccfg, siblings=(), balance=True):
         if pair[0] in partial_nest_balance.ON_BY_DEFAULT:
             without = (partial_nest_balance.why_not(band, pcfg, siblings) if balance else "balance_water = false")
             why = without and (f"with mp_physics {pair[0]} carry_fallout is on by default only together with "
-                               f"balance_water, which is off: {without}; carry_fallout = true turns it on alone")
+                               f"balance_water, which is off: {without}. Alone it gained more water in a test "
+                               "supercell than neither key does; carry_fallout = true turns it on alone")
     if why is None and pair[0] in INLINE and any(
             other.carry_fallout and int(other.k_top) != int(band.k_top)
             and _shares_columns(band, other) for other in siblings):
