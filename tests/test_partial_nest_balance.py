@@ -420,6 +420,35 @@ def test_ice_without_rime_does_not_get_the_bands():
 
 @requires_gpu
 @pytest.mark.gpu
+@pytest.mark.parametrize("mp,owner", list(_with_numbers()))
+@pytest.mark.parametrize("trace", [0.0, 3e-9])
+def test_a_mass_that_came_back_to_empty_cells_brings_its_number(mp, owner, trace):
+    """Cloud lifted out and evaporated since in the cell and the band: the faces still know its size.
+    A trace of tiny particles that stayed (1e6 per kg) does not decide it."""
+    _skip_strict()
+    from test_partial_nest_fall import falling_band
+    from woof.core.partial_nest_balance import FOLLOWS
+    nest = falling_band(mp, mp, balance_water=True, **({"carry_fallout": False} if mp == 9 else {}))
+    b, p, c, row = nest.balance, nest.parent, nest.child, nest.species.index
+    at, mass, _ = _level(nest)
+    m = float(mass.mean())
+    b.by_parent[...], b.by_band[...], b.measured = 0.0, 0.0, True
+    getattr(p, owner)[at], getattr(c, owner)[nest.k - 1] = 0.0, trace
+    b.by_parent[row(owner)], b.by_band[row(owner)] = 2e-6 * m, -1e-6 * m
+    names = [n for n in FOLLOWS[owner] if n in nest.species]
+    for n in names:
+        getattr(p, n)[at], getattr(c, n)[nest.k - 1] = 0.0, 1e6 * trace
+        b.by_parent[row(n)], b.by_band[row(n)] = 5e2 * 2e-6 * m, -1e3 * 1e-6 * m
+    b.settle()
+    held = _host(getattr(p, owner)[at])
+    assert held.min() > 2.5e-6
+    for n in names:
+        size = _host(getattr(p, n)[at]) / held
+        assert size.min() >= 5e2 * (1 - 1e-3) and size.max() <= 1e3 * (1 + 1e-3), (n, size.min(), size.max())
+
+
+@requires_gpu
+@pytest.mark.gpu
 @pytest.mark.parametrize("mp", [8, 14, 18, 26, 52])
 def test_mean_sizes_stay_real_whatever_the_fluxes(mp):
     """Masses from 1e-14 to 1e-2 kg/kg and fluxes of any size and sign, every condensate at once (so
@@ -453,7 +482,7 @@ def test_mean_sizes_stay_real_whatever_the_fluxes(mp):
             put(b.by_parent, row(q), flux)
             put(b.by_band, row(q), np.where(rng.random(mass.shape) < 0.5, some(mass.shape) * m,
                                             flux * (1 + rng.uniform(-1e-6, 1e-6, mass.shape))))
-        real = {}
+        real, moved = {}, {}
         for o, n in pairs:
             for field, where in ((p, at), (c, top)):
                 q = _host(getattr(field, o)[where])
@@ -462,12 +491,16 @@ def test_mean_sizes_stay_real_whatever_the_fluxes(mp):
                 put(flux, row(n), rng.choice([-1.0, 1.0], mass.shape) * 10.0 ** rng.uniform(-8, 12, mass.shape) * m)
             ny, nx = mass.shape
             band = _host(getattr(c, o)[top][b.fine]).reshape(ny, b.ratio, nx, b.ratio).mean(axis=(1, 3))
-            real[o] = (_host(getattr(p, o)[at]) > 1.1e-12) | (band > 1.1e-12)
+            real[o] = (_host(getattr(p, o)[at]) > 1.1e-6) | (band > 1.1e-6)
+            moved[n] = _host(getattr(p, n)[at]) + sum(
+                np.abs(_host(flux[row(n)])) for flux in (b.by_parent, b.by_band)) / mass
         b.settle()
         for o, n in pairs:
             q, value = _host(getattr(p, o)[at]), _host(getattr(p, n)[at])
             assert np.isfinite(value).all() and (value >= 0.0).all(), n
-            assert (value <= high * q * (1 + 1e-3) + 1e-25).all(), (n, (value / np.maximum(q, 1e-30)).max())
+            # Without a cell to compare with, the faces' word is taken: never more than went through them.
+            most = np.where(real[o], high * q, np.maximum(high * q, moved[n]))
+            assert (value <= most * (1 + 1e-3) + 1e-25).all(), (n, (value / np.maximum(q, 1e-30)).max())
             wet = (q > 1e-6) & real[o]
             assert (value[wet] >= low * q[wet] * (1 - 1e-3)).all(), (n, (value[wet] / q[wet]).min())
 

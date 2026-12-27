@@ -41,8 +41,6 @@ ATTR = "_band_balances"
 DEBT = "band_water_debt"
 #: Levels each side of the face whose fluxes and limiter the face's own flux reads.
 REACH = 4
-#: A mean size counts from this mixing ratio (kg/kg), or from the second where no cell has the first.
-TRACES = (DTYPE(1e-6), DTYPE(1e-12))
 LIQUID, ICE = ("qc", "qr"), ("qi", "qi2", "qs", "qg", "qh")
 #: Numbers, volumes and rime that go with a mass.
 FOLLOWS = {"qc": ("nc", "qndrop"), "qr": ("nr", "qnr"), "qi": ("ni", "qni", "qir", "qib", "qzi"),
@@ -292,7 +290,8 @@ class Balance:
 
     def _follow(self, m, name, at, old, final, gain) -> None:
         """A number (or volume, rime) goes with its mass: down at constant mean size; what is gained
-        brings its own fluxes' mean size, held between the cell's and the band's below it."""
+        brings its own fluxes' mean size, held between the cell's and the band's below it (from
+        1e-6 kg/kg on a cell's size counts; without one the faces', then a trace's)."""
         owner = self.follows[name]
         p, k, field, zero, tiny = self.nest.parent, self.nest.k, getattr(self.nest.parent, name), DTYPE(0.0), DTYPE(1e-30)
         now, was, new = field[at], old[owner], final[owner]
@@ -300,16 +299,23 @@ class Balance:
         (ny, nx), r = was.shape, self.ratio
         n_band, q_band = (getattr(self.nest.child, x)[k - 1][self.fine].reshape(ny, r, nx, r).sum(axis=(1, 3))
                           * DTYPE(1.0 / (r * r)) for x in (name, owner))
-        low, high = cp.full_like(was, cp.inf), cp.zeros_like(was)
-        for least in TRACES:
-            unset, a, b = high <= zero, cp.full_like(was, cp.inf), cp.zeros_like(was)
-            for n, q in ((now, was), (n_band, q_band)):
-                ok, size = (q > least) & ((n > zero) | (name in RIME)), n / cp.maximum(q, least)
+        i, cells = self.nest.species.index(owner), ((now, was), (n_band, q_band))
+        # What went through the two faces together: where the mass has gone from both cells since, its
+        # size gives a gain no more particles than did.
+        faces = (tuple((cp.abs(self.by_parent[x]) + cp.abs(self.by_band[x])) / mass for x in (m, i)),)
+        low, high = cp.full_like(was, cp.inf), cp.full_like(was, -1.0)
+        for least, sources in ((1e-6, cells), (1e-8, faces), (1e-12, cells)):
+            unset, least, a, b = high < zero, DTYPE(least), cp.full_like(was, cp.inf), cp.full_like(was, -1.0)
+            for n, q in sources:
+                ok, size = (q > least) & ((n >= zero) if name in RIME else (n > zero)), n / cp.maximum(q, least)
                 a, b = cp.where(ok, cp.minimum(a, size), a), cp.where(ok, cp.maximum(b, size), b)
             low, high = cp.where(unset, a, low), cp.where(unset, b, high)
         came = (self.by_parent[m] - self.by_band[m]) / mass / cp.maximum(gain[owner], tiny)
         grown = now + (new - was) * cp.minimum(cp.maximum(came, low), high)
-        grown = cp.where(high > zero, cp.minimum(cp.maximum(grown, new * low), new * high), now)
+        # What the cell held keeps its own size; only a number on next to nothing goes.
+        held, own = was > DTYPE(1e-9), now / cp.maximum(was, DTYPE(1e-9))
+        least, most = cp.where(held, cp.minimum(low, own), low), cp.where(held, cp.maximum(high, own), high)
+        grown = cp.where(high >= zero, cp.minimum(cp.maximum(grown, new * least), new * most), now)
         field[at] = cp.where(new > was, grown, now * cp.minimum(new / cp.maximum(was, tiny), DTYPE(1.0)))
 
     def debt(self):
