@@ -381,6 +381,11 @@ def rewrite_ptx_asm(text: str, unit: str) -> str:
             return block
         raise TranslationError(f"{unit}: inline PTX with no Metal translation: {body!r}")
     out = _ASM.sub(one, text)
+    # `asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t))`: CUDA's clock for
+    # timing samples.  Neither backend has one a kernel can read: it reads 0,
+    # so the samples add up to 0 and no model value depends on it.
+    out = re.sub(r'\basm\s*(?:volatile\s*)?\(\s*"\s*mov\.u64\s+%0\s*,\s*%%globaltimer\s*;\s*"\s*'
+                 r':\s*"=l"\s*\((' + _ASM_EXPR + r')\)\s*\)\s*;', r"\1 = 0ULL;", out)
     # `asm("trap;")`: the prelude's __trap, as CUDA's own spelling.
     out = re.sub(r'\basm\s*(?:volatile\s*)?\(\s*"\s*trap\s*;\s*"\s*\)\s*;', "__trap();", out)
     # `asm volatile("" ::: "memory")`: a compiler barrier (no instruction).
@@ -486,7 +491,8 @@ class Edits:
         return sorted(out)
 
     def _render(self, start, end, reps, ins) -> str:
-        reps = sorted(r for r in reps if start <= r[0] and r[1] <= end)
+        # a set: each instance of a function template records the same rewrite of the shared text
+        reps = sorted({r for r in reps if start <= r[0] and r[1] <= end})
         reps = self._drop_deleted(reps)
         ins = sorted((i for i in ins if start <= i[0] <= end), key=lambda t: (t[0], t[1]))
         for (s0, e0, _), (s1, e1, _) in zip(reps, reps[1:]):
@@ -1294,6 +1300,23 @@ class _Rewriter:
             # a binary32 constant from binary64 operands (`constexpr float g = (float)(9.80616)`): f64's
             # arithmetic and narrowing are not constexpr, so it folds to its binary32 word, as NVRTC does
             self._fold_f32s_initialiser(init[-1])
+        elif init and cursor.type.get_canonical().kind.name in _INTEGRAL_KINDS and self._software_float_in(init[-1]):
+            # an integer constant from such operands (`constexpr int n = a * b;` over floats): its value,
+            # or a refusal here, since Apple's compiler takes nothing else
+            v = self.const_eval(init[-1])
+            if v is None or v[0] != "int":
+                raise TranslationError(f"{cursor.spelling}: Metal needs an integer constant's value, and this one is "
+                                       f"made from floating-point terms that do not fold: {self.src(init[-1])[:120]}")
+            s_, e_ = self.span(init[-1])
+            self.edits.replace(s_, e_, str(v[1]))
+            self._folded.add(self.span(init[-1]))
+
+    def _software_float_in(self, node) -> bool:
+        """Whether evaluating ``node`` uses a type Metal computes in software, so not in a constant."""
+        if node.kind.name == "CXX_UNARY_EXPR":      # sizeof, alignof: the operand is not evaluated
+            return False
+        return (_is_double(node.type) or self.retain and _is_float(node.type)
+                or any(self._software_float_in(child) for child in node.get_children()))
 
     def _fold_f32s_initialiser(self, init) -> bool:
         """f32s arithmetic (and its conversion from an integer) is not
@@ -3619,7 +3642,7 @@ class _Rewriter:
     #: the hex RRFS route's woof.hex.mpasphys.rrfs.cu_gfl_bf6a4b0, known by
     #: gfl_columns), in both numerics modes.  Fully inlined, a cold build of
     #: the WRF-route kernel took 17 to 60 minutes on an M3 Max; out of line
-    #: about 2 minutes, and tests/test_gfl_873b414_gpu.py holds it to the
+    #: about 3 minutes, and tests/test_gfl_873b414_gpu.py holds it to the
     #: native words in both modes.
     INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size",
                                "sd_run_smoke_phase_prepare": "size", "sd_run_mpas_smoke_driver": "size",
@@ -3668,6 +3691,15 @@ class _Rewriter:
                                     ("thompson_aa_ice_sediment_accumulate_256",
                                      "THOMPSON_AA_KMAX_GENERIC", 1024): "size"}
 
+    #: The same, for a unit compiled with a macro at all.  WDM7's column kernel
+    #: with a partial-depth band's open top (woof.core.kernels.BAND_FALL_EDITS),
+    #: fully inlined, refused every call ("finite positive density") on inputs
+    #: that the plain unit and CUDA take; out of line it takes them.  The unit
+    #: that only measures the fallout passed either way: it is here so that
+    #: both of WDM7's band units are built alike.
+    INLINE_POLICY_BY_KERNEL_MACRO = {("wdm7_column", "BAND_OPEN_TOP"): "size",
+                                     ("wdm7_column", "BAND_FALL_LEVEL"): "size"}
+
     def _unit_inline_policy(self) -> str:
         policy = self.INLINE_POLICY_BY_UNIT.get(self.unit.split("[", 1)[0], "")
         if policy:
@@ -3679,6 +3711,10 @@ class _Rewriter:
             if node.spelling in self.INLINE_POLICY_BY_KERNEL and self.main_file(node) \
                     and self.is_kernel(node):
                 return self.INLINE_POLICY_BY_KERNEL[node.spelling]
+            for (kernel, macro), policy in self.INLINE_POLICY_BY_KERNEL_MACRO.items():
+                if node.spelling == kernel and macro in self.macros and self.main_file(node) \
+                        and self.is_kernel(node):
+                    return policy
             if node.spelling in tiers and self.main_file(node) and self.is_kernel(node):
                 macro, least, tier_policy = tiers[node.spelling]
                 if self.macros.get(macro, 0) >= least:

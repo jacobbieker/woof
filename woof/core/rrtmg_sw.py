@@ -3053,6 +3053,9 @@ class CudaSW:
         #: moment (see batch_column_chunk).
         self._chunk_by_nlayers = {}
 
+    #: False in a subclass with its own unit: the fast module is this class's text, without the subclass's kernels.
+    serves_fast_module = True
+
     def _fused_sw_ok(self) -> bool:
         """Whether the fused shortwave kernel ``rsw_spcvmc_fused_b`` may be asked of this instance: only when its
         kernels come from this class's own :meth:`_k`, which serves the fast module that carries it.
@@ -3082,7 +3085,7 @@ class CudaSW:
             # pays one wait, before its first scalar or batched SW kernel.
             self._table_streams[ptr] = current
         from woof.core import rrtmg_fast
-        if rrtmg_fast.enabled():
+        if self.serves_fast_module and rrtmg_fast.enabled():
             return self._fast().get_function(name)
         return self.module.get_function(name)
 

@@ -6,7 +6,7 @@ uses the common WOOF compiler route and shared float32 math routines.
 """
 from __future__ import annotations
 import numpy as np
-from woof.core.kernels import get_kernel, get_kernel_int_defines
+from woof.core.kernels import band_tiers, get_kernel, get_kernel_int_defines
 
 
 VERTICAL_LEVEL_BOUNDS = (2, 512)
@@ -14,7 +14,7 @@ VERTICAL_LEVEL_BOUNDS = (2, 512)
 
 def launch_lin(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, z, dz, ht,
                rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv, sr,
-               dt: float, *, kernel=None):
+               dt: float, *, kernel=None, fallout=None, open_top=False):
     """Update contiguous FP32 columns and the seven surface diagnostics."""
     if len(theta.shape) != 3:
         raise ValueError(f"Lin fields must be 3-D, got {theta.shape}")
@@ -33,12 +33,13 @@ def launch_lin(theta, qv, qc, qr, qi, qs, qg, rho, pii, pressure, z, dz, ht,
             raise ValueError("Lin surfaces must be contiguous float32 (ny,nx)")
     capacity = next(tier for tier in (128,256,512) if tier >= nz)
     if kernel is None:
-        kernel = (get_kernel("lin", "lin_column") if capacity == 128 else
-                  get_kernel_int_defines("lin", "lin_column", (("LIN_KMAX", capacity),)))
+        defines = (() if capacity == 128 else (("LIN_KMAX", capacity),)) + band_tiers(fallout, open_top)
+        kernel = (get_kernel_int_defines("lin", "lin_column", defines) if defines else
+                  get_kernel("lin", "lin_column"))
     ncol = ny*nx
     kernel(((ncol+31)//32,), (32,),
            (*volumes, ht, rainnc, rainncv, snownc, snowncv, graupelnc,
-            graupelncv, sr, np.float32(dt), np.int32(nz), np.int32(ncol)))
+            graupelncv, sr, np.float32(dt), np.int32(nz), np.int32(ncol), *(fallout or ())))
 
 
 import cupy as cp
@@ -63,11 +64,14 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
     z[...] = DTYPE(0.5) * (z8w[1:] + z8w[:-1])
     surface = precipitation_surface(state)
 
+    from woof.core import partial_nest_fall
     from woof.core.microphysics import save_pre_mp_theta
     save_pre_mp_theta(state)
     launch_lin(
         theta, state.qv, state.qc, state.qr, state.qi, state.qs, state.qg,
-        rho, pii, state.p, z, dz, state.ht, dt=dt, **surface)
+        rho, pii, state.p, z, dz, state.ht, dt=dt, **surface,
+        **partial_nest_fall.band_arguments(state))
+    partial_nest_fall.after_inline(state)
     return finish_fields(state, cfg, theta, pii, dt, surface,
                          refl_10cm_due=refl_10cm_due)
 

@@ -102,12 +102,23 @@ def build(dt, duration, accumulated, legacy=False):
     return resident, parent, received, produced
 
 
+def flows(resident):
+    return resident.components['routing'].arrays['state'].get()[:, 0]
+
+
+def assert_the_river_moved(resident, start):
+    """The launches routed water: ``start`` is :func:`flows` as built.  (A graph replayed as nothing
+    leaves them there; compare with the built state, as such a graph once ran a step while it was made.)"""
+    assert (flows(resident) != start).all(), 'no launch moved the river'
+
+
 @pytest.mark.parametrize('dt', [11.25, 128.571, [15., 18., 24., 401.]])
 @pytest.mark.parametrize('accumulated', [True, False])
 def test_real_cuda_mass_tail_and_restart(dt, accumulated, tmp_path):
     steps = intervals(dt) if isinstance(dt, list) else [dt] * (89 if dt == 11.25 else 8)
     duration = sum(steps) if isinstance(dt, list) else dt * len(steps)
     resident, parent, received, produced = build(steps[0], duration, accumulated)
+    start = flows(resident)
     if isinstance(dt, list):
         resident.allow_variable_interval()
     for i, step in enumerate(steps):
@@ -129,6 +140,7 @@ def test_real_cuda_mass_tail_and_restart(dt, accumulated, tmp_path):
             cp.copyto(fresh._proof_native_received, resident._proof_native_received)
             resident, parent, received, produced = fresh, fresh_parent, fresh_received, fresh_produced
     resident.check_health()
+    assert_the_river_moved(resident, start)
     # Native parent/exchange depths are f32, transfer and time splitting f64.
     cp.testing.assert_allclose(received, produced, rtol=2e-7, atol=1e-12)
     cp.testing.assert_allclose(resident._proof_native_received, produced, rtol=2e-7, atol=1e-12)
@@ -171,12 +183,14 @@ def test_real_cuda_mass_tail_and_restart(dt, accumulated, tmp_path):
 @pytest.mark.parametrize('accumulated', [True, False])
 def test_dt12_is_bit_identical_to_base_exchange_transfer_mc_history(accumulated, tmp_path):
     current, parent, _, _ = build(12., 3600., accumulated)
+    start = flows(current)
     old, old_parent, _, _ = build(12., 3600., accumulated, legacy=True)
     for i in range(300):
         for resident, produce in [(current, parent), (old, old_parent)]:
             resident.before_lsm()
             produce(12., i)
             resident.advance(12.)
+    assert_the_river_moved(current, start)
     for key, array in old.arrays.items():
         assert current.arrays[key].get().tobytes() == array.get().tobytes(), key
     for label, resident in [('old', old), ('current', current)]:
@@ -191,11 +205,13 @@ def test_dt12_is_bit_identical_to_base_exchange_transfer_mc_history(accumulated,
 @pytest.mark.parametrize('steps', [7, 25, 31])
 def test_stopped_parent_flushes_actual_water_and_capture_time(accumulated, steps, tmp_path):
     resident, parent, received, produced = build(12., 1001., accumulated)
+    start = flows(resident)
     for i in range(steps):
         resident.before_lsm()
         parent(12., i)
         resident.advance(12.)
     resident.finish_clock()
+    assert_the_river_moved(resident, start)
     resident.finish_clock()  # Output retries do not deliver the same water twice.
     cp.testing.assert_allclose(received, produced, rtol=2e-7)
     history = resident.components['history']

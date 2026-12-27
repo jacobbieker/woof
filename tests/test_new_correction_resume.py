@@ -3,8 +3,8 @@ from dataclasses import replace
 
 import pytest
 
-from woof.quirk_corrections import (RESUME_KEPT_KEYS, keep_checkpoint_corrections,
-                                    keep_run_checkpoint_corrections)
+from woof.checkpoint_corrections import keep_checkpoint_corrections, keep_run_checkpoint_corrections
+from woof.quirk_corrections import RESUME_KEPT_KEYS
 
 #: What runs each correction's scheme.
 _GRELL_FREITAS = "moist = true\nmp_physics = 8\ncu_physics = 3\ncudt_minutes = 0.0\nbl_pbl_physics = 1\nsf_sfclay_physics = 1\nsf_surface_physics = 2"
@@ -24,7 +24,15 @@ def _header(monkeypatch, experiment, door):
     from woof.io import restart
     from woof.prepared_domain_tree_forecast import sealed_extension_identity_components
     identity = restart_identity_payload(experiment)
-    header = {"run": {"experiment_fingerprint_components": {"experiment_identity": identity}},
+    configs = {int(d["grid_id"]): d["run"] for d in identity["domains"]}
+    if door == "unborn":                          # the same, before its nest is born
+        del configs[2]
+    if door in ("tree", "unborn"):                # a nested `woof run`: no components, one file per domain
+        monkeypatch.setattr(restart, "tree_restart_members", lambda path: {gid: gid for gid in configs})
+        monkeypatch.setattr(restart, "read_restart_header", lambda path: {
+            "config": configs[path if path in configs else 1], "domain_ids": sorted(configs)})
+        return
+    header = {"prepared": {"experiment_fingerprint_components": {"experiment_identity": identity}},
               "sealed": {"experiment_fingerprint_components": sealed_extension_identity_components(experiment, {})},
               "single": {"config": identity["domains"][0]["run"]}}[door]
     monkeypatch.setattr(restart, "read_restart_header", lambda path: header)
@@ -42,7 +50,7 @@ def test_every_kept_key_is_an_on_by_default_correction():
     assert all(getattr(RunConfig, key) is True for key in RESUME_KEPT_KEYS)
 
 
-@pytest.mark.parametrize("door", ("run", "sealed", "single"))
+@pytest.mark.parametrize("door", ("prepared", "sealed", "single", "tree", "unborn"))
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
 def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatch, key, door):
     from woof import explain
@@ -78,6 +86,34 @@ def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+def test_a_nest_without_a_file_does_as_a_domain_that_runs_the_scheme(tmp_path, monkeypatch, key):
+    from types import SimpleNamespace
+
+    import woof.checkpoint_corrections as corrections
+    from woof.io import restart
+    monkeypatch.setattr(corrections, "keep_recorded_corrections", lambda experiment, stored, said: stored)
+    monkeypatch.setattr(corrections, "run_scheme_active", lambda key, run: run.scheme)
+    files = {}
+    monkeypatch.setattr(restart, "tree_restart_members", lambda path: {gid: gid for gid in files})
+    monkeypatch.setattr(restart, "read_restart_header", lambda path: {"config": files[path if path in files else 1]})
+
+    def third(first, second, **stored):
+        """What d03, a nest of d02 with no file, is held to; ``first`` and ``second``, its ancestors: (runs the scheme, has the key on)."""
+        files.clear()
+        files.update({int(name[-1]): config for name, config in stored.items()})
+        domains = [SimpleNamespace(grid_id=gid, parent_id=gid - 1, run=SimpleNamespace(scheme=scheme, **dict.fromkeys(RESUME_KEPT_KEYS, on)))
+                   for gid, (scheme, on) in enumerate((first, second, (True, True)), 1)]
+        return keep_checkpoint_corrections(SimpleNamespace(domains=domains), "c.npz")[3][key]
+
+    runs, other, off = (True, True), (False, True), (True, False)
+    assert third(runs, other, d01={}, d02={}) is False            # past a parent without the scheme
+    assert third(runs, other, d01={key: True}, d02={}) is True
+    assert third(runs, runs, d01={key: True}, d02={}) is False    # the nearest first
+    assert third(off, off, d01={}, d02={}) is True                # a key the user turned off there tells nothing
+    assert third(other, other, d01={}, d02={}) is True            # nor does a run without the scheme
+
+
+@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
 def test_a_downscaled_child_resumes_without_the_correction(tmp_path, monkeypatch, key):
     """`woof downscale --restart` and `fire-ideal` run one RunConfig, held to the checkpoint's by the same comparison."""
     from woof import explain
@@ -96,12 +132,109 @@ def test_a_downscaled_child_resumes_without_the_correction(tmp_path, monkeypatch
     kept = keep_run_checkpoint_corrections(run, "c.npz", config)
     assert getattr(kept, key) is False and len(said) == 1
     restart._require_config_match(stored, kept, "c.npz")
-    config.write_text(f"[run]\n{key} = true\n")
-    with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
-        keep_run_checkpoint_corrections(run, "c.npz", config)
+    for text in (f"[run]\n{key} = true\n", f'[run]\n"{key}" = true\n', f"run.{key} = true\n",
+                 f"run = {{ {key} = true }}\n", f"&physics\n {key.upper()} = .true.,\n/\n",
+                 f"&physics\n cu_physics = 3, {key} = .true.\n/\n",
+                 f"&physics {key} = .true. /\n"):
+        config.write_text(text)
+        with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
+            keep_run_checkpoint_corrections(run, "c.npz", config)
+    config.write_text(f"&physics\n cu_physics = 3 ! 0, {key} = .true.\n/\n")
+    assert getattr(keep_run_checkpoint_corrections(run, "c.npz", config), key) is False
     assert keep_run_checkpoint_corrections(run, None, config) is run
     echo["config"] = dict(stored, **{key: True})
     assert keep_run_checkpoint_corrections(run, "c.npz", config) is run
+
+
+@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+def test_an_older_ensemble_roster_resumes_every_member_without_the_correction(tmp_path, monkeypatch, key):
+    """Also the members that had not started: the roster records what each one runs."""
+    from dataclasses import dataclass
+
+    import test_ensemble_restart_roster as fixture
+    from woof import explain
+    from woof.config import ConfigurationRefused
+    from woof.ensemble import restart_roster
+    from woof.ensemble.runtime_context import current_capture
+
+    @dataclass(frozen=True)
+    class Inputs:
+        experiment: object
+        source: str = "fixture"
+        prepared_head_sha256: str = "head"
+        boundary_interval_seconds: int = 3600
+
+    said, objects = [], []
+    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    unset, off, on = (Inputs(replace(_loaded(tmp_path, key, value)[1], restart_interval_s=1800.0))
+                      for value in ("", f"{key} = false", f"{key} = true"))
+    out = tmp_path / "run"
+
+    def run(inputs, roster, stop=None):
+        collector, seen = fixture.Collector(out), {}
+        made = fixture.session(out, collector, roster)
+        made.input_provider = lambda **k: inputs
+
+        def member(got, **options):
+            i = current_capture().member_id
+            if i == stop:
+                raise KeyboardInterrupt
+            seen[i] = [getattr(dc.run, key) for dc in got.experiment.domains]
+            objects.append(got.experiment)
+            collector.submit(member_id=i)
+            return {"status": "PASS"}
+        if stop is None:
+            made.run_prepared(member, inputs)
+        else:
+            with pytest.raises(KeyboardInterrupt):
+                made.run_prepared(member, inputs)
+        return seen
+
+    run(off, None, stop=1)
+    roster = out / restart_roster.ROSTER
+    assert key not in roster.read_text()          # as every roster from before the key
+    with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
+        run(on, roster)
+    said.clear()
+    objects.clear()
+    assert run(unset, roster) == {1: [False, False], 2: [False, False]}
+    assert len(said) == 2 and key in said[0] and "stays without it" in said[0]      # once per domain
+    assert objects[0] is objects[1]                # admission counts variants by object
+
+
+@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+def test_an_older_da_generation_resumes_without_the_correction(tmp_path, monkeypatch, key):
+    """`--resume-ensemble`: the driver and each member worker load the same configuration file."""
+    import inspect
+    import json
+    from dataclasses import dataclass
+
+    from tools import da_cycle_prepared, da_ensemble_state as state, da_member_leg
+    from woof import explain
+    from woof.config import ConfigurationRefused
+    monkeypatch.setattr(explain, "warn", lambda text, **k: None)
+    unset, off, on = (replace(e, domains=e.domains[:1]) for e in (
+        _loaded(tmp_path, key, value)[1] for value in ("", f"{key} = false", f"{key} = true")))
+    run = _echo(off.domains[0].run)
+    monkeypatch.setattr("woof.io.restart.read_restart_header", lambda path: {
+        "config": {k: v for k, v in run.items() if k != key}, "domain_ids": [1],
+        "experiment_fingerprint_components": {"schema": da_cycle_prepared.TRAJECTORY_IDENTITY_SCHEMA,
+                                              "ensemble": {}, "trajectory": "control"}})
+    state.manifest_path(tmp_path).write_text(json.dumps({"schema": state.SCHEMA, "trajectories": {
+        "control": {"restart": "control", "restart_root": "d01.npz"}}}))
+
+    @dataclass(frozen=True)
+    class Inputs:
+        experiment: object
+    inputs = Inputs(unset)
+    assert state.resumed_inputs(inputs, None) is inputs
+    assert getattr(state.resumed_inputs(inputs, tmp_path).experiment.domains[0].run, key) is False
+    with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
+        state.resumed_inputs(Inputs(on), tmp_path)
+    for module in (da_cycle_prepared, da_member_leg):
+        text = inspect.getsource(module)
+        call = text.index("resumed_inputs(inputs, ")
+        assert text.index("inputs = preflight_prepared_forecast(") < call < text.index("exp = inputs.experiment"), module
 
 
 def test_both_single_domain_routes_keep_the_checkpoints_corrections():
@@ -123,6 +256,10 @@ def test_woof_go_does_not_call_the_newer_default_a_changed_setting(tmp_path, key
         domain["run"].pop(key, None)
     config, _ = _loaded(tmp_path, key)
     assert _setting_differences(config, recorded) == []
+    # `woof go --restart` then loads the run's own copy, so a key this file sets must be refused here.
+    config, _ = _loaded(tmp_path, key, f"{key} = true")
+    changed = _setting_differences(config, recorded)
+    assert len(changed) == len(off.domains) and all(key in line for line in changed)
 
 
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
@@ -149,7 +286,7 @@ def test_an_older_hex_column_checkpoint_resumes_without_the_correction(tmp_path,
     """The hex column engines name their corrections in the checkpoint's identity, two ways."""
     from types import SimpleNamespace
     from woof import explain
-    from woof.quirk_corrections import keep_seam_checkpoint_corrections
+    from woof.checkpoint_corrections import keep_seam_checkpoint_corrections
     said = []
     monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
     cfg = _loaded(tmp_path, key, f"{key} = true")[1].domains[0].run

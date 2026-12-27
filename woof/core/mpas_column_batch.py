@@ -1730,7 +1730,7 @@ class MpasColumnBatchPhysics:
                 f"{sorted(expected)}, got "
                 f"{sorted(payload) if isinstance(payload, dict) else payload!r}")
         if isinstance(payload["identity"], dict):
-            from woof.quirk_corrections import keep_seam_checkpoint_corrections
+            from woof.checkpoint_corrections import keep_seam_checkpoint_corrections
             keep_seam_checkpoint_corrections(self, payload["identity"])
         if payload["identity"] != self._identity:
             raise ValueError(
