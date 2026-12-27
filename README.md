@@ -500,6 +500,9 @@ terrain, building footprints) carry their attribution. The full list is in
 pip install metal-woof        # macOS 14 or newer on Apple silicon, Python 3.11+
 ```
 
+**The version on PyPI today (1.1.6.573) cannot run forecasts that need the packaged tables** (radiation, Thompson
+microphysics): it refuses its own `recast-woof-data` package. Until the next release, run from a source checkout.
+
 The wheel selects the MLX backend on its own and installs the same `woof`
 package and commands as `recast-woof`; install one or the other, not both.
 From a checkout, `pixi run -e mlx ...` uses the same backend. More in
