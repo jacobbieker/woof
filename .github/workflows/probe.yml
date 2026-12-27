@@ -1,0 +1,17 @@
+name: macos-machine-probe
+# How long GitHub takes to give a macOS arm64 machine, per version.  Never merged.
+on:
+  push:
+    branches: [macos-machine-probe]
+permissions: {}
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 2
+    steps:
+      - run: sw_vers
