@@ -2038,6 +2038,8 @@ def open_limited_area_dycore(arguments, layout, mesh, grid, profiles, state, ref
         held_names = tuple(name for name in scalar_names if name in HELD_START_SCALARS and name not in carried)
     if held_names:
         print(json.dumps({'held_start_scalars': list(held_names)}), flush=True)
+        from ..restart_fast_path import say_edges
+        say_edges(getattr(arguments, 'restart_from', None), (), held_names)
     # A fork dycore with its own regional driver builds it here. A variant on the shared regional driver (the
     # NOAA v8.4.1 row) resolves through the regional configuration below, which carries the regional fields.
     if (dycore_config is not None and getattr(dycore_config, 'dycore_variant', None) is not None

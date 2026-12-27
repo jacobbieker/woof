@@ -383,3 +383,53 @@ def test_a_profile_whose_description_alone_changed_goes_on(names, digest, goes_o
 def test_a_refusal_over_rucs_snow_names_the_word_that_brings_the_old_one():
     said = other_build.other_settings({"physics": {}}, {"physics": {"ruc_snow": "wrf_45"}})
     assert "WOOF_HEX_RUC_SNOW=ruclsm" in said
+    slots = other_build.other_settings({"cumulus_scheme": None, "gf_ishallow": 0},
+                                       {"physics": {"ruc_snow": "wrf_45", "cu_physics": 0, "km_opt": 1}})
+    assert "WOOF_HEX_RUC_SNOW=ruclsm" in slots and "differ" not in slots and "convection" not in slots
+
+
+def test_a_repair_without_a_setting_is_named(monkeypatch, capsys):
+    """THE BREAKAGE THIS PREVENTS: an older forecast went on with a repaired microphysics and the note said it kept its settings."""
+    from types import SimpleNamespace as Cfg
+    from woof import physics_repairs
+    from woof.core import kernels, preflight
+    import woof.kernel_prewarm as prewarm
+    monkeypatch.setattr(prewarm, "single_domain_experiment", lambda cfg: cfg)
+    monkeypatch.setattr(preflight, "physics_kernel_modules", lambda cfg: cfg.units)
+    monkeypatch.setattr(physics_repairs, "repairs_on", lambda: True)
+    assert {name for name, _ in physics_repairs._NAMES if not any(unit.startswith(name) for unit in kernels._REPAIRED_UNITS)} == set()
+    line = physics_repairs.changed_line(Cfg(units={"wsm6", "noah", "ysu", "lbc_state"}))
+    assert "1.2.13's Noah land surface, WSM6 microphysics:" in line
+    assert physics_repairs.changed_line(Cfg(units={"ysu", "lbc_state"})) == ""
+    older_settings.say.cache_clear()
+    older_settings.say((), line)
+    assert "goes on with 1.2.13's Noah" in capsys.readouterr().out
+    monkeypatch.setattr(physics_repairs, "repairs_on", lambda: False)
+    assert physics_repairs.changed_line(Cfg(units={"wsm6"})) == ""
+
+
+def test_a_region_from_an_older_checkpoint_keeps_how_its_scalars_moved(tmp_path, capsys):
+    """THE BREAKAGE THIS PREVENTS: the outer rings took 1.2.13's limited step from the first step on, without a word."""
+    from woof.hex import restart_fast_path as path_of
+    older, here = _checkpoint(tmp_path / "older"), _checkpoint(tmp_path / "here", {})
+    env = {}
+    assert path_of.follow_region(older, True, env) == dict.fromkeys(path_of.REGION_WORDS, "0") == env
+    assert "WOOF_HEX_MPAS_LT1=0" in capsys.readouterr().err
+    for path, regional in ((older, False), (here, True), (_checkpoint(tmp_path / "upstream", form=("any_count",)), True)):
+        assert path_of.follow_region(path, regional, {}) == {}
+    # the continued run's own checkpoint says it, and what the user sets wins
+    second = tmp_path / "second"
+    with pytest.MonkeyPatch.context() as patch:
+        for name, value in env.items():
+            patch.setenv(name, value)
+        from woof.hex import checkpoint_io
+        second.mkdir()
+        checkpoint_io.write_checkpoint(second / "c.pkl", {"step": 4})
+    assert path_of.follow_region(second / "c.pkl", True, {}) == env
+    assert path_of.follow_region(older, True, {"WOOF_HEX_MPAS_LT1": "1"}) == {"WOOF_HEX_SCALAR_SUBSTEP": "0"}
+    capsys.readouterr()
+    path_of.say_edges(older, ["lbc_qi", "lbc_qs"], [])
+    assert "qi, qs enter as zero" in capsys.readouterr().err
+    path_of.say_edges(second / "c.pkl", ["lbc_qi"], [])
+    path_of.say_edges(older, [], [])
+    assert capsys.readouterr().err == ""

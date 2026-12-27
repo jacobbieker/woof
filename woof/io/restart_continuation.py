@@ -23,6 +23,7 @@ because every interval it shares is the same to the byte.
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Mapping
 from types import SimpleNamespace
@@ -118,11 +119,16 @@ def keep_writer_settings(experiment, checkpoint):
         before = stored.get(key, absent)
         if live.get(key) == moved and before != moved:
             kept[key] = before
+    from woof.physics_repairs import changed_line
+    numbers = tuple(int(part) for part in re.findall(r"\d+", version)[:3])
+    changed = changed_line(domain.run) if numbers < (1, 2, 13) else ""
     if not kept:
+        if changed:
+            print(f"restart: woof {version} wrote this checkpoint.  {changed}", file=sys.stderr, flush=True)
         return experiment
     print(f"restart: woof {version} wrote this checkpoint; the run keeps what it ran: "
           + ", ".join(f"{key}={value!r}" for key, value in kept.items())
-          + f".  A new woof {_this_version()} run takes other defaults.",
+          + f".  A new woof {_this_version()} run takes other defaults." + (f"  {changed}" if changed else ""),
           file=sys.stderr, flush=True)
     return replace(experiment, domains=(replace(domain, run=replace(domain.run, **kept)),))
 

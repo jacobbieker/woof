@@ -5922,9 +5922,10 @@ def run_forecast(arguments: argparse.Namespace) -> int:
     # Every suite runs the binary32 fast path by default (0.7.15; gfs_v17 since 0.7.6) unless WOOF_HEX_FAST_DEFAULT=0,
     # GPUWM_FWD_SPEED is set or numerics are strict; set before anything reads the switches (the history codec,
     # admission, the engine), so the run is the one GPUWM_FWD_SPEED=1 gives.
-    from .restart_fast_path import follow
+    from .restart_fast_path import follow, follow_region
     follow(getattr(arguments, "restart_from", None), getattr(arguments, "physics_suite", None),
            asked=getattr(arguments, "fast", None))
+    follow_region(getattr(arguments, "restart_from", None), getattr(arguments, "lbc_dir", None) is not None)
     apply_fast_default(getattr(arguments, "physics_suite", None))
     announce_fast_parts_off()
     # The local time stepping switch alone runs it (config_fullstep_lts.take_door_mode).

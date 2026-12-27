@@ -3362,7 +3362,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         land = any(name in own._values and name not in self._constructor._values for name in FIELDS)
         settings = older_settings.kept(before._cfg, self._seam._cfg, land)
         self._correct_mode_receipt = correct_mode.older_receipt(self._correct_mode_receipt, settings)
-        older_settings.say(tuple(settings))
+        from woof.physics_repairs import changed_line
+        older_settings.say(tuple(settings), changed_line(self._seam._cfg))
 
     @under_its_settings
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:

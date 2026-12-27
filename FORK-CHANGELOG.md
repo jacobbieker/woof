@@ -26,6 +26,13 @@ releases and is kept as upstream wrote it.
       A default fast hex run gets not only faster arithmetic but also the engine's repairs for Thompson, MYNN and RUC,
       which hex runs did not have before, and `--fast off` takes both away. (Suites on the engine's own schemes, such
       as `arwen_thompson_column`; MPAS's suites do not use those.) An older run that is continued keeps its old physics;
+    - every regional `woof hex forecast` treats water at its edge in another way:
+      - the limited step now moves vapour, cloud and rain in the outer rings 3 to 5 too, and the pull toward the boundary
+        files takes from a cell no more than it holds: `WOOF_HEX_MPAS_LT1=0`. On a 200 km box at 5 km the first step
+        differed by up to 0.07 g/kg of vapour. A run continued from an older checkpoint keeps the old way and says so;
+      - on the suites of the engine's own schemes, cloud ice, snow and graupel that the boundary files do not hold enter
+        as zero, as in MPAS-A, and no longer by WRF's flow-dependent rule. There is no setting for it; a continued run
+        names it;
     - in the tropics `woof domain` writes the step used elsewhere, 5 s per km, and the adaptive clock where the grid
       allows it: `--clock fixed`, then halve `time_step` in the file. `--clock tropical-adaptive` starts at the old
       2.5 s per km.
@@ -63,6 +70,11 @@ releases and is kept as upstream wrote it.
 - `--history-vars` takes `ust`, `znt`, `snowc`, `lai`, `canwat`, `grdflx`, `sfcrunoff` and `udrunoff`, which the
   histories already held.
 - `--physics cu_physics=3 --physics ishallow=1` on a hex run is no longer refused as a Grell key without a Grell scheme.
+- Metal: the hex suites whose 32-bit sine and cosine came with 1.2.12, and the hail diagnostics, translate again (`sinpif`,
+  `cospif` and `lgammaf` were unknown to the translator).
+- A forecast continued from a checkpoint of before 1.2.13 names each scheme that was repaired without a setting.
+- `woof resume` and `woof branch` of a default hex run work again, and so does giving the same command again: each keeps
+  its record of the run in a file of its own (`door-request.json`, `forecast-request.json`).
 - Grell-Freitas forecasts (`cu_physics = 3`) on CUDA keep their compiled kernel between starts. It was compiled again
   at every start, 4 to 8 minutes each time.
 - A hex run compiles its physics kernels ahead of time again; that step had stopped with a `parent_id` warning

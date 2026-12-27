@@ -247,7 +247,10 @@ def test_a_resume_keeps_what_its_checkpoint_ran_where_a_release_added_or_moved_i
     monkeypatch.setattr(restart, "read_restart_header", lambda path: header)
     kept = restart_continuation.keep_writer_settings(exp, "d01.npz").root.run
     assert (kept.kf_closed_heat, kept.solar_generation, kept.top_lid) == (False, "wrf_480", True)
-    assert "kf_closed_heat=False" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert "kf_closed_heat=False" in said
+    # What has no setting to keep is named: this run's Kain-Fritsch kernel is repaired, whatever kf_closed_heat says.
+    assert ("1.2.13's Kain-Fritsch cumulus" in said) is (version is not None)
     # A configuration that asks for something else than today's default is left to the restore to refuse.
     asked = Experiment((Domain(dataclasses.replace(cfg, solar_generation="wrf_461")),))
     assert restart_continuation.keep_writer_settings(asked, "d01.npz").root.run.solar_generation == "wrf_461"
