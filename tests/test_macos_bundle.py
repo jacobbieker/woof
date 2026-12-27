@@ -179,7 +179,7 @@ def test_an_archive_has_the_texts_of_what_it_links_and_no_others():
         assert held["LICENSE"] == (ROOT / "LICENSE").read_text(), crate
         assert "Rust executables and libraries (woof.bridge_assets" not in held["NOTICE"], crate
     # NOTICE entries of code it does not hold: they would make it new without need.
-    assert "t-route" not in rustwx["NOTICE"] and "RRFS (NOAA)" not in rustwx["NOTICE"]
+    assert "nextgen_reservoirs.cuh" not in rustwx["NOTICE"] and "RRFS (NOAA)" not in rustwx["NOTICE"]
     assert "Natural Earth" in module.map_texts()["NOTICE"].decode()
 
 
