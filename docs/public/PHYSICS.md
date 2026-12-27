@@ -2834,6 +2834,41 @@ and not verified against WRF. A value outside 0 to 16 is refused:
 above 16 reads past the 16-member closure array, and a negative value
 takes neither of WRF's two branches.
 
+The grid's own cloud, `gf_grid_cloud`. Grell-Freitas is meant to do less as
+the cell shrinks. Below 6.5 km it does so only in a column where the grid
+holds cloud between the updraft's origin and the cloud top, and WRF's driver
+passes it zero cloud water and ice, so in WRF it never does. In correct mode
+(finding FQ39, on by default) the scheme reads the model's cloud water and
+ice, on the WRF route and the hex column route. A column of 6.5 km or more
+gets the same words either way. On 581 columns from a hex forecast, 59 of
+them (3.3 to 20 km) kept as a test, the result is, word for word, that of WRF 4.8.1's compiled scheme handed the same
+cloud. `gf_grid_cloud = false`, or `--physics-correct-skip FQ39` on the hex
+route, goes back; exact mode never reads the cloud.
+
+It changes forecasts below 6.5 km a great deal: the rain moves from the
+scheme to the resolved storms. Four 6 h forecasts over Colorado in 2026,
+against the MRMS radar and gauge analysis (mean mm; FSS is the fractions skill
+score of rain of 1 mm or more within 40 km, 1 is perfect):
+
+| Hex route | Observed | Off | On | FSS off | FSS on |
+|---|---|---|---|---|---|
+| under 3.5 km: 15 July, storms | 0.88 | 0.91 | 1.45 | 0.70 | 0.84 |
+| 13 July, weakly forced | 0.31 | 0.36 | 0.47 | 0.52 | 0.81 |
+| 28 July, very wet | 2.82 | 2.50 | 3.52 | 0.80 | 0.89 |
+| 1 April, frontal | 2.67 | 4.64 | 4.72 | 0.96 | 0.96 |
+| 3.5 to 6.5 km: 15 July | 1.52 | 0.61 | 1.39 | 0.87 | 0.88 |
+| 13 July | 0.83 | 0.25 | 0.39 | 0.41 | 0.71 |
+| 28 July | 3.51 | 2.61 | 3.33 | 0.81 | 0.90 |
+| 1 April | 3.85 | 5.04 | 4.72 | 0.98 | 0.97 |
+
+Under 3.5 km the summer totals are 25 to 64 % above the analysis with it on,
+and the point-by-point error is larger; the excess is all resolved rain. On
+the WRF route the 15 July total falls instead, from 0.92 to 0.75 mm at 3 km
+(observed 1.07) and from 0.84 to 0.77 at 5 km (observed 0.95), and the FSS
+rises from 0.79 to 0.89 and from 0.83 to 0.94. The mean 2 m temperature error
+against stations moves by 0.2 K or less either way. One region, four days and
+6 h forecasts: no claim is made elsewhere or for longer runs.
+
 Historical measurement before advective forcing was coupled (2026-08-17, 12 km
 single-domain 6 h real-case twins against a Kain-Fritsch control that
 differs only in the cumulus selection): under strong synoptic forcing
