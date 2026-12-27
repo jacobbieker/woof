@@ -117,6 +117,19 @@ def test_no_opt_in_file_or_licence_reaches_the_wheel(wheel, monkeypatch):
     assert not carrying, f"{wheel} would ship opt-in code or licence text: {carrying[:5]}"
 
 
+def test_only_the_mac_wheel_leaves_out_what_only_an_nvidia_card_reads(monkeypatch):
+    _require_source_tree()
+    projects = _projects()
+    full, mac = (_shipped(projects[name], monkeypatch) for name in ("recast-woof", "metal-woof"))
+    assert not mac - full
+    gone = {f.relative_to(REPO_ROOT.resolve()).as_posix() for f in full - mac}
+    known = re.compile(r"woof/data/kernel-packs/[^/]+|woof/data/mynn4[78][01]/images/[^/]+"
+                       r"|woof/data/(gbmpbl|gfs_pbl|keps|mrf|mynn|pxlsm)/(oracle|wrf471)/[^/]+|woof/verify/ftz_claim_sites\.json|woof/hex/data/compiler-recipes[^/]*\.json")
+    assert gone and not sorted(name for name in gone if not known.fullmatch(name))
+    for part in ("woof/data/kernel-packs/", "woof/verify/ftz_claim_sites.json", "woof/hex/data/compiler-recipes"):
+        assert any(name.startswith(part) for name in gone), part
+
+
 def test_no_opt_in_file_reaches_the_sdist(monkeypatch):
     _require_source_tree()
     from test_sdist_carries_no_tests import _sdist_files

@@ -2568,8 +2568,12 @@ def check_startup_bridges() -> None:
     Leave absent optional artifacts to their consumers. Never refresh a
     stale selection or try a lower candidate to make this check pass.
     """
-    from woof import bridge_assets
+    from woof import bridge_assets, native_package
     from woof.netcdf_bridge import NETCDF_NAME, netcdf_candidates, reader_abi_problem
+
+    package = native_package.installed()
+    if package.remedy is not None:
+        raise StaleBridgeError(f"{package.problem}\n  {package.remedy}")
 
     fallback = []
     pins = None

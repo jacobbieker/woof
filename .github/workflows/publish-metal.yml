@@ -12,9 +12,13 @@ name: publish-metal
 # environment pypi-metal (docs/dev/ci.md).
 #
 # release-metal.yml tags and releases every merge on GitHub, but PyPI gets
-# the newest metal-v tag at most once a day: the daily schedule below
-# resolves that tag, checks it out, and skips cleanly (no build) when that
-# version is already on PyPI.  A tag push (never fired by release-metal.yml,
+# the newest metal-v tag at most once a day.  The schedule below tries four
+# times a day, because GitHub often has no macOS machine free and gives the
+# build up.  Each try resolves that tag in the Linux job and skips cleanly
+# (no macOS machine asked for) when that version is already on PyPI or PyPI
+# received any version in the last 20 hours (.github/ci/pypi_publish_due.py);
+# the publish job asks again before the upload.  If PyPI does not answer,
+# nothing is published.  A tag push (never fired by release-metal.yml,
 # whose GITHUB_TOKEN pushes start no workflow) and a manual run still work:
 # a tag builds, smoke-tests and publishes X.Y.Z[.N]; a manual run builds and
 # smoke-tests the version it is given and publishes only when `publish` is
@@ -35,7 +39,7 @@ on:
   push:
     tags: ["metal-v*"]
   schedule:
-    - cron: "17 4 * * *"   # daily, 04:17 UTC, off-peak
+    - cron: "17 4,10,16,22 * * *"   # four tries a day, one version a day
   workflow_dispatch:
     inputs:
       version:
@@ -104,7 +108,10 @@ jobs:
             exit 1
           fi
           skip=false
-          if [ "$publish" = true ]; then
+          if [ "$EVENT" = schedule ]; then
+            due="$(python3 .github/ci/pypi_publish_due.py "$version")"
+            [ "$due" = due=true ] || skip=true
+          elif [ "$publish" = true ]; then
             code="$(curl -s --retry 3 --retry-all-errors -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/metal-woof/${version}/json" || true)"
             echo "PyPI metal-woof ${version}: HTTP ${code}"
             if [ "$code" = 200 ]; then
@@ -200,10 +207,15 @@ jobs:
           update-environment: false
       - name: a clean build environment
         run: |
+          # The activated pixi environment exports PYTHON_GIL=0 for its
+          # free-threaded Python; an ordinary Python refuses to start with it.
+          unset PYTHON_GIL
           "${{ steps.py.outputs.python-path }}" -m venv "$RUNNER_TEMP/build-env"
           "$RUNNER_TEMP/build-env/bin/python" -m pip install --quiet --upgrade pip build
       - name: platform wheel (from the staged copy; no sdist, see the header)
-        run: "\"$RUNNER_TEMP/build-env/bin/python\" -m build --wheel --outdir \"$GITHUB_WORKSPACE/dist\" \"$RUNNER_TEMP/metal-wheel\""
+        run: |
+          unset PYTHON_GIL  # as in the step above
+          "$RUNNER_TEMP/build-env/bin/python" -m build --wheel --outdir "$GITHUB_WORKSPACE/dist" "$RUNNER_TEMP/metal-wheel"
       - name: the distribution is metal-woof's, and the wheel is macOS arm64
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -213,6 +225,8 @@ jobs:
           test -f "dist/metal_woof-${VERSION}-py3-none-macosx_14_0_arm64.whl"
           test "$(find dist -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = 1
           (cd dist && shasum -a 256 ./* | tee ../SHA256SUMS)
+      - name: the wheel is under PyPI's file limit
+        run: python .github/ci/wheel_under_limit.py dist/*.whl
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: metal-woof-dist
@@ -245,6 +259,10 @@ jobs:
           "${{ steps.py.outputs.python-path }}" -m venv "$RUNNER_TEMP/smoke"
           "$RUNNER_TEMP/smoke/bin/python" -m pip install --quiet --upgrade pip
           "$RUNNER_TEMP/smoke/bin/python" -m pip install "dist/metal_woof-${VERSION}-py3-none-macosx_14_0_arm64.whl"
+      # No forecast runs here: GitHub's macOS machines have a virtual GPU that
+      # computes NaN where an Apple GPU computes WRF's words (tests.yml,
+      # metal-probe).  docs/dev/ci.md, "Before relying on a published wheel",
+      # is the same check with a forecast, on an Apple-silicon Mac.
       - name: it is metal-woof, at this version, with its bridges and the MLX stack
         working-directory: ${{ runner.temp }}
         env:
@@ -263,8 +281,16 @@ jobs:
           assert woof_rda.__file__.startswith(os.path.dirname(os.path.dirname(woof.__file__))), woof_rda.__file__
           import mlx.core, clang.cindex, nanobind  # the gpu-mlx stack came with it
           print(woof.DISTRIBUTION_NAME, woof.__version__, len(staged), "staged bridges")
+          # The check every `woof go` makes first: the wheel's own libraries
+          # must be accepted on this machine.
+          bridges.check_startup_bridges()
+          # recast-woof-data must be the version this wheel asks for: 1.1.6.573
+          # asked for its own number and refused every packaged table.
+          from woof import data_assets
+          assert any(data_assets.thompson_table_dir().iterdir())
           EOF
           "$RUNNER_TEMP/smoke/bin/woof" --help > /dev/null
+          "$RUNNER_TEMP/smoke/bin/woof" go --help > /dev/null
 
   publish:
     name: publish to PyPI (metal-woof)
@@ -285,6 +311,20 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'schedule'
+        with:
+          sparse-checkout: .github/ci
+          persist-credentials: false
+      - id: due
+        name: still one version a day (another run may have published meanwhile)
+        if: github.event_name == 'schedule'
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          due="$(python3 .github/ci/pypi_publish_due.py "$VERSION")"
+          echo "$due" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: metal-woof-dist
@@ -293,6 +333,7 @@ jobs:
           set -euo pipefail
           (cd dist && shasum -a 256 -c ../SHA256SUMS)
       - name: publish
+        if: github.event_name != 'schedule' || steps.due.outputs.due == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/

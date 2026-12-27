@@ -1,0 +1,180 @@
+"""metal-woof's programs travel as one archive and are unpacked once (woof/native_archive.py)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import multiprocessing
+import os
+import stat
+from pathlib import Path
+
+import pytest
+
+from woof import native_archive as na
+
+FILES = {"rw_tool": b"\x7fprogram" * 4000, "librw_a.dylib": b"library a" * 3000, "librw_b.dylib": b"library b" * 3000}
+
+
+@pytest.fixture
+def archive(tmp_path, monkeypatch):
+    staged = tmp_path / "bridges"
+    staged.mkdir()
+    for name, payload in FILES.items():
+        (staged / name).write_bytes(payload)
+    rows = [{"filename": name, "sha256": hashlib.sha256(payload).hexdigest()} for name, payload in FILES.items()]
+    (staged / na.MANIFEST).write_text(json.dumps({"artifacts": rows}))
+    path = tmp_path / na.ARCHIVE_NAME
+    na.pack(staged, path)
+    monkeypatch.setenv(na.DIRECTORY_ENV, str(tmp_path / "cache"))
+    return path
+
+
+def _whole(directory: Path) -> bool:
+    return all((directory / name).read_bytes() == payload for name, payload in FILES.items())
+
+
+def test_the_set_is_in_a_folder_named_by_the_archives_checksum_and_can_run(archive, tmp_path):
+    directory = na.unpacked(archive)
+    assert directory == tmp_path / "cache" / hashlib.sha256(archive.read_bytes()).hexdigest()
+    assert _whole(directory)
+    for name in FILES:
+        assert stat.S_IMODE((directory / name).stat().st_mode) == 0o755
+    assert [p.name for p in directory.parent.iterdir()] == [directory.name]  # no temporary folder is left
+
+
+def test_the_same_files_pack_to_the_same_bytes(archive, tmp_path):
+    na.pack(tmp_path / "bridges", tmp_path / "again.tar.xz")
+    assert (tmp_path / "again.tar.xz").read_bytes() == archive.read_bytes()
+
+
+def test_a_second_start_writes_nothing(archive, monkeypatch):
+    directory = na.unpacked(archive)
+    before = {p.name: p.stat().st_mtime_ns for p in directory.iterdir()}
+    monkeypatch.setattr(na, "_extract", lambda *a: pytest.fail("unpacked again"))
+    assert na.unpacked(archive) == directory
+    assert {p.name: p.stat().st_mtime_ns for p in directory.iterdir()} == before
+
+
+@pytest.mark.parametrize("damage", ["deleted", "shorter", "same size", "record gone", "not executable"])
+def test_a_damaged_set_is_put_right(archive, damage):
+    directory = na.unpacked(archive)
+    tool = directory / "rw_tool"
+    if damage == "deleted":
+        tool.unlink()
+    elif damage == "shorter":
+        tool.write_bytes(b"half")
+    elif damage == "same size":
+        tool.write_bytes(b"X" * len(FILES["rw_tool"]))
+    elif damage == "record gone":
+        (directory / na.RECORD).unlink()
+        tool.write_bytes(b"half")
+    else:
+        tool.chmod(0o644)
+    assert na.unpacked(archive) == directory and _whole(directory)
+    assert os.access(tool, os.X_OK)
+
+
+def test_an_interrupted_start_leaves_no_set_behind(archive, monkeypatch, tmp_path):
+    real = na._extract
+
+    def stops(source, target):
+        real(source, target)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(na, "_extract", stops)
+    with pytest.raises(KeyboardInterrupt):
+        na.unpacked(archive)
+    assert not list((tmp_path / "cache").iterdir())
+    monkeypatch.setattr(na, "_extract", real)
+    assert _whole(na.unpacked(archive))
+
+
+def _start(archive, gate, results):
+    gate.wait()
+    directory = na.unpacked(archive)
+    results.put(_whole(directory))
+
+
+def test_processes_that_start_together_all_get_the_whole_set(archive, tmp_path):
+    context = multiprocessing.get_context("fork")
+    gate, results = context.Barrier(6), context.Queue()
+    workers = [context.Process(target=_start, args=(archive, gate, results)) for _ in range(6)]
+    for worker in workers:
+        worker.start()
+    assert [results.get(timeout=60) for _ in workers] == [True] * 6
+    for worker in workers:
+        worker.join()
+    assert len(list((tmp_path / "cache").iterdir())) == 1
+
+
+def test_a_folder_that_cannot_be_written_is_named_with_the_way_out(archive, tmp_path, monkeypatch):
+    blocked = tmp_path / "a file"
+    blocked.write_text("")
+    monkeypatch.setenv(na.DIRECTORY_ENV, str(blocked))
+    with pytest.raises(na.UnpackError) as refusal:
+        na.unpacked(archive)
+    assert str(blocked) in str(refusal.value) and na.DIRECTORY_ENV in str(refusal.value)
+    assert refusal.value.remedy == f"export {na.DIRECTORY_ENV}=/path/to/a/folder"
+
+
+def test_a_full_disk_is_named_and_leaves_nothing(archive, tmp_path, monkeypatch):
+    import errno
+
+    def full(*_args):
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(na.shutil, "copyfileobj", full)
+    with pytest.raises(na.UnpackError, match="No space left"):
+        na.unpacked(archive)
+    assert not list((tmp_path / "cache").iterdir())
+
+
+def test_a_damaged_archive_asks_for_a_new_install(archive):
+    archive.write_bytes(archive.read_bytes()[:-200])
+    with pytest.raises(na.UnpackError) as refusal:
+        na.unpacked(archive)
+    assert "damaged" in str(refusal.value) and refusal.value.remedy.startswith("pip install --force-reinstall")
+
+
+def test_an_older_set_is_left_alone(archive, tmp_path):
+    older = tmp_path / "cache" / ("0" * 64)
+    older.mkdir(parents=True)
+    (older / "rw_tool").write_bytes(b"old")
+    na.unpacked(archive)
+    assert (older / "rw_tool").read_bytes() == b"old"
+
+
+@pytest.fixture
+def installed(archive, tmp_path, monkeypatch):
+    """A metal-woof whose package holds the archive."""
+    from woof import native_package
+
+    package = tmp_path / "recast_woof_native"
+    package.mkdir()
+    (package / "VERSION").write_text("1.2.13.7\n")
+    archive.rename(package / na.ARCHIVE_NAME)
+    monkeypatch.setattr(native_package, "_located", lambda: package)
+    monkeypatch.setattr(native_package, "mixed_install", lambda: None)
+    monkeypatch.setattr(native_package, "carrier", lambda: "metal-woof")
+    monkeypatch.setattr("woof.data_assets._required_version", lambda name: "1.2.13.7")
+    native_package.installed.cache_clear()
+    yield native_package
+    native_package.installed.cache_clear()
+
+
+def test_the_installed_package_answers_with_the_unpacked_folder(installed, tmp_path):
+    state = installed.installed()
+    assert state.problem is None and state.directory.parent == tmp_path / "cache" and _whole(state.directory)
+
+
+def test_woof_go_stops_with_the_folder_and_the_setting(installed, tmp_path, monkeypatch):
+    from woof import bridges
+
+    blocked = tmp_path / "a file"
+    blocked.write_text("")
+    monkeypatch.setenv(na.DIRECTORY_ENV, str(blocked))
+    with pytest.raises(bridges.StaleBridgeError) as refusal:
+        bridges.check_startup_bridges()
+    assert str(blocked) in str(refusal.value) and f"export {na.DIRECTORY_ENV}=" in str(refusal.value)
+    assert installed.install_command().startswith(f"export {na.DIRECTORY_ENV}=")

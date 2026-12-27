@@ -44,6 +44,26 @@ def _is_rda(requirement: str) -> bool:
     return re.match(r"[A-Za-z0-9._-]+", requirement).group() == RDA_DISTRIBUTION  # type: ignore[union-attr]
 
 
+#: What the Mac wheel leaves out, per package, as package-data patterns: files
+#: only an NVIDIA (or AMD) card or a developer tool reads, and the reference
+#: data `woof verify` and the parity checks grade against (no forecast reads
+#: it; woof.data_assets.require_verify_oracle says where it is).  PyPI refuses
+#: a wheel above 104,857,600 bytes, and with all of it the 1.2.13 wheel came to
+#: about 149 MB.  The tree and recast-woof's wheel keep them, so a source
+#: checkout on a Mac has them too.
+LEFT_OUT = {
+    "woof": (
+        "data/kernel-packs/*",         # compiled NVIDIA images (woof.kernel_aot, woof.hex.cuda_backend.aot)
+        "data/mynn471/images/*",       # compiled NVIDIA images (woof.core.mynn471_gpu)
+        "data/mynn480/images/*",       # compiled NVIDIA images (woof.core.mynn480_gpu)
+        *(f"data/{tree}/*" for tree in ("gbmpbl/oracle", "gfs_pbl/oracle", "keps/oracle", "keps/wrf471",
+                                        "mrf/oracle", "mynn/oracle", "pxlsm/oracle")),
+    ),
+    "woof.verify": ("ftz_claim_sites.json",),  # read by tools/ftz_receipt and its test
+    "woof.hex": ("data/compiler-recipes*.json",),  # NVIDIA compiler requests (woof.hex.cuda_backend.aot_build)
+}
+
+
 def rewrite(text: str, version: str, rda: str) -> str:
     """``text`` (pyproject.toml) as metal-woof's; ``rda`` is recast-woof-rda's own pyproject.toml."""
     project = tomllib.loads(text)["project"]
@@ -85,6 +105,22 @@ def rewrite(text: str, version: str, rda: str) -> str:
     text = once(r'^(dependencies = \[(?:[^\]]|\n)*?)\]',
                 lambda m: f"{m.group(1)}, {added}]", text)  # type: ignore[arg-type]
 
+    # Ahead of the tree's own exclude entries.
+    head, table, tail = text.partition("[tool.setuptools.exclude-package-data]\n")
+    if not table:
+        raise SystemExit("no [tool.setuptools.exclude-package-data] table")
+    for package, patterns in LEFT_OUT.items():
+        key = package if "." not in package else f'"{package}"'
+        rows = "".join(f'"{pattern}", ' for pattern in patterns)
+        if re.search(rf"^{re.escape(key)} = \[", tail.partition("\n[")[0], re.MULTILINE):
+            tail = once(rf"^{re.escape(key)} = \[", f"{key} = [{rows}", tail)
+        else:
+            tail = f"{key} = [{rows}]\n{tail}"
+    text = head + table + tail
+
+    left_out = tomllib.loads(text)["tool"]["setuptools"]["exclude-package-data"]
+    for package, patterns in LEFT_OUT.items():
+        assert set(patterns) <= set(left_out[package]), package
     rewritten = tomllib.loads(text)["project"]
     assert rewritten["name"] == METAL_NAME
     assert rewritten["version"] == version

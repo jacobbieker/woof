@@ -475,6 +475,13 @@ class _OperationalBuildPy(_BuildPy):
             return  # an editable install reads the checkout's plain files
         for relative, plain, packed in pack_wheel_xz_data(Path(self.build_lib)):
             self.announce(f"packed {relative} as xz: {plain:,} -> {packed:,} B", level=2)
+        programs = Path(self.build_lib) / "recast_woof_native" / "bridges"
+        if _self_contained_platform() is not None and programs.is_dir():
+            # The Mac wheel carries its programs as one archive (woof/native_archive.py says why).
+            native_archive = runpy.run_path(str(_HERE / "woof" / "native_archive.py"))
+            packed = native_archive["pack"](programs, programs.with_name(native_archive["ARCHIVE_NAME"]))
+            shutil.rmtree(programs)
+            self.announce(f"packed the native programs: {packed:,} B", level=2)
 
     def find_package_modules(self, package, package_dir):  # noqa: D102
         return [row for row in super().find_package_modules(package, package_dir)

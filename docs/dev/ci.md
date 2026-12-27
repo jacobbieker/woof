@@ -179,12 +179,16 @@ GPUWM_WRF_EXACT=1 pixi run -e mlx python -m pytest -q tests/test_kessler_wrf461_
 source built for Apple silicon. It never touches `publish.yml` or
 `publish-data.yml`, which publish `recast-woof`.
 
-- **When:** a daily schedule (04:17 UTC), which publishes the newest
-  `metal-vX.Y.Z[.N]` tag; or a manual run given a version (it publishes only
+- **When:** a schedule with four tries a day (04:17, 10:17, 16:17 and 22:17
+  UTC; GitHub often has no macOS machine free, and gives the build up), which
+  publishes the newest `metal-vX.Y.Z[.N]` tag, at most one version a day; or a manual run given a version (it publishes only
   with `publish` ticked); or a pushed tag (never fired by
   `release-metal.yml`, whose `GITHUB_TOKEN` pushes start no workflow). A
-  scheduled run resolves the newest tag, checks it out, and skips cleanly,
-  with no build, when that version is already on PyPI. Versions are
+  scheduled run resolves the newest tag in a Linux job and skips cleanly,
+  before a macOS machine is asked for, when that version is already on PyPI
+  or PyPI received any version in the last 20 hours
+  (`.github/ci/pypi_publish_due.py`, asked again before the upload). If PyPI
+  does not answer, the run fails and publishes nothing. Versions are
   upstream's release plus a fork build number, for example `1.1.3.1`.
 - **Every merge releases on GitHub, not PyPI:**
   `.github/workflows/release-metal.yml` runs on each push to `main`. It takes
@@ -217,7 +221,21 @@ source built for Apple silicon. It never touches `publish.yml` or
   the wheel's export. No sdist is built.
 - **Smoke:** the wheel is installed into a fresh venv outside the checkout;
   it must report `metal-woof` at the tag's version, carry its bridges and
-  import the MLX stack.
+  import the MLX stack, its libraries must pass the check `woof go` makes at
+  start-up, a packaged data table must be readable, and `woof go --help` must
+  run. No forecast runs there: GitHub's macOS machines have a virtual GPU that
+  computes NaN where an Apple GPU computes WRF's words.
+- **Before relying on a published wheel**, on an Apple-silicon Mac and outside
+  any checkout: install it in a new environment under its real four-part
+  version, run `woof doctor`, then `woof go` on a small case (60 by 60 cells,
+  10 minutes is enough) to its end. The faults of the wheels up to 1.2.10
+  showed only there.
+- **Size:** PyPI refuses a file above 104,857,600 bytes. The build fails above
+  that and warns from 95 % of it (`.github/ci/wheel_under_limit.py`). The Mac
+  wheel leaves out what only an NVIDIA card, a developer tool or `woof verify`
+  reads (`LEFT_OUT` in `tools/metal_woof_project.py`), and carries the Rust
+  programs as one archive that is unpacked on first use
+  (`woof/native_archive.py`).
 - **Publish:** PyPI trusted publishing, environment `pypi-metal`, after the
   digests are re-checked against the build's `SHA256SUMS`.
 
