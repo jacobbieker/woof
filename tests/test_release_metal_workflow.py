@@ -303,3 +303,30 @@ def test_a_checkout_is_never_thinned(tmp_path):
 def test_every_left_out_pattern_names_files_of_this_tree():
     for pattern in _project_tool().LEFT_OUT:
         assert any(path.is_file() for path in ROOT.glob(pattern)), pattern
+
+
+def test_a_build_is_never_cancelled_and_stops_early_when_another_try_published():
+    """GitHub does not say whether a job waiting for a machine counts as running, so neither kind may be cancelled."""
+    jobs = _publish_workflow()["jobs"]
+    assert jobs["build"]["concurrency"]["cancel-in-progress"] is False
+    assert jobs["build"]["concurrency"]["queue"] == "max"
+    steps = jobs["build"]["steps"]
+    at = next(i for i, s in enumerate(steps) if s.get("id") == "due")
+    assert "pypi_publish_due.py" in steps[at]["run"]
+    assert all("setup-pixi" not in s.get("uses", "") and "cargo" not in s.get("run", "") for s in steps[:at])
+    assert len(steps) > at + 8 and all(s["if"] == "steps.due.outputs.due == 'true'" for s in steps[at + 1:])
+    assert jobs["smoke"]["if"] == "needs.build.outputs.due == 'true'"
+
+
+@pytest.mark.parametrize("event, answer, due", [
+    ("schedule", "true", "true"), ("schedule", "false", "false"), ("workflow_dispatch", "false", "true"),
+    ("push", "false", "true")])
+def test_the_macos_machine_asks_again_only_for_a_scheduled_try(tmp_path, event, answer, due):
+    script = tmp_path / ".github/ci/pypi_publish_due.py"
+    script.parent.mkdir(parents=True)
+    script.write_text(f"print('due={answer}')\n")
+    (step,) = [s for s in _publish_workflow()["jobs"]["build"]["steps"] if s.get("id") == "due"]
+    out = tmp_path / "out"
+    subprocess.run(["bash", "-c", step["run"]], cwd=tmp_path, check=True,
+                   env={"PATH": "/usr/bin:/bin", "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(out), "VERSION": "1.2.3"})
+    assert out.read_text() == f"due={due}\n"

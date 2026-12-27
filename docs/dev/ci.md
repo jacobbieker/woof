@@ -205,9 +205,9 @@ source built for Apple silicon. It never touches `publish.yml` or
   carries `[skip release]` is not released. To publish a particular tag, run
   this workflow by hand with `version` set to it and `publish` ticked.
 - **Concurrency:** on the build job, scheduled and tag runs share one group.
-  A build that runs or waits for a macOS machine is never cancelled by the
-  next try, which would lose its place in the queue. A manual run has its own
-  group per version. The
+  No build is cancelled or replaced, running or waiting. Each try takes its
+  turn and, once on its macOS machine, asks PyPI again and stops early when an
+  earlier try has published. A manual run has its own group per version. The
   publish job has its own non-cancelling group, so an upload under way
   finishes. A scheduled run uses this workflow file from `main` but builds
   the newest tag's source and tools.
