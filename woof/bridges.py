@@ -2818,8 +2818,15 @@ def artifact_remedy(*, env_var: str, filename: str, subject: str,
         f"  #   (relative to the directory you ran git clone in)")
     from woof import native_package
 
-    offer = _offer_for(artifact)
+    from woof.bridge_assets import only_in_wheel
+
+    in_wheel = only_in_wheel(filename)
+    offer = None if in_wheel else _offer_for(artifact)
     package = native_package.remedy(filename, artifact)
+    if in_wheel and package is None:
+        # The wheel's copy is there and does not serve: the release holds no other.
+        package = (f"# metal-woof itself carries {subject}.  This installs it again:\n"
+                   f"  {native_package.install_command(reinstall=True)}")
     if package is not None:
         # The programs came with ``pip install recast-woof`` and this install lost
         # them: one pip line, and no build.

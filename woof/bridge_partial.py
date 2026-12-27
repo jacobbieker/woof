@@ -101,9 +101,10 @@ def fetch_partial(pins, bundle, dest: Path, artifacts=None, *, progress=print, u
     unknown = wanted - known
     in_wheel = unknown & {row.name for row in assets.wheel_artifacts()} if getattr(bundle, "parts", ()) else set()
     if in_wheel:
+        from .native_package import install_command
         raise assets.BridgeAssetError(
             "nothing to fetch for " + ", ".join(sorted(in_wheel)) + ": the metal-woof wheel carries it, and unpacks it "
-            "on first use; if it is missing or damaged, reinstall metal-woof")
+            "on first use; if it is missing or damaged: " + install_command(reinstall=True))
     if unknown:
         raise assets.BridgeAssetError("partial fetch names unpinned artifacts: " + ", ".join(sorted(unknown)))
     if getattr(bundle, "parts", ()):

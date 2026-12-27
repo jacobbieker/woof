@@ -3076,6 +3076,8 @@ def _fetch_bridges_main(args) -> int:
             if getattr(args, "artifact", None):
                 raise BridgeAssetError("--artifact requires --partial")
             code = _stage_estate(args, pins, bundle, dest)
+            if getattr(args, "dest", None) is None:
+                code = max(code, _check_wheel_programs(bundle))
             if code == 0 and getattr(args, "dest", None) is None:
                 code = _stage_hex_helpers(args)
             return code
@@ -3084,6 +3086,40 @@ def _fetch_bridges_main(args) -> int:
     except BridgeAssetError as error:
         print(f"woof fetch-bridges: REFUSED: {error}")
         return 2
+
+
+def only_in_wheel(name: str) -> bool:
+    """Does the wheel here carry ``name`` (a program, or its file name) and the release not?  True only on a Mac."""
+
+    try:
+        bundle = load_pins().bundle_for(host_platform())
+    except BridgeAssetError:
+        return False
+    return (bundle is not None and bool(bundle.parts)
+            and any(name in (row.name, artifact_filename(row, bundle.platform)) for row in wheel_artifacts())
+            and not any(name in (pin.artifact, pin.filename) for pin in bundle.binaries))
+
+
+def _check_wheel_programs(bundle: BundlePin) -> int:
+    """The programs only the wheel carries: say that they are there, or the pip line that brings them back.
+
+    Doctor and many refusals name ``woof fetch-bridges`` for any missing program, so on a Mac it answers for these too.
+    """
+
+    if not bundle.parts:
+        return 0
+    from woof import native_package
+
+    here = [row for row in wheel_artifacts() if only_in_wheel(row.name)]
+    missing = {row.name: line for row in here
+               if (line := native_package.remedy(artifact_filename(row, bundle.platform), row.name))}
+    if missing:
+        print(f"woof fetch-bridges: {len(missing)} program(s) that come in the wheel, not from the release, "
+              f"are missing: {', '.join(missing)}\n{next(iter(missing.values()))}")
+        return 1
+    if native_package.installed().problem is None:
+        print(f"woof fetch-bridges: the {len(here)} programs that come in the wheel are in place")
+    return 0
 
 
 def _stage_hex_helpers(args) -> int:

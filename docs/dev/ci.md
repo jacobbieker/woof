@@ -225,7 +225,8 @@ source built for Apple silicon. It never touches `publish.yml` or
   (`tools/metal_parts.py`): one archive for each native workspace and one for
   the maps. The programs the wheel itself carries are not in them, except
   `rw_wrfbatch` and `rw_fetch`, which some of the others look for in their own
-  folder. Each archive carries the licence texts of what is in it, and no others
+  folder. `woof fetch-bridges` checks the wheel's own programs too, and names the
+  pip line if one is missing. Each archive carries the licence texts of what is in it, and no others
   (`tools/archive_licences.py`): LICENSE, the entries of NOTICE that apply, and
   the texts of the crates linked into its programs. The wheel lists every
   archive's checksum and the release that holds it. `rw_href` is left out: it

@@ -562,6 +562,16 @@ def no_bundle_for_this_machine() -> bool:
         return False
 
 
+def _only_in_wheel(name: str) -> bool:
+    """Does metal-woof's wheel carry ``name`` and its release not?"""
+
+    try:
+        from woof.bridge_assets import only_in_wheel  # noqa: PLC0415 - lazy on purpose
+        return only_in_wheel(name)
+    except Exception:  # pragma: no cover - a woof without the question
+        return False
+
+
 def _gpuwm_package_dir() -> Path | None:
     try:
         import woof  # noqa: PLC0415 - lazy on purpose
@@ -773,6 +783,13 @@ def remedy(spec: EngineSpec) -> str:
         f"      # into {_staging_dir() or USER_BRIDGE_DIR}, where the ladder above reads it.",
         "      # Requires a published bundle for this platform.",
     ]
+
+    if _only_in_wheel(spec.name):
+        from woof.native_package import install_command  # noqa: PLC0415 - lazy on purpose
+        staged = [
+            f"  {install_command(reinstall=True)}",
+            f"      # metal-woof itself carries {spec.name}; this installs it again.",
+        ]
 
     bundled = gpuwm_bundles(spec)
     if bundled is not None and no_bundle_for_this_machine():

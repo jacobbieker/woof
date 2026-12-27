@@ -387,6 +387,42 @@ def test_doctor_and_the_list_say_which_release_a_program_belongs_to(parts, tmp_p
     assert where in doctor._staged_estate_check().detail
 
 
+def test_on_a_mac_fetch_bridges_answers_for_the_programs_in_the_wheel_too(parts, tmp_path, monkeypatch, capsys):
+    """Refusals name ``woof fetch-bridges`` for any program: here it must not end well while one of the wheel's is gone."""
+    from woof import native_package
+    from woof.hex import engines
+    from woof.obs import nexrad
+    parts.build("one")
+    _pinned(parts, tmp_path / "one", tmp_path / "pins.json")
+    _on_a_mac(monkeypatch, tmp_path / "pins.json")
+    wheel, pip = tmp_path / "wheel", "pip install --force-reinstall --no-deps metal-woof==1.2.3.4"
+    wheel.mkdir()
+    for row in bridge_assets.wheel_artifacts():
+        (wheel / bridge_assets.artifact_filename(row, MAC)).touch()
+    package = native_package.NativePackage(wheel, "1.2.3.4", "1.2.3.4", None)
+    for name, answer in {"installed": lambda: package, "carrier": lambda: "metal-woof", "mixed_install": lambda: None,
+                         "_is_checkout": lambda root: False, "_pip_has_programs_for_this_system": lambda: True}.items():
+        monkeypatch.setattr(native_package, name, answer)
+    monkeypatch.setattr(bridges, "sources_present", lambda *_: False)
+    monkeypatch.setattr(bridges, "default_bridge_dir", lambda: tmp_path / "fetched")
+    monkeypatch.setattr(bridge_assets, "_stage_hex_helpers", lambda args: 0)
+
+    def fetch():
+        code = bridge_assets.fetch_bridges_main(SimpleNamespace(from_dir=str(tmp_path / "one")))
+        return code, capsys.readouterr().out
+    code, said = fetch()
+    assert code == 0 and "programs that come in the wheel are in place" in said
+    (wheel / "grib2_dump").unlink()
+    code, said = fetch()
+    assert code == 1 and "1 program(s) that come in the wheel" in said and "grib2_dump" in said and pip in said
+    # there or not, a program only the wheel holds is never offered as a download
+    spec = next(row for row in engines.ENGINES if row.name == "rw_mpas_init")
+    for text in (bridges.bridge_remedy("grib2_dump"), nexrad.nexrad_remedy(), engines.remedy(spec)):
+        assert pip in text and "fetch-bridges" not in text and "no prebuilt programs" not in text
+    assert "fetch-bridges" in next(engines.remedy(row) for row in engines.ENGINES if row.name == "rw_mpas_mesh")
+    assert not bridge_assets.only_in_wheel("rw_hail") and not bridge_assets.only_in_wheel("rw_fetch")
+
+
 @pytest.mark.parametrize("whole", [True, False])
 def test_a_missing_file_names_the_release_it_was_looked_for_on(parts, tmp_path, monkeypatch, whole):
     from urllib.error import HTTPError
