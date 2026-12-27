@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- RRTMG-K radiation (`ra_lw_physics = ra_sw_physics = 14`) runs again in a default (fast) WRF-route forecast. Every
+  release from `metal-v1.2.4.1` until this one stops at the first shortwave call (`'CudaSWK' object has no attribute
+  '_fast_lock'`), on CUDA and Metal. `woof hex forecast` and strict numerics were not affected.
 - Metal: regional gradients and 4D-Var with the Noah land surface load again. Every release from
   `metal-v1.2.10.327` (#1840) until this one stops with a `WorkaroundDrift` error when it loads the Noah gradient
   kernels on a Mac. No result was wrong, and CUDA was not affected.
