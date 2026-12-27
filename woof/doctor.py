@@ -7102,6 +7102,9 @@ def _native_package_check() -> Check:
             f"{state.found} is installed; its programs are in "
             f"{state.directory}",
             brief=f"{name} {state.found} matches")
+    if state.remedy is not None:
+        return Check(name, "missing", state.problem, state.remedy, action=state.remedy,
+                     brief="the programs are not unpacked", severity="broken")
     if state.found is not None and bridge_assets.host_platform() is None:
         return Check(
             name, "info",

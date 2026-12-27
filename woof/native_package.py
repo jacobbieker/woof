@@ -197,7 +197,9 @@ def installed() -> NativePackage:
         try:
             directory = native_archive.unpacked(archive)
         except native_archive.UnpackError as error:
-            return NativePackage(absent, required, found, str(error), error.remedy)
+            # this version again: --no-deps keeps the companions, which fit no other
+            return NativePackage(absent, required, found, str(error),
+                                 error.remedy or f"pip install --force-reinstall --no-deps {name}=={required}")
     if not (directory / NATIVE_MANIFEST).is_file():
         return NativePackage(
             directory, required, found,

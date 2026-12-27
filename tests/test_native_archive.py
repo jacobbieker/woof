@@ -67,6 +67,7 @@ def test_a_damaged_set_is_put_right(archive, damage):
         tool.write_bytes(b"half")
     elif damage == "same size":
         tool.write_bytes(b"X" * len(FILES["rw_tool"]))
+        os.utime(tool, (1, 1))  # a write within one clock tick of the unpacking would keep the old time
     elif damage == "record gone":
         (directory / na.RECORD).unlink()
         tool.write_bytes(b"half")
@@ -135,7 +136,37 @@ def test_a_damaged_archive_asks_for_a_new_install(archive):
     archive.write_bytes(archive.read_bytes()[:-200])
     with pytest.raises(na.UnpackError) as refusal:
         na.unpacked(archive)
-    assert "damaged" in str(refusal.value) and refusal.value.remedy.startswith("pip install --force-reinstall")
+    assert "damaged" in str(refusal.value) and refusal.value.remedy is None
+
+
+def test_an_archive_with_changed_bytes_is_damaged_too(archive):
+    held = bytearray(archive.read_bytes())
+    held[len(held) // 2:len(held) // 2 + 16] = b"\xff" * 16
+    archive.write_bytes(held)
+    with pytest.raises(na.UnpackError, match="damaged"):
+        na.unpacked(archive)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+def test_a_whole_set_in_a_folder_nobody_may_write_is_used(archive, monkeypatch):
+    directory = na.unpacked(archive)
+    os.utime(directory / "rw_tool", (1, 1))
+    monkeypatch.setattr(na, "_extract", lambda *a: pytest.fail("unpacked again"))
+    directory.chmod(0o555)
+    try:
+        assert na.unpacked(archive) == directory
+    finally:
+        directory.chmod(0o755)
+
+
+def test_only_old_leftovers_of_killed_unpackings_go(archive, tmp_path):
+    old, new = tmp_path / "cache" / ".unpacking-old", tmp_path / "cache" / ".unpacking-new"
+    for folder in (old, new):
+        folder.mkdir(parents=True)
+        (folder / "half").write_bytes(b"x")
+    os.utime(old, (1, 1))
+    na.unpacked(archive)
+    assert not old.exists() and new.exists()
 
 
 def test_an_older_set_is_left_alone(archive, tmp_path):
@@ -179,3 +210,14 @@ def test_woof_go_stops_with_the_folder_and_the_setting(installed, tmp_path, monk
         bridges.check_startup_bridges()
     assert str(blocked) in str(refusal.value) and f"export {na.DIRECTORY_ENV}=" in str(refusal.value)
     assert installed.install_command().startswith(f"export {na.DIRECTORY_ENV}=")
+
+
+def test_a_damaged_archive_asks_for_the_same_version_again(installed, tmp_path):
+    from woof import doctor
+
+    archive = tmp_path / "recast_woof_native" / na.ARCHIVE_NAME
+    archive.write_bytes(archive.read_bytes()[:-200])
+    line = "pip install --force-reinstall --no-deps metal-woof==1.2.13.7"
+    assert installed.installed().remedy == line == installed.install_command()
+    check = doctor._native_package_check()
+    assert check.status == "missing" and line in str(check.__dict__) and "recast-woof-rda" not in check.detail

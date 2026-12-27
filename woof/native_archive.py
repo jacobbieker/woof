@@ -17,12 +17,15 @@ Sets of earlier versions stay until the user deletes their folders.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import lzma
 import os
 import shutil
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 ARCHIVE_NAME = "bridges.tar.xz"
@@ -33,9 +36,9 @@ RECORD = "unpacked.json"
 
 
 class UnpackError(RuntimeError):
-    """The programs could not be put in place; ``remedy`` is the line that helps."""
+    """The programs could not be put in place; ``remedy`` is the line that helps, None for a new install."""
 
-    def __init__(self, text: str, remedy: str = "pip install --force-reinstall --no-deps metal-woof"):
+    def __init__(self, text: str, remedy: str | None = None):
         super().__init__(text)
         self.remedy = remedy
 
@@ -112,11 +115,20 @@ def _damaged(directory: Path, rows: dict) -> tuple[list[str], bool]:
                 bad.append(name)
             else:
                 touched = True
-                if not name.endswith(".json"):
+                if not name.endswith(".json") and not state.st_mode & 0o100:
                     path.chmod(0o755)
         except OSError:
             bad.append(name)
     return bad, touched
+
+
+def _clear_leftovers(folder: Path) -> None:
+    """Remove the temporary folders of unpackings that were killed more than a day ago; they were never a set."""
+
+    for path in folder.glob(".unpacking-*"):
+        with contextlib.suppress(OSError):
+            if time.time() - path.stat().st_mtime > 86400:
+                shutil.rmtree(path, ignore_errors=True)
 
 
 def _put_in_place(archive: Path, directory: Path) -> None:
@@ -125,9 +137,11 @@ def _put_in_place(archive: Path, directory: Path) -> None:
         bad, touched = _damaged(directory, rows)
         if not bad:
             if touched:
-                _write_record(directory, {name: _row(directory / name, row["sha256"]) for name, row in rows.items()})
+                with contextlib.suppress(OSError):  # only saves the next start the hashing: the set is whole
+                    _write_record(directory, {name: _row(directory / name, row["sha256"]) for name, row in rows.items()})
             return
     directory.parent.mkdir(parents=True, exist_ok=True)
+    _clear_leftovers(directory.parent)
     fresh = Path(tempfile.mkdtemp(prefix=".unpacking-", dir=directory.parent))
     try:
         rows = _extract(archive, fresh)
@@ -156,8 +170,8 @@ def unpacked(archive: Path) -> Path:
     try:
         directory = directory / _sha256(archive)
         _put_in_place(archive, directory)
-    except (OSError, EOFError, ValueError, KeyError, TypeError, tarfile.TarError) as error:
-        text = f"its native programs could not be unpacked into {directory}: {error}"
+    except (OSError, EOFError, ValueError, KeyError, TypeError, tarfile.TarError, lzma.LZMAError) as error:
+        text = f"woof's native programs could not be unpacked into {directory}: {error}"
         if isinstance(error, OSError):
             raise UnpackError(f"{text}.  They need about 105 MB there; {DIRECTORY_ENV} names another folder",
                               f"export {DIRECTORY_ENV}=/path/to/a/folder") from error
@@ -169,7 +183,6 @@ def pack(directory: Path, archive: Path) -> int:
     """Write ``directory``'s files as ``archive``, the same bytes for the same files; its size."""
 
     import io
-    import lzma
 
     files = sorted(path for path in directory.iterdir() if path.is_file())
     if MANIFEST not in {path.name for path in files}:
