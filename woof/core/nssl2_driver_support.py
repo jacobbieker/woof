@@ -207,6 +207,7 @@ def gather_initialize_and_sediment(
         predicted_ccn: bool = True,
         nssl_cccn: float = 0.5e9,
         shapes=DEFAULT_SHAPES,
+        fallout_state=None,
         ) -> NSSL2DriverWorkspace:
     """Gather once, initialize moments, diagnose KF numbers, and sediment.
 
@@ -230,6 +231,9 @@ def gather_initialize_and_sediment(
     unactivated CCN from the base concentration every step
     (``module_mp_nssl_2mom.F:2734``).  ``qnn`` is then neither read nor
     written by the scheme.
+
+    ``fallout_state``: the parent state of a partial-depth band
+    (:mod:`woof.core.partial_nest_fall`).
     """
     if not isinstance(first_step, bool):
         raise TypeError("first_step must be bool")
@@ -351,6 +355,10 @@ def gather_initialize_and_sediment(
             (column_blocks,),(_COLUMN_TPB,),
             (state,air_density,drag_cd,np.int32(nz),np.int32(ny),np.int32(nx),np.int32(1)))
 
+    if fallout_state is not None:
+        from woof.core import partial_nest_fall
+        planes = {name: state[index] for name, index in _FIELD_INDEX.items()}
+        partial_nest_fall.before(fallout_state, planes)
     if gamma is not None and nz <= _SHALLOW_KMAX:
         shape_kernel("nssl2_driver_support", "nssl2_sediment_all_parallel_64", shapes)(
             (ncol, 6), (_COLUMN_TPB,),
@@ -387,6 +395,8 @@ def gather_initialize_and_sediment(
             (air_density, temperature_k, state[_QC], state[_NC], dz,
              ignored_accumulator, step,
              np.int32(nz), np.int32(ny), np.int32(nx)))
+    if fallout_state is not None:
+        partial_nest_fall.after(fallout_state, planes)
 
     return NSSL2DriverWorkspace(
         state=state, category_surface_export=category_export,
