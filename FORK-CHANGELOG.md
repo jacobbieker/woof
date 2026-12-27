@@ -26,6 +26,10 @@ releases and is kept as upstream wrote it.
       A default fast hex run gets not only faster arithmetic but also the engine's repairs for Thompson, MYNN and RUC,
       which hex runs did not have before, and `--fast off` takes both away. (Suites on the engine's own schemes, such
       as `arwen_thompson_column`; MPAS's suites do not use those.) An older run that is continued keeps its old physics;
+      One repair moves such a run most: `WOOF_ICE_SIZE`, the size radiation takes for cloud ice and snow. On the same
+      three hours of storms with `arwen_thompson_column` it lowers the sunshine at the ground by 61 W/m2 on average and
+      the 2 m temperature by 0.47 K, all that the ten repairs do together. Upstream took it up against GOES-16 on four
+      days: sunshine too strong by 39 W/m2 with it and by 53 without. `WOOF_ICE_SIZE=0` turns this one off;
     - a hex mesh whose finest cell is under 5 km calls radiation every 10 to 15 minutes (12 at 3 km), no longer every 30:
       `--radiation-seconds 1800`. Exact mode keeps 30;
       Measured on three hours of afternoon storms (`convection_permitting`, 3 km, 200 km across; root mean square over
