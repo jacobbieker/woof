@@ -247,11 +247,18 @@ def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
     for other in (beside, replace(first, carry_fallout=False), replace(first, k_top=band.k_top)):
         assert default_choice(band, wsm6, wsm6, (other,)) == (True, None)
     assert default_choice(band, thompson, thompson, (first,)) == (True, None)
-    for mp in (3, 4, 9, 13, 14, 18):
+    for mp in (3, 4, 9, 13, 18):
         wdm = replace(thompson, mp_physics=mp)
         on, note = default_choice(band, wdm, wdm)
         assert not on and "carry_fallout = true turns it on" in note
         assert "not measured" not in note
+    # WDM5: on together with balance_water, and off where that is off.
+    wdm5 = replace(thompson, mp_physics=14)
+    assert default_choice(band, wdm5, wdm5) == (True, None)
+    on, note = default_choice(band, wdm5, wdm5, balance=False)
+    assert not on and "balance_water = false" in note and "carry_fallout = true turns it on alone" in note
+    on, note = default_choice(band, replace(wdm5, moist_adv_opt=2), wdm5)
+    assert not on and "moist_adv_opt = 2" in note
     for mp in (2, 6, 7, 10, 16, 24, 26, 28, 38, 97):
         scheme = replace(thompson, mp_physics=mp)
         assert default_choice(band, scheme, scheme) == (True, None)
