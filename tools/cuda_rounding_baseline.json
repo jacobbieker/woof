@@ -4369,7 +4369,7 @@
    },
    {
     "file": "woof/core/kernels/morrison_aero.cu",
-    "sha256": "bf7352c98693d5d693a1d7024f01f8e73d7f65b7022d4cd1b3d2c90de0e1343d"
+    "sha256": "3db510f56c4e530cc7a3a6385e2176d21ab3bf04e8693492c7d4cf682285933f"
    },
    {
     "file": "woof/core/kernels/morrison_aero_refl.cu",

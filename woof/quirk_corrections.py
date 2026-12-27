@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ26, FQ28, FQ29, FQ31 and FQ33
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31 and FQ33
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -224,6 +224,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "the TEMF surface layer's exchange coefficients take the velocity scale with its 0.01 m/s floor, where "
         "WRF floors only the carried value and still air gives zero coefficients and NaN over land",
         active=lambda get: int(get("sf_sfclay_physics") or 0) == 10),
+    QuirkCorrection(
+        "morrison_aero_vapour_limit", "wrf", False, True, 'mp_physics = 40',
+        "aerosol-aware Morrison scales ice nucleation and deposition to the vapour a cell holds where they "
+        "would take more, where WRF leaves vapour negative in very cold air",
+        active=lambda get: int(get("mp_physics") or 0) == 40),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -639,7 +644,8 @@ def apply_run_corrections(kw: dict) -> dict:
 #: them.  A checkpoint without the key resumes without the correction
 #: (woof.checkpoint_corrections).  Append a new correction last: the order is
 #: the order the builds got them in, and a hex checkpoint is known by it.
-RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft", "temf_calm_exchange_floor")
+RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft", "temf_calm_exchange_floor",
+                    "morrison_aero_vapour_limit")
 
 
 def run_scheme_active(key: str, cfg, defaults=None) -> bool:

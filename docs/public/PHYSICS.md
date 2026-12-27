@@ -554,6 +554,24 @@ transitions and RTE+RRTMGP lack qualified closures and are refused by name.
 | P3 prognostic droplet number | 51 | experimental-runtime | one ice category with transported `QNCLOUD`; strict CUDA replay of native WRF step 31 matches all 87,614 computed words; one three-hour stock-namelist real forecast completed, with hourly Rust maps beside native WRF and 13-station observations; 0.379 ms versus MP50 0.349 ms on 4,544 real-derived columns; 187 checkpoint arrays resume byte-identically; same-scheme nests carry Nc in both feedback modes. [Runtime receipt](wrf-comparison/mp51-real-runtime.md). This one case does not establish forecast skill; mixed-scheme Nc conversion remains explicitly refused |
 | P3 two-category | 52 | implemented-unverified | Full two-category CUDA port with prognostic cloud number and WRF table 2. Strict replay of 16 captures from a real native forecast: **1,456,320 words, zero differences**; table 2: 500,000 words, zero differences. One three-hour real `woof go` forecast was inspected on Rust maps beside native WRF and MRMS at three hours; both models underpredict the observed convection. Same-scheme nests with feedback 0/1, checkpoint continuation, strict native warm start and independent ensemble members execute. RTX 5090 stage time is 0.937 ms versus MP50 0.648 ms (1.448×), with measured additional second-category work. Mixed-scheme and offline-parent partition refusals remain explicit; the captured native restart needs strict mode to preserve its small negative moisture values. No observation skill or whole-model bitwise WRF agreement is claimed. See [the receipts and scope](../../tools/p3_wrf461_oracle/README.md#candidate-qualification-2026-11-01). |
 
+**Correction: `morrison_aero_vapour_limit` (on in correct mode, finding FQ25).**
+WRF's aerosol-aware Morrison (`mp_physics = 40`) forms ice from 99.9% of water
+saturation, but limits what deposition and nucleation take from vapour only
+above ice saturation. Near 160 K water saturation is the lower of the two and
+ice saturation is set to it, so just below saturation nucleation can take more
+vapour than the cell has: native WRF 4.6.1 turns 5.9e-9 kg/kg into -4.05e-6.
+After WRF's own calculation of the processes, the correction computes the cells
+that take more vapour than they hold again. There it scales nucleation and deposition to the
+vapour the cell holds, with the ice and heat they make; crystal numbers are not
+scaled, as in WRF's own limiter. Rounding can still leave vapour a trace below
+zero, and the cell's largest condensate then gives that back. That step also fills
+vapour that arrived negative, for example from transport, where that one species
+holds enough; where it does not, vapour stays negative. No other cell is written, so
+columns whose processes never take more vapour than there is keep WRF's words.
+In WRF a trace of condensate (below 1e-8) that evaporates at the end of the step
+can hide such an overdraft; those cells are computed again too. Exact
+mode leaves the arithmetic as WRF has it.
+
 Goddard GCE (`mp_physics = 97`) is implemented but unverified. It carries
 water vapour, cloud water, rain, ice, snow and graupel or hail on the GPU,
 including sedimentation and its own reflectivity diagnostic. Stock WRF
