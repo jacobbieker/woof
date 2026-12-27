@@ -269,6 +269,8 @@ def test_adopted_prefix_publishes_the_plain_ensembles_bytes(tmp_path):
     plain = _roster_spool(tmp_path / "plain", 4, 4)
     planned.finish(TIMES[0], available_bytes=1 << 30, array_module=np)
     plain.finish(TIMES[0], available_bytes=1 << 30, array_module=np)
+    planned.flush_manifest()                                   # a thread writes the manifests
+    plain.flush_manifest()
     product = "d01/ensemble/products/ensemble_2024-01-01_00-30-00.nc"
     assert (tmp_path / "adaptive" / product).read_bytes() == (tmp_path / "plain" / product).read_bytes()
     # What a plain run itself varies between runs is left out: stage timings, the renderer's
