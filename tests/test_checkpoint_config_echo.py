@@ -287,6 +287,14 @@ MOVED = {
         {"gf_closed_column", "cumulus_dry_mass_coupling", "cu_gf_version", "ysu_version",
          "ysu_surface_heat_exner",
          "gf_thin_layer_downdraft"}),
+    # Correct-mode FQ24 (on by default).
+    "temf_calm_exchange_floor": (
+        dict(bl_pbl_physics=10, sf_sfclay_physics=10),
+        {"temf_calm_exchange_floor"}),
+    # Correct-mode FQ25 (on by default).
+    "morrison_aero_vapour_limit": (
+        dict(mp_physics=40, moist=True),
+        {"morrison_aero_vapour_limit"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -759,6 +767,10 @@ DEFAULT_OFF = frozenset({
     "noahmp_dvic_i0_moisture_floor",
     # Grell-Freitas' thin-layer downdraft (FQ33), absent unless cu_physics == 3.
     "gf_thin_layer_downdraft",
+    # TEMF's calm-air exchange floor (FQ24), absent unless sf_sfclay_physics == 10.
+    "temf_calm_exchange_floor",
+    # Aerosol-aware Morrison's vapour limit (FQ25), absent unless mp_physics == 40.
+    "morrison_aero_vapour_limit",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",

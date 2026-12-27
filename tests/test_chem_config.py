@@ -213,7 +213,9 @@ def test_the_chem_block_is_appended_after_every_older_field():
             "noahmp_dvic_i0_moisture_floor", "thompson_warm_rime_to_rain",
             "tempo_aerosolaware", "tempo_hailaware",
             "vinterp_ground_floor", "lbc_outflow",
-            "gf_thin_layer_downdraft"]
+            "gf_thin_layer_downdraft",
+            "temf_calm_exchange_floor",
+            "morrison_aero_vapour_limit"]
     assert names[-len(tail):] == tail
     names = names[:-len(tail)]
     # Appended last after the campaign, keyword-only: sea ice's real.exe

@@ -7,6 +7,7 @@ import dataclasses
 import pytest
 
 from woof.hex import older_settings, other_build
+from woof.quirk_corrections import RESUME_KEPT_KEYS
 
 HERE = {"engine_version": "2", "engine_manifest": {"woof/config.py": "b"}, "selection": {"drag": "ysu"},
         "arwen_source_manifest": {"woof/config.py": "b"}, "adapter_contract_sha256": "same"}
@@ -158,7 +159,10 @@ def test_a_constructor_knows_the_digest_a_build_before_1_2_13_gave_the_same_run(
     """``written`` is that build's own digest of ``_start(route, land=False)``."""
     now = _seal(route, _start(route, land=True))
     older = now.before_1_2_13()
-    assert now.identity_sha256 != written and older.identity_sha256 == written
+    # the generic route names each correction, and that build lacked the kept ones too
+    before = dict((digest, keys) for keys, digest, _ in getattr(older, "identities_before", ()))
+    assert now.identity_sha256 != written and written in {older.identity_sha256, *before}
+    assert route != "generic" or before[written] == RESUME_KEPT_KEYS
     assert older.before_1_2_13() is None and not {"snoalb", "sfc_albbck", "lai"} & set(older._values)
     if route == "generic":
         assert now.physics["swint_opt"] == 1 and "swint_opt" not in older.physics

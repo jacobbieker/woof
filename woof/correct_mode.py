@@ -114,7 +114,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29, FQ31 and FQ33 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31 and FQ33 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -294,6 +294,22 @@ FQ33 Grell-Freitas scales the downdraft's mass-flux profile with a constant,
      finite constant gives the same one to rounding: the key takes
      a (a + 1) (a + 2) (a + 3) / 6 where WRF's is not finite, and nowhere
      else (``gf_thin_layer_downdraft``).
+FQ24 The TEMF surface layer keeps its velocity scale at 0.01 m s-1 or
+     more in the value it carries (module_sf_temfsfclay.F:340), but forms the
+     exchange coefficients from the scale before that floor (:349-352,
+     :374-375). In still air on a first call they are zero, the land surface
+     divides by them, and the skin temperature and heat flux are NaN. The key
+     takes the floored scale in the coefficients too
+     (``temf_calm_exchange_floor``).
+FQ25 WRF's aerosol-aware Morrison (mp_physics = 40) limits vapour
+     deposition and ice nucleation only where the air is above ice saturation
+     (module_mp_morr_two_moment_aero.F:3632-3658), but nucleates from 99.9% of
+     water saturation (:3492). Below about 160 K water saturation is the lower
+     of the two, ice saturation is set to it, and nucleation just below it
+     takes more vapour than there is: vapour turns negative. The key scales
+     nucleation and deposition, and the ice and heat they make, to the vapour
+     in the cell, only where it would end the call negative
+     (``morrison_aero_vapour_limit``).
 
 MY2  MYNN's vertical transport loses or makes column water on three of its
      four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
@@ -911,6 +927,25 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("cu_physics", (3,)),),
     ),
     Correction(
+        finding="FQ24",
+        keys=("temf_calm_exchange_floor",),
+        summary=(
+            "the TEMF surface layer's exchange coefficients take the "
+            "velocity scale with its 0.01 m/s floor, where WRF floors only "
+            "the carried value and still air gives zero coefficients and "
+            "NaN over land"),
+        carriers=(("sf_sfclay_physics", (10,)),),
+    ),
+    Correction(
+        finding="FQ25",
+        keys=("morrison_aero_vapour_limit",),
+        summary=(
+            "aerosol-aware Morrison scales ice nucleation and deposition "
+            "to the vapour a cell holds where they would take more, where "
+            "WRF leaves vapour negative in very cold air"),
+        carriers=(("mp_physics", (40,)),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -1203,6 +1238,10 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "noahmp_dvic_i0_moisture_floor": ("sf_surface_physics", (4,)),
     # FQ33: Grell-Freitas' thin-layer downdraft.
     "gf_thin_layer_downdraft": ("cu_physics", (3,)),
+    # FQ24: TEMF's calm-air exchange floor.
+    "temf_calm_exchange_floor": ("sf_sfclay_physics", (10,)),
+    # FQ25: Aerosol-aware Morrison's vapour limit.
+    "morrison_aero_vapour_limit": ("mp_physics", (40,)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.

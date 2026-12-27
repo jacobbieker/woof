@@ -1353,6 +1353,12 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # Grell-Freitas' thin-layer downdraft (FQ33): step-time physics;
     # preparation never reads it.
     "run.gf_thin_layer_downdraft",
+    # TEMF's calm-air exchange floor (FQ24): step-time physics;
+    # preparation never reads it.
+    "run.temf_calm_exchange_floor",
+    # Aerosol-aware Morrison's vapour limit (FQ25): step-time physics;
+    # preparation never reads it.
+    "run.morrison_aero_vapour_limit",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",
