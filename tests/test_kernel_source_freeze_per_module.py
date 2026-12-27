@@ -609,7 +609,9 @@ BASELINE_PINNED: dict[str, str] = {
     "milbrandt2":
         # 3.1: the fall uses the model's gas constant in a plain run (tests/test_cloud_schemes_keep_their_water_gpu.py)
         # Both changes are in: the digest is the merged text's.
-        "e1527fa3471ee0c4a2831cbdce00f6b5e2f7f80ba149ba41f878c8431b2f3fcc",
+        # FQ40: the closed fallout takes enough substeps for the speed of the hail (tests/test_milbrandt2.py);
+        # the text without MY2_CLOSED_FALL is the old one.
+        "e23ca48ab533ae6c720a4dadf80ca93d826f17d7e13b79866724336e9ec4303b",
     # 6933d5762 fix(physics): Milbrandt-Yau joins the radar operator -- the pure
     # Z block of mp_milbrandt2mom_main's final diagnostics
     # (module_mp_milbrandt2mom.F:3400-3466), lifted out of the byte-frozen
@@ -1752,7 +1754,7 @@ BASELINE_PINNED: dict[str, str] = {
     # clean-snicar-lap: snow light-absorbing particles (snicar_lap_opt), opt-in.
     'snow_lap': '5dfb404296ef4d2d503a8a8b9ebebe7640865f7219e8f5ecbd82570825b2c387',
     # r290 exact-chain intake: source identity, numerical gates separate.
-    'etanew': 'fb015e0188d34d9f6cbabb8cf632f9a67484a0ea0c57835b42c908afd2500ec2',
+    'etanew': '0c4f7bd1f3f0e055b127ef730562798546a5cfaba1bef52cd091db8926f18dc3',
     'idealscmsfclay': '52bc878fab77015d31c79d1c1be7b0af3ee32b9885323f5d7214358c3ee927d6',
     # The experimental physics options (cloud_shadow_3d, pbl3d_opt, p3_wet_ice_refl), opt-in.
     'cloud_shadow3d': '0ae7e611c9e5e5868db19fceeaa06acffde5a0e5a9d8f24178ea1605bc8d769b',
@@ -2079,7 +2081,7 @@ PINNED_HEADERS = {
     'hailcast_wrf.cuh': '463476d4c1a7fd3612988dc7e747be6f9c098464567397bd68da28a15e692ab6',
     'hailcast_wrf39.cuh': '161f265a09adfeb0ff3319f4abcf8d34ce5d9b5bfc2678d3e64f9cba894955a3',
     # NEEDS-REPIN after the merge: generated from the 4.6.1 translation by tools/hail_wrf461/translate.py.
-    'hailcast_wrf481.cuh': '180481c2d4193e623192bf1bccd704fa6e8f2922977883b0571eb2520a255f40',
+    'hailcast_wrf481.cuh': '9dde639a8cdff3e1a2520fed38280e9a912ccce78e9451651ff4919d4fd178db',
     'ishmael_folded.cuh': 'fa2681465449ab28fca850e4481ce7dd7d9bed2c6fcae30cc9cd95357371871f',
     'km5_math.cuh': 'd3c096f002a8bca46a3fe4dcf762256f3b80fbb29ec7aa3fe72dd4b0b50fbcab',
     'lin_support.cuh': 'b75aa705f7598bc7131e3891c2f6ff6c81e5b99e5ce06c6303fb7924cdbb395c',

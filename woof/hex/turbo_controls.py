@@ -190,6 +190,20 @@ FWD_SPEED_ENGINE_WORDS: tuple[str, ...] = (
 )
 
 
+#: Set for the processes of a continued run whose first leg had ``GPUWM_FWD_SPEED=1`` without every engine word (a
+#: ``gfs_v17`` run before 1.2.13): :func:`apply_fwd_speed_engine_words` then adds none.
+WORDS_KEPT = "WOOF_HEX_FAST_WORDS_KEPT"
+
+
+def drop_engine_defaults_off(env: Any) -> None:
+    """Take ``WOOF_FAST_DEFAULTS=0`` out of a run without the fast path: for the engine it is not the same as unset.
+
+    THE BREAKAGE THIS PREVENTS: ``0`` marks a process inside a WOOF-ArWen door with the fast arithmetic off and the door's
+    repairs on (woof.core.thompson_closed.door_fix_holds), so a run with it had other physics than a run without it."""
+    if _held_off(env, "WOOF_FAST_DEFAULTS"):
+        del env["WOOF_FAST_DEFAULTS"]
+
+
 def _strict_in_environment(env: Any) -> bool:
     return any(str(env.get(name, "") or "").strip().lower() == "strict"
                for name in ("WOOF_HEX_NUMERICS", "GPUWM_NUMERICS"))
@@ -204,7 +218,7 @@ def apply_fwd_speed_engine_words(environ: Any = None, argv: Sequence[str] = ()) 
     engine would ignore the words anyway. Returns the names it set."""
 
     env = os.environ if environ is None else environ
-    if str(env.get("GPUWM_FWD_SPEED", "") or "").strip().lower() not in _ON_VALUES:
+    if str(env.get("GPUWM_FWD_SPEED", "") or "").strip().lower() not in _ON_VALUES or env.get(WORDS_KEPT):
         return ()
     words = [str(item) for item in argv]
     if _strict_in_environment(env) or any(
@@ -757,7 +771,8 @@ def apply_fast_default(suite: str | None = None, environ: Any = None) -> bool:
     history codec, admission, the engine), so the whole run, and every process it starts, takes the same words."""
 
     env = os.environ if environ is None else environ
-    if fast_default_held_off(suite, env):
+    if fast_default_held_off(suite, env) or _held_off(env, "GPUWM_FWD_SPEED"):
+        drop_engine_defaults_off(env)
         return False
     if str(env.get("GPUWM_FWD_SPEED", "") or "").strip():
         return False

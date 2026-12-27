@@ -65,6 +65,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
+from .met_names import met_name
 from .hrrr_intermediate import (
     DEFAULT_MARGIN_KM,
     INTERMEDIATE_SCHEMA,
@@ -790,7 +791,7 @@ def _identity_layers(values: np.ndarray, nodes: Sequence[float], midpoints: Sequ
 
 
 def intermediate_name(prefix: str, valid: datetime, *, sub_hourly: bool) -> str:
-    return f"{prefix}:{valid:%Y-%m-%d_%H:%M}" if sub_hourly else f"{prefix}:{valid:%Y-%m-%d_%H}"
+    return met_name(prefix, f"{valid:%Y-%m-%d_%H:%M}" if sub_hourly else f"{valid:%Y-%m-%d_%H}")
 
 
 def build_wrfout_intermediates(request: WrfoutRequest, *, log: Callable[[str], None] = print) -> dict[str, Any]:

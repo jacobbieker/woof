@@ -108,6 +108,9 @@ def test_dewpoint_gives_back_its_own_vapour(dewpoint, temperature, monkeypatch):
 PRODUCER = {
     "gfs": "gfs_mixed", "gdas": "gfs_mixed", "era5": "ifs_mixed", "earth2-pl13-rh": "ifs_mixed",
     "icon": "water", "nam218": "water", "rap": "water", "20crv3": "gfs_mixed",
+    # The Unified Model's, over water: in both files of 2026-10-11 00Z, ice-saturated air above 400 hPa
+    # reads near e_ice / e_water, not near 1.
+    "met-office": "water", "ukv": "water",
 }
 
 
@@ -118,7 +121,8 @@ def test_every_mapping_names_its_producers_curve():
         for row in json.loads(path.read_text(encoding="utf-8")).get("derivations", []):
             if row["operation"] != "specific_humidity_from_rh":
                 continue
-            keys = [k for k in ("earth2-pl13-rh", "icon", "nam218", "rap-", "20crv3", "era5", "gdas", "gfs")
+            keys = [k for k in ("earth2-pl13-rh", "icon", "nam218", "rap-", "20crv3", "era5", "gdas", "gfs",
+                                "met-office", "ukv")
                     if k in path.name]
             assert keys, f"{path.name}: say whose relative humidity this is"
             assert row.get("saturation", "water") == PRODUCER[keys[0].rstrip("-")], path.name

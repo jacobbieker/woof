@@ -358,6 +358,8 @@ def test_a_filter_pass_runs_its_hooks_in_order_captured_or_not(monkeypatch, capt
     capture (legacy RRTMG, the radiation's solar geometry, RUC's fused land
     surface: the HRRR and RRFS suites) stopped before its first step.
     """
+    # The stream is a stand-in, so capture is judged as on a backend that records graphs.
+    monkeypatch.setattr("woof.hip_backend.supports_graphs", lambda: True)
     order, calls, compiled, submitted = _run_pass(monkeypatch, capture)
     assert order == [("before", 0), ("step", 0.0), ("after", 0),
                      ("before", 1), ("step", 225.0), ("after", 1), ("end",)]

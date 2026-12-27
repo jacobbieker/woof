@@ -206,7 +206,8 @@ def test_a_plain_run_applies_them_and_exact_mode_does_not():
         assert not mine & resolve_namelist(text, physics_mode="exact", default_backend="hex-cuda").corrections
         skipped = resolve_namelist(text, physics_mode="correct", correct_skip=("RP12",), default_backend="hex-cuda")
         assert "RP12" not in skipped.corrections
-    assert mine == table_declarations("land_surface", "sf_noah", Backend.HEX_CUDA)
+    # FQ4, FQ8 and FQ9 are the fork's own, in noah_v842.CORRECT_MODE_SOURCE.
+    assert mine | {"FQ4", "FQ8", "FQ9"} == table_declarations("land_surface", "sf_noah", Backend.HEX_CUDA)
 
 
 @pytest.mark.parametrize("corrections", ((), ("RP3", "RP12"), ("RP10", "RP12", "RP3"), ("RP1",)))

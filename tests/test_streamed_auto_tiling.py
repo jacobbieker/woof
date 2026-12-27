@@ -443,7 +443,7 @@ def test_the_near_miss_line_quotes_a_step_that_holds_the_measured_one():
     steps 8x9 is declined from 264 to 298 MiB above the envelope, 6x9 below
     and 6x12 above.)
 
-    Price the card 280 MiB above the resident envelope, leaving a 232 MiB
+    Price the card 186 MiB above the resident envelope, leaving a 326 MiB
     shortfall against the external 512 MiB margin.  This keeps the fixture
     at the measured near miss as the envelope moves without searching for
     a card whose answer already matches the assertion below.  (320 MiB
@@ -454,12 +454,18 @@ def test_the_near_miss_line_quotes_a_step_that_holds_the_measured_one():
     and tiled terms: read the same way on that tree, 8x9 is declined from
     +240 to +260 MiB, 6x9 below and 6x12 above, so the card is priced 250
     MiB above the envelope, a 262 MiB shortfall.)
+    On the fork with 1.2.12 (caf53a088: a root holds one forcing interval, the
+    cumulus tendencies one zero array, and Morrison's WORK stack its 128 MiB
+    floor) the resident envelope is 77,001,070 B larger and the 8x9 tiled one
+    21,963,462 B smaller, so the band moved down 94 MiB.  Read at 2 MiB steps
+    from +150 to +458: 8x9 is declined from 168 to 202 MiB above the envelope,
+    6x9 below and 6x12 above, so the card is priced 186 MiB above it.
     """
     exp = _wide()
     options = streaming.options_for_domain(exp.root, exp.tiles)
     estimate = streaming.cold_single_domain_admission(
         exp, machine=_card_5070ti(16), options=options)
-    free = (estimate.peak_envelope_bytes + 250 * 1024 ** 2) / GIB
+    free = (estimate.peak_envelope_bytes + 186 * 1024 ** 2) / GIB
     decision, _ = _decide(exp, free, _card_5070ti(free))
     assert not decision.stream, decision.explain()
     declined = decision.detail["tile_road_declined"]

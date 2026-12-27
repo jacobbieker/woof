@@ -535,19 +535,23 @@ def test_the_box_receipts_are_reproduced_to_the_byte(tree, tmp_path):
     from woof.core.devices_memory import estimate_devices_tree
     given = _as_the_box_ran(replace(tree, devices=replace(tree.devices, shares=(0.44, 0.56))))
     strict2 = estimate_devices_tree(given, split_ids=(4,), forcing_intervals=6, forcing_interval_seconds=3600.0)
-    assert [card["total_bytes"] for card in _d04(strict2)["cards"]] == [75819645812, 93999181744]
+    assert [card["total_bytes"] for card in _d04(strict2)["cards"]] == [78755086676, 97695089796]
+    # The fork's prices add the Smagorinsky row and stored-face planes (aff34e2de, ecdb1930d; nearly all of it), the
+    # moist species batch (e6e2e39e8), the lateral MU term (350a63746) and the clear-sky solar trio with radiation's
+    # carriers (99d24f488); without those slots every figure here is upstream's to the byte.
     # The parents hold one forcing interval on the card; the recorded runs held all six.  A parent without convection
     # holds one zero array for its five cumulus tendencies, not five (tests/test_cumulus_zero_backing.py).
-    assert [row["total_bytes"] for row in strict2["grids"][:3]] == [10807115884, 14422539315, 19551841060]
+    assert [row["total_bytes"] for row in strict2["grids"][:3]] == [10964315848, 14779337986, 20133135972]
     # The other two ran fast numerics as it was before 3.0.20: no ArWen+, and none of the fast acoustic step's arrays
     # (3,474,580 bytes on each card), both on by default since.  The tables of the edge the wind leaves by (3.0.20's
-    # default) are priced with them, 95 MB on each of d04's cards, and move the fitted cut from 43/57 to 44/56.
+    # default) are priced with them, 95 MB on each of d04's cards, and move upstream's fitted cut from 43/57 to
+    # 44/56; on the fork it stays 43/57.
     path = tmp_path / "les200.toml"
     path.write_text(_TREE)
     priced = _in_a_fast_process("price_the_box_runs", path, GPUWM_FWD_SPEED="1", ARWEN_PLUS="0", GPUWM_DYCORE_FAST_ACOUSTIC="0")
-    assert priced == {"even": [86251131572, 86224242784], "resident": [11042828103, 14942545224, 20388739694],
-                      "shares": [44.0, 56.0], "fitted": [76998434972, 95476939384],
-                      "cards": [100012893384, 95476939384]}
+    assert priced == {"even": [89575320956, 89531402316], "resident": [11200028066, 15299343895, 20970034606],
+                      "shares": [43.0, 57.0], "fitted": [78326968316, 100779754956],
+                      "cards": [101969278731, 100779754956]}
     need = dict(enumerate(priced["even"]))
     assert fit_split_cut(tree.devices, need_bytes=need, free_bytes=AT_BIRTH, grid=(1, 2)).shares == (45.0, 55.0)
     # A price is an upper bound: the three parents held 17.93 GiB live at the birth.
@@ -572,12 +576,13 @@ def test_a_split_nest_is_priced_as_its_plain_run_was(tmp_path):
     """The 3.0.20 default, WOOF-ArWen+ included: a 3 km and 1 km nest run on two 96 GB cards on 21 Dec 2026.
 
     Its run printed 25.91 and 25.45 GiB, and `woof check` the same; WOOF-ArWen+'s work arrays are in both.  Since then the
-    domains without convection hold one zero array for the cumulus tendencies: 25.69 and 25.21 GiB."""
+    domains without convection hold one zero array for the cumulus tendencies: 25.69 and 25.21 GiB.  The fork prices
+    26.57 and 26.07 GiB: its Smagorinsky planes, moist species batch, lateral MU term and solar trio (see above)."""
     pytest.importorskip("cupy", reason="a part's work planes are priced from its own module")
     path = tmp_path / "nest.toml"
     path.write_text(_NEST)
     plain = _in_a_fast_process("price_the_plain_nest", path)
-    assert plain == [27580670081, 27069705397]
+    assert plain == [28533310065, 27987587533]
     assert all(a > b for a, b in zip(plain, _in_a_fast_process("price_the_plain_nest", path, ARWEN_PLUS="0")))
 
 
@@ -636,8 +641,13 @@ def test_an_admitted_tree_is_not_refused_at_its_birth(tree, monkeypatch):
     assert all(size <= cards.free[card] for card, size in birth_minimum_bytes(row).items())
 
 
-def test_a_split_tree_is_refused_below_what_it_must_hold_not_below_its_full_price(tree):
+def test_a_split_tree_is_refused_below_what_it_must_hold_not_below_its_full_price(tree, monkeypatch):
     """The recorded 43/57 cut priced 92.1 and 90.3 GiB a card and peaked at 80,753 and 78,085 MiB."""
+    from woof.core import dycore
+    # The recorded run held none of the fork's Smagorinsky row or stored-face planes (aff34e2de, ecdb1930d); with them
+    # (3,732,397,112 B on d04's second card) both figures sit that much further above its peak.
+    monkeypatch.setattr(dycore, "SMAG_MULTI_ENABLED", False)
+    monkeypatch.setenv("WOOF_SMAG_UV_FACES", "0")
     from woof.core.devices_memory import devices_gate, estimate_devices_tree
     given = _as_the_box_ran(replace(tree, devices=replace(tree.devices, shares=(43.0, 57.0))))
     price = estimate_devices_tree(given, split_ids=(4,), forcing_intervals=6, forcing_interval_seconds=3600.0)

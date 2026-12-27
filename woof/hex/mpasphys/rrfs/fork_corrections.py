@@ -55,6 +55,8 @@ _SHARED_PBL = {
     "PB6": _shared("PB6", ("bl_mynn",), "the heat solve asks for the change of temperature, and the heat of friction arrives whole"),
     "PB7": _shared("PB7", ("bl_mynn",), "a plume's cloud weighs what its latent heat makes of its potential temperature"),
     "FQ35": _shared("FQ35", ("bl_mynn",), "the saturation mixing ratio has no pole in warm air at a high lid"),
+    "OB5": _shared("OB5", ("bl_mynn",), "the downdraft's cloud water is set before it is read",
+                   options={"config_mynn_edmf_dd": 1}),
     "RP1": _shared("RP1", ("bl_mynn",), "cloud water, ice and snow go back to mixing ratio by the exact inverse"),
     "RP7": _shared("RP7", ("bl_mynn",), "the lowest layer's pressure thickness cannot be zero"),
     "RP8": _shared("RP8", ("bl_mynn",), "the BouLac downward length has the upstream sign",

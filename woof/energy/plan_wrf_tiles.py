@@ -589,8 +589,7 @@ class _Pricer:
             parent_cfg, parent={"dx": parent_dx, "dy": parent_dx},
             ratio=int(ratio), child_nx=int(nx), child_ny=int(ny),
             run_seconds=run_seconds, output_interval_s=output_interval_s,
-            child_eta_levels=levels, centre_lat=centre_lat,
-            clock_seconds=(DOWNSCALE_HEALTH_INTERVAL_S,))
+            child_eta_levels=levels, clock_seconds=(DOWNSCALE_HEALTH_INTERVAL_S,))
         if overrides:
             unknown = sorted(set(overrides) - set(merged))
             if unknown:

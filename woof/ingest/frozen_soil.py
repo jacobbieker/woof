@@ -47,9 +47,9 @@ def choice() -> tuple[str, str]:
     if named:
         if named not in CHOICES:
             raise ValueError(f"{ENV}={named!r} is not one of {', '.join(CHOICES)}")
-        from woof.correct_mode import exact_run, matched_text
-        if named == "repaired" and matched_text():
-            return "published", "exact physics" if exact_run() else "strict numerics"
+        from woof.physics_repairs import process_mode, repairs_on
+        if named == "repaired" and not repairs_on():
+            return "published", "exact physics" if process_mode() == "exact" else "strict numerics"
         return named, ENV
     return "published", "default"
 

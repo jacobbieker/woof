@@ -440,7 +440,7 @@ def test_the_plan_review_carries_the_disk_projection(
 def test_the_plan_review_names_the_child_history_selection(
         tmp_path, capsys, monkeypatch):
     """The plan says which [output] the child writes, on both routes: a
-    --point child the full inventory, and a --child-config child the
+    --point child the default preset, and a --child-config child the
     preset its file names, here with per-domain LES keys beside it (the
     route ``woof energy plan --topology wrf-tiles`` writes tiles for)."""
 
@@ -452,7 +452,7 @@ def test_the_plan_review_names_the_child_history_selection(
     capsys.readouterr()
     plan = json.loads(downscale_plan_path(
         tmp_path / "child-run", dry_run=True).read_text(encoding="utf-8"))
-    assert plan["history_selection"] == "preset=full"
+    assert plan["history_selection"] == "preset=standard"
 
     text = Path(plan["child_config"]).read_text(encoding="utf-8")
     les = {"km_opt": 3, "bl_pbl_physics": 0, "mix_isotropic": 1,

@@ -135,6 +135,8 @@ def test_a_missing_fork_table_set_is_refused_with_the_build_command(
     def unavailable(*args):
         raise FileNotFoundError("GNU Fortran is unavailable for this control")
     monkeypatch.setattr(thompson_fork_assets, "_build_source", unavailable)
+    # A card (the host tier's too) would make the set itself; this control has none.
+    monkeypatch.setattr(thompson_fork_assets, "_make_on_card", lambda *a: "no card in this control")
     # The published route is a real download once a release carries the
     # set (2.8.7 on); this control is about the refusal, not the network.
     monkeypatch.setenv(thompson_fork_assets.FORK_RELEASE_BASE_ENV, "")

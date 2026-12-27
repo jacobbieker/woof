@@ -14,6 +14,9 @@ woof hex global --fast off --row global-60km --source gfs --cycle 2024-05-21T00 
 same as `--fast off`; the option wins over the environment. `--fast on` is what a plain run does, and it takes away an
 environment that holds the default off.
 
+A resumed forecast keeps what the run that wrote its checkpoint had: one of an older release, or of a run with `--fast
+off`, goes on without the fast path and prints a line that says so. `--fast on` changes over.
+
 Against that lane forecast values change in their low digits, and convective rainfall by more than that.
 `--numerics strict` (the proof mode, which matches the reference and computes in binary64 where the reference does)
 takes none of it: its source text and its bytes are those of 0.7.13. It refuses `GPUWM_FWD_SPEED=1` by name, and each

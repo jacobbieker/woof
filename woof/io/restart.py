@@ -7617,6 +7617,15 @@ def _require_physics_setup_match(header: dict, state, cfg, path) -> None:
             stored_cmp["configuration_sha256"] = live.get("configuration_sha256")
             stored_cmp["driver"] = _driver_at_the_live_step(
                 stored_cmp.get("driver"), live.get("driver"))
+        if (stored_cmp["configuration_sha256"] != live.get("configuration_sha256")
+                and dataclasses.is_dataclass(cfg)
+                and not _correct_mode_strict()
+                and _configuration_fingerprint(_in_one_spelling(
+                    dataclasses.replace(rebuilt, ra_call_offset=cfg.ra_call_offset)))
+                == _configuration_fingerprint(_in_one_spelling(cfg))):
+            # The radiation step within its interval moved, which the walk
+            # above allowed and reported.
+            stored_cmp["configuration_sha256"] = live.get("configuration_sha256")
     stored_cmp = _with_current_column_solver(stored_cmp)
     if stored_cmp != live and stored == live:
         # The live identity equals what the WRITING build stored, every
@@ -9881,6 +9890,10 @@ def restore_tree_restart(path, model, *,
     nodes = {int(node.cfg.grid_id): node
              for node in model.walk_parent_first()}
     paths = _tree_restart_paths(path, set(nodes))
+    if len(nodes) > 1:
+        restart_continuation.require_nest_writer(
+            read_restart_header(path), path,
+            (_fingerprint_components(model) or {}).get("runtime_source_identity"))
     stored_lifecycle_slots = {}
     if _declares_nest_lifecycle(model):
         root_header = read_restart_header(paths[int(model.root.cfg.grid_id)])

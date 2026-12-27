@@ -51,6 +51,7 @@ COUNTS = (
     ("(int)(maxfall * dt / F[IF_DZ][o] + 1.f)", "min"),
     ("(int)(DIV(f * DT, dzq[cell]) + 1.0f)", "min"),
     ("uw_int(rgvm * deltat / pdel(k) + ONE)", "min"),
+    ("(int)(((rgvc(k) * dtn) / C.dsigma[k - 1]) + 1.0f)", "min"),  # shcu_deng
     ("uw_int(dtmicro / dtmix + R8(1.0))", "min"),
     ("(int)(RL(2.0) * dt / tfall)", "min"),
     # Morrison; Deng's and Kain-Fritsch's cloud fall-out and updraft passes; ACM2 mixing; dust settling.

@@ -104,8 +104,10 @@ def test_the_high_top_runtime_block_reaches_the_namelist():
 
 
 def test_damping_flags_at_their_defaults_leave_the_text_alone():
-    a = args(cam_coefficient=0.0, cam_damping_levels=4, rayleigh_u=False, damping_start_m=22000.0)
-    assert forecast_door.bind_native_dynamics(a, TEXT) == TEXT
+    assert forecast_door.bind_native_dynamics(args(), TEXT) == TEXT
+    # a typed value counts even when it equals the Registry's (1.2.13)
+    typed = args(cam_coefficient=0.0, cam_damping_levels=4, rayleigh_u=False, damping_start_m=22000.0)
+    assert "config_zd=22000.0" in forecast_door.bind_native_dynamics(typed, TEXT)
 
 
 def test_a_damping_flag_disagreeing_with_the_namelist_is_refused():

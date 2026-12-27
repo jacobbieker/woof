@@ -125,7 +125,9 @@ in [FORK-CHANGELOG.md](../../FORK-CHANGELOG.md).
 
 Upstream now covers several things this section once listed as the fork's:
 storm-following nests and storm-following hex regions (with HAFS starts and
-storm merge), coupled ocean waves and storm surge, a GPU mixed-layer ocean
+storm merge), coupled ocean waves (CUDA, Metal and the CPU backend) and storm
+surge (CUDA and AMD only: Metal and the CPU backend refuse it by name), a GPU
+mixed-layer ocean
 and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
@@ -661,6 +663,18 @@ gap by name. Design and details:
 [docs/dev/mlx-backend.md](../dev/mlx-backend.md); limits are under
 "Limitations of the MLX backend" below.
 
+A new kernel must translate to Metal, and that is checked without a Mac:
+`tests/test_metal_translation_gate.py` translates woof's kernel
+sources (it needs `libclang`), except those named with a reason in
+`tools/metal_translation_unlisted.txt`, mostly files that compile only with
+text their loader adds. It cannot see what only
+Apple's compiler refuses; that still takes a run on a Mac. The first run found the
+NextGen CFE runoff, SNICAR albedo with impurities (`opt_alb=3`), the vortex
+initialiser and the hex tropical-cyclone potential intensity stopping at the
+compiler; they translate now, and `tests/test_metal_reference_cases_gpu.py`
+compares their numbers with CUDA's. NextGen's continuous routing
+initialization is refused by name on Metal and on the CPU backend.
+
 #### The GSL drag's orographic statistics from a source checkout
 
 A GSL drag run (`config_gwdo_scheme='bl_ugwp_gwdo'`: `rrfs_v2_dev`,
@@ -1174,6 +1188,23 @@ tags and writes release notes; PyPI gets the newest `metal-woof` tag once a day
 ([docs/dev/ci.md](../dev/ci.md)).
 
 ## Corrections, exact mode and determinism
+
+### Which repairs a run takes
+
+Upstream WOOF 1.2.12 added about 70 repairs of WRF's and MPAS's physics, starts
+and boundaries, and switches most of them by the numerics mode alone. In this
+fork the physics mode decides first:
+
+| Physics mode | Numerics | Upstream's repairs | The fork's correction keys |
+|---|---|---|---|
+| correct (default) | fast (default) | on | on |
+| correct | strict | off: the original words, as upstream has it | on |
+| exact | fast or strict | off | off |
+
+The mode covers the preparation as well as the forecast. An exact forecast
+refuses a start made in correct mode and prints the command that remakes it
+(`woof hex init --physics-mode exact` on the hex route). A resumed run says
+which corrections differ from the ones its checkpoint was written with.
 
 ### Corrections of WRF/MPAS quirks, on by default (correct mode)
 
@@ -2264,10 +2295,13 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 - `aer_opt = 1, 2`, `w_damping`, grid and spectral analysis nudging, and
   WRF observation nudging (`obs_nudge_opt = 1`, `--obs-nudging`), with
   WRF's weights and great-circle radii found through a cell KD-tree.
-  Observation nudging runs on both the WOOF column route and the MPAS
+  Observation nudging runs on CUDA, Metal and the CPU backend, on WRF grids
+  (`woof/fddaobs`) as well as here, on both the WOOF column route and the MPAS
   v8.4.2 suite route (R2, one card; hex checkpoints resume it, a native MPAS
   restart file alone does not), which reads WRF's PBL
-  and surface-layer inputs from the suite's own fields;
+  and surface-layer inputs from the suite's own fields. Grid, spectral and
+  surface analysis nudging run on Metal and on the CPU backend as well as on
+  CUDA, on WRF grids and on the hex mesh;
 - WRF's solar eclipse and CAMtr greenhouse gases on the MPAS v8.4.2 suite
   route's RRTMG (R2, opt-in, `woof.hex.mpasphys.wrf_radiation_v842`):
   `--physics ra_sw_eclipse=1` sets each column's solar input to
@@ -4560,8 +4594,12 @@ friends). So far:
   exact mode). At RKIND 8 the run is MPAS's double build, which promotes
   the default real: the `-1e34` the vertical mixing writes below a
   column's bottom is binary64 (a default output change at RKIND 8 on land
-  levels only; the routine oracles, the hybrid ocean and the E3SM lane
-  keep the binary32 word widened, as the routines compile verbatim).
+  levels only; the E3SM lane keeps the binary32 word widened, since coupled
+  E3SM's build does not promote). `indexSurfaceLayerDepth`'s `-9.e30` (KPP's
+  surface layer deeper than the column) follows the same rule: a default
+  output change at RKIND 8 of 1.7e-9 relative in that fill. The output
+  carries the field when it holds the `diagnostics` struct, as the built-in
+  output does without a streams file.
   The compass standard cases (baroclinic channel 10 km, lock exchange
   0.5 km, overflow 10 km, internal waves 5 km, sea mount 6.7 km), built
   and initialised by v8.4.2's own init mode at their compass resolutions
@@ -4624,7 +4662,8 @@ friends). So far:
   step with edges that have no levels (both cells outside the mesh) and
   `mpas_initialize_deriv_two` on spherical meshes, both generated by v8.4.2's
   own routines (`tools/mpas_ocean_oracle`, `--piece split_step_dry` and
-  `--piece deriv_two`). Hex matches both word for word (RKIND 8 on a sphere needs
+  `--piece deriv_two`; the RKIND 8 oracles are built with MPAS's own
+  default-real promotion). Hex matches both word for word (RKIND 8 on a sphere needs
   `WOOF_GLIBC239_LIBM64=1`).
 - MPAS-Ocean mesh geography for straits and variable resolution
   (`woof.hex.mpas_ocean.geography`, plan S1; woof-original, no upstream
@@ -5498,9 +5537,9 @@ and ported to the device.
 - **Sea ice start (X3-a, step 1).** `global_init_v842 --keep-sea-ice`
   keeps the iced water in the ocean. MPAS-Seaice v8.4.2 then starts on
   the ocean's own mesh (`woof.hex.coupled.seaice_start`). The steps are
-  `seaice_init_mesh` (ported; word for word against a Fortran oracle cut
+  `seaice_init_mesh` (ported; checked against a Fortran oracle cut
   from `mpas_seaice_mesh.F`, `tests/test_mpas_seaice_mesh_init_parity.py`),
-  v8.4.2's column init, and WOOF's named initial condition:
+  and v8.4.2's column init. WOOF names what the ice starts from:
   - area from the atmosphere's `xice`;
   - thickness from `icedepth`, else 1 m north and 0.5 m south; the
     thickness source is pluggable;
@@ -5851,10 +5890,12 @@ the parent's levels below, so that water is gone. With the key the parent's
 fallout through the interface enters the band's top level during the same
 parent step, species by species with the numbers (and, for 38, the graupel
 volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
-Morrison (10), WSM6 (6), WSM7 (24), WDM6 (16), WDM7 (26) or Kessler (1) in band and parent, and with Kessler under
+Morrison (10), WSM6 (6), WSM7 (24), WDM6 (16), WDM7 (26), Lin (2), Goddard (7 and 97)
+or Kessler (1) in band and parent, and with Kessler under
 Thompson 8, where everything enters as rain and the band's top level gives up
-the heat of fusion. WSM3 (3), WSM5 (4) and WDM5 (14) also take it
-when the key is set; the default is off there, and loading such a band says so. With any other scheme, with Thompson 28's
+the heat of fusion. WSM3 (3), WSM5 (4), WDM5 (14), SBU-YLin (13) and NSSL two-moment (18) also take it
+when the key is set; the default is off there, and loading such a band says so. With Milbrandt-Yau (9),
+with any other scheme, with Thompson 28's
 `thompson_version = "wrf_39_noaa"`, and with WDM7's
 `wdm7_rain_fall_conserves_water = false` under `wdm7_version = "wrf_481"`, the default is off and `carry_fallout =
 true` is refused by name. **Use a full-depth nest for those schemes in
@@ -5886,13 +5927,52 @@ The other schemes in the same two storms, water error as a share of the rain:
 | WSM7 (24) | -23.9% / -1.9% / -0.1% | -61.2% / +1.0% / +0.5% |
 | WDM6 (16) | -19.4% / -0.9% / +0.5% | -196% / +6.0% / +5.1% |
 | WDM7 (26) | -22.7% / -0.04% / +0.2% | -111% / +3.4% / +3.0% |
+| Lin (2) | -29.3% / -2.4% / +0.03% | -66.7% / -3.8% / +0.5% |
+| Goddard (7) | -28.9% / +2.8% / +0.2% | -82.3% / +1.6% / -1.8% |
+| Goddard (97) | -20.0% / +4.6% / +0.3% | -188% / +0.03% / -4.8% |
 | WSM3 (3), off by default | -8.9% / +9.9% / +1.4% | -355% / -3.5% / +2.3% |
 | WSM5 (4), off by default | -5.6% / +4.6% / +0.7% | -191% / +5.6% / -8.8% |
 | WDM5 (14), off by default | +15.7% / +38.9% / +3.1% | -1052% / +98% / +42% |
+| SBU-YLin (13), off by default | -13.2% / +13.5% / +0.3% | -297% / +26.8% / +6.3% |
+| Milbrandt-Yau (9), the key is refused | +16.4% / stopped / +12.5% | -77.7% / not run / +8.1% |
+| NSSL two-moment (18), off by default | -14.2% / +6.4% / -0.2% | -46.0% / +0.5% / -0.8% |
 
-The second storm rains little with WSM3, WSM5 and WDM5 (0.6e9 to 3.9e9 kg), so its
-shares are large there. In the supercell a band with one of these three gains
-water with the key on.
+The second storm rains little with WSM3, WSM5, WDM5 and SBU-YLin (0.6e9 to 3.9e9 kg),
+so its shares are large there. In the supercell a band with one of the schemes
+that are off by default gains water with the key on. Milbrandt-Yau gains water in
+a full-depth nest: WRF 4.8.1's own scheme makes that water.
+
+**Use a full-depth nest where hail or graupel near the interface matters.** With the key, the largest hail
+and graupel within two levels of a band's top can pass both the full-depth nest's and that of the band without the key for
+some minutes. In the supercell above, for four schemes (a run and its repeat with a start changed by up to
+1e-4 K; "above both" counts only what exceeds the difference between the two):
+
+| within two levels of the interface | largest value: key on / off / full-depth nest | above both for | by up to | repeat differs by up to |
+|---|---|---|---|---|
+| WDM7 (26), hail in the parent | 23.8 / 21.3 / 15.3 g/kg | 20 min, later 7 min | 6.9 g/kg | 2.6 g/kg |
+| WDM6 (16), graupel in the parent | 18.1 / 16.1 / 14.5 g/kg | 6 min, then three spells of 3.5 to 6.5 min | 3.4 g/kg | 1.1 g/kg |
+| WSM7 (24), hail in the band | 24.4 / 22.8 / 15.9 g/kg | 16 min, later 4 min | 4.0 g/kg | 1.1 g/kg |
+| Goddard (7), graupel in the parent | 3.2 / 2.1 / 2.5 g/kg | 8 min, later 3.5 min | 0.45 g/kg | 0.37 g/kg |
+| Goddard (7), hail in the parent | 14.1 / 16.3 / 14.4 g/kg | 4.5 min | 2.1 g/kg | 1.5 g/kg |
+
+All values stayed bounded and every run finished. With WDM6, WDM7 and WSM7 much of the excess over the
+full-depth nest is there without the key too. The key stays on by default with these schemes, because without it
+the band loses far more water. The water error as a share of the rain, supercell / second storm:
+
+| two-way band | key on | key off | full-depth nest |
+|---|---|---|---|
+| WDM6 (16) | -0.9% / +6.0% | -19.4% / -196% | +0.5% / +5.1% |
+| WDM7 (26) | -0.04% / +3.4% | -22.7% / -111% | +0.2% / +3.0% |
+| WSM7 (24) | -1.9% / +1.0% | -23.9% / -61.2% | -0.1% / +0.5% |
+| Goddard (7) | +2.8% / +1.6% | -28.9% / -82.3% | +0.2% / -1.8% |
+
+**Use a full-depth nest with Milbrandt-Yau in storms.** With the key, hail and
+graupel grew without limit at the band's top: 1.2 kg of hail per kg of air after 18
+minutes of the supercell, and the run stopped. The cause is not known yet. So `carry_fallout = true` is refused there, and
+a checkpoint written with it cannot be resumed.
+Without the key the run finishes, but graupel peaks higher: at
+0.031 and 0.055 kg/kg in two runs of the supercell, against 0.012 in the
+full-depth nest.
 
 A WSM6 band also needs a change in its own call. WRF's WSM6 deletes what falls
 in the top two levels of a column: its remap looks for the level above and
@@ -5902,8 +5982,12 @@ other WSM6 run, and a band without the key, keeps WRF's words. Of two WSM6
 bands with different `k_top` over the same parent columns only the first
 takes the fallout; the other warns when it is loaded. WDM5, WDM6 and WDM7
 delete the same water in their top two levels and get the same change with the
-key; WSM3, WSM5 and WSM7 do not delete it. Each of the seven sums its fallout
-in a kernel unit of its own, compiled only for a parent with such a band.
+key; WSM3, WSM5 and WSM7 do not delete it. Lin, both Goddard schemes and SBU-YLin
+never let the top level of a column fall, so what entered a band there would
+stay; with the key it falls. The WSM and WDM schemes, Lin,
+Goddard and SBU-YLin sum their fallout in a kernel unit of their own, compiled
+only for a parent with such a band. NSSL's falling cloud ice and droplets are
+not in WRF's rain total, so its water budget has a small gap in any nest.
 
 No other scheme is supported in a partial-depth nest: rain and ice that fall
 through its top are lost. Among them are UDM (27), spectral bin (30), Jensen-Ishmael (55), NTU (56),

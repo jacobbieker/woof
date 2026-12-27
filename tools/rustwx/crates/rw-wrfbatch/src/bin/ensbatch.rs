@@ -141,11 +141,10 @@ fn field_specs() -> Vec<FieldSpec> {
         FieldSpec { name: "snowcobb_win", title: "Cobb snowfall over the saved-frame window", units: "mm", unit_slug: "mm", default_threshold: 25.4 },
         // Precipitation-type probabilities: the member flags are 0/1, so the exceedance
         // probability at 0.5 is the fraction of members with that type.  Members must be
-        // imported with the same GPUWM_PTYPE_METHOD.
-        FieldSpec { name: "ptype_rain", title: "rain (precipitation type)", units: "0/1", unit_slug: "flag", default_threshold: 0.5 },
+        // imported with the same GPUWM_PTYPE_METHOD.  Snow and rain are the winter fields below, read from each
+        // member's own history, so that method does not reach them.
         FieldSpec { name: "ptype_frzr", title: "freezing rain (precipitation type)", units: "0/1", unit_slug: "flag", default_threshold: 0.5 },
         FieldSpec { name: "ptype_ip", title: "ice pellets (precipitation type)", units: "0/1", unit_slug: "flag", default_threshold: 0.5 },
-        FieldSpec { name: "ptype_snow", title: "snow (precipitation type)", units: "0/1", unit_slug: "flag", default_threshold: 0.5 },
         FieldSpec { name: "snow_depth", title: "standing snow depth", units: "mm", unit_slug: "mm", default_threshold: 25.4 },
         // 10 m gust (UPP method, importer) and the snow-level guide (ft MSL).
         FieldSpec {
@@ -246,10 +245,8 @@ fn field_selector(field: &str) -> Option<FieldSelector> {
         "snow10_win" => Some(FieldSelector::surface(CanonicalField::Snowfall10to1)),
         "snowkuchera_win" => Some(FieldSelector::surface(CanonicalField::SnowfallKuchera)),
         "snowcobb_win" => Some(FieldSelector::surface(CanonicalField::SnowfallCobb)),
-        "ptype_rain" => Some(FieldSelector::surface(CanonicalField::CategoricalRain)),
         "ptype_frzr" => Some(FieldSelector::surface(CanonicalField::CategoricalFreezingRain)),
         "ptype_ip" => Some(FieldSelector::surface(CanonicalField::CategoricalIcePellets)),
-        "ptype_snow" => Some(FieldSelector::surface(CanonicalField::CategoricalSnow)),
         "snow_depth" => Some(FieldSelector::surface(CanonicalField::SnowDepth)),
         _ => None,
     }

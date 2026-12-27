@@ -17,6 +17,12 @@ from test_kernel_images import IDENTITY, _row, staged  # noqa: F401 - the fixtur
 ASKED = ("source", ["--fmad=false"])
 
 
+@pytest.fixture(autouse=True)
+def _cuda_backend(monkeypatch):
+    """Packs are CUDA's: a facade backend (host, mlx) refuses them before these questions."""
+    monkeypatch.setattr("woof.kernel_aot._facade_backend", lambda: False)
+
+
 @pytest.fixture
 def card_file(staged, monkeypatch):  # noqa: F811
     """The release folder of ``staged`` with an sm_86 file beside the whole pack, both pinned."""

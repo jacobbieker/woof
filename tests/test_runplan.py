@@ -3620,6 +3620,7 @@ def test_an_unloadable_cupy_still_fails_loudly_where_it_is_needed(tmp_path):
     environment = dict(os.environ)
     environment["PYTHONPATH"] = repo + os.pathsep + environment.get(
         "PYTHONPATH", "")
+    environment["WOOF_BACKEND"] = "cpu"  # a facade would serve cupy past the blocker
     result = subprocess.run(
         [_sys.executable, str(script)], capture_output=True, text=True,
         cwd=str(tmp_path), env=environment, timeout=300)

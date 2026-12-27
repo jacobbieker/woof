@@ -65,6 +65,7 @@ template<class Column> __device__ void hailcast_stones(
     hailcast_stones<COLUMN>(t,z,p,rho,qv,qi,qc,qr,qs,qg,w,ht,dur,e1,e2,e3,e4,e5,runmax,list,count,n,nz,workspace); }
 HAILCAST_STONES(hailcast_stones_wrf461,HailColumn)
 HAILCAST_STONES(hailcast_stones_wrf39,HailColumnWrf39)
+HAILCAST_STONES(hailcast_stones_wrf481,HailColumnWrf481)
 extern "C" __global__ void hailcast_statistics(const float* e1,const float* e2,const float* e3,const float* e4,
     const float* e5,float* maximum,float* mean,float* sd,float* runmax,const int* list,const int* count) {
     int threads=gridDim.x*blockDim.x;
@@ -80,7 +81,7 @@ extern "C" __global__ void hailcast_statistics(const float* e1,const float* e2,c
     }
 }
 """
-STONES = {"wrf_39_noaa": "hailcast_stones_wrf39", "wrf_461": "hailcast_stones_wrf461"}
+STONES = {"wrf_39_noaa": "hailcast_stones_wrf39", "wrf_461": "hailcast_stones_wrf461", "wrf_481": "hailcast_stones_wrf481"}
 
 
 _SEEK = r"""int held=1;
@@ -94,10 +95,10 @@ __device__ int seek(float p,const HailArray<float>& pa,int itel) const {
 
 
 def level_remembered(source: str) -> str:
-    """``source`` with the level search of both stone models (``interp``) begun where the last one ended."""
+    """``source`` with the level search of the three stone models (``interp``) begun where the last one ended."""
     head = "__device__ void interp(const HailArray<float>& aa"
     first, *models = source.split(head)
-    done, moved = [first], len(models) != 2
+    done, moved = [first], len(models) != len(STONES)
     for text in models:
         text, loops = re.subn(r"for\(i=1; i<=\(itel-1\) && ifout==1; i\+=1\)",
                               "for(i=seek(p,pa,itel); i<=(itel-1) && ifout==1; i+=1)", text, count=1)
@@ -105,7 +106,7 @@ def level_remembered(source: str) -> str:
         moved = moved or (loops, ends) != (1, 1)
         done.append(_SEEK + head + text)
     if moved:
-        raise RuntimeError("the level search of kernels/hailcast_wrf.cuh or hailcast_wrf39.cuh moved")
+        raise RuntimeError("the level search of kernels/hailcast_wrf.cuh, hailcast_wrf39.cuh or hailcast_wrf481.cuh moved")
     return "".join(done)
 
 
@@ -116,9 +117,9 @@ def one_stone_source(source: str) -> str:
                             r"for(i=first_stone; i<=last_stone; i+=1) {\1switch(i)", source)
     source, members = re.subn(r"(__device__ HailArray<float> column_workspace\(int slot\) const)",
                               r"int first_stone=1,last_stone=5;\n\1", source)
-    if (loops, members) != (2, 2):
-        raise RuntimeError("the stone loop of kernels/hailcast_wrf.cuh or hailcast_wrf39.cuh moved: "
-                           f"{loops} loops and {members} columns found, 2 and 2 expected")
+    if (loops, members) != (len(STONES),) * 2:
+        raise RuntimeError("the stone loop of kernels/hailcast_wrf.cuh, hailcast_wrf39.cuh or hailcast_wrf481.cuh moved: "
+                           f"{loops} loops and {members} columns found, {len(STONES)} of each expected")
     return level_remembered(source) + _KERNELS
 
 

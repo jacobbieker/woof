@@ -152,6 +152,9 @@ def test_the_radiation_of_a_plain_run_holds_no_binary64_instruction(default_run)
     the engine's glibc header, which evaluates them in binary64, in every mode. A plain run's two modules hold no binary64
     instruction; the old default's form (``WOOF_HEX_FAST_DEFAULT=0``) keeps the header, and the check sees it there."""
     pytest.importorskip("cupy_backends.cuda.libs.nvrtc")
+    from woof import backend
+    if backend.active() != "cuda":
+        pytest.skip("reads the PTX that NVRTC writes")
     assert b32.form() == "fast"
     assert _radiation_instructions("fast") == {"rrtmg_lw": [], "rrtmg_sw": []}
     assert all(len(found) > 1000 for found in _radiation_instructions("fast64").values())

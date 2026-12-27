@@ -160,7 +160,7 @@ def _again(record: Mapping[str, Any]) -> str:
     # Exact mode decides these two itself; a correct start's record holds the other choice.
     kept, skip = [], False
     for word in words:
-        if skip or word in ("--condensate-balance", "--first-guess-hydrometeors"):
+        if skip or word in ("--condensate-balance", "--first-guess-hydrometeors", "--physics-mode"):
             skip = not skip
             continue
         kept.append(word)

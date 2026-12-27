@@ -168,7 +168,7 @@ def test_go_refuses_an_old_start_with_the_command_that_prepares_it_again(monkeyp
         raise ValueError("physics differs. Prepare again")
 
     monkeypatch.setattr(single, "_validate_front_door_physics_proof", stale)
-    bundle = {"payload": {"physics": {}}, "layout": "single", "source": "gfs",
+    bundle = {"payload": {"physics": {"registry_physics": {}}}, "layout": "single", "source": "gfs",
               "document": tmp_path / "bundle" / "proof.json"}
     config = tmp_path / "forecast.toml"
     with pytest.raises(go_cli.GoRefusal) as refused:

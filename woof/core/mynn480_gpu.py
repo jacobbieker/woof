@@ -156,9 +156,9 @@ def _nvrtc_image(text,device,exact):
 def image(nz,device,exact):
     import cupy as cp
     from woof.fp32 import cold_fits
-    from woof.correct_mode import matched_text
+    from woof.physics_repairs import repairs_on
     text=cold_fits(source(nz))         # before the digest: a shipped image must hold the words this run takes
-    if not matched_text(): text=repaired(text)
+    if repairs_on(): text=repaired(text)
     from woof.hip_backend import active
     if active():
         return _nvrtc_image(text,device,exact)

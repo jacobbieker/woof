@@ -2366,6 +2366,9 @@ def run_global(args: argparse.Namespace) -> int:
         from .turbo_controls import apply_fast_default
         words = [str(item) for item in value["commands"]["forecast"]]
         if forecast_numerics(words) != "strict":
+            from .restart_fast_path import follow
+            follow(_last_flag(words, "--restart-from"), _last_flag(words, "--physics-suite"),
+                   asked=getattr(args, "fast", None))
             apply_fast_default(_last_flag(words, "--physics-suite"))
     from . import run_stop
 

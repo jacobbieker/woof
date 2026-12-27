@@ -3481,8 +3481,7 @@ def _clock_keys(dt: Fraction) -> dict[str, int]:
 #: door's default) is adaptive where :func:`clock_decision` finds the
 #: grid inside what the adaptive clock and the terrain clock both cover.
 #: ``tropical-adaptive`` is the tropics' opt-in (|lat| <
-#: MERCATOR_MAX_LAT, where ``auto`` keeps the fixed 2.5 s per km clock):
-#: the adaptive clock capped on the vertical Courant number, with the
+#: MERCATOR_MAX_LAT): the adaptive clock from 2.5 s per km, capped on the vertical Courant number, with the
 #: settings :data:`TROPICAL_ADAPTIVE_SETTINGS` names.
 CLOCK_CHOICES = ("auto", "adaptive", "fixed", "tropical-adaptive")
 DEFAULT_CLOCK = "auto"
@@ -3494,7 +3493,7 @@ DEFAULT_CLOCK = "auto"
 #: w-Rayleigh brake on any column that still crosses it; steps grow at
 #: most 5% per step (WRF's d01 default, written for every domain: WRF's
 #: nest default is 51%) and shrink at once.  Each domain's
-#: ``min_time_step`` is the fixed tropical clock itself, 2.5 s per km of
+#: ``min_time_step`` is its first step, 2.5 s per km of
 #: its spacing (written per domain, :func:`tropical_adaptive_floors`):
 #: the adaptive clock's own floor, WRF's 3 s per km fill-in, sits above
 #: the step the tropics were measured to need.
@@ -3508,7 +3507,7 @@ TROPICAL_ADAPTIVE_SETTINGS = {"use_adaptive_time_step": True,
 def tropical_adaptive_floors(time_step: Fraction, ratios: tuple[int, ...]
                              ) -> list[dict[str, int]]:
     """Each domain's ``min_time_step`` keys under ``--clock
-    tropical-adaptive``: its fixed tropical step (the root's ``time_step``
+    tropical-adaptive``: its first step (the root's ``time_step``
     divided down the ladder), WRF's numerator/denominator pair
     (``min_time_step_den`` only when the step is not whole seconds)."""
     out, dt = [], Fraction(time_step)

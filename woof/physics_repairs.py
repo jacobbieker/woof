@@ -50,6 +50,41 @@ def repairs_on() -> bool:
     return process_mode() != "exact" and not is_strict()
 
 
+#: Units of :data:`woof.core.kernels._REPAIRED_UNITS` by the start of their name, and what a user calls them.
+_NAMES = (("thompson", "Thompson microphysics"), ("morrison", "Morrison microphysics"), ("milbrandt", "Milbrandt-Yau microphysics"),
+          ("nssl2", "NSSL microphysics"), ("fast_sbm", "spectral-bin microphysics"), ("cammgmp", "CAM microphysics"),
+          ("fer_hires", "Ferrier microphysics"), ("etanew", "Ferrier microphysics"), ("gsfcgce", "Goddard microphysics"),
+          ("ishmael", "ISHMAEL microphysics"), ("sbu_ylin", "Stony Brook microphysics"), ("rcon", "RCON microphysics"),
+          ("mynn_surface", "MYNN surface layer"), ("mynn", "MYNN boundary layer"), ("temf", "TEMF surface layer"),
+          ("noah", "Noah land surface"), ("ruc", "RUC land surface"), ("deng", "Deng shallow convection"),
+          ("kf", "Kain-Fritsch cumulus"), ("mskf", "multi-scale Kain-Fritsch cumulus"),
+          ("lbc_state", ""))     # a nest's edge, which no continued run of an older build has
+
+
+def changed_schemes(cfg) -> list[str]:
+    """The schemes of ``cfg`` whose kernels carry a repair without a setting: a forecast that goes on from the checkpoint
+    of a build before 1.2.13 takes them in their new form."""
+
+    if not repairs_on():
+        return []
+    from woof.core.kernels import _REPAIRED_UNITS
+    from woof.core.preflight import physics_kernel_modules
+    from woof.kernel_prewarm import single_domain_experiment
+
+    units = sorted(_REPAIRED_UNITS.intersection(physics_kernel_modules(single_domain_experiment(cfg))))
+    names = [next((name for start, name in _NAMES if unit.startswith(start)), unit.split("_")[0].upper() + " microphysics")
+             for unit in units]
+    return list(dict.fromkeys(filter(None, names)))
+
+
+def changed_line(cfg) -> str:
+    """:func:`changed_schemes` as the sentence a continued forecast prints, or an empty text."""
+
+    names = changed_schemes(cfg)
+    return (f"It goes on with 1.2.13's {', '.join(names)}: repairs without a setting of their own, so showers may fall "
+            "elsewhere than in the run that wrote it.") if names else ""
+
+
 def exact_words() -> bool:
     """True where the reference's own words are asked for: for the repairs that strict numerics keeps on."""
 

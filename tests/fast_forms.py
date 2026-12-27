@@ -178,6 +178,22 @@ FORMS = {
                                "update_scalar_bwd_fused"),
                               "the regional adjoint's launches one by one", "asked", (),
                               "gradients, not forecasts: their own dot-product tests hold them, not this table"),
+    # -- the fork's own forms ---------------------------------------------------------------------------------------
+    "FARMS per-step glue": Form(("WOOF_FARMS_FUSED",), "the host cloud fraction, MYNN merge, radius and copy steps", "scheme",
+                                words("test_farms_fused.py::test_fused_step_matches_the_per_step_glue")),
+    "partial nest stage forcing": Form(("nest_top_stage_forcing_fused",), "partial_nest.cu's four launches", "scheme",
+                                       words("test_partial_nest_d4_kernel_words.py::test_fused_stage_forcing_is_d3s_four_launches")),
+    "batched ensemble acoustic columns": Form(
+        ("ensemble/batch_acoustic_fusion.py",), "the Mu and W column launches of a batched ensemble", "asked",
+        words("test_ensemble_batch_acoustic_fusion_dycore_gpu.py::test_fused_acoustic_complete_words_and_history")),
+    "Metal math shortcuts": Form(("WOOF_METAL_GFK_FAST",), "the Metal units' binary64 log, exp and pow", "plain",
+                                 words("test_metal_gfk_fast.py::test_logf_and_expf_shortcuts_give_the_binary64_words",
+                                       "test_metal_gfk_fast.py::test_powf_shortcut_gives_the_binary64_words")),
+    "Metal unfilled scratch": Form(("WOOF_METAL_SCRATCH_UNINIT",), "zero-filled scratch arrays", "plain",
+                                   words("test_metal_scratch_uninit.py::test_scratch_is_a_writable_c_contiguous_empty")),
+    "4D-Var simplified physics": Form(("grad/wrfplus/_fused.py", "WOOF_WRFPLUS_FUSED_PHYSICS"),
+                                      "the linear tape's statements one by one", "asked", (),
+                                      "gradients, not forecasts: test_grad_wrfplus_*_fused.py hold them, not this table"),
 }
 
 #: Names the search finds that are no second form of anything.
@@ -193,6 +209,9 @@ NOT_FORMS = {
     "WOOF_COMPOSE_SCRATCH": "a folder", "WOOF_RENDER_SCRATCH_PREFIX": "a folder",
     "WOOF_FAST_ARENA_CAP_MIB": "a memory cap", "WOOF_FAST_ARENA_RELEASE_EVERY_STEP": "when memory is given back",
     "WOOF_IEVA_LONG_STEP_SOUND_SPEED": "a time-step rule",
+    "WOOF_COMPILE_FAIL_FAST": "when a failed kernel compile ends the run", "WOOF_SCRATCH": "a folder",
+    "WOOF_LOCAL_DA_SCRATCH_MIB": "a memory budget", "WOOF_SCRATCH_POISON": "a debug fill of scratch arrays",
+    "fixed_order_bgemm_f32": "the fixed-order matrix product of binary32 arrays; binary64 arrays have their own",
     "WOOF_TEMPO_GFS_FAST_MAXRREG": "a compiler's register cap", "WOOF_TEMPO_GFS_FAST_TPB": "a launch's block size",
 }
 

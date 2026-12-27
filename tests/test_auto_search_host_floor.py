@@ -135,9 +135,13 @@ def test_host_impossible_streaming_can_keep_that_domain_resident(tmp_path):
     # the knob walk takes it from 21.8 to 22.1 GiB (21.30-21.58 mixed).
     exp = _experiment(tmp_path, 2, root_n=704, child_n=159)
     exp = replace(exp, tiles=replace(exp.tiles, max_redundancy=False))
-    result, rows = _walk(exp, free_gib=21.9)
+    # The fork's tree needs 23,408,198,868 B: the lateral MU term (350a63746), the clear-sky solar trio and radiation's
+    # carriers (99d24f488) and the moist species batch (e6e2e39e8), on upstream 1.2.12's 128 MiB Morrison WORK floor
+    # for every domain (caf53a088). Read in 0.05 GiB steps: refused to 21.9, this road from 21.95 to 22.3
+    # (21.45-21.73 GiB mixed), resident from 22.35.
+    result, rows = _walk(exp, free_gib=22.0)
     assert not rows[1].stream and rows[2].stream
-    assert result.configured_mixed_envelope_bytes <= int(21.4 * GIB)
+    assert result.configured_mixed_envelope_bytes <= int(21.5 * GIB)
     assert result.host_spent_bytes <= exp.tiles.host_budget_bytes
 
 

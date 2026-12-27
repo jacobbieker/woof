@@ -67,6 +67,8 @@ def _engine_as(numerics, words):
         kept, mode = {name: os.environ.get(name) for name in names}, engine._mode
         try:
             os.environ.update(GPUWM_NUMERICS=numerics, WOOF_BINARY32=words, WOOF_FAST_DEFAULTS=words, GPUWM_WRF_EXACT="0")
+            if words == "0":     # a run without the fast path has it unset; 0 turns the engine's repairs on
+                del os.environ["WOOF_FAST_DEFAULTS"]
             engine._mode = numerics
             yield
         finally:

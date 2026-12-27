@@ -34,7 +34,8 @@ from woof.core.etanew_tables import TABLE_WORDS, load_tables
 from woof.core.device_cache import module_cache
 
 MODULE_KEY = "woof.core.etanew:etanew"
-#: Both modes retain WRF operation order and gradual underflow.
+#: Both modes retain WRF operation order and gradual underflow.  Fast numerics
+#: drops --fmad=false from this compile (woof.numerics), so multiply-adds fuse there.
 BASE_OPTIONS = ("-std=c++17", "--ftz=false", "--fmad=false",
                 "--prec-div=true", "--prec-sqrt=true")
 _SOURCES = ("glibc_flt32.cuh", "etanew.cu")

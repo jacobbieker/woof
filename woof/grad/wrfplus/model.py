@@ -926,7 +926,9 @@ def step_geometry(state, cfg, *, reuse_first: bool | None = None,
 #: dry): each H2 row's names bound to the step's, the time-t fields
 #: (_wrf_smag_grid_args with time_t), the diagnosed alt and the K the
 #: primal hands the row.  ``kmv`` is the vertical momentum K (smag_km under
-#: km_opt 4, where smag2d_km's xkmv is xkmh; smag_kmv under km_opt 3).
+#: km_opt 4, where smag2d_km's xkmv is xkmh; smag_kmv under km_opt 3).  The
+#: vertical w row takes xkmh wherever the primal keeps WRF's rows
+#: (dycore._keeps_wrf_defects), as module_diffusion_em.F:4145-4155 does.
 _MIX2_TIME_T = (("u", "u0"), ("v", "v0"), ("w", "w0"), ("php", "php0"))
 _MIX2_HORIZONTAL = (("u", "u", "km"), ("v", "v", "km"), ("w", "w", "kmv"),
                     ("theta", "t", "kh"))
@@ -990,6 +992,8 @@ def _mix2_spec(state, cfg, prp, rdx, rdy, bx, by, *, species=(),
             else:
                 continue
         g = H2Geometry(nz, ny, nx, rdx, rdy, row=row, moist=moist, **cf, **common, **extra)
+        if row == "vw" and D._keeps_wrf_defects(cfg):
+            k = "km"
         vrows.append((kind, g, _mix2_bind(kind, g, K[k])))
     return MixSpec(
         prp=prp,   # _step_body's cold diagnosis before the mixing

@@ -8,8 +8,9 @@ from woof.hex.mpasphys.driver_v842 import CORRECTIONS_V842, Backend, table_decla
 from woof.hex.mpasphys.rrfs.driver_rrfs import route_namelist, specification
 
 NEW, OLD = "mpasphys_rrfs_44c0849", "mpasphys_rrfs"
-IDS = {"mp_kessler": {"KS1", "WB3"}, "mp_thompson": {"WB1", "WB3", "WB8", "WB9", "WB10", "WB11", "WB12", "WB14", "WB15"},
-       "mp_thompson_aerosols": {"WB1", "WB3", "WB8", "WB9", "WB10", "WB11", "WB12", "WB14", "WB15"}, "mp_wsm6": {"WB3", "WB5", "WB13"}}
+IDS = {"mp_kessler": {"KS1", "WB3"}, "mp_thompson": {"OB1", "WB1", "WB3", "WB8", "WB9", "WB10", "WB11", "WB12", "WB14", "WB15"},
+       "mp_thompson_aerosols": {"FQ7", "OB1", "WB1", "WB3", "WB8", "WB9", "WB10", "WB11", "WB12", "WB14", "WB15"},
+       "mp_wsm6": {"WB3", "WB5", "WB13"}}
 
 
 def _run(scheme, table=NEW, mode="correct", extra="", **kw):

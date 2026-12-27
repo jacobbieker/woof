@@ -1393,8 +1393,8 @@ FROZEN_MODULE_DIGESTS = {
         # only columns whose search gave up change (tests/test_mynn_zolrib_root.py).
         # Previously 28be4c72/1a4a5f6e.
         # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
-        '97870cb609005e93be9de20d3b93e8fc2cd02dccf4ce032b7c4a4c80ae756801',
-        '83c5536d36d375a68be7c44e3508b761a004b2eb71b2ce33ff20a8e93e3ecc48'),
+        'ac2c7ad99020b2c5140dffd604e371260cd98687470194ff0b6171f5dd2d29cc',
+        '7ec4e1bc9b6fa4b33ae1189767a273c9bdfc0b4a1caedeef078a823d50fc2cc2'),
     'nest': (
         # Re-pinned for a combined four-side boundary launch. The original
         # single-side entry point and SINT expression tree remain unchanged.

@@ -24,6 +24,8 @@ KERNELS = Path(kernels.__file__).resolve().parent
 STILL_BINARY64 = {
     "ftz_probe": "asks the card how it rounds a binary64 word to binary32; no forecast loads it",
     "temf_sfclay": "its log10 works on the bits of a binary64 word",
+    "cldfra3_wrf471": "its log10 works on the bits of a binary64 word",
+    "chem_ftuv": "its sine and cosine are WRF's correctly rounded ones, which work on the bits of a binary64 word",
 }
 
 _WIDE = re.compile(r"\bdouble\b|\b__d(?:add|sub|mul|div|sqrt|rcp)_r[nzud]\b|\b__fma_r[nzud]\b"

@@ -34,6 +34,7 @@ static float __fsub_rn(float a, float b) { return a - b; }
 static float __fmul_rn(float a, float b) { return a * b; }
 static float __fdiv_rn(float a, float b) { return a / b; }
 static float __fsqrt_rn(float a) { return sqrtf(a); }
+#define __restrict__
 """
 CALL = """
 extern "C" void search(const float *ri, const float *za, const float *z0, const float *zt, float *out, int n) {{
@@ -50,9 +51,12 @@ def _texts(surface):
     if surface == "wrf_461":
         unit = (_KDIR / "mynn_surface.cu").read_text(encoding="utf-8")
         text = unit[unit.index("__device__ __noinline__ real mynn_li_etal_2010("):unit.index("#ifdef MYNN_SFCLAY_GSL_WRF39")]
-        # The published functions (Cheng and Brutsaert 2005) stand for the unit's tables of them.
-        psi = "".join(f"static float mynn_psi{k}_stable(float z) {{ return -{a}f * logf(z + powf(1 + powf(z, {b}f), {c}f)); }}\n"
-                      f"static float mynn_psi{k}_unstable(float z) {{ return 2 * logf(0.5f * (1 + sqrtf(1 - 16 * z))); }}\n"
+        # The published functions (Cheng and Brutsaert 2005) stand for the unit's tables of them.  As in the unit they are
+        # macros that need ``psi_tab`` where they are used.  THE BREAKAGE THIS PREVENTS: the fast search had no such
+        # argument, and every default run with this surface layer stopped at its first step on a compile error.
+        psi = "".join(f"static float {k}_stable(float z, const float*) {{ return -{a}f * logf(z + powf(1 + powf(z, {b}f), {c}f)); }}\n"
+                      f"static float {k}_unstable(float z, const float*) {{ return 2 * logf(0.5f * (1 + sqrtf(1 - 16 * z))); }}\n"
+                      f"#define mynn_psi{k}_stable(z) {k}_stable((z), psi_tab)\n#define mynn_psi{k}_unstable(z) {k}_unstable((z), psi_tab)\n"
                       for k, a, b, c in (("m", 6.1, 2.5, 0.4), ("h", 5.3, 1.1, 1 / 1.1)))
         call = CALL.format(init="", first="zol = mynn_li_etal_2010(ri[i], za[i] / z0[i], z0[i] / zt[i])",
                            search="mynn_zolrib(ri[i], za[i], z0[i], zt[i], lz, lt, zol)")

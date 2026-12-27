@@ -188,7 +188,7 @@ def run_gpu(case: dict) -> dict[str, np.ndarray]:
 
     dev = _stream.on_device(FIELDS, case)
     vm.vmix_implicit(dt=case["dt"], mesh=dev["mesh"], state=dev["state"], tracers=dev["tracers"],
-                     diagnostics=dev["diagnostics"], configs=case["config"])
+                     diagnostics=dev["diagnostics"], configs=_stream.run_configs(case))
     return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in FIELDS
             if kind in (REAL, INT) and dev[pool][name] is not None}
 

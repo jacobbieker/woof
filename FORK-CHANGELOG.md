@@ -13,6 +13,34 @@ releases and is kept as upstream wrote it.
   - **Prepare again:** a start prepared by an earlier release is refused before any long work, and the message names
     the command. A one-domain checkpoint of the WRF route may continue under fast numerics; a strict or nested one
     continues only in the release that wrote it. Finish a running campaign on its present release.
+  - **Changed settings, and the value that goes back** (a file that states the key keeps its value):
+    - open model top, `top_lid = false`: `top_lid = true`;
+    - the sun of the almanac, `solar_generation = "almanac"` (strict numerics and exact runs keep WRF's):
+      `solar_generation = "wrf_480"`;
+    - every station of a `tslist` file, `max_ts_locs = -1`: `max_ts_locs = 5`, WRF's own limit;
+    - a surface-aware vertical interpolation of the start, `vinterp_ground_floor = true` (strict numerics and exact
+      runs keep real.exe's): `vinterp_ground_floor = false`, then prepare again;
+    - every `woof hex forecast` in fast numerics takes the 32-bit fast path, which only `gfs_v17` took before, and with
+      it the engine's one-kernel radiation: `--fast off`, or `WOOF_HEX_FAST_DEFAULT=0` in the environment. Strict numerics never take it. A checkpoint
+      keeps what its run had, and the resumed run says so (`--fast on` changes over);
+      A default fast hex run gets not only faster arithmetic but also the engine's repairs for Thompson, MYNN and RUC,
+      which hex runs did not have before, and `--fast off` takes both away. (Suites on the engine's own schemes, such
+      as `arwen_thompson_column`; MPAS's suites do not use those.) An older run that is continued keeps its old physics;
+    - a hex mesh whose finest cell is under 5 km calls radiation every 10 to 15 minutes (12 at 3 km), no longer every 30:
+      `--radiation-seconds 1800`. Exact mode keeps 30;
+    - a regional `woof hex forecast` on the engine's own suites runs no convection scheme where its finest cell is under
+      4 km; the limit was 3 km: `--convection cu_grell_freitas`. Upstream measured six 3 km regions over 6 h against radar:
+      fractions skill score at 20 dBZ 0.617 without the scheme and 0.591 with it (HRRR 0.586), better in five of six;
+    - every regional `woof hex forecast` treats water at its edge in another way:
+      - the limited step now moves vapour, cloud and rain in the outer rings 3 to 5 too, and the pull toward the boundary
+        files takes from a cell no more than it holds: `WOOF_HEX_MPAS_LT1=0`. On a 200 km box at 5 km the first step
+        differed by up to 0.07 g/kg of vapour. A run continued from an older checkpoint keeps the old way and says so;
+      - on the suites of the engine's own schemes, cloud ice, snow and graupel that the boundary files do not hold enter
+        as zero, as in MPAS-A, and no longer by WRF's flow-dependent rule. There is no setting for it; a continued run
+        names it;
+    - in the tropics `woof domain` writes the step used elsewhere, 5 s per km, and the adaptive clock where the grid
+      allows it: `--clock fixed`, then halve `time_step` in the file. `--clock tropical-adaptive` starts at the old
+      2.5 s per km.
   - **Physics mode decides about repairs.** Upstream switches most of them by the numerics mode alone, so
     `physics.mode = "exact"` under fast numerics ran them. Here exact mode never does, on the WRF route, the hex
     routes and in the preparation (Python and Rust). Correct mode under strict numerics keeps the original words, as
@@ -25,11 +53,55 @@ releases and is kept as upstream wrote it.
     is still one wheel: it holds the macOS programs and WOOF-RDA itself. Installed over `recast-woof` or
     `recast-woof-rda` it is refused by name, with the lines that repair the environment. Every pixi environment
     installs WOOF-RDA from the checkout. NVIDIA's NCCL comes only with the GPU extras; the container image leaves it out.
+  - **Milbrandt-Yau's closed fallout makes no hail (FQ40).** Upstream 1.2.13's repair measures the lowest layer whole,
+    and kept WRF's substep count, which was safe only with WRF's half layer: large hail left a layer faster than the
+    layer held it, up to five times the hail in ten minutes of falling. It now takes enough substeps for the speed
+    the hail has. Strict numerics and exact mode keep WRF's words.
   - The time-varying solar irradiance (`solar_tsi_opt = 1`, absolute mode) divides by the constant of the sun the run
     uses: 1361 W m-2 with the almanac's sun (now the default), 1370 with WRF's. It would have been 0.7 % too weak.
+  - Runs with CAM 5.1, fast spectral-bin, Eta Ferrier or MAD-WRF microphysics write a radar field, on the hex routes
+    too; an exact run keeps WRF's zeros. The strict TEMPO tables no longer depend on the C library's `atan`.
+  - Found while joining 1.2.13, and repaired here: the MYNN surface layer's fast text did not compile, native hex
+    suites stopped at their first output, and on Metal the RUC land surface was refused by the translator.
+- `GPUWM_NUMERICS=strict` reaches the `woof hex` commands, which ran fast without a word; `--numerics` still wins.
+- `woof resume` and `woof branch` changed the results of a hex run: they set the regional route's own switch
+  (`WOOF_FAST_DEFAULTS`), which turns on faster arithmetic and the engine's repairs that the run had not used. They no
+  longer set it. Both take `--restart-other-build`, for a run of an earlier release.
+- In a hex run without the fast path, `WOOF_FAST_DEFAULTS=0` is now the same as leaving it unset; before, it switched
+  the engine's repairs for Thompson, MYNN and RUC on.
+- The histories of the WOOF-ArWen column default hold the direct sunlight, the diffuse sunlight and the cosine of the
+  sun's angle (`swddni`, `swddif`, `coszr`) in every run; a run that wrote no checkpoint left them out, a continued run
+  among them. The model's own words were never affected.
+- `--history-vars` takes `ust`, `znt`, `snowc`, `lai`, `canwat`, `grdflx`, `sfcrunoff` and `udrunoff`, which the
+  histories already held.
+- `--physics cu_physics=3 --physics ishallow=1` on a hex run is no longer refused as a Grell key without a Grell scheme.
+- Metal: the hex suites whose 32-bit sine and cosine came with 1.2.12, and the hail diagnostics, translate again (`sinpif`,
+  `cospif` and `lgammaf` were unknown to the translator).
+- A resumed one-domain forecast with Thompson aerosol-aware microphysics keeps its settled-cloud total (CLOUDNC); 1.2.13
+  dropped it at every resume. No other field was affected.
+- A forecast continued from a checkpoint of before 1.2.13 names each scheme that was repaired without a setting.
+- `woof resume` and `woof branch` of a default hex run work again, and so does giving the same command again: each keeps
+  its record of the run in a file of its own (`door-request.json`, `forecast-request.json`).
+- Grell-Freitas forecasts (`cu_physics = 3`) on CUDA keep their compiled kernel between starts. It was compiled again
+  at every start, 4 to 8 minutes each time.
+- A hex run compiles its physics kernels ahead of time again; that step had stopped with a `parent_id` warning
+  and each kernel was compiled when it was first called.
 - WOOF-RDA's regional 4D-Var runs again: it stopped at its first adjoint step (`Unhandled kernels in compiled
   adjoint`) since the transport step computes the moisture-advection rate for the cumulus schemes (#1667). The
   4D-Var's physics runs no cumulus scheme, so the two kernels need no derivative there.
+- RRTMG-K radiation (`ra_lw_physics = ra_sw_physics = 14`) runs again in a default (fast) WRF-route forecast. Every
+  release from `metal-v1.2.4.1` until this one stops at the first shortwave call (`'CudaSWK' object has no attribute
+  '_fast_lock'`), on CUDA and Metal. A hex run was affected
+  only when continued with `woof resume` or `woof branch`; strict numerics were not affected.
+- Metal: regional gradients and 4D-Var with the Noah land surface load again. Every release from
+  `metal-v1.2.10.327` (#1840) until this one stops with a `WorkaroundDrift` error when it loads the Noah gradient
+  kernels on a Mac. No result was wrong, and CUDA was not affected.
+- Metal: NextGen's CFE runoff, the vortex initialiser, the hex tropical-cyclone potential intensity and SNICAR albedo
+  with impurities (`opt_alb = 3`) run again; they stopped with a compiler error. The vortex initialiser also compiles
+  on the CPU backend. NextGen's continuous routing initialisation is refused by name off CUDA. CUDA is unchanged.
+- Metal: the default Grell-Freitas cumulus (`cu_physics = 3`; not `cu_gf_version = 'wrf_461'`) and the hex RRFS
+  suites' copy of it now build in 3 to 4 minutes the first time they run. The first took 17 to 60 minutes before.
+  No result changes.
 - **Changes results** on graded hex meshes, column route (the plain `arwen_mpas_column` suite too), correct mode: the
   subgrid gust of `sf_sfclay_physics` 1, 5, 7 and 91 and the MYNN boundary layer (`bl_pbl_physics = 5`) read each cell's own spacing by default, as in MPAS,
   not the mesh's finest one. In two 6-12 h Rockies cases the means hardly moved. `physics_cell_dx = false` goes
@@ -306,6 +378,12 @@ releases and is kept as upstream wrote it.
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
 - Fix (Metal): device arrays have `.flat`, as CuPy's do. Seven tests of the physics driver use it.
+- **Default change:** `carry_fallout` in a `partial_nest` table now also supports Lin (2) and Goddard (7 and 97), on by
+  default there in correct mode. A two-way band lost 20 to 188% of the rain in two test storms; now the water error is
+  0.03 to 4.6% (full-depth nest: 0.03 to 4.8%). `carry_fallout = false` restores the old results; exact mode is unchanged.
+- `carry_fallout = true` in a `partial_nest` table now also works with SBU-YLin (13) and NSSL two-moment (18). Off by
+  default there. It is refused with Milbrandt-Yau (9): hail grew without limit at the top of a two-way band under a
+  supercell and stopped the run. Use a full-depth nest there.
 - **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM7 (24), WDM6 (16) and WDM7 (26), on
   by default there in correct mode. A two-way band lost 19 to 196% of the rain in two test storms; now the water error is
   0.04 to 6.0% (full-depth nest: 0.1 to 5.1%). `carry_fallout = false` restores the old results; exact mode is unchanged.

@@ -211,6 +211,6 @@ def test_only_a_source_on_rucs_own_levels_gives_its_ice_temperatures():
                 assert ice_snow.with_column(state, {ice_snow.COLUMN: given}, 3, contract) is state
     assert {name for name, ruc in took.items() if not ruc} == {
         "rw-wps-icon-d2-grib2.composition.json", "rw-wps-icon-eu-regular-grib2.composition.json",
-        "rw-wps-icon-global-grib2.composition.json"}
+        "rw-wps-icon-global-grib2.composition.json", "rw-wps-icon-global-ml-grib2.composition.json"}
     assert took["rw-wps-hrrr-prs-grib2.composition.json"] and took["rw-wps-rap-native-grib2.composition.json"]
     assert ice_snow._on_ruc_levels(None) and not ice_snow._on_ruc_levels({"source_layers": []})

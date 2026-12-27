@@ -1469,9 +1469,9 @@ __all__ = ["AnalysisDoorRefusal", "AnalysisInitialization", "add_analysis_argume
 NAMED_GAP_MODES = {
     "split": ("--iau-mode split adds a fraction after each model step, and the domain-tree "
               "executor this door runs on has no after-step hook, so the fractions would never be "
-              "added (named gap G12, closes when the tree "
+              "added (it closes when the tree "
               "executor carries an after-step hook with a resume-exact receipt)"),
     "4d": ("--iau-mode 4d forces one increment per analysis slot over a window centred on the "
            "analysis time; a v1 bundle carries one increment and the run would have to start "
-           "half a window before the valid time (named gap G11; closes with slot records in increment.nc and a start at t - W/2)"),
+           "half a window before the valid time (it closes with slot records in increment.nc and a start at t - W/2)"),
 }

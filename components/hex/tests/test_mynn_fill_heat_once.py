@@ -158,7 +158,7 @@ FORK_TABLES = ("mpasphys_rrfs", "mpasphys_rrfs_44c0849")
 
 @pytest.mark.parametrize("table", FORK_TABLES)
 @pytest.mark.parametrize("suite,scheme,ids", [
-    ("rrfs_convection_permitting", "bl_mynn", {"PB1", "PB2", "PB3", "PB4", "PB5", "PB6", "PB7", "RP1", "RP7", "RP8"}),
+    ("rrfs_convection_permitting", "bl_mynn", {"PB1", "PB2", "PB3", "PB4", "PB5", "PB6", "PB7", "RP1", "RP7", "RP8", "FQ35"}),
     ("rrfs_mesoscale_reference", "bl_ysu", {"PB1", "PB2"})])
 def test_the_fork_suites_correct_mpas_own_boundary_layers_as_the_mpas_suites_do(table, suite, scheme, ids):
     # Breakage prevented: both suites ran the same YSU and MYNN as mesoscale_reference and convection_permitting

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+from types import SimpleNamespace
 
 import pytest
 
@@ -83,6 +84,10 @@ def test_the_cuda_header_folder_goes_with_the_nvrtc_and_cupys_headers_stay_match
            "cubin_sha256": hashlib.sha256(blob).hexdigest(), "cubin_base64": base64.b64encode(blob).decode()}
     write(tmp_path / "pack.json", _pinned(13), [row])
     monkeypatch.setattr(aot, "compiler_identity", lambda: dict(_NEWER))
+    monkeypatch.setattr(aot, "_facade_backend", lambda: False)  # packs are CUDA's; this asks the CUDA route
+    installed = pytest.importorskip("cupy")
+    if not hasattr(installed, "_environment"):  # the host tier's facade finds no toolkit
+        monkeypatch.setattr(installed, "_environment", SimpleNamespace(), raising=False)
     monkeypatch.setattr(aot, "portable_options", lambda options, roots=None: [str(option) for option in options])
 
     def ask(identity=None):

@@ -32,6 +32,8 @@ def _rows(spec, mode="fast", sets="storms,edge,warm,box", dts="20,60"):
     out = subprocess.run([sys.executable, str(ROOT / "tests/cloud_budget_probe.py"), mode, spec, sets, dts],
                          env=env, cwd=ROOT, capture_output=True, text=True, timeout=900)
     rows = [json.loads(line[6:]) for line in out.stdout.splitlines() if line.startswith("PROBE ")]
+    if spec == "29" and "is not available on the Metal backend" in out.stderr:
+        pytest.skip("RCON is refused by name on Metal")
     assert out.returncode == 0 and rows, out.stderr[-2000:]
     return rows
 

@@ -168,6 +168,7 @@ def _mlx_or_skip():
 @pytest.mark.parametrize("family", ["gfk", "mynn", "hex"])
 @pytest.mark.parametrize("contract", ["ftz", "noftz", "fmad"])
 def test_logf_and_expf_shortcuts_give_the_binary64_words(contract, family):
+    """Bit for bit: the grade's probe kernels compare the two results' uint32 words."""
     _mlx_or_skip()
     import metal_gfk_fast_grade as grade
     module = grade.probe_module(grade.OPTION_SETS[contract], family)
@@ -190,6 +191,7 @@ def test_logf_and_expf_shortcuts_give_the_binary64_words(contract, family):
 @pytest.mark.parametrize("family", ["gfk", "mynn"])
 @pytest.mark.parametrize("contract", ["ftz", "noftz", "fmad"])
 def test_powf_shortcut_gives_the_binary64_words(contract, family):
+    """Bit for bit: the grade's probe kernels compare the two results' uint32 words."""
     _mlx_or_skip()
     import metal_gfk_fast_grade as grade
     module = grade.probe_module(grade.OPTION_SETS[contract], family)

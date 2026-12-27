@@ -14,6 +14,7 @@ import pytest
 
 from conftest import requires_cupy
 
+from woof import __version__
 from woof.experiment import load_experiment
 from woof.ingest.prepared_cache import (
     PREPARED_CACHE_SCHEMA,
@@ -1727,6 +1728,7 @@ def _prepared_fixture(
         "created_utc": "2026-07-23T00:00:00+00:00",
         "content_sha256": hashlib.sha256(
             _canonical(basis).encode()).hexdigest(),
+        "writer": {"gpuwm_version": __version__},
     }
     header_path = cache / "header.json"
     _write_json(header_path, header)

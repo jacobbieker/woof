@@ -37,8 +37,8 @@ def physics_total(state, name, amount):
     """The run total a diagnostic or a fire step sums; under strict numerics WRF's own, the emptied amount alone."""
     if amount is None or size_of(state) is None:
         return amount
-    from woof.correct_mode import matched_text
-    return amount if matched_text() else whole_of(state, name, amount)
+    from woof.physics_repairs import repairs_on
+    return whole_of(state, name, amount) if repairs_on() else amount
 
 def refill(name, amount, counts, bucket_mm):
     """:func:`whole` for planes read from a file, where the size may be missing.
@@ -82,8 +82,8 @@ def nest_size(run):
     mm = getattr(run, 'bucket_mm', -1.)
     if not mm > 0:
         return None
-    from woof.correct_mode import matched_text
-    return None if matched_text() else float(mm)
+    from woof.physics_repairs import repairs_on
+    return float(mm) if repairs_on() else None
 
 def split(total, bucket_mm):
     """A run total as ``(amount, counter)`` with the amount inside one bucket."""

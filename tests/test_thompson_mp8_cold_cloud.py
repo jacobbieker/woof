@@ -53,6 +53,8 @@ def test_the_strict_route_keeps_wrfs_negative_droplet_number(result):
 #: A finite column takes no other path: one 18 s call of options 6, 8, 10, 28, NOAA's 28 and 900 on 3,072 columns gave the same bits in every array.
 #: And one `const` fewer before the droplet number of the last cleanup, which THOMPSON_AA_COUNTS_ITS_DROPS (never defined in strict
 #: numerics, as the end of the test asks) limits in the next lines.
+#: The fork's correction keys (FQ5, FQ7, FQ26) are blocks no strict build of an unnamed run defines.
+FORK_MACROS = ("THOMPSON_RAIN_SNOW_CLOSURE", "THOMPSON_LAMC_UPDATED_RC", "THOMPSON_WARM_RIME_TO_RAIN")
 STRICT_WORDS = {"thompson": "c42023b0a4f26b917165c3ba373cf7bc11356e40bab05750c7bfd559dc133e9b", "thompson_aerosol_sed": "85a1d0d7750129a977a34c08c17b799f71106c105f9de89607e97af71d50e3a2"}
 
 
@@ -81,10 +83,13 @@ def test_strict_numerics_keeps_every_word_it_had(monkeypatch, unit):
     """THE BREAKAGE THIS PREVENTS (22 Dec 2026): GPUWM_NUMERICS=strict without GPUWM_WRF_EXACT runs these units as well, and
     the two corrections above first reached it: 29,000 values of 9,600 columns moved in one strict step."""
     from pathlib import Path
-    from woof import numerics
+    from woof import backend, numerics
     from woof.core import kernels
     switch, text = "#define THOMPSON_STRICT_ICE_FALL 1\n", (Path(kernels.__file__).parent / f"{unit}.cu").read_text(encoding="utf-8")
-    assert hashlib.sha256(_words(switch + text).encode()).hexdigest() == STRICT_WORDS[unit]
+    plain = text
+    for macro in FORK_MACROS:
+        plain = re.sub(rf"^#ifdef {macro}\n(?:(?!^#).*\n)*?^#endif\n", "", plain, flags=re.M)
+    assert hashlib.sha256(_words(switch + plain).encode()).hexdigest() == STRICT_WORDS[unit]
     assert "0.95f *" in _words(text) and "0.95f *" not in _words(switch + text)
     # what each of the two loaders hands the compiler, in either mode
     cupy, handed = pytest.importorskip("cupy"), []
@@ -93,6 +98,7 @@ def test_strict_numerics_keeps_every_word_it_had(monkeypatch, unit):
         handed.append(code)
         raise InterruptedError
     monkeypatch.setattr(cupy, "RawModule", compiler)
+    monkeypatch.setattr(backend, "active", lambda: "cuda")  # a facade backend translates instead of compiling
     for mode in ("strict", "fast"):
         monkeypatch.setattr(numerics, "_mode", mode)
         for load, more in ((kernels.load_module, ()), (kernels.load_module_int_defines, ((("THOMPSON_AA_WRF39", 1),),))):

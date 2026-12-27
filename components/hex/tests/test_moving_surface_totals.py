@@ -82,6 +82,7 @@ def mpas_move(old, new, configs=None, seen_sst=True, land="sf_noah"):
                    fields={f"{row['pool']}.{row['name']}": {} for row in rows},
                    categories={name: source.words["sfc_input", name] for name in mv.CATEGORY_FIELDS})
     route = mv.MovingRoute(carrier=dict(physics=physics, mesh=source_mesh), operator="op")
+    route._epoch_carry = (None,)          # a moving region's operator: no archive here to read one from
     session = SimpleNamespace(native=target, config=SimpleNamespace(suite="mesoscale_reference", selectors={"land_surface": land}),
                               precipitation_window=None, surface_service=None)
     receipt = route.restore_physics(session, shape, weights, target_mesh)

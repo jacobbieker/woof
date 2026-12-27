@@ -62,7 +62,8 @@ def test_farms_configurations_wrf_admits_pass(overrides):
     # fit no direct beam
     (dict(swint_opt=1, ra_lw_physics=4, ra_sw_physics=0,
           ra_rrtmg_variant="rrtmg_legacy"), "needs a shortwave"),
-    (dict(swint_opt=1, ra_physics=1), "Ruiz-Arias"),
+    # Dudhia and GSFC feed the fit through the Ruiz-Arias split; CAM has no such road.
+    (dict(swint_opt=1, ra_lw_physics=3, ra_sw_physics=3), "Ruiz-Arias"),
     # FARMS (swint_opt = 2) runs upstream 1.1.6's port in the WRF engine;
     # the fork's Solar_step envelope refusals went with its wiring.
     (dict(swint_opt=2, aer_opt=3, **_HRRR), "aer_opt=3"),

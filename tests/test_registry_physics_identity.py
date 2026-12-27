@@ -1790,9 +1790,6 @@ def test_the_registry_parts_that_moved_since_the_last_release_are_accounted_for(
         {"registry_sha256": DOCUMENT_129})
     now = registry_module.registry_physics_parts()
     assert sorted(part for part in before if before[part] != now.get(part)) == [
-        # 3.0.20: the Noah-MP suites with Thompson ice name Noah-MP, and the
-        # RRFS v2 style suite names TEMPO (option_gained_a_named_suite).
-        "components.land_surface.options.noah-mp",
         # 3.0.18 raised these column ceilings from 256 to 1,024 levels
         # (vertical_bounds_were_widened; tests/test_deep_columns.py).
         "components.microphysics.options.rcon-mp29",
@@ -1820,9 +1817,6 @@ def test_the_registry_parts_that_moved_since_the_last_release_are_accounted_for(
         # (knob_gained_a_reading_scheme).
         "parameters.convtrans_avglen_m",
         "parameters.cu_diag",
-        # 3.0.20: a [[domain]] table states it
-        # (KNOBS_THAT_GAINED_A_PER_DOMAIN_FORM).
-        "parameters.cu_rad_feedback",
         # 3.0.20: WRF's diffusive damping layer (value 1; the old enums are
         # in compatible_previous_enums).
         "parameters.damp_opt",
@@ -1866,6 +1860,8 @@ def test_the_registry_parts_that_moved_since_the_last_release_are_accounted_for(
         "templates.thompson-aerosol-mp28-myj-eta-noah-rte-rrtmgp-v1",
         "templates.thompson-graupel-hail-mp38-ysu-mm5-noah-kf-rrtmg-legacy-v1",
         "templates.thompson-mp28-mynn-gsd41-mynn-ruc-rrtmg-legacy-v1",
+        "templates.thompson-mp8-mynn-mynn-noahmp-rte-rrtmgp-v1",
+        "templates.thompson-mp8-pbl-off-mynn-noahmp-tke-1-5-order-rte-rrtmgp-v1",
         "templates.thompson-mp8-shinhong-mm5-noah-rrtmg-legacy-v1",
         "templates.thompson-mp8-ysu-mm5-noah-cam3-v1",
         "templates.thompson-mp8-ysu-mm5-noah-grell-devenyi-rte-rrtmgp-v1",

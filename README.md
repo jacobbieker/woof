@@ -345,7 +345,7 @@ unless named, and no skill is claimed for them; the User Manual's chapter 11
   the grids, physics and fields of WOOF-ArWen's exact-mode cases, and the
   [code verification record](https://github.com/recastsystems/woof/blob/v1.2.13/docs/public/VERIFICATION.md) keeps the earlier
   WRF v4.6.1 comparisons with their configuration and coverage limits.
-- [Energy forecasts](docs/energy-forecasts.md): `woof energy` builds 50-100 m
+- [Energy forecasts](https://github.com/jacobbieker/woof/blob/main/docs/energy-forecasts.md): `woof energy` builds 50-100 m
   forecasts along power lines, substations and renewable sites from
   OpenStreetMap or your own grid data, with line rating, icing and power
   products.
@@ -414,9 +414,9 @@ is off until selected, and a configuration that selects none of them runs as
 upstream's does. Every merge into the fork's `main` is tagged and released on
 GitHub as a `metal-woof` build (`metal-vX.Y.Z.N`); PyPI gets the newest one
 daily. The fork's own changes are recorded in
-[FORK-CHANGELOG.md](FORK-CHANGELOG.md).
+[FORK-CHANGELOG.md](https://github.com/jacobbieker/woof/blob/main/FORK-CHANGELOG.md).
 
-**All the specifics live in [docs/public/FORK.md](docs/public/FORK.md).** This
+**All the specifics live in [docs/public/FORK.md](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md).** This
 section is the overview; where something is partial, FORK.md says so.
 
 ### What it adds
@@ -427,20 +427,20 @@ section is the overview; where something is partial, FORK.md says so.
   regional model and the hex model run on it. `WOOF_BACKEND=host` runs the
   same code on any CPU, for checking results rather than production. A parity
   ledger records every MLX-against-CUDA gap by name
-  ([backends](docs/public/FORK.md#backends-and-build)).
+  ([backends](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#backends-and-build)).
 - **Hex (MPAS) and WRF parity.** The goal is for the hex model to support
   every kind of model option WRF does, including the MPAS v8.4.2 suite route,
   with gap tracking and phased work
-  ([hex parity](docs/public/FORK.md#hex-mpas-model)).
+  ([hex parity](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#hex-mpas-model)).
 - **WRF physics and reference.** Further WRF schemes held word for word to
   compiled WRF Fortran, 256-level columns for more schemes, and WRF 4.8.1 as
   the re-pin target with 4.7.1 selectable
-  ([physics](docs/public/FORK.md#wrf-physics-and-the-wrf-reference)).
+  ([physics](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#wrf-physics-and-the-wrf-reference)).
 - **Exact mode and corrections.** Corrections of WRF/MPAS quirks are on by
   default (correct mode); exact mode (`GPUWM_WRF_EXACT=1`, `physics.mode`
   `exact`) runs word-exact WRF/MPAS and is what the parity gates use. A set
   of observation-driven corrections is opt-in
-  ([details](docs/public/FORK.md#corrections-exact-mode-and-determinism)).
+  ([details](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#corrections-exact-mode-and-determinism)).
 - **Determinism is opt-in.** Data assimilation and forecasts default to the
   fastest route, which may be nondeterministic from run to run; determinism
   is selected where it is wanted, and exact mode implies it.
@@ -450,37 +450,37 @@ section is the overview; where something is partial, FORK.md says so.
   on Metal), `woof var` (the WRFDA 4.7.1/4.8.1 port on WRF grids, 3D-Var and
   4D-Var), and hex var (MPAS-JEDI parity, under construction). Also LETKF,
   lightning and IR cloud analysis, SatWeave imagers and the WIS2 observation
-  reader ([data assimilation](docs/public/FORK.md#data-assimilation-and-observations);
-  [docs/var.md](docs/var.md)).
+  reader ([data assimilation](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#data-assimilation-and-observations);
+  [docs/var.md](https://github.com/jacobbieker/woof/blob/main/docs/var.md)).
 - **Ensembles and machine learning.** Adaptive ensemble member counts, branched
   surface-state ensembles, ML ensemble members (Earth-2 global ML ensemble
   members driving regional physics members on WRF and hex), and
   opt-in inference-only neural-network column physics
-  ([details](docs/public/FORK.md#ensembles-and-machine-learning);
-  [ensembles](docs/public/ENSEMBLE.md); [Earth2Studio](docs/public/EARTH2.md)).
+  ([details](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#ensembles-and-machine-learning);
+  [ensembles](https://github.com/jacobbieker/woof/blob/main/docs/public/ENSEMBLE.md); [Earth2Studio](https://github.com/jacobbieker/woof/blob/main/docs/public/EARTH2.md)).
 - **Coupled components.** WRF-Hydro and NEMO coupling as explicit opt-ins,
   and MPAS-Ocean, MPAS-Seaice and MALI land ice ported a piece at a time
-  ([coupling](docs/public/FORK.md#coupled-components-hydrology-ocean-sea-ice-land-ice)).
+  ([coupling](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#coupled-components-hydrology-ocean-sea-ice-land-ice)).
 - **Chemistry, smoke and fire.** WRF-Chem gas and aerosol chemistry held word
   for word to WRF's chem code, chemistry on the hex mesh, wildfire smoke
   emissions, and inventory temporal profiles
-  ([chemistry](docs/public/FORK.md#chemistry-smoke-and-fire);
-  [smoke and air quality](docs/public/SMOKE-AND-AIR-QUALITY.md)).
+  ([chemistry](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#chemistry-smoke-and-fire);
+  [smoke and air quality](https://github.com/jacobbieker/woof/blob/main/docs/public/SMOKE-AND-AIR-QUALITY.md)).
 - **Fire suppression what-ifs.** Opt-in firefighting in the coupled fire
   model: control lines, fuel treatments, burnouts, aerial drops and crews,
   engines and dozers building line over time. `woof fire-whatif` runs a
   baseline and each scenario and compares burnt area, arrival times, heat
   release and lines held
-  ([details](docs/public/FORK.md#fire-suppression); [docs/fire-suppression.md](docs/fire-suppression.md)).
+  ([details](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#fire-suppression); [docs/fire-suppression.md](https://github.com/jacobbieker/woof/blob/main/docs/fire-suppression.md)).
 - **Terrain, buildings and LES.** High-resolution terrain, building
   morphology, resolved buildings in LES, height-dependent resolution and
   terrain drag on nests
-  ([details](docs/public/FORK.md#terrain-buildings-and-les)).
+  ([details](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#terrain-buildings-and-les)).
 - **Data, products and tooling.** More data sources, PV power conversion,
   ERA5-style Icechunk output with the full run config stored, lake state,
   space weather, solar and precipitation verification, run-time estimates
   and card packing
-  ([details](docs/public/FORK.md#data-sources-products-and-tooling)).
+  ([details](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#data-sources-products-and-tooling)).
 - **Free-threaded Pixi environments.** The model environments run on
   conda-forge's free-threaded CPython 3.14t; standard-CPython twins carry a
   `-gil` suffix.
@@ -501,7 +501,7 @@ carry no LGPL or NVIDIA-derived code. Each of these is off until selected:
 
 WRF-Hydro, NEMO and WRF-Chem PNNL are also opt-in, and data licences (GEM-15
 terrain, building footprints) carry their attribution. The full list is in
-[Licensing and opt-ins](docs/public/FORK.md#licensing-and-opt-ins).
+[Licensing and opt-ins](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#licensing-and-opt-ins).
 
 ### Install on a Mac
 
@@ -512,17 +512,17 @@ pip install metal-woof        # macOS 14 or newer on Apple silicon, Python 3.11+
 The wheel selects the MLX backend on its own and installs the same `woof`
 package and commands as `recast-woof`; install one or the other, not both.
 From a checkout, `pixi run -e mlx ...` uses the same backend. More in
-[Install on a Mac](docs/public/FORK.md#install-on-a-mac).
+[Install on a Mac](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#install-on-a-mac).
 
 ### Limitations
 
 - **Metal:** Apple silicon only, macOS 14 or newer, one GPU, with domain size
   bounded by unified memory. Apple GPUs have no fp64, so double precision is
   emulated, and some checks do not run on Metal. See
-  [Limitations of the MLX backend](docs/public/FORK.md#limitations-of-the-mlx-backend).
+  [Limitations of the MLX backend](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#limitations-of-the-mlx-backend).
 - **Host:** about 100 times slower than a GPU on a moist bubble, and not for
   production forecasts. See
-  [Limitations of the host backend](docs/public/FORK.md#limitations-of-the-host-backend).
+  [Limitations of the host backend](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#limitations-of-the-host-backend).
 
 ## Licence
 

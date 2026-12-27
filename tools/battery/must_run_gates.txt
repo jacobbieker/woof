@@ -108,9 +108,6 @@ tests/test_ruc_mosaic.py
 # bound to byte-unmodified upstream source; fixture absence cannot skip.
 tests/test_lake_contract.py
 
-# The anthropogenic inventory provider and its RADM2 speciation: every
-# fixture (a tiny zipped NetCDF) is written by the module itself.
-tests/test_chem_inventory_frames.py
 # The installed package keeps tools, tilestream, configs and the MPAS bridge
 # inside gpuwm/ (ba983e451c).  Its module-level skip is on setup.py, which
 # ships in this repository, so a skip here is coverage that left.
@@ -413,3 +410,6 @@ tests/test_kernel_companion_terms.py  (WOOF) reads the licence files of gpuwm's 
 tests/test_metal_strict_inline_policy.py  needs libclang (the pixi environment mlx carries it); it reads the Metal translator's inline policy on the host and needs no card (902158c27).
 tests/test_wrf_hydro_lastobs_diversions.py  needs the WRF-Hydro opt-in (WOOF_ENABLE_WRF_HYDRO=1 and the UCAR-licensed source under optional/wrf_hydro, which no default build or wheel carries); a leg that opts in runs it (967687481).
 tests/test_wrfchem_pnnl_mosaic_parity.py  needs the WRF-Chem PNNL opt-in (WOOF_ENABLE_WRFCHEM_PNNL=1 and the Battelle/PNNL-terms source under optional/wrfchem_pnnl, which no default build or wheel carries); a leg that opts in runs it (20efd2ecb).
+
+# Its fixtures are written by the module itself; its emitted-mass and step tests are card tests.
+tests/test_chem_inventory_frames.py  needs a CUDA device for its emitted-mass and step tests; the GPU shards run it (tools/battery/gpu_shard_files.txt).

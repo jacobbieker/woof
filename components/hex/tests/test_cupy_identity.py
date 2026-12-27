@@ -328,6 +328,7 @@ def test_a_pack_serves_another_cupy_release_with_the_same_nvrtc(monkeypatch):
     name, row, reason = assets.compatible_pack(CUPY_143_IDENTITY)
     assert name == "kernel-pack-cuda12.json" and reason is None and row["compiler"]["cupy"] == "14.2.0"
     monkeypatch.setattr(doctor, "_compiler_identity_probe", lambda: {"cupy": "14.3.0", "identity": CUPY_143_IDENTITY})
+    monkeypatch.setattr("woof.hex.cards.installed_architectures", lambda: ("sm_120",))      # not this machine's own card
     [finding] = doctor.check_kernel_pack()
     # VERIFIED with the pack in this machine's cache, INFO where the first run fetches it.
     assert finding.status in (doctor.VERIFIED, doctor.INFO) and f"{name} serves this install" in finding.detail

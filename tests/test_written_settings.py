@@ -140,8 +140,12 @@ def test_every_reader_row_names_a_real_option_and_holds_when_its_scheme_is_on():
     assert not any(reads(off) for reads, _ in rows.values())
 
 
-def test_smoke_runs_under_the_default_cumulus_scheme(tmp_path, capsys):
+def test_smoke_runs_under_the_default_cumulus_scheme(tmp_path, capsys, monkeypatch):
     """A 12 km run with smoke stopped until chem_conv_tr = 0 was typed; now its storms lift it."""
+    # The battery runs strict (tests/conftest.py), where WRF's own stop stands; this is a default run.
+    from woof import numerics
+    monkeypatch.setenv("GPUWM_NUMERICS", "fast")
+    monkeypatch.setattr(numerics, "_mode", "fast")
     shared = 'chem_sets = "smoke"\nchem_sources = "rave-3km"\ncu_physics = 1\n'
     run = load_experiment(_file(tmp_path, drop=("cu_physics",), shared=shared)).root.run
     assert (run.cu_physics, run.chem_conv_tr) == (1, 1)

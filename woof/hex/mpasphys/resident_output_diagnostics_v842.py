@@ -140,6 +140,11 @@ class ResidentOutputDiagnostics:
         self._fields, self._fields_state = {}, None
         # A checkpoint continuation's running accumulators (resume_accumulators), installed at step 0.
         self._resume = None
+        # A region that moves (runtime_v842 sets this; every other run keeps no copy): the period sums as the last
+        # frame showed them (period_total_state), and a carried move's (resume_period_totals).
+        self.hold_period_totals = False
+        self._shown_totals = (None, {})
+        self._period_resume = {}
         # The optional modules' fields, known from the active packages before bind(): the
         # output writer (streams_output_v842.PhysicsStreams) checks every enabled stream's
         # fields against ``produced`` when it is built, which is before it binds this
@@ -172,11 +177,6 @@ class ResidentOutputDiagnostics:
         if {_plevel.P_PACKAGE, _plevel.Z_PACKAGE} & packages:
             fields |= set(_plevel.NAMES)
         return frozenset(fields)
-        # A region that moves (runtime_v842 sets this; every other run keeps no copy): the period sums as the last
-        # frame showed them (period_total_state), and a carried move's (resume_period_totals).
-        self.hold_period_totals = False
-        self._shown_totals = (None, {})
-        self._period_resume = {}
 
     def accumulator_state(self):
         """The convective running accumulators' words, for a checkpoint that a continuation resumes."""

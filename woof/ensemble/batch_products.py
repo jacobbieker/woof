@@ -1617,6 +1617,7 @@ FIELD_WORDS = {
     "shear_0_6km": ("0-6 km wind shear", "now"), "stp_fixed": ("significant tornado parameter (fixed layer)", "now"),
     "hail": ("HAILCAST hail diameter", "interval"), "ltg3": ("lightning threat", "interval"),
     "mslp": ("sea level pressure", "now"), "z500": ("500 hPa geopotential height", "now"),
+    "u10": ("10 m wind along the grid's x axis", "now"), "v10": ("10 m wind along the grid's y axis", "now"),
 }
 _COMPARISON_WORDS = {"ge": "at or above", "gt": "above", "le": "at or below", "lt": "below"}
 

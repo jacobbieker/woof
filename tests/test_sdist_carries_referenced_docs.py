@@ -45,6 +45,8 @@ TAG_LINK = re.compile(r"github\.com/recastsystems/arwen/blob/(v[0-9][^/\s]*)/([^
 #: Recast WOOF's public repository.  WOOF's README links its pages there at this release's tag: it is also the text of
 #: the PyPI page, where a relative link leads to a page that does not exist (seven did on 1.2.11's).
 WOOF_TAG_LINK = re.compile(r"github\.com/recastsystems/woof/(?:blob|tree)/(v[0-9][^/\s]*)/([^)#\s\"'`>]+)")
+#: The fork's own pages, which the public repository above does not carry: README.md links them on the fork's main branch.
+FORK_LINK = re.compile(r"github\.com/jacobbieker/woof/(?:blob|tree)/main/([^)#\s\"'`>]+)")
 RELATIVE_LINK = re.compile(r"\]\((?!https?://|#|mailto:)([^)#\s]+)")
 #: A page path written right after another package's name is that package's page (woof.ad.torch's table names
 #: woof hex's own guide), not this sdist's.
@@ -131,6 +133,7 @@ def _readme_refs() -> list[tuple[str, str]]:
     refs = [(path, f"README.md (tag link at {tag})")
             for tag, path in TAG_LINK.findall(text) + WOOF_TAG_LINK.findall(text)]
     refs += [(path, "README.md (relative link)") for path in RELATIVE_LINK.findall(text)]
+    refs += [(path, "README.md (fork link)") for path in FORK_LINK.findall(text)]
     return refs
 
 

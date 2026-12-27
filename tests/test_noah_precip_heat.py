@@ -84,7 +84,7 @@ def step(texts, params, monkeypatch):
                     base = name.removesuffix("_mosaic")
                     state[name] = np.array(np.broadcast_to(state[base], shape)) if base in state else np.ones(shape, dtype)
                 state["mosaic_cat_index"][...] = state["ivgtyp"]
-                monkeypatch.setattr(noah_mosaic, "_mosaic_kernel", lambda ua=False, text=text: call(
+                monkeypatch.setattr(noah_mosaic, "_mosaic_kernel", lambda *_, text=text, **__: call(
                     text("noah_mosaic", "noah_mosaic_column")))
                 noah_mosaic.launch_noah_mosaic(
                     state, params, DT, DZS, mosaic_cat=1, xice_threshold=0.5, frpcpn=True, usemonalb=False, rdlai2d=False,

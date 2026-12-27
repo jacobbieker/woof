@@ -110,7 +110,14 @@ thompson_column.tables, thompson_column.table_identity = _tables44, lambda cfg: 
 if not CARD:
     thompson_runtime.snow_moment_table = lambda axis: None                          # the files' table: neither question reads it
     rcon.tables = _tables_rcon
-    launch._hail_module = lambda name, deep=(): host_backend._module_int_cached(name, launch.HAIL_DEFINES + tuple(deep))
+    def _hail_module(name, rain_snow_closure=False, lamc_updated_rc=False, deep=(), warm_rime_to_rain=False):
+        from woof.core import thompson as T
+        defines = (launch.HAIL_DEFINES + (T.RAIN_SNOW_CLOSURE_DEFINES if rain_snow_closure else ())
+                   + (T.LAMC_UPDATED_RC_DEFINES if lamc_updated_rc else ())
+                   + (T.WARM_RIME_TO_RAIN_DEFINES if warm_rime_to_rain else ()) + tuple(deep))
+        return host_backend._module_int_cached(name, defines)
+
+    launch._hail_module = _hail_module
 
 
 def run(form, cols, dt):

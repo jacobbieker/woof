@@ -30,6 +30,8 @@ import threading
 from typing import Iterable
 
 ENV = "WOOF_HEX_NUMERICS"
+#: The engine's own switch: a door reads it too, where nothing names the hex mode.
+ENGINE_ENV = "GPUWM_NUMERICS"
 MODES = ("fast", "strict")
 DEFAULT = "fast"
 
@@ -244,8 +246,10 @@ def _determinism_receipt() -> dict:
 
 def resolve(cli_value: str | None, namelist_text: str | None = None) -> tuple[str, str]:
     """The mode a door runs and where it came from: ``--numerics``, else the namelist's
-    ``config_numerics`` (any group), else ``WOOF_HEX_NUMERICS``, else fast.  A namelist and a flag that
-    disagree are refused (the receipt would name one and the deck the other)."""
+    ``config_numerics`` (any group), else ``WOOF_HEX_NUMERICS``, else ``GPUWM_NUMERICS``, else fast.  A namelist and a flag that
+    disagree are refused (the receipt would name one and the deck the other).
+
+    THE BREAKAGE THIS PREVENTS: ``GPUWM_NUMERICS=strict woof hex forecast`` ran fast without a word."""
     named = None
     if namelist_text:
         import re
@@ -263,6 +267,8 @@ def resolve(cli_value: str | None, namelist_text: str | None = None) -> tuple[st
         return named, "namelist config_numerics"
     if os.environ.get(ENV):
         return normalise(os.environ[ENV], ENV), ENV
+    if os.environ.get(ENGINE_ENV):
+        return normalise(os.environ[ENGINE_ENV], ENGINE_ENV), ENGINE_ENV
     return DEFAULT, "default"
 
 

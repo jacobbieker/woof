@@ -3034,7 +3034,11 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         unheld = unheld_land_fields(self._seam, 4)
         names = tuple(name for name in (*_REQUIRED_ARWEN_EXPORT_FIELDS, *_OPTIONAL_ARWEN_EXPORT_FIELDS)
                       if name not in unheld)
-        exported, export_inventory = diagnostic_export(self._seam, names, selective=selective, resident=resident)
+        # A selective export copies only the leaves it is asked for, so it is asked by the leaves' own names too:
+        # without them a run that writes no checkpoint, a continued one among them, left SWDDNI, SWDDIF and COSZR out.
+        leaves = tuple(key.split("/", 1)[1] for key in _ARWEN_EXPORT_KEYS.values())
+        exported, export_inventory = diagnostic_export(self._seam, (*names, *leaves), selective=selective,
+                                                       resident=resident)
         if (
             not isinstance(exported, Mapping)
             or set(exported) != {"identity", "arrays", "scalars"}
@@ -3358,7 +3362,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         land = any(name in own._values and name not in self._constructor._values for name in FIELDS)
         settings = older_settings.kept(before._cfg, self._seam._cfg, land)
         self._correct_mode_receipt = correct_mode.older_receipt(self._correct_mode_receipt, settings)
-        older_settings.say(tuple(settings))
+        from woof.physics_repairs import changed_line
+        older_settings.say(tuple(settings), changed_line(self._seam._cfg))
 
     @under_its_settings
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:

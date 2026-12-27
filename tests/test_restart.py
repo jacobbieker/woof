@@ -3018,6 +3018,26 @@ def test_a_nested_runs_checkpoint_still_refuses_another_radiation(monkeypatch, t
         restart.restore_tree_restart(root_path, resumed)
 
 
+@pytest.mark.parametrize("strict", [False, True])
+def test_a_nested_checkpoint_of_another_release_is_refused_before_any_write(monkeypatch, tmp_path, strict):
+    """A tree of an earlier release was let through: ``accepts`` drops the build digest for other releases."""
+    import woof.numerics
+
+    monkeypatch.setattr(woof.numerics, "is_strict", lambda: strict)
+    source, start = _sealed_tree_fixture(monkeypatch, forcing_count=2, run_seconds=7200.0, payload_seed=31)
+    root_path = restart.write_tree_restart(tmp_path / "first", source, start + timedelta(seconds=3600))
+    for member in restart.tree_restart_members(root_path).values():
+        moved = _rewrite_restart_archive(member, tmp_path / "older.npz",
+                                         lambda payload, header: header["producer"].update(version="3.0.19"))
+        moved.replace(member)
+    resumed, _ = _sealed_tree_fixture(monkeypatch, forcing_count=2, run_seconds=7200.0, payload_seed=91)
+    before = [node.state.u.copy() for node in resumed.walk_parent_first()]
+    with pytest.raises(restart.RestartMismatchError, match=r"written by woof 3\.0\.19.*Finish the forecast on woof 3\.0\.19"):
+        restart.restore_tree_restart(root_path, resumed)
+    for node, held in zip(resumed.walk_parent_first(), before):
+        np.testing.assert_array_equal(node.state.u, held)
+
+
 def test_reproducible_single_domain_restart_keeps_unique_generation_paths(
         monkeypatch, tmp_path):
     from woof.stream import _checkpoint_set

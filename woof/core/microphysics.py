@@ -592,8 +592,8 @@ def kessler_closed_fall() -> bool:
     ``z`` for that distance only, so the fast form hands it the lower faces of
     the layers and ``rdzk`` is one over ``dz8w``.  Strict numerics keeps WRF's.
     """
-    from woof.correct_mode import matched_text
-    return not matched_text()
+    from woof.physics_repairs import repairs_on
+    return repairs_on()
 
 
 @_ad_seam('microphysics.launch_kessler')
@@ -1314,7 +1314,11 @@ def _apply_column_kernel(state, cfg, dt, binding, *, refl_10cm_due):
                      itimestep=int(state.physics.microphysics_updates) + 1,
                      refl_due=refl_10cm_due)
     save_pre_mp_theta(state)
+    from woof.core import partial_nest_fall
+    if int(cfg.mp_physics) in partial_nest_fall.INLINE:
+        arguments.update(partial_nest_fall.band_arguments(state))
     getattr(module, binding['launcher'])(**arguments)
+    partial_nest_fall.after_inline(state)
     if refl_10cm_due:
         from woof.core.refl import stash_refl_10cm
         stash_refl_10cm(state, arguments['refl_10cm'])

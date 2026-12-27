@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # --- the WRF route --------------------------------------------------------
 
-#: Environment that would choose a repair or a mode; cleared in every case.
+#: Environment that would choose a repair or a mode; cleared in every case, in both spellings (woof._env mirrors them).
 _CHOOSERS = ("GPUWM_WRF_EXACT", "GPUWM_NUMERICS", "WOOF_PHYSICS_EXACT", "WOOF_FAST_DEFAULTS",
              "WOOF_PBL_LAND_HEAT", "WOOF_THOMPSON_CLOSED", "WOOF_MICRO_W30")
 _DOOR = {"WOOF_FAST_DEFAULTS": "1"}
@@ -114,7 +114,8 @@ print(json.dumps(out))
 
 
 def _environment(settings):
-    env = {k: v for k, v in os.environ.items() if k not in _CHOOSERS}
+    both = {prefix + name.split("_", 1)[1] for name in _CHOOSERS for prefix in ("WOOF_", "GPUWM_")}
+    env = {k: v for k, v in os.environ.items() if k not in both}
     env["PYTHONPATH"] = os.pathsep.join([str(ROOT), *filter(None, [env.get("PYTHONPATH")])])
     return {**env, **settings}
 

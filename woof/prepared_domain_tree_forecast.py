@@ -124,6 +124,7 @@ from woof.supervisor import (  # noqa: E402
 )
 from woof.ingest.prepared_cache import (  # noqa: E402
     PreparedCacheReader,
+    refuse_earlier_release_start,
     refuse_old_southern_winds,
     compare_prepared_domain_config,
     effective_prepared_domain_config,
@@ -3001,6 +3002,7 @@ def preflight_prepared_tree(
             reader.verify_all()
         else:
             reader = PreparedCacheReader(cache, expected_identity=identity)
+            refuse_earlier_release_start(reader.header, experiment_config)
             refuse_old_southern_winds(reader.header, exp.projection, experiment_config)
             _validate_delayed_prepared_time(
                 exp, domain, reader, domain_receipt)
@@ -4099,6 +4101,11 @@ def run_prepared_tree(
     from woof.core import regional_speed as _regional_speed
     _regional_speed.arwen_door_scope()
     if restart is not None:
+        # Refused here, before any domain is built or kernel compiled.
+        from woof.io import restart_continuation
+        from woof.io.restart import read_restart_header
+        restart_continuation.require_nest_writer(
+            read_restart_header(restart), restart, _runtime_source_identity())
         # A resume continues its checkpoint's TEMPO generation.
         from dataclasses import replace as _replace_inputs
         from woof.core.tempo import adopt_checkpoint_generation

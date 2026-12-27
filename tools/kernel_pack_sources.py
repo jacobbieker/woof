@@ -17,6 +17,7 @@ operation), and CuPy's own kernels (their names start with ``cupy_``, read from 
 
     python tools/kernel_pack_sources.py --check                       # what tests/test_kernel_pack_sources.py runs
     python tools/kernel_pack_sources.py --prune                       # rewrite the shipped packs without the stale rows
+    python tools/kernel_pack_sources.py --compile                     # every unit as a forecast composes it, no card
     python tools/kernel_pack_sources.py --write [--recordings ...]    # find the calls again after packs are rebuilt
 
 ``--write`` finds calls among the loaders' own variants (:func:`candidates`).  A source no candidate makes is reported,
@@ -328,6 +329,76 @@ def evaluate(calls) -> list:
         except Exception as error:  # noqa: BLE001 - a call the tree no longer answers proves nothing
             out.append(f"{type(error).__name__}: {str(error)[:160]}")
     return out
+
+
+def forecast_texts(calls) -> list:
+    """``[name, options, text]`` of every whole unit the loaders compose in this process's mode: their plain units, the
+    composed ones, and ``calls`` (the ledger's of this mode, with the define tiers a forecast has asked for)."""
+    _record_compiler_requests()
+    _load_everything()
+    plain = [call for call in candidates()
+             if not any(isinstance(part, (list, tuple)) and part for part in call[1:])
+             and not str(call[1]).endswith("mynn_pbl_gpu") and call[0] not in ("adjoint", "file", "constant")]
+    out, seen = [], set()
+    for call in [*calls, *plain]:
+        try:
+            written, options = _written(call)
+            text = _as_compiled(written, options)
+        except Exception:  # noqa: BLE001 - not a variant this unit has
+            continue
+        if options is not None and digest(text) not in seen:
+            seen.add(digest(text))
+            out.append([json.dumps(call), [str(item) for item in options if "arch" not in str(item)], text])
+    return out
+
+
+def _nvrtc_log(text, options) -> list[str]:
+    """What NVRTC says about a text it refuses; the exception names only the error's number."""
+    from cupy_backends.cuda.libs import nvrtc
+    program = nvrtc.createProgram(text, "unit.cu", [], [])
+    try:
+        nvrtc.compileProgram(program, list(options))
+    except nvrtc.NVRTCError:
+        pass
+    return nvrtc.getProgramLog(program).splitlines()
+
+
+def compile_failure(unit, architecture=120):
+    """``(name, first errors)`` when NVRTC refuses the unit, else None.  No card is opened."""
+    name, options, text = unit
+    from tools.literal_division_census import compile_ptx
+    options = [item for item in options] or ["-std=c++17"]
+    try:
+        compile_ptx(text, (*options, f"-arch=compute_{architecture}"))
+    except Exception as error:  # noqa: BLE001 - every refusal is the finding
+        wrong = ([line for line in (*str(error).splitlines(), *_nvrtc_log(text, (*options, f"-arch=compute_{architecture}")))
+                  if "error" in line and "NVRTC_ERROR" not in line] or [str(error)])
+        return name, "\n    ".join(line[:240] for line in wrong[:3])
+    return None
+
+
+def compile_forecast(mode="door", workers=4) -> list:
+    """Compile what a forecast compiles.  THE BREAKAGE THIS PREVENTS (the 1.2.13 merge): the rounding audit composes its
+    units in a plain process, where a forecast's own defaults are off.  ``mynn_surface`` compiled there and stopped
+    every default forecast that runs it."""
+    from concurrent.futures import ProcessPoolExecutor
+    from multiprocessing import get_context
+    ledger = json.loads(LEDGER.read_text(encoding="utf-8"))["sources"].values()
+    units = in_mode(mode, "--texts", [proof["call"] for proof in ledger if proof["mode"] == mode])
+    print(f"{len(units)} units in mode {mode}", flush=True)
+    with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
+        failed = [found for found in pool.map(compile_failure, units) if found]
+    # Some loaders put helpers before a file: the file alone is a piece of their unit, not a unit of its own.
+    entry = re.compile(r"__global__\s+void\s+(\w+)|\bvoid\s+__global__\s+(\w+)")
+
+    def entries(text):
+        return {first or second for first, second in entry.findall(text)}
+    named = {name for name, _ in failed}
+    whole = set().union(*(entries(text) for name, _, text in units if name not in named), set())
+    texts = {name: text for name, _, text in units}
+    pieces = {name for name in named if entries(texts[name]) and entries(texts[name]) <= whole}
+    print(f"{len(pieces)} files are pieces of units that do compile", flush=True)
+    return [(name, error) for name, error in failed if name not in pieces]
 
 
 def _load_everything():
@@ -774,11 +845,12 @@ def write_ledger(recordings, whole=False):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     action = parser.add_mutually_exclusive_group(required=True)
-    for name in ("check", "prune", "write", "evaluate", "search"):
-        action.add_argument("--" + name, action="store_true", help=argparse.SUPPRESS if name in ("evaluate", "search")
+    for name in ("check", "prune", "write", "compile", "evaluate", "search", "texts"):
+        action.add_argument("--" + name, action="store_true", help=argparse.SUPPRESS if name in ("evaluate", "search", "texts")
                             else {"check": "report stale rows; exit 1 if there is one",
                                   "prune": "rewrite the shipped packs, and the ledger, without the stale rows",
-                                  "write": "find each shipped source's call and write the ledger"}[name])
+                                  "write": "find each shipped source's call and write the ledger",
+                                  "compile": "compile every unit as a forecast composes it; exit 1 if one fails"}[name])
     parser.add_argument("--recordings", nargs="*", default=[], help="WOOF_AOT_RECORD catalogs (with --write)")
     parser.add_argument("--whole", action="store_true",
                         help="--write also tries the define tiers no recording asked for (for a source with no recording)")
@@ -786,8 +858,15 @@ def main(argv=None) -> int:
                         help="the release's whole first-run packs: --prune takes the same sources out of them, and both "
                              "look for rows whose image no pack loaded beside them holds")
     args = parser.parse_args(argv)
-    if args.evaluate or args.search:
-        answer = (evaluate if args.evaluate else search)(json.load(sys.stdin))
+    if args.compile:
+        sys.path.insert(0, str(ROOT))
+        failed = compile_forecast()
+        for name, error in failed:
+            print(f"{name}\n    {error}")
+        print(f"{len(failed)} do not compile")
+        return int(bool(failed))
+    if args.evaluate or args.search or args.texts:
+        answer = (evaluate if args.evaluate else search if args.search else forecast_texts)(json.load(sys.stdin))
         print("\n" + json.dumps(answer))
         return 0
     sys.path.insert(0, str(ROOT))

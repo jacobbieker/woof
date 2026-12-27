@@ -836,8 +836,8 @@ def wdm6_rain_number_floor() -> np.float32:
     (module_mp_wdm6.F, module_mp_wdm7.F: 1.e-2).  A start from HRRR holds
     cells of rain with nr = 0, and the first frame is diagnosed on them.
     Strict numerics sends -inf, which no number is below: WRF's words."""
-    from woof.correct_mode import matched_text
-    return np.float32(-np.inf if matched_text() else 1.0e-2)
+    from woof.physics_repairs import repairs_on
+    return np.float32(1.0e-2 if repairs_on() else -np.inf)
 
 
 @cuda_cache(maxsize=None, ready=True)

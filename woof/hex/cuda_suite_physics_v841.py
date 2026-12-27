@@ -1973,28 +1973,18 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
                 raise TypeError(f"suite radius carrier {name!r} is missing")
 
     def computes_reflectivity(self) -> bool:
-        """False on the generic seam with microphysics off, and with Fast-SBM.
+        """False only on the generic seam with microphysics off.
 
         THE BREAKAGE: the engine refuses refl_10cm_due with mp_physics=0
         ("no scheme computes a reflectivity"), so a microphysics-off run
-        stopped at its first history step.  The rule is the engine's own.
-        Fast-SBM (mp_physics=30) writes no REFL_10CM either
-        (woof.core.fast_sbm_runtime.apply refuses a due frame; obsop's cited
-        absence), and a 1 h hex run stopped at its history step (3570 s) of
-        the option matrix: its frames carry the allocated default.
-        Eta (95) and MAD-WRF (96) are WRF's cited absences
-        (woof.core.refl.SCHEME_ABSENT_REFL_10CM): neither scheme stashes a
-        field, and an Eta hour stopped at its first radar step (1500 s) on
-        "no microphysics-time field is stashed".  CAM-MG (11) is a cited
-        absence too, but its scheme stashes WRF's zero field itself.
+        stopped at its first history step.  The rule is the engine's own:
+        the four schemes WRF gives no radar field (11, 30, 95, 96) stash
+        woof.core.moment_refl's, which is WRF's zero in an exact run.
         """
 
         if self._constructor.physics is None:
             return super().computes_reflectivity()
-        from woof.core.refl import SCHEME_ABSENT_REFL_10CM
-
-        mp_physics = int(dict(self._constructor.physics).get("mp_physics", 1))
-        return mp_physics != 30 and (mp_physics == 11 or mp_physics not in SCHEME_ABSENT_REFL_10CM)
+        return int(dict(self._constructor.physics).get("mp_physics", 1)) != 0
 
     def runs_microphysics(self) -> bool:
         """False only on the generic seam with microphysics off (mp_physics=0).

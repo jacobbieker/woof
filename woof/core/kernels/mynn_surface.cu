@@ -183,7 +183,8 @@ __device__ __noinline__ real mynn_li_etal_2010(
 // steps, and where 19 are not enough WRF takes its own first guess, a z/L several times too large. The answer is where a
 // step returns its own guess, between 0 and the 20 the caller allows; past that, it is the 20.
 __device__ __noinline__ real mynn_zolrib_root(
-    real ri, real za, real z0, real zt, real logz0, real logzt)
+    real ri, real za, real z0, real zt, real logz0, real logzt,
+    const real* __restrict__ psi_tab)
 {
     real low = 0.0f, high = ri < 0.0f ? -20.0f : 20.0f, z = high;   // |z/L| grows to high
     for (int n = 0; n < 40; ++n) {
@@ -202,7 +203,7 @@ __device__ __noinline__ real mynn_zolrib_root(
     }
     return z;
 }
-#define MYNN_ZOLRIB_GIVEUP mynn_zolrib_root(ri, za, z0, zt, logz0, logzt)
+#define MYNN_ZOLRIB_GIVEUP mynn_zolrib_root(ri, za, z0, zt, logz0, logzt, psi_tab)
 #else
 #define MYNN_ZOLRIB_GIVEUP mynn_li_etal_2010(ri, za / z0, z0 / zt)
 #endif

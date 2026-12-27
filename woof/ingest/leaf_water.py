@@ -27,9 +27,10 @@ def _host(value):
 
 
 def _exact() -> bool:
-    from woof.correct_mode import matched_text
+    from woof import correct_mode
+    from woof.core import regional_speed
 
-    return matched_text()
+    return bool(correct_mode.exact_run() or regional_speed.wrf_exact_requested() or regional_speed._mode_now() == "strict")
 
 
 def _area(field):

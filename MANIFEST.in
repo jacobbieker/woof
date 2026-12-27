@@ -114,6 +114,8 @@ include docs/chem-coupled-aerosol-roadmap.md docs/mpas-coupled-roadmap.md
 include docs/ENSEMBLE_PROVIDERS.md docs/SFIRE-IDEAL.md docs/SFIRE-STATIC.md
 include docs/ensemble-family-products.md
 include docs/fire-suppression.md
+# The fork's crown-fire and 5 km hex pages, which docs/public/FORK.md and the code name.
+include docs/fire-crown.md docs/hex-km5.md
 include docs/adapt-validation-contract.md docs/arbitrary-verified-adapters.md
 include docs/amd-backend.md docs/rocm-license-audit.json
 include docs/ad.md docs/physics-options.md

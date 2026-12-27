@@ -130,6 +130,9 @@ _REDUCTION = re.compile(r"cvt\.rn\.f64\.s64|mul\.rn\.f64|cvt\.rn(\.ftz)?\.f32\.f
 
 def test_every_hand_written_unit_in_single_precision_has_no_double_instruction(monkeypatch):
     """NVRTC's own PTX, for the two architectures the kernels were measured on; no card needed."""
+    from woof import backend
+    if backend.active() != "cuda":
+        pytest.skip("reads the PTX that NVRTC writes")
     cp = pytest.importorskip("cupy")
     import importlib
     nvrtc = importlib.import_module("cupy_backends.cuda.libs.nvrtc")

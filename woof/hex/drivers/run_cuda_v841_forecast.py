@@ -4732,6 +4732,10 @@ def execute_forecast(
         print(json.dumps({"tc_lake_mask": tc_lake_receipt}), flush=True)
     from woof.hex.chem_transport import attach as attach_chemistry
     attach_chemistry(stack["backend"], host, stack["driver"])
+    if cycling is not None and cycling.get("restart_from") is not None and host.get("regional"):
+        from woof.hex.restart_fast_path import say_edges
+        say_edges(cycling["restart_from"], host["regional"].get("zero_inflow_scalars"),
+                  host["regional"].get("held_start_scalars"))
     if host.get("inflow_perturbation") is not None:
         # WRF's inflow perturbation on the relax rings (woof.hex.inflow_perturbation).
         from woof.hex.inflow_perturbation import attach as attach_inflow

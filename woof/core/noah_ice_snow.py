@@ -40,8 +40,8 @@ def applies() -> bool:
     from woof.core import regional_speed
 
     raw = os.environ.get(ENV, "").strip()
-    from woof.correct_mode import matched_text
-    exact = matched_text()
+    from woof import correct_mode
+    exact = correct_mode.exact_run() or regional_speed.wrf_exact_requested() or regional_speed._mode_now() == "strict"
     if raw not in ("", "0", "1"):
         raise ValueError(f"{ENV} takes 1 or 0, got {raw!r}")
     if raw == "1" and exact:

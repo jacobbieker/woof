@@ -279,6 +279,7 @@ def primal(g, tr):
         isfflx, active = 1, 0
     cfg = NS(dx=dx, dy=dy, open_x=bool(g.boundary_x), open_y=bool(g.boundary_y),
              specified=False, nested=False, isfflx=isfflx, sf_sfclay_physics=active,
+             diff_opt=2, bl_pbl_physics=0, sf_surface_physics=0,
              tke_drag_coefficient=g.cd0, tke_heat_flux=g.heat_flux, use_theta_m=0)
     tend = tr["tend"].copy()
     bufs = {{"ru": zero(nz, ny, nx + 1), "rv": zero(nz, ny + 1, nx)}}

@@ -23,7 +23,8 @@ def _rows():
 
 def test_the_advice_names_only_what_the_coupler_refuses():
     source = (REPO / "woof/core/nest.py").read_text(encoding="utf-8")
-    assert "identical parent/child vertical level counts" in source
+    # The fork's nests may have their own eta ladder, so the refusal names the ladder and not the count alone.
+    assert "identical vertical levels, one eta ladder" in source
     assert "unequal vertical level counts" in FEEDBACK_TWO_WAY_ADVISORY
     # Retired in the coupler: it resolves a reverse transition instead.
     assert "resolve_reverse_microphysics_transition" in source

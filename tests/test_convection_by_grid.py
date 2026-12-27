@@ -53,7 +53,10 @@ def test_convection_does_not_cost_a_small_card_its_area(tmp_path):
 
     rc, default = _sized(tmp_path, "--ladder", "12", gib="10")
     assert rc == 0 and default.root.run.cu_physics == 3
-    free = int(9.25 * 2**30)
+    # 8.5 GiB, not upstream's 9.25: the fork also prices the GFL spill pool (135a24136), the smag rows (aff34e2de,
+    # ecdb1930d) and a 4,528 B lake frame, so this card sizes 174 x 140 (upstream 188 x 150), whose 191 slabs of
+    # scratch (1,658,552,320 B) sit under a quarter of 9.25 GiB and are priced whole.
+    free = int(8.5 * 2**30)
     priced = estimate_phases(default, source="gfs", vram_gib=10.0, card_free_bytes=free).forecast
     most = estimate_phases(default, source="gfs", vram_gib=10.0).forecast
     assert priced.column_workspace_bytes < most.column_workspace_bytes
@@ -61,6 +64,19 @@ def test_convection_does_not_cost_a_small_card_its_area(tmp_path):
     rc, dry = _sized(tmp_path, "--ladder", "12", "--physics-profile", HRRR, gib="10")
     assert rc == 0 and dry.root.run.cu_physics == 0
     assert _columns(default) > 0.4 * _columns(dry)
+
+
+def test_the_convection_scratch_is_priced_from_what_the_spill_pool_leaves(tmp_path):
+    """The launch takes its spill pool first and then a quarter of what is still free."""
+    from woof.core import preflight as pf
+    from woof.core.gfl_lanes import scratch_bytes, spill_pool_bytes
+
+    rc, exp = _sized(tmp_path, "--ladder", "12", gib="10")
+    assert rc == 0
+    run, profile, free = exp.root.run, pf.MEASURED_LOCAL_MEMORY_PROFILE, 4 * 2**30
+    pool = spill_pool_bytes(run.nz, run.nx * run.ny)
+    scratch = scratch_bytes(run.nz, run.nx * run.ny, profile.multiprocessor_count, free=free - pool)
+    assert pool and pf.gf_column_workspace_bytes(exp, profile=profile, free=free) == scratch + pool
 
 
 @pytest.mark.parametrize("ladder", ["12", "12-3"])

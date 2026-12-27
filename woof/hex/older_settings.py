@@ -82,9 +82,11 @@ def kept(before: Any, after: Any, land: bool) -> list[str]:
 
 
 @lru_cache(maxsize=None)
-def say(settings: tuple[str, ...]) -> None:
+def say(settings: tuple[str, ...], changed: str = "") -> None:
+    """``changed``: :func:`woof.physics_repairs.changed_line` of the run."""
     print("note: a WOOF before 1.2.13 wrote the start of this forecast, and it goes on with that build's settings: "
-          f"{'; '.join(settings) or 'none that act here'}. A new forecast uses this build's.", flush=True)
+          f"{'; '.join(settings) or 'none that act here'}. A new forecast uses this build's."
+          + (f" {changed}" if changed else ""), flush=True)
 
 
 __all__ = ["SUNSHINE_KEY", "constructor_of", "kept", "later_keys", "plan_without_later_keys", "runs_older", "say", "without_later_keys"]

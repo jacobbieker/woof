@@ -241,7 +241,10 @@ class AccumulatorModule:
         if not self.accumulates or self._seconds is None or not self.nc:
             return
         from woof.core.kernels import get_kernel
+        from woof.core.nwp_diagnostics import native_window
         nc, nl = self.nc, self.nl
+        # the engine's rule for the first step of an interval (woof.core.output_diagnostics.interval_step)
+        step = np.float32(0.0 if native_window() else self.dt)
         if self.prec_names:
             acc = self.acc
             get_kernel("output_diagnostics", "native_precipitation_buckets")(
@@ -250,7 +253,7 @@ class AccumulatorModule:
                  self._plane("diag_physics", "snowncv"), self.zero, self._plane("diag_physics", "t2m"),
                  acc["prec_acc_c"], acc["prec_acc_nc"], acc["snow_acc_nc"], acc["graup_acc_nc"],
                  self.epoch, np.int32(nc), np.float64(self._seconds),
-                 np.float32(self.config.prec_acc_dt)))
+                 np.float32(self.config.prec_acc_dt), step))
         if self.tend_names:
             null = np.uint64(0)
             rates = [self._levels("tend_physics", r) if r else None for r in RATES]
@@ -263,7 +266,7 @@ class AccumulatorModule:
                  self.qv_before, self.qv_before, self.epoch,
                  np.int32(count), np.int32(nc), np.int32(1), np.int32(0), np.int32(0),
                  np.int32(cu), np.int32(0), np.float64(self._seconds), np.float32(interval),
-                 np.float32(self.dt)))
+                 np.float32(self.dt), step))
 
     # -- publication -----------------------------------------------------------------------------------
     def compute(self):

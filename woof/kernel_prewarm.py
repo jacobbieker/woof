@@ -895,7 +895,7 @@ def single_domain_experiment(run, *, grid_id: int = 1):
     from types import SimpleNamespace
 
     return SimpleNamespace(
-        domains=(SimpleNamespace(run=run, grid_id=int(grid_id), history_interval_s=0.0),),
+        domains=(SimpleNamespace(run=run, grid_id=int(grid_id), parent_id=0, history_interval_s=0.0),),
         run_seconds=float(getattr(run, "run_seconds", 0.0) or 0.0))
 
 

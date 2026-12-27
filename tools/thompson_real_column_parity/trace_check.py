@@ -62,8 +62,9 @@ def _unit(name, defines=()):
     return _host(name, kernels.module_source_int_defines(name, defines) if defines else kernels.module_source(name))
 
 
-def _family_unit(unit, kmax, tier, device, extra="", fast_f32=False):
-    return _unit(unit, ((kmax, int(tier)),) + (((extra, 1),) if extra else ()))
+def _family_unit(unit, kmax, tier, device, extra="", fast_f32=False, measured=False):
+    band = ((kernels.BAND_FALL_DEFINE, 1),) if measured else ()
+    return _unit(unit, ((kmax, int(tier)),) + (((extra, 1),) if extra else ()) + band)
 
 
 def _install():

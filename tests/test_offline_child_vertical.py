@@ -384,18 +384,21 @@ def test_offline_child_builds_a_deep_ladder_under_legacy_rrtmg(tmp_path):
     """
     path = tmp_path / "parent.nc"
     _deep_history(path, datetime(1974, 4, 3, 12), nz=8, p_top=5000.0)
-    child_znw = _ladder(1025, 2.5)
-    initial = interpolate_parent_initial_state(
-        path, _placement(), physics_binding=_physics_binding(tmp_path),
-        backend="cpu", child_eta_levels=child_znw)
+    too_deep = _ladder(1025, 2.5)
     with pytest.raises(OfflineChildContractError) as excinfo:
         build_offline_child_domain_state(
-            initial,
-            _cfg(1025, eta_levels=child_znw, ra_lw_physics=4, ra_sw_physics=4),
+            interpolate_parent_initial_state(
+                path, _placement(), physics_binding=_physics_binding(tmp_path),
+                backend="cpu", child_eta_levels=too_deep),
+            _cfg(1025, eta_levels=too_deep, ra_lw_physics=4, ra_sw_physics=4),
             array_module=np)
     message = str(excinfo.value)
     assert "RTE+RRTMGP longwave requires model levels nz <= 1024" in message
     assert "1025+13=1038" in message
+    child_znw = _ladder(120, 2.5)
+    initial = interpolate_parent_initial_state(
+        path, _placement(), physics_binding=_physics_binding(tmp_path),
+        backend="cpu", child_eta_levels=child_znw)
     legacy = build_offline_child_domain_state(
         initial,
         _cfg(120, eta_levels=child_znw, ra_lw_physics=4, ra_sw_physics=4,

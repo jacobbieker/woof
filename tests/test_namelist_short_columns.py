@@ -91,10 +91,16 @@ def test_a_setting_held_for_the_tree_says_so(tmp_path):
 
 @pytest.mark.parametrize("line", [
     "shinhong_nonlocal_flux = .true., .false.,",
-    "sf_mynn_sfcflux_water = 1, 0,", "tofd_factor = 0.003, 0.005,"])
+    "sf_mynn_sfcflux_water = 1, 0,"])
 def test_a_nest_value_of_a_tree_setting_is_never_dropped(tmp_path, line):
     with pytest.raises(ValueError, match="per-domain values must be identical"):
         _run(tmp_path, "physics", line)
+
+
+def test_form_drag_factor_is_read_per_domain(tmp_path):
+    """tofd_factor is max_domains in WRF's Registry, so a nest keeps its own value."""
+    runs, _ = _run(tmp_path, "physics", "tofd_factor = 0.003, 0.005,")
+    assert [run.tofd_factor for run in runs] == [0.003, 0.005]
 
 
 def test_input_from_file_tail_says_how_the_nest_starts(tmp_path):

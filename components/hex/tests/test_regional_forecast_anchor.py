@@ -94,7 +94,7 @@ def test_the_named_forecast_pair_is_masked_digest_identical(receipts):
 SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     "src/hexcore/cuda_driver.py": {
         "recorded": "cb6477ef2fd02ad551e9b6c8af0724c94fc4d90bdc712fff1378d218662f5d04",
-        "current": "42eddc9ee9376044aeb5ee05a9a2236ae1427c6f533541976b2339cd1bd0bfdf",
+        "current": "e646c0aa558e8c5322f1d53ba9f44cc0bd2bff9b1023e9619f10ff3078ed1214",
         "why": (
             "Upstream 1.2.0/1.2.1 sync (2026-12-04): re-derived from the merged "
             "bytes (upstream 1.2.0 host-side edits plus the fork's; 1.2.1 leaves "
@@ -154,7 +154,7 @@ SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     },
     "src/hexcore/cuda_v841.py": {
         "recorded": "e638896c75c72d714697247f006cad2c3eb428550411cfa451844e3f5ea9df18",
-        "current": "6fe1adb04f7a3bde16371f4127879a375a9afc22da2b3169f4853d1aa2753ff4",
+        "current": "fe3ab850e092b89dd5ba0dd51f6034ca7ae852d81ef81519878a08b288c91086",
         "why": (
             "Moved by the same-host rank speed work (between the 6 Oct 2026 "
             "tree and the 0.4.15 release of 7 Nov 2026): "
@@ -174,7 +174,7 @@ SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     },
     "src/hexcore/cuda_regional_forecast_v841.py": {
         "recorded": "3aa30ec3c3a11c1152a67d1fcbc8b2d470fd8ac2446ec8f7ec34906873421e88",
-        "current": "f781651a8bd772d56541be266a506e8b83f65cca3fbd5538363a87ec0b1ac39c",
+        "current": "b62a7a405ea74099a64ace3506cf1a4814ecb10522c169ad0cf6007518a9e1f6",
         "why": (
             "2026-11-19 current-source refresh: host-side merges only "
             "(scratch outputs #614, the LBC tendency cache #640, the opt-in "
@@ -406,7 +406,7 @@ SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     },
     "src/hexcore/cuda_regional_v841.py": {
         "recorded": "b9f1dbdbbd123066f1fec2ebebbb664da7b4d5b62bce06a15f42dc96193a4ab5",
-        "current": "a6bad689ee5ee1fd35f91019f703da97b947d4d6b127bd8df4b06716a823aa5b",
+        "current": "12b46f38f3add7f9c59d7a578ffbe01a611c79722a0b4f30a7a7f69ac0d94d7f",
         "why": (
             "2026-11-19 current-source refresh: step-path outputs allocated "
             "as scratch (#614, 04917cddf), host allocation only, no CUDA "
@@ -440,7 +440,7 @@ SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     },
     "src/hexcore/cuda_transport_v841.py": {
         "recorded": "55c66759d9c81f65ed71ce77570897c102fd64661da6ad6c37b438b27771ab23",
-        "current": "8508ba1002d859ba15e7bd878364091129b05d5ce27c69994172457840686f84",
+        "current": "2e8b49d435379bc8994bd62c52293d378426374fe703e53067f933ef7299f72a",
         "why": (
             "2026-10-28 level-parallel integer zero classification: cells then "
             "levels preserve uint32 OR exactly; fast and strict device "

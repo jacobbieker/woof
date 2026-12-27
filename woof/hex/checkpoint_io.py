@@ -115,9 +115,12 @@ class _Hashing:
 
 def write_checkpoint(path, payload):
     """Publish ``payload`` at ``path``; returns the file's SHA256."""
+    from .restart_fast_path import KEY, mark
     path = Path(path)
     if path.exists():
         raise FileExistsError(path)
+    if isinstance(payload, dict):
+        payload = {**payload, KEY: mark()}
     temporary = path.with_name(path.name + ".part")
     with temporary.open("xb") as stream:
         writer = _Hashing(stream)

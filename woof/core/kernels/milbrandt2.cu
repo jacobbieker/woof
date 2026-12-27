@@ -2159,7 +2159,14 @@ __device__ void my2_sedi_1D(
     }
     float vmax = 0.0f;
     for (int k = 0; k < nz; ++k) vmax = fmaxf(vmax, VVQ[k]);
+#ifdef MY2_CLOSED_FALL
+    // The speed that moves the water, not WRF's cap on it, and no rounding down (below): with the whole layer at the
+    // ground for WRF's half, a layer sent down more than it held and hail grew fivefold in ten minutes of falling.
+    (void)VxMax;
+    float Vxmaxx = vmax;
+#else
     float Vxmaxx = fminf(VxMax, vmax);                       // :672
+#endif
     float dzMIN = DZ[0];                                     // :674, kdir==1
     for (int k = 1; k < nz; ++k) dzMIN = fminf(dzMIN, DZ[(size_t)k * st]);
     // :677 NINT is round-half-away-from-zero on the REAL quotient (lroundf).
@@ -2168,7 +2175,11 @@ __device__ void my2_sedi_1D(
     // never negative, so trunc plus an exact fractional test is NINT.
     float npx = dt * Vxmaxx / (MY2_CoMAX * dzMIN);
     float npx_t = truncf(npx);
+#ifdef MY2_CLOSED_FALL
+    int npassx = (int)npx_t + ((npx > npx_t) ? 1 : 0);
+#else
     int npassx = (int)npx_t + ((npx - npx_t >= 0.5f) ? 1 : 0);
+#endif
     if (npassx < 1) npassx = 1;
     float dtx = dt / (float)npassx;
 
@@ -2195,6 +2206,11 @@ __device__ void my2_sedi_1D(
                                      * (1.0f + bfx + t2));
                 }
                 VVN[k] = VVQ[k] * ratio_Vn2Vq;
+#ifdef MY2_CLOSED_FALL
+                // Later passes find larger particles than the count above allowed for: a layer gives at most what it holds.
+                VVQ[k] = fmaxf(VVQ[k], -DZ[o] / dtx);
+                VVN[k] = fmaxf(VVN[k], -DZ[o] / dtx);
+#endif
             } else {
                 VVQ[k] = 0.0f;
                 VVN[k] = 0.0f;
