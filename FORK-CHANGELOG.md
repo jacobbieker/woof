@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Metal: `woof go` starts from an installed `metal-woof` wheel. A wheel built from any release from
+  `metal-v1.2.10.1` until this one refuses its own libraries at start-up on a Mac. No wheel on PyPI has the fault
+  (the newest there is 1.1.6.573), and running from a source checkout is not affected.
 - RRTMG-K radiation (`ra_lw_physics = ra_sw_physics = 14`) runs again in a default (fast) WRF-route forecast. Every
   release from `metal-v1.2.4.1` until this one stops at the first shortwave call (`'CudaSWK' object has no attribute
   '_fast_lock'`), on CUDA and Metal. A hex run was affected
