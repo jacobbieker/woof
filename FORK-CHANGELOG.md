@@ -28,6 +28,13 @@ releases and is kept as upstream wrote it.
       as `arwen_thompson_column`; MPAS's suites do not use those.) An older run that is continued keeps its old physics;
     - a hex mesh whose finest cell is under 5 km calls radiation every 10 to 15 minutes (12 at 3 km), no longer every 30:
       `--radiation-seconds 1800`. Exact mode keeps 30;
+      Measured on three hours of afternoon storms (`convection_permitting`, 3 km, 200 km across; root mean square over
+      the cells). The whole step from the last release is 0.48 mm of rain and 0.91 K at 2 m. The radiation interval
+      alone moves 0.19 mm and 0.72 K, the new boundary-layer corrections 0.33 mm and 0.53 K, those of the water budget
+      0.25 mm and 0.54 K; each of the other groups stays at the level of a start changed by 0.0001 K (0.04 mm, 0.09 K).
+      The parts do not add up, storms being storms. `--radiation-seconds 1800 --fast off`, `WOOF_HEX_MPAS_LT1=0` and
+      `--physics-correct-skip CU2,LB1,LB2,PB1,PB2,PB3,PB4,PB5,PB6,PB7,RP3,RP9,RP10,RP11,RP12,RP13,RP14,RP15,RP16,RP17,RP18,SD1,SD2,WB6,WB7,WB8,WB9,WB10,WB11,WB12,WB14,WB15`
+      together give the last release back to 0.03 mm and 0.06 K, less than that change of the start does;
     - a regional `woof hex forecast` on the engine's own suites runs no convection scheme where its finest cell is under
       4 km; the limit was 3 km: `--convection cu_grell_freitas`. Upstream measured six 3 km regions over 6 h against radar:
       fractions skill score at 20 dBZ 0.617 without the scheme and 0.591 with it (HRRR 0.586), better in five of six;
@@ -43,7 +50,8 @@ releases and is kept as upstream wrote it.
       2.5 s per km.
   - **Physics mode decides about repairs.** Upstream switches most of them by the numerics mode alone, so
     `physics.mode = "exact"` under fast numerics ran them. Here exact mode never does, on the WRF route, the hex
-    routes and in the preparation (Python and Rust). Correct mode under strict numerics keeps the original words, as
+    routes and in the preparation (Python and Rust). On the hex column route, `--physics-mode exact` needs
+    `GPUWM_WRF_EXACT=1` beside it to turn the fork's own corrections off too. Correct mode under strict numerics keeps the original words, as
     upstream has it; the fork's own correction keys still apply there.
   - **Repairs both sides had act once.** Where upstream's is compiled the fork's is silent: FQ1 (GF1), FQ2 (the
     land-heat flux), FQ5 and FQ26 (Thompson's closed limiter), FQ17 (the geopotential's boundary order).
