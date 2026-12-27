@@ -352,6 +352,17 @@ def forecast_texts(calls) -> list:
     return out
 
 
+def _nvrtc_log(text, options) -> list[str]:
+    """What NVRTC says about a text it refuses; the exception names only the error's number."""
+    from cupy_backends.cuda.libs import nvrtc
+    program = nvrtc.createProgram(text, "unit.cu", [], [])
+    try:
+        nvrtc.compileProgram(program, list(options))
+    except nvrtc.NVRTCError:
+        pass
+    return nvrtc.getProgramLog(program).splitlines()
+
+
 def compile_failure(unit, architecture=120):
     """``(name, first errors)`` when NVRTC refuses the unit, else None.  No card is opened."""
     name, options, text = unit
@@ -360,7 +371,8 @@ def compile_failure(unit, architecture=120):
     try:
         compile_ptx(text, (*options, f"-arch=compute_{architecture}"))
     except Exception as error:  # noqa: BLE001 - every refusal is the finding
-        wrong = [line for line in str(error).splitlines() if "error" in line] or [str(error)]
+        wrong = ([line for line in (*str(error).splitlines(), *_nvrtc_log(text, (*options, f"-arch=compute_{architecture}")))
+                  if "error" in line and "NVRTC_ERROR" not in line] or [str(error)])
         return name, "\n    ".join(line[:240] for line in wrong[:3])
     return None
 
@@ -375,7 +387,18 @@ def compile_forecast(mode="door", workers=4) -> list:
     units = in_mode(mode, "--texts", [proof["call"] for proof in ledger if proof["mode"] == mode])
     print(f"{len(units)} units in mode {mode}", flush=True)
     with ProcessPoolExecutor(workers, mp_context=get_context("spawn")) as pool:
-        return [found for found in pool.map(compile_failure, units) if found]
+        failed = [found for found in pool.map(compile_failure, units) if found]
+    # Some loaders put helpers before a file: the file alone is a piece of their unit, not a unit of its own.
+    entry = re.compile(r"__global__\s+void\s+(\w+)|\bvoid\s+__global__\s+(\w+)")
+
+    def entries(text):
+        return {first or second for first, second in entry.findall(text)}
+    named = {name for name, _ in failed}
+    whole = set().union(*(entries(text) for name, _, text in units if name not in named), set())
+    texts = {name: text for name, _, text in units}
+    pieces = {name for name in named if entries(texts[name]) and entries(texts[name]) <= whole}
+    print(f"{len(pieces)} files are pieces of units that do compile", flush=True)
+    return [(name, error) for name, error in failed if name not in pieces]
 
 
 def _load_everything():
