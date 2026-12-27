@@ -13,7 +13,8 @@ torch = pytest.importorskip("torch")
 
 from woof import earth2_aida_fast as fast  # noqa: E402
 
-DEVICES = ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="no CUDA"))]
+DEVICES = ["cpu", pytest.param("cuda", marks=[pytest.mark.gpu, pytest.mark.skipif(not torch.cuda.is_available(),
+                                                                            reason="no CUDA")])]
 
 
 def _same(a, b):
