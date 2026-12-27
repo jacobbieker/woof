@@ -20,6 +20,8 @@ releases and is kept as upstream wrote it.
     - every station of a `tslist` file, `max_ts_locs = -1`: `max_ts_locs = 5`, WRF's own limit;
     - a surface-aware vertical interpolation of the start, `vinterp_ground_floor = true` (strict numerics and exact
       runs keep real.exe's): `vinterp_ground_floor = false`, then prepare again;
+    - every `woof hex forecast` in fast numerics takes the 32-bit fast path, which only `gfs_v17` took before, and with
+      it the engine's one-kernel radiation: `WOOF_HEX_FAST_DEFAULT=0` in the environment. Strict numerics never take it;
     - in the tropics `woof domain` writes the step used elsewhere, 5 s per km, and the adaptive clock where the grid
       allows it: `--clock fixed`, then halve `time_step` in the file. `--clock tropical-adaptive` starts at the old
       2.5 s per km.

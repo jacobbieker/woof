@@ -6,6 +6,8 @@ physics through ``woof.core.dycore.step``); ``--route column`` runs each through
 writes what a run writes: a history file (WRF route) and a checkpoint, which a fresh start reads back. Both take one
 more step, and every word of the two must agree. Nothing is compared with WRF or with another build: this finds a
 kernel that does not compile, a call whose arguments no longer match, or a lost carrier, in minutes.
+``--route door`` runs the real command instead, ``woof hex forecast`` with the case in ``--case``: the default suite
+and one row per scheme family (:data:`DOOR_ROWS`, or ``--only``), each uninterrupted and resumed from its checkpoint.
 docs/dev/option-smoke.md has the commands, and those for nests and maps.
 
     python tools/option_smoke.py --route wrf --numerics fast --out fast.jsonl [--only pbl. surface_layer.mynn]
@@ -20,6 +22,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -33,6 +36,57 @@ NX, NY, NZ, DX, DT, ZTOP = 10, 8, 30, 12000.0, 60.0, 20000.0
 #: These closures are the boundary layer's own: each refuses to run beside a PBL scheme.  (km_opt = 0 is refused
 #: without a scheme that mixes for itself; the ``pbl.sase`` row runs it.)
 CLOSURES = ("turbulence.smagorinsky-3d", "turbulence.sms-3dtke", "turbulence.tke-1.5-order")
+
+
+#: What ``--route door`` runs unless ``--only`` names rows: the default suite, the column default and one per family.
+DOOR_ROWS = ("default", "column", "land_surface.noah", "land_surface.noah-mp", "surface_layer.mynn", "pbl.ysu",
+             "microphysics.thompson-mp8", "microphysics.morrison-mp10", "cumulus.new-tiedtke", "cumulus.grell-freitas",
+             "radiation.rrtmg-legacy", "radiation.wrf-rrtmg-k", "drag.gsl", "turbulence.smagorinsky-2d", "urban.bep")
+
+
+def enter_door(route: str) -> None:
+    """The process state of the command that runs this route: without it a plain process compiles other kernel texts."""
+    if route == "column":
+        from woof.hex.turbo_controls import apply_fast_default
+        apply_fast_default()
+    else:
+        from woof.core.regional_speed import arwen_door_scope
+        arwen_door_scope()
+
+
+def run_door(cases, name: str, numerics: str, case: dict, folder: Path) -> dict:
+    """``woof hex forecast`` on ``case``, then again from its first checkpoint; the last histories must agree."""
+    import netCDF4
+    import numpy as np
+    args = [] if name == "default" else ["--physics-suite", "arwen_mpas_column"]
+    if name not in ("default", "column"):
+        base = cases.suite.MPAS_DEFAULT_PHYSICS
+        for key, value in cases.selections()[name].items():
+            if base.get(key) != value:
+                args += ["--physics", f"{key}={value}"]
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("GPUWM_NUMERICS", "WOOF_FAST_DEFAULTS", "GPUWM_FWD_SPEED", "WOOF_HEX_NUMERICS")}
+
+    def forecast(out: str, *more: str) -> Path:
+        done = subprocess.run([sys.executable, "-m", "woof", "hex", "forecast", *case["args"], *args, "--numerics",
+                               numerics, "--no-products", "--out", str(folder / out), "--scratch",
+                               str(folder / (out + "-scratch")), *more], env=env, capture_output=True, text=True)
+        if done.returncode:
+            said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
+            raise RuntimeError(f"woof hex forecast ended with {done.returncode}: " + " | ".join(said[-6:])[-850:])
+        return sorted((folder / out).glob("*history*.nc"))[-1]
+    whole = forecast("whole", "--checkpoint-hours", str(case["checkpoint_hours"]))
+    kept = sorted(path for path in (folder / "whole").glob("checkpoint*") if path.suffix != ".json")
+    resumed = forecast("resumed", "--restart-from", str(kept[0]))
+    bad, moved = [], []
+    with netCDF4.Dataset(whole) as first, netCDF4.Dataset(resumed) as second:
+        for key in first.variables:
+            value = np.ma.filled(first[key][:])
+            if value.dtype.kind == "f" and not np.isfinite(value).all():
+                bad.append(f"history {key}")
+            if key not in second.variables or value.tobytes() != np.ma.filled(second[key][:]).tobytes():
+                moved.append(key)
+    return {"bad": bad, "resume_moved": moved}
 
 
 def build_wrf(cases, name: str):
@@ -147,18 +201,20 @@ def run_column(cases, name: str, steps: int, folder: Path) -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--route", choices=("wrf", "column"), required=True)
+    parser.add_argument("--route", choices=("wrf", "column", "door"), required=True)
     parser.add_argument("--numerics", choices=("fast", "strict"), required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--only", nargs="*", default=())
     parser.add_argument("--steps", type=int, default=3)
     parser.add_argument("--part", default="1/1", metavar="I/N", help="every N-th row, from the I-th; one --out each")
+    parser.add_argument("--case", type=Path, help="door route: JSON with the command's own args (mesh, start, hours) "
+                        "and checkpoint_hours")
     args = parser.parse_args(argv)
+    if args.route == "door" and args.case is None:
+        parser.error("--route door needs --case")
     os.environ["GPUWM_NUMERICS"] = args.numerics
     sys.path[:0] = [str(REPO / "tests"), str(REPO)]
-    # As every forecast door does: without it a plain process compiles other kernel texts than a run.
-    from woof.core.regional_speed import arwen_door_scope
-    arwen_door_scope()
+    enter_door(args.route)
     import cupy as cp
     import mpas_column_physics_cases as cases
     for name in CLOSURES:
@@ -168,7 +224,10 @@ def main(argv=None) -> int:
         for line in args.out.read_text().splitlines():
             row = json.loads(line)
             rows[row["option"]] = row
-    names = [name for name in cases.selections() if not args.only or name.startswith(tuple(args.only))]
+    names = [name for name in (DOOR_ROWS if args.route == "door" and not args.only else
+                               ("default", "column", *cases.selections())) if not args.only or name.startswith(tuple(args.only))]
+    if args.route != "door":
+        names = [name for name in names if name not in ("default", "column")]
     first, parts = map(int, args.part.split("/"))
     names = names[first - 1::parts]
     run = run_wrf if args.route == "wrf" else run_column
@@ -184,7 +243,8 @@ def main(argv=None) -> int:
             row = {"option": name}
             try:
                 with tempfile.TemporaryDirectory(dir=args.out.resolve().parent) as folder:
-                    found = run(cases, name, args.steps, Path(folder))
+                    found = (run_door(cases, name, args.numerics, json.loads(args.case.read_text()), Path(folder))
+                             if args.route == "door" else run(cases, name, args.steps, Path(folder)))
                 row.update(status="non-finite" if found["bad"] else "resume differs" if found["resume_moved"]
                            else "ran", **{key: value[:8] for key, value in found.items()})
             except Exception as error:  # noqa: BLE001 -- the row is the report

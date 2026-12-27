@@ -20,8 +20,14 @@ WOOF_BACKEND=mlx  python tools/option_smoke.py --route wrf    --numerics fast   
 - Most of the time goes to compiling. A long part can need more than 3 GB of host memory, so prefer more parts to
   more memory.
 
-The process enters the forecast door's scope first (`woof.core.regional_speed.arwen_door_scope`). A plain Python
-process does not, and compiles other kernel texts than a forecast.
+The process first takes the state of the command that runs the route: `arwen_door_scope` for WRF,
+`woof.hex.turbo_controls.apply_fast_default` for the hex column. A plain Python process has neither, and compiles other
+kernel texts than a forecast.
+
+`--route door --case CASE.json` runs `woof hex forecast` itself: the default suite and one row per scheme family, each
+once through and once from its checkpoint, with the last history files compared word for word. `CASE.json` holds the
+arguments of the case: `{"args": ["--grid", "...", "--static", "...", "--init", "...", "--init-source", "GFS",
+"--start-time", "...", "--hours", "2", "--dt", "300", "--history-every-minutes", "60"], "checkpoint_hours": 1}`.
 
 Nests, maps and the resume of a whole tree need a real case. A 40 x 40 domain for twenty minutes is enough
 (`woof domain`, then edit `nx`, `ny`, `run_seconds` and `restart_interval_s`): run `woof go` on it with one grid, with a
