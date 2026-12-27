@@ -323,6 +323,8 @@ def add_arguments(ap) -> None:
 def cli_main(a) -> int:
     command = a.sref_command
     if command in ("run", "products"):
+        from woof.ncep_suite.href import refuse_without_nvidia
+        refuse_without_nvidia("sref")
         return {"run": run, "products": products}[command](a)
     if command == "arw-config":
         print(json.dumps(arw_config(a.cycle, a.out, [x for x in a.members.split(",") if x], a.geog_root,

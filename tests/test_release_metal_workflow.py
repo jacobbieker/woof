@@ -209,7 +209,7 @@ def test_no_usable_answer_from_pypi_publishes_nothing(monkeypatch, capsys, answe
     assert "due=" not in capsys.readouterr().out
 
 
-def _resolve_scheduled(tmp_path, pypi_body):
+def _resolve_scheduled(tmp_path, pypi_body, released=True):
     """The resolve step's own script on a schedule, with the PyPI script replaced."""
     repo = _scratch(tmp_path)
     _commit(repo, "1.2.1", "a")
@@ -221,10 +221,14 @@ def _resolve_scheduled(tmp_path, pypi_body):
     script.write_text(pypi_body)
     out = tmp_path / "github_output"
     out.write_text("")
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir(exist_ok=True)
+    gh.write_text(f'#!/bin/sh\n[ "$*" = "release view metal-v1.2.1.10 --json tagName" ] || exit 2\nexit {int(not released)}\n')
+    gh.chmod(0o755)
     (step,) = [s for s in _publish_workflow()["jobs"]["resolve"]["steps"] if s.get("id") == "v"]
     done = subprocess.run(["bash", "-c", step["run"]], cwd=repo, capture_output=True, text=True,
                           env={**os.environ, "GITHUB_OUTPUT": str(out), "EVENT": "schedule",
-                               "REF": "refs/heads/main", "REF_NAME": "main",
+                               "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}", "REF": "refs/heads/main", "REF_NAME": "main",
                                "INPUT_VERSION": "", "INPUT_PUBLISH": ""})
     return done.returncode, dict(line.split("=", 1) for line in out.read_text().splitlines())
 
@@ -233,6 +237,11 @@ def _resolve_scheduled(tmp_path, pypi_body):
 def test_the_linux_job_skips_a_try_that_is_not_due(tmp_path, due, skip):
     code, outputs = _resolve_scheduled(tmp_path, f"print('due={due}')\n")
     assert code == 0 and outputs["version"] == "1.2.1.10" and outputs["skip"] == skip
+
+
+def test_a_version_without_a_github_release_is_not_published(tmp_path):
+    code, outputs = _resolve_scheduled(tmp_path, "print('due=true')\n", released=False)
+    assert code != 0 and outputs == {}
 
 
 def test_the_linux_job_stops_when_pypi_does_not_answer(tmp_path):

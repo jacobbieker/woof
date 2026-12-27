@@ -119,7 +119,7 @@ def fetch_partial(pins, bundle, dest: Path, artifacts=None, *, progress=print, u
             raise assets.BridgeAssetError(
                 f"partial fetch failed: the release bundle could not be read "
                 f"from {assets.bundle_url(pins, bundle)}: "
-                f"{network_error}") from error
+                f"{network_error}{assets.not_there_yet(pins, network_error)}") from error
         raise assets.BridgeAssetError(f"partial fetch failed: {error}") from error
     if local is not None:
         progress(f"woof fetch-bridges: read {len(installed)} member(s) from {local}")

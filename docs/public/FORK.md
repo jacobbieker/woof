@@ -8196,6 +8196,14 @@ program unpacks its own set, and woof never deletes an older one: when no woof
 is running, `rm -r ~/.cache/woof/native` removes them all, and the next command
 unpacks the current set again.
 
+**What it fetches on first use.** Programs that few runs need, such as those of
+`woof scoreboard` and `woof tc-tracks`, are not in the wheel. The first command that
+needs one fetches it from this version's GitHub release and checks it against
+the checksum in the wheel. `woof fetch-bridges` fetches all of them, about
+190 MB, for a machine that will be offline. The files of a new version can
+appear a few minutes after the version itself. `rw_href` (`woof href`,
+`woof sref`) is not among them: it needs an NVIDIA card.
+
 **What it leaves out.** Compiled NVIDIA kernels, and the reference data that
 `woof verify` and the parity checks grade against. No forecast on a Mac reads
 them; a source checkout has them.

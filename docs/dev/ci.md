@@ -220,9 +220,15 @@ source built for Apple silicon. It never touches `publish.yml` or
   recast-woof) keeps working. The macOS bridges are staged in the checkout
   (`tools/stage_wheel_bridges.py --platform macos-arm64`) and copied into
   the wheel's export. No sdist is built.
+- **Bundle:** the programs the wheel does not carry, and the map data, are
+  packed as `gpuwm-bridges-metal-v<version>-macos-arm64.zip`
+  (`tools/build_bridge_bundle.py`), with LICENSE, NOTICE and `licenses/`, and
+  their checksums go into the wheel. `rw_href` is left out: it needs an NVIDIA
+  card. About 190 MB a version.
 - **Smoke:** the wheel is installed into a fresh venv outside the checkout;
   it must report `metal-woof` at the tag's version, carry its bridges and
-  import the MLX stack, its libraries must pass the check `woof go` makes at
+  import the MLX stack, stage the bundle from a folder, whole and one program at
+  a time, its libraries must pass the check `woof go` makes at
   start-up, a packaged data table must be readable, and `woof go --help` must
   run. No forecast runs there: GitHub's macOS machines have a virtual GPU that
   computes NaN where an Apple GPU computes WRF's words.
@@ -238,9 +244,20 @@ source built for Apple silicon. It never touches `publish.yml` or
   programs as one archive that is unpacked on first use
   (`woof/native_archive.py`).
 - **Publish:** PyPI trusted publishing, environment `pypi-metal`, after the
-  digests are re-checked against the build's `SHA256SUMS`.
+  digests are re-checked against the build's `SHA256SUMS`. A version without
+  its GitHub release `metal-v<version>` is not built for publishing.
+- **Attach** (`.github/ci/attach_bundle.py`): straight after an upload to PyPI,
+  a Linux job adds the bundle to the release of that version, and checks that
+  it can be read without a login. It is the only job here that may write to
+  the repository. It adds one file and never replaces or deletes one, so it can
+  be run again on its own ("Re-run failed jobs"), within the 14 days GitHub
+  keeps the build's files. If an upload broke off half way, GitHub can keep an
+  empty file under the name; the job then stops, and a person has to remove it.
+  A run that publishes nothing says what it would attach, without the right to
+  write.
 
-`macos-arm64` is a wheel-only platform (`bridge_assets.WHEEL_PLATFORMS`): no
-downloadable bundle is published for it, so `setup.py` does not require the
-packaged pins to name one (`_SELF_CONTAINED_PLATFORMS`). The wheel was 96.3 MB
+`macos-arm64` is not one of recast-woof's bundle platforms
+(`bridge_assets.SUPPORTED_PLATFORMS`): only a `metal-woof` wheel of
+`publish-metal.yml` pins a bundle for it, and `setup.py` does not require one
+(`_SELF_CONTAINED_PLATFORMS`). In a checkout on a Mac nothing is fetched. The wheel was 96.3 MB
 at 1.1.3.1, under PyPI's 100 MB per-file limit.

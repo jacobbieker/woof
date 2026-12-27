@@ -116,6 +116,12 @@ def _locate(name: str, search: list[Path]) -> Path:
         f"directories: {', '.join(str(d) for d in search)}")
 
 
+def _own_build(artifact, platform: str) -> Path:
+    """This checkout's release-build folder of ``artifact``'s own workspace."""
+    from tools.stage_wheel_bridges import source_path
+    return source_path(artifact, platform).parent
+
+
 def source_asset_dir() -> Path:
     """The renderer's asset tree in a checkout: ``tools/rustwx/assets``."""
 
@@ -163,17 +169,18 @@ def collect_assets(asset_dir: Path | None = None
 
 def pack(release: str, platform: str, search: list[Path],
          out_dir: Path) -> Path:
-    if platform not in bridge_assets.SUPPORTED_PLATFORMS:
+    if platform not in bridge_assets.WHEEL_PLATFORMS:
         raise SystemExit(
             f"build_bridge_bundle: unknown platform {platform!r}; known: "
-            f"{', '.join(bridge_assets.SUPPORTED_PLATFORMS)}")
+            f"{', '.join(bridge_assets.WHEEL_PLATFORMS)}")
     out_dir.mkdir(parents=True, exist_ok=True)
     archive = out_dir / bundle_filename(release, platform)
     sources = [(bridge_assets.artifact_filename(artifact, platform),
                 _locate(bridge_assets.artifact_filename(artifact, platform),
-                        search))
-               for artifact in bridge_assets.BUNDLED_ARTIFACTS]
+                        search or [_own_build(artifact, platform)]))
+               for artifact in bridge_assets.bundled_artifacts(platform)]
     assets = collect_assets()
+    texts = licence_texts() if platform == bridge_assets.METAL_PLATFORM else []
     with zipfile.ZipFile(archive, "w",
                          compression=zipfile.ZIP_DEFLATED) as zf:
         for name, source in sources:
@@ -185,7 +192,7 @@ def pack(release: str, platform: str, search: list[Path],
             # hand should get executables.
             info.external_attr = (0o100755 << 16)
             zf.writestr(info, source.read_bytes())
-        for name, source in assets:
+        for name, source in assets + texts:
             info = zipfile.ZipInfo(name, date_time=_FIXED_DATE_TIME)
             info.compress_type = zipfile.ZIP_DEFLATED
             # Data, not programs: 0o644.
@@ -204,31 +211,52 @@ def pack(release: str, platform: str, search: list[Path],
     return archive
 
 
+def licence_texts() -> list[tuple[str, Path]]:
+    """LICENSE, NOTICE and ``licenses/``, as ``(archive member name, source path)``.
+
+    Only the macOS bundle carries them: it is on a release of its own, away
+    from the wheel that holds the same texts.
+    """
+    texts = [REPO_ROOT / "LICENSE", REPO_ROOT / "NOTICE",
+             *sorted(p for p in (REPO_ROOT / "licenses").rglob("*") if p.is_file())]
+    return [(path.relative_to(REPO_ROOT).as_posix(), path) for path in texts]
+
+
 def _platform_of(archive: Path, release: str) -> str:
-    for platform in bridge_assets.SUPPORTED_PLATFORMS:
+    for platform in bridge_assets.WHEEL_PLATFORMS:
         if archive.name == bundle_filename(release, platform):
             return platform
     raise SystemExit(
         f"build_bridge_bundle: {archive.name} is not a bundle name for "
         f"release {release}; expected one of "
         + ", ".join(bundle_filename(release, p)
-                    for p in bridge_assets.SUPPORTED_PLATFORMS))
+                    for p in bridge_assets.WHEEL_PLATFORMS))
 
 
 def _pin_bundle(archive: Path, release: str,
                 source_rev: str) -> tuple[str, dict]:
     platform = _platform_of(archive, release)
+    roster = bridge_assets.bundled_artifacts(platform)
     expected = [bridge_assets.artifact_filename(artifact, platform)
-                for artifact in bridge_assets.BUNDLED_ARTIFACTS]
+                for artifact in roster]
     with zipfile.ZipFile(archive) as zf:
         held = set(zf.namelist())
+        if platform == bridge_assets.METAL_PLATFORM:
+            allowed = {*expected, *(name for name, _ in licence_texts())}
+            stray = sorted(name for name in held - allowed
+                           if not name.startswith(f"{bridge_assets.ASSET_ROOT}/"))
+            unlicensed = sorted(allowed - held - set(expected))
+            if stray or unlicensed:
+                raise SystemExit(
+                    f"build_bridge_bundle: {archive.name} holds undeclared files "
+                    f"{stray[:5]} or lacks licence texts {unlicensed[:5]}")
         missing = [name for name in expected if name not in held]
         if missing:
             raise SystemExit(
                 f"build_bridge_bundle: {archive.name} is missing "
                 f"{', '.join(missing)}; refusing to pin a partial bundle")
         binaries = []
-        for artifact, name in zip(bridge_assets.BUNDLED_ARTIFACTS, expected):
+        for artifact, name in zip(roster, expected):
             payload = zf.read(name)
             # A hash binds the wheel to these bytes; the stamp proves the
             # bytes came from the commit being released.  Refusing here,
@@ -637,11 +665,12 @@ def main(argv: list[str] | None = None) -> int:
     packer.add_argument("--release", required=True, metavar="TAG",
                         help="release tag the bundle is named for")
     packer.add_argument("--platform", required=True,
-                        choices=bridge_assets.SUPPORTED_PLATFORMS)
-    packer.add_argument("--search", action="append", required=True,
+                        choices=bridge_assets.WHEEL_PLATFORMS)
+    packer.add_argument("--search", action="append", default=[],
                         type=Path, metavar="DIR",
                         help="directory to look for built artifacts in "
-                             "(repeat: one per cargo target directory)")
+                             "(repeat: one per cargo target directory; "
+                             "default: each workspace's own in this checkout)")
     packer.add_argument("--out", type=Path, required=True, metavar="DIR",
                         help="directory to write the bundle into")
 

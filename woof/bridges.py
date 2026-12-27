@@ -2719,7 +2719,8 @@ def _fetch_on_demand_locked(artifact: str) -> bool:
     # "warning: rw_soundings is fetched on demand ..."), which read as
     # something wrong with a run that was doing what it should.  A failure
     # is still said, by the door's own refusal (on_demand_failure).
-    print(f"note: staging {artifact} on first use: recast-woof-rda does "
+    from woof.native_package import carrier
+    print(f"note: staging {artifact} on first use: {carrier()} does "
           f"not carry it, so its pinned copy is fetched from this release's "
           f"bundle into {destination}", file=sys.stderr, flush=True)
     bundle = None

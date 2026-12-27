@@ -144,14 +144,23 @@ PINS_RESOURCE = "data/bridges/bridge-pins.json"
 
 #: Platform keys a release publishes bundles for.  A key names an OS and
 #: a machine architecture and nothing else: it answers "can this box run
-#: those bytes", never "who is asking".
+#: those bytes", never "who is asking".  These are recast-woof's two; the
+#: macOS one belongs to metal-woof's releases (:data:`METAL_PLATFORM`).
 SUPPORTED_PLATFORMS = ("win-x86_64", "linux-x86_64")
 
 #: Platform keys a platform WHEEL can carry staged bridges for: every
-#: bundle platform, plus Apple silicon, whose bridges ship only inside the
-#: metal-woof wheel (.github/workflows/publish-metal.yml) and are not
-#: published as a downloadable bundle.
-WHEEL_PLATFORMS = SUPPORTED_PLATFORMS + ("macos-arm64",)
+#: bundle platform, plus Apple silicon.
+METAL_PLATFORM = "macos-arm64"
+WHEEL_PLATFORMS = SUPPORTED_PLATFORMS + (METAL_PLATFORM,)
+
+#: Where the macOS bundle of each published metal-woof version is: the
+#: release publish-metal.yml attaches it to, ``metal-v<version>``.
+METAL_RELEASE_PREFIX = "metal-v"
+METAL_RELEASES_URL = "https://github.com/jacobbieker/woof/releases/download"
+
+#: Programs of no use on Apple silicon, so not in its bundle: ``rw_href``
+#: runs its products on an NVIDIA card only.
+NOT_FOR_METAL = frozenset({"rw_href"})
 
 #: Override the download base URL (private mirrors, tests).  The bundle
 #: filename is appended to it.
@@ -1096,6 +1105,12 @@ def on_demand_artifacts() -> tuple[BundledArtifact, ...]:
     return tuple(artifact for artifact in BUNDLED_ARTIFACTS if artifact.on_demand)
 
 
+def bundled_artifacts(platform: str) -> tuple[BundledArtifact, ...]:
+    """The artifacts ``platform``'s bundle holds, in roster order."""
+    return tuple(artifact for artifact in BUNDLED_ARTIFACTS
+                 if platform != METAL_PLATFORM or artifact.name not in NOT_FOR_METAL)
+
+
 def library_abi_for(name: str) -> tuple[str, int]:
     """``(symbol, expected_version)`` for the library artifact ``name``.
 
@@ -1147,6 +1162,9 @@ def host_platform() -> str | None:
     architecture, which together decide whether the bytes in a bundle
     can execute here.  None is not a refusal of service -- it routes to
     the build-from-source remedy, which works everywhere.
+
+    Apple silicon has a bundle only in a metal-woof wheel that pins one:
+    a checkout on a Mac, and a wheel built by hand, build from source.
     """
 
     machine = platform_module.machine().lower()
@@ -1154,7 +1172,27 @@ def host_platform() -> str | None:
         return "win-x86_64"
     if sys.platform.startswith("linux") and machine == "x86_64":
         return "linux-x86_64"
+    if sys.platform == "darwin" and machine == "arm64" and _pins_name(METAL_PLATFORM):
+        return METAL_PLATFORM
     return None
+
+
+def _pins_name(platform: str) -> bool:
+    """Do this install's packaged pins hold a bundle for ``platform``?"""
+
+    try:
+        path = packaged_pins_path()
+        return platform in _pinned_platforms(str(path), path.stat().st_mtime_ns)
+    except OSError:
+        return False
+
+
+@functools.lru_cache(maxsize=4)
+def _pinned_platforms(path: str, _mtime_ns: int) -> frozenset[str]:
+    try:
+        return frozenset(load_pins(Path(path)).platforms)
+    except BridgeAssetError:
+        return frozenset()
 
 
 def wheel_host_platform() -> str | None:
@@ -1162,11 +1200,11 @@ def wheel_host_platform() -> str | None:
 
     :func:`host_platform` answers "is a bundle published for this box";
     this answers "can this box stage a platform wheel", which Apple
-    silicon can (metal-woof) though no bundle is published for it.
+    silicon can (metal-woof) whether or not its install pins a bundle.
     """
 
     if sys.platform == "darwin" and platform_module.machine().lower() == "arm64":
-        return "macos-arm64"
+        return METAL_PLATFORM
     return host_platform()
 
 
@@ -1272,7 +1310,7 @@ def parse_pins(payload: object, *, origin: str = "pins") -> BridgePins:
     assert isinstance(raw_platforms, dict)
     platforms: dict[str, BundlePin] = {}
     for key, record in sorted(raw_platforms.items()):
-        if key not in SUPPORTED_PLATFORMS:
+        if key not in WHEEL_PLATFORMS:
             # A pins document from a newer release may name a platform
             # this build does not know; that entry is irrelevant to
             # this host and skipping it keeps the document usable.
@@ -1405,7 +1443,24 @@ def asset_url_base(pins: BridgePins) -> str:
         raise BridgeAssetError(
             "the packaged pins declare no release, so there is no URL to "
             f"download from; set {ASSET_URL_BASE_ENV} or use --from DIR")
+    if pins.release.startswith(METAL_RELEASE_PREFIX):
+        return f"{METAL_RELEASES_URL}/{pins.release}"
     return f"{bridges.REPOSITORY_URL}/releases/download/{pins.release}"
+
+
+def not_there_yet(pins: BridgePins, error: object) -> str:
+    """What a 404 of a metal-woof bundle most likely is, or "".
+
+    The wheel is on PyPI some minutes before its bundle is on GitHub
+    (publish-metal.yml attaches it after the upload).
+    """
+
+    if (getattr(error, "code", None) != 404 or not pins.release
+            or not pins.release.startswith(METAL_RELEASE_PREFIX)
+            or os.environ.get(ASSET_URL_BASE_ENV, "").strip()):
+        return ""
+    return (f"; the files of a new version can take a few minutes to appear "
+            f"after the version itself ({pins.release}): try again shortly")
 
 
 def bundle_url(pins: BridgePins, bundle: BundlePin) -> str:
@@ -2645,8 +2700,14 @@ def _fetch_bundle_owned(pins: BridgePins, bundle: BundlePin, dest: Path, *,
     else:
         progress(f"woof fetch-bridges: downloading {bundle.filename} "
                  f"({bundle.bytes / (1024 * 1024):.1f} MiB) from {url}")
-        download_bundle(url, archive, expected_bytes=bundle.bytes,
-                        progress=progress, urlopen_fn=urlopen_fn)
+        try:
+            download_bundle(url, archive, expected_bytes=bundle.bytes,
+                            progress=progress, urlopen_fn=urlopen_fn)
+        except BridgeAssetError as error:
+            later = not_there_yet(pins, error.__context__)
+            if later:
+                raise BridgeAssetError(f"{error}{later}") from error
+            raise
         try:
             verify_pinned_file(archive, expected_bytes=bundle.bytes,
                                expected_sha256=bundle.sha256,
@@ -3116,6 +3177,7 @@ __all__ = [
     "SOURCE_REV_MARKER", "STALE_POLICIES", "STALE_POLICY_ENV",
     "StagedPinStatus", "forget_pin_memo", "refresh_staged_bundle",
     "staged_pin_status", "stale_policy",
+    "METAL_PLATFORM", "bundled_artifacts",
     "SUPPORTED_PLATFORMS", "WHEEL_PLATFORMS", "wheel_host_platform", "artifact_filename", "asset_url_base",
     "bundle_url", "classify_assets", "classify_destination",
     "download_bundle", "embedded_source_revisions", "fetch_bundle",
