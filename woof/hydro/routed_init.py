@@ -153,6 +153,11 @@ def _resident_blocks(kernel):
 
 
 def replay(*, router, network, runoff, reservoirs, manifest):
+    from woof import backend
+    if backend.active() in backend.FACADE_BACKENDS:
+        raise RuntimeError("NextGen's continuous routing initialization (continuous_initialization) runs on CUDA only: "
+                           "its threads wait for one another across blocks, which Metal and the CPU backend do not "
+                           "schedule. Start the routing from a saved state instead")
     import cupy as cp
     import numpy as np
     from woof.hydrofabric import RawPayloadReader

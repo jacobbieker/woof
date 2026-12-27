@@ -44,6 +44,9 @@ def _module():
     path = Path(__file__).parents[1] / "core/kernels/vortex_init.cu"
     source = path.read_text()
     options = ("--std=c++17",)
+    from woof import backend
+    if backend.active() == "host":      # the CPU's own int64_t is another type of the same size
+        source = source.replace("using int64_t = long long;", "")
     module = cp.RawModule(code=source, options=options)
     record_module("tc_vortex_init", source=source, options=options, module=module)
     return module

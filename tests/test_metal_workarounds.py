@@ -6,6 +6,8 @@ under WOOF_BACKEND=mlx (0 ULP against WRF -DWRF_HYDRO on every graded column).
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from woof.backend.metal import workarounds
@@ -37,6 +39,14 @@ def test_every_unit_that_prepends_noah_takes_the_rewrite(unit):
 
 def test_units_without_the_marker_are_unchanged():
     source = K.module_source("wsm6")
+    assert workarounds.apply(source) == source
+
+
+@pytest.mark.parametrize("twin", ["noah_column_tl", "noah_column_ad"])
+def test_the_generated_noah_gradients_are_left_as_they_stand(twin):
+    """They carry the marker with their own types; refusing them stopped every regional Noah gradient on Metal."""
+    source = (Path(K.__file__).parents[2] / "ad/regional/families/pbl_sfclay_noah/generated" / f"{twin}.cu").read_text()
+    assert "noah_wplus_up(s0, wplus, smcmax, -zsoil[0], 0, infxs1rt);" in source
     assert workarounds.apply(source) == source
 
 

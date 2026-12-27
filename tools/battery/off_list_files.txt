@@ -11,7 +11,9 @@ tests/test_aigefs_member_hybrid_real_bytes.py  # needs the model-gauntlet staged
 tests/test_cross_source_real_bytes.py  # needs the model-gauntlet staged samples
 tests/test_annulus_condensate_instrument.py  # needs the arm-2 diagnostic output
 tests/test_cam_native_runtime.py  # needs a real WRF table root
+tests/test_metal_integer_constants.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_gf_downdraft_origin.py  # needs a Grell-Freitas input capture and the native leaf log
+tests/test_metal_translation_gate.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_posted_model_source.py  # needs real posted GRIB2 and a built native reader
 tests/test_rda_host_tables.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_mpas_ocean_deriv_two_rebuild.py  # needs gfortran and an MPAS-Model v8.4.2 source; passes by hand on Linux (glibc 2.44, a CPU with FMA), 23 Dec 2026
