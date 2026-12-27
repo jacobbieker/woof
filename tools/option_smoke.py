@@ -257,8 +257,12 @@ def run_wrf(cases, name: str, steps: int, folder: Path) -> dict:
 
 def run_column(cases, name: str, steps: int, folder: Path) -> dict:
     import cupy as cp
+    mark_fresh_memory()
     seam = cases.build_named(name)
-    bad = cases._finite(cases.run(cp, seam, steps))
+    frames = cases.run(cp, seam, steps)
+    bad = cases._finite(frames)
+    bad += sorted({f"impossible {key}" for frame in frames for key, value in frame.items()
+                   for array in (value.values() if isinstance(value, dict) else (value,)) if impossible("", array)})
     again = cases.build_named(name)
     again.restore_state(seam.export_state())
     first, second = cases.run(cp, seam, 1)[0], cases.run(cp, again, 1)[0]
