@@ -1682,8 +1682,10 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 A checkpoint resumes only under the arithmetic it was written with; a
 mismatch is refused, and the refusal names the key to set. A checkpoint from
 before `gf_thin_layer_downdraft` existed resumes without the correction, with
-one line saying so, also under `woof_quirk_corrections = "all"`; a configuration
-that names the key and turns it on is refused.
+one line per domain saying so, also under `woof_quirk_corrections = "all"`; a
+configuration that names the key and turns it on is refused. A nest that had not
+started has no file and follows a domain that ran the scheme; if none did,
+nothing records the older arithmetic and the nest starts with the correction.
 
 Data assimilation (`woof var`, docs/var.md) takes its WRFDA quirks as
 options, not `[shared]` keys. Hybrid 4D-Var (`--4dvar` with an ensemble,
