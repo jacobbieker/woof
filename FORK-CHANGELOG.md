@@ -65,7 +65,7 @@ releases and is kept as upstream wrote it.
 - `--physics cu_physics=3 --physics ishallow=1` on a hex run is no longer refused as a Grell key without a Grell scheme.
 - Grell-Freitas forecasts (`cu_physics = 3`) on CUDA keep their compiled kernel between starts. It was compiled again
   at every start, 4 to 8 minutes each time.
-- A hex run compiles its physics kernels ahead of time again; since 1.2.12 that step stopped with a `parent_id` warning
+- A hex run compiles its physics kernels ahead of time again; that step had stopped with a `parent_id` warning
   and each kernel was compiled when it was first called.
 - WOOF-RDA's regional 4D-Var runs again: it stopped at its first adjoint step (`Unhandled kernels in compiled
   adjoint`) since the transport step computes the moisture-advection rate for the cumulus schemes (#1667). The
