@@ -223,7 +223,9 @@ source built for Apple silicon. It never touches `publish.yml` or
 - **Bundle:** the programs the wheel does not carry, and the map data, are
   packed as `woof-macos-arm64-<part>-<checksum of the content>.zip`
   (`tools/metal_parts.py`): one archive for each native workspace and one for
-  the maps. Each carries the licence texts of what is in it, and no others
+  the maps. The programs the wheel itself carries are not in them, except
+  `rw_wrfbatch` and `rw_fetch`, which some of the others look for in their own
+  folder. Each archive carries the licence texts of what is in it, and no others
   (`tools/archive_licences.py`): LICENSE, the entries of NOTICE that apply, and
   the texts of the crates linked into its programs. The wheel lists every
   archive's checksum and the release that holds it. `rw_href` is left out: it

@@ -2998,6 +2998,9 @@ def _print_listing(pins: BridgePins, bundle: BundlePin, dest: Path) -> None:
         print(f"woof fetch-bridges: bundle URL unavailable: {error}")
     if bundle.parts:
         print(f"woof fetch-bridges: {where_from(pins, bundle)}")
+        carried = {a.name for a in wheel_artifacts()} - {p.artifact for p in bundle.binaries}
+        print(f"woof fetch-bridges: {len(carried)} more programs are in the "
+              "wheel itself and are not fetched")
     origin = {pin.filename: f", from {part.release}" + (f", commit {part.source_revision[:12]}" if part.source_revision else "")
               for part in bundle.parts for pin in part.archive.binaries}
     print(f"woof fetch-bridges: destination {dest}")

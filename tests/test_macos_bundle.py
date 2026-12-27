@@ -343,6 +343,8 @@ def test_every_way_of_fetching_brings_the_licence_texts(parts, tmp_path, monkeyp
     assert (dest / "rw_hail").is_file() and (texts / "NOTICE").read_bytes() == b"of tools/rustwx"
     assert not (dest / "rw_soundings").exists() and [p.name for p in texts.parent.iterdir()] == ["rustwx"]
     assert fetch_partial(pins, bundle, dest, ["rw_hail"], **quiet) == []
+    with pytest.raises(bridge_assets.BridgeAssetError, match="the metal-woof wheel carries it"):
+        fetch_partial(pins, bundle, dest, ["grib2_dump"], **quiet)
     (texts / "NOTICE").unlink()
     assert fetch_partial(pins, bundle, dest, ["rw_hail"], **quiet) == [texts / "NOTICE"]
     bridge_assets.fetch_bundle(pins, bundle, dest, **quiet)
@@ -374,6 +376,7 @@ def test_doctor_and_the_list_say_which_release_a_program_belongs_to(parts, tmp_p
     head = parts._git("rev-parse", "HEAD")[:12]
     assert f"rw_hail ({(tmp_path / 'built/rw_hail').stat().st_size:,} B, from {TAG}, commit {head})" in said
     assert "rw_tc_vitals (" in said and f"from metal-v1.2.3.3, commit {head})" in said
+    assert f"{len(bridge_assets.BUNDLED_ARTIFACTS) - len(bundle.binaries) - 1} more programs are in the wheel" in said
     belongs = f"all {len(bundle.binaries)} belong to {TAG}; unchanged since an earlier version"
     assert belongs in said and "2 from metal-v1.2.3.3" in said
     where = bridge_assets.where_from(pins, bundle)
