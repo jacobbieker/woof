@@ -5179,7 +5179,9 @@ class PhysicsDriver:
             "hd_temf": f["hd_temf"]}
         state = {n: f[n] for n in TEMF_SFCLAY_INOUT if n != "te1"}
         state["te1"] = f["te_temf"][0]
-        launch_temf_sfclay(surface, state, {n: f[n] for n in TEMF_SFCLAY_OUTPUTS})
+        from woof.quirk_corrections import run_reads
+        launch_temf_sfclay(surface, state, {n: f[n] for n in TEMF_SFCLAY_OUTPUTS},
+                           calm_exchange_floor=run_reads(cfg, "temf_calm_exchange_floor"))
 
     def _run_temf_pbl(self, atmosphere, cfg):
         from woof.core.temf import launch_temf_pbl, PBL_TENDENCIES

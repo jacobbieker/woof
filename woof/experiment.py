@@ -387,6 +387,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # Grell-Freitas' thin-layer downdraft (FQ33), on the same terms: a
     # [shared] value reaches the cu_physics == 3 domains only.
     "gf_thin_layer_downdraft",
+    # TEMF's calm-air exchange floor (FQ24), on the same terms: a [shared]
+    # value reaches the sf_sfclay_physics == 10 domains only.
+    "temf_calm_exchange_floor",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -4696,6 +4699,12 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("cu_physics",
                     shared.get("cu_physics", RunConfig.cu_physics))) == 3
         for dom in domain_tables)
+    tree_runs_temf = any(
+        physics_mode.settings.get(
+            "sf_sfclay_physics",
+            dom.get("sf_sfclay_physics",
+                    shared.get("sf_sfclay_physics", RunConfig.sf_sfclay_physics))) == 10
+        for dom in domain_tables)
     tree_runs_diff6 = any(
         physics_mode.settings.get(
             "diff_6th_opt",
@@ -5408,6 +5417,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("cu_physics", RunConfig.cu_physics) != 3
                 and "gf_thin_layer_downdraft" not in dom):
             kw["gf_thin_layer_downdraft"] = False
+        if (tree_runs_temf
+                and kw.get("sf_sfclay_physics", RunConfig.sf_sfclay_physics) != 10
+                and "temf_calm_exchange_floor" not in dom):
+            kw["temf_calm_exchange_floor"] = False
         if (tree_runs_diff6
                 and kw.get("diff_6th_opt", RunConfig.diff_6th_opt) not in (1, 2)
                 and "diff_6th_rate_per_second" not in dom):
@@ -6821,6 +6834,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("noahmp_dvic_capacity_base_floor", False),
                           ("noahmp_dvic_i0_moisture_floor", False),
                           ("gf_thin_layer_downdraft", False),
+                          ("temf_calm_exchange_floor", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)

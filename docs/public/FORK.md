@@ -1177,6 +1177,9 @@ strict `GPUWM_WRF_EXACT=1` process or every correct-mode key set false
 (WRF route), `--physics-mode exact` (hex door), or
 `config_physics_mode = 'exact'` (MPAS-Ocean, MALI and MPAS-Seaice config
 dicts).
+Known fault, since WOOF 1.1.0: a hex forecast with WOOF's column physics
+(not the MPAS suites) keeps these corrections on under `--physics-mode exact`
+alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
 - `woof_quirk_corrections` is the umbrella. Unset (the default), the
   corrections follow the mode, and a correction's own key wins: that
   turns one off in correct mode, or on in exact mode. `"all"` / `"none"`
@@ -1197,7 +1200,8 @@ dicts).
   `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
   `bioemi_ket_added_once`, `noahmp_dvic_defined_start`,
   `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor`,
-  `thompson_warm_rime_to_rain` and `gf_thin_layer_downdraft` (WRF route);
+  `thompson_warm_rime_to_rain`,
+  `gf_thin_layer_downdraft` and `temf_calm_exchange_floor` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1452,6 +1456,14 @@ dicts).
   (64 x 64 x 50) with the scheme raining in about 800 to 1,100 columns, no
   output word moved. `gf_thin_layer_downdraft = false`, or exact mode,
   restores WRF's arithmetic (finding FQ33).
+- `temf_calm_exchange_floor` (TEMF, `sf_sfclay_physics = 10`, WRF route). WRF
+  floors the surface layer's velocity scale at 0.01 m/s only in the value it
+  carries, so still air on the first step gives zero exchange coefficients and
+  NaN over land, in native WRF too. The option uses the floored scale in the
+  coefficients; points above the floor keep every word. A forecast with wind
+  does not change: in a one-hour idealised storm (64 x 64 x 50, lowest wind
+  8.1 m/s) no output word moved. `temf_calm_exchange_floor = false`, or exact
+  mode, restores WRF's arithmetic (finding FQ24).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the

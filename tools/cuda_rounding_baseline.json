@@ -5385,7 +5385,7 @@
    },
    {
     "file": "woof/core/kernels/temf_sfclay.cu",
-    "sha256": "bfaa8d89cd73d8e1ed9b5180515e1948c363a39c404a72d1a07f59cc940d2b1c"
+    "sha256": "1c13864febf0126c1ba3dc735ec16e32055240c14da6e38f54f7cfdd7585875c"
    },
    {
     "file": "woof/core/kernels/tempo/tempo_cloud_ml.cuh",
@@ -6571,7 +6571,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "d0374a3e18c6f6524eaccb76e355a41cd98e23e316c6d8c586c93fca583ef1f8"
+    "sha256": "87758fb459a6ec40bf30972853c2d0d0947fe255fa48049145bb6a0078d5b252"
    },
    {
     "file": "woof/core/physics_fast.py",

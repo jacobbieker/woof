@@ -8,7 +8,8 @@ from woof.quirk_corrections import RESUME_KEPT_KEYS
 
 #: What runs each correction's scheme.
 _GRELL_FREITAS = "moist = true\nmp_physics = 8\ncu_physics = 3\ncudt_minutes = 0.0\nbl_pbl_physics = 1\nsf_sfclay_physics = 1\nsf_surface_physics = 2"
-SCHEME = {"gf_thin_layer_downdraft": _GRELL_FREITAS}
+SCHEME = {"gf_thin_layer_downdraft": _GRELL_FREITAS,
+          "temf_calm_exchange_floor": "moist = true\nmp_physics = 8\nbl_pbl_physics = 10\nsf_sfclay_physics = 10\nsf_surface_physics = 2"}
 
 
 def _loaded(tmp_path, key, shared=""):

@@ -79,6 +79,14 @@ was 2.515, 2.717 and 3.001 K, compared with native's 2.510, 2.717 and
 by up to 59 minutes. This is a limited case review, not established
 observation skill. Maturity remains `implemented-unverified`.
 
+**Correction: `temf_calm_exchange_floor` (on in correct mode, finding FQ24).**
+WRF floors the surface layer's velocity scale at 0.01 m/s in the value it
+carries to the next step, but computes the step's exchange coefficients before
+the floor. Still air on the first step gives coefficients of exactly zero, and
+Noah divides by them: skin temperature, heat flux and 2 m temperature are NaN,
+in native WRF as well. The correction uses the floored scale. Points above the
+floor keep WRF's words; exact mode leaves the arithmetic as WRF has it.
+
 TEMF's 13 volume and five surface carriers are domain-local, as in WRF's
 Registry `rh` declarations. They are not horizontally advected or fed
 back from a child. The physical dynamics and moisture still use the

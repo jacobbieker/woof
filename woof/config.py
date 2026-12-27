@@ -3331,6 +3331,15 @@ class RunConfig:
     # physics.mode = 'exact'.
     gf_thin_layer_downdraft: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction of a WRF quirk, appended.  The TEMF surface layer floors its
+    # velocity scale at 0.01 m/s in the value it carries, but forms the
+    # exchange coefficients from the scale before the floor, so still air on a
+    # first call gives zero coefficients and the land surface NaN.  True takes
+    # the floored scale there too; False is WRF's arithmetic.  Where the scale
+    # is above 0.01 m/s no word changes.  Read where sf_sfclay_physics = 10.
+    # Correct-mode finding FQ24: on by default, off in physics.mode = 'exact'.
+    temf_calm_exchange_floor: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -3646,7 +3655,8 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "bioemi_ket_added_once, noahmp_dvic_defined_start, "
     "noahmp_dvic_capacity_base_floor, noahmp_dvic_i0_moisture_floor, "
     "thompson_warm_rime_to_rain, "
-    "gf_thin_layer_downdraft); otherwise "
+    "gf_thin_layer_downdraft, "
+    "temf_calm_exchange_floor); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -11302,6 +11312,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("noahmp_dvic_i0_moisture_floor must be true or false")
     if type(cfg.gf_thin_layer_downdraft) is not bool:
         raise ConfigurationRefused("gf_thin_layer_downdraft must be true or false")
+    if type(cfg.temf_calm_exchange_floor) is not bool:
+        raise ConfigurationRefused("temf_calm_exchange_floor must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11310,7 +11322,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29, FQ31 and FQ33)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ26, FQ28, FQ29, FQ31 and FQ33)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.
