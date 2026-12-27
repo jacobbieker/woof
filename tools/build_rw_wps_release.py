@@ -1036,6 +1036,8 @@ _OPTIONAL_STAGED_IMPORTS = {
         "the run-config record asks the supervisor for the install identity only while a forecast writes its store; the import is inside a try that records \"unavailable\", and preparation calls no writer",
     ("woof/core/microphysics.py", "woof.core.dycore"):
         "microphysics_zero_out reads the dycore's boundary-forcing test only after a forecast microphysics step; preparation steps no scheme",
+    ("woof/core/partial_nest_fall.py", "woof.io.restart"):
+        "keep_checkpoint_fallout reads a checkpoint's header only when a forecast resumes; preparation resumes nothing",
     ("woof/core/physics_continuation.py", "woof.io.restart"):
         "continuation_slots reads the restart writer's slot list only when a forecast relocates a nest or checkpoints; preparation does neither",
     ("woof/certify/pins.py", "woof.supervisor"):
