@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import re
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -294,8 +295,21 @@ def test_shared_files_and_the_compiler_change_the_stamp_and_others_do_not(tmp_pa
     assert module.input_commit("tools/nextgen_output") == module._git("rev-parse", "HEAD")
 
 
+def test_no_build_script_stamps_head_where_the_build_names_a_revision():
+    scripts = [ROOT / p for p in subprocess.run(["git", "-C", str(ROOT), "ls-files", "tools/**/build.rs"], capture_output=True,
+                                                text=True).stdout.split() if "/vendor/" not in p and "/src/" not in p]
+    if not scripts:
+        pytest.skip("needs the repository")
+    for script in scripts:
+        text = script.read_text(encoding="utf-8")
+        for name in set(re.findall(r"cargo:rustc-env=(\w*REV)=", text)):
+            assert 'env::var("GPUWM_BRIDGE_SOURCE_REV")' in text, f"{script}: {name}"
+    # Its second stamp was HEAD whatever the build named, so the program differed in every version.
+    text = (ROOT / "tools/hydro_world/build.rs").read_text(encoding="utf-8")
+    assert "HYDRO_WORLD_REV={recorded}" in text and "let recorded = given" in text
+
+
 def test_the_named_compiler_is_the_locked_one_and_another_is_refused(monkeypatch):
-    import re
     import tomllib
     module = _load("tools/metal_parts.py")
     named = tomllib.loads((ROOT / module.BUILD).read_text())
