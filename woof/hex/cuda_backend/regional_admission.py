@@ -1013,7 +1013,7 @@ class RegionalContract:
 #: sets were 795c4a2234f60937900b66225ccbd15dacba1f0130c904cf0c7cbb6bac3de330 (upstream) and
 #: 32c57b73a40d2164bdf96fbea674aac7654b9930d0adbce856f527666b171450 (fork). Re-derived by tools/repin_source_tables.py.
 MINTED_KERNEL_SET_SHA256 = (
-    "795c4a2234f60937900b66225ccbd15dacba1f0130c904cf0c7cbb6bac3de330"
+    "7966393bdd6fb054e743b8177e510a4557ea7de3314ef38bd46de5efc8a52a26"
 )
 
 _DRY_MINT_CAVEAT = (
