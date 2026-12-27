@@ -508,6 +508,13 @@ def test_a_64_bit_atomic_is_refused_by_name(call):
     translate.translate(source % "n[1] = 0")
 
 
+@pytest.mark.parametrize("name", ["atomicMin", "atomicMax", "atomicOr", "atomicAnd", "atomicXor"])
+def test_the_64_bit_atomics_metal_has_are_kept(name):
+    """RUC's checks gather their failures in 64-bit words; refusing every 64-bit atomic stopped RUC on Metal."""
+    from woof.backend import translate
+    translate.translate('extern "C" __global__ void k(unsigned long long* a) { %s(a, 1ULL); }\n' % name)
+
+
 def test_fast_trig_and_llrint(cp):
     x = np.linspace(-1.5, 1.5, 64, dtype=np.float32)
     r = np.array([-2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.49, -3.51] * 8, dtype=np.float64)
