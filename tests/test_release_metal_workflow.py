@@ -246,6 +246,7 @@ def test_publish_metal_steps_that_failed_or_let_a_fault_through():
     assert len(ordinary) == 2
     assert all(run.index("unset PYTHON_GIL") < run.index("build-env") for run in ordinary)
     smoke = "\n".join(s.get("run", "") for s in jobs["smoke"]["steps"])
+    assert "thompson_table_dir()" in smoke
     assert "check_startup_bridges()" in smoke and 'woof" go --help' in smoke
     upload = jobs["publish"]["steps"][-1]
     assert upload["uses"].startswith("pypa/gh-action-pypi-publish")

@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `metal-woof` on PyPI again, up to once a day, and under PyPI's file limit: the Mac wheel leaves out NVIDIA-only files
+  and the reference data of `woof verify`, and carries its Rust programs as one archive, unpacked on first use into
+  `~/.cache/woof/native` (about 80 MB; `WOOF_NATIVE_DIR` names another folder). The last version published before,
+  1.1.6.573, refuses its own data tables and cannot run most forecasts.
+- `woof go` and `woof doctor` on a Mac say when CMake or the Xcode command-line tools are missing.
 - Upstream WOOF 1.2.12 and 1.2.13 (gpuwm 3.1.0, gpuwm-hex 0.8.0). **Default results change for every forecast and
   every WOOF-RDA analysis**: about 70 new repairs of WRF's and MPAS's physics, starts and boundaries, 32-bit kernels
   on the hex route, and an open model top on the WRF route (`top_lid = false`). Exact mode takes none of the repairs.
