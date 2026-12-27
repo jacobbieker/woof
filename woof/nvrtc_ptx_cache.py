@@ -84,7 +84,10 @@ def _spellings(text: str):
 def _conditional_headers(source: str) -> set[str]:
     """The header names ``source`` includes only inside ``#if`` blocks."""
     inside, outside, depth = set(), set(), 0
-    for line in _spellings(source)[2].splitlines():
+    # left to right, so a "/*" in a line comment ("see src/*") opens nothing
+    text = re.sub(r'"(?:\\.|[^"\\\n])*"|/\*.*?\*/|//[^\n]*', lambda m: m[0] if m[0][0] == '"' else " ",
+                  _spellings(source)[1], flags=re.DOTALL)
+    for line in text.splitlines():
         word = re.match(r"\s*#\s*(if|endif)", line)
         if word:
             depth += 1 if word.group(1) == "if" else -1

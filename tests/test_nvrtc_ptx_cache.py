@@ -666,7 +666,7 @@ def test_a_missing_header_is_not_kept(runtime, headers):
 
 def test_a_missing_header_in_a_block_nvrtc_skipped_is_left_out(runtime, headers):
     """The Grell-Freitas unit's host-only <cstdlib> and <stdexcept>: it compiled again at every start, 4 to 8 min."""
-    source = '#ifdef HOST_WITNESS\n#include <cstdlib>\n#include <stdexcept>\n#endif\nint value;\n'
+    source = '// see src/*\n#ifdef HOST_WITNESS\n/* a */\n#include <cstdlib>\n#include <stdexcept>\n#endif\nint value;\n'
     _compile_with(headers, source)
     _compile_with(headers, source)
     assert _statuses() == ["miss", "hit"]
@@ -681,7 +681,7 @@ def test_a_missing_header_in_a_block_nvrtc_skipped_is_left_out(runtime, headers)
 
 def test_the_grell_freitas_unit_can_be_kept():
     from woof.core import gfl_873b414 as gfl
-    rows, reason = cache._bound_headers(gfl._SUPPORT, (), "gfl_873b414_lanes.cu")
+    rows, reason = cache._bound_headers(gfl.cuda_source(), (), "gfl_873b414_lanes.cu")
     assert reason is None and rows == ()
 
 
