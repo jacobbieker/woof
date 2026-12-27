@@ -532,6 +532,7 @@ def test_packed_scalars_are_the_ordinary_transport_to_rounding(vertical, edges, 
     step, two of them with lateral tables (all of them on a nest), with sources, against the one-by-one route on the same state.  At the
     higher wind the omega passes face Courant 1, where the low-order flux sums several cells.  With implicit vertical
     advection the last stage solves part of it: the packed route refused that, and a storm-scale run's step has it."""
+    from woof import backend
     from types import SimpleNamespace
     import cupy as cp
     from woof.core import dycore_fast, ieva, moist, scalar_pack
@@ -589,7 +590,9 @@ def test_packed_scalars_are_the_ordinary_transport_to_rounding(vertical, edges, 
     for name, want in out[False].items():
         got = out[True][name]
         assert float(got.min()) >= 0.0, name
-        assert 0.0 < _rel(got, want) < 2e-5, name
+        apart = _rel(got, want)
+        # Exactly equal on CUDA would mean the same kernels ran twice; the CPU backend rounds both routes alike.
+        assert apart < 2e-5 and (apart > 0.0 or backend.active() != "cuda"), name
     # The advective rate the convection schemes read, the boundary cells included (it was zero there).
     want, got = forcing[False], forcing[True]
     rim = np.ones(want.shape[1:], bool)
