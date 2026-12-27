@@ -5870,8 +5870,7 @@ radiation's full-depth column, the interface coupling and the fallout below.
 Before, a band was priced as a full-depth nest, which was too low.
 
 **Water that the wind carries through a band's interface (WRF route):
-`balance_water` in the band's `partial_nest` table, on by default in correct
-mode for two-way bands.** The parent and the band each move water through the
+`balance_water` in the band's `partial_nest` table, for two-way bands.** The parent and the band each move water through the
 interface, and not the same amount: the band has its own updrafts. The feedback
 then replaces the parent's cells below with the band's, so the difference is made
 or lost. With the key the parent's first level above the interface is
@@ -5884,6 +5883,12 @@ follow their mass: down at constant mean size, up with a mean size between the c
 first. The debt is in the checkpoint, and a run's receipt gives what is left at its end
 (`interface_water_owed`, kg), what each condensate paid for another (`interface_water_paid_by`) and the
 largest temperature change of that level in one step. Heat, momentum and dry mass are not balanced.
+
+In correct mode it is on by default only for schemes whose water it brought closer to a full-depth
+nest's in two test storms, and only with `carry_fallout`: alone it takes away a gain at the top that
+hides part of the fallout the band loses. No scheme is on that list yet. `balance_water = true` turns it
+on for any other scheme, and the run says that this is not measured. With WDM5 (14)
+`balance_water = true` without `carry_fallout = true` is refused.
 
 The balance is off for a one-way band, in exact mode and with
 `woof_quirk_corrections = "none"`. It supports `moist_adv_opt` and

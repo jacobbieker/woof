@@ -87,10 +87,43 @@ def default_choice(band, pcfg, ccfg, siblings=()):
             or "t" not in tuple(band.feedback_fields) or not getattr(pcfg, "moist", False)):
         return False, None
     why = why_not(band, pcfg, siblings)
+    schemes = {int(pcfg.mp_physics), int(ccfg.mp_physics)}
+    if why is None and not schemes <= set(ON_BY_DEFAULT):
+        return False, (f"balance_water is off by default with mp_physics {_named(schemes)}; balance_water = true "
+                       "turns it on. " + LOST)
+    if why is None and not band.carry_fallout:
+        # The gain at the top hides part of the fallout that the band loses.
+        return False, f"balance_water is off because carry_fallout is off. {LOST}"
     if why is None:
         return True, None
-    return False, (f"balance_water is off: {why}. Water that the wind carries through the top of this "
-                   "partial-depth band is then made or lost there.")
+    return False, f"balance_water is off: {why}. {LOST}"
+
+
+def _named(schemes) -> str:
+    return " and ".join(map(str, sorted(schemes)))
+
+
+def unmeasured(pcfg, ccfg) -> str | None:
+    """What a run says that asks for the balance with a scheme no storm has measured."""
+    schemes = {int(pcfg.mp_physics), int(ccfg.mp_physics)} - set(ON_BY_DEFAULT)
+    return f"balance_water = true is not measured in storms with mp_physics {_named(schemes)}" if schemes else None
+
+
+#: The schemes whose water budget the balance brought closer to a full-depth nest's in two test storms
+#: (supercell, line), each with that measurement.  Only these have it on by default.
+ON_BY_DEFAULT: dict[int, str] = {}
+LOST = ("Water that the wind carries through the top of this partial-depth band is then made or lost "
+        "there; a full-depth nest (no partial_nest table) does not have this.")
+#: Two test storms each lose more water with the balance alone than with neither key.
+NEEDS_FALLOUT = {14: "WDM5", 50: "P3", 51: "P3", 52: "P3", 53: "P3"}
+
+
+def refuse_alone(band, pcfg) -> None:
+    mp = int(pcfg.mp_physics)
+    if band.balance_water and not band.carry_fallout and mp in NEEDS_FALLOUT:
+        raise PartialNestRefused(
+            f"balance_water = true needs carry_fallout = true with mp_physics {mp} ({NEEDS_FALLOUT[mp]}): "
+            "the balance alone loses more water than neither key. Set both, or leave both out")
 
 
 def refuse(band, pcfg, siblings=()) -> None:

@@ -602,7 +602,7 @@ _DOMAIN_KEY_ROWS = key_rows(
            "k_top only (k_top, spec_levels, relax_levels, feedback, "
            "feedback_fields, smooth_option, mass_correction, "
            "carry_fallout, on by default in correct mode for the schemes it supports; "
-           "balance_water, on by default in correct mode for a two-way band); absent, the "
+           "balance_water, for a two-way band; off unless its scheme is measured); absent, the "
            "child is full depth.  Runs on the idealized tree and on woof "
            "go's prepared domain tree (fixed clock)"),
     KeyRow("quicklook", "table", None,
@@ -3993,8 +3993,12 @@ def _partial_nest_band(dom: dict, *, grid_id, source, is_root, ratio, tratio,
     elif band.balance_water:
         try:
             partial_nest_balance.refuse(band, parent.run, siblings)
+            partial_nest_balance.refuse_alone(band, parent.run)
         except PartialNestRefused as exc:
             raise ValueError(f"partial_nest on {where}: {exc}") from None
+        note = partial_nest_balance.unmeasured(parent.run, run)
+        if note is not None:
+            warn_once(f"band-water-balance-{grid_id}", f"domain grid_id = {grid_id}: {note}")
     object.__setattr__(band, "fallout_set", "carry_fallout" in table)
     object.__setattr__(band, "balance_set", "balance_water" in table)
     return band

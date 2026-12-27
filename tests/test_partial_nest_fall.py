@@ -315,7 +315,7 @@ def test_a_resume_without_the_fallout_warns_of_the_kept_ice(tmp_path, monkeypatc
     from woof.core.partial_nest_fall import keep_checkpoint_fallout
     from woof.io import restart
     said = []
-    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    monkeypatch.setattr(explain, "warn", lambda text, *a, **k: said.append(text))
     child = "mp_physics = 1\nnest_keeps_parent_ice = true"
     on = _loaded(tmp_path, d02=child)
     assert on.domain(2).partial_nest.carry_fallout and int(on.domain(2).partial_nest.feedback)

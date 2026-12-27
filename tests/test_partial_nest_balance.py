@@ -69,16 +69,57 @@ def test_where_the_balance_is_on():
     assert why_not(band, cfg, (replace(band, i_parent_start=25),)) is None
 
 
+def test_the_balance_goes_with_the_fallout(tmp_path, monkeypatch):
+    """On by default only for the measured schemes, and only with the fallout; alone it is refused for
+    WDM5 and P3 by both keys' names (more water lost than with neither key)."""
+    _skip_strict()
+    from types import SimpleNamespace as NS
+    from test_partial_nest_fall import _loaded
+    from woof.core import partial_nest_balance as balance
+    from woof.core.partial_nest import PartialNestRefused
+
+    def keys(*a, **k):
+        band = _loaded(tmp_path, *a, **k).domain(2).partial_nest
+        return band.carry_fallout, band.balance_water
+    assert keys() == (True, False)                                   # Thompson: not on the list
+    assert keys("k_top = 21, balance_water = true") == (True, True)
+    assert keys(mp=14) == (False, False)
+    assert keys("k_top = 21, carry_fallout = true, balance_water = true", mp=14) == (True, True)
+    with pytest.raises(ValueError, match="balance_water = true needs carry_fallout = true with mp_physics 14"):
+        _loaded(tmp_path, "k_top = 21, balance_water = true", mp=14)
+    thompson = NS(mp_physics=8)
+    assert "not measured" in balance.unmeasured(thompson, thompson)
+    monkeypatch.setitem(balance.ON_BY_DEFAULT, 8, "a test")
+    assert balance.unmeasured(thompson, thompson) is None
+    assert keys() == (True, True)
+    assert keys("k_top = 21, carry_fallout = false") == (False, False)
+    assert keys("k_top = 21, carry_fallout = false, balance_water = true") == (False, True)
+    assert keys(mp=10) == (True, False)
+    for mp in balance.NEEDS_FALLOUT:
+        with pytest.raises(PartialNestRefused, match="needs carry_fallout = true"):
+            balance.refuse_alone(NS(carry_fallout=False, balance_water=True), NS(mp_physics=mp))
+        balance.refuse_alone(NS(carry_fallout=True, balance_water=True), NS(mp_physics=mp))
+
+
+def test_every_scheme_on_the_list_carries_its_fallout_and_its_measurement():
+    from woof.core.partial_nest_balance import ON_BY_DEFAULT
+    from woof.core.partial_nest_fall import NOT_BY_DEFAULT, UNSTABLE
+    assert not set(ON_BY_DEFAULT) & (set(NOT_BY_DEFAULT) | set(UNSTABLE))
+    assert all("supercell" in text and "line" in text for text in ON_BY_DEFAULT.values())
+
+
 def test_the_default_and_a_resume(tmp_path, monkeypatch):
     _skip_strict()
     from test_partial_nest_fall import _loaded
     from woof import explain
     from woof.core.model import restart_identity_payload
     from woof.core.partial_nest import PartialNestRefused
+    from woof.core.partial_nest_balance import ON_BY_DEFAULT
     from woof.core.partial_nest_fall import keep_checkpoint_fallout
     from woof.io import restart
     said = []
-    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    monkeypatch.setattr(explain, "warn", lambda text, *a, **k: said.append(text))
+    monkeypatch.setitem(ON_BY_DEFAULT, 8, "a test")
     key = lambda exp: exp.domain(2).partial_nest.balance_water
     on, off = _loaded(tmp_path), _loaded(tmp_path, "k_top = 21, balance_water = false")
     asked = _loaded(tmp_path, "k_top = 21, balance_water = true")
