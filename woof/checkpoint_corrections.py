@@ -92,15 +92,12 @@ def keep_recorded_corrections(experiment, stored, said, told=None):
     return replace(experiment, domains=domains)
 
 
-def seam_checkpoint_corrections(cfg, identity, stored):
-    """:func:`keep_checkpoint_corrections` for a hex column engine, whose
-    checkpoint identity ``stored`` names its corrections by finding
-    (``physics_correct``) or by key (``physics``): the engine's ``cfg`` and
-    ``identity`` with each correction its checkpoint lacks off, and those keys.
-    The arguments are not changed.  A hex run can only skip a correction, never
-    name one on, so nothing is refused here."""
-    from dataclasses import replace
-
+def seam_identity_kept(identity, stored):
+    """A hex column engine's restart ``identity`` without each correction in
+    RESUME_KEPT_KEYS that its checkpoint's, ``stored``, lacks, and those keys.
+    An identity names corrections by finding (``physics_correct``) or by key
+    (``physics``).  A hex run can only skip a correction, never name one on,
+    so nothing is refused here."""
     from woof.correct_mode import CORRECTIONS
     mine, off = dict(identity), []
     for finding, key in ((c.finding, k) for c in CORRECTIONS for k in c.keys if k in RESUME_KEPT_KEYS):
@@ -113,7 +110,16 @@ def seam_checkpoint_corrections(cfg, identity, stored):
         else:
             continue
         off.append(key)
-    return (replace(cfg, **dict.fromkeys(off, False)) if off else cfg), mine, tuple(off)
+    return mine, tuple(off)
+
+
+def seam_checkpoint_corrections(cfg, identity, stored):
+    """:func:`keep_checkpoint_corrections` for a hex column engine: its
+    ``cfg`` and ``identity`` with each correction its checkpoint lacks off,
+    and those keys.  The arguments are not changed."""
+    from dataclasses import replace
+    mine, off = seam_identity_kept(identity, stored)
+    return (replace(cfg, **dict.fromkeys(off, False)) if off else cfg), mine, off
 
 
 def findings_of(keys):
