@@ -141,7 +141,7 @@ def test_a_configuration_row_reaches_the_engine_with_and_without_a_column_switch
     from woof.hex.convection_admission import COLUMN_SWITCH_KEY
 
     values = defaultdict(lambda: 1.0, physics={}, orographic_statistics=None, dx_column_m=[2000.0, 5000.0])
-    mapping = lambda: suite.SealedSuiteConstructorV841._generic_kwargs(SimpleNamespace(_values=values))
+    mapping = lambda: suite.SealedSuiteConstructorV841._generic_kwargs(SimpleNamespace(_values=values, older=False))
     assert "cumulus_active_column" not in mapping()
     values[COLUMN_SWITCH_KEY] = 3000.0
     assert mapping()["cumulus_active_column"].tolist() == [False, True]
