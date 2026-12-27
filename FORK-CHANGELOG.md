@@ -116,6 +116,8 @@ releases and is kept as upstream wrote it.
     name the full history they need). In the domain editor, giving a nest an LES closure no longer turns the terrain
     drag of its parent off.
 - `GPUWM_NUMERICS=strict` reaches the `woof hex` commands, which ran fast without a word; `--numerics` still wins.
+- An Icechunk history store begun before a field had an ERA5-style name keeps that field under its old name when a run
+  is continued into it. Before, the resume split the field in two half-empty series, and refused a frame offered twice.
 - `woof resume` and `woof branch` changed the results of a hex run: they set the regional route's own switch
   (`WOOF_FAST_DEFAULTS`), which turns on faster arithmetic and the engine's repairs that the run had not used. They no
   longer set it. Both take `--restart-other-build`, for a run of an earlier release.

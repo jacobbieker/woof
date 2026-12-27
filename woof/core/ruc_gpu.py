@@ -1980,6 +1980,7 @@ def ruc_snow_temperature_step_cuda(
     ``cst`` and the incoming ``qsg``/``qcg``/``tsnav`` -- are omitted,
     matching the CPU transcription.
     """
+    _refuse_snow_books()
 
     timestep = np.float32(delt)
     raw_flux_depth = conflx
@@ -2061,7 +2062,6 @@ def ruc_snow_temperature_step_cuda(
     # ruc_snow_soil_step_cuda.  Both are tiered or neither may be: an
     # untiered load at nzs=6 returns the nine-level module, whose kernel
     # reads past every scratch array in the frame.
-    _refuse_snow_books()
     kernel = _ruc_kernel("ruc_snow_temperature_step", nzs, snow=snow)
     kernel(
         (blocks,),
@@ -2188,6 +2188,7 @@ def ruc_snow_soil_step_cuda(
     snow: str = "wrf_461",
 ) -> RucSnowSoilStepCuda:
     """Run the complete snow-covered WRF RUC land column on the GPU."""
+    _refuse_snow_books()
 
     # ``snow`` is the lineage name; the body reuses the word for its outputs.
     snow_form = snow
@@ -2382,7 +2383,6 @@ def ruc_snow_soil_step_cuda(
     updated_layers = cp.empty(horizontal_shape, dtype=cp.int32)
     # ONE OF TWO launch sites for this symbol; the other is in
     # ruc_snow_temperature_step_cuda.  See the note there.
-    _refuse_snow_books()
     _ruc_kernel("ruc_snow_temperature_step", nzs, snow=snow_form)(
         (blocks,),
         (threads,),
