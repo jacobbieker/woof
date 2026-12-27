@@ -78,7 +78,9 @@ from woof.ingest.real import (
 #: holds 79% of the tree, so its nest term fell); the measured plan below
 #: still prices 13.99 GiB against its 11.69 GiB peak.
 #: (274, 220) / (544, 440) at the 3.0.20 tip, whose price leaves out the held arrays the forecast no longer keeps.
-SIZED_16GIB_LAYOUTS = [(274, 220), (544, 440)]
+#: (266, 214) / (528, 432) on this fork, the 1.2.10 fork pin unchanged: the fork's priced device items
+#: (MU relaxation 350a63746, clear-sky solar trio 99d24f488, moist species batch e6e2e39e8, smag rows aff34e2de).
+SIZED_16GIB_LAYOUTS = [(266, 214), (528, 432)]
 #: The plan whose run measured MEASURED_PEAK_BYTES: the 16 GiB sizing's
 #: layouts at the plan's 1.15 margin.
 MEASURED_16GIB_LAYOUTS = [(276, 220), (552, 440)]

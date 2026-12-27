@@ -6342,8 +6342,13 @@ def gf_column_workspace_bytes(
     # The GFL spill pool is one per card, held for the run and grown to the largest any
     # domain needs, beside the scratch: priced as its own maximum, not per domain with the
     # scratch (a pool's size is not monotone in nz, so the domain with the largest
-    # scratch need not hold the largest pool).
-    pool = 0
+    # scratch need not hold the largest pool). The launch takes the pool first and sizes the scratch
+    # from what is left, so ``free`` is read the same way.
+    pool = max((gfl_spill_pool_bytes(int(dc.run.nz), int(dc.run.nx) * int(dc.run.ny)) for dc in exp.domains
+                if int(dc.run.cu_physics) == 3
+                and getattr(dc.run, "cu_gf_version", "wrf_461") == "gfl_873b414"), default=0)
+    if free is not None:
+        free = max(0, free - pool)
     for dc in exp.domains:
         if int(dc.run.cu_physics) != 3:
             continue
@@ -6352,7 +6357,6 @@ def gf_column_workspace_bytes(
             worst = max(worst, gfl_scratch_bytes(
                 int(dc.run.nz), columns, profile.multiprocessor_count,
                 metal=_gfl_on_metal(profile), free=free))
-            pool = max(pool, gfl_spill_pool_bytes(int(dc.run.nz), columns))
             continue
         columns = min(int(dc.run.nx) * int(dc.run.ny), tile_cap)
         worst = max(worst, gf_workspace_floats(int(dc.run.nz), columns) * 4)
