@@ -87,6 +87,34 @@ def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+def test_a_nest_without_a_file_does_as_a_domain_that_runs_the_scheme(tmp_path, monkeypatch, key):
+    from types import SimpleNamespace
+
+    import woof.checkpoint_corrections as corrections
+    from woof.io import restart
+    monkeypatch.setattr(corrections, "keep_recorded_corrections", lambda experiment, stored, said: stored)
+    monkeypatch.setattr(corrections, "run_scheme_active", lambda key, run: run.scheme)
+    files = {}
+    monkeypatch.setattr(restart, "tree_restart_members", lambda path: {gid: gid for gid in files})
+    monkeypatch.setattr(restart, "read_restart_header", lambda path: {"config": files[path if path in files else 1]})
+
+    def third(first, second, **stored):
+        """What d03, a nest of d02 with no file, is held to; ``first`` and ``second``, its ancestors: (runs the scheme, has the key on)."""
+        files.clear()
+        files.update({int(name[-1]): config for name, config in stored.items()})
+        domains = [SimpleNamespace(grid_id=gid, parent_id=gid - 1, run=SimpleNamespace(scheme=scheme, **{key: on}))
+                   for gid, (scheme, on) in enumerate((first, second, (True, True)), 1)]
+        return keep_checkpoint_corrections(SimpleNamespace(domains=domains), "c.npz")[3][key]
+
+    runs, other, off = (True, True), (False, True), (True, False)
+    assert third(runs, other, d01={}, d02={}) is False            # past a parent without the scheme
+    assert third(runs, other, d01={key: True}, d02={}) is True
+    assert third(runs, runs, d01={key: True}, d02={}) is False    # the nearest first
+    assert third(off, off, d01={}, d02={}) is True                # a key the user turned off there tells nothing
+    assert third(other, other, d01={}, d02={}) is True            # nor does a run without the scheme
+
+
+@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
 def test_a_downscaled_child_resumes_without_the_correction(tmp_path, monkeypatch, key):
     """`woof downscale --restart` and `fire-ideal` run one RunConfig, held to the checkpoint's by the same comparison."""
     from woof import explain
@@ -107,10 +135,13 @@ def test_a_downscaled_child_resumes_without_the_correction(tmp_path, monkeypatch
     restart._require_config_match(stored, kept, "c.npz")
     for text in (f"[run]\n{key} = true\n", f'[run]\n"{key}" = true\n', f"run.{key} = true\n",
                  f"run = {{ {key} = true }}\n", f"&physics\n {key.upper()} = .true.,\n/\n",
-                 f"&physics\n cu_physics = 3, {key} = .true.\n/\n"):
+                 f"&physics\n cu_physics = 3, {key} = .true.\n/\n",
+                 f"&physics {key} = .true. /\n"):
         config.write_text(text)
         with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
             keep_run_checkpoint_corrections(run, "c.npz", config)
+    config.write_text(f"&physics\n cu_physics = 3 ! 0, {key} = .true.\n/\n")
+    assert getattr(keep_run_checkpoint_corrections(run, "c.npz", config), key) is False
     assert keep_run_checkpoint_corrections(run, None, config) is run
     echo["config"] = dict(stored, **{key: True})
     assert keep_run_checkpoint_corrections(run, "c.npz", config) is run
