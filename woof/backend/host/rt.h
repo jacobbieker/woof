@@ -60,10 +60,16 @@
 #define __noinline__ __attribute__((noinline))
 #define __restrict__ __restrict
 #define __launch_bounds__(...)
+#define __maxnreg__(...)
 #define __align__(n) alignas(n)
 #define __grid_constant__
 #define __location__(x) __woof_location_##x
+// A unit that #undefs __global__ and redefines it this way (the fused RUC unit) marks its kernels too.
+#ifdef WOOF_HOST_SCAN
+#define __woof_location_global __woof_kernel__
+#else
 #define __woof_location_global
+#endif
 #define __woof_location_device
 #define __woof_location_host
 #define __woof_location_shared static thread_local

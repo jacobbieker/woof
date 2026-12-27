@@ -16,8 +16,7 @@ def _no_site_built_library(monkeypatch):
     monkeypatch.delenv("MPAS_NATIVE_LIBRARY", raising=False)
 
 
-@pytest.mark.parametrize("suite", ["convection_permitting", "mesoscale_reference", "hrrrv5"])
-@pytest.mark.parametrize("option", sorted(GAPS))
+@pytest.mark.parametrize("suite,option", [("hrrrv5", "config_radt_lw_scheme"), ("hrrrv5", "config_radt_sw_scheme")])
 def test_a_scheme_no_mpas_suite_runs_is_refused_and_on_the_page(suite, option):
     said = forecast_args_slot_refusal([f"--physics-suite={suite}", f"--physics={option}={GAPS[option]}"],
                                       nominal_dx_m=3000.0)
@@ -26,7 +25,17 @@ def test_a_scheme_no_mpas_suite_runs_is_refused_and_on_the_page(suite, option):
         assert f"`{option}={GAPS[option]}`" in PAGE.read_text(encoding="utf-8")
 
 
-def test_the_refusal_of_noah_mp_names_the_suites_that_run_it():
-    said = forecast_args_slot_refusal(["--physics-suite=convection_permitting", "--physics=config_lsm_scheme=sf_noahmp"],
+@pytest.mark.parametrize("suite", ["convection_permitting", "mesoscale_reference", "hrrrv5"])
+def test_the_refusal_of_noah_mp_names_what_runs_instead(suite):
+    """The fork's licence refusal comes first: it names the opt-in, the WRF-lineage Noah-MP and Noah."""
+    said = forecast_args_slot_refusal([f"--physics-suite={suite}", "--physics=config_lsm_scheme=sf_noahmp"],
                                       nominal_dx_m=3000.0)
-    assert "gfs_v17" in said and "arwen_mpas_column" in said and "config_lsm_scheme=sf_noah" in said
+    assert "LICENCE: refused" in said and "--licence-opt-in ucar-noahmp" in said and "sf_noah" in said.split("permissive alternative")[1]
+    if PAGE.is_file():
+        assert "`config_lsm_scheme=sf_noahmp`" in PAGE.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("option", ["config_radt_lw_scheme", "config_radt_sw_scheme"])
+def test_cam_radiation_runs_on_the_reference_suites(option):
+    assert forecast_args_slot_refusal(["--physics-suite=mesoscale_reference", f"--physics={option}={GAPS[option]}"],
+                                      nominal_dx_m=3000.0) is None

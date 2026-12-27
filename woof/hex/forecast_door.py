@@ -6972,6 +6972,12 @@ NATIVE_IDLE_FLAGS = {
     "gpuwm_checkout": "--gpuwm-checkout is not used: the MPAS suites run no engine seam files",
     "local_timestep_rates": None,
     "local_timestep_buffer_rings": None,
+    "adaptive_target_cfl": None, "adaptive_target_hcfl": None, "adaptive_max_increase_pct": None,
+    "adaptive_starting_dt": None, "adaptive_min_dt": None, "adaptive_max_dt": None,
+    "allow_pbl_off_gray_zone": None,  # it opens --pbl off, which this route refuses
+    "history_vars": "--history-vars is not used: the MPAS suites write every history variable",
+    "history_preset": "--history-preset is not used: the MPAS suites write every history variable",
+    "quirk_corrections": "--quirk-corrections is not used: the MPAS suites take --undriven-species-boundary by its own name",
 }
 
 

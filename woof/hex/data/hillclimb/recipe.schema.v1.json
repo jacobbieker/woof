@@ -366,6 +366,13 @@
       "1"
      ]
     },
+    "env.WOOF_HEX_FAST_WORDS_KEPT": {
+     "description": "read by woof/hex/turbo_controls.py",
+     "enum": [
+      "0",
+      "1"
+     ]
+    },
     "env.WOOF_HEX_GFS_DRAG_MEANS": {
      "description": "read by woof/hex/arwen_gfs_drag.py",
      "enum": [

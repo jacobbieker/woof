@@ -193,6 +193,8 @@ def _index():
 
 #: CUDA's atomics; the translator refuses them by name on a 64-bit word.
 _ATOMICS = frozenset("atomic" + n for n in ("Add", "Sub", "Max", "Min", "Exch", "CAS", "Or", "And", "Xor", "Inc", "Dec"))
+#: Those the prelude has on a 64-bit word (its min, max, or, and, xor); the rest have no Metal form.
+_ATOMICS_64 = frozenset(("atomicMin", "atomicMax", "atomicOr", "atomicAnd", "atomicXor"))
 
 #: The binary32 form's add to a binary64 word (woof/fp32_source.py, 1.2.12).  It stands in every rewritten unit and needs a
 #: 64-bit compare-and-swap, which Apple GPUs lack.  It is left out here: a unit that does add to such a word is refused
@@ -5028,7 +5030,7 @@ class _Rewriter:
                 continue
             if kind == K.CALL_EXPR and node.spelling in _ATOMICS and (first := next(iter(node.get_arguments()), None)) is not None:
                 word = first.type.get_canonical().get_pointee()
-                if word.get_size() == 8:
+                if word.get_size() == 8 and node.spelling not in _ATOMICS_64:
                     self.refuse(node, f"{node.spelling} on {word.spelling}: Apple GPUs have no 64-bit atomic add, exchange "
                                       "or compare-and-swap")
             if kind == K.DECL_REF_EXPR and node.spelling in ("threadIdx", "blockIdx", "blockDim", "gridDim") \

@@ -801,12 +801,13 @@ zoom globe steps 15 s (8 x 15 s = 120 s), not 12.5 s.
 Runs on the classes on this route: several cards (`--samehost-devices`, every class cut into blocks, one per
 card), stochastic forcing on one card, checkpoints and resumes (`--checkpoint-hours`, `--restart-from`) on one
 card, a limited-area mesh whose lateral boundaries are bound by `--lbc-dir` and `config_apply_lbcs`, a moving
-segment on one card (the move hooks at macro boundaries), and dycore rows other than MPAS-A v8.4.2, the forked
+segment on one card (the move hooks at macro boundaries), nest triggers on one card (`--nest-triggers`, the look at
+macro boundaries), and dycore rows other than MPAS-A v8.4.2, the forked
 RRFS dycore included (the run prints that the class coordinator was measured on the v8.4.2 row only). A moving
 region on several cards keeps the fixed step on the same-host ranks.
 
 Refused by name on this route, each with its breakage (`woof.hex.mpasphys.lts_v842.admission_refusal` and the
 forecast door): `--local-timestep` (the acoustic ladder needs RK3 with six sub-steps and no FCT limiter), DA
-cycling, IAU, the JEDI background, chemistry, the balance series, nest triggers, a native-file restart
+cycling, IAU, the JEDI background, chemistry, the balance series, a native-file restart
 (`config_do_restart`), timed surface updating (`config_sst_update`), a limited-area mesh without its lateral
 boundaries bound, stochastic forcing on several cards, and the shadow mode on several cards.

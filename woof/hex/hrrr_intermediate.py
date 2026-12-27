@@ -2288,6 +2288,11 @@ def _takes_the_mapped_road(key: str, arguments: argparse.Namespace) -> bool:
         return False
     if not any(getattr(arguments, name, None) is not None for name in ("grid", "from_plan", "point")):
         return False
+    return _composes_through_the_mapped_engine(key)
+
+
+def _composes_through_the_mapped_engine(key: str) -> bool:
+    """Does the source's limited-area table row (GFS boundaries of an RRFS start, HAFS) compose that way?"""
     from .init_sources import load_table, resolve_source
     try:
         row = resolve_source(load_table(), key, coverage="limited_area")
@@ -2348,9 +2353,9 @@ def run_intermediate(arguments: argparse.Namespace) -> int:
         print(json.dumps({"files": [item["path"] for item in receipt["files"]], "target": receipt["target"],
                           "levels": receipt["levels"]}, indent=2))
         return 0
-    if key not in SOURCE_ROWS:
+    if key not in SOURCE_ROWS and not _composes_through_the_mapped_engine(key):
         refuse_unknown_source(key)
-    if source_row(arguments.source).door == "wrfout":
+    if key in SOURCE_ROWS and source_row(arguments.source).door == "wrfout":
         from .wrfout_intermediate import run_wrfout_intermediate
 
         return run_wrfout_intermediate(arguments)

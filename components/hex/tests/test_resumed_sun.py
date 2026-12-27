@@ -48,6 +48,7 @@ def test_after_a_move_the_clock_began_at_the_move():
 def test_every_seal_of_the_rate_classes_carries_the_continuation():
     asked = []
     moving = ClassMoving.__new__(ClassMoving)
+    moving._seal_control = None
     moving.rate, moving.top, moving.base_dt, moving._own, moving._frame_snapshot = 1, 1, 18.75, None, None
     moving.comm = NS(Get_rank=lambda: 1, bcast=lambda value, root: (False, None))
     moving.route = NS(offset_seconds=0., control=object(), frame_seconds=1800., shock=True, receipt=dict, export_path="x")
@@ -69,6 +70,7 @@ def test_a_rate_class_takes_the_maxima_of_the_seal_on_all_its_columns():
     words = project_restored_words(dict(restored={}, window=None, surface_service=None, accumulators=carried),
                                    NS(fields=[], dimensions=dict(nCells=8, nEdges=2, nVertices=2)), [solved])[0]
     moving = ClassMoving.__new__(ClassMoving)
+    moving._seal_control = None
     moving.comm, moving.partitions = NS(Get_rank=lambda: 0), [NS(n_owned_cells=3)]
     moving._class_resume, moving._accumulators = False, words["accumulators"]
     taken = {}

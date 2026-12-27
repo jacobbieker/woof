@@ -251,6 +251,10 @@ def test_a_resume_keeps_what_its_checkpoint_ran_where_a_release_added_or_moved_i
     assert "kf_closed_heat=False" in said
     # What has no setting to keep is named: this run's Kain-Fritsch kernel is repaired, whatever kf_closed_heat says.
     assert ("1.2.13's Kain-Fritsch cumulus" in said) is (version is not None)
+    # Settled cloud (WB1) is never written into a header: its absence must not end the CLOUDNC total at every resume.
+    fog = Experiment((Domain(dataclasses.replace(cfg, mp_physics=28)),))
+    assert fog.root.run.thompson_cloud_surface_booking is True
+    assert restart_continuation.keep_writer_settings(fog, "d01.npz").root.run.thompson_cloud_surface_booking is True
     # A configuration that asks for something else than today's default is left to the restore to refuse.
     asked = Experiment((Domain(dataclasses.replace(cfg, solar_generation="wrf_461")),))
     assert restart_continuation.keep_writer_settings(asked, "d01.npz").root.run.solar_generation == "wrf_461"

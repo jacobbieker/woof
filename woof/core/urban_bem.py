@@ -309,7 +309,7 @@ def columns_per_block(capability: str) -> int:
     columns of a group of 32 can part there and then share an address (tools/kernel_lane_exits.py names bep_bem_columns
     on 9.0 with NVRTC 12.9).  A column by itself has nothing to part from; the numbers do not depend on the shape.
     """
-    return 32 if int(capability) >= 100 else 1
+    return 32 if str(capability).isdigit() and int(capability) >= 100 else 1  # "host" on the CPU backend
 
 
 def launch_bep_bem_columns(dev: Mapping, cls: Mapping, *, gmt, julday,

@@ -51,6 +51,9 @@ def test_the_division_by_the_time_step_is_rounded_everywhere(hrrrv5_only):
 def test_the_compiled_conversion_divides_exactly(hrrrv5_only):
     """The instruction a plain run executes, under the options a plain run compiles with (needs no card)."""
     nvrtc = pytest.importorskip("cupy_backends.cuda.libs.nvrtc")
+    from woof import backend
+    if backend.active() != "cuda":
+        pytest.skip("reads the PTX that NVRTC writes")
     source, options, _ = fast.image_request(hrrrv5_only)
     kernel = '\nextern "C" __global__ void divide(float* x, float y) { x[0] = r6_div%s(x[0], y); }\n'
     body = _function(source, "f_mynnedmf_qv_to_sqv")

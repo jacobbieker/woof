@@ -18,6 +18,8 @@ import numpy as np
 
 def exact_workspace_source(source):
     """Store already computed workspace words in every preprocessor branch."""
+    from tools.smallstep_wrf471_oracle.vertical_workspace import split_level_parallel
+    source, rest = split_level_parallel(source)
     prototype = "real cf1, real cf2, real cf3, real rdx, real rdy,"
     assert source.count(prototype) == 2
     source = source.replace(prototype,
@@ -38,7 +40,7 @@ def exact_workspace_source(source):
             end = source.index(";", start) + 1
             source = source[:end] + "\n        " + store + source[end:]
             cursor = end + len(store) + 9
-    return source
+    return source + rest
 
 
 def exact_adapters():

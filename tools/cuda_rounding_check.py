@@ -777,10 +777,10 @@ def elementwise_operation_unit(key, kernel, options=()) -> Unit:
             parameters.append(ctype + "* output_" + name)
             setup.append(ctype + " " + name + ";")
             stores.append("output_" + name + "[i] = " + name + ";")
-    # T is the probed floating type.  Every further type letter an operation names is 32-bit too, as T is; other
-    # type placeholders (CuPy binds them from the arguments' dtypes) are index arrays here, so probe them as int.
+    # T is the probed floating type.  Every further type letter an operation names is 32-bit too, as T is; I and the
+    # other type placeholders (CuPy binds them from the arguments' dtypes) are index arrays here, so probe them as int.
     letters = sorted({p.ctype for p in kernel.in_params + kernel.out_params
-                      if re.fullmatch(r"[A-Z]", p.ctype)} - {"T"})
+                      if re.fullmatch(r"[A-Z]", p.ctype)} - {"T", "I"})
     placeholders = sorted({p.ctype for p in kernel.in_params + kernel.out_params
                            if p.dtype is None and p.ctype != "T"} - set(letters))
     source = ("typedef float T;\n" + "".join(f"typedef float {x};\n" for x in letters)

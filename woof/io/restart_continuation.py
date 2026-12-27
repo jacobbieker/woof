@@ -114,7 +114,8 @@ def keep_writer_settings(experiment, checkpoint):
     written = {key for grid, key in getattr(experiment, "set_corrections", ()) if grid == domain.grid_id}
     kept = {}
     for key in correct_mode.CORRECTION_KEYS:
-        if (key not in stored and live.get(key) is True and restart._run_config_default(key) is True
+        # An output-only key is never written into a header, so its absence says nothing.
+        if (key not in stored and key not in correct_mode.OUTPUT_ONLY_KEYS and live.get(key) is True and restart._run_config_default(key) is True
                 and correct_mode.key_in_scope(key, live) and not correct_mode.absent_value(key, live)):
             if key in written:
                 from woof.config import ConfigurationRefused

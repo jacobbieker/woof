@@ -56,6 +56,17 @@ def enter_door(route: str) -> None:
         arwen_door_scope()
 
 
+def settle_arwen_plus(cfg) -> None:
+    """WOOF-ArWen+'s physics parts as a forecast's door settles them for this row.
+
+    A default forecast runs them, and a row that steps the model itself never passes the door that decides it.  The
+    dynamics' parts stay off: they take specified or nested boundaries, and this domain is periodic."""
+    from types import SimpleNamespace
+    from woof.core import arwen_plus
+    os.environ.update(dict.fromkeys(arwen_plus.DYNAMICS, "0"), **{arwen_plus.ENV: arwen_plus.DEFAULT_WORD})
+    arwen_plus._settle_parts(SimpleNamespace(domains=[cfg]))
+
+
 def run_door(cases, name: str, numerics: str, case: dict, folder: Path) -> dict:
     """``woof hex forecast`` on ``case``, then again from its first checkpoint; the last histories must agree."""
     import netCDF4
@@ -125,6 +136,7 @@ def build_wrf(cases, name: str):
         settings.setdefault("num_soil_layers", plan.n_soil_levels)
     cfg = RunConfig(nx=NX, ny=NY, nz=NZ, dx=DX, dy=DX, ztop=ZTOP, dt=DT, run_seconds=3 * DT, moist=True,
                     radt=2.0, bldt=0.0, **settings)
+    settle_arwen_plus(cfg)
     coord = make_vertical_coord(cfg.nz)
     base = make_base_state(coord, lambda z: 300.0 + 0.0035 * np.asarray(z, np.float64), p_surf=cfg.p_surf,
                            ztop=cfg.ztop)

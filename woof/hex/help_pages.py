@@ -27,10 +27,13 @@ EVERYDAY_COMMANDS = (
 #: Every other command, by what it is for.
 OTHER_COMMANDS = (
     ("Run", ("forecast", "resume", "country", "cycle", "global-cycle", "run-plan", "s2s", "swath",
-             "moving-ensemble", "ensemble-prepare", "recentre", "add-nest", "pair")),
+             "moving-ensemble", "ensemble-prepare", "recentre", "add-nest", "pair", "amr", "adapt")),
+    ("Ocean, sea and land ice", ("coupled", "ocean", "seaice", "ice")),
+    ("Data assimilation", ("var", "var-cycle", "var-osse")),
     ("Prepare a start", ("init-source", "init", "intermediate", "lbc", "lbc-wait", "cull", "mesh-plan", "mesh-check",
                          "mesh-rotate", "noaa-mesh",
-                         "surface-update", "surface-series", "chem-sources")),
+                         "surface-update", "surface-series", "chem-sources", "vertical", "density", "register", "remap",
+                         "static-highres", "surface-statics")),
     ("Maps and files", ("render", "redraw", "export", "store", "tiles", "globe", "globe-check", "globe-store", "levels",
                         "sounding", "soundings")),
     ("Set up and look up", ("version", "examples", "physics", "physics-resources", "fetch-assets")),

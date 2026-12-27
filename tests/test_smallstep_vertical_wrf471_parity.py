@@ -21,9 +21,11 @@ from woof.verify.smallstep_vertical_oracle import _measure, vertical_port_output
 
 
 def test_vertical_workspace_witness_only_stores_existing_register_words():
-    from tools.smallstep_wrf471_oracle.vertical_workspace import workspace_source
-    original = module_source("acoustic")
-    source = workspace_source(original)
+    from tools.smallstep_wrf471_oracle.vertical_workspace import split_level_parallel, workspace_source
+    original, rest = split_level_parallel(module_source("acoustic"))
+    source = workspace_source(original + rest)
+    assert source.endswith(rest)
+    source = source[:len(source) - len(rest)]
     restored = source
     for declaration, store in (
             ("real t2_dn =", "oracle_t2[c] = t2_dn;"),
@@ -239,7 +241,7 @@ def test_vertical_selector_invokes_native_callable_once(monkeypatch):
 #: The words are a property of the compiler's card family: in a*b + c*d NVRTC picks the product it fuses, and for
 #: advance_w sm_89 picks the other one than sm_120 in two sums. A row holds the words that differ from vertical-native.json's;
 #: a family without a row is graded against vertical-native.json itself.
-CARD_RECEIPTS = {"12.0": None, "8.9": "vertical-native.rtx4090"}
+CARD_RECEIPTS = {"12.0": None, "8.9": "vertical-native.rtx4090", "8.6": "vertical-native.rtx4090"}   # sm_86 fuses as sm_89
 
 
 def _card_receipt():

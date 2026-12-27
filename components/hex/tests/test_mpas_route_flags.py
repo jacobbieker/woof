@@ -124,13 +124,13 @@ def test_every_flag_is_read_refused_or_named_idle():
              "_cycling_argv", "resolve_door_physics", "resolve_schedule", "resolve_dynamics_overrides",
              "resolve_invariant", "_run_preflight", "_bind", "_print_admission", "render_command", "products_command",
              "_command_line_overrides", "namelist_dycore_problems", "_carried_overrides", "fill_flag_defaults",
-             "resolve_physics_backend", "_preset_receipt", "_correct_mode_record", "native_unread_flags"}
+             "resolve_physics_backend", "_preset_receipt", "_correct_mode_record", "native_unread_flags", "_run_column_route"}
     body = [node for node in door.body if not (isinstance(node, (ast.FunctionDef, ast.ClassDef))
                                                and (node.name in other or node.name == "ForecastRequest"))]
     for node in body:
         if isinstance(node, ast.FunctionDef) and node.name == "_run_forecast":
             node.body = node.body[:next(i for i, item in enumerate(node.body)
-                                        if "resolve_request(" in ast.unparse(item))]
+                                        if "_run_column_route(" in ast.unparse(item))]
     body = [node for node in body if not (isinstance(node, ast.Assign) and any(
         getattr(target, "id", "").startswith(("NATIVE_REFUSED", "NATIVE_IDLE", "ARWEN_FLAG")) for target in node.targets))]
     read = _names_read(ast.Module(body=body, type_ignores=[]))
@@ -143,7 +143,7 @@ def test_every_flag_is_read_refused_or_named_idle():
     settled = {row[0] for row in forecast_door.NATIVE_REFUSED_FLAGS} | set(forecast_door.NATIVE_IDLE_FLAGS)
     # Read as a group by the module that owns them: the coupled ocean's by prefix (ocean_coupled), the output formats by
     # woof.output_formats around both routes (run_forecast).
-    grouped = ("coupled_ocean_", "output_", "icechunk_store")
+    grouped = ("coupled_ocean_", "mpas_ocean_", "output_", "icechunk_")
     missing = sorted(action.dest for action in parser._actions
                      if action.dest != "help" and action.dest not in read and action.dest not in settled
                      and not action.dest.startswith(grouped))

@@ -76,7 +76,7 @@ def _body(name: str) -> str:
     src = _source()
     m = re.search(rf"^__device__[^\n]*\b{name}\(", src, re.M)
     assert m, name
-    end = re.search(r"^(__device__|#if|#endif|extern )", src[m.end():], re.M)
+    end = re.search(r"^\}", src[m.end():], re.M)
     return src[m.start(): m.end() + (end.start() if end else len(src))]
 
 

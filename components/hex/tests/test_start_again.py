@@ -75,6 +75,22 @@ def test_a_named_suite_goes_to_the_door_with_its_choices(start):
         assert (said.physics_suite, said.land_surface) == (None, "ruc")
 
 
+def test_an_exact_start_and_its_observations_are_made_again(start):
+    """THE BREAKAGE THIS PREVENTS: a start made in exact mode came back with the corrections in it."""
+    plain = parsed(start_again.words(start, "ruc"))
+    assert (plain.physics_mode, plain.snow_analysis, plain.snow_cover, plain.snow_da) == (None, None, "off", "off")
+    start.update(physics_mode="exact", observed_snow={"choice": "snodas", "applied": True, "snow_cover": {"choice": "ims"},
+                                                      "snow_da": {"choice": "oi"}}, observed_sea_ice={"choice": "osisaf"})
+    said = parsed(start_again.words(start, "ruc"))
+    assert (said.physics_mode, said.snow_analysis, said.snow_cover, said.snow_da) == ("exact", "snodas", "ims", "oi")
+    assert said.sea_ice_analysis == "off"  # the source file of the record holds it
+    start["observed_snow"] = {"applied": False, "reason": "--snow-analysis=off: the source's snow"}
+    assert parsed(start_again.words(start, "ruc")).snow_analysis == "off"
+    # the default analysis went in, and an opt-in cover's line beside it says "off" of the other opt-in
+    start["observed_snow"] = {"applied": True, "choice": "off", "chosen_by": "default", "snow_cover": {"choice": "ims"}}
+    assert parsed(start_again.words(start, "ruc")).snow_analysis is None
+
+
 def test_every_option_of_the_start_door_is_carried_or_named_here():
     """A new option of `woof hex init` belongs in start_again.words, or in this list with its reason."""
     parser = argparse.ArgumentParser()
@@ -83,12 +99,14 @@ def test_every_option_of_the_start_door_is_carried_or_named_here():
     carried = {name.replace("-", "_") for name in start_again.CHOICES} | {
         "met", "sfc_met", "seaice_met", "static", "grid", "vertical_spec", "vertical_cache", "capsule", "reference", "start_time",
         "first_guess_hydrometeors", "masked_skintemp", "condensate_balance", "soil_remap", "soil_donor", "soil_contract",
-        "deep_soil_keep_above_m", "deep_soil_model", "deep_soil_donor", "land_surface"}
+        "deep_soil_keep_above_m", "deep_soil_model", "deep_soil_donor", "land_surface", "physics_mode", "snow_analysis",
+        "snow_cover", "snow_da", "sea_ice_analysis"}
     of_the_run = {"out", "receipt", "engine",          # where the file goes and the program that makes it
                   "vertical_artifact",                  # where a constructed vertical grid is put
                   "physics_suite", "physics_profile", "physics", "wif_climatology"}  # the forecast's own, initialize_species
     own_program = {"geog", "rrfs_worker", "physics_pin_set", "lbc_met", "wait_for_all_boundaries", "lbc_dir",
-                   "boundary_recipe", "ugwp_oro", "deep_soil_temperature", "ruc_soil_step"}  # the RRFS start program's
+                   "boundary_recipe", "ugwp_oro", "deep_soil_temperature", "ruc_soil_step",
+                   "aerosol_inputs"}  # the RRFS start program's
     assert options - carried - of_the_run - own_program == set()
 
 
@@ -149,6 +167,30 @@ def test_it_stops_where_the_new_start_lost_what_the_first_had(start, tmp_path, m
     made[name] = {start_again.TAKEN[name][0]: False, "errors": ["URLError: no network"]}
     with pytest.raises(start_again.NotWhole, match="lacks " + start_again.TAKEN[name][1] + r".*\(URLError: no network\)"):
         start_again.make(start, words, tmp_path, start_time="2026-12-20_00:00:00")
+
+
+@pytest.mark.parametrize("made", [{"physics_mode": "correct"}, {}, {
+    "physics_mode": "exact", "start_corrections": {"applied": ["ozone"]}}, {"physics_mode": "exact"}])
+def test_an_exact_start_never_comes_back_corrected(start, tmp_path, monkeypatch, made):
+    """Whatever the start program did with the words, its record decides."""
+    start["physics_mode"] = "exact"
+    ran = []
+
+    def door(command, *, env, **_):
+        ran.append((command[command.index("--physics-mode") + 1], env[start_again_env]))
+        out = Path(command[command.index("--out") + 1])
+        out.write_text("a start")
+        Path(f"{out}.provenance.json").write_text(json.dumps({**{key: start[key] for key in start_again.TAKEN}, **made}))
+        return subprocess.CompletedProcess(command, 0, "", "")
+    from woof.hex.start_corrections import ENV as start_again_env
+    monkeypatch.setattr(start_again.subprocess, "run", door)
+    words = start_again.words(start, "ruc")
+    if made == {"physics_mode": "exact"}:
+        assert start_again.make(start, words, tmp_path, start_time="2026-12-20_00:00:00")[0].is_file()
+    else:
+        with pytest.raises(start_again.NotWhole, match="made in exact mode"):
+            start_again.make(start, words, tmp_path, start_time="2026-12-20_00:00:00")
+    assert ran == [("exact", "none")]
 
 
 def test_a_blend_of_two_sources_is_not_made_again_from_one(start):

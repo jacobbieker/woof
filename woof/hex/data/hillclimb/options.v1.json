@@ -1,11 +1,11 @@
 {
  "bench": "hex-gfs_v17-60km",
  "counts": {
-  "allowed": 122,
+  "allowed": 123,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 608,
-  "options": 4534,
+  "in_track": 609,
+  "options": 4535,
   "with_gradient": 24
  },
  "engine": {
@@ -44834,6 +44834,34 @@
    },
    "why": "a gfs_v17 physics, numerics or speed switch the forecast reads"
   },
+  "env.WOOF_HEX_FAST_WORDS_KEPT": {
+   "allowed": true,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/turbo_controls.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_FAST_WORDS_KEPT",
+   "in_track": "yes",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/turbo_controls.py",
+    "table": "environment",
+    "word": "WOOF_HEX_FAST_WORDS_KEPT"
+   },
+   "why": "a gfs_v17 physics, numerics or speed switch the forecast reads"
+  },
   "env.WOOF_HEX_FCT_TRACER_HOIST": {
    "allowed": false,
    "choices": [
@@ -55509,7 +55537,7 @@
    "kind": "enum",
    "source": {
     "doc": "docs/fullstep-local-timestep.md",
-    "read_in": "woof/hex/scalar_substep.py",
+    "read_in": "woof/hex/restart_fast_path.py",
     "table": "environment",
     "word": "WOOF_HEX_SCALAR_SUBSTEP"
    },
@@ -59175,7 +59203,7 @@
    "kind": "enum",
    "source": {
     "doc": "docs/fast-mode.md",
-    "read_in": "woof/hex/turbo_controls.py",
+    "read_in": "woof/hex/restart_fast_path.py",
     "table": "environment",
     "word": "WOOF_SAS_FAST_FLOAT"
    },
@@ -59204,7 +59232,7 @@
    "kind": "enum",
    "source": {
     "doc": "docs/fast-mode.md",
-    "read_in": "woof/hex/turbo_controls.py",
+    "read_in": "woof/hex/restart_fast_path.py",
     "table": "environment",
     "word": "WOOF_SATMEDMF_FAST_FLOAT"
    },
@@ -59289,7 +59317,7 @@
    "kind": "enum",
    "source": {
     "doc": "docs/fast-mode.md",
-    "read_in": "woof/hex/turbo_controls.py",
+    "read_in": "woof/hex/restart_fast_path.py",
     "table": "environment",
     "word": "WOOF_SATMEDMF_SCALAR_PROMOTE"
    },
@@ -127475,7 +127503,7 @@
   "arwen_namelist": 943,
   "constants": 6,
   "dynamics": 49,
-  "environment": 776,
+  "environment": 777,
   "ml": 11,
   "multipliers": 13,
   "suite": 101

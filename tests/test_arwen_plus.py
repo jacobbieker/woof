@@ -583,3 +583,56 @@ def test_the_page_names_every_part_and_what_is_refused():
         assert f"`{name}" in page, name
     for word in ("nest", "[tiles]", "[devices]", "strict", "ensemble"):
         assert word in page, word
+
+
+# --- the legacy longwave's library ----------------------------------------------------------------------------
+
+def _settled(monkeypatch, *schemes):
+    monkeypatch.setenv(arwen_plus.ENV, arwen_plus.DEFAULT_WORD)
+    arwen_plus._settle_parts(SimpleNamespace(domains=[SimpleNamespace(ra_lw_physics=value) for value in schemes]))
+    return arwen_plus.longwave_library(), arwen_plus.on("ARWEN_PLUS_RADIATION")
+
+
+@pytest.mark.parametrize("schemes, library, part", [
+    ((4,), True, True), ((14,), False, True), ((4, 14), False, False), ((1,), True, True)])
+def test_rrtmg_k_keeps_the_longwaves_exact_library(monkeypatch, schemes, library, part):
+    """THE BREAKAGE THIS PREVENTS: RRTMG-K (14) launches the legacy longwave's module, which took the binary32
+    library of a part that does not hold 14.  HAILCAST keeps the part's answer in a run with 14 alone."""
+    assert _settled(monkeypatch, *schemes) == (library, part)
+    from woof.core import rrtmg_lw
+    source = rrtmg_lw._gpu_source()
+    assert (rrtmg_lw._float_math(source) != source) is library
+
+
+def test_strict_numerics_keep_the_longwaves_exact_library(monkeypatch):
+    from woof import numerics
+    monkeypatch.setenv("GPUWM_NUMERICS", "strict")
+    monkeypatch.setattr(numerics, "_mode", "strict")
+    assert _settled(monkeypatch, 4) == (False, False)
+
+
+@pytest.mark.parametrize("backend_name, plain, at, move, holds", [
+    ("mlx", True, 2, 1, True), ("mlx", True, 2, 4, True), ("mlx", True, 2, 5, False), ("mlx", True, 3, 16, True),
+    ("mlx", True, 3, 17, False), ("mlx", True, 1, "zero", True), ("mlx", True, 0, 1, False),
+    ("mlx", True, 0, "zero", False), ("mlx", True, 2, "zero", False), ("mlx", True, 1, "nan", False),
+    ("mlx", False, 2, 1, False), ("mlx", False, 1, "zero", False), ("cuda", True, 2, 1, False),
+    ("cuda", True, 1, "zero", False)])
+def test_only_metals_own_functions_get_a_bound_in_the_longwaves_start_check(monkeypatch, backend_name, plain, at, move,
+                                                                            holds):
+    """THE BREAKAGE THIS PREVENTS: a default Metal forecast with RRTMG stopped at its start, because Apple's log is
+    one unit in the last place off and its exp(-100) is 0.  Every other answer is still held word for word."""
+    import numpy as np
+    from woof import backend
+    from woof.core import rrtmg_lw
+    monkeypatch.setattr(backend, "active", lambda: backend_name)
+    want = np.array([np.float32(1.0e-30) * np.float32(1.0e-10), rrtmg_lw.expf(np.float32(-100.0)),
+                     rrtmg_lw.logf(np.float32(3.14159)), rrtmg_lw.powf(np.float32(1.5), np.float32(0.65))], np.float32)
+    got = want.copy()
+    if move == "zero":
+        got[at] = 0.0
+    elif move == "nan":
+        got[at] = np.nan
+    else:
+        got.view(np.int32)[at] += move
+    assert rrtmg_lw._library_holds(want, want, plain)
+    assert rrtmg_lw._library_holds(got, want, plain) is holds
