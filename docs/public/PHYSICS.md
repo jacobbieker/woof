@@ -79,6 +79,14 @@ was 2.515, 2.717 and 3.001 K, compared with native's 2.510, 2.717 and
 by up to 59 minutes. This is a limited case review, not established
 observation skill. Maturity remains `implemented-unverified`.
 
+**Correction: `temf_calm_exchange_floor` (on in correct mode, finding FQ24).**
+WRF floors the surface layer's velocity scale at 0.01 m/s in the value it
+carries to the next step, but computes the step's exchange coefficients before
+the floor. Still air on the first step gives coefficients of exactly zero, and
+Noah divides by them: skin temperature, heat flux and 2 m temperature are NaN,
+in native WRF as well. The correction uses the floored scale. Points above the
+floor keep WRF's words; exact mode leaves the arithmetic as WRF has it.
+
 TEMF's 13 volume and five surface carriers are domain-local, as in WRF's
 Registry `rh` declarations. They are not horizontally advected or fed
 back from a child. The physical dynamics and moisture still use the
@@ -544,6 +552,24 @@ transitions and RTE+RRTMGP lack qualified closures and are refused by name.
 | P3 one-category | 50 | implemented-unverified | **measured against WRF's own Fortran**, unmodified `phys/module_mp_p3.F` (P3 v4.5.2, byte-identical across WRF v4.6.1/v4.7.1/v4.8.0) compiled at -O0 -ffp-contract=off and driven through `mp_p3_wrapper_wrf` over twelve discriminating fixtures: 4 of 12 bit-identical, F02/F06/F08/F09/F11 within 2–7 ULP, F12 at 829 ULP (6.3e-5 relative); the two long mixed-phase cases (F07, F10) are exact for the first steps and then bifurcate, a property of the system, not the port (a one-ULP nudge to the Fortran's own input diverges it from itself by 100% within ten steps, measured); the parsed lookup table is exact (substituting the Fortran's own generated tables changes nothing); the column smoke still holds through the shipped seams (finite, non-negative, total water closing to 1e-4 against surface precipitation, rime mass ≤ ice mass, 50 ≤ rime density ≤ 900); STILL OPEN: an unexplained 1–6 ULP CUDA-specific `qib` residual on F06/F08/F11, and F09's separate, broader disagreement; no matched WRF forecast run and no comparison against observations, per-step agreement with Fortran is not evidence of forecast skill; reachable through the registered HRRR template `p3-mp50-ysu-mm5-noah-rrtmg-legacy-v1` and as a per-domain override on the tree route |
 | P3 prognostic droplet number | 51 | experimental-runtime | one ice category with transported `QNCLOUD`; a strict CUDA replay of native WRF step 31 once matched all 87,614 computed words, but a retained WRF 4.7.1 strict recapture differs in 545 of the 87,614 words (at most 6,945 ULP), so no exact match with WRF is claimed for this option until that arithmetic is repaired; one three-hour stock-namelist real forecast completed, with hourly Rust maps beside native WRF and 13-station observations; 0.379 ms versus MP50 0.349 ms on 4,544 real-derived columns; 187 checkpoint arrays resume byte-identically; same-scheme nests carry Nc in both feedback modes. [Runtime receipt](wrf-comparison/mp51-real-runtime.md). This one case does not establish forecast skill; mixed-scheme Nc conversion remains explicitly refused |
 | P3 two-category | 52 | implemented-unverified | Full two-category CUDA port with prognostic cloud number and WRF table 2. Strict replay of 16 captures from a real native forecast: **1,456,320 words, zero differences**; table 2: 500,000 words, zero differences. One three-hour real `woof go` forecast was inspected on Rust maps beside native WRF and MRMS at three hours; both models underpredict the observed convection. Same-scheme nests with feedback 0/1, checkpoint continuation, strict native warm start and independent ensemble members execute. RTX 5090 stage time is 0.937 ms versus MP50 0.648 ms (1.448×), with measured additional second-category work. Mixed-scheme and offline-parent partition refusals remain explicit; the captured native restart needs strict mode to preserve its small negative moisture values. No observation skill or whole-model bitwise WRF agreement is claimed. See [the receipts and scope](../../tools/p3_wrf461_oracle/README.md#candidate-qualification-2026-11-01). |
+
+**Correction: `morrison_aero_vapour_limit` (on in correct mode, finding FQ25).**
+WRF's aerosol-aware Morrison (`mp_physics = 40`) forms ice from 99.9% of water
+saturation, but limits what deposition and nucleation take from vapour only
+above ice saturation. Near 160 K water saturation is the lower of the two and
+ice saturation is set to it, so just below saturation nucleation can take more
+vapour than the cell has: native WRF 4.6.1 turns 5.9e-9 kg/kg into -4.05e-6.
+After WRF's own calculation of the processes, the correction computes the cells
+that take more vapour than they hold again. There it scales nucleation and deposition to the
+vapour the cell holds, with the ice and heat they make; crystal numbers are not
+scaled, as in WRF's own limiter. Rounding can still leave vapour a trace below
+zero, and the cell's largest condensate then gives that back. That step also fills
+vapour that arrived negative, for example from transport, where that one species
+holds enough; where it does not, vapour stays negative. No other cell is written, so
+columns whose processes never take more vapour than there is keep WRF's words.
+In WRF a trace of condensate (below 1e-8) that evaporates at the end of the step
+can hide such an overdraft; those cells are computed again too. Exact
+mode leaves the arithmetic as WRF has it.
 
 Goddard GCE (`mp_physics = 97`) is implemented but unverified. It carries
 water vapour, cloud water, rain, ice, snow and graupel or hail on the GPU,

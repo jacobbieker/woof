@@ -698,6 +698,9 @@ class MpasColumnBatchPhysics:
     #: every fixed-step run, where the clock is ``steps * dt`` as before.
     _adaptive_span = None
 
+    #: The corrections a restored checkpoint ran without; this engine stays without them.
+    _kept_off = ()
+
     def __init__(self, *, n_levels, n_columns, dt,
                  radiation_seconds, surface_pbl_seconds,
                  cumulus_seconds=None, cumulus_scheme=None,
@@ -1543,7 +1546,8 @@ class MpasColumnBatchPhysics:
     def correct_mode_receipt(self) -> dict:
         """``physics.mode`` as this seam resolved it, and the findings the
         switch changed (MODE-KEY.md rule 3; woof/correct_mode.py)."""
-        return self._correct_mode.receipt()
+        from woof.checkpoint_corrections import receipt_without
+        return receipt_without(self._correct_mode.receipt(), self._kept_off)
 
     @property
     def aerosol_init_receipt(self):
@@ -1738,7 +1742,11 @@ class MpasColumnBatchPhysics:
                 "restart payload must carry exactly "
                 f"{sorted(expected)}, got "
                 f"{sorted(payload) if isinstance(payload, dict) else payload!r}")
-        if payload["identity"] != self._identity:
+        cfg, identity, kept_off = self._cfg, self._identity, ()
+        if isinstance(payload["identity"], dict):
+            from woof.checkpoint_corrections import seam_checkpoint_corrections
+            cfg, identity, kept_off = seam_checkpoint_corrections(cfg, identity, payload["identity"])
+        if payload["identity"] != identity:
             raise ValueError(
                 "restart payload identity does not match this seam's "
                 f"configuration: {payload['identity']} != "
@@ -1790,6 +1798,14 @@ class MpasColumnBatchPhysics:
                     f"restart array {key!r} has shape {source.shape}, "
                     f"live {target.shape}")
             target[...] = cp.asarray(source, dtype=target.dtype)
+        if kept_off:
+            from woof.explain import warn
+            from woof.quirk_corrections import run_scheme_active
+            for key in kept_off:
+                if run_scheme_active(key, self._cfg):
+                    warn(f"the checkpoint was written without {key} and the resumed run stays without it.", once=True)
+            self._cfg, self._identity = cfg, identity
+            self._kept_off = tuple(dict.fromkeys(self._kept_off + kept_off))
         if "cumulus/w0avg" in lazy:
             adapter = driver.cumulus_callable
             adapter.w0avg = cp.asarray(lazy["cumulus/w0avg"],

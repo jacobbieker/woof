@@ -83,7 +83,8 @@ def keep_writer_settings(experiment, checkpoint):
 
     A repair or a default newer than what the checkpoint ran stays as it ran,
     where the configuration asks only for today's default; its later
-    checkpoints go on the same way.  Strict numerics refuses another release.
+    checkpoints go on the same way.  A repair the configuration itself turns
+    on is refused.  Strict numerics refuses another release.
     """
 
     from dataclasses import asdict, replace
@@ -110,11 +111,17 @@ def keep_writer_settings(experiment, checkpoint):
             f"under fast numerics, or start it again from its initial time: {checkpoint}")
     domain = experiment.domains[0]
     live = asdict(domain.run)
+    written = {key for grid, key in getattr(experiment, "set_corrections", ()) if grid == domain.grid_id}
     kept = {}
     for key in correct_mode.CORRECTION_KEYS:
         # An output-only key is never written into a header, so its absence says nothing.
         if (key not in stored and key not in correct_mode.OUTPUT_ONLY_KEYS and live.get(key) is True and restart._run_config_default(key) is True
                 and correct_mode.key_in_scope(key, live) and not correct_mode.absent_value(key, live)):
+            if key in written:
+                from woof.config import ConfigurationRefused
+                raise ConfigurationRefused(
+                    f"woof {version} wrote this checkpoint without {key} and this configuration turns it on; set "
+                    f"{key} = false, leave the key out, or start a new forecast: {checkpoint}")
             kept[key] = False
     for key, (absent, moved) in MOVED_DEFAULTS.items():
         before = stored.get(key, absent)

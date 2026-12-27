@@ -280,6 +280,21 @@ MOVED = {
     "noahmp_dvic_i0_moisture_floor": (
         dict(sf_surface_physics=4, opt_run=8, opt_infdv=1),
         _DVIC_ECHO),
+    # Correct-mode FQ33 (on by default).
+    "gf_thin_layer_downdraft": (
+        dict(cu_physics=3, bl_pbl_physics=1, sf_sfclay_physics=1,
+             cudt_minutes=0.0, moist=True),
+        {"gf_closed_column", "cumulus_dry_mass_coupling", "cu_gf_version", "ysu_version",
+         "ysu_surface_heat_exner",
+         "gf_thin_layer_downdraft"}),
+    # Correct-mode FQ24 (on by default).
+    "temf_calm_exchange_floor": (
+        dict(bl_pbl_physics=10, sf_sfclay_physics=10),
+        {"temf_calm_exchange_floor"}),
+    # Correct-mode FQ25 (on by default).
+    "morrison_aero_vapour_limit": (
+        dict(mp_physics=40, moist=True),
+        {"morrison_aero_vapour_limit"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -750,6 +765,12 @@ DEFAULT_OFF = frozenset({
     # WRF v4.8 TEMPO's switches (mp_physics = 88 door), absent while on.
     "tempo_aerosolaware", "tempo_hailaware",
     "noahmp_dvic_i0_moisture_floor",
+    # Grell-Freitas' thin-layer downdraft (FQ33), absent unless cu_physics == 3.
+    "gf_thin_layer_downdraft",
+    # TEMF's calm-air exchange floor (FQ24), absent unless sf_sfclay_physics == 10.
+    "temf_calm_exchange_floor",
+    # Aerosol-aware Morrison's vapour limit (FQ25), absent unless mp_physics == 40.
+    "morrison_aero_vapour_limit",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",
@@ -1106,7 +1127,7 @@ def _with_handover(cfg, kept):
 
 #: MOVED rows that run a cumulus scheme, which the fake checkpoint state
 #: here carries no callable for; the digest test still covers their echo.
-_NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking"})
+_NEEDS_CUMULUS_CALLABLE = frozenset({"gf_deep_rain_evaporation_booking", "gf_thin_layer_downdraft"})
 #: MOVED rows that run RUC, whose checkpoint writer needs the RUC parameter
 #: bundle initialize_physics builds; the digest test still covers their echo.
 _NEEDS_RUC_BUNDLE = frozenset({"ruc_generation"})

@@ -43607,8 +43607,17 @@ extern "C" void gfl_columns_host(int ncol,const unsigned long long* ptrs,const u
 
 '''
 
-def cuda_source(closed_heat=False):
+#: The downdraft profile's scaling constant (module_cu_gfl_deep.F90:5395), and a finite one where it overflows
+#: (RunConfig.gf_thin_layer_downdraft, FQ33): the profile is then divided by its maximum, so its size cancels.
+_DOWNDRAFT_NORM = 'fzu = gf_tgamma (alpha2 + 4.0e+0f) / ((g_alpha2 * 6.0e+0f));'
+_DOWNDRAFT_NORM_THIN = (_DOWNDRAFT_NORM + ' if (!(fabsf(fzu.value) <= 3.4028234663852886e+38f)) '
+    'fzu = alpha2 * (alpha2 + 1.0e+0f) * (alpha2 + 2.0e+0f) * (alpha2 + 3.0e+0f) / 6.0e+0f;')
+
+
+def cuda_source(closed_heat=False, thin_layer_downdraft=False):
     """The kernel source: the engine's float32 maths, the support header, the transcription, the entry.
+
+    ``thin_layer_downdraft``: RunConfig.gf_thin_layer_downdraft; False is WRF's source unchanged.
 
     expf/logf/powf/sinf are the engine's glibc transcriptions (the same words as
     the referee's glibc 2.39). gamma() is the engine's correctly rounded
@@ -43638,6 +43647,9 @@ def cuda_source(closed_heat=False):
     from woof.core import gfl_lanes
     from woof.core.gf_closed_column import close_column_heat
     scheme = close_column_heat(_SCHEME_SOURCE) if closed_heat else _SCHEME_SOURCE
+    if thin_layer_downdraft:
+        assert scheme.count(_DOWNDRAFT_NORM) == 1
+        scheme = scheme.replace(_DOWNDRAFT_NORM, _DOWNDRAFT_NORM_THIN)
     return (header + '\n' + double + '\n' + extra + '\n' + trig + '\n' + log10 + '\n'
             + gfl_lanes.lower(_SUPPORT, scheme, _ENTRY, metal=_metal()))
 
@@ -43648,7 +43660,7 @@ def _metal():
 
 
 @module_cache(maxsize=None)
-def _module(device, closed_heat=False):
+def _module(device, closed_heat=False, thin_layer_downdraft=False):
     """The transcription through the engine's cached no-FTZ loader (disk cache, kernel packs, manifest).
 
     Every operation is spelled with an _rn intrinsic (GFReal), so fast and strict
@@ -43657,7 +43669,7 @@ def _module(device, closed_heat=False):
     import cupy as cp
     from woof.core.kernels import compile_no_ftz
     with cp.cuda.Device(device):
-        return compile_no_ftz(cuda_source(closed_heat), module_key=MODULE_KEY, filename='gfl_873b414_lanes.cu', device=device)
+        return compile_no_ftz(cuda_source(closed_heat, thin_layer_downdraft), module_key=MODULE_KEY, filename='gfl_873b414_lanes.cu', device=device)
 
 
 MODULE_KEY = 'woof.core.gfl_873b414.lanes'
@@ -43726,7 +43738,7 @@ def _saved_fct_error(device):
         return cp.zeros(1, dtype=cp.uint32)
 
 
-def launch_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, closed_heat=False):
+def launch_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, closed_heat=False, thin_layer_downdraft=False):
     """Run WRF v4.8.0's cu_grell_freitas_li once per column, one column per thread.
 
     Arrays are column-major batches: surface [ncol], level [ncol, nz+1] (WRF's
@@ -43760,7 +43772,7 @@ def launch_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, clo
     if names and ncol:
         _relayout(device, table, store, ncol, levels, to_lanes=True)
     out = launch_lane_columns(lane_fields, ncol=ncol, nz=nz, saved_fct_error=saved_fct_error, vertical=vertical,
-                              closed_heat=closed_heat)
+                              closed_heat=closed_heat, thin_layer_downdraft=thin_layer_downdraft)
     if names and ncol:
         _relayout(device, table, store, ncol, levels, to_lanes=False)
     return out
@@ -43775,7 +43787,7 @@ def lane_shape(ncol, levels):
     return (-(-max(ncol, 1) // LANES), levels, LANES)
 
 
-def launch_lane_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, closed_heat=False):
+def launch_lane_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None, closed_heat=False, thin_layer_downdraft=False):
     """:func:`launch_columns` on level fields already in the lane placement (:func:`lane_shape`).
 
     Surface fields are [ncol] words and scalars one word, as for launch_columns.
@@ -43818,7 +43830,7 @@ def launch_lane_columns(fields, *, ncol, nz, saved_fct_error=None, vertical=None
     if ncol == 0:
         return {'diagnostics': diagnostics, 'scratch_highwater': highwater, 'saved_fct_error': saved_fct_error}
     capacity = _share_bytes(levels, vertical[5] - vertical[4] + 1)
-    kernel = _module(device, bool(closed_heat)).get_function('gfl_lane_columns')
+    kernel = _module(device, bool(closed_heat), bool(thin_layer_downdraft)).get_function('gfl_lane_columns')
     # The spill pool first, so the scratch is sized from the memory left after it.
     spill_bytes = SPILL_SHARES * capacity
     spill, entries = _spill_pool(device, spill_bytes, -(-ncol // LANES))
