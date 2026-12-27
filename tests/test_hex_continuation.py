@@ -108,6 +108,16 @@ def test_resume_refusals_name_the_breakage(tmp_path):
         hc.plan_resume(make_run(tmp_path / "f"), tmp_path / "nothing.npz")
 
 
+def test_leave_to_go_on_from_another_build_is_this_commands_own(tmp_path):
+    """After an upgrade the old run's folder must still continue, but only where the user says so now."""
+    run = make_run(tmp_path / "run", argv=ARGV + ["--restart-other-build"])
+    flag = "--restart-other-build"
+    assert flag not in hc.plan_resume(run).argv and flag not in hc.plan_branch(run, tmp_path / "new").argv
+    assert hc.plan_resume(run, other_build=True).argv.count(flag) == 1
+    assert hc._parser("resume").parse_args([str(run), flag]).restart_other_build
+    assert hc._parser("branch").parse_args([str(run), "--outdir", "x", flag]).restart_other_build
+
+
 def test_branch_plan_changes_only_what_a_checkpoint_does_not_bind(tmp_path):
     run = make_run(tmp_path / "run")
     new = tmp_path / "new"

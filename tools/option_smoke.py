@@ -7,7 +7,8 @@ writes what a run writes: a history file (WRF route) and a checkpoint, which a f
 more step, and every word of the two must agree. Nothing is compared with WRF or with another build: this finds a
 kernel that does not compile, a call whose arguments no longer match, or a lost carrier, in minutes.
 ``--route door`` runs the real command instead, ``woof hex forecast`` with the case in ``--case``: the default suite
-and one row per scheme family (:data:`DOOR_ROWS`, or ``--only``), each uninterrupted and resumed from its checkpoint.
+and one row per scheme family (:data:`DOOR_ROWS`, or ``--only``), each uninterrupted and resumed from its checkpoint;
+the first four rows go on by ``woof resume`` and ``woof branch`` too.
 docs/dev/option-smoke.md has the commands, and those for nests and maps.
 
     python tools/option_smoke.py --route wrf --numerics fast --out fast.jsonl [--only pbl. surface_layer.mynn]
@@ -59,6 +60,7 @@ def run_door(cases, name: str, numerics: str, case: dict, folder: Path) -> dict:
     """``woof hex forecast`` on ``case``, then again from its first checkpoint; the last histories must agree."""
     import netCDF4
     import numpy as np
+    whole_door = name in DOOR_ROWS[:4]
     name, _, held_off = name.partition(":")
     args = [] if name == "default" else ["--physics-suite", "arwen_mpas_column"]
     if name not in ("default", "column"):
@@ -69,26 +71,36 @@ def run_door(cases, name: str, numerics: str, case: dict, folder: Path) -> dict:
     env = {key: value for key, value in os.environ.items()
            if key not in ("GPUWM_NUMERICS", "WOOF_FAST_DEFAULTS", "GPUWM_FWD_SPEED", "WOOF_HEX_NUMERICS")}
 
-    def forecast(out: str, *more: str) -> Path:
-        done = subprocess.run([sys.executable, "-m", "woof", "hex", "forecast", *case["args"], *args, "--numerics",
-                               numerics, "--no-products", "--out", str(folder / out), "--scratch",
-                               str(folder / (out + "-scratch")), *more], env=env, capture_output=True, text=True)
+    def command(called: str, *words: str) -> None:
+        done = subprocess.run([sys.executable, "-m", "woof", *words], env=env, capture_output=True, text=True)
         if done.returncode:
             said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
-            raise RuntimeError(f"woof hex forecast ended with {done.returncode}: " + " | ".join(said[-6:])[-850:])
-        return sorted((folder / out).glob("*history*.nc"))[-1]
+            raise RuntimeError(f"{called} ended with {done.returncode}: " + " | ".join(said[-6:])[-850:])
+
+    def last(out: Path) -> Path:
+        return sorted(out.glob("*history*.nc"))[-1]
+
+    def forecast(out: str, *more: str) -> Path:
+        command("woof hex forecast", "hex", "forecast", *case["args"], *args, "--numerics", numerics, "--no-products",
+                "--out", str(folder / out), "--scratch", str(folder / (out + "-scratch")), *more)
+        return last(folder / out)
     whole = forecast("whole", "--checkpoint-hours", str(case["checkpoint_hours"]),
                      *(["--fast", "off"] if held_off else []))
-    kept = sorted(path for path in (folder / "whole").glob("checkpoint*") if path.suffix != ".json")
-    resumed = forecast("resumed", "--restart-from", str(kept[0]))
+    kept = str(sorted(path for path in (folder / "whole").glob("checkpoint*") if path.suffix != ".json")[0])
+    legs = {"": forecast("resumed", "--restart-from", kept)}
+    if whole_door:      # the two verbs that continue a run by its folder: the same door, another process state
+        for verb, out in (("resume", "--leg-out"), ("branch", "--outdir")):
+            command("woof " + verb, verb, str(folder / "whole"), "--from", kept, out, str(folder / verb))
+            legs[verb + " "] = last(folder / verb)
     bad, moved = [], []
-    with netCDF4.Dataset(whole) as first, netCDF4.Dataset(resumed) as second:
-        for key in first.variables:
-            value = np.ma.filled(first[key][:])
-            if value.dtype.kind == "f" and not np.isfinite(value).all():
-                bad.append(f"history {key}")
-            if key not in second.variables or value.tobytes() != np.ma.filled(second[key][:]).tobytes():
-                moved.append(key)
+    with netCDF4.Dataset(whole) as first:
+        held = {key: np.ma.filled(first[key][:]) for key in first.variables}
+    bad = [f"history {key}" for key, value in held.items()
+           if value.dtype.kind == "f" and not np.isfinite(value).all()]
+    for leg, path in legs.items():
+        with netCDF4.Dataset(path) as second:
+            moved += [leg + key for key, value in held.items() if key not in second.variables
+                      or value.tobytes() != np.ma.filled(second[key][:]).tobytes()]
     return {"bad": bad, "resume_moved": moved}
 
 

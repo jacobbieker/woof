@@ -268,7 +268,14 @@ def _with_option(argv: Sequence[str], flag: str, value: str) -> list[str]:
     return _strip_flag(argv, flag) + [flag, value]
 
 
-def plan_resume(run: Path, spec: str | Path = "latest", leg_out: Path | None = None) -> ContinuationPlan:
+def _with_leave(argv: Sequence[str], other_build: bool) -> list[str]:
+    """``--restart-other-build`` as this command gave it: the source run's own leave is not carried on."""
+    kept = [token for token in argv if token != "--restart-other-build"]
+    return kept + ["--restart-other-build"] if other_build else kept
+
+
+def plan_resume(run: Path, spec: str | Path = "latest", leg_out: Path | None = None,
+                other_build: bool = False) -> ContinuationPlan:
     """Continue ``run`` from a checkpoint, writing the continuation leg to its own directory.
 
     The forecast door refuses an existing ``--out`` (a second run must never be read as the first one's
@@ -286,6 +293,7 @@ def plan_resume(run: Path, spec: str | Path = "latest", leg_out: Path | None = N
     _check_target(leg, run)
     argv = _strip_flag(request["argv"], "--restart-from")
     argv = _strip_flag(argv, "--receipt")                        # the source run's explicit receipt path
+    argv = _with_leave(argv, other_build)
     argv = _with_option(argv, "--out", str(leg))
     argv = _with_option(argv, "--restart-from", str(checkpoint.path.resolve()))
     receipt = {"schema": RESUME_RECEIPT_SCHEMA, "verb": "resume", "engine": "hex",
@@ -333,7 +341,7 @@ def parse_setting(text: str) -> tuple[str, str]:
 
 
 def plan_branch(run: Path, outdir: Path, spec: str | Path = "latest",
-                settings: Sequence[str] = ()) -> ContinuationPlan:
+                settings: Sequence[str] = (), other_build: bool = False) -> ContinuationPlan:
     run = Path(run).resolve()
     outdir = Path(outdir).resolve()
     if not is_hex_run(run):
@@ -344,6 +352,7 @@ def plan_branch(run: Path, outdir: Path, spec: str | Path = "latest",
     checkpoint = resolve_checkpoint(run, spec)
     argv = _strip_flag(request["argv"], "--restart-from")
     argv = _strip_flag(argv, "--receipt")                        # the source run's explicit receipt path
+    argv = _with_leave(argv, other_build)
     stamped = []
     for key, value in overrides:
         flag = CHANGEABLE[key]
@@ -454,6 +463,9 @@ def _parser(verb: str) -> argparse.ArgumentParser:
                         help="the hex run directory (a CONFIG file is the WRF path's)")
     parser.add_argument("--from", dest="from_checkpoint", default="latest", metavar="CKPT|latest",
                         help="explicit checkpoint.<label>.pkl, or 'latest' (default)")
+    parser.add_argument("--restart-other-build", action="store_true",
+                        help="go on although another woof build wrote the checkpoint (`woof hex forecast` has the "
+                             "same option; the results then differ from an uninterrupted run)")
     if verb == "resume":
         parser.add_argument("--outdir", type=Path, default=None, metavar="OUT",
                             help="the interrupted run's directory (default: RUNDIR)")
@@ -485,14 +497,14 @@ def main(tokens: Sequence[str], runner: Callable[[Sequence[str]], int] | None = 
             run = args.outdir or args.config
             if run is None:
                 raise _refuse("woof resume needs the hex run directory (RUNDIR or --outdir)")
-            plan = plan_resume(run, args.from_checkpoint, args.leg_out)
+            plan = plan_resume(run, args.from_checkpoint, args.leg_out, args.restart_other_build)
             print(f"resume: continuing {plan.run} from {plan.checkpoint} into {plan.outdir}")
             prepare_only = False
         else:
             run = args.from_run or args.config
             if run is None:
                 raise _refuse("woof branch needs the source hex run directory (RUNDIR or --from-run)")
-            plan = plan_branch(run, args.outdir, args.from_checkpoint, args.settings)
+            plan = plan_branch(run, args.outdir, args.from_checkpoint, args.settings, args.restart_other_build)
             print(f"branch: new run {plan.outdir} from {plan.checkpoint} ({len(plan.receipt['overrides'])} "
                   "setting(s) changed)")
             for row in plan.receipt["overrides"]:

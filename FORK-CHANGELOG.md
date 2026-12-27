@@ -49,6 +49,9 @@ releases and is kept as upstream wrote it.
   - Found while joining 1.2.13, and repaired here: the MYNN surface layer's fast text did not compile, native hex
     suites stopped at their first output, and on Metal the RUC land surface was refused by the translator.
 - `GPUWM_NUMERICS=strict` reaches the `woof hex` commands, which ran fast without a word; `--numerics` still wins.
+- `woof resume` and `woof branch` on a hex run continue it on the fast path it ran with; before, they switched other
+  kernels on and the results changed. Both take `--restart-other-build`, for a run of an earlier release.
+- `--physics cu_physics=3 --physics ishallow=1` on a hex run is no longer refused as a Grell key without a Grell scheme.
 - RRTMG-K radiation (`ra_lw_physics` and `ra_sw_physics = 14`) starts again under fast numerics; it was handed the
   RRTMG module, which has none of its kernels.
 - WOOF-RDA's regional 4D-Var runs again: it stopped at its first adjoint step (`Unhandled kernels in compiled

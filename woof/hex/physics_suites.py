@@ -1157,6 +1157,14 @@ def probe_cumulus(physics: Mapping[str, Any]) -> dict:
             if probe.get("shalconv", 1) != 1:
                 from woof.config import SAS_CU_PHYSICS
                 probe["cu_physics"] = SAS_CU_PHYSICS
+            else:
+                # The Grell keys (ishallow, clos_choice, cugd_avedx) likewise: ``cu_physics=3, ishallow=1`` was refused
+                # as a Grell key without a Grell scheme.
+                from woof.config import GRELL_FAMILY_DEFAULTS, GRELL_FAMILY_READS
+                named = {key for key, default in GRELL_FAMILY_DEFAULTS.items() if probe.get(key, default) != default}
+                readers = [number for number, keys in sorted(GRELL_FAMILY_READS.items()) if named <= set(keys)]
+                if named and readers:
+                    probe["cu_physics"] = readers[0]
     return probe
 
 
