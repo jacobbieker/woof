@@ -47,7 +47,7 @@ FOLLOWS = {"qc": ("nc", "qndrop"), "qr": ("nr", "qnr"), "qi": ("ni", "qni", "qir
            "qh": ("nh", "qnh", "qvolh")}
 #: Each scheme's heat of fusion (J/kg): WSM and WDM take theirs from the temperature below 0 C.
 _BY_TEMPERATURE = (3, 4, 6, 14, 16, 24, 26)
-_FUSION = {2: 3.5e5, 9: 3.34e5, 10: 3.353e5, 18: 333690.6, 50: 333700.0, 51: 333700.0, 52: 333700.0,
+_FUSION = {2: 3.5e5, 7: 3.336e5, 97: 3.336e5, 9: 3.34e5, 10: 3.353e5, 18: 333690.6, 50: 333700.0, 51: 333700.0, 52: 333700.0,
            53: 333700.0}
 
 
