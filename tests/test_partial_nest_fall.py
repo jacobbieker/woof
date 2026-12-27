@@ -247,12 +247,12 @@ def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
     for other in (beside, replace(first, carry_fallout=False), replace(first, k_top=band.k_top)):
         assert default_choice(band, wsm6, wsm6, (other,)) == (True, None)
     assert default_choice(band, thompson, thompson, (first,)) == (True, None)
-    for mp in (3, 4, 7, 9, 13, 14, 16, 18, 26):
+    for mp in (3, 4, 9, 13, 14, 16, 18, 26):
         wdm = replace(thompson, mp_physics=mp)
         on, note = default_choice(band, wdm, wdm)
         assert not on and "carry_fallout = true turns it on" in note
         assert "not measured" not in note
-    for mp in (2, 6, 10, 24, 28, 38, 97):
+    for mp in (2, 6, 7, 10, 24, 28, 38, 97):
         scheme = replace(thompson, mp_physics=mp)
         assert default_choice(band, scheme, scheme) == (True, None)
     assert "from the parent too" not in default_choice(_band(feedback=0), ferrier, ferrier)[1]
