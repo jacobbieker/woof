@@ -33,6 +33,7 @@ class Mesh(ForkOutputDiagnostics):
         self.hold_period_totals, self._shown_totals = hold, (None, {})
         self.convective = SimpleNamespace(reset=self.reset, compute=lambda: None)
         self.isobaric = SimpleNamespace(compute=lambda: None)
+        self.pv = SimpleNamespace(compute=lambda step: None)          # PV is formed on the card here, after the sums
         self.utils = SimpleNamespace(window_closes=lambda name: (self.step + self.first) % self.every == 0,
                                      stream_inclusion_count=lambda name, direction: 1)
         self.accumulates = False

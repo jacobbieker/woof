@@ -454,6 +454,9 @@ class _OperationalBuildPy(_BuildPy):
 
     def run(self) -> None:  # noqa: D102
         super().run()
+        if not getattr(self, "editable_mode", False):
+            _write_forwarders(Path(self.build_lib) / "woof", self.distribution.get_version())
+            own_folders_into_package(Path(self.build_lib))
         source = _HERE / BACKEND_STARTUP_HOOK
         if source.is_file():
             target = Path(self.build_lib) / source.name
@@ -472,11 +475,6 @@ class _OperationalBuildPy(_BuildPy):
             return  # an editable install reads the checkout's plain files
         for relative, plain, packed in pack_wheel_xz_data(Path(self.build_lib)):
             self.announce(f"packed {relative} as xz: {plain:,} -> {packed:,} B", level=2)
-    def run(self) -> None:
-        super().run()
-        if not getattr(self, "editable_mode", False):
-            _write_forwarders(Path(self.build_lib) / "woof", self.distribution.get_version())
-            own_folders_into_package(Path(self.build_lib))
 
     def find_package_modules(self, package, package_dir):  # noqa: D102
         return [row for row in super().find_package_modules(package, package_dir)

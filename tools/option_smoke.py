@@ -1,0 +1,149 @@
+"""Two or three steps of every physics option: does it compile, run and stay finite?
+
+The rows are the column seam's own menu (``tests/mpas_column_physics_cases.selections``): one option changed at a time
+from the default, with the partners its refusal names. ``--route wrf`` runs each as a small ARW forecast (dynamics and
+physics through ``woof.core.dycore.step``); ``--route column`` runs each through the hex column seam. No word is
+compared: this finds a kernel that does not compile, or a call whose arguments no longer match, in minutes.
+
+    python tools/option_smoke.py --route wrf --numerics fast --out fast.jsonl [--only pbl. surface_layer.mynn]
+
+One JSON line per row; a row already in the file is not run again, and a row that ended its process is reported as an
+error. ``refused`` is a named refusal, not a pass: read those. The exit code is 1 when a row errs or is not finite.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import time
+import traceback
+
+REPO = Path(__file__).resolve().parents[1]
+NX, NY, NZ, DX, DT, ZTOP = 10, 8, 30, 12000.0, 60.0, 20000.0
+
+
+def build_wrf(cases, name: str):
+    """A moist, sheared ARW state over land with one water column strip, and its physics driver."""
+    import cupy as cp
+    import numpy as np
+    from woof.config import RunConfig
+    from woof.core.grid import make_base_state, make_vertical_coord
+    from woof.core.moist import init_moist_balanced
+    from woof.core.physics import initialize_physics
+
+    n = NX * NY
+    physics = cases.selections()[name]
+    plan = cases.suite.column_physics_plan(physics, n_levels=cases.NZ, dt=DT, radiation_seconds=120.0,
+                                           surface_pbl_seconds=DT)
+    settings = dict(physics)
+    for row in cases.suite.COLUMN_SEAM_SETTINGS:
+        if all(settings.get(k) == v for k, v in row["when"].items()):
+            settings.setdefault(row["field"], row["value"])
+    if plan.n_soil_levels:
+        settings.setdefault("num_soil_layers", plan.n_soil_levels)
+    cfg = RunConfig(nx=NX, ny=NY, nz=NZ, dx=DX, dy=DX, ztop=ZTOP, dt=DT, run_seconds=3 * DT, moist=True,
+                    radt=2.0, bldt=0.0, **settings)
+    coord = make_vertical_coord(cfg.nz)
+    base = make_base_state(coord, lambda z: 300.0 + 0.0035 * np.asarray(z, np.float64), p_surf=cfg.p_surf,
+                           ztop=cfg.ztop)
+    state = init_moist_balanced(cfg, coord, base, lambda z: 0.012 * np.exp(-np.asarray(z, np.float64) / 2500.0))
+    rng = np.random.default_rng(3)
+    state.u[...] = cp.float32(8.0)
+    state.v[...] = cp.float32(-2.0)
+    state.thp += cp.asarray(rng.uniform(-0.2, 0.2, state.thp.shape), state.thp.dtype)
+    state.qc[:6] = cp.float32(2.0e-4)
+    for species, value in (("nwfa", 3.0e8), ("nifa", 1.0e6)):
+        if getattr(state, species, None) is not None:
+            getattr(state, species)[...] = cp.float32(value)
+
+    def grid(value):
+        value = np.asarray(value)
+        return value.reshape(value.shape[:-1] + (NY, NX)) if value.ndim and value.shape[-1] == n else value
+    given = cases.surface(plan, n)
+    given.update({key: np.repeat(value[:, :1], n, 1) if np.ndim(value) == 2 else value
+                  for key, value in cases.SURFACE_PARTNERS.get(name, {}).items()})
+    given = {key: grid(value) for key, value in given.items()}
+    drag = {key: grid(value) for key, value in cases.statics(plan, n).items()}
+    driver = initialize_physics(
+        state, cfg, **given, radiation_start_time=cases.START,
+        radiation_latitude=np.full((NY, NX), 38.0), radiation_longitude=np.full((NY, NX), -100.0),
+        terrain_drag_static=dict(drag, HGT_M=np.zeros((NY, NX), np.float32)) if drag else None)
+    return state, cfg, driver
+
+
+def run_wrf(cases, name: str, steps: int) -> list[str]:
+    import cupy as cp
+    from woof.core.dycore import step
+    state, cfg, driver = build_wrf(cases, name)
+    for _ in range(steps):
+        step(state, cfg)
+    held = {**vars(state), **{f"fields/{key}": value for key, value in driver.fields.items()}}
+    watched = ("u", "v", "w", "thp", "php", "mup", "p", "alt", "h_diabatic", "tke", "qke")
+    return [key for key, value in held.items()
+            if (key in watched or key.startswith(("q", "n", "fields/")))
+            and isinstance(value, cp.ndarray) and value.dtype.kind == "f" and not bool(cp.isfinite(value).all())]
+
+
+def run_column(cases, name: str, steps: int) -> list[str]:
+    import cupy as cp
+    return cases._finite(cases.run(cp, cases.build_named(name), steps))
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--route", choices=("wrf", "column"), required=True)
+    parser.add_argument("--numerics", choices=("fast", "strict"), required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--only", nargs="*", default=())
+    parser.add_argument("--steps", type=int, default=3)
+    parser.add_argument("--part", default="1/1", metavar="I/N", help="every N-th row, from the I-th; one --out each")
+    args = parser.parse_args(argv)
+    os.environ["GPUWM_NUMERICS"] = args.numerics
+    sys.path[:0] = [str(REPO / "tests"), str(REPO)]
+    # As every forecast door does: without it a plain process compiles other kernel texts than a run.
+    from woof.core.regional_speed import arwen_door_scope
+    arwen_door_scope()
+    import cupy as cp
+    import mpas_column_physics_cases as cases
+    rows = {}
+    if args.out.exists():
+        for line in args.out.read_text().splitlines():
+            row = json.loads(line)
+            rows[row["option"]] = row
+    names = [name for name in cases.selections() if not args.only or name.startswith(tuple(args.only))]
+    first, parts = map(int, args.part.split("/"))
+    names = names[first - 1::parts]
+    run = run_wrf if args.route == "wrf" else run_column
+    with args.out.open("a") as out:
+        def write(row):
+            rows[row["option"]] = row
+            print(json.dumps(row, default=str), file=out, flush=True)
+        for name in names:
+            if name in rows:
+                continue
+            write({"option": name, "status": "error", "error": "the process ended in this row"})
+            begun = time.monotonic()
+            row = {"option": name}
+            try:
+                bad = run(cases, name, args.steps)
+                row.update(status="non-finite" if bad else "ran", bad=bad[:8])
+            except Exception as error:  # noqa: BLE001 -- the row is the report
+                kind = type(error).__name__
+                row.update(status="refused" if "Refus" in kind else "error", error=f"{kind}: {str(error)[:900]}",
+                           where=traceback.format_exc(limit=-4)[-1200:])
+            row["seconds"] = round(time.monotonic() - begun, 1)
+            write(row)
+            cp.get_default_memory_pool().free_all_blocks()
+    failed = [rows[name] for name in names if rows[name]["status"] in ("error", "non-finite")]
+    count = {status: sum(rows[name]["status"] == status for name in names)
+             for status in ("ran", "refused", "non-finite", "error")}
+    print(args.route, args.numerics, count)
+    for row in failed:
+        print(row["option"], row["status"], str(row.get("error") or row.get("bad"))[:300])
+    return bool(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

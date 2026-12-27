@@ -24,7 +24,6 @@ from woof import chem_inventory_frames as inventory
 from woof import chem_table, data_store_fetch
 
 from woof import chem_inventory_frames as inv
-from woof import chem_table
 from woof.core.chem_radm2_emiss import AEROSOL_EMISSIONS, EMISSIONS, GAS_TERMS
 
 ROOT = Path(__file__).resolve().parents[1]
