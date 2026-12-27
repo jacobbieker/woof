@@ -2,13 +2,17 @@
 
 The rows are the column seam's own menu (``tests/mpas_column_physics_cases.selections``): one option changed at a time
 from the default, with the partners its refusal names. ``--route wrf`` runs each as a small ARW forecast (dynamics and
-physics through ``woof.core.dycore.step``); ``--route column`` runs each through the hex column seam. No word is
-compared: this finds a kernel that does not compile, or a call whose arguments no longer match, in minutes.
+physics through ``woof.core.dycore.step``); ``--route column`` runs each through the hex column seam. Each row then
+writes what a run writes: a history file (WRF route) and a checkpoint, which a fresh start reads back. Both take one
+more step, and every word of the two must agree. Nothing is compared with WRF or with another build: this finds a
+kernel that does not compile, a call whose arguments no longer match, or a lost carrier, in minutes.
+docs/dev/option-smoke.md has the commands, and those for nests and maps.
 
     python tools/option_smoke.py --route wrf --numerics fast --out fast.jsonl [--only pbl. surface_layer.mynn]
 
 One JSON line per row; a row already in the file is not run again, and a row that ended its process is reported as an
-error. ``refused`` is a named refusal, not a pass: read those. The exit code is 1 when a row errs or is not finite.
+error. ``refused`` is a named refusal, not a pass: read those. The exit code is 1 when a row errs, is not finite or
+resumes differently.
 """
 from __future__ import annotations
 
@@ -17,10 +21,12 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import time
 import traceback
 
 REPO = Path(__file__).resolve().parents[1]
+FAILED = ("error", "non-finite", "resume differs")
 NX, NY, NZ, DX, DT, ZTOP = 10, 8, 30, 12000.0, 60.0, 20000.0
 
 
@@ -78,22 +84,65 @@ def build_wrf(cases, name: str):
     return state, cfg, driver
 
 
-def run_wrf(cases, name: str, steps: int) -> list[str]:
+def words(state, driver) -> dict:
+    """Every array of the model state and of its physics fields, by name."""
     import cupy as cp
-    from woof.core.dycore import step
-    state, cfg, driver = build_wrf(cases, name)
-    for _ in range(steps):
-        step(state, cfg)
     held = {**vars(state), **{f"fields/{key}": value for key, value in driver.fields.items()}}
+    return {key: value for key, value in held.items() if isinstance(value, cp.ndarray)}
+
+
+def not_finite(held: dict) -> list[str]:
+    import cupy as cp
     watched = ("u", "v", "w", "thp", "php", "mup", "p", "alt", "h_diabatic", "tke", "qke")
     return [key for key, value in held.items()
             if (key in watched or key.startswith(("q", "n", "fields/")))
-            and isinstance(value, cp.ndarray) and value.dtype.kind == "f" and not bool(cp.isfinite(value).all())]
+            and value.dtype.kind == "f" and not bool(cp.isfinite(value).all())]
 
 
-def run_column(cases, name: str, steps: int) -> list[str]:
+def run_wrf(cases, name: str, steps: int, folder: Path) -> dict:
     import cupy as cp
-    return cases._finite(cases.run(cp, cases.build_named(name), steps))
+    import numpy as np
+    from woof.core.dycore import step
+    from woof.io.restart import restore_restart, write_restart
+    from woof.io.wrfout import WrfoutWriter, state_frame
+    from woof.runtime import soil_layer_count
+    state, cfg, driver = build_wrf(cases, name)
+    for _ in range(steps):
+        step(state, cfg)
+    bad = not_finite(words(state, driver))
+    frame = state_frame(state, include_diagnostic_pressure=True)
+    with WrfoutWriter(folder / "wrfout_d01_2026-10-03_18:03:00", nx=cfg.nx, ny=cfg.ny, nz=cfg.nz, dx=cfg.dx, dy=cfg.dy,
+                      title="option smoke", global_attrs={}, field_schema=frame,
+                      soil_layers=soil_layer_count(cfg)) as writer:
+        writer.write_frame("2026-10-03_18:03:00", frame)
+    bad += [f"history {key}" for key, value in frame.items()
+            if np.asarray(value).dtype.kind == "f" and not np.isfinite(value).all()]
+    path = write_restart(folder / "restart.npz", state, cfg)
+    again, _, fresh = build_wrf(cases, name)
+    restore_restart(path, again, cfg)
+    step(state, cfg)
+    step(again, cfg)
+    first, second = words(state, driver), words(again, fresh)
+    moved = [key for key in first if key in second and first[key].shape == second[key].shape
+             and cp.asnumpy(first[key]).tobytes() != cp.asnumpy(second[key]).tobytes()
+             and key in ("u", "v", "w", "thp", "php", "mup", "p", "qv", "qc", "qr", "qi", "qs", "qg", "fields/tsk")]
+    return {"bad": bad, "resume_moved": moved}
+
+
+def run_column(cases, name: str, steps: int, folder: Path) -> dict:
+    import cupy as cp
+    seam = cases.build_named(name)
+    bad = cases._finite(cases.run(cp, seam, steps))
+    again = cases.build_named(name)
+    again.restore_state(seam.export_state())
+    first, second = cases.run(cp, seam, 1)[0], cases.run(cp, again, 1)[0]
+    moved = []
+    for key, value in first.items():
+        for part, array in (value.items() if isinstance(value, dict) else ((key, value),)):
+            other = second[key][part] if isinstance(value, dict) else second[key]
+            if not isinstance(array, bool) and array.tobytes() != other.tobytes():
+                moved.append(f"{key}:{part}")
+    return {"bad": bad, "resume_moved": moved}
 
 
 def main(argv=None) -> int:
@@ -134,8 +183,10 @@ def main(argv=None) -> int:
             begun = time.monotonic()
             row = {"option": name}
             try:
-                bad = run(cases, name, args.steps)
-                row.update(status="non-finite" if bad else "ran", bad=bad[:8])
+                with tempfile.TemporaryDirectory(dir=args.out.resolve().parent) as folder:
+                    found = run(cases, name, args.steps, Path(folder))
+                row.update(status="non-finite" if found["bad"] else "resume differs" if found["resume_moved"]
+                           else "ran", **{key: value[:8] for key, value in found.items()})
             except Exception as error:  # noqa: BLE001 -- the row is the report
                 kind = type(error).__name__
                 row.update(status="refused" if "Refus" in kind else "error", error=f"{kind}: {str(error)[:900]}",
@@ -143,12 +194,12 @@ def main(argv=None) -> int:
             row["seconds"] = round(time.monotonic() - begun, 1)
             write(row)
             cp.get_default_memory_pool().free_all_blocks()
-    failed = [rows[name] for name in names if rows[name]["status"] in ("error", "non-finite")]
+    failed = [rows[name] for name in names if rows[name]["status"] in FAILED]
     count = {status: sum(rows[name]["status"] == status for name in names)
-             for status in ("ran", "refused", "non-finite", "error")}
+             for status in ("ran", "refused", *FAILED)}
     print(args.route, args.numerics, count)
     for row in failed:
-        print(row["option"], row["status"], str(row.get("error") or row.get("bad"))[:300])
+        print(row["option"], row["status"], str(row.get("error") or row["bad"] or row["resume_moved"])[:300])
     return bool(failed)
 
 

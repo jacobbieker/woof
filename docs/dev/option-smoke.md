@@ -1,0 +1,30 @@
+# Smoke run of every option
+
+`tools/option_smoke.py` takes every row of the column-physics menu (one option changed at a time from the default),
+runs three steps on a small grid, writes a history file and a checkpoint, reads the checkpoint into a fresh start and
+takes one more step with both. It finds a kernel that does not compile, a call whose arguments no longer match, and a
+carrier that a checkpoint loses. It compares nothing with WRF. Run it after a merge from upstream, and for a PR that
+touches the physics driver, a kernel loader or the checkpoint code.
+
+```
+WOOF_BACKEND=cuda python tools/option_smoke.py --route wrf    --numerics fast   --out wrf-fast.jsonl
+WOOF_BACKEND=cuda python tools/option_smoke.py --route wrf    --numerics strict --out wrf-strict.jsonl
+WOOF_BACKEND=cuda python tools/option_smoke.py --route column --numerics fast   --out column-fast.jsonl
+WOOF_BACKEND=mlx  python tools/option_smoke.py --route wrf    --numerics fast   --out metal-wrf-fast.jsonl
+```
+
+- `--only pbl. surface_layer.mynn` takes the rows whose names start so; `--part 2/4` takes every fourth row.
+- A row that is already in the file is not run again, so an interrupted run goes on where it stopped.
+- `refused` is a refusal by name, not a pass. `turbulence.closure-supplied` is always refused (`pbl.sase` runs it).
+- Rows need their tables: `woof fetch-tables` for RCON, a build of `tools/cam_tables` for CAM radiation.
+- Most of the time goes to compiling. A long part can need more than 3 GB of host memory, so prefer more parts to
+  more memory.
+
+The process enters the forecast door's scope first (`woof.core.regional_speed.arwen_door_scope`). A plain Python
+process does not, and compiles other kernel texts than a forecast.
+
+Nests, maps and the resume of a whole tree need a real case. A 40 x 40 domain for twenty minutes is enough
+(`woof domain`, then edit `nx`, `ny`, `run_seconds` and `restart_interval_s`): run `woof go` on it with one grid, with a
+nest (`feedback = 0` and `1`), and with `partial_nest = { k_top = ... }` on the nest, without `--products`, so that the
+default maps are drawn. For the hex suites run `woof hex forecast` for one hour on a small regional mesh, once with a
+column suite and once with an MPAS suite.
