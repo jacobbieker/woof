@@ -928,6 +928,9 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # changes. No card run of this proof.
     # Re-frozen 2026-12-24 (refresh_les keys on the LES frame's closure_model for SMS-3DTKE, #1846): this proof runs
     # config_les_model='none' and never calls refresh_les, so its steps are unmoved. No card run of this proof.
+    # Re-frozen 2026-12-27 (a checkpoint older than a correction resumes without it): restore_restart_state and the
+    # receipt's correct_mode block only. This proof restores its own checkpoint, which lacks none of its corrections,
+    # so its steps and receipts are unmoved. No card run of this proof.
     "src/hexcore/cuda_arwen_physics_v841.py": (
         "5ee3c3edb026386dca7f754d18bbf7af86cbc01462e3403aa231ad90143d35e5"
     ),
