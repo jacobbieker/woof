@@ -12,6 +12,7 @@ tests/test_cross_source_real_bytes.py  # needs the model-gauntlet staged samples
 tests/test_annulus_condensate_instrument.py  # needs the arm-2 diagnostic output
 tests/test_cam_native_runtime.py  # needs a real WRF table root
 tests/test_launch_argument_counts.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_macos_ci_label.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_integer_constants.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_gf_downdraft_origin.py  # needs a Grell-Freitas input capture and the native leaf log
 tests/test_metal_translation_gate.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
