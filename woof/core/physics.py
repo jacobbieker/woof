@@ -5667,7 +5667,8 @@ class PhysicsDriver:
         subgrid gust.
         """
         from woof.core.physics_cell_dx import cell_dx
-        return cell_dx(cfg, self, self.fields["pblh"].shape)
+        # shape is read only by a per-cell rule, whose host holds pblh.
+        return cell_dx(cfg, self, getattr(self.fields.get("pblh"), "shape", None))
 
     def _apply_gwd(self, drag, cfg: RunConfig,
                    rates: Mapping[str, cp.ndarray],

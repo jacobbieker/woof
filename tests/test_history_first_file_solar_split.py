@@ -12,12 +12,12 @@ ROWS = ("SWDDIR", "SWDDIF", "SWDDNI")
 
 
 @pytest.mark.parametrize("longwave,shortwave,split", [
-    (4, 4, True), (5, 5, True), (3, 3, True), (7, 7, True), (1, 1, False), (0, 0, False)])
+    (4, 4, True), (5, 5, True), (3, 3, True), (7, 7, True), (1, 1, True), (0, 0, False)])
 def test_the_first_file_has_the_rows_radiation_will_fill(monkeypatch, longwave, shortwave, split):
     from woof.io.history_layout import physics_history_fields
     from test_restart import _cfg, _shim_driver_state
 
-    # The Dudhia pair writes no split and stays without the rows in every file.
+    # The fork splits Dudhia and GSFC too and writes their rows (woof.core.ruiz_arias.split_history_default).
     ids = dict(ra_lw_physics=longwave, ra_sw_physics=shortwave) if shortwave else {}
     cfg = _cfg(moist=True, mp_physics=10, bl_pbl_physics=1, bldt=0.0, **ids)
     state, driver = _shim_driver_state(cfg, monkeypatch)

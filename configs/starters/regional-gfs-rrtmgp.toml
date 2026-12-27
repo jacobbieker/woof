@@ -87,6 +87,7 @@ map_proj = 1
 # dust_opt = 1
 # seas_opt = 1
 # wetscav_onoff = -1
+# chem_conv_tr = 0
 
 [tiles]
 mode = "off"

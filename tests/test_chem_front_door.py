@@ -66,6 +66,13 @@ def test_the_shipped_starter_stays_off(tmp_path):
     assert not CHEM_HISTORY & set(produced_history_shapes(run))
 
 
+@pytest.fixture
+def plain_run(monkeypatch):
+    """A run that promises WRF's words refuses chem_conv_tr = 1 under Kain-Fritsch, as WRF-Chem stops it."""
+    monkeypatch.setattr("woof.correct_mode.matched_text", lambda: False)
+
+
+@pytest.mark.usefixtures("plain_run")
 def test_the_documented_switch_reaches_history_through_fit_and_the_experiment_door(tmp_path):
     out = _fitted(tmp_path, documented_block())
     fitted = tomllib.loads(out.read_text(encoding="utf-8"))
@@ -80,6 +87,7 @@ def test_the_documented_switch_reaches_history_through_fit_and_the_experiment_do
     assert shapes["SMOKE_SFC"] == (run.ny, run.nx)
 
 
+@pytest.mark.usefixtures("plain_run")
 def test_the_example_runs_under_the_starters_cumulus_scheme(tmp_path):
     """Its storms carry the species (WRF's ``chem_conv_tr`` default); 0 turns that off."""
     (tmp_path / "on").mkdir()

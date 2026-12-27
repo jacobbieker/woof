@@ -263,6 +263,7 @@ print("planned", len(plans), "selections with CuPy blocked")
     root = Path(__file__).resolve().parents[1]
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="", GPUWM_NO_LOCAL_GPU="1",
                PYTHONPATH=os.pathsep.join([str(root), str(root / "tests"), os.environ.get("PYTHONPATH", "")]))
+    env["WOOF_BACKEND"] = "cpu"  # a facade backend is itself a `cupy` in sys.modules
     result = subprocess.run([sys.executable, "-c", program, *REGISTRY_OPTIONS], cwd=root, env=env,
                             text=True, capture_output=True, timeout=300)
     assert result.returncode == 0, result.stdout + result.stderr

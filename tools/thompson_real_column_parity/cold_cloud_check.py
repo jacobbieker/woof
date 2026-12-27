@@ -74,12 +74,20 @@ def step(inp, adapter, mp=8, version="wrf_461"):
 
 def fork():
     """The heavy cloud through the WRF 3.9 generation: its default kernels and its column kernel."""
-    from woof.core import microphysics_aerosol as A, thompson_fork as F
+    from woof.core import microphysics_aerosol as A, thompson as T, thompson_fork as F
     inp = columns("heavy")
     rho = inp["p"] / (287.04 * inp["T"])
     inp.update(nc=np.asarray(1.0e8 / rho, f32), nwfa=np.full_like(inp["p"], 1.0e9), nifa=np.full_like(inp["p"], 1.0e6),
                nwfa2d=np.zeros(NCOL, f32), nifa2d=np.zeros(NCOL, f32))
-    F._kernel = lambda: host_backend.host_get_kernel(F.MODULE, F.KERNEL)
+    def kernel(rain_snow_closure=False, lamc_updated_rc=False, warm_rime_to_rain=False):
+        defines = ((T.RAIN_SNOW_CLOSURE_DEFINES if rain_snow_closure else ())
+                   + (T.LAMC_UPDATED_RC_DEFINES if lamc_updated_rc else ())
+                   + (T.WARM_RIME_TO_RAIN_DEFINES if warm_rime_to_rain else ()))
+        if defines:
+            return host_backend.host_get_kernel_int_defines(F.MODULE, F.KERNEL, defines)
+        return host_backend.host_get_kernel(F.MODULE, F.KERNEL)
+
+    F._kernel = kernel
     F._tile = lambda kernel, ncol: ncol
     default = step(inp, A._apply_thompson_aerosol, 28, "wrf_39_noaa")
     words = step(inp, lambda s, c, dt: A._apply_thompson_fork_call(s, c, dt, A._thompson_table_root(),

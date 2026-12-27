@@ -10,7 +10,7 @@ from woof.core.kernels import get_kernel
 
 try:
     import cupy as cp
-except ModuleNotFoundError:      # woof.core.physics imports this module on hosts without CuPy too
+except ImportError:      # woof.core.physics imports this module on hosts without a usable CuPy too
     cp = None
 
 _TPB = 128

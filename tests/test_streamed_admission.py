@@ -546,6 +546,9 @@ def test_check_on_a_config_that_does_not_stream_is_byte_identical(
     guards against is a silent drift of a few bytes in a number users
     compare against their card.
     """
+    # The fork's planes on top of upstream's pins: lbc_relax_mu (350a63746), radiation_coszen, surface_dif and
+    # surface_dni, and RRTMG's clear-sky surface_swdownc/_swddirc/_swddnic (99d24f488): 7 x 550 x 550 x 4 B,
+    # 9,571,100 B with the 1.13 pool margin (287,133 B more reserve at 0.03).
     # The pins are the strict battery's.  The served outflow edge tables
     # (f027342571) are planned only outside strict numerics
     # (lateral_outflow.planned reads numerics.peek()), so a fast mode an
@@ -666,8 +669,8 @@ def test_check_on_a_config_that_does_not_stream_is_byte_identical(
     # arrays hold): the morr_work scratch slot is 134,214,528 B instead of
     # 59,290,980 B, 74,923,548 B more, 84,663,609 B with the 1.13 pool
     # margin (15,824,567,630 before).
-    assert payload["peak_envelope_bytes"] == 15909231239
-    assert payload["observed_peak_envelope_bytes"] == 15909231239
+    assert payload["peak_envelope_bytes"] == 15918802339
+    assert payload["observed_peak_envelope_bytes"] == 15918802339
     # HN1's four Morrison number tables (above) move the estimate by the
     # same 19,490,240 B (12,387,917,783 before).
     # paper/conus-suite-exact (2.9.11): msfv_inv moves it by the same 1,369,786 B.
@@ -676,7 +679,7 @@ def test_check_on_a_config_that_does_not_stream_is_byte_identical(
     # HAILCAST's workspace (above) moves it by the same 50,802,197 B.
     # Morrison's 128 MiB work arrays (above) move it by the same 84,663,609 B
     # (12,538,883,406 before).
-    assert payload["alloc_estimate_bytes"] == 12623547015
+    assert payload["alloc_estimate_bytes"] == 12633118115
     # The reserve's 0.03 retention term follows the estimate: A163 moved
     # it by 0.03 x -212,355,128 = -6,370,653 B.
     # The density addition raises its retention reserve by 2,009,931 B, and
@@ -704,7 +707,7 @@ def test_check_on_a_config_that_does_not_stream_is_byte_identical(
     # before).
     # Morrison's 128 MiB work arrays raise it by 0.03 x 84,663,609 =
     # 2,539,908 B (3,661,850,727 before).
-    assert payload["reserve_bytes"] == 3664390635
+    assert payload["reserve_bytes"] == 3664677768
     assert payload["budget_bytes"] == _FITS_STREAMED_GIB * GIB
     assert payload["gates"]["alloc_estimate_le_wddm_budget"] is False
     assert rc == 1
@@ -763,10 +766,10 @@ def test_check_on_a_config_that_does_not_stream_is_byte_identical(
     # change nothing this configuration is charged. The density allocation
     # and its unchanged pool and retention margins remain present in both,
     # as does the priced CLDFRA buffer, and the strict-rim health table.
-    assert old_payload["peak_envelope_bytes"] == 15909231239
-    assert old_payload["observed_peak_envelope_bytes"] == 15909231239
-    assert old_payload["alloc_estimate_bytes"] == 12623547015
-    assert old_payload["reserve_bytes"] == 3664390635
+    assert old_payload["peak_envelope_bytes"] == 15918802339
+    assert old_payload["observed_peak_envelope_bytes"] == 15918802339
+    assert old_payload["alloc_estimate_bytes"] == 12633118115
+    assert old_payload["reserve_bytes"] == 3664677768
     assert old_rc == rc == 1
     assert old_estimate == estimate
     for key in ("peak_envelope_bytes", "observed_peak_envelope_bytes",

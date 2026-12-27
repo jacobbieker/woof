@@ -89,6 +89,8 @@ def test_split_members_lease_the_split_cards_for_one_worker(tmp_path, monkeypatc
     config.write_text("[experiment]\nname='fake'\n[ensemble]\nmembers=4\n[devices]\ncount=2\nids=[2,0]\n")
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     monkeypatch.setenv("CUDA_DEVICE_ORDER", "PCI_BUS_ID")
+    # [devices] is CUDA-only, and the cards and the worker here are stand-ins.
+    monkeypatch.setattr("woof.backend.active", lambda: "cuda")
     monkeypatch.setattr(supervisor, "query_gpus", lambda: cards()[:3])
     locked, seen = [], []
     class Lock:

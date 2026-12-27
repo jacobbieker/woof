@@ -6307,7 +6307,7 @@ def _translate_namelists_read(wps: dict, inp: dict, *, wps_path: Path,
     # The solve runs on every step, so a held PBL keeps 0 and the notice
     # above says so; the 3.9 fork's and 4.8.0's own columns carry no such
     # solve here.
-    if (active_reference() == "4.8.0"
+    if (active_reference() in WRF48_SERIES
             and (wrf_release_of(wrf_version) or (4, 8)) >= (4, 8)
             and "bl_mynn_mixaerosols" not in mynn_split
             and mp_physics in (28, 29)

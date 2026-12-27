@@ -295,7 +295,7 @@ def test_a_mirror_run_is_listed_whole_as_the_publication_check(monkeypatch):
         raise AssertionError("a listed mirror is not probed lead by lead")
 
     monkeypatch.setattr(fetch_routes, "_listed_keys", listed)
-    with pytest.raises(RuntimeError, match="only in part: 1 of 236") as refusal:
+    with pytest.raises(RuntimeError, match="only in part: 1 of 252") as refusal:
         fetch.require_published_cycle("icon-global", cycle, 3, now=NOW, probe=probe,
                                       progress=lambda line: None)
     assert gone in str(refusal.value)

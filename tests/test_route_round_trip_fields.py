@@ -24,6 +24,7 @@ import tomllib
 
 import pytest
 
+from woof.config import ConfigurationRefused
 from woof.experiment import build_experiment, load_experiment
 from woof.hrrr_route_inputs import (
     DIFF6_FACTOR2_FORK_DEFAULT, ROUTE_FORECAST_TOML_FIELDS,
@@ -771,10 +772,11 @@ def test_obstacles_are_read_from_the_toml(tmp_path):
 def test_urban_param_file_is_read_from_the_toml(tmp_path):
     """urban_param_file has no WRF namelist spelling (real.exe reads
     URB_PARAM out of geo_em/met_em), so it is a TOML-read field.  The HRRR
-    pair writes sf_urban_physics = 0, so an urban run is refused on that
-    selector -- never for the gridded-morphology key's silence."""
+    pair writes the run's sf_urban_physics, and this recipe's RUC land
+    surface calls no urban model, so the refusal is on that selector --
+    never for the gridded-morphology key's silence."""
     assert "urban_param_file" in set(ROUTE_FORECAST_TOML_FIELDS)
-    with pytest.raises(HrrrRouteInputError) as caught:
+    with pytest.raises(ConfigurationRefused) as caught:
         _emit(tmp_path, "urban-param", sf_urban_physics=1,
               urban_param_file=str(tmp_path / "geo_em.d01.nc"))
     assert "sf_urban_physics" in str(caught.value)

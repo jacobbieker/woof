@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -2017,9 +2018,12 @@ import woof.physics_registry
 assert "numpy" not in sys.modules
 assert "cupy" not in sys.modules
 '''
+    # A facade backend (WOOF_BACKEND=host, mlx) imports numpy and serves cupy at `import woof`.
+    no_facade = dict(os.environ, WOOF_BACKEND="cpu")
     completed = subprocess.run(
         [sys.executable, "-c", script],
         cwd=ROOT,
+        env=no_facade,
         capture_output=True,
         text=True,
         check=False,
@@ -2044,6 +2048,7 @@ runpy.run_module("woof.source_cli", run_name="__main__")
     completed = subprocess.run(
         [sys.executable, "-c", cli_script],
         cwd=ROOT,
+        env=no_facade,
         capture_output=True,
         text=True,
         check=False,
