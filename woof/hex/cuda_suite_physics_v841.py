@@ -2355,7 +2355,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         identity = payload.get("identity")
         if not isinstance(identity, Mapping):
             return payload
-        own = (self._constructor.identity_sha256, getattr(self._constructor, "identity_before_mavail", None))
+        own = tuple(getattr(self._constructor, name, None) for name in ("identity_sha256", "identity_before_mavail"))
         for _, *older in getattr(self._constructor, "identities_before", ()):
             now = {then: mine for then, mine in zip(older, own) if then is not None}
             if identity.get("constructor_identity_sha256") in now or identity.get(MAVAIL_WITHOUT_KEY) in now:
