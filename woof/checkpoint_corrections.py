@@ -92,16 +92,17 @@ def keep_recorded_corrections(experiment, stored, said, told=None):
     return replace(experiment, domains=domains)
 
 
-def keep_seam_checkpoint_corrections(seam, stored):
+def seam_checkpoint_corrections(cfg, identity, stored):
     """:func:`keep_checkpoint_corrections` for a hex column engine, whose
     checkpoint identity ``stored`` names its corrections by finding
-    (``physics_correct``) or by key (``physics``).  A hex run can only skip a
-    correction, never name one on, so nothing is refused here."""
+    (``physics_correct``) or by key (``physics``): the engine's ``cfg`` and
+    ``identity`` with each correction its checkpoint lacks off, and those keys.
+    The arguments are not changed.  A hex run can only skip a correction, never
+    name one on, so nothing is refused here."""
     from dataclasses import replace
 
     from woof.correct_mode import CORRECTIONS
-    from woof.explain import warn
-    mine, off = seam._identity, []
+    mine, off = dict(identity), []
     for finding, key in ((c.finding, k) for c in CORRECTIONS for k in c.keys if k in RESUME_KEPT_KEYS):
         ran, runs = stored.get("physics_correct"), mine.get("physics_correct")
         if ran and runs and finding in runs and finding not in ran:
@@ -111,11 +112,17 @@ def keep_seam_checkpoint_corrections(seam, stored):
             mine["physics"] = {k: v for k, v in mine["physics"].items() if k != key}
         else:
             continue
-        if run_scheme_active(key, seam._cfg):
-            warn(f"the checkpoint was written without {key} and the resumed run stays without it.")
         off.append(key)
-    if off:
-        seam._cfg = replace(seam._cfg, **dict.fromkeys(off, False))
+    return (replace(cfg, **dict.fromkeys(off, False)) if off else cfg), mine, tuple(off)
+
+
+def receipt_without(receipt, keys):
+    """A correct-mode receipt without the findings of ``keys``, which a resume keeps off."""
+    from woof.correct_mode import CORRECTIONS
+    off = {c.finding for c in CORRECTIONS if set(c.keys) & set(keys)}
+    if not off or not receipt:
+        return receipt
+    return {**receipt, "applied_findings": [f for f in receipt["applied_findings"] if f not in off]}
 
 
 def _keys_set(text):

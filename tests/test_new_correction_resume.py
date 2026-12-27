@@ -282,24 +282,21 @@ def test_what_the_user_set_is_in_no_document(tmp_path):
 
 @pytest.mark.parametrize("key,finding", (("gf_thin_layer_downdraft", "FQ33"), ("gf_grid_cloud", "FQ39")))
 @pytest.mark.parametrize("names", ("findings", "keys"))
-def test_an_older_hex_column_checkpoint_resumes_without_the_correction(tmp_path, monkeypatch, key, finding, names):
+def test_an_older_hex_column_checkpoint_resumes_without_the_correction(tmp_path, key, finding, names):
     """The hex column engines name their corrections in the checkpoint's identity, two ways."""
-    from types import SimpleNamespace
-    from woof import explain
-    from woof.checkpoint_corrections import keep_seam_checkpoint_corrections
-    said = []
-    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    from woof.checkpoint_corrections import receipt_without, seam_checkpoint_corrections
     cfg = _loaded(tmp_path, key, f"{key} = true")[1].domains[0].run
 
     def identity(on):
         return ({"physics_correct": ["FQ1", finding, "WB1"] if on else ["FQ1", "WB1"]} if names == "findings"
                 else {"physics": {"cu_physics": 3, **({key: True} if on else {})}})
-    seam = SimpleNamespace(_cfg=cfg, _identity=identity(True))
-    keep_seam_checkpoint_corrections(seam, identity(False))
-    assert seam._identity == identity(False) and getattr(seam._cfg, key) is False
-    assert len(said) == 1 and f"written without {key}" in said[0]
+    mine = identity(True)
+    kept, after, off = seam_checkpoint_corrections(cfg, mine, identity(False))
+    assert after == identity(False) and off == (key,) and getattr(kept, key) is False
+    assert mine == identity(True) and getattr(cfg, key) is True         # a refusal later leaves the engine as it was
+    receipt = {"mode": "correct", "applied_findings": ["FQ1", finding, "WB1"]}
+    assert receipt_without(receipt, off)["applied_findings"] == ["FQ1", "WB1"]
+    assert receipt_without(receipt, ()) is receipt
     # a checkpoint that ran it, and one of another mode, are left to the identity comparison
     for stored in (identity(True), {}):
-        seam = SimpleNamespace(_cfg=cfg, _identity=identity(True))
-        keep_seam_checkpoint_corrections(seam, stored)
-        assert seam._cfg is cfg and seam._identity == identity(True)
+        assert seam_checkpoint_corrections(cfg, mine, stored) == (cfg, identity(True), ())

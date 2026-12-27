@@ -1705,6 +1705,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                 )
 
     def _base_receipt(self) -> dict[str, Any]:
+        from woof.checkpoint_corrections import receipt_without
         return {
             "schema": CUDA_ARWEN_PHYSICS_V841_SCHEMA,
             "adapter_contract_sha256": CUDA_ARWEN_PHYSICS_V841_CONTRACT_SHA256,
@@ -1741,7 +1742,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             # physics.mode = "correct" only: the engine's own resolution, so
             # the receipt lists the findings the switch changed.
             **(
-                {"correct_mode": dict(self._correct_mode_receipt)}
+                {"correct_mode": dict(receipt_without(
+                    self._correct_mode_receipt, getattr(self._seam, "_kept_off", ())))}
                 if getattr(self, "_correct_mode_receipt", None) is not None
                 else {}
             ),

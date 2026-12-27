@@ -12,7 +12,8 @@ releases and is kept as upstream wrote it.
   model's cloud water and ice, where WRF's driver passes it zeros and so never scales it down in small cells. Rain
   moves to the resolved storms. In 6 h forecasts of four Colorado days it falls in better places in summer, but under
   3.5 km on the hex route the three summer totals came out 25 to 64 % above the radar analysis. `gf_grid_cloud = false`, or `--physics-correct-skip FQ39` on the hex
-  route, goes back. Exact mode is unchanged; older checkpoints resume without it, with one line saying so.
+  route, goes back. Exact mode is unchanged. Older checkpoints resume without it, with one
+  line saying so (on the hex route `--restart-other-build` is needed, as for any checkpoint of another build).
 - New correction `gf_thin_layer_downdraft` (correct-mode FQ33, default on; off in exact mode). WRF's Grell-Freitas
   cumulus (`cu_physics = 3`) returns NaN when the layers near its downdraft's start are thinner than about a tenth, in
   pressure, of the depth below. A scaling constant that cannot overflow is now used in those columns.

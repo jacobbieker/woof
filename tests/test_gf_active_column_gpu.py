@@ -126,3 +126,61 @@ def test_mask_refusals_name_the_breakage():
     with pytest.raises(ValueError, match="one value per column"):
         base._seam(cumulus_scheme="gf", cumulus_seconds=base.DT,
                    cumulus_active_column=np.ones(base.NCOL + 1, dtype=bool))
+
+
+def test_the_scheme_gets_the_models_cloud_water_and_ice(monkeypatch):
+    """gf_grid_cloud (FQ39): the lanes the kernel is handed hold the step's qc and qi, each in its own field."""
+    from woof.core import gfl_873b414 as gfl
+    handed, given, launch, call = [], [], gfl.launch_lane_columns, gfl_module.GrellFreitasLi.__call__
+
+    def launched(fields, **kwargs):
+        assert kwargs["grid_cloud"]
+        lanes = {name: cp.asnumpy(fields[name]) for name in gfl.CLOUD_FIELDS}
+        handed.append({name: np.moveaxis(v, 1, 0).reshape(v.shape[1], -1)[:, :base.NCOL] for name, v in lanes.items()})
+        return launch(fields, **kwargs)
+
+    def called(self, **kwargs):
+        given.append({name: cp.asnumpy(kwargs["atmosphere"][name]).reshape(-1, base.NCOL) for name in ("qc", "qi")})
+        return call(self, **kwargs)
+    monkeypatch.setattr(gfl, "launch_lane_columns", launched)
+    monkeypatch.setattr(gfl_module.GrellFreitasLi, "__call__", called)
+    seam = base._seam(cumulus_scheme="gf", cumulus_seconds=base.DT)
+    inputs = base._profile(seed=3)
+    for name, scale in (("qc", 1e-4), ("qi", 3e-5)):
+        inputs[name] = cp.asarray(np.random.default_rng(len(name) + int(scale * 1e6)).random(inputs[name].shape) * scale,
+                                  dtype=inputs[name].dtype)
+    base._step(seam, inputs, base._phase2_state(inputs))
+    assert len(handed) == len(given) == 1
+    for lane, name in (("qc3d", "qc"), ("qi3d", "qi")):
+        levels = given[0][name].shape[0]
+        assert given[0][name].any()
+        assert np.array_equal(handed[0][lane][:levels], given[0][name]) and not handed[0][lane][levels:].any()
+    assert not np.array_equal(given[0]["qc"], given[0]["qi"])
+
+
+def test_a_checkpoint_from_before_the_grid_cloud_resumes_without_it(monkeypatch):
+    """restore_state on a real engine: the setting, the identity and the receipt follow the checkpoint; a refusal
+    leaves all three alone."""
+    from woof import explain
+    said = []
+    monkeypatch.setattr(explain, "warn", lambda text, *a, **k: said.append(text))
+
+    def seam():
+        return base._seam(cumulus_scheme="gf", cumulus_seconds=base.DT)
+    first = seam()
+    inputs = base._profile(seed=3)
+    base._step(first, inputs, base._phase2_state(inputs))
+    payload = first.export_state()
+    older = {**payload, "identity": {**payload["identity"], "physics_correct": [
+        f for f in payload["identity"]["physics_correct"] if f != "FQ39"]}}
+    broken = {**older, "arrays": {k: v for k, v in older["arrays"].items() if k != "driver/rthratenlw"}}
+    resumed = seam()
+    with pytest.raises(ValueError, match="missing"):
+        resumed.restore_state(broken)
+    assert resumed._cfg.gf_grid_cloud and "FQ39" in resumed._identity["physics_correct"] and not said
+    assert "FQ39" in resumed.correct_mode_receipt["applied_findings"]
+    resumed.restore_state(older)
+    assert not resumed._cfg.gf_grid_cloud and resumed._identity == older["identity"]
+    assert "FQ39" not in resumed.correct_mode_receipt["applied_findings"]
+    assert len(said) == 1 and "written without gf_grid_cloud" in said[0]
+    assert resumed.export_state()["identity"] == older["identity"]

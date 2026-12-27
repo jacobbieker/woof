@@ -1699,7 +1699,9 @@ that correction, with one line per domain saying so, also under
 `woof_quirk_corrections = "all"`; a configuration that names the key and turns
 it on is refused. A nest that had not started has no file. It follows a domain
 that ran the scheme and still has the key on; without one, nothing records the
-older arithmetic and the nest starts with the correction.
+older arithmetic and the nest starts with the correction. On the hex
+column route an older checkpoint also needs `--restart-other-build`, as any
+checkpoint of another build does.
 
 Data assimilation (`woof var`, docs/var.md) takes its WRFDA quirks as
 options, not `[shared]` keys. Hybrid 4D-Var (`--4dvar` with an ensemble,
