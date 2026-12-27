@@ -23,6 +23,9 @@ releases and is kept as upstream wrote it.
     - every `woof hex forecast` in fast numerics takes the 32-bit fast path, which only `gfs_v17` took before, and with
       it the engine's one-kernel radiation: `--fast off`, or `WOOF_HEX_FAST_DEFAULT=0` in the environment. Strict numerics never take it. A checkpoint
       keeps what its run had, and the resumed run says so (`--fast on` changes over);
+      A default fast hex run gets not only faster arithmetic but also the engine's repairs for Thompson, MYNN and RUC,
+      which hex runs did not have before, and `--fast off` takes both away. (Suites on the engine's own schemes, such
+      as `arwen_thompson_column`; MPAS's suites do not use those.) An older run that is continued keeps its old physics;
     - in the tropics `woof domain` writes the step used elsewhere, 5 s per km, and the adaptive clock where the grid
       allows it: `--clock fixed`, then halve `time_step` in the file. `--clock tropical-adaptive` starts at the old
       2.5 s per km.
