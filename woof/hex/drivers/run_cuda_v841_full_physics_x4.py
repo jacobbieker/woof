@@ -931,7 +931,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # Re-frozen 2026-12-24 (an NSSL run's first frame shows the start's storms): the frame-0 reflectivity of NSSL alone
     # takes the engine's start frame; this proof runs another scheme, so its history and steps are unmoved.
     "src/hexcore/cuda_arwen_physics_v841.py": (
-        "e4319aef4977cd477e1b506bc44f603a50100ad6f13594fdae390fcbab0c0867"
+        "1fd8474edadef2b59c6e91daa28dd9f500100ad77f81a0e26a718b98567b1dfe"
     ),
     # New pin 2026-10-05: the New Tiedtke row's seam (the frozen column-batch
     # class subclassed, driver built at cu_physics=16, raw cumulus momentum
