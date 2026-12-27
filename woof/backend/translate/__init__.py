@@ -3638,10 +3638,14 @@ class _Rewriter:
     #: the WRF-route kernel took 17 to 60 minutes on an M3 Max; out of line
     #: about 3 minutes, and tests/test_gfl_873b414_gpu.py holds it to the
     #: native words in both modes.
+    #: RRFS's NSSL two-moment (woof.hex.mpasphys.rrfs.mp_nssl2m, known by
+    #: nssl_sizes), in both modes: components/hex/tests/
+    #: test_rrfs_nssl_backends.py holds it to CUDA's words.
     INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size",
                                "sd_run_smoke_phase_prepare": "size", "sd_run_mpas_smoke_driver": "size",
                                "wsm6_columns": "size", "wsm6_start_radar": "size",
-                               "gfl_lane_columns": "size", "gfl_columns": "size"}
+                               "gfl_lane_columns": "size", "gfl_columns": "size",
+                               "nssl_sizes": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23

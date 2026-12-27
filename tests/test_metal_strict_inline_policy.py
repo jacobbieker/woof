@@ -53,9 +53,9 @@ def test_fast_wsm6_unit_keeps_large_functions_out_of_line(kernel):
 
 
 @pytest.mark.parametrize("defines", [(), ("HEX_NUMERICS_FAST=1",)])
-@pytest.mark.parametrize("kernel", ["gfl_lane_columns", "gfl_columns"])
-def test_grell_freitas_keeps_large_functions_out_of_line(kernel, defines):
-    """Fully inlined, a first Grell-Freitas forecast waited up to an hour for Metal's compiler."""
+@pytest.mark.parametrize("kernel", ["gfl_lane_columns", "gfl_columns", "nssl_sizes"])
+def test_grell_freitas_and_rrfs_nssl_keep_large_functions_out_of_line(kernel, defines):
+    """Fully inlined, a first forecast waited up to an hour (Grell-Freitas) or 17 min (NSSL) for Metal's compiler."""
     assert _attributes(kernel, defines) == {"big": "noinline", "small": "always_inline"}
 
 

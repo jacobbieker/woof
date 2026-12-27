@@ -667,7 +667,9 @@ largest difference from CUDA is 1.1e-4 of a field's peak; moving every input
 by one rounding changes CUDA's own answer more in all but three surface rows,
 which differ by about 1e-6. Two of the scheme's speed stages (`sed` and
 `cond`) are left out on Metal. On CUDA, leaving them out makes the scheme
-about a fifth slower. No whole RRFS forecast with it has run on Metal.
+about a fifth slower. The first start on a Mac waits for Metal's compiler:
+about 5 minutes in fast numerics and 17 in strict on an M3 Max, longer when
+the machine is busy; later starts reuse the result. No whole RRFS forecast with it has run on Metal.
 
 #### The GSL drag's orographic statistics from a source checkout
 
