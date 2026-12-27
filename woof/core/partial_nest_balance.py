@@ -16,7 +16,8 @@ numbers with their masses, over the columns the feedback writes:
   parent carried up has often frozen by then, so what a kind of condensate
   cannot pay the cell's other condensate pays, its own phase first; a payment
   in the other phase takes back the heat of fusion.  Vapour never pays.
-  Numbers and volumes follow their mass at constant mean size.  What is left
+  Numbers and volumes follow their mass, down at constant
+  mean size, up between the cell's mean size and the band's.  What is left
   is owed, and later steps take it first.  The debt is in the band's checkpoint
   (:data:`DEBT`).
 
@@ -40,6 +41,8 @@ ATTR = "_band_balances"
 DEBT = "band_water_debt"
 #: Levels each side of the face whose fluxes and limiter the face's own flux reads.
 REACH = 4
+#: Below this mixing ratio a cell's own mean size means nothing (kg/kg).
+TRACE = DTYPE(1e-9)
 LIQUID, ICE = ("qc", "qr"), ("qi", "qi2", "qs", "qg", "qh")
 #: Numbers, volumes and rime that go with a mass.
 FOLLOWS = {"qc": ("nc", "qndrop"), "qr": ("nr", "qnr"), "qi": ("ni", "qni", "qir", "qib", "qzi"),
@@ -286,21 +289,24 @@ class Balance:
         self.warmed = cp.maximum(self.warmed, cp.abs(dt))
 
     def _follow(self, m, name, at, old, final, gain) -> None:
-        """A number (or volume, rime) goes with its mass: down at constant mean size, up by what the
-        band's face brought, or at the mean size where that is not more."""
+        """A number (or volume, rime) goes with its mass: down at constant mean size; up by its own
+        fluxes, but with a mean size between the cell's and the band's below it."""
         owner = self.follows[name]
-        i, field, zero, tiny = self.nest.species.index(owner), getattr(self.nest.parent, name), DTYPE(0.0), DTYPE(1e-30)
+        p, k, field, zero, tiny = self.nest.parent, self.nest.k, getattr(self.nest.parent, name), DTYPE(0.0), DTYPE(1e-30)
         now, was, new = field[at], old[owner], final[owner]
-        p, k = self.nest.parent, self.nest.k
         mass = ((p.c1h[k] * (p.mub2d + p.mup) + p.c2h[k]) * cp.abs(p.dnw[k]))[self.window]
-        kept = cp.where(was > zero, now * (new / cp.maximum(was, tiny)), zero)
+        kept = now * cp.minimum(new / cp.maximum(was, tiny), DTYPE(1.0))
         # The share of the mass's own gain that is left after it paid for others.
         left = cp.minimum(cp.maximum(new - was, zero) / cp.maximum(gain[owner], tiny), DTYPE(1.0))
-        came = (self.by_parent[m] - self.by_band[m]) / mass * left
-        face = self.by_band[i]
-        fresh = new * cp.where(cp.abs(face) > zero, self.by_band[m] / cp.where(cp.abs(face) > zero, face, DTYPE(1.0)), zero)
-        more = cp.where(came > zero, now + came, cp.where(was > zero, kept, cp.maximum(fresh, zero)))
-        field[at] = cp.where(new > was, more, kept)
+        came = cp.maximum(now + (self.by_parent[m] - self.by_band[m]) / mass * left, zero)
+        (ny, nx), r = was.shape, self.ratio
+        n_band, q_band = (getattr(self.nest.child, x)[k - 1][self.fine].reshape(ny, r, nx, r).sum(axis=(1, 3))
+                          for x in (name, owner))
+        here, below = was > TRACE, q_band > TRACE * DTYPE(r * r)
+        size, size_band = now / cp.maximum(was, TRACE), n_band / cp.maximum(q_band, TRACE)
+        size, size_band = cp.where(here, size, size_band), cp.where(below, size_band, size)
+        bound = cp.clip(came, new * cp.minimum(size, size_band), new * cp.maximum(size, size_band))
+        field[at] = cp.where(new > was, cp.where(here | below, bound, now), kept)
 
     def debt(self):
         return self.nest.child.scratch(self.by_band.shape, DEBT)

@@ -5880,7 +5880,7 @@ moved there, for every species and number the band carries, at each
 feedback (refluxing: Berger and Colella 1989). Rain that the parent lifted has
 often frozen by then, so what one kind of condensate cannot pay the cell's other condensate pays,
 its own phase first; a payment in the other phase takes back the heat of fusion. Vapour never pays, and numbers
-follow their mass at constant mean size. What is left is owed, and later steps take it
+follow their mass: down at constant mean size, up with a mean size between the cell's and the band's below it. What is left is owed, and later steps take it
 first. The debt is in the checkpoint, and a run's receipt gives what is left at its end
 (`interface_water_owed`, kg), what each condensate paid for another (`interface_water_paid_by`) and the
 largest temperature change of that level in one step. Heat, momentum and dry mass are not balanced.

@@ -325,6 +325,31 @@ def test_liquid_pays_liquid_before_ice_does():
 
 @requires_gpu
 @pytest.mark.gpu
+@pytest.mark.parametrize("cell", ["trace", "none", "full"])
+@pytest.mark.parametrize("number", [-1.0, 0.0, 1.0])
+def test_a_growing_mass_gets_no_impossible_number(cell, number):
+    """A mean size from a trace of ice, or from face fluxes that nearly cancel (1e15 per kg, which
+    stopped a P3 storm), means nothing. The cell's mean size stays between its own and the band's."""
+    _skip_strict()
+    from test_partial_nest_fall import falling_band
+    nest = falling_band(8, 8, balance_water=True)
+    b, p, c = nest.balance, nest.parent, nest.child
+    at, mass, _ = _level(nest)
+    q, n = {"trace": (1e-18, 1e3), "none": (0.0, 0.0), "full": (1e-4, 2e5)}[cell]
+    p.qi[at], p.ni[at] = q, n
+    c.qi[nest.k - 1], c.ni[nest.k - 1] = 2e-4, 1e6                       # 5e9 per kg of ice; the full cell 2e9
+    b.by_parent[...], b.by_band[...], b.measured = 0.0, 0.0, True
+    b.by_parent[nest.species.index("qi")] = 1e-4 * float(mass.mean())
+    b.by_parent[nest.species.index("ni")] = number * 1e9 * float(mass.mean())
+    b.settle()
+    size = _host(p.ni[at]) / _host(p.qi[at])
+    assert _host(p.qi[at]).min() > 0.99 * (q + 1e-4 * mass.mean() / mass.max())
+    low = 2e9 if cell == "full" else 5e9
+    assert size.min() >= low * (1 - 1e-4) and size.max() <= 5e9 * (1 + 1e-4)
+
+
+@requires_gpu
+@pytest.mark.gpu
 def test_what_no_condensate_can_pay_stays_owed():
     _skip_strict()
     from test_partial_nest_fall import falling_band
