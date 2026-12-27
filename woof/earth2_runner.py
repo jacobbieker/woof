@@ -1517,6 +1517,31 @@ def _healda_kernels(device, request):
     return module.install(device, kernels=request.get("healda_kernels", "auto"))
 
 
+def _load_compile_cache():
+    """woof/earth2_compile_cache.py, loaded by path."""
+    from pathlib import Path
+    from importlib.util import module_from_spec, spec_from_file_location
+    spec = spec_from_file_location("_woof_earth2_compile_cache", Path(__file__).with_name("earth2_compile_cache.py"))
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The caller's own torch and Triton cache settings, read before torch is imported and sets its own.
+_COMPILE_CACHE = _load_compile_cache()
+_GIVEN_COMPILE_CACHE = _COMPILE_CACHE.given_settings()
+
+
+def _healda_compile_cache(torch, device, request):
+    """Keep HealDA's compiled kernels beside the weights; ``None`` off CUDA."""
+    from pathlib import Path
+    if device != "cuda" or not request.get("weight_cache"):
+        return None
+    key = _COMPILE_CACHE.cache_key(torch, model=request["model_class"], code=("healda", "earth2studio"),
+                                   weights=request.get("package_root") or request.get("model_package"))
+    return _COMPILE_CACHE.configure(Path(request["weight_cache"]) / "compiled", key, _GIVEN_COMPILE_CACHE)
+
+
 def _background_module():
     """woof/earth2_background.py (the off-cycle timing and blending rules), loaded by path."""
     from pathlib import Path
@@ -1606,7 +1631,14 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     # off CUDA healda imports Triton, which only the install's stub supplies.
     if device != "cuda" and request["model_class"] != "HealDAv2":
         raise RuntimeError(f"{request['model_class']} has no torch kernel forms; it runs only on CUDA")
-    kernels = _healda_kernels(device, request) if request["model_class"] == "HealDAv2" else None
+    kernels = None
+    if request["model_class"] == "HealDAv2":
+        compile_cache = _healda_compile_cache(torch, device, request)
+        kernels = _healda_kernels(device, request)
+        if compile_cache is not None:
+            kernels = dict(kernels, compile_cache=compile_cache)
+            _progress(clock, f"compiled kernels kept in: {compile_cache['location']}"
+                      + (f" ({compile_cache['why']})" if "why" in compile_cache else ""))
     import earth2studio.models.da as da
     model_class = getattr(da, request["model_class"])
     begin = time.perf_counter()

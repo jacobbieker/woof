@@ -329,6 +329,27 @@ Measured on an RTX A6000 (CUDA 13), cycle 2026-01-15T00:
   24 h history was finite: surface pressure 523 to 1046 hPa, 2 m
   temperature 226 to 311 K.
 
+### Compiled kernels are kept between runs
+
+HealDA compiles its network on first use. On CUDA, woof keeps the result
+beside the weights, in `<weight cache>/compiled/<key>`, so later runs start
+faster. torch's own default is the temporary folder, which a reboot or a new
+container empties. The output does not change.
+
+With 4 of the 8 frames on a busy, shared RTX A6000 (one run each), the
+network took 212 s with an empty cache and 46 s in a new process with a
+filled one. A full 8-frame run has not been timed.
+
+- Size: about 85 MB per key. A new torch, Triton, CUDA, driver, GPU model,
+  Python, HealDA or weights version starts a new key, and old ones are not
+  deleted. Delete `compiled/` at any time; `key.json` says what each folder
+  is for.
+- `TORCHINDUCTOR_CACHE_DIR`, `TRITON_CACHE_DIR` and `TRITON_HOME` still win
+  when you set them.
+- If the folder cannot be written, torch's default is used. The runner log
+  and the receipt (`kernels.compile_cache`) say so.
+- Two runs can share the folder. Metal does not use it.
+
 ### On Metal or another host without CUDA 13
 
 On a Mac, HealDA runs natively on the Metal GPU through torch MPS. The
