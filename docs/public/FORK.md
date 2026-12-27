@@ -1177,6 +1177,9 @@ strict `GPUWM_WRF_EXACT=1` process or every correct-mode key set false
 (WRF route), `--physics-mode exact` (hex door), or
 `config_physics_mode = 'exact'` (MPAS-Ocean, MALI and MPAS-Seaice config
 dicts).
+Known fault, since WOOF 1.1.0: a hex forecast with WOOF's column physics
+(not the MPAS suites) keeps these corrections on under `--physics-mode exact`
+alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
 - `woof_quirk_corrections` is the umbrella. Unset (the default), the
   corrections follow the mode, and a correction's own key wins: that
   turns one off in correct mode, or on in exact mode. `"all"` / `"none"`
