@@ -1038,6 +1038,10 @@ _OPTIONAL_STAGED_IMPORTS = {
         "microphysics_zero_out reads the dycore's boundary-forcing test only after a forecast microphysics step; preparation steps no scheme",
     ("woof/core/partial_nest_fall.py", "woof.io.restart"):
         "keep_checkpoint_fallout reads a checkpoint's header only when a forecast resumes; preparation resumes nothing",
+    ("woof/physics_repairs.py", "woof.core.preflight"):
+        "changed_schemes names a resumed forecast's changed kernels; preparation resumes nothing",
+    ("woof/physics_repairs.py", "woof.kernel_prewarm"):
+        "changed_schemes names a resumed forecast's changed kernels; preparation resumes nothing",
     ("woof/core/physics_continuation.py", "woof.io.restart"):
         "continuation_slots reads the restart writer's slot list only when a forecast relocates a nest or checkpoints; preparation does neither",
     ("woof/certify/pins.py", "woof.supervisor"):

@@ -77,6 +77,8 @@ releases and is kept as upstream wrote it.
 - `--physics cu_physics=3 --physics ishallow=1` on a hex run is no longer refused as a Grell key without a Grell scheme.
 - Metal: the hex suites whose 32-bit sine and cosine came with 1.2.12, and the hail diagnostics, translate again (`sinpif`,
   `cospif` and `lgammaf` were unknown to the translator).
+- A resumed one-domain forecast with Thompson aerosol-aware microphysics keeps its settled-cloud total (CLOUDNC); 1.2.13
+  dropped it at every resume. No other field was affected.
 - A forecast continued from a checkpoint of before 1.2.13 names each scheme that was repaired without a setting.
 - `woof resume` and `woof branch` of a default hex run work again, and so does giving the same command again: each keeps
   its record of the run in a file of its own (`door-request.json`, `forecast-request.json`).
