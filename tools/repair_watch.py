@@ -2,8 +2,9 @@
 
     python tools/repair_watch.py OUT -- python -m woof go exact.toml ...
 
-Every process the command starts wraps the functions that decide (ASKED below) and the kernel text loader, and writes OUT/<pid>.json at its end. The report counts the answers by call site and names the repair
-macros of the kernel texts it composed. Under ``physics.mode = "exact"`` no site may answer yes and no text may hold a
+Every process the command starts wraps the functions that decide (ASKED below) and the kernel text loader, and writes
+OUT/<pid>.json at its end. The report counts the answers by call site and names the repair macros of the kernel texts
+it composed. Under ``physics.mode = "exact"`` no site may answer yes and no text may hold a
 repair, whatever the numerics: the exit code is 1 when one does, or when nothing was asked at all. Under correct mode
 the report only lists them (``--list``). docs/dev/option-smoke.md
 """
