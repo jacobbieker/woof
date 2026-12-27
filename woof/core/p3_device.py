@@ -278,8 +278,8 @@ def dry_air_density() -> bool:
     WRF's is ``pres/(rd*t)`` (module_mp_p3.F:2322), which strict numerics keeps; with it a column loses about 1 %
     of its rain.
     """
-    from woof.correct_mode import matched_text
-    return not matched_text()
+    from woof.physics_repairs import repairs_on
+    return repairs_on()
 
 
 def p3_source(*, kernel_dir: Path = _KDIR, native_gnu239: bool = False,

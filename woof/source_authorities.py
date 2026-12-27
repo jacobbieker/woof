@@ -1360,7 +1360,7 @@ _PACKAGED_PROFILES = MappingProxyType({
         "rw-wps-met-office-global-netcdf",
         source_format="netcdf",
         mapping="3d0cb7f5885557653e2999ab8ab3848760ff820a3c70765347c736931762c2fa",
-        composition="0102420c54d8c14b5b98cd016d82753f8a29fe9c9b61447886a38f414177871f",
+        composition="742f1f23134b6ca21535177fa132b14401c5f36de7be5fa0dc075d62a35130e4",
         provenance="8df36ca0fd6d7c3aa42c83ab5604c8adc87fbc9f54c3b24d6205b5779cae1e1a",
         data_role="met_office_global_invariant_surface",
         provenance_role="met_office_global_invariant_surface_provenance",
@@ -1379,8 +1379,8 @@ _PACKAGED_PROFILES = MappingProxyType({
             "physical_analysis_surface_mapping": {
                 "file": "rw-wps-gdas-pgrb2-land-ice-donor.mapping.json",
                 "sha256": (
-                    "d7cf604f022585ab4bfdaad292b0d27a09436e4504ff6c43"
-                    "a7d80bbf38366536"
+                    "1450cecd4eb7403f541476dc694e3132c405bb098a39a0d7"
+                    "f8c6f032a994a2ee"
                 ),
             },
         },

@@ -143,8 +143,9 @@ def rain_snow_limiter(requested=None, host_constants: str = "tempo") -> str:
     nothing in one call, nearly all of it in the semi-Lagrangian fall of rain and graupel, and ten calls rained
     11.7 % more than 360 calls of 10 s; closed makes 0.03 % and rains 1.2 % more."""
     if requested is None or requested == "auto":
-        from woof.correct_mode import matched_text
-        return "upstream" if matched_text() else "closed"
+        from woof import numerics
+        from woof.physics_repairs import process_mode
+        return "upstream" if process_mode() == "exact" or numerics.mode() == "strict" else "closed"
     if requested not in RAIN_SNOW_LIMITERS:
         raise ValueError(f"tempo_rain_snow_limiter must be one of {list(RAIN_SNOW_LIMITERS)} "
                          f"or \"auto\", got {requested!r}")

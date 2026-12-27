@@ -103,10 +103,10 @@ def _disabled(rules) -> bool:
 
 
 def _exact() -> bool:
-    """WRF exact or strict numerics: the analysis is laid down as it is, with none of the repairs round it."""
-    from woof.correct_mode import matched_text
+    """WRF exact: the analysis is laid down as it is, with none of the repairs round it (strict numerics keep them)."""
+    from woof.physics_repairs import exact_words
 
-    return matched_text()
+    return exact_words()
 
 
 def _utc(value: datetime) -> datetime:

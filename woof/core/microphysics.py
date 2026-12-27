@@ -592,8 +592,8 @@ def kessler_closed_fall() -> bool:
     ``z`` for that distance only, so the fast form hands it the lower faces of
     the layers and ``rdzk`` is one over ``dz8w``.  Strict numerics keeps WRF's.
     """
-    from woof.correct_mode import matched_text
-    return not matched_text()
+    from woof.physics_repairs import repairs_on
+    return repairs_on()
 
 
 @_ad_seam('microphysics.launch_kessler')

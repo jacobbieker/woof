@@ -41,4 +41,4 @@ def test_only_the_five_statements_move_and_a_strict_run_keeps_wrfs(monkeypatch):
     assert len(old) == len(new) and sum(a != b for a, b in zip(old, new)) == 5
     with pytest.raises(RuntimeError, match="0 of 't = exn"):
         M.repaired(M.repaired(text))
-    assert "if not is_strict(): text=repaired(text)" in inspect.getsource(M.image)
+    assert "if repairs_on(): text=repaired(text)" in inspect.getsource(M.image)

@@ -340,10 +340,11 @@ def open_water_alone() -> bool:
     regional adjoint's tape keep WRF's call.
     """
     import os
-    from woof.correct_mode import matched_text
+    from woof import correct_mode
     from woof.core import regional_speed
     return (bool(os.environ.get(regional_speed.FAST_DEFAULTS_ENV, "").strip())
-            and not matched_text()
+            and not (correct_mode.exact_run() or regional_speed.wrf_exact_requested())
+            and regional_speed._mode_now() != "strict"
             and not regional_speed._adjoint_attached())
 
 

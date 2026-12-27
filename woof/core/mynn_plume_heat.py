@@ -22,8 +22,8 @@ REPAIRS = {
 def repaired(name: str, text: str) -> str:
     """``text`` of ``name`` with its repairs, or as it is in a strict process; a text whose words moved is refused, not run
     half repaired."""
-    from woof.correct_mode import matched_text
-    if matched_text():
+    from woof.physics_repairs import repairs_on
+    if not repairs_on():
         return text
     for old, new in REPAIRS[name]:
         if text.count(old) != 1:

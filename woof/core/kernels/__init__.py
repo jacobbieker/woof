@@ -845,8 +845,8 @@ def _extra_header_text(name: str, kernel_dir: Path = _KDIR, *, fast_libm: bool |
     if ENABLED and name == "cu_osas":
         text = "#define GPUWM_COLUMN_R8_STRICT 1\n" + text
     if name in _FAST_FIX_HEADER_DEFINES:
-        from woof.correct_mode import matched_text
-        if not matched_text():
+        from woof.physics_repairs import repairs_on
+        if repairs_on():
             text = "".join(f"#define {macro} 1\n" for macro in _FAST_FIX_HEADER_DEFINES[name]) + text
     if not ENABLED and name == "wind_fitch_480":
         text += "#define GPUWM_WIND480_FAST 1\n#define glibc_sinf sinf\n#define glibc_cosf cosf\n#define glibc_asinf asinf\n"
@@ -1040,9 +1040,9 @@ _REPAIRED_UNITS = frozenset({*_FAST_FIX_DEFINES, *_FAST_FIX_HEADER_DEFINES, "den
 
 def fast_fix_text(name: str) -> str:
     """The lines that switch on unit ``name``'s corrections: empty in strict numerics and in ``physics.mode = "exact"``,
-    which run WRF's words (woof.correct_mode.matched_text)."""
-    from woof.correct_mode import matched_text
-    if name not in _FAST_FIX_DEFINES or matched_text():
+    which run WRF's words (woof.physics_repairs.repairs_on)."""
+    from woof.physics_repairs import repairs_on
+    if name not in _FAST_FIX_DEFINES or not repairs_on():
         return ""
     return "".join(f"#define {macro} 1\n" for macro in _FAST_FIX_DEFINES[name])
 
@@ -1817,8 +1817,8 @@ def _strict_words(name: str, src: str) -> str:
     Default runs of classic Thompson and of the WRF 3.9 generation of mp_physics=28 let heavy ice fall at the speed of its
     capped number and freeze no droplets from a rounding remainder of cloud.  GPUWM_NUMERICS=strict without
     GPUWM_WRF_EXACT compiles the same units and keeps every word it had (tests/test_thompson_mp8_cold_cloud.py)."""
-    from woof.correct_mode import matched_text
-    if name in ("thompson", "thompson_aerosol_sed") and matched_text():
+    from woof.physics_repairs import repairs_on
+    if name in ("thompson", "thompson_aerosol_sed") and not repairs_on():
         return "#define THOMPSON_STRICT_ICE_FALL 1\n" + src
     return src
 
