@@ -5901,8 +5901,8 @@ the full-depth nest's and that of the band without the key, by more than a repea
 | supercell, largest value in the parent within two levels of the interface | key on / off / full-depth nest | above both for | by up to | the repeat's spread |
 |---|---|---|---|---|
 | WDM7 (26), hail | 23.8 / 21.3 / 15.3 g/kg | 20 min, later 7 min | 6.9 g/kg | 2.6 g/kg |
-| WDM6 (16), graupel | 18.1 / 16.1 / 14.5 g/kg | 6 min, then three spells of 4 to 7 min | 3.4 g/kg | 1.1 g/kg |
-| Goddard (7), graupel | 3.2 / 2.1 / 2.5 g/kg | 8 min | 0.45 g/kg | 0.08 g/kg |
+| WDM6 (16), graupel | 18.1 / 16.1 / 14.5 g/kg | 6 min, then three spells of 3.5 to 6.5 min | 3.4 g/kg | 1.1 g/kg |
+| Goddard (7), graupel | 3.2 / 2.1 / 2.5 g/kg | 8 min, later 3.5 min | 0.45 g/kg | 0.08 g/kg |
 | Goddard (7), hail | 14.1 / 16.3 / 14.4 g/kg | 4.5 min | 2.1 g/kg | 1.5 g/kg |
 
 What each choice costs, as the water error in % of the rain (supercell / second storm):
