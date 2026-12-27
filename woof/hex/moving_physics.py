@@ -435,6 +435,11 @@ def restore_remapped_backend(backend, payload, weights, layout, *, base_dt, rate
     of_columns={'constructor_identity_sha256','constructor_identity_without_mavail','moisture_availability',
                 'gust_and_mynn_spacing'}
     fresh=backend.restart_state()
+    # ... and without the corrections newer than the sources' first build: restore_restart_state below keeps them off.
+    if sources:
+        from woof.checkpoint_corrections import seam_identity_kept
+        kept=seam_identity_kept(fresh['seam']['identity'],sources[0]['seam']['identity'])[0]
+        fresh={**fresh,'seam':{**fresh['seam'],'identity':kept}}
     from .other_build import remember
     for source in sources:
         remember(source.get('other_builds'))

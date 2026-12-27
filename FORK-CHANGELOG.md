@@ -14,6 +14,8 @@ releases and is kept as upstream wrote it.
 - Metal: `woof go` starts from an installed `metal-woof` wheel. A wheel built from any release from
   `metal-v1.2.10.1` until this one refuses its own libraries at start-up on a Mac. No wheel on PyPI has the fault
   (the newest there is 1.1.6.573), and running from a source checkout is not affected.
+- An older correct-mode checkpoint of the hex column route resumes again with `--restart-other-build`, one card or
+  several. Since `gf_thin_layer_downdraft` was added it was refused, whichever cumulus scheme it ran.
 - New correction `gf_thin_layer_downdraft` (correct-mode FQ33, default on; off in exact mode). WRF's Grell-Freitas
   cumulus (`cu_physics = 3`) returns NaN when the layers near its downdraft's start are thinner than about a tenth, in
   pressure, of the depth below. A scaling constant that cannot overflow is now used in those columns.
