@@ -6,6 +6,7 @@ woof/ad/gfs_v17/mp_post/gfs_mp_post_tl.cu  its loader adds glibc_exp
 woof/ad/gfsv17/noahmp/noahmp_gfs_ad.cu  its loader adds NMP_OPT_ALB
 woof/ad/gfsv17/noahmp/noahmp_gfs_tl.cu  its loader adds NMP_OPT_ALB
 woof/ad/gfsv17_drag_photochem/generated/ugwpv1_gsldrag_ad.cu  NOT PORTED: the reverse kernel reads __activemask
+woof/ad/regional/families/lbc_outflow/gather.cu  its loader adds the generated adjoint and the tape header
 woof/data/mynn471/model.cu  its loader adds mynn_glibc_expf
 woof/data/mynn480/model.cu  its loader adds mynn_glibc_expf
 woof/fddaobs/forecast.cu  its loader adds Frame

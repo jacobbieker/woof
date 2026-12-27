@@ -191,9 +191,20 @@ def _index():
     return ci.Index.create()
 
 
+#: CUDA's atomics; the translator refuses them by name on a 64-bit word.
+_ATOMICS = frozenset("atomic" + n for n in ("Add", "Sub", "Max", "Min", "Exch", "CAS", "Or", "And", "Xor", "Inc", "Dec"))
+
+#: The binary32 form's add to a binary64 word (woof/fp32_source.py, 1.2.12).  It stands in every rewritten unit and needs a
+#: 64-bit compare-and-swap, which Apple GPUs lack.  It is left out here: a unit that does add to such a word is refused
+#: ("no matching function for call to 'atomicAdd'"), and every other unit compiles.
+_W64_ATOMIC_ADD = re.compile(r"^__device__ __forceinline__ float atomicAdd\(gpuwm_w64\* p, float v\) \{\n(?: .*\n)+\}\n", re.M)
+
+
 def preprocess(source: str, defines=(), include_dirs=()) -> str:
     """``defines``: the -D macros the unit's NVRTC options carry;
     ``include_dirs``: its -I directories, searched before woof's kernels."""
+    if "atomicAdd(gpuwm_w64*" in source:
+        source = _W64_ATOMIC_ADD.sub("", source)
     from woof.io.netcdf_serialization import run_process   # the prefetch thread starts this beside netCDF writes
     result = run_process(
         [_clang(), "-E", "-P", "-x", "c++", "-std=c++17", "-nostdinc", "-nostdinc++",
@@ -5015,6 +5026,11 @@ class _Rewriter:
                 s, e = self.span(node)
                 self.edits.replace(s, e, "((void)0)")
                 continue
+            if kind == K.CALL_EXPR and node.spelling in _ATOMICS and (first := next(iter(node.get_arguments()), None)) is not None:
+                word = first.type.get_canonical().get_pointee()
+                if word.get_size() == 8:
+                    self.refuse(node, f"{node.spelling} on {word.spelling}: Apple GPUs have no 64-bit atomic add, exchange "
+                                      "or compare-and-swap")
             if kind == K.DECL_REF_EXPR and node.spelling in ("threadIdx", "blockIdx", "blockDim", "gridDim") \
                     and not self._shadows_builtin(node):
                 # Kernels have these as parameters; device functions that
