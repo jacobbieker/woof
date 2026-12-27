@@ -25,6 +25,10 @@ CALLS = {
 ALLOWED = {
     # The doctor asks whether cuSOLVER is here, in a process of its own; the check of an AMD card uses ROCm's libraries.
     ("cusolver", "woof/doctor.py"), ("curand", "woof/hip_doctor.py"),
+    # The fork's facades serve these names from NumPy and SciPy.
+    ("cusparse", "woof/backend/facade/__init__.py"), ("curand", "woof/backend/hostfacade/__init__.py"),
+    # The fork's LETKF solves with its own kernel; the library only for "library" or an ensemble the kernel cannot take.
+    ("cusolver", "woof/da/letkf.py"),
 }
 
 
@@ -44,8 +48,15 @@ def test_the_gpu_extras_bring_every_library_cupy_opens(major):
     """CuPy's own ``[ctk]`` names them, for the CuPy that is installed: cuBLAS, cudart, cuFFT, cuRAND, cuSOLVER, cuSPARSE,
     nvJitLink and NVRTC (CuPy 14.0 to 14.3).  Every extra of WOOF that names this CUDA major goes through this one."""
     extras = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]
-    cupy = [Requirement(line) for line in extras[f"gpu-cu{major}"] if line.startswith("cupy")]
-    assert [(r.name, r.extras, str(r.specifier)) for r in cupy] == [(f"cupy-cuda{major}x", {"ctk"}, ">=14.0")]
+    needs = [Requirement(line) for line in extras[f"gpu-cu{major}"]]
+    cupy = [r for r in needs if r.name.startswith("cupy")]
+    assert [(r.name, str(r.specifier)) for r in cupy] == [(f"cupy-cuda{major}x", ">=14.0")]
+    if major == 12:
+        assert cupy[0].extras == {"ctk"}
+    else:  # the fork names [ctk]'s parts, so cuBLAS and cuSOLVER can move with a PyTorch build's pins
+        named = set().union(*(r.extras for r in needs if r.name == "cuda-toolkit"))
+        named |= {r.name.removeprefix("nvidia-").removeprefix("cuda-") for r in needs if r.name.startswith("nvidia-")}
+        assert named >= {"cublas", "cudart", "cufft", "curand", "cusolver", "cusparse", "nvrtc", "nvjitlink"}
     assert any(f"[gpu-cu{major}" in line for line in extras[f"all-cu{major}"])
 
 

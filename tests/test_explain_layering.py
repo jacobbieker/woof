@@ -159,7 +159,9 @@ def test_a_component_door_answers_its_own_help(capsys):
 
     for name in COMPONENTS:
         assert cli_main([name, "--help"]) == 0
-        assert f"usage: woof {name}" in capsys.readouterr().out
+        # `woof hex --help` is the hex's own front page (woof.hex.help_pages), not an argparse usage line.
+        usage = "  woof hex COMMAND [options]" if name == "hex" else f"usage: woof {name}"
+        assert usage in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("name", _front_door_subcommands())

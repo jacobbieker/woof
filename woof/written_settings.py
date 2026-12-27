@@ -20,9 +20,10 @@ MODEL_STEP_CUMULUS = (3, 5, 6, 16)
 #: whichever schemes the file selects, so an unread one is not a setting that
 #: went astray (:func:`woof.wrf_reference.reference_generations`).
 GENERATION_PINS = frozenset((
-    "cu_gf_version", "gwdo_version", "ntu_version", "ruc_soilprop",
+    "boulac_generation", "chem_prep_version", "cu_gf_version", "diffusion_generation", "fogdes_version",
+    "gwdo_version", "mu_relax_generation", "ntu_version", "ruc_generation", "ruc_soilprop",
     "shinhong_version", "solar_generation", "udm_version",
-    "urban_water_balance", "windfarm_fitch_version", "ysu_version"))
+    "urban_water_balance", "wdm7_version", "windfarm_fitch_version", "ysu_version"))
 
 
 def _number(value) -> bool:

@@ -21,7 +21,7 @@ storm-following nest without a namelist ([storm nests](../storm-nests.md)).
 | `input_from_hires` | `.false.` | high-resolution child terrain input is rejected (children SINT + blend the parent terrain). |
 | `interp_method_type` | `2` | only SINT (2, the WRF default per Registry.EM_COMMON:2301) is implemented. |
 | `nest_interp_coord` | `0` | isobaric nest re-interpolation is not implemented. |
-| `vert_refine_method` | `0` | vertical nest refinement is rejected (identical e_vert/eta_levels/p_top on all domains). |
+| `vert_refine_method` | `0`, `2` | vertical nest refinement takes 0 or 2: a nest with its own e_vert and eta_levels (vert_refine_method = 2) imports as a [[domain]] eta_levels under the shared p_top. |
 
 ## `&dynamics`
 
@@ -134,7 +134,7 @@ storm-following nest without a namelist ([storm nests](../storm-nests.md)).
 | `mfshconv` | `0`, `1` | must be 0 (off) or 1 (the EDMF shallow mass flux beside the QNSE PBL, module_bl_mfshconvpbl.F; WRF runs it only when the switch .EQ. 1, module_pbl_driver.F:1519). |
 | `mosaic_lu` | `0`, `1` | must be 0 or 1; nonzero requires RUC land surface. |
 | `mosaic_soil` | `0`, `1` | must be 0 or 1; nonzero requires RUC land surface. |
-| `mp_physics` | `0`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, `9`, `10`, `11`, `13`, `14`, `15`, `16`, `17`, `18`, `19`, `21`, `22`, `24`, `26`, `27`, `28`, `29`, `30`, `38`, `40`, `50`, `51`, `52`, `53`, `55`, `56`, `95`, `96`, `97`, `106`, `900` | WRF has no other value that WOOF-ArWen runs |
+| `mp_physics` | `0`, `1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, `9`, `10`, `11`, `13`, `14`, `15`, `16`, `17`, `18`, `19`, `21`, `22`, `24`, `26`, `27`, `28`, `29`, `30`, `38`, `40`, `50`, `51`, `52`, `53`, `55`, `56`, `88`, `95`, `96`, `97`, `106`, `900` | WRF has no other value that WOOF-ArWen runs |
 | `mp_physics = 12` | refused | mp_physics=12 (Milbrandt-Yau three-moment, package milbrandt3mom) is not ported, and WRF 4.6.1 and 4.7.1 do not build it either: their Registry.EM_COMMON has its package line commented out and they ship no module_mp_milbrandt3mom.F, so wrf.exe stops on it too. It predicts a third moment (reflectivity) for each precipitating class; the two-moment Milbrandt-Yau scheme (mp_physics=9) carries no third moment and is not run in its place. |
 | `mp_physics = 32` | refused | mp_physics=32 (full Khain-Lynn spectral bin microphysics, package full_khain_lynn) is not ported. It carries mass and number in dozens of size bins per hydrometeor class; the fast spectral bin scheme (mp_physics=30) is a different, reduced scheme and is not run in its place. |
 | `mp_physics = 98` | refused | mp_physics=98 (large-scale condensation, package lscondscheme) is not ported. It removes supersaturation as instantaneous rain with no cloud or ice species; no woof scheme runs it, and none is run in its place. |
@@ -147,11 +147,9 @@ storm-following nest without a namelist ([storm nests](../storm-nests.md)).
 | `opt_thcnd` | `1`, `2` | must be 1 (Johansen soil thermal conductivity) or 2 (McCumber-Pielke). |
 | `pert_sas` | `.false.`, `.true.` | ARW omits the HWRF-only trigger perturbation, regardless of pert_sas (module_cu_sas.F:3063-3069, #if HWRF==1) |
 | `ra_call_offset` | `-1`, `0` | must be -1 (old radiation call phase) or 0 (new radiation call phase). |
-| `ra_lw_physics` | `0`, `1`, `3`, `4`, `5`, `7`, `31`, `99` | WRF has no other value that WOOF-ArWen runs |
-| `ra_lw_physics = 14` | refused | WRF RRTMG-K longwave is not ported; RRTMG (4, with ra_rrtmg_variant = rrtmg_legacy for WRF's transcription) is the nearest scheme and is a different k-distribution |
+| `ra_lw_physics` | `0`, `1`, `3`, `4`, `5`, `7`, `14`, `31`, `99` | WRF has no other value that WOOF-ArWen runs |
 | `ra_lw_physics = 24` | refused | WRF fast RRTMG longwave (module_ra_rrtmg_lwf) is a separately coded solver that is not ported; ra_lw_physics = 4 with ra_rrtmg_variant = rrtmg_legacy runs WRF's RRTMG transcription |
-| `ra_sw_physics` | `0`, `1`, `2`, `3`, `4`, `5`, `7`, `99` | WRF has no other value that WOOF-ArWen runs |
-| `ra_sw_physics = 14` | refused | WRF RRTMG-K shortwave is not ported; RRTMG (4, with ra_rrtmg_variant = rrtmg_legacy for WRF's transcription) is the nearest scheme and is a different k-distribution |
+| `ra_sw_physics` | `0`, `1`, `2`, `3`, `4`, `5`, `7`, `14`, `99` | WRF has no other value that WOOF-ArWen runs |
 | `ra_sw_physics = 24` | refused | WRF fast RRTMG shortwave (module_ra_rrtmg_swf) is a separately coded solver that is not ported; ra_sw_physics = 4 with ra_rrtmg_variant = rrtmg_legacy runs WRF's RRTMG transcription |
 | `scalar_pblmix` | `0`, `1` | must be 0 (off) or 1 (WRF post-PBL scalar diffusion). |
 | `sf_lake_physics` | `0`, `1` | must be integer 0 (off) or 1 (CLM lake). |
@@ -167,8 +165,6 @@ storm-following nest without a namelist ([storm nests](../storm-nests.md)).
 | `slope_rad` | `0`, `1` | must be 0 or 1 on every domain (WRF Registry.EM_COMMON: 1 turns it on). |
 | `sst_skin` | `0`, `1` | 0 disables skin SST; 1 evolves SSTSK and DTW |
 | `swint_opt` | `0`, `1`, `2` | must be 0 (hold the radiation call's surface shortwave for the interval) or 1 (fit it to the zenith cosine at every radiation call and evaluate the fit on every step) or 2 (FARMS, woof.core.farms). |
-| `tempo_aerosolaware` | `0` | WRF 4.8.0 TEMPO flag; read only with mp_physics = 88 |
-| `tempo_hailaware` | `0` | WRF 4.8.0 TEMPO flag; read only with mp_physics = 88 |
 | `tke_budget` | `0`, `1` | MYNN TKE budget output |
 | `topo_shading` | `0`, `1` | must be 0 or 1 on every domain (WRF Registry.EM_COMMON: 1 turns it on). |
 | `topo_wind` | `0`, `1`, `2` | must be 0, 1 or 2 on every domain (WRF v4.7.1: 1 Jimenez-Dudhia, 2 the VAR form). |

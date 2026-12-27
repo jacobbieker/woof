@@ -93,7 +93,6 @@ tests/test_chem_f2cu.py  # fork-only test; runs on the fork legs, on no upstream
 tests/test_chem_gas_profile_wrf471_parity.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_chem_gbbepx.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_chem_inventory_edgar_live.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
-tests/test_chem_inventory_frames.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_chem_micm.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_chem_tuvx_configuration.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_chem_tuvx_data.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
@@ -400,7 +399,6 @@ tests/test_metal_aot.py  # fork-only test; runs on the fork legs, on no upstream
 tests/test_metal_archive_names.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_conditional_common_type.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_ext_build_lock.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
-tests/test_metal_f32s_arithmetic.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_base.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_complex_parts.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_metal_facade_device_copy.py  # fork-only test; runs on the fork legs, on no upstream battery list yet

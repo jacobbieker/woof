@@ -340,7 +340,7 @@ record, and `tests/test_physics_composition_walk.py` regenerates it on
 every release cut and compares it byte for byte. As measured:
 
 - **71986 of 718313 admission attempts are accepted**, covering **71976 distinct
-  accepted suites**, against 51 registered templates. The presets are a
+  accepted suites**, against 55 registered templates. The presets are a
   corner of the space, not the space.
 - **Every accepted run keeps every switch the file set**, checked
   against the resolved per-domain `RunConfig`. Zero rewrites. An
@@ -3527,7 +3527,7 @@ user-facing walkthrough -- the symptom, how to tell which version is
 actually executing, and how to correct the config -- is
 [NOCTURNAL-DEWPOINTS.md](NOCTURNAL-DEWPOINTS.md).
 
-The table below classifies all **48 shipped single-domain profiles**
+The table below classifies all **52 shipped single-domain profiles**
 (`woof.physics_compat.SINGLE_DOMAIN_PHYSICS_PROFILES`, which is the
 `--physics-profile` choice list). The registry carries three further
 templates that no fixed-template route declares and so have no row here
@@ -3557,7 +3557,7 @@ load, by the same guard.
 | `thompson-mp8-mynn-mynn-ruc-monthly-rrtmg-legacy-v1` | legacy RRTMG / legacy RRTMG | **yes** (Thompson, MYNN and RUC with prescribed monthly surface seeds) |
 | `thompson-mp8-mynn-mynn-ruc-monthly-solar-rrtmg-legacy-v1` | legacy RRTMG / legacy RRTMG | **yes** (the monthly suite with solar-angle land albedo) |
 | `thompson-mp28-mynn-gsd41-mynn-ruc-rrtmg-legacy-v1` | legacy RRTMG / legacy RRTMG | **yes** (aerosol-aware Thompson with the GSD MYNN v4.1 form over RUC) |
-| `thompson-mp8-mynn-mynn-noahmp-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** (the root of the LES-nest tree suite `thompson-mp8-mynn-mynn-noahmp-rte-rrtmgp-les-nest-v1`) |
+| `thompson-mp8-mynn-mynn-noahmp-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** (Thompson with MYNN and Noah-MP; also the root of the LES-nest tree suite `thompson-mp8-mynn-mynn-noahmp-rte-rrtmgp-les-nest-v1`) |
 | `thompson-mp8-pbl-off-mynn-noahmp-tke-1-5-order-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** (the nest half of that tree suite: PBL off, 1.5-order TKE) |
 | `thompson-mp28-mynn-gsd41-mynn-ruc-grell-freitas-rrtmg-legacy-v1` | legacy RRTMG / legacy RRTMG | **yes** (the row above with Grell-Freitas cumulus, NOAA's RAP configuration: the suite for grids of 4 km and coarser; like RAP (`rap_wrf.nl`) it runs HRRR's `diff_6th_factor = 0.12` and fifth-order vertical advection on the outermost grid, and RAP's own `radt = 20`, `w_damping = 1` and `epssm = 0.1`; a new file says `epssm = "auto"`, which is 0.1 and is raised, with a line in the log, on a grid whose ground is steeper than 0.1 was measured stable on) |
 | `wsm6-mynn-mynn-noahmp-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** |
@@ -3575,7 +3575,6 @@ load, by the same guard.
 | `thompson-mp8-ysu-mm5-noah-grell-devenyi-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** |
 | `thompson-mp8-ysu-mm5-noah-ucm-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** (the city suite: WRF's single-layer urban canopy on city cells, for grids finer than about 4 km) |
 | `thompson-mp8-ysu-mm5-noahmp-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** (the hrrr default with the Noah-MP land surface) |
-| `thompson-mp8-mynn-mynn-noahmp-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** (Thompson with MYNN and Noah-MP) |
 | `wdm5-mp14-ysu-mm5-noah-grell-freitas-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** |
 | `wdm7-mp26-ysu-mm5-noah-grell-freitas-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** |
 | `wsm6-ysu-mm5-noah-osas-rrtmg-legacy-v1` | legacy RRTMG / legacy RRTMG | **yes** |

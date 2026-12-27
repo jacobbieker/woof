@@ -19,8 +19,8 @@ out; `woof domain` and the physics profiles write values of their own.
 | `ztop` | not set | [CONFIGURATION.md](CONFIGURATION.md) |
 | `dt` | not set | [CONFIGURATION.md](CONFIGURATION.md) |
 | `run_seconds` | not set | [CONFIGURATION.md](CONFIGURATION.md) |
-| `clock_dt` | 0 | [domain-api.md](../domain-api.md) |
-| `p_surf` | 100000 | [domain-api.md](../domain-api.md) |
+| `clock_dt` | 0 | [ADAPTIVE-TIMESTEP.md](../ADAPTIVE-TIMESTEP.md) |
+| `p_surf` | 100000 | [les-benchmark.md](../comparisons/clima-numericalearth/les-benchmark.md) |
 | `time_step_sound` | 4 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `epssm` | 0.1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `smdiv` | 0.1 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -29,7 +29,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `damp_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `zdamp` | 5000 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `dampcoef` | 0.2 | [CONFIGURATION.md](CONFIGURATION.md) |
-| `output_interval_s` | 300 | [04-gpu-numerics.md](../manual/04-gpu-numerics.md) |
+| `output_interval_s` | 300 | [driver.md](../energy-hindcast/driver.md) |
 | `case` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
 | `hybrid_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `etac` | 0.2 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -91,8 +91,8 @@ out; `woof domain` and the physics profiles write values of their own.
 | `morr_rimed_ice` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `wsm6_hail_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `ntu_ccnty` | 2 | Background aerosol of the NTU microphysics (`mp_physics = 56`): 1 marine, 2 clean continental, 3 average continental, 4 urban. |
-| `ntu_version` | "wrf_480" | [CONFIGURATION.md](CONFIGURATION.md) |
-| `udm_version` | "wrf_480" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `ntu_version` | "wrf_481" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `udm_version` | "wrf_481" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `ra_lw_physics` | -1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `ra_sw_physics` | -1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `icloud` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -208,7 +208,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `p3_backend` | "cuda" | [PHYSICS.md](PHYSICS.md) |
 | `ntiedtke_tiedtke_closure` | false | [cumulus-cu6.md](../cumulus-cu6.md) |
 | `use_adaptive_time_step` | false | [CONFIGURATION.md](CONFIGURATION.md) |
-| `step_to_output_time` | true | [ADAPTIVE-TIMESTEP.md](../ADAPTIVE-TIMESTEP.md) |
+| `step_to_output_time` | true | [FORK.md](FORK.md) |
 | `adaptation_domain` | 1 | [ADAPTIVE-TIMESTEP.md](../ADAPTIVE-TIMESTEP.md) |
 | `target_cfl` | 1.2 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `target_hcfl` | 0.84 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -285,13 +285,13 @@ out; `woof domain` and the physics profiles write values of their own.
 | `tempo_version` | "v3.2.5" | TEMPO microphysics: `v3.2.5` is upstream's release; `v3.0.3` is the version RRFS v2 pins. |
 | `tempo_hailhyperaware` | true | TEMPO microphysics v3.2.5: `true` splits graupel from hail (hail-hyperaware), as upstream TEMPO does. |
 | `tempo_rain_snow_limiter` | "auto" | [03-physics.md](../manual/03-physics.md) |
-| `satmedmf_precision` | "double" | [03-physics.md](../manual/03-physics.md) |
+| `satmedmf_precision` | "double" | [FORK.md](FORK.md) |
 | `satmedmf_options` | "hr4" | Version of the GFS boundary layer: `hr4`, or `gfs_v17` for GFS v17's code and options. |
 | `gfs_sas_precision` | "double" | [03-physics.md](../manual/03-physics.md) |
 | `oz_phys_2015` | false | `true` carries ozone with GFS's 2015 ozone chemistry and its monthly forcing. Off by default. |
 | `h2o_phys` | false | `true` adds GFS's stratospheric water-vapour chemistry. Off by default. |
 | `gfs_photochem_precision` | "double" | Precision of the two GFS chemistry schemes: `double`, or `single` in fast numerics. |
-| `tempo_precision` | "auto" | [03-physics.md](../manual/03-physics.md) |
+| `tempo_precision` | "auto" | [FORK.md](FORK.md) |
 | `tempo_inner_seconds` | 0 | TEMPO microphysics (experimental): longest inner step in seconds; a longer model step calls TEMPO several times. 0 is one call per step. |
 | `tempo_sedi_semi` | -1 | TEMPO microphysics (experimental): 1 lets rain and ice fall by the semi-Lagrangian method; -1 and 0 keep the explicit one. |
 | `tempo_decfl` | 0 | TEMPO microphysics: Courant limit of the semi-Lagrangian fall; 0 is TEMPO's own, 10. |
@@ -392,8 +392,8 @@ out; `woof domain` and the physics profiles write values of their own.
 | `wetscav_onoff` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `chem_conv_tr` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `vertmix_onoff` | 1 | 1 mixes the chemistry and smoke fields vertically; 0 does not. |
-| `aer_ra_feedback` | 0 | [SMOKE-AND-AIR-QUALITY.md](SMOKE-AND-AIR-QUALITY.md) |
-| `aer_op_opt` | 1 | [chem-radiation-feedback.md](../chem-radiation-feedback.md) |
+| `aer_ra_feedback` | 0 | [FORK.md](FORK.md) |
+| `aer_op_opt` | 1 | [chem-coupled-aerosol-roadmap.md](../chem-coupled-aerosol-roadmap.md) |
 | `dust_alpha` | 1 | AFWA dust: factor on the dust emission. |
 | `dust_gamma` | 1 | AFWA dust: exponent of the soil erodibility. |
 | `dust_smtune` | 1 | AFWA dust: factor on the soil moisture effect. |
@@ -401,12 +401,20 @@ out; `woof domain` and the physics profiles write values of their own.
 | `mynn_chem_vertmx` | false | [SMOKE-AND-AIR-QUALITY.md](SMOKE-AND-AIR-QUALITY.md) |
 | `fire_emission_mode` | "trailing_24h_dcycle" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `plume_fire_properties` | "frp" | What sizes a smoke plume: `frp`, the measured fire power, or `landuse`, WRF-Chem's table. |
-| `aerosol_mp_coupling` | "auto" | [SMOKE-AND-AIR-QUALITY.md](SMOKE-AND-AIR-QUALITY.md) |
+| `aerosol_mp_coupling` | "auto" | [FORK.md](FORK.md) |
 | `simple_dir_fdb` | 0 | [solar-products.md](../solar-products.md) |
 | `enh_vermix` | false | [CONFIGURATION.md](CONFIGURATION.md) |
 | `flam_part` | -1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `aer_drydep_opt` | 0 | 111 deposits smoke at the ground as HRRR-Smoke does; 0 deposits none for fields without a scheme of their own. |
+| `photdt` | 0 | Minutes between photolysis (FTUV) calls; 0 is every step. |
+| `so2so4_qc_threshold` | 0 | [FORK.md](FORK.md) |
+| `inventory_temporal_profiles` | "edgar" | [FORK.md](FORK.md) |
+| `fire_diurnal_profile` | "solar" | [FORK.md](FORK.md) |
+| `bio_emiss_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `bioemdt` | 0 | [FORK.md](FORK.md) |
 | `conv_tr_wetscav` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `conv_tr_aqchem` | 1 | [FORK.md](FORK.md) |
+| `dust_schme` | 2 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `tc_flux_curve` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `tc_spray` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `tc_spray_partition` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -584,8 +592,13 @@ out; `woof domain` and the physics profiles write values of their own.
 | `sr_y` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `fire_static` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
 | `fire_fuel_namelist` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `fire_suppression` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `fire_crown` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `fire_crown_cbh` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `fire_smoke` | false | [CONFIGURATION.md](CONFIGURATION.md) |
-| `ocean_config` | empty | [README.md](../ocean/README.md) |
+| `fire_nest_check` | "warn" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `fire_nest_check_wind` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `ocean_config` | empty | [WRF-HYDRO-NEMO.md](../coupling/WRF-HYDRO-NEMO.md) |
 | `waves` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `waves_options` | empty | Settings of the wave model named by `waves`, as a table; `--waves-options` gives the same. |
 | `hailcast_opt` | -1 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -675,9 +688,9 @@ out; `woof domain` and the physics profiles write values of their own.
 | `irr_end_julianday` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `irr_freq` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `irr_ph` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
-| `seaice_albedo_opt` | 0 | [PHYSICS.md](PHYSICS.md) |
-| `seaice_snowdepth_opt` | 0 | [PHYSICS.md](PHYSICS.md) |
-| `seaice_thickness_opt` | 0 | [PHYSICS.md](PHYSICS.md) |
+| `seaice_albedo_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `seaice_snowdepth_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `seaice_thickness_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `seaice_thickness_default` | 3 | Sea ice: thickness in metres that the land surface uses when `seaice_thickness_opt = 0`. |
 | `seaice_snowdepth_min` | 0.001 | Sea ice: least snow depth on ice, metres. |
 | `seaice_snowdepth_max` | 1e+10 | Sea ice: most snow depth on ice, metres. |
@@ -692,7 +705,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `afwa_bad_data_check` | 0 | [PHYSICS.md](PHYSICS.md) |
 | `afwa_diag_opt` | 0 | [PHYSICS.md](PHYSICS.md) |
 | `afwa_therm_opt` | 0 | [PHYSICS.md](PHYSICS.md) |
-| `afwa_ptype_opt` | 0 | [PHYSICS.md](PHYSICS.md) |
+| `afwa_ptype_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `afwa_vil_opt` | 0 | [PHYSICS.md](PHYSICS.md) |
 | `afwa_radar_opt` | 0 | [PHYSICS.md](PHYSICS.md) |
 | `afwa_vis_opt` | 0 | [PHYSICS.md](PHYSICS.md) |
@@ -738,7 +751,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `moist_adv_dfi_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `dfi_constant_bc` | false | Digital filter start (`dfi_opt`): `true` holds the edges fixed while the filter runs. |
 | `dfi_time_dim` | 1000 | Digital filter start (`dfi_opt`): most steps the filter may take. |
-| `couple_farms` | false | [PHYSICS.md](PHYSICS.md) |
+| `couple_farms` | false | [CONFIGURATION.md](CONFIGURATION.md) |
 | `cu_rad_feedback` | false | [CONFIGURATION.md](CONFIGURATION.md) |
 | `rrtmg_aer3_source` | "operational_fork" | Aerosol optics under `aer_opt = 3`: `operational_fork` is HRRR's code, `wrf_461` stock WRF's. |
 | `rk_ord` | 3 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -834,14 +847,14 @@ out; `woof domain` and the physics profiles write values of their own.
 | `sf_mynn_sfcflux_land` | 0 | [WRF-NAMELIST-VALUES.md](WRF-NAMELIST-VALUES.md) |
 | `sf_mynn_sfcflux_water` | 1 | [WRF-NAMELIST-VALUES.md](WRF-NAMELIST-VALUES.md) |
 | `shalwater_z0` | 0 | [WRF-NAMELIST-VALUES.md](WRF-NAMELIST-VALUES.md) |
-| `kim_tofd` | false | [MULTIGPU.md](MULTIGPU.md) |
+| `kim_tofd` | false | [CONFIGURATION.md](CONFIGURATION.md) |
 | `tofd_factor` | 0.003 | Size of the small-scale terrain drag that `kim_tofd` adds in the surface layer. |
 | `gwdo_version` | "wrf_471" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `gwd_dx_factor` | 2 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `gwd_if_nonhyd` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `windfarm_fitch_version` | "wrf_480" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `cu_gf_version` | "gfl_873b414" | [CONFIGURATION.md](CONFIGURATION.md) |
-| `shinhong_version` | "wrf_480" | Shin-Hong boundary layer (`bl_pbl_physics = 11`): code of WRF 4.8.0 (`wrf_480`) or 4.6.1 (`wrf_461`). |
+| `shinhong_version` | "wrf_481" | Shin-Hong boundary layer (`bl_pbl_physics = 11`): code of WRF 4.8.0 (`wrf_480`) or 4.6.1 (`wrf_461`). |
 | `shinhong_nonlocal_flux` | true | Shin-Hong, WRF 4.8.0: `true` adds the transport by large eddies. |
 | `shinhong_scu_mixing` | false | Shin-Hong, WRF 4.8.0: `true` adds mixing from the tops of stratocumulus. |
 | `shinhong_ke_dissipation` | false | Shin-Hong, WRF 4.8.0: `true` returns dissipated wind energy as heat. |
@@ -857,6 +870,103 @@ out; `woof domain` and the physics profiles write values of their own.
 | `opt_runsrf` | 0 | [WRF-NAMELIST-VALUES.md](WRF-NAMELIST-VALUES.md) |
 | `opt_runsub` | 0 | [WRF-NAMELIST-VALUES.md](WRF-NAMELIST-VALUES.md) |
 | `lbc_hydrometeor_envelope_km` | 25 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `rrtmg_spectral_output` | "none" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `radtran_wavelengths` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `radtran_interval_s` | 3600 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `radtran_umu` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `radtran_phi` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `radtran_mol_abs_param` | "reptran coarse" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `radtran_solver` | "disort" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `radtran_streams` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `radtran_pseudospherical` | false | [CONFIGURATION.md](CONFIGURATION.md) |
+| `radtran_aerosol` | "none" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `multi_perturb` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_farms` | false | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_farms_albedo` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_farms_aod` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_farms_angexp` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_farms_aerasy` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_farms_qv` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_farms_qc` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_farms_qs` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_deng` | false | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_deng_qv` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_deng_qc` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_deng_t` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_deng_w` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_thom` | false | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_thom_qv` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_thom_qc` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_thom_qi` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_thom_qs` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_thom_ni` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_cld3` | false | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_cld3_qv` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_cld3_t` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `spdt` | -1 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `num_pert_3d` | 15 | WRF-Solar EPS (`multi_perturb = 1`): how many rows of STOCHPERT.TBL are read, plus one; WRF's is 15. |
+| `nens` | 1 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `stochpert_tbl` | empty | WRF-Solar EPS (`multi_perturb = 1`): the STOCHPERT.TBL file to use; empty takes WRF's shipped table. |
+| `gf_deep_rain_evaporation_booking` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `solar_tsi_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `solar_tsi_source` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `solar_tsi_mode` | "absolute" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_file` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_solid_fraction` | 0.5 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_relax_factor` | 10 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_drag_coefficient` | 0.4 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_wall_z0` | 0.01 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `spacewx_ionosphere_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `spacewx_f107_source` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `spacewx_f107_mode` | "81day" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `spacewx_ionosphere_maps` | "ccir" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `spacewx_aurora_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `spacewx_kp_source` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `solar_ssi_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `solar_ssi_source` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `spacewx_epp_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `spacewx_epp_source` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `urban_param_file` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `ysu_surface_heat_exner` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `woof_quirk_corrections` | not set | [CONFIGURATION.md](CONFIGURATION.md) |
+| `mynn_sfclay_psih_zolzt` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `noah_smc_floor_booking` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `thompson_rain_snow_closure` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `rrtmg_lw_model_top` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `thompson_lamc_updated_rc` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `diff_metrics_seam_slope` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `noah_land_ice_rain_runoff` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `kf_capped_downdraft_rain_floor` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `mynn_sfclay_q2_land_cap` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `noah_snow_series_conductivity` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pd_adv_west_courant` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_heat_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_wall_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_roof_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `mu_relax_generation` | "wrf_481" | [CLI-OPTIONS.md](CLI-OPTIONS.md) |
+| `diffusion_generation` | "wrf_481" | [FORK.md](FORK.md) |
+| `boulac_generation` | "wrf_481" | [FORK.md](FORK.md) |
+| `fogdes_version` | "wrf_481" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `ruc_generation` | "wrf_481" | [FORK.md](FORK.md) |
+| `pert_mynn` | false | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_mynn_qv` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_mynn_qc` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_mynn_t` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_mynn_qke` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_noah` | false | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_noah_qv` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_noah_t` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_noah_smois` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `pert_noah_tslb` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `eps_deng_w_factor` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `wdm7_version` | "wrf_481" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `rhs_ph_specified_x_fourth` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `afwa_ptype_cloud_top_intent` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `chem_prep_version` | "wrf_480" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `rrtm_lw_cold_cloud_ice` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `diff_6th_rate_per_second` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `blowing_snow` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `ruc_snow_closure` | false | [CONFIGURATION.md](CONFIGURATION.md) |
 | `pbl3d_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `cloud_shadow_3d` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
@@ -864,5 +974,17 @@ out; `woof domain` and the physics profiles write values of their own.
 | `qv_relaxation_mass` | "standard" | [vapor-relaxation.md](../vapor-relaxation.md) |
 | `rain_mix6_off` | false | [CONFIGURATION.md](CONFIGURATION.md) |
 | `relax_theta_inflow_only` | false | [CONFIGURATION.md](CONFIGURATION.md) |
+| `wdm7_rain_fall_conserves_water` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `cumulus_cell_dx` | false | [CONFIGURATION.md](CONFIGURATION.md) |
+| `nest_keeps_parent_ice` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `physics_cell_dx` | not set | [CONFIGURATION.md](CONFIGURATION.md) |
+| `bioemi_ket_added_once` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `afwa_turb_opt` | 0 | [PHYSICS.md](PHYSICS.md) |
+| `noahmp_dvic_defined_start` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `noahmp_dvic_capacity_base_floor` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `noahmp_dvic_i0_moisture_floor` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `thompson_warm_rime_to_rain` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `tempo_aerosolaware` | true | [FORK.md](FORK.md) |
+| `tempo_hailaware` | true | [FORK.md](FORK.md) |
 | `vinterp_ground_floor` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `lbc_outflow` | "model" | [CONFIGURATION.md](CONFIGURATION.md) |

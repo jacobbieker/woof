@@ -454,7 +454,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 512,
+**Which keys a `[[domain]]` table may override.** Exactly these 511,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -511,7 +511,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     momentum_adv_opt  tke_budget  sase_flux_diag  hmix_k_diag  surface_energy_diag
     rrtmg_spectral_output  radtran_wavelengths  radtran_interval_s  radtran_umu
     radtran_phi  radtran_mol_abs_param  radtran_solver  radtran_streams
-    radtran_pseudospherical  cu_rad_feedback  radtran_aerosol  multi_perturb
+    radtran_pseudospherical  radtran_aerosol  multi_perturb
     pert_farms  pert_farms_albedo  pert_farms_aod  pert_farms_angexp
     pert_farms_aerasy  pert_farms_qv  pert_farms_qc  pert_farms_qs  pert_deng
     pert_deng_qv  pert_deng_qc  pert_deng_t  pert_deng_w  pert_thom  pert_thom_qv

@@ -45,17 +45,21 @@ GROUPS = (
     ("Make and run a forecast", (
         "domain", "hex", "rda", "domain-fit", "domain-tiles", "research", "case-catalog", "cyclone-setup",
         "preset", "companion-setups", "import-namelist", "go", "ensemble", "run", "resume", "branch", "downscale",
-        "standby", "race", "suite", "multi-run", "stream", "cycle")),
+        "standby", "race", "suite", "multi-run", "stream", "cycle", "local-da", "estimate", "estimate-tracks", "pack-plan",
+        "go-job", "go-job-push", "relocation")),
     ("Input data and geography", (
-        "sources", "fetch", "fetch-geog", "cds-credentials", "adapt", "prep", "sim")),
+        "sources", "fetch", "fetch-geog", "cds-credentials", "adapt", "prep", "sim", "buildings", "track",
+        "var-radar-obs", "var-lightning-obs")),
     ("Maps and output", (
         "render", "soundings", "ensemble-products", "enprod", "href", "hiresw", "sref", "simulated-radar", "storm-diagnostics",
-        "storm-detect", "cells", "export", "export-grib2", "export-awips", "ml-export")),
+        "storm-detect", "cells", "export", "export-grib2", "export-awips", "ml-export", "cell-growth", "ducting",
+        "icechunk", "icechunk-export")),
     ("Check a forecast against observations", (
         "obs", "scoreboard", "verify-visuals", "verify-ensemble")),
     ("Special forecasts", (
         "tc", "tc-tracks", "tc-verify", "tc-strata", "fire-static", "fire-ignition", "fire-danger", "fire-ideal", "hydro",
-        "ocean", "surge", "solar", "hubwind", "les-batch", "earth2", "mesh", "sensitivity")),
+        "ocean", "surge", "solar", "hubwind", "les-batch", "earth2", "mesh", "sensitivity", "fire-whatif", "windfarm",
+        "energy", "spacewx", "var", "grad")),
     ("This computer", (
         "setup", "doctor", "check", "physics-catalog", "remote", "fetch-tables", "fetch-bridges", "warm-kernels",
         "bench", "report", "update", "version")),

@@ -75,6 +75,8 @@ def main(argv=None) -> int:
     ap.add_argument("--check", action="store_true", help="fail if regenerating changes any committed byte")
     ap.add_argument("--generator", type=Path, help="a built cuda-ad-gen (default: build it with cargo)")
     args = ap.parse_args(argv)
+    # The committed files come from the texts of a strict run: a fast one bounds the loops of Kessler's fall (woof.core.pass_bound).
+    os.environ["GPUWM_NUMERICS"] = "strict"
     with tempfile.TemporaryDirectory(prefix="gpuwm-ad-regional-") as tmp:
         generator = args.generator or build_generator(Path(tmp) / "target")
         if not args.check:

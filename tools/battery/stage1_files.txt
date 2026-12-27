@@ -5474,3 +5474,10 @@ tests/test_hex_regional_nudging.py
 tests/test_hex_var_desroziers.py
 tests/test_hex_var_varqc_families.py
 tests/test_namelist_tempo_wrf48.py
+# Host tests of the merged tree: the twin repairs, the hex door and pack folders,
+# the 1.2.11 script names and the merged-code shape check.
+tests/test_correction_twins_act_once.py
+tests/test_hex_global_first_geography.py
+tests/test_hex_pack_header_folder.py
+tests/test_names_scripts_use.py
+tests/test_no_unreachable_definitions.py

@@ -81,3 +81,10 @@ tests/test_wsm6r_wrf461_column_exact.py
 tests/test_ysu_longstep.py
 tests/test_ysu_wrf461_parity.py
 tests/test_ysu_wrf461_wide_parity.py
+tests/test_boulac_keps_wrf481_parity.py
+tests/test_flg_256_levels.py
+tests/test_kfcup_cuda_oracle.py
+tests/test_metal_f32s_arithmetic.py
+tests/test_ntu_wrf481_oracle.py
+tests/test_tempo_v305.py
+tests/test_windfarm_fitch_cells_480.py

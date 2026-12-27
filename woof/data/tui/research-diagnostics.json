@@ -4,9 +4,9 @@
   "authority": {
     "tools/rustwx/crates/rw-wrfbatch/src/wrf_process.rs": "4b4ff746bdcfd7054495a7e516448f8c8324383f00c2efdc4319df488a12b034",
     "tools/rustwx/crates/rw-wrfbatch/src/local_import.rs": "db00bc71d6dacc6968b9b3474ccbb75b90dec37aea0a64ffd496c0383bc1d564",
-    "tools/rustwx/crates/rustwx-products/src/windowed.rs": "bbcbc7bc81d195d686ad397e294d7a488c6c88f13c76feb5f70eb933ae11066e",
+    "tools/rustwx/crates/rustwx-products/src/windowed.rs": "86e4a116c4788ec9129a43e7cf0e8e3195794f4e9e8ce72e30802e2b836fea32",
     "tools/rustwx/crates/rw-wrfbatch/src/derived_diagnostics.rs": "f2ad023509cbe94b8e4593fa13d061bfa29c80b7399edc632c023bba8dc781b6",
-    "tools/rustwx/crates/rustwx-calc/src/derived.rs": "a49cdb4c416aa4f0fc4d9e236398db200ee1326f0f18559338dab8d2dc547e73"
+    "tools/rustwx/crates/rustwx-calc/src/derived.rs": "68de8c649cbcd900ed5371b3288e16eb24872a0cee5e3f2ec2efe0ea97a743e6"
   },
   "products": {
     "10m_wind_1h_max": {
