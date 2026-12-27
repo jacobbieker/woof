@@ -3034,7 +3034,11 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
         unheld = unheld_land_fields(self._seam, 4)
         names = tuple(name for name in (*_REQUIRED_ARWEN_EXPORT_FIELDS, *_OPTIONAL_ARWEN_EXPORT_FIELDS)
                       if name not in unheld)
-        exported, export_inventory = diagnostic_export(self._seam, names, selective=selective, resident=resident)
+        # A selective export copies only the leaves it is asked for, so it is asked by the leaves' own names too:
+        # without them a run that writes no checkpoint, a continued one among them, left SWDDNI, SWDDIF and COSZR out.
+        leaves = tuple(key.split("/", 1)[1] for key in _ARWEN_EXPORT_KEYS.values())
+        exported, export_inventory = diagnostic_export(self._seam, (*names, *leaves), selective=selective,
+                                                       resident=resident)
         if (
             not isinstance(exported, Mapping)
             or set(exported) != {"identity", "arrays", "scalars"}

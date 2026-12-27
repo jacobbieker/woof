@@ -51,6 +51,11 @@ releases and is kept as upstream wrote it.
 - `GPUWM_NUMERICS=strict` reaches the `woof hex` commands, which ran fast without a word; `--numerics` still wins.
 - `woof resume` and `woof branch` on a hex run continue it on the fast path it ran with; before, they switched other
   kernels on and the results changed. Both take `--restart-other-build`, for a run of an earlier release.
+- The histories of the WOOF-ArWen column default hold the direct sunlight, the diffuse sunlight and the cosine of the
+  sun's angle (`swddni`, `swddif`, `coszr`) in every run; a run that wrote no checkpoint left them out, a continued run
+  among them. The model's own words were never affected.
+- `--history-vars` takes `ust`, `znt`, `snowc`, `lai`, `canwat`, `grdflx`, `sfcrunoff` and `udrunoff`, which the
+  histories already held.
 - `--physics cu_physics=3 --physics ishallow=1` on a hex run is no longer refused as a Grell key without a Grell scheme.
 - RRTMG-K radiation (`ra_lw_physics` and `ra_sw_physics = 14`) starts again under fast numerics; it was handed the
   RRTMG module, which has none of its kernels.
