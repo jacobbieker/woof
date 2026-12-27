@@ -61,6 +61,14 @@ def _run(columns, limit, dt, **inputs):
     return out
 
 
+def _air_mass(columns):
+    """kg m-2 of each cell, by the density the scheme turns fallen water into rain with: the dry air's in a plain run."""
+    from woof.core.kernels import fast_fix_text
+    given = {name: value.astype(np.float64) for name, value in columns.items()}
+    moist = 1 + 461.6 / 287 * given["qv"] if fast_fix_text("morrison_aero") else 1.0
+    return given["pres"] / (287 * given["th"] * given["pii"] * moist) * DZ
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("dt", [5.0, 20.0, 60.0])
 def test_vapour_stays_non_negative_and_only_columns_that_went_negative_move(dt):
@@ -79,7 +87,7 @@ def test_vapour_stays_non_negative_and_only_columns_that_went_negative_move(dt):
                               wrf[name][..., untouched].view(np.uint32)), name
 
     # water: the column's total and the rain it lost add up as well as they do in WRF
-    mass = (columns["pres"] / (287 * columns["th"] * columns["pii"])).astype(np.float64) * DZ
+    mass = _air_mass(columns)
 
     def water(state):
         return sum(state[n].astype(np.float64) for n in ("qv", "qc", "qr", "qi", "qs", "qg")) * mass
@@ -156,7 +164,7 @@ def test_vapour_that_arrives_negative_is_filled_by_the_largest_condensate():
     given = cell(limited, "qv") - cell(columns, "qv")
     assert (given >= 0.99e-6).all()
     assert np.abs(1004.5 * warming + latent * given).max() < 0.03 * (latent * given).min()
-    mass = (columns["pres"] / (287 * columns["th"] * columns["pii"])).astype(np.float64) * DZ
+    mass = _air_mass(columns)
 
     def water(state, rain=0.0):
         return ((sum(state[n].astype(np.float64) for n in ("qv", "qc", "qr", "qi", "qs", "qg")) * mass).sum(0)
