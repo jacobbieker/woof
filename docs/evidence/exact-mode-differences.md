@@ -138,19 +138,19 @@ In the acoustic, dynamics, mixing and advection kernels, only the Python branche
 
 ## The hexagonal model
 
-See also [Choosing exact mode](#choosing-exact-mode). Nothing like item 1 was found: its floor on the last scalar stage is MPAS's own (8.4.2, `mpas_atm_time_integration.F` 5774 and 2799). In the hexagonal model's own code, exact and strict take the same path through `keeps_original()` (`hex/numerics.py` 88). Whether that also holds for a forecast that uses the regional model's column schemes is open, see below. The branches for strict alone are compile options, a bound at `hex/cuda_physics_v841.py` 1392, a refusal at the start (`hex/mpasphys/forecast_v842.py` 331), start repairs that a user names (`hex/start_corrections.py` 73) and repeats of ensemble members. When a hexagonal run uses the regional model's column schemes, items 3 to 5 can reach it through them.
+See also [Choosing exact mode](#choosing-exact-mode). Nothing like item 1 was found: its floor on the last scalar stage is MPAS's own (8.4.2, `mpas_atm_time_integration.F` 5774 and 2799). In the hexagonal model's own code, exact and strict take the same path through `keeps_original()` (`hex/numerics.py` 88). It does not hold for a whole forecast that uses the regional model's column schemes, as measured below; the cause is open. The branches for strict alone are compile options, a bound at `hex/cuda_physics_v841.py` 1392, a refusal at the start (`hex/mpasphys/forecast_v842.py` 331), start repairs that a user names (`hex/start_corrections.py` 73) and repeats of ensemble members. When a hexagonal run uses the regional model's column schemes, items 3 to 5 can reach it through them.
 
 Two routes were run with the repair described above, for one hour each: a regional 2.5 km storm case with 9,685 cells, CUDA, in strict numerics. Route A is the frozen column route. Route B is `arwen_mpas_column` with Thompson, Grell-Freitas and MYNN named.
 
-| Compared | Start frame | Later (provisional) |
+| Compared | Start frame | Later |
 |---|---|---|
 | `--physics-mode exact` alone, before against after the repair | surface sunshine differs by up to 6.6 W/m2, in every cell | after 1 h, 2 m temperature differs by up to 2.8 K in single cells |
 | Repaired against the strict process | radiation is word-identical | after 1 h, 2 m temperature differs by up to 1.6 K in single cells |
 | Repaired, with the strict process's compile options and macros, against the strict process | route A: 0 of 96 fields differ; route B: latent heat and moisture flux differ in one cell, in the last bit | after 30 minutes, 66 fields differ on route A and 62 on route B |
 
-The start frame's results stand. The later ones are provisional, because no configuration was run twice: a further run on route A, with the compile options but not the macros, differs from the others after 30 minutes in as many fields as they differ from each other. The forecast may simply not repeat itself word for word, so the sizes after 1 h are not established as effects of the setting.
+The temperatures are the largest values in a single cell. They are effects of the setting, not of a forecast that fails to repeat itself: on route A, exact mode and the strict process were each run twice for 30 minutes, and each pair is word-identical (0 of 96 fields in 7 frames). Route B was not repeated.
 
-Whether branches taken at run time in a strict process matter here is not established either. From reading only, the places where they could are item 3 (YSU) and the schemes under [Not compared](#not-compared) (Thompson, YSU 4.6.1 and RTE+RRTMGP).
+The compile options and macros alone do not remove the later differences, so something else that reads `GPUWM_WRF_EXACT` matters too. From reading, branches taken at run time are the likely place. Which ones, or whether the compile path of some kernel escaped the test, was not measured.
 
 ## Why the tests do not show this
 
