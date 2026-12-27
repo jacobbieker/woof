@@ -1812,6 +1812,7 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "diff_metrics_seam_slope": "woof/core/dycore.py, the diffusion metrics",
     "diff_6th_rate_per_second": "woof/core/dycore.py, sixth-order diffusion",
     "wdm7_rain_fall_conserves_water": "woof/core/wdm6.py, WDM7 rain fall",
+    "gf_thin_layer_downdraft": "woof/core/gfl.py, Grell-Freitas downdraft",
     "nest_keeps_parent_ice": (
         "woof/core/nest_held.py, a Kessler or WSM5 nest's feedback"),
     "bioemi_ket_added_once": "woof/core/chem_bioemi.py, the biogenic ket add",
