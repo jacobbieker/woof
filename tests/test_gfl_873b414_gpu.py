@@ -283,7 +283,7 @@ def test_the_native_words_hold_in_fast_numerics():
                    "test_gfl_follows_the_referee_after_its_downdraft_gamma_overflows",
                    "test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses",
                    "test_the_grid_cloud_gives_the_words_of_wrf_handed_the_same_cloud",
-                   "test_the_grid_cloud_on_thin_layers"], "fast", "0")
+                   "test_the_grid_cloud_on_thin_layers"], "fast", "0", timeout=5400)  # cold kernel builds
 
 
 @pytest.mark.gpu
