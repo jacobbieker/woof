@@ -362,3 +362,24 @@ def test_the_command_record_beside_a_checkpoint_says_its_switches(tmp_path):
                                                                                    "WOOF_BINARY32": "0"}}))
     changed, env = _resumed(path)
     assert changed and env["GPUWM_FWD_SPEED"] == "1" and env["WOOF_BINARY32"] == "0"
+
+
+@pytest.mark.parametrize("names,digest,goes_on", [
+    (("engine-1", "engine-2"), "c", True), (("engine-1", "engine-2"), "x", False),
+    (("mynn-ruc-gsl", "engine-2"), "c", False), (("engine-1", "column-2"), "c", False)])
+def test_a_profile_whose_description_alone_changed_goes_on(names, digest, goes_on, monkeypatch):
+    monkeypatch.setenv(other_build.ENV, "1")
+    then = {**THERE, "profile": names[0], "constructor_identity_sha256": "c"}
+    now = {**HERE, "profile": names[1], "constructor_identity_sha256": digest}
+    if goes_on:
+        other_build.admit(then, now, physics_mode="correct")
+        with pytest.raises(ValueError, match="Exact mode promises word equality"):
+            other_build.admit(then, now, physics_mode="exact")
+        now = {**then, "profile": names[1]}     # the same build: another suite, not another wording
+    with pytest.raises(ValueError, match="differs from this run in .*profile"):
+        other_build.admit(then, now, physics_mode="correct")
+
+
+def test_a_refusal_over_rucs_snow_names_the_word_that_brings_the_old_one():
+    said = other_build.other_settings({"physics": {}}, {"physics": {"ruc_snow": "wrf_45"}})
+    assert "WOOF_HEX_RUC_SNOW=ruclsm" in said
