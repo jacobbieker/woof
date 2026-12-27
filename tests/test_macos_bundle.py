@@ -412,6 +412,10 @@ def test_on_a_mac_fetch_bridges_answers_for_the_programs_in_the_wheel_too(parts,
         return code, capsys.readouterr().out
     code, said = fetch()
     assert code == 0 and "programs that come in the wheel are in place" in said
+    assert "NOTE: WOOF" not in said
+    monkeypatch.setenv("WOOF_RW_NETCDF", "/elsewhere/rw_netcdf")
+    assert "NOTE: WOOF_RW_NETCDF is set to /elsewhere/rw_netcdf" in fetch()[1]
+    monkeypatch.delenv("WOOF_RW_NETCDF")
     (wheel / "grib2_dump").unlink()
     code, said = fetch()
     assert code == 1 and "1 program(s) that come in the wheel" in said and "grib2_dump" in said and pip in said
@@ -420,6 +424,18 @@ def test_on_a_mac_fetch_bridges_answers_for_the_programs_in_the_wheel_too(parts,
     for text in (bridges.bridge_remedy("grib2_dump"), nexrad.nexrad_remedy(), engines.remedy(spec)):
         assert pip in text and "fetch-bridges" not in text and "no prebuilt programs" not in text
     assert "fetch-bridges" in next(engines.remedy(row) for row in engines.ENGINES if row.name == "rw_mpas_mesh")
+    # a folder nobody here may write does not hide it either
+    with monkeypatch.context() as patch:
+        def owned(*a, **k):
+            raise bridge_assets.BridgeFolderUnwritable(tmp_path, OSError("read-only"))
+        patch.setattr(bridge_assets, "bridge_owner", owned)
+        code, said = fetch()
+        assert code == 1 and pip in said
+    monkeypatch.setattr(native_package, "mixed_install", lambda: "mixed.\n  pip uninstall --yes both")
+    code, said = fetch()
+    assert code == 1 and "are missing" not in said
+    for text in (said, bridges.bridge_remedy("grib2_dump"), engines.remedy(spec)):
+        assert "pip uninstall --yes both" in text and pip not in text
     assert not bridge_assets.only_in_wheel("rw_hail") and not bridge_assets.only_in_wheel("rw_fetch")
 
 

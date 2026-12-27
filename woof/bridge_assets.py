@@ -3082,7 +3082,8 @@ def _fetch_bridges_main(args) -> int:
                 code = _stage_hex_helpers(args)
             return code
     except BridgeFolderUnwritable as error:
-        return _unwritable_estate(bundle, dest, error)
+        return max(_unwritable_estate(bundle, dest, error),
+                   _check_wheel_programs(bundle) if getattr(args, "dest", None) is None else 0)
     except BridgeAssetError as error:
         print(f"woof fetch-bridges: REFUSED: {error}")
         return 2
@@ -3113,10 +3114,17 @@ def _check_wheel_programs(bundle: BundlePin) -> int:
     here = [row for row in wheel_artifacts() if only_in_wheel(row.name)]
     missing = {row.name: line for row in here
                if (line := native_package.remedy(artifact_filename(row, bundle.platform), row.name))}
+    if native_package.mixed_install() is not None:
+        print(f"woof fetch-bridges: the programs that come in the wheel cannot be used\n{native_package.put_back('')}")
+        return 1
     if missing:
         print(f"woof fetch-bridges: {len(missing)} program(s) that come in the wheel, not from the release, "
               f"are missing: {', '.join(missing)}\n{next(iter(missing.values()))}")
         return 1
+    for row in here:
+        if os.environ.get(row.env_var):
+            print(f"woof fetch-bridges: NOTE: {row.env_var} is set to {os.environ[row.env_var]}, which wins over "
+                  "the wheel's copy; unset it to use that")
     if native_package.installed().problem is None:
         print(f"woof fetch-bridges: the {len(here)} programs that come in the wheel are in place")
     return 0

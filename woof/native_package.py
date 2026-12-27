@@ -234,6 +234,15 @@ def install_command(*, reinstall: bool = False) -> str:
     return f"pip install {again}{name}{pin}"
 
 
+def put_back(subject: str) -> str:
+    """The lines that bring back ``subject``, which only the wheel carries: a comment, then the command."""
+
+    if mixed_install() is not None:
+        return f"# {mixed_install()}"
+    cause = installed().problem or f"{carrier()} itself carries {subject}; this installs it again"
+    return f"# {cause}:\n  {install_command(reinstall=True)}"
+
+
 def _pip_has_programs_for_this_system() -> bool:
     """Whether pip takes a wheel that holds programs here.
 
@@ -343,5 +352,5 @@ def stage_cause(artifact: str) -> str:
 
 __all__ = ["SHARED_PACKAGES", "carrier", "mixed_install", "CHECKOUT_RELATIVE", "NATIVE_DISTRIBUTION", "NATIVE_MANIFEST",
            "NATIVE_PACKAGE", "NATIVE_SUBDIR", "NativePackage", "bridge_dir",
-           "checkout_bridge_dir", "install_command", "installed", "remedy",
+           "checkout_bridge_dir", "install_command", "installed", "put_back", "remedy",
            "stage_cause", "stage_command"]

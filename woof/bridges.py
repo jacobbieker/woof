@@ -2825,8 +2825,7 @@ def artifact_remedy(*, env_var: str, filename: str, subject: str,
     package = native_package.remedy(filename, artifact)
     if in_wheel and package is None:
         # The wheel's copy is there and does not serve: the release holds no other.
-        package = (f"# metal-woof itself carries {subject}.  This installs it again:\n"
-                   f"  {native_package.install_command(reinstall=True)}")
+        package = native_package.put_back(subject)
     if package is not None:
         # The programs came with ``pip install recast-woof`` and this install lost
         # them: one pip line, and no build.

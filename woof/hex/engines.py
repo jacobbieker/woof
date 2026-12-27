@@ -785,11 +785,8 @@ def remedy(spec: EngineSpec) -> str:
     ]
 
     if _only_in_wheel(spec.name):
-        from woof.native_package import install_command  # noqa: PLC0415 - lazy on purpose
-        staged = [
-            f"  {install_command(reinstall=True)}",
-            f"      # metal-woof itself carries {spec.name}; this installs it again.",
-        ]
+        from woof.native_package import put_back  # noqa: PLC0415 - lazy on purpose
+        staged = ["  " + put_back(spec.name)]
 
     bundled = gpuwm_bundles(spec)
     if bundled is not None and no_bundle_for_this_machine():
