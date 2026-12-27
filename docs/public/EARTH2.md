@@ -345,8 +345,9 @@ filled one. A full 8-frame run has not been timed.
   deleted. Delete `compiled/` at any time; `key.json` says what each folder
   is for.
 - `TORCHINDUCTOR_CACHE_DIR`, `TRITON_CACHE_DIR` and `TRITON_HOME` still win
-  when you set them.
-- If the folder cannot be written, torch's default is used. The runner log
+  when you set them. With the first one set, woof changes nothing.
+- If the folder cannot be written, or its disk has less than 1 GiB free,
+  torch's default is used. The runner log
   and the receipt (`kernels.compile_cache`) say so.
 - Two runs can share the folder. Metal does not use it.
 

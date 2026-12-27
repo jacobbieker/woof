@@ -16,9 +16,12 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import tempfile
 
 INDUCTOR, TRITON, TRITON_HOME = "TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR", "TRITON_HOME"
+# HealDA v2 fills about 85 MB; a disk that ran full while compiling would stop the analysis
+FREE_BYTES = 1 << 30
 
 
 def given_settings(environ=os.environ):
@@ -27,11 +30,14 @@ def given_settings(environ=os.environ):
 
 
 def _version(name):
-    from importlib.metadata import PackageNotFoundError, version
+    """A distribution's version, with the commit where it was installed from git (HealDA's version is fixed)."""
+    from importlib.metadata import PackageNotFoundError, distribution
     try:
-        return version(name)
+        found = distribution(name)
     except PackageNotFoundError:
         return None
+    commit = json.loads(found.read_text("direct_url.json") or "{}").get("vcs_info", {}).get("commit_id")
+    return f"{found.version}+{commit}" if commit else found.version
 
 
 def _driver(path="/proc/driver/nvidia/version"):
@@ -54,22 +60,29 @@ def cache_key(torch, *, model, code, weights):
 
 
 def _usable(folder):
-    """Create ``folder`` and prove a file can be written and renamed in it."""
+    """Create ``folder`` and prove that data can be written and renamed in it, with room to spare."""
     folder.mkdir(parents=True, exist_ok=True)
+    free = shutil.disk_usage(folder).free
+    if free < FREE_BYTES:
+        raise OSError(f"{free / 2**20:.0f} MiB free, {FREE_BYTES / 2**20:.0f} needed")
     handle, name = tempfile.mkstemp(dir=folder, prefix=".probe-")
-    os.close(handle)
-    os.replace(name, name + ".done")
-    os.remove(name + ".done")
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(bytes(1 << 20))
+        os.replace(name, name + ".done")
+        name += ".done"
+    finally:
+        os.remove(name)
 
 
 def configure(root, key, given, environ=os.environ):
     """Point torch and Triton at ``root/<digest of key>``; returns the receipt's record.
 
-    A location in ``given`` (:func:`given_settings`) is left alone. If the folder cannot be used, or the key
+    A location in ``given`` (:func:`given_settings`) is left alone. Torch's own covers the Triton files of the
+    code it generates, so with it set nothing changes at all. If the folder cannot be used, or the key
     is ``None``, torch's own defaults stay in force: the analysis runs, and compiles as before."""
-    ours = [name for name in (INDUCTOR, TRITON)
-            if name not in given and not (name == TRITON and TRITON_HOME in given)]
-    if not ours:
+    ours = [INDUCTOR] if TRITON in given or TRITON_HOME in given else [INDUCTOR, TRITON]
+    if INDUCTOR in given:
         return {"location": "caller", "directories": dict(given)}
     if key is None:
         return {"location": "torch default", "why": "the NVIDIA driver version could not be read"}
@@ -85,7 +98,7 @@ def configure(root, key, given, environ=os.environ):
             temporary.write_text(text + "\n", encoding="utf-8")
             os.replace(temporary, note)
     except OSError as error:
-        return {"location": "torch default", "why": f"{folder} is not writable: {error}"}
+        return {"location": "torch default", "why": f"{folder} cannot be used: {error}"}
     for name in ours:
         environ[name] = str(paths[name])
     return {"location": "weight cache", "directories": {name: str(paths[name]) for name in ours},

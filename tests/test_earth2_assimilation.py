@@ -6,6 +6,7 @@ stand-ins, numpy and xarray are real.
 from datetime import datetime
 import json
 from pathlib import Path
+import os
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -117,6 +118,24 @@ def _assimilate(request):
     result = earth2_runner.assimilate(request, 2, 0.0, None,
                                       lambda name, *_: stages.append(name))
     return result, stages
+
+
+def test_an_analysis_keeps_its_compiled_kernels_beside_the_weights(fake_runtime, monkeypatch, tmp_path):
+    cache = earth2_runner._COMPILE_CACHE
+    monkeypatch.setattr(sys.modules["earth2studio.models.auto"], "Package", lambda root, **_: root, raising=False)
+    monkeypatch.setattr(earth2_runner, "_GIVEN_COMPILE_CACHE", {})
+    monkeypatch.setattr(cache, "cache_key", lambda torch, **parts: parts)
+    order = []
+    monkeypatch.setattr(earth2_runner, "_healda_kernels",
+                        lambda *_: order.append(os.environ[cache.INDUCTOR]) or {"kernels": "upstream", "patched": []})
+    for name in (cache.INDUCTOR, cache.TRITON):
+        monkeypatch.setenv(name, "torch-default")
+    result, _ = _assimilate(_request(tmp_path, weight_cache=str(tmp_path / "weights"), package_root="p@rev"))
+    record = result["kernels"]["compile_cache"]
+    assert record["location"] == "weight cache" and result["kernels"]["kernels"] == "upstream"
+    # Set before the kernels, and so before the model is imported
+    assert order == [record["directories"][cache.INDUCTOR]]
+    assert order[0].startswith(str(tmp_path / "weights" / "compiled"))
 
 
 def test_analysis_is_member_zero_lead_zero_with_observation_inventory(fake_runtime, tmp_path):

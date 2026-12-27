@@ -60,7 +60,7 @@ def test_an_unreadable_driver_keeps_torchs_defaults(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("given,ours", [
-    ({cc.INDUCTOR: "/mine"}, {cc.TRITON}), ({cc.TRITON: "/mine"}, {cc.INDUCTOR}),
+    ({cc.INDUCTOR: "/mine"}, set()), ({cc.TRITON: "/mine"}, {cc.INDUCTOR}),
     ({cc.TRITON_HOME: "/mine"}, {cc.INDUCTOR}), ({cc.INDUCTOR: "/a", cc.TRITON: "/b"}, set())])
 def test_the_callers_own_locations_are_left_alone(tmp_path, given, ours):
     environ = dict(given)
@@ -74,7 +74,32 @@ def test_a_folder_that_cannot_be_written_falls_back(tmp_path):
     blocked.write_text("")  # a file where the folder should be: refused for any user, root included
     environ = {}
     record = cc.configure(blocked, KEY, {}, environ)
-    assert record["location"] == "torch default" and "not writable" in record["why"] and environ == {}
+    assert record["location"] == "torch default" and "cannot be used" in record["why"] and environ == {}
+
+
+def test_a_nearly_full_disk_falls_back(monkeypatch, tmp_path):
+    monkeypatch.setattr(cc.shutil, "disk_usage", lambda path: SimpleNamespace(free=cc.FREE_BYTES - 1))
+    environ = {}
+    record = cc.configure(tmp_path, KEY, {}, environ)
+    assert record["location"] == "torch default" and "needed" in record["why"] and environ == {}
+
+
+def test_a_failed_write_falls_back_and_leaves_no_probe(monkeypatch, tmp_path):
+    def full(*_):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(cc.os, "replace", full)
+    environ = {}
+    assert cc.configure(tmp_path, KEY, {}, environ)["location"] == "torch default"
+    assert environ == {} and not [p for p in tmp_path.rglob("*") if p.is_file()]
+
+
+def test_a_git_installed_model_is_known_by_its_commit(monkeypatch):
+    import importlib.metadata as metadata
+    found = SimpleNamespace(version="0.1.0", read_text=lambda name: '{"vcs_info": {"commit_id": "abc"}}')
+    monkeypatch.setattr(metadata, "distribution", lambda name: found)
+    assert cc._version("healda") == "0.1.0+abc"
+    found.read_text = lambda name: None
+    assert cc._version("healda") == "0.1.0"
 
 
 def _configure(root, queue):
