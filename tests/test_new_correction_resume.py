@@ -50,6 +50,31 @@ def test_every_kept_key_is_an_on_by_default_correction():
     assert all(getattr(RunConfig, key) is True for key in RESUME_KEPT_KEYS)
 
 
+#: The corrections that came before checkpoints were made to resume without a newer one.  Do not add to it.
+_FIRST = set("""afwa_ptype_cloud_top_intent bioemi_ket_added_once diff_6th_rate_per_second diff_metrics_seam_slope
+    eps_deng_w_factor gf_deep_rain_evaporation_booking hydrometeor_handover_numbers kf_capped_downdraft_rain_floor
+    mynn_boulac_down_sign mynn_column_mass mynn_fill_heat_once mynn_fixes_v61 mynn_sfclay_psih_zolzt
+    mynn_sfclay_q2_land_cap nest_keeps_parent_ice noah_land_ice_rain_runoff noah_smc_floor_booking
+    noah_snow_series_conductivity noahmp_dvic_capacity_base_floor noahmp_dvic_defined_start
+    noahmp_dvic_i0_moisture_floor noahmp_melt_reset_esat ntiedtke_dry_mass_coupling pbl_boulac_down_sign
+    pd_adv_west_courant rhs_ph_specified_x_fourth rrtm_lw_cold_cloud_ice rrtmg_lw_model_top
+    thompson_cloud_surface_booking thompson_lamc_updated_rc thompson_rain_snow_closure thompson_warm_rime_to_rain
+    wdm6_conservative_surface wdm7_rain_fall_conserves_water wsm3_conservative_surface wsm5_conservative_surface
+    wsm6_conservative_surface wsm7_conservative_surface ysu_surface_heat_exner""".split())
+
+
+def test_a_new_correction_is_added_to_the_kept_keys():
+    """Without its key there, no older checkpoint resumes: append it to RESUME_KEPT_KEYS, last."""
+    from woof.correct_mode import CORRECTIONS
+    keys = {key for c in CORRECTIONS for key in c.keys}
+    assert _FIRST < keys and keys - _FIRST == set(RESUME_KEPT_KEYS)
+
+
+def _finding(key):
+    from woof.correct_mode import CORRECTIONS
+    return next(c.finding for c in CORRECTIONS if key in c.keys)
+
+
 @pytest.mark.parametrize("door", ("prepared", "sealed", "single", "tree", "unborn"))
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
 def test_an_older_checkpoint_resumes_without_the_correction(tmp_path, monkeypatch, key, door):
@@ -280,12 +305,12 @@ def test_what_the_user_set_is_in_no_document(tmp_path):
     assert experiment_config_document(on) == experiment_config_document(replace(on, set_corrections=()))
 
 
-@pytest.mark.parametrize("key,finding", (("gf_thin_layer_downdraft", "FQ33"), ("gf_grid_cloud", "FQ39")))
+@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
 @pytest.mark.parametrize("names", ("findings", "keys"))
-def test_an_older_hex_column_checkpoint_resumes_without_the_correction(tmp_path, key, finding, names):
+def test_an_older_hex_column_checkpoint_resumes_without_the_correction(tmp_path, key, names):
     """The hex column engines name their corrections in the checkpoint's identity, two ways."""
     from woof.checkpoint_corrections import seam_checkpoint_corrections
-    cfg = _loaded(tmp_path, key, f"{key} = true")[1].domains[0].run
+    cfg, finding = _loaded(tmp_path, key, f"{key} = true")[1].domains[0].run, _finding(key)
 
     def identity(on):
         return ({"physics_correct": ["FQ1", finding, "WB1"] if on else ["FQ1", "WB1"]} if names == "findings"
@@ -299,11 +324,12 @@ def test_an_older_hex_column_checkpoint_resumes_without_the_correction(tmp_path,
         assert seam_checkpoint_corrections(cfg, mine, stored) == (cfg, identity(True), ())
 
 
-@pytest.mark.parametrize("key,finding", (("gf_thin_layer_downdraft", "FQ33"), ("gf_grid_cloud", "FQ39")))
-def test_the_receipts_of_such_a_resume_do_not_name_the_correction(key, finding):
+@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+def test_the_receipts_of_such_a_resume_do_not_name_the_correction(key):
     """The hex adapter's own receipt block, the engine's inside it, and the run record the forecast door writes."""
     from woof.checkpoint_corrections import findings_of, receipt_without
     from woof.hex import correct_mode
+    finding = _finding(key)
     correct_mode.reset_run_record()
     try:
         block = correct_mode.engine_settings("correct")["receipt"]

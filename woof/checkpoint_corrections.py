@@ -123,11 +123,10 @@ def seam_checkpoint_corrections(cfg, identity, stored):
 
 
 def newer_correction_sets(physics):
-    """The sets of RESUME_KEPT_KEYS that ``physics`` turns on and a checkpoint's
-    build may lack: each non-empty subset, as a sorted tuple."""
-    from itertools import combinations
-    on = sorted(key for key in RESUME_KEPT_KEYS if physics.get(key) is True)
-    return [keys for size in range(1, len(on) + 1) for keys in combinations(on, size)]
+    """The RESUME_KEPT_KEYS that ``physics`` turns on and an older build
+    lacks, one tuple for each age of build: the newest, the newest two, ..."""
+    on = tuple(key for key in RESUME_KEPT_KEYS if physics.get(key) is True)
+    return [on[first:] for first in reversed(range(len(on)))]
 
 
 def findings_of(keys):

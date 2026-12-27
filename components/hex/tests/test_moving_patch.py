@@ -103,7 +103,7 @@ def test_remapped_feedback_preserves_values_with_contiguous_local_columns():
 
 
 @pytest.mark.parametrize('names',('findings','keys'))
-def test_a_move_keeps_off_the_corrections_the_source_ran_without(names):
+def test_a_move_keeps_off_the_corrections_the_source_ran_without(names,monkeypatch):
     """A run resumed from a checkpoint older than a correction moves its mesh: the target's own identity names it."""
     from copy import deepcopy
     from woof.hex.moving_physics import restore_remapped_backend
@@ -116,7 +116,9 @@ def test_a_move_keeps_off_the_corrections_the_source_ran_without(names):
     def identity(*later):
         return {'xice_threshold':.02,**({'physics_correct':['FQ1',*(f for f,_ in later)]} if names=='findings' else
                                         {'physics':{'cu_physics':3,**{k:True for _,k in later}}})}
-    both=(('FQ33','gf_thin_layer_downdraft'),('FQ39','gf_grid_cloud'))
+    both=(('FQ33','gf_thin_layer_downdraft'),('FQ22','nest_keeps_parent_ice'))        # the second stands for a next one
+    from woof import checkpoint_corrections
+    monkeypatch.setattr(checkpoint_corrections,'RESUME_KEPT_KEYS',tuple(key for _,key in both))
     source=dict(identity={},seam=dict(identity=identity(),arrays=arrays,
                 scalars=dict(elapsed_seconds=1800.,carriers={},kf_history_time=1800.)),adapter={})
     layout=SimpleNamespace(cell_l2g=np.arange(8),n_owned_cells=8)

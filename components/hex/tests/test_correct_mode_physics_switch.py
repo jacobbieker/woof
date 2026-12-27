@@ -355,10 +355,14 @@ def test_a_checkpoint_of_a_build_without_a_newer_correction_is_this_runs(monkeyp
     import numpy as np
     from types import SimpleNamespace
 
-    from woof import correct_mode as engine_mode
-    from woof.hex import cuda_suite_physics_v841 as suite
+    from woof import checkpoint_corrections, correct_mode as engine_mode
+    from woof.hex import cuda_suite_physics_v841 as suite, other_build
     from woof.hex.drivers import samehost_restart_v841 as restart
     from woof.quirk_corrections import RESUME_KEPT_KEYS
+
+    # Two corrections of today stand for the next ones, added after those of the list.
+    later = (*RESUME_KEPT_KEYS, "diff_6th_rate_per_second", "nest_keeps_parent_ice")
+    monkeypatch.setattr(checkpoint_corrections, "RESUME_KEPT_KEYS", later)
 
     values = _generic_values(physics_mode="correct", physics={
         "mp_physics": 8, "cu_physics": 3, "bl_pbl_physics": 1, "sf_sfclay_physics": 1, "sf_surface_physics": 2,
@@ -369,16 +373,14 @@ def test_a_checkpoint_of_a_build_without_a_newer_correction_is_this_runs(monkeyp
         for name in ("soil_temperature", "soil_moisture"):
             values[name] = np.full((5, 3), 0.25 if name == "soil_moisture" else 290.0, np.float32)
 
-    def sealed_without(keys):
+    def sealed_without(keys, **changes):
         with monkeypatch.context() as patch:
             patch.setattr(engine_mode, "CORRECTIONS", tuple(
                 c for c in engine_mode.CORRECTIONS if not set(c.keys) & set(keys)))
-            return suite.seal_constructor(values)
+            return suite.seal_constructor({**values, **changes})
 
     now = suite.seal_constructor(values)
-    assert [keys for keys, *_ in now.identities_before] == [
-        ("gf_grid_cloud",), ("gf_thin_layer_downdraft",), ("gf_grid_cloud", "gf_thin_layer_downdraft")]
-    assert set(now.identities_before[-1][0]) == set(RESUME_KEPT_KEYS)
+    assert [keys for keys, *_ in now.identities_before] == [later[-n:] for n in range(1, len(later) + 1)]
     backend = SimpleNamespace(_constructor=now)
     admitted = suite.PersistentSuiteCudaPhysicsBackendV841._with_newer_corrections
 
@@ -406,10 +408,23 @@ def test_a_checkpoint_of_a_build_without_a_newer_correction_is_this_runs(monkeyp
         written = restart.identity(host=host(old), **shas)
         assert written != restart.identity(host=host(now), **shas)
         assert written in restart.earlier_identities(host=host(now), **shas)
-    other = {"identity": {"constructor_identity_sha256": "another"}}
-    assert admitted(backend, other) is other
+        # What differs in more than the newer corrections stays refused, with --restart-other-build too.
+        monkeypatch.setenv(other_build.ENV, "1")
+        for changes in ({"physics": {**values["physics"], "mp_physics": 6}},
+                        {"cumulus_scheme": "ntiedtke", "physics": {**values["physics"], "cu_physics": 16}},
+                        {"physics_correct_skip": ("WB5",)}, {"dt": 30.0, "cumulus_seconds": 30.0},
+                        {"terrain_height_m": np.full(3, 301.0, np.float32)}):
+            another = sealed_without(keys, **changes)
+            payload = {"identity": {"constructor_identity_sha256": another.identity_sha256, "engine_version": "old"}}
+            assert admitted(backend, payload) is payload
+            with pytest.raises(ValueError, match="differs from this run in constructor_identity_sha256"):
+                other_build.admit(payload["identity"], {"constructor_identity_sha256": now.identity_sha256,
+                                                        "engine_version": "new"}, physics_mode="correct")
+            assert restart.identity(host=host(another), **shas) not in [
+                restart.identity(host=host(now), **shas), *restart.earlier_identities(host=host(now), **shas)]
     # Exact mode has no corrections, and a skipped one is no difference between builds.
     assert suite.seal_constructor({**values, "physics_mode": "exact"}).identities_before == ()
-    skipped = suite.seal_constructor({**values, "physics_correct_skip": ("FQ39",)})
-    assert [keys for keys, *_ in skipped.identities_before] == [("gf_thin_layer_downdraft",)]
+    finding = next(c.finding for c in engine_mode.CORRECTIONS if later[0] in c.keys)
+    skipped = suite.seal_constructor({**values, "physics_correct_skip": (finding,)})
+    assert skipped.identities_before[-1][0] == later[1:]
     assert "identities_before" not in str(restart.identity_detail(host=host(now)))
