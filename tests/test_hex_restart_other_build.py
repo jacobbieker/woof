@@ -297,3 +297,6 @@ def test_a_profile_whose_description_alone_changed_goes_on(names, digest, goes_o
 def test_a_refusal_over_rucs_snow_names_the_word_that_brings_the_old_one():
     said = other_build.other_settings({"physics": {}}, {"physics": {"ruc_snow": "wrf_45"}})
     assert "WOOF_HEX_RUC_SNOW=ruclsm" in said
+    slots = other_build.other_settings({"cumulus_scheme": None, "gf_ishallow": 0},
+                                       {"physics": {"ruc_snow": "wrf_45", "cu_physics": 0, "km_opt": 1}})
+    assert "WOOF_HEX_RUC_SNOW=ruclsm" in slots and "differ" not in slots and "convection" not in slots

@@ -98,14 +98,17 @@ def other_settings(then: object, now: object) -> str:
     names = sorted(key for key in {*old, *new} if old.get(key) != new.get(key))
     if not names:
         return ""
-    text = "; ".join(f"{key} was {old.get(key)!r} and is {new.get(key)!r}" for key in names)
+    # One names its scheme slots and the other its physics words: the two lists have nothing in common to compare.
+    same_form = isinstance(then.get("physics"), Mapping) == isinstance(now.get("physics"), Mapping)
+    text = " Settings that differ: " + "; ".join(
+        f"{key} was {old.get(key)!r} and is {new.get(key)!r}" for key in names) + "." if same_form else ""
     hint = (" This build's default convection scheme for the mesh may be another: name the one the run had, "
             "--physics config_convection_scheme=<scheme>, or off for none."
-            if {"cumulus_scheme", "cu_physics"} & set(names) else "")
+            if same_form and {"cumulus_scheme", "cu_physics"} & set(names) else "")
     if new.get("ruc_snow") is not None and old.get("ruc_snow") is None:
         hint += (" RUC's snow is the HRRR's by default since 1.2.13: WOOF_HEX_RUC_SNOW=ruclsm in the environment "
                  "goes on with the one that run had.")
-    return f" Settings that differ: {text}.{hint}"
+    return text + hint
 
 
 def same_settings_renamed(then: Mapping, now: Mapping) -> bool:
