@@ -11,7 +11,7 @@ releases and is kept as upstream wrote it.
   and the reference data of `woof verify`, and carries its Rust programs as one archive, unpacked on first use into
   `~/.cache/woof/native` (about 105 MB; `WOOF_NATIVE_DIR` names another folder). The last version published before,
   1.1.6.573, refuses its own data tables and cannot run most forecasts.
-- `metal-woof` fetches the programs its wheel does not carry on first use, from this version's GitHub release, and
+- `metal-woof` fetches the programs its wheel does not carry on first use, from the fork's GitHub releases, and
   checks them against the checksums in the wheel. Before, they had to be built from source on a Mac.
 - `woof go` and `woof doctor` on a Mac say when CMake or the Xcode command-line tools are missing.
 - New correction `morrison_aero_vapour_limit` (correct-mode FQ25, default on; off in exact mode). In air near 160 K,

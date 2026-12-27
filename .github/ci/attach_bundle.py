@@ -1,13 +1,15 @@
-"""Attach the macOS bundle to the GitHub release of the version PyPI has just received.
+"""Attach a version's new parts to the GitHub release of the version PyPI has just received.
 
-Usage: python attach_bundle.py VERSION BUNDLE.zip SHA256SUMS [--dry-run]
+Usage: python attach_bundle.py VERSION FOLDER SHA256SUMS [--dry-run]
 
-SHA256SUMS holds the lines of the wheel and of the bundle, as the build wrote
-them.  Attaches only when PyPI serves exactly that wheel as VERSION and the
-release ``metal-vVERSION`` exists.  Never creates a release and never replaces
-or deletes a file: one of the same name and bytes counts as done, so a second
-run is safe, and one with other bytes stops the job.  ``--dry-run`` only reads.
-Needs ``gh`` with GH_TOKEN, and GITHUB_REPOSITORY.
+FOLDER holds the parts and ``parts.json`` of tools/metal_parts.py, SHA256SUMS
+the line of the wheel.  Attaches only the parts ``parts.json`` gives to the
+release ``metal-vVERSION``, only when PyPI serves exactly that wheel as VERSION
+and the release exists; those on earlier releases must be readable there.
+Never creates a release and never replaces or deletes a file: one of the same
+name and bytes counts as done, so a second run is safe, and one with other
+bytes stops the job.  ``--dry-run`` only reads.  Needs ``gh`` with GH_TOKEN,
+and GITHUB_REPOSITORY.
 """
 from __future__ import annotations
 
@@ -53,8 +55,8 @@ def on_pypi(version: str, wheel: str, digest: str) -> None:
         raise Stop(f"PyPI's {wheel} is not the wheel of this run")
 
 
-def release(repository: str, tag: str) -> tuple[int, dict[str, dict]]:
-    """(id, files by name)."""
+def release(repository: str, tag: str) -> dict[str, dict]:
+    """The release's files by name."""
     try:
         found = json.loads(gh("api", f"repos/{repository}/releases/tags/{tag}"))
     except OSError as error:
@@ -62,7 +64,7 @@ def release(repository: str, tag: str) -> tuple[int, dict[str, dict]]:
             raise Stop(f"there is no release {tag}; none is made here") from error
         raise
     rows = json.loads(gh("api", "--paginate", "--slurp", f"repos/{repository}/releases/{found['id']}/assets?per_page=100"))
-    return found["id"], {row["name"]: row for page in rows for row in page}
+    return {row["name"]: row for page in rows for row in page}
 
 
 def held(row: dict | None, size: int, digest: str) -> bool:
@@ -83,43 +85,58 @@ def readable(url: str, size: int) -> None:
             raise OSError(f"{url}: no byte range of the attached file")
 
 
-def attach(repository: str, version: str, bundle: Path, recorded: dict[str, str], dry_run: bool) -> str:
+def dry(repository: str, tag: str, new: list[dict], old: list[dict]) -> str:
+    try:
+        files = release(repository, tag)
+        there = [row["filename"] for row in new if held(files.get(row["filename"]), row["bytes"], row["sha256"])]
+        state = f"it has {len(there)} of them already"
+    except Stop as error:
+        state = str(error)
+    lines = [f"dry run, nothing attached. {tag} would get {len(new)} files, {sum(r['bytes'] for r in new):,} B: {state}"]
+    lines += [f"  new   {row['filename']}  {row['bytes']:,} B" for row in new]
+    lines += [f"  older {row['filename']}  {row['bytes']:,} B  on {row['release']}" for row in old]
+    return "\n".join(lines)
+
+
+def attach(repository: str, version: str, folder: Path, wheel: str, digest: str, dry_run: bool) -> str:
     tag = f"metal-v{version}"
-    size, digest = bundle.stat().st_size, hashlib.sha256(bundle.read_bytes()).hexdigest()
-    if recorded.get(bundle.name) != digest:
-        raise Stop(f"{bundle.name} is not the file the build recorded")
-    (wheel,) = [name for name in recorded if name.endswith(".whl")]
+    parts = json.loads((folder / "parts.json").read_text(encoding="utf-8"))
+    new, old = [r for r in parts if r["release"] == tag], [r for r in parts if r["release"] != tag]
+    for row in new:
+        path = folder / row["filename"]
+        if (path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest()) != (row["bytes"], row["sha256"]):
+            raise Stop(f"{path.name} is not the file the build recorded")
     if dry_run:
-        try:
-            _, files = release(repository, tag)
-            state = "has it already" if held(files.get(bundle.name), size, digest) else "does not have it"
-        except Stop as error:
-            state = str(error)
-        return f"dry run, nothing attached: {bundle.name} ({size:,} B, sha256 {digest}) for {tag}: {state}"
+        return dry(repository, tag, new, old)
     for attempt in range(ATTEMPTS):
         try:
-            on_pypi(version, wheel, recorded[wheel])
-            _, files = release(repository, tag)
-            if not held(files.get(bundle.name), size, digest):
-                gh("release", "upload", tag, str(bundle), "--repo", repository)
-                _, files = release(repository, tag)
-                if not held(files.get(bundle.name), size, digest):
-                    raise OSError("the attached file is not listed yet")
-            readable(f"https://github.com/{repository}/releases/download/{tag}/{bundle.name}", size)
-            return f"{bundle.name} ({size:,} B, sha256 {digest}) is on {tag}"
+            on_pypi(version, wheel, digest)
+            files = release(repository, tag)
+            # All of them are looked at before the first is sent.
+            missing = [row for row in new if not held(files.get(row["filename"]), row["bytes"], row["sha256"])]
+            for row in missing:
+                gh("release", "upload", tag, str(folder / row["filename"]), "--repo", repository)
+            files = release(repository, tag) if missing else files
+            for row in new:
+                if not held(files.get(row["filename"]), row["bytes"], row["sha256"]):
+                    raise OSError(f"{row['filename']} is not listed yet")
+            for row in parts:
+                readable(f"https://github.com/{repository}/releases/download/{row['release']}/{row['filename']}", row["bytes"])
+            return f"{tag} holds its {len(new)} new files; {len(old)} are on earlier releases"
         except OSError as error:
             print(f"try {attempt + 1} of {ATTEMPTS}: {error}", flush=True)
             if attempt == ATTEMPTS - 1:
-                raise Stop(f"not attached after {ATTEMPTS} tries; run this job again: {error}") from error
+                raise Stop(f"not complete after {ATTEMPTS} tries; run this job again: {error}") from error
             sleep(attempt)
     raise AssertionError("unreachable")
 
 
 def main(argv: list[str]) -> int:
     dry_run = "--dry-run" in argv
-    version, bundle, recorded = (arg for arg in argv if arg != "--dry-run")
+    version, folder, recorded = (arg for arg in argv if arg != "--dry-run")
     try:
-        print(attach(os.environ["GITHUB_REPOSITORY"], version, Path(bundle), sums(Path(recorded)), dry_run))
+        ((wheel, digest),) = [row for row in sums(Path(recorded)).items() if row[0].endswith(".whl")]
+        print(attach(os.environ["GITHUB_REPOSITORY"], version, Path(folder), wheel, digest, dry_run))
     except Stop as error:
         print(f"::error::{error}")
         return 1

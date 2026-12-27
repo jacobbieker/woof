@@ -156,6 +156,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve.outputs.ref }}
+          # The history, without old file contents: which commit last changed
+          # what a program is built from (tools/metal_parts.py).
+          fetch-depth: 0
+          filter: blob:none
       - id: version
         name: the version this run builds
         env:
@@ -206,7 +210,7 @@ jobs:
           save-if: false
       - if: steps.due.outputs.due == 'true'
         name: cargo build --release --locked --offline (every build-native workspace)
-        run: python .github/ci/build_native.py build
+        run: python .github/ci/build_native.py build --input-stamps
       # The bridges are staged in the checkout, by the pixi env.  The rename
       # happens only in exported copies of the committed tree: the checkout
       # keeps recast-woof's manifest, so pixi (which installs it as the
@@ -227,16 +231,17 @@ jobs:
           # The copy carries the staged bridges.
           cp -R recast-woof-rda/recast_woof_native/bridges "$RUNNER_TEMP/metal-wheel/recast_woof_native/"
       # The programs the wheel fetches on first use, and their checksums in
-      # the wheel.  attach-bundle puts the archive on the GitHub release.
+      # the wheel.  A part an earlier version's release holds is used from
+      # there; attach-bundle puts the others on this version's release.
       - if: steps.due.outputs.due == 'true'
-        name: pack the macOS bundle and pin it in the wheel's copy
+        name: pack the macOS programs in parts and pin them in the wheel's copy
         env:
+          GH_TOKEN: ${{ github.token }}   # reads the releases
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          python tools/build_bridge_bundle.py pack --release "metal-v$VERSION" --platform macos-arm64 --out bundle
-          python tools/build_bridge_bundle.py pin --release "metal-v$VERSION" --source-rev "$(git rev-parse HEAD)" \
-            --bundle "bundle/gpuwm-bridges-metal-v$VERSION-macos-arm64.zip" \
+          python tools/metal_parts.py pack --out bundle
+          python tools/metal_parts.py pin --version "$VERSION" --parts bundle \
             --out "$RUNNER_TEMP/metal-wheel/woof/data/bridges/bridge-pins.json"
       - if: steps.due.outputs.due == 'true'
         id: py
@@ -270,7 +275,6 @@ jobs:
           test -f "dist/metal_woof-${VERSION}-py3-none-macosx_14_0_arm64.whl"
           test "$(find dist -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" = 1
           (cd dist && shasum -a 256 ./* | tee ../SHA256SUMS)
-          (cd bundle && shasum -a 256 ./*.zip) | cat SHA256SUMS - | tee BUNDLE-SHA256SUMS
       - if: steps.due.outputs.due == 'true'
         name: the wheel is under PyPI's file limit
         run: python .github/ci/wheel_under_limit.py dist/*.whl
@@ -289,7 +293,7 @@ jobs:
           name: metal-woof-bundle
           path: |
             bundle/
-            BUNDLE-SHA256SUMS
+            SHA256SUMS
           compression-level: 0
           retention-days: 14
           if-no-files-found: error
@@ -360,7 +364,6 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           set -euo pipefail
-          (cd bundle/bundle && grep '\.zip$' ../BUNDLE-SHA256SUMS | shasum -a 256 -c -)
           export WOOF_BRIDGE_ASSET_URL_BASE="$RUNNER_TEMP/bundle/bundle"
           HOME="$RUNNER_TEMP/one" "$RUNNER_TEMP/smoke/bin/python" - <<'EOF'
           import subprocess
@@ -425,8 +428,8 @@ jobs:
           print-hash: true
 
   # The programs the published wheel fetches on first use go to the GitHub
-  # release of the same version, straight after the upload.  Adds one file;
-  # replaces and deletes nothing, so "re-run failed jobs" is safe at any time
+  # release of the same version, straight after the upload, but for those an
+  # earlier release holds.  Adds files; replaces and deletes nothing, so "re-run failed jobs" is safe at any time
   # (.github/ci/attach_bundle.py).  The only job here that may write to the
   # repository.
   attach-bundle:
@@ -455,7 +458,7 @@ jobs:
         run: |
           # shellcheck disable=SC2086  # empty or one flag
           python3 .github/ci/attach_bundle.py "$VERSION" \
-            "bundle/gpuwm-bridges-metal-v$VERSION-macos-arm64.zip" BUNDLE-SHA256SUMS $DRY_RUN
+            bundle SHA256SUMS $DRY_RUN
 
   attach-rehearsal:
     name: what attaching the macOS programs would do

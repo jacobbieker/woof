@@ -8198,8 +8198,9 @@ unpacks the current set again.
 
 **What it fetches on first use.** Programs that few runs need, such as those of
 `woof scoreboard` and `woof tc-tracks`, are not in the wheel. The first command that
-needs one fetches it from this version's GitHub release and checks it against
-the checksum in the wheel. `woof fetch-bridges` fetches all of them, about
+needs one fetches it from the fork's GitHub releases, with the licence texts, and
+checks it against the checksum in the wheel. The wheel names the release: this
+version's, or an earlier one's where the files have not changed since. `woof fetch-bridges` fetches all of them, about
 190 MB, for a machine that will be offline. The files of a new version can
 appear a few minutes after the version itself. `rw_href` (`woof href`,
 `woof sref`) is not among them: it needs an NVIDIA card.

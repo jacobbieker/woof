@@ -222,9 +222,19 @@ source built for Apple silicon. It never touches `publish.yml` or
   the wheel's export. No sdist is built.
 - **Bundle:** the programs the wheel does not carry, and the map data, are
   packed as `gpuwm-bridges-metal-v<version>-macos-arm64.zip`
-  (`tools/build_bridge_bundle.py`), with LICENSE, NOTICE and `licenses/`, and
-  their checksums go into the wheel. `rw_href` is left out: it needs an NVIDIA
-  card. About 190 MB a version.
+  (`tools/metal_parts.py`): one archive for each native workspace, one for the
+  maps, and one with LICENSE, NOTICE and `licenses/`, which woof fetches along
+  with any program. An archive's name holds the checksum of its content. The
+  wheel lists every archive's checksum and the release that holds it.
+  `rw_href` is left out: it needs an NVIDIA card.
+- **Reuse:** an archive that an earlier version's release holds is used from
+  there and not attached again. That version must be on PyPI, the file must
+  come from GitHub Actions, and a fresh download must have the recorded size
+  and checksum and hold the same files as this build, byte for byte. In any
+  doubt the version attaches its own copy. **So never delete a `metal-v`
+  release or a file on one: newer versions fetch from it.** Unchanged programs
+  come out the same because `build_native.py build --input-stamps` stamps them
+  with the last commit that changed their sources, not with HEAD.
 - **Smoke:** the wheel is installed into a fresh venv outside the checkout;
   it must report `metal-woof` at the tag's version, carry its bridges and
   import the MLX stack, stage the bundle from a folder, whole and one program at
@@ -247,9 +257,9 @@ source built for Apple silicon. It never touches `publish.yml` or
   digests are re-checked against the build's `SHA256SUMS`. A version without
   its GitHub release `metal-v<version>` is not built for publishing.
 - **Attach** (`.github/ci/attach_bundle.py`): straight after the upload to PyPI,
-  a Linux job adds the bundle to the release of that version, and checks that
-  it can be read without a login. It is the only job here that may write to
-  the repository. It adds one file and never replaces or deletes one, so it can
+  a Linux job adds the new archives to the release of that version, and checks
+  that all the wheel names can be read without a login. It is the only job here
+  that may write to the repository. It never replaces or deletes a file, so it can
   be run again on its own ("Re-run failed jobs"), within the 14 days GitHub
   keeps the build's files. If an upload broke off half way, GitHub can keep an
   empty file under the name; the job then stops, and a person has to remove it.

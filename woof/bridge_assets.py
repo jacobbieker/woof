@@ -153,9 +153,13 @@ SUPPORTED_PLATFORMS = ("win-x86_64", "linux-x86_64")
 METAL_PLATFORM = "macos-arm64"
 WHEEL_PLATFORMS = SUPPORTED_PLATFORMS + (METAL_PLATFORM,)
 
-#: Where the macOS bundle of each published metal-woof version is: the
-#: release publish-metal.yml attaches it to, ``metal-v<version>``.
+#: Where the macOS programs of a published metal-woof version are: the
+#: releases publish-metal.yml attaches them to, ``metal-v<version>``.  A
+#: version names, for each part, the release that holds it: its own, or an
+#: earlier one that holds the same bytes (tools/metal_parts.py).
 METAL_RELEASE_PREFIX = "metal-v"
+#: In the staging folder, beside the maps; every fetch brings them.
+LICENCE_ROOT = "licences"
 METAL_RELEASES_URL = "https://github.com/jacobbieker/woof/releases/download"
 
 #: Programs of no use on Apple silicon, so not in its bundle: ``rw_href``
@@ -1105,10 +1109,16 @@ def on_demand_artifacts() -> tuple[BundledArtifact, ...]:
     return tuple(artifact for artifact in BUNDLED_ARTIFACTS if artifact.on_demand)
 
 
-def bundled_artifacts(platform: str) -> tuple[BundledArtifact, ...]:
-    """The artifacts ``platform``'s bundle holds, in roster order."""
+def metal_artifacts() -> tuple[BundledArtifact, ...]:
+    """What metal-woof's wheel leaves to its releases, in roster order.
+
+    The on-demand programs, and the two the wheel carries that others need
+    beside them (:func:`woof.bridge_partial.fetch_partial`).
+    """
+    beside = {"rw_wrfbatch", "rw_fetch"}
     return tuple(artifact for artifact in BUNDLED_ARTIFACTS
-                 if platform != METAL_PLATFORM or artifact.name not in NOT_FOR_METAL)
+                 if (artifact.on_demand or artifact.name in beside)
+                 and artifact.name not in NOT_FOR_METAL)
 
 
 def library_abi_for(name: str) -> tuple[str, int]:
@@ -1254,6 +1264,11 @@ class BundlePin:
     asset half existed still parses; a *release* with no assets is
     refused by ``tools/build_bridge_bundle.py pin``, which is where that
     staleness would otherwise be introduced.
+
+    ``parts`` is metal-woof's form: several archives, each with the release
+    that holds it.  The bundle's own ``binaries`` and ``assets`` are then
+    theirs together, and its ``filename`` and ``sha256`` name the set; no
+    archive has them.
     """
 
     platform: str
@@ -1262,14 +1277,28 @@ class BundlePin:
     sha256: str
     binaries: tuple[BinaryPin, ...]
     assets: tuple[AssetPin, ...] = ()
+    parts: tuple[BundlePart, ...] = ()
+
+
+@dataclass(frozen=True)
+class BundlePart:
+    """One archive of a bundle in parts, and the release that holds it."""
+
+    release: str
+    archive: BundlePin
 
 
 @dataclass(frozen=True)
 class BridgePins:
-    """The packaged pins: which release, and one bundle per platform."""
+    """The packaged pins: which release, and one bundle per platform.
+
+    ``held_for`` is set on the pins of one part (:func:`part_pins`): the
+    release of the install that asks for it.
+    """
 
     release: str | None
     platforms: dict[str, BundlePin]
+    held_for: str | None = None
 
     def bundle_for(self, platform: str | None) -> BundlePin | None:
         if platform is None:
@@ -1318,38 +1347,69 @@ def parse_pins(payload: object, *, origin: str = "pins") -> BridgePins:
                  "not know; skipping that entry")
             continue
         _require(isinstance(record, dict), f"{key}: record is not an object")
-        bundle = record.get("bundle")
-        _require(isinstance(bundle, dict), f"{key}: bundle is not an object")
-        binaries_raw = record.get("binaries")
-        _require(isinstance(binaries_raw, list) and binaries_raw,
-                 f"{key}: binaries must be a non-empty list")
-        binaries: list[BinaryPin] = []
-        for entry in binaries_raw:
-            _require(isinstance(entry, dict),
-                     f"{key}: a binaries entry is not an object")
-            binaries.append(BinaryPin(
-                artifact=_string(entry, "artifact", key),
-                filename=_string(entry, "filename", key),
-                bytes=_size(entry, key),
-                sha256=_digest(entry, key)))
-        assets_raw = record.get("assets", [])
-        _require(isinstance(assets_raw, list),
-                 f"{key}: assets must be a list")
-        assets: list[AssetPin] = []
-        for entry in assets_raw:
-            _require(isinstance(entry, dict),
-                     f"{key}: an assets entry is not an object")
-            assets.append(AssetPin(
-                path=_asset_path(entry, key),
-                bytes=_size(entry, key),
-                sha256=_digest(entry, key)))
+        if "parts" in record:
+            _require(release is not None,
+                     f"{key}: a platform is pinned but the release is null")
+            platforms[key] = _bundle_in_parts(key, record["parts"], str(release))
+            continue
+        platforms[key] = _bundle_pin(key, record)
         _require(release is not None,
                  f"{key}: a platform is pinned but the release is null")
-        platforms[key] = BundlePin(
-            platform=key, filename=_string(bundle, "filename", key),
-            bytes=_size(bundle, key), sha256=_digest(bundle, key),
-            binaries=tuple(binaries), assets=tuple(assets))
     return BridgePins(release=release, platforms=platforms)
+
+
+def _bundle_in_parts(key: str, raw: object, release: str) -> BundlePin:
+    _require(isinstance(raw, list) and bool(raw),
+             f"{key}: parts must be a non-empty list")
+    parts = []
+    for entry in raw:                                # type: ignore[attr-defined]
+        _require(isinstance(entry, dict), f"{key}: a part is not an object")
+        holder = _string(entry, "release", key)
+        _require(holder.startswith(METAL_RELEASE_PREFIX) and "/" not in holder,
+                 f"{key}: a part names {holder!r}, which is no metal-woof release")
+        parts.append(BundlePart(holder, _bundle_pin(key, entry, data_only=bool(entry.get("assets")))))
+    names = [pin.filename for part in parts for pin in part.archive.binaries]
+    names += [pin.path for part in parts for pin in part.archive.assets]
+    _require(len(names) == len(set(names)), f"{key}: two parts hold the same file")
+    digest = hashlib.sha256("".join(part.archive.sha256 for part in parts).encode()).hexdigest()
+    return BundlePin(
+        platform=key, filename=f"gpuwm-bridges-{release}-{key}",
+        bytes=sum(part.archive.bytes for part in parts), sha256=digest,
+        binaries=tuple(pin for part in parts for pin in part.archive.binaries),
+        assets=tuple(pin for part in parts for pin in part.archive.assets),
+        parts=tuple(parts))
+
+
+def _bundle_pin(key: str, record: dict, data_only: bool = False) -> BundlePin:
+    bundle = record.get("bundle")
+    _require(isinstance(bundle, dict), f"{key}: bundle is not an object")
+    binaries_raw = record.get("binaries")
+    _require(isinstance(binaries_raw, list) and (binaries_raw or data_only),
+             f"{key}: binaries must be a non-empty list")
+    binaries: list[BinaryPin] = []
+    for entry in binaries_raw:
+        _require(isinstance(entry, dict),
+                 f"{key}: a binaries entry is not an object")
+        binaries.append(BinaryPin(
+            artifact=_string(entry, "artifact", key),
+            filename=_string(entry, "filename", key),
+            bytes=_size(entry, key),
+            sha256=_digest(entry, key)))
+    assets_raw = record.get("assets", [])
+    _require(isinstance(assets_raw, list),
+             f"{key}: assets must be a list")
+    assets: list[AssetPin] = []
+    for entry in assets_raw:
+        _require(isinstance(entry, dict),
+                 f"{key}: an assets entry is not an object")
+        assets.append(AssetPin(
+            path=_asset_path(entry, key),
+            bytes=_size(entry, key),
+            sha256=_digest(entry, key)))
+    return BundlePin(
+        platform=key, filename=_string(bundle, "filename", key),
+        bytes=_size(bundle, key), sha256=_digest(bundle, key),
+        binaries=tuple(binaries), assets=tuple(assets))
 
 
 def _string(record: dict, field: str, where: str) -> str:
@@ -1448,22 +1508,35 @@ def asset_url_base(pins: BridgePins) -> str:
     return f"{bridges.REPOSITORY_URL}/releases/download/{pins.release}"
 
 
-def not_there_yet(pins: BridgePins, error: object) -> str:
-    """What a 404 of a metal-woof bundle most likely is, or "".
+def part_pins(pins: BridgePins, part: BundlePart) -> BridgePins:
+    """``pins`` for one part alone: the release that holds it."""
 
-    The wheel is on PyPI some minutes before its bundle is on GitHub
-    (publish-metal.yml attaches it after the upload).
+    return BridgePins(part.release, {}, held_for=pins.release)
+
+
+def not_there_yet(pins: BridgePins, error: object) -> str:
+    """What a 404 of a metal-woof file most likely is, or "".
+
+    The wheel is on PyPI some minutes before its files are on GitHub
+    (publish-metal.yml attaches them after the upload).
     """
 
     if (getattr(error, "code", None) != 404 or not pins.release
             or not pins.release.startswith(METAL_RELEASE_PREFIX)
             or os.environ.get(ASSET_URL_BASE_ENV, "").strip()):
         return ""
-    return (f"; the files of a new version can take a few minutes to appear "
-            f"after the version itself ({pins.release}): try again shortly")
+    if pins.held_for not in (None, pins.release):
+        return (f"; it was looked for on the earlier release {pins.release}, "
+                f"which holds this part of {pins.held_for}, and is gone from "
+                "there: install a newer metal-woof")
+    return (f"; it was looked for on release {pins.release}: the files of a "
+            "new version can take a few minutes to appear after the version "
+            "itself, so try again shortly")
 
 
 def bundle_url(pins: BridgePins, bundle: BundlePin) -> str:
+    if bundle.parts:
+        return asset_url_base(pins)
     return f"{asset_url_base(pins)}/{bundle.filename}"
 
 
@@ -1516,6 +1589,8 @@ def offline_bundle_remedy(bundle: BundlePin | None) -> str:
     """The way an offline or pre-publication site points woof at a local bundle."""
 
     name = bundle.filename if bundle is not None else "this release's bridges bundle"
+    if bundle is not None and bundle.parts:
+        name = "the files `woof fetch-bridges --list` names"
     return (f"an offline site, or one ahead of this release's published "
             f"assets, sets {ASSET_URL_BASE_ENV} to a folder holding {name} "
             f"(or runs woof fetch-bridges --from that folder)")
@@ -2567,6 +2642,18 @@ def stage_from_dir(source_dir: Path, bundle: BundlePin, dest: Path,
     listed as missing, because it was read as a folder.
     """
 
+    if bundle.parts:
+        held = [part.archive for part in bundle.parts
+                if (source_dir.name == part.archive.filename if source_dir.is_file()
+                    else (source_dir / part.archive.filename).is_file())]
+        if held:
+            return [path for archive in held
+                    for path in stage_from_dir(source_dir, archive, dest,
+                                               progress=progress)]
+        if source_dir.is_file():
+            raise BridgeAssetError(
+                f"{source_dir} is none of this version's files, which are "
+                + ", ".join(part.archive.filename for part in bundle.parts))
     archive = source_dir if source_dir.is_file() else source_dir / bundle.filename
     if archive.is_file():
         verify_pinned_file(archive, expected_bytes=bundle.bytes,
@@ -2684,6 +2771,15 @@ def fetch_bundle(pins: BridgePins, bundle: BundlePin, dest: Path, *,
 
 def _fetch_bundle_owned(pins: BridgePins, bundle: BundlePin, dest: Path, *,
                         keep_bundle: bool, progress, urlopen_fn) -> list[Path]:
+    if bundle.parts:
+        # One after another, each whole or not at all: a run that breaks off
+        # keeps the parts it has, and the next one fetches the rest.
+        return [path for part in bundle.parts
+                if not _estate_complete(dest, part.archive)
+                for path in _fetch_bundle_owned(
+                    part_pins(pins, part), part.archive, dest,
+                    keep_bundle=keep_bundle, progress=progress,
+                    urlopen_fn=urlopen_fn)]
     local = verified_local_archive(bundle)
     if local is not None:
         progress(f"woof fetch-bridges: staging from {local} "
@@ -2859,8 +2955,10 @@ def _print_listing(pins: BridgePins, bundle: BundlePin, dest: Path) -> None:
           f"({host_platform_description()})")
     print(f"woof fetch-bridges: release {pins.release}")
     try:
-        print(f"woof fetch-bridges: bundle {bundle_url(pins, bundle)} "
-              f"({bundle.bytes / (1024 * 1024):.1f} MiB)")
+        for held, archive in ([(part_pins(pins, part), part.archive) for part in bundle.parts]
+                              or [(pins, bundle)]):
+            print(f"woof fetch-bridges: bundle {bundle_url(held, archive)} "
+                  f"({archive.bytes / (1024 * 1024):.1f} MiB)")
     except BridgeAssetError as error:
         print(f"woof fetch-bridges: bundle URL unavailable: {error}")
     print(f"woof fetch-bridges: destination {dest}")
@@ -2925,8 +3023,9 @@ def _fetch_bridges_main(args) -> int:
                 source = getattr(args, "from_dir", None)
                 if source is not None:
                     source = Path(source)
-                    source = source if source.is_file() else source / bundle.filename
-                    if not source.is_file():
+                    if not bundle.parts:
+                        source = source if source.is_file() else source / bundle.filename
+                    if not source.exists():
                         raise BridgeAssetError(f"--from names no {bundle.filename}: {source}")
                 fetch_partial(pins, bundle, dest, getattr(args, "artifact", None),
                               source_archive=source)
@@ -3177,7 +3276,7 @@ __all__ = [
     "SOURCE_REV_MARKER", "STALE_POLICIES", "STALE_POLICY_ENV",
     "StagedPinStatus", "forget_pin_memo", "refresh_staged_bundle",
     "staged_pin_status", "stale_policy",
-    "METAL_PLATFORM", "bundled_artifacts",
+    "METAL_PLATFORM", "BundlePart", "metal_artifacts", "part_pins",
     "SUPPORTED_PLATFORMS", "WHEEL_PLATFORMS", "wheel_host_platform", "artifact_filename", "asset_url_base",
     "bundle_url", "classify_assets", "classify_destination",
     "download_bundle", "embedded_source_revisions", "fetch_bundle",
