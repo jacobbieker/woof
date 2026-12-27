@@ -10,6 +10,9 @@ releases and is kept as upstream wrote it.
 - Metal: regional gradients and 4D-Var with the Noah land surface load again. Releases `metal-v1.2.10.327` to
   `metal-v1.2.10.400` stop with a `WorkaroundDrift` error when they load the Noah gradient kernels on a Mac (since
   #1840). No result was wrong, and CUDA was not affected.
+- Metal: NextGen's CFE runoff, the vortex initialiser, the hex tropical-cyclone potential intensity and SNICAR albedo
+  with impurities (`opt_alb = 3`) run again; they stopped with a compiler error. The vortex initialiser also compiles
+  on the CPU backend. NextGen's continuous routing initialisation is refused by name off CUDA. CUDA is unchanged.
 - Metal: the default Grell-Freitas cumulus (`cu_physics = 3`; not `cu_gf_version = 'wrf_461'`) and the hex RRFS
   suites' copy of it now build in 3 to 4 minutes the first time they run. The first took 17 to 60 minutes before.
   No result changes.
