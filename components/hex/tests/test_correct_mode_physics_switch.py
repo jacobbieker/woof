@@ -346,3 +346,70 @@ def test_generic_suite_entry_on_an_engine_without_correct_mode_names_gaps(monkey
         receipt, _ = suite.suite_correct_mode_receipt(sealed)
     assert receipt["applied"] == []
     assert [row["finding"] for row in receipt["gaps"]] == ["WB4", "WB5"]
+
+
+@pytest.mark.parametrize("land", ["noah", "slab"])
+def test_a_checkpoint_of_a_build_without_a_newer_correction_is_this_runs(monkeypatch, land):
+    """The seal holds every correction's key, so a new one changed the digest of every correct-mode run and no older
+    checkpoint resumed, not even with --restart-other-build (27 December 2026)."""
+    import numpy as np
+    from types import SimpleNamespace
+
+    from woof import correct_mode as engine_mode
+    from woof.hex import cuda_suite_physics_v841 as suite
+    from woof.hex.drivers import samehost_restart_v841 as restart
+    from woof.quirk_corrections import RESUME_KEPT_KEYS
+
+    values = _generic_values(physics_mode="correct", physics={
+        "mp_physics": 8, "cu_physics": 3, "bl_pbl_physics": 1, "sf_sfclay_physics": 1, "sf_surface_physics": 2,
+        "num_soil_layers": 4}, n_levels=40, z_interface_nominal_m=np.linspace(0.0, 20000.0, 41))
+    if land == "slab":
+        values["physics"] |= {"sf_surface_physics": 1, "num_soil_layers": 5}
+        values["surface_inputs"] = {name: np.full(3, 0.3, np.float32) for name in ("mavail", "thermal_inertia")}
+        for name in ("soil_temperature", "soil_moisture"):
+            values[name] = np.full((5, 3), 0.25 if name == "soil_moisture" else 290.0, np.float32)
+
+    def sealed_without(keys):
+        with monkeypatch.context() as patch:
+            patch.setattr(engine_mode, "CORRECTIONS", tuple(
+                c for c in engine_mode.CORRECTIONS if not set(c.keys) & set(keys)))
+            return suite.seal_constructor(values)
+
+    now = suite.seal_constructor(values)
+    assert [keys for keys, *_ in now.identities_before] == [
+        ("gf_grid_cloud",), ("gf_thin_layer_downdraft",), ("gf_grid_cloud", "gf_thin_layer_downdraft")]
+    assert set(now.identities_before[-1][0]) == set(RESUME_KEPT_KEYS)
+    backend = SimpleNamespace(_constructor=now)
+    admitted = suite.PersistentSuiteCudaPhysicsBackendV841._with_newer_corrections
+
+    def host(sealed):
+        return {"config": restart_config, "scalar_names": ["qv"], "physics_backend": "row", "constructor_receipt": {
+            "init_path": "/w/i.nc", "surface_inputs": {"inputs": {"mavail": 1}, "required": []},
+            "sealed_host_contract_audit": dict(sealed.receipt())}}
+
+    from dataclasses import make_dataclass
+    restart_config = make_dataclass("Config", [("config_dt", float, 60.0)])()
+    shas = dict(grid_sha256="g", layouts_sha256="l", part_sha256="p")
+    for keys, digest, without_mavail in now.identities_before:
+        old = sealed_without(keys)
+        assert (old.identity_sha256, old.identity_before_mavail) == (digest, without_mavail)
+        assert (without_mavail is not None) == (land == "slab")
+        stored = {"constructor_identity_sha256": digest, "other": 1}
+        mine = {"constructor_identity_sha256": now.identity_sha256, "other": 1}
+        if land == "slab":
+            stored[suite.MAVAIL_WITHOUT_KEY] = without_mavail
+            mine[suite.MAVAIL_WITHOUT_KEY] = now.identity_before_mavail
+            one = {"identity": {"constructor_identity_sha256": without_mavail}}     # ran with moisture availability 1
+            assert admitted(backend, one)["identity"]["constructor_identity_sha256"] == now.identity_before_mavail
+        assert admitted(backend, {"identity": stored, "seam": 2}) == {"identity": mine, "seam": 2}
+        # Same-host ranks compare the constructor's receipt before the backends see the checkpoint.
+        written = restart.identity(host=host(old), **shas)
+        assert written != restart.identity(host=host(now), **shas)
+        assert written in restart.earlier_identities(host=host(now), **shas)
+    other = {"identity": {"constructor_identity_sha256": "another"}}
+    assert admitted(backend, other) is other
+    # Exact mode has no corrections, and a skipped one is no difference between builds.
+    assert suite.seal_constructor({**values, "physics_mode": "exact"}).identities_before == ()
+    skipped = suite.seal_constructor({**values, "physics_correct_skip": ("FQ39",)})
+    assert [keys for keys, *_ in skipped.identities_before] == [("gf_thin_layer_downdraft",)]
+    assert "identities_before" not in str(restart.identity_detail(host=host(now)))

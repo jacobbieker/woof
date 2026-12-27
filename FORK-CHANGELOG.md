@@ -14,6 +14,8 @@ releases and is kept as upstream wrote it.
   3.5 km on the hex route the three summer totals came out 25 to 64 % above the radar analysis. `gf_grid_cloud = false`, or `--physics-correct-skip FQ39` on the hex
   route, goes back. Exact mode is unchanged. Older checkpoints resume without it, with one
   line saying so (on the hex route `--restart-other-build` is needed, as for any checkpoint of another build).
+- An older correct-mode checkpoint of the hex column route resumes again with `--restart-other-build`, one card or
+  several. Since `gf_thin_layer_downdraft` was added it was refused, whichever cumulus scheme it ran.
 - New correction `gf_thin_layer_downdraft` (correct-mode FQ33, default on; off in exact mode). WRF's Grell-Freitas
   cumulus (`cu_physics = 3`) returns NaN when the layers near its downdraft's start are thinner than about a tenth, in
   pressure, of the depth below. A scaling constant that cannot overflow is now used in those columns.
