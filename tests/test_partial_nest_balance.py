@@ -348,6 +348,53 @@ def test_a_growing_mass_gets_no_impossible_number(cell, number):
     assert size.min() >= low * (1 - 1e-4) and size.max() <= 5e9 * (1 + 1e-4)
 
 
+def _with_numbers():
+    from woof.core.partial_nest_balance import FOLLOWS
+    from woof.core.partial_nest_fall import CARRIED, FALLING, NUMBER_OF
+    for mp in sorted(FALLING):
+        names = {*NUMBER_OF[mp].values(), *CARRIED.get(mp, ()), *(("nc",) if mp in (14, 16, 26) else ())}
+        for owner in FOLLOWS:
+            if names & set(FOLLOWS[owner]):
+                yield mp, owner
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("mp,owner", list(_with_numbers()))
+@pytest.mark.parametrize("cell", ["none", "trace", "full"])
+def test_nearly_cancelling_fluxes_make_no_impossible_number(mp, owner, cell):
+    """Every scheme with numbers: the mass's face fluxes cancel to 1e-12 kg/kg, its numbers' do not."""
+    _skip_strict()
+    from test_partial_nest_fall import falling_band
+    from woof.core.partial_nest_balance import FOLLOWS
+    if mp == 9:                                          # its fallout is refused, the balance is not
+        nest = falling_band(mp, mp, balance_water=True, carry_fallout=False)
+    else:
+        nest = falling_band(mp, mp, balance_water=True)
+    b, p, c, row = nest.balance, nest.parent, nest.child, nest.species.index
+    at, mass, _ = _level(nest)
+    names = [n for n in FOLLOWS[owner] if n in nest.species]
+    assert names
+    q = {"none": 0.0, "trace": 1e-20, "full": 1e-4}[cell]
+    getattr(p, owner)[at], getattr(c, owner)[nest.k - 1] = q, 2e-4
+    for n in names:                                      # per kg: 1e3 in the band, 5e2 in the cell
+        getattr(p, n)[at], getattr(c, n)[nest.k - 1] = 5e2 * q, 0.2
+    m = float(mass.mean())
+    for sign in (1.0, -1.0):
+        b.by_parent[...], b.by_band[...], b.measured = 0.0, 0.0, True
+        b.by_parent[row(owner)], b.by_band[row(owner)] = 1e-3 * m, (1e-3 - 1e-9) * m
+        for n in names:
+            b.by_parent[row(n)] = sign * 1e9 * m
+        b.settle()
+        held = _host(getattr(p, owner)[at])
+        assert (held > 0.0).all()
+        for n in names:
+            value = _host(getattr(p, n)[at])
+            assert np.isfinite(value).all() and (value >= 0.0).all(), n
+            assert (value <= 1e3 * held * (1 + 1e-4)).all(), (n, sign, value.max(), held.max())
+            assert (value >= 5e2 * held * (1 - 1e-3)).all(), (n, sign, value.min(), held.min())
+
+
 @requires_gpu
 @pytest.mark.gpu
 def test_what_no_condensate_can_pay_stays_owed():
