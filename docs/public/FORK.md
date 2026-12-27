@@ -1469,9 +1469,10 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   route). In air near 160 K, WRF's ice nucleation takes more vapour than the
   cell holds: native 4.6.1 turns 5.9e-9 kg/kg into -4.05e-6 on the test
   column. The option scales nucleation and deposition to the vapour there,
-  with the ice and heat they make, so nothing is created or lost; columns
-  whose processes never take more vapour than there is keep every word. In a
-  one-hour idealised storm (64 x 64 x 50) no output word moved.
+  with the ice and heat they make, so nothing is created or lost. Vapour that
+  arrives negative is filled from the cell's condensate where that is enough.
+  All other columns keep every word. In a one-hour idealised storm
+  (64 x 64 x 50) no output word moved.
   `morrison_aero_vapour_limit = false`, or exact mode, restores WRF's
   arithmetic (finding FQ25).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).

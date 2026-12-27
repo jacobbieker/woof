@@ -10,7 +10,7 @@ releases and is kept as upstream wrote it.
 - New correction `morrison_aero_vapour_limit` (correct-mode FQ25, default on; off in exact mode). In air near 160 K,
   WRF's aerosol-aware Morrison (`mp_physics = 40`) can form more ice in one step than the cell has vapour, and leaves
   the vapour negative. The new ice and its heat are now scaled to the vapour there, so water and energy still balance.
-  Columns whose processes never take more vapour than there is keep every word.
+  Columns whose processes never take more vapour than there is, and whose vapour does not arrive negative, keep every word.
 - New correction `temf_calm_exchange_floor` (correct-mode FQ24, default on; off in exact mode). In still air WRF's
   TEMF surface layer (`sf_sfclay_physics = 10`) gives zero exchange coefficients on the first step, and the land surface
   then returns NaN. The coefficients now use the scheme's own 0.01 m/s floor, which WRF applies only to the value it
