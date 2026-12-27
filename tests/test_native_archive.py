@@ -40,6 +40,7 @@ def test_the_set_is_in_a_folder_named_by_the_archives_checksum_and_can_run(archi
     assert _whole(directory)
     for name in FILES:
         assert stat.S_IMODE((directory / name).stat().st_mode) == 0o755
+    assert stat.S_IMODE((directory / na.RECORD).stat().st_mode) == 0o644
     assert [p.name for p in directory.parent.iterdir()] == [directory.name]  # no temporary folder is left
 
 

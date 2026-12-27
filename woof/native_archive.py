@@ -64,6 +64,7 @@ def _write_record(directory: Path, rows: dict) -> None:
     handle, name = tempfile.mkstemp(prefix=".record-", dir=directory)
     with os.fdopen(handle, "w", encoding="utf-8") as stream:
         json.dump(rows, stream, indent=1, sort_keys=True)
+    os.chmod(name, 0o644)  # a folder several users share: each reads the record
     os.replace(name, directory / RECORD)
 
 
