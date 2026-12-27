@@ -795,11 +795,13 @@ SOIL_LIQUID_ENV = "WOOF_GFS_V17_SOIL_LIQUID"
 
 
 def soil_liquid_mode() -> str:
-    """``noahmp`` (the default) or ``source``, from :data:`SOIL_LIQUID_ENV`; unset under strict numerics, ``source``."""
+    """``noahmp`` (the default) or ``source``, from :data:`SOIL_LIQUID_ENV`; ``source`` when unset under strict
+    numerics or in exact mode."""
     raw = os.environ.get(SOIL_LIQUID_ENV, "").strip().lower()
     if raw == "":
         from woof.core import regional_speed
-        return "source" if regional_speed.strict_requested() else "noahmp"
+        from woof.physics_repairs import exact_words
+        return "source" if regional_speed.strict_requested() or exact_words() else "noahmp"
     if raw == "noahmp":
         return "noahmp"
     if raw == "source":

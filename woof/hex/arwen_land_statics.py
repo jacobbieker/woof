@@ -60,7 +60,7 @@ def surface_start(values: Mapping, *, xice_threshold: float) -> dict[str, np.nda
 
 
 def start_ice(seam, thickness) -> dict | None:
-    """Start woof's sea ice at the start's own thickness (``ice_thickness``, 0 where it has none, where 1 m stays), as a
+    """Start woof's sea ice at the start's own thickness (``ice_thickness``, 0 where it has none, where the engine's prior stays), as a
     woof run does; None with no such ice in the seam, a run that names its own thickness, or an engine before 3.1.0.
     """
     from woof.ocean import seaice
@@ -70,7 +70,8 @@ def start_ice(seam, thickness) -> dict | None:
     taken = seaice.start_thickness(np.asarray(thickness, np.float32).reshape(fields["tsk"].shape), fields["tsk"].shape, cfg)
     if taken is None:
         return None
-    fields["ice_thickness"][...] = taken[0]
+    # a cell the start has no thickness for keeps what the engine filled in (its prior for the latitude)
+    fields["ice_thickness"][taken[1]] = taken[0][taken[1]]
     seaice.cold_seed_in_place(fields, cfg, frozenset(seaice.STATE))
     ice = (fields["ice_volume"] > 0) & taken[1]
     return {"engine_fill": [float(cfg.seaice_initial_thickness)] * 2, "cells": int(ice.sum()),

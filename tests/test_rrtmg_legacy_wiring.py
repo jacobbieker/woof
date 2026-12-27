@@ -649,9 +649,9 @@ def test_fast_longwave_stays_close_to_the_ordinary_route(env, shallow_env, monke
     nlayers, _ = leg.legacy_radiation_layer_counts(env.nz, env.p_top)
     assert (nlayers <= rrtmg_fast.LW_FUSED_MAXLAY) == (route == "fused"), nlayers
     fetched = set()
-    fetch = rrtmg_lw._gpu_kernel_fast
-    monkeypatch.setattr(rrtmg_lw, "_gpu_kernel_fast",
-                        lambda name: fetched.add(name) or fetch(name))
+    fetch = rrtmg_lw._gpu_kernel_fast_at
+    monkeypatch.setattr(rrtmg_lw, "_gpu_kernel_fast_at",
+                        lambda name, *at: fetched.add(name) or fetch(name, *at))
     fresh = leg.RRTMGLegacyRadiation(
         START, env.lat.reshape(env.ny, env.nx),
         env.lon.reshape(env.ny, env.nx), p_top=env.p_top)

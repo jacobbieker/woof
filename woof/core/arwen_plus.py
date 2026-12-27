@@ -250,6 +250,11 @@ def on(part: str, cfg=None) -> bool:
                 or regional_speed._adjoint_attached())
 
 
+def longwave_library() -> bool:
+    """Whether the legacy longwave's modules take their logarithm, exponential and power in binary32."""
+    return on("ARWEN_PLUS_RADIATION") and LONGWAVE_LIBRARY not in _RUN_OFF
+
+
 def activate() -> None:
     """At a forecast's door: ``ARWEN_PLUS=1`` brings ``WOOF_FWD_SPEED_ALL=1`` with it unless that is set."""
     if asked() and not os.environ.get("WOOF_FWD_SPEED_ALL", "").strip():
@@ -382,6 +387,10 @@ _PHYSICS = (("mp_physics", "microphysics", ("ARWEN_PLUS_TEMPO",)),
 _RUN_WIDE = {"ARWEN_PLUS_MYNN": ("bl_pbl_physics", "bl_mynn_version")}
 _RUN_OFF: set[str] = set()
 
+#: In :data:`_RUN_OFF` for a run with RRTMG-K (14), which launches the legacy longwave's module and is not a scheme of
+#: ARWEN_PLUS_RADIATION: the module keeps its exact library, and HAILCAST its own answer.
+LONGWAVE_LIBRARY = "the legacy longwave's library"
+
 
 def _run_of(domain):
     return getattr(domain, "run", domain)
@@ -416,6 +425,9 @@ def _settle_parts(exp) -> None:
             run = _run_of(dc)
             if all(getattr(run, key, None) in rows[key][0] for key in scheme) and not holds(part, run):
                 _RUN_OFF.add(part)
+    schemes = {getattr(_run_of(dc), "ra_lw_physics", None) for dc in getattr(exp, "domains", ())}
+    if 14 in schemes:
+        _RUN_OFF.add("ARWEN_PLUS_RADIATION" if 4 in schemes else LONGWAVE_LIBRARY)
 
 
 def unsupported(exp) -> list[str]:

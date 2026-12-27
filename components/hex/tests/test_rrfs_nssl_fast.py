@@ -178,6 +178,9 @@ def test_point_condensation_and_scratch_bounds(monkeypatch):
 def test_the_error_reduction_compiles_for_every_supported_card(arch):
     """__reduce_max_sync is missing below compute capability 8.0, and the NSSL kernels did not compile on a 7.5 card."""
     nvrtc = pytest.importorskip("cupy.cuda.compiler")
+    from woof import backend
+    if backend.active() != "cuda":
+        pytest.skip("compiles for NVIDIA cards")
     from woof.hex.mpasphys.rrfs.nssl_fastsed import WARP_MAX_ERROR
     source = ("struct Column { int native_error; };\nextern \"C\" __global__ void worst(int *errors) {\n"
               "Column column{errors[threadIdx.x]};\n" + WARP_MAX_ERROR + "errors[threadIdx.x]=column.native_error;\n}\n")

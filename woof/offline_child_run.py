@@ -3462,6 +3462,8 @@ def _run(args: argparse.Namespace,
         # on the first card below, and the slabs are cut from that.
         restart_path, restart_skipped = locate_child_checkpoint(
             outdir, restart_spec, grid_id=int(cfg.grid_id))
+        from woof.checkpoint_corrections import keep_run_checkpoint_corrections
+        cfg = keep_run_checkpoint_corrections(cfg, restart_path, args.child_config)
         child_restart = admit_child_checkpoint(
             restart_path, cfg, steps=cadence.steps, exact_step=exact_step,
             requested=str(restart_spec), skipped=restart_skipped)

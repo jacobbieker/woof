@@ -285,7 +285,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     "src/hexcore/history_writer.py": "df83c7c028ed50bd3cf9ce481dc0759e927c5e4729febcb0c9516f60c1ab2036",
     "src/hexcore/cuda_arwen_helper_scope_v2.py": "0e04c7dcf67228e72a9ad95d3f5a29f69f973a4763f080e19941fd76670049b8",
     "src/hexcore/radiation_source_sets.json": "4fdb41a8102a0c4891771ed476d2eb7cf870e89a66c1a2dd4a92b8cd42dac802",
-    "src/hexcore/data/profiles/engine-helper-sets.v1.json": "d603ec1e681f0a5ebbf4c6bf97bf2fb7b0739c61610975319b7129988e437fdc",
+    "src/hexcore/data/profiles/engine-helper-sets.v1.json": "4c137d3276316274ea3e42acc5f87d8d76547db0b5ca48e09d1b0890d3fe486a",
     # Native upper damping: Rust and CUDA match compiled source blocks.
     "src/hexcore/native/upper_damping.rs": "5483b2c1e7da45317ffe4213c5879b583070d9e28d591ec52a9c697a052e81f1",
     "src/hexcore/upper_damping_v841.py": "947f477d5f56b41d95fb5a0b92adb21d68be95b5fac19ba524181cb373710860",
@@ -930,8 +930,11 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # config_les_model='none' and never calls refresh_les, so its steps are unmoved. No card run of this proof.
     # Re-frozen 2026-12-24 (an NSSL run's first frame shows the start's storms): the frame-0 reflectivity of NSSL alone
     # takes the engine's start frame; this proof runs another scheme, so its history and steps are unmoved.
+    # Re-frozen 2026-12-27 (a checkpoint older than a correction resumes without it): restore_restart_state and the
+    # receipt's correct_mode block only. This proof restores its own checkpoint, which lacks none of its corrections,
+    # so its steps and receipts are unmoved. No card run of this proof.
     "src/hexcore/cuda_arwen_physics_v841.py": (
-        "1fd8474edadef2b59c6e91daa28dd9f500100ad77f81a0e26a718b98567b1dfe"
+        "0b280c89996c64e342ec775eb89cbc50d8b2a7d88cc559001e4562010ddb1a8d"
     ),
     # New pin 2026-10-05: the New Tiedtke row's seam (the frozen column-batch
     # class subclassed, driver built at cu_physics=16, raw cumulus momentum

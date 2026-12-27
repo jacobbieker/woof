@@ -652,3 +652,25 @@ tests/test_scalar_substep_region.py
 tests/test_start_nssl_sizes.py
 
 # 0.8.0: a region's transport in parts on the device; the file's other members are tier 1.
+
+# the fork's own files with card tests
+tests/test_branch_ensemble.py
+tests/test_chem_micm_hex.py
+tests/test_cuda_v841_full_physics_x4.py
+tests/test_hex_init_pi_256_levels.py
+tests/test_init_physics_engine_probe.py
+tests/test_les_column.py
+tests/test_les_v841.py
+tests/test_mpas_clm_lake_v842.py
+tests/test_mpas_hailcast_diagnostics.py
+tests/test_mpas_lightning_diagnostics.py
+tests/test_mpas_spp_v842.py
+tests/test_mpasphys_ob1_thompson_efrw_v842.py
+tests/test_mpasphys_ob2_kf_table_clamp_v842.py
+tests/test_mpasphys_resident_cloudiness_v842.py
+tests/test_nest_look_dycore.py
+tests/test_physics_refused_settings.py
+tests/test_rrfs_fixed_momentum_viscosity.py
+tests/test_rrfs_ruc_spp_lsm.py
+tests/test_stochastic_t1.py
+tests/test_tempo_tables_door.py

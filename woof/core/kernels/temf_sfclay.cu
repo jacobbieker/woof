@@ -176,6 +176,11 @@ extern "C" __global__ void temf_sfclay_column(
     // :333-340
     real wm = FDIV(FADD(ust, wm_prev), 2.0f);
     const real wm_out = (wm > 1e-2f) ? wm : 1e-2f;
+#ifdef TEMF_CALM_EXCHANGE_FLOOR
+    // RunConfig.temf_calm_exchange_floor (FQ24): WRF floors only the carried
+    // value, and still air then gives zero exchange coefficients.  A NaN stays.
+    if (wm < 1e-2f) wm = 1e-2f;
+#endif
 #ifdef TEMF_LAYER_KEEPS_UP
     {
         // One step may bring the lowest layer to the ground's temperature, not past it.  WRF sets no limit: over rough

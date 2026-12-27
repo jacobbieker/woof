@@ -10,11 +10,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 1102,
+  "site_count": 1106,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 86,
-    "cupy.RawKernel": 178,
-    "cupy.RawModule": 538,
+    "cupy.RawKernel": 179,
+    "cupy.RawModule": 541,
     "cupy.ReductionKernel": 26,
     "cupy.cuda.compiler.compile_using_nvrtc": 274
   },
@@ -35,15 +35,15 @@
     },
     "tests": {
       "cupy.ElementwiseKernel": 9,
-      "cupy.RawKernel": 81,
-      "cupy.RawModule": 158,
+      "cupy.RawKernel": 82,
+      "cupy.RawModule": 160,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 39
     },
     "tools": {
       "cupy.ElementwiseKernel": 5,
       "cupy.RawKernel": 25,
-      "cupy.RawModule": 80,
+      "cupy.RawModule": 81,
       "cupy.ReductionKernel": 2,
       "cupy.cuda.compiler.compile_using_nvrtc": 21
     }
@@ -2817,6 +2817,28 @@
       "call_sha256": "f18bcab56e853b77c26ca93eb0189ce75d523604d330b5c845bcd2dc47e03cf8"
     },
     {
+      "site": "tests/test_double_remainder_kernel.py::test_words_are_the_c_librarys#0",
+      "file": "tests/test_double_remainder_kernel.py",
+      "qualname": "test_words_are_the_c_librarys",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_words_are_the_c_librarys",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"--std=c++17\",)",
+      "options": [
+        "--std=c++17"
+      ],
+      "options_element_expressions": [
+        "\"--std=c++17\""
+      ],
+      "options_are_literal": true,
+      "text": "kernel = cp.RawModule(code=SOURCE, options=(\"--std=c++17\",)).get_function(\"take_remainder\")",
+      "call_sha256": "cb15957fc9fb55337910dff7eb165d1c91c08f8a559a670585554635ed777d88"
+    },
+    {
       "site": "tests/test_eeps_wrf461_parity.py::test_a_planted_one_bit_constant_is_caught#0",
       "file": "tests/test_eeps_wrf461_parity.py",
       "qualname": "test_a_planted_one_bit_constant_is_caught",
@@ -3397,8 +3419,8 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "return cp.RawModule(code=source, options=obs.OPTIONS)",
-      "call_sha256": "4871d44d45d989c865a4bdbcc6ed1b38a47f3dec28c5e1961f6a3c74a324df51"
+      "text": "return cp.RawModule(code=kernel_source(), options=obs.OPTIONS)",
+      "call_sha256": "902c8599dbe0ba1db83b57551cb842b1f4faad2347ed4ded55251c37f3f7ad17"
     },
     {
       "site": "tests/test_hex_sfdda.py::test_cell_kernel_words_are_wrf_words_on_a_uniform_grid#0",
@@ -4873,6 +4895,24 @@
       "call_sha256": "5f9c39404e8242dcea428e1aa426a90d8d11f93b03ec2ba68696efcfedf6a8c4"
     },
     {
+      "site": "tests/test_metal_translation_gaps.py::test_half_turns_and_lgammaf#0",
+      "file": "tests/test_metal_translation_gaps.py",
+      "qualname": "test_half_turns_and_lgammaf",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "test_half_turns_and_lgammaf",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawKernel(_HALF_TURN_LGAMMA, \"half_turn_lgamma\")((x.size,), (1,), (cp.asarray(x), s, c, g, np.int32(x.size)))",
+      "call_sha256": "edba695f66a6f9041dbf68875ca40a865bff1a24ddff8e3d835f409675f54e93"
+    },
+    {
       "site": "tests/test_metal_translation_gaps.py::test_integer_address_in_a_template_struct_is_a_device_pointer#0",
       "file": "tests/test_metal_translation_gaps.py",
       "qualname": "test_integer_address_in_a_template_struct_is_a_device_pointer",
@@ -5145,6 +5185,28 @@
       "options_are_literal": false,
       "text": "cp.RawKernel(_SOURCE, \"view_ctor_pointer\")((1,), (threads,), (scratch, out, np.int32(l)))",
       "call_sha256": "c15d80e56247014c779af3dffdcd1b321ddfdec84f2512ccec584008c716274f"
+    },
+    {
+      "site": "tests/test_milbrandt2.py::test_the_closed_fallout_makes_no_hail#0",
+      "file": "tests/test_milbrandt2.py",
+      "qualname": "test_the_closed_fallout_makes_no_hail",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_the_closed_fallout_makes_no_hail",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"--std=c++17\",)",
+      "options": [
+        "--std=c++17"
+      ],
+      "options_element_expressions": [
+        "\"--std=c++17\""
+      ],
+      "options_are_literal": true,
+      "text": "module = cp.RawModule(code=\"#define MY2_CLOSED_FALL 1\\n\" + source, options=(\"--std=c++17\",))",
+      "call_sha256": "d8699abe1be62694f4c447faf3520da670e5b3a3837b383f49c8d07728f7aa49"
     },
     {
       "site": "tests/test_milbrandt2_wrf461_exact_gpu.py::test_the_comparison_sees_cudas_powf#0",
@@ -8763,6 +8825,28 @@
       "options_are_literal": false,
       "text": "mod = cp.RawModule(code=src, options=module_options(\"lake\"))",
       "call_sha256": "10bd88cacd9743bd3fb71abcfe3a442d9516bd88ef94b0cdc78e969204a84435"
+    },
+    {
+      "site": "tools/metal_reference_cases.py::intensity#0",
+      "file": "tools/metal_reference_cases.py",
+      "qualname": "intensity",
+      "ordinal": 0,
+      "surface": "tools",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "intensity",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"--std=c++17\",)",
+      "options": [
+        "--std=c++17"
+      ],
+      "options_element_expressions": [
+        "\"--std=c++17\""
+      ],
+      "options_are_literal": true,
+      "text": "module = cp.RawModule(code=pi_source(pi_level_tier(nz)), options=(\"--std=c++17\",))",
+      "call_sha256": "884f4b608fb44298365c7e1ccc10ff77177b2910e5711ef83a72b6fab649d510"
     },
     {
       "site": "tools/milbrandt2_wrf461_oracle/sweep_log10.py::main#0",

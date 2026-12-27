@@ -156,6 +156,7 @@ def _look(xp, soundings, cells):
     # the two-cell mesh's vertices and weights, repeated over the columns
     vertex, weight = nest_look_dycore.helicity_weights(_mesh(), np.asarray(cells) % 2, owned_cells=2)
     sources.needed, sources._helicity = ("cape", "updraft_helicity_max"), (xp.asarray(vertex), xp.asarray(weight))
+    sources._cyclonic = xp.ones(len(cells), xp.float32)      # northern cells
     formed = sources.form(SimpleNamespace(atmosphere=atmosphere, horizontal=horizontal))
     return {name: getattr(array, "get", lambda: array)() for name, array in formed.items()}
 

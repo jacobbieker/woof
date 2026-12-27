@@ -131,6 +131,9 @@ _TOP_LEVEL_EXCLUDES = {
     # Their checkpoint verification imports the forecast-only io.restart;
     # no standalone preparation door imports this module.
     "input_cycle.py",
+    # What a resumed forecast keeps from its checkpoint: it reads the
+    # forecast-only io.restart, and every importer is a forecast runner.
+    "checkpoint_corrections.py",
     # Nested health recovery (development branch) restores a forecast
     # from a checkpoint and re-arms the supervisor.  Its only importer,
     # prepared_domain_tree_forecast.py, is the forecast runner this wheel
@@ -1036,6 +1039,12 @@ _OPTIONAL_STAGED_IMPORTS = {
         "the run-config record asks the supervisor for the install identity only while a forecast writes its store; the import is inside a try that records \"unavailable\", and preparation calls no writer",
     ("woof/core/microphysics.py", "woof.core.dycore"):
         "microphysics_zero_out reads the dycore's boundary-forcing test only after a forecast microphysics step; preparation steps no scheme",
+    ("woof/core/partial_nest_fall.py", "woof.io.restart"):
+        "keep_checkpoint_fallout reads a checkpoint's header only when a forecast resumes; preparation resumes nothing",
+    ("woof/physics_repairs.py", "woof.core.preflight"):
+        "changed_schemes names a resumed forecast's changed kernels; preparation resumes nothing",
+    ("woof/physics_repairs.py", "woof.kernel_prewarm"):
+        "changed_schemes names a resumed forecast's changed kernels; preparation resumes nothing",
     ("woof/core/physics_continuation.py", "woof.io.restart"):
         "continuation_slots reads the restart writer's slot list only when a forecast relocates a nest or checkpoints; preparation does neither",
     ("woof/certify/pins.py", "woof.supervisor"):

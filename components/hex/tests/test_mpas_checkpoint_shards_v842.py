@@ -250,5 +250,8 @@ def test_a_rolling_checkpoints_roster_stays_out_of_the_sealed_route(tmp_path, mo
                              layout=SimpleNamespace(dimensions=dict(nCells=CELLS)), partitions=partitions(), mesh=None,
                              vertical=None, names=[], step=0, dt=60.0, token='t', metadata={})
     assert pickle.loads(sealed['route'])._rolling_files is None and route._rolling_files is roster
+    from woof.hex.restart_fast_path import before_1_2_13    # the manifest is the file a resume names
+    shards.seal_file(tmp_path / 'checkpoint.pkl', sealed)
+    assert not before_1_2_13(tmp_path / 'checkpoint.pkl')
     again = pickle.loads(pickle.dumps(Rolling(tmp_path)))
     assert again.folder == tmp_path and again.files == []

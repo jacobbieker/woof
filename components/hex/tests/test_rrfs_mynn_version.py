@@ -152,10 +152,11 @@ def test_pinned_module_text_is_untouched():
     # inline_helpers, which compiles the helpers into their callers (tests/test_mynnsfc_neighbours.py), and for the
     # part_ice keyword of driver (RP3, a kernel of its own: tests/test_rrfs_shared_surface_corrections.py), and in 0.8 for
     # SF2, which changes the ice share the water call is handed and no kernel text (tests/test_part_ice_open_water.py);
+    # the module cache's key for exact mode, which compiles without 1.2.13's search for z/L (no change to a text);
     # W09 (the nzol<0 refusal and its status word through deferred_checks_v842.device_global) is the fork's, merged here;
     # any later edit to this file still fails here.
     assert hashlib.sha256(_pinned_module_body(mod.__file__, 'mynnsfc')).hexdigest() == (
-        '44b3d388392fd685ae3d433d9080693b5b0b6588ce796cab6f88aa2b564d550c')
+        '97ee3998e0257b1b5f7118e2c22e26ba761a8797287792f1669e522204d7a51b')
 
 
 def test_v61_selects_edmf_v611_with_its_own_image():

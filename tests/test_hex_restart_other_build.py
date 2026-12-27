@@ -7,6 +7,7 @@ import dataclasses
 import pytest
 
 from woof.hex import older_settings, other_build
+from woof.quirk_corrections import RESUME_KEPT_KEYS
 
 HERE = {"engine_version": "2", "engine_manifest": {"woof/config.py": "b"}, "selection": {"drag": "ysu"},
         "arwen_source_manifest": {"woof/config.py": "b"}, "adapter_contract_sha256": "same"}
@@ -158,7 +159,10 @@ def test_a_constructor_knows_the_digest_a_build_before_1_2_13_gave_the_same_run(
     """``written`` is that build's own digest of ``_start(route, land=False)``."""
     now = _seal(route, _start(route, land=True))
     older = now.before_1_2_13()
-    assert now.identity_sha256 != written and older.identity_sha256 == written
+    # the generic route names each correction, and that build lacked the kept ones too
+    before = dict((digest, keys) for keys, digest, _ in getattr(older, "identities_before", ()))
+    assert now.identity_sha256 != written and written in {older.identity_sha256, *before}
+    assert route != "generic" or before[written] == RESUME_KEPT_KEYS
     assert older.before_1_2_13() is None and not {"snoalb", "sfc_albbck", "lai"} & set(older._values)
     if route == "generic":
         assert now.physics["swint_opt"] == 1 and "swint_opt" not in older.physics
@@ -179,6 +183,21 @@ def test_an_exact_constructor_differs_from_the_older_one_in_the_land_fields_alon
     plain = {**_start("batch", land=False), "physics_mode": "exact"}
     assert older.identity_sha256 == _seal("batch", plain).identity_sha256
     assert "settings_before_1_2_13" not in older.arwen_kwargs()
+
+
+def test_a_default_that_a_suite_writes_since_1_2_13_does_not_refuse_an_older_checkpoint():
+    """THE BREAKAGE THIS PREVENTS: ishallow = 0, the engine's default, refused every older rrfs_v2_tempo_candidate checkpoint."""
+    then, now = _start("generic", land=False), _start("generic", land=True)
+    for values in (then, now):
+        values.update(gf_ishallow=0, cumulus_scheme=None)
+    now["physics"]["ishallow"] = 0
+    now, plain = _seal("generic", now), then["physics"].copy()
+    unsaid = older_settings.constructor_of(now, _payload("x", physics_correct=["WB4"], physics=plain),
+                                           {"physics_correct": ["WB4", "GF1"]})
+    said = older_settings.constructor_of(now, _payload("x", physics_correct=["WB4"], physics={**plain, "ishallow": 0}),
+                                         {"physics_correct": ["WB4", "GF1"]})
+    assert unsaid.identity_sha256 == _seal("generic", then).before_1_2_13().identity_sha256
+    assert "ishallow" not in unsaid.physics and said.physics["ishallow"] == 0
 
 
 def _payload(digest, **words):
@@ -433,3 +452,30 @@ def test_a_region_from_an_older_checkpoint_keeps_how_its_scalars_moved(tmp_path,
     path_of.say_edges(second / "c.pkl", ["lbc_qi"], [])
     path_of.say_edges(older, [], [])
     assert capsys.readouterr().err == ""
+
+
+def test_an_older_gfs_v17_checkpoint_keeps_its_suites_settings_and_names_what_has_none(tmp_path, capsys):
+    """THE BREAKAGE THIS PREVENTS: its radiation changed at the first step after the resume, without a word."""
+    from woof.hex import checkpoint_io, restart_fast_path as path_of
+    names = path_of.SUITE_WORDS["gfs_v17"]
+    older, here = _checkpoint(tmp_path / "older"), _checkpoint(tmp_path / "here", {})
+    env = {}
+    assert path_of.follow_suite(older, "gfs_v17", env) == dict.fromkeys(names, "0") == env
+    said = capsys.readouterr().err
+    assert all(f"{name}=0" in said for name in names) and "These have none and are 1.2.13's: the land's" in said
+    # another suite, today's checkpoint and a new forecast are left alone
+    for path, suite in ((older, "arwen_mpas_column"), (here, "gfs_v17"), (None, "gfs_v17"), (older, None)):
+        left = {}
+        assert path_of.follow_suite(path, suite, left) == {} == left
+    assert capsys.readouterr().err == ""
+    # the continued run's own checkpoint says it, and what the user sets wins
+    second = tmp_path / "second"
+    with pytest.MonkeyPatch.context() as patch:
+        for name, value in env.items():
+            patch.setenv(name, value)
+        second.mkdir()
+        checkpoint_io.write_checkpoint(second / "c.pkl", {"step": 4})
+    assert path_of.follow_suite(second / "c.pkl", "gfs_v17", {}) == env
+    said = capsys.readouterr().err
+    assert "keeps the gfs_v17 settings" in said and "These have none" not in said
+    assert names[0] not in path_of.follow_suite(older, "gfs_v17", {names[0]: "8"})

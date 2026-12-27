@@ -3443,7 +3443,7 @@
           "bl_mynn": {
             "module": "rrfs.bl_mynn",
             "call": "run_slot",
-            "corrections": ["PB1", "PB2", "PB3", "PB4", "PB5", "PB6", "PB7", "RP1", "RP7", "RP8", "FQ35"],
+            "corrections": ["PB1", "PB2", "PB3", "PB4", "PB5", "PB6", "PB7", "RP1", "RP7", "RP8", "FQ35", "OB5"],
             "bind": "bind_native_pools",
             "resources": {
               "module": "bl_mynn_v842",
@@ -7155,7 +7155,7 @@
           "bl_mynn": {
             "module": "rrfs.bl_mynn",
             "call": "run_slot",
-            "corrections": ["PB1", "PB2", "PB3", "PB4", "PB5", "PB6", "PB7", "RP1", "RP7", "RP8", "FQ35"],
+            "corrections": ["PB1", "PB2", "PB3", "PB4", "PB5", "PB6", "PB7", "RP1", "RP7", "RP8", "FQ35", "OB5"],
             "bind": "bind_native_pools",
             "resources": {
               "module": "bl_mynn_v842",

@@ -125,8 +125,24 @@ def words(record: Mapping[str, Any], land_surface: str, physics: Mapping[str, An
         made += [flag, asked] if asked else []
     balanced = (record.get("condensate_balance") or {}).get("enabled")
     made += ["--condensate-balance", "yes" if balanced else "no"] if balanced is not None else []
-    return [*made, *_soil_words(record, land_surface),
+    return [*made, *_chosen_words(record), *_soil_words(record, land_surface),
             *(_suite_words(physics or {}, land_surface) or ["--land-surface", land_surface])]
+
+
+def _chosen_words(record: Mapping[str, Any]) -> list[str]:
+    """The physics mode and the opt-in observations of the start, from its record.
+
+    THE BREAKAGE THIS PREVENTS: a start made in exact mode, or with snow or sea ice analysed onto it, came back for another
+    land model without them. The source file a record names holds the analysed sea ice already."""
+    snow = record.get("observed_snow") or {}
+    made = ["--physics-mode", record["physics_mode"]] if record.get("physics_mode") else []
+    if snow.get("choice") == "snodas":
+        made += ["--snow-analysis", "snodas"]
+    elif str(snow.get("reason", "")).startswith("--snow-analysis=off"):
+        made += ["--snow-analysis", "off"]
+    for name, flag in (("snow_cover", "--snow-cover"), ("snow_da", "--snow-da")):
+        made += [flag, (snow.get(name) or {}).get("choice") or "off"]
+    return [*made, "--sea-ice-analysis", "off"]
 
 
 def _suite_words(physics: Mapping[str, Any], land_surface: str) -> list[str]:
@@ -189,6 +205,9 @@ def make(record: Mapping[str, Any], asked: Sequence[str], folder: Path, *, start
         if (record.get(name) or {}).get(key) and not got.get(key):
             why = got.get("gap") or got.get("reason") or next(iter(got.get("errors") or ()), None)
             raise NotWhole(f"the new start lacks {what}, which this one has" + (f" ({why})" if why else ""))
+    if record.get("physics_mode") == "exact" and (
+            made.get("physics_mode") != "exact" or (made.get(start_corrections.RECEIPT) or {}).get("applied")):
+        raise NotWhole("the new start has corrections in it, and this one was made in exact mode")
     if made.get("published_static"):
         made["published_static"]["chosen_by"] = "the start that is made again"
     return out, made

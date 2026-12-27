@@ -282,10 +282,11 @@ def _with_melting_snow(diag_physics: Mapping[str, Any], dt: float):
     """The heat the surface takes from the layer: ``hfx``, and in a default run what melts the snow falling into it.
 
     THE BREAKAGE THIS PREVENTS: MPAS's slab has no snow. Five millimetres a day are 19 W m-2 that the sea never lost.
-    Strict numerics keeps MPAS's own forcing. ``dt`` is the dynamics step, whose snowfall ``rainncv`` holds."""
+    Strict numerics and exact mode keep MPAS's own forcing. ``dt`` is the dynamics step, whose snowfall ``rainncv`` holds."""
+    from woof.physics_repairs import process_mode
     from .binary32_source import form
     hfx, snow, share = (diag_physics.get(name) for name in ("hfx", "rainncv", "sr"))
-    if form() == "strict" or snow is None or share is None:
+    if form() == "strict" or process_mode() == "exact" or snow is None or share is None:
         return hfx
     import cupy as cp
     n = min(hfx.size, snow.size, share.size)

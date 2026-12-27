@@ -108,6 +108,7 @@ def test_the_page_lists_what_the_code_refuses_and_runs() -> None:
         "checkpoints and resumes": refused(checkpoint_hours=6.0) or refused(restart_from="x.pkl"),
         "lateral boundaries are bound": refused(lbc_dir="lbc", layout=SimpleNamespace(
             dimensions=dict(nCells=12, nCellsSolve=10), configs=dict(config_apply_lbcs=True))),
+        "nest triggers on one card": refused(nest_triggers="t.json"),
         "forked RRFS dycore": refused(config=SimpleNamespace(table_key="mpasphys_rrfs_44c0849")),
     }
     for phrase, refusal in admitted.items():
@@ -123,7 +124,6 @@ def test_the_page_lists_what_the_code_refuses_and_runs() -> None:
         "the JEDI background": refused(jedi_background="b.nc"),
         "chemistry": refused(chemistry_config="c.json"),
         "the balance series": refused(balance_series=True),
-        "nest triggers": refused(nest_triggers="t.json"),
         "a native-file restart": refused(layout=SimpleNamespace(
             dimensions=dict(nCells=10, nCellsSolve=10), configs=dict(config_do_restart=True))),
         "timed surface updating": refused(layout=SimpleNamespace(

@@ -20,7 +20,7 @@ class Diagnostics(held.ResidentOutputDiagnostics):
     def __init__(self, session, writer):
         self.session, self.writer = session, writer
         self.halo, self.pools, self.pool_names = None, {}, ()
-        self.session.layout = SimpleNamespace(configs={})
+        self.session.layout = SimpleNamespace(configs={}, packages=())
 
     def _new_convective(self):
         return SimpleNamespace(setup=lambda *a: None)

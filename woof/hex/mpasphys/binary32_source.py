@@ -147,8 +147,9 @@ def surface_root(text: str) -> str:
     heat flux jumped by up to 146 W/m2 between two columns a few thousandths of a degree apart. That was 1,801 of the
     846,671 stable land columns of one winter night at 3 km. The answer is where a step returns its own guess, between 0
     and the 20 that the scheme allows; past that, it is the 20. A search that settles keeps its value, and strict
-    numerics keeps the scheme's."""
-    if "zolrib(" not in text or _ZOL_SOLVED in text:
+    numerics and exact mode keep the scheme's."""
+    from woof.physics_repairs import process_mode
+    if "zolrib(" not in text or _ZOL_SOLVED in text or process_mode() == "exact":
         return text
 
     def solved(found):
@@ -367,13 +368,20 @@ def _drop_unread(text: str) -> str:
 _BINARY64_KERNEL = re.compile(r"__global__\s+(?:__launch_bounds__\([^)]*\)\s*)?void\s+\w+\s*\([^{;)]*\bdouble\b")
 
 
-@functools.lru_cache(maxsize=None)
 def default_text(text: str, numerics: str | None = None) -> str:
     """``text``, one scheme's composed module text, in the form this process runs (:func:`form`): :func:`fast_text`
     in a default run, unchanged under strict numerics and with the binary32 part off. The kernel packs name the form.
 
     A text whose own kernel takes binary64 arguments is returned as it is: its caller holds binary64 arrays, so such a
     scheme is converted with its caller (none is on a default path; tests/test_default_is_binary32.py holds that)."""
+
+    from woof.physics_repairs import process_mode
+    return _default_text(text, numerics, process_mode())
+
+
+@functools.lru_cache(maxsize=None)
+def _default_text(text: str, numerics: str | None, mode: str) -> str:
+    """:func:`default_text`; ``mode``, which :func:`surface_root` reads, is part of the key."""
 
     if form(numerics) != "fast":
         return text

@@ -3847,12 +3847,13 @@ def _lw_coalesced_source(chain):
 
 
 @cuda_cache(maxsize=None)
-def _gpu_module(tier=LEGACY_LONGWAVE_LAYER_TIERS[0]):
+def _gpu_module(tier=LEGACY_LONGWAVE_LAYER_TIERS[0], plain=False):
     """Compile the translation unit via NVRTC DIRECTLY and load the PTX.
 
     ``tier`` is the unit's compile-time ``RLW_MAXLAY`` (see
     :func:`_at_depth`); each value is its own module, compiled once per
-    device and kept in the direct-NVRTC disk cache.
+    device and kept in the direct-NVRTC disk cache.  ``plain`` is the caller's
+    :func:`_plain_library`, so each math library has its own module too.
 
     cupy.RawModule cannot be used here: CuPy's _compile_with_cache_cuda
     appends '-ftz=true' AFTER user options unconditionally (verified in
@@ -3874,7 +3875,7 @@ def _gpu_module(tier=LEGACY_LONGWAVE_LAYER_TIERS[0]):
     """
     import cupy as cp
     device = int(cp.cuda.Device().id)
-    key = (device, tier)
+    key = (device, tier, plain)
     if key not in _GPU_MODULE:
         import cupy as cp
         from woof import nvrtc_ptx_cache as _cc
@@ -3892,12 +3893,12 @@ def _gpu_kernel_ordinary(name):
     return _gpu_kernel_ordinary_at(name, _LAYER_TIER[0])
 
 
-@cuda_cache(maxsize=None)
 def _gpu_kernel_ordinary_at(name, tier):
     import cupy as cp
-    key = (int(cp.cuda.Device().id), name, tier)
+    key = (int(cp.cuda.Device().id), name, tier, _plain_library())
     if key not in _GPU_KERNELS:
-        module = _gpu_module() if tier == LEGACY_LONGWAVE_LAYER_TIERS[0] else _gpu_module(tier)
+        module = _gpu_module(tier, True) if key[3] else (
+            _gpu_module() if tier == LEGACY_LONGWAVE_LAYER_TIERS[0] else _gpu_module(tier))
         _GPU_KERNELS[key] = module.get_function(name)
     return _GPU_KERNELS[key]
 
@@ -3906,10 +3907,15 @@ _GPU_MODULE_FAST = {}
 _GPU_KERNELS_FAST = {}
 
 
+def _plain_library():
+    from woof.core import arwen_plus
+    return arwen_plus.longwave_library()
+
+
 def _float_math(source):
     """``source``; under ``ARWEN_PLUS`` (experimental, opt-in) with its math library in binary32."""
     from woof.core import arwen_plus
-    if not arwen_plus.on("ARWEN_PLUS_RADIATION"):
+    if not arwen_plus.longwave_library():
         return source
     from woof.core.arwen_plus_acoustic import scrub_rrtmg_lw_f64
     return scrub_rrtmg_lw_f64(source)
@@ -3920,7 +3926,7 @@ def _gpu_module_fast(tier=LEGACY_LONGWAVE_LAYER_TIERS[0]):
     woof/core/rrtmg_fast.py), assembled from :func:`_gpu_source` and
     compiled the way :func:`_gpu_module` compiles the ordinary one."""
     import cupy as cp
-    device = int(cp.cuda.Device().id), tier
+    device = int(cp.cuda.Device().id), tier, _plain_library()
     if device not in _GPU_MODULE_FAST:
         from woof import nvrtc_ptx_cache as _cc
         from woof.core import rrtmg_fast
@@ -3936,13 +3942,13 @@ def _gpu_module_fast(tier=LEGACY_LONGWAVE_LAYER_TIERS[0]):
 
 
 def _gpu_kernel_fast(name):
-    return _gpu_kernel_fast_at(name, _LAYER_TIER[0])
+    return _gpu_kernel_fast_at(name, _LAYER_TIER[0], _plain_library())
 
 
 @cuda_cache(maxsize=None)
-def _gpu_kernel_fast_at(name, tier):
+def _gpu_kernel_fast_at(name, tier, plain):
     import cupy as cp
-    key = (int(cp.cuda.Device().id), name, tier)
+    key = (int(cp.cuda.Device().id), name, tier, plain)
     if key not in _GPU_KERNELS_FAST:
         _GPU_KERNELS_FAST[key] = _gpu_module_fast(tier).get_function(name)
     return _GPU_KERNELS_FAST[key]
@@ -3955,19 +3961,41 @@ def _gpu_kernel(name, maxlay=None):
     from woof.core import rrtmg_fast
     tier = _LAYER_TIER[0] if maxlay is None else int(maxlay)
     if rrtmg_fast.enabled():
-        return _gpu_kernel_fast_at(name, tier)
+        return _gpu_kernel_fast_at(name, tier, _plain_library())
     return _gpu_kernel_ordinary_at(name, tier)
+
+
+#: Units in the last place allowed to Apple's exp, log and pow (Metal Shading Language specification, table 8.1:
+#: 4, 4 and 16).  The product of the probe is WOOF's own and stays exact.
+_METAL_ULPS = np.array([0, 4, 4, 16])
+
+
+def _library_holds(got, want, plain) -> bool:
+    """The probe's answers against the host's: word for word, but for Apple's own functions."""
+    from woof import backend
+    if not plain or backend.active() != "mlx":
+        return got.view(np.uint32).tolist() == want.view(np.uint32).tolist()
+    apart = np.abs(got.view(np.int32).astype(np.int64) - want.view(np.int32).astype(np.int64))
+    flushed = (got == 0) & (np.abs(want) < np.finfo(np.float32).tiny) & (np.arange(4) == 1)
+    return bool(((apart <= _METAL_ULPS) | flushed).all())
 
 
 def gpu_preflight(force=False, maxlay=None):
     """Prove toolchain behaviour on the live device: subnormal survival
     through __fmul_rn under our compile options, and the device libm
     transcriptions equal the host ones bitwise on probe values.  Run on
-    the unit compiled at ``maxlay`` (the one the caller will launch)."""
+    the unit compiled at ``maxlay`` (the one the caller will launch).
+
+    With WOOF-ArWen+'s library on Metal the three functions are Apple's:
+    they are held to :data:`_METAL_ULPS` instead, and an exponential below
+    the smallest normal number may be 0.  The longwave reads it as the
+    transmission exp(-tau), in 1 - exp(-tau) and in products with it, where
+    1.2e-38 is far below the last digit."""
     import cupy as cp
     maxlay = _LAYER_TIER[0] if maxlay is None else int(maxlay)
     device = int(cp.cuda.Device().id)
-    if (device, maxlay) in _GPU_PREFLIGHTED and not force:
+    plain = _plain_library()
+    if (device, maxlay, plain) in _GPU_PREFLIGHTED and not force:
         return
     import cupy as cp
     x = cp.asarray(np.array(
@@ -3981,11 +4009,11 @@ def gpu_preflight(force=False, maxlay=None):
         logf(np.float32(3.14159)),
         powf(np.float32(1.5), np.float32(0.65)),
     ], dtype=np.float32)
-    if got.view(np.uint32).tolist() != want.view(np.uint32).tolist():
+    if not _library_holds(got, want, plain):
         raise RuntimeError(
             "rrtmg_lw GPU preflight failed: got %r want %r (subnormal "
             "flush or libm divergence on this toolchain)" % (got, want))
-    _GPU_PREFLIGHTED.add((device, maxlay))
+    _GPU_PREFLIGHTED.add((device, maxlay, plain))
 
 
 def gpu_pack_taumol_state(st, ncol=1):

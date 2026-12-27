@@ -262,14 +262,14 @@
      ]
     },
     "env.WOOF_GFS_V17_SAMF_WATER": {
-     "description": "read by woof/hex/turbo_controls.py",
+     "description": "read by woof/hex/restart_fast_path.py",
      "enum": [
       "0",
       "1"
      ]
     },
     "env.WOOF_GFS_V17_SEA_DROPLETS": {
-     "description": "read by woof/hex/turbo_controls.py",
+     "description": "read by woof/hex/restart_fast_path.py",
      "enum": [
       "0",
       "1"
@@ -361,6 +361,13 @@
     },
     "env.WOOF_HEX_FAST_WAVE5_UPV_REUSE": {
      "description": "read by woof/hex/cuda_dycore_fast_v841.py",
+     "enum": [
+      "0",
+      "1"
+     ]
+    },
+    "env.WOOF_HEX_FAST_WORDS_KEPT": {
+     "description": "read by woof/hex/turbo_controls.py",
      "enum": [
       "0",
       "1"

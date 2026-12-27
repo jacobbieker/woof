@@ -80,11 +80,11 @@ def test_a_choice_the_forecast_door_refuses_is_named_at_plan_time(monkeypatch, f
     assert refusal is not None and names in refusal
 
 
-def test_turbines_run_with_mynn_on_a_globe_and_are_named_for_a_region(monkeypatch) -> None:
+def test_turbines_run_with_mynn_on_a_globe_and_in_a_region(monkeypatch) -> None:
     _no_native_library(monkeypatch)
     flags = ["--physics-suite", "convection_permitting", "--wind-farms", "uswtdb"]
     assert forecast_args_slot_refusal(flags) is None
-    assert "complete Voronoi globe" in forecast_args_slot_refusal(flags, limited_area=True)
+    assert forecast_args_slot_refusal(flags, limited_area=True) is None              # interior cells only (#1721)
 
 
 def _regional(*words: str):

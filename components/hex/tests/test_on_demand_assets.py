@@ -34,6 +34,7 @@ def estate(tmp_path, monkeypatch):
     monkeypatch.setattr(assets, 'PINS', manifest)
     monkeypatch.setattr(assets, '_VERIFIED', set())
     monkeypatch.setattr(assets, '_ATTEMPTS', {})
+    monkeypatch.setattr('woof.hex.cards.installed_architectures', lambda: ('sm_120',))   # not this machine's own card
     monkeypatch.setattr(aot, '_WARNED', set())
     monkeypatch.setattr(aot, '_PACKS', {})
     monkeypatch.setattr(assets, 'checkout_asset', lambda name: None)

@@ -454,7 +454,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 511,
+**Which keys a `[[domain]]` table may override.** Exactly these 514,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -491,7 +491,8 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
-    nest_keeps_parent_ice  woof_quirk_corrections  mynn_sfclay_psih_zolzt
+    nest_keeps_parent_ice  gf_thin_layer_downdraft  temf_calm_exchange_floor
+    morrison_aero_vapour_limit  woof_quirk_corrections  mynn_sfclay_psih_zolzt
     urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
@@ -511,14 +512,14 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     momentum_adv_opt  tke_budget  sase_flux_diag  hmix_k_diag  surface_energy_diag
     rrtmg_spectral_output  radtran_wavelengths  radtran_interval_s  radtran_umu
     radtran_phi  radtran_mol_abs_param  radtran_solver  radtran_streams
-    radtran_pseudospherical  radtran_aerosol  multi_perturb
-    pert_farms  pert_farms_albedo  pert_farms_aod  pert_farms_angexp
-    pert_farms_aerasy  pert_farms_qv  pert_farms_qc  pert_farms_qs  pert_deng
-    pert_deng_qv  pert_deng_qc  pert_deng_t  pert_deng_w  pert_thom  pert_thom_qv
-    pert_thom_qc  pert_thom_qi  pert_thom_qs  pert_thom_ni  pert_cld3  pert_cld3_qv
-    pert_cld3_t  spdt  pert_mynn  pert_mynn_qv  pert_mynn_qc  pert_mynn_t
-    pert_mynn_qke  pert_noah  pert_noah_qv  pert_noah_t  pert_noah_smois
-    pert_noah_tslb  inflow_perturbation  inflow_perturbation_seed
+    radtran_pseudospherical  radtran_aerosol  multi_perturb  pert_farms
+    pert_farms_albedo  pert_farms_aod  pert_farms_angexp  pert_farms_aerasy
+    pert_farms_qv  pert_farms_qc  pert_farms_qs  pert_deng  pert_deng_qv
+    pert_deng_qc  pert_deng_t  pert_deng_w  pert_thom  pert_thom_qv  pert_thom_qc
+    pert_thom_qi  pert_thom_qs  pert_thom_ni  pert_cld3  pert_cld3_qv  pert_cld3_t
+    spdt  pert_mynn  pert_mynn_qv  pert_mynn_qc  pert_mynn_t  pert_mynn_qke
+    pert_noah  pert_noah_qv  pert_noah_t  pert_noah_smois  pert_noah_tslb
+    inflow_perturbation  inflow_perturbation_seed
     inflow_perturbation_amplitude_scale  inflow_perturbation_faces  target_cfl
     target_hcfl  max_step_increase_pct  starting_time_step  starting_time_step_den
     max_time_step  max_time_step_den  min_time_step  min_time_step_den
@@ -866,6 +867,44 @@ routine built with gfortran, including where the runoff would be NaN: there
 gfortran's final `MIN(RUNSRF, QINSUR)` runs all the inflow off. They are not
 WRF namelist keys; set them in `[shared]`.
 
+`gf_thin_layer_downdraft` (default `true` in correct mode, `false` in exact
+mode or with the correction umbrella off; finding FQ33) is a correction to
+WRF's Grell-Freitas cumulus (`cu_physics = 3` with `cu_gf_version =
+"gfl_873b414"`), per domain on the same terms. WRF scales the downdraft's
+profile with a gamma function that overflows once the layers near the
+downdraft's start are thinner than about a tenth, in pressure, of the depth
+below it, and the column's tendencies are then NaN. With `true` a
+product that does not overflow takes its place, only in those columns; every
+other column keeps WRF's words. It is not WRF's constant, but the profile is
+divided by its maximum afterwards, so its size cancels to rounding. Used in
+every column as a test, it moved the tendencies of columns that WRF finishes by
+about 2e-5 of the column's largest value at 49 levels and by up to 3e-4 on
+grids of 256 to 1,024. Off, and in exact mode, the column is NaN as
+in WRF. It is not a WRF namelist key; set it in the TOML.
+
+`temf_calm_exchange_floor` (default `true` in correct mode, `false` in exact
+mode or with the correction umbrella off; finding FQ24) is a correction to
+WRF's TEMF surface layer (`sf_sfclay_physics = 10`), per domain on the same
+terms. WRF keeps the scheme's velocity scale at 0.01 m/s or more from one step
+to the next, but computes the step's heat and moisture exchange before
+applying that floor. In still air on the first step the exchange is exactly
+zero, the land surface divides by it, and skin temperature and heat flux are
+NaN. With `true` the exchange uses the floored scale. Points whose scale is
+above 0.01 m/s keep WRF's words. Off, and in exact mode, the arithmetic is
+WRF's. It is not a WRF namelist key; set it in the TOML.
+
+`morrison_aero_vapour_limit` (default `true` in correct mode, `false` in exact
+mode or with the correction umbrella off; finding FQ25) is a correction to
+WRF's aerosol-aware Morrison microphysics (`mp_physics = 40`), per domain on
+the same terms. In air near 160 K, WRF can form more new ice in one step than
+the cell has vapour, and leaves the vapour negative (about -4e-6 kg/kg in the
+test case). With `true` the new ice and the heat it releases are scaled to the
+vapour that is there, so water and energy still balance. It acts only in cells
+whose processes would take more vapour than there is, and in cells that arrive
+with negative vapour; other columns keep WRF's words. Off,
+and in exact mode, the arithmetic is WRF's. It is not a WRF namelist key; set
+it in the TOML.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -994,9 +1033,13 @@ likewise. In correct mode, or under `"all"`, these are on:
   `bioemi_ket_added_once = true` (`bio_emiss_opt = 1`),
   `thompson_warm_rime_to_rain = true` (`mp_physics = 8`, `28` or `38`),
   `noahmp_dvic_defined_start = true`,
-  `noahmp_dvic_capacity_base_floor = true` and
+  `noahmp_dvic_capacity_base_floor = true`,
   `noahmp_dvic_i0_moisture_floor = true` (all `sf_surface_physics = 4`
-  with `opt_run = 8`).
+  with `opt_run = 8`),
+  `gf_thin_layer_downdraft = true` (`cu_physics = 3`,
+  `cu_gf_version = "gfl_873b414"`),
+  `temf_calm_exchange_floor = true` (`sf_sfclay_physics = 10`) and
+  `morrison_aero_vapour_limit = true` (`mp_physics = 40`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1730,10 +1773,24 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `noahmp_dvic_defined_start` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ28 | the depth the first saturation-excess call reads starts at `MIN(I_MAX - I_0, DP)`, the sibling branch's value, where WRF reads an unassigned local (the port: a NaN, so always the third iteration) |
 | `noahmp_dvic_capacity_base_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ29 | the third iteration's infiltration-curve base is floored at 0, the routine's own other branch, where a negative base gives the column a NaN surface runoff |
 | `noahmp_dvic_i0_moisture_floor` | Noah-MP dynamic VIC runoff (`sf_surface_physics = 4`, `opt_run = 8`) | FQ31 | the top-layer moisture the infiltration capacity `I_0` is computed from is floored at 0, the floor the routine sets after infiltrating, where a soil substep's negative moisture gives a negative base, a NaN `I_0` and a NaN runoff |
+| `gf_thin_layer_downdraft` | Grell-Freitas (`cu_physics = 3`, `cu_gf_version = "gfl_873b414"`) | FQ33 | Grell-Freitas scales the downdraft's profile with a constant that does not overflow where WRF's gamma function does and returns NaN tendencies on thin layers |
+| `temf_calm_exchange_floor` | TEMF surface layer (`sf_sfclay_physics = 10`) | FQ24 | the TEMF surface layer's exchange coefficients take the velocity scale with its 0.01 m/s floor, where WRF floors only the carried value and still air gives zero coefficients and NaN over land |
+| `morrison_aero_vapour_limit` | aerosol-aware Morrison (`mp_physics = 40`) | FQ25 | aerosol-aware Morrison scales ice nucleation and deposition to the vapour a cell holds where they would take more, where WRF leaves vapour negative in very cold air |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the settings it was written with; a
-mismatch is refused, and the refusal names the key to set.
+mismatch is refused, and the refusal names the key to set. A checkpoint from
+before `gf_thin_layer_downdraft`, `temf_calm_exchange_floor` or
+`morrison_aero_vapour_limit` existed resumes
+without that correction, with one line per domain saying so, also under
+`woof_quirk_corrections = "all"`; a configuration that names the key and turns
+it on is refused. The other
+corrections go the same way when a one-domain checkpoint of an earlier release
+is continued. A nested checkpoint resumes only on the build that wrote it.
+On the hex column route an older checkpoint also
+needs `--restart-other-build`, as any checkpoint of another build does.
+Leave `--physics-correct-skip` as it was in the run that wrote it: the newer
+correction stays off without it, and another skip list is refused.
 
 Data assimilation (`woof var`, docs/var.md) takes its WRFDA quirks as
 options, not `[shared]` keys. Hybrid 4D-Var (`--4dvar` with an ensemble,

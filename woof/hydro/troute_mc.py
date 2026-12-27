@@ -297,11 +297,12 @@ class MuskingumCunge:
                 "reach_id": channel_ids, "discharge_m3_s": channel_values[0],
                 "velocity_m_s": channel_values[1], "channel_depth_m": channel_values[2]}
         cp.copyto(previous, state)
-        strict_numerics = mode() == "strict"
-        # Null carriers select t-route's own step (strict). Fast numerics keep
+        from woof.physics_repairs import repairs_on
+        native = not repairs_on()
+        # Null carriers select t-route's own step (strict numerics, exact mode). A default run keeps
         # the water of every reach: (discharge, depth, storage) per piece.
         segment_offsets = segments = np.uintp(0)
-        if not strict_numerics:
+        if not native:
             routed = ordered_nodes.get()
             length = _piece_length(parameters.get()[routed], float(dt_seconds))
             pieces = np.zeros(n + 1, np.int64)
@@ -315,7 +316,7 @@ class MuskingumCunge:
             self.arrays.update(segment_offsets=segment_offsets, segments=segments)
         self._segment_args = (segment_offsets, segments)
         self.restart_identity = dict(identity, algorithm=(
-                                         "troute-muskingum-cunge" if strict_numerics else
+                                         "troute-muskingum-cunge" if native else
                                          "muskingum-cunge-todini-2007-storage-carried"),
                                      source_pin=SOURCE_PIN, numerics=mode(),
                                      first_secant_residual="explicit zero",
@@ -332,7 +333,7 @@ class MuskingumCunge:
         self._snapshot = None
         self._publish = None
         self._seed = None
-        if not strict_numerics and ordered_nodes.size:
+        if not native and ordered_nodes.size:
             self._seed = (compiled.get_function("troute_mc_segments_seed"),
                           ((ordered_nodes.size+127)//128,), (128,),
                           (np.int32(ordered_nodes.size), np.float32(dt_seconds), ordered_nodes,

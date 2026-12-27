@@ -1,11 +1,11 @@
 {
  "bench": "hex-gfs_v17-60km",
  "counts": {
-  "allowed": 122,
+  "allowed": 123,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 608,
-  "options": 4534,
+  "in_track": 609,
+  "options": 4536,
   "with_gradient": 24
  },
  "engine": {
@@ -41423,7 +41423,7 @@
    "kind": "enum",
    "source": {
     "doc": "docs/gfs-v17.md",
-    "read_in": "woof/hex/turbo_controls.py",
+    "read_in": "woof/hex/restart_fast_path.py",
     "table": "environment",
     "word": "WOOF_GFS_V17_RAD_LID_LAYERS"
    },
@@ -41443,7 +41443,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "read by woof/hex/turbo_controls.py",
+   "description": "read by woof/hex/restart_fast_path.py",
    "gradient": {
     "available": false
    },
@@ -41451,7 +41451,7 @@
    "in_track": "yes",
    "kind": "enum",
    "source": {
-    "read_in": "woof/hex/turbo_controls.py",
+    "read_in": "woof/hex/restart_fast_path.py",
     "table": "environment",
     "word": "WOOF_GFS_V17_SAMF_WATER"
    },
@@ -41471,7 +41471,7 @@
    },
    "customer": false,
    "default": null,
-   "description": "read by woof/hex/turbo_controls.py",
+   "description": "read by woof/hex/restart_fast_path.py",
    "gradient": {
     "available": false
    },
@@ -41479,7 +41479,7 @@
    "in_track": "yes",
    "kind": "enum",
    "source": {
-    "read_in": "woof/hex/turbo_controls.py",
+    "read_in": "woof/hex/restart_fast_path.py",
     "table": "environment",
     "word": "WOOF_GFS_V17_SEA_DROPLETS"
    },
@@ -44831,6 +44831,34 @@
     "read_in": "woof/hex/cuda_dycore_fast_v841.py",
     "table": "environment",
     "word": "WOOF_HEX_FAST_WAVE5_UPV_REUSE"
+   },
+   "why": "a gfs_v17 physics, numerics or speed switch the forecast reads"
+  },
+  "env.WOOF_HEX_FAST_WORDS_KEPT": {
+   "allowed": true,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "numerics",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/turbo_controls.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_FAST_WORDS_KEPT",
+   "in_track": "yes",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/turbo_controls.py",
+    "table": "environment",
+    "word": "WOOF_HEX_FAST_WORDS_KEPT"
    },
    "why": "a gfs_v17 physics, numerics or speed switch the forecast reads"
   },
@@ -55509,7 +55537,7 @@
    "kind": "enum",
    "source": {
     "doc": "docs/fullstep-local-timestep.md",
-    "read_in": "woof/hex/scalar_substep.py",
+    "read_in": "woof/hex/restart_fast_path.py",
     "table": "environment",
     "word": "WOOF_HEX_SCALAR_SUBSTEP"
    },
@@ -57779,6 +57807,34 @@
    },
    "why": "paths, cards, output, logging, fetching or test words: set by the runner or not at all; none changes the scored fields"
   },
+  "env.WOOF_ICE_SIZE": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "read by woof/hex/restart_fast_path.py",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_ICE_SIZE",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "read_in": "woof/hex/restart_fast_path.py",
+    "table": "environment",
+    "word": "WOOF_ICE_SIZE"
+   },
+   "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
+  },
   "env.WOOF_KERNEL_CACHE": {
    "allowed": false,
    "choices": [
@@ -59175,7 +59231,7 @@
    "kind": "enum",
    "source": {
     "doc": "docs/fast-mode.md",
-    "read_in": "woof/hex/turbo_controls.py",
+    "read_in": "woof/hex/restart_fast_path.py",
     "table": "environment",
     "word": "WOOF_SAS_FAST_FLOAT"
    },
@@ -59204,7 +59260,7 @@
    "kind": "enum",
    "source": {
     "doc": "docs/fast-mode.md",
-    "read_in": "woof/hex/turbo_controls.py",
+    "read_in": "woof/hex/restart_fast_path.py",
     "table": "environment",
     "word": "WOOF_SATMEDMF_FAST_FLOAT"
    },
@@ -59289,7 +59345,7 @@
    "kind": "enum",
    "source": {
     "doc": "docs/fast-mode.md",
-    "read_in": "woof/hex/turbo_controls.py",
+    "read_in": "woof/hex/restart_fast_path.py",
     "table": "environment",
     "word": "WOOF_SATMEDMF_SCALAR_PROMOTE"
    },
@@ -127475,7 +127531,7 @@
   "arwen_namelist": 943,
   "constants": 6,
   "dynamics": 49,
-  "environment": 776,
+  "environment": 778,
   "ml": 11,
   "multipliers": 13,
   "suite": 101

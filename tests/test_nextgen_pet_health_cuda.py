@@ -1,9 +1,11 @@
 """Real PET CUDA faults at resident publication boundaries; synthetic inputs."""
 import math
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import cupy as cp
 
@@ -35,6 +37,11 @@ class PETHealth(unittest.TestCase):
     def advance(self, driver, stream):
         driver.before_lsm(stream=stream)
         driver.advance(stream=stream)
+
+    def test_exact_mode_keeps_the_native_modules_words(self):
+        with patch.dict(os.environ, WOOF_PHYSICS_EXACT="1"):
+            pet = self.build(cp.float64)[1]
+        self.assertEqual(pet.restart_identity["algorithm"], "noaa-owp-pet-cuda-v2")
 
     def invalid(self, dtype):
         stream = cp.cuda.Stream(non_blocking=True)

@@ -8,12 +8,13 @@ from woof.hex.mpasphys import rrtmg_sw_v842
 
 def test_shortwave_inventory_tracks_current_source(monkeypatch):
     source = aot_build.shortwave_source()
-    assert source.endswith(rrtmg_sw_v842.CUDA_SOURCE)
+    text = rrtmg_sw_v842.CUDA_SOURCE
+    assert source.count(text) == 1 and source.endswith(text + rrtmg_sw_v842.spectral_source())
     for name in ("mpas_sw_aerosol_columns", "mpas_sw_aerosol_levels", "mpas_sw_aerosol_finish"):
         assert "void " + name + "(" in source
     changed = rrtmg_sw_v842.CUDA_SOURCE + "\n// new source revision\n"
     monkeypatch.setattr(rrtmg_sw_v842, "CUDA_SOURCE", changed)
-    assert aot_build.shortwave_source() == source + "\n// new source revision\n"
+    assert aot_build.shortwave_source() == source.replace(text, changed)
 
 
 def test_selected_physics_precedes_unrelated_catalog_without_removing_rows(monkeypatch):

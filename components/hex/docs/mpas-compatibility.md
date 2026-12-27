@@ -152,7 +152,7 @@ A namelist that names one of these is refused while the run is planned, with the
 | Namelist choice | Refused on | Why | What to run |
 |---|---|---|---|
 | Noah-MP (`config_lsm_scheme=sf_noahmp`) | every MPAS suite | MPAS-A's Noah-MP is UCAR's version 5 code, whose licence does not let this package ship it | `sf_noah` on MPAS-A's suites, `sf_ruc` or `sf_noah` on `hrrrv5`; for Noah-MP itself, `--physics-suite gfs_v17` or `arwen_mpas_column`, which run this project's own GPU version of it, not MPAS-A's |
-| CAM radiation (`config_radt_lw_scheme=cam_lw`, `config_radt_sw_scheme=cam_sw`) | every MPAS suite | the GPU port has been checked on single columns only: its ozone, aerosol and absorption tables still come from native MPAS, and no whole forecast has run on it | `rrtmg_lw`, `rrtmg_sw` |
+| CAM radiation (`config_radt_lw_scheme=cam_lw`, `config_radt_sw_scheme=cam_sw`) | `hrrrv5` | the GPU port is wired to MPAS-A v8.4.2's own suites only | `rrtmg_lw`, `rrtmg_sw`; or CAM on `convection_permitting` or `mesoscale_reference` |
 | GSL drag (`config_gwdo_scheme=bl_ugwp_gwdo`) | MPAS-A's suites | it is not connected to these suites | the default drag, or `--physics-suite hrrrv5` |
 | The KIM drag | the RRFS suites other than `hrrrv5` | MPAS-A's own suites and `hrrrv5` run it; on NOAA's older version of MPAS it is not connected | the scheme on `--physics-suite hrrrv5`, `convection_permitting` or `mesoscale_reference` |
 

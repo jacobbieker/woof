@@ -66,6 +66,9 @@ def test_a_low_model_top_is_closed_by_default_and_a_high_one_or_strict_is_not(mo
     assert lid.lid_layers("fast", high) == 0 and lid.lid_layers("strict", low) == 0 and lid.lid_layers("fast") == 0
     rad = lid.build_v2(_Inner, L, numerics="fast", top_pa=low, precision="single")
     assert (rad.nlay, rad.n_lid) == (L, lid.DEFAULT_LAYERS)
+    with monkeypatch.context() as m:                    # exact mode takes no repair: GFS's own column
+        m.setenv("WOOF_PHYSICS_EXACT", "1")
+        assert lid.lid_layers("fast", low) == 0
     monkeypatch.setenv(lid.ENV, "0")
     assert lid.lid_layers("fast", low) == 0
 

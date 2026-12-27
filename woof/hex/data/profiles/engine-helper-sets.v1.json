@@ -281,12 +281,12 @@
       "sources": {
         "woof/core/kernels/rrtmg_sw.cu": "502dfc9b15481742ff5d56a7730c372502904dd4abe37dd131a953e4a35f8122",
         "woof/core/rrtmg_legacy_prep.py": "6704112b680f534477ce855f7c75cdf204b6355cac9272bb7abb20183ded80aa",
-        "woof/core/rrtmg_lw.py": "56ba0582008226176e0b3f94b1dae6057682a26b351177e83c29026f4fc36f07",
+        "woof/core/rrtmg_lw.py": "06784dee0676e7fb22c0abc872b69ada8fa8b9434a21d2fb894c2d0147f57059",
         "woof/core/rrtmg_mcica.py": "1e61caa0c20d7a17ce2270344c34a9e7549a08ffac5abac24891ed49b7398517",
-        "woof/core/rrtmg_sw.py": "bfa6071e8005326ee07f2cb0949c073881ad2ffc0256c3e64eee6f65bf95ea49",
+        "woof/core/rrtmg_sw.py": "0fb1da9e086c647662d17957e667c29a308cd4053148d05b1ee7888800f13eed",
         "woof/ingest/wrf_ozone.py": "ec79a35868b156e0dd95357596af5545d91483c975801cdfb971f569286514a8"
       },
-      "description": "Recast WOOF 1.2.13 merged with the fork's engine changes (the per-run RRTMG LW layer tier, the surface-solar carriers, the 256-level radiation ceilings and the per-band / per-g-point RRTMG flux outputs, whose spectral-output part comes from the SW scratch, and the RRTMG-K taumol_post hook, which runs nothing unless RRTMG-K passes it, and the solar_ssi_opt band_factor on adjflux, None by default, which leaves every output bitwise unchanged, and rsw_spcvmc_gpt_b's direct-beam transmittance products carried in registers, the same words): the radiation helpers as this tree carries them. Admission establishes source identity only."
+      "description": "Recast WOOF 1.2.13 merged with the fork's engine changes (the per-run RRTMG LW layer tier, the surface-solar carriers, the 256-level radiation ceilings and the per-band / per-g-point RRTMG flux outputs, whose spectral-output part comes from the SW scratch, and the RRTMG-K taumol_post hook, which runs nothing unless RRTMG-K passes it, and the solar_ssi_opt band_factor on adjflux, None by default, which leaves every output bitwise unchanged, and rsw_spcvmc_gpt_b's direct-beam transmittance products carried in registers, the same words, and the longwave's module cache keyed by WOOF-ArWen+'s math library, which a hex forecast never asks for, and RRTMG-K's own unit kept out of the fast module; the longwave text of all seven layer tiers, ordinary and fast, and the shortwave unit compile from the same source as before both): the radiation helpers as this tree carries them. Admission establishes source identity only."
     }
   ]
 }

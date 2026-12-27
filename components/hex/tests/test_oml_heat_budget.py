@@ -68,6 +68,9 @@ def test_snow_cools_the_layer_of_a_default_run_alone(default_run, monkeypatch):
     taken = cp.asnumpy(oml._with_melting_snow(pools, 18.)) - 10.
     np.testing.assert_allclose(taken, 19.304*np.array([1., 0., .5, 1.]), rtol=1e-3)
     assert float(pools["hfx"][0]) == 10.                 # the model's own flux is not touched
+    with monkeypatch.context() as exact:
+        exact.setenv("WOOF_PHYSICS_EXACT", "1")          # exact mode takes no repair, in fast numerics either
+        assert oml._with_melting_snow(pools, 18.) is pools["hfx"]
     monkeypatch.setattr("woof.hex.mpasphys.binary32_source.form", lambda numerics=None: "strict")
     assert oml._with_melting_snow(pools, 18.) is pools["hfx"]
 

@@ -171,7 +171,7 @@ def test_a_kain_fritsch_column_keeps_its_heat(kain_fritsch, tmp_path_factory):
     assert np.abs(after).max() < 0.05
     others = [i for i, name in enumerate(KF.STATE) if name != "rthcuten"]
     assert np.array_equal(plain[others], closed[others]) and np.array_equal(surface[KF.SURFACE.index("pratec")], rain.astype(np.float32))
-    assert KF.cuda_text() == labelled(KF.CUDA_SOURCE) != KF.cuda_text(("KF2",))
+    assert KF.cuda_text() == KF.OOB_PRELUDE + labelled(KF._substitute(KF.CUDA_SOURCE, KF.OOB_GUARD)) != KF.cuda_text(("KF2",))
 
 
 def test_kain_fritsch_leaves_its_loops_one_way_with_the_words_of_its_jumps(kain_fritsch, tmp_path_factory):
@@ -322,7 +322,7 @@ def test_the_winds_rates_are_formed_for_every_scheme_that_reads_them():
         assert "CF1" in rows["cu_grell_freitas_li"]["corrections"]
         if "cu_tiedtke" in rows:
             assert list(rows["cu_tiedtke"]["corrections"]) == ["CF1", "TK1", "WB6"]
-            assert list(rows["cu_kain_fritsch"]["corrections"]) == ["KF1", "KF2", "WB6"]
+            assert list(rows["cu_kain_fritsch"]["corrections"]) == ["KF1", "KF2", "WB6", "OB2", "FQ11"]
 
 
 @pytest.mark.parametrize("scheme", ["cu_tiedtke", "cu_grell_freitas_li", "cu_kain_fritsch", "cu_ntiedtke"])

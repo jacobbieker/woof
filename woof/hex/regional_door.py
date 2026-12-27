@@ -2900,7 +2900,7 @@ def _stage_intermediate_from_table(args, value, status) -> dict[str, Any]:
             # An earlier attempt at this lead (the fetch started beside the mesh stage, then this stage's own) may have
             # left its intermediate; a mapped composition refuses to overwrite one, so the retry would fail on it (B9 gate,
             # 2026-12-14).  A decode not reused above is rewritten whole.
-            for stale in out.glob("MET:*"):
+            for stale in out.glob(met_glob("MET")):
                 stale.unlink()
             with (out / "init-source.log").open("w", encoding="utf-8") as handle:
                 code = subprocess.run(argv, stdout=handle, stderr=subprocess.STDOUT).returncode

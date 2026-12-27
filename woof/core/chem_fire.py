@@ -481,7 +481,7 @@ def plume_inputs(ctx, ktau, dt=0.0):
     (:func:`woof.core.chem_plumerise_cache.plume_call_due`) and its bounds
     serve the hour that follows, so the fire is read at that step's end:
     ``ctx.clock.curr_secs`` is the step's start.  Read there, every hour ran
-    on the plume of the fire power an hour before.  Strict numerics keeps
+    on the plume of the fire power an hour before.  Strict numerics and exact mode keep
     GSL's own reading, the input of the step the call falls in.
 
     ``frp_inst`` is the fire source hour's FRP (the hour ``fire_emission_mode``
@@ -505,7 +505,8 @@ def plume_inputs(ctx, ktau, dt=0.0):
     start=frames.reference_time
     from woof.core.chem_plumerise_cache import CLOCK_SLACK_S
     from woof.core.regional_speed import strict_requested
-    ahead=0.0 if strict_requested() else float(dt)+CLOCK_SLACK_S
+    from woof.physics_repairs import exact_words
+    ahead=0.0 if strict_requested() or exact_words() else float(dt)+CLOCK_SLACK_S
     valid=start+timedelta(seconds=ctx.clock.curr_secs+ahead)
     power=None; emission=None; heights=None
     for row in rows(ctx.table):
