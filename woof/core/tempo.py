@@ -124,10 +124,16 @@ def adopt_checkpoint_generation(experiment, restart):
     so the prepared inputs stay bound.
 
     The boundary the checkpoint ran on is kept as well, for every scheme it
-    concerns (:func:`keep_checkpoint_boundary`).
+    concerns (:func:`keep_checkpoint_boundary`), and so are the corrections
+    newer than the checkpoint
+    (:func:`woof.checkpoint_corrections.keep_checkpoint_corrections`).
     """
+    from woof.checkpoint_corrections import keep_checkpoint_corrections
     from woof.io.restart_continuation import keep_writer_settings
-    experiment = keep_writer_settings(keep_checkpoint_boundary(experiment, restart), restart)
+    # keep_checkpoint_corrections first: it refuses a newer correction the configuration names, and the
+    # one it turns off is off already for keep_writer_settings, so it is reported once
+    experiment = keep_writer_settings(keep_checkpoint_corrections(
+        keep_checkpoint_boundary(experiment, restart), restart), restart)
     if restart is None or not any(
             int(getattr(dc.run, "mp_physics", 0) or 0) == 900
             for dc in experiment.domains):

@@ -3419,6 +3419,17 @@ class RunConfig:
     #: blows, WRF's zone, which strict numerics and a strict WRF process run
     #: whatever this says.  A nest is untouched.
     lbc_outflow: str = _config_field(default="model", kw_only=True)
+    # Correction of a WRF quirk, appended.  Grell-Freitas scales its
+    # downdraft's profile with a constant whose binary32 gamma function
+    # overflows on thin layers near the downdraft's start, and the column's
+    # tendencies are NaN.  True takes a (a + 1) (a + 2) (a + 3) / 6 there; the
+    # profile is then divided by its maximum, so the constant's value does not
+    # matter.  False is WRF's arithmetic.  A finite column's words are the
+    # same either way.  Read where cu_physics = 3 with cu_gf_version
+    # "gfl_873b414". Correct-mode finding FQ33: on by default, off in
+    # physics.mode = 'exact'.
+    gf_thin_layer_downdraft: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -3737,7 +3748,8 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "cumulus_dry_mass_coupling, "
     "cumulus_rain_ends_with_hold, gf_closed_column, tiedtke_closed_budget, "
     "kf_closed_heat, sas_closed_budget, nscv_closed_budget, "
-    "shallow_dry_mass_coupling, uwshcu_surface_rain); otherwise "
+    "shallow_dry_mass_coupling, uwshcu_surface_rain, "
+    "gf_thin_layer_downdraft); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -11617,6 +11629,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("noahmp_dvic_capacity_base_floor must be true or false")
     if type(cfg.noahmp_dvic_i0_moisture_floor) is not bool:
         raise ConfigurationRefused("noahmp_dvic_i0_moisture_floor must be true or false")
+    if type(cfg.gf_thin_layer_downdraft) is not bool:
+        raise ConfigurationRefused("gf_thin_layer_downdraft must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11625,7 +11639,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29 and FQ31)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29, FQ31 and FQ33)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

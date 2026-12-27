@@ -106,6 +106,8 @@ def build_member_context(args) -> MemberContext:
     finally:
         psdf._validate_front_door_physics_proof = _orig_check
 
+    from tools.da_ensemble_state import resumed_inputs
+    inputs = resumed_inputs(inputs, getattr(args, "resume_ensemble", None))
     exp = inputs.experiment
     cfg = exp.root.run
 

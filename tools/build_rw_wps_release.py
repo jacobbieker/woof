@@ -131,6 +131,9 @@ _TOP_LEVEL_EXCLUDES = {
     # Their checkpoint verification imports the forecast-only io.restart;
     # no standalone preparation door imports this module.
     "input_cycle.py",
+    # What a resumed forecast keeps from its checkpoint: it reads the
+    # forecast-only io.restart, and every importer is a forecast runner.
+    "checkpoint_corrections.py",
     # Nested health recovery (development branch) restores a forecast
     # from a checkpoint and re-arms the supervisor.  Its only importer,
     # prepared_domain_tree_forecast.py, is the forecast runner this wheel
