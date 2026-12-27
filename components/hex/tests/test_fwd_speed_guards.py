@@ -239,6 +239,9 @@ def test_3km_hrrrv5_controls_and_subcycle_graphs_bypass_when_off(monkeypatch):
         ctrl.result = None
         ctrl.inputs = None
         ctrl.allocations = alloc
+        ctrl.keys = ctrl.capture_after = 1
+        ctrl._tend_src_keys, ctrl._const_stage_ptrs = {}, {}
+        ctrl.parked, ctrl.disabled, ctrl.sightings, ctrl.new_step = {}, {}, {}, False
         ctrl.tables = None
         ctrl.boundaries = []
         ctrl.tendencies = []

@@ -1240,7 +1240,7 @@ def test_mynn_inventory_matches_the_forecast_source(mode, corrections, monkeypat
 
 
 @pytest.mark.parametrize('mode', ['strict', 'fast'])
-@pytest.mark.parametrize('corrections', [frozenset(), frozenset({'RP7', 'PB3', 'PB4', 'PB5', 'PB6', 'PB7'})])
+@pytest.mark.parametrize('corrections', [frozenset(), frozenset({'RP7', 'PB3', 'PB4', 'PB5', 'PB6', 'PB7', 'FQ35'})])
 def test_pinned_replay_mynn_inventory_selects_its_own_source(mode, corrections, monkeypatch):
     import sys
     import types
