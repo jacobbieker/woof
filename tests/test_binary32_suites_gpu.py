@@ -73,8 +73,8 @@ def both(tmp_path_factory):
                               timeout=1500)
         assert done.returncode == 0, done.stderr[-3000:]
     from woof import backend
-    if backend.active() == "mlx":
-        pytest.skip("the suites ran; Metal compiles the units' own words, so there are no two widths to compare")
+    if backend.active() != "cuda":
+        pytest.skip("the suites ran; Metal and the host compile the units' own words, so there are no two widths to compare")
     assert json.loads((folders["binary32"] / "record.json").read_text(encoding="utf-8"))["units_rewritten"] > 20
     return folders
 
