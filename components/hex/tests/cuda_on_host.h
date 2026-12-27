@@ -43,6 +43,7 @@ static inline float __fmaf_rn(float a,float b,float c){return std::fmaf(a,b,c);}
 static inline float __double2float_rn(double a){return (float)a;}
 static inline unsigned long long __umul64hi(unsigned long long a,unsigned long long b){return (unsigned long long)(((unsigned __int128)a*b)>>64);}
 static inline long long __double2ll_rn(double a){return llrint(a);}
+template<class T> static inline T atomicAdd(T* p,T v){T old=*p;*p+=v;return old;}
 template<class T> static inline T __ldg(const T* p){return *p;}
 #define __log2f log2f
 #define __sinf sinf

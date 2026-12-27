@@ -221,6 +221,9 @@ def test_the_state_goes_to_the_target_between_two_files(monkeypatch, tmp_path):
 def test_the_card_text_compiles():
     """The compiler alone; it needs no card."""
     nvrtc = pytest.importorskip("cupy_backends.cuda.libs.nvrtc")
+    from woof import backend
+    if backend.active() != "cuda":
+        pytest.skip("reads the PTX that NVRTC writes")
     program = nvrtc.createProgram(nudging._SOURCE, "nudge.cu", [], [])
     try:
         nvrtc.compileProgram(program, ["-arch=compute_80"])

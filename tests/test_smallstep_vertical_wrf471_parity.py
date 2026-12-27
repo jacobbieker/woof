@@ -241,7 +241,7 @@ def test_vertical_selector_invokes_native_callable_once(monkeypatch):
 #: The words are a property of the compiler's card family: in a*b + c*d NVRTC picks the product it fuses, and for
 #: advance_w sm_89 picks the other one than sm_120 in two sums. A row holds the words that differ from vertical-native.json's;
 #: a family without a row is graded against vertical-native.json itself.
-CARD_RECEIPTS = {"12.0": None, "8.9": "vertical-native.rtx4090"}
+CARD_RECEIPTS = {"12.0": None, "8.9": "vertical-native.rtx4090", "8.6": "vertical-native.rtx4090"}   # sm_86 fuses as sm_89
 
 
 def _card_receipt():
