@@ -11,6 +11,16 @@ releases and is kept as upstream wrote it.
   cumulus (`cu_physics = 3`) returns NaN when the layers near its downdraft's start are thinner than about a tenth, in
   pressure, of the depth below. A scaling constant that cannot overflow is now used in those columns.
   Columns that WRF finishes keep every word: checked on nine grids of 72 real columns, 49 to 1,024 levels.
+- RRTMG-K radiation (`ra_lw_physics = ra_sw_physics = 14`) runs again in a default (fast) WRF-route forecast. Every
+  release from `metal-v1.2.4.1` until this one stops at the first shortwave call (`'CudaSWK' object has no attribute
+  '_fast_lock'`), on CUDA and Metal. A hex run was affected
+  only when continued with `woof resume` or `woof branch`; strict numerics were not affected.
+- Metal: regional gradients and 4D-Var with the Noah land surface load again. Every release from
+  `metal-v1.2.10.327` (#1840) until this one stops with a `WorkaroundDrift` error when it loads the Noah gradient
+  kernels on a Mac. No result was wrong, and CUDA was not affected.
+- Metal: NextGen's CFE runoff, the vortex initialiser, the hex tropical-cyclone potential intensity and SNICAR albedo
+  with impurities (`opt_alb = 3`) run again; they stopped with a compiler error. The vortex initialiser also compiles
+  on the CPU backend. NextGen's continuous routing initialisation is refused by name off CUDA. CUDA is unchanged.
 - Metal: the default Grell-Freitas cumulus (`cu_physics = 3`; not `cu_gf_version = 'wrf_461'`) and the hex RRFS
   suites' copy of it now build in 3 to 4 minutes the first time they run. The first took 17 to 60 minutes before.
   No result changes.
@@ -293,8 +303,9 @@ releases and is kept as upstream wrote it.
 - **Default change:** `carry_fallout` in a `partial_nest` table now also supports Lin (2) and Goddard (7 and 97), on by
   default there in correct mode. A two-way band lost 20 to 188% of the rain in two test storms; now the water error is
   0.03 to 4.6% (full-depth nest: 0.03 to 4.8%). `carry_fallout = false` restores the old results; exact mode is unchanged.
-- `carry_fallout = true` in a `partial_nest` table now also works with SBU-YLin (13), Milbrandt-Yau (9) and NSSL
-  two-moment (18). Off by default there.
+- `carry_fallout = true` in a `partial_nest` table now also works with SBU-YLin (13) and NSSL two-moment (18). Off by
+  default there. It is refused with Milbrandt-Yau (9): hail grew without limit at the top of a two-way band under a
+  supercell and stopped the run. Use a full-depth nest there.
 - **Default change:** `carry_fallout` in a `partial_nest` table now also supports WSM7 (24), WDM6 (16) and WDM7 (26), on
   by default there in correct mode. A two-way band lost 19 to 196% of the rain in two test storms; now the water error is
   0.04 to 6.0% (full-depth nest: 0.1 to 5.1%). `carry_fallout = false` restores the old results; exact mode is unchanged.
