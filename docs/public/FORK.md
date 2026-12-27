@@ -8110,6 +8110,9 @@ carry none of the following. Each is off until selected:
 pip install metal-woof        # macOS 14 or newer on Apple silicon, Python 3.11+
 ```
 
+**The version on PyPI today (1.1.6.573) cannot run forecasts that need the packaged tables** (radiation, Thompson
+microphysics): it refuses its own `recast-woof-data` package. Until a newer version is on PyPI, run from a source checkout.
+
 The `metal-woof` wheel carries the macOS builds of the Rust bridges and the
 MLX stack, and selects the MLX backend on its own. The hex helper libraries
 (host preparation and physics tables) are built from source on macOS. It installs the same
