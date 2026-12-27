@@ -8,7 +8,8 @@ from dataclasses import dataclass
 import cupy as cp
 import numpy as np
 
-from .mpas_tables import DEVICE_FIELDS, mpas_geometry_tables
+from .mpas_tables import (DEVICE_FIELDS, REACH_CELL_KM, fine_cell_km, mpas_geometry_tables,  # noqa: F401
+                          passes_for_cells)
 
 _MPAS_DYN_CUDA = r"""
 // NVRTC built-in math (no #include <math.h> needed)
@@ -699,31 +700,6 @@ class MpasGpuGeometry:
         for name in DEVICE_FIELDS:
             tables[name] = cp.asarray(tables[name])
         return cls(**tables)
-
-
-REACH_CELL_KM = 3.0          # the recipes' passes are counted on cells of this width
-
-
-def fine_cell_km(area_m2, total=None) -> float:
-    """Width (km, between the middles of neighbours) of a mesh's fine cells: a tenth of the cells are narrower. Read from
-    counts in steps of 10 m, so that a mesh split over cards (``total`` sums an array over them) gives the same number, and
-    rounded to 250 m: the 3 km mesh of 35,879 cells measures 3.02, the 1.5 km mesh of 129,565 cells 1.50. 5 km stands for all
-    coarser meshes."""
-    area = np.asarray(area_m2.get() if hasattr(area_m2, "get") else area_m2, dtype=np.float64)
-    width = np.sqrt(area * 2.0 / np.sqrt(3.0)) / 1000.0
-    n = np.bincount(np.minimum((width * 100.0).astype(np.int64), 500), minlength=501).astype(np.float64)
-    n = np.cumsum(np.asarray(total(n)) if total is not None else n)
-    return max(0.25, round((np.searchsorted(n, 0.1 * n[-1]) + 0.5) / 100.0 / 0.25) * 0.25)
-
-
-def passes_for_cells(scales, cell_km: float):
-    """The recipe's (weight, passes along, passes up) with the passes along that reach as far in km on finer cells. A pass
-    moves a value by about one cell, so reach grows with the root of the passes: on 2.25 km cells the recipe's numbers
-    covered 56 % of the area they cover on 3 km cells. Meshes of 3 km and coarser keep the recipe's own numbers."""
-    f = (REACH_CELL_KM / float(cell_km)) ** 2
-    if f <= 1.0:
-        return scales
-    return tuple((w, int(round(kh * f)), kv) for w, kh, kv in scales)
 
 
 class MultiScaleMpasB:
