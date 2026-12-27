@@ -58,7 +58,7 @@ def release(repository: str, tag: str) -> tuple[int, dict[str, dict]]:
     try:
         found = json.loads(gh("api", f"repos/{repository}/releases/tags/{tag}"))
     except OSError as error:
-        if "404" in str(error):
+        if "HTTP 404" in str(error):
             raise Stop(f"there is no release {tag}; none is made here") from error
         raise
     rows = json.loads(gh("api", "--paginate", "--slurp", f"repos/{repository}/releases/{found['id']}/assets?per_page=100"))

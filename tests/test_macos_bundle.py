@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -186,6 +187,24 @@ def test_another_file_of_that_name_is_left_alone(monkeypatch, bundle, capsys, da
     assert "nothing is replaced or deleted" in capsys.readouterr().out
 
 
+def test_a_missing_release_stops_at_once_and_another_fault_is_tried_again(monkeypatch, bundle, capsys):
+    module = _load(".github/ci/attach_bundle.py")
+    real = subprocess.run
+    asked = []
+
+    def run(command, **options):
+        asked.append(command)
+        said = "gh: Not Found (HTTP 404)" if fault == 404 else "repos/o/r/releases/tags/metal-v1.2.3.1404: HTTP 502"
+        return real(["sh", "-c", f"echo '{said}' >&2; exit 1"], **options)
+
+    for fault, tries in ((404, 1), (502, module.ATTEMPTS)):
+        asked.clear()
+        monkeypatch.setattr(module, "on_pypi", lambda *_: None)
+        monkeypatch.setattr(module, "sleep", lambda attempt: None)
+        monkeypatch.setattr(module, "subprocess", SimpleNamespace(run=run))
+        assert module.main(bundle[1]) == 1 and len(asked) == tries
+
+
 def test_nothing_is_attached_without_pypi_or_with_changed_bytes_or_in_a_dry_run(monkeypatch, bundle, capsys):
     module = _load(".github/ci/attach_bundle.py")
     hub = GitHub(module, monkeypatch, pypi=99)
@@ -211,9 +230,10 @@ def test_only_the_attach_job_may_write_and_only_after_the_upload():
     assert rights["attach-bundle"] == {"contents": "write"}
     assert rights["publish"] == {"contents": "read", "id-token": "write"}
     jobs = flow["jobs"]
-    assert jobs["attach-bundle"]["if"] == "needs.publish.outputs.uploaded == 'true'"
+    assert jobs["attach-bundle"]["if"] == (
+        """${{ !cancelled() && contains(fromJSON('["success", "failure"]'), needs.publish.outputs.upload) }}""")
     assert jobs["attach-rehearsal"]["if"] == "needs.resolve.outputs.publish != 'true'"
-    assert jobs["publish"]["outputs"] == {"uploaded": "${{ steps.upload.outcome == 'success' }}"}
+    assert jobs["publish"]["outputs"] == {"upload": "${{ steps.upload.outcome }}"}
     upload, = [s for s in jobs["publish"]["steps"] if s.get("id") == "upload"]
     assert upload["uses"].startswith("pypa/gh-action-pypi-publish")
     assert "--clobber" not in text and "release create" not in text and "release delete" not in text

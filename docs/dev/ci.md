@@ -246,7 +246,7 @@ source built for Apple silicon. It never touches `publish.yml` or
 - **Publish:** PyPI trusted publishing, environment `pypi-metal`, after the
   digests are re-checked against the build's `SHA256SUMS`. A version without
   its GitHub release `metal-v<version>` is not built for publishing.
-- **Attach** (`.github/ci/attach_bundle.py`): straight after an upload to PyPI,
+- **Attach** (`.github/ci/attach_bundle.py`): straight after the upload to PyPI,
   a Linux job adds the bundle to the release of that version, and checks that
   it can be read without a login. It is the only job here that may write to
   the repository. It adds one file and never replaces or deletes one, so it can
