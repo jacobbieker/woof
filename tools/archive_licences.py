@@ -31,8 +31,9 @@ GENERAL = ("Compiled artifacts", "Vendored Rust crates", "12. Compiled helpers",
            "19. Fixes brought", "Data services", "Optional NVIDIA", "Material removed")
 #: Collections of all crate texts, which THIRD-PARTY.txt replaces.
 COLLECTED = re.compile(r"THIRD-PARTY|RUST-REGISTRY")
-#: Crates whose NOTICE entry calls them by another name.
-CALLED = {"hydro-proj": ("PROJ 9.7.1",)}
+#: Crates whose NOTICE entry doesn't name their folder.  (Not every vendored
+#: crate's name: one is called "settings".)
+CALLED = {"hydro-proj": ("PROJ 9.7.1",), "grib-core": ("grib-core",)}
 #: No text of their own in the crate; the grant they declare is in this file.
 #: Crates that declare Apache-2.0 as one choice are taken under LICENSE.
 DECLARED = ((re.compile(r"^(block2?|dispatch|objc.*)$"), "licenses/soundings/LICENSE-objc2-MIT.txt"),
@@ -128,7 +129,7 @@ def called(packages: list[dict], programs: list[str]) -> set[str]:
             names |= {place.as_posix(), package["name"], *CALLED.get(package["name"], ())}
         elif "crates-io" not in place.parts:
             # tools/rustwx/vendor/<project>
-            names.add(package["name"])
+            names |= set(CALLED.get(package["name"], ()))
             names.add("/".join(place.parts[:place.parts.index("vendor") + 2]))
     return names
 
