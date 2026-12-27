@@ -5884,6 +5884,12 @@ first. The debt is in the checkpoint, and a run's receipt gives what is left at 
 (`interface_water_owed`, kg), what each condensate paid for another (`interface_water_paid_by`) and the
 largest temperature change of that level in one step. Heat, momentum and dry mass are not balanced.
 
+The balance acts at the band's top, not at its side faces, where the band also moves a different amount of
+water than the parent. In the test storms this side error has either sign and is partly hidden by others, so part of a small total
+is errors that offset each other. With both keys on, the side faces alone are, as a share of the storm's rain:
+WDM5 +2.1% (supercell) and -6.0% (line storm), P3 (50) +0.1% and -8.1%, WDM7 -2.4% (supercell), where a
+full-depth nest has +0.1%. In P3's line storm mixing and relaxation at the band's edge return most of it (all side terms together: -1.4%).
+
 In correct mode it is on by default only for schemes whose water it brought closer to a full-depth
 nest's in two test storms, and only with `carry_fallout`: alone it takes away a gain at the top that
 hides part of the fallout the band loses. No scheme is on that list yet. `balance_water = true` turns it
