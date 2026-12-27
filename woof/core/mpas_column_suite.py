@@ -612,7 +612,9 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
                 f"the engine resolves {soil_layer_count(cfg)} soil layers "
                 f"for land_surface_scheme={land_surface_scheme!r}, the row "
                 f"declares {n_soil}")
-        if correct.mode != "exact" and cadences["stepra"] > 1 and not settings_before_1_2_13:
+        if settings_before_1_2_13:
+            cfg = correct_mode.config_before_1_2_13(cfg, generation_assignments or ())
+        elif correct.mode != "exact" and cadences["stepra"] > 1:
             # The sun at the ground follows its height on every step, as MPAS's own suites on a host do and HRRR runs
             # (swint_opt = 1).  THE BREAKAGE THIS PREVENTS: with 15 minute radiation calls the ground's sunshine stood
             # still and then jumped, up to 33 W/m2 off in clear air.
@@ -1559,7 +1561,8 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
                  surface=None, statics=None, cumulus_active_column=None,
                  interior_column=None, rk_momentum=None,
                  cell_neighbours=None, gfs_v17_start=None,
-                 thompson_inner_seconds=0.0, run_seconds=0.0):
+                 thompson_inner_seconds=0.0, run_seconds=0.0,
+                 settings_before_1_2_13=False):
         """``cell_neighbours`` is ``(cellsOnCell, nEdgesOnCell)`` of the
         columns' mesh, zero-based, ``(ncol, maxEdges)`` and ``(ncol,)``; it is
         read only by ``topo_wind = 1``, whose terrain laplacian (WRF's
@@ -1607,6 +1610,10 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         cfg = _selection_config(chosen, nz=nz, ncol=ncol, ny=1, dx=dx,
                                 ztop=top_nominal, cadences=cadences,
                                 run_seconds=run_seconds)
+        if settings_before_1_2_13:
+            # A run that goes on from an older build's checkpoint keeps its settings.
+            from woof.correct_mode import config_before_1_2_13
+            cfg = config_before_1_2_13(cfg, chosen)
         from woof.config import radiation_scheme_ids
         from woof.core.held_suarez_mesh import HeldSuarezMeshMomentum
         if radiation_scheme_ids(cfg)[0] == 31:

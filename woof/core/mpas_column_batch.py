@@ -867,6 +867,8 @@ class MpasColumnBatchPhysics:
             cudt_minutes=cadences["cudt_minutes"],
             **_snow_tinit_option(),
             **correct_settings)
+        if settings_before_1_2_13:
+            cfg = correct_mode.config_before_1_2_13(cfg)
         self._cfg = cfg
         self._correct_mode = correct
         self._cadences = cadences

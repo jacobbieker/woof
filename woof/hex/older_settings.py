@@ -1,7 +1,7 @@
 """The settings of a WOOF before 1.2.13, kept by a forecast that goes on from its column checkpoint.
 
 THE BREAKAGE THIS PREVENTS: 1.2.13 gave the column routes more of the init's land fields, sunshine that follows the sun
-between radiation calls (swint_opt = 1), and more corrections. All of them are in the sealed constructor's digest or the
+between radiation calls (swint_opt = 1), and more corrections. These are in the sealed constructor's digest or the
 seam's identity, so ``--restart-other-build`` refused every column checkpoint of an earlier build. The sealed constructors'
 ``before_1_2_13`` is the same run as that build sealed it.
 """
@@ -15,6 +15,8 @@ from typing import Any
 
 #: ``--physics`` keys the correct-mode hex route sets by itself since 1.2.13, beside the engine's corrections.
 SUNSHINE_KEY = "swint_opt"
+#: The sun's position and strength, whose default 1.2.13 changed; in no checkpoint's identity.
+SUN_KEY = "solar_generation"
 
 
 def later_keys() -> tuple[str, ...]:
@@ -71,6 +73,8 @@ def kept(before: Any, after: Any, land: bool) -> list[str]:
     out = ["the land values it started with"] if land else []
     if getattr(before, SUNSHINE_KEY, 0) == 1 and getattr(after, SUNSHINE_KEY, 0) != 1:
         out.append("sunshine at the ground held between radiation calls (swint_opt = 0)")
+    if getattr(before, SUN_KEY, None) != getattr(after, SUN_KEY, None):
+        out.append(f"WRF's sun, a circular orbit and 1370 W/m2 ({SUN_KEY} = {getattr(after, SUN_KEY)})")
     off = [key for key in in_effect(before)["keys"] if key in later_keys() and getattr(after, key, False) is not True]
     if off:
         out.append("the corrections " + ", ".join(off) + " off")

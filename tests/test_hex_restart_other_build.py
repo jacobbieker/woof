@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 
 import pytest
 
@@ -238,6 +239,35 @@ def test_the_engine_seams_older_settings_are_the_corrections_of_before():
     assert set(now.applied) - set(before.applied) == set(correct_mode.FINDINGS_OF_1_2_13)
     assert {key for key, on in now.settings.items() if on and not settings[key]} == set(correct_mode.KEYS_OF_1_2_13)
     assert set(before.receipt()["keys"]) == {key for key, on in settings.items() if on}
+
+
+@pytest.mark.parametrize("named", [{}, {"swint_opt": 1, "solar_generation": "wrf_461"}])
+def test_the_generic_seam_runs_the_older_settings_and_not_only_names_them(named, monkeypatch):
+    """THE BREAKAGE THIS PREVENTS: each is on by default, so a selection without them resumed under this build's sun and
+    corrections while the checkpoint's identity said they were off."""
+    from woof.core import mpas_column_suite as engine
+    from woof.correct_mode import KEYS_OF_1_2_13
+    values = _start("generic", land=True)
+    values["physics"].update(named)
+    own, seen = _seal("generic", values), []
+
+    class Stop(Exception):
+        pass
+
+    def stop(cfg, *_):
+        seen.append(cfg)
+        raise Stop
+    kwargs = [own._generic_kwargs(), own.before_1_2_13()._generic_kwargs()]
+    monkeypatch.setattr(engine, "_plan_from_config", stop)
+    for words in kwargs:
+        with pytest.raises(Stop):
+            engine.run_mpas_column_physics(**words)
+    now, older = seen
+    assert all(getattr(now, key) for key in KEYS_OF_1_2_13) and not any(getattr(older, key) for key in KEYS_OF_1_2_13)
+    assert (older.swint_opt, older.solar_generation) == tuple(named.values() or (0, "wrf_480"))
+    now = dataclasses.replace(now, solar_generation="almanac")   # the default outside strict numerics
+    said = " ".join(older_settings.kept(now, older, land=False))
+    assert named or ("swint_opt = 0" in said and "solar_generation = wrf_480" in said)
 
 
 def test_a_refusal_names_the_settings_and_the_convection_scheme(monkeypatch):

@@ -1290,6 +1290,7 @@ class SealedSuiteConstructorV841:
             **({} if values.get("run_seconds") is None
                else {"run_seconds": values["run_seconds"]}),
             **engine_column_switch(values),
+            **({"settings_before_1_2_13": True} if self.older and self.physics_mode != "exact" else {}),
         }
 
     def receipt(self) -> Mapping[str, Any]:

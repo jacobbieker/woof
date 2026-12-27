@@ -1688,6 +1688,19 @@ def before_1_2_13(resolution: CorrectModeResolution
             settings)
 
 
+def config_before_1_2_13(cfg, named: Iterable[str] = ()):
+    """``cfg`` on the defaults of a WOOF before 1.2.13, but for the settings
+    ``named`` by the run.
+
+    THE BREAKAGE THIS PREVENTS: each of these is on by default, and a selection
+    that does not name them got this build's sun and corrections."""
+
+    older = {**dict.fromkeys(KEYS_OF_1_2_13, False), "swint_opt": 0,
+             "solar_generation": "wrf_480"}
+    return replace(cfg, **{key: value for key, value in older.items()
+                           if key not in set(named)})
+
+
 def resolution_of(cfg) -> CorrectModeResolution:
     """The mode a :class:`woof.config.RunConfig` (or any object carrying
     the keys) resolves to, read back from its keys: the run receipt's record
