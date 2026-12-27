@@ -472,10 +472,14 @@ rough. An earlier, quieter set had `upstream` at 47.4 s (median of 3).
 Imports, the model load and the downloads are not in these times, and
 the switch does not shorten them.
 
-At 2026-09-15T12, with MHS, ATMS and IASI present, the packed reports of
-all eight sources and the background were byte-identical too. That check
-covered these stages only, not a whole analysis. The Triton attention
-takes 0.17 s of an analysis, so a faster attention kernel would not help.
+At 2026-09-15T12, with MHS (1.46 M rows), ATMS (2.32 M) and IASI (0.65 M)
+present, the output was word-identical too: 158 s instead of 288 s, one
+pair at a load average of 81. GPU memory was 13.3 GiB allocated (13.0 with
+`upstream`) and host memory about 16 GiB both ways. Packing the sounders
+is most of what remains there.
+
+The Triton attention takes 0.17 s of the 2026-11-05T00 analysis, so a
+faster attention kernel would not help.
 
 The switch runs only on CUDA, as AIDA does: Metal and CPU stay refused by
 name. It also refuses any weathermesh-5c version but 0.1.0. The receipt
