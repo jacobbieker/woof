@@ -32,7 +32,7 @@ NX, NY, NZ, DX, DT, ZTOP = 10, 8, 30, 12000.0, 60.0, 20000.0
 
 #: These closures are the boundary layer's own: each refuses to run beside a PBL scheme.  (km_opt = 0 is refused
 #: without a scheme that mixes for itself; the ``pbl.sase`` row runs it.)
-CLOSURES = ("turbulence.sms-3dtke", "turbulence.tke-1.5-order")
+CLOSURES = ("turbulence.smagorinsky-3d", "turbulence.sms-3dtke", "turbulence.tke-1.5-order")
 
 
 def build_wrf(cases, name: str):

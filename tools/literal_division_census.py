@@ -431,10 +431,13 @@ def production_units(root) -> list[Unit]:
     units.append(booked)
     # The opt-in MYNN surface-layer 2 m / 10 m profile from zt/L
     # (woof.core.mynn_sfclay.mynn_surface_defines).
+    from woof.core.mynn_surface import zolri_solve_enabled
+    # In a fast run the loader turns the z/L solver on above the unit's own text.
+    solver = [("<MYNN_ZOLRI_SOLVE>", "#define MYNN_ZOLRI_SOLVE 1\n")] if zolri_solve_enabled() else []
     zolzt = _segmented("kernels:mynn_surface[MYNN_SL_PSIH_ZOLZT=1]",
                        pre + headers("mynn_surface")
                        + [("<MYNN_SL_PSIH_ZOLZT>", "#define MYNN_SL_PSIH_ZOLZT 1\n"),
-                          kfile("mynn_surface.cu")], K.module_options("mynn_surface"))
+                          *solver, kfile("mynn_surface.cu")], K.module_options("mynn_surface"))
     assert zolzt.source == K.module_source_int_defines(
         "mynn_surface", (("MYNN_SL_PSIH_ZOLZT", 1),), kernel_dir=kdir)
     units.append(zolzt)
@@ -447,7 +450,7 @@ def production_units(root) -> list[Unit]:
                             pre + headers("mynn_surface")
                             + [("<" + ",".join(k for k, _ in defs) + ">",
                                 "".join(f"#define {k} {v}\n" for k, v in defs)),
-                               kfile("mynn_surface.cu")], K.module_options("mynn_surface"))
+                               *solver, kfile("mynn_surface.cu")], K.module_options("mynn_surface"))
         assert capped.source == K.module_source_int_defines(
             "mynn_surface", defs, kernel_dir=kdir)
         units.append(capped)
