@@ -39,7 +39,8 @@ CLOSURES = ("turbulence.smagorinsky-3d", "turbulence.sms-3dtke", "turbulence.tke
 
 
 #: What ``--route door`` runs unless ``--only`` names rows: the default suite, the column default and one per family.
-DOOR_ROWS = ("default", "column", "land_surface.noah", "land_surface.noah-mp", "surface_layer.mynn", "pbl.ysu",
+#: ``:fast-off`` writes the checkpoint without the fast path and resumes with no such word: the run must keep it off.
+DOOR_ROWS = ("default", "column", "default:fast-off", "column:fast-off", "land_surface.noah", "land_surface.noah-mp", "surface_layer.mynn", "pbl.ysu",
              "microphysics.thompson-mp8", "microphysics.morrison-mp10", "cumulus.new-tiedtke", "cumulus.grell-freitas",
              "radiation.rrtmg-legacy", "radiation.wrf-rrtmg-k", "drag.gsl", "turbulence.smagorinsky-2d", "urban.bep")
 
@@ -58,6 +59,7 @@ def run_door(cases, name: str, numerics: str, case: dict, folder: Path) -> dict:
     """``woof hex forecast`` on ``case``, then again from its first checkpoint; the last histories must agree."""
     import netCDF4
     import numpy as np
+    name, _, held_off = name.partition(":")
     args = [] if name == "default" else ["--physics-suite", "arwen_mpas_column"]
     if name not in ("default", "column"):
         base = cases.suite.MPAS_DEFAULT_PHYSICS
@@ -75,7 +77,8 @@ def run_door(cases, name: str, numerics: str, case: dict, folder: Path) -> dict:
             said = [line for line in (done.stdout + done.stderr).splitlines() if line.strip()]
             raise RuntimeError(f"woof hex forecast ended with {done.returncode}: " + " | ".join(said[-6:])[-850:])
         return sorted((folder / out).glob("*history*.nc"))[-1]
-    whole = forecast("whole", "--checkpoint-hours", str(case["checkpoint_hours"]))
+    whole = forecast("whole", "--checkpoint-hours", str(case["checkpoint_hours"]),
+                     *(["--fast", "off"] if held_off else []))
     kept = sorted(path for path in (folder / "whole").glob("checkpoint*") if path.suffix != ".json")
     resumed = forecast("resumed", "--restart-from", str(kept[0]))
     bad, moved = [], []
@@ -225,9 +228,9 @@ def main(argv=None) -> int:
             row = json.loads(line)
             rows[row["option"]] = row
     names = [name for name in (DOOR_ROWS if args.route == "door" and not args.only else
-                               ("default", "column", *cases.selections())) if not args.only or name.startswith(tuple(args.only))]
+                               (*DOOR_ROWS[:4], *cases.selections())) if not args.only or name.startswith(tuple(args.only))]
     if args.route != "door":
-        names = [name for name in names if name not in ("default", "column")]
+        names = [name for name in names if name not in DOOR_ROWS[:4]]
     first, parts = map(int, args.part.split("/"))
     names = names[first - 1::parts]
     run = run_wrf if args.route == "wrf" else run_column

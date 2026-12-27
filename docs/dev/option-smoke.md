@@ -25,7 +25,8 @@ The process first takes the state of the command that runs the route: `arwen_doo
 kernel texts than a forecast.
 
 `--route door --case CASE.json` runs `woof hex forecast` itself: the default suite and one row per scheme family, each
-once through and once from its checkpoint, with the last history files compared word for word. `CASE.json` holds the
+once through and once from its checkpoint, with the last history files compared word for word. The `:fast-off` rows
+write the checkpoint with `--fast off` and resume without the option. `CASE.json` holds the
 arguments of the case: `{"args": ["--grid", "...", "--static", "...", "--init", "...", "--init-source", "GFS",
 "--start-time", "...", "--hours", "2", "--dt", "300", "--history-every-minutes", "60"], "checkpoint_hours": 1}`.
 

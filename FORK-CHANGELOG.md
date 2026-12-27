@@ -21,7 +21,8 @@ releases and is kept as upstream wrote it.
     - a surface-aware vertical interpolation of the start, `vinterp_ground_floor = true` (strict numerics and exact
       runs keep real.exe's): `vinterp_ground_floor = false`, then prepare again;
     - every `woof hex forecast` in fast numerics takes the 32-bit fast path, which only `gfs_v17` took before, and with
-      it the engine's one-kernel radiation: `WOOF_HEX_FAST_DEFAULT=0` in the environment. Strict numerics never take it;
+      it the engine's one-kernel radiation: `--fast off`, or `WOOF_HEX_FAST_DEFAULT=0` in the environment. Strict numerics never take it. A checkpoint
+      keeps what its run had, and the resumed run says so (`--fast on` changes over);
     - in the tropics `woof domain` writes the step used elsewhere, 5 s per km, and the adaptive clock where the grid
       allows it: `--clock fixed`, then halve `time_step` in the file. `--clock tropical-adaptive` starts at the old
       2.5 s per km.
@@ -47,6 +48,7 @@ releases and is kept as upstream wrote it.
     too; an exact run keeps WRF's zeros. The strict TEMPO tables no longer depend on the C library's `atan`.
   - Found while joining 1.2.13, and repaired here: the MYNN surface layer's fast text did not compile, native hex
     suites stopped at their first output, and on Metal the RUC land surface was refused by the translator.
+- `GPUWM_NUMERICS=strict` reaches the `woof hex` commands, which ran fast without a word; `--numerics` still wins.
 - RRTMG-K radiation (`ra_lw_physics` and `ra_sw_physics = 14`) starts again under fast numerics; it was handed the
   RRTMG module, which has none of its kernels.
 - WOOF-RDA's regional 4D-Var runs again: it stopped at its first adjoint step (`Unhandled kernels in compiled

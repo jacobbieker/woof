@@ -276,3 +276,73 @@ def test_a_refusal_names_the_settings_and_the_convection_scheme(monkeypatch):
     with pytest.raises(ValueError, match="cumulus_scheme was None and is 'gf'.*config_convection_scheme"):
         other_build.admit({**THERE, "constructor_identity_sha256": "x"}, HERE, physics_mode="correct", settings=settings)
     assert other_build.other_settings({"physics": {"a": 1}}, {"physics": {"a": 1}}) == ""
+
+
+# --- the fast path of the run that wrote the checkpoint (woof.hex.restart_fast_path) ---
+
+def _checkpoint(folder, words=None, *, form=()):
+    import pickle
+    from woof.hex import checkpoint_io, restart_fast_path
+    folder.mkdir()
+    path, payload = folder / "checkpoint.pkl", {"schema": "s", **dict.fromkeys(form, 1), "step": 3, "state": b"x" * 99}
+    if words is None:   # an older release: no switches in the file
+        path.write_bytes(pickle.dumps(payload, protocol=5))
+        return path
+    with pytest.MonkeyPatch.context() as patch:
+        for name in restart_fast_path.WORDS:
+            patch.delenv(name, raising=False)
+        for name, value in words.items():
+            patch.setenv(name, value)
+        checkpoint_io.write_checkpoint(path, payload)
+    return path
+
+
+def _resumed(path, suite="arwen_mpas_column", **env):
+    from woof.hex import restart_fast_path, turbo_controls
+    changed = restart_fast_path.follow(path, suite, env)
+    turbo_controls.apply_fast_default(suite, env)
+    return changed, env
+
+
+def test_a_checkpoint_without_the_fast_path_goes_on_without_it_and_says_so(tmp_path, capsys):
+    from woof.hex.turbo_controls import FAST_DEFAULT
+    fast = dict(FAST_DEFAULT)
+    for name, path in (("older", _checkpoint(tmp_path / "older")),
+                       ("held off", _checkpoint(tmp_path / "off", {"WOOF_HEX_FAST_DEFAULT": "0"}))):
+        changed, env = _resumed(path)
+        said = capsys.readouterr().err
+        assert changed and not set(fast) & set(env), name
+        assert "without the 32-bit fast path" in said and "--fast on" in said, name
+
+
+def test_a_checkpoint_of_todays_default_takes_todays_default_without_a_word(tmp_path, capsys):
+    from woof.hex.turbo_controls import FAST_DEFAULT
+    here = _checkpoint(tmp_path / "here", {**dict(FAST_DEFAULT), "WOOF_HEX_FAST_GFS_FOLD": "0"})
+    for path in (here, _checkpoint(tmp_path / "upstream", form=("any_count",))):
+        changed, env = _resumed(path)
+        assert not changed and dict(FAST_DEFAULT).items() <= env.items()
+    assert _resumed(here)[1]["WOOF_HEX_FAST_GFS_FOLD"] == "0", "a part switched off by name stays off"
+    assert capsys.readouterr().err == ""
+
+
+def test_an_older_gfs_v17_checkpoint_keeps_that_suites_earlier_fast_path(tmp_path):
+    changed, env = _resumed(_checkpoint(tmp_path / "gfs"), "gfs_v17")
+    assert changed and env["GPUWM_FWD_SPEED"] == "1" and env["WOOF_BINARY32"] == env["WOOF_FAST_DEFAULTS"] == "0"
+
+
+@pytest.mark.parametrize("env", [{"GPUWM_FWD_SPEED": "1"}, {"WOOF_HEX_FAST_DEFAULT": "0"}, {"GPUWM_NUMERICS": "strict"}])
+def test_what_the_user_sets_for_the_resumed_run_wins(tmp_path, env, capsys):
+    from woof.hex import restart_fast_path
+    path = _checkpoint(tmp_path / "older")
+    assert _resumed(path, **env) == (False, env)
+    assert restart_fast_path.follow(path, None, {}, asked="on") is False
+    assert capsys.readouterr().err == ""
+
+
+def test_the_command_record_beside_a_checkpoint_says_its_switches(tmp_path):
+    import json
+    path = _checkpoint(tmp_path / "run")
+    (path.parent / "forecast-request.json").write_text(json.dumps({"environment": {"GPUWM_FWD_SPEED": "1",
+                                                                                   "WOOF_BINARY32": "0"}}))
+    changed, env = _resumed(path)
+    assert changed and env["GPUWM_FWD_SPEED"] == "1" and env["WOOF_BINARY32"] == "0"

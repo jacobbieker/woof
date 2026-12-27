@@ -146,9 +146,10 @@ def require_nest_writer(header, path, runtime_identity=None) -> None:
     if not (released or moved):
         return
     writer = f"woof {version}" if released else f"another build of woof {_this_version()}"
+    finish = writer if released else "that build"
     raise RestartMismatchError(
         f"this nested checkpoint was written by {writer} and resumes only on the build "
-        f"that wrote it.  Finish the forecast on {writer}, or start it again from its "
+        f"that wrote it.  Finish the forecast on {finish}, or start it again from its "
         f"initial time under this one (runtime_source_identity differs): {path}")
 
 

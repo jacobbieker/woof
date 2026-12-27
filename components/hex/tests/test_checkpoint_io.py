@@ -11,7 +11,8 @@ def test_published_checkpoint_is_flushed_roundtrip(tmp_path):
     path = tmp_path / "checkpoint.pkl"
     payload = {"clock": 432000, "state": [1.0, 2.0]}
     checkpoint_io.write_checkpoint(path, payload)
-    assert pickle.loads(path.read_bytes()) == payload
+    from woof.hex.restart_fast_path import KEY, mark
+    assert pickle.loads(path.read_bytes()) == {**payload, KEY: mark()}
     assert not path.with_name(path.name + ".part").exists()
     before = path.read_bytes()
     with pytest.raises(FileExistsError):

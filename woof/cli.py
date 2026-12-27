@@ -1353,11 +1353,6 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
         list(sys.argv[1:] if argv is None else argv)))
     if handled is not None:
         return handled
-    # Every `woof` command is one of ArWen's own doors: the fast defaults apply in this process
-    # (woof.core.regional_speed.arwen_door_scope; a program importing the engine's physics directly
-    # keeps 3.0.12's arithmetic unless it asks).
-    from woof.core import regional_speed as _regional_speed
-    _regional_speed.arwen_door_scope()
     from woof.table_assets import MissingTableAssets, TableAssetError
     tokens = _rewrite_version_alias(
         list(sys.argv[1:] if argv is None else argv))
@@ -1368,6 +1363,11 @@ def _dispatch_argv(argv: list[str] | None = None) -> int:
         handled = intercept(tokens)
         if handled is not None:
             return handled
+    # Every `woof` command is one of ArWen's own doors: the fast defaults apply in this process
+    # (woof.core.regional_speed.arwen_door_scope; a program importing the engine's physics directly
+    # keeps 3.0.12's arithmetic unless it asks).
+    from woof.core import regional_speed as _regional_speed
+    _regional_speed.arwen_door_scope()
     native_go_invocation = None
     if tokens[:1] == ["ensemble-products"] and any(
             token == "--members" or token.startswith("--members=") for token in tokens[1:]):
