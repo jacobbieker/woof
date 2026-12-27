@@ -122,7 +122,9 @@ def test_fast_slow_forcing_leaves_a_forced_domain_with_wrfs_edge_to_the_ordinary
     _switch(monkeypatch, True)
     state, cfg = _state(moist=False, specified=True, mp_physics=0)
     assert not dycore_fast.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=False))
-    assert dycore_fast.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=True))
+    # Strict numerics applies the repair alone (geopotential_edge 3), which the fused kernel does not have either.
+    corrected = dataclasses.replace(cfg, rhs_ph_specified_x_fourth=True)
+    assert dycore_fast.slow_applies(state, corrected) == (dycore.geopotential_edge(corrected) == 2)
     state, cfg = _state(moist=False, specified=False, mp_physics=0)
     assert dycore_fast.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=False))
 
