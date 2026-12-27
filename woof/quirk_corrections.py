@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29 and FQ31
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29, FQ31 and FQ33
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -214,6 +214,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "Noah-MP's dynamic VIC runoff floors the top-layer moisture its infiltration capacity is computed from at 0, "
         "where WRF raises a negative relative moisture to a fractional power and the column's runoff turns NaN",
         active=lambda get: int(get("sf_surface_physics") or 0) == 4 and int(get("opt_run") or 3) == 8),
+    QuirkCorrection(
+        "gf_thin_layer_downdraft", "wrf", False, True, 'cu_physics = 3 with cu_gf_version = "gfl_873b414"',
+        "Grell-Freitas scales the downdraft's profile with a constant that does not overflow where WRF's gamma "
+        "function does and returns NaN tendencies on thin layers",
+        active=lambda get: int(get("cu_physics") or 0) == 3 and get("cu_gf_version") == "gfl_873b414"),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -623,6 +628,12 @@ def apply_run_corrections(kw: dict) -> dict:
         # write 'none' over the individual keys that won
         out[UMBRELLA] = None
     return out
+
+
+#: Corrections added on by default after checkpoints existed that ran without
+#: them.  A checkpoint without the key resumes without the correction
+#: (woof.checkpoint_corrections).
+RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft",)
 
 
 def run_scheme_active(key: str, cfg, defaults=None) -> bool:

@@ -384,6 +384,9 @@ _DOMAIN_RUN_OVERRIDES = (
     # The ice a Kessler or WSM5 nest leaves its parent (FQ22), on the same
     # terms: a [shared] value reaches the mp_physics = 1 or 4 domains only.
     "nest_keeps_parent_ice",
+    # Grell-Freitas' thin-layer downdraft (FQ33), on the same terms: a
+    # [shared] value reaches the cu_physics == 3 domains only.
+    "gf_thin_layer_downdraft",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -1876,6 +1879,11 @@ class ExperimentConfig:
     #: sealed-extension identities.  The empty default keeps every
     #: code-constructed experiment on explicit semantics.
     auto_epssm: tuple[int, ...] = ()
+    #: ``(grid_id, key)`` of each correction in
+    #: :data:`woof.quirk_corrections.RESUME_KEPT_KEYS` this configuration
+    #: sets itself.  A resume reads it to tell a written value from a
+    #: default (``keep_checkpoint_corrections``); in no document or identity.
+    set_corrections: tuple = ()
     #: The validated [spectral_numerics] block
     #: (:class:`woof.spectral_ops.config.SpectralNumericsConfig`), or
     #: ``None`` when the config does not carry one.  ``None`` is the OFF
@@ -4539,6 +4547,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
     domains: list[DomainConfig] = []
     auto_mix_ids: list[int] = []
     auto_epssm_ids: list[int] = []
+    set_corrections: list = []
     by_id: dict[int, DomainConfig] = {}
     dt_by_id: dict[int, Fraction] = {}
     # Each built domain's adaptive-clock step bounds (exact), so a child whose
@@ -4680,6 +4689,12 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             "mp_physics",
             dom.get("mp_physics",
                     shared.get("mp_physics", RunConfig.mp_physics))) in (1, 4)
+        for dom in domain_tables)
+    tree_runs_gfl = any(
+        physics_mode.settings.get(
+            "cu_physics",
+            dom.get("cu_physics",
+                    shared.get("cu_physics", RunConfig.cu_physics))) == 3
         for dom in domain_tables)
     tree_runs_diff6 = any(
         physics_mode.settings.get(
@@ -5389,13 +5404,20 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("mp_physics", RunConfig.mp_physics) not in (1, 4)
                 and "nest_keeps_parent_ice" not in dom):
             kw["nest_keeps_parent_ice"] = False
+        if (tree_runs_gfl
+                and kw.get("cu_physics", RunConfig.cu_physics) != 3
+                and "gf_thin_layer_downdraft" not in dom):
+            kw["gf_thin_layer_downdraft"] = False
         if (tree_runs_diff6
                 and kw.get("diff_6th_opt", RunConfig.diff_6th_opt) not in (1, 2)
                 and "diff_6th_rate_per_second" not in dom):
             kw["diff_6th_rate_per_second"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
-        from woof.quirk_corrections import apply_run_corrections
+        from woof.quirk_corrections import RESUME_KEPT_KEYS, apply_run_corrections
+        set_corrections.extend(
+            (grid_id, key) for key in RESUME_KEPT_KEYS
+            if key in dom or key in shared)
         kw = apply_run_corrections(kw)
         # G3-only shared controls reach only G3 domains. Explicit domain
         # controls remain validated, so an off-scheme value is not discarded.
@@ -5713,6 +5735,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         spectral_numerics=spectral_numerics,
         nudging=_nudging_from_tables(raw, domains),
         auto_epssm=tuple(sorted(auto_epssm_ids)),
+        set_corrections=tuple(set_corrections),
         physics_params=physics_params)
     from woof.static.terrain_smoothing import refuse_moving_reach
     refuse_moving_reach(domain_tables, experiment, source=source)
@@ -6797,6 +6820,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("noahmp_dvic_defined_start", False),
                           ("noahmp_dvic_capacity_base_floor", False),
                           ("noahmp_dvic_i0_moisture_floor", False),
+                          ("gf_thin_layer_downdraft", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)
@@ -7128,6 +7152,7 @@ def _nudging_boundary_cells(options, row, domains):
 def experiment_config_document(exp: ExperimentConfig) -> dict[str, object]:
     """Resolved experiment fields, preserving the domain document contract."""
     document = _public_config_value(exp)
+    document.pop("set_corrections", None)
     for domain in document.get("domains") or ():
         _drop_off_domain_controls(domain)
     if getattr(exp, 'nudging', None) is None:
