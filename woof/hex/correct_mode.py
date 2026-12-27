@@ -273,6 +273,13 @@ def run_record(mode: str, correct_skip: Iterable[str] = ()) -> dict[str, Any]:
     return block
 
 
+def record_kept_off(findings: Iterable[str]) -> None:
+    """The restored checkpoint ran without ``findings``, so this run does too."""
+
+    off = set(findings)
+    _RUN_RECORD["applied"] = [f for f in _RUN_RECORD["applied"] if f not in off]
+
+
 def reset_run_record() -> None:
     """Forget this process's record (a new run in the same process)."""
 
