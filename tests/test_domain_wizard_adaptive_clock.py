@@ -122,29 +122,28 @@ def test_tropical_adaptive_writes_the_opt_in_settings_and_per_domain_floors():
     """--clock tropical-adaptive: the vertical Courant target at 1.0,
     w_damping on, 5% growth on every domain, and each domain's floor at
     its own fixed tropical step -- per domain, never in [shared]."""
-    fixed = experiment_from_text(render(lat=14.6, ratios=(3,)), source="<fixed>")
+    plain = experiment_from_text(render(lat=14.6, ratios=(3,), clock="adaptive"), source="<adaptive>")
     text = render(lat=14.6, ratios=(3,), clock="tropical-adaptive")
     exp = experiment_from_text(text, source="<tropical>")
     assert "# CLOCK: tropical-adaptive (opt-in)." in text
     shared = text.split("[shared]", 1)[1].split("[[domain]]", 1)[0]
     assert "min_time_step" not in shared
-    for dc, ref in zip(exp.domains, fixed.domains):
+    for dc, ref in zip(exp.domains, plain.domains):
         run = dc.run
         assert run.use_adaptive_time_step and run.w_damping == 1
         assert run.target_cfl == 1.0 and run.max_step_increase_pct == 5
         floor = Fraction(run.min_time_step, run.min_time_step_den or 1)
-        assert floor == first_step(dc) if dc.grid_id == 1 else floor == Fraction(ref.run.dt)
-        assert run.max_time_step == -1 and run.starting_time_step == -1
-    # The first steps are the fixed tropical clock's: 2.5 s per km.
-    assert first_step(exp.root) == first_step(fixed.root) == Fraction(15, 2)
-    assert [dc.run.dt for dc in exp.domains] == [dc.run.dt for dc in fixed.domains]
+        # The first steps are 2.5 s per km, half of --clock adaptive's; the ceilings are its own.
+        assert floor == Fraction(run.dt) == Fraction(ref.run.dt) / 2
+        assert (run.max_time_step, run.starting_time_step) == (ref.run.max_time_step, ref.run.starting_time_step)
+    assert first_step(exp.root) == Fraction(15, 2)
 
 
-def test_the_tropical_default_stays_the_fixed_clock_byte_for_byte():
-    for clock in (None, "fixed", "auto"):
-        text = render(lat=14.6, ratios=(3,), clock=clock)
-        assert text == render(lat=14.6, ratios=(3,), clock="fixed")
-        assert "use_adaptive_time_step" not in text and "target_cfl" not in text
+def test_the_tropical_default_is_the_clock_of_everywhere_else():
+    """WOOF 1.2.13 starts a tropical grid at 5 s per km like any other, so auto is adaptive there too."""
+    default, fixed = (render(lat=14.6, ratios=(3,), clock=clock) for clock in ("auto", "fixed"))
+    assert "use_adaptive_time_step = true" in default and "min_time_step" not in default
+    assert "use_adaptive_time_step" not in fixed and "target_cfl" not in fixed
 
 
 def test_tropical_adaptive_is_refused_outside_the_tropics():
