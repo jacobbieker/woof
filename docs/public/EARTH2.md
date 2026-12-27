@@ -334,11 +334,17 @@ Measured on an RTX A6000 (CUDA 13), cycle 2026-01-15T00:
 HealDA compiles its network on first use. On CUDA, woof keeps the result
 beside the weights, in `<weight cache>/compiled/<key>`, so later runs start
 faster. torch's own default is the temporary folder, which a reboot or a new
-container empties. The output does not change.
+container empties. The network and its kernels are the same.
 
-With 4 of the 8 frames on a busy, shared RTX A6000 (one run each), the
-network took 212 s with an empty cache and 46 s in a new process with a
-filled one. A full 8-frame run has not been timed.
+On a busy, shared RTX A6000 (2026-11-05T00, all 8 frames), the network took
+226 and 227 s from two empty caches, and 53 s in a new process with a
+filled one. Once warm it takes 12 to 18 s in the same process.
+
+HealDA's output is not bit-identical from one process to the next, with or
+without a kept cache: its Triton attention tunes itself in every process,
+and torch's compiler tunes when the cache is empty. Three runs of the
+unchanged network differed by at most 9.5e-3 of a channel's standard
+deviation (rmse), with correlations of at least 0.99995.
 
 - Size: about 85 MB per key. A new torch, Triton, CUDA, driver, GPU model,
   Python, HealDA or weights version starts a new key, and old ones are not
