@@ -657,8 +657,9 @@ class SealedSuiteConstructorV841:
     #: the form of a build before 1.2.13 (:meth:`before_1_2_13`)
     older: bool = False
 
-    def before_1_2_13(self) -> "SealedSuiteConstructorV841 | None":
-        """The same run as a build before 1.2.13 sealed it (woof.hex.older_settings); None for one that is."""
+    def before_1_2_13(self, written: tuple[str, ...] = ()) -> "SealedSuiteConstructorV841 | None":
+        """The same run as a build before 1.2.13 sealed it, without the ``written`` defaults (woof.hex.older_settings); None
+        for one that is."""
         if self.older:
             return None
         from .arwen_land_statics import FIELDS
@@ -667,8 +668,9 @@ class SealedSuiteConstructorV841:
         sealed = {name: value for name, value in self._values.items() if name not in FIELDS}
         if sealed.get("physics") is not None:
             sealed["physics"] = MappingProxyType(
-                without_later_keys(sealed["physics"], sunshine=self.sunshine_chosen))
-            sealed["plan_identity"] = plan_without_later_keys(sealed["plan_identity"], sunshine=self.sunshine_chosen)
+                without_later_keys(sealed["physics"], sunshine=self.sunshine_chosen, written=written))
+            sealed["plan_identity"] = plan_without_later_keys(sealed["plan_identity"], sunshine=self.sunshine_chosen,
+                                                              written=written)
         digest, before_mavail = _digests(sealed)
         return replace(self, _values=MappingProxyType(sealed), older=True, identity_sha256=digest,
                        identity_before_mavail=before_mavail)

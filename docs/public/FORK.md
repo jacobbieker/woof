@@ -3702,6 +3702,11 @@ Nothing in a forecast changes. The entries still take the one nominal cell spaci
   it writes later resumes without the option. Where the default convection scheme of the mesh changed as well (regions of 3 to 4 km, meshes
   that reach below 3 km), the refusal names both schemes: give the old one
   with `--physics config_convection_scheme=`.
+- A `gfs_v17` checkpoint from before 1.2.13 also goes on with that suite's
+  earlier settings where 1.2.13 has a switch for the change
+  (`WOOF_GFS_V17_RAD_LID_LAYERS=0`, `WOOF_ICE_SIZE=0`,
+  `WOOF_GFS_V17_SEA_DROPLETS=0`, `WOOF_GFS_V17_SAMF_WATER=0`). A value you set
+  yourself wins. The changes without a switch are named and stay 1.2.13's.
 
 ## Chemistry, smoke and fire
 
