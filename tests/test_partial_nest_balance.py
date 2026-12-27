@@ -230,6 +230,107 @@ def test_bands_side_by_side_keep_their_own_accounts(tmp_path):
     assert not gain.any()
 
 
+def _level(nest):
+    """The parent's first level above the interface: mass (Pa), T, theta_m factor, over the window."""
+    from woof.core.constants import P0, RCP, RVOVRD
+    p, at = nest.parent, (nest.k,) + nest.balance.window
+    mass = _host((p.c1h[nest.k] * (p.mub2d + p.mup) + p.c2h[nest.k]) * abs(p.dnw[nest.k]))[at[1:]]
+    theta = _host(p.thp[at]) + _host(p.thb[at] if p.thb.ndim == 3 else p.thb[nest.k])
+    if p.use_theta_m:
+        theta = theta / (1.0 + RVOVRD * _host(p.qv[at]))
+    return at, mass, theta * (_host(p.p[at]) / P0) ** RCP
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("mp", [8, 9, 18, 26, 38])
+def test_other_condensate_pays_and_gives_back_its_heat(mp):
+    """Rain that froze after the parent lifted it is paid from the ice it became: the cell's water and
+    enthalpy both change by what left as rain, mean sizes stay, and vapour pays nothing."""
+    _skip_strict()
+    from test_partial_nest_fall import falling_band
+    from woof.core.constants import CP
+    from woof.core.partial_nest_balance import FOLLOWS, ICE, heat_of_fusion
+    nest = falling_band(mp, mp, balance_water=True)
+    b, p, row = nest.balance, nest.parent, nest.species.index
+    at, mass, t0 = _level(nest)
+    names = b.liquid + b.ice
+    p.qr[at], p.qc[at] = 1e-4, 5e-5
+    before = {n: _host(getattr(p, n)[at]) for n in nest.species}
+    ice = sum(before[n] for n in b.ice)
+    owed = 1.5e-4 + 0.25 * ice.min()                     # all liquid and some of the ice
+    b.by_parent[...], b.by_band[...], b.measured = 0.0, 0.0, True
+    b.by_parent[row("qr")] = -owed * p.qr.dtype.type(1.0) * ((p.c1h[nest.k] * (p.mub2d + p.mup) + p.c2h[nest.k])
+                                                          * abs(p.dnw[nest.k]))[b.window]
+    b.settle()
+    after = {n: _host(getattr(p, n)[at]) for n in nest.species}
+    _, _, t1 = _level(nest)
+    np.testing.assert_allclose(sum(before[n] - after[n] for n in names), owed, rtol=1e-4)
+    np.testing.assert_array_equal(after["qv"], before["qv"])
+    assert not after["qr"].any() and not after["qc"].any() and not _host(b.debt()).any()
+    taken = sum(before[n] - after[n] for n in b.ice)
+    np.testing.assert_allclose(taken, owed - 1.5e-4, rtol=2e-3)
+    import cupy as cp
+    fusion = _host(cp.broadcast_to(cp.asarray(heat_of_fusion(mp, cp.asarray(t0, dtype=p.qr.dtype))), t0.shape))
+    np.testing.assert_allclose(CP * (t0 - t1), fusion * taken, atol=CP * 2e-4)      # float32 theta
+    for owner, followers in FOLLOWS.items():
+        for n in followers:
+            if n in nest.species and owner in b.ice and before[owner].min() > 0.0:
+                np.testing.assert_allclose(after[n] / after[owner], before[n] / before[owner], rtol=1e-5, err_msg=n)
+            elif n in nest.species and owner in b.liquid:
+                assert not after[n].any(), n
+    report = b.receipt()
+    area = float(nest.pcfg.dx) * float(nest.pcfg.dy) / 9.81
+    np.testing.assert_allclose(sum(report["interface_water_paid_by"][n] for n in b.ice), (taken * mass).sum() * area, rtol=2e-3)
+    np.testing.assert_allclose(report["interface_largest_temperature_change"], np.abs(t1 - t0).max(), atol=2e-4)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_liquid_pays_liquid_before_ice_does():
+    _skip_strict()
+    from test_partial_nest_fall import falling_band
+    nest = falling_band(26, 26, balance_water=True)
+    b, p = nest.balance, nest.parent
+    at, mass, t0 = _level(nest)
+    p.qr[at], p.qc[at], p.nr[at], p.nc[at] = 1e-4, 1e-3, 1e3, 1e8
+    ice = {n: _host(getattr(p, n)[at]) for n in b.ice}
+    b.by_parent[...], b.by_band[...], b.measured = 0.0, 0.0, True
+    b.by_band[nest.species.index("qr")] = 6e-4 * float(mass.mean())
+    b.settle()
+    paid = 6e-4 * mass.mean() / mass - 1e-4
+    np.testing.assert_allclose(_host(p.qc[at]), 1e-3 - paid, rtol=1e-3)
+    np.testing.assert_allclose(_host(p.nc[at]) / _host(p.qc[at]), 1e11, rtol=1e-5)
+    assert not _host(p.nr[at]).any()
+    for n in b.ice:
+        np.testing.assert_array_equal(_host(getattr(p, n)[at]), ice[n], err_msg=n)
+    np.testing.assert_array_equal(_level(nest)[2], t0)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_what_no_condensate_can_pay_stays_owed():
+    _skip_strict()
+    from test_partial_nest_fall import falling_band
+    nest = falling_band(8, 8, balance_water=True)
+    b, p = nest.balance, nest.parent
+    at, mass, _ = _level(nest)
+    held = sum(_host(getattr(p, n)[at]) for n in b.liquid + b.ice)
+    vapour = _host(p.qv[at])
+    b.by_parent[...], b.by_band[...], b.measured = 0.0, 0.0, True
+    b.by_band[nest.species.index("qr")] = 1e-2 * float(mass.mean())
+    b.settle()
+    owed = 1e-2 * mass.mean() - held * mass
+    np.testing.assert_allclose(-_host(b.debt()).sum(axis=0), owed, rtol=1e-4)
+    np.testing.assert_array_equal(_host(p.qv[at]), vapour)
+    assert not any(_host(getattr(p, n)[at]).any() for n in b.liquid + b.ice + ("ni", "nr"))
+    p.qg[at] = 2e-2                                      # graupel of a later step pays the rain
+    b.by_band[...], b.measured = 0.0, True
+    b.settle()
+    assert not _host(b.debt()).any()
+    np.testing.assert_allclose(_host(p.qg[at]) * mass, 2e-2 * mass - owed, rtol=1e-3)
+
+
 @requires_gpu
 @pytest.mark.gpu
 def test_theta_keeps_its_value_when_vapour_moves():

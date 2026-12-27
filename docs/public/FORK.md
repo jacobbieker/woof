@@ -5877,10 +5877,13 @@ then replaces the parent's cells below with the band's, so the difference is mad
 or lost. With the key the parent's first level above the interface is
 given what the band's top face moved in place of what the parent's own transport
 moved there, for every species and number the band carries, at each
-feedback (refluxing: Berger and Colella 1989). A cell that cannot pay stops at
-zero and owes the rest, which later steps take first. The debt is in the
-checkpoint, and a run's receipt gives what is left at its end
-(`interface_water_owed`, kg). Heat, momentum and dry mass are not balanced.
+feedback (refluxing: Berger and Colella 1989). Rain that the parent lifted has
+often frozen by then, so what one kind of condensate cannot pay the cell's other condensate pays,
+its own phase first; a payment in the other phase takes back the heat of fusion. Vapour never pays, and numbers
+follow their mass at constant mean size. What is left is owed, and later steps take it
+first. The debt is in the checkpoint, and a run's receipt gives what is left at its end
+(`interface_water_owed`, kg), what each condensate paid for another (`interface_water_paid_by`) and the
+largest temperature change of that level in one step. Heat, momentum and dry mass are not balanced.
 
 The balance is off for a one-way band, in exact mode and with
 `woof_quirk_corrections = "none"`. It supports `moist_adv_opt` and

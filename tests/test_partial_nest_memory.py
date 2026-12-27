@@ -152,7 +152,7 @@ def test_the_balances_arrays_are_priced_with_the_key_only():
                            i_parent_start=5, j_parent_start=5, nx=30, ny=30)
     off = coupling_shapes(wet, wet, band)
     on = coupling_shapes(wet, wet, dataclasses.replace(band, balance_water=True))
-    assert set(on) - set(off) == {"balance_sums", "balance_work"}
+    assert set(on) - set(off) == {"balance_sums", "balance_paid", "balance_work"}
     assert on["balance_sums"] == (24, 10, 10) and on["balance_work"] == (72, 31, 31)
 
 

@@ -12,9 +12,13 @@ numbers with their masses, over the columns the feedback writes:
   RK stage, with the parent's transport kernels on the levels around the face,
   the limiter included;
 * :meth:`Balance.add` sums the band's face flux over its steps;
-* :meth:`Balance.settle` corrects the level at the feedback.  A cell that
-  cannot pay stops at zero and owes the rest, which later steps take first.
-  The debt is in the band's checkpoint (:data:`DEBT`).
+* :meth:`Balance.settle` corrects the level at the feedback.  Rain that the
+  parent carried up has often frozen by then, so what a kind of condensate
+  cannot pay the cell's other condensate pays, its own phase first; a payment
+  in the other phase takes back the heat of fusion.  Vapour never pays.
+  Numbers and volumes follow their mass at constant mean size.  What is left
+  is owed, and later steps take it first.  The debt is in the band's checkpoint
+  (:data:`DEBT`).
 
 Heat, momentum and dry mass are not balanced.  Positive fluxes go down.
 """
@@ -26,7 +30,7 @@ from types import SimpleNamespace
 import cupy as cp
 import numpy as np
 
-from woof.core.constants import G, RVOVRD
+from woof.core.constants import CP, G, P0, RCP, RVOVRD
 from woof.core.partial_nest import PartialNestRefused
 from woof.core.state import DTYPE
 
@@ -36,6 +40,21 @@ ATTR = "_band_balances"
 DEBT = "band_water_debt"
 #: Levels each side of the face whose fluxes and limiter the face's own flux reads.
 REACH = 4
+LIQUID, ICE = ("qc", "qr"), ("qi", "qi2", "qs", "qg", "qh")
+#: Numbers, volumes and rime that go with a mass.
+FOLLOWS = {"qc": ("nc", "qndrop"), "qr": ("nr", "qnr"), "qi": ("ni", "qni", "qir", "qib", "qzi"),
+           "qi2": ("ni2", "qir2", "qib2"), "qs": ("ns", "qns"), "qg": ("ng", "qng", "qvolg"),
+           "qh": ("nh", "qnh", "qvolh")}
+#: Each scheme's heat of fusion (J/kg): WSM and WDM take theirs from the temperature below 0 C.
+_BY_TEMPERATURE = (3, 4, 6, 14, 16, 24, 26)
+_FUSION = {2: 3.5e5, 9: 3.34e5, 10: 3.353e5, 18: 333690.6, 50: 333700.0, 51: 333700.0, 52: 333700.0,
+           53: 333700.0}
+
+
+def heat_of_fusion(mp, t):
+    if int(mp) in _BY_TEMPERATURE:
+        return DTYPE(3.5e5) + DTYPE(2343.6) * cp.minimum(t - DTYPE(273.15), DTYPE(0.0))
+    return DTYPE(_FUSION.get(int(mp), 3.34e5))
 
 
 def why_not(band, pcfg, siblings=()) -> str | None:
@@ -113,6 +132,13 @@ class Balance:
         #: Pa kg/kg moved down through the face in one parent step, on the parent's cells.
         self.by_parent, self.by_band = cp.zeros(shape, dtype=DTYPE), cp.zeros(shape, dtype=DTYPE)
         nest.child.scratch(shape, DEBT)[...] = 0
+        own = nest.species
+        #: The masses that pay for one another (Eta's ``qt`` holds the others: none there).
+        self.liquid, self.ice = (tuple(n for n in kind if n in own and "qt" not in own) for kind in (LIQUID, ICE))
+        self.follows = {f: n for n, names in FOLLOWS.items() if n in own for f in names if f in own}
+        #: What each condensate paid for another (Pa kg/kg, since the start of the process) and the largest temperature change (K).
+        self.paid = cp.zeros((len(self.liquid + self.ice),) + shape[1:], dtype=DTYPE)
+        self.warmed = cp.zeros(shape[1:], dtype=DTYPE)
         nz, k = int(nest.pcfg.nz), nest.k
         self.levels = slice(max(0, k - REACH), min(nz, k + REACH))
         self.measured = False
@@ -197,30 +223,107 @@ class Balance:
         debt = self.debt()
         mass = ((p.c1h[k] * (p.mub2d + p.mup) + p.c2h[k]) * cp.abs(p.dnw[k]))[self.window]
         at = (k,) + self.window
-        for m, name in enumerate(self.nest.species):
-            field = getattr(p, name)
-            now = field[at]
-            owed = now * mass + (self.by_parent[m] - self.by_band[m]) + debt[m]
-            new = cp.maximum(owed, DTYPE(0.0)) / mass
-            debt[m] = cp.minimum(owed, DTYPE(0.0))
-            if name == "qv" and getattr(p, "use_theta_m", 0):       # theta itself does not change
+        species, zero = self.nest.species, DTYPE(0.0)
+        old, held = {}, {}                           # q, and what the cell has left (Pa kg/kg)
+        for m, name in enumerate(species):
+            if name in self.follows:
+                continue
+            old[name] = getattr(p, name)[at].copy()
+            owed = old[name] * mass + (self.by_parent[m] - self.by_band[m]) + debt[m]
+            held[name], debt[m] = cp.maximum(owed, zero), cp.minimum(owed, zero)
+        gain = {name: held[name] / mass - old[name] for name in set(self.follows.values())}
+        if "qv" in held:
+            now, new = old["qv"], held["qv"] / mass
+            if getattr(p, "use_theta_m", 0):         # theta itself does not change
                 base = p.thb[at] if p.thb.ndim == 3 else p.thb[k]
-                ratio = (DTYPE(1.0) + DTYPE(RVOVRD) * new) / (DTYPE(1.0) + DTYPE(RVOVRD) * now)
-                p.thp[at] = (p.thp[at] + base) * ratio - base
-            field[at] = new
+                p.thp[at] = ((p.thp[at] + base) * (DTYPE(1.0) + DTYPE(RVOVRD) * new)
+                             / (DTYPE(1.0) + DTYPE(RVOVRD) * now) - base)
+            p.qv[at] = new
+        before = {name: held[name] for name in self.liquid + self.ice}
+        self._pay(held, debt, self.liquid, self.liquid)
+        self._pay(held, debt, self.ice, self.ice)
+        frozen = self._pay(held, debt, self.liquid, self.ice)
+        melted = self._pay(held, debt, self.ice, self.liquid)
+        if self.liquid and self.ice:
+            self._heat(at, (melted - frozen) / mass)
+        for i, name in enumerate(self.liquid + self.ice):
+            self.paid[i] += before[name] - held[name]
+        # A cell whose water did not change keeps its word.
+        final = {name: cp.where(held[name] == old[name] * mass, old[name], held[name] / mass) for name in held}
+        for name in held:
+            if name != "qv":
+                getattr(p, name)[at] = final[name]
+        for m, name in enumerate(species):
+            if name in self.follows:
+                self._follow(m, name, at, old, final, gain)
         self.forget()
+
+    def _pay(self, held, debt, owing, paying):
+        """``paying`` species settle what ``owing`` ones owe, each in proportion; the amount."""
+        if not owing or not paying:
+            return DTYPE(0.0)
+        zero, tiny = DTYPE(0.0), DTYPE(1e-30)
+        rows = [self.nest.species.index(name) for name in owing]
+        owe, have = -sum(debt[m] for m in rows), sum(held[name] for name in paying)
+        paid = cp.minimum(owe, have)
+        share = paid / cp.maximum(have, tiny)
+        for name in paying:
+            held[name] = held[name] * (DTYPE(1.0) - share)
+        rest = cp.where(paid >= owe, zero, DTYPE(1.0) - paid / cp.maximum(owe, tiny))
+        for m in rows:
+            debt[m] = debt[m] * rest
+        return paid
+
+    def _heat(self, at, q) -> None:
+        """Warm the level by the fusion of ``q`` (kg/kg; negative cools it)."""
+        p = self.nest.parent
+        base = p.thb[at] if p.thb.ndim == 3 else p.thb[self.nest.k]
+        moist = DTYPE(1.0) + DTYPE(RVOVRD) * p.qv[at] if getattr(p, "use_theta_m", 0) else DTYPE(1.0)
+        exner = (p.p[at] / DTYPE(P0)) ** DTYPE(RCP)
+        t = (p.thp[at] + base) / moist * exner
+        dt = heat_of_fusion(self.nest.pcfg.mp_physics, t) / DTYPE(CP) * q
+        p.thp[at] = p.thp[at] + dt / exner * moist
+        self.warmed = cp.maximum(self.warmed, cp.abs(dt))
+
+    def _follow(self, m, name, at, old, final, gain) -> None:
+        """A number (or volume, rime) goes with its mass: down at constant mean size, up by what the
+        band's face brought, or at the mean size where that is not more."""
+        owner = self.follows[name]
+        i, field, zero, tiny = self.nest.species.index(owner), getattr(self.nest.parent, name), DTYPE(0.0), DTYPE(1e-30)
+        now, was, new = field[at], old[owner], final[owner]
+        p, k = self.nest.parent, self.nest.k
+        mass = ((p.c1h[k] * (p.mub2d + p.mup) + p.c2h[k]) * cp.abs(p.dnw[k]))[self.window]
+        kept = cp.where(was > zero, now * (new / cp.maximum(was, tiny)), zero)
+        # The share of the mass's own gain that is left after it paid for others.
+        left = cp.minimum(cp.maximum(new - was, zero) / cp.maximum(gain[owner], tiny), DTYPE(1.0))
+        came = (self.by_parent[m] - self.by_band[m]) / mass * left
+        face = self.by_band[i]
+        fresh = new * cp.where(cp.abs(face) > zero, self.by_band[m] / cp.where(cp.abs(face) > zero, face, DTYPE(1.0)), zero)
+        more = cp.where(came > zero, now + came, cp.where(was > zero, kept, cp.maximum(fresh, zero)))
+        field[at] = cp.where(new > was, more, kept)
 
     def debt(self):
         return self.nest.child.scratch(self.by_band.shape, DEBT)
 
-    def debt_kg(self) -> dict:
-        """The unpaid water over the band, kg per species (numbers: count), positive."""
+    def _kg(self, planes) -> np.ndarray:
         cfg, p = self.nest.pcfg, self.nest.parent
-        area = float(cfg.dx) * float(cfg.dy) / float(G)
-        owed = -self.debt().astype(cp.float64)
+        planes = cp.asnumpy(planes).astype(np.float64)
         if p.has_msf:
-            owed = owed / (p.msft * p.msft)[self.window]
-        return {name: float(total) * area for name, total in zip(self.nest.species, cp.asnumpy(owed.sum(axis=(1, 2))))}
+            planes = planes / cp.asnumpy(p.msft[self.window]).astype(np.float64) ** 2
+        return planes.sum(axis=(1, 2)) * float(cfg.dx) * float(cfg.dy) / float(G)
+
+    def debt_kg(self) -> dict:
+        """The unpaid water over the band, kg per species (free numbers: count), positive."""
+        return {name: 0.0 - float(kg) for name, kg in zip(self.nest.species, self._kg(self.debt()))
+                if name not in self.follows}
+
+    def receipt(self) -> dict:
+        """For the run's receipt: what is still owed, what each condensate paid for another, and
+        the largest temperature change of the level in one step (the last two of this process)."""
+        return {"interface_water_owed": self.debt_kg(),
+                "interface_water_paid_by": {n: float(kg) for n, kg in zip(self.liquid + self.ice, self._kg(self.paid))}
+                if self.liquid + self.ice else {},
+                "interface_largest_temperature_change": float(cp.asnumpy(self.warmed).max())}
 
 
 def measure(state, cfg, ru, rv, ww, dt, physics=None, fixed=None) -> None:

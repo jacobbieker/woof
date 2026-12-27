@@ -1306,8 +1306,8 @@ class PartialNestCoupler:
                 "feedback_diagnosed_species": list(self.nest.mixed_feedback[1]),
                 "feedback_parent_kept_species": list(self.nest.mixed_feedback[2])}),
             "species": list(self.nest.species),
-            # What the parent's cells still owe at the interface (kg; numbers: count).
-            **({} if self.nest.balance is None else {"interface_water_owed": self.nest.balance.debt_kg()}),
+            # What the parent's cells still owe at the interface (kg), and how the rest was paid.
+            **({} if self.nest.balance is None else self.nest.balance.receipt()),
             "observation_scope": "current_process_since_build_or_restore",
             "process_start_parent_ticks": start,
             "process_force_count": int(self.force_count),

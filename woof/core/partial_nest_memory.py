@@ -77,6 +77,7 @@ def coupling_shapes(run, parent, band, *, chained: bool = False) -> dict:
         from woof.core.partial_nest_balance import REACH
         r, levels = int(band.parent_grid_ratio), 2 * REACH
         out["balance_sums"] = (3 * nq, ny // r, nx // r)
+        out["balance_paid"] = (8, ny // r, nx // r)
         out["balance_work"] = ((levels + 1) * 8, py + 1, px + 1)
     if getattr(band, "carry_fallout", False) and nq:
         from woof.core.partial_nest_fall import FALLING, INLINE, fields_of
