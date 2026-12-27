@@ -144,11 +144,11 @@ Two routes were run with the repair described above, for one hour each: a region
 
 | Compared | Start frame | Later |
 |---|---|---|
-| `--physics-mode exact` alone, before against after the repair | surface sunshine differs by up to 6.6 W/m2, in every cell | after 1 h, 2 m temperature differs by up to 2.8 K in single cells |
-| Repaired against the strict process | radiation is word-identical | after 1 h, 2 m temperature differs by up to 1.6 K in single cells |
+| `--physics-mode exact` alone, before against after the repair | surface sunshine differs by up to 6.6 W/m2, in every cell | after 1 h, 2 m temperature differs by up to 2.2 K on route A and 2.8 K on route B |
+| Repaired against the strict process | radiation is word-identical | after 1 h, 2 m temperature differs by up to 1.64 K on route A and 1.61 K on route B |
 | Repaired, with the strict process's compile options and macros, against the strict process | route A: 0 of 96 fields differ; route B: latent heat and moisture flux differ in one cell, in the last bit | after 30 minutes, 66 fields differ on route A and 62 on route B |
 
-The temperatures are the largest values in a single cell. They are effects of the setting, not of a forecast that fails to repeat itself: on route A, exact mode and the strict process were each run twice for 30 minutes, and each pair is word-identical (0 of 96 fields in 7 frames). Route B was not repeated.
+The temperatures are the largest values in a single cell. On route A they are effects of the setting, not of a forecast that fails to repeat itself: there, exact mode and the strict process were each run twice for 30 minutes, and each pair is word-identical (0 of 96 fields in 7 frames). Route B was not repeated, so for its values this is not shown.
 
 The compile options and macros alone do not remove the later differences, so something else that reads `GPUWM_WRF_EXACT` matters too. From reading, branches taken at run time are the likely place. Which ones, or whether the compile path of some kernel escaped the test, was not measured.
 
