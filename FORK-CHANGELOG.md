@@ -36,6 +36,11 @@ releases and is kept as upstream wrote it.
     - every station of a `tslist` file, `max_ts_locs = -1`: `max_ts_locs = 5`, WRF's own limit;
     - a surface-aware vertical interpolation of the start, `vinterp_ground_floor = true` (strict numerics and exact
       runs keep real.exe's): `vinterp_ground_floor = false`, then prepare again;
+    - two changes of the start's water on the WRF route have no key; strict numerics and exact runs keep the old way.
+      HRRR's own soil water, which a RUC start over the United States takes, now crosses to a cell of another soil as
+      wetness, not as volume. And the water HRRR, GFS and others have on the leaves is taken over, where starts had dry leaves.
+      On the HRRR suite over Kansas (12 km, GFS start, 18 to 21 UTC in November) the first raises the evaporation by
+      4 W/m2 after one hour and after three, and lowers the sensible heat by 3; the second moves both by about 1;
     - every `woof hex forecast` in fast numerics takes the 32-bit fast path, which only `gfs_v17` took before, and with
       it the engine's one-kernel radiation: `--fast off`, or `WOOF_HEX_FAST_DEFAULT=0` in the environment. Strict numerics never take it. A checkpoint
       keeps what its run had, and the resumed run says so (`--fast on` changes over);
