@@ -632,7 +632,8 @@ def apply_run_corrections(kw: dict) -> dict:
 
 #: Corrections added on by default after checkpoints existed that ran without
 #: them.  A checkpoint without the key resumes without the correction
-#: (woof.checkpoint_corrections).
+#: (woof.checkpoint_corrections).  Append a new correction last: the order is
+#: the order the builds got them in, and a hex checkpoint is known by it.
 RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft",)
 
 

@@ -2116,9 +2116,8 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
         with Path(cycling["restart_from"]).open("rb") as stream:
             checkpoint = pickle.load(stream)
         start_step = restart.validate(checkpoint, expected=restart_identity, detail=restart_detail,
-                                      earlier=restart.identity(host=host, grid_sha256=sha256_file(grid_path),
-                                          layouts_sha256=sha256_file(layouts_path), part_sha256=sha256_file(part_path),
-                                          with_paths=True),
+                                      earlier=restart.earlier_identities(host=host, grid_sha256=sha256_file(grid_path),
+                                          layouts_sha256=sha256_file(layouts_path), part_sha256=sha256_file(part_path)),
                                       schedule=schedule,
                                       rank_count=len(devices))
         if cycling.get("da_analysis") is not None:

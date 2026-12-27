@@ -92,6 +92,65 @@ def keep_recorded_corrections(experiment, stored, said, told=None):
     return replace(experiment, domains=domains)
 
 
+def seam_identity_kept(identity, stored):
+    """A hex column engine's restart ``identity`` without each correction in
+    RESUME_KEPT_KEYS that its checkpoint's, ``stored``, lacks, and those keys.
+    An identity names corrections by finding (``physics_correct``) or by key
+    (``physics``).  A hex run can only skip a correction, never name one on,
+    so nothing is refused here."""
+    from woof.correct_mode import CORRECTIONS
+    mine, off = dict(identity), []
+    for finding, key in ((c.finding, k) for c in CORRECTIONS for k in c.keys if k in RESUME_KEPT_KEYS):
+        ran, runs = stored.get("physics_correct"), mine.get("physics_correct")
+        if ran and runs and finding in runs and finding not in ran:
+            mine["physics_correct"] = [f for f in runs if f != finding]
+        elif (mine.get("physics", {}).get(key) is True
+              and isinstance(stored.get("physics"), dict) and key not in stored["physics"]):
+            mine["physics"] = {k: v for k, v in mine["physics"].items() if k != key}
+        else:
+            continue
+        off.append(key)
+    return mine, tuple(off)
+
+
+def seam_checkpoint_corrections(cfg, identity, stored):
+    """:func:`keep_checkpoint_corrections` for a hex column engine: its
+    ``cfg`` and ``identity`` with each correction its checkpoint lacks off,
+    and those keys.  The arguments are not changed."""
+    from dataclasses import replace
+    mine, off = seam_identity_kept(identity, stored)
+    return (replace(cfg, **dict.fromkeys(off, False)) if off else cfg), mine, off
+
+
+def newer_correction_sets(physics):
+    """The RESUME_KEPT_KEYS that ``physics`` turns on and an older build
+    lacks, one tuple for each age of build: the newest, the newest two, ..."""
+    on = tuple(key for key in RESUME_KEPT_KEYS if physics.get(key) is True)
+    return [on[first:] for first in reversed(range(len(on)))]
+
+
+def findings_of(keys):
+    """The findings whose correct-mode keys are among ``keys``."""
+    from woof.correct_mode import CORRECTIONS
+    return {c.finding for c in CORRECTIONS if set(c.keys) & set(keys)}
+
+
+def receipt_without(receipt, keys):
+    """A correct-mode receipt, the engine's or the hex adapter's (which holds
+    the engine's), without ``keys`` and their findings: a resume keeps them off."""
+    if not keys or not receipt:
+        return receipt
+    off, block = findings_of(keys), dict(receipt)
+    for name in ("applied", "applied_findings"):
+        if name in block:
+            block[name] = [f for f in block[name] if f not in off]
+    if "keys" in block:
+        block["keys"] = {k: v for k, v in block["keys"].items() if k not in keys}
+    if "engine" in block:
+        block["engine"] = receipt_without(block["engine"], keys)
+    return block
+
+
 def _keys_set(text):
     """Every key a TOML document sets, at any depth and in any spelling; of a
     Fortran namelist, the names it assigns, in lower case."""
