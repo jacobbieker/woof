@@ -232,13 +232,15 @@ jobs:
         run: |
           # The activated pixi environment exports PYTHON_GIL=0 for its
           # free-threaded Python; an ordinary Python refuses to start with it.
-          unset PYTHON_GIL
+          # PYTHONPATH and WOOF_BACKEND start the Metal backend in every Python,
+          # and this one has no mlx.
+          unset PYTHON_GIL PYTHONPATH WOOF_BACKEND
           "${{ steps.py.outputs.python-path }}" -m venv "$RUNNER_TEMP/build-env"
           "$RUNNER_TEMP/build-env/bin/python" -m pip install --quiet --upgrade pip build
       - if: steps.due.outputs.due == 'true'
         name: platform wheel (from the staged copy; no sdist, see the header)
         run: |
-          unset PYTHON_GIL  # as in the step above
+          unset PYTHON_GIL PYTHONPATH WOOF_BACKEND  # as in the step above
           "$RUNNER_TEMP/build-env/bin/python" -m build --wheel --outdir "$GITHUB_WORKSPACE/dist" "$RUNNER_TEMP/metal-wheel"
       - if: steps.due.outputs.due == 'true'
         name: the distribution is metal-woof's, and the wheel is macOS arm64

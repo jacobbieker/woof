@@ -244,7 +244,7 @@ def test_publish_metal_steps_that_failed_or_let_a_fault_through():
     jobs = _publish_workflow()["jobs"]
     ordinary = [s["run"] for s in jobs["build"]["steps"] if "build-env/bin/python" in s.get("run", "")]
     assert len(ordinary) == 2
-    assert all(run.index("unset PYTHON_GIL") < run.index("build-env") for run in ordinary)
+    assert all(run.index("unset PYTHON_GIL PYTHONPATH WOOF_BACKEND") < run.index("build-env") for run in ordinary)
     smoke = "\n".join(s.get("run", "") for s in jobs["smoke"]["steps"])
     assert "thompson_table_dir()" in smoke
     assert "check_startup_bridges()" in smoke and 'woof" go --help' in smoke
