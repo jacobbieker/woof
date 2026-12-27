@@ -36,7 +36,10 @@ def _version(name):
         found = distribution(name)
     except PackageNotFoundError:
         return None
-    commit = json.loads(found.read_text("direct_url.json") or "{}").get("vcs_info", {}).get("commit_id")
+    try:
+        commit = json.loads(found.read_text("direct_url.json") or "{}").get("vcs_info", {}).get("commit_id")
+    except (ValueError, AttributeError):
+        commit = None
     return f"{found.version}+{commit}" if commit else found.version
 
 

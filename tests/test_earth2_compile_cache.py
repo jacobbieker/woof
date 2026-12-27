@@ -98,8 +98,9 @@ def test_a_git_installed_model_is_known_by_its_commit(monkeypatch):
     found = SimpleNamespace(version="0.1.0", read_text=lambda name: '{"vcs_info": {"commit_id": "abc"}}')
     monkeypatch.setattr(metadata, "distribution", lambda name: found)
     assert cc._version("healda") == "0.1.0+abc"
-    found.read_text = lambda name: None
-    assert cc._version("healda") == "0.1.0"
+    for text in (None, "{", "null", '{"vcs_info": null}'):
+        found.read_text = lambda name: text
+        assert cc._version("healda") == "0.1.0"
 
 
 def _configure(root, queue):
