@@ -2515,7 +2515,7 @@ def _check_manifest(artifact, path: Path, manifest: Path) -> None:
     try:
         bundle = json.loads(manifest.read_bytes())
         if (bundle["schema"] != "gpuwm-wheel-bridge-bundle-v1"
-                or bundle["platform"] != bridge_assets.host_platform()):
+                or bundle["platform"] != bridge_assets.wheel_host_platform()):
             raise ValueError("wrong schema or platform")
         row, = (item for item in bundle["artifacts"]
                 if item["artifact"] == artifact.name)

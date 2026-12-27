@@ -624,6 +624,8 @@ class SealedSuiteConstructorV841:
     identity_before_mavail: str | None = None
     #: the run named ``landuse_mavail = true`` itself
     mavail_asked: bool = False
+    #: (keys, digest, digest without MAVAIL) of this run by a build without those newer corrections
+    identities_before: tuple[tuple[tuple[str, ...], str, str | None], ...] = ()
 
     @classmethod
     def from_mapping(cls, values: Mapping[str, Any]) -> "SealedSuiteConstructorV841":
@@ -1032,6 +1034,13 @@ class SealedSuiteConstructorV841:
                 oro[name] = _host_exact_array(
                     given, name, dtype=np.dtype(np.float32), shape=(ncol,)
                 )
+        def plan_identity(off: tuple[str, ...] = ()) -> Any:
+            """The plan's identity as it is sealed (a read-only mapping seals as its text), without the keys ``off``."""
+            whole = getattr(plan, "identity", {})
+            if off and "physics" in whole:
+                whole = type(whole)({**whole, "physics": {k: v for k, v in whole["physics"].items() if k not in off}})
+            return json.loads(json.dumps(whole, default=str))
+
         sealed: dict[str, Any] = {
             **scalars,
             **arrays,
@@ -1039,7 +1048,7 @@ class SealedSuiteConstructorV841:
             **({"surface_inputs": MappingProxyType(surface_extra)}
                if surface_extra else {}),
             "plan_species": tuple(str(name) for name in plan.species),
-            "plan_identity": json.loads(json.dumps(getattr(plan, "identity", {}), default=str)),
+            "plan_identity": plan_identity(),
         }
         def identity_of(value: Any) -> Any:
             if isinstance(value, np.ndarray):
@@ -1055,11 +1064,21 @@ class SealedSuiteConstructorV841:
         identity = {name: identity_of(value) for name, value in sorted(sealed.items())}
         # The digest of the same run with landuse_mavail = false, and by a build
         # that had no such setting: checkpoints of both carry this one.
-        before_mavail = None
-        if "mavail" in surface_extra:
-            rest = {name: value for name, value in identity["surface_inputs"].items()
+        def without_mavail(document: Mapping[str, Any]) -> str | None:
+            if "mavail" not in surface_extra:
+                return None
+            rest = {name: value for name, value in document["surface_inputs"].items()
                     if name != "mavail"}
-            before_mavail = _json_digest({**identity, "surface_inputs": rest})
+            return _json_digest({**document, "surface_inputs": rest})
+
+        # And the digests of the same run by a build older than some corrections, whose checkpoints this run goes on
+        # from without them.
+        from woof.checkpoint_corrections import newer_correction_sets
+        before = []
+        for keys in newer_correction_sets(identity["physics"]):
+            older = {**identity, "plan_identity": plan_identity(keys),
+                     "physics": {k: v for k, v in identity["physics"].items() if k not in keys}}
+            before.append((keys, _json_digest(older), without_mavail(older)))
         host_bytes = sum(int(value.nbytes) for value in arrays.values())
         host_bytes += sum(int(value.nbytes) for value in oro.values())
         host_bytes += sum(int(value.nbytes) for value in surface_extra.values()
@@ -1067,7 +1086,8 @@ class SealedSuiteConstructorV841:
         return cls(
             _values=MappingProxyType(sealed),
             identity_sha256=_json_digest(identity),
-            identity_before_mavail=before_mavail,
+            identity_before_mavail=without_mavail(identity),
+            identities_before=tuple(before),
             mavail_asked=values["physics"].get(_surface_inputs.MAVAIL_KEY) is True,
             host_array_bytes=host_bytes,
             n_soil_levels=n_soil,
@@ -1236,6 +1256,9 @@ class SealedSuiteConstructorV841:
                 # Present only for a land surface that takes MAVAIL from LANDUSE.TBL.
                 **({"identity_sha256_without_mavail": self.identity_before_mavail}
                    if self.identity_before_mavail is not None else {}),
+                # Present only where a correction newer than some checkpoints is on.
+                **({"identities_before": [[list(keys), *digests] for keys, *digests in self.identities_before]}
+                   if self.identities_before else {}),
                 "physics": self.physics,
                 "n_levels": self.n_levels,
                 "n_columns": self.n_columns,
@@ -2309,7 +2332,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
                 raise ValueError(other_backend(payload.get("identity"), run_is_suite=True))
             raise ValueError("backend restart schema is not the column suite's")
         self._resume_drag_spacing(payload.get("identity"))
-        frozen, mavail_rule = self._with_mavail(payload)
+        frozen, mavail_rule = self._with_mavail(self._with_newer_corrections(payload))
         if self._drag_spacing() is not None and isinstance(frozen.get("identity"), Mapping):
             # A checkpoint from before the rule was named ran one spacing.
             frozen["identity"] = {"orographic_drag_spacing": "one", **frozen["identity"]}
@@ -2325,6 +2348,21 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             self._mavail_carried = mavail_rule
         if spp is not None:
             spp.restore(spp_state)
+
+    def _with_newer_corrections(self, payload: Mapping[str, Any]) -> Mapping[str, Any]:
+        """``payload`` under this run's constructor digests where a build older than some corrections wrote it and
+        only they tell the runs apart: the seam's restore then keeps those off."""
+        identity = payload.get("identity")
+        if not isinstance(identity, Mapping):
+            return payload
+        own = tuple(getattr(self._constructor, name, None) for name in ("identity_sha256", "identity_before_mavail"))
+        for _, *older in getattr(self._constructor, "identities_before", ()):
+            now = {then: mine for then, mine in zip(older, own) if then is not None}
+            if identity.get("constructor_identity_sha256") in now or identity.get(MAVAIL_WITHOUT_KEY) in now:
+                return {**payload, "identity": {**identity, **{
+                    name: now.get(identity[name], identity[name])
+                    for name in ("constructor_identity_sha256", MAVAIL_WITHOUT_KEY) if name in identity}}}
+        return payload
 
     def _with_mavail(self, payload: Mapping[str, Any]) -> tuple[dict[str, Any], str | None]:
         """``payload`` under this run's identity where only the land surface's

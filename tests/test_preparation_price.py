@@ -419,11 +419,15 @@ def card(monkeypatch):
 @pytest.mark.parametrize("route", ROUTES)
 def test_auto_keeps_cuda_waiting_for_memory_or_refuses_impossible_capacity(
         route, card, capsys, monkeypatch):
+    import sys
     import time
     card.reading.update(SMALL_CARD)
     price = _route_prices()[route]
-    waits = []
+    waits, sleep = [], time.sleep
     def release(seconds):
+        # subprocess polls a slow child with time.sleep too: only the wait's own sleep counts
+        if sys._getframe(1).f_globals["__name__"] != backend.__name__:
+            return sleep(seconds)
         waits.append(seconds)
         card.reading.update(ROOMY_CARD)
     monkeypatch.setattr(time, "sleep", release)
