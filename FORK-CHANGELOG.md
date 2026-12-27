@@ -55,6 +55,9 @@ releases and is kept as upstream wrote it.
       The parts do not add up, storms being storms. `--radiation-seconds 1800 --fast off`, `WOOF_HEX_MPAS_LT1=0` and
       `--physics-correct-skip CU2,LB1,LB2,PB1,PB2,PB3,PB4,PB5,PB6,PB7,RP3,RP9,RP10,RP11,RP12,RP13,RP14,RP15,RP16,RP17,RP18,SD1,SD2,WB6,WB7,WB8,WB9,WB10,WB11,WB12,WB14,WB15`
       together give the last release back to 0.03 mm and 0.06 K, less than that change of the start does;
+      A suite on the engine's own schemes moves more (WOOF's Thompson column suite, the same size of case): 0.91 mm and
+      3.18 K for the whole step, the mean 2 m temperature 1.00 K lower. With convection and radiation timing put back and
+      the repairs that have a switch off, 0.15 mm and 0.67 K are left; without the new correction ids too, 0.05 mm and 0.23 K;
     - a regional `woof hex forecast` on the engine's own suites runs no convection scheme where its finest cell is under
       4 km; the limit was 3 km: `--convection cu_grell_freitas`. Upstream measured six 3 km regions over 6 h against radar:
       fractions skill score at 20 dBZ 0.617 without the scheme and 0.591 with it (HRRR 0.586), better in five of six;
@@ -97,10 +100,19 @@ releases and is kept as upstream wrote it.
     the hail has. Strict numerics and exact mode keep WRF's words.
   - The time-varying solar irradiance (`solar_tsi_opt = 1`, absolute mode) divides by the constant of the sun the run
     uses: 1361 W m-2 with the almanac's sun (now the default), 1370 with WRF's. It would have been 0.7 % too weak.
+  - `aer_opt = 1` (Tegen aerosols) runs on nested grids under fast numerics; before, it was refused there. Strict
+    numerics still refuse it.
   - Runs with CAM 5.1, fast spectral-bin, Eta Ferrier or MAD-WRF microphysics write a radar field, on the hex routes
     too; an exact run keeps WRF's zeros. The strict TEMPO tables no longer depend on the C library's `atan`.
   - Found while joining 1.2.13, and repaired here: the MYNN surface layer's fast text did not compile, native hex
     suites stopped at their first output, and on Metal the RUC land surface was refused by the translator.
+    With RTE+RRTMGP, whose fast form is now the default, the clear-sky direct sunlight (`SWDDIRC`, in the `energy`
+    preset) was memory nobody had written. Asking for that field takes the paired solver instead of the fused one,
+    which moves the other fluxes by up to 0.0003 W/m2 and the heating by 5e-9 K/s.
+    `woof energy plan --topology wrf-tiles` refused every 100 m tile (the terrain drag of the default suite cannot run
+    in a tile without a boundary-layer scheme; it is now off there) and every plan in two steps (the middle tiles now
+    name the full history they need). In the domain editor, giving a nest an LES closure no longer turns the terrain
+    drag of its parent off.
 - `GPUWM_NUMERICS=strict` reaches the `woof hex` commands, which ran fast without a word; `--numerics` still wins.
 - `woof resume` and `woof branch` changed the results of a hex run: they set the regional route's own switch
   (`WOOF_FAST_DEFAULTS`), which turns on faster arithmetic and the engine's repairs that the run had not used. They no

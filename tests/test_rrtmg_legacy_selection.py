@@ -334,7 +334,7 @@ def test_rrtmg_option_keys_are_ratified_with_failclosed_ranges(tmp_path):
     # it imports and is carried (below); the fail-closed range is now what WRF does not define.
     # cldovrlp 1 to 5 and idcor 0 and 1 are WRF's values, on WRF's RRTMG.
     for key, bad in (("cldovrlp", 6), ("idcor", 2), ("o3input", 1),
-                     ("ghg_input", 2), ("aer_opt", 1)):
+                     ("ghg_input", 2), ("aer_opt", 4)):   # aer_opt = 1 runs since 1.2.13
         inp_bad = tni.INPUT_TEXT.replace(
             "&physics\n", f"&physics\n {key} = {bad},\n")
         inp3 = tmp_path / f"bad_{key}.input"
