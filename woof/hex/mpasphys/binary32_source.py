@@ -147,8 +147,9 @@ def surface_root(text: str) -> str:
     heat flux jumped by up to 146 W/m2 between two columns a few thousandths of a degree apart. That was 1,801 of the
     846,671 stable land columns of one winter night at 3 km. The answer is where a step returns its own guess, between 0
     and the 20 that the scheme allows; past that, it is the 20. A search that settles keeps its value, and strict
-    numerics keeps the scheme's."""
-    if "zolrib(" not in text or _ZOL_SOLVED in text:
+    numerics and exact mode keep the scheme's."""
+    from woof.physics_repairs import process_mode
+    if "zolrib(" not in text or _ZOL_SOLVED in text or process_mode() == "exact":
         return text
 
     def solved(found):

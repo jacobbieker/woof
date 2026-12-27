@@ -248,6 +248,11 @@ def _hail_module(name: str, rain_snow_closure: bool = False,
     return module
 
 
+def active_repairs() -> tuple[bool, bool, bool]:
+    """The repair scopes in force (FQ5, FQ7, FQ26): each names its own module of a unit."""
+    return _RAIN_SNOW_CLOSURE.get(), _LAMC_UPDATED_RC.get(), _WARM_RIME_TO_RAIN.get()
+
+
 def aerosol_kernel(module: str, func: str,
                    deep: tuple[tuple[str, int], ...] = ()):
     """``get_kernel(module, func)`` compiled for the active generation

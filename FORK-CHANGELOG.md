@@ -75,6 +75,8 @@ releases and is kept as upstream wrote it.
     upstream has it; the fork's own correction keys still apply there.
     That covers `gfs_v17` and the hydrology too: in exact mode the near-surface sea temperature keeps GFS's own latent
     heat and rain, radiation adds no layers above a low model top, and potential evaporation keeps the native module's words.
+    Rivers and lakes keep t-route's own step and stage, WRF's oceans their single words, the hourly maxima WRF's hail and
+    radar rows, and on the hex route the MYNN surface layer its own search for z/L and the slab ocean MPAS's heat, without snow.
   - **Repairs both sides had act once.** Where upstream's is compiled the fork's is silent: FQ1 (GF1), FQ2 (the
     land-heat flux), FQ5 and FQ26 (Thompson's closed limiter), FQ17 (the geopotential's boundary order).
   - **Five hex correction ids changed**, because upstream uses them for other findings: the fork's IN7, RP9, RP10,

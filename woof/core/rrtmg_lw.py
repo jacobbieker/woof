@@ -3846,8 +3846,12 @@ def _lw_coalesced_source(chain):
     return chain
 
 
-@cuda_cache(maxsize=None)
 def _gpu_module(tier=LEGACY_LONGWAVE_LAYER_TIERS[0]):
+    return _gpu_module_of(tier, _plain_library())
+
+
+@cuda_cache(maxsize=None)
+def _gpu_module_of(tier, plain):
     """Compile the translation unit via NVRTC DIRECTLY and load the PTX.
 
     ``tier`` is the unit's compile-time ``RLW_MAXLAY`` (see
@@ -3874,7 +3878,7 @@ def _gpu_module(tier=LEGACY_LONGWAVE_LAYER_TIERS[0]):
     """
     import cupy as cp
     device = int(cp.cuda.Device().id)
-    key = (device, tier, _plain_library())
+    key = (device, tier, plain)
     if key not in _GPU_MODULE:
         import cupy as cp
         from woof import nvrtc_ptx_cache as _cc

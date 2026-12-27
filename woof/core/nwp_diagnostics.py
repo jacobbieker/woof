@@ -134,7 +134,7 @@ def hourly_reflectivity_due(cfg) -> bool:
     REFD_MAX is the largest lowest-level reflectivity of the interval.  WRF
     computes reflectivity at every step while ``nwp_diagnostics = 1``
     (solve_em.F:379 sets diag_flag) but only with ``do_radar_ref = 1``
-    (module_mp_thompson.F:1450), and strict numerics keeps that gate.  A fast
+    (module_mp_thompson.F:1450), and strict numerics and exact mode keep that gate.  A fast
     run with the hourly maxima on computes it for every scheme that has one,
     so a storm that passed between two output times is not missing.
     """
@@ -143,7 +143,8 @@ def hourly_reflectivity_due(cfg) -> bool:
     if cfg.do_radar_ref == 1:
         return True
     from woof.numerics import strict_promised
-    if strict_promised():
+    from woof.physics_repairs import exact_words
+    if strict_promised() or exact_words():
         return False
     from woof.core.physics_inventory import REFL_10CM_MICROPHYSICS
     return cfg.mp_physics in REFL_10CM_MICROPHYSICS

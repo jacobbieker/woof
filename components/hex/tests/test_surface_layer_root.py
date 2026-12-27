@@ -55,6 +55,12 @@ def searches(folder, surface):
     return made
 
 
+def test_exact_mode_keeps_the_schemes_own_search(monkeypatch):
+    assert b32.surface_root(mmm.SOURCE) != mmm.SOURCE
+    monkeypatch.setenv("WOOF_PHYSICS_EXACT", "1")
+    assert b32.surface_root(mmm.SOURCE) == mmm.SOURCE
+
+
 def answer(ri, za, z0, zt):
     """z/L in stable air from the published functions (Cheng and Brutsaert 2005), by halving in binary64, at most 20."""
     momentum = lambda z: -6.1 * np.log(z + (1 + z ** 2.5) ** (1 / 2.5))

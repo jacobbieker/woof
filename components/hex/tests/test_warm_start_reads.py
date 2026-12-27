@@ -135,3 +135,16 @@ def test_checkpoint_writer_and_export_seal_out_of_band_unless_switched_off(monke
     assert not moving.out_of_band_on()
     monkeypatch.delenv("WOOF_HEX_CARRIER_OUT_OF_BAND")
     assert moving.out_of_band_on()
+
+
+@pytest.mark.parametrize("out_of_band", [True, False])
+def test_a_resume_does_not_take_this_versions_checkpoint_for_an_older_one(tmp_path, monkeypatch, out_of_band):
+    """1.2.13: the MPAS route's checkpoints held no switches, so a region went on with the edge of the versions before."""
+    from woof.hex import restart_fast_path as words
+    path, env = tmp_path / "checkpoint.pkl", {}
+    monkeypatch.setenv("WOOF_HEX_MPAS_LT1", "1")
+    moving._write_sealed(path, _payload(), {}, out_of_band=out_of_band)
+    assert not words.before_1_2_13(path)
+    assert words.follow_suite(path, "gfs_v17", env) == {}
+    assert words.follow_region(path, True, env) == {"WOOF_HEX_MPAS_LT1": "1"}
+    assert words.KEY not in moving.load_carrier(path)

@@ -137,12 +137,13 @@ def _native_owns_psd(state, cfg):
     """Whether WRF's ``nwp_diagnostics = 1`` package fills HAIL_MAXK1 and HAIL_MAX2D.
 
     It computes them for the schemes below (kernels/nwp_hail.cu) and leaves
-    zeros for the rest, whose sizes this module adds; strict keeps the zeros.
+    zeros for the rest, whose sizes this module adds; strict and exact mode
+    keep the zeros.
     """
     from woof.numerics import strict_promised
-    from woof.wrf_exact import ENABLED
+    from woof.physics_repairs import exact_words
     return bool(getattr(state, "_native_nwp_prepared", False)) and (
-        ENABLED or strict_promised() or cfg.mp_physics in (2, 6, 8, 9, 10, 16, 28, 38, 40, 97))
+        exact_words() or strict_promised() or cfg.mp_physics in (2, 6, 8, 9, 10, 16, 28, 38, 40, 97))
 
 
 def enabled(cfg):

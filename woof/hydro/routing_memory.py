@@ -12,6 +12,8 @@ import json
 import math
 from pathlib import Path
 
+from woof.physics_repairs import process_mode
+
 from .memory import ArrayMemory, StageMemory
 from .terrain_memory import _Bindings
 
@@ -140,7 +142,7 @@ def reservoir_memory(*, settings, options, context, components):
         array = network.get(key, name)
         if array is not None:
             arrays.append(replace(array, status=name == "fault" and n > 0))
-    if context.numerics != "strict":
+    if context.numerics != "strict" and process_mode() != "exact":
         arrays.extend(ArrayMemory(name, (n,), "float64", checkpointed=True)
                       for name in ("stage", "levelpool_stage"))
     return _finish(network, arrays, settings, options, context, "woof.hydro.reservoirs:prepare",
@@ -212,7 +214,7 @@ def mc_memory(*, settings, options, context, components):
     arrays.extend(ArrayMemory(name, shape, "float32", checkpointed=True) for name, shape in (
         ("boundary_previous", (n,)), ("boundary_current", (n,)),
         ("previous", (n, 3)), ("diagnostics", (n, 3)), ("published", (3, n))))
-    if context.numerics != "strict":
+    if context.numerics != "strict" and process_mode() != "exact":
         arrays.append(ArrayMemory("segment_offsets", (n + 1,), "int32", checkpointed=True))
         bindings.gaps.append("MC reach pieces (12 bytes per started 500 m of reach) are counted from the reach lengths at preparation")
     if options.get("publish_channels", False):

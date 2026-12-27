@@ -231,3 +231,15 @@ def test_a_high_lake_keeps_a_small_inflow():
     print("share", share, "release", release)
     assert share == pytest.approx(1.0, rel=1e-3)
     assert release > 0.05
+
+
+def test_exact_mode_takes_troutes_step_and_stage_in_fast_numerics(monkeypatch):
+    # Breakage (1.2.13): only strict numerics kept t-route's words, so an exact run took both repairs.
+    monkeypatch.setenv("WOOF_PHYSICS_EXACT", "1")
+    router, reservoirs = _lake(area_km2=.5, weir_m=20., stage_m=20., own_runoff=.4, inflow=0.)
+    for _ in range(12):
+        router.launch(DT)
+    assert "segments" not in router.arrays and "stage" not in reservoirs.arrays
+    assert router.restart_identity["algorithm"] == "troute-muskingum-cunge"
+    assert reservoirs.restart_identity["algorithm"] == "t-route-reservoirs-v1"
+    assert float(router.arrays["state"][1, 0]) > 0

@@ -21,14 +21,15 @@ _MODULES = {}
 
 
 def carries():
-    """Whether the ocean keeps the digits below one binary32 word: on in fast numerics, off in strict.
+    """Whether the ocean keeps the digits below one binary32 word: on in fast numerics, off in strict and in exact
+    mode.
 
     Strict numerics is WRF's arithmetic, whose REAL*4 ocean loses most of a weather flux at a convective-scale time
     step (150 W m-2 out of a 50 m layer cools a word at 300 K by less than half its spacing in 18 s).
     """
     from woof.numerics import strict_promised
-    from woof.wrf_exact import ENABLED
-    return not ENABLED and not strict_promised()
+    from woof.physics_repairs import exact_words
+    return not exact_words() and not strict_promised()
 
 
 def carry_fields(option):

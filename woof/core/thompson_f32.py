@@ -269,8 +269,8 @@ def sync_graph_dt(dt: float, units: tuple[str, ...]):
         st["dt_dev"].fill(np.float32(dt_f))
         st["last_dt"] = dt_f
         st["synced"].clear()
-    from woof.core.thompson_aerosol_launch import active_hail_aware, active_thompson_version
-    generation = (active_thompson_version(), active_hail_aware())
+    from woof.core.thompson_aerosol_launch import active_repairs, active_hail_aware, active_thompson_version
+    generation = (active_thompson_version(), active_hail_aware(), active_repairs())
     for unit in units:
         if (unit, generation) not in st["synced"]:
             _unit_kernel(unit, "thompson_set_graph_dt")((1,), (1,), (np.float32(dt_f),))

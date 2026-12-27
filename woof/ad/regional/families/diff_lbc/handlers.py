@@ -53,9 +53,9 @@ def _load_mod(filename: str) -> cp.RawModule:
     # and 13.4.92, sm_120, 2026-11-26).
     from woof.cuda_subnormals import MARKER, install
     install()
-    from woof.numerics import is_strict
-    # The forward unit's correction of the relaxed vertical wind (woof.core.kernels._FAST_FIX_DEFINES["lbc_state"]).
-    fix = "" if is_strict() else "#define LBC_W_OVER_MAP 1\n"
+    from woof.physics_repairs import repairs_on
+    # The forward unit's correction of the relaxed vertical wind (woof.core.kernels._FAST_FIX_DEFINES["lbc_state"]), under its rule.
+    fix = "#define LBC_W_OVER_MAP 1\n" if repairs_on() else ""
     src = MARKER + fix + (_HERE / filename).read_text(encoding="utf-8")
     opts = ("-std=c++17", "--ftz=false", "--prec-div=true", "--prec-sqrt=true", "--fmad=false", "-DGPUWM_AD_NO_CONTRACTION=1")
     return load_unit(_MODS, (filename, bool(fix)), src, opts, f"woof.ad.regional:{filename}")

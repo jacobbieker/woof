@@ -188,6 +188,17 @@ def test_fast_fills_the_hail_size_wrfs_switch_lacks(fast):
     assert _native_owns_psd(state, SimpleNamespace(mp_physics=8))
 
 
+def test_exact_mode_keeps_wrfs_hail_radar_and_ocean_words_in_fast_numerics(fast, monkeypatch):
+    from woof.core import nwp_diagnostics
+    from woof.core.hail import _native_owns_psd
+    from woof.ocean.mixed_layer import carry_fields
+    monkeypatch.setenv("WOOF_PHYSICS_EXACT", "1")
+    assert _native_owns_psd(SimpleNamespace(_native_nwp_prepared=True), SimpleNamespace(mp_physics=50))
+    assert nwp_diagnostics.hourly_reflectivity_due(_hourly()) is False
+    assert nwp_diagnostics.hourly_reflectivity_due(_hourly(do_radar_ref=1)) is True
+    assert carry_fields(1) == carry_fields(2) == ()
+
+
 def _adaptive_node():
     return SimpleNamespace(cfg=SimpleNamespace(run=RunConfig(nx=8, ny=8, nz=8, dx=3000.0, dy=3000.0, ztop=2.0e4,
                                                                   dt=15.0, run_seconds=3600.0, ra_call_offset=-1)))
