@@ -1443,8 +1443,10 @@ dicts).
   floors the surface layer's velocity scale at 0.01 m/s only in the value it
   carries, so still air on the first step gives zero exchange coefficients and
   NaN over land, in native WRF too. The option uses the floored scale in the
-  coefficients; points above the floor keep every word. Off (exact mode) it is
-  WRF's arithmetic (finding FQ24).
+  coefficients; points above the floor keep every word. A forecast with wind
+  does not change: in a one-hour idealised storm (64 x 64 x 50, lowest wind
+  8.1 m/s) no output word moved. `temf_calm_exchange_floor = false`, or exact
+  mode, restores WRF's arithmetic (finding FQ24).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
