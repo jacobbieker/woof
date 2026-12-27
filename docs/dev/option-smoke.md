@@ -35,3 +35,7 @@ Nests, maps and the resume of a whole tree need a real case. A 40 x 40 domain fo
 nest (`feedback = 0` and `1`), and with `partial_nest = { k_top = ... }` on the nest, without `--products`, so that the
 default maps are drawn. For the hex suites run `woof hex forecast` for one hour on a small regional mesh, once with a
 column suite and once with an MPAS suite.
+
+`tools/repair_watch.py OUT -- COMMAND` runs a forecast and writes down each answer its processes give to "does this run
+take the repairs?", with the repair macros of the kernel texts. A forecast with `physics.mode = "exact"` must answer no
+everywhere: the exit code says so. Run it on one ordinary case under fast numerics after a merge from upstream.
