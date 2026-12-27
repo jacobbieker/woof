@@ -80,8 +80,9 @@ def fields_of(mp: int) -> tuple:
 #: Schemes whose own column kernel sums the fallout, in :func:`fields_of`'s order.
 INLINE = (2, 3, 4, 6, 7, 13, 14, 16, 24, 26, 97)
 #: Carried when the key is set, and not by default: a storm's water budget does
-#: not close with them.
-NOT_BY_DEFAULT = (3, 4, 9, 13, 14, 18)
+#: not close with them, or (7, 26) graupel or hail at the band's top grows past
+#: both the full-depth nest's and the band's without the key.
+NOT_BY_DEFAULT = (3, 4, 7, 9, 13, 14, 18, 26)
 #: Measured and taken, and refused all the same, with the reason.
 UNSTABLE = {
     9: ("Milbrandt-Yau's hail and graupel can grow without limit at the band's top: a two-way "

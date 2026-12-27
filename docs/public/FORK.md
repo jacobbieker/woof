@@ -5842,10 +5842,10 @@ the parent's levels below, so that water is gone. With the key the parent's
 fallout through the interface enters the band's top level during the same
 parent step, species by species with the numbers (and, for 38, the graupel
 volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
-Morrison (10), WSM6 (6), WSM7 (24), WDM6 (16), WDM7 (26), Lin (2), Goddard (7 and 97)
+Morrison (10), WSM6 (6), WSM7 (24), WDM6 (16), Lin (2), Goddard (97)
 or Kessler (1) in band and parent, and with Kessler under
 Thompson 8, where everything enters as rain and the band's top level gives up
-the heat of fusion. WSM3 (3), WSM5 (4), WDM5 (14), SBU-YLin (13) and NSSL two-moment (18) also take it
+the heat of fusion. WSM3 (3), WSM5 (4), WDM5 (14), SBU-YLin (13), NSSL two-moment (18), WDM7 (26) and Goddard (7) also take it
 when the key is set; the default is off there, and loading such a band says so. With Milbrandt-Yau (9),
 with any other scheme, with Thompson 28's
 `thompson_version = "wrf_39_noaa"`, and with WDM7's
@@ -5878,9 +5878,9 @@ The other schemes in the same two storms, water error as a share of the rain:
 | WSM6 (6) | -77% / -2.4% / +0.5% | -185% / +2.2% / +2.8% |
 | WSM7 (24) | -23.9% / -1.9% / -0.1% | -61.2% / +1.0% / +0.5% |
 | WDM6 (16) | -19.4% / -0.9% / +0.5% | -196% / +6.0% / +5.1% |
-| WDM7 (26) | -22.7% / -0.04% / +0.2% | -111% / +3.4% / +3.0% |
+| WDM7 (26), off by default | -22.7% / -0.04% / +0.2% | -111% / +3.4% / +3.0% |
 | Lin (2) | -29.3% / -2.4% / +0.03% | -66.7% / -3.8% / +0.5% |
-| Goddard (7) | -28.9% / +2.8% / +0.2% | -82.3% / +1.6% / -1.8% |
+| Goddard (7), off by default | -28.9% / +2.8% / +0.2% | -82.3% / +1.6% / -1.8% |
 | Goddard (97) | -20.0% / +4.6% / +0.3% | -188% / +0.03% / -4.8% |
 | WSM3 (3), off by default | -8.9% / +9.9% / +1.4% | -355% / -3.5% / +2.3% |
 | WSM5 (4), off by default | -5.6% / +4.6% / +0.7% | -191% / +5.6% / -8.8% |
@@ -5891,8 +5891,20 @@ The other schemes in the same two storms, water error as a share of the rain:
 
 The second storm rains little with WSM3, WSM5, WDM5 and SBU-YLin (0.6e9 to 3.9e9 kg),
 so its shares are large there. In the supercell a band with one of the schemes
-that are off by default gains water with the key on. Milbrandt-Yau gains water in
+that are off by default gains water with the key on, WDM7 and Goddard (7) apart. Milbrandt-Yau gains water in
 a full-depth nest: WRF 4.8.1's own scheme makes that water.
+
+WDM7 and Goddard (7) close the water budget but are off by default for what happens at the band's top.
+With the key, the supercell's largest hail or graupel within two levels of the interface stayed above both
+the full-depth nest's and that of the band without the key, by more than a repeat of the runs differed:
+
+| supercell, largest value in the parent within two levels of the interface | key on / off / full-depth nest | above both for | by up to | the repeat's spread |
+|---|---|---|---|---|
+| WDM7 (26), hail | 23.8 / 21.3 / 15.3 g/kg | 20 min, later 7 min | 6.9 g/kg | 2.6 g/kg |
+| Goddard (7), graupel | 3.2 / 2.1 / 2.5 g/kg | 8 min | 0.45 g/kg | 0.08 g/kg |
+
+The values stayed bounded and both runs finished. Without the key a WDM7 band has more hail
+there than the full-depth nest too, and loses the water in the table above.
 
 **Use a full-depth nest with Milbrandt-Yau in storms.** With the key, hail and
 graupel grew without limit at the band's top: 1.2 kg of hail per kg of air after 18
