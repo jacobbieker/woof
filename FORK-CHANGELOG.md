@@ -10,8 +10,8 @@ releases and is kept as upstream wrote it.
 - **Changes results** of Grell-Freitas cumulus (`cu_physics = 3`; `config_convection_scheme=cu_grell_freitas` on the hex
   column route) below 6.5 km in correct mode, the default: new correction `gf_grid_cloud` (FQ39). The scheme reads the
   model's cloud water and ice, where WRF's driver passes it zeros and so never scales it down in small cells. Rain
-  moves to the resolved storms: in summer tests it falls in better places, but under 3.5 km on the hex route the totals
-  came out 25 to 64 % above the radar analysis. `gf_grid_cloud = false`, or `--physics-correct-skip FQ39` on the hex
+  moves to the resolved storms. In 6 h forecasts of four Colorado days it falls in better places in summer, but under
+  3.5 km on the hex route the three summer totals came out 25 to 64 % above the radar analysis. `gf_grid_cloud = false`, or `--physics-correct-skip FQ39` on the hex
   route, goes back. Exact mode is unchanged; older checkpoints resume without it, with one line saying so.
 - New correction `gf_thin_layer_downdraft` (correct-mode FQ33, default on; off in exact mode). WRF's Grell-Freitas
   cumulus (`cu_physics = 3`) returns NaN when the layers near its downdraft's start are thinner than about a tenth, in

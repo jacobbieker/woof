@@ -1440,8 +1440,13 @@ dicts).
 - `gf_grid_cloud` (the same scheme, WRF route and hex column route). Below
   6.5 km Grell-Freitas does less in smaller cells only where the grid already
   holds cloud, and WRF's driver passes it zero cloud water and ice, so there it
-  never does less. The option passes the model's own (finding FQ39; numbers in
-  PHYSICS.md). `--physics-correct-skip FQ39` turns it off on the hex route.
+  never does less. The option passes the model's own (finding FQ39), and rain
+  moves from the scheme to the resolved storms. In 6 h forecasts of four
+  Colorado days in 2026 the summer rain fell in better places, and at 3.5 to
+  6.5 km on the hex route the totals came closer to the radar analysis. Under
+  3.5 km on the hex route the totals of the three summer days came out 25 to
+  64 % above it (off: -12 to +14 %). Numbers in PHYSICS.md. To go back:
+  `gf_grid_cloud = false`, or `--physics-correct-skip FQ39` on the hex route.
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
