@@ -77,6 +77,8 @@ releases and is kept as upstream wrote it.
     heat and rain, radiation adds no layers above a low model top, and potential evaporation keeps the native module's words.
     Rivers and lakes keep t-route's own step and stage, WRF's oceans their single words, the hourly maxima WRF's hail and
     radar rows, and on the hex route the MYNN surface layer its own search for z/L and the slab ocean MPAS's heat, without snow.
+    Sea ice starts at the constant thickness there too. In a default run it starts at the source's own thickness, and where
+    the source has none at the prior (1 m north, 0.5 m south); `WOOF_SEA_ICE_THICKNESS=constant` or `hemisphere` still wins.
   - **Repairs both sides had act once.** Where upstream's is compiled the fork's is silent: FQ1 (GF1), FQ2 (the
     land-heat flux), FQ5 and FQ26 (Thompson's closed limiter), FQ17 (the geopotential's boundary order).
   - **Five hex correction ids changed**, because upstream uses them for other findings: the fork's IN7, RP9, RP10,

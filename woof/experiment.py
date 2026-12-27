@@ -3132,8 +3132,12 @@ def _refuse_rebuilt_nest_form_drag(domains, relocation, source) -> None:
 
     The rebuild at the new placement takes the statistics topo_wind and
     gwd_opt read; the KIM form drag's own are not among them, so the nest
-    would stop at its first move or its spawn."""
+    would stop at its first move or its spawn.  [relocation.containment] slides
+    an ancestor of the mover, which is rebuilt just as the mover is."""
     rebuilt = _rebuilt_nest_ids(domains, relocation)
+    containment = getattr(relocation, "containment", None)
+    if containment is not None and getattr(relocation, "enabled", False):
+        rebuilt.add(int(containment.grid_id))
     for dc in domains:
         if (int(dc.grid_id) in rebuilt and getattr(dc.run, "kim_tofd", False)
                 and int(getattr(dc.run, "sf_sfclay_physics", 0) or 0) == 1):
