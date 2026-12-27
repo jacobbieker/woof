@@ -800,8 +800,10 @@ def test_geopotential_edge_words(monkeypatch):
         monkeypatch.setattr(correct_mode, "matched_text", lambda: exact or strict)
         monkeypatch.setattr(numerics, "strict_promised", lambda: strict)
 
-    for exact, strict, on, off in ((False, False, 2, 1), (False, True, 3, 1), (True, False, 1, 1), (True, True, 1, 1)):
+    # An exact run's loader sets the key false, so true there is the user's own word and is taken.
+    for exact, strict, on, off in ((False, False, 2, 1), (False, True, 3, 1), (True, False, 3, 1), (True, True, 3, 1)):
         process(exact, strict)
+        assert word(NS(specified=True, nested=False)) == (1 if exact or strict else 2), (exact, strict)
         assert word(cfg(True)) == word(cfg(False)) == 0
         for side in ("specified", "nested"):
             assert word(cfg(True, **{side: True})) == on, (exact, strict)
