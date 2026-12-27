@@ -930,6 +930,9 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # config_les_model='none' and never calls refresh_les, so its steps are unmoved. No card run of this proof.
     # Re-frozen 2026-12-24 (an NSSL run's first frame shows the start's storms): the frame-0 reflectivity of NSSL alone
     # takes the engine's start frame; this proof runs another scheme, so its history and steps are unmoved.
+    # Re-frozen 2026-12-27 (a checkpoint older than a correction resumes without it): restore_restart_state and the
+    # receipt's correct_mode block only. This proof restores its own checkpoint, which lacks none of its corrections,
+    # so its steps and receipts are unmoved. No card run of this proof.
     "src/hexcore/cuda_arwen_physics_v841.py": (
         "1fd8474edadef2b59c6e91daa28dd9f500100ad77f81a0e26a718b98567b1dfe"
     ),

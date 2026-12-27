@@ -8,7 +8,7 @@ seam's identity, so ``--restart-other-build`` refused every column checkpoint of
 from __future__ import annotations
 
 import ast
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from functools import lru_cache
 from types import MappingProxyType
 from typing import Any
@@ -26,22 +26,32 @@ def later_keys() -> tuple[str, ...]:
     return KEYS_OF_1_2_13
 
 
-def without_later_keys(physics: Mapping[str, Any], *, sunshine: bool, written: tuple[str, ...] = ()) -> dict[str, Any]:
+def _later(physics: Mapping[str, Any], sunshine: bool, written: Collection[str]) -> set[str]:
+    return {*later_keys(), *((SUNSHINE_KEY,) if sunshine else ()),
+            *(key for key in written if physics.get(key) == WRITTEN_DEFAULTS[key])}
+
+
+def without_later_keys(physics: Mapping[str, Any], *, sunshine: bool, written: Collection[str] = ()) -> dict[str, Any]:
     """``physics`` without the keys 1.2.13 added; ``sunshine``: the sealing set swint_opt, not the run; ``written``: the
     :data:`WRITTEN_DEFAULTS` to leave out too."""
-    drop = {*later_keys(), *((SUNSHINE_KEY,) if sunshine else ()),
-            *(key for key in written if physics.get(key) == WRITTEN_DEFAULTS[key])}
+    drop = _later(physics, sunshine, written)
     return {key: value for key, value in physics.items() if key not in drop}
 
 
-def plan_without_later_keys(plan: Any, *, sunshine: bool, written: tuple[str, ...] = ()) -> Any:
-    """:func:`without_later_keys` on a sealed ``plan_identity``, which holds the plan's read-only mapping as its text."""
+def plan_without(plan: Any, drop: Collection[str]) -> Any:
+    """A sealed ``plan_identity`` whose physics lacks the keys ``drop``. It holds the plan's read-only mapping as its
+    text."""
     if isinstance(plan, str):
         inside = ast.literal_eval(plan.removeprefix("mappingproxy(").removesuffix(")"))
-        return str(MappingProxyType(plan_without_later_keys(inside, sunshine=sunshine, written=written)))
+        return str(MappingProxyType(plan_without(inside, drop)))
     if "physics" not in plan:
         return plan
-    return {**plan, "physics": without_later_keys(plan["physics"], sunshine=sunshine, written=written)}
+    return {**plan, "physics": {key: value for key, value in plan["physics"].items() if key not in drop}}
+
+
+def plan_without_later_keys(plan: Any, physics: Mapping[str, Any], *, sunshine: bool, written: Collection[str] = ()) -> Any:
+    """:func:`without_later_keys` on a sealed ``plan_identity``, whose run was given ``physics``."""
+    return plan_without(plan, _later(physics, sunshine, written))
 
 
 def runs_older(words: Mapping[str, Any], live: Mapping[str, Any]) -> bool:
@@ -94,4 +104,5 @@ def say(settings: tuple[str, ...], changed: str = "") -> None:
           + (f" {changed}" if changed else ""), flush=True)
 
 
-__all__ = ["SUNSHINE_KEY", "constructor_of", "kept", "later_keys", "plan_without_later_keys", "runs_older", "say", "without_later_keys"]
+__all__ = ["SUNSHINE_KEY", "constructor_of", "kept", "later_keys", "plan_without", "plan_without_later_keys",
+           "runs_older", "say", "without_later_keys"]

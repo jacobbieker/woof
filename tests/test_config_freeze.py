@@ -380,6 +380,21 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert groundwater.kw_only and groundwater.default == 30.0
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
+    # Aerosol-aware Morrison's vapour limit (finding FQ25), appended.
+    from woof import correct_mode as _cm25
+    assert names.pop() == "morrison_aero_vapour_limit"
+    assert RunConfig.__dataclass_fields__["morrison_aero_vapour_limit"].default is _cm25.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["morrison_aero_vapour_limit"].kw_only
+    # TEMF's calm-air exchange floor (finding FQ24), appended.
+    from woof import correct_mode as _cm24
+    assert names.pop() == "temf_calm_exchange_floor"
+    assert RunConfig.__dataclass_fields__["temf_calm_exchange_floor"].default is _cm24.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["temf_calm_exchange_floor"].kw_only
+    # Grell-Freitas' thin-layer downdraft (finding FQ33), appended.
+    from woof import correct_mode as _cm33
+    assert names.pop() == "gf_thin_layer_downdraft"
+    assert RunConfig.__dataclass_fields__["gf_thin_layer_downdraft"].default is _cm33.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["gf_thin_layer_downdraft"].kw_only
     # The outflow edge: the model's own air passes out; keyword-only.
     assert names.pop() == "lbc_outflow"
     assert RunConfig.__dataclass_fields__["lbc_outflow"].default == "model"
@@ -1334,6 +1349,12 @@ def _check_frozen_defaults(actual):
     assert actual.pop("bioemi_ket_added_once") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # The ice a Kessler nest leaves its parent (FQ22).
     assert actual.pop("nest_keeps_parent_ice") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # Grell-Freitas' thin-layer downdraft (FQ33).
+    assert actual.pop("gf_thin_layer_downdraft") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # TEMF's calm-air exchange floor (FQ24).
+    assert actual.pop("temf_calm_exchange_floor") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # Aerosol-aware Morrison's vapour limit (FQ25).
+    assert actual.pop("morrison_aero_vapour_limit") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # WDM7's conserving rain fall (FQ21).
     assert actual.pop("wdm7_rain_fall_conserves_water") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     assert actual.pop("aercu_opt") == 0

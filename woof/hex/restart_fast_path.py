@@ -30,8 +30,9 @@ REGION_WORDS = ("WOOF_HEX_MPAS_LT1", "WOOF_HEX_SCALAR_SUBSTEP")
 #: The same for a suite: the changes of 1.2.13 that have a switch, and what those without one touch.
 SUITE_WORDS = {"gfs_v17": ("WOOF_GFS_V17_RAD_LID_LAYERS", "WOOF_ICE_SIZE", "WOOF_GFS_V17_SEA_DROPLETS",
                            "WOOF_GFS_V17_SAMF_WATER")}
-_SUITE_CHANGED = {"gfs_v17": "the land's heat and moisture exchange (gustiness, savanna), the gravity waves of "
-                             "convection and fronts, the dry air its moisture is counted against, and TEMPO's rain"}
+_SUITE_CHANGED = {"gfs_v17": "the land's heat and moisture exchange (gustiness, savanna), the sea skin's heat "
+                             "and rain (NSST), the gravity waves of convection and fronts, the dry air its moisture is "
+                             "counted against, and TEMPO's rain"}
 #: ``gfs_v17``'s own default from 0.7.6 to 0.7.13; the switches of today's default it did not have are off.
 #: ``WOOF_FAST_DEFAULTS`` is not among them: it was unset, and ``0`` turns the engine's repairs on.
 _GFS_V17_BEFORE = {UMBRELLA: "1", "WOOF_SATMEDMF_FAST_FLOAT": "1", "WOOF_SATMEDMF_SCALAR_PROMOTE": "1",
