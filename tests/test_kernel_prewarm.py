@@ -896,9 +896,10 @@ def test_the_noah_corrections_compose_in_the_warmed_tier(floor, rain, snow):
 
 
 @pytest.mark.parametrize("mode", ["correct", "exact"])
-def test_the_thompson_closure_variants_the_run_launches_are_warmed(mode):
+def test_the_thompson_closure_variants_the_run_launches_are_warmed(monkeypatch, mode):
     """FQ5 compiles the Thompson units with the rain-snow closure define
     where it is on (mp_physics = 8 here)."""
+    monkeypatch.setenv("WOOF_THOMPSON_CLOSED", "0")     # a fast forecast's closed limiter stands in for the closure
     from woof import correct_mode
     from woof.config import RunConfig, validate_run_config
     run = validate_run_config(RunConfig(
@@ -920,6 +921,18 @@ def test_the_thompson_closure_variants_the_run_launches_are_warmed(mode):
     assert not any("THOMPSON_LAMC_UPDATED_RC" in label for label in labels)
 
 
+def test_a_fast_forecast_warms_no_closure_variant_it_never_launches(monkeypatch):
+    """The closed limiter (on by default in a fast forecast) stands in for the rain-snow closure and the warm rime."""
+    from woof.core import thompson_closed
+    monkeypatch.setattr(thompson_closed, "enabled", lambda: True)
+    for mp in (8, 28):
+        experiment = SimpleNamespace(domains=(SimpleNamespace(run=_thompson_run(mp, "correct")),))
+        labels = {job[0] for job in kernel_prewarm._variant_jobs(
+            experiment, ("thompson", "thompson_aerosol_warm", "thompson_aerosol_cold"))}
+        assert not any("CLOSURE" in label or "WARM_RIME" in label for label in labels), labels
+        assert ("thompson_aerosol_warm[THOMPSON_LAMC_UPDATED_RC=1]" in labels) is (mp == 28)
+
+
 def _thompson_run(mp, mode, **extra):
     from woof import correct_mode
     from woof.config import RunConfig, validate_run_config
@@ -929,10 +942,11 @@ def _thompson_run(mp, mode, **extra):
 
 
 @pytest.mark.parametrize("mode", ["correct", "exact"])
-def test_the_thompson_lamc_variant_the_run_launches_is_warmed(mode):
+def test_the_thompson_lamc_variant_the_run_launches_is_warmed(monkeypatch, mode):
     """FQ7 compiles the aerosol warm unit with the lamc define, composed with
     the FQ5 closure define, where it is on (mp_physics = 28 here); the
     closure-only warm unit is then never launched, so it is not warmed."""
+    monkeypatch.setenv("WOOF_THOMPSON_CLOSED", "0")     # a fast forecast's closed limiter stands in for the closure
     experiment = SimpleNamespace(domains=(SimpleNamespace(run=_thompson_run(28, mode)),))
     labels = {job[0] for job in kernel_prewarm._variant_jobs(
         experiment, ("thompson_aerosol_warm", "thompson_aerosol_cold"))}
@@ -947,9 +961,10 @@ def test_the_thompson_lamc_variant_the_run_launches_is_warmed(mode):
 
 
 @pytest.mark.parametrize("mode", ["correct", "exact"])
-def test_the_hail_aware_thompson_warms_the_hail_images_the_run_launches(mode):
+def test_the_hail_aware_thompson_warms_the_hail_images_the_run_launches(monkeypatch, mode):
     """mp_physics = 38 launches thompson_aerosol_launch._hail_module's image,
     so that is what the pre-warm compiles, never the plain unit."""
+    monkeypatch.setenv("WOOF_THOMPSON_CLOSED", "0")     # a fast forecast's closed limiter stands in for the closure
     from woof.core.thompson_aerosol_launch import _hail_module
     experiment = SimpleNamespace(domains=(SimpleNamespace(run=_thompson_run(38, mode)),))
     jobs = kernel_prewarm._variant_jobs(
