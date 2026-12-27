@@ -55,6 +55,7 @@ def test_single_domain_experiment_prices_the_profile_selectors():
                           ysu_version="wrf_480", run_seconds=24.0)
     experiment = kernel_prewarm.single_domain_experiment(run)
     assert experiment.domains[0].run is run and experiment.domains[0].grid_id == 1
+    assert experiment.domains[0].parent_id == 0  # the outermost domain: a hex start reads it
     assert experiment.domains[0].history_interval_s == 0.0 and experiment.run_seconds == 24.0
 
 
