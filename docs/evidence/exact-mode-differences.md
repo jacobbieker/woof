@@ -2,12 +2,36 @@
 
 Exact mode is meant to run WRF word for word. Two things carry that name today:
 
-- **Ordinary exact mode**: `physics.mode = "exact"` or `WOOF_PHYSICS_EXACT=1`, in a normal process.
+- **Ordinary exact mode**: exact mode in a normal process. How it is chosen differs by route, see [Choosing exact mode](#choosing-exact-mode).
 - **The strict process**: `GPUWM_WRF_EXACT=1`. The comparisons with compiled WRF run here.
 
 Some of WRF's rules are followed only in the strict process. In ordinary exact mode these differ from WRF by a rule, not only by the order of the arithmetic. This page lists them. The plan is that ordinary exact mode follows WRF's rules everywhere, so that only the arithmetic differs. Exact results will change when that is done. Default (corrected) runs are not part of this plan.
 
 Read on 27 December 2026. **Line numbers are those of commit `615e6d527`**, the head of the 1.2.13 sync (#1909) on that day, not of `main`. Paths are below `woof/`, unless they start with `tests/`. Every item must be checked again on the merged code before anything is built. WRF line numbers are from 4.8.1.
+
+## Choosing exact mode
+
+Before the differences below matter, a run has to be in exact mode. In an ordinary process that is harder than it looks. This was measured on the 1.2.13 sync branch by building configurations, without running a forecast. The regional check used one domain with Noah-MP and Thompson, where 48 correction keys exist.
+
+| Regional model | Corrections on | Compiled text |
+|---|---|---|
+| Nothing set | 48 of 48 | corrected |
+| `WOOF_PHYSICS_EXACT=1` alone | 48 of 48 | WRF's: a mixture of both modes |
+| `woof_quirk_corrections = "none"` | 23 of 48: it covers only the fork's own list | not checked |
+| All 48 keys set to false by name | 0 of 48; the run then marks itself exact | WRF's |
+| Strict process | 0 of 48 | WRF's |
+
+- **There is no single key for it.** `physics.mode` is not a key of the regional configuration (`docs/public/CONFIGURATION.md` 1690), although several comments and documents name it.
+- **`physics_mode` is another setting.** It accepts `wrf-faithful` and `arwen-patched`. The branch at `experiment.py` 5349, which should choose WRF's sun for `exact`, can therefore never run.
+- **The hexagonal model with this model's column physics** leaves every correction on under `--physics-mode exact`, unless the process is strict. This was measured for the column batch and only read for the suite named by slots. A repair is under way on a branch of its own.
+
+Three settings are not correction keys, so they keep their ordinary value even when all 48 keys are false:
+
+| Setting (`config.py`) | Ordinary process | WRF, and the strict process | Affects |
+|---|---|---|---|
+| `solar_generation` (1595) | `almanac` | `wrf_480` | forecast |
+| `seaice_prognostic` (2216) | on | off | forecast, with ice or cold open water |
+| `noahmp_snow_tinit` (566) | 2 | 1 | start, Noah-MP with snow |
 
 ## How each item was established
 
@@ -59,7 +83,7 @@ The last column of the first table says whether `GPUWM_NUMERICS=strict` alone, w
 
   In all three schemes the negative values come from the sixth-order filter alone (`diff_6th_opt = 2`): it checks the direction of a flux but not whether the cell holds that much water. WRF has the same check (`module_big_step_utilities_em.F` 6469–6480). In the strict process the transport conserves water. WDM5 then sets the negatives to zero and gains as much, one stage later. P3 returns them to vapour, so no water is added. The strict runs also differ from default ones by WRF's other rules, so their rain cannot be compared directly.
 
-  P3's loss in the strict process is a separate matter. In the first step it sits in columns with strongly falling ice, and one third of it in columns without any negative value.
+  P3's loss in the strict process is a separate matter, and it is WRF's. P3 works out its fallout with the full pressure over (287.15 × T) (`module_mp_p3.F` 2323) and so leaves the vapour out of account, while the model's layers hold dry air. Ice that falls into moister layers then loses mass. With P3's own density, 96 % of the first step's loss disappears. Default mode corrects this (`P3_DRY_DENSITY`).
 - *NSSL (18).* Its ordinary version floors vapour, masses and numbers at the end (`final_bounds`, `core/kernels/nssl2_fused_gs_default.cu` 514, called at 3246). The strict version and WRF have no such floor. WRF later returns the residue to vapour.
 - *Checks that stop a run.* An ordinary process refuses negative water in the health check (`core/health.py` 484–575) and in RTE+RRTMGP (`core/rrtmgp.py` 1806, 2437, 3696, 3719). In a strict process the health check allows WRF's negatives, and the radiation reads them as zero (5739).
 
@@ -114,7 +138,7 @@ In the acoustic, dynamics, mixing and advection kernels, only the Python branche
 
 ## The hexagonal model
 
-Nothing like item 1 was found: its floor on the last scalar stage is MPAS's own (8.4.2, `mpas_atm_time_integration.F` 5774 and 2799). Exact and strict take the same path through `keeps_original()` (`hex/numerics.py` 88). The branches for strict alone are compile options, a bound at `hex/cuda_physics_v841.py` 1392, a refusal at the start (`hex/mpasphys/forecast_v842.py` 331), start repairs that a user names (`hex/start_corrections.py` 73) and repeats of ensemble members. When a hexagonal run uses the regional model's column schemes, items 3 to 5 can reach it through them.
+See also [Choosing exact mode](#choosing-exact-mode). Nothing like item 1 was found: its floor on the last scalar stage is MPAS's own (8.4.2, `mpas_atm_time_integration.F` 5774 and 2799). Exact and strict take the same path through `keeps_original()` (`hex/numerics.py` 88). The branches for strict alone are compile options, a bound at `hex/cuda_physics_v841.py` 1392, a refusal at the start (`hex/mpasphys/forecast_v842.py` 331), start repairs that a user names (`hex/start_corrections.py` 73) and repeats of ensemble members. When a hexagonal run uses the regional model's column schemes, items 3 to 5 can reach it through them.
 
 ## Why the tests do not show this
 
@@ -122,7 +146,7 @@ The tests against WRF's words run in the strict process, or on input where the r
 
 ## Suggested order
 
-The order is a judgement of the effect on a real forecast. Only item 1 has been measured. Each step is a small PR with a WRF reference case that fails before the change.
+First, one key that puts a whole run in exact mode, with the three settings above included. Without it most users who ask for exact mode do not get it. The order after that is a judgement of the effect on a real forecast. Only item 1 has been measured. Each step is a small PR with a WRF reference case that fails before the change.
 
 | Step | Item | Why here |
 |---|---|---|
