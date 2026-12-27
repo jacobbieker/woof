@@ -480,6 +480,10 @@ class CudaSWK(_sw.CudaSW):
     runs unchanged except that its two cloud kernels resolve to the K ones
     (``_k``), which carry the per-phase optics slab between them."""
 
+    # THE BREAKAGE THIS PREVENTS: a default forecast (GPUWM_RRTMG_FAST on) asked this unit for the legacy fast module
+    # and stopped at its first shortwave call.
+    serves_fast_module = False
+
     def __init__(self, tab):
         import cupy as cp
         self.cp = cp
