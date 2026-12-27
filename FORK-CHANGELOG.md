@@ -49,8 +49,10 @@ releases and is kept as upstream wrote it.
   - Found while joining 1.2.13, and repaired here: the MYNN surface layer's fast text did not compile, native hex
     suites stopped at their first output, and on Metal the RUC land surface was refused by the translator.
 - `GPUWM_NUMERICS=strict` reaches the `woof hex` commands, which ran fast without a word; `--numerics` still wins.
-- `woof resume` and `woof branch` on a hex run continue it on the fast path it ran with; before, they switched other
-  kernels on and the results changed. Both take `--restart-other-build`, for a run of an earlier release.
+- `woof resume` and `woof branch` on a hex run no longer set the regional route's own switch (`WOOF_FAST_DEFAULTS`) for
+  it. Both take `--restart-other-build`, for a run of an earlier release.
+- In a hex run without the fast path, `WOOF_FAST_DEFAULTS=0` is now the same as leaving it unset; before, it switched
+  the engine's repairs for Thompson, MYNN and RUC on.
 - The histories of the WOOF-ArWen column default hold the direct sunlight, the diffuse sunlight and the cosine of the
   sun's angle (`swddni`, `swddif`, `coszr`) in every run; a run that wrote no checkpoint left them out, a continued run
   among them. The model's own words were never affected.

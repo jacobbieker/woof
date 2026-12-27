@@ -327,7 +327,23 @@ def test_a_checkpoint_of_todays_default_takes_todays_default_without_a_word(tmp_
 
 def test_an_older_gfs_v17_checkpoint_keeps_that_suites_earlier_fast_path(tmp_path):
     changed, env = _resumed(_checkpoint(tmp_path / "gfs"), "gfs_v17")
-    assert changed and env["GPUWM_FWD_SPEED"] == "1" and env["WOOF_BINARY32"] == env["WOOF_FAST_DEFAULTS"] == "0"
+    assert changed and env["GPUWM_FWD_SPEED"] == "1" and env["WOOF_BINARY32"] == "0"
+    # 0 would turn the engine's repairs on, which that run did not have; nor does a process the door starts add the word
+    from woof.hex.turbo_controls import apply_fwd_speed_engine_words
+    assert apply_fwd_speed_engine_words(env) == () and "WOOF_FAST_DEFAULTS" not in env
+
+
+@pytest.mark.parametrize("held", [{"WOOF_HEX_FAST_DEFAULT": "0"}, {"GPUWM_FWD_SPEED": "0"}])
+def test_the_engine_word_at_0_is_the_same_as_unset_in_a_run_without_the_fast_path(tmp_path, held, monkeypatch):
+    """0 kept WOOF-ArWen's door repairs on (Thompson, MYNN, RUC), so the run had other physics than one without it."""
+    from woof.core import thompson_closed
+    from woof.hex import turbo_controls
+    env = {**held, "WOOF_FAST_DEFAULTS": "0"}
+    assert not turbo_controls.apply_fast_default("arwen_mpas_column", env) and env == held
+    changed, env = _resumed(_checkpoint(tmp_path / "older"), WOOF_FAST_DEFAULTS="0")
+    assert changed and "WOOF_FAST_DEFAULTS" not in env
+    monkeypatch.delenv("WOOF_FAST_DEFAULTS", raising=False)
+    assert not thompson_closed.door_fix_holds()
 
 
 @pytest.mark.parametrize("env", [{"GPUWM_FWD_SPEED": "1"}, {"WOOF_HEX_FAST_DEFAULT": "0"}, {"GPUWM_NUMERICS": "strict"}])

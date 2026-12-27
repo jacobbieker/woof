@@ -17,7 +17,7 @@ import sys
 from typing import Any
 
 from .turbo_controls import (FAST_DEFAULT_MARK, FAST_FRONT_DOOR_MEMBERS, FAST_PART_SWITCHES, GFS_V17_FAST_DEFAULT_MARK,
-                             _strict_in_environment, fast_default_held_off)
+                             WORDS_KEPT, _strict_in_environment, drop_engine_defaults_off, fast_default_held_off)
 
 #: The checkpoint's key, the last of its dict; its text starts with :data:`_TEXT`, so it is found without unpickling.
 KEY = "fast_path"
@@ -25,8 +25,9 @@ _TEXT = "woof-hex-fast-path:"
 UMBRELLA = "GPUWM_FWD_SPEED"
 WORDS = tuple(dict.fromkeys((UMBRELLA, *(row[0] for row in FAST_FRONT_DOOR_MEMBERS), *FAST_PART_SWITCHES)))
 #: ``gfs_v17``'s own default from 0.7.6 to 0.7.13; the switches of today's default it did not have are off.
+#: ``WOOF_FAST_DEFAULTS`` is not among them: it was unset, and ``0`` turns the engine's repairs on.
 _GFS_V17_BEFORE = {UMBRELLA: "1", "WOOF_SATMEDMF_FAST_FLOAT": "1", "WOOF_SATMEDMF_SCALAR_PROMOTE": "1",
-                   "WOOF_SAS_FAST_FLOAT": "1", "WOOF_BINARY32": "0", "WOOF_FAST_DEFAULTS": "0",
+                   "WOOF_SAS_FAST_FLOAT": "1", "WOOF_BINARY32": "0",
                    **{name: "0" for name in FAST_PART_SWITCHES}}
 
 
@@ -88,7 +89,10 @@ def follow(path: str | Path | None, suite: str | None, environ: Any = None, *, a
     for name, value in words.items():
         if not _set(env, name):
             env[name] = value
+    if "WOOF_FAST_DEFAULTS" not in words:
+        drop_engine_defaults_off(env)
     if words.get(UMBRELLA) == "1":
+        env[WORDS_KEPT] = "1"
         env[GFS_V17_FAST_DEFAULT_MARK if suite == "gfs_v17" else FAST_DEFAULT_MARK] = "1"
         what = "with the fast-path switches of that run, not today's defaults"
     else:
