@@ -50,7 +50,7 @@ releases and is kept as upstream wrote it.
       2.5 s per km.
   - **Physics mode decides about repairs.** Upstream switches most of them by the numerics mode alone, so
     `physics.mode = "exact"` under fast numerics ran them. Here exact mode never does, on the WRF route, the hex
-    routes and in the preparation (Python and Rust). On the hex column route, `--physics-mode exact` needs
+    routes and in the preparation (Python and Rust). On the hex routes with WOOF physics, `--physics-mode exact` needs
     `GPUWM_WRF_EXACT=1` beside it to turn the fork's own corrections off too. Correct mode under strict numerics keeps the original words, as
     upstream has it; the fork's own correction keys still apply there.
   - **Repairs both sides had act once.** Where upstream's is compiled the fork's is silent: FQ1 (GF1), FQ2 (the
