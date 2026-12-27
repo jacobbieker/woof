@@ -13,6 +13,16 @@ releases and is kept as upstream wrote it.
   - **Prepare again:** a start prepared by an earlier release is refused before any long work, and the message names
     the command. A one-domain checkpoint of the WRF route may continue under fast numerics; a strict or nested one
     continues only in the release that wrote it. Finish a running campaign on its present release.
+  - **Changed settings, and the value that goes back** (a file that states the key keeps its value):
+    - open model top, `top_lid = false`: `top_lid = true`;
+    - the sun of the almanac, `solar_generation = "almanac"` (strict numerics and exact runs keep WRF's):
+      `solar_generation = "wrf_480"`;
+    - every station of a `tslist` file, `max_ts_locs = -1`: `max_ts_locs = 5`, WRF's own limit;
+    - a surface-aware vertical interpolation of the start, `vinterp_ground_floor = true` (strict numerics and exact
+      runs keep real.exe's): `vinterp_ground_floor = false`, then prepare again;
+    - in the tropics `woof domain` writes the step used elsewhere, 5 s per km, and the adaptive clock where the grid
+      allows it: `--clock fixed`, then halve `time_step` in the file. `--clock tropical-adaptive` starts at the old
+      2.5 s per km.
   - **Physics mode decides about repairs.** Upstream switches most of them by the numerics mode alone, so
     `physics.mode = "exact"` under fast numerics ran them. Here exact mode never does, on the WRF route, the hex
     routes and in the preparation (Python and Rust). Correct mode under strict numerics keeps the original words, as
@@ -33,6 +43,10 @@ releases and is kept as upstream wrote it.
     uses: 1361 W m-2 with the almanac's sun (now the default), 1370 with WRF's. It would have been 0.7 % too weak.
   - Runs with CAM 5.1, fast spectral-bin, Eta Ferrier or MAD-WRF microphysics write a radar field, on the hex routes
     too; an exact run keeps WRF's zeros. The strict TEMPO tables no longer depend on the C library's `atan`.
+  - Found while joining 1.2.13, and repaired here: the MYNN surface layer's fast text did not compile, native hex
+    suites stopped at their first output, and on Metal the RUC land surface was refused by the translator.
+- RRTMG-K radiation (`ra_lw_physics` and `ra_sw_physics = 14`) starts again under fast numerics; it was handed the
+  RRTMG module, which has none of its kernels.
 - WOOF-RDA's regional 4D-Var runs again: it stopped at its first adjoint step (`Unhandled kernels in compiled
   adjoint`) since the transport step computes the moisture-advection rate for the cumulus schemes (#1667). The
   4D-Var's physics runs no cumulus scheme, so the two kernels need no derivative there.
