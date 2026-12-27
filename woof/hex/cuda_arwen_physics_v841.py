@@ -560,8 +560,9 @@ class SealedArwenConstructorV841:
     #: the form of a build before 1.2.13 (:meth:`before_1_2_13`)
     older: bool = False
 
-    def before_1_2_13(self) -> "SealedArwenConstructorV841 | None":
-        """The same run as a build before 1.2.13 sealed it (woof.hex.older_settings); None for one that is."""
+    def before_1_2_13(self, written: tuple[str, ...] = ()) -> "SealedArwenConstructorV841 | None":
+        """The same run as a build before 1.2.13 sealed it (woof.hex.older_settings); None for one that is. ``written``
+        is for a constructor with a physics mapping, which this one has not."""
         if self.older:
             return None
         from .arwen_land_statics import FIELDS
