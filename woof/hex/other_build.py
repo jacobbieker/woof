@@ -102,7 +102,21 @@ def other_settings(then: object, now: object) -> str:
     hint = (" This build's default convection scheme for the mesh may be another: name the one the run had, "
             "--physics config_convection_scheme=<scheme>, or off for none."
             if {"cumulus_scheme", "cu_physics"} & set(names) else "")
+    if new.get("ruc_snow") is not None and old.get("ruc_snow") is None:
+        hint += (" RUC's snow is the HRRR's by default since 1.2.13: WOOF_HEX_RUC_SNOW=ruclsm in the environment "
+                 "goes on with the one that run had.")
     return f" Settings that differ: {text}.{hint}"
+
+
+def same_settings_renamed(then: Mapping, now: Mapping) -> bool:
+    """Whether two resolved profiles differ in name alone: the sealed constructors, which hold all the engine is given, agree.
+
+    THE BREAKAGE THIS PREVENTS: a resolved profile's name is a digest that also covers the suite's description, so a
+    reworded sentence refused every older gfs_v17 checkpoint."""
+    kinds = [str(identity.get("profile")).partition("-")[0] for identity in (then, now)]
+    digest = then.get("constructor_identity_sha256")
+    return (kinds[0] == kinds[1] and kinds[0] in ("engine", "column")
+            and digest is not None and digest == now.get("constructor_identity_sha256"))
 
 
 def _build_of(identity: Mapping) -> dict:
@@ -129,6 +143,8 @@ def admit(identity: object, expected: Mapping[str, Any], *, physics_mode: str,
     if (contract is not None and "adapter_contract_sha256" in differ
             and contract(identity) == identity.get("adapter_contract_sha256")):
         build.add("adapter_contract_sha256")
+    if build and "profile" in differ and same_settings_renamed(identity, expected):
+        build.add("profile")
     files = changed_files(identity, expected)
     named = (" Engine source files that differ: " + ", ".join(files) + ".") if files else ""
     if differ - build or not build:
