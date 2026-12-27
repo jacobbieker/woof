@@ -77,6 +77,10 @@ releases and is kept as upstream wrote it.
     heat and rain, radiation adds no layers above a low model top, and potential evaporation keeps the native module's words.
     Rivers and lakes keep t-route's own step and stage, WRF's oceans their single words, the hourly maxima WRF's hail and
     radar rows, and on the hex route the MYNN surface layer its own search for z/L and the slab ocean MPAS's heat, without snow.
+    WRF-Chem's settling, ageing, sulfur and wet removal, the fire's heat and vapour and its hour for the plume call, and the `gfs_v17` land (its
+    heat, water and first liquid soil water) keep their original words as well.
+    The start and the edges are WRF's own too: clear air where WPS reads no cloud, WPS's lake and open-water temperatures,
+    ice and snow, only water vapour taken from the files at the edges, and a time step that divides the boundary interval.
     Sea ice starts at the constant thickness there too. In a default run it starts at the source's own thickness, and where
     the source has none at the prior (1 m north, 0.5 m south); `WOOF_SEA_ICE_THICKNESS=constant` or `hemisphere` still wins.
   - **Repairs both sides had act once.** Where upstream's is compiled the fork's is silent: FQ1 (GF1), FQ2 (the

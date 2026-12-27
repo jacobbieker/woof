@@ -18,11 +18,12 @@ NEAR_CELLS = 3.0
 
 
 def beyond_wps(policy=None) -> bool:
-    """Whether a run takes these rules: not under strict numerics nor ``wrf_compat``, which are WPS's own answer."""
+    """Whether a run takes these rules: not under strict numerics, exact mode nor ``wrf_compat``, which are WPS's own answer."""
 
     from woof import numerics
+    from woof.physics_repairs import exact_words
 
-    return numerics.peek() != "strict" and policy != "wrf_compat"
+    return numerics.peek() != "strict" and not exact_words() and policy != "wrf_compat"
 
 
 def water_skin(skin, landsea, target_y, target_x, *, native, workers=None):

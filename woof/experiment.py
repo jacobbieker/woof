@@ -3855,12 +3855,13 @@ def boundary_seam_inside_a_step(interval_seconds: int, step: Fraction, *, grid: 
     if steps.denominator == 1:
         return None
     from woof.numerics import strict_promised
-    if not strict_promised():
+    from woof.physics_repairs import exact_words
+    if not strict_promised() and not exact_words():
         return None
     return (f"is not a whole number of root-domain steps: {grid} dt = {step} s exactly, cadence/dt = {steps}. "
-            "Strict numerics follows WRF, whose boundary clock is reset only by a step that starts on the boundary "
+            "Strict numerics and exact mode follow WRF, whose boundary clock is reset only by a step that starts on the boundary "
             "time; with this step its boundaries would run a whole interval ahead. Choose a time_step that divides "
-            "the interval, or fast numerics, which takes this one")
+            "the interval, or correct mode under fast numerics, which takes this one")
 
 
 def validate_boundary_timing(

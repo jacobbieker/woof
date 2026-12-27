@@ -2056,6 +2056,9 @@ def run_phase_da(
     # pressure layers, which read the window-end background's pressure
     sat_terms = rda_levels.satellite_terms(o_cfg)
     col_levels = rda_levels.column_levels(o_cfg, h_end) if sat_terms["wv"] == "mtg_fci" else None
+    if col_levels is None and rda_levels.mode(o_cfg) != "indices":
+        print(f"[4dvar] note: observations.column_levels: {rda_levels.mode(o_cfg)} is not used: it places the MTG FCI "
+              "water-vapour proxy's layers, and this run reads none", flush=True)
     fci = rda_levels.fci_proxy(o_cfg, col_levels, h_end) if col_levels is not None else None
     geom = MpasGpuGeometry.from_mpas_nc(routing["init_nc"])
     tree_deg = build_obs_tree(geom, rda_locator.locator(o_cfg))

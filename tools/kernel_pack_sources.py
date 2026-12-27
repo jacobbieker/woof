@@ -652,8 +652,8 @@ def candidates():
         yield ["fast", "wsm6", [*([["WSM6_KMAX", deep]] if deep else []), ["WSM6_FAST_F32", 1], ["WSM6_MIN_BLOCKS", 5],
                                 *([["WSM6_PLM_SURFACE", 1]] if surface else [])]]
     yield from tier("nssl2_nucond", one("NSSL2_GRAUPEL_INTERCEPT"))
-    for trigger, closed in itertools.product((1, 2, 3), (False, True)):
-        yield ["call", "core.kf", "_kf_module", 0, trigger, None, closed]
+    for trigger, floor, closed in itertools.product((1, 2, 3), (False, True), (False, True)):
+        yield ["call", "core.kf", "_kf_module", 0, trigger, floor, None, False, closed]
     for unit in ("mskf", "mskf_aerosol_replay"):
         for defines in ([], [["GPUWM_MSKF_NO_AEROSOL", 1]], [["KF_CLOSED_HEAT", 1]],
                         [["GPUWM_MSKF_NO_AEROSOL", 1], ["KF_CLOSED_HEAT", 1]]):

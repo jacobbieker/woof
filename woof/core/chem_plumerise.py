@@ -289,9 +289,10 @@ def step(ctx,dt,ktau):
     # GSL wrapper.F90:234,297 forms its r4 clock from ktau*dt. WRF uses
     # ChemClock's r8 start-of-step curr_secs, so the two clocks differ.
     # ktau*dt is the time only while every step has one length that divides
-    # the interval; outside strict numerics the elapsed seconds say it.
+    # the interval; outside strict numerics and exact mode the elapsed seconds say it.
     from woof.core.regional_speed import strict_requested
-    step_start=None if arm!='frp' or strict_requested() else clock.curr_secs
+    from woof.physics_repairs import exact_words
+    step_start=None if arm!='frp' or strict_requested() or exact_words() else clock.curr_secs
     cadence_secs=float(np.float32(np.float32(ktau)*np.float32(dt))) if arm=='frp' else clock.curr_secs
     chem=getattr(getattr(ctx,'state',None),'chem',None)
     rebuilt=getattr(chem,'plume_rebuilt_columns',None)

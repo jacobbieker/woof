@@ -142,9 +142,15 @@ DEFAULT_THICKNESS_M = 1.0
 def start_thickness(source, shape, cfg):
     """``(thickness, has)`` on the device: the source's own where it has one, ``seaice_initial_thickness`` elsewhere.
 
-    None with nothing to take: no source thickness, or a run that sets ``seaice_initial_thickness`` itself.
+    None with nothing to take: no source thickness, a run that names its own (``seaice_initial_thickness``, or a prior in
+    ``WOOF_SEA_ICE_THICKNESS``), or an exact (strict) run, which starts as before.  The hex route asks here too.
     """
+    import os
     import cupy as cp
+    from woof import correct_mode
+    from woof.physics_repairs import process_mode
+    if os.environ.get(THICKNESS_ENV, "").strip().lower() not in ("", "auto") or correct_mode.STRICT or process_mode() == "exact":
+        return None
     if source is None or float(cfg.seaice_initial_thickness) != DEFAULT_THICKNESS_M:
         return None
     source = cp.broadcast_to(cp.asarray(source, dtype=cp.float32), shape)
@@ -181,12 +187,7 @@ def initialize(fields, cfg, source_thickness=None, latitude=None):
     if not has_ocean_ice and not DOMAIN_OCEAN_ICE.get():
         return
     import os
-    from woof import correct_mode
-    from woof.physics_repairs import process_mode
-    named = os.environ.get(THICKNESS_ENV, "").strip().lower() not in ("", "auto")
-    # Exact (strict) runs, and a run that names its prior, start as before: the source's thickness is not taken.
-    taken = (None if "ice_thickness" in fields or named or correct_mode.STRICT or process_mode() == "exact" else
-             start_thickness(source_thickness, fields["tsk"].shape, cfg))
+    taken = None if "ice_thickness" in fields else start_thickness(source_thickness, fields["tsk"].shape, cfg)
     if has_ocean_ice and seen is None:
         key = (fields["tsk"].shape, float(cfg.seaice_initial_thickness))
         if key not in _SAID:

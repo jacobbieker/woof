@@ -1311,8 +1311,9 @@ def _wants_wrf_start(data) -> bool:
     """Whether the run asks for the start real.exe makes of the same files."""
 
     from woof import numerics
+    from woof.physics_repairs import exact_words
 
-    return numerics.peek() == "strict" or getattr(data, "water_temperature_policy", None) == "wrf_compat"
+    return numerics.peek() == "strict" or exact_words() or getattr(data, "water_temperature_policy", None) == "wrf_compat"
 
 
 def lake_skin_choice(data=None, declared=None) -> str:

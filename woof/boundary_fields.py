@@ -216,12 +216,13 @@ def vapour_only_ring(cfg) -> bool:
     2498-2500, :3077-3093; share/module_bc.F:2388: zero where the wind
     comes in, the first interior row where it leaves), whatever hydrometeor
     arrays the wrfbdy file carries (woof.wrf_direct writes them).  Those
-    species then take the path of a source that publishes none.  The fast
-    numerics keep the analysed hydrometeors on the ring (module docstring).
+    species then take the path of a source that publishes none.  Exact
+    mode does the same; other fast runs keep the analysed hydrometeors on the ring (module docstring).
     """
     from woof import numerics
+    from woof.physics_repairs import exact_words
     return bool(getattr(cfg, "specified", False) and not getattr(cfg, "nested", False)
-                and numerics.peek() == "strict")
+                and (numerics.peek() == "strict" or exact_words()))
 
 
 def ring_scalar_names(cfg, names) -> tuple[str, ...]:

@@ -260,7 +260,7 @@ def geopotential_edge(cfg: RunConfig) -> int:
         return 0
     from woof import correct_mode, numerics
     key = getattr(cfg, "rhs_ph_specified_x_fourth", None)
-    if key is False or correct_mode.exact_run():
+    if key is False or (key is not True and correct_mode.exact_run()):
         return 1
     if numerics.strict_promised() or correct_mode.matched_text():
         return 3 if key is True else 1
