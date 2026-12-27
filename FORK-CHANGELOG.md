@@ -26,6 +26,9 @@ releases and is kept as upstream wrote it.
   - **Prepare again:** a start prepared by an earlier release is refused before any long work, and the message names
     the command. A one-domain checkpoint of the WRF route may continue under fast numerics; a strict or nested one
     continues only in the release that wrote it. Finish a running campaign on its present release.
+    A hex checkpoint written by several cards (`woof hex forecast` on two or more cards with WOOF's column physics)
+    before 1.2.13 is refused, also with `--restart-other-build`: finish the run with the older version, or start the
+    forecast again. One-card checkpoints continue with `--restart-other-build`.
   - **Changed settings, and the value that goes back** (a file that states the key keeps its value):
     - open model top, `top_lid = false`: `top_lid = true`;
     - the sun of the almanac, `solar_generation = "almanac"` (strict numerics and exact runs keep WRF's):
