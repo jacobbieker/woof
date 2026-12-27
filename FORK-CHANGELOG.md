@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Metal: regional gradients and 4D-Var with the Noah land surface load again. Every release from
+  `metal-v1.2.10.327` (#1840) until this one stops with a `WorkaroundDrift` error when it loads the Noah gradient
+  kernels on a Mac. No result was wrong, and CUDA was not affected.
 - Metal: NextGen's CFE runoff, the vortex initialiser, the hex tropical-cyclone potential intensity and SNICAR albedo
   with impurities (`opt_alb = 3`) run again; they stopped with a compiler error. The vortex initialiser also compiles
   on the CPU backend. NextGen's continuous routing initialisation is refused by name off CUDA. CUDA is unchanged.
