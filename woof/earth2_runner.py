@@ -1668,9 +1668,19 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     begin = time.perf_counter()
     wis2 = obs.get("wis2")
     sources_by_stream = None
+    spec, ensemble = _analysis_ensemble(request)
+    not_loaded = []
     if wis2 is None:
-        frames = fetch_dataframes(list(zip(sources, schemas)),
-                                  np.array([np.datetime64(request["init"])]))
+        # A stream --da-obs-deny names as a whole is not fetched; the model takes None as it takes an empty table.
+        named = streams[:len(schemas)]
+        if spec is not None and spec.get("deny") and len(named) == len(schemas):
+            not_loaded = ensemble.denied_streams(spec["deny"], named)
+        wanted = [index for index in range(len(schemas)) if not (not_loaded and named[index] in not_loaded)]
+        fetched = fetch_dataframes([(sources[index], schemas[index]) for index in wanted],
+                                   np.array([np.datetime64(request["init"])]))
+        frames = [None] * len(schemas)
+        for index, frame in zip(wanted, fetched):
+            frames[index] = frame
     else:
         names = [streams[index] if index < len(streams) else f"stream{index}" for index in range(len(schemas))]
         if len(streams) < len(schemas):  # unnamed streams would silently fall back to the archive
@@ -1681,6 +1691,7 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     stage("observations", begin, f"{workers} CPU threads / network")
     counts = {(streams[index] if index < len(streams) else f"stream{index}"):
               (0 if frame is None else int(len(frame))) for index, frame in enumerate(frames)}
+    counts.update({stream: None for stream in not_loaded})  # denied, so never counted
     _progress(clock, f"observations fetched in {time.perf_counter() - begin:.1f}s: {counts}")
     if not any(counts.values()):
         raise ValueError(f"no observations in the window around {request['init']}; "
@@ -1689,12 +1700,11 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     if request["model_class"] == "HealDAv2":
         frames, binning, model_time = _healda_clock(request, frames)
     names = [streams[index] if index < len(streams) else f"stream{index}" for index in range(len(frames))]
-    spec, ensemble = _analysis_ensemble(request)
     io, inference, members, control = None, 0.0, [], None
     for index, member, written in _member_runs(request, spec):
         # Member 0 with no --da-obs-deny reads the frames as fetched: the deterministic analysis.
         member_frames, record = ((frames, None) if spec is None
-                                 else ensemble.apply_member(frames, names, spec, member))
+                                 else ensemble.apply_member(frames, names, spec, member, not_loaded))
         _synchronize(torch, device)
         begin = time.perf_counter()
         analysis = model(*member_frames)

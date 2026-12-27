@@ -267,6 +267,14 @@ def deny_token(token):
     return kind, word
 
 
+def denied_streams(tokens, streams):
+    """The streams that ``tokens`` name as a whole, so that nobody needs to load them. None of them when
+    that would leave no stream at all."""
+    words = {word for kind, word in map(deny_token, tokens or ()) if kind in ("", "stream")}
+    named = [stream for stream in streams if str(stream).lower() in words]
+    return named if len(named) < len(streams) else []
+
+
 def deny(frame, stream, tokens, matched=None):
     """``frame`` without the rows any deny token matches, and the count removed. A token naming the stream
     empties it. ``matched``, a dict, gains each token's count of matching rows."""
@@ -389,8 +397,8 @@ def perturb(frame, stream, scale, key, table):
     return _like(pdf, frame, was_cudf), record
 
 
-def apply_member(frames, streams, spec, member):
-    """One member's observation set: ``(frames, record)``.
+def apply_member(frames, streams, spec, member, not_loaded=()):
+    """One member's observation set: ``(frames, record)``. ``not_loaded``: the denied streams nobody fetched.
 
     Deny applies to every member; thinning and perturbation to members past the control. With nothing to do
     the frames come back as the same objects (member 0 with no deny is the deterministic run, byte for byte)."""
@@ -402,6 +410,9 @@ def apply_member(frames, streams, spec, member):
     record = {"member": member, "deny": {}, "thin": {}, "perturb": {}}
     out = list(frames)
     matched = {str(token): 0 for token in tokens}
+    for stream in not_loaded:
+        record["deny"][stream] = "not loaded"
+        matched.update({token: 1 for token in matched if denied_streams([token], [stream, None])})
     for index, (stream, frame) in enumerate(zip(streams, frames)):
         current = frame
         if tokens:

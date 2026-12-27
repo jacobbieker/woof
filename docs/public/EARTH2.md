@@ -913,7 +913,10 @@ are, with the background and seed of a plain fetch. The options:
   single analysis. TYPES is a comma list of streams or AIDA slots
   (`adpsfc`, `satwnd`, `1bamua`), PrepBUFR classes (`ADPUPA`), report
   types (`120`) or satellites; `stream:`, `class:`, `type:` and
-  `satellite:` prefixes name the column.
+  `satellite:` prefixes name the column. HealDA v2 with `--earth2-obs nnja`
+  does not load a stream named as a whole, which saves host memory; the
+  analysis is the same, and the receipt says `not loaded` in place of the
+  number of dropped reports.
 - `--seed N`: the base seed. Member k draws from
   `numpy.random.SeedSequence(N).spawn(...)[k]` (its stream per operation
   and observation slot is `SeedSequence(N, spawn_key=(k, op, slot))`).

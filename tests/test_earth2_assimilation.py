@@ -169,6 +169,18 @@ def test_area_crops_the_written_frame(fake_runtime, tmp_path):
     assert x.coords["lon"].values.tolist() == [45.0, 90.0]
 
 
+def test_a_denied_stream_is_not_fetched(fake_runtime, monkeypatch, tmp_path):
+    ensemble = earth2_runner._load_obs_module("e2s_da_ensemble")
+    # The stand-in tables are lists; what a deny does to a table is tested in test_earth2_da_ensemble.py
+    monkeypatch.setattr(ensemble, "deny", lambda frame, *_: (frame, 0))
+    monkeypatch.setattr(earth2_runner, "_load_obs_module", lambda name: ensemble)
+    result, _ = _assimilate(_request(tmp_path, ensemble={"deny": ["satwnd", "stream:gpsro"]}))
+    assert [schema for _, schema in fake_runtime["requests"]] == ["conv", "atms", "amsua"]
+    assert fake_runtime["frames"] == (list(range(3)), None, None, list(range(2)), list(range(1)))
+    assert result["observations"]["counts"] == {"prepbufr": 3, "gpsro": None, "satwnd": None, "atms": 2, "amsua": 1}
+    assert result["ensemble"]["members"][0]["deny"] == {"satwnd": "not loaded", "gpsro": "not loaded"}
+
+
 def test_an_analysis_from_no_observations_is_refused(fake_runtime, tmp_path):
     fake_runtime["rows"]["value"] = [0, 0, 0, 0, 0]
     with pytest.raises(ValueError, match="no observations"):
@@ -357,7 +369,7 @@ def test_healda_inflate_scales_members_about_the_unwritten_control(fake_runtime,
         count.append(1)
         return plain(self, *frames) + float(len(count))  # call k adds k
     model.__call__ = call
-    ensemble = SimpleNamespace(apply_member=lambda frames, names, spec, member: (frames, {"member": member}))
+    ensemble = SimpleNamespace(apply_member=lambda frames, names, spec, member, *_: (frames, {"member": member}))
     spec = {"members": [2, 1], "inflate": 3.0, "member_plan": None}
     monkeypatch.setattr(earth2_runner, "_analysis_ensemble", lambda request: (spec, ensemble))
     written = []
