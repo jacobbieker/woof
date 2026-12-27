@@ -21,9 +21,11 @@ from woof.verify.smallstep_vertical_oracle import _measure, vertical_port_output
 
 
 def test_vertical_workspace_witness_only_stores_existing_register_words():
-    from tools.smallstep_wrf471_oracle.vertical_workspace import workspace_source
-    original = module_source("acoustic")
-    source = workspace_source(original)
+    from tools.smallstep_wrf471_oracle.vertical_workspace import split_level_parallel, workspace_source
+    original, rest = split_level_parallel(module_source("acoustic"))
+    source = workspace_source(original + rest)
+    assert source.endswith(rest)
+    source = source[:len(source) - len(rest)]
     restored = source
     for declaration, store in (
             ("real t2_dn =", "oracle_t2[c] = t2_dn;"),

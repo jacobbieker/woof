@@ -35,7 +35,13 @@ def test_the_gpu_extras_bring_the_toolkit_through_cupy(major):
     lines = tomllib.loads((ROOT.parents[1] / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"][
         f"gpu-cu{major}"]
     cupy = Requirement(next(line for line in lines if line.startswith("cupy")))
-    assert cupy.name == f"cupy-cuda{major}x" and cupy.extras == {"ctk"} and not any(line.startswith("cuda-toolkit") for line in lines)
+    assert cupy.name == f"cupy-cuda{major}x"
+    toolkit = [Requirement(line) for line in lines if line.startswith("cuda-toolkit")]
+    if major == 12:
+        assert cupy.extras == {"ctk"} and not toolkit
+    else:                                  # the fork names [ctk]'s components, with cuBLAS and cuSOLVER beside them
+        assert not cupy.extras and [line.extras for line in toolkit] == [{"cudart", "cufft", "curand", "cusparse"}]
+        assert {"nvidia-cublas", "nvidia-cusolver"} <= {Requirement(line).name for line in lines}
 
 
 def test_the_host_keeps_scipys_own_product():

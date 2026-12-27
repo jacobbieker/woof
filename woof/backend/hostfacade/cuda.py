@@ -229,6 +229,7 @@ def _properties(device=0):
         "multiProcessorCount": _workers(),
         "maxThreadsPerBlock": 1024,
         "maxThreadsPerMultiProcessor": 1024,
+        "regsPerMultiprocessor": 65536,      # CUDA's 64 Ki, as the Metal facade: the thread bound then decides (MPAS Grell-Freitas)
         "warpSize": 32,
         "sharedMemPerBlock": 49152,
     }

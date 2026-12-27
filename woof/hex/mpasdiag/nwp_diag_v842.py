@@ -467,7 +467,7 @@ class NwpDiagnosticsModule:
              self.ph, phb, i32(1), u10, v10, refl,
              acc["wspd10max"], scratch["up_heli"], acc["w_up_max"], acc["w_dn_max"], scratch["w_mean"],
              acc["grpl_max"], acc["refd_max"], acc["hail_maxk1"], acc["hail_max2d"],
-             i32(nl), i32(1), i32(nc), f32(1), f32(0), i32(_NO_RESET_MINUTES), i32(2), i32(0), i32(0)))
+             i32(nl), i32(1), i32(nc), f32(1), f32(0), i32(_NO_RESET_MINUTES), i32(2), i32(0), i32(0), f32(0)))
         kw = {}
         if self.thompson:
             kw.update(qr=self._scalar("qr"), nr=self._scalar("nr"))
