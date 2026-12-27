@@ -1945,6 +1945,14 @@ _RUC_SNOW_TEMPERATURE_SCALAR_OUTPUTS = (
 )
 
 
+def _refuse_snow_books():
+    """The kernel with the snow books takes the snow cover and the mosaic flag, which this route does not have: launched
+    without them it crashed the process.  A forecast runs the fused kernel, which has them."""
+    from woof.core.ruc_tier import SNOW_BOOKS_ENV, snow_books
+    if snow_books():
+        raise RuntimeError(f"RUC kernel by kernel (the reference of the fused kernel) has no snow books: set {SNOW_BOOKS_ENV}=0")
+
+
 def ruc_snow_temperature_step_cuda(
     values: dict[str, object],
     *,
@@ -2053,6 +2061,7 @@ def ruc_snow_temperature_step_cuda(
     # ruc_snow_soil_step_cuda.  Both are tiered or neither may be: an
     # untiered load at nzs=6 returns the nine-level module, whose kernel
     # reads past every scratch array in the frame.
+    _refuse_snow_books()
     kernel = _ruc_kernel("ruc_snow_temperature_step", nzs, snow=snow)
     kernel(
         (blocks,),
@@ -2373,6 +2382,7 @@ def ruc_snow_soil_step_cuda(
     updated_layers = cp.empty(horizontal_shape, dtype=cp.int32)
     # ONE OF TWO launch sites for this symbol; the other is in
     # ruc_snow_temperature_step_cuda.  See the note there.
+    _refuse_snow_books()
     _ruc_kernel("ruc_snow_temperature_step", nzs, snow=snow_form)(
         (blocks,),
         (threads,),
