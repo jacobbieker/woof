@@ -57,6 +57,7 @@ class SpoolCollector:
         return self.spool.adopt_member_prefix(order)
 
     def finish_run(self):
+        self.spool.flush_manifest()                            # as the session's own collector does
         return {"members": self.spool.members}
 
     def require_complete(self):
