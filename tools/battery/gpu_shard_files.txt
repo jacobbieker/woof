@@ -2535,6 +2535,8 @@ tests/test_hex_mpas_ocean_seaice.py
 tests/test_hex_mpas_ocean_snow_runoff.py
 tests/test_hex_nudging_gpu.py
 tests/test_hex_obs_nudging.py
+tests/test_double_remainder_kernel.py
+tests/test_metal_reference_cases_gpu.py
 tests/test_hex_obs_nudging_gpu.py
 tests/test_hex_obstacle_heat.py
 tests/test_hex_obstacles.py
