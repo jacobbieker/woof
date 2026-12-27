@@ -373,6 +373,11 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert groundwater.kw_only and groundwater.default == 30.0
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
+    # Grell-Freitas' thin-layer downdraft (finding FQ33), appended.
+    from woof import correct_mode as _cm33
+    assert names.pop() == "gf_thin_layer_downdraft"
+    assert RunConfig.__dataclass_fields__["gf_thin_layer_downdraft"].default is _cm33.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["gf_thin_layer_downdraft"].kw_only
     # Noah-MP dynamic VIC's defined YD start, floored RR2 base and floored
     # I_0 moisture (findings FQ28, FQ29, FQ31), appended.
     from woof import correct_mode as _cm24
@@ -1300,6 +1305,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("bioemi_ket_added_once") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # The ice a Kessler nest leaves its parent (FQ22).
     assert actual.pop("nest_keeps_parent_ice") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # Grell-Freitas' thin-layer downdraft (FQ33).
+    assert actual.pop("gf_thin_layer_downdraft") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # WDM7's conserving rain fall (FQ21).
     assert actual.pop("wdm7_rain_fall_conserves_water") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     assert actual.pop("aercu_opt") == 0

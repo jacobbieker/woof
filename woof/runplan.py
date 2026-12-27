@@ -3241,7 +3241,7 @@ def _schema_default_resolutions(raw: Mapping[str, Any]) -> list[dict[str, Any]]:
     spelled |= {name for name in raw if name != "experiment"}
     resolutions = []
     for field in dataclasses.fields(ExperimentConfig):
-        if field.name in {"devices", "simulated_radar"}:
+        if field.name in {"devices", "simulated_radar", "set_corrections"}:
             # OFF contributes no new schema row to an existing plan.
             continue
         if field.name == "physics_params" and field.default is None:

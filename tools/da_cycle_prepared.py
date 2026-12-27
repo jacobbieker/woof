@@ -2669,6 +2669,7 @@ def cycle(stages: list) -> int:
         physics_profile=args.physics_profile,
         run_seconds=args.run_seconds,
         history_interval_seconds=args.history_interval_seconds)
+    inputs = ens_state.resumed_inputs(inputs, args.resume_ensemble)
     psdf._validate_front_door_physics_proof = _orig_check
     report["physics_proof_vocabulary_divergence"] = vocabulary_divergence
     # The contract a leg boundary rides on, recorded beside the
