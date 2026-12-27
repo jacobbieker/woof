@@ -336,8 +336,8 @@ def test_run_receipt_says_which_corrections_reached_the_run():
          ["cumulus_dry_mass_coupling", "cumulus_rain_ends_with_hold",
           "wsm6_conservative_surface", "kf_capped_downdraft_rain_floor", "kf_closed_heat"]),
         # Strict numerics, this suite's own, keeps WRF's Grell column: GF1 is listed, not applied.
-        ({"mp_physics": 6, "cu_physics": 3}, ["WB4", "WB5"] + ([] if correct_mode.matched_text() else ["GF1"]),
-         ["cumulus_dry_mass_coupling", "wsm6_conservative_surface"]
+        ({"mp_physics": 6, "cu_physics": 3}, ["WB4", "WB5", "FQ33"] + ([] if correct_mode.matched_text() else ["GF1"]),
+         ["cumulus_dry_mass_coupling", "wsm6_conservative_surface", "gf_thin_layer_downdraft"]
          + ([] if correct_mode.matched_text() else ["gf_closed_column"])),
         ({"mp_physics": 6, "cu_physics": 16}, ["WB4", "WB5"],
          ["ntiedtke_dry_mass_coupling", "wsm6_conservative_surface"]),
