@@ -102,7 +102,7 @@ def test_a_nest_without_a_file_does_as_a_domain_that_runs_the_scheme(tmp_path, m
         """What d03, a nest of d02 with no file, is held to; ``first`` and ``second``, its ancestors: (runs the scheme, has the key on)."""
         files.clear()
         files.update({int(name[-1]): config for name, config in stored.items()})
-        domains = [SimpleNamespace(grid_id=gid, parent_id=gid - 1, run=SimpleNamespace(scheme=scheme, **{key: on}))
+        domains = [SimpleNamespace(grid_id=gid, parent_id=gid - 1, run=SimpleNamespace(scheme=scheme, **dict.fromkeys(RESUME_KEPT_KEYS, on)))
                    for gid, (scheme, on) in enumerate((first, second, (True, True)), 1)]
         return keep_checkpoint_corrections(SimpleNamespace(domains=domains), "c.npz")[3][key]
 
