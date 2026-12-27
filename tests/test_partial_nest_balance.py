@@ -361,7 +361,7 @@ def _with_numbers():
 @requires_gpu
 @pytest.mark.gpu
 @pytest.mark.parametrize("mp,owner", list(_with_numbers()))
-@pytest.mark.parametrize("cell", ["none", "trace", "full"])
+@pytest.mark.parametrize("cell", ["none", "trace", "small", "full"])
 def test_nearly_cancelling_fluxes_make_no_impossible_number(mp, owner, cell):
     """Every scheme with numbers: the mass's face fluxes cancel to 1e-12 kg/kg, its numbers' do not."""
     _skip_strict()
@@ -375,10 +375,10 @@ def test_nearly_cancelling_fluxes_make_no_impossible_number(mp, owner, cell):
     at, mass, _ = _level(nest)
     names = [n for n in FOLLOWS[owner] if n in nest.species]
     assert names
-    q = {"none": 0.0, "trace": 1e-20, "full": 1e-4}[cell]
+    q = {"none": 0.0, "trace": 1e-20, "small": 1e-8, "full": 1e-4}[cell]
     getattr(p, owner)[at], getattr(c, owner)[nest.k - 1] = q, 2e-4
     for n in names:                                      # per kg: 1e3 in the band, 5e2 in the cell
-        getattr(p, n)[at], getattr(c, n)[nest.k - 1] = 5e2 * q, 0.2
+        getattr(p, n)[at], getattr(c, n)[nest.k - 1] = (5e2 if cell != "small" else 1e6) * q, 0.2
     m = float(mass.mean())
     for sign in (1.0, -1.0):
         b.by_parent[...], b.by_band[...], b.measured = 0.0, 0.0, True
@@ -391,8 +391,85 @@ def test_nearly_cancelling_fluxes_make_no_impossible_number(mp, owner, cell):
         for n in names:
             value = _host(getattr(p, n)[at])
             assert np.isfinite(value).all() and (value >= 0.0).all(), n
-            assert (value <= 1e3 * held * (1 + 1e-4)).all(), (n, sign, value.max(), held.max())
+            most = 1e3 * held + (1e6 * q if cell == "small" else 0.0)    # a trace's own size does not spread
+            assert (value <= most * (1 + 1e-4)).all(), (n, sign, value.max(), held.max())
             assert (value >= 5e2 * held * (1 - 1e-3)).all(), (n, sign, value.min(), held.min())
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_ice_without_rime_does_not_get_the_bands():
+    """Zero rime is a value: a parent's cell of unrimed ice that gains 1% from a rimed band stays unrimed but for that."""
+    _skip_strict()
+    from test_partial_nest_fall import falling_band
+    from woof.core.partial_nest_fall import FALLING
+    if 50 not in FALLING:
+        pytest.skip("bands do not take P3 on this branch")
+    nest = falling_band(50, 50, balance_water=True)
+    b, p, c = nest.balance, nest.parent, nest.child
+    at, mass, _ = _level(nest)
+    p.qi[at], p.ni[at], p.qir[at], p.qib[at] = 1e-3, 1e5, 0.0, 0.0
+    c.qi[nest.k - 1], c.ni[nest.k - 1], c.qir[nest.k - 1], c.qib[nest.k - 1] = 1e-3, 1e5, 1e-3, 2e-6
+    b.by_parent[...], b.by_band[...], b.measured = 0.0, 0.0, True
+    for name, moved in {"qi": 1e-5, "ni": 1e3, "qir": 1e-5, "qib": 2e-8}.items():
+        b.by_parent[nest.species.index(name)] = moved * float(mass.mean())
+    b.settle()
+    np.testing.assert_allclose(_host(p.qir[at]), 1e-5 * mass.mean() / mass, rtol=1e-2)
+    np.testing.assert_allclose(_host(p.qib[at]), 2e-8 * mass.mean() / mass, rtol=1e-2)
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("mp", [8, 14, 18, 26, 52])
+def test_mean_sizes_stay_real_whatever_the_fluxes(mp):
+    """Masses from 1e-14 to 1e-2 kg/kg and fluxes of any size and sign, every condensate at once (so
+    they also pay for one another): no mean size leaves the range of those that were there."""
+    _skip_strict()
+    import cupy as cp
+    from test_partial_nest_fall import falling_band
+    from woof.core.partial_nest_balance import FOLLOWS
+    from woof.core.partial_nest_fall import FALLING
+    if mp not in FALLING:
+        pytest.skip("bands do not take P3 on this branch")
+    nest = falling_band(mp, mp, balance_water=True)
+    b, p, c, row, top = nest.balance, nest.parent, nest.child, nest.species.index, nest.k - 1
+    at, mass, _ = _level(nest)
+    pairs = [(o, n) for o in FOLLOWS for n in FOLLOWS[o] if n in nest.species]
+    rng, m, (low, high) = np.random.default_rng(1), float(mass.mean()), (1e3, 1e5)
+
+    def some(shape):
+        return np.where(rng.random(shape) < 0.2, 0.0, 10.0 ** rng.uniform(-14, -2, shape))
+
+    def put(field, where, value):
+        field[where] = cp.asarray(value, dtype=field.dtype)
+
+    for _ in range(60):
+        b.by_parent[...], b.by_band[...], b.measured = 0.0, 0.0, True
+        b.debt()[...] = 0.0
+        for q in b.liquid + b.ice:
+            put(getattr(p, q), at, some(mass.shape))
+            put(getattr(c, q), top, some(getattr(c, q)[top].shape))
+            flux = rng.choice([-1.0, 1.0], mass.shape) * some(mass.shape) * m
+            put(b.by_parent, row(q), flux)
+            put(b.by_band, row(q), np.where(rng.random(mass.shape) < 0.5, some(mass.shape) * m,
+                                            flux * (1 + rng.uniform(-1e-6, 1e-6, mass.shape))))
+        real = {}
+        for o, n in pairs:
+            for field, where in ((p, at), (c, top)):
+                q = _host(getattr(field, o)[where])
+                put(getattr(field, n), where, q * 10.0 ** rng.uniform(np.log10(low), np.log10(high), q.shape))
+            for flux in (b.by_parent, b.by_band):
+                put(flux, row(n), rng.choice([-1.0, 1.0], mass.shape) * 10.0 ** rng.uniform(-8, 12, mass.shape) * m)
+            ny, nx = mass.shape
+            band = _host(getattr(c, o)[top][b.fine]).reshape(ny, b.ratio, nx, b.ratio).mean(axis=(1, 3))
+            real[o] = (_host(getattr(p, o)[at]) > 1.1e-12) | (band > 1.1e-12)
+        b.settle()
+        for o, n in pairs:
+            q, value = _host(getattr(p, o)[at]), _host(getattr(p, n)[at])
+            assert np.isfinite(value).all() and (value >= 0.0).all(), n
+            assert (value <= high * q * (1 + 1e-3) + 1e-25).all(), (n, (value / np.maximum(q, 1e-30)).max())
+            wet = (q > 1e-6) & real[o]
+            assert (value[wet] >= low * q[wet] * (1 - 1e-3)).all(), (n, (value[wet] / q[wet]).min())
 
 
 @requires_gpu
