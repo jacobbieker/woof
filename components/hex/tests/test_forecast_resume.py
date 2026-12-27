@@ -458,7 +458,8 @@ def test_a_checkpoint_is_written_beside_the_steps_and_hashed_once(tmp_path, monk
     assert begun.wait(20) and not target.exists()     # the caller is back while the file is still to be written
     gate.set()
     writer.close()
-    assert pickle.loads(target.read_bytes()) == {"x": 1, "y": 2}
+    from woof.hex.restart_fast_path import KEY, mark     # the fork's checkpoints keep the run's fast-path switches
+    assert pickle.loads(target.read_bytes()) == {"x": 1, "y": 2, KEY: mark()}
     import hashlib
     assert files["7"]["sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
 

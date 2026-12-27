@@ -91,7 +91,7 @@ def test_resume_refusals_name_the_breakage(tmp_path):
         hc.plan_resume(tmp_path)
     with pytest.raises(ValueError, match="no checkpoint"):
         hc.plan_resume(make_run(tmp_path / "a", labels=()))
-    with pytest.raises(ValueError, match="no forecast-request.json"):
+    with pytest.raises(ValueError, match="no door-request.json"):
         hc.plan_resume(make_run(tmp_path / "b", request=False))
     with pytest.raises(ValueError, match="DA-cycling"):
         hc.plan_resume(make_run(tmp_path / "c", argv=ARGV + ["--da-analysis", "a.nc"]))
@@ -279,3 +279,19 @@ def test_resume_and_branch_reproduce_the_uninterrupted_frames_on_a_card(tmp_path
     receipt = json.loads((branched / hc.BRANCH_RECEIPT_NAME).read_text())
     assert receipt["parent"]["checkpoint"]["sha256"] == hc._sha256(hc.resolve_checkpoint(source).path)
     assert json.loads((branched / hc.RUN_RECEIPT_NAME).read_text())["status"] == "passed"
+
+
+def test_the_two_records_of_a_run_stand_side_by_side(tmp_path):
+    """THE BREAKAGE THIS PREVENTS (1.2.12): both were forecast-request.json; the default suite's runs were refused by
+    ``woof resume``, and on the column suites the same command given again did not go on."""
+    from woof.hex import forecast_resume as upstream
+    assert hc.REQUEST_NAME != upstream.REQUEST
+    theirs = {"schema": upstream.SCHEMA, "command": [*ARGV, "--restart-from", "x.pkl"], "folder": "/there",
+              "environment": {"WOOF_BACKEND": "cuda"}}
+    (tmp_path / upstream.REQUEST).write_text(json.dumps(theirs))
+    record = hc.read_request(tmp_path)          # a run that wrote theirs alone
+    assert (record["argv"], record["cwd"], record["backend"]) == (ARGV, "/there", "cuda")
+    ours = hc.write_request(tmp_path, ARGV)
+    assert json.loads((tmp_path / upstream.REQUEST).read_text()) == theirs and hc.read_request(tmp_path)["cwd"] != "/there"
+    ours.replace(tmp_path / upstream.REQUEST)   # a run of an earlier release
+    assert hc.read_request(tmp_path)["argv"] == ARGV

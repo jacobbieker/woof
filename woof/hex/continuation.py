@@ -11,7 +11,7 @@ the schedule, physics backend state) stays the driver's own.
 
 A hex run is recognised from its directory's receipts: ``forecast-receipt.json``
 (``gpuwm-hex.forecast-run/v1``), ``forecast-start.json`` or the driver receipt.  The
-door's command line is recorded beside them in ``forecast-request.json`` (the door hands it to the
+door's command line is recorded beside them in ``door-request.json`` (the door hands it to the
 forecast writers, which record it with the start record, :mod:`woof.hex.forecast_start`), because the receipt records the DRIVER's
 argv, which the door derived and cannot be turned back into door flags.  A run that
 predates the record is refused by name.
@@ -40,7 +40,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-REQUEST_NAME = "forecast-request.json"
+#: THE BREAKAGE THIS PREVENTS (1.2.12): :mod:`woof.hex.forecast_resume` keeps a record of its own as forecast-request.json,
+#: so the later writer took the other's away: ``woof resume`` refused a default run, or the same command did not go on.
+REQUEST_NAME = "door-request.json"
+#: Where it stood before 1.2.13, and where forecast_resume's stands, which names the same command.
+SHARED_REQUEST_NAME = "forecast-request.json"
 REQUEST_SCHEMA = "gpuwm-hex.forecast-request/1"
 RUN_RECEIPT_NAME = "forecast-receipt.json"
 RUN_RECEIPT_SCHEMA = "gpuwm-hex.forecast-run/v1"
@@ -160,12 +164,18 @@ def is_hex_run(path: Path) -> bool:
 def read_request(run: Path) -> dict[str, Any]:
     path = Path(run) / REQUEST_NAME
     if not path.is_file():
+        path = Path(run) / SHARED_REQUEST_NAME
+    if not path.is_file():
         raise _refuse(
             f"{run} is a hex run, but it has no {REQUEST_NAME}: it was started before the door recorded its "
             "command line, so the command that continues it cannot be rebuilt.  Continue it by hand with "
             "`woof hex forecast <the original flags> --restart-from <checkpoint>` "
             "(--start-time/--hours name the ORIGINAL run)")
     record = json.loads(path.read_text(encoding="utf-8"))
+    from .forecast_resume import SCHEMA
+    if record.get("schema") == SCHEMA:
+        record = {"schema": REQUEST_SCHEMA, "argv": _strip_flag(record.get("command") or [], "--restart-from"),
+                  "cwd": record.get("folder"), "backend": (record.get("environment") or {}).get("WOOF_BACKEND")}
     if record.get("schema") != REQUEST_SCHEMA or not record.get("argv"):
         raise _refuse(f"{path} is not a {REQUEST_SCHEMA} record")
     argv = [str(token) for token in record["argv"]]
