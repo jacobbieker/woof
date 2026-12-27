@@ -7,11 +7,6 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- **Default change:** `carry_fallout` in a `partial_nest` table is off by default again with WDM6 (16) and WDM7 (26).
-  In a two-way test supercell it let hail (WDM7) and graupel (WDM6) at the top of the band grow past both the
-  full-depth nest's and the band's without the key, for 6 to 20 minutes. Without it a band loses the rain and ice that
-  fall through its top (19 to 196% of the rain in two test storms), and loading one says so. `carry_fallout = true`
-  turns it on; a resumed run keeps its checkpoint's setting. Exact mode is unchanged.
 - Metal: NextGen's CFE runoff, the vortex initialiser, the hex tropical-cyclone potential intensity and SNICAR albedo
   with impurities (`opt_alb = 3`) run again; they stopped with a compiler error. The vortex initialiser also compiles
   on the CPU backend. NextGen's continuous routing initialisation is refused by name off CUDA. CUDA is unchanged.
