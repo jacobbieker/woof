@@ -493,9 +493,6 @@ _DOMAIN_RUN_OVERRIDES = (
     "radtran_solver",
     "radtran_streams",
     "radtran_pseudospherical",
-    # WRF's cumulus-radiation feedback is a max_domains column
-    # (Registry.EM_COMMON:2594).
-    "cu_rad_feedback",
     "radtran_aerosol",
     # WRF-Solar EPS: multi_perturb, the pert_<scheme> switches, their
     # factors and spdt are max_domains in registry.stoch:98-130, :188.
@@ -1894,9 +1891,10 @@ class ExperimentConfig:
     #: code-constructed experiment on explicit semantics.
     auto_epssm: tuple[int, ...] = ()
     #: ``(grid_id, key)`` of each correction in
-    #: :data:`woof.quirk_corrections.RESUME_KEPT_KEYS` this configuration
-    #: sets itself.  A resume reads it to tell a written value from a
-    #: default (``keep_checkpoint_corrections``); in no document or identity.
+    #: :data:`woof.correct_mode.CORRECTION_KEYS` this configuration
+    #: sets itself.  A resume reads it to tell a written value from a default
+    #: (``keep_checkpoint_corrections``, ``keep_writer_settings``); in no
+    #: document or identity.
     set_corrections: tuple = ()
     #: The validated [spectral_numerics] block
     #: (:class:`woof.spectral_ops.config.SpectralNumericsConfig`), or
@@ -5464,9 +5462,10 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             kw["diff_6th_rate_per_second"] = False
         # an explicit woof_quirk_corrections ('all' / 'none') sets every
         # correction key the domain does not set itself (quirk_corrections).
-        from woof.quirk_corrections import RESUME_KEPT_KEYS, apply_run_corrections
+        from woof.correct_mode import CORRECTION_KEYS
+        from woof.quirk_corrections import apply_run_corrections
         set_corrections.extend(
-            (grid_id, key) for key in RESUME_KEPT_KEYS
+            (grid_id, key) for key in CORRECTION_KEYS
             if key in dom or key in shared)
         kw = apply_run_corrections(kw)
         # G3-only shared controls reach only G3 domains. Explicit domain

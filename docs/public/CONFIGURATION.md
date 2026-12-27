@@ -1755,8 +1755,9 @@ A checkpoint resumes only under the settings it was written with; a
 mismatch is refused, and the refusal names the key to set. A checkpoint from
 before `gf_thin_layer_downdraft` existed resumes without the correction, with
 one line per domain saying so, also under `woof_quirk_corrections = "all"`; a
-configuration that names the key and turns it on is refused. A nested checkpoint
-resumes only on the build that wrote it.
+configuration that names the key and turns it on is refused. The other
+corrections go the same way when a one-domain checkpoint of an earlier release
+is continued. A nested checkpoint resumes only on the build that wrote it.
 
 Data assimilation (`woof var`, docs/var.md) takes its WRFDA quirks as
 options, not `[shared]` keys. Hybrid 4D-Var (`--4dvar` with an ensemble,
