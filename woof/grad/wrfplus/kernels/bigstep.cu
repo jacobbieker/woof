@@ -705,20 +705,36 @@ static __device__ __forceinline__ size_t geo_cell(int axis, int j, int i, int po
     return axis ? (size_t)j * nx + pos : (size_t)pos * nx + i;
 }
 
+// The pos the primal reads for pos + o (wrf_phi_field_difference): with
+// edge set, the halo outside a specified x edge holds the edge column;
+// otherwise it wraps.
+static __device__ __forceinline__ int geo_halo(int pos, int o, int length, int edge)
+{
+    int at = pos + o;
+    if (!edge) return (at + length) % length;
+    return at < 0 ? 0 : (at > length - 1 ? length - 1 : at);
+}
+
+// The primal's edge argument (dycore.cu specified_x4).
+static __device__ __forceinline__ int geo_edge(int axis, int specified, int order)
+{
+    return (specified & 1) && axis && (order == 3 || order == 4);
+}
+
 // php difference at offset o about pos (wrf_phi_field_difference).
 static __device__ Dl geo_pdiff_tl(const wreal* php, const wreal* phpd, int axis, int j, int i,
-                                  int pos, int length, int o, int k, size_t st, int nx)
+                                  int pos, int length, int o, int edge, int k, size_t st, int nx)
 {
-    size_t cp = geo_cell(axis, j, i, (pos + o + length) % length, nx);
-    size_t cm = geo_cell(axis, j, i, (pos - o + length) % length, nx);
+    size_t cp = geo_cell(axis, j, i, geo_halo(pos, o, length, edge), nx);
+    size_t cm = geo_cell(axis, j, i, geo_halo(pos, -o, length, edge), nx);
     return ld(php, phpd, (size_t)k * st + cp) - ld(php, phpd, (size_t)k * st + cm);
 }
 
 static __device__ wreal geo_bdiff(const wreal* phb, int axis, int j, int i, int pos, int length,
-                                  int o, int k, size_t st, int nx)
+                                  int o, int edge, int k, size_t st, int nx)
 {
-    size_t cp = geo_cell(axis, j, i, (pos + o + length) % length, nx);
-    size_t cm = geo_cell(axis, j, i, (pos - o + length) % length, nx);
+    size_t cp = geo_cell(axis, j, i, geo_halo(pos, o, length, edge), nx);
+    size_t cm = geo_cell(axis, j, i, geo_halo(pos, -o, length, edge), nx);
     return phb[(size_t)k * st + cp] - phb[(size_t)k * st + cm];
 }
 
@@ -765,16 +781,17 @@ static __device__ GeoStencil geo_stencil_tl(int pass, int kind, int k, int top, 
         S.d0 = (dl(phb[ix] - phb[km], (wreal)0) + ld(php, phpd, ix)) - ld(php, phpd, km);
         S.d1 = (dl(phb[kp] - phb[ix], (wreal)0) + ld(php, phpd, kp)) - ld(php, phpd, ix);
     } else {
-        Dl p1 = geo_pdiff_tl(php, phpd, axis, j, i, pos, length, 1, k, st, nx);
-        Dl p2 = geo_pdiff_tl(php, phpd, axis, j, i, pos, length, 2, k, st, nx);
-        wreal b1 = geo_bdiff(phb, axis, j, i, pos, length, 1, k, st, nx);
-        wreal b2 = geo_bdiff(phb, axis, j, i, pos, length, 2, k, st, nx);
+        int edge = geo_edge(axis, specified, order);
+        Dl p1 = geo_pdiff_tl(php, phpd, axis, j, i, pos, length, 1, edge, k, st, nx);
+        Dl p2 = geo_pdiff_tl(php, phpd, axis, j, i, pos, length, 2, edge, k, st, nx);
+        wreal b1 = geo_bdiff(phb, axis, j, i, pos, length, 1, edge, k, st, nx);
+        wreal b2 = geo_bdiff(phb, axis, j, i, pos, length, 2, edge, k, st, nx);
         if (kind == 4) {
             S.raw = (((wreal)8 * p1 - p2) + (wreal)8 * b1) - b2;
             S.recip = wdiv((wreal)1, (wreal)12);
         } else {
-            Dl p3 = geo_pdiff_tl(php, phpd, axis, j, i, pos, length, 3, k, st, nx);
-            wreal b3 = geo_bdiff(phb, axis, j, i, pos, length, 3, k, st, nx);
+            Dl p3 = geo_pdiff_tl(php, phpd, axis, j, i, pos, length, 3, edge, k, st, nx);
+            wreal b3 = geo_bdiff(phb, axis, j, i, pos, length, 3, edge, k, st, nx);
             Dl raw = ((wreal)45 * p1 - (wreal)9 * p2) + p3;
             S.raw = ((raw + (wreal)45 * b1) - (wreal)9 * b2) + b3;
             S.recip = wdiv((wreal)1, (wreal)60);
@@ -1050,6 +1067,20 @@ extern "C" __global__ void geo_ad_lev(GEO_GATHER_ARGS)
             int pos = axis ? i : j, length = axis ? nx : ny, bnd = axis ? bnd_x : bnd_y;
             const wreal* sc = axis ? sx : sy;
             int s0i = pass == 2 ? 4 : 2, s1i = pass == 2 ? 5 : 3;
+            if (pass == 1 && geo_edge(axis, specified, order)) {
+                // the edge column is also read in place of the halo outside it
+                for (int r = pos - 2; r <= pos + 2; ++r) {
+                    if (r < 0 || r >= length) continue;
+                    int kind = geo_kind(pass, r, length, bnd, specified, order);
+                    if (kind == 0) continue;
+                    size_t at = (size_t)(m - 1) * st + geo_cell(axis, j, i, r, nx);
+                    for (int t = -2; t <= 2; ++t)
+                        if (geo_halo(r, t, length, 1) == pos)
+                            gphp += geo_pweight(kind, t, sc[(size_t)s0i * n + at],
+                                                sc[(size_t)s1i * n + at]);
+                }
+                continue;
+            }
             for (int t = -3; t <= 3; ++t) {
                 int r = ((pos - t) % length + 4 * length) % length;
                 int kind = geo_kind(pass, r, length, bnd, specified, order);
