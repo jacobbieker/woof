@@ -13,6 +13,8 @@ releases and is kept as upstream wrote it.
   1.1.6.573, refuses its own data tables and cannot run most forecasts.
 - `metal-woof` fetches the programs its wheel does not carry on first use, from the fork's GitHub releases, and
   checks them against the checksums in the wheel. Before, they had to be built from source on a Mac.
+- NOTICE names the code of others inside PROJ 9.7.1 (GeographicLib, JSON for Modern C++, LRUCache11; texts in
+  `licenses/HYDRO-PROJ-BUNDLED.txt`) and the port of NOAA-OWP/cfe in the hydro start-up. Earlier releases lacked both.
 - `woof go` and `woof doctor` on a Mac say when CMake or the Xcode command-line tools are missing.
 - New correction `morrison_aero_vapour_limit` (correct-mode FQ25, default on; off in exact mode). In air near 160 K,
   WRF's aerosol-aware Morrison (`mp_physics = 40`) can form more ice in one step than the cell has vapour, and leaves
