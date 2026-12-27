@@ -23,7 +23,7 @@ Before the differences below matter, a run has to be in exact mode. In an ordina
 
 - **There is no single key for it.** `physics.mode` is not a key of the regional configuration (`docs/public/CONFIGURATION.md` 1690), although several comments and documents name it.
 - **`physics_mode` is another setting.** It accepts `wrf-faithful` and `arwen-patched`. The branch at `experiment.py` 5349, which should choose WRF's sun for `exact`, can therefore never run.
-- **The hexagonal model with this model's column physics** leaves every correction on under `--physics-mode exact`, unless the process is strict. This was measured for the column batch and only read for the suite named by slots. A repair is under way on a branch of its own.
+- **The hexagonal model with this model's column physics** leaves every correction on under `--physics-mode exact`, unless the process is strict. The effect on a forecast is given under [The hexagonal model](#the-hexagonal-model). The repair is written and follows the 1.2.13 sync as its own pull request.
 
 Three settings are not correction keys, so they keep their ordinary value even when all 48 keys are false:
 
@@ -138,7 +138,17 @@ In the acoustic, dynamics, mixing and advection kernels, only the Python branche
 
 ## The hexagonal model
 
-See also [Choosing exact mode](#choosing-exact-mode). Nothing like item 1 was found: its floor on the last scalar stage is MPAS's own (8.4.2, `mpas_atm_time_integration.F` 5774 and 2799). Exact and strict take the same path through `keeps_original()` (`hex/numerics.py` 88). The branches for strict alone are compile options, a bound at `hex/cuda_physics_v841.py` 1392, a refusal at the start (`hex/mpasphys/forecast_v842.py` 331), start repairs that a user names (`hex/start_corrections.py` 73) and repeats of ensemble members. When a hexagonal run uses the regional model's column schemes, items 3 to 5 can reach it through them.
+See also [Choosing exact mode](#choosing-exact-mode). Nothing like item 1 was found: its floor on the last scalar stage is MPAS's own (8.4.2, `mpas_atm_time_integration.F` 5774 and 2799). In the hexagonal model's own code, exact and strict take the same path through `keeps_original()` (`hex/numerics.py` 88). That does not hold for a forecast that uses the regional model's column schemes, as measured below. The branches for strict alone are compile options, a bound at `hex/cuda_physics_v841.py` 1392, a refusal at the start (`hex/mpasphys/forecast_v842.py` 331), start repairs that a user names (`hex/start_corrections.py` 73) and repeats of ensemble members. When a hexagonal run uses the regional model's column schemes, items 3 to 5 can reach it through them.
+
+Two routes were run with the repair described above, for one hour each: a regional 2.5 km storm case with 9,685 cells, CUDA, in strict numerics. Route A is the frozen column route. Route B is `arwen_mpas_column` with Thompson, Grell-Freitas and MYNN named.
+
+| Compared | Start frame | Later |
+|---|---|---|
+| `--physics-mode exact` alone, before against after the repair | surface sunshine differs by up to 6.6 W/m2, in every cell | after 1 h, 2 m temperature differs by up to 2.8 K in single cells |
+| Repaired against the strict process | radiation is word-identical | after 1 h, 2 m temperature differs by up to 1.6 K in single cells |
+| Repaired, with the strict process's compile options and macros, against the strict process | route A: 0 of 96 fields differ; route B: latent heat and moisture flux differ in one cell, in the last bit | after 30 minutes, 66 fields differ on route A and 62 on route B |
+
+So the compile options do not explain the whole difference: branches taken at run time in a strict process matter here too. Which ones was not measured. From reading only, the candidates are item 3 (YSU) and the schemes under [Not compared](#not-compared) (Thompson, YSU 4.6.1 and RTE+RRTMGP).
 
 ## Why the tests do not show this
 
