@@ -1437,8 +1437,10 @@ dicts).
   word changes in a column WRF finishes. The new constant is not WRF's, but
   the profile is divided by its maximum afterwards: used in every column as a
   test, it moved tendencies by about 2e-5 of the column's largest value at 49
-  levels and by up to 3e-4 on deep grids. Off (exact mode) it is WRF's
-  arithmetic (finding FQ33).
+  levels and by up to 3e-4 on deep grids. In a one-hour idealised storm
+  (64 x 64 x 50) with the scheme raining in about 800 to 1,100 columns, no
+  output word moved. `gf_thin_layer_downdraft = false`, or exact mode,
+  restores WRF's arithmetic (finding FQ33).
 - `temf_calm_exchange_floor` (TEMF, `sf_sfclay_physics = 10`, WRF route). WRF
   floors the surface layer's velocity scale at 0.01 m/s only in the value it
   carries, so still air on the first step gives zero exchange coefficients and
