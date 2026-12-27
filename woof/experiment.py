@@ -601,7 +601,8 @@ _DOMAIN_KEY_ROWS = key_rows(
            "covers its footprint from the surface to the root's full level "
            "k_top only (k_top, spec_levels, relax_levels, feedback, "
            "feedback_fields, smooth_option, mass_correction, "
-           "carry_fallout, on by default in correct mode for the schemes it supports); absent, the "
+           "carry_fallout, on by default in correct mode for the schemes it supports; "
+           "balance_water, on by default in correct mode for a two-way band); absent, the "
            "child is full depth.  Runs on the idealized tree and on woof "
            "go's prepared domain tree (fixed clock)"),
     KeyRow("quicklook", "table", None,
@@ -3976,16 +3977,26 @@ def _partial_nest_band(dom: dict, *, grid_id, source, is_root, ratio, tratio,
         raise ValueError(
             f"partial_nest on {where}: k_top {band.k_top} must lie below its "
             f"parent band's ({parent_band.k_top})")
-    if "carry_fallout" in table:
-        object.__setattr__(band, "fallout_set", True)
-    else:
-        from dataclasses import replace
+    from dataclasses import replace
 
-        from woof.core.partial_nest_fall import default_choice
-        on, note = default_choice(band, parent.run, run, siblings)
+    from woof.core import partial_nest_balance, partial_nest_fall
+    if "carry_fallout" not in table:
+        on, note = partial_nest_fall.default_choice(band, parent.run, run, siblings)
         band = replace(band, carry_fallout=on)
         if note is not None:
             warn_once(f"band-fallout-lost-{grid_id}", f"domain grid_id = {grid_id}: {note}")
+    if "balance_water" not in table:
+        on, note = partial_nest_balance.default_choice(band, parent.run, run, siblings)
+        band = replace(band, balance_water=on)
+        if note is not None:
+            warn_once(f"band-water-balance-{grid_id}", f"domain grid_id = {grid_id}: {note}")
+    elif band.balance_water:
+        try:
+            partial_nest_balance.refuse(band, parent.run, siblings)
+        except PartialNestRefused as exc:
+            raise ValueError(f"partial_nest on {where}: {exc}") from None
+    object.__setattr__(band, "fallout_set", "carry_fallout" in table)
+    object.__setattr__(band, "balance_set", "balance_water" in table)
     return band
 
 

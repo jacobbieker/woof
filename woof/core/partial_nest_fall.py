@@ -198,8 +198,8 @@ def _measured_loss(mp) -> str:
 
 
 def keep_checkpoint_fallout(experiment, restart):
-    """The experiment a resume runs: each band keeps the ``carry_fallout`` its
-    checkpoint was written with (a checkpoint without the key ran without it).
+    """The experiment a resume runs: each band keeps the ``carry_fallout`` and the
+    ``balance_water`` its checkpoint was written with (a checkpoint without a key ran without it).
     A configuration that sets the other value itself is refused."""
     if restart is None or not any(dc.partial_nest is not None for dc in experiment.domains):
         return experiment
@@ -242,6 +242,8 @@ def keep_checkpoint_fallout(experiment, restart):
                 note = two_way_kept_ice_note(dc.partial_nest, parent.run, dc.run)
                 if note is not None and experiment.feedback:
                     warn(f"domain grid_id = {dc.grid_id}: {'; '.join(note)}")
+            from woof.core.partial_nest_balance import keep_checkpoint_setting
+            dc = keep_checkpoint_setting(dc, was, restart)
         domains.append(dc)
     return replace(experiment, domains=tuple(domains))
 

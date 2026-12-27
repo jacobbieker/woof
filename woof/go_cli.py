@@ -5807,7 +5807,7 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
     of what the model runs, so a comment, the order of keys or a table
     spelled another way is no difference; each differing setting is named
     with the run's value and the configuration's, but for a band's
-    ``carry_fallout``, which the runner compares with the checkpoint.  ``None`` when
+    ``carry_fallout`` and ``balance_water``, which the runner compares with the checkpoint.  ``None`` when
     ``config`` does not load (the load error is the run plan's to say).
     """
 
@@ -5825,7 +5825,7 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
             if ran.get(key, absent) != now.get(key, absent)
             # The runner checks this against the checkpoint itself, which can differ
             # from the plan (partial_nest_fall.keep_checkpoint_fallout).
-            and not key.endswith(".partial_nest.carry_fallout")]
+            and not key.endswith((".partial_nest.carry_fallout", ".partial_nest.balance_water"))]
 
 
 def _bundle_authority_candidates(prepared: Path, plan: dict, options: dict,

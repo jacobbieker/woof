@@ -5869,6 +5869,26 @@ preflight price what a band holds beside its nest: the shortened state, the
 radiation's full-depth column, the interface coupling and the fallout below.
 Before, a band was priced as a full-depth nest, which was too low.
 
+**Water that the wind carries through a band's interface (WRF route):
+`balance_water` in the band's `partial_nest` table, on by default in correct
+mode for two-way bands.** The parent and the band each move water through the
+interface, and not the same amount: the band has its own updrafts. The feedback
+then replaces the parent's cells below with the band's, so the difference is made
+or lost. With the key the parent's first level above the interface is
+given what the band's top face moved in place of what the parent's own transport
+moved there, for every species and number the band carries, at each
+feedback (refluxing: Berger and Colella 1989). A cell that cannot pay stops at
+zero and owes the rest, which later steps take first. The debt is in the
+checkpoint, and a run's receipt gives what is left at its end
+(`interface_water_owed`, kg). Heat, momentum and dry mass are not balanced.
+
+The balance is off for a one-way band, in exact mode and with
+`woof_quirk_corrections = "none"`. It supports `moist_adv_opt` and
+`scalar_adv_opt` 0 and 1 (WRF's default) without `zadvect_implicit`; with the
+monotonic and WENO options (2 to 4), and for the second of two bands over the same parent
+columns, it is off, the run says so when it starts, and `balance_water = true` is refused by name.
+`balance_water = false` restores the old results. An older checkpoint resumes without the balance and says so.
+
 **Rain and ice that fall through a band's interface (WRF route):
 `carry_fallout` in the band's `partial_nest` table, on by default in correct
 mode with the schemes below.** A band covers the

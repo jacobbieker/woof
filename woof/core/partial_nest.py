@@ -99,7 +99,7 @@ _BAND_KEYS = frozenset({
     "k_top", "parent_grid_ratio", "parent_time_step_ratio",
     "i_parent_start", "j_parent_start", "nx", "ny", "spec_levels",
     "relax_levels", "feedback", "smooth_option", "mass_correction",
-    "feedback_fields", "carry_fallout"})
+    "feedback_fields", "carry_fallout", "balance_water"})
 
 #: What a band may restrict onto its parent below the interface.  theta (with
 #: the child's moist scalars) is the default: MEASURED on the envelope cases
@@ -125,7 +125,9 @@ class PartialNestBand:
     1/2, its sm121/smdsm smoother.  ``mass_correction`` closes the parent's
     interface budget over the footprint.  ``carry_fallout`` gives the band
     the rain and ice its parent drops through the interface
-    (:mod:`woof.core.partial_nest_fall`).
+    (:mod:`woof.core.partial_nest_fall`), and ``balance_water`` gives the
+    parent back the water its own transport took through the interface in
+    place of the band's (:mod:`woof.core.partial_nest_balance`).
 
     Several bands form a CHAIN, listed coarse to fine: band ``n``'s parent is
     band ``n - 1`` (the root for the first); ``i/j_parent_start`` and the
@@ -147,9 +149,12 @@ class PartialNestBand:
     mass_correction: bool = True
     feedback_fields: tuple = DEFAULT_FEEDBACK_FIELDS
     carry_fallout: bool = False
+    balance_water: bool = False
     #: Whether the configuration sets ``carry_fallout`` itself.  Not a field: it
     #: decides what a resume may keep and reaches no document or identity.
     fallout_set: ClassVar[bool] = False
+    #: The same for ``balance_water``.
+    balance_set: ClassVar[bool] = False
 
     @property
     def relax_zone(self) -> int:
@@ -185,10 +190,10 @@ def band_from_table(table, *, where: str = "[partial_nest]",
         raise PartialNestRefused(f"{where} is missing {sorted(missing)}")
     values = table
     values.setdefault("parent_time_step_ratio", values["parent_grid_ratio"])
-    for key in _BAND_KEYS - {"mass_correction", "feedback_fields", "carry_fallout"}:
+    for key in _BAND_KEYS - {"mass_correction", "feedback_fields", "carry_fallout", "balance_water"}:
         if key in values:
             values[key] = int(values[key])
-    for key in ("mass_correction", "carry_fallout"):
+    for key in ("mass_correction", "carry_fallout", "balance_water"):
         if key in values:
             values[key] = bool(values[key])
     if "feedback_fields" in values:

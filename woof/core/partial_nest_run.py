@@ -605,6 +605,11 @@ class PartialNest:
         if band.carry_fallout and self.species:
             from woof.core.partial_nest_fall import attach
             self.fall = attach(self)
+        #: What the interface moves, balanced between band and parent, or None.
+        self.balance = None
+        if band.balance_water and self.species:
+            from woof.core.partial_nest_balance import attach as attach_balance
+            self.balance = attach_balance(self)
         self.stats = {"forces": 0, "child_steps": 0, "feedbacks": 0,
                       "parent_seconds": 0.0, "child_seconds": 0.0,
                       "coupling_seconds": 0.0}
@@ -619,6 +624,8 @@ class PartialNest:
         clocks): the child steps again only after the next FORCE."""
         self.parent_clock = None
         self.frac_now = None
+        if self.balance is not None:
+            self.balance.forget()
         resident = getattr(self.child, "_lateral_boundary_device", None)
         if resident is not None:
             resident.valid = False
@@ -948,6 +955,8 @@ class PartialNest:
                 smoother(lower, reg, smooth_option=sm,
                          scratch=p.scratch(lower.shape, "partial_nest_smooth_" + kind))
             target[:k] = lower
+        if self.balance is not None:
+            self.balance.settle()
         ci_lo, ci_hi, cj_lo, cj_hi = i_lo, i_hi, j_lo, j_hi
         if sm:
             i0, j0, niw, njw = smoother_parent_window(reg_m)
@@ -1100,6 +1109,8 @@ class ChildTop:
             if c.has_msf:
                 # rk_update_scalar's tend *= msft, ahead of the apply.
                 _xp().multiply(n.q_flux[i], c.msft, out=n.q_flux[i])
+            if n.balance is not None and istage == len(self._STAR) - 1:
+                n.balance.add(i, name, n.q_flux[i], dt_stage)
             kernel(_blocks(n2), (_THREADS,),
                    (getattr(c, name), n.q_flux[i], c.mub2d, c.mup, c.c1h, c.c2h,
                     c.rdnw, DTYPE(dt_stage), np.int32(cfg.nz), np.int32(n2)))
@@ -1295,6 +1306,8 @@ class PartialNestCoupler:
                 "feedback_diagnosed_species": list(self.nest.mixed_feedback[1]),
                 "feedback_parent_kept_species": list(self.nest.mixed_feedback[2])}),
             "species": list(self.nest.species),
+            # What the parent's cells still owe at the interface (kg; numbers: count).
+            **({} if self.nest.balance is None else {"interface_water_owed": self.nest.balance.debt_kg()}),
             "observation_scope": "current_process_since_build_or_restore",
             "process_start_parent_ticks": start,
             "process_force_count": int(self.force_count),

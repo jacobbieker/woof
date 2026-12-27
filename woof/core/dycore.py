@@ -6576,6 +6576,10 @@ def _step_body(state: DomainState, cfg: RunConfig, *, acoustic: bool,
                         state, cfg, ww_m, state.mub2d + state.mup, nsub * dtau)
                 if partial_top is not None:
                     partial_top.scalars_before(istage, ww_m)
+                if istage == len(stages) - 1 and getattr(state, "_band_balances", ()):
+                    from woof.core import partial_nest_balance
+                    partial_nest_balance.measure(state, cfg, ru_m, rv_m, ww_m, nsub * dtau,
+                                                 physics_tendencies, fixed_scalars)
                 if moist or getattr(state, "qke_adv", None) is not None or cfg.bl_pbl_physics == 17 or active_tracers(cfg):
                     advance_scalars_stage(
                         state, cfg, ru_m, rv_m, ww_m, nsub * dtau,

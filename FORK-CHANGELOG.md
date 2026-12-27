@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- **Default change:** `balance_water` in a `partial_nest` table, on by default in correct mode for two-way
+  partial-depth bands: the parent's first level above the band is given the water that the band's top moved, not what the parent's own
+  wind moved there. The difference was made or lost. `balance_water = false` restores the old results; one-way bands,
+  full-depth nests and exact mode are unchanged. An older checkpoint resumes without it and says so.
 - Upstream WOOF 1.2.12 and 1.2.13 (gpuwm 3.1.0, gpuwm-hex 0.8.0). **Default results change for every forecast and
   every WOOF-RDA analysis**: about 70 new repairs of WRF's and MPAS's physics, starts and boundaries, 32-bit kernels
   on the hex route, and an open model top on the WRF route (`top_lid = false`). Exact mode takes none of the repairs.

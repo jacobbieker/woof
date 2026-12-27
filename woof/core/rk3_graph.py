@@ -507,6 +507,8 @@ def _rk3_graph_eligible(state, cfg, acoustic: bool, mass_flux_observer, mass_flu
     from woof import numerics
     if dycore.WRF_EXACT or numerics.mode() == "strict" or not acoustic:
         return False
+    if getattr(state, "_band_balances", ()):     # partial_nest_balance reads the last stage's arguments
+        return False
     if float(cfg.dt) < 0:
         # The graph's pointer kernels are the forward advection tier; a
         # backward step (the digital filter's) needs WRF's sign(1,time_step)

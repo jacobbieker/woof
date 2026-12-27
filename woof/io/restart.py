@@ -511,7 +511,7 @@ STATE_REBUILT_ATTRS = frozenset({
     "_mp_held_windows",
     # The bands that measure this parent's fallout through their interface:
     # bound when the band is built, empty between its parent's steps.
-    "_mp_fall_through", "_mp_fall_inline", "_mp_fall_open_top",
+    "_mp_fall_through", "_mp_fall_inline", "_mp_fall_open_top", "_band_balances",
     # The receipt's count of a mixed-scheme nest's start conversion, set when
     # the nest is built (woof.ingest.nest_init): no model state.  Without the
     # row a parent-started mixed-microphysics nest could write no checkpoint.
@@ -872,6 +872,8 @@ from woof.core.output_diagnostics import PERSISTENT as OUTPUT_PERSISTENT
 from woof.avgflx_contract import PERSISTENT as AVGFLX_PERSISTENT
 
 SERIALIZED_SCRATCH_SLOTS = frozenset({
+    # The water a partial-depth band's parent still owes at the interface (woof.core.partial_nest_balance).
+    "band_water_debt",
     *AVGFLX_PERSISTENT,
 
     "afwa_precip", "afwa_totprecip", "afwa_pwat", "afwa_mslp",

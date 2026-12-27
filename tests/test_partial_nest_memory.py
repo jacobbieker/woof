@@ -143,6 +143,19 @@ def test_the_fallout_arrays_are_priced_with_the_key_only():
     assert shapes["fallout_inline"] == (5, 30, 30)
 
 
+def test_the_balances_arrays_are_priced_with_the_key_only():
+    from woof.config import RunConfig
+    from woof.core.partial_nest import PartialNestBand
+    from woof.core.partial_nest_memory import coupling_shapes
+    wet = RunConfig(nx=30, ny=30, nz=20, dx=1e3, dy=1e3, ztop=1e4, dt=6.0, run_seconds=60.0, moist=True, mp_physics=8)
+    band = PartialNestBand(k_top=10, parent_grid_ratio=3, parent_time_step_ratio=3,
+                           i_parent_start=5, j_parent_start=5, nx=30, ny=30)
+    off = coupling_shapes(wet, wet, band)
+    on = coupling_shapes(wet, wet, dataclasses.replace(band, balance_water=True))
+    assert set(on) - set(off) == {"balance_sums", "balance_work"}
+    assert on["balance_sums"] == (24, 10, 10) and on["balance_work"] == (72, 31, 31)
+
+
 def test_the_columns_rebuilt_arrays_are_priced_without_radiation():
     """``woof go`` makes the full-depth column for every band, and its rebuilt
     arrays are its own."""

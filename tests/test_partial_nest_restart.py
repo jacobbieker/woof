@@ -37,15 +37,16 @@ def _map_factor(x, y):
 
 def _tree(nests, *, name, seconds, restart_s, time_step, fract=(0, 1)):
     """The idealized tree execute_experiment steps, over an already coupled
-    chain of bands (coarse to fine)."""
+    chain of bands (coarse to fine), or over bands of the root side by side."""
     from woof.core.partial_nest_run import PartialNestCoupler, chain_experiment
     from woof.verify.cases.nest_ideal_common import assemble_idealized_tree
     exp = chain_experiment(nests[0].pcfg, [(n.band, n.ccfg) for n in nests],
                            run_seconds=seconds, time_step=time_step, time_step_fract=fract)
     root = dataclasses.replace(exp.domains[0], run=dataclasses.replace(
         exp.domains[0].run, restart_interval_s=restart_s))
-    exp = dataclasses.replace(exp, name=name, restart_interval_s=restart_s,
-                              domains=(root,) + exp.domains[1:])
+    bands = tuple(dataclasses.replace(dc, parent_id=1) if nest.parent is nests[0].parent else dc
+                  for dc, nest in zip(exp.domains[1:], nests))
+    exp = dataclasses.replace(exp, name=name, restart_interval_s=restart_s, domains=(root,) + bands)
     by_id = {n + 2: nest for n, nest in enumerate(nests)}
     model = assemble_idealized_tree(
         exp, nests[0].parent, grids=[SimpleNamespace()] * len(exp.domains),
@@ -116,6 +117,25 @@ def _falling(directory, child_mp, parent_mp=8):
     return (nest,)
 
 
+def _owing(directory, bands=1):
+    """Thompson bands whose parent takes back what they lift (balance_water), with cells
+    in debt from the start; two of them stand side by side under one parent."""
+    from woof.core.partial_nest_run import PartialNest
+    from woof.verify.partial_nest_envelope import _attach_child_physics, build_chain
+    physics = dict(feedback=1, balance_water=True)
+    nests = [build_chain("moist_bubble", band_overrides=dict(physics, **o))[0][0]
+             for o in (({},) if bands == 1 else (dict(i_parent_start=6, nx=54), dict(i_parent_start=34, nx=54)))]
+    if bands == 2:
+        first, second = nests
+        nests[1] = PartialNest(first.parent, first.pcfg, second.coord, second.child, second.ccfg, second.band)
+        _attach_child_physics(nests[1])
+    for nest in nests:
+        owed, m = nest.balance.debt(), nest.species.index("qv")
+        for i in range(owed.shape[2]):                  # some of it is soon paid, some is not
+            owed[m, :, i] = -4.0 * i
+    return tuple(nests)
+
+
 CASES = {
     # name: (builder, seconds, restart interval, time_step, fraction)
     "one_band": (_chain("gravity_wave"), 72.0, 36.0, 12, (0, 1)),
@@ -131,6 +151,9 @@ CASES = {
         directory, physics=dict(moist=True, moist_cq=True, mp_physics=8),
         child_physics=dict(mp_physics=1), band_overrides=dict(feedback=1)),
         6.0, 3.0, 0, (3, 10)),
+    # Water owed at the interface (balance_water), part of it unpaid at the checkpoint.
+    "owing": (_owing, 72.0, 36.0, 12, (0, 1)),
+    "owing_side_by_side": (lambda directory: _owing(directory, bands=2), 72.0, 36.0, 12, (0, 1)),
     # Rain and ice falling through the interface (carry_fallout).
     "falling": (lambda directory: _falling(directory, 8), 6.0, 3.0, 0, (3, 10)),
     "falling_mixed": (lambda directory: _falling(directory, 1), 6.0, 3.0, 0, (3, 10)),
@@ -173,6 +196,9 @@ def test_a_resumed_band_is_the_continuous_band(name, tmp_path):
     want, got = _members(whole[seconds]), _members(resumed[seconds])
     first = _members(whole[interval])
     assert set(want) == set(got) == set(range(1, len(nests) + 2))
+    for gid in range(2, len(nests) + 2) if name.startswith("owing") else ():
+        owed = first[gid]["scratch/band_water_debt"]
+        assert owed.min() < 0.0 and not np.array_equal(owed, want[gid]["scratch/band_water_debt"])
     for gid in want:
         assert set(want[gid]) == set(got[gid]), gid
         for key, value in want[gid].items():
@@ -187,6 +213,7 @@ def test_a_resumed_band_is_the_continuous_band(name, tmp_path):
         receipt = model.node(gid).coupler.transition_receipt()
         assert receipt["current_process_coverage_complete"], gid
         assert receipt["force_count_matches_parent_steps"], gid
+        assert (receipt.get("interface_water_owed", {}).get("qv", 0.0) > 0.0) is name.startswith("owing")
 
 
 @requires_gpu
