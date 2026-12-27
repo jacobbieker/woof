@@ -63,11 +63,17 @@ releases and is kept as upstream wrote it.
 - `--history-vars` takes `ust`, `znt`, `snowc`, `lai`, `canwat`, `grdflx`, `sfcrunoff` and `udrunoff`, which the
   histories already held.
 - `--physics cu_physics=3 --physics ishallow=1` on a hex run is no longer refused as a Grell key without a Grell scheme.
-- RRTMG-K radiation (`ra_lw_physics` and `ra_sw_physics = 14`) starts again under fast numerics; it was handed the
-  RRTMG module, which has none of its kernels.
+- Grell-Freitas forecasts (`cu_physics = 3`) on CUDA keep their compiled kernel between starts. It was compiled again
+  at every start, 4 to 8 minutes each time.
+- A hex run compiles its physics kernels ahead of time again; since 1.2.12 that step stopped with a `parent_id` warning
+  and each kernel was compiled when it was first called.
 - WOOF-RDA's regional 4D-Var runs again: it stopped at its first adjoint step (`Unhandled kernels in compiled
   adjoint`) since the transport step computes the moisture-advection rate for the cumulus schemes (#1667). The
   4D-Var's physics runs no cumulus scheme, so the two kernels need no derivative there.
+- RRTMG-K radiation (`ra_lw_physics = ra_sw_physics = 14`) runs again in a default (fast) WRF-route forecast. Every
+  release from `metal-v1.2.4.1` until this one stops at the first shortwave call (`'CudaSWK' object has no attribute
+  '_fast_lock'`), on CUDA and Metal. A hex run was affected
+  only when continued with `woof resume` or `woof branch`; strict numerics were not affected.
 - Metal: regional gradients and 4D-Var with the Noah land surface load again. Every release from
   `metal-v1.2.10.327` (#1840) until this one stops with a `WorkaroundDrift` error when it loads the Noah gradient
   kernels on a Mac. No result was wrong, and CUDA was not affected.
