@@ -99,6 +99,8 @@ _PROVIDERS: dict[str, tuple[str, ...]] = {
     # (WOOF 1.1.6) nvidia.nccl, the optional NCCL wheel woof/hex/nccl_runtime.py looks in -- see _OPTIONAL_BY_DESIGN.
     "nvidia": ("nvidia-nccl-cu12", "nvidia-nccl-cu13"),
     "cfgrib": ("cfgrib",),
+    # The dynamical.org AIFS archives' GRIB codec -- see _OPTIONAL_BY_DESIGN.
+    "gribberish": ("gribberish",),
     "cftime": ("cftime",),
     "mpi4py": ("mpi4py",),
     "tomli": ("tomli",),
@@ -399,6 +401,10 @@ _EARTH2_INTERPRETER = (
 )
 
 _OPTIONAL_BY_DESIGN: dict[str, str] = {
+    "gribberish": (
+        "woof/hex/aifs_dynamical_intermediate.py registers its zarr codec to decode ECMWF's GRIB in the dynamical.org "
+        "AIFS archives; without it that source alone refuses, naming the pip install."
+    ),
     "host_backend": (
         "tools/kernel_probe.py --host puts tools/thompson_real_column_parity on "
         "sys.path to run a kernel on its host shim; that directory does not ship "
