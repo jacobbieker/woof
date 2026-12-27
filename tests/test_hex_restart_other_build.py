@@ -425,6 +425,9 @@ def test_a_repair_without_a_setting_is_named(monkeypatch, capsys):
     assert "goes on with 1.2.13's Noah" in capsys.readouterr().out
     monkeypatch.setattr(physics_repairs, "repairs_on", lambda: False)
     assert physics_repairs.changed_line(Cfg(units={"wsm6"})) == ""
+    monkeypatch.setattr(physics_repairs, "exact_words", lambda: True)      # an exact run's edges changed
+    assert "water vapour alone" in physics_repairs.changed_line(Cfg(units={"wsm6"}, specified=True, nested=False))
+    assert physics_repairs.changed_line(Cfg(units={"wsm6"}, specified=False, nested=False)) == ""
 
 
 def test_a_region_from_an_older_checkpoint_keeps_how_its_scalars_moved(tmp_path, capsys):
