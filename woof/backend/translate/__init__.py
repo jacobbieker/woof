@@ -1962,6 +1962,43 @@ class _Rewriter:
         first, last = min(marks), max(marks)
         return first, last, self.span(stmts[first])[0], self._statement_end(stmts[last])
 
+    def _retry_to_block_end(self, block, stmts, cases, jumps, chain, wrappers) -> bool:
+        """One label that every jump goes back to -> ``while (true) { the block from the label on; break; }``, a jump
+        being ``continue``: the declarations after the label stay in scope to the block's end, and each pass makes them
+        again, as the jump does.  False (nothing edited) for any other shape: a second label, a jump forward or out of
+        a loop, switch or wrapper, a break or continue of the block meant for a loop around it.
+
+        THE BREAKAGE THIS PREVENTS: RUC's drainage fix (1.2.13, on in a default forecast) solves an overdrawn column a
+        second time this way, and no default forecast with RUC land started on Metal."""
+        if len(cases) != 1:
+            return False
+        label = next(iter(cases.values()))[1]
+        start = self.span(label)[0]
+        inside = [st for st in stmts if self.span(st)[0] >= start]
+        end = self._statement_end(inside[-1])
+        if any(True for st in inside for _ in self._unenclosed_jumps(st)):
+            return False
+        for g in jumps:
+            at = self.span(g)[0]
+            if at < start or any(w["rs"] <= at < w["close"] and w["rs"] >= self.span(block)[0] for w in wrappers):
+                return False
+            for a in chain(g)[1:]:
+                if self.span(a) == self.span(block):
+                    break
+                if a.kind.name in self._LOOPS:
+                    return False
+        tokens = list(label.get_tokens())
+        if len(tokens) < 2 or tokens[1].spelling != ":":
+            return False
+        self.edits.replace(tokens[0].extent.start.offset, tokens[1].extent.end.offset, "")
+        for g in jumps:
+            self.edits.replace(*self.span(g), "continue")
+        self.edits.insert(start, "while (true) { ", rank=-50_000 - (end - start))
+        self.edits.insert(end, " break; }", rank=_GOTO_CLOSE - 1)
+        wrappers.append({"kind": "retry", "rs": start, "close": end, "flag": None, "name": label.spelling,
+                         "jumps": [], "node": label, "block": block})
+        return True
+
     def _dispatch_block(self, block, jumps, n, parent, chain, wrappers):
         """The labels of one block, whatever the shape of their jumps ->
         ``while (true) { switch (st) { case 0: ... case k: ... } break; }``.
@@ -1985,6 +2022,9 @@ class _Rewriter:
             tops.append((g, next(a for a in chain(g) if parent(a) is not None
                                  and self.span(parent(a)) == self.span(block) and parent(a).kind == K.COMPOUND_STMT)))
         region = stmts[first:last + 1]
+        if any(st.kind == K.DECL_STMT for st in region) and self._retry_to_block_end(block, stmts, cases, jumps, chain,
+                                                                                     wrappers):
+            return
         for st in region:
             if st.kind == K.DECL_STMT:
                 self.refuse(st, "a declaration among the statements of a dispatched goto block")
