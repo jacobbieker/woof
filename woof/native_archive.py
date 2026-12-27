@@ -1,9 +1,9 @@
 """metal-woof's native programs, unpacked once from the one archive its wheel carries.
 
 The Mac wheel holds ``recast_woof_native/bridges.tar.xz`` instead of the
-directory ``bridges``: 13 MB in place of 34 MB, because the programs share most
+directory ``bridges``: 17 MB in place of 40 MB, because the programs share most
 of their code, and PyPI refuses a wheel above 104,857,600 bytes.  The first
-command that needs one unpacks all of them, about 80 MB, into
+command that needs one unpacks all of them, about 105 MB, into
 
     ``$WOOF_NATIVE_DIR`` or ``$XDG_CACHE_HOME/woof/native`` (``~/.cache/woof/native``)
 
@@ -158,7 +158,7 @@ def unpacked(archive: Path) -> Path:
     except (OSError, EOFError, ValueError, KeyError, TypeError, tarfile.TarError) as error:
         text = f"its native programs could not be unpacked into {directory}: {error}"
         if isinstance(error, OSError):
-            raise UnpackError(f"{text}.  They need about 80 MB there; {DIRECTORY_ENV} names another folder",
+            raise UnpackError(f"{text}.  They need about 105 MB there; {DIRECTORY_ENV} names another folder",
                               f"export {DIRECTORY_ENV}=/path/to/a/folder") from error
         raise UnpackError(f"{text}.  The archive {archive} is damaged") from error
     return directory

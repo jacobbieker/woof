@@ -8145,7 +8145,7 @@ It needs CMake and the Xcode command-line tools (`brew install cmake`,
 `xcode-select --install`): woof builds a small Metal launcher on first use.
 
 **What the wheel unpacks.** The Rust programs travel as one compressed archive.
-The first command that needs one unpacks them all, about 80 MB, into
+The first command that needs one unpacks them all, about 105 MB, into
 `~/.cache/woof/native/<checksum>` (under `$XDG_CACHE_HOME` when that is set).
 Nothing is downloaded. `WOOF_NATIVE_DIR` names another folder, for example when
 the home folder is full or cannot be written. Each release that changes a

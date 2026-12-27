@@ -273,3 +273,33 @@ def test_the_size_check_follows_the_build_before_the_upload_of_the_wheel():
     at = {key: next(i for i, s in enumerate(steps) if key in s.get("run", "") + s.get("uses", ""))
           for key in ("-m build --wheel", "wheel_under_limit.py", "actions/upload-artifact")}
     assert at["-m build --wheel"] < at["wheel_under_limit.py"] < at["actions/upload-artifact"]
+
+
+def _project_tool():
+    spec = importlib.util.spec_from_file_location("metal_woof_project", ROOT / "tools/metal_woof_project.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_mac_wheels_tree_loses_only_the_named_files(tmp_path):
+    tool = _project_tool()
+    kept = {"woof/data/mynn/tables.bin", "woof/hex/data/places.v1.json", "woof/verify/mrf_oracle.py"}
+    dropped = {"woof/data/keps/wrf471/defined/a.xz"} | {
+        pattern.replace("**/*", "a.bin").replace("*", "x") for pattern in tool.LEFT_OUT}
+    for name in kept | dropped:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x")
+    assert set(tool.leave_out(tmp_path)) == dropped
+    assert {p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()} == kept
+
+
+def test_a_checkout_is_never_thinned(tmp_path):
+    (tmp_path / ".git").write_text("gitdir: elsewhere")
+    with pytest.raises(SystemExit, match="git checkout"):
+        _project_tool().leave_out(tmp_path)
+
+
+def test_every_left_out_pattern_names_files_of_this_tree():
+    for pattern in _project_tool().LEFT_OUT:
+        assert any(path.is_file() for path in ROOT.glob(pattern)), pattern
