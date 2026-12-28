@@ -159,6 +159,33 @@ def test_binary32_path_within_its_precision():
         assert float(np.abs(g - r).max()) < tol, (name, float(np.abs(g - r).max()))
 
 
+def test_the_compact_binary32_land_is_the_binary32_land():
+    """The land of WOOF_GFS_V17_FAST_FORWARD=1 on the same columns.  Metal's compiler built both wrong (468 K, NaN)."""
+    cp = _device_or_skip()
+    nc = pytest.importorskip("netCDF4")
+    from woof.core.gfs_v17_fast_kernels import NoahmpGfsCompactF32
+    from woof.core.noahmp_gfs import suite_options
+    _, plain, _ = _run_fixture("f32", suite_options())
+    I = nc.Dataset(FIX / "c55-h12-64col.in.nc")
+    ncol = I.dimensions["col"].size
+    m = NoahmpGfsCompactF32(ncol)
+    words = {"real_t": np.float32, "double": np.float32, "int": np.int32, "bool": np.int32}
+    fields, names, scalars = {}, {}, {}
+    for f in m._specs:
+        std = names[f["name"].lower()] = f.get("std") or f["name"]
+        if f["kind"] == "array" and std in I.variables:
+            fields[std] = cp.asarray(np.ascontiguousarray(np.array(I[std][:]).astype(words[f["ctype"]])))
+        elif f["kind"] == "array" and (f["intent"] == "out" and f["rank"] == 1 or f["name"] in ("rmol1", "flhc1", "flqc1")):
+            fields[std] = cp.zeros(ncol, words[f["ctype"]])
+        elif f["kind"] == "scalar":
+            scalars[std] = np.array(I[std][:]).item() if std in I.variables else 0
+    m.run_pass(fields, names, {}, lambda d, key: d.get(key), lambda d, key: scalars[key])
+    cp.cuda.Device().synchronize()
+    for name, tol in (("tskin", 2e-3), ("stc", 1e-3), ("smc", 1e-5), ("hflx", 5e-5), ("evap", 2e-8)):
+        a, b = (cp.asnumpy(x).astype(np.float64) for x in (fields[names[name]], plain[name]))
+        assert float(np.abs(a - b).max()) < tol, (name, float(np.abs(a - b).max()))
+
+
 # ---- land heat (WOOF_GFS_V17_LAND_HEAT) ----------------------------------------------------------------------------
 
 #: Columns of the fixture under a high sun: dry grassland (soil liquid 0.046), and open shrubland whose canopy the dry
