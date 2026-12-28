@@ -394,6 +394,21 @@ extern "C" __global__ void pointer_array_field(const Tab* tp, float* out) {
 '''
 
 
+def test_an_array_of_pointers_declared_with_plain_arrays_after_it(cp):
+    """Upstream 1.2.13's ocean column (pwp.cu): the pointers' space qualified the plain arrays too, and Metal refused it."""
+    module = cp.RawModule(code="""
+extern "C" __global__ void k(float* a, float* b, float* out) {
+    int i = threadIdx.x + blockIdx.x * blockDim.x;
+    if (i >= 4) return;
+    float *low[2]={a,b},was[2][3],gain[2][3];
+    for (int f = 0; f < 2; f++) for (int m = 0; m < 3; m++) { was[f][m] = low[f][i]; gain[f][m] = was[f][m] * m; }
+    out[i] = gain[0][2] + gain[1][1];
+}""")
+    a, b, out = cp.arange(4, dtype=cp.float32), cp.full(4, 10.0, dtype=cp.float32), cp.zeros(4, dtype=cp.float32)
+    module.get_function("k")((1, 1, 1), (4, 1, 1), (a, b, out))
+    np.testing.assert_array_equal(cp.asnumpy(out), 2.0 * np.arange(4) + 10.0)
+
+
 def test_struct_field_array_of_pointers(cp):
     import ctypes
 

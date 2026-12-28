@@ -3865,14 +3865,19 @@ class _Rewriter:
         cannot carry the space its uses are given: the alias names the
         pointee and every use spells the ``*`` after it, so a use's
         ``device`` qualifies the pointee as on a plain pointer."""
+        from woof.backend.translate.spaces import _record_name
         K = self.ci.CursorKind
         aliases = {}
         for node in self.tu.cursor.walk_preorder():
             if node.kind not in (K.TYPE_ALIAS_DECL, K.TYPEDEF_DECL) or not self.main_file(node):
                 continue
             under = node.underlying_typedef_type
-            if under.kind.name != "POINTER" or under.get_pointee().get_canonical().kind.name in (
-                    "POINTER", "FUNCTIONPROTO", "FUNCTIONNOPROTO", "RECORD"):
+            if under.kind.name != "POINTER":
+                continue
+            pointee = under.get_pointee().get_canonical()
+            # gpuwm_w64 is the double of a unit narrowed to binary32 (woof/fp32_source.py)
+            if pointee.kind.name in ("POINTER", "FUNCTIONPROTO", "FUNCTIONNOPROTO") or (
+                    pointee.kind.name == "RECORD" and _record_name(pointee) != "gpuwm_w64"):
                 continue
             toks = list(node.get_tokens())
             if node.kind == K.TYPE_ALIAS_DECL:
@@ -4632,6 +4637,34 @@ class _Rewriter:
         tokens = list(node.get_tokens())
         if tokens:
             self.edits.insert(tokens[0].extent.start.offset, f"{next(iter(spaces), 'thread')} ", rank=-20_000)
+            self._split_after_pointer_array(node, stmt)
+
+    def _split_after_pointer_array(self, node, stmt):
+        """``float *low[2]={tlo,slo},was[2][10],gain[2][10];`` (upstream 1.2.13's
+        pwp.cu): the array's space must not qualify the plain values declared
+        after it, so they become a declaration of their own."""
+        K = self.ci.CursorKind
+        declared = [c for c in stmt.get_children() if c.kind == K.VAR_DECL] if stmt is not None else []
+        if len(declared) < 2:
+            return
+        def plain(t):
+            t = t.get_canonical()
+            while t.kind.name == "CONSTANTARRAY":
+                t = t.element_type.get_canonical()
+            return t if t.kind.name not in ("POINTER", "LVALUEREFERENCE") else None
+        rest = [plain(d.type) for d in declared[1:]]
+        if declared[0].get_usr() != node.get_usr() or None in rest or len({t.spelling for t in rest}) != 1:
+            self.refuse(node, f"the array of pointers {node.spelling!r} is declared together with other pointers")
+        depth = 0
+        for tok in stmt.get_tokens():
+            if tok.spelling in ("(", "[", "{"):
+                depth += 1
+            elif tok.spelling in (")", "]", "}"):
+                depth -= 1
+            elif tok.spelling == "," and depth == 0:
+                self.edits.replace(tok.extent.start.offset, tok.extent.end.offset,
+                                   f"; {self._spell_type(rest[0], drop_const=True)} ")
+                return
 
     def _is_null(self, e):
         while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR", "CSTYLE_CAST_EXPR") and list(e.get_children()):
