@@ -672,6 +672,7 @@ def candidates():
     for unit in ("UNIT", "F32_UNIT"):
         yield ["call", "core.thompson_fast_pow", "unit_source", getattr(_core("thompson_fast_pow"), unit)]
     yield ["call", "core.gfl_873b414", "cuda_source", True]
+    yield ["call", "core.gfl_873b414", "cuda_source", True, True, True]        # what a forecast in correct mode runs
     yield ["call", "table_kernels", "source"]
     for module, function in (("core.gfl_873b414", "cuda_source"), ("core.p3_device", "p3_module"),
                              ("core.p3_device", "p3_source"), ("core.p3_device", "p3_reflectivity_source"),

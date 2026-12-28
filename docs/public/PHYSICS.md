@@ -2933,7 +2933,8 @@ passes it zero cloud water and ice, so in WRF it never does. In correct mode
 ice, on the WRF route and the hex column route. A column of 6.5 km or more
 gets the same words either way. On 581 columns from a hex forecast, 59 of
 them (3.3 to 20 km) kept as a test, the result is, word for word, that of WRF
-4.8.1's compiled scheme handed the same cloud. `gf_grid_cloud = false`, or `--physics-correct-skip FQ39` on the hex
+4.8.1's compiled scheme handed the same cloud (`gf_closed_column` and
+`gf_thin_layer_downdraft` off, which are not WRF's). `gf_grid_cloud = false`, or `--physics-correct-skip FQ39` on the hex
 route, goes back; exact mode never reads the cloud.
 
 It changes forecasts below 6.5 km a great deal: the rain moves from the

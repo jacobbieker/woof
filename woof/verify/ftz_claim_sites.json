@@ -57802,10 +57802,10 @@
     },
     {
       "file": "woof/core/gfl_873b414.py",
-      "line": 43672,
+      "line": 43677,
       "kind": "prose",
-      "anchor": "return compile_no_ftz(cuda_source(closed_heat, thin_layer_downdraft), module_key=MODULE_KEY, filename='gfl_873b414_lanes.cu', device=device)",
-      "anchor_sha256": "61b17f21c7f001c4caafbfd045b66cf9ba3c60ce89af67055bcb75f2f55bf8c8",
+      "anchor": "return compile_no_ftz(cuda_source(closed_heat, thin_layer_downdraft, grid_cloud), module_key=MODULE_KEY, filename='gfl_873b414_lanes.cu', device=device)",
+      "anchor_sha256": "980e7d2f72263e3636f795b07cf79aa9b1f1bf480eb2df75a521e93bcc262d82",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
