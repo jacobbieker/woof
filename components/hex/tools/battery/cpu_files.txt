@@ -2655,3 +2655,5 @@ tests/test_mpasphys_fq_correct_mode_v842.py
 tests/test_pv_output_rrfs.py
 tests/test_rrfs_fixed_momentum_viscosity.py
 tests/test_rrfs_v842_findings.py
+# SCRIP and ESMF mesh files (woof hex mesh-export) and the channel cut's door text, host-only.
+tests/test_mesh_export.py

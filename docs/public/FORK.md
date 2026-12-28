@@ -3752,7 +3752,7 @@ ESMF finds the areas written (3e-6 a cell at worst), and a constant field keeps 
 between the hex mesh and a 5-degree grid. Planar meshes are refused.
 
 `woof hex cull --region` also reads `{"kind": "channel", "lat_deg": [SOUTH, NORTH]}`: the band between two parallels
-round the whole globe, with the seven boundary rings on both sides. MPAS-Limited-Area has this shape too; ours is
+round the whole globe, with the seven boundary rings on both sides (fewer where a parallel is within seven cells of a pole). MPAS-Limited-Area has this shape too; ours is
 written from its description, so it is held to the band's area and rings and not to that tool's bytes. Every other
 region's cut is unchanged.
 

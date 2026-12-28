@@ -64,6 +64,15 @@ def _solid_angle(lat, lon):
     return mesh_export._triangles(p[:, 0], p).sum(axis=1)
 
 
+def _centres(grid, scrip, esmf=None):
+    g = _read(grid)
+    lat, lon = np.degrees(g["latCell"]), np.degrees(g["lonCell"])
+    np.testing.assert_array_equal(scrip["grid_center_lat"], lat)
+    np.testing.assert_array_equal(scrip["grid_center_lon"], lon)
+    if esmf is not None:
+        np.testing.assert_array_equal(esmf["centerCoords"], np.stack((lon, lat), axis=-1))
+
+
 @pytest.mark.parametrize("cells", [None, np.arange(40, 90)], ids=["global", "limited-area"])
 def test_both_files_hold_the_same_counter_clockwise_polygons(tmp_path, cells):
     grid = _grid(tmp_path / "g.nc", cells=cells)
@@ -72,6 +81,7 @@ def test_both_files_hold_the_same_counter_clockwise_polygons(tmp_path, cells):
     assert s["grid_dims"].tolist() == [receipt["cells"]]
     np.testing.assert_allclose(_solid_angle(s["grid_corner_lat"], s["grid_corner_lon"]), s["grid_area"], rtol=1e-10)
     np.testing.assert_array_equal(s["grid_area"], e["elementArea"])
+    _centres(grid, s, e)
     for k in range(receipt["cells"]):
         n = e["numElementConn"][k]
         assert (e["elementConn"][k, :n] >= 1).all() and (e["elementConn"][k, n:] == -1).all()
@@ -88,7 +98,8 @@ def test_a_clockwise_row_is_turned_and_the_radius_and_block_size_do_not_matter(t
     mesh_export.export_mesh(_grid(tmp_path / "g.nc"), scrip=tmp_path / "s.nc")
     wanted = _read(tmp_path / "s.nc")
     grid = _grid(tmp_path / "unit.nc", radius=1.0, clockwise=(3, 77))
-    receipt = mesh_export.export_mesh(grid, scrip=tmp_path / "t.nc", block=37)
+    receipt = mesh_export.export_mesh(grid, scrip=tmp_path / "t.nc", esmf=tmp_path / "u.nc", block=37)
+    _centres(grid, _read(tmp_path / "t.nc"), _read(tmp_path / "u.nc"))
     assert receipt["corners_reversed"] == 2
     got = _read(tmp_path / "t.nc")
     np.testing.assert_allclose(got["grid_area"], wanted["grid_area"], rtol=1e-13)
@@ -108,6 +119,10 @@ def test_the_mask_follows_the_field_named(tmp_path):
     np.testing.assert_array_equal(_read(tmp_path / "e.nc")["elementMask"], expected)
     with pytest.raises(mesh_export.MeshExportRefusal, match="no field lakes"):
         mesh_export.export_mesh(grid, scrip=tmp_path / "x.nc", mask_field="lakes")
+    whole = _read(grid)
+    other = _grid(tmp_path / "other.nc", latCell=whole["latCell"][::-1], lonCell=whole["lonCell"][::-1])
+    with pytest.raises(mesh_export.MeshExportRefusal, match="another mesh"):
+        mesh_export.export_mesh(grid, scrip=tmp_path / "x.nc", mask_field="landmask", mask_file=other)
 
 
 def test_a_mesh_that_would_be_written_wrong_is_refused_and_leaves_no_file(tmp_path):
@@ -115,7 +130,12 @@ def test_a_mesh_that_would_be_written_wrong_is_refused_and_leaves_no_file(tmp_pa
     wrong_area = _grid(tmp_path / "a.nc", areaCell=np.full(300, 4 * math.pi / 300))   # unit-sphere areas, metres radius
     with pytest.raises(mesh_export.MeshExportRefusal, match="same units"):
         mesh_export.export_mesh(wrong_area, scrip=out)
-    assert not out.exists()
+    assert not out.exists() and not list(tmp_path.glob("*.partial"))
+    older = tmp_path / "older.nc"
+    older.write_bytes(b"kept")
+    with pytest.raises(mesh_export.MeshExportRefusal, match="same units"):    # found only after all cells are written
+        mesh_export.export_mesh(wrong_area, scrip=older, esmf=out, clobber=True)
+    assert older.read_bytes() == b"kept" and not out.exists() and not list(tmp_path.glob("*.partial"))
     grid = _grid(tmp_path / "g.nc")
     with netCDF4.Dataset(grid, "a") as f:
         f["verticesOnCell"][5, 0] = 0

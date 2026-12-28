@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,8 @@ BLOCK = 1_000_000
 #: How far the sum of areaCell may be from the sum of the polygons' own areas. A static file's binary32 fields and the
 #: kite-sum areas MPAS stores agree far better; a wrong radius is wrong by 1e13.
 AREA_TOLERANCE = 1.0e-3
+#: How far apart (radians) one cell may be in the grid and in a mask file, whose positions may be binary32.
+SAME_PLACE = 2.0e-6
 #: The largest variable the classic 64-bit-offset format holds.
 CLASSIC_LIMIT = 2 ** 32 - 4
 
@@ -99,6 +102,11 @@ def _mask(grid: Any, path: Path, field: str | None, mask_file: Path | None, n_ce
         if values.shape != (n_cells,):
             raise MeshExportRefusal(f"{field} of {name} has shape {values.shape}; a mask has one value for each of the "
                                     f"grid's {n_cells} cells")
+        if source is not grid and {"latCell", "lonCell"} <= set(source.variables):
+            place = [_unit(*(np.asarray(f[n][:], np.float64) for n in ("latCell", "lonCell"))) for f in (grid, source)]
+            if place[0].shape != place[1].shape or np.abs(place[0] - place[1]).max(initial=0.0) > SAME_PLACE:
+                raise MeshExportRefusal(f"the cells of {name} are not where the grid's are; its {field} belongs to "
+                                        "another mesh, or to this one in another cell order")
         return (values != 0).astype(np.int32)
     finally:
         if source is not grid:
@@ -109,9 +117,14 @@ def _create(path: Path, clobber: bool, largest: int) -> Any:
     from netCDF4 import Dataset
     if path.exists() and not clobber:
         raise MeshExportRefusal(f"{path} already exists; pass --clobber to replace it")
-    file = Dataset(path, "w", format="NETCDF3_64BIT_OFFSET" if largest <= CLASSIC_LIMIT else "NETCDF4")
+    file = Dataset(_partial(path), "w", format="NETCDF3_64BIT_OFFSET" if largest <= CLASSIC_LIMIT else "NETCDF4")
     file.set_fill_off()
     return file
+
+
+def _partial(path: Path) -> Path:
+    """Where ``path`` is written until every output is complete, so a failure leaves an older file as it was."""
+    return path.with_name(path.name + ".partial")
 
 
 def _variable(file: Any, name: str, kind: str, dims: tuple[str, ...], fill: Any = None, **attributes: str) -> Any:
@@ -131,19 +144,25 @@ def export_mesh(grid_path: Path, *, scrip: Path | None = None, esmf: Path | None
     if len({p.resolve() for p in (*outputs, *inputs)}) != len(outputs) + len({p.resolve() for p in inputs}):
         raise MeshExportRefusal("each output needs a path of its own, different from the grid and the mask file")
     made: list[tuple[Path, Any]] = []
-    done = False
     with NETCDF, Dataset(grid_path) as grid:
         grid.set_auto_mask(False)
         try:
             receipt = _export(grid, Path(grid_path), scrip and Path(scrip), esmf and Path(esmf), mask_field, mask_file,
                               clobber, block, made)
-            done = True
+            for _, file in made:
+                file.close()                                    # the last data are written here, and may not fit
+            for path, _ in made:
+                os.replace(_partial(path), path)
             return receipt
-        finally:
+        except BaseException:
             for path, file in made:
-                file.close()
-                if not done:
-                    path.unlink(missing_ok=True)
+                try:
+                    if file.isopen():
+                        file.close()
+                except (OSError, RuntimeError):
+                    pass                                        # the first error is the one to report
+                _partial(path).unlink(missing_ok=True)
+            raise
 
 
 def _export(grid, grid_path, scrip, esmf, mask_field, mask_file, clobber, block, made) -> dict[str, Any]:
