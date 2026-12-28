@@ -1338,6 +1338,18 @@ def drop_kernel_handles() -> None:
     added after that look-up: tests/test_zadvect_implicit.py, run after a fast step with the same module, compared
     the fast one with WRF's words.
     """
+    graph = getattr(getattr(sys.modules.get("cupy"), "cuda", None), "Graph", None)
+    if isinstance(graph, type):
+        # A graph kept by its fields' addresses goes first: it launches functions of the modules dropped below, and a
+        # later test that gets the same addresses replayed it after they were unloaded.  The driver then crashed in
+        # cuGraphLaunch (WSM6, about one run in ten of tests/test_shared_card_scratch_gpu.py, 28 Dec 2026).
+        for name, module in list(sys.modules.items()):
+            for value in list(vars(module).values()) if module is not None and name.startswith("woof.") else ():
+                if type(value).__name__ == "StepGraph":
+                    value.clear()
+                elif isinstance(value, dict):
+                    for key in [key for key, kept in list(value.items()) if isinstance(kept, graph)]:
+                        del value[key]
     forget = getattr(sys.modules.get("cupy"), "clear_memo", None)       # a test's stand-in for CuPy has none
     if forget is not None:
         forget()
