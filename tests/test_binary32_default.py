@@ -58,12 +58,12 @@ def test_every_member_of_the_umbrella_is_a_default():
     assert set(rs.ALL_SUBSWITCH_ENVS) <= set(rs.FAST_DEFAULT_ENVS)
 
 
-@pytest.mark.parametrize("name", rs.FAST_DEFAULT_ENVS)
+@pytest.mark.parametrize("name", rs.default_parts())
 def test_each_part_is_on_and_a_named_zero_turns_that_part_off(name, monkeypatch):
     assert rs.requested_by(name) == rs.BY_DEFAULT
     monkeypatch.setenv(name, "0")
     assert rs.requested_by(name) is None
-    others = [other for other in rs.FAST_DEFAULT_ENVS if other != name]
+    others = [other for other in rs.default_parts() if other != name]
     assert all(rs.requested_by(other) == rs.BY_DEFAULT for other in others)
 
 
@@ -186,6 +186,15 @@ def test_tke_edmf_runs_the_binary64_column_its_setting_names(unit, monkeypatch):
     """THE BREAKAGE THIS PREVENTS (22 Dec 2026): ``satmedmf_precision = "double"``, the default, was narrowed to binary32
     by the default run.  On 3,072 built columns the heating was 0.005 K a day low on average (17 standard errors) and 0.12
     K a day off in the mean square, against 0.0002 for the column as written."""
+    monkeypatch.setenv(fp32.ENV, "1")
+    source = kernels.module_source(unit)
+    assert fp32.source_for(source) is source
+
+
+@pytest.mark.parametrize("unit", ["ysu", "ysu_480"])
+def test_ysu_keeps_its_binary64_repair_of_calm_air(unit, monkeypatch):
+    """THE BREAKAGE THIS PREVENTS (1.2.13): at a friction velocity of 1e-13 m/s a default run's heating was not finite;
+    tests/test_ysu.py::test_daz_flushed_ust_cube_keeps_exch_h_physical runs it on the card."""
     monkeypatch.setenv(fp32.ENV, "1")
     source = kernels.module_source(unit)
     assert fp32.source_for(source) is source
@@ -380,7 +389,7 @@ def test_another_configuration_runs_the_binary32_parts_and_one_line_says_why(mon
     said = capsys.readouterr().err
     assert not arwen_plus.requested()
     assert said.count("\n") == 1 and "WOOF-ArWen+ is not used by this run: mp_physics = 10" in said
-    assert all(rs.requested_by(name) == rs.BY_DEFAULT for name in rs.FAST_DEFAULT_ENVS)
+    assert all(rs.requested_by(name) == rs.BY_DEFAULT for name in rs.default_parts())
     assert arwen_plus.default_record() == {"on": False, "why": ["mp_physics = 10"]}
 
 
