@@ -295,6 +295,12 @@ class NoahmpGFS:
             flags.append("-DNMP_FAST")
         if precision == "f32":
             flags.append("-DNMP_FP32")
+            from woof.core.regional_speed import on_metal
+            if on_metal():
+                # THE BREAKAGE THIS PREVENTS: with small numbers flushed to zero, Metal's skin temperature was several K
+                # off under plants (468 K in one column, not a number in another); kept, it is within 7e-5 K of NOAA's
+                # Fortran, as CUDA's is.
+                flags.append("--ftz=false")
         flags += [f"-DNMP_OPT_{k}={v}" for k, v in sorted(opts.items())]
         self.source_sha256 = hashlib.sha256(src.encode()).hexdigest()
         from woof.certify.kernel_manifest import record_module
