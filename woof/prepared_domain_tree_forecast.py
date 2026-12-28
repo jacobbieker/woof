@@ -1193,15 +1193,19 @@ def _loads_store_direct(initialization, exp) -> bool:
     return bool(callable(answer) and answer(exp))
 
 
-def refuse_streamed_dormant_nests(exp, decisions, split_ids=()) -> None:
+def refuse_streamed_dormant_nests(exp, decisions, split_ids=(),
+                                  store_direct=False) -> None:
     """Stop before the first step a run whose waiting nest the plan streams.
 
     A spawned nest runs on the road the cold plan chose for it, and this
     route has no streamed-domain builder for a newborn, so a slot the plan
     put through host memory stopped the whole run when its storm formed,
     hours into the forecast.  The plan is known before the first step; so is
-    the refusal.
+    the refusal.  A ``store_direct`` route builds the newborn into its host
+    store (:mod:`woof.ingest.tiled_spawn`), so nothing is refused there.
     """
+    if store_direct:
+        return
     late = [dc for dc in exp.domains
             if getattr(dc, "spawn", None) is not None
             and int(dc.grid_id) not in set(split_ids)
@@ -4496,7 +4500,7 @@ def run_prepared_tree(
                 planning_exp, cold_nodes, machine=planning_machine,
                 decisions=cold_decisions, source=priced_boundary,
                 urban_columns=urban_columns)
-    refuse_streamed_dormant_nests(exp, cold_decisions, split_ids)
+    refuse_streamed_dormant_nests(exp, cold_decisions, split_ids, store_direct)
     store_ids = ({gid for gid, decision in cold_decisions.items() if decision.stream}
                  if store_direct else set()) | set(split_ids)
     refuse_streamed_parent_birth(exp, store_ids)
