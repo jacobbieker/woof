@@ -2853,7 +2853,8 @@ terms and fetches nothing; `--input` takes another file). Dust stays off by defa
 - `woof/hex/cell_overlap.py` gives the exact area each latitude/longitude box shares with each cell, in the plane of
   longitude and sin(latitude), with neighbouring cells cut at the same points, so nothing is lost or counted twice. It
   serves any field on such a grid: amounts are conserved, and means can have weights.
-- The sediment supply times area is kept, and checked to one part in a million against the source. The other four fields
+- The sediment supply times area is kept, checked to one part in a million: against the source's total on a global mesh,
+  cell by cell (each covered exactly once) on a region. Source points without soil or threshold are left out (1.5%). The other four fields
   are means weighted by the supply. NOAA's tool (rrfs-workflow `chem_prep_dust.sh`) interpolates between the four nearest
   points of a 3 km file that is not public, so its file differs from this one.
 - See `components/hex/docs/smoke.md` for the forecast options.

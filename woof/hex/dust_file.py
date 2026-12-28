@@ -10,7 +10,8 @@ between the four nearest points. This command averages over each cell instead.
 What is averaged how. The flux is proportional to the sediment supply (``ssm ** dust_gamma``, gamma 1 in NOAA's setting):
 
 * ``ssm_in`` is the mean over the whole cell, water and bare rock counting as zero, so supply times area is kept: that is
-  the total this command checks against the source;
+  the total this command checks against the source. Boxes without sand, clay or a threshold cannot raise dust in the
+  scheme and count as zero on both sides; the receipt gives their supply (``supply_without_soil``);
 * the four others are means over the boxes that have supply, weighted by it, because the soil of a box that gives no dust
   says nothing about the dust of the cell. The source marks such boxes with a threshold of 999 m s-1; a plain mean, or
   interpolation, mixes that mark in and turns off every cell at the edge of a desert.
@@ -22,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shlex
 import sys
 from pathlib import Path
 
@@ -138,7 +140,8 @@ def on_cells(source: dict, remap) -> tuple[dict, dict]:
     drag = np.empty((remap.cells, 12))
     for month in range(12):
         field = source["drag"][month]
-        drag[:, month] = np.where(gives, remap.mean(np.nan_to_num(field), supply)[0], 0.0)
+        known = np.where(np.isfinite(field), supply, 0.0)
+        drag[:, month] = np.where(gives, np.nan_to_num(remap.mean(field, known)[0]), 0.0)
     made["rdrag_m_in"] = drag
     made = {name: values.astype(np.float32) for name, values in made.items()}
     totals = remap.totals(supply)
@@ -173,6 +176,10 @@ def make(mesh, output, *, source_file, row=None, overwrite=False) -> dict:
                   remap.outline_area * remap.radius_m ** 2 / remap.cell_area_m2 - 1.0)))}
     reference = totals["source_whole_grid"] if whole_sphere and source["grid"].periodic else totals["on_the_cells"]
     away = abs(totals["written"] - reference) / max(reference, 1e-300)
+    # A region has no total of its own to meet. Under a global source each of its cells must be covered exactly once.
+    grid = source["grid"]
+    if grid.periodic and abs(np.sum(grid.box_area()) / (4.0 * np.pi) - 1.0) < 1e-9:
+        away = max(away, float(np.max(np.abs(remap.covered - 1.0))))
     if away > TOLERANCE or totals["largest_share_of_a_box"] > 1.0 + 1e-6:
         raise ValueError(f"the supply on the cells differs from the source's by {away:.2g} (limit {TOLERANCE:g}) and a box "
                          f"was shared out {totals['largest_share_of_a_box']:.6f} times: the mesh's cells do not tile")
@@ -206,7 +213,7 @@ def make(mesh, output, *, source_file, row=None, overwrite=False) -> dict:
 
 def run_line(output) -> str:
     options = " ".join(f'--physics "{key}={value}"' if "\'" in value else f"--physics {key}={value}" for key, value in SETTINGS.items())
-    return f"--physics-suite hrrrv5 --stream-input dust_input={output} {options}"
+    return f"--physics-suite hrrrv5 --stream-input {shlex.quote(f'dust_input={output}')} {options}"
 
 
 def main(arguments) -> int:
@@ -222,7 +229,7 @@ def main(arguments) -> int:
     held = receipt["checks"]["supply_area_m2"]
     print(f"{arguments.output}: dust can rise from {receipt['cells_with_supply']} of {receipt['cells']} cells; "
           f"sediment supply times area {held['written'] / 1e6:.6g} km2 on the cells, {held['source_whole_grid'] / 1e6:.6g} "
-          "km2 in the whole source" + ("" if receipt["checks"]["mesh_is_global"] else " (the mesh is a region)"))
+          "km2 in the source where it has soil and a threshold" + ("" if receipt["checks"]["mesh_is_global"] else " (the mesh is a region)"))
     print("woof hex forecast options: " + run_line(arguments.output))
     print("with --smoke as well: give num_chem=3")
     return 0

@@ -40,6 +40,13 @@ class SourceGrid:
             centres = np.asarray(values, dtype=np.float64)
             if centres.ndim != 1 or centres.size < 2 or not np.all(np.diff(centres) > 0):
                 raise ValueError(f"the source's {name} must be one increasing row of at least two centres")
+            step = (centres[-1] - centres[0]) / (centres.size - 1)
+            if np.max(np.abs(np.diff(centres) - step)) < 1e-2 * step:
+                # Evenly spaced, perhaps in single precision: put back the spacing that closes the turn exactly.
+                if limit is None and abs(centres.size * step - 360.0) < 1e-2 * step:
+                    step = 360.0 / centres.size
+                count = np.arange(centres.size)
+                centres = np.mean(centres - step * count) + step * count
             middle = 0.5 * (centres[1:] + centres[:-1])
             made = np.concatenate(([centres[0] - (middle[0] - centres[0])], middle,
                                    [centres[-1] + (centres[-1] - middle[-1])]))
@@ -87,7 +94,7 @@ def mesh_polygons(mesh) -> dict:
                 "count": np.asarray(take("nEdgesOnCell"), np.int64), "area_m2": area, "radius_m": radius}
 
 
-def _outline(latitude, longitude, corners, count, pieces):
+def _outline(point, corners, count, pieces):
     """The cells' edges as directed straight pieces in (longitude, sin latitude): (cell, x0, y0, x1, y1).
 
     Longitudes run on without a jump round each cell. A cell that holds a pole is closed along the pole's line."""
@@ -97,11 +104,10 @@ def _outline(latitude, longitude, corners, count, pieces):
     following = np.where(slot + 1 < count[:, None], slot + 1, 0)
     first = np.where(used, corners, corners[:, :1])
     second = np.take_along_axis(first, following, axis=1)
-    if first.min() < 0 or first.max() >= latitude.size:
+    if first.min() < 0 or first.max() >= len(point):
         raise ValueError("a cell names a vertex the mesh does not have")
     # Points along each edge, from the lower-numbered vertex to the higher, so both neighbours get the same words.
     low, high = np.minimum(first, second), np.maximum(first, second)
-    point = np.stack((np.cos(latitude) * np.cos(longitude), np.cos(latitude) * np.sin(longitude), np.sin(latitude)), -1)
     share = np.linspace(0.0, 1.0, pieces + 1)[:, None]
     track = point[low][..., None, :] * (1.0 - share) + point[high][..., None, :] * share
     track /= np.linalg.norm(track, axis=-1, keepdims=True)
@@ -130,12 +136,12 @@ def _cut(pieces, edges_x, edges_y, period):
     columns = edges_x.size - 1
 
     def column(x):
-        turns = np.floor((x - edges_x[0]) / period) if period else 0.0
-        inside = np.searchsorted(edges_x, x - turns * period if period else x, side="right") - 1
-        return (np.clip(inside, 0, columns - 1) + (turns * columns)).astype(np.int64) if period else inside
+        turns = np.floor((x - edges_x[0]) / period)
+        inside = np.searchsorted(edges_x, x - turns * period, side="right") - 1
+        return (np.clip(inside, 0, columns - 1) + turns * columns).astype(np.int64)
 
     def edge(k):
-        return edges_x[k % columns] + (k // columns) * period if period else edges_x[k]
+        return edges_x[k % columns] + (k // columns) * period
 
     cuts = []
     for lo, hi, a, b, line in (
@@ -166,17 +172,12 @@ def _areas(pieces, grid):
     edges_x = np.radians(grid.longitude_edges)
     # A row past each end takes what lies outside a source that does not reach the poles, and is dropped below.
     edges_y = np.concatenate(([-2.0], np.sin(np.radians(grid.latitude_edges)), [2.0]))
-    period = 2.0 * np.pi if grid.periodic else None
+    period = 2.0 * np.pi
+    if grid.periodic:
+        edges_x[-1] = edges_x[0] + period
+    else:                                          # one more column for the rest of the turn, dropped below
+        edges_x = np.append(edges_x, edges_x[0] + period)
     columns = edges_x.size - 1
-    if period is None:
-        centre = 0.5 * (edges_x[0] + edges_x[-1])
-        first = np.unique(pieces[0].astype(np.int64), return_index=True)
-        shift = np.zeros(int(pieces[0].max()) + 1)
-        x = pieces[1][first[1]]
-        shift[first[0]] = np.round((centre - x) / (2.0 * np.pi)) * 2.0 * np.pi
-        move = shift[pieces[0].astype(np.int64)]
-        pieces = np.stack((pieces[0], pieces[1] + move, pieces[2], pieces[3] + move, pieces[4]))
-        edges_x = np.concatenate(([edges_x[0] - 20.0], edges_x, [edges_x[-1] + 20.0]))
     cell, col, row, xm, dy, edge = _cut(pieces, edges_x, edges_y, period)
     # Each cell's window of boxes, laid end to end in one array.
     cells = int(cell.max()) + 1
@@ -199,13 +200,8 @@ def _areas(pieces, grid):
     left = np.concatenate(([0.0], np.cumsum(cover)[:-1]))
     left[inside % wide[owner] == 0] = 0.0
     area = here - left * (edge(c + 1) - edge(c))
-    r = r - 1
-    if period is None:
-        c = c - 1
-        ok = (c >= 0) & (c < columns)
-    else:
-        c, ok = c % columns, np.ones(c.size, bool)
-    ok &= (r >= 0) & (r < grid.shape[0]) & (area != 0.0)
+    r, c = r - 1, c % columns
+    ok = (c < grid.shape[1]) & (r >= 0) & (r < grid.shape[0]) & (area != 0.0)
     return owner[ok], r[ok], c[ok], area[ok]
 
 
@@ -216,11 +212,12 @@ class Overlap:
         self.grid, self.cells = grid, int(polygons["corners"].shape[0])
         self.radius_m = float(polygons["radius_m"])
         self.cell_area_m2 = np.asarray(polygons["area_m2"], np.float64)
+        latitude, longitude = polygons["latitude"], polygons["longitude"]
+        point = np.stack((np.cos(latitude) * np.cos(longitude), np.cos(latitude) * np.sin(longitude), np.sin(latitude)), -1)
         parts, whole = [], np.zeros(self.cells)
         for begin in range(0, self.cells, block):
             part = slice(begin, begin + block)
-            outline = _outline(polygons["latitude"], polygons["longitude"], polygons["corners"][part],
-                               polygons["count"][part], pieces)
+            outline = _outline(point, polygons["corners"][part], polygons["count"][part], pieces)
             cell, row, column, area = _areas(outline, grid)
             here = int(polygons["corners"][part].shape[0])
             outline_area = np.bincount(outline[0].astype(np.int64),

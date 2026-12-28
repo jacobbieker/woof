@@ -94,3 +94,18 @@ def test_a_grid_that_runs_backwards_is_refused():
         SourceGrid.from_centres(np.linspace(90, -90, 19), np.arange(0.0, 360.0, 10.0))
     made = SourceGrid.from_centres(np.arange(-89.95, 90, 0.1), np.arange(-179.95, 180, 0.1))
     assert made.shape == (1800, 3600) and made.periodic and made.latitude_edges[0] == pytest.approx(-90.0)
+
+
+def test_single_precision_centres_still_close_the_turn():
+    for west in (-179.95, 0.05):
+        made = SourceGrid.from_centres(np.linspace(-89.95, 89.95, 1800).astype("f4"),
+                                       (west + np.arange(3600) * 0.1).astype("f4"))
+        assert made.periodic and np.ptp(made.longitude_edges) == pytest.approx(360.0, abs=1e-9)
+
+
+def test_a_cell_over_the_pole_under_half_a_turn_of_source():
+    ring = np.radians(np.arange(6) * 60.0 + 10.0)
+    cap = {"latitude": np.radians(np.full(6, 80.0)), "longitude": ring, "corners": np.arange(6)[None],
+           "count": np.array([6]), "area_m2": np.array([1.0]), "radius_m": EARTH_RADIUS_M}
+    half = SourceGrid(np.linspace(-90, 90, 19), np.linspace(-90, 90, 19))
+    assert Overlap(half, cap).covered[0] == pytest.approx(0.5, abs=1e-9)

@@ -131,3 +131,15 @@ def test_the_download_is_named_first_kept_and_checked(tmp_path, monkeypatch, cap
     assert dust_file.main(SimpleNamespace(input=None, source=dust_file.DEFAULT, show=True)) == 0
     said = capsys.readouterr().err
     assert "59 MB" in said and "NOAA open data" in said and len(asked) == 3
+
+
+def test_a_missing_drag_value_is_left_out_of_the_mean(tmp_path):
+    drag = np.full((12, 90, 180), 0.5)
+    drag[3, :, ::2] = np.nan
+    source = _source(tmp_path / "soil.nc", albedo_drag=drag)
+    receipt = dust_file.make(_mesh(tmp_path / "mesh.nc", 2), tmp_path / "a.nc", source_file=source)
+    with netCDF4.Dataset(tmp_path / "a.nc") as d:
+        gives = np.asarray(d["ssm_in"][:]) > 0
+        values = np.asarray(d["rdrag_m_in"][:])[gives]
+    assert receipt["cells_with_supply"] and set(np.unique(values)) <= {np.float32(0.5), np.float32(0.0)}
+    assert (values[:, 3] == 0.5).any()
