@@ -3882,6 +3882,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("morrison_aero_vapour_limit", False) is False:
         values.pop("morrison_aero_vapour_limit", None)
+    # The heat of the lateral relaxation's mass (FQ43): absent while off,
+    # which every earlier header ran.
+    if values.get("lbc_relaxed_mass_heat", False) is False:
+        values.pop("lbc_relaxed_mass_heat", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -6437,6 +6441,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'gf_thin_layer_downdraft': False,
     'temf_calm_exchange_floor': False,
     'morrison_aero_vapour_limit': False,
+    'lbc_relaxed_mass_heat': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7330,6 +7335,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "gf_thin_layer_downdraft": False,
                           "temf_calm_exchange_floor": False,
                           "morrison_aero_vapour_limit": False,
+                          "lbc_relaxed_mass_heat": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,

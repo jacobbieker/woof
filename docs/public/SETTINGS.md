@@ -991,3 +991,4 @@ out; `woof domain` and the physics profiles write values of their own.
 | `gf_thin_layer_downdraft` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `temf_calm_exchange_floor` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `morrison_aero_vapour_limit` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `lbc_relaxed_mass_heat` | true | [CONFIGURATION.md](CONFIGURATION.md) |

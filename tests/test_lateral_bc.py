@@ -1146,6 +1146,9 @@ def test_state_lbc_holds_dry_relaxation_across_rk_stages_but_not_mu(generation):
             expected = [np.array(row, dtype=np.float64) for row in expected]
             expected[0][-1][inner] -= (coord.rdnw[-1] * mass_source
                                        * (300.0 + cp.asnumpy(state.thp[-1])))[inner]
+            if generation == "wrf_481":
+                # carry_held_mass_heat (FQ43): each layer's share of the held mass brings 300 K, on every stage.
+                expected = [row + 300.0 * np.asarray(coord.c1h)[:, None, None] * held[0] for row in expected]
         for rk_stage in range(3):
             got = actual[name][rk_stage]
             if name == "mu" and generation == "wrf_481" and rk_stage == 0:

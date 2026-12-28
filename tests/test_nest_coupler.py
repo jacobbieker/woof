@@ -483,6 +483,7 @@ def test_nested_davies_callers_force_zero_spec_exp(monkeypatch):
     # the heat of the relaxed mass (tests/test_relaxed_mass_heat*.py) is not this test's subject
     state.rdnw = np.ones(state.thp.shape[0], np.float32)
     monkeypatch.setattr(lbc, "carry_relaxed_mass_heat", lambda *_args: None)
+    monkeypatch.setattr(lbc, "carry_held_mass_heat", lambda *_args: None)
     lbc.apply_state_lateral_boundaries(state, cfg, rk_stage=0)
     lbc.apply_state_scalar_lateral_boundary(
         state, cfg, "qv", np.zeros_like(state.qv))

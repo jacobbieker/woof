@@ -3965,6 +3965,10 @@ def apply_state_lateral_boundaries(state, cfg, *, rk_stage: int) -> None:
         carry_relaxed_mass_heat(
             state.rth_t[-1], state.rmu_t, state.thb[-1:] if state.thb.ndim == 1 else state.thb[-1],
             state.thp[-1], state.rdnw[-1:], state.msft, int(cfg.spec_zone))
+    if held_mass_heat_due(cfg):
+        carry_held_mass_heat(
+            state.rth_t, state.scratch(state.mup.shape, MU_RELAX_SLOT), state.c1h, state.msft,
+            int(cfg.spec_zone), int(cfg.relax_zone))
 
 
 _RELAXED_MASS_HEAT = """
@@ -4002,6 +4006,64 @@ def carry_relaxed_mass_heat(rth_top, rmu, thb_top, thp_top, rdnw_top, msft, spec
     ny, nx = rth_top.shape[-2:]
     _relaxed_mass_heat_kernel()(
         rmu, thb_top, thp_top, rdnw_top, msft, spec_zone, ny, nx, rth_top)
+
+
+def held_mass_heat_due(cfg) -> bool:
+    """Whether every RK stage gives the held boundary mass its heat (:func:`carry_held_mass_heat`)."""
+    if WRF_EXACT or not mu_relaxation_held(cfg):
+        return False
+    from woof.quirk_corrections import run_reads
+    return run_reads(cfg, "lbc_relaxed_mass_heat")
+
+
+# One iteration per level and cell of the relaxation ring (all inner cells
+# where the zones of two sides meet), one member after another.
+_HELD_MASS_HEAT = """
+    ptrdiff_t h = ny - 2 * spec, w = nx - 2 * spec, r = relax - spec;
+    ptrdiff_t cells = whole ? h * w : 2 * r * (w + h - 2 * r);
+    ptrdiff_t m = i / (nz * cells), k = (i / cells) % nz, p = i % cells, jj, ii;
+    if (whole) { jj = p / w; ii = p % w; }
+    else if (p < 2 * r * w) { jj = p / w; ii = p % w; if (jj >= r) jj += h - 2 * r; }
+    else { p -= 2 * r * w; jj = r + p / (2 * r); ii = p % (2 * r); if (ii >= r) ii += w - 2 * r; }
+    ptrdiff_t c = (jj + spec) * nx + ii + spec, plane = (ptrdiff_t)ny * nx;
+    rth[(m * nz + k) * plane + c] += 300.0f * c1h[m * c1h_step + k] * relaxed[m * plane + c] / msft[m * msft_step + c];
+"""
+
+
+@lru_cache(maxsize=1)
+def _held_mass_heat_kernel():
+    import cupy as cp
+
+    return cp.ElementwiseKernel(
+        "raw float32 relaxed, raw float32 c1h, raw float32 msft, int64 c1h_step, int64 msft_step, "
+        "int32 spec, int32 relax, int32 whole, int64 nz, int32 ny, int32 nx",
+        "raw float32 rth", _HELD_MASS_HEAT, "gpuwm_held_mass_heat")
+
+
+@_ad_seam('lateral_bc.carry_held_mass_heat')
+def carry_held_mass_heat(rth, relaxed, c1h, msft, spec_zone, relax_zone) -> None:
+    """Give the held boundary mass its heat: ``rth += 300 c1h relaxed / msft`` (finding FQ43).
+
+    WRF 4.8.1 adds ``MU_RELAX_TEND`` to the column mass on every RK stage and
+    leaves it out of omega, so each layer takes ``c1h * MU_RELAX_TEND`` with
+    no flux behind it.  Its theta is ``theta - 300``, whose relaxation
+    already carries that layer's share; the default forms here carry full
+    theta, which needs ``300 K`` for the same mass.  ``advance_mu_th``
+    multiplies ``rth`` by ``msft`` and not the mass, hence the division.
+    ``relaxed`` is zero outside the relaxation ring, so only the ring is
+    visited.  A leading member axis on every array (one member: shared) is
+    the batched ensemble's.
+    """
+    nz, ny, nx = rth.shape[-3:]
+    members = rth.size // (nz * ny * nx)
+    h, w, r = ny - 2 * spec_zone, nx - 2 * spec_zone, relax_zone - spec_zone
+    if min(h, w) <= 0 or r <= 0:
+        return
+    whole = min(h, w) <= 2 * r
+    cells = h * w if whole else 2 * r * (w + h - 2 * r)
+    _held_mass_heat_kernel()(
+        relaxed, c1h, msft, nz if c1h.size > nz else 0, ny * nx if msft.size > ny * nx else 0,
+        spec_zone, relax_zone, int(whole), nz, ny, nx, rth, size=members * nz * cells)
 
 
 def specified_vapor_source(state, cfg, name):
@@ -4609,6 +4671,7 @@ __all__ = ["BoundaryInterval", "FieldBoundary", "LateralBoundaries",
            "lateral_boundary_clock_dt", "lateral_boundary_reload_count",
            "lateral_boundary_resident_bytes", "record_built_end_frame",
            "relax_timescale_seconds", "MU_RELAX_SLOT",
+           "held_mass_heat_due", "carry_held_mass_heat",
            "mu_relaxation_held", "mu_relax_kernel_args", "mu_relax_mode",
            "ring_envelope_km", "ring_cell_radius", "hold_ring_tables",
            "hydrometeor_ring_receipt", "reset_hydrometeor_ring_ledger",

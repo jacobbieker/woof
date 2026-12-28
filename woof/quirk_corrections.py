@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31 and FQ33
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31, FQ33 and FQ43
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -229,6 +229,13 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "aerosol-aware Morrison scales ice nucleation and deposition to the vapour a cell holds where they "
         "would take more, where WRF leaves vapour negative in very cold air",
         active=lambda get: int(get("mp_physics") or 0) == 40),
+    QuirkCorrection(
+        "lbc_relaxed_mass_heat", "wrf", False, True,
+        'specified or nested, mu_relax_generation = "wrf_481"',
+        "the mass the lateral relaxation adds brings its 300 K, which the default dynamics' full theta needs "
+        "and WRF 4.8.1's theta - 300 does not",
+        active=lambda get: (bool(get("specified")) or bool(get("nested")))
+        and get("mu_relax_generation") == "wrf_481"),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -645,7 +652,7 @@ def apply_run_corrections(kw: dict) -> dict:
 #: (woof.checkpoint_corrections).  Append a new correction last: the order is
 #: the order the builds got them in, and a hex checkpoint is known by it.
 RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft", "temf_calm_exchange_floor",
-                    "morrison_aero_vapour_limit")
+                    "morrison_aero_vapour_limit", "lbc_relaxed_mass_heat")
 
 
 def run_scheme_active(key: str, cfg, defaults=None) -> bool:

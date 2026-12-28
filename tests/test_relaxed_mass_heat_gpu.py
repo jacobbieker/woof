@@ -78,3 +78,44 @@ def test_one_potential_temperature_stays_one_in_the_relaxation_zone(over):
     off = np.abs(state.thp.get())
     assert off[-1].max() < 5e-3, f"top layer {off[-1].max():.3g} K from 300 K at {np.unravel_index(off[-1].argmax(), off[-1].shape)}"
     assert off.max() < 5e-3
+
+
+@requires_gpu
+@pytest.mark.skipif(WRF_EXACT, reason="strict mode keeps WRF's words")
+def test_the_key_restores_the_earlier_form_and_wrf_471_never_reads_it():
+    """``lbc_relaxed_mass_heat`` (finding FQ43): off, the mass comes without its heat, as before the key."""
+    from woof.core import dycore
+
+    def run(**over):
+        state, cfg = _isentropic(msf=True, **over)
+        for _ in range(3):
+            dycore.step(state, cfg)
+        return state.thp.get()
+
+    on, off = run(lbc_relaxed_mass_heat=True), run(lbc_relaxed_mass_heat=False)
+    assert np.abs(on).max() < 5e-3 < 1e-2 < np.abs(off).max()
+    np.testing.assert_array_equal(run(mu_relax_generation="wrf_471", lbc_relaxed_mass_heat=True),
+                                  run(mu_relax_generation="wrf_471", lbc_relaxed_mass_heat=False))
+
+
+@requires_gpu
+@pytest.mark.parametrize("members", (1, 3))
+@pytest.mark.parametrize("ny,nx,spec,relax", ((13, 17, 1, 4), (7, 17, 1, 4), (13, 8, 1, 4), (14, 15, 2, 6)))
+def test_each_cell_of_the_ring_takes_its_heat_once(members, ny, nx, spec, relax):
+    """``carry_held_mass_heat``: 300 c1h m / msft on the relaxation ring of every member, nothing elsewhere."""
+    import cupy as cp
+
+    from woof.ingest.lateral_bc import carry_held_mass_heat
+
+    nz, rng = 5, np.random.default_rng(8)
+    real = lambda *shape: rng.uniform(0.5, 1.5, shape).astype(np.float32)
+    before, relaxed, msft = real(members, nz, ny, nx), real(members, ny, nx), real(ny, nx)
+    c1h = real(members, nz)
+    edge = np.minimum(np.minimum(np.arange(ny), np.arange(ny)[::-1])[:, None],
+                      np.minimum(np.arange(nx), np.arange(nx)[::-1]))
+    ring = (edge >= spec) & (edge < relax)
+    after = cp.asarray(before)
+    carry_held_mass_heat(after, cp.asarray(relaxed), cp.asarray(c1h), cp.asarray(msft), spec, relax)
+    want = np.where(ring, before + 300.0 * c1h[:, :, None, None] * relaxed[:, None] / msft, before)
+    np.testing.assert_allclose(after.get(), want, rtol=3e-7)
+    np.testing.assert_array_equal(after.get()[..., ~ring], before[..., ~ring])

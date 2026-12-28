@@ -121,7 +121,7 @@ def test_public_emitted_config_bytes_match_independent_staging(
         rhs_ph_specified_x_fourth=False, thompson_rain_snow_closure=False,
         noah_land_ice_rain_runoff=False, noah_snow_series_conductivity=False,
         pd_adv_west_courant=False, diff_6th_rate_per_second=False,
-        thompson_warm_rime_to_rain=False, mu_relax_generation="wrf_471")
+        thompson_warm_rime_to_rain=False, mu_relax_generation="wrf_471", lbc_relaxed_mass_heat=False)
     exp = replace(exp, domains=tuple(replace(
         domain, run=replace(domain.run, **later_off)) for domain in exp.domains))
     assert all(key not in domain["run"]

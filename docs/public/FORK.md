@@ -1242,7 +1242,7 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor`,
   `thompson_warm_rime_to_rain`,
   `gf_thin_layer_downdraft`,
-  `temf_calm_exchange_floor` and `morrison_aero_vapour_limit` (WRF route);
+  `temf_calm_exchange_floor`, `morrison_aero_vapour_limit` and `lbc_relaxed_mass_heat` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1515,6 +1515,17 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   (64 x 64 x 50) no output word moved.
   `morrison_aero_vapour_limit = false`, or exact mode, restores WRF's
   arithmetic (finding FQ25).
+- `lbc_relaxed_mass_heat` (specified or nested domains at
+  `mu_relax_generation = "wrf_481"`, WRF route). A fault of this fork, not of
+  WRF. WRF 4.8.1 adds the lateral relaxation's mass to the column and not to
+  omega; its theta is `theta - 300`, so nothing is missing. The default
+  dynamics carries full theta and left the 300 K out. An atmosphere of one
+  potential temperature drifted by up to 0.24 K in ten steps; with the option
+  it stays within 0.005 K. @@EFFECT@@
+  `lbc_relaxed_mass_heat = false` restores the earlier results (finding FQ43).
+  `--physics-mode exact` turns the option off too and so keeps the fault,
+  unless the key is set to `true`; the word-exact dynamics
+  (`GPUWM_WRF_EXACT=1`) carries `theta - 300` and never had it.
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
