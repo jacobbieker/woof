@@ -433,6 +433,26 @@ extern "C" __global__ void pointer_array_field_group(const Tab2* tp, float* out)
 '''
 
 
+def test_a_field_array_of_pointers_does_not_take_the_space_of_its_bound(cp):
+    """`woof sensitivity` on Metal: the tape's `const T* store_ptrs[STORE_MAX]` became `constant`, the space of STORE_MAX."""
+    module = cp.RawModule(code="""
+template <typename T> struct Tape {
+    static constexpr int MOST = 4;
+    const T* kept[MOST];
+    int n;
+    __device__ bool holds(const T* p) const { for (int m = 0; m < n; m++) if (kept[m] == p) return true; return false; }
+};
+extern "C" __global__ void k(float* a, float* out) {
+    int i = threadIdx.x + blockIdx.x * blockDim.x;
+    if (i >= 4) return;
+    Tape<float> tape; tape.n = 0;
+    out[i] = tape.holds(a + i) ? 1.0f : 2.0f;
+}""")
+    a, out = cp.arange(4, dtype=cp.float32), cp.zeros(4, dtype=cp.float32)
+    module.get_function("k")((1, 1, 1), (4, 1, 1), (a, out))
+    np.testing.assert_array_equal(cp.asnumpy(out), np.full(4, 2.0, np.float32))
+
+
 def test_struct_field_array_of_pointers_sharing_a_declaration(cp):
     """``const float *part[2], scale;``: the space qualifies part alone, not the shared decl-specifier
     (which would qualify ``scale`` too).  (A flexible array member, ``T* f[]``, is qualified the same way, but

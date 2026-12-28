@@ -4703,6 +4703,11 @@ class _Rewriter:
         if given:
             return next(iter(given))
         inits = [c for c in field.get_children() if c.kind.name not in ("TYPE_REF", "ANNOTATE_ATTR")]
+        if field.type.get_canonical().kind.name in ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY"):
+            # an array's bound is a child too, and no initialiser: woof.ad's `const T* store_ptrs[STORE_MAX]`
+            # took the space of the constant STORE_MAX in a unit that names its pointers nowhere else
+            at = next((t.extent.start.offset for t in field.get_tokens() if t.spelling == "="), None)
+            inits = [c for c in inits if at is not None and c.extent.start.offset > at]
         if inits:
             sp = self.spaces.space(inits[-1], {})
             if sp in ("constant", "device", "threadgroup", "thread"):
