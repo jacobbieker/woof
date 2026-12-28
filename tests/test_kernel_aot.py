@@ -559,6 +559,7 @@ def test_every_shipped_pack_has_the_name_the_loader_asks_for():
     """THE BREAKAGE (the 1.2.13 merge): packs are named by the NVRTC build since 1.2.13, not by the CuPy release too.
     The fork's sm_86 pack and four MSKF packs kept their old names: nothing read them any more, and an RTX A6000
     compiled what its pack holds."""
+    from pathlib import Path
     from woof.kernel_pack import binding_digest, compiler_of, digest
     root = Path(__file__).resolve().parents[1]
     packs = [path for folder in ("woof/data", "gpuwm-kernels/gpuwm_kernels/data",
