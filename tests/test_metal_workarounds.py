@@ -73,3 +73,16 @@ def test_the_radiation_adjoint_has_one_type_in_both_arms():
     rewritten = workarounds.apply(source)
     assert rewritten.count("static_cast<decltype(z.v)>(exp(-z.v))") == 1
     assert rewritten.replace("static_cast<decltype(z.v)>(exp(-z.v))", "exp(-z.v)") == source
+
+
+@pytest.mark.parametrize("unit,ordinary", [("noah", True), ("noah_mosaic", False), ("ysu", False)])
+def test_noah_keeps_the_ordinary_math_on_metal(monkeypatch, unit, ordinary):
+    """Named breakage: Noah's fast form came out of the Metal compiler without the liquid water of layers 2 to 4."""
+    from woof import backend
+    monkeypatch.setenv("GPUWM_NUMERICS", "fast")
+    monkeypatch.setenv("WOOF_NOAH_RAIN_LIMIT", "0")
+    plain, fast = "#define gfk_pow", K.module_source(unit, fast_libm=False)
+    assert plain not in fast
+    for name, keeps in (("cuda", False), ("mlx", ordinary)):
+        monkeypatch.setattr(backend, "_active", name)
+        assert (plain not in K.module_source(unit, fast_libm=True)) is keeps, name
