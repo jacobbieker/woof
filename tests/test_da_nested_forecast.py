@@ -384,7 +384,7 @@ def test_child_land_inventory_keeps_xland_consistent_with_landmask():
 # what the child takes from the parent's running surface
 # ---------------------------------------------------------------------------
 
-def _registration():
+def _small_registration():
     child_dc = DomainConfig(
         grid_id=2, parent_id=1, i_parent_start=5, j_parent_start=5,
         parent_grid_ratio=3, parent_time_step_ratio=3,
@@ -397,7 +397,7 @@ def _registration():
 def test_the_child_takes_the_parents_leaf_water_and_ice_thickness():
     """THE BREAKAGE THIS PREVENTS: a child under a parent with wet leaves
     and 0.3 m ice started with dry leaves and 1 m ice."""
-    registration = _registration()
+    registration = _small_registration()
     rng = np.random.default_rng(5)
     water = rng.random((20, 20)).astype(np.float32) - 0.1
     ice = (rng.random((20, 20)) > 0.5).astype(np.float32)
@@ -417,7 +417,7 @@ def test_the_child_takes_the_parents_leaf_water_and_ice_thickness():
 
 
 def test_a_parent_without_them_leaves_the_child_as_before():
-    registration = _registration()
+    registration = _small_registration()
     bare = SimpleNamespace(fields={"xice": np.zeros((20, 20), np.float32)})
     assert nf.parent_leaf_water(bare, registration) == {}
     assert nf.parent_ice_thickness(bare, registration) is None
@@ -430,7 +430,7 @@ def test_the_childs_leaves_hold_what_their_plants_can(monkeypatch, exact):
     from woof.ingest import leaf_water
 
     monkeypatch.setattr(leaf_water, "_exact", lambda: exact)
-    registration = _registration()
+    registration = _small_registration()
     parent = SimpleNamespace(fields={
         "canwat": np.full((20, 20), 0.7, np.float32)})
     shape = (9, 9)
