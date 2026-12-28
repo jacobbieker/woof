@@ -4139,11 +4139,9 @@ class RRTMGPRadiation:
         _env_chunk = os.environ.get("WOOF_RRTMGP_COLUMN_CHUNK", "").strip()
         if _env_chunk and self.column_chunk == DEFAULT_COLUMN_CHUNK:
             self.column_chunk = int(_env_chunk)
-        elif not _env_chunk and self.column_chunk == DEFAULT_COLUMN_CHUNK:
-            from woof.core import rrtmg_fast
-            if rrtmg_fast.enabled(rrtmgp=True):
-                # GPUWM_RRTMG_FAST (3.0.12): 50,000-column chunks for the fused kernels.
-                self.column_chunk = FUSED_FAST_COLUMN_CHUNK
+        # The fused solvers take their own 50,000-column chunk (_fused_column_chunk).  The
+        # adapter keeps the default for the paired ones, whose per-g-point arrays the memory
+        # estimate prices at it: this fork's WRF route solves the shortwave with them.
         if self.column_chunk < 1:
             raise ValueError("column_chunk must be positive")
         if self.validation_mode not in ("fused", "full"):
@@ -5028,11 +5026,10 @@ class RRTMGPRadiation:
         boundary = cp.zeros((len(boundary_names), ncol), dtype=DTYPE)
         boundary_rows = {name: boundary[index]
                          for index, name in enumerate(boundary_names)}
-        from woof.core import rrtmg_fast
-        _fast_rrtmg = rrtmg_fast.enabled(rrtmgp=True)
+        _lw_above, _sw_above = rrtmgp_above_model_layer_counts(p_top)
         _use_fused_lw = (
             self.longwave
-            and _fast_rrtmg
+            and _fast_solvers_take(nz + _lw_above, "longwave")
             and chem_aerosols is None
             and not self.staged_solvers
             and int(self.lw_tables.ngpt) == 256
@@ -5319,7 +5316,7 @@ class RRTMGPRadiation:
         want_clear_direct = sw_dirc_sfc is not None
         _use_fused_sw = (
             self.shortwave
-            and _fast_rrtmg
+            and _fast_solvers_take(nz + _sw_above, "shortwave")
             and chem_aerosols is None
             and not self.staged_solvers
             and int(self.sw_tables.ngpt) == 224
@@ -6266,6 +6263,26 @@ def lw_rte(tau, lay_source, lev_source, sfc_source, sfc_emis,
         out=None, incident_out=None)
 
 
+def _fast_solvers_take(nlay: int, kind: str) -> bool:
+    """Whether the fast form of the RTE solvers runs a column of ``nlay`` radiation layers.
+
+    A column too deep for it to compile takes the ordinary solvers where the fast form is
+    only the default, and is refused where it was asked for by name.
+    """
+    from woof.core import rrtmg_fast
+    from woof.physics_vertical_contract import (
+        PhysicsVerticalPreflightError, rrtmgp_fast_layer_refusal,
+        rrtmgp_fast_layers_fit, rrtmgp_fast_requested)
+    if not rrtmg_fast.enabled(rrtmgp=True):
+        return False
+    if rrtmgp_fast_layers_fit(nlay):
+        return True
+    by = rrtmgp_fast_requested()
+    if by is None:
+        return False
+    raise PhysicsVerticalPreflightError(rrtmgp_fast_layer_refusal(by, kind, int(nlay)))
+
+
 def _rte_kernel(func: str, nlay: int):
     """One RTE kernel, compiled for this run's layer count.
 
@@ -6276,18 +6293,10 @@ def _rte_kernel(func: str, nlay: int):
     g-point parallelism, not merely bytes.
     """
     from woof.core.kernels import get_kernel_int_defines
-    from woof.core import rrtmg_fast
     defines = (("RRTMGP_MAX_LAYERS", int(nlay)),)
-    if rrtmg_fast.enabled(rrtmgp=True):
+    if _fast_solvers_take(nlay, "longwave" if "_lw_" in func else "shortwave"):
         # GPUWM_RRTMG_FAST (3.0.12): the unit's fast form (woof.core.physics_fast).
         from woof.core import physics_fast
-        from woof.physics_vertical_contract import (
-            PhysicsVerticalPreflightError, rrtmgp_fast_layer_refusal,
-            rrtmgp_fast_layers_fit, rrtmgp_fast_requested)
-        if not rrtmgp_fast_layers_fit(nlay):
-            raise PhysicsVerticalPreflightError(rrtmgp_fast_layer_refusal(
-                rrtmgp_fast_requested() or rrtmg_fast.ENV,
-                "longwave" if "_lw_" in func else "shortwave", int(nlay)))
         return physics_fast.get_kernel(
             "rrtmgp_rte", func, defines + (("RRTMGP_FAST_MATH", 1),))
     return get_kernel_int_defines("rrtmgp_rte", func, defines)
