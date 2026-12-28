@@ -117,3 +117,61 @@ def test_the_background_matches_the_runtime(device):
     with ThreadPoolExecutor(1) as pool:
         mine = fast.prepare_background(runtime, columns, ocean, lat, lon, pool)
     assert _same(mine.cpu().numpy(), np.asarray(plain))
+
+
+@pytest.mark.parametrize("pressure", [True, False])
+@pytest.mark.parametrize("device", DEVICES)
+def test_the_decoded_fields_match_the_runtime(device, pressure, monkeypatch):
+    """The arithmetic after the decoder network, on random decoder output."""
+    from contextlib import nullcontext
+    wm = pytest.importorskip("weathermesh5c.inference")
+    ensemble = pytest.importorskip("weathermesh5c.ensemble")
+    output = pytest.importorskip("weathermesh5c.output")
+    rng, count = np.random.default_rng(3), len(output.SURFACE_FIELDS)
+    n = count + 25 * len(output.PRESSURE_FIELDS)
+    transform = SimpleNamespace(global_means=rng.normal(0, 300, n).astype(np.float32),
+                                global_standard_deviations=rng.uniform(.01, 900, n).astype(np.float32))
+    raw = torch.from_numpy(rng.normal(0, 2, (2, 1, 40, 80, n)).astype(np.float16)).to(device)
+    raw[0, 0, :5] = -0.0
+
+    def decoder(model, state, *, include_pressure):
+        both = raw[int(state.flatten()[0])]
+        return output.DecodedProducts(surface=both[..., -count:],
+                                      pressure=both[..., :-count] if include_pressure else None)
+
+    for module in (wm, ensemble):
+        monkeypatch.setattr(module, "decode_products_for_transfer", decoder)
+    runtime = SimpleNamespace(device=torch.device(device), _model=None, _transform=transform, _autocast=nullcontext)
+    latent = torch.arange(2.0)[:, None]
+    plain = wm.Inference.decode(runtime, latent, pressure=pressure)
+    mine = fast.decode(runtime, latent, pressure=pressure).cpu().numpy()
+    assert plain.shape[:2] == (2, (n if pressure else count) + 2) and _same(plain, mine)
+
+
+def test_reports_packed_on_threads_match_the_wrapper():
+    wrapper = pytest.importorskip("earth2studio.models.da.aida")
+    wm = pytest.importorskip("weathermesh5c.inference")
+    import pandas as pd
+    rng, frames = np.random.default_rng(4), []
+    sources = ("adpupa", "windborne", "satwnd", "adpsfc", "atms", "mtiasi")
+    for source in sources[:4]:
+        n = 600
+        frame = pd.DataFrame({name: rng.uniform(1, 80, n) for name in wrapper._schema(source) if name != "variable"})
+        frame["time"] = np.datetime64("2026-01-01T00", "ns") + rng.integers(0, 6 * 3600, n) * np.timedelta64(1, "s")
+        for name, values in (("station", "72469"), ("class", "ADPSFC"), ("subset", 1.0)):
+            if name in frame:
+                frame[name] = values
+        for name, low, high in (("t", 220, 300), ("q", 1e-5, 1e-2), ("pres", 1e4, 1e5)):
+            if f"observation_{name}" in frame:
+                frame[f"observation_{name}"] = rng.uniform(low, high, n)
+        # Repeated reports, which the runtime drops within their hour
+        frames.append(pd.concat([frame, frame.iloc[::3]], ignore_index=True))
+    frames += [None, frames[0].iloc[:0]]
+    runtime = SimpleNamespace(observation_sources=sources, pack_raw_observations=wm.Inference.pack_raw_observations)
+    plain = [wrapper._pack(runtime, source, frame) for source, frame in zip(sources, frames)]
+    with ThreadPoolExecutor(7) as outer, ThreadPoolExecutor(4) as pool:
+        mine = fast.pack_frames(runtime, sources, frames, outer, pool)
+    assert [len(hours) > 1 for hours in plain] == [True] * 4 + [False] * 2
+    for a, b in zip(plain, mine, strict=True):
+        assert [hour for hour, _ in a] == [hour for hour, _ in b]
+        assert all(_same(x, y) for (_, x), (_, y) in zip(a, b))
