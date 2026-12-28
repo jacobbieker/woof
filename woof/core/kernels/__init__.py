@@ -687,8 +687,11 @@ _CAPTURED_FAST_LIBM: ContextVar[bool | None] = ContextVar(
 )
 
 
-#: Units that keep the ordinary float32 math on Metal, whoever asks for the fast one.
-_METAL_ORDINARY_LIBM = frozenset({"noah"})
+#: Units that keep the ordinary float32 math on Metal, whoever asks for the fast one, and what the fast one does there.
+_METAL_ORDINARY_LIBM = {
+    "noah": "Metal's compiler loses Noah's liquid soil water in the fast form",
+    "gd": "Grell-Devenyi's heating moved by 2 % of its largest value in the fast form",
+}
 
 
 def _is_fast_libm_eligible(name: str) -> bool:
@@ -697,13 +700,13 @@ def _is_fast_libm_eligible(name: str) -> bool:
     THE BREAKAGE THIS PREVENTS (1.2.13, whose default runs take the fast libm): with all of Noah's fast math in the unit the
     Metal compiler drops the liquid soil water (SH2O) of layers 2 to 4: it came out empty on warm land in the first step, and
     the latent heat with it.  Leaving out any one part (exp, log, pow or the 32-bit sums) gave the right water, so it is
-    the compiler and not the arithmetic; the ordinary form is the one Metal runs had before."""
+    the compiler and not the arithmetic; the ordinary form is the one Metal runs had before.  Grell-Devenyi moved nine times
+    as far as a last-digit change of its input moves it; its cause is not found."""
     from woof.core import regional_speed
     if name in _METAL_ORDINARY_LIBM:
         from woof import backend
         if (backend._active or backend.requested()) == "mlx":       # reading a text does not install a backend
-            regional_speed.note_slow_path(
-                regional_speed.FAST_LIBM_ENV, "Metal's compiler loses Noah's liquid soil water in the fast form")
+            regional_speed.note_slow_path(regional_speed.FAST_LIBM_ENV, _METAL_ORDINARY_LIBM[name])
             return False
     return (
         name in regional_speed.ALL_KERNEL_FAST_LIBM_MODULES
