@@ -4359,12 +4359,28 @@ class _Rewriter:
         if op not in ("<", ">", "<=", ">=", "==", "!="):
             return
         left, right = self._operand_spaces(kids[0]), self._operand_spaces(kids[1])
-        if not left or not right or (len(left) == 1 and left == right):
+        # an element of a field that holds pointers, in a class template: its method is instantiated for pointers of
+        # either space (woof.ad's find_store: `store_ptrs[cur_s] == dout_ptr`, asked about a constant input)
+        held = op in ("==", "!=") and any(self._pointer_array_element(k) for k in kids)
+        if not held and (not left or not right or (len(left) == 1 and left == right)):
             return
         for k in kids:
             start, end = self.span(k)
             if start < end:
                 self.edits.wrap(start, end, "reinterpret_cast<ulong>(", ")", 10_000)
+
+    @staticmethod
+    def _pointer_array_element(e) -> bool:
+        """``e`` is ``field[k]`` of a field that is an array of pointers."""
+        while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
+            e = next(e.get_children())
+        if e.kind.name != "ARRAY_SUBSCRIPT_EXPR":
+            return False
+        base = next(e.get_children(), None)
+        while base is not None and base.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR"):
+            base = next(base.get_children(), None)
+        return base is not None and base.referenced is not None and base.referenced.kind.name == "FIELD_DECL" \
+            and _pointer_array_field(base.referenced.type)
 
     def _generic_return_type(self, method):
         name = self.spaces.generic_name(method.result_type)

@@ -492,16 +492,18 @@ template <typename T> struct Tape {
     const T* kept[MOST];
     int n;
     __device__ bool holds(const T* p) const { for (int m = 0; m < n; m++) if (kept[m] == p) return true; return false; }
+    __device__ void keep(const T* p) { kept[n++] = p; }
 };
-extern "C" __global__ void k(float* a, float* out) {
+extern "C" __global__ void k(float* a, const float* given, float* out) {
     int i = threadIdx.x + blockIdx.x * blockDim.x;
     if (i >= 4) return;
     Tape<float> tape; tape.n = 0;
-    out[i] = tape.holds(a + i) ? 1.0f : 2.0f;
+    tape.keep(a + i);
+    out[i] = (tape.holds(a + i) ? 1.0f : 2.0f) + (tape.holds(given + i) ? 10.0f : 20.0f) + (tape.holds(a + i + 1) ? 100.0f : 200.0f);
 }""")
-    a, out = cp.arange(4, dtype=cp.float32), cp.zeros(4, dtype=cp.float32)
-    module.get_function("k")((1, 1, 1), (4, 1, 1), (a, out))
-    np.testing.assert_array_equal(cp.asnumpy(out), np.full(4, 2.0, np.float32))
+    a, given, out = cp.arange(5, dtype=cp.float32), cp.arange(5, dtype=cp.float32) + 1, cp.zeros(4, dtype=cp.float32)
+    module.get_function("k")((1, 1, 1), (4, 1, 1), (a, given, out))
+    np.testing.assert_array_equal(cp.asnumpy(out), np.full(4, 221.0, np.float32))
 
 
 def test_struct_field_array_of_pointers_sharing_a_declaration(cp):
