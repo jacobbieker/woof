@@ -8,10 +8,12 @@ every ``chemistry_interval`` seconds) the photolysis rates are found for the mid
 advances each point, in the source's order (PHOT, then CHEM).
 
 Not here yet: emission, deposition, aerosol dynamics (the surface rates on particles are zero and aerosol does not
-dim the light), cloud chemistry, convective cloud and boundary-layer mixing of the rows, and lateral boundaries.
+dim the light), cloud chemistry, convective cloud and boundary-layer mixing of the rows, lateral boundaries, and MPAS-CMAQ's ozone from the driving
+model above 300 hPa (a uniform ``initial`` leaves the stratosphere's ozone wrong; it is the O3 row that dims the light).
+As in the source, the lowest layer's own optical depth does not enter the two-stream solution.
 
 Keys: ``mechanism`` ("cracmm2"), ``total_ozone`` (Dobson units, or the path of CMAQ's OMI table),
-``chemistry_interval`` (s, 0 = every step), ``initial`` (species -> ppmv, or ug kg-1 for particles; the rest start at
+``chemistry_interval`` (s, 0 = every step), ``initial`` (species -> ppmv, or the unit particles are carried in; the rest start at
 1e-30), ``land_use`` ("modis" or "usgs", the land surface's categories), ``columns`` (species with a burden in the
 history).  Three keys choose the source's behaviour over the corrected one; ``physics-mode exact`` turns all three:
 
@@ -44,6 +46,7 @@ MWAIR = 28.9628  # g mol-1, CONST.EXT
 SUITE_FIELDS = (("cldfra", "diag_physics", "cldfrac"), ("xice", "sfc_input", "xice"), ("snowc", "sfc_input", "snowc"),
                 ("landusef", "sfc_input", "landusef"))
 _UNITS = {}
+_PER_MASS = {}  # config path -> what the run's physics mode chose, for the history's units
 
 
 def _number(value, what):
@@ -66,8 +69,9 @@ def load(path, raw):
     if "total_ozone" not in block:
         raise ValueError("cmaq needs total_ozone: Dobson units, or the path of CMAQ's OMI table")
     mech = gas.mechanism(block.get("mechanism", "cracmm2"))
+    per_mass = block.get("particles_per_mass", _PER_MASS.get(str(path), True))
     rows = [SimpleNamespace(name=n.lower(), species=n, phase="aerosol" if p else "gas", molar_mass=float(m),
-                            units="ppmv" if not p else "ug kg-1" if block.get("particles_per_mass", True) else "ug m-3")
+                            units="ppmv" if not p else "ug kg-1" if per_mass else "ug m-3")
             for n, p, m in zip(mech.species, mech.particle, mech.molar_mass)]
     if any(not re.fullmatch(r"[a-z][a-z0-9_]*", r.name) for r in rows) or len({r.name for r in rows}) != len(rows):
         raise ValueError(f"{mech.name}: species names do not make hex scalar names")
@@ -147,14 +151,18 @@ class HexCmaqChemistry:
                              f"that is a multiple of the model step ({self.dt} s)")
         exact = str(physics_mode or "").strip().lower() == "exact"
         self.fixes = {k: (not exact) if self.settings[k] is None else self.settings[k] for k in FIXES}
-        for r in self.rows:
-            if r.phase == "aerosol":
-                r.units = _UNITS[r.name] = "ug kg-1" if self.fixes["particles_per_mass"] else "ug m-3"
+        _PER_MASS[str(path)] = self.fixes["particles_per_mass"]
+        self.rows = declare(path, raw)
         ozone = self.settings["ozone"]
         self.ozone = photolysis.TotalOzone(ozone) if isinstance(ozone, str) else ozone
-        self.lat = self.lon = self.driver = self.pending = self.provider_receipt = None
+        self.seam = self.lat = self.lon = self.driver = self.pending = self.provider_receipt = None
+        self.held_cloud = None
         self.accumulated, self.steps = 0.0, 0
         self.day_started = None  # the first photolysis time of the day, whose ozone maps the source keeps
+
+    def bind_seam(self, seam):
+        """The WRF column driver, whose radiation keeps the cloud fraction."""
+        self.seam = seam
 
     def set_geometry(self, lat_deg, lon_deg):
         import cupy as cp
@@ -197,16 +205,25 @@ class HexCmaqChemistry:
         if use is None:
             top = 21 if self.settings["land_use"] == "modis" else 24
             if bool(((out["landuse"] < 1) | (out["landuse"] > top)).any()):
-                raise ValueError(f"land-use categories are not {self.settings['land_use']}'s 1 to {top}; "
-                                 "set cmaq land_use")
+                raise ValueError(f"the land surface has categories outside {self.settings['land_use']}'s 1 to {top}: "
+                                 "cmaq land_use names the data set, and CMAQ has no albedo for urban local climate zones")
         # mpas_atmchem_interface.F90: open sea is water no higher than 20 m
         out["open"] = ((elevation <= np.float32(20.0)) & (land >= np.float32(1.5))).astype(cp.float32)
         return out
 
     def _cloud(self, fields, c):
-        """The physics' cloud fraction, or WRF's (icloud = 1) from the step's own water."""
+        """The radiation's cloud fraction, or where it publishes none WRF's (icloud = 1) from the step's own water."""
         import cupy as cp
         given = None if fields is None else fields.get("cldfra")
+        if given is None and self.seam is not None:
+            driver = self.seam._driver
+            given = getattr(driver, "cldfra", None)
+            if given is not None and self.held_cloud is not None:
+                calls, held = self.held_cloud  # a resumed run's driver has no cloud before its next radiation call
+                if driver.call_counts["radiation"] == calls:
+                    given = held
+                else:
+                    self.held_cloud = None
         if given is not None:
             return cp.ascontiguousarray(cp.asarray(given).reshape(self.nlev, -1)[:, :self.ncells].astype(cp.float32))
         from woof.core.rrtmgp import cal_cldfra1
@@ -295,20 +312,34 @@ class HexCmaqChemistry:
                 "total_ozone_sha256": self.settings["digest"], **self.fixes,
                 "rows": [{"name": r.name, "species": r.species, "units": r.units} for r in self.rows],
                 "products": [name for name, _, _ in _products(self.rows, self.settings)], "committed_steps": self.steps,
-                "not_included": ["emission", "deposition", "aerosol", "cloud chemistry", "boundary-layer mixing"]}
+                "not_included": ["emission", "deposition", "aerosol", "cloud chemistry", "boundary-layer mixing",
+                                 "upper-level ozone from the driving model"]}
 
     def restart_payload(self):
-        return {"mode": MODE, "config_sha256": self.digest, "steps": self.steps, "accumulated": self.accumulated,
+        import cupy as cp
+        cloud = None if self.seam is None else self._cloud_words()
+        return {"cloud": None if cloud is None else [cloud[0], cp.asnumpy(cloud[1])],
+                "mode": MODE, "config_sha256": self.digest, "steps": self.steps, "accumulated": self.accumulated,
                 "total_ozone_sha256": self.settings["digest"], "fixes": dict(self.fixes),
                 "day_started": None if self.day_started is None else self.day_started.isoformat()}
 
+    def _cloud_words(self):
+        """(radiation calls so far, the cloud fraction the last one left), or None."""
+        driver = self.seam._driver
+        if getattr(driver, "cldfra", None) is None:
+            return None
+        calls = int(driver.call_counts["radiation"])
+        return self.held_cloud if self.held_cloud is not None and self.held_cloud[0] == calls else (calls, driver.cldfra)
+
     def restore_payload(self, payload):
+        import cupy as cp
         if payload is None or payload.get("mode") != MODE or payload.get("config_sha256") != self.digest:
             raise ValueError("chemistry restart config identity differs")
         if payload.get("total_ozone_sha256") != self.settings["digest"] or payload.get("fixes") != self.fixes:
             raise ValueError("chemistry restart identity differs: the ozone table or the physics mode changed")
         self.steps, self.accumulated = int(payload["steps"]), float(payload["accumulated"])
-        day = payload["day_started"]
+        cloud, day = payload["cloud"], payload["day_started"]
+        self.held_cloud = None if cloud is None else (int(cloud[0]), cp.asarray(cloud[1]))
         self.day_started = None if day is None else datetime.fromisoformat(day)
 
 

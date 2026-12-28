@@ -3964,8 +3964,10 @@ a 10 hPa model top as 10 mbar, a start time with its minutes) and
 `total_ozone` as a number, uniform `initial` values and the surface fields of
 the run's own land-surface scheme replace CMAQ's input files. This is the first part of
 MPAS-CMAQ: emission, deposition, aerosol, cloud chemistry, mixing of the
-species by the boundary layer and regional boundaries are not in it, so it is
-not yet an air-quality forecast. A regional mesh is refused.
+species by the boundary layer, regional boundaries and the driving model's
+ozone above 300 hPa are not in it, so it is not yet an air-quality forecast.
+A regional mesh is refused. As in the source, the lowest layer's own optical
+depth does not enter the photolysis.
 
 ### Fire suppression
 

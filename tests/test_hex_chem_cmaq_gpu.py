@@ -144,3 +144,29 @@ def test_missing_surface_fields_and_broken_seconds_are_refused(tmp_path):
     raw = {"cmaq": {"total_ozone": 300}}
     with pytest.raises(ValueError, match="whole seconds"):
         chem_cmaq_hex.HexCmaqChemistry(tmp_path / "x.json", raw, "0", nlev=NZ, ncells=NC, offset=0, start_time=START, dt=7.5)
+
+
+def test_the_radiations_cloud_fraction_is_used(tmp_path):
+    from types import SimpleNamespace
+    rt, _ = runtime(tmp_path)
+    c, cover = columns(), cp.full((NZ, 1, NC), 0.25, cp.float32)
+    rt.bind_seam(SimpleNamespace(_driver=SimpleNamespace(cldfra=cover, call_counts={"radiation": 3})))
+    assert bool((rt._cloud(fields(), c) == 0.25).all())
+    # resumed between radiation calls: the driver starts from zeros, the checkpoint holds the last call's words
+    again, _ = runtime(tmp_path)
+    again.restore_payload(rt.restart_payload())
+    driver = SimpleNamespace(cldfra=cp.zeros_like(cover), call_counts={"radiation": 3})
+    again.bind_seam(SimpleNamespace(_driver=driver))
+    assert bool((again._cloud(fields(), c) == 0.25).all())
+    driver.call_counts["radiation"] = 4
+    assert not bool(again._cloud(fields(), c).any())
+    rt.bind_seam(SimpleNamespace(_driver=SimpleNamespace(cldfra=None)))
+    assert float(rt._cloud(fields(), c).max()) > 0.0
+
+
+def test_exact_mode_names_the_particles_unit_in_the_history(tmp_path):
+    rt, _ = runtime(tmp_path, "exact")
+    meta = json.loads(chem_cmaq_hex.history_metadata(rt.path, rt.raw, "0"))
+    assert {r["units"] for r in meta["rows"]} == {"ppmv", "ug m-3"}
+    chem_cmaq_hex.declare(rt.path, rt.raw)
+    assert chem_cmaq_hex.history_units("aso4j") == "ug m-3"
