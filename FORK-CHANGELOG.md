@@ -220,6 +220,8 @@ releases and is kept as upstream wrote it.
 - Fix: the GSD 4.1 MYNN boundary layer (`bl_mynn_version = "gsd_41"`) with WOOF-ArWen+ and `WOOF_REGIONAL_FAST_LIBM=0`
   stopped with an error about its workspace. This is a fault of plain upstream 1.2.13 too; on Metal, where that switch is
   off, it would have stopped default runs.
+- Fix: the global ocean grid builder and the ensemble training archive read NetCDF files under the lock every other reader
+  takes. The NetCDF library is not safe in threads, so a second reader could stop the process.
 - Fix: YSU (`bl_pbl_physics = 1`) in calm air. This is a fault of plain upstream 1.2.13 too: in its default (fast) runs a friction velocity of 1e-13 m/s
   gave a heating that was not finite. YSU now keeps its 64-bit repair of that case in every run.
 - Metal: regional gradients and 4D-Var with the Noah land surface load again. Every release from

@@ -123,8 +123,9 @@ def observed(report, field, cos_alpha=1.0, sin_alpha=0.0):
 def read_grid(path, latitude, longitude):
     """(HGT, COSALPHA, SINALPHA) of a domain's wrfinput or wrfout, checked against the product grid."""
     import netCDF4
+    from woof.io.netcdf_serialization import netcdf4_session
     out = {}
-    with netCDF4.Dataset(path) as dataset:
+    with netcdf4_session(), netCDF4.Dataset(path) as dataset:
         dataset.set_auto_mask(False)
         for name in ("XLAT", "XLONG", "HGT", "COSALPHA", "SINALPHA"):
             if name not in dataset.variables:
@@ -140,6 +141,7 @@ def read_grid(path, latitude, longitude):
 def list_frames(roots, fields):
     """Every complete raw product file under the roots, without its field arrays."""
     import netCDF4
+    from woof.io.netcdf_serialization import netcdf4_session
     for root in map(Path, roots):
         manifests = sorted(root.glob("*/ensemble-manifest.json"))
         if not manifests:
@@ -152,7 +154,7 @@ def list_frames(roots, fields):
                     if not str(relative).endswith(".nc"):
                         continue
                     path = root / relative
-                    with netCDF4.Dataset(path) as dataset:
+                    with netcdf4_session(), netCDF4.Dataset(path) as dataset:
                         dataset.set_auto_mask(False)
                         present = []
                         for field in fields:
@@ -171,8 +173,9 @@ def list_frames(roots, fields):
 def read_frame(entry):
     """The arrays of one :func:`list_frames` entry."""
     import netCDF4
+    from woof.io.netcdf_serialization import netcdf4_session
     from woof.ensemble.calibration import _sha256
-    with netCDF4.Dataset(entry["path"]) as dataset:
+    with netcdf4_session(), netCDF4.Dataset(entry["path"]) as dataset:
         dataset.set_auto_mask(False)
         array = lambda name: np.asarray(dataset.variables[name][:], float)  # noqa: E731
         return {"domain": entry["domain"], "valid_time": entry["valid_time"], "sha256": _sha256(entry["path"]),
