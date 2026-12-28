@@ -200,7 +200,7 @@ def _set_timestep(precision: str, advec_dt, diff_dt, config: dict, seconds_to_ne
 def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: dict, config: dict,
                        hydro: dict | None = None,
                        seconds_to_next_force_time: int | None = None, deltat=None,
-                       days_since_start: float | None = None):
+                       days_since_start: float | None = None, days_at_end=None):
     """``li_time_integrator_forwardeuler`` for one block, in place.
 
     With ``config_adaptive_timestep`` the step sets ``mesh["deltat"]`` from
@@ -214,7 +214,9 @@ def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: d
     ``deltat`` and ``days_since_start`` are the host's copies of the words
     the caller set in ``mesh["deltat"]`` and ``mesh["daysSinceStart"]``
     (forward_v842 knows both from its clock); given, the step reads neither
-    back from the device.  Its one read is the two CFL limits.  Returns the
+    back from the device.  ``days_at_end(deltat)`` gives ``daysSinceStart`` at
+    the step's end, which E3SM's ice-shelf melt reads (its clock moves before
+    the melt, v8.4.2's after the step).  Its one read is the two CFL limits.  Returns the
     step's ``deltat`` (the adaptive one, set from the CFL limits on the host).
     """
     import cupy as cp
@@ -284,7 +286,8 @@ def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: d
               "config_basal_mass_bal_seroussi_phase": c["config_basal_mass_bal_seroussi_phase"]}
     days = float(m["daysSinceStart"].get()[0]) if days_since_start is None else float(days_since_start)
     if c["config_basal_mass_bal_float"] in iceshelf_melt_e3sm.OPTIONS:
-        iceshelf_melt_e3sm.melt(mesh=m, geometry=g, config=c, days_since_start=days)
+        end = days + float(deltat) / 86400.0 if days_at_end is None else float(days_at_end(deltat))
+        iceshelf_melt_e3sm.melt(mesh=m, geometry=g, config=c, days_since_start=end)
     else:
         thermal_solver_v842.basal_melt_floating_ice(
             mesh=m, geometry=g, config_basal_mass_bal_float=c["config_basal_mass_bal_float"],
@@ -301,6 +304,9 @@ def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: d
     # === advection_solver
     moves = c["config_thickness_advection"] != "none"
     fct = fct_e3sm.wanted(c)
+    if fct:
+        # E3SM forms the masks again here, so that ice the last velocity solve removed is no longer in them
+        geometry_v842.calculate_mask(mesh=m, geometry=g, **masks)
     if moves or c["config_tracer_advection"] == "fo":
         _layer_thickness(precision, m, g)
         _function(precision, "li_layer_thickness_edge_v842")(_grid(n_edges), block, (

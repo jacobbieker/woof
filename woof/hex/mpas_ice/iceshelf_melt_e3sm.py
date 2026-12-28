@@ -16,7 +16,7 @@ the run's; heat capacity, latent heat and gravity are E3SM's shared constants, n
 (:data:`CONSTANTS`).
 
 Held word for word to E3SM's Fortran at RKIND 4 and 8 (``tools/mali_oracle/run_e3sm_melt.F90``,
-``tests/test_mali_melt_parity.py``). E3SM itself builds MALI at RKIND 8 only. At RKIND 8 a thermocline that
+``tests/test_mali_e3sm_parity.py``). E3SM itself builds MALI at RKIND 8 only. At RKIND 8 a thermocline that
 varies in time calls glibc's binary64 ``sin``, which needs the opt-in of :mod:`woof.core.glibc239_gpu`.
 
 Melting of the grounded ice front (``config_front_mass_bal_grounded``) is not ported.

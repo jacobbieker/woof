@@ -64,6 +64,17 @@ REQUIRED = {"config_basal_mass_bal_float": {
     "ismip6": ("ismip6shelfMelt_3dThermalForcing", "ismip6shelfMelt_zOcean", "ismip6shelfMelt_gamma0"),
     "ismip7": ("ismip6shelfMelt_3dThermalForcing", "ismip6shelfMelt_zOcean", "ismip7shelfMelt_K")},
     "config_thickness_advection": {"fct": ("angleEdge",)}, "config_tracer_advection": {"fct": ("angleEdge",)}}
+
+
+def required(config: dict) -> list[tuple[str, str]]:
+    """(option, field) of every field the input must carry for ``config``."""
+    out = [(key, name) for key, table in REQUIRED.items() for name in table.get(config.get(key), ())]
+    if (config.get("config_basal_mass_bal_float") == "ismip7"
+            and config.get("config_ismip7_melt_salinity_source") == "data"):
+        out.append(("config_ismip7_melt_salinity_source", "ismip7shelfMelt_3dSalinity"))
+    return out
+
+
 TEXT_DEFAULTS = {"xtime": "", "simulationStartTime": "no_date_available"}
 #: MPAS's vector reconstruction initialisation: read, or computed on the host
 RECONSTRUCTION = ("edgeNormalVectors", "coeffs_reconstruct")
@@ -210,12 +221,11 @@ def read_input(path, *, config: dict, precision: str) -> tuple[dict, dict]:
             layers = iceshelf_melt_e3sm.LAYERS
             dims[layers] = (len(ds.dimensions[layers]) if layers in ds.dimensions
                             else int(config.get("config_nISMIP6OceanLayers", 0)))
-        for key, table in REQUIRED.items():
-            for name in table.get(config.get(key), ()):
-                if name not in ds.variables:
-                    raise ConfigurationRefusal(knob=f"input.{name}", value="absent",
-                                               reason=f"{key} = '{config[key]}' reads it",
-                                               declaration=f"an input file carrying {name}")
+        for key, name in required(config):
+            if name not in ds.variables:
+                raise ConfigurationRefusal(knob=f"input.{name}", value="absent",
+                                           reason=f"{key} = '{config[key]}' reads it",
+                                           declaration=f"an input file carrying {name}")
         for pool, name, kind, shape in fo.fields_for(config):
             if kind == "d":
                 continue

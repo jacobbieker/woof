@@ -403,7 +403,8 @@ NCAR aerosols as a small PR whenever it fits.
      remap stay v8.4.2's.
    - `config_basal_mass_bal_float = 'temperature_profile' | 'ismip6' |
      'ismip7'` (`woof/hex/mpas_ice/iceshelf_melt_e3sm.py`), only under
-     shelves the open ocean reaches.
+     shelves the open ocean reaches. It reads the time at the step's end, as in
+     E3SM, whose clock moves before the melt.
 
    Both are held word for word at RKIND 4 and 8 to E3SM's own modules
    (`tests/test_mali_e3sm_parity.py`). E3SM itself builds MALI at RKIND 8

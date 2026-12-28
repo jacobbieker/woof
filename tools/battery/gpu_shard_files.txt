@@ -2885,6 +2885,7 @@ tests/test_hex_var_window.py
 tests/test_hex_wrf_hydro_r2.py
 tests/test_kernel_pack_other_nvrtc.py
 tests/test_lts_interface_damping_gpu.py
+tests/test_mali_e3sm_parity.py
 tests/test_morrison_aero_vapour_limit_gpu.py
 tests/test_mpas_ocean_deriv_two_parity.py
 tests/test_mpas_ocean_split_step_dry_parity.py

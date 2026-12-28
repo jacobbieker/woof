@@ -56,6 +56,9 @@ CASES = (
     ("ismip6_varres", 20261295, 1.2, "ismip6", "constant", {"config_ice_density": 918.0}),
     ("ismip7_constant", 20261296, 0.0, "ismip7", "constant", {}),
     ("ismip7_data", 20261297, 1.2, "ismip7", "data", {"config_ismip7_melt_coriolis": 1.3e-4}),
+    # layers that end above the deeper drafts, and a bed close under the shelf
+    ("ismip6_shallow_layers", 20261298, 1.2, "ismip6", "constant", {"layer_step": 22.0}),
+    ("ismip7_near_bed", 20261299, 1.2, "ismip7", "data", {"bed_gap": 30.0}),
 )
 MESH_N, MESH_DC, LAYERS = 20, 4000.0, 9
 
@@ -75,6 +78,7 @@ def make_case(name: str, seed: int, stretch: float, option: str, salinity: str, 
         return lo + (hi - lo) * rs.random_sample(shape)
 
     scalars = dict(SCALARS, **changes)
+    layer_step, bed_gap = scalars.pop("layer_step", 75.0), scalars.pop("bed_gap", 0.0)
     x0, y0 = mali_hexmesh.centre(m)
     r = np.asarray(mali_hexmesh.distance(m, m["xCell"], m["yCell"], x0, y0)) / (0.45 * MESH_N * MESH_DC)
     bed = -250.0 - 900.0 * r * r + uniform(-60.0, 60.0, nc)
@@ -83,10 +87,14 @@ def make_case(name: str, seed: int, stretch: float, option: str, salinity: str, 
     ice = np.where((r >= 0.9) & (r < 0.98), uniform(2.0, 30.0, nc), ice)
     lake = r < 0.12
     ice, bed = np.where(lake, 500.0, ice), np.where(lake, -900.0, bed)
+    if bed_gap:
+        # float the ring of the shelf with the bed at most bed_gap below its draft
+        draft = scalars["config_sea_level"] - scalars["config_ice_density"] / scalars["config_ocean_density"] * ice
+        bed = np.where((r >= 0.5) & (r < 0.9), draft - uniform(1.0, bed_gap, nc), bed)
     ice, bed, sea = real(ice), real(bed), real(scalars["config_sea_level"])
     ratio = real(scalars["config_ice_density"]) / real(scalars["config_ocean_density"])
     lower = np.where(ice > 0, np.maximum(bed, sea - ratio * ice), np.maximum(bed, sea)).astype(real)
-    z_ocean = -(40.0 + 75.0 * np.arange(LAYERS))
+    z_ocean = -(40.0 + layer_step * np.arange(LAYERS))
     forcing = 1.4 + 0.0025 * -z_ocean[None, :] + uniform(-1.8, 1.2, (nc, LAYERS))
     salt = 33.8 + 0.0012 * -z_ocean[None, :] + uniform(-0.3, 0.3, (nc, LAYERS))
     case = {"name": name, "precision": precision, "nCells": nc, "nEdges": m["nEdges"], "nVertices": m["nVertices"],

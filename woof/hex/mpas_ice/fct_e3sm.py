@@ -73,7 +73,11 @@ def wanted(config: dict) -> bool:
 
 
 def check_config(config: dict) -> None:
-    """Refuse the combinations and orders the model does."""
+    """Refuse the combinations and orders the model does, and a sphere."""
+    if config.get("on_a_sphere", False):
+        raise ConfigurationRefusal(knob="on_a_sphere", value=True,
+                                   reason="E3SM's flux-corrected transport fits its polynomials on a plane",
+                                   declaration="a planar mesh, or config_thickness_advection = 'fo'")
     pair = (config["config_thickness_advection"], config["config_tracer_advection"])
     if pair not in COMBINATIONS:
         raise ConfigurationRefusal(
@@ -94,10 +98,6 @@ def coefficients(mesh: dict, config: dict) -> dict:
     import cupy as cp
     from woof.hex.mpas_ocean import mesh_init_v842 as ocean
 
-    if config.get("on_a_sphere", False):
-        raise ConfigurationRefusal(knob="on_a_sphere", value=True,
-                                   reason="E3SM's flux-corrected transport fits its polynomials on a plane",
-                                   declaration="a planar mesh, or config_thickness_advection = 'fo'")
     needed = ("nEdgesOnCell", "cellsOnCell", "edgesOnCell", "cellsOnEdge", "verticesOnEdge", "xCell", "yCell", "zCell",
               "xVertex", "yVertex", "zVertex", "angleEdge", "dcEdge", "dvEdge")
     missing = [name for name in needed if name not in mesh]

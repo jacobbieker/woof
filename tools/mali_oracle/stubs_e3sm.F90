@@ -35,3 +35,14 @@ module li_mesh
   real(kind=RKIND), dimension(:), pointer, save :: xCell, yCell, zCell, xVertex, yVertex, zVertex, dcEdge, dvEdge, &
        areaCell, angleEdge
 end module li_mesh
+
+! In place of libgfortran's MATMUL, whose words depend on the CPU: the build
+! inlines MATMUL up to gfortran's size limit, so a call that arrives here is a
+! build without -ffrontend-optimize or a matrix over the limit.
+subroutine no_matmul_r4() bind(C, name='_gfortran_matmul_r4')
+  error stop 'libgfortran MATMUL called'
+end subroutine no_matmul_r4
+
+subroutine no_matmul_r8() bind(C, name='_gfortran_matmul_r8')
+  error stop 'libgfortran MATMUL called'
+end subroutine no_matmul_r8

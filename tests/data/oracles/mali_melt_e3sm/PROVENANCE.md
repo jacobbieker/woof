@@ -19,6 +19,8 @@ an Ubuntu 24.04 container on x86_64 (GNU Fortran 13.3.0, glibc 2.39).
 | `ismip6`, `ismip6_varres` | uniform, variable resolution | 'ismip6', five basins |
 | `ismip7_constant` | uniform | 'ismip7', constant salinity |
 | `ismip7_data` | variable resolution | 'ismip7', 3-D salinity |
+| `ismip6_shallow_layers` | variable resolution | 'ismip6', ocean layers that end above the deeper drafts |
+| `ismip7_near_bed` | variable resolution | 'ismip7', 3-D salinity, a bed within 30 m of the shelf |
 
 Each has a grounded dome, a shelf, thin floating ice at its front, open ocean and a floating lake inside the dome.
 

@@ -296,7 +296,8 @@ def check_config(config: dict, precision: str, velocity: dict) -> None:
             and config.get("on_a_sphere", False)):
         _refuse("on_a_sphere", True, "the barycentric weights on the sphere call glibc's tan and atan",
                 "on_a_sphere = .false. with 'from_vertex_barycentric'")
-    fe._check_config(config, precision, velocity)
+    # as the step sees it: a thermal solver turns config_tracer_advection = 'none' into 'fo'
+    fe._check_config(setup_config_options(config), precision, velocity)
 
 
 def setup_config_options(config: dict) -> dict:
@@ -470,6 +471,11 @@ def _mesh_view(pools: dict) -> dict:
     (one block owns every cell and edge)."""
     m = pools["mesh"]
     return dict(m, nCellsSolve=m["nEdgesOnCell"].shape[0], nEdgesSolve=m["cellsOnEdge"].shape[0])
+
+
+def _days_since_start(clock: Clock, now: int, real, dtype):
+    """``daysSinceStart`` at ``now``: the interval in RKIND seconds over ``seconds_per_day``."""
+    return dtype.type(interval_dt(now - clock.start, real) / real(float(SECONDS_PER_DAY)))
 
 
 def _set_days_since_start(pools: dict, clock: Clock, real) -> float:
@@ -655,7 +661,8 @@ def advance(*, pools: dict, config: dict, clock: Clock, n_steps: int | None = No
                 hydro=pools.get("hydro"),
                 seconds_to_next_force_time=(interval_dt(clock.seconds_to_next_force_time(), real) if adaptive
                                             else None), deltat=None if adaptive else deltat,
-                days_since_start=days)
+                days_since_start=days, days_at_end=lambda dt: _days_since_start(
+                    clock, clock.now + (int(float(dt)) if adaptive else clock.step), real, m["daysSinceStart"].dtype))
         except BaseException:
             m["timestepNumber"][...], m["deltat"][...] = counters
             raise

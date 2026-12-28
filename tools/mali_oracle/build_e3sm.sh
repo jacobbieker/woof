@@ -21,7 +21,7 @@
 #
 # mpas_geometry_utils adds -ffrontend-optimize, which inlines mpas_poly_fit_2's
 # MATMUL: at -O0 it calls libgfortran's, whose variant (FMA or not) the CPU picks
-# at run time. RKIND 8 adds -fdefault-real-8 -fdefault-double-8, MPAS's own
+# at run time (stubs_e3sm.F90 stops a run that makes that call). RKIND 8 adds -fdefault-real-8 -fdefault-double-8, MPAS's own
 # FFLAGS_PROMOTION: without it pi is 2.*asin(1.0) of a binary32 1.0.
 #
 # stubs.F90 and stubs_e3sm.F90 supply the framework types and the modules that
@@ -117,10 +117,6 @@ for precision in r4 r8; do
         compile "${unit}.F"
     done
     compile "${fw}/operators/mpas_geometry_utils.F" -ffrontend-optimize
-    if command -v nm >/dev/null && nm mpas_geometry_utils.o | grep -q matmul; then
-        echo "mpas_geometry_utils still calls libgfortran's matmul; refusing" >&2
-        exit 4
-    fi
     for unit in "${li}/shared/mpas_li_constants" "${li}/shared/mpas_li_mask"; do
         compile "${unit}.F"
     done

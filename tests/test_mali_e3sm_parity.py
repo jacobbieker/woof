@@ -49,7 +49,7 @@ def test_the_transport_cases_cover_the_branches(precision):
 
 @pytest.mark.parametrize("precision", ["r4", "r8"])
 def test_the_melt_cases_cover_the_branches(precision):
-    fixture = melt.load_fixture(precision)
+    fixture, reached = melt.load_fixture(precision), dict(over=0, under=0, bed=0, between=0)
     for case in melt.cases(precision):
         out = fixture[case["name"]]
         assert not out["errors"].any() and all(np.isfinite(v).all() for v in out.values())
@@ -59,9 +59,16 @@ def test_the_melt_cases_cover_the_branches(precision):
         assert not out["floatingBasalMassBal"][~(floating & ocean)].any()
         if case["option"] != "temperature_profile":
             draft, z = case["lowerSurface"][floating & ocean], case["zOcean"]
-            assert (draft > z[0]).any() and ((draft < z[0]) & (draft > z[-1])).any()
+            bed = case["bedTopography"][floating & ocean]
+            above = (z[None, :] >= draft[:, None]).sum(1)            # layers above the draft
+            next_layer = z[np.minimum(above, len(z) - 1)]
+            reached["over"] += (above == 0).sum()
+            reached["under"] += (above == len(z)).sum()
+            reached["bed"] += ((above > 0) & (above < len(z)) & (next_layer < bed)).sum()
+            reached["between"] += ((above > 0) & (above < len(z)) & (next_layer >= bed)).sum()
         else:
             assert (case["lowerSurface"][floating & ocean] > -20.0).any()
+    assert all(reached.values()), reached          # each way of taking the ocean at the draft
 
 
 @requires_gpu
@@ -134,41 +141,82 @@ def test_the_added_defaults_are_the_registrys():
     assert defaults["config_thickness_advection"] == "fo" and defaults["config_basal_mass_bal_float"] == "none"
 
 
-@requires_gpu
-def test_a_run_takes_the_options(tmp_path):
-    """The door's step with both options: mass changes only by the balance, and a restart ends on the same words."""
+def test_what_a_run_needs_and_refuses_before_its_first_step():
     from woof.hex.mpas_ice import forward_v842, run_v842
+    base = dict(run_v842.default_config(), config_velocity_solver="sia")
+    ismip7 = dict(base, config_basal_mass_bal_float="ismip7")
+    named = lambda config: [name for _, name in run_v842.required(config)]
+    assert not named(base) and "ismip7shelfMelt_3dSalinity" not in named(ismip7)
+    assert "ismip7shelfMelt_3dSalinity" in named(dict(ismip7, config_ismip7_melt_salinity_source="data"))
+    fct_on = dict(base, config_thickness_advection="fct")
+    forward_v842.check_config(dict(fct_on, config_tracer_advection="fct", config_thermal_solver="temperature"), "r4", {})
+    # a thermal solver advects its tracers with 'fo', a pair E3SM does not have
+    with pytest.raises(ConfigurationRefusal, match="combination"):
+        forward_v842.check_config(dict(fct_on, config_tracer_advection="none", config_thermal_solver="temperature"), "r4", {})
+    with pytest.raises(ConfigurationRefusal, match="on_a_sphere"):
+        forward_v842.check_config(dict(fct_on, config_tracer_advection="fct", on_a_sphere=True), "r4", {})
+
+
+@requires_gpu
+def test_the_melt_takes_the_time_at_the_steps_end(monkeypatch):
+    """E3SM's clock moves before the melt, v8.4.2's after the step."""
+    from woof.hex.mpas_ice import forward_v842, iceshelf_melt_e3sm, run_v842
     from woof.verify import mali_forward_oracle as fo
     case = next(c for c in fo.cases("r4") if c["name"].startswith("simple_radial_shelf"))
+    seen = []
+    monkeypatch.setattr(iceshelf_melt_e3sm, "melt", lambda **k: seen.append(k["days_since_start"]))
     config = dict(run_v842.default_config(), **case["config"])
-    config.update(config_thickness_advection="fct", config_tracer_advection="fct", config_calving="none",
-                  config_basal_mass_bal_float="ismip7", config_run_duration="20_00:00:00")
+    config.update(config_basal_mass_bal_float="temperature_profile", config_calving="none")
+    pools = fo.device_pools(case)
+    clock = forward_v842.cold_start(pools=pools, config=config)
+    for _ in range(2):
+        forward_v842.advance(pools=pools, config=config, clock=clock, n_steps=1)
+        assert np.float32(seen[-1]) == pools["mesh"]["daysSinceStart"].get()[0] and seen[-1] > 0
+    assert len(seen) == 2 and seen[0] < seen[1]
 
-    def pools():
-        import cupy as cp
-        out = fo.device_pools(case)
-        normals = cp.asnumpy(out["mesh"]["edgeNormalVectors"])
-        n = out["geometry"]["thickness"].shape[0]
-        out["mesh"]["angleEdge"] = cp.asarray(np.arctan2(normals[:, 1], normals[:, 0]).astype(np.float32))
-        fields = {"connectedOceanMask": np.zeros(n, np.int32), "ismip6shelfMelt_zOcean": np.array([-30.0, -300.0]),
-                  "ismip6shelfMelt_3dThermalForcing": np.full((n, 2), 1.5), "ismip6shelfMelt_deltaT": np.zeros(n),
-                  "ismip6shelfMelt_TFdraft": np.zeros(n), "ismip7shelfMelt_3dSalinity": np.full((n, 2), 34.5),
-                  "ismip7shelfMelt_Sdraft": np.zeros(n), "ismip7shelfMelt_K": np.array([8.5e-5])}
-        out["geometry"].update({k: cp.asarray(v if v.dtype == np.int32 else v.astype(np.float32))
-                                for k, v in fields.items()})
-        return out
 
-    straight = pools()
-    clock = forward_v842.run(pools=straight, config=config)
-    assert clock.stopped
-    melted = straight["geometry"]["floatingBasalMassBal"].get()
-    assert (melted < 0).any() and np.isfinite(straight["geometry"]["thickness"].get()).all()
-    half = pools()
-    clock = forward_v842.cold_start(pools=half, config=config)
-    forward_v842.advance(pools=half, config=config, clock=clock, n_steps=1)
-    forward_v842.write_restart(tmp_path / "r.npz", pools=half, clock=clock)
-    half, clock = forward_v842.read_restart(tmp_path / "r.npz", config=config)
-    forward_v842.advance(pools=half, config=config, clock=clock)
-    for name in ("thickness", "layerThickness", "floatingBasalMassBal"):
-        assert word_mismatches(half["geometry"][name].get(), straight["geometry"][name].get()) == 0
-    assert word_mismatches(half["thermal"]["temperature"].get(), straight["thermal"]["temperature"].get()) == 0
+@requires_gpu
+def test_a_run_from_an_input_file_takes_both_options(tmp_path):
+    """The door reads the forcing by E3SM's names and axes, and a restart ends on the straight run's words."""
+    import netCDF4
+    from test_mali_run_door import write_input, write_namelist
+    from woof.hex.cli import main
+    from woof.hex.mpas_ice import run_v842
+    from woof.verify import mali_forward_oracle as fo
+    case = next(c for c in fo.cases("r4") if c["name"] == "simple_radial_shelf_varres")
+    config = dict(case["config"], config_thickness_advection="fct", config_tracer_advection="fct", config_calving="none",
+                  config_basal_mass_bal_float="ismip7", config_ismip7_melt_salinity_source="data")
+    write_namelist(tmp_path / "namelist.landice", config)
+    write_input(tmp_path / "input.nc", case)
+    normals = np.asarray(case["pools"]["mesh"]["edgeNormalVectors"])
+    fields = {"ismip6shelfMelt_zOcean": (("nISMIP6OceanLayers",), np.array([-20.0, -600.0])),
+              "ismip6shelfMelt_3dThermalForcing": (("nCells", "nISMIP6OceanLayers"), np.tile([1.0, 3.0], (case["dims"]["nCells"], 1))),
+              "ismip7shelfMelt_3dSalinity": (("nCells", "nISMIP6OceanLayers"), np.tile([33.0, 35.0], (case["dims"]["nCells"], 1))),
+              "ismip7shelfMelt_K": ((), np.array(8.5e-5))}
+
+    def run(folder, *source):
+        return main(["ice", "run", "--namelist", str(tmp_path / "namelist.landice"), "--out", str(tmp_path / folder),
+                     *source])
+
+    first = ("--input", str(tmp_path / "input.nc"), "--precision", "r4")
+    assert run("bare", *first) == 2                               # the forcing is missing: refused by name
+    with netCDF4.Dataset(tmp_path / "input.nc", "a") as ds:
+        ds.createDimension("nISMIP6OceanLayers", 2)
+        if "angleEdge" not in ds.variables:
+            ds.createVariable("angleEdge", "f4", ("nEdges",))[:] = np.arctan2(normals[:, 1], normals[:, 0])
+        for name, (axes, value) in fields.items():
+            ds.createVariable(name, "f4", ("Time", *axes))[0] = value
+    assert run("straight", *first) == 0
+    assert run("half", *first, "--steps", "1") == 0
+    assert run("rest", "--restart", str(tmp_path / "half" / "restart.npz")) == 0
+    end, resumed = (np.load(tmp_path / folder / "restart.npz") for folder in ("straight", "rest"))
+    assert set(end.files) == set(resumed.files)
+    for name in end.files:
+        assert end[name].tobytes() == resumed[name].tobytes(), name
+    melt_rate, forcing = end["dev:geometry/floatingBasalMassBal"], end["dev:geometry/ismip6shelfMelt_TFdraft"]
+    salt = end["dev:geometry/ismip7shelfMelt_Sdraft"]
+    under = melt_rate < 0
+    assert under.any() and np.isfinite(end["dev:geometry/thickness"]).all()
+    # both between their two layers, at the same depth
+    assert (forcing[under] >= 1.0).all() and (forcing[under] <= 3.0).all() and forcing[under].max() > 1.0
+    assert np.allclose(salt[under] - 33.0, forcing[under] - 1.0, atol=2e-4)
