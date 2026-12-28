@@ -2852,6 +2852,8 @@ tests/test_cam_rad_v842_tables.py
 tests/test_chem_ctrans_process_gpu.py
 tests/test_chem_ctrans_wrf481_parity.py
 tests/test_chem_wesely_wrf481_clock.py
+tests/test_cmaq_gas_parity.py
+tests/test_cmaq_photolysis_parity.py
 tests/test_cr_trig64.py
 tests/test_cumulus_cell_dx_gpu.py
 tests/test_eclipse_composed_radiation.py
@@ -2859,6 +2861,7 @@ tests/test_ensemble_branch_nest_gpu.py
 tests/test_ensemble_wind_components.py
 tests/test_gf_convtrans_diag.py
 tests/test_hex_aerosol_rad_v842.py
+tests/test_hex_chem_cmaq_gpu.py
 tests/test_hex_chem_ctrans_gpu.py
 tests/test_hex_dfi_gpu.py
 tests/test_hex_fire_patch_crown_gpu.py

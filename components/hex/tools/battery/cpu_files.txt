@@ -1574,6 +1574,7 @@ tests/test_mpas_clm_lake_v842.py
 # Files that were on no tier list (tests/test_tier_membership.py named them).  Each runs under the tier-1
 # marker selector with no card, no assets and no network; the device-marked members of the mixed files stay
 # out of this tier by their gpu marks.
+tests/test_chem_cmaq_hex.py
 tests/test_chem_micm_hex.py
 tests/test_chem_wrf.py
 tests/test_hex_static_highres_gem15.py

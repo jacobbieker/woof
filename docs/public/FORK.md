@@ -3941,6 +3941,32 @@ interval on 1000 cells drops from 20 s to 0.07 s on an A6000 (40,000 cells:
 `"route": "host"` in the `tuvx` block keep the host route, with glibc's
 words. Not every combination of these has been run as a live forecast.
 
+A `cmaq` block runs the gas chemistry of EPA's MPAS-CMAQ (branch
+`MPAS_CMAQ`, commit `b5d2dcce2343`): the CRACMM2 mechanism (189 species,
+531 reactions) with CMAQ's Euler backward iterative solver, and its in-line
+photolysis with seven wavelengths, clouds, ozone column and surface albedo.
+The least a config needs is
+
+```json
+{"schema": "gpuwm-hex.chemistry/v1", "cmaq": {"total_ozone": 300, "initial": {"O3": 0.04, "NO2": 0.001}}}
+```
+
+`total_ozone` is a number of Dobson units or the path of CMAQ's OMI table
+(`OMI_1979_to_2019.dat`, which WOOF does not ship); `woof/hex/chem_cmaq_hex.py`
+lists the other keys. Solver and photolysis agree word for word with the
+Fortran built at `-O0` (`tools/cmaq_oracle`). Correct mode, the default,
+differs from the source in named places, each with a key that goes back:
+`keep_clock` (a failed solver step is resumed, not started again from the
+partly advanced state), `corrected_light` (ice, snow and graupel optics read
+at the particle's own size, the co-albedo interpolated towards the next size,
+a 10 hPa model top as 10 mbar, a start time with its minutes) and
+`particles_per_mass` (particle species are carried per kg of dry air).
+`total_ozone` as a number, uniform `initial` values and the surface fields of
+the run's own land-surface scheme replace CMAQ's input files. This is the first part of
+MPAS-CMAQ: emission, deposition, aerosol, cloud chemistry, mixing of the
+species by the boundary layer and regional boundaries are not in it, so it is
+not yet an air-quality forecast. A regional mesh is refused.
+
 ### Fire suppression
 
 Opt-in `fire_suppression = "plan.toml"` adds firefighting to the coupled

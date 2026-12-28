@@ -170,6 +170,28 @@ def on_workspace(line):
     return out
 
 
+def unnested(line, longest=40):
+    """A left-nested sum of many DADD as one addition per statement, same order: Metal's front end stops at 256
+    levels of brackets."""
+    m = re.fullmatch(r"(\s*)(\S.*?) = ((?:DADD\(){%d,}.*);(\s*//.*)?" % longest, line)
+    if not m:
+        return [line]
+    indent, target, rest, note = m.groups()
+    terms = []
+    while rest.startswith("DADD("):
+        depth, comma = 0, None
+        for i, c in enumerate(rest):
+            depth += {"(": 1, ")": -1}.get(c, 0)
+            if c == "," and depth == 1:
+                comma = i
+        if depth or rest[-1] != ")":
+            raise SystemExit(f"not one nested sum: {line[:80]}")
+        terms.append(rest[comma + 1:-1].strip())
+        rest = rest[5:comma]
+    return [f"{indent}{{ double sum = {rest};", *(f"{indent}  sum = DADD(sum, {t});" for t in reversed(terms)),
+            f"{indent}  {target} = sum; }}{note or ''}"]
+
+
 def generate(texts):
     mech, rtol, order = mechanism(texts)
     tr, routines = translator(texts, mech)
@@ -189,7 +211,7 @@ def generate(texts):
     out += [*tr.constant_tables, *tr.module_tables.values()]
     out += [on_workspace(tr.prototype(tr.routines[n])) + ";" for n in routines]
     for b in bodies:
-        out += [on_workspace(line) for line in b]
+        out += [part for line in b for part in unnested(on_workspace(line))]
     return "\n".join(out) + "\n", json.dumps(mech, indent=1) + "\n"
 
 

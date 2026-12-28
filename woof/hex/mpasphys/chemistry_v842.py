@@ -21,8 +21,8 @@ gives the suite route the same thing with the same code:
 THE BREAKAGE THIS FIXES: ``--chemistry-config`` with an MPAS suite was accepted and dropped without a word
 (no tracer, no attribute, no receipt, output bitwise the plain run's; HEX-PHYSICS-PARITY run group 6 #24).
 
-A ``wrf_chem`` or ``micm`` block runs the WOOF route's column runtime itself (``woof.hex.chem_wrf.HexWrfChemistry``,
-``woof.hex.chem_micm_hex.HexMicmChemistry``) on the same appended rows.  The prep adapter here is the only new
+A ``wrf_chem``, ``micm`` or ``cmaq`` block runs the WOOF route's column runtime itself (``woof.hex.chem_wrf.HexWrfChemistry``,
+``woof.hex.chem_micm_hex.HexMicmChemistry``, ``woof.hex.chem_cmaq_hex.HexCmaqChemistry``) on the same appended rows.  The prep adapter here is the only new
 part: the post-step columns come from the same MPAS-to-physics preparation the WOOF route reads
 (``columns_from_prep`` / ``HexMicmChemistry.columns``), and the WRF met names the processes read are the MPAS
 v8.4.2 physics pools' own words under the names MPAS's drivers hand WRF's schemes (``SUITE_MET_FIELDS``:
@@ -130,7 +130,7 @@ def _column_layout(value, ncells, what):
     return cp.ascontiguousarray(value, dtype=kind)
 
 
-def suite_physics_fields(session, *, ncells):
+def suite_physics_fields(session, *, ncells, names=SUITE_MET_FIELDS):
     """The WRF-named physics fields (``SUITE_MET_FIELDS``) from the suite's pools, in the column layout.
 
     ``swdown`` is the word MPAS's land-surface driver hands Noah under that name,
@@ -138,7 +138,7 @@ def suite_physics_fields(session, *, ncells):
     SWDOWN (module_radiation_driver)."""
     import cupy as cp
     out = {}
-    for wrf_name, pool, name in SUITE_MET_FIELDS:
+    for wrf_name, pool, name in names:
         value = _suite_field(session, pool, name)
         if value is not None:
             out[wrf_name] = _column_layout(value, ncells, f"{pool}.{name}")
@@ -188,7 +188,7 @@ def suite_column_config(*, ncells, nlev, dt, dx_m, ztop, configs, mode=None):
 
 
 def column_mode(raw):
-    return "wrf_chem" if "wrf_chem" in raw else "micm" if "micm" in raw else None
+    return next((mode for mode in ("wrf_chem", "micm", "cmaq") if mode in raw), None)
 
 
 class SuiteChemistry:
@@ -251,7 +251,7 @@ class SuiteChemistry:
 
     def _column_rows(self, path, raw, mesh):
         """The column runtime's rows, refusing what the suite's physics does not share with the WRF driver."""
-        from .. import chem_micm_hex, chem_wrf
+        from .. import chem_cmaq_hex, chem_micm_hex, chem_wrf
         if self.mode == "wrf_chem":
             block = raw["wrf_chem"]
             if int(block.get("aer_ra_feedback", 0)):
@@ -271,7 +271,7 @@ class SuiteChemistry:
                                      "them later, and the coupling would replace nwfa/nifa with almost nothing")
             rows = chem_wrf.declare(raw)
         else:
-            rows = chem_micm_hex.declare(path, raw)
+            rows = (chem_micm_hex if self.mode == "micm" else chem_cmaq_hex).declare(path, raw)
         mask = getattr(mesh, "arrays", {}).get("bdyMaskCell")
         if mask is not None and bool(np.any(np.asarray(mask) != 0)):
             raise ValueError(f"{self.mode} on a limited-area MPAS suite run needs chemistry lateral boundaries, "
@@ -343,7 +343,7 @@ class SuiteChemistry:
 
         The chemistry clock is the case's: a checkpoint carries the case start (``config_start_time`` is the
         restart time on a restart), and the step's end is the committed step count times dt."""
-        from .. import chem_micm_hex, chem_wrf
+        from .. import chem_cmaq_hex, chem_micm_hex, chem_wrf
         from datetime import datetime
         self.coupling, self.dycore = coupling, dycore
         if self.restart is not None:
@@ -368,6 +368,11 @@ class SuiteChemistry:
                                                nlev=self.nlev, ncells=self.ncells, offset=self.n_registry,
                                                start_time=start, fnm=fnm, fnp=fnp, terrain=terrain)
             module = chem_wrf
+        elif self.mode == "cmaq":
+            runtime = chem_cmaq_hex.HexCmaqChemistry(self.path, self.raw, self.digest, nlev=self.nlev,
+                                                     ncells=self.ncells, offset=self.n_registry,
+                                                     start_time=start, dt=self.dt, physics_mode=physics_mode)
+            module = chem_cmaq_hex
         else:
             runtime = chem_micm_hex.HexMicmChemistry(self.path, self.raw, self.digest, nlev=self.nlev,
                                                      ncells=self.ncells, offset=self.n_registry,
@@ -499,6 +504,9 @@ class SuiteChemistry:
         columns = runtime.columns(self._columns(atmosphere), phase)
         if self.mode == "micm":
             return columns, None, None
+        if self.mode == "cmaq":
+            from ..chem_cmaq_hex import SUITE_FIELDS
+            return columns, suite_physics_fields(session, ncells=self.ncells, names=SUITE_MET_FIELDS + SUITE_FIELDS), None
         return (columns, suite_physics_fields(session, ncells=self.ncells),
                 suite_microphysics(session, ncells=self.ncells))
 
