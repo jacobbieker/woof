@@ -1,10 +1,9 @@
 """An atmosphere of one potential temperature keeps it in the lateral relaxation zone.
 
 The defect: ``relax_bdytend`` adds mass to the columns of the relaxation zone, and the omega recurrence
-of ``advance_mu_t`` brings that mass in through the model top, where the theta flux is set to zero.  The
-top layer passed the mass down and received no heat for it.  The default forms carry full theta, so the
-top layer lost or gained ``300 K`` more per unit of mass than WRF's ``theta - 300``: up to 0.18 K in
-the first hour of a real 3 km forecast over the Cascades, 0.02 K over Texas.
+of ``advance_mu_t`` spreads it over the layers, each taking ``c1h`` times the column's mass tendency.  No
+heat came with it.  The default forms carry full theta, so the error per unit of mass was ``300 K`` larger
+than with WRF's ``theta - 300``.
 """
 from __future__ import annotations
 

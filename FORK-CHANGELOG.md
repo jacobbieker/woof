@@ -23,8 +23,8 @@ releases and is kept as upstream wrote it.
   `woof import` without `--wrf-version`, and wrfinput files whose title names WRF 4.8.1 or later, WRF 3, or no readable
   release. Files whose title names WRF 4.0 to 4.8.0 take `wrf_471` and never had the fault.
   `lbc_relaxed_mass_heat = false` goes back, and so does `woof_quirk_corrections = "none"`; the word-exact dynamics
-  (`GPUWM_WRF_EXACT=1`) keep every word. `WOOF_PHYSICS_EXACT=1` alone keeps the default dynamics and takes the
-  correction too. A checkpoint from before the key resumes without it and says so. If you set
+  (`GPUWM_WRF_EXACT=1`) keep every word. `--physics-mode exact` without `GPUWM_WRF_EXACT=1` runs the default dynamics with the
+  correction off, so it still has the fault. A checkpoint from before the key resumes without it and says so. If you set
   `mu_relax_generation = "wrf_471"` because of this fault, you can drop that line in a new forecast; one that goes on
   from its checkpoint must keep it.
 - Metal: `woof go` starts from an installed `metal-woof` wheel. A wheel built from any release from
