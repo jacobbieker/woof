@@ -19,6 +19,11 @@
 #     (share/util). At RKIND 4 they are compiled in binary32, so that the
 #     model's constant expressions are RKIND expressions as v8.4.2's are.
 #
+# mpas_geometry_utils adds -ffrontend-optimize, which inlines mpas_poly_fit_2's
+# MATMUL: at -O0 it calls libgfortran's, whose variant (FMA or not) the CPU picks
+# at run time. RKIND 8 adds -fdefault-real-8 -fdefault-double-8, MPAS's own
+# FFLAGS_PROMOTION: without it pi is 2.*asin(1.0) of a binary32 1.0.
+#
 # stubs.F90 and stubs_e3sm.F90 supply the framework types and the modules that
 # only hold variables; the hash table's types are the framework's own
 # (mpas_hash_types.inc). GFORTRAN names a compiler (default: gfortran).
@@ -96,19 +101,27 @@ for precision in r4 r8; do
     mkdir -p "${build_dir}/${precision}" && cd "${build_dir}/${precision}"
     flags=(-c -cpp -O0 -ffp-contract=off -ffree-form -ffree-line-length-none "-I${fw}/framework" "-I${build_dir}")
     kind=12
-    if [[ ${precision} == r4 ]]; then flags+=(-DSINGLE_PRECISION); kind=6; fi
+    if [[ ${precision} == r4 ]]; then flags+=(-DSINGLE_PRECISION); kind=6
+    else flags+=(-fdefault-real-8 -fdefault-double-8); fi
     for unit in shr_kind_mod pcd_const shr_const_mod; do
         sed "s/selected_real_kind(12)/selected_real_kind(${kind})/" "${util}/${unit}.F90" > "${unit}.F90"
         "${fc[@]}" "${flags[@]}" "${unit}.F90"
     done
     objects=()
-    compile() { "${fc[@]}" "${flags[@]}" "$1"; objects+=("$(basename "${1%.*}").o"); }
+    compile() { "${fc[@]}" "${flags[@]}" "${@:2}" "$1"; objects+=("$(basename "${1%.*}").o"); }
     compile "${fw}/framework/mpas_kind_types.F"
     compile "${build_dir}/stubs_hash.F90"
     compile "${here}/stubs_e3sm.F90"
     for unit in "${fw}/framework/mpas_constants" "${fw}/framework/mpas_hash" "${fw}/framework/mpas_sort" \
-                "${fw}/operators/mpas_vector_operations" "${fw}/operators/mpas_matrix_operations" \
-                "${fw}/operators/mpas_geometry_utils" "${li}/shared/mpas_li_constants" "${li}/shared/mpas_li_mask"; do
+                "${fw}/operators/mpas_vector_operations" "${fw}/operators/mpas_matrix_operations"; do
+        compile "${unit}.F"
+    done
+    compile "${fw}/operators/mpas_geometry_utils.F" -ffrontend-optimize
+    if command -v nm >/dev/null && nm mpas_geometry_utils.o | grep -q matmul; then
+        echo "mpas_geometry_utils still calls libgfortran's matmul; refusing" >&2
+        exit 4
+    fi
+    for unit in "${li}/shared/mpas_li_constants" "${li}/shared/mpas_li_mask"; do
         compile "${unit}.F"
     done
     compile "${build_dir}/li_calving_cut.F"
@@ -131,7 +144,7 @@ for precision in r4 r8; do
 done
 {
     echo "gfortran: $("${fc[@]}" --version | head -1)"
-    echo "flags: -O0 -ffp-contract=off -cpp -ffree-form; -DSINGLE_PRECISION for RKIND 4"
+    echo "flags: -O0 -ffp-contract=off -cpp -ffree-form; -DSINGLE_PRECISION for RKIND 4, -fdefault-real-8 -fdefault-double-8 for RKIND 8; mpas_geometry_utils adds -ffrontend-optimize"
     echo "host: $(uname -srm); libm: $(ldd --version 2>/dev/null | head -1)"
     echo "libm calls: cosf/sinf/expf (RKIND 4), cos/sin/exp (RKIND 8), the host's"
 } > "${build_dir}/TOOLCHAIN.txt"

@@ -15,7 +15,7 @@ cos, so exact mode needs the opt-in of :mod:`woof.core.glibc239_gpu`; correct mo
 rounded ones.
 
 Held word for word to E3SM's Fortran (``tools/mali_oracle/run_e3sm_fct.F90``,
-``tests/test_mali_fct_parity.py``).
+``tests/test_mali_e3sm_parity.py``).
 """
 from __future__ import annotations
 
