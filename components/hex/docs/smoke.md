@@ -77,8 +77,11 @@ turn dust on, to add to `woof hex forecast`; they are the settings of NOAA's RRF
 - The dust comes out as `dust_fine` and `dust_coarse`. `PM2_5` counts the fine part with the smoke; `PM10`, as NOAA's code
   fills it, holds the coarse part alone.
 - `--stream-input`, which hands the file to the run, works on one card.
-- NOAA runs the scheme on cells of 3 km. Over larger cells the mean wind and the mean soil raise a different amount of dust
-  than the places inside them would; compare with observations before you trust totals.
+- Averages raise too little dust, because the best sources inside a cell are smoothed away. With the scheme's dry-soil
+  formula and one friction velocity everywhere, April soil on 13 km cells over North America gave 53% of the dust of the
+  source points taken one by one at 0.5 m/s, 68% at 0.7 and 77% at 1.0. Interpolating between the four nearest points gave
+  59%, 71% and 80%. On 240 km cells over the globe the averages gave 65% to 79%, the four points 91% to 93%. `dust_alpha`
+  scales the flux; compare with observations before you trust totals.
 
 The simpler tracer option of `woof hex global --chemistry-config` is a separate path: see
 [chemistry transport](chemistry-transport.md) and [chemistry sources](chemistry-sources.md).

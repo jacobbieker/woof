@@ -30,6 +30,7 @@ kilometres). The word in the command's own table is the one its `--help` prints.
 | [woof hex cycle](#woof-hex-cycle) | follow weather across cycles: plan, cull, force, forecast, render |
 | [woof hex density](#woof-hex-density) | write a woof-hex.density.v1 spacing raster from energy corridors and/or terrain gradient |
 | [woof hex doctor](#woof-hex-doctor) | report what this install can reach, and the command for each gap |
+| [woof hex dust-file](#woof-hex-dust-file) | make the soil file the smoke scheme needs to raise dust, for a mesh |
 | [woof hex ensemble](#woof-hex-ensemble) | hourly global MPAS ensemble, 20 members at 60 km by default |
 | [woof hex ensemble-prepare](#woof-hex-ensemble-prepare) | prepare source members and lagged cycles with a common valid time |
 | [woof hex examples](#woof-hex-examples) | print where the runnable examples are, or copy them to a folder |
@@ -791,6 +792,26 @@ report what this install can reach, and the command for each gap.
 |---|---|---|
 | `--explain` | print the evidence and the whole pasteable remedy for each finding |  |
 | `--json` | emit the findings as JSON instead of the text report |  |
+
+### For work on hex itself
+
+| Option | What it does | Default |
+|---|---|---|
+| `--numerics` fast\|strict | kernel numerics: 'fast' (the default) compiles with FMA contraction and flush-to-zero (IEEE division and square root kept; land surface keeps its subnormals); 'strict' compiles every kernel the way the bitwise proofs ... |  |
+
+## `woof hex dust-file`
+
+make the soil file the smoke scheme needs to raise dust, for a mesh.
+
+| Option | What it does | Default |
+|---|---|---|
+| `--cache` DIR | where the download is kept (default: the hex cache) |  |
+| `--input` FILE | a FENGSHA input file of your own, in place of --source |  |
+| `--mesh` | the run's mesh, static or init file |  |
+| `--output` FILE | the dust file to write, for example dust.init.nc |  |
+| `--overwrite` | replace the output file if it exists |  |
+| `--show` | print the source, its download size and its terms, and stop |  |
+| `--source` | the published soil data to use (default fengsha-2022) |  |
 
 ### For work on hex itself
 
