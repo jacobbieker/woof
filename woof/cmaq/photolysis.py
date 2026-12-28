@@ -168,8 +168,8 @@ def kernel_source():
 
 @lru_cache(maxsize=None)
 def _kernel(name):
-    import cupy as cp
-    return cp.RawModule(code=kernel_source(), options=("--std=c++17", "--fmad=false")).get_function(name)
+    from .build import module
+    return module("photolysis", kernel_source()).get_function(name)
 
 
 @lru_cache(maxsize=None)

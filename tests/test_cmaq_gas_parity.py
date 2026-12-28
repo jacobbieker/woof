@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from woof.cmaq import gas
+from woof.cmaq import build, gas
 
 FIXTURE = Path(__file__).parent / "data" / "oracles" / "cmaq" / "ebi_cracmm2"
 SECONDS = 450
@@ -76,7 +76,7 @@ def test_every_routine_word_for_word(case):
                         np.maximum((np.float32(1e6) * gas.MWAIR / gas.MWWAT) * met[:n, 2], np.float32(0)).astype(np.float64),
                         np.maximum(0.0, ((met[:n, 4] + met[:n, 5]) - met[:n, 6]).astype(np.float64))], axis=1)
     x = np.concatenate([scalars, rj[:n], het[:n], np.maximum(conc[:n], np.float32(1e-30))], axis=1).astype(np.float64)
-    module = cp.RawModule(code=gas.kernel_source("cracmm2") + PROBE, options=("--std=c++17", "--fmad=false"))
+    module = build.module("gas_probe", gas.kernel_source("cracmm2") + PROBE)
     state = cp.zeros(n * mech.state, cp.float64)
     module.get_function("cmaq_probe")((1,), (n,), (cp.asarray(x), np.float64(gas.solver_steps(SECONDS)[1]), np.int32(n), state))
     state = cp.asnumpy(state).reshape(mech.state, n).T

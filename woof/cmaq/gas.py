@@ -58,8 +58,8 @@ def kernel_source(folder="cracmm2"):
 
 @lru_cache(maxsize=None)
 def _kernel(folder):
-    import cupy as cp
-    return cp.RawModule(code=kernel_source(folder), options=("--std=c++17", "--fmad=false")).get_function("cmaq_gas")
+    from .build import module
+    return module("gas_" + folder, kernel_source(folder)).get_function("cmaq_gas")
 
 
 def solver_steps(seconds):

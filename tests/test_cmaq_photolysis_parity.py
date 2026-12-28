@@ -78,7 +78,7 @@ def test_sun_albedo_and_ozone_are_the_sources_words(case):
 
 def test_cross_sections_and_yields_are_the_sources_words(case):
     import cupy as cp
-    from woof.cmaq import photolysis as ph
+    from woof.cmaq import build, photolysis as ph
     _, _, given, want = case
     probe = ph.kernel_source() + """
 extern "C" __global__ void probe(const int *sizes, const int *adjust, const float *tables, const float *t, const float *dens, int nlay, float *cs, float *qy) {
@@ -90,7 +90,7 @@ extern "C" __global__ void probe(const int *sizes, const int *adjust, const floa
     T.wn = T.wl + T.nwl; T.mgly0 = T.wl + 6 * T.nwl; T.mglyk = T.wl + 7 * T.nwl;
     cq_csqy(T, i / (T.nwl * nlay), i / nlay % T.nwl, t[i % nlay], dens[i % nlay] * """ + repr(float(ph.DENS_CONV)) + """f, cs + i, qy + i);
 }"""
-    kernel = cp.RawModule(code=probe, options=("--std=c++17", "--fmad=false")).get_function("probe")
+    kernel = build.module("photolysis_probe", probe).get_function("probe")
     sizes, adjust, floats, _ = ph.tables()
     cs, qy = cp.empty((NJ, NWL, NZ), np.float32), cp.empty((NJ, NWL, NZ), np.float32)
     column = lambda k: cp.asarray(np.ascontiguousarray(given[k][:, 0]))
