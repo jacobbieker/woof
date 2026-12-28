@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof hex intermediate --source era5`: hex starts made this way now have ERA5's own cloud water, cloud ice, rain and
+  snow by level, and ERA5's snow density. Until now such a start had a clear sky and its snow lay at one fixed density,
+  though `woof fetch --source era5` already brought both. **Default results change for these starts** and for the
+  boundaries made from the same files. Make the intermediates again to get it; starts and intermediates made earlier
+  keep working as they are. A GRIB file fetched before the cloud was asked for still gives a clear sky.
+  `woof hex init --first-guess-hydrometeors no` starts without the cloud as before, `WOOF_HEX_SNOW_DEPTH=mpas` with
+  the fixed snow density. Exact mode takes neither, as before.
 - New correction `morrison_aero_vapour_limit` (correct-mode FQ25, default on; off in exact mode). In air near 160 K,
   WRF's aerosol-aware Morrison (`mp_physics = 40`) can form more ice in one step than the cell has vapour, and leaves
   the vapour negative. The new ice and its heat are now scaled to the vapour there, so water and energy still balance.
