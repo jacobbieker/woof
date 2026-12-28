@@ -402,7 +402,7 @@ def test_branch_progress_hides_the_restored_parent_but_not_its_own_checkpoints(t
 
 
 def test_a_branch_perturbs_a_tiled_domain_in_its_store_at_the_node_clock(monkeypatch):
-    """The state beside a store is a stale tile template: its rows and its clock stay untouched."""
+    """The state beside a store is a stale tile template: its rows stay untouched, though its clock reads h."""
     import numpy as np
     from woof.ensemble import branching, surface_recipe
 
@@ -417,7 +417,7 @@ def test_a_branch_perturbs_a_tiled_domain_in_its_store_at_the_node_clock(monkeyp
     monkeypatch.setattr(branching, "branch_descriptor", lambda *a, **k: {})
     store = {"fields/smois": np.ones((4, 3, 3), dtype=np.float32)}
     template = np.ones((4, 3, 3), dtype=np.float32)
-    state = SimpleNamespace(physics=SimpleNamespace(fields={"smois": template}), elapsed_seconds=0.0,
+    state = SimpleNamespace(physics=SimpleNamespace(fields={"smois": template}), elapsed_seconds=30.0,
                             domain_start_offset=0.0, _streamed_domain=SimpleNamespace(store=store))
     node = SimpleNamespace(cfg=SimpleNamespace(grid_id=1), state=state, _started=True,
                            clock=SimpleNamespace(elapsed_seconds=30.0))

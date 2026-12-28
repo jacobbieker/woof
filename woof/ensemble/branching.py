@@ -282,9 +282,9 @@ class BranchPlan:
             realization = None
             for domain_id, node in nodes:
                 state = node.state
-                # A tiled or split domain is perturbed in its carrier store, and
-                # the restored clock is its node's: the state beside the store
-                # is a tile template no restore writes.
+                # A tiled or split domain is perturbed in its carrier store:
+                # the state beside the store is a tile template whose surface
+                # arrays no restore writes. Its clock is read off the node.
                 store = carrier_store(state, model=model, domain_id=domain_id)
                 elapsed = float(node.clock.elapsed_seconds if store is not None
                                 else getattr(state, "elapsed_seconds", 0.0))
