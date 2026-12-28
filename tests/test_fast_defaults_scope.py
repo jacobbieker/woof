@@ -47,7 +47,7 @@ def _parts_on():
 
 
 def test_a_process_outside_arwens_doors_runs_none_of_the_parts():
-    assert set(_parts_on()) == set(rs.FAST_DEFAULT_ENVS)
+    assert set(_parts_on()) == set(rs.default_parts())
     assert not any(_parts_on().values())
     assert all(rs.requested_by(name) is None for name in rs.FAST_DEFAULT_ENVS)
     assert rs.fast_defaults_record() == {}
