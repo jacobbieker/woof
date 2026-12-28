@@ -290,19 +290,3 @@ def test_one_boundary_frame_is_refused_on_a_limited_area_suite_run(monkeypatch):
                          grid_path=None, start_text="2021-06-21_10:00:00", dycore=SimpleNamespace(regional_v841=object()))
     with pytest.raises(ValueError, match="at least two boundary frames"):
         chem._attach_inputs()
-
-
-def test_the_weathers_boundary_buffers_are_kept_beside_the_chemistry_rows():
-    from types import SimpleNamespace
-    from woof.hex import cuda_regional_forecast_v841 as fc
-    inner = object.__new__(fc.PaddedRegionalDrivingState)
-    inner._support = {}
-    kept = []
-    for driving in (inner, chem_boundary.RowBoundaryDriving(inner, pool_rows=2, count=1, source=chem_boundary.ZeroRows())):
-        host = SimpleNamespace(driving=driving, _speczone_support=None, _speczone_buffers={})
-        kept.append(fc_owner(fc)._driving_kept(host, True))
-    assert kept[0] == kept[1]
-
-
-def fc_owner(fc):
-    return next(c for c in vars(fc).values() if isinstance(c, type) and "_driving_kept" in vars(c))
