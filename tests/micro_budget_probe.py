@@ -16,6 +16,7 @@ import numpy as np
 
 
 def main(mp, dt, steps, options):
+    import woof  # noqa: F401 - installs the backend WOOF_BACKEND names before cupy is imported
     import cupy as cp
     from woof.config import RunConfig
     from woof.core import constants as c
