@@ -226,9 +226,14 @@ releases and is kept as upstream wrote it.
 - Metal, `metal-v1.2.2.49` to the last release before this one, `gfs_v17` suite only: the land (Noah-MP) in its 32-bit form,
   which a default run uses, was wrong under plants: the skin temperature was several K off in most vegetated columns of the
   test, 468 K in one, and not a number in another. Metal's compiler builds this large kernel wrong in its ordinary form
-  since our work-around for another of its faults (binary64 constants) came in; the form that keeps the smallest numbers is right (within 0.0001 K of NOAA's Fortran, as on CUDA) and is used now, also
-  for the land of `WOOF_GFS_V17_FAST_FORWARD=1`. Strict runs and CUDA were right.
+  since our work-around for another of its faults (binary64 constants) came in; the form that keeps the smallest numbers is
+  right (within 0.0001 K of NOAA's Fortran, as on CUDA) and is used now, also for the land of
+  `WOOF_GFS_V17_FAST_FORWARD=1`. Strict runs and CUDA were right.
   How far either fault moved a whole forecast was not measured: repeat Metal runs of `gfs_v17` made with those versions.
+- Metal, every release before this one: RTE+RRTMGP radiation drew other random numbers than CUDA for where in a column its
+  clouds overlap. Metal reads a 64-bit literal inside a template as 128 bits, so the step that jumps ahead in the random
+  sequence was wrong. The mean cloud cover came out the same within the scatter of the draws; single columns and hours
+  differed from CUDA's as with another random seed. Cloudy Metal runs with this radiation change in detail for this reason.
 - Metal: `WOOF_REGIONAL_LES_FAST_LIBM` (the large-eddy closures, `km_opt = 2`, `3` and `5`) also stays off by default there:
   with it the mixing coefficients are ten times further from the strict form (1e-4 against 1e-5). `=1` turns it on.
 - Fix: the GSD 4.1 MYNN boundary layer (`bl_mynn_version = "gsd_41"`) with WOOF-ArWen+ and `WOOF_REGIONAL_FAST_LIBM=0`
