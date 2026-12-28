@@ -22,19 +22,21 @@ day replace one per merge and a pull request still tests its merge result.
 On a pull request the macOS jobs run only when it carries the `macos-ci` label;
 adding the label starts a run. The `changes` job decides this and writes its
 reason to the run summary. Set the label once, when the work is finished, not
-while it is still being pushed to. **A pull request that touches the Mac
-wheel's build (`tools/metal_woof_project.py`, `setup.py`,
-`tools/stage_wheel_bridges.py`, `.github/ci/build_native.py`) or
-`publish-metal.yml` carries the label as a rule**: runs on a Mac of our own do
-not cover GitHub's build. Until 2026-12-27 a change to the Metal files, the
+while it is still being pushed to. **A pull request that touches the
+native build (`.github/ci/build_native.py`) carries the label as a rule**: runs
+on a Mac of our own do not cover GitHub's build. The label does not build the
+Mac wheel: a change to `publish-metal.yml`, `tools/metal_woof_project.py`,
+`setup.py` or `tools/stage_wheel_bridges.py` needs a manual run of
+`publish-metal.yml` with `publish` off. Until 2026-12-27 a change to the Metal files, the
 environments or `.github/ci/` started them too: of the 1,070 macOS jobs asked
 for in the week before, 985 were cancelled while they waited for a machine and
 16 passed.
 
-A night whose macOS jobs got no machine has no result, which is not a pass. The
+A night whose macOS tests did not finish has no result, which is not a pass. The
 Linux job `macOS jobs of the last three nights`
 (`.github/ci/macos_nights.py`) lists the last three nightly runs in its summary
-and fails when none of them got a machine.
+and fails when no macOS test job finished in any of them. The build and the GPU
+probe do not count.
 
 A public repository gets only a few concurrent macOS jobs, and GitHub
 offers no per-workflow runner priority. Every PR run used to take 13 of them,
@@ -72,7 +74,7 @@ are bound to PyPI trusted publishing.
 | `macos (macos-15, mlx env, N)` | macos-15 | `mlx` | The same legs as `cpu` | The CPU tier passes on macOS in the environment Mac users run (`WOOF_BACKEND=mlx` is set by the env) |
 | `metal probe + device-free translator checks` | macos-15 | `mlx` | Checks for an Apple-silicon GPU (`mx.metal.device_info()` architecture `applegpu_*`). Without one it still runs `tools/metal_translation_census.py --translate-only --gate` (both rounding modes) and `tools/f64_soft_grade.py host` | Every CUDA kernel unit translates to MSL, and the soft-binary64 header is word-exact on the host. Whether Metal exists is reported |
 | `metal gates (GPUWM_WRF_EXACT=0/1)` | macos-15 | `mlx` | Runs only if the probe found an Apple-silicon GPU: the Kessler, WSM6 and YSU WRF 4.6.1 parity files, `test_metal_launch_ordering`, `test_metal_memory_order`, `test_metal_mapped_host_memory`, and `tools/f64_soft_grade.py gpu` | The Metal backend reproduces the WRF oracles word for word |
-| `macOS jobs of the last three nights` | ubuntu-24.04 | none | After the nightly macOS jobs: lists what the last three nights got | At least one of the three nights got a macOS machine |
+| `macOS jobs of the last three nights` | ubuntu-24.04 | none | After the nightly macOS jobs: lists what the last three nights got | At least one macOS test job finished in the three nights |
 | `cuda (self-hosted, GPUWM_WRF_EXACT=0/1)` | `[self-hosted, linux, cuda]` | `default` | Opt-in. The three WRF 4.6.1 parity files in both modes. With `EXACT=0`, also the pytest members of `components/hex/tools/battery/gpu_gates.txt` (`-m "not assets"`; their `bigcard` members fit a 48 GB card) | The CUDA backend passes the parity gates and the hex GPU gates |
 
 Each test leg uploads its junit XML (`junit-*` artifacts) and writes its

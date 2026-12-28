@@ -1,8 +1,9 @@
-"""Did the macOS jobs of the last nightly runs of tests.yml get a machine?
+"""Did the macOS tests of the last nightly runs of tests.yml finish?
 
 Writes one line per night to the step summary and exits 1 when none of the last
-``NIGHTS`` nightly runs got a macOS machine: "no result" must not read as
-"passed".  Run by tests.yml's macos-nightly job, after the night's macOS jobs.
+``NIGHTS`` nightly runs finished a macOS test job: "no result" must not read as
+"passed".  The build and the GPU probe are not tests, and a job stopped in the
+queue or at its time limit has no result.  Run by tests.yml's macos-nightly job, after the night's macOS jobs.
 """
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ import subprocess
 from collections import Counter
 
 NIGHTS = 3
+#: How the names of the jobs of tests.yml that run tests on macOS begin.
+TESTS = ("macos (", "metal gates (")
 
 
 def api(path: str) -> dict:
@@ -25,12 +28,13 @@ def macos_jobs(jobs: list[dict]) -> list[dict]:
 
 
 def night(jobs: list[dict]) -> tuple[int, str]:
-    """(jobs that got a machine, one line in words)."""
-    asked = macos_jobs(jobs)
-    ran = Counter(job["conclusion"] or "unfinished" for job in asked if job.get("runner_name"))
-    got = sum(ran.values())
+    """(test jobs that finished, one line in words)."""
+    asked = [job for job in macos_jobs(jobs) if job["name"].startswith(TESTS)]
+    ran = Counter(job["conclusion"] for job in asked
+                  if job.get("runner_name") and job["conclusion"] in ("success", "failure"))
+    finished = sum(ran.values())
     words = ", ".join(f"{count} {how}" for how, count in sorted(ran.items())) or "NO RESULT"
-    return got, f"{got} of {len(asked)} macOS jobs got a machine: {words}"
+    return finished, f"{finished} of {len(asked)} macOS test jobs finished: {words}"
 
 
 def last_nights(repository: str) -> list[tuple[int, str]]:
@@ -39,8 +43,8 @@ def last_nights(repository: str) -> list[tuple[int, str]]:
     for run in runs:
         jobs = api(f"repos/{repository}/actions/runs/{run['id']}/jobs?per_page=100")["jobs"]
         if macos_jobs(jobs):
-            got, words = night(jobs)
-            found.append((got, f"{run['created_at'][:10]}: {words}"))
+            finished, words = night(jobs)
+            found.append((finished, f"{run['created_at'][:10]}: {words}"))
         if len(found) == NIGHTS:
             break
     return found
@@ -49,9 +53,9 @@ def last_nights(repository: str) -> list[tuple[int, str]]:
 def main() -> int:
     nights = last_nights(os.environ["GITHUB_REPOSITORY"])
     lines = [words for _, words in nights]
-    alarm = len(nights) == NIGHTS and not any(got for got, _ in nights)
+    alarm = len(nights) == NIGHTS and not any(finished for finished, _ in nights)
     if alarm:
-        lines.append(f"::error::no macOS machine in {NIGHTS} nights: the macOS tests have no result")
+        lines.append(f"::error::no macOS test finished in {NIGHTS} nights: the macOS tests have no result")
     print("\n".join(lines))
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write("".join(f"- {line.removeprefix('::error::')}\n" for line in lines))

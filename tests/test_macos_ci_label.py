@@ -41,18 +41,25 @@ def test_the_summary_waits_for_every_macos_job_of_the_night():
     assert summary["if"].split("== ")[-1].strip("'") in crons
 
 
-def _job(conclusion, machine="", labels=("macos-15",)):
-    return {"labels": list(labels), "conclusion": conclusion, "runner_name": machine}
+def test_the_jobs_that_run_tests_are_known_by_name():
+    from fnmatch import fnmatch
+    names = {job["name"] for job in _jobs().values() if str(job["runs-on"]).startswith("macos")}
+    assert sum(fnmatch(name, "macos (*") or fnmatch(name, "metal gates (*") for name in names) == 2
+
+
+def _job(conclusion, machine="", labels=("macos-15",), name="macos (macos-15, mlx env, 1)"):
+    return {"name": name, "labels": list(labels), "conclusion": conclusion, "runner_name": machine}
 
 
 LINUX = [_job("success", "linux 1", ["ubuntu-24.04"]), _job("skipped")]
-NONE = LINUX[:1] + [_job("cancelled"), _job("cancelled")]
+NONE = LINUX[:1] + [_job("cancelled"), _job("cancelled", "mac 3")]      # in the queue; at its time limit
+BUILD = NONE + [_job("success", "mac 4", name="native (macos-15)")]     # built, and no test ran
 
 
 @pytest.mark.parametrize("nights, code", [
-    ([NONE, NONE, NONE], 1), ([NONE, LINUX, NONE, LINUX, NONE], 1), ([NONE, NONE, NONE + [_job("failure", "mac 1")]], 0),
+    ([NONE, NONE, NONE], 1), ([BUILD, BUILD, BUILD], 1), ([NONE, LINUX, NONE, LINUX, NONE], 1), ([NONE, NONE, NONE + [_job("failure", "mac 1")]], 0),
     ([NONE, NONE], 0), ([NONE, NONE, [_job("success", "mac 2")], NONE], 0)])
-def test_three_nights_without_a_machine_fail(monkeypatch, tmp_path, capsys, nights, code):
+def test_three_nights_without_a_finished_test_fail(monkeypatch, tmp_path, capsys, nights, code):
     spec = importlib.util.spec_from_file_location("macos_nights", ROOT / ".github/ci/macos_nights.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -67,5 +74,5 @@ def test_three_nights_without_a_machine_fail(monkeypatch, tmp_path, capsys, nigh
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
     assert module.main() == code
     said = (tmp_path / "summary").read_text()
-    assert "NO RESULT" in said and ("no macOS machine in 3 nights" in said) is bool(code)
+    assert "NO RESULT" in said and ("no macOS test finished in 3 nights" in said) is bool(code)
     assert ("::error::" in capsys.readouterr().out) is bool(code)
