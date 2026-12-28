@@ -9,10 +9,14 @@ from types import SimpleNamespace
 
 import numpy as np
 
+import pytest
+
 from conftest import requires_gpu
+from woof import backend
 
 
 @requires_gpu
+@pytest.mark.skipif(backend.active() == "host", reason="WOOF_BACKEND=host runs each copy when it is asked for")
 def test_a_queued_upload_keeps_its_own_words():
     import cupy as cp
 

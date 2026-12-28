@@ -160,6 +160,10 @@ releases and is kept as upstream wrote it.
     in a tile without a boundary-layer scheme; it is now off there) and every plan in two steps (the middle tiles now
     name the full history they need). In the domain editor, giving a nest an LES closure no longer turns the terrain
     drag of its parent off.
+    The fast form of the GBM boundary layer (`bl_pbl_physics = 12`) read the wind shear of a level before another lane
+    of its warp had to have written it (upstream's fault too: a missing barrier); the host backend took the old shear.
+    With `km_opt = 2` the fast square-root powers, now a default, had not reached the kernel that computes the
+    turbulent energy's source.
 - `GPUWM_NUMERICS=strict` reaches the `woof hex` commands, which ran fast without a word; `--numerics` still wins.
 - `woof go --lakes clm` no longer downloads the `lake_depth` geography by itself; upstream 1.2.12 took that out. It
   stops before the forcing download and names the command to run. To fetch the data first:
