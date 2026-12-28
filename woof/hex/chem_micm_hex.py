@@ -671,6 +671,8 @@ def install_boundary(runtime, driver, host):
 
         source = chem_boundary.FrameRows([(chem_boundary.naive_utc(at), reader(at, path))
                                           for at, path in settings["frames"]], names=framed)
+        if runtime.steps == 0:
+            source.require_start(runtime.start_time)
     else:
         source = chem_boundary.ConstantRows([constants[r.species] for r in runtime.rows])
     chem_boundary.drive_rows(driver, first=runtime.offset, count=len(runtime.rows), source=source)

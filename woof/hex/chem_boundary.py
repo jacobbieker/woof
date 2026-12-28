@@ -84,6 +84,12 @@ class FrameRows:
     def covers(self, start, end):
         return self.frames[0][0] <= start and end <= self.frames[-1][0]
 
+    def require_start(self, start):
+        """Refuse at attach a run whose first step the frames do not reach; a later gap stops the run there."""
+        if not self.covers(start, start):
+            raise ValueError(f"the chemistry boundary frames cover {self.frames[0][0]} to {self.frames[-1][0]} and "
+                             f"the run starts at {start}")
+
     def _level(self, xp, index, shape, cells):
         """Frame ``index`` at the boundary cells on the device; the garbage cell past the mesh holds zero."""
         held = self._held.get(index)

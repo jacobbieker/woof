@@ -2533,8 +2533,11 @@ class CudaRegionalRuntimeV841:
     def _driving_kept(self, boundary: bool = False) -> bool:
         """Whether the driving reads go through kept buffers (see :meth:`_speczone_values`); ``boundary``: the
         tendency adjust and reset reads."""
+        from .chem_boundary import RowBoundaryDriving
         driving = self.driving
-        if ("driving_values" in vars(self) or not isinstance(driving, PaddedRegionalDrivingState)
+        # appended chemistry rows (chem_boundary) leave the weather's reads, and their kept buffers, as they are
+        weather = driving._inner if isinstance(driving, RowBoundaryDriving) else driving
+        if ("driving_values" in vars(self) or not isinstance(weather, PaddedRegionalDrivingState)
                 or driving._support is None or not _speczone_reuse_on()
                 or (boundary and not _boundary_driving_reuse_on())):
             return False

@@ -272,5 +272,37 @@ def test_dated_frames_start_and_drive_the_rows_and_a_resume_checks_them(tmp_path
     kept = cp.asnumpy(dycore.atmosphere.state.scalars)
     _suite(cp, tmp_path, regional=True, restart=payload, scalars=kept, **block)
     _frame_file(tmp_path / "b.nc", names, b * 2, T0 + timedelta(hours=1), grid)
+    late = [{**f, "valid_time": f["valid_time"].replace("T1", "T2")} for f in frames]
+    with pytest.raises(ValueError, match="the run starts at"):
+        _suite(cp, tmp_path, regional=True, **{**block, "boundary": {**block["boundary"], "frames": late}})
     with pytest.raises(ValueError, match="source-file identity"):
         _suite(cp, tmp_path, regional=True, restart=payload, scalars=kept, **block)
+
+
+def test_one_boundary_frame_is_refused_on_a_limited_area_suite_run(monkeypatch):
+    from types import SimpleNamespace
+    from woof.hex import chem_emissions
+    from woof.hex.mpasphys.chemistry_v842 import SuiteChemistry
+    monkeypatch.setattr(chem_emissions, "digest", lambda path: "0" * 64)
+    chem = object.__new__(SuiteChemistry)
+    inputs = {"valid_time": "2021-06-21T10:00:00Z", "mesh_sha256": "0" * 64, "boundary": [{}]}
+    chem.__dict__.update(transport=SimpleNamespace(raw={"inputs": inputs}), release=None, config=object(), restart=None,
+                         grid_path=None, start_text="2021-06-21_10:00:00", dycore=SimpleNamespace(regional_v841=object()))
+    with pytest.raises(ValueError, match="at least two boundary frames"):
+        chem._attach_inputs()
+
+
+def test_the_weathers_boundary_buffers_are_kept_beside_the_chemistry_rows():
+    from types import SimpleNamespace
+    from woof.hex import cuda_regional_forecast_v841 as fc
+    inner = object.__new__(fc.PaddedRegionalDrivingState)
+    inner._support = {}
+    kept = []
+    for driving in (inner, chem_boundary.RowBoundaryDriving(inner, pool_rows=2, count=1, source=chem_boundary.ZeroRows())):
+        host = SimpleNamespace(driving=driving, _speczone_support=None, _speczone_buffers={})
+        kept.append(fc_owner(fc)._driving_kept(host, True))
+    assert kept[0] == kept[1]
+
+
+def fc_owner(fc):
+    return next(c for c in vars(fc).values() if isinstance(c, type) and "_driving_kept" in vars(c))

@@ -434,6 +434,9 @@ class SuiteChemistry:
                 raise ValueError('chemistry inputs and weather initialization valid times differ')
         if runtime.raw['inputs']['mesh_sha256'] != grid_hash:
             raise ValueError('chemistry inputs and weather grid SHA-256 differ')
+        if (getattr(getattr(self, 'dycore', None), 'regional_v841', None) is not None
+                and len(runtime.raw['inputs'].get('boundary', [])) == 1):
+            raise ValueError('regional chemistry needs at least two boundary frames, or none for clean air')
         # attach binds the emission/boundary update to model time since the provider's start; a restart's
         # dycore clock counts from the case start too (the carried time_seconds), so the update is the same.
         runtime.provider_receipt = chem_emissions.attach(SimpleNamespace(chemistry=runtime), host)

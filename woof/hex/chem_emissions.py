@@ -422,6 +422,7 @@ def attach(backend, host):
     driving = getattr(getattr(runtime.driver, "regional_v841", None), "driving", None)
     driven = source is not None and hasattr(type(driving), "set_row_source")
     if driven:
+        source.require_start(chem_boundary.naive_utc(start + float(runtime.driver.atmosphere.state.time_seconds)))
         driving.set_row_source(source)
 
     def update(atmosphere, transport, elapsed, dt=0.):
