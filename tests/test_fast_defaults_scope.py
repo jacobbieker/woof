@@ -76,11 +76,12 @@ def test_the_umbrella_asks_for_the_fast_maths_on_cuda_only(monkeypatch):
     monkeypatch.setenv(rs.ALL_FAST_ENV, "1")
     for metal in (False, True):
         monkeypatch.setattr(rs, "on_metal", lambda metal=metal: metal)
-        monkeypatch.delenv(rs.FAST_LIBM_ENV, raising=False)
-        assert rs.requested_by(rs.FAST_LIBM_ENV) == (None if metal else rs.ALL_FAST_ENV)
-        assert rs.requested_by(rs.LES_FAST_LIBM_ENV) == rs.ALL_FAST_ENV
-        monkeypatch.setenv(rs.FAST_LIBM_ENV, "1")
-        assert rs.requested_by(rs.FAST_LIBM_ENV) == rs.FAST_LIBM_ENV
+        assert rs.requested_by("GPUWM_NEST_FAST_INTERP") == rs.ALL_FAST_ENV
+        for env in (rs.FAST_LIBM_ENV, rs.LES_FAST_LIBM_ENV):
+            monkeypatch.delenv(env, raising=False)
+            assert rs.requested_by(env) == (None if metal else rs.ALL_FAST_ENV)
+            monkeypatch.setenv(env, "1")
+            assert rs.requested_by(env) == env
 
 
 def test_strict_numerics_inside_a_door_keeps_the_ordinary_parts(monkeypatch):
