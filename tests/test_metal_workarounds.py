@@ -75,14 +75,14 @@ def test_the_radiation_adjoint_has_one_type_in_both_arms():
     assert rewritten.replace("static_cast<decltype(z.v)>(exp(-z.v))", "exp(-z.v)") == source
 
 
-@pytest.mark.parametrize("unit,ordinary", [("noah", True), ("noah_mosaic", False), ("ysu", False)])
-def test_noah_keeps_the_ordinary_math_on_metal(monkeypatch, unit, ordinary):
-    """Named breakage: Noah's fast form came out of the Metal compiler without the liquid water of layers 2 to 4."""
+@pytest.mark.parametrize("unit,ordinary", [("noah", True), ("gd", True), ("noah_mosaic", False), ("ysu", False)])
+def test_noah_and_grell_devenyi_keep_the_ordinary_math_on_metal(monkeypatch, unit, ordinary):
+    """Named breakages: Noah's fast form came out of the Metal compiler without the liquid water of layers 2 to 4;
+    Grell-Devenyi's heating moved by 2 % of its largest value."""
     from woof import backend
     monkeypatch.setenv("GPUWM_NUMERICS", "fast")
     monkeypatch.setenv("WOOF_NOAH_RAIN_LIMIT", "0")
-    plain, fast = "#define gfk_pow", K.module_source(unit, fast_libm=False)
-    assert plain not in fast
+    plain = K.module_source(unit, fast_libm=False)
     for name, keeps in (("cuda", False), ("mlx", ordinary)):
         monkeypatch.setattr(backend, "_active", name)
-        assert (plain not in K.module_source(unit, fast_libm=True)) is keeps, name
+        assert (K.module_source(unit, fast_libm=True) == plain) is keeps, name

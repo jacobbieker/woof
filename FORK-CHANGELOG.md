@@ -221,6 +221,10 @@ releases and is kept as upstream wrote it.
 - Fix (Metal): Noah land (`sf_surface_physics = 2`) keeps its ordinary math functions on Metal, and says so. Earlier
   versions with `WOOF_REGIONAL_FAST_LIBM=1` set by hand (also through `GPUWM_FWD_SPEED=1` or `WOOF_FWD_SPEED_ALL=1`) lose
   the liquid soil water below the top layer on Metal; no default, suite or `--arwen-plus` run with Noah turned it on.
+- Metal: Grell-Devenyi cumulus (`cu_physics = 93`) keeps its ordinary math functions too. With the fast ones its
+  heating moved by up to 2 % of its largest value.
+- Fix: YSU (`bl_pbl_physics = 1`) in calm air. In upstream 1.2.13's default (fast) runs a friction velocity of 1e-13 m/s
+  gave a heating that was not finite. YSU now keeps its 64-bit repair of that case in every run.
 - Metal: regional gradients and 4D-Var with the Noah land surface load again. Every release from
   `metal-v1.2.10.327` (#1840) until this one stops with a `WorkaroundDrift` error when it loads the Noah gradient
   kernels on a Mac. No result was wrong, and CUDA was not affected.
