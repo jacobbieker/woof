@@ -28,6 +28,12 @@ releases and is kept as upstream wrote it.
   - **Until the fix, which follows in the next pull request, set `mu_relax_generation = "wrf_471"`** in the TOML, or
     `--scheme mu_relax_generation=wrf_471` with WRF input files. The word-exact dynamics (`GPUWM_WRF_EXACT=1`) do not
     have the fault; `--physics-mode exact` alone does.
+- In a default run, an ensemble member computed in a batch no longer equals the same member run alone bit for bit.
+  A single run now also takes a fast kernel for pressure and density (`GPUWM_DYCORE_FAST_SLOW`, on by default since
+  WOOF 1.2.13), which the batch does not have yet; the fast mixing kernel already differed before this release.
+  One evaluation differs by a few last bits: at most 0.031 Pa in the pressure, and at most 2.8e-7 of the field's
+  largest value in the mixing. Strict numerics keep them equal; so do `GPUWM_DYCORE_FAST_SLOW=0` and
+  `GPUWM_DYCORE_FAST_DEFORMATION=0` together in fast numerics, for these two parts.
 - Metal: `woof go` starts from an installed `metal-woof` wheel. A wheel built from any release from
   `metal-v1.2.10.1` until this one refuses its own libraries at start-up on a Mac. No wheel on PyPI has the fault
   (the newest there is 1.1.6.573), and running from a source checkout is not affected.
