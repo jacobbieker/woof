@@ -136,6 +136,36 @@ def test_every_shipped_profile_answers_its_own_implicit_switches():
     assert empty["moist_cq"] is True
 
 
+def test_every_named_suite_and_a_plain_file_have_an_open_top():
+    """WRF's model top is open unless told otherwise, and so is NOAA's HRRR.
+
+    22 of the 51 named suites, the 3 km default among them, and a file that
+    says nothing sealed it (w = 0 at the top) until 3.0.20.
+    """
+
+    assert _cfg().top_lid is False
+    sealed = [profile for profile in SINGLE_DOMAIN_PHYSICS_PROFILES
+              if single_domain_runtime_switches(profile)["top_lid"]]
+    assert sealed == []
+
+
+@pytest.mark.parametrize("lid", [True, False])
+def test_a_file_with_its_own_lid_is_still_the_suite_it_names(lid):
+    """Files written before 3.0.20 state ``top_lid = true`` beside the 3 km
+    default suite: they keep the lid and the suite's name."""
+
+    from woof.physics_compat import (
+        identify_single_domain_profile, validate_single_domain_physics_profile)
+
+    suite = "thompson-mp28-mynn-gsd41-mynn-ruc-rrtmg-legacy-v1"
+    settings = {**single_domain_runtime_switches(suite), "top_lid": lid}
+    cfg = _cfg(**settings)
+    assert identify_single_domain_profile(cfg) == suite
+    assert validate_single_domain_physics_profile(suite, config=cfg)
+    assert identify_single_domain_profile(
+        replace(cfg, epssm=0.9)) is None
+
+
 @pytest.mark.parametrize("mp,sfclay,expected_cq,matched", [
     (8, 1, True, False),
     (8, 91, True, True),
@@ -339,24 +369,15 @@ def test_rrtmg_compatibility_token_is_explicit_and_pair_bound():
         validate_run_config(_cfg(wrf_rrtmg_compatibility="approximate"))
 
 
-def test_rrtmg_adapter_rejects_cloud_coupling_off():
-    """The refusal stands, and it names an EVIDENCE gap, not a physics one.
+def test_rrtmg_admits_cloud_coupling_off():
+    """icloud = 0 (WRF's no cloud effect on radiation) loads on the 4/4 pair.
 
-    The old assertion matched "always on", the phrase that made this an
-    option-envelope policy: icloud is WRF's clear-sky switch, woof
-    honours it on the 1/1 pair, and the legacy preparation carries both
-    of its arms.  What the 4/4 pair lacks is a recorded oracle case at
-    icloud=0, so the message has to say which kind of gap it is and where
-    the switch does work -- otherwise the next reader reads "not
-    implemented" and deletes a refusal that is protecting a receipt.
+    THE BREAKAGE (3.0.19): it was refused with a paragraph about oracle cases, while the legacy
+    preparation carries WRF's icloud = 0 arms, and the advice ("icloud=1 or 2") left out icloud = 3.
+    Both 4/4 implementations now hand their optics no cloud (tests/test_icloud0_radiation_gpu.py).
     """
 
-    with pytest.raises(ValueError) as caught:
-        validate_run_config(_cfg(ra_physics=4, icloud=0))
-    message = str(caught.value)
-    assert "evidence gap" in message
-    assert "oracle case at icloud=0" in message
-    assert "ra_lw_physics=1" in message and "ra_sw_physics=1" in message
+    validate_run_config(_cfg(ra_physics=4, icloud=0))
 
 
 def test_current_noah_contract_rejects_non_four_layer_state():
@@ -488,7 +509,7 @@ def test_the_les_tree_suite_pairs_two_registered_templates():
             switches["cu_physics"]) == (8, 5, 5, 4, 0)
     assert (switches["ra_lw_physics"], switches["ra_sw_physics"]) == (4, 4)
     assert switches["ra_rrtmg_variant"] == "rte-rrtmgp"
-    assert switches["radt"] == 10.0
+    assert switches["radt"] == 12.0
 
 
 def test_the_les_tree_nest_columns_are_the_les_closure_and_per_domain():
@@ -590,7 +611,7 @@ def test_the_les_tree_loads_at_256_levels_under_a_relocating_nest(
     assert exp.vertical.p_top == p_top
     root, *nests = exp.domains
     assert (root.run.nz, root.run.bl_pbl_physics, root.run.km_opt,
-            root.run.radt) == (256, 5, 4, 10.0)
+            root.run.radt) == (256, 5, 4, 12.0)
     for nest in nests:
         run = nest.run
         assert (run.nz, run.bl_pbl_physics, run.km_opt, run.diff_opt,
@@ -606,9 +627,9 @@ def test_the_les_tree_loads_at_256_levels_under_a_relocating_nest(
 def test_the_relocation_refusals_still_fire_on_the_les_tree(tmp_path):
     """The control: the load above passed because the refusals had nothing
     to refuse, not because they were skipped."""
-    with pytest.raises(ValueError, match="slope_rad = 1"):
+    with pytest.raises(ValueError, match="sf_lake_physics = 1"):
         _load(tmp_path, _les_tree_text(relocation=_RELOCATION,
-                                       nest_extra="slope_rad = 1"))
+                                       nest_extra="sf_lake_physics = 1"))
 
 
 @pytest.mark.parametrize("root_dx_m, ratios, dims", (
@@ -652,6 +673,11 @@ def test_the_tree_runner_asserts_a_tree_suite_half_by_half(tmp_path):
         tree.root, tree.nest)
     assert [row["grid_id"] for row in receipt["validated_domains"]] == [
         1, 2, 3]
+    # The wizard's weaker filter inward is the suite's; a stronger one is not.
+    assert [row["diff_6th_factor"] for row in receipt["validated_domains"]] == [0.12, 0.10, 0.08]
+    with pytest.raises(ValueError, match="diff_6th_factor"):
+        validate_physics_profile(_load(tmp_path, _les_tree_text(nest_extra="diff_6th_factor = 0.2")),
+                                 source="gfs", profile=tree.tree_id)
     drifted = _load(tmp_path, _les_tree_text(nest_extra="radt = 10.0"))
     with pytest.raises(ValueError, match="d03"):
         validate_physics_profile(drifted, source="gfs",
@@ -676,7 +702,7 @@ def test_the_wizard_offers_the_tree_and_writes_its_nest_columns():
                             root_dx_m=1500.0, profile=tree.root,
                             cumulus_requested=True,
                             nest_physics=tree.nest_overrides())
-    assert tables[0]["radt"] == 10.0 and "km_opt" not in tables[0]
+    assert tables[0]["radt"] == 12.0 and "km_opt" not in tables[0]
     for table in tables[1:]:
         assert {key: table[key] for key in tree.nest_overrides()} == (
             tree.nest_overrides())

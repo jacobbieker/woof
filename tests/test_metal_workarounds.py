@@ -6,6 +6,8 @@ under WOOF_BACKEND=mlx (0 ULP against WRF -DWRF_HYDRO on every graded column).
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from woof.backend.metal import workarounds
@@ -40,6 +42,14 @@ def test_units_without_the_marker_are_unchanged():
     assert workarounds.apply(source) == source
 
 
+@pytest.mark.parametrize("twin", ["noah_column_tl", "noah_column_ad"])
+def test_the_generated_noah_gradients_are_left_as_they_stand(twin):
+    """They carry the marker with their own types; refusing them stopped every regional Noah gradient on Metal."""
+    source = (Path(K.__file__).parents[2] / "ad/regional/families/pbl_sfclay_noah/generated" / f"{twin}.cu").read_text()
+    assert "noah_wplus_up(s0, wplus, smcmax, -zsoil[0], 0, infxs1rt);" in source
+    assert workarounds.apply(source) == source
+
+
 def test_a_drifted_unit_is_refused_by_name():
     source = K.module_source("noah").replace("        smc[k] = fmaxf(fminf(stot, smcmax), 0.02f);\n",
                                              "        smc[k] = fmaxf(fminf(stot, smcmax), 0.02f); // edited\n")
@@ -52,3 +62,27 @@ def test_translate_unit_applies_the_rewrites():
     from woof.backend.metal import loader
     unit = loader.translate_unit("noah", K.module_source("noah"), options=K.module_options("noah"))
     assert "smc[k] = sm[k];" in unit.msl
+
+
+def test_the_radiation_adjoint_has_one_type_in_both_arms():
+    """1.2.12 narrows the unit to binary32 and Metal refused float against f64 (``woof sensitivity`` did not start)."""
+    from pathlib import Path
+    import woof.ad
+    unit = Path(woof.ad.__file__).parent / "regional/families/rrtmgp_rad/rrtmgp_rte_ad.cu"
+    source = unit.read_text()
+    rewritten = workarounds.apply(source)
+    assert rewritten.count("static_cast<decltype(z.v)>(exp(-z.v))") == 1
+    assert rewritten.replace("static_cast<decltype(z.v)>(exp(-z.v))", "exp(-z.v)") == source
+
+
+@pytest.mark.parametrize("unit,ordinary", [("noah", True), ("noah_mosaic", False), ("ysu", False)])
+def test_noah_keeps_the_ordinary_math_on_metal(monkeypatch, unit, ordinary):
+    """Named breakage: Noah's fast form came out of the Metal compiler without the liquid water of layers 2 to 4."""
+    from woof import backend
+    monkeypatch.setenv("GPUWM_NUMERICS", "fast")
+    monkeypatch.setenv("WOOF_NOAH_RAIN_LIMIT", "0")
+    plain, fast = "#define gfk_pow", K.module_source(unit, fast_libm=False)
+    assert plain not in fast
+    for name, keeps in (("cuda", False), ("mlx", ordinary)):
+        monkeypatch.setattr(backend, "_active", name)
+        assert (plain not in K.module_source(unit, fast_libm=True)) is keeps, name

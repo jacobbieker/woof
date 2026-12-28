@@ -28,7 +28,7 @@ def test_validate_refuses_misspellings():
         with pytest.raises(correct_mode.CorrectModeRefusal, match="physics mode"):
             correct_mode.validate(bad)
     with pytest.raises(correct_mode.CorrectModeRefusal, match="cannot switch"):
-        correct_mode.validate("correct", ["WB9"])
+        correct_mode.validate("correct", ["WB99"])
     with pytest.raises(correct_mode.CorrectModeRefusal, match="twice"):
         correct_mode.validate("correct", ["WB5", "WB5"])
     with pytest.raises(correct_mode.CorrectModeRefusal, match="exact"):
@@ -300,6 +300,20 @@ def test_generic_suite_entry_exact_mode_seals_the_identity_of_before(monkeypatch
     assert suite.suite_correct_mode_receipt(explicit) == (None, True)
 
 
+def test_an_exact_run_on_the_engines_tempo_keeps_tempos_own_limits(monkeypatch):
+    """THE BREAKAGE: gfs_v17 and tempo_edmf in exact mode ran the engine's default limits, which are not TEMPO's words."""
+    from woof.hex import cuda_suite_physics_v841 as suite
+
+    _fake_engine(monkeypatch)
+    tempo = {"mp_physics": 900, "tempo_version": "v3.2.5", "tempo_profile": "gfs_v17"}
+    word = lambda **k: dict(suite.seal_constructor(_generic_values(microphysics_scheme="tempo", **k)).physics).get(
+        "tempo_rain_snow_limiter")
+    assert word(physics=tempo, physics_mode="exact") == "upstream"
+    assert word(physics={**tempo, "tempo_rain_snow_limiter": "closed"}, physics_mode="exact") == "closed"      # a named choice stands
+    assert word(physics=tempo, physics_mode="correct") is None                                                 # the engine's default
+    assert word(physics={"mp_physics": 6}, physics_mode="exact") is None
+
+
 def test_generic_suite_entry_correct_mode_receipt_lists_the_findings(monkeypatch):
     from woof.hex import cuda_suite_physics_v841 as suite
 
@@ -346,3 +360,85 @@ def test_generic_suite_entry_on_an_engine_without_correct_mode_names_gaps(monkey
         receipt, _ = suite.suite_correct_mode_receipt(sealed)
     assert receipt["applied"] == []
     assert [row["finding"] for row in receipt["gaps"]] == ["WB4", "WB5"]
+
+
+@pytest.mark.parametrize("land", ["noah", "slab"])
+def test_a_checkpoint_of_a_build_without_a_newer_correction_is_this_runs(monkeypatch, land):
+    """The seal holds every correction's key, so a new one changed the digest of every correct-mode run and no older
+    checkpoint resumed, not even with --restart-other-build (27 December 2026)."""
+    import numpy as np
+    from types import SimpleNamespace
+
+    from woof import checkpoint_corrections, correct_mode as engine_mode
+    from woof.hex import cuda_suite_physics_v841 as suite, other_build
+    from woof.hex.drivers import samehost_restart_v841 as restart
+    from woof.quirk_corrections import RESUME_KEPT_KEYS
+
+    # Two corrections of today stand for the next ones, added after those of the list.
+    later = (*RESUME_KEPT_KEYS, "diff_6th_rate_per_second", "nest_keeps_parent_ice")
+    monkeypatch.setattr(checkpoint_corrections, "RESUME_KEPT_KEYS", later)
+
+    values = _generic_values(physics_mode="correct", physics={
+        "mp_physics": 8, "cu_physics": 3, "bl_pbl_physics": 1, "sf_sfclay_physics": 1, "sf_surface_physics": 2,
+        "num_soil_layers": 4}, n_levels=40, z_interface_nominal_m=np.linspace(0.0, 20000.0, 41))
+    if land == "slab":
+        values["physics"] |= {"sf_surface_physics": 1, "num_soil_layers": 5}
+        values["surface_inputs"] = {name: np.full(3, 0.3, np.float32) for name in ("mavail", "thermal_inertia")}
+        for name in ("soil_temperature", "soil_moisture"):
+            values[name] = np.full((5, 3), 0.25 if name == "soil_moisture" else 290.0, np.float32)
+
+    def sealed_without(keys, **changes):
+        with monkeypatch.context() as patch:
+            patch.setattr(engine_mode, "CORRECTIONS", tuple(
+                c for c in engine_mode.CORRECTIONS if not set(c.keys) & set(keys)))
+            return suite.seal_constructor({**values, **changes})
+
+    now = suite.seal_constructor(values)
+    assert [keys for keys, *_ in now.identities_before] == [later[-n:] for n in range(1, len(later) + 1)]
+    backend = SimpleNamespace(_constructor=now)
+    admitted = suite.PersistentSuiteCudaPhysicsBackendV841._with_newer_corrections
+
+    def host(sealed):
+        return {"config": restart_config, "scalar_names": ["qv"], "physics_backend": "row", "constructor_receipt": {
+            "init_path": "/w/i.nc", "surface_inputs": {"inputs": {"mavail": 1}, "required": []},
+            "sealed_host_contract_audit": dict(sealed.receipt())}}
+
+    from dataclasses import make_dataclass
+    restart_config = make_dataclass("Config", [("config_dt", float, 60.0)])()
+    shas = dict(grid_sha256="g", layouts_sha256="l", part_sha256="p")
+    for keys, digest, without_mavail in now.identities_before:
+        old = sealed_without(keys)
+        assert (old.identity_sha256, old.identity_before_mavail) == (digest, without_mavail)
+        assert (without_mavail is not None) == (land == "slab")
+        stored = {"constructor_identity_sha256": digest, "other": 1}
+        mine = {"constructor_identity_sha256": now.identity_sha256, "other": 1}
+        if land == "slab":
+            stored[suite.MAVAIL_WITHOUT_KEY] = without_mavail
+            mine[suite.MAVAIL_WITHOUT_KEY] = now.identity_before_mavail
+            one = {"identity": {"constructor_identity_sha256": without_mavail}}     # ran with moisture availability 1
+            assert admitted(backend, one)["identity"]["constructor_identity_sha256"] == now.identity_before_mavail
+        assert admitted(backend, {"identity": stored, "seam": 2}) == {"identity": mine, "seam": 2}
+        # Same-host ranks compare the constructor's receipt before the backends see the checkpoint.
+        written = restart.identity(host=host(old), **shas)
+        assert written != restart.identity(host=host(now), **shas)
+        assert written in restart.earlier_identities(host=host(now), **shas)
+        # What differs in more than the newer corrections stays refused, with --restart-other-build too.
+        monkeypatch.setenv(other_build.ENV, "1")
+        for changes in ({"physics": {**values["physics"], "mp_physics": 6}},
+                        {"cumulus_scheme": "ntiedtke", "physics": {**values["physics"], "cu_physics": 16}},
+                        {"physics_correct_skip": ("WB5",)}, {"dt": 30.0, "cumulus_seconds": 30.0},
+                        {"terrain_height_m": np.full(3, 301.0, np.float32)}):
+            another = sealed_without(keys, **changes)
+            payload = {"identity": {"constructor_identity_sha256": another.identity_sha256, "engine_version": "old"}}
+            assert admitted(backend, payload) is payload
+            with pytest.raises(ValueError, match="differs from this run in constructor_identity_sha256"):
+                other_build.admit(payload["identity"], {"constructor_identity_sha256": now.identity_sha256,
+                                                        "engine_version": "new"}, physics_mode="correct")
+            assert restart.identity(host=host(another), **shas) not in [
+                restart.identity(host=host(now), **shas), *restart.earlier_identities(host=host(now), **shas)]
+    # Exact mode has no corrections, and a skipped one is no difference between builds.
+    assert suite.seal_constructor({**values, "physics_mode": "exact"}).identities_before == ()
+    finding = next(c.finding for c in engine_mode.CORRECTIONS if later[0] in c.keys)
+    skipped = suite.seal_constructor({**values, "physics_correct_skip": (finding,)})
+    assert skipped.identities_before[-1][0] == later[1:]
+    assert "identities_before" not in str(restart.identity_detail(host=host(now)))

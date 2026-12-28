@@ -5,8 +5,8 @@ THE BREAKAGES THESE PREVENT:
     float64 ``GlobalObsOperator`` to 1e-13 (Jo) and 1e-11 (cotangent), against float32's 1e-7 / 3e-5, on the CPU and
     on the Metal GPU, from double-float fields and from the model's float32 fields;
   - a double-float chain whose gradient is not the cost's: J(v) = v.v/2 + Jo(x_b + B v) with B and the operators in
-    ff64 passes the centred Taylor test at ``CHAIN_TAYLOR_RTOL`` (1e-7; steepest descent 1e-9), where the float64
-    host chain's own floor is 3e-12 / 2.5e-9 and float32's gate is 0.05;
+    ff64 passes the centred Taylor test: |fd - g.d| / |g| (unit d) under ``CHAIN_TAYLOR_TOL``, where float32 is held
+    only to 0.05 on the ratio;
   - a nondeterministic double-float adjoint: the cotangent is bitwise the same call after call.
 """
 from __future__ import annotations
@@ -29,10 +29,9 @@ from woof_rda.torch_model.ff import FF, FF64, dot  # noqa: E402
 MPS = getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available()
 DEVICES = ["cpu"] + [pytest.param("mps", marks=pytest.mark.skipif(not MPS, reason="needs the Metal GPU (torch MPS)"))]
 KEYS = ("u", "v", "T", "qv", "p", "p_sfc")
-#: measured (CPU and Metal, 2026-12-20): best centred ratio 8e-12 (steepest descent) and 1.5e-8 (a random direction,
-#: |g.d| ~ 1e-6 |J|); the float64 host chain: 3e-12 and 2.5e-9
-CHAIN_TAYLOR_RTOL = 1e-7
-CHAIN_TAYLOR_SD_RTOL = 1e-9
+#: The misfit is over |g|, not |g.d|: the rounding of J(v +- e d) does not fall with g.d, and a random direction can be
+#: all but orthogonal to g. Best of the three steps on the CPU: 2e-12 to 7e-12 (steepest descent), 3e-12 to 7e-12 (random).
+CHAIN_TAYLOR_TOL = {"steepest_descent": 1e-9, "random": 5e-11}
 
 
 @pytest.mark.parametrize("dev", DEVICES)
@@ -104,13 +103,12 @@ def test_ff64_chain_passes_the_taylor_test_near_float64(dev):
     v0 = FF.from_float64(0.3 * np.random.default_rng(1).normal(size=n), dev)
     _, g0 = J(v0, True)
     gh = g0.numpy()
-    for name, d, tol in (("steepest_descent", -gh, CHAIN_TAYLOR_SD_RTOL),
-                         ("random", np.random.default_rng(2).normal(size=n), CHAIN_TAYLOR_RTOL)):
+    gnorm = float(np.linalg.norm(gh))
+    for name, d in (("steepest_descent", -gh), ("random", np.random.default_rng(2).normal(size=n))):
         dF = FF.from_float64(d / np.linalg.norm(d), dev)
         gd = float(dot(g0, dF))
-        ratios = []
+        misfits = []
         for s in (1e-3, 1e-4, 1e-5):
             eps = s * math.sqrt(n)
-            ratios.append(float(J(v0 + dF * eps) - J(v0 - dF * eps)) / (2.0 * eps * gd))
-        best = min(ratios, key=lambda r: abs(r - 1.0))
-        assert abs(best - 1.0) < tol, (name, ratios)
+            misfits.append(abs(float(J(v0 + dF * eps) - J(v0 - dF * eps)) / (2.0 * eps) - gd) / gnorm)
+        assert min(misfits) < CHAIN_TAYLOR_TOL[name], (name, misfits)

@@ -45,7 +45,8 @@ WRF_461 = {"solar_generation": "wrf_461", "ysu_version": "wrf_461",
     # WRF 4.8.0 still runs the 4.7.1 lateral MU relaxation (4.8.1, R1).
     # WRF 4.8.0 runs 4.8.0's UDM and 4.6.1's WDM7 (4.8.1, P10/P11), 4.8.0's
     # NTU (P9) and 4.8.0's Shin-Hong (P3).
-    ("4.8", {"mu_relax_generation": "wrf_471",
+    ("4.8", {"solar_generation": "wrf_480",
+             "mu_relax_generation": "wrf_471",
              "diffusion_generation": "wrf_471",
              "boulac_generation": "wrf_471",
              "fogdes_version": "wrf_471",
@@ -53,7 +54,7 @@ WRF_461 = {"solar_generation": "wrf_461", "ysu_version": "wrf_461",
              "udm_version": "wrf_480", "wdm7_version": "wrf_461",
              "ntu_version": "wrf_480",
              "shinhong_version": "wrf_480"}),
-    ("4.9.1", {}),
+    ("4.9.1", {"solar_generation": "wrf_480"}),
     ("4", {}),
     ("3", {}),
     ("3.9", {}),

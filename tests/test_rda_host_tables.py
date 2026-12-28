@@ -57,6 +57,14 @@ def _write_init(path: Path, *, regional: bool) -> None:
             put("bdyMaskCell", rim.astype(np.int32), ("nCells",), "i4")
 
 
+def _set_cell_km(path: Path, cell_km) -> None:
+    """Give every cell the area of a hexagon ``cell_km`` between neighbours' middles."""
+    import netCDF4 as nc
+
+    with nc.Dataset(str(path), "a") as ds:
+        ds["areaCell"][:] = np.full(len(ds.dimensions["nCells"]), np.sqrt(3.0) / 2.0 * (cell_km * 1000.0) ** 2)
+
+
 def _inputs(cells: int) -> dict:
     """Unit-sized fields and fields spread down into the subnormals."""
     rng = np.random.default_rng(11)
@@ -90,7 +98,22 @@ def test_reference_words_equal_the_stored_card_words(case, kind):
     with np.load(DATA) as stored:
         tables = {k: stored[f"{case}|{k}"] for k in ARRAYS}
         x, want = stored[f"{case}|{kind}|in"], stored[f"{case}|{kind}|out"]
-    _same(MultiScaleMpasBReference(_geometry(tables), scales=SCALES).apply_sqrt(x), want)
+    # the stored mesh is coarser than 3 km, where the recipe's passes are the passes
+    reference = MultiScaleMpasBReference(_geometry(tables), scales=SCALES, passes_as_given=True)
+    _same(reference.apply_sqrt(x), want)
+
+
+@pytest.mark.parametrize("cell_km,along", ((1.5, (12, 48, 64)), (3.0, (3, 12, 16)), (5.0, (3, 12, 16))))
+def test_reference_scales_its_passes_with_the_cell_width(tmp_path, cell_km, along):
+    """As MultiScaleMpasB does: more passes along the ground on cells finer than 3 km, the same up."""
+    from woof_rda.engines.fast.rdab_reference import mpas_reference_geometry
+
+    init = tmp_path / "init.nc"
+    _write_init(init, regional=False)
+    _set_cell_km(init, cell_km)
+    reference = MultiScaleMpasBReference(mpas_reference_geometry(str(init)), scales=SCALES)
+    assert tuple(s[1] for s in reference.scales) == along
+    assert tuple(s[2] for s in reference.scales) == tuple(s[2] for s in SCALES)
 
 
 def test_host_harmonics_agree_with_the_card():

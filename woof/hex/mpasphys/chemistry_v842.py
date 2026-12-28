@@ -195,26 +195,40 @@ class SuiteChemistry:
     """Owner of the appended species rows on the suite route."""
 
     def __init__(self, path, *, registry_names, mesh, nlev, grid_path, start_text, vertical=None,
-                 configs=None, dt=None):
+                 configs=None, dt=None, source_table=None):
         from ..chem_transport import RESERVED_FIELDS, load_config
-        path, raw, species = load_config(path)
+        config = path
+        path, raw, species = (None, {}, ()) if config is None else load_config(config)
+        table = None
+        if source_table is not None:
+            # --source-table: one more tracer, released at the table's points (woof.hex.point_release).
+            from ..point_release import read_table
+            table = read_table(source_table)
+            if table.species.name in {s.name for s in species}:
+                raise ValueError(f'the source table and the chemistry configuration both name {table.species.name!r}; '
+                                 'give the table another "# name = ..." line')
+            species, path = (*species, table.species), path or table.path
+        self.config = config
         self.mode = column_mode(raw)
         # The column modes read the vertical grid, the namelist (scheme selections, read at bind, after the
         # physics initialization) and the step.
         self.vertical, self.configs, self.dt = vertical, configs, dt
         if self.mode is not None and (configs is None or dt is None or (self.mode == "wrf_chem" and vertical is None)):
             raise ValueError(f"{self.mode} on the MPAS suite route needs the vertical grid, configs and dt")
+        if self.mode is not None and table is not None:
+            raise ValueError(f"--source-table releases a tracer beside constant-lifetime species; {self.mode} on the MPAS "
+                             "suite route owns every species row it carries. Run the table without that configuration")
         self.runtime = None
         self.registry_names = tuple(registry_names)
-        if self.mode is not None:
-            names = self._column_rows(path, raw, mesh)
-        else:
-            names = tuple(s.name for s in species)
+        names = self._column_rows(path, raw, mesh) if self.mode is not None else tuple(s.name for s in species)
         overlap = set(names) & (set(registry_names) | RESERVED_FIELDS)
         if overlap:
             raise ValueError(f'chemistry species overlap the MPAS suite scalars or fields: {sorted(overlap)}')
         self.path, self.raw, self.species = path, raw, species
-        self.digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.digest = (hashlib.sha256(path.read_bytes()).hexdigest() if table is None else
+                       table.sha256 if config is None else
+                       hashlib.sha256(path.read_bytes() + table.sha256.encode()).hexdigest())
+        self.registry_names = tuple(registry_names)
         self.names = names
         self.row = _Row(registry_names, names)
         self.n_registry = len(self.registry_names)
@@ -230,6 +244,10 @@ class SuiteChemistry:
         self.case_start = start_text
         self.transport = None
         self.restart = None
+        self.release = None
+        if table is not None:
+            from ..point_release import PointRelease
+            self.release = PointRelease(table, mesh=mesh, area=area, start_text=start_text)
 
     def _column_rows(self, path, raw, mesh):
         """The column runtime's rows, refusing what the suite's physics does not share with the WRF driver."""
@@ -277,14 +295,41 @@ class SuiteChemistry:
             return self._bind_column(dycore=dycore, coupling=coupling)
         from ..chem_transport import ChemistryTransport
         config = (self.path, self.raw, self.species, self.row, self.digest)
-        self.transport = ChemistryTransport(config, cache=cache, area=self.area,
-                                            nlev=self.nlev, ncells=self.ncells)
+        width = self.storage_width(dycore.atmosphere)
+        area = np.zeros(width, dtype=np.float64)
+        area[:self.ncells] = self.area
+        self.transport = ChemistryTransport(config, cache=cache, area=area, nlev=self.nlev, ncells=width,
+                                            solved=self.ncells)
         self.coupling, self.dycore = coupling, dycore
         self.transport.driver = SimpleNamespace(atmosphere=None)
         self._refresh_driver()
         if self.restart is not None:
             self._restore(self.restart)
         self._attach_inputs()
+
+    def storage_width(self, atmosphere) -> int:
+        """The cells of the route's arrays: the mesh's cells and, in MPAS's storage, the one beyond them.
+        THE BREAKAGE THIS PREVENTS (0.7.15, a 3 km region of 59,403 cells): the operator was built for the mesh's cells
+        while the step-end density and heights carry 59,404, and the first step stopped on "shapes differ"."""
+        width = int(atmosphere.state.scalars.shape[-1])
+        if width < self.ncells:
+            raise ValueError(f'the atmosphere holds {width} cells and the mesh {self.ncells}')
+        return width
+
+    def step_columns(self, session, atmosphere):
+        """Density, interface heights and the diffusivity of the interface above each layer, at the storage width; the
+        cells beyond the mesh's are not solved (zero diffusivity there)."""
+        from ..chem_transport import interface_above
+        columns = self._columns(atmosphere)
+        # MYNN's kzh[k] is the interface below layer k; the operator reads the one above.
+        kh = interface_above(session.field('diag_physics', 'kzh')[:self.nlev, :self.ncells])
+        width = self.storage_width(atmosphere)
+        if kh.shape[-1] != width:
+            xp = np if isinstance(kh, np.ndarray) else __import__('cupy')
+            wide = xp.zeros(kh.shape[:-1] + (width,), dtype=kh.dtype)
+            wide[..., :kh.shape[-1]] = kh
+            kh = wide
+        return columns.rho_dry, columns.z_p, kh
 
     def _refresh_driver(self):
         if self.mode is not None:
@@ -361,6 +406,13 @@ class SuiteChemistry:
         from .. import chem_emissions
         from datetime import datetime, timezone
         runtime = self.transport
+        if self.release is not None:
+            runtime.released = (self.release.table.species.name,)
+        if self.config is None:
+            # A point release alone: clean air at the start, no surface flux, and no dated frames to bind.
+            runtime.provider_receipt = self._release_identity()
+            self._open_ledger(runtime)
+            return
         if not runtime.raw.get('inputs'):
             raise ValueError('chemistry forecast requires dated initial composition and emission coverage in its '
                              'inputs block')
@@ -377,6 +429,15 @@ class SuiteChemistry:
         # attach binds the emission/boundary update to model time since the provider's start; a restart's
         # dycore clock counts from the case start too (the carried time_seconds), so the update is the same.
         runtime.provider_receipt = chem_emissions.attach(SimpleNamespace(chemistry=runtime), host)
+        if self.release is not None:
+            runtime.provider_receipt = {**runtime.provider_receipt, **self._release_identity()}
+        self._open_ledger(runtime)
+
+    def _release_identity(self):
+        return {'point_release': {'table_sha256': self.release.table.sha256}}
+
+    def _open_ledger(self, runtime):
+        """Clean-air inflow on a region, the start's composition, and the mass the run starts with."""
         if getattr(getattr(self, 'dycore', None), 'regional_v841', None) is not None:
             from ..chem_transport import mark_zero_inflow
             mark_zero_inflow(self.dycore)
@@ -423,11 +484,13 @@ class SuiteChemistry:
             return self._step_column(session=session, dt=dt)
         self._refresh_driver()
         atmosphere = self.dycore.atmosphere
-        columns = self._columns(atmosphere)
         if ('diag_physics', 'kzh') not in getattr(session.native, '_fields', {}) and not self._has_kzh(session):
             raise ValueError('the active PBL publishes no kzh (exch_h) for chemistry mixing')
-        kh = session.field('diag_physics', 'kzh')[:self.nlev, :self.ncells]
-        self.transport.step(atmosphere, rho=columns.rho_dry, z=columns.z_p, kh=kh, dt=float(dt))
+        rho, z, kh = self.step_columns(session, atmosphere)
+        if self.release is not None:
+            self.release.apply(self.transport, atmosphere, rho=rho, z=z,
+                               end=float(atmosphere.state.time_seconds), dt=float(dt))
+        self.transport.step(atmosphere, rho=rho, z=z, kh=kh, dt=float(dt))
         self.transport.commit()
 
     def column_inputs(self, session, atmosphere, phase="post_rk"):
@@ -490,8 +553,12 @@ class SuiteChemistry:
         return out
 
     def history_attribute(self):
-        from ..chem_transport import history_metadata
-        return history_metadata(self.path, self.digest)
+        from ..chem_transport import SCHEMA, history_metadata
+        if self.release is None:
+            return history_metadata(self.path, self.digest)
+        return json.dumps({'schema': SCHEMA, 'config_sha256': self.digest, 'basis': 'dry_air',
+                           'species': [s.__dict__ for s in self.species], 'wet_scavenging': 'not implemented',
+                           'point_release': self.release.receipt()}, sort_keys=True)
 
     # ------------------------------------------------------------------ checkpoint
     def restart_state(self):
@@ -539,6 +606,8 @@ class SuiteChemistry:
                                          totals['settled_kg'], t.initial_mass_kg, totals['emitted_kg'])]
         totals['surface_max_ug_m3'] = [float(cp.max(fields[s.name + '_surface_concentration']))
                                        for s in t.species]
+        if self.release is not None:
+            totals['point_release'] = self.release.receipt()
         receipt = {**t.receipt(), **totals,
                    'route': 'mpas-suite (species rows after the Registry scalars; MYNN kzh mixing)'}
         Path(output, 'chemistry-receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')

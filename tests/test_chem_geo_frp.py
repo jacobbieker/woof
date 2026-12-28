@@ -406,8 +406,9 @@ def test_trailing_planes_take_the_geo_shape_for_mass_and_plume_frp(monkeypatch, 
         if h == 21:
             assert mass[0] > 2.0 * 5 and frp[0] == pytest.approx(10 * mass[0], rel=1e-6)
     assert seen["hours"] == tuple(day) and seen["before"] == start
-    assert total[0] == pytest.approx(48.0, rel=1e-6)
-    assert frp_total[0] == pytest.approx(480.0, rel=1e-6)
+    # The day's sum is divided by the prescribed curve's own sum over 24 half hours, 24.004.
+    assert total[0] == pytest.approx(48.0, rel=3e-4)
+    assert frp_total[0] == pytest.approx(10 * total[0], rel=1e-6)
     assert total[1] == pytest.approx(72.0, rel=2e-2)      # the solar curve, sampled hourly
     code = cp.asnumpy(ctx.state.chem.fire_trailing["dcycle_code"])
     assert code.tolist() == [[geo.GEO_CODE + WEST, 3, 0]]

@@ -1215,6 +1215,11 @@ PHYSICS_PARAMS_MEASURED_SOURCE_SHA256 = (
 # capability 12.0, NVRTC 13.4, the driver's CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES of
 # every kernel of module_source("pd_vertical_sl") compiled with its module_options:
 # 0 B on all five.  Previously dad6c8c0.
+# 3.1 added the WENO arm to pd_advection.cu behind GPUWM_WENO_SCALAR, which this unit
+# never defines: NVRTC 13.4 writes the same PTX for sm_120 from the old and the new text
+# (all five kernels, no local depot), so the reading above stands.  Previously f7c1a443.
+# Its plain arm then took the differences form: again the same PTX for sm_120.  Previously e527bf07.
+# The WENO arm then divided exactly (GPUWM_WENO_SCALAR only): the same PTX for sm_120.  Previously 072b3d82.
 DYCORE_FRAME_MEASURED_SOURCE_SHA256 = MappingProxyType({
     # pd_vertical_sl's composed source moved after the sm_120 reading
     # (dad6c8c0...); re-read 2026-11-22 on the RTX A6000 (sm_86, NVRTC
@@ -1232,7 +1237,9 @@ DYCORE_FRAME_MEASURED_SOURCE_SHA256 = MappingProxyType({
     # driver's local_size_bytes of all five kernels (pd_fluxes, pd_renorm_apply,
     # pd_renorm_apply_scaled, pd_scale_field, pd_vertical_sl): 0 B.  The sm_120
     # card was not available; the recorded frame stays 0 B.  Previously e70f2122.
-    "pd_vertical_sl": "af13f8883123040325eeba129871dcd24103ddac0aa53441a26d579156ddbca7",
+    # The upstream 1.2.13 sync joined this text with upstream's WENO arm.  The
+    # reading is each side's own (0 B on both); the joined text is still to be read.
+    "pd_vertical_sl": "ecb964b18ed3e4c564c261cb2161d851e206ae57ea92c627cf8f15ada9c0ff32",
     "upper_wind_limiter": "8b3208d53826688a69566b1bbe71a5ffa6a492b918d0bf77d9e59c9077f40286",
 })
 
@@ -2133,6 +2140,16 @@ KERNEL_LOCAL_FRAME_RECORDINGS: tuple[KernelFrameRecording, ...] = (
 #: cross-platform drift check (``preflight.under_priced_kernel_frames``,
 #: driven from the ``.cu`` enumeration) is structurally unable to see it.
 CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
+    "scalar_pack_unit":
+        "woof/core/scalar_pack.py _kernel compiles pd_advection.cu, lbc_state.cu "
+        "and scalar_pack.cu as one unit with PACK_N set to the scalars a launch "
+        "carries (1 to 6), so no *.cu enumeration reaches those images. Read on "
+        "an RTX PRO 6000, sm_120 / NVRTC 13.4.92, 2026-12-21: 0 B for one scalar, "
+        "the widest scalar_pack_apply at six, 72 B. Its WENO form "
+        "(GPUWM_WENO_SCALAR), read on an RTX 5070 Ti, sm_120 / NVRTC 13.4.92, "
+        "2026-12-24, and again with exact quotients: 0, 112, 88, 112, 104 and 104 B "
+        "for one to six scalars. Never "
+        "launched under strict numerics or GPUWM_WRF_EXACT=1.",
     "terrain_drag_gwdo480_composed":
         "woof/core/terrain_drag.py _gwdo480_module compiles terrain_drag.cu "
         "followed by terrain_drag_gwdo480.cu (WRF v4.8.0 gwd_opt = 1) with "
@@ -2213,9 +2230,12 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
     # box with a device, is ``tests/test_p3_cuda_gpu.py::
     # test_the_composed_unit_compiles_to_the_frame_it_is_priced_at``.
     "p3_composed":
-        "Priced at 376 B, the widest strict build over NVRTC 12.8.93, "
-        "12.9.86, 13.0.88 and 13.4.92 on sm_75 to sm_120 (12.8.93, sm_100), "
-        "2026-12-23; 96 B on an RTX A6000 at 13.4.92. "
+        "Two-category instantiations measured at 64 B maximum on G2 sm_120, "
+        "NVRTC 12.9.86, 2026-10-08; category-1 kernels remain 0 B. "
+        "Read again over NVRTC 12.8.93, 12.9.86, 13.0.88 and 13.4.92 on "
+        "sm_75 to sm_120, 2026-12-23: 376 B at the widest (12.8.93, sm_100). "
+        "Priced per compute capability since 2026-12-23, 96 to 480 B: the "
+        "rows and what was read are at the unit in woof/core/preflight.py. "
         "noahmp_leaves.cu + p3.cu, assembled by "
         "woof/core/p3_device.p3_source(); p3.cu cannot compile standalone "
         "(it borrows the tree's one glibc r_pow/r_exp/r_log), so no *.cu "
@@ -2379,10 +2399,11 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
 # per-thread array: 0 B, read on sm_86 (RTX A6000) with the source below; the
 # other rows carry the same 0, not re-read.
 #
-# PHYSICS_CELL_DX (2026-12-22) reads dx from a per-column array and adds no
-# per-thread array; undefined, the source is the one read above.
+# TD_DX_COLUMN (one spacing per column): undefined, the unit is the same
+# tokens; defined, its frames stay under the same ceiling
+# (tests/test_cell_spacing_gpu.py).
 TERRAIN_DRAG_COMPOSED_SOURCE_SHA256 = (
-    '17bb0d2681c4f9f3f1657e7deaf34810be95706d73eac5564e51dd0fce9970e6')
+    '1cc034f2830b6ba48678116f999d10c0ea082aa8216b9ae32f9c28b8e9b9958f')
 
 TERRAIN_DRAG_COMPOSED_OPTIONS = ("-std=c++17", "-fmad=false", "--ftz=false")
 TERRAIN_DRAG_COMPOSED_FRAME_READINGS = MappingProxyType({
@@ -2954,9 +2975,9 @@ class ResolvedToolchainPin:
     """The NVRTC build one GPU extra of this package installs.
 
     WHAT SETS THE COMPILE PLATFORM.  A CuPy wheel carries no compiler
-    headers, so the ``gpu-cu13`` / ``gpu-cu12`` extras name
-    ``cupy-cuda1Nx[ctk]``, whose ``[ctk]`` extra requires
-    ``cuda-toolkit[...]==1N.*``, and each cuda-toolkit release pins
+    headers, so the ``gpu-cu13`` / ``gpu-cu12`` extras bring
+    ``cuda-toolkit[...]==1N.*`` through ``cupy-cuda1Nx``'s own
+    ``[ctk]`` extra, and each cuda-toolkit release pins
     ``nvidia-cuda-nvrtc`` to ONE exact build.  That build -- not the box,
     not the driver, not the card -- is the NVRTC half of the compile
     platform every fresh install compiles on, and it changes the day a
@@ -2972,7 +2993,8 @@ class ResolvedToolchainPin:
     So the resolution is DECLARED here, dated, and gated twice:
 
     * ``tests/test_kernel_frame_recordings.py`` (no network) asserts that
-      ``requirement`` is byte-for-byte the pyproject extra's entry, and
+      ``requirement`` is byte-for-byte the pyproject extra's first
+      entry (CuPy with its toolkit), and
       that every ``current`` pin with ``noahmp_architectures`` has a
       :class:`ComposedUnitFrameRecording` at ``(arch, nvrtc_build)`` for
       each architecture -- so an edit to the extra, or a re-pin here
@@ -3093,7 +3115,7 @@ RESOLVED_TOOLCHAIN_PINS: tuple[ResolvedToolchainPin, ...] = (
     # composed row), read the same day on an RTX 5090 and an RTX 5070 Ti.
     ResolvedToolchainPin(
         extra='gpu-cu13',
-        requirement='cupy-cuda13x[ctk]>=14.0,<14.3',
+        requirement='cupy-cuda13x[ctk]>=14.0',
         cuda_toolkit='13.4.2',
         nvrtc_distribution='nvidia-cuda-nvrtc',
         nvrtc_build='13.4.92',
@@ -3107,7 +3129,7 @@ RESOLVED_TOOLCHAIN_PINS: tuple[ResolvedToolchainPin, ...] = (
     # 2026-09-16 runs this compiler and is priced from the 13.4.59 rows.
     ResolvedToolchainPin(
         extra='gpu-cu13',
-        requirement='cupy-cuda13x[ctk]>=14.0,<14.3',
+        requirement='cupy-cuda13x[ctk]>=14.0',
         cuda_toolkit='13.4.1.0',
         nvrtc_distribution='nvidia-cuda-nvrtc',
         nvrtc_build='13.4.59',
@@ -3121,7 +3143,7 @@ RESOLVED_TOOLCHAIN_PINS: tuple[ResolvedToolchainPin, ...] = (
     # this compiler and is priced from the 13.3.33 rows.
     ResolvedToolchainPin(
         extra='gpu-cu13',
-        requirement='cupy-cuda13x[ctk]>=14.0,<14.3',
+        requirement='cupy-cuda13x[ctk]>=14.0',
         cuda_toolkit='13.3.1',
         nvrtc_distribution='nvidia-cuda-nvrtc',
         nvrtc_build='13.3.33',
@@ -3147,7 +3169,7 @@ RESOLVED_TOOLCHAIN_PINS: tuple[ResolvedToolchainPin, ...] = (
     # environment, then a row and this tuple, makes it exact.
     ResolvedToolchainPin(
         extra='gpu-cu12',
-        requirement='cupy-cuda12x[ctk]>=14.0,<14.3',
+        requirement='cupy-cuda12x[ctk]>=14.0',
         cuda_toolkit='12.9.2.0',
         nvrtc_distribution='nvidia-cuda-nvrtc-cu12',
         nvrtc_build='12.9.86',
@@ -4153,6 +4175,8 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
 # or claim it measured the changed sources. Fresh unread platforms use the
 # ceiling over the current measurements and explicitly say so.
 HISTORICAL_NOAHMP_COMPOSED_FRAME_RECORDINGS += _NOAHMP_PRE_OPTION_FRAME_RECORDINGS
+# 22 Dec 2026: noahmp_snow and noahmp_water end their loops one way only.  Both texts, before and after, compiled by the
+# NVRTC builds and for the architectures of these rows state the same stack for every kernel (snow 200 B, water 224 B).
 NOAHMP_COMPOSED_FRAME_RECORDINGS = (
     ComposedUnitFrameRecording(
         box='test host B',
@@ -4198,7 +4222,7 @@ NOAHMP_COMPOSED_FRAME_RECORDINGS = (
             'noahmp_sflx':
                 'a40b1871465f6d795438483f8ade620a34dffdfe0f333833107404053cf072e4',
             'noahmp_snow':
-                '8fbb7ebd7e02544af651d2809e60e3a4acd2012ac20649ffb46e3209a7c1eeb0',
+                '80005258b6f463ddf401468d9439501aa83029487bbb882e62041bce8db49c2f',
             'noahmp_soilwater':
                 '761c107eb267b1dded45f5a353040b629870444b49c1000f8a2fd8e551abad01',
             'noahmp_thermal_composed':
@@ -4208,7 +4232,7 @@ NOAHMP_COMPOSED_FRAME_RECORDINGS = (
             'noahmp_vegprecip':
                 '754bbe9b73b37bd9db74b40f5dc12bb58c27a66329a125b342b8d3c067d7dd7f',
             'noahmp_water':
-                '89573c1b1303f56980dc184704e260e06153ad71076aaf3177ccdd80321988b3',
+                '63dc1e460f6f5b0304f5c1e4e5edb47094790891cd130500eba4e59899d0833c',
         }),
     ),
 )
@@ -4269,7 +4293,7 @@ NOAHMP_COMPOSED_FRAME_RECORDINGS = (
             'noahmp_sflx':
                 'a40b1871465f6d795438483f8ade620a34dffdfe0f333833107404053cf072e4',
             'noahmp_snow':
-                '8fbb7ebd7e02544af651d2809e60e3a4acd2012ac20649ffb46e3209a7c1eeb0',
+                '80005258b6f463ddf401468d9439501aa83029487bbb882e62041bce8db49c2f',
             'noahmp_soilwater':
                 '761c107eb267b1dded45f5a353040b629870444b49c1000f8a2fd8e551abad01',
             'noahmp_thermal_composed':
@@ -4279,7 +4303,7 @@ NOAHMP_COMPOSED_FRAME_RECORDINGS = (
             'noahmp_vegprecip':
                 '754bbe9b73b37bd9db74b40f5dc12bb58c27a66329a125b342b8d3c067d7dd7f',
             'noahmp_water':
-                '89573c1b1303f56980dc184704e260e06153ad71076aaf3177ccdd80321988b3',
+                '63dc1e460f6f5b0304f5c1e4e5edb47094790891cd130500eba4e59899d0833c',
         }),
     ),
 )
@@ -4420,7 +4444,7 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
 ),)
 
 KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
-    box="test host D", device="NVIDIA GeForce RTX 5070 Ti",
+    box="lab box (RTX 5070 Ti)", device="NVIDIA GeForce RTX 5070 Ti",
     compute_capability="120", nvrtc_build="13.4.92", platform_family="linux",
     measured="2026-11-02", complete=False,
     frames=MappingProxyType({"sfs_output": 0}),
@@ -4466,6 +4490,14 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     frames=MappingProxyType({'deng': 184}),
 ),)
 
+# The searches of these three cumulus and shallow schemes with one way out (3.0.20), strict options: 208, 72 and 144 B.
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box='release-box', device='NVIDIA RTX PRO 6000 Blackwell Server Edition',
+    compute_capability='120', nvrtc_build='13.4.92', platform_family='linux',
+    measured='2026-12-22', complete=False,
+    frames=MappingProxyType({'deng': 208, 'nsas': 72, 'sas': 144}),
+),)
+
 # RCON production loader, fast and strict; retained rcon-aot-{fast,strict}.json.
 KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     box="WRF471-release", device="NVIDIA RTX PRO 6000 Blackwell Server Edition",
@@ -4478,7 +4510,7 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
 # Capacities 64/128/256 use 38896/77504/154560 bytes; the tier multiplier
 # in preflight intentionally rounds the larger two upward.
 KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
-    box="test host D", device="NVIDIA GeForce RTX 5070 Ti",
+    box="lab box (RTX 5070 Ti)", device="NVIDIA GeForce RTX 5070 Ti",
     compute_capability="120", nvrtc_build="13.4.92", platform_family="linux",
     measured="2026-11-02", complete=False,
     frames=MappingProxyType({"udm": 38896}),
@@ -4791,6 +4823,61 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     box="aero", device="NVIDIA GeForce RTX 3070 Laptop GPU", compute_capability="86",
     nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-26",
     complete=False, frames=MappingProxyType({"chem_dust_uoc": 2720})),)
+# WRF-Chem's convective transport (woof/core/chem_convective.py), read
+# 2026-12-21 through the production loader (woof.core.kernels.get_kernel,
+# CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES), fast and GPUWM_WRF_EXACT=1: both
+# exports 0 B in both modes.  The column's per-level arrays live in the
+# priced global work slice (chem_convective.ALLOCATES "convective_work").
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="AWS test machine", device="NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    compute_capability="120", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-21", complete=False,
+    frames=MappingProxyType({"chem_convective": 0}),
+    strict_recording=KernelFrameRecording(
+        box="AWS test machine", device="NVIDIA RTX PRO 6000 Blackwell Server Edition",
+        compute_capability="120", nvrtc_build="13.4.92", platform_family="linux",
+        measured="2026-12-21", complete=False,
+        frames=MappingProxyType({"chem_convective": 0})),
+),)
+
+# 2026-12-21, joined_planes (woof/core/joined_planes.py), all seven kernels through load_module on an RTX PRO 6000
+# (sm_120, NVRTC 13.4.92, CuPy 14.3.0): 0 B in the fast image, under GPUWM_NUMERICS=strict and under
+# GPUWM_WRF_EXACT=1.  scalar_pack.cu compiles only inside its composed unit (preflight.CHAINED_TRANSLATION_UNIT_FRAMES).
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(replace(row, complete=False) for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="measured-host", device="NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    compute_capability="120", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-21", complete=False, frames=MappingProxyType({"joined_planes": 0})),)
+
+# The edge kernels (woof/core/kernels/damp_km.cu, lbc_outflow.cu), read
+# 2026-12-21 through the production loader (woof.core.kernels.load_module,
+# CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES), fast and GPUWM_WRF_EXACT=1, each in a
+# fresh process: wrf_cal_dampkm 32 B; the five outflow exports 0 B; the same
+# in both modes.
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="lab box (RTX 5070 Ti)", device="NVIDIA GeForce RTX 5070 Ti",
+    compute_capability="120", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-21", complete=False,
+    frames=MappingProxyType({"damp_km": 32, "lbc_outflow": 0}),
+    strict_recording=KernelFrameRecording(
+        box="lab box (RTX 5070 Ti)", device="NVIDIA GeForce RTX 5070 Ti",
+        compute_capability="120", nvrtc_build="13.4.92", platform_family="linux",
+        measured="2026-12-21", complete=False,
+        frames=MappingProxyType({"damp_km": 32, "lbc_outflow": 0})),
+),)
+
+# sstskin_rain (the heat rain takes from the sea skin, plain runs only), read 2026-12-24 through load_module: 0 B, fast and strict.
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="lab box (RTX 5070 Ti)", device="NVIDIA GeForce RTX 5070 Ti",
+    compute_capability="120", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-24", complete=False, frames=MappingProxyType({"sstskin_rain": 0})),)
+
+# thompson_fall (the closed fall's two launches), 2026-12-22: the production text and options through NVRTC 13.4.92 for sm_120
+# and sm_89 without a card, frames and least stacks read from the cubins' .nv.info records: 0 B, fast and strict alike.
+KERNEL_LOCAL_FRAME_RECORDINGS += tuple(KernelFrameRecording(
+    box="test host B (compile-only NVRTC)", device=f"sm_{target} compiler target (no GPU execution)",
+    compute_capability=target, nvrtc_build="13.4.92", platform_family="linux", measured="2026-12-22", complete=False,
+    frames=MappingProxyType({"thompson_fall": 0})) for target in ("120", "89"))
 
 # 2026-11-09, test host B (RTX 5090, sm_120, NVRTC 12.9.86), read with
 # `tools/measure_noahmp_frames.py measure` (fresh process, no launch).  The
@@ -4841,7 +4928,7 @@ NOAHMP_COMPOSED_FRAME_RECORDINGS = (
         'noahmp_sflx':
             'a40b1871465f6d795438483f8ade620a34dffdfe0f333833107404053cf072e4',
         'noahmp_snow':
-            '8fbb7ebd7e02544af651d2809e60e3a4acd2012ac20649ffb46e3209a7c1eeb0',
+            '80005258b6f463ddf401468d9439501aa83029487bbb882e62041bce8db49c2f',
         'noahmp_soilwater':
             '761c107eb267b1dded45f5a353040b629870444b49c1000f8a2fd8e551abad01',
         'noahmp_thermal_composed':
@@ -4851,7 +4938,7 @@ NOAHMP_COMPOSED_FRAME_RECORDINGS = (
         'noahmp_vegprecip':
             '754bbe9b73b37bd9db74b40f5dc12bb58c27a66329a125b342b8d3c067d7dd7f',
         'noahmp_water':
-            '89573c1b1303f56980dc184704e260e06153ad71076aaf3177ccdd80321988b3',
+            '63dc1e460f6f5b0304f5c1e4e5edb47094790891cd130500eba4e59899d0833c',
             })),
 )
 
@@ -4870,6 +4957,8 @@ NOAHMP_COMPOSED_FRAME_RECORDINGS = (
 #: on an RTX 4090 (sm_89) and an RTX 5070 Ti (sm_120), NVRTC 13.4.92 (what
 #: ``recast-woof[gpu-cu13]`` resolves): every frame read the same as the ordinary
 #: images on the same card and compiler, the widest 456 B (the glacier unit).
+# 22 Dec 2026: noahmp_snow and noahmp_water end their loops one way only.  Both texts, before and after, compiled by the
+# NVRTC builds and for the architectures of these rows state the same stack for every kernel (snow 200 B, water 224 B).
 NOAHMP_FAST_LIBM_COMPOSED_FRAME_RECORDINGS: tuple[ComposedUnitFrameRecording, ...] = (
     ComposedUnitFrameRecording(
         box='home test host, RTX 4090',
@@ -4918,7 +5007,7 @@ NOAHMP_FAST_LIBM_COMPOSED_FRAME_RECORDINGS: tuple[ComposedUnitFrameRecording, ..
             'noahmp_sflx':
                 'a40b1871465f6d795438483f8ade620a34dffdfe0f333833107404053cf072e4',
             'noahmp_snow':
-                'a6dabbfd787ab20b22147e1ba2fe2c727612d405ca001d34f756a3cd4f506259',
+                'f22292e509f4723d4f43687e88835e5956c1e3808d7af6a3af08798db850f2cf',
             'noahmp_soilwater':
                 'fcd525b83997bcbd3df7dcb4535548c6a7e39cbeb8411c09be91783adb78915a',
             'noahmp_thermal_composed':
@@ -4928,7 +5017,7 @@ NOAHMP_FAST_LIBM_COMPOSED_FRAME_RECORDINGS: tuple[ComposedUnitFrameRecording, ..
             'noahmp_vegprecip':
                 'e6eceea3dd768e0962b06a25f618b42db5517d1b53e6a95cd27dba22bb21f9af',
             'noahmp_water':
-                '5a780b40c5cabe94c71d732ca3ddb20cfd5e03294ca944cb49e50f6a3f5fe5c9',
+                'dabbcac9bf3906e422da0a65be5808c51f44237652aae088a99e434033ca563e',
         }),
     ),
     ComposedUnitFrameRecording(
@@ -4978,7 +5067,7 @@ NOAHMP_FAST_LIBM_COMPOSED_FRAME_RECORDINGS: tuple[ComposedUnitFrameRecording, ..
             'noahmp_sflx':
                 'a40b1871465f6d795438483f8ade620a34dffdfe0f333833107404053cf072e4',
             'noahmp_snow':
-                'a6dabbfd787ab20b22147e1ba2fe2c727612d405ca001d34f756a3cd4f506259',
+                'f22292e509f4723d4f43687e88835e5956c1e3808d7af6a3af08798db850f2cf',
             'noahmp_soilwater':
                 'fcd525b83997bcbd3df7dcb4535548c6a7e39cbeb8411c09be91783adb78915a',
             'noahmp_thermal_composed':
@@ -4988,7 +5077,7 @@ NOAHMP_FAST_LIBM_COMPOSED_FRAME_RECORDINGS: tuple[ComposedUnitFrameRecording, ..
             'noahmp_vegprecip':
                 'e6eceea3dd768e0962b06a25f618b42db5517d1b53e6a95cd27dba22bb21f9af',
             'noahmp_water':
-                '5a780b40c5cabe94c71d732ca3ddb20cfd5e03294ca944cb49e50f6a3f5fe5c9',
+                'dabbcac9bf3906e422da0a65be5808c51f44237652aae088a99e434033ca563e',
         }),
     ),
 )

@@ -109,7 +109,10 @@ def launch_milbrandt2(
     ``sr`` and ``zet``.  The keyword arguments are the caller-owned scratch
     volumes the six kernels hand to one another -- they are part of the
     contract because the adapter parks them in named ``DomainState`` slots
-    so a run's allocation is budgeted, not per-step.
+    so a run's allocation is budgeted, not per-step.  ``dz`` is also an input
+    of fast numerics: the model's layer depths, which the fallout needs to
+    close the water budget (``MY2_CLOSED_FALL`` in the unit).  Strict numerics
+    overwrites it with WRF's own thicknesses.
 
     ``w`` is WRF's ``WZ``: the vertical velocity on MASS levels, which the
     microphysics driver receives as ``grid%w_2`` indexed ``w(i,k,j)`` over
@@ -195,7 +198,7 @@ def launch_milbrandt2(
         partial_nest_fall.after(fallout_state)
     diagnostics((cell_blocks,), (_CELL_TPB,),
                 (t, qv, qc, qr, qi, qs, qg, qh, nc, nr, ni, ns, ng, nh,
-                 pres, zet, ck) + dims)
+                 pres, zet, ck, ide) + dims)
 
 
 def apply(state: DomainState, cfg: RunConfig, dt: float, *,
@@ -238,6 +241,8 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
     z8w[...] = (phb + state.php) / DTYPE(c.G)
     zh[...] = 0.5 * (z8w[:nz] + z8w[1:])
     _surface_pressure(state.p, zh, z8w[0], psfc)
+    dz = state.scratch((nz, ny, nx), "my2_dz")
+    cp.subtract(z8w[1:], z8w[:nz], out=dz)
 
     # WRF hands the microphysics driver grid%w_2 indexed kts:kte -- the
     # LOWER full-level slice, not a mass-level average.  This is the same
@@ -269,7 +274,7 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
         pres=state.scratch((nz, ny, nx), "my2_pres"),
         de=state.scratch((nz, ny, nx), "my2_de"),
         ide=state.scratch((nz, ny, nx), "my2_ide"),
-        dz=state.scratch((nz, ny, nx), "my2_dz"),
+        dz=dz,
         idz=state.scratch((nz, ny, nx), "my2_idz"),
         gamfact=state.scratch((nz, ny, nx), "my2_gamfact"),
         qsw=state.scratch((nz, ny, nx), "my2_qsw"),

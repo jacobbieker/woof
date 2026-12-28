@@ -22,6 +22,9 @@
 // narrowing conversion as a cast.
 #pragma once
 #include <metal_stdlib>
+#ifndef NULL
+#define NULL nullptr   // CUDA defines it (vendored CFE)
+#endif
 
 // F64_SOFT_H_TEXT
 
@@ -231,6 +234,41 @@ static inline f64 fmod(f64 x, f64 y) {
   else { ux >>= -ex + 1; }
   ux |= sx << 63;
   return f64::bits(ux);
+}
+
+// remainder: exact, x - n y with n = x/y rounded half to even (musl's
+// remquo.c: the integer long division, keeping the quotient's last bit).
+static inline f64 remainder(f64 x, f64 y) {
+  ulong ux = x.b, uy = y.b;
+  int ex = int((ux >> 52) & 0x7FF), ey = int((uy >> 52) & 0x7FF);
+  ulong sx = ux >> 63;
+  if ((uy << 1) == 0 || isnan(y) || ex == 0x7FF) return (x * y) / (x * y);
+  if ((ux << 1) == 0) return x;
+  y = f64::bits(uy & (~0UL >> 1));
+  if (!ex) { for (ulong i = ux << 12; (long)i >= 0; ex--, i <<= 1) {} ux <<= -ex + 1; }
+  else { ux &= ~0UL >> 12; ux |= 1UL << 52; }
+  if (!ey) { for (ulong i = uy << 12; (long)i >= 0; ey--, i <<= 1) {} uy <<= -ey + 1; }
+  else { uy &= ~0UL >> 12; uy |= 1UL << 52; }
+  uint q = 0;
+  if (ex >= ey) {
+    for (; ex > ey; ex--) {
+      ulong i = ux - uy;
+      if ((i >> 63) == 0) { ux = i; q++; }
+      ux <<= 1; q <<= 1;
+    }
+    ulong i = ux - uy;
+    if ((i >> 63) == 0) { ux = i; q++; }
+    if (ux == 0) ex = -60;
+    else for (; (ux >> 52) == 0; ux <<= 1, ex--) {}
+  } else if (ex + 1 != ey) {
+    return x;                      // |x| < |y|/2
+  }
+  if (ex > 0) { ux -= 1UL << 52; ux |= (ulong)ex << 52; }
+  else { ux = (-ex + 1 < 64) ? ux >> (-ex + 1) : 0UL; }
+  f64 r = f64::bits(ux);
+  f64 twice = r + r;
+  if (ex == ey || (ex + 1 == ey && (twice > y || (twice == y && (q & 1u))))) r = r - y;
+  return f64::bits(r.b ^ (sx << 63));
 }
 
 static inline f64 ldexp(f64 a, int n) {
@@ -479,6 +517,8 @@ static inline void sincosf(float a, thread float* s, thread float* c) { *s = sin
 static inline void sincosf(float a, device float* s, device float* c) { *s = sinf(a); *c = cosf(a); }
 static inline void sincosf(float a, threadgroup float* s, threadgroup float* c) { *s = sinf(a); *c = cosf(a); }
 static inline float tanf(float a) { return metal::precise::tan(a); }
+static inline float sinpif(float a) { return metal::precise::sinpi(a); }
+static inline float cospif(float a) { return metal::precise::cospi(a); }
 static inline float asinf(float a) { return metal::precise::asin(a); }
 static inline float acosf(float a) { return metal::precise::acos(a); }
 static inline float atanf(float a) { return metal::precise::atan(a); }
@@ -684,6 +724,30 @@ static inline float erfcf(float x) {
 // template on T = float a call such as expm1(x) would convert to f64 and take
 // the binary64 overload (upstream 1.2.10's rte_sw_pifm<float>, an f64 arm
 // against a float one).
+// lgammaf has no MSL builtin; the hail diagnostics call it in binary32 (1.2.12). Written here from the formulas, no other
+// library's text: Stirling's series ln Gamma(z) = (z - 1/2) ln z - z + ln(2 pi)/2 + 1/(12 z) - 1/(360 z^3) + 1/(1260 z^5)
+// (the Bernoulli numbers B2, B4, B6; Abramowitz and Stegun 6.1.41) at z = x + n >= 8, less ln(x (x+1) ... (x+n-1)), and the
+// reflection ln(pi / |sin(pi x)|) - ln Gamma(1 - x) below 0. Not CUDA's words: on an Apple GPU within 5e-6 of the 64-bit value for
+// 1e-6 <= x < 8, which holds the hail shapes (alpha + 1), and 4 parts in 1e7 above.
+static inline float lgammaf(float x) {
+  if (metal::isnan(x)) return x;
+  if (metal::isinf(x)) return INFINITY;
+  if (x <= 0.0f) {
+    if (x == metal::floor(x)) return INFINITY;
+    const float s = metal::fabs(metal::precise::sinpi(x));
+    const float y = 1.0f - x;
+    float shift = 1.0f, z = y;
+    while (z < 8.0f) { shift *= z; z += 1.0f; }
+    const float r = 1.0f / z, r2 = r * r;
+    const float g = (z - 0.5f) * logf(z) - z + 0.918938533f + r * (0.0833333333f - r2 * (0.00277777778f - r2 * 0.000793650794f));
+    return 1.14472989f - logf(s) - (g - logf(shift));
+  }
+  float shift = 1.0f, z = x;
+  while (z < 8.0f) { shift *= z; z += 1.0f; }
+  const float r = 1.0f / z, r2 = r * r;
+  const float g = (z - 0.5f) * logf(z) - z + 0.918938533f + r * (0.0833333333f - r2 * (0.00277777778f - r2 * 0.000793650794f));
+  return g - logf(shift);
+}
 static inline float expm1(float x) { return expm1f(x); }
 static inline float erf(float x) { return erff(x); }
 static inline float erfc(float x) { return erfcf(x); }

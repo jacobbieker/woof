@@ -455,39 +455,35 @@ def test_full_hrrr_is_admitted_resident_on_one_96gb_card(monkeypatch):
     assert walked.pool_residue_cap_active
     assert walked.alloc_estimate_bytes == (
         walked.subtotal_bytes + pf.RANK_POOL_RESIDUE_BOUND_BYTES)
-    # At four Smagorinsky rows per launch and the walked MYNN width the
-    # fork's stored faces put full HRRR over the card (97.22 GiB against
-    # 94.47), and narrowing MYNN alone is not enough either.  The door
-    # takes two rows, then the widest MYNN width that fits.
+    # At four Smagorinsky rows per launch and the walked MYNN width the fork's
+    # stored faces put full HRRR over the card (95.81 GiB against 94.47; 97.22
+    # before 1.2.12 (caf53a088) held the four cumulus tendencies of a run without
+    # convection as one zero array, 1,519,754,600 B less). Narrowing MYNN alone
+    # is now enough: the door keeps four rows and takes the widest width that fits.
     assert walked.peak_envelope_bytes > FREE_96GB
     narrow = mynn_pbl_scratch.MYNN_PBL_COLUMN_CHUNK_MINIMUM
     need = pf.admission_estimate(
         exp, machine=card96, source="rap-native", mynn_column_chunk=narrow)
-    assert need.peak_envelope_bytes > FREE_96GB
+    assert need.peak_envelope_bytes <= FREE_96GB
     try:
         record = admit_resident_road(exp, None, machine=card96,
                                      source="rap-native")
-        rows = record["smag_rows_per_launch"]
+        assert "smag_rows_per_launch" not in record
         width = record["mynn_column_chunk"]
-        assert record["smag_uv_faces_stored"]
-        assert smag_rows.smag_rung() == (rows, True) == (2, True)
         assert narrow < width < mynn_pbl_scratch.MYNN_PBL_COLUMN_CHUNK_DEFAULT
-        # The price at what was pinned fits; one width step or one row more
-        # does not.
+        # The price at what was pinned fits; one width step more does not.
         price = lambda chunk: pf.admission_estimate(
             exp, machine=card96, source="rap-native",
             mynn_column_chunk=chunk).peak_envelope_bytes
         assert price(width) <= FREE_96GB
         assert price(width + mynn_pbl_scratch.MYNN_PBL_CHUNK_VRAM_QUANTUM
                      ) > FREE_96GB
-        with smag_rows.smag_rung_pricing(rows + 1):
-            assert price(narrow) > FREE_96GB
     finally:
         mynn_pbl_scratch.pin_mynn_column_chunk(None)
         smag_rows.pin_smag_rung(None)
     # And the planner takes streaming for it: with the experiment as its
     # admission context (as the run door supplies it) `auto` weighs the
-    # 97 GiB resident envelope against the card and streams, rather than
+    # 96 GiB resident envelope against the card and streams, rather than
     # reporting a resident road the card would OOM on.
     from tilestream import autoplan
     from woof.core import streaming as st
@@ -553,14 +549,15 @@ def test_full_hrrr_with_hailcast_at_its_default_fits_resident_on_one_96gb_card(
     cfg = default.root.run
     workspace = 4 * math.prod(hail.workspace_shape(cfg.nz, cfg.nx * cfg.ny))
     assert need.peak_envelope_bytes - off.peak_envelope_bytes >= workspace
-    # One scalar row per launch is not enough (94.96 GiB against 94.47); the
-    # last rung, without the stored u/v stress coefficients, is.
+    # Four rows do not fit even at the narrowest width (95.67 GiB against 94.47);
+    # two rows with the stored u/v stress coefficients do (94.25). Before 1.2.12's
+    # one zero array for the cumulus tendencies (caf53a088) it took the last rung.
     assert need.peak_envelope_bytes > FREE_96GB
     try:
         record = admit_resident_road(default, None, machine=card96,
                                      source="rap-native")
         assert (record["smag_rows_per_launch"],
-                record["smag_uv_faces_stored"]) == (1, False)
+                record["smag_uv_faces_stored"]) == (2, True)
         assert pf.admission_estimate(
             default, machine=card96, source="rap-native",
             mynn_column_chunk=record["mynn_column_chunk"]
@@ -577,8 +574,7 @@ def test_the_go_gate_prices_one_forcing_slot_for_a_chained_18h_hrrr(
     door prices forcing_intervals=1 on a stream head).  THE BREAKAGE: the
     gate priced all 18 hourly RAP intervals of an 18 h one-card HRRR on the
     card (102.90 GiB against 94.47 GiB free) and refused a run its door
-    admits.  Chaining off keeps the whole schedule, as a sealed restore
-    holds it."""
+    admits.  A sealed restore holds one interval too, so both prices agree."""
     from woof import go_cli
     from woof.core import mynn_pbl_scratch
 
@@ -603,5 +599,5 @@ def test_the_go_gate_prices_one_forcing_slot_for_a_chained_18h_hrrr(
     assert chained["phases"].forecast.retained_forcing_intervals == 1
     monkeypatch.setenv("WOOF_CHAINED_PREP", "0")
     sealed = go_cli.memory_gate(plan, experiment=exp)
-    assert sealed["refuse"], sealed["verdict"]
-    assert sealed["phases"].forecast.retained_forcing_intervals == 18
+    assert not sealed["refuse"], sealed["verdict"]
+    assert sealed["phases"].forecast.retained_forcing_intervals == 1

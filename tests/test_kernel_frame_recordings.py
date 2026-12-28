@@ -400,6 +400,8 @@ def test_every_gpu_extra_has_one_current_resolved_toolchain_pin():
         from packaging.requirements import Requirement
         for extra_line in extras[pin.extra][1:]:
             constraint = Requirement(extra_line)
+            if constraint.name == "recast-woof" and constraint.extras <= {"nccl-cu12", "nccl-cu13"}:
+                continue        # (WOOF) the several-card library, no part of the compiler
             assert constraint.name in ("nvidia-cuda-nvrtc", "nvidia-nvjitlink"), (pin.extra, extra_line)
             assert constraint.specifier.contains(pin.nvrtc_build), (
                 f"{pin.extra}'s {extra_line} excludes the pinned NVRTC {pin.nvrtc_build}; re-resolve and re-declare")

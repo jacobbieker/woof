@@ -14,6 +14,14 @@ import pytest
 from conftest import requires_gpu
 from test_partial_nest_run import _skip_strict
 
+
+@pytest.fixture(autouse=True)
+def _unstable_schemes_run(monkeypatch):
+    """A scheme refused for a runaway (UNSTABLE) keeps its tests of one step."""
+    from woof.core import partial_nest_fall
+    monkeypatch.setattr(partial_nest_fall, "UNSTABLE", {})
+
+
 PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1),
          "thompson_aerosol": (28, 28), "thompson_hail": (38, 38), "morrison": (10, 10), "wsm6": (6, 6),
          "wdm5": (14, 14), "wdm6": (16, 16), "wdm7": (26, 26),
@@ -147,6 +155,40 @@ def test_what_is_not_measured_is_refused_by_name():
     for pair in ((5, 5), (4, 6), (28, 8), (1, 8)):
         with pytest.raises(PartialNestRefused, match="carry_fallout"):
             refuse(NS(mp_physics=pair[0]), NS(mp_physics=pair[1]))
+
+
+def test_milbrandt_yau_is_refused_with_the_reason(tmp_path, monkeypatch):
+    """Its two-way band made 1.2 kg/kg of hail at its top and stopped the run."""
+    from types import SimpleNamespace as NS
+    from woof.config import RunConfig
+    from woof.core import partial_nest_fall as fall
+    from woof.core.partial_nest import PartialNestRefused
+    from test_partial_nest_run import _band
+    monkeypatch.undo()                           # the schemes a run refuses
+    assert set(fall.UNSTABLE) == {9}
+    with pytest.raises(PartialNestRefused, match="mp_physics 9: .*without limit"):
+        fall.refuse(NS(mp_physics=9), NS(mp_physics=9))
+    my = RunConfig(nx=30, ny=30, nz=20, dx=1e3, dy=1e3, ztop=1e4, dt=6.0,
+                   run_seconds=60.0, moist=True, mp_physics=9)
+    if not _exact():
+        on, note = fall.default_choice(_band(feedback=1), my, my)
+        assert not on and "without limit" in note
+        assert "turns it on" not in note and "Leave the key out" not in note
+    # A checkpoint written with the key says that it cannot go on.
+    from woof.core.model import restart_identity_payload
+    from woof.io import restart
+    written = _loaded(tmp_path, "k_top = 21, carry_fallout = true", mp=9)
+    parts = {"experiment_identity": restart_identity_payload(written)}
+    monkeypatch.setattr(restart, "read_restart_header",
+                        lambda path: {"experiment_fingerprint_components": parts})
+    for asked in (written, _loaded(tmp_path, mp=9)):
+        with pytest.raises(PartialNestRefused, match="cannot be resumed; start a new forecast"):
+            fall.keep_checkpoint_fallout(asked, tmp_path / "c.npz")
+
+
+def _exact():
+    from woof import correct_mode
+    return correct_mode.STRICT or correct_mode.exact_run()
 
 
 def test_a_kessler_band_that_takes_the_fallout_holds_its_parent():
@@ -514,7 +556,8 @@ def test_only_the_open_top_tier_changes_wsm6s_remap():
 @pytest.mark.parametrize("mp", OPEN_TOP)
 def test_an_open_top_keeps_the_columns_water(mp, fast, filled, monkeypatch):
     """Graupel up to the last level: WRF's remap loses what falls in the top
-    two levels and the tier keeps it.  With those levels empty the tier gives
+    two levels and the tier keeps it, as does the ordinary unit where repairs
+    are compiled (woof.physics_repairs).  With those levels empty the tier gives
     WRF's words."""
     if mp not in (6, 24) and fast:
         pytest.skip("only WSM6 and WSM7 have a fast unit")
@@ -522,6 +565,7 @@ def test_an_open_top_keeps_the_columns_water(mp, fast, filled, monkeypatch):
     from woof.core import regional_speed
     from woof.core.microphysics import apply as apply_microphysics
     from woof.core.partial_nest_fall import OPEN_TOP_ATTR
+    from woof.physics_repairs import repairs_on
     monkeypatch.setattr(regional_speed, "fast_libm_enabled", lambda *a, **k: fast)
     end = []
     for open_top in (False, True):
@@ -543,7 +587,9 @@ def test_an_open_top_keeps_the_columns_water(mp, fast, filled, monkeypatch):
                     {n: _host(getattr(c, n)) for n in _water(c) + ["thp"]}))
     (wrf, words), (kept, tier_words) = end
     assert np.abs(kept).max() < 1e-4
-    if filled:
+    if filled and repairs_on():
+        assert np.abs(wrf).max() < 1e-4           # FALL_FINDS_LID: the ordinary unit keeps it too
+    elif filled:
         assert wrf[5:-5, 5:-5].max() < -1e-3      # the ring keeps its words
     else:
         for n in words:

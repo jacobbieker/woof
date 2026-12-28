@@ -4,11 +4,14 @@ A graded hex mesh hands the engine its finest spacing as ``dx``, so every
 coarser cell is treated as a fine one.  The schemes in :data:`SERVED` can
 read the per-column spacing the cumulus schemes already have instead (the
 driver's ``gf_dx_column``, metres).  Their kernels then compile with
-:data:`CELL_DX_DEFINE`; without it each unit is the program it was.
+their own define (``TD_DX_COLUMN``, ``MYNN_SFCLAY_DX2D``, ...); without it
+each unit is the program it was.
 
 * unset (the default): the orographic drag reads each cell's spacing wherever
-  the columns differ from ``dx``, in correct and exact mode; in the hex route's
-  correct mode so do the gust and MYNN, unless ``pbl3d_opt = 1``;
+  the columns differ from ``dx``, in correct and exact mode; so do the MM5,
+  revised MM5, MYNN and Pleim-Xiu surface layers and the MYNN PBL, except that
+  the hex route keeps the one ``dx`` for them in exact mode and beside
+  ``pbl3d_opt = 1``;
 * ``false``: one spacing for every cell, the rule before 2026-12-23;
 * ``true``: every selected scheme it serves.  Refused where there is none.
 
@@ -27,9 +30,6 @@ switch, ``cumulus_cell_dx`` (:mod:`woof.core.cumulus_cell_dx`).
 from __future__ import annotations
 
 import functools
-
-#: The line the drag's per-column units start with; their compiler options stay the same.
-CELL_DX_DEFINE = "#define PHYSICS_CELL_DX 1\n"
 
 #: ``(config key, value): what reads the spacing there``.
 SERVED = {
@@ -182,6 +182,18 @@ def physics_dx(cfg, driver, shape):
 def _column_dx(driver, shape):
     from woof.core.cumulus_cell_dx import driver_column
     return driver_column(driver, shape, "physics_cell_dx")
+
+
+def cell_dx(cfg, driver, shape):
+    """The spacing a surface layer or MYNN reads (PhysicsDriver.cell_spacing).
+
+    The hex backend's rule (:func:`scheme_spacing`) or a named ``physics_cell_dx`` decides, as in
+    :func:`physics_dx`.  With neither, a host whose cells differ gives each column its own, as MPAS does."""
+    if (getattr(driver, "scheme_column_dx", None) is None and getattr(cfg, "physics_cell_dx", None) is None
+            and getattr(driver, "column_dx_differs", False)
+            and not getattr(driver, "drag_keeps_one_spacing", False)):
+        return _column_dx(driver, shape)
+    return physics_dx(cfg, driver, shape)
 
 
 def drag_dx(cfg, driver, shape):

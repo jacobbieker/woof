@@ -30,6 +30,8 @@ def _literal(value):
 
 def resolve_receipt(physics):
     """Re-run the actual table driver, checking its complete recorded selection."""
+    from .finding_names import in_new_names
+    physics = in_new_names(physics)
     from ..physics_suites import load_table, TABLE_PATH
     table = load_table()
     matches = [(k, r) for k, r in table.items() if isinstance(r, Mapping)

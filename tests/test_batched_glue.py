@@ -90,7 +90,7 @@ def test_surface_energy_accumulators_are_the_per_row_words(batched, monkeypatch)
     names = dict(physics.SURFACE_ENERGY_ACCUMULATORS)
     host = {k: (rng.standard_normal((6, 7)) * 300).astype(np.float32)
             for k in list(names) + list(names.values())}
-    cfg = SimpleNamespace(diag_print=0, sf_surface_physics=2, dt=24.0)
+    cfg = SimpleNamespace(diag_print=0, sf_surface_physics=2, dt=24.0, bldt=0)
     driver = SimpleNamespace(fields={k: cp.asarray(v) for k, v in host.items()})
     physics.PhysicsDriver.accumulate_surface_energy(driver, cfg)
     for name, source in names.items():

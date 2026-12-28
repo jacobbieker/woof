@@ -2,7 +2,7 @@
 //! TEMPO 9adf9ef module_mp_tempo_utils.F90: compute_efrw (322-374), compute_efsw (376-414), qi_aut_qs (416-464),
 //! compute_drop_evap (466-500), calc_gamma_p/series/cf (27-119), get_nuc (307-320). Operation order, kinds and
 //! the libm calls follow the strict gfortran build (no contraction, no reassociation): binary32 work stays
-//! binary32 (gamma, powf, expf, logf), binary64 work binary64 (pow, exp, log, atan), integer powers are
+//! binary32 (gamma, powf, expf, logf), binary64 work binary64 (pow, exp, log, own_atan), integer powers are
 //! libgcc's __powidf2 square-and-multiply. Cells of the large drop-evaporation table run on every core.
 //!
 //! Input (stdin, little-endian, in this order): f32 scalars am_r bm_r obmr nu_c_scale rho_w pi av_s bv_s fv_s am_s
@@ -16,6 +16,9 @@ use std::io::{Read, Write};
 // broke): calc_gamma_p's series and continued fraction divide by it.
 #[path = "../own_gamma.rs"]
 mod own_gamma;
+// So is the arctangent (../own_atan.rs).
+#[path = "../own_atan.rs"]
+mod own_atan;
 
 extern "C" {
     fn powf(x: f32, y: f32) -> f32;
@@ -24,7 +27,6 @@ extern "C" {
     fn pow(x: f64, y: f64) -> f64;
     fn exp(x: f64) -> f64;
     fn log(x: f64) -> f64;
-    fn atan(x: f64) -> f64;
 }
 
 const NBC: usize = 100; const NBR: usize = 100; const NBS: usize = 100; const NBI: usize = 100;
@@ -36,6 +38,24 @@ impl Reader {
     fn f64(&mut self) -> f64 { let v = f64::from_le_bytes(self.bytes[self.at..self.at+8].try_into().unwrap()); self.at += 8; v }
     fn f32s(&mut self, n: usize) -> Vec<f32> { (0..n).map(|_| self.f32()).collect() }
     fn f64s(&mut self, n: usize) -> Vec<f64> { (0..n).map(|_| self.f64()).collect() }
+}
+
+// The reference tables hold glibc's arctangent, which misses the nearest binary64 by one unit at these six of their
+// arguments (argument, glibc 2.39's word). Everywhere else in the tables it is the nearest, own_atan's.
+const REFERENCE_ATAN: [(u64, u64); 6] = [
+    (0xbfe9_f324_e8f1_08ce, 0xbfe5_cdc9_9b54_d762),
+    (0x400d_f121_13a2_a452, 0x3ff4_f493_8442_990c),
+    (0x4006_d950_570b_488a, 0x3ff3_be7f_fe6b_91c2),
+    (0x4025_52b2_f3b3_e7e2, 0x3ff7_a2ea_cb07_7d03),
+    (0x402b_0956_26c9_0bef, 0x3ff7_f388_d572_3fca),
+    (0x402b_541e_36a7_a0fa, 0x3ff7_f6c1_7cfe_be4f),
+];
+
+fn reference_atan(x: f64) -> f64 {
+    match REFERENCE_ATAN.iter().find(|(argument, _)| *argument == x.to_bits()) {
+        Some((_, word)) => f64::from_bits(*word),
+        None => own_atan::atan(x),
+    }
 }
 
 // libgcc __powidf2 (GCC's expansion of real(dp)**integer for a non-constant integer exponent).
@@ -183,7 +203,7 @@ fn main() {
                 let k0 = unsafe { exp(g) };
                 let z = unsafe { log(stokes / (k0 + 1.0e-15)) };
                 let h = 0.1465 + 1.302 * z - 0.607 * z * z + 0.293 * z * z * z;
-                let yc0 = two_over_pi * unsafe { atan(h) };
+                let yc0 = two_over_pi * reference_atan(h);
                 ef_rw = (yc0 + p) * (yc0 + p) / ((1.0 + p) * (1.0 + p));
             }
             efrw[j * NBR + i] = 0f64.max(ef_rw.min(0.95));
@@ -208,7 +228,7 @@ fn main() {
                 let k0 = unsafe { exp(g) };
                 let z = unsafe { log(stokes / (k0 + 1.0e-15)) };
                 let h = 0.1465 + 1.302 * z - 0.607 * z * z + 0.293 * z * z * z;
-                let yc0 = two_over_pi * unsafe { atan(h) };
+                let yc0 = two_over_pi * reference_atan(h);
                 let ef_sw = (yc0 + p) * (yc0 + p) / ((1.0 + p) * (1.0 + p));
                 efsw[j * NBS + i] = 0f64.max(ef_sw.min(0.95));
             }

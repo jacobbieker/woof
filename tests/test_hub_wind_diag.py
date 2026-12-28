@@ -407,7 +407,8 @@ def test_hub_wind_true_takes_the_default_heights():
         40.0, 80.0, 100.0, 120.0, 150.0, 200.0)
     assert selection.hub_wind.sites == ()
     assert selection.hub_wind.sample_interval_s is None
-    assert selection.writes_everything
+    assert not selection.history_drop and selection.preset == HistorySelection().preset
+    assert HistorySelection.from_mapping({"hub_wind": True, "preset": "full"}).writes_everything
     assert "hub_heights_m=40,80,100,120,150,200" in selection.spelling()
 
 

@@ -22,6 +22,8 @@ class Rewrite:
     scope: str
     marker: str
     edits: tuple[tuple[str, str], ...]
+    #: A function that carries this is a generated twin with its own types: Metal builds it as it stands.
+    twin: str
 
 
 # Noah's SSTEP under WRF_HYDRO (woof/core/kernels/noah.cu, noah_sstep<HYDRO>).  Writing SMC through the
@@ -33,6 +35,8 @@ class Rewrite:
 # every word of the CUDA unit (0 ULP on the WRF -DWRF_HYDRO oracle, both numerics modes).
 _NOAH_SSTEP = Rewrite(
     name="noah_sstep local SMC",
+    # the tangent-linear and adjoint of the Noah column (woof/ad/regional, tests/test_ad_regional_metal_words.py)
+    twin="    ad_t wplus = 0.0f;\n",
     scope="__device__ static void noah_sstep(",
     marker="noah_wplus_up(s0, wplus, smcmax, -zsoil[0], 0, infxs1rt);",
     edits=(
@@ -64,7 +68,18 @@ _NOAH_SSTEP = Rewrite(
     ),
 )
 
-REWRITES: tuple[Rewrite, ...] = (_NOAH_SSTEP,)
+# The RTE+RRTMGP adjoint's (1 - exp(-z)) / z (rrtmgp_rte_ad.cu).  In a process that narrows the unit to binary32 the
+# template's exp(-z.v) of a float still takes the f64 overload here (MSL has no exp(float) in the global scope), and
+# the conditional's two arms, float and f64, do not convert to one type.
+_RTE_ONE_MINUS_EXP = Rewrite(
+    name="dn_one_minus_exp_over one type",
+    twin="ad_t",
+    scope="DualN<N> dn_one_minus_exp_over(",
+    marker="(exp(-z.v) - r.v) / z.v;",
+    edits=(("(exp(-z.v) - r.v) / z.v;", "(static_cast<decltype(z.v)>(exp(-z.v)) - r.v) / z.v;"),),
+)
+
+REWRITES: tuple[Rewrite, ...] = (_NOAH_SSTEP, _RTE_ONE_MINUS_EXP)
 
 
 def apply(source: str) -> str:
@@ -85,6 +100,9 @@ def apply(source: str) -> str:
                 raise WorkaroundDrift(f"Metal workaround {rewrite.name!r}: {rewrite.marker!r} is not inside a "
                                       f"{rewrite.scope!r} definition; update woof/backend/metal/workarounds.py")
             body = source[head:tail]
+            if rewrite.twin in body:
+                start = tail
+                continue
             for old, new in rewrite.edits:
                 if body.count(old) != 1:
                     raise WorkaroundDrift(
