@@ -191,6 +191,15 @@ def test_tke_edmf_runs_the_binary64_column_its_setting_names(unit, monkeypatch):
     assert fp32.source_for(source) is source
 
 
+@pytest.mark.parametrize("unit", ["ysu", "ysu_480"])
+def test_ysu_keeps_its_binary64_repair_of_calm_air(unit, monkeypatch):
+    """THE BREAKAGE THIS PREVENTS (1.2.13): at a friction velocity of 1e-13 m/s a default run's heating was not finite;
+    tests/test_ysu.py::test_daz_flushed_ust_cube_keeps_exch_h_physical runs it on the card."""
+    monkeypatch.setenv(fp32.ENV, "1")
+    source = kernels.module_source(unit)
+    assert fp32.source_for(source) is source
+
+
 def test_the_ruc_snow_closure_is_compiled_as_written_and_the_ordinary_ruc_unit_is_not(monkeypatch):
     monkeypatch.setenv(fp32.ENV, "1")
     closure = kernels.module_source_int_defines("ruc", (("GPUWM_RUC_SNOW_CLOSURE", 1),))
