@@ -111,6 +111,15 @@ SFIRE_REGISTRY_FIELDS.update({
                            "docs/fire-suppression.md", True, "fine"),
 })
 
+# Crown fire (woof.core.sfire_crown, non-WRF), written only when fire_crown is set.
+SFIRE_CROWN_FIELD_MAP = {"FIRE_CROWN_TIGN": "crown_tign", "FIRE_CROWN_FUEL": "crown_fuel"}
+SFIRE_REGISTRY_FIELDS.update({
+    "FIRE_CROWN_TIGN": ("real", "Z", "canopy ignition time (1e30 unignited; non-WRF crown fire)", "s",
+                        "docs/fire-crown.md", True, "fine"),
+    "FIRE_CROWN_FUEL": ("real", "Z", "dry canopy fuel left (non-WRF crown fire)", "kg m-2",
+                        "docs/fire-crown.md", True, "fine"),
+})
+
 SFIRE_FINE_FIELDS = frozenset(name for name, row in SFIRE_REGISTRY_FIELDS.items() if row[-1] == "fine")
 SFIRE_CLASS_FIELDS = frozenset(name for name, row in SFIRE_REGISTRY_FIELDS.items() if row[-1] == "classes")
 SFIRE_VOLUME_FIELDS = frozenset(name for name, row in SFIRE_REGISTRY_FIELDS.items() if row[-1] == "volume")
@@ -159,6 +168,8 @@ def sfire_history_shapes(cfg):
     result.update(LFN_HIST=fine, LFN_TIME=(1,))
     if str(getattr(cfg, "fire_suppression", "") or ""):
         result.update({name: fine for name in SFIRE_SUPPRESSION_FIELD_MAP})
+    if int(getattr(cfg, "fire_crown", 0) or 0):
+        result.update({name: fine for name in SFIRE_CROWN_FIELD_MAP})
     if int(getattr(cfg, "ifire", 0)) == 2:
         result.update(FMOIST_LASTTIME=(), FMOIST_NEXTTIME=())
         for name in SFIRE_MOISTURE_FIELD_MAP:

@@ -14,7 +14,9 @@
 //   for iso, oli, xyl, olt, ket, ald, hcho, ora2, no, hc3 (eth, co and ol2
 //   read e_bio slots biosplit never sets, so they add zero).  ket is added a
 //   second time from e_bio(lket) by the CRIMECH block (:351-353), because
-//   RADM2 has ket too.
+//   RADM2 has ket too.  That is this unit's program; compiled with
+//   BIOEMI_KET_ONCE (correct-mode finding FQ23, RunConfig
+//   bioemi_ket_added_once) ket is added once.
 //
 // e_bio slot order (and the chem row table's): iso oli xyl olt ket ald hcho
 // ora2 no hc3.
@@ -157,8 +159,10 @@ extern "C" __global__ void chem_bioemi(
         float* q = reinterpret_cast<float*>(rows[n]);
         q[c] = FADD(q[c], FMUL(e_bio[(long long)n * ncol + c], conv_rho));
     }
+#ifndef BIOEMI_KET_ONCE
     {
         float* q = reinterpret_cast<float*>(rows[S_KET]);
         q[c] = FADD(q[c], FMUL(e_bio[(long long)S_KET * ncol + c], conv_rho));
     }
+#endif
 }

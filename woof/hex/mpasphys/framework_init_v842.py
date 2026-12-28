@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes as ct
 import ctypes.util
+import sys
 from dataclasses import replace
 
 import numpy as np
@@ -18,13 +19,25 @@ from .driver_v842 import interval_seconds
 from .math_v842 import bind_common_carrier_math  # the AOT inventory reads the kernel declaration below
 
 
+def c_math():
+    """The C library holding the scalar ``sinf``/``cosf``: libm on Linux, the Universal C Runtime on Windows.
+
+    THE BREAKAGE THIS PREVENTS (0.7.15 Windows wheel, 21 Dec 2026): ``CDLL(find_library('m') or None)`` is libm or the
+    process's own symbols on Linux, but Windows has no libm and ``CDLL(None)`` raises there, so every global forecast
+    on Windows stopped as it began ("TypeError: argument of type 'NoneType' is not iterable").  Windows' own float
+    functions stand in, as they do for the batch library the Windows wheel leaves out."""
+    if sys.platform == "win32":
+        return ct.CDLL("ucrtbase")
+    return ct.CDLL(ctypes.util.find_library('m') or None)
+
+
 def initialize_directions(latitude, longitude):
     """init_dirs_forphys and r3_normalize, init.F:538-592, RKIND operations.
 
     GNU's scalar SIN/COS use libm sinf/cosf. Calling those C functions avoids
     NumPy's platform-dependent vector transcendental implementation.
     """
-    libm = ct.CDLL(ctypes.util.find_library('m') or None)
+    libm = c_math()
     sin, cos = libm.sinf, libm.cosf
     for function in (sin, cos):
         function.argtypes, function.restype = [ct.c_float], ct.c_float
@@ -75,6 +88,17 @@ def step_scalars(configs, dt):
         values['dt_microp'] = f(dt/f(values['n_microp']))
     values['n_cu'] = max(int(np.floor(f(f(values['dt_cu']/dt) + f(.5)))), 1)
     return values
+
+
+#: config_lsm_scheme -> its init on the ported framework, for a land surface an opt-in package carries
+#: (register_land_surface_init, called when the package loads); none in woof itself.
+LAND_SURFACE_INITIALIZERS = {}
+
+
+def register_land_surface_init(scheme, initializer):
+    """``initializer(framework_initialization)`` runs ``scheme``'s land-surface init where mpas_atmphys_init.F:418-424
+    calls it (after the microphysics' init); an opt-in package registers it when the licence gate loads it."""
+    LAND_SURFACE_INITIALIZERS[scheme] = initializer
 
 
 class FrameworkInitialization:
@@ -280,6 +304,12 @@ class FrameworkInitialization:
             self.initialize_thompson_aerosols()
         if c['config_lsm_scheme'] == 'sf_noah':
             self.initialize_noah()
+        elif c['config_lsm_scheme'] in LAND_SURFACE_INITIALIZERS:
+            LAND_SURFACE_INITIALIZERS[c['config_lsm_scheme']](self)
+        elif c['config_lsm_scheme'] == 'sf_noahmp':
+            # THE BREAKAGE THIS PREVENTS: a land surface without its init would step from unset state.
+            raise ValueError("sf_noahmp has no init on the ported framework: its port is the optional package "
+                             "optional/noahmp_v5, loaded by --licence-opt-in ucar-noahmp")
         if 'cam_lw' in (c['config_radt_lw_scheme'], c['config_radt_sw_scheme']) or \
                 'cam_sw' in (c['config_radt_lw_scheme'], c['config_radt_sw_scheme']):
             from .cam_rad_resident_v842 import selected as cam_selected, session_cam

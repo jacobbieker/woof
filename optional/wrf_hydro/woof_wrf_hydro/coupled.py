@@ -44,7 +44,7 @@ basns_area, which only GWBASESWCRT 1/2 allocate, and stops with a
 segmentation fault.  This driver computes what follows (the oracle stands in
 zero-length bucket arrays; none of it is read by the aquifer).  Refused by
 name here or in the namelist mapper: UDMP_OPT = 1 with channel_option 3
-or GWBASESWCRT = 3, diversions_file, GWBASESWCRT = 3 with AGGFACTRT > 1 or gwsoilcpl > 0
+or GWBASESWCRT = 2 or 3, channel_bypass, GWBASESWCRT = 3 with AGGFACTRT > 1 or gwsoilcpl > 0
 without SUBRTSWCRT/OVRTSWCRT, the per-process binary restart (rst_bi_in or
 rst_bi_out = 1), sys_cpl other than 2, rtFlag = 0 (no SUBRTSWCRT, OVRTSWCRT
 or GWBASESWCRT), channel-only modes.
@@ -65,7 +65,12 @@ the words of one never stopped.
 WRF 4.8.1's hydro/, ``"wrf_471"`` (selectable) WRF 4.7.1's.  They differ in
 one routed word: 4.8.1's reach commit keeps a Route_Link reservoir reach's
 outflow (woof_wrf_hydro.channel), where 4.7.1 overwrites it with zero; 4.8.1
-also reads an empty ``diversions_file`` (woof_wrf_hydro.namelist).
+also reads ``diversions_file`` (woof_wrf_hydro.diversions: HYDRO_ini reads
+a named file, and drive_CHANNEL_RSL diverts Muskingum-Cunge reaches' upstream
+inflows with it).  Streamflow nudging (UDMP_OPT = 1, woof_wrf_hydro.nudging)
+runs with or without temporal and bias persistence; with persistence a
+``nudgingLastObs.<date>.nc`` file is read at the start and written beside
+each HYDRO_RST file.
 
 Output, at out_dt as HYDRO_out schedules it (with the t0 frame when
 t0OutputFlag = 1): ``frxst_pts_out.txt`` in output_chrt's channel_option 3
@@ -344,6 +349,20 @@ class WrfHydroCoupled:
             n = len(net["chanxi"])
             self.hlink, self.cvol = d(net["hlink"]), d(net["cvol"])
             self.qlink1, self.qlateral = cp.zeros(n, cp.float32), cp.zeros(n, cp.float32)
+        # HYDRO_ini's init_diversions (WRF 4.8.1): read whenever diversions_file is
+        # named; drive_CHANNEL_RSL applies it on Muskingum-Cunge reaches only
+        self.diversions = self._div_tables = None
+        if cfg.io.get("diversions_file"):
+            from .diversions import Diversions
+
+            nudging_nl = self.groups.get("nudging_nlist", {})
+            self.diversions = Diversions(
+                cfg.io["diversions_file"], base=path.parent,
+                # nlst%timeSlicePath: NUDGING_nlist's in a nudging build, else its default
+                timeslice_path=nudging_nl.get("timeslicepath", "./nudgingTimeSliceObs/"),
+                linkid=dom.reaches["linkid"] if self.reaches else [])
+            if cfg.udmp and cfg.channel_option == 2 and self.diversions.active:
+                self._div_tables = tuple(d(a, a.dtype) for a in self.diversions.tables())
         # nlst%DTCT where no diffusive channel carries it (config.F90 :828)
         self._dtct = F(cfg.dtrt_ch)
         self.budget_log = None
@@ -471,6 +490,8 @@ class WrfHydroCoupled:
         import cupy as cp
 
         if self.initial_output_pending:
+            if self.nudging is not None:     # init_stream_nudging's lastObs read
+                self.nudging.start(self.start)
             self._initial_output()
         if self.initialized or self.rst_typ != 1:
             # rst_typ = 1: the first call keeps the soil fields HYDRO_RST gave
@@ -557,7 +578,7 @@ class WrfHydroCoupled:
             self.channel.route_rsl(qlink1=self.qlink1, qlink2=self.qlink2, hlink=self.hlink,
                                    qlateral=self.qlateral, velocity=self.velocity,
                                    qloss=self.qloss, dt=self.dt, dtrt_ch=self.dtrt_ch,
-                                   nudging=self.nudging)
+                                   nudging=self.nudging, diversions=self._div_tables)
         elif self.reaches:
             self.channel.route(qlink1=self.qlink1, qlink2=self.qlink2, hlink=self.hlink,
                                qlateral=self.qlateral, velocity=self.velocity, qloss=self.qloss,
@@ -610,6 +631,8 @@ class WrfHydroCoupled:
             return
         if self.output_dir is not None:
             restart_file.write(self, self.output_dir / restart_file.file_name(now, self.igrid))
+            if self.nudging is not None:       # output_nudging_last_obs (persistence only)
+                self.nudging.write_last_obs(self.output_dir, now)
 
     def _next_output(self):
         step = int(round(float(self.dt))) if float(self.dt) > self.out_dt else self.out_dt
@@ -629,7 +652,7 @@ class WrfHydroCoupled:
             named.update(z_gw=self.z_nhd, qin_gw=self.qin_nhd, qout_gw=self.qout_nhd,
                          qloss_gw=self.qloss_nhd)
         if self.nudging is not None:
-            named.update(nudge=self.nudging.nudge)
+            named.update(nudge=self.nudging.nudge, **self.nudging.persistence_arrays())
         if self.gw2d is not None:
             g = self.gw2d
             named.update(gw_head=g.ho, gw_excess=g.excess, qsgwrt=g.qsgwrt, qdarcyrt=g.qdarcyrt,
@@ -677,7 +700,12 @@ class WrfHydroCoupled:
             if self.nhd is None:
                 named.update(qout_nhd=self.qout_nhd)
             if self.nudging is not None:
-                named.update(nudge=self.nudging.nudge)
+                named.update(nudge=self.nudging.nudge, **self.nudging.persistence_arrays())
+            if self._div_tables is not None:
+                # init_diversions' gauge flows, fixed when the run started
+                named.update(diversion_kind=self._div_tables[0],
+                             diversion_value=self._div_tables[1],
+                             diversion_dest=self._div_tables[2])
         if self.gw2d is not None:
             g = self.gw2d
             named.update(gw_ho=g.ho, gw_h=g.h, gw_convgw=g.convgw, gw_excess=g.excess,
@@ -714,6 +742,11 @@ class WrfHydroCoupled:
                    dtrt_ch=float(self.dtrt_ch), start=self.start.isoformat(),
                    domain_sha256=self._fingerprint,
                    nudging=self.nudging.fingerprint() if self.nudging is not None else None)
+        if self.diversions is not None:
+            # the file and timeslice path it was read with (the flows themselves
+            # are checkpoint arrays: a resume keeps the ones the run started with)
+            out["diversions"] = dict(file=self.cfg.io["diversions_file"],
+                                     applied=self._div_tables is not None)
         return json.loads(json.dumps(out, default=str))
 
     def _static_fingerprint(self) -> str:

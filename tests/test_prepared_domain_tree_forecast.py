@@ -16,6 +16,7 @@ import pytest
 
 from conftest import requires_cupy
 
+from woof import __version__
 from woof.core.microphysics_transition import MP8_TO_MP18_POLICY
 from woof.experiment import load_experiment
 from woof.ingest.prepared_cache import prepared_domain_config_identity
@@ -452,6 +453,7 @@ def _synthetic_prepared_tree(tmp_path, monkeypatch, *, delayed=False):
         }
         header = {
             "identity": identity,
+            "writer": {"gpuwm_version": __version__},
             "content_sha256": "d" * 64,
             "metadata": {
                 "user": {"initial_valid_time": exp.domain_start_time(domain.grid_id).isoformat()},
@@ -645,9 +647,18 @@ def test_single_domain_config_hits_the_designed_two_domain_floor(
 def test_the_fused_kernels_are_refused_for_a_tree_by_name(tmp_path, monkeypatch):
     """The breakage: this door turned ARWEN_PLUS=1 on and never asked what it runs. Its fused TEMPO takes thb + thp as
     dry theta, so a use_theta_m = 1 tree would have been heated by the vapour factor on every step."""
+    write = _write_two_domain_config
+
+    def moist_theta(where):
+        path = write(where)
+        path.write_text(path.read_text(encoding="utf-8").replace("[shared]\n", "[shared]\nuse_theta_m = 1\n"),
+                        encoding="utf-8")
+        return path
+
+    monkeypatch.setitem(globals(), "_write_two_domain_config", moist_theta)
     prepared, receipt, config = _synthetic_prepared_tree(tmp_path, monkeypatch)
     monkeypatch.setenv("ARWEN_PLUS", "1")
-    with pytest.raises(ValueError, match=r"ARWEN_PLUS=1 does not run this forecast: 2 domains"):
+    with pytest.raises(ValueError, match=r"ARWEN_PLUS=1 does not run this forecast: use_theta_m = 1"):
         runner.preflight_prepared_tree(
             prepared_root=prepared,
             preparation_receipt_sha256=_sha(receipt),
@@ -878,7 +889,9 @@ def test_a_missing_thompson_table_is_a_refusal_not_a_traceback(
     staged = tmp_path / "home" / ".woof" / "tables" / "thompson"
     staged.mkdir(parents=True)
     for asset in CLASSIC_TABLE_ASSETS:
-        (staged / asset.filename).write_bytes(b"")
+        # Of the full length: a file of another length is a damaged table, not a present one.
+        with open(staged / asset.filename, "wb") as handle:
+            handle.truncate(asset.bytes)
     monkeypatch.setattr(physics_compat, "user_thompson_table_root",
                         lambda: staged)
     monkeypatch.delenv("WOOF_THOMPSON_TABLE_ROOT")

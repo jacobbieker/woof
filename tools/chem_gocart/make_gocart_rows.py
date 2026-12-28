@@ -332,6 +332,11 @@ species = {"schema": "gpuwm.chem.species.v1", "owner": "aq-gocart",
            "per species; the sets gocart_simple, gocart_lite, dust and "
            "gocart_primary select among them.",
            "rows": rows}
+# chem_conv_tr = 1 (convection.grell) acts on every WRF package row.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chem_ctrans"))
+from rows import gate as ctrans_gate  # noqa: E402
+for row in rows:
+    ctrans_gate(row)
 (root / "woof/data/chem/species").mkdir(parents=True, exist_ok=True)
 (root / "woof/data/chem/species/gocart.json").write_text(
     json.dumps(species, indent=2) + "\n", encoding="utf-8", newline="\n")

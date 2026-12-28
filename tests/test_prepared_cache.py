@@ -1143,7 +1143,11 @@ def test_prior_atmosphere_header_can_enable_fire_without_dropping_moisture_or_gr
     from woof.sfire_config import FireRunFields
     from woof.ingest.prepared_cache import (
         SFIRE_PREPARATION_INERT_RUN_FIELDS, compare_prepared_domain_config)
-    assert SFIRE_PREPARATION_INERT_RUN_FIELDS == frozenset(f"run.{field.name}" for field in fields(FireRunFields))
+    from woof.checkpoint_identity import CONFIG_DIAGNOSTIC_FIELDS
+    # Fire fields that are diagnostic (fire_nest_check*) are inert through
+    # INERT_DIAGNOSTIC_IDENTITY_FIELDS instead; the two lists are disjoint.
+    assert SFIRE_PREPARATION_INERT_RUN_FIELDS == frozenset(
+        f"run.{field.name}" for field in fields(FireRunFields) if field.name not in CONFIG_DIAGNOSTIC_FIELDS)
     cached = _live_domain_identity()
     configured = deepcopy(cached)
     for key in SFIRE_PREPARATION_INERT_RUN_FIELDS:
@@ -1445,6 +1449,7 @@ def test_a_nested_run_field_absent_from_the_header_but_IN_USE_still_refuses():
 @pytest.mark.parametrize("name,default,selected", [
     ("afwa_buoy_opt", 0, 1),
     ("afwa_severe_opt", 0, 1),
+    ("afwa_turb_opt", 0, 1),
     ("diag_print", 0, 1),
     ("waves", "off", "spectral"),
     ("waves_options", "", '{"wind_input": true}'),
@@ -1810,8 +1815,7 @@ assert (live.thb == np.float32(300)).all()
 assert not np.array_equal(live.thp, state.thp)
 reference = live.existing_scratch('diff1_theta_initial')
 assert reference is not None, 'reference must precede initial feedback and FORCE'
-expected = live.thp + live.thb
-expected -= np.float32(300)
+expected = np.full(live.thp.shape, np.float32(290) - np.float32(300), np.float32)  # start_em's t_init: the base
 np.testing.assert_array_equal(reference.view(np.uint32), expected.view(np.uint32))
 before = reference.copy()
 live.thp += np.float32(.125)

@@ -22,7 +22,7 @@ except module_emissions_anthropogenics.F, whose add_biogenics is unchanged):
     ``ijulian = ifix(grid%julian)`` (chem/chem_driver.F:349, :825): the
     CURRENT day of year, counted from 0 at 0Z on 1 January
     (frame/module_domain.F:2165, advanced every step), not the start day.
-    :func:`wrf_ijulian` forms it.
+    :func:`woof.core.chem_context.wrf_ijulian` forms it.
   - ``biogen`` (:953-1151) applies the Guenther and Schoenemeyer temperature
     and light factors.
   - ``biosplit`` (:1155-1374, the RADM2/RACM branch) splits the result into
@@ -36,10 +36,13 @@ except module_emissions_anthropogenics.F, whose add_biogenics is unchanged):
   biosplit never sets eth, co or ol2, so those adds are zero and this port
   leaves them out.
 
-**WRF quirk kept in this port: ket is emitted twice.**  The CRIMECH-only
-block (:351-353) is guarded by ``p_ket >= param_first_scalar``, and RADM2
-also has ket.  So ket gets ``e_bio(lket)*conv_rho`` a second time, and
-``lket = p_ket - 1``.  This port does the same.
+**WRF quirk, corrected by default: ket is emitted twice.**  The
+CRIMECH-only block (:351-353) is guarded by ``p_ket >= param_first_scalar``,
+and RADM2 also has ket.  So ket gets ``e_bio(lket)*conv_rho`` a second time
+(``lket = p_ket - 1``), after its add in the common block (:325).  Correct-mode
+finding FQ23 (``RunConfig.bioemi_ket_added_once``, on by default) adds it
+once; exact mode (``physics.mode = 'exact'``, or the key set false) keeps
+WRF's double add word for word.  Every other row is the same either way.
 
 The tables below are WRF's DATA, transcribed with the line they come from.
 The arithmetic is in ``kernels/chem_bioemi.cu``.  It runs one thread per
@@ -62,7 +65,7 @@ from types import MappingProxyType
 
 import numpy as np
 
-from woof.core.chem_context import ChemAllocation
+from woof.core.chem_context import ChemAllocation, wrf_ijulian  # noqa: F401 (re-exported)
 
 #: The process key (woof.chem_table.CHEM_PROCESS_MODULES).
 KEY = "emission.biogenic"
@@ -126,28 +129,6 @@ def winter(julday: int) -> bool:
     return julday < 90 or julday > 270
 
 
-def wrf_ijulian(ctx) -> int:
-    """chem_driver's ``ijulian = ifix(grid%julian)`` (chem/chem_driver.F:349)
-    at this step's start: ``grid%julian = REAL(dayOfYear_r8) - 1.0``
-    (frame/module_domain.F:2159-2165), the clock's fractional day of year,
-    0 at 0Z on 1 January."""
-    from datetime import datetime, timedelta
-
-    clock = ctx.clock
-    start = (getattr(ctx.cfg, "start_time", None)
-             or getattr(getattr(ctx.state, "chem", None), "start_time", None))
-    if isinstance(start, datetime):
-        now = start + timedelta(seconds=float(clock.curr_secs))
-        seconds = (now.hour * 3600 + now.minute * 60 + now.second
-                   + now.microsecond / 1e6)
-        day = now.timetuple().tm_yday + seconds / 86400.0
-    else:
-        day = (int(clock.julday)
-               + (float(clock.gmt) * 3600.0 + float(clock.curr_secs)) / 86400.0)
-    julian = np.float32(np.float32(day) - np.float32(1.0))
-    return int(julian)
-
-
 def factor_tables(julday: int) -> np.ndarray:
     """(4, NLU) float32: aefiso, aefmter, aefovoc, aef_n for the season.
 
@@ -188,7 +169,7 @@ def _device_tables(julday: int):
 
 
 def launch_bioemi(rows, e_bio, *, t1, p1, gsw, ivgtyp, dz1, julday, dtstep,
-                  compute: bool, tables=None):
+                  compute: bool, tables=None, ket_once: bool = False):
     """One chem step of the Guenther biogenics, in place.
 
     rows: the chem rows of :data:`ROWS`, in that order (float32
@@ -197,9 +178,11 @@ def launch_bioemi(rows, e_bio, *, t1, p1, gsw, ivgtyp, dz1, julday, dtstep,
     bio_emissions does.  t1, p1, dz1: level-0 t_phy (K), p_phy (Pa) and
     dz8w (m).  gsw: W m-2.  All are float32 (ny, nx).  ivgtyp: int32
     (ny, nx), USGS classes 1..25.  dtstep: the model step in seconds.
+    ``ket_once`` adds ket's biogenic flux once (finding FQ23,
+    ``RunConfig.bioemi_ket_added_once``); False is WRF's double add.
     """
     import cupy as cp
-    from woof.core.kernels import get_kernel
+    from woof.core.kernels import get_kernel, get_kernel_int_defines
 
     if len(rows) != len(ROWS):
         raise ValueError(f"biogenic emissions need the {len(ROWS)} rows {ROWS}")
@@ -232,7 +215,10 @@ def launch_bioemi(rows, e_bio, *, t1, p1, gsw, ivgtyp, dz1, julday, dtstep,
     ptrs = cp.asarray(np.array([a.data.ptr for a in rows], dtype=np.uint64))
     ncol = ny * nx
     threads = 128
-    get_kernel("chem_bioemi", "chem_bioemi")(
+    kernel = (get_kernel_int_defines("chem_bioemi", "chem_bioemi",
+                                     (("BIOEMI_KET_ONCE", 1),))
+              if ket_once else get_kernel("chem_bioemi", "chem_bioemi"))
+    kernel(
         ((ncol + threads - 1) // threads,), (threads,),
         (ptrs, e_bio, t1, p1, gsw, ivgtyp, dz1, factors, ixxxlu,
          np.int32(bool(compute)), np.float32(dtstep), np.int64(ncol)))
@@ -308,6 +294,7 @@ def step(ctx, dt, ktau):
     if not _active(ctx.cfg):
         return
     import cupy as cp
+    from woof.quirk_corrections import run_reads
 
     chem = ctx.state.chem
     cache = getattr(chem, "bioemi_tables", None)
@@ -321,4 +308,5 @@ def step(ctx, dt, ktau):
                   gsw=cp.ascontiguousarray(ctx.met("gsw"), dtype=cp.float32),
                   ivgtyp=cp.ascontiguousarray(ctx.met("ivgtyp"), dtype=cp.int32),
                   dz1=_level1(ctx.met("dz8w")), julday=julday,
-                  dtstep=float(dt), compute=compute, tables=cache[1])
+                  dtstep=float(dt), compute=compute, tables=cache[1],
+                  ket_once=run_reads(ctx.cfg, "bioemi_ket_added_once"))

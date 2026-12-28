@@ -17,7 +17,7 @@ that feed them.
 
 ### Wildfire smoke (HRRR-Smoke style)
 
-HRRR-Smoke is off by default in 2.9.4 (opt in with --smoke; it currently costs ~11x per step); history is hourly (the 15-min history subset stream is next release). The packaged `hrrr_v4_gsd41` recipe ships smoke off; `--smoke` on `woof go`, `woof domain --recipe`, `woof standby` and `woof race` turns on its full HRRR-Smoke set (measured on full CONUS, 8x RTX 5090). A card that cannot hold the smoke still drops it for that run and says so.
+HRRR-Smoke is off by default (opt in with --smoke). With 2.9.4 a full-CONUS step on 8 RTX 5090 cards took 3.50 s with it against 0.295 s without; it has not been timed since. History is written at the domain's history interval, hourly unless `--history-interval` sets another. The packaged `hrrr_v4_gsd41` recipe ships smoke off; `--smoke` on `woof go`, `woof domain --recipe`, `woof standby` and `woof race` turns on its full HRRR-Smoke set (measured on full CONUS, 8x RTX 5090). A card that cannot hold the smoke still drops it for that run and says so.
 
 ```toml
 [shared]
@@ -89,7 +89,7 @@ Fire timing, `fire_emission_mode`:
 
 | value | what it uses | when |
 |---|---|---|
-| `"trailing_24h_dcycle"` | each fire's mean emission over the hours it burned in the 24 hours before the start (the newest posted hour included, so a fire a few hours old already emits; for daily GBBEPx, the newest posted day), on a diurnal cycle peaking in the late afternoon | the default; HRRR-Smoke's method, what a real-time forecast has |
+| `"trailing_24h_dcycle"` | what each fire gave off in the 24 hours before the start (the newest posted hour included, so a fire a few hours old already emits; for daily GBBEPx, the newest posted day), spread over the day on a diurnal cycle peaking in the late afternoon | the default; HRRR-Smoke's method, what a real-time forecast has |
 | `"observed_hourly"` | the hour itself | hindcasts only; refused past the newest posted file |
 | `"daily_mean_dcycle"` | NOAA RRFS's daily mean scaled by fire-weather potential | needs the previous day's model fire-weather fields, so it is refused at a cold start |
 
@@ -195,7 +195,9 @@ seas_opt = 1
 
 `gocart_primary` carries five dust bins, four sea-salt bins and the
 hydrophobic and hydrophilic black and organic carbon, with WRF-Chem's
-GOCART dust (`dust_opt = 1`) or AFWA dust (`dust_opt = 3`), GOCART sea salt,
+GOCART dust (`dust_opt = 1`), AFWA dust (`dust_opt = 3`) or University of
+Cologne dust (`dust_opt = 4`, Shao's size-resolved saltation and bombardment
+scheme with `dust_schme` 1-3), GOCART sea salt,
 gravitational settling, dry deposition and carbon aging, and computes the
 550 nm extinction and aerosol optical depth. `dust` carries the dust bins
 alone. The dust source needs three static datasets the default geography
@@ -209,7 +211,10 @@ woof fetch-geog --datasets chem-dust
 WRF-Chem's simple GOCART chemistry). They need background OH, H2O2 and NO3
 from the CAMS forecast (`chem_sources = "cams-oxidants"`, which needs the
 Atmosphere Data Store key below); without them the configuration is
-refused.
+refused. On the regional route, `chem_sources = "wrf-gocart-bg"` reads
+WRF-Chem's own file instead (prep_chem_sources' `-gocartBG.bin` or
+`wrfchemi_gocart_bg_d01`, which you supply in
+`<chem source cache>/wrf-gocart-bg/`); see FORK.md.
 
 ### Anthropogenic PM (urban PM2.5)
 
@@ -346,6 +351,34 @@ profile is renormalised when the table is loaded).
 `P25` takes WRF's background value (1 ug/kg) at inflow edges; no
 start-state source fills it, so it spins up from the emissions. Add
 `smoke` for fire PM2.5 and `dust_opt`/`seas_opt` for dust and sea salt.
+
+### City and industry emissions (EDGAR)
+
+```toml
+[shared]
+chem_sets = "gocart_primary"
+chem_sources = "edgar-v81"
+```
+
+`edgar-v81` adds the European Commission's EDGAR v8.1 inventory for 2022
+(CC BY 4.0) to the lowest level: black and organic carbon, and SO2 where the
+sulfur rows are on. `woof go` downloads the three files (48 MB, no key)
+once and keeps them. Each model cell takes the inventory's mean over the
+cell, so the emitted mass is the inventory's at any grid spacing. Combine it
+with other sources by name: `chem_sources = "rave-3km,edgar-v81"`.
+
+### Lifting by storms
+
+With a cumulus scheme on (`cu_physics`, grids coarser than about 4 km) its
+storms carry every species: updrafts take smoke, dust and gases out of the
+lowest kilometres and leave them aloft, and the rain washes out the part
+that dissolves. This is WRF-Chem's convective transport
+(`chem_conv_tr = 1`, WRF's default), driven by the half-hour mean of the
+scheme's own rain. It covers deep storms; shallow, rainless cumulus moves
+nothing. Any scheme's rain drives it, where WRF-Chem leaves Grell-Freitas
+to that scheme's own tracer code. `chem_conv_tr = 0` turns it off, and
+`conv_tr_wetscav = 0` keeps the lifting without the washout. Where the grid
+resolves its storms, no cumulus scheme runs and the winds do the lifting.
 
 ### Air quality from the CAMS global forecast
 
@@ -562,14 +595,21 @@ OpenAQ reader, in the seam variable `pm25_mass_concentration` (ug m-3).
   mass to option 4 RRTMG or RRTMGP radiation, including clear-sky fluxes.
   See [chemistry radiation feedback](../chem-radiation-feedback.md) for
   spectral assumptions, bulk-smoke composition and event qualification.
-- With a cumulus scheme on (grids coarser than about 4 km), set
-  `chem_conv_tr = 0`: convective transport of the species is not
-  transcribed, and leaving it at WRF's default 1 is refused.
-- Anthropogenic emissions are annual means (no time profile).  A WRF-Chem
-  namelist with `chem_opt = 300` and `emiss_opt = 6` imports with the
-  GOCART inventory rows on their first source (`edgar-v81`).  Other
-  `emiss_opt` values are refused on GOCART.  To use another inventory,
-  name it in `chem_sources`.
+- On the four WRF package sets (`radm2`, `radm2sorg`, `gocart_simple`, `dust`),
+  `chem_conv_tr = 1` (WRF's default) with no cumulus scheme (`cu_physics = 0`)
+  is refused by name, as WRF 4.8.1 stops that run (`chem_conv_tr=1 requires
+  cu_diag=1`): set `chem_conv_tr = 0`.
+- With a cumulus scheme on, `chem_conv_tr = 1` (WRF's default) lifts the
+  species with the storms. Under Grell-Devenyi (93) and Grell 3D (5,
+  `cu_diag = 1`) on `radm2`, `radm2sorg` (with `conv_tr_aqchem = 0`: the
+  updraft aqueous chemistry is not ported), `gocart_simple` and `dust`,
+  WRF-Chem's own transport (`grelldrvct`, with its updraft wet scavenging,
+  `conv_tr_wetscav`) runs, word for word with WRF 4.8.1. Under every other
+  cumulus scheme and on sets with no WRF package the transport of
+  `woof/core/chem_convective.py` runs.
+- City emissions come from an annual mean: month, weekday and hour come
+  only from the temporal profiles above. EDGAR's GOCART fields here are
+  SO2, black carbon and organic carbon only.
 - Fire emission (`biomass_burn_opt` 1-5) runs only on the `smoke` set.  On
   `gocart_simple`, `radm2` and `radm2sorg`, where WRF's `add_emis_burn`
   would add the fire plume to the package's species, it is refused by name.

@@ -39,7 +39,7 @@ def transport_kernel():
     head, _, after = source.partition(anchor)
     if source.count(anchor) != 1 or head.count(signature) != 1:
         raise ValueError('PD transport source anchor changed')
-    _, end, rest = after.partition('tend_out[IDX3(k, j, i)] += t;\n#endif\n}')  # then c4cb55d504's word-equal pair
+    _, end, rest = after.partition('tend_out[IDX3(k, j, i)] = PD_TEND0(IDX3(k, j, i)) + t;\n#endif\n#undef PD_TEND0\n}')  # then c4cb55d504's word-equal pair
     if not end or rest.strip().partition('\n')[0] not in ('', '#if !GPUWM_WRF_EXACT_C_ADVECTION'):
         raise ValueError('PD transport source tail changed')
     source = head.replace(signature, 'double* __restrict__ parts,') + r'''

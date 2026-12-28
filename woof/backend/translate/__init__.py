@@ -191,9 +191,22 @@ def _index():
     return ci.Index.create()
 
 
+#: CUDA's atomics; the translator refuses them by name on a 64-bit word.
+_ATOMICS = frozenset("atomic" + n for n in ("Add", "Sub", "Max", "Min", "Exch", "CAS", "Or", "And", "Xor", "Inc", "Dec"))
+#: Those the prelude has on a 64-bit word (its min, max, or, and, xor); the rest have no Metal form.
+_ATOMICS_64 = frozenset(("atomicMin", "atomicMax", "atomicOr", "atomicAnd", "atomicXor"))
+
+#: The binary32 form's add to a binary64 word (woof/fp32_source.py, 1.2.12).  It stands in every rewritten unit and needs a
+#: 64-bit compare-and-swap, which Apple GPUs lack.  It is left out here: a unit that does add to such a word is refused
+#: ("no matching function for call to 'atomicAdd'"), and every other unit compiles.
+_W64_ATOMIC_ADD = re.compile(r"^__device__ __forceinline__ float atomicAdd\(gpuwm_w64\* p, float v\) \{\n(?: .*\n)+\}\n", re.M)
+
+
 def preprocess(source: str, defines=(), include_dirs=()) -> str:
     """``defines``: the -D macros the unit's NVRTC options carry;
     ``include_dirs``: its -I directories, searched before woof's kernels."""
+    if "atomicAdd(gpuwm_w64*" in source:
+        source = _W64_ATOMIC_ADD.sub("", source)
     from woof.io.netcdf_serialization import run_process   # the prefetch thread starts this beside netCDF writes
     result = run_process(
         [_clang(), "-E", "-P", "-x", "c++", "-std=c++17", "-nostdinc", "-nostdinc++",
@@ -381,6 +394,11 @@ def rewrite_ptx_asm(text: str, unit: str) -> str:
             return block
         raise TranslationError(f"{unit}: inline PTX with no Metal translation: {body!r}")
     out = _ASM.sub(one, text)
+    # `asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t))`: CUDA's clock for
+    # timing samples.  Neither backend has one a kernel can read: it reads 0,
+    # so the samples add up to 0 and no model value depends on it.
+    out = re.sub(r'\basm\s*(?:volatile\s*)?\(\s*"\s*mov\.u64\s+%0\s*,\s*%%globaltimer\s*;\s*"\s*'
+                 r':\s*"=l"\s*\((' + _ASM_EXPR + r')\)\s*\)\s*;', r"\1 = 0ULL;", out)
     # `asm("trap;")`: the prelude's __trap, as CUDA's own spelling.
     out = re.sub(r'\basm\s*(?:volatile\s*)?\(\s*"\s*trap\s*;\s*"\s*\)\s*;', "__trap();", out)
     # `asm volatile("" ::: "memory")`: a compiler barrier (no instruction).
@@ -486,7 +504,8 @@ class Edits:
         return sorted(out)
 
     def _render(self, start, end, reps, ins) -> str:
-        reps = sorted(r for r in reps if start <= r[0] and r[1] <= end)
+        # a set: each instance of a function template records the same rewrite of the shared text
+        reps = sorted({r for r in reps if start <= r[0] and r[1] <= end})
         reps = self._drop_deleted(reps)
         ins = sorted((i for i in ins if start <= i[0] <= end), key=lambda t: (t[0], t[1]))
         for (s0, e0, _), (s1, e1, _) in zip(reps, reps[1:]):
@@ -1294,6 +1313,23 @@ class _Rewriter:
             # a binary32 constant from binary64 operands (`constexpr float g = (float)(9.80616)`): f64's
             # arithmetic and narrowing are not constexpr, so it folds to its binary32 word, as NVRTC does
             self._fold_f32s_initialiser(init[-1])
+        elif init and cursor.type.get_canonical().kind.name in _INTEGRAL_KINDS and self._software_float_in(init[-1]):
+            # an integer constant from such operands (`constexpr int n = a * b;` over floats): its value,
+            # or a refusal here, since Apple's compiler takes nothing else
+            v = self.const_eval(init[-1])
+            if v is None or v[0] != "int":
+                raise TranslationError(f"{cursor.spelling}: Metal needs an integer constant's value, and this one is "
+                                       f"made from floating-point terms that do not fold: {self.src(init[-1])[:120]}")
+            s_, e_ = self.span(init[-1])
+            self.edits.replace(s_, e_, str(v[1]))
+            self._folded.add(self.span(init[-1]))
+
+    def _software_float_in(self, node) -> bool:
+        """Whether evaluating ``node`` uses a type Metal computes in software, so not in a constant."""
+        if node.kind.name == "CXX_UNARY_EXPR":      # sizeof, alignof: the operand is not evaluated
+            return False
+        return (_is_double(node.type) or self.retain and _is_float(node.type)
+                or any(self._software_float_in(child) for child in node.get_children()))
 
     def _fold_f32s_initialiser(self, init) -> bool:
         """f32s arithmetic (and its conversion from an integer) is not
@@ -1939,6 +1975,43 @@ class _Rewriter:
         first, last = min(marks), max(marks)
         return first, last, self.span(stmts[first])[0], self._statement_end(stmts[last])
 
+    def _retry_to_block_end(self, block, stmts, cases, jumps, chain, wrappers) -> bool:
+        """One label that every jump goes back to -> ``while (true) { the block from the label on; break; }``, a jump
+        being ``continue``: the declarations after the label stay in scope to the block's end, and each pass makes them
+        again, as the jump does.  False (nothing edited) for any other shape: a second label, a jump forward or out of
+        a loop, switch or wrapper, a break or continue of the block meant for a loop around it.
+
+        THE BREAKAGE THIS PREVENTS: RUC's drainage fix (1.2.13, on in a default forecast) solves an overdrawn column a
+        second time this way, and no default forecast with RUC land started on Metal."""
+        if len(cases) != 1:
+            return False
+        label = next(iter(cases.values()))[1]
+        start = self.span(label)[0]
+        inside = [st for st in stmts if self.span(st)[0] >= start]
+        end = self._statement_end(inside[-1])
+        if any(True for st in inside for _ in self._unenclosed_jumps(st)):
+            return False
+        for g in jumps:
+            at = self.span(g)[0]
+            if at < start or any(w["rs"] <= at < w["close"] and w["rs"] >= self.span(block)[0] for w in wrappers):
+                return False
+            for a in chain(g)[1:]:
+                if self.span(a) == self.span(block):
+                    break
+                if a.kind.name in self._LOOPS:
+                    return False
+        tokens = list(label.get_tokens())
+        if len(tokens) < 2 or tokens[1].spelling != ":":
+            return False
+        self.edits.replace(tokens[0].extent.start.offset, tokens[1].extent.end.offset, "")
+        for g in jumps:
+            self.edits.replace(*self.span(g), "continue")
+        self.edits.insert(start, "while (true) { ", rank=-50_000 - (end - start))
+        self.edits.insert(end, " break; }", rank=_GOTO_CLOSE - 1)
+        wrappers.append({"kind": "retry", "rs": start, "close": end, "flag": None, "name": label.spelling,
+                         "jumps": [], "node": label, "block": block})
+        return True
+
     def _dispatch_block(self, block, jumps, n, parent, chain, wrappers):
         """The labels of one block, whatever the shape of their jumps ->
         ``while (true) { switch (st) { case 0: ... case k: ... } break; }``.
@@ -1962,6 +2035,9 @@ class _Rewriter:
             tops.append((g, next(a for a in chain(g) if parent(a) is not None
                                  and self.span(parent(a)) == self.span(block) and parent(a).kind == K.COMPOUND_STMT)))
         region = stmts[first:last + 1]
+        if any(st.kind == K.DECL_STMT for st in region) and self._retry_to_block_end(block, stmts, cases, jumps, chain,
+                                                                                     wrappers):
+            return
         for st in region:
             if st.kind == K.DECL_STMT:
                 self.refuse(st, "a declaration among the statements of a dispatched goto block")
@@ -3590,8 +3666,41 @@ class _Rewriter:
     #: out-of-line build to CUDA's words.  The generated Noah tangent-linear
     #: and adjoint (woof.ad.regional pbl_sfclay_noah): fully inlined,
     #: noah_column_tl had not finished its cold Metal build after 75 minutes;
-    #: out of line it builds in about 6 s.
-    INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size"}
+    #: out of line it builds in about 6 s.  RRFS smoke-and-dust
+    #: (woof.hex.mpasphys.rrfs smoke graph, known by its first column phase
+    #: sd_run_smoke_phase_prepare, or by sd_run_mpas_smoke_driver in the
+    #: single-thread build): fully inlined, its column phases wrote NaN
+    #: into an input (qc_vis) and left the dust, anthropogenic, deposition
+    #: and visibility outputs wrong in every column, with or without
+    #: WOOF_METAL_SERIAL and WOOF_METAL_GFK_FAST=0; out of line every word
+    #: of components/hex/tests/test_rrfs_smoke_device_words_gpu.py is CUDA's.
+    #: MPAS v8.4.2 WSM6 (woof.hex.mpasphys.wsm6_v842 and the units that
+    #: embed its modules, known by the column kernel wsm6_columns, and the
+    #: reflectivity start unit by wsm6_start_radar), in both numerics modes.
+    #: Its radar maths is binary64 (soft-float or df64 on Metal) and, in
+    #: strict numerics, every operation is wrapped in a NaN test and a
+    #: round-to-nearest intrinsic.  Strict, fully inlined: the
+    #: mesoscale_reference forecast on x1.2562 was still building the
+    #: unit's pipelines after 45 minutes (5 h in one run); out of line each
+    #: strict unit builds cold in about 40 s on an M3 Max and the strict
+    #: water-budget gates (mpas_wb5_v842 whole columns, mpas_wb3_v842
+    #: writebacks) give every word of the native build.  Fast, fully
+    #: inlined: the column unit's library took 25-33 minutes cold and its
+    #: wsm6_columns pipeline then failed after another 25-43 minutes
+    #: (XPC_ERROR_CONNECTION_INTERRUPTED, three of three runs; the start
+    #: reflectivity unit the same); out of line each library builds in
+    #: about 5 s and each pipeline in under 2 s, and the words are the same
+    #: from process to process (docs/dev/mlx-backend.md).
+    #: Grell-Freitas (woof.core.gfl_873b414, known by gfl_lane_columns, and
+    #: the hex RRFS route's woof.hex.mpasphys.rrfs.cu_gfl_bf6a4b0, known by
+    #: gfl_columns), in both numerics modes.  Fully inlined, a cold build of
+    #: the WRF-route kernel took 17 to 60 minutes on an M3 Max; out of line
+    #: about 3 minutes, and tests/test_gfl_873b414_gpu.py holds it to the
+    #: native words in both modes.
+    INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size",
+                               "sd_run_smoke_phase_prepare": "size", "sd_run_mpas_smoke_driver": "size",
+                               "wsm6_columns": "size", "wsm6_start_radar": "size",
+                               "gfl_lane_columns": "size", "gfl_columns": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23
@@ -3635,6 +3744,15 @@ class _Rewriter:
                                     ("thompson_aa_ice_sediment_accumulate_256",
                                      "THOMPSON_AA_KMAX_GENERIC", 1024): "size"}
 
+    #: The same, for a unit compiled with a macro at all.  WDM7's column kernel
+    #: with a partial-depth band's open top (woof.core.kernels.BAND_FALL_EDITS),
+    #: fully inlined, refused every call ("finite positive density") on inputs
+    #: that the plain unit and CUDA take; out of line it takes them.  The unit
+    #: that only measures the fallout passed either way: it is here so that
+    #: both of WDM7's band units are built alike.
+    INLINE_POLICY_BY_KERNEL_MACRO = {("wdm7_column", "BAND_OPEN_TOP"): "size",
+                                     ("wdm7_column", "BAND_FALL_LEVEL"): "size"}
+
     def _unit_inline_policy(self) -> str:
         policy = self.INLINE_POLICY_BY_UNIT.get(self.unit.split("[", 1)[0], "")
         if policy:
@@ -3646,6 +3764,10 @@ class _Rewriter:
             if node.spelling in self.INLINE_POLICY_BY_KERNEL and self.main_file(node) \
                     and self.is_kernel(node):
                 return self.INLINE_POLICY_BY_KERNEL[node.spelling]
+            for (kernel, macro), policy in self.INLINE_POLICY_BY_KERNEL_MACRO.items():
+                if node.spelling == kernel and macro in self.macros and self.main_file(node) \
+                        and self.is_kernel(node):
+                    return policy
             if node.spelling in tiers and self.main_file(node) and self.is_kernel(node):
                 macro, least, tier_policy = tiers[node.spelling]
                 if self.macros.get(macro, 0) >= least:
@@ -4906,6 +5028,13 @@ class _Rewriter:
                 s, e = self.span(node)
                 self.edits.replace(s, e, "((void)0)")
                 continue
+            if kind == K.CALL_EXPR and node.spelling in _ATOMICS and (first := next(iter(node.get_arguments()), None)) is not None:
+                word = first.type.get_canonical().get_pointee()
+                at = self.span(node)[0]
+                if word.get_size() == 8 and node.spelling not in _ATOMICS_64 \
+                        and not any(s <= at < e for s, e in map(self.span, self.pruned.values())):   # those are dropped
+                    self.refuse(node, f"{node.spelling} on {word.spelling}: Apple GPUs have no 64-bit atomic add, exchange "
+                                      "or compare-and-swap")
             if kind == K.DECL_REF_EXPR and node.spelling in ("threadIdx", "blockIdx", "blockDim", "gridDim") \
                     and not self._shadows_builtin(node):
                 # Kernels have these as parameters; device functions that

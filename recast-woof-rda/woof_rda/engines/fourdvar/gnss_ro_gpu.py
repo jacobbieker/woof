@@ -13,7 +13,9 @@ e in hPa); this module is that operator on the regional engine's prognostic stat
   (refractivity falls off exponentially, about 7 km scale height, so the log is the quantity that interpolates
   linearly), through the same :class:`GpuObsInterp3D` as the upper-air term;
 * the wet term is ramped out between 7 and 9 km above mean sea level, as the global operator does (its dry mask),
-  so refractivity aloft does not draw humidity increments in the upper troposphere;
+  so refractivity aloft does not draw humidity increments in the upper troposphere; the background's own share of the
+  vapour term stands in there, a constant, as in the global operator since 1.2.11;
+* the report's geometric height is turned to geopotential height, the model levels' own;
 * the misfit is Huber (3 sigma), like every term of the engine, with the error a fraction of ``N`` that falls with
   height (:func:`ro_sigma`), and each profile is thinned to one level per ``thin_m`` metres (300 m by default),
   since neighbouring retrieval levels share their errors.
@@ -68,6 +70,7 @@ class GnssRoObs:
     inv_sigma: cp.ndarray
     weight: cp.ndarray           # per observation (1 for assimilated rows)
     wet_cnz: cp.ndarray          # (nC, nz) wet-term weight
+    wet_fixed_cnz: Optional[cp.ndarray] = None   # (nC, nz) N the wet-term weight takes away, from the background
     counts: Dict[str, int] = field(default_factory=dict)
 
     @property
@@ -76,9 +79,13 @@ class GnssRoObs:
 
 
 def load_gnss_ro(path: Path, geom: Any, tree: Any, t_beg_ep: float, t_end_ep: float, *,
-                 heights_m=RO_DEFAULT_HEIGHTS_M, thin_m: float = 300.0) -> Optional[GnssRoObs]:
+                 heights_m=RO_DEFAULT_HEIGHTS_M, thin_m: float = 300.0,
+                 background: Optional[Mapping[str, np.ndarray]] = None) -> Optional[GnssRoObs]:
     """The ``ro_*.npz`` rows (``woof rda build-wis2`` or ``build-prepbufr``) not held out, with a time in
-    [t_beg, t_end], a height in ``heights_m`` and inside the model column at the tangent point; None when none."""
+    [t_beg, t_end], a height in ``heights_m`` and inside the model column at the tangent point; None when none.  ``background``: p (Pa), T (K)
+    and qv (mixing ratio) on the model's (nC, nz)."""
+    from woof_rda.engines.global_4dvar.global_obs_ops import geopotential_height, gpsro_refractivity_fwd
+
     d = np.load(path, allow_pickle=True)
     lat = np.asarray(d["lat"], np.float64)
     lon = np.asarray(d["lon"], np.float64)
@@ -97,22 +104,28 @@ def load_gnss_ro(path: Path, geom: Any, tree: Any, t_beg_ep: float, t_end_ep: fl
     counts["after_thinning"] = int(idx.size)
     if idx.size == 0:
         return None
-    interp, valid = build_obs_interp3d(geom, tree, lat[idx], lon[idx], z[idx])
+    z_gp = geopotential_height(z, lat)
+    interp, valid = build_obs_interp3d(geom, tree, lat[idx], lon[idx], z_gp[idx])
     sel = idx[valid]
     if sel.size == 0:
         return None
     # inside the column at the nearest cell: strictly between its second and its third-from-top level
     z_cols = geom.z_mid_np[interp.c0.get()]
-    inside = (z[sel] > z_cols[:, 1]) & (z[sel] < z_cols[:, -3])
+    inside = (z_gp[sel] > z_cols[:, 1]) & (z_gp[sel] < z_cols[:, -3])
     counts["outside_model_column"] = int((~inside).sum())
     if not inside.any():
         return None
     if not inside.all():
-        interp, valid2 = build_obs_interp3d(geom, tree, lat[sel[inside]], lon[sel[inside]], z[sel[inside]])
+        interp, valid2 = build_obs_interp3d(geom, tree, lat[sel[inside]], lon[sel[inside]], z_gp[sel[inside]])
         sel = sel[inside][valid2]
     nv = geom.nVert
     z_mid = np.asarray(geom.z_mid_np, np.float64)  # (nC, nz)
     wet = np.clip((RO_WET_RAMP_M[1] - z_mid) / (RO_WET_RAMP_M[1] - RO_WET_RAMP_M[0]), 0.0, 1.0)
+    fixed = None
+    if background is not None:
+        bg = [np.asarray(background[k], np.float64) for k in ("p", "T", "qv")]
+        fixed = (gpsro_refractivity_fwd(*bg, mixing_ratio=True)[0]
+                 - gpsro_refractivity_fwd(*bg, wet_weight=wet, mixing_ratio=True)[0])
     counts["assimilated"] = int(sel.size)
     counts["profiles"] = int(len(np.unique(prof[sel])))
     assert interp.nObs == sel.size and interp.nVert == nv
@@ -122,6 +135,7 @@ def load_gnss_ro(path: Path, geom: Any, tree: Any, t_beg_ep: float, t_end_ep: fl
         inv_sigma=cp.asarray((1.0 / ro_sigma(z[sel], nn[sel])).astype(np.float32)),
         weight=cp.ones(sel.size, dtype=cp.float32),
         wet_cnz=cp.asarray(wet.astype(np.float32)),
+        wet_fixed_cnz=None if fixed is None else cp.asarray(fixed.astype(np.float32)),
         counts=counts,
     )
 
@@ -150,6 +164,8 @@ def eval_gnss_ro_and_cotangent(model: Any, state_pad: Mapping[str, cp.ndarray], 
     # the operator's vapour pressure takes specific humidity; the engine's qv is a mixing ratio
     one_w = np.float32(1.0) + qv
     n_grid, part = gpsro_refractivity_fwd(p, temp, qv / one_w, wet_weight=wet)
+    if ro.wet_fixed_cnz is not None:
+        n_grid = n_grid + ro.wet_fixed_cnz.T
     n_grid = cp.maximum(np.float32(1e-3), n_grid)
     ln_cnz = cp.ascontiguousarray(cp.log(n_grid).T)
     n_mod = cp.exp(ro.interp.fwd(ln_cnz))

@@ -273,5 +273,8 @@ def test_every_road_to_the_ordinary_modules_keeps_their_price(fast_numerics, mon
     the ordinary price, above the peak the ordinary run measured."""
     name, value = ordinary.split("=")
     monkeypatch.setenv(name, value)
+    # The measured run held no moist species batch (e6e2e39e8, 70,560,000 B on this case, 79,732,800 at the 1.13
+    # margin). With it, on the YSU planes 1.2.12 reuses by default (caf53a088), the price is 10.2% above that peak.
+    monkeypatch.setenv("WOOF_MOIST_SPECIES_BATCH_MB", "0")
     envelope = _phases(_okc_shape(), 30.9).forecast_envelope_bytes
     assert PEAK < envelope < 1.10 * PEAK

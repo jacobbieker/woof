@@ -33,6 +33,7 @@ from ..mpasdiag import hailcast_diag_v842 as _hailcast
 from ..mpasdiag import solar_sites_v842 as _solar_sites
 from ..mpasdiag import spacewx_diag_v842 as _spacewx
 from ..mpasdiag import reduction_diag_v842 as _reduce
+from .option_words import HEX_GROUPS, check_namelist_names
 
 _ENTITY = {"nCells", "nEdges", "nVertices"}
 
@@ -130,6 +131,9 @@ def active_packages(config: DriverConfig, configs: Mapping[str, Any]) -> set[str
         packages.add("iau")
     if configs.get("config_les_model", "none") != "none":
         packages.add("les")
+    if configs.get("config_les_model", "none") == "sms_3dtke":
+        # SMS-3DTKE writes its PBL top level to the history kpbl field, which only PBL schemes allocate.
+        packages.add("sms_3dtke_pbl")
     if o["config_sfclayer_scheme"] != "off":
         packages.add("sfclayer")
     if o["config_gwdo_scheme"] == "bl_ugwp_gwdo":
@@ -194,6 +198,36 @@ class MissingInputDimensions(KeyError, ValueError):
         return "the run's files carry no Registry dimension " + "; ".join(parts)
 
 
+def suite_registry(source: Path, config: DriverConfig) -> ET.Element:
+    """The Registry a run of ``config`` reads: the suite's own file, with what its selection adds."""
+    root = ET.fromstring(registry_text(source / "src/core_atmosphere/Registry.xml"))
+    prepare = getattr(config, 'native_registry_prepare', None)
+    if prepare is not None:
+        from importlib import import_module
+        module, operation = prepare.split(':', 1)
+        getattr(import_module(module), operation)(root)
+    # rrtmg_spectral_output's package-gated fields join the parsed tree only when the option is on; &radtran's and the
+    # diagnostics' likewise.
+    _spectral.extend_registry(root, _spectral.packages(config))
+    _radtran.extend_registry(root, config)
+    _solar.extend_registry(root, _solar.packages(config))
+    _nwp.extend_registry(root, _nwp.packages(config))
+    _plevel.extend_registry(root, config)
+    _acc.extend_registry(root, _acc.packages(config))
+    _afwa.extend_registry(root, _afwa.packages(config))
+    _lightning.extend_registry(root, _lightning.packages(config))
+    _hailcast.extend_registry(root, _hailcast.packages(config))
+    _spacewx.extend_registry(root, _spacewx.packages(config))
+    _swint.extend_registry(root, _swint.packages(config))
+    _forcing.extend_registry(root, _forcing.packages(config))
+    _solar_sites.extend_registry(root, _solar_sites.packages(config))
+    _reduce.extend_registry(root, _reduce.packages(config))
+    # MPAS-Model PR #1409 (elvmax, config_gwdo_factor/_nonhyd) only when the run selects bl_kim_gwdo.
+    from .kim_gwdo_2026 import prepare_registry as _kim_registry
+    _kim_registry(root, config)
+    return root
+
+
 class RegistryLayout:
     """Complete active field metadata; Registry.xml:1360-4020."""
 
@@ -201,31 +235,7 @@ class RegistryLayout:
     def __init__(self, source: Path, config: DriverConfig, namelist: str,
                  dimensions: Mapping[str, int]):
         self.source = source
-        self.root = ET.fromstring(registry_text(source / "src/core_atmosphere/Registry.xml"))
-        prepare = getattr(config, 'native_registry_prepare', None)
-        if prepare is not None:
-            from importlib import import_module
-            module, operation = prepare.split(':', 1)
-            getattr(import_module(module), operation)(self.root)
-        # rrtmg_spectral_output's package-gated fields join the parsed tree only when the option is on.
-        _spectral.extend_registry(self.root, _spectral.packages(config))
-        # &radtran's package-gated fields likewise, only when the group is set.
-        _radtran.extend_registry(self.root, config)
-        _solar.extend_registry(self.root, _solar.packages(config))
-        _nwp.extend_registry(self.root, _nwp.packages(config))
-        _plevel.extend_registry(self.root, config)
-        _acc.extend_registry(self.root, _acc.packages(config))
-        _afwa.extend_registry(self.root, _afwa.packages(config))
-        _lightning.extend_registry(self.root, _lightning.packages(config))
-        _hailcast.extend_registry(self.root, _hailcast.packages(config))
-        _spacewx.extend_registry(self.root, _spacewx.packages(config))
-        _swint.extend_registry(self.root, _swint.packages(config))
-        _forcing.extend_registry(self.root, _forcing.packages(config))
-        _solar_sites.extend_registry(self.root, _solar_sites.packages(config))
-        _reduce.extend_registry(self.root, _reduce.packages(config))
-        # MPAS-Model PR #1409 (elvmax, config_gwdo_factor/_nonhyd) only when the run selects bl_kim_gwdo.
-        from .kim_gwdo_2026 import prepare_registry as _kim_registry
-        _kim_registry(self.root, config)
+        self.root = suite_registry(source, config)
         self.configs = {}
         self.config_kinds = {}
         for option in self.root.findall(".//nml_option"):
@@ -240,10 +250,11 @@ class RegistryLayout:
         # Fortran names ignore case; retain Registry spelling for pool lookup.
         # Registry.xml:424 and mpas_atm_core_interface.F:143-155.
         canonical = {key.casefold(): key for key in self.config_kinds}
-        for group, options in parse_fortran_namelist(namelist).items():
+        supplied = parse_fortran_namelist(namelist)
+        check_namelist_names(self.root, supplied)
+        for group, options in supplied.items():
             # WOOF's own groups (slot backends, &radiation's spectral output) are not native configs.
-            if group not in ("hex_mpasphys", _spectral.GROUP, _radtran.GROUP, _solar.GROUP, "wrfsolar_eps", "spp",
-                             "madwrf"):
+            if group not in HEX_GROUPS:
                 self.configs.update({canonical.get(key.casefold(), key): value
                                      for key, value in options.items()})
         self.configs.update({canonical.get(key.casefold(), key): value
@@ -261,6 +272,9 @@ class RegistryLayout:
             elif kind == "character" and not isinstance(value, str):
                 raise ValueError(f"{key} requires Registry character type")
         self.packages = active_packages(config, self.configs)
+        if "sms_3dtke_pbl" in self.packages:
+            for var in self.root.findall(".//var_struct[@name='diag_physics']/var[@name='kpbl']"):
+                var.set("packages", ";".join((*var.get("packages", "").split(";"), "sms_3dtke_pbl")))
         self.dimensions = dict(dimensions)
         pending = {d.get("name"): d.get("definition") for d in self.root.findall("./dims/dim")
                    if d.get("name") not in self.dimensions and d.get("definition")}

@@ -50,7 +50,9 @@ static inline float __fmul_rn(float a, float b) { return a * b; }
 static inline float __fdiv_rn(float a, float b) { return a / b; }
 static inline float __fsqrt_rn(float a) { return std::sqrt(a); }
 static inline float __fmaf_rn(float a, float b, float c) { return std::fma(a, b, c); }
-static inline float __fabsf(float a) { return std::fabs(a); }
+// a macro, not a function: glibc 2.39 (ubuntu 24.04) declares its own __fabsf in <cmath>, 2.43 does not
+static inline float udm_host_fabsf(float a) { return std::fabs(a); }
+#define __fabsf udm_host_fabsf
 static inline double __dadd_rn(double a, double b) { return a + b; }
 static inline double __dsub_rn(double a, double b) { return a - b; }
 static inline double __dmul_rn(double a, double b) { return a * b; }
@@ -88,8 +90,10 @@ def _build(directory: Path, module: str):
     from woof.core.refl import radar_init, wdm6_radar_words
     unit, library = directory / f"{module}.cpp", directory / f"{module}.so"
     unit.write_text(_SHIM + module_source(module) + _WRAPPER, encoding="utf-8")
-    subprocess.run([compiler, "-std=c++17", "-O1", "-shared", "-fPIC", "-w", "-ffp-contract=off", str(unit), "-o",
-                    str(library)], check=True, capture_output=True, text=True)
+    build = subprocess.run([compiler, "-std=c++17", "-O1", "-shared", "-fPIC", "-w", "-ffp-contract=off", str(unit), "-o",
+                            str(library)], capture_output=True, text=True)
+    if build.returncode:
+        pytest.fail(f"{compiler} refused the shipped {module} source:\n{build.stderr[-4000:]}", pytrace=False)
     function = ctypes.CDLL(str(library)).reflectivity
     single, double = (np.ctypeslib.ndpointer(dtype=kind, flags="C_CONTIGUOUS") for kind in (np.float32, np.float64))
     function.argtypes = [ctypes.c_int] + [single] * 7 + [double, single, double, single]

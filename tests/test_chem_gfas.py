@@ -262,7 +262,7 @@ def test_the_plume_step_takes_the_source_heights_instead_of_freitas(monkeypatch)
     emitted = np.array([[[4.0, 0.0, 1.0]]], np.float32)
     top = np.array([[1800.0, 3000.0, 250.0]], np.float32)
     bottom = np.array([[600.0, 900.0, 0.0]], np.float32)
-    monkeypatch.setattr(chem_fire, "plume_inputs", lambda ctx, ktau: {
+    monkeypatch.setattr(chem_fire, "plume_inputs", lambda ctx, ktau, dt=0.0: {
         "frp_inst": np.zeros((ny, nx), np.float32), "ebu_in": emitted,
         "plume_top_asl": top, "plume_bottom_asl": bottom})
     monkeypatch.setattr(plume, "launch", lambda *a, **k: pytest.fail("Freitas ran"))

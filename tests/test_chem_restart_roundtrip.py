@@ -100,6 +100,12 @@ CHEM_CHANGED_VALUES = {
     # WRF's simple Guenther biogenics on (default 0) and their cadence.
     "bio_emiss_opt": 1,
     "bioemdt": 30.0,
+    # The convective transport's updraft wet scavenging and aqueous
+    # chemistry off (WRF's defaults are 1).
+    "conv_tr_wetscav": 0,
+    "conv_tr_aqchem": 0,
+    # The UoC dust model Shao (2011) (WRF's default is 2).
+    "dust_schme": 3,
 }
 
 

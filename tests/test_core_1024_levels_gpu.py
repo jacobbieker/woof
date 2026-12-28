@@ -37,7 +37,7 @@ def _solve(nz: int, tier: int):
          f(np.ones(nz)), f(np.zeros(nz)), f(mu_old), f(mu_old + 3.0),
          f(1.0 / np.diff(eta)), np.float32(6.0), np.float32(1.0), np.float32(0.0),
          f(np.ones((ny, nx))), np.int32(0), np.int32(ieva.flux_form()),
-         np.int32(nz), np.int32(ny), np.int32(nx)))
+         np.int32(nz), np.int32(ny), np.int32(nx), np.int32(0), np.int32(0)))
     return before, cp.asnumpy(tend)
 
 

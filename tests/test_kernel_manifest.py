@@ -85,6 +85,8 @@ SITE_FILES = (
     # Noah-MP compile site moved from a RawModule in noahmp_kernel_sources.py
     # to direct NVRTC here, recording source, options and image.
     "woof/core/ieee_module.py",
+    # The first history frame's friction velocity and surface fluxes (3.1).
+    "woof/core/start_surface.py",
 )
 
 #: Two cached loaders, nest interpolation, and the one Noah-MP compile
@@ -113,7 +115,8 @@ SITE_FILES = (
 # golden/wrf-fixes (2.9.0 round 2): Noah-MP's RawModule site left for direct
 # NVRTC (ieee_module.py, counted above) and the urban no-FTZ loader
 # (kernels/__init__.py _load_urban_module_without_ftz) joined: 30 - 1 + 1.
-EXPECTED_SITE_COUNT = 30
+# 3.1: the first history frame's lowest layer (start_surface.py) joins: 31.
+EXPECTED_SITE_COUNT = 31
 
 #: ``cp.RawModule`` constructors under ``gpuwm/`` that are NOT manifest
 #: sites, each with the reason.  Closed and literal: a new constructor
@@ -122,6 +125,8 @@ EXPECTED_SITE_COUNT = 30
 RAWMODULE_CONSTRUCTORS_OUTSIDE_THE_MANIFEST = {
     "woof/core/gfs_v17_ocean_coupler.py": (
         "the opt-in coupled ocean's one RawKernel (WOOF_GFS_V17_OCEAN_GRID, experimental): a binary64 sparse matrix-vector product in a fixed summation order that remaps fluxes and surface fields between the mesh and the tripolar ocean, with default options and no defines; it runs only in a coupled run and its books are checked by tests/test_gfs_v17_ocean_couple.py"),
+    "woof/globe/ocean_dyn/exchange.py": (
+        "the globe ocean exchange subset's one RawKernel: a binary64 compressed-sparse-row matrix-vector product in a fixed per-row summation order that remaps fluxes between the atmosphere cells and the tripolar ocean, with default options and no defines; it runs only in a coupled ocean run and its words are checked against the captured oracle by tests/test_globe_exchange_oracle.py"),
     "woof/ad/gfs_v17/radiation/twin.py": (
         "the gfs_v17 derivative twins' own compile site (experimental, opt-in): tangent-linear and adjoint kernels generated from or pinned to the forward source they differentiate, run only by `woof adjoint-test --suite gfs_v17` and the column gates; no forecast imports it and it computes no forecast field"),
     "woof/ad/gfs_v17/radiation/step.py": (

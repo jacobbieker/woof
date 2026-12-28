@@ -182,6 +182,19 @@ def rewrite_extern_shared(text: str) -> str:
         lambda m: f"{m.group(2)} *const {m.group(3)} = ({m.group(2)} *)__woof_dynamic_shared();", text)
 
 
+def _overloaded_kernels(unit: str, names: list[str]) -> tuple[str, dict[str, str]]:
+    """The unit with each kernel that shares its name with a device function renamed, and those new names.
+
+    ``&name`` of an overloaded name has no one type, so the launchers below would not compile."""
+    renamed = {}
+    for name in names:
+        if len(re.findall(rf"\bvoid\s+{name}\s*\(", unit)) > 1:
+            unit, count = re.subn(rf"(\b__woof_kernel__\s+void\s+){name}(\s*\()", rf"\g<1>{name}__kernel\2", unit)
+            if count == 1:
+                renamed[name] = f"{name}__kernel"
+    return unit, renamed
+
+
 def _kernel_names(unit: str) -> list[str]:
     """Non-template ``__global__`` functions of the preprocessed unit."""
     names = []
@@ -359,16 +372,18 @@ class HostModule:
         unit = rewrite_extern_shared(unit)
         unit = _STDINT_TYPEDEF.sub("", unit)
         names = _kernel_names(unit)
+        unit, renamed = _overloaded_kernels(unit, names)
         fibers = bool(_BARRIER.search(unit))
         kernels = {}
         tail = ["\n// ---- woof host launchers ----\n"]
         for i, expr in enumerate([*names, *expressions]):
             ident = f"{i}_{_sanitize(expr)[:40]}"
             kernels[expr] = ident
+            symbol = renamed.get(expr, expr)
             tail.append(f'extern "C" int __woof_launch_{ident}(const woof_host::Launch *L, void **argv)'
-                        f" {{ return woof_host::launch(&{expr}, L, argv); }}\n"
+                        f" {{ return woof_host::launch(&{symbol}, L, argv); }}\n"
                         f'extern "C" const char *__woof_sig_{ident}()'
-                        f" {{ return woof_host::signature(&{expr}); }}\n")
+                        f" {{ return woof_host::signature(&{symbol}); }}\n")
         full = "#define __woof_kernel__\n" + head + unit + "".join(tail)
         cpp = so.with_name(f"{so.stem}.{os.getpid()}.cpp")
         cpp.write_text(full, encoding="utf-8")

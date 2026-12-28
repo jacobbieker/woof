@@ -153,7 +153,7 @@ fn soil_endpoint(s:&MetSlab,k:usize)->f32 {
 /// survives: `init_soil_layers_depth` recomputes the mid-depths cumulatively
 /// and overwrites whatever the dispatch put in `zs_fg`.
 /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_cases.F:4043-7742 at 1d6e370e.
-fn rule_for(field: &str) -> Option<FieldRule> {
+fn rule_for(field: &str, inputs: scalars::AerosolInputs) -> Option<FieldRule> {
     let profile = |t: Target| FieldRule {
         target: t,
         methods: PROFILE_METHODS,
@@ -169,7 +169,7 @@ fn rule_for(field: &str) -> Option<FieldRule> {
         methods: SOIL_M_METHODS,
         mask: Some((0.0, 0, 1.0)),
     };
-    if let Some(i)=scalars::input_index(field) {return Some(profile(Target::Scalar(i)));}
+    if let Some(i)=scalars::input_index_for(field,inputs) {return Some(profile(Target::Scalar(i)));}
     Some(match field {
         "TT" => profile(Target::T),
         "RH" => profile(Target::Rh),
@@ -323,13 +323,23 @@ pub struct InitConfig {
     /// `config_physics_mode` for the initializer.  `exact` (the default of a job
     /// that does not name it, so every replay of the fork stays word-exact)
     /// keeps the fork's arithmetic, defects included; `correct` applies the
-    /// init findings: IN7, the RUC soil-moisture rescale reads the RUC column's
+    /// init findings: FQ34, the RUC soil-moisture rescale reads the RUC column's
     /// own water (see [`soil::init_soil_layers_properties`]); IN8, temperature,
     /// moisture and wind are interpolated on the first guess's surface level and
     /// the levels above the source's ground (see [`vinterp::surface_anchored`]).  The woof hex door
     /// always names it.
     #[serde(default="crate::rrfs_init::job::physics_mode_default",deserialize_with="crate::rrfs_init::job::physics_mode")]
     pub physics_mode: crate::lbc::PhysicsMode,
+    /// Where smoke and dust come from (`rrfs-a`, the default and the producer
+    /// pin's own case 7, or `gefs-aerosols`); see [`scalars::AerosolInputs`].
+    #[serde(default)]
+    pub aerosol_inputs: scalars::AerosolInputs,
+    /// `config_anthro_scheme` on: with `gefs-aerosols`, UNSF becomes unspc_fine.
+    #[serde(default)]
+    pub anthro: bool,
+    /// The repairs of case 7's own text this start asks for; none of them is the fork's bytes.
+    #[serde(default)]
+    pub corrections: crate::corrections::Corrections,
 }
 
 /// The four global attributes that say which model a file belongs to.
@@ -381,7 +391,7 @@ pub struct InitReceipt {
     pub deep_moisture_rule: String,
     /// `exact` or `correct`, and the init findings this file was made with.
     pub physics_mode: String,
-    pub corrections: Vec<String>,
+    pub findings: Vec<String>,
     /// Which side of the reference's `-ftz` this run stands on.
     pub oned_underflow: String,
     /// How many `oned` calls hit a subnormal guard product, i.e. how many
@@ -398,6 +408,11 @@ pub struct InitReceipt {
     /// `zero` or `from-mass`, and the rain, cloud and ice points diagnosed.
     pub absent_numbers: String,
     pub numbers_from_mass: [u64; 3],
+    pub corrections: crate::corrections::Corrections,
+    /// What the steps for a source with few levels did.
+    pub source_air: crate::source_air::Receipt,
+    /// Points given TEMPO's graupel number and volume.
+    pub graupel_sized: u64,
     pub aerosols: aerosols::AerosolReceipt,
     pub soil: soil::SoilCounts,
     pub seaice: soil::SeaiceCounts,
@@ -559,6 +574,7 @@ pub fn horizontal_pass(
     nfg: usize,
     nfgs: usize,
     underflow: hinterp::Underflow,
+    inputs: scalars::AerosolInputs,
     receipt: &mut InitReceipt,
 ) -> MpasResult<FirstGuess> {
     let n_cells = mesh.n_cells;
@@ -587,7 +603,7 @@ pub fn horizontal_pass(
     let mut fg = FirstGuess {
         // An absent species is an implicit positive-zero field. Allocate its
         // columns only if a record actually supplies it.
-        scalars:(0..scalars::COUNT).map(|_| Vec::new()).collect(),
+        scalars:(0..scalars::INPUT_COUNT).map(|_| Vec::new()).collect(),
         snowh:vec![0.;n_cells],canwat:vec![0.;n_cells],vegfra:vec![0.;n_cells],shdmin:vec![0.;n_cells],shdmax:vec![0.;n_cells],
         vert_level: Vec::new(),
         t: zero_columns(n_cells, nfg),
@@ -618,7 +634,7 @@ pub fn horizontal_pass(
 
     for s in slabs {
         receipt.met_records_read += 1;
-        let Some(rule) = soil_rule(s).or_else(||rule_for(&s.field)) else {
+        let Some(rule) = soil_rule(s).or_else(||rule_for(&s.field,inputs)) else {
             if s.field != "LANDSEA" && !receipt.met_records_ignored.contains(&s.field) {
                 receipt.met_records_ignored.push(s.field.clone());
             }
@@ -798,7 +814,7 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
         virtual_factor: format!("{:?}", cfg.virtual_factor),
         deep_moisture_rule: format!("{:?}", cfg.deep_moisture),
         physics_mode: cfg.physics_mode.label().to_string(),
-        corrections: if cfg.physics_mode==crate::lbc::PhysicsMode::Correct {vec!["IN7".to_string(),"IN8".to_string()]} else {vec![]},
+        findings: if cfg.physics_mode==crate::lbc::PhysicsMode::Correct {vec!["FQ34".to_string(),"IN8".to_string()]} else {vec![]},
         deferrals: vec![
             "vertical fields are read from the capsule contract; the front-door receipt identifies \
              their native or rw_mpas_geometry producer".to_string(),
@@ -827,7 +843,7 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
     let slabs = metfile::read_met_file(&cfg.met_path)?;
     clock.mark("read first-guess file");
     let mut fg = horizontal_pass(&slabs, &mesh, &statics, cfg.n_fg_levels,
-        cfg.n_fg_soil_levels,cfg.oned_underflow,&mut receipt)?;
+        cfg.n_fg_soil_levels,cfg.oned_underflow,cfg.aerosol_inputs,&mut receipt)?;
     clock.mark("horizontal interpolation");
     if let Some(path)=&cfg.seaice_met_path {
         receipt.seaice_met_records_used=auxiliary::interpolate(&metfile::read_met_file(path)?,auxiliary::Kind::SeaIce,
@@ -851,9 +867,19 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
     let nfg = fg.vert_level.len();
 
     receipt.relhum_negative_zeroed = hinterp::zero_negative_relhum(&mut fg.rh);
+    let isobaric = fg.p.par_iter().all(|column| column.iter().all(|&v| v == 0.0));
     let (t2m,rh2,_first_q2) = prepare_vertical_pass(&mut fg);
     clock.mark("rotate winds, surface pass");
+    if cfg.aerosol_inputs==scalars::AerosolInputs::GefsAerosols {
+        scalars::combine_gefs_aerosols(&mut fg.scalars,n_cells,nfg,cfg.smoke,cfg.dust)?;
+    }
     let mut scalar_state=scalars::interpolate(&fg.scalars,&fg.vert_level,&fg.z,&metrics.zgrid,false,cfg.smoke,cfg.dust)?;
+    // 85a3243e cases.F:7366-7599: unspc_fine, with config_anthro_scheme on.
+    let unspc_fine=if cfg.anthro && cfg.aerosol_inputs==scalars::AerosolInputs::GefsAerosols {
+        let mut field=vec![0.;n_cells*nz];
+        scalars::interpolate_species(&fg.scalars[scalars::UNSF],&mut field,&fg.vert_level,&fg.z,&metrics.zgrid,false,true)?;
+        Some(field)
+    } else {None};
     clock.mark("scalar vertical interpolation");
     std::mem::take(&mut fg.scalars).into_par_iter().for_each(drop);
 
@@ -863,7 +889,15 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
     let extrap_t = cfg.extrap_airtemp;
     // IN8: correct mode interpolates temperature, moisture and wind on the first guess's surface level and the
     // levels above the source's ground (vinterp::surface_anchored); exact keeps the fork's column.
-    let anchor = cfg.physics_mode == crate::lbc::PhysicsMode::Correct;
+    // Where the `ground_air` repair lays the 2 m and 10 m values (crate::source_air), IN8 leaves that column to it:
+    // the ground's departure would otherwise be added twice.
+    let ground_laid = cfg.corrections.ground_air && crate::source_air::Source { levels: &fg.vert_level, isobaric,
+        z: &fg.z, t: &fg.t, sh: &fg.sh, rh: &fg.rh, p: &fg.p, ground_height: &fg.soilz, ground_pressure: &fg.psfc,
+        ground: crate::source_air::has_ground(slabs.iter().map(|slab| slab.field.as_str())) }.refusal().is_none();
+    let wind_laid = ground_laid && crate::source_air::has_ten_metre_wind(slabs.iter().map(|slab| (slab.field.as_str(), slab.xlvl)));
+    let correct = cfg.physics_mode == crate::lbc::PhysicsMode::Correct;
+    let anchor = correct && !ground_laid;
+    let anchor_wind = correct && !wind_laid;
     type Column = (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, f32);
     // Fork cases.F:7180-7413: logging and pressure libm calls seed the next
     // temperature column's live strict weights. Preserve that driver order.
@@ -992,7 +1026,7 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
 
     // Edge winds: rotate to the edge normal, then interpolate on the two-cell
     // mean coordinate to the four-point mean target.
-    let u_edge: Vec<Vec<f32>> = (0..n_edges)
+    let mut u_edge: Vec<Vec<f32>> = (0..n_edges)
         .into_par_iter()
         .map(|e| {
             let [c1, c2] = mesh.cells_on_edge[e];
@@ -1015,7 +1049,7 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
             }
             sorted_column(&mut coord, &mut value);
             // IN8 at the edge: the surface level (10 m wind) at 10 m over the two cells' source ground.
-            let anchored = match (anchor, c1, c2) {
+            let anchored = match (anchor_wind, c1, c2) {
                 (true, Some(a), Some(b)) => vinterp::surface_anchored(&coord, &value,
                     dynamics::edge_column_coordinate(fg.soilz[a], fg.soilz[b]) + 10.0, |x| x.is_finite()),
                 _ => None,
@@ -1043,6 +1077,19 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
     let sh_min = sh_col.iter().flatten().copied().fold(f32::NAN, f32::min);
     let sh_max = sh_col.iter().flatten().copied().fold(f32::NAN, f32::max);
     let use_sh = cfg.use_spechumd && !(sh_min == 0.0 && sh_max == 0.0);
+    receipt.corrections = cfg.corrections;
+    if cfg.corrections.column() {
+        let source = crate::source_air::Source { levels: &fg.vert_level, isobaric, z: &fg.z, t: &fg.t, sh: &fg.sh,
+            rh: &fg.rh, p: &fg.p, ground_height: &fg.soilz, ground_pressure: &fg.psfc,
+            ground: crate::source_air::has_ground(slabs.iter().map(|slab| slab.field.as_str())) };
+        receipt.source_air = crate::source_air::repair_cells(&cfg.corrections, &source, use_sh, extrap_t, zgrid,
+            &mut t_col, &mut rh_col, &mut sh_col, &mut p_col);
+        if cfg.corrections.ground_air && crate::source_air::has_ten_metre_wind(slabs.iter().map(|slab| (slab.field.as_str(), slab.xlvl))) {
+            crate::source_air::lay_winds(&source, |e, k| dynamics::edge_normal_wind(mesh.angle_edge[e], fg.u[e][k], fg.v[e][k]),
+                |e| crate::source_air::ten_metre_across(mesh.angle_edge[e], &mesh.cells_on_edge[e], &fg.u10, &fg.v10),
+                &mesh.cells_on_edge, zgrid, &mut u_edge);
+        }
+    }
     let factor = cfg.virtual_factor;
     let states: Vec<dynamics::ColumnState> = (0..n_cells)
         .into_par_iter()
@@ -1073,6 +1120,11 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
     {
         use dynamics::constants::{CP, P0, RGAS, RVORD};
         let nzc = nz.max(1);
+        let ice = if cfg.corrections.ice_number && cfg.absent_numbers == scalars::AbsentNumbers::FromMass {
+            scalars::initialize_ice_numbers(&mut scalar_state, |i| t_col[i / nzc][i % nzc])
+        } else {
+            0
+        };
         receipt.numbers_from_mass = scalars::initialize_init_numbers(&mut scalar_state, n_cells * nz, |i| {
             let (c, k) = (i / nzc, i % nzc);
             let p = p_col[c][k];
@@ -1081,8 +1133,16 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
             let qv = states[c].qv[k];
             p / RGAS / (exner * theta * (1.0 + (RVORD - 1.0) * qv)) / (1.0 + qv)
         }, cfg.absent_numbers);
+        receipt.numbers_from_mass[2] += ice;
         receipt.absent_numbers = cfg.absent_numbers.label().to_string();
     }
+    let graupel_volume = cfg.corrections.tempo_graupel.then(|| {
+        let nzc = nz.max(1);
+        let density: Vec<f32> = (0..n_cells * nz).into_par_iter().map(|i| states[i / nzc].rho_zz[i % nzc]).collect();
+        let (volume, sized) = scalars::initialize_tempo_graupel(&mut scalar_state, &density);
+        receipt.graupel_sized = sized;
+        volume
+    });
     clock.mark("numbers from mass");
 
     let mut it_max = 0u32;
@@ -1130,8 +1190,13 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
     } else {None};
     clock.mark("reconstruction geometry");
     let rho_zz:Vec<&[f32]>=states.iter().map(|state|state.rho_zz.as_slice()).collect();
-    let winds=dynamics::diagnose_winds(&u_edge,&rho_zz,&mesh.cells_on_edge,&mesh.n_edges_on_cell,
+    let mut winds=dynamics::diagnose_winds(&u_edge,&rho_zz,&mesh.cells_on_edge,&mesh.n_edges_on_cell,
         &mesh.edges_on_cell,&metrics,cfg.theta_adv_order,cfg.coef_3rd_order);
+    if cfg.corrections.level_updraught {
+        winds.w=crate::init::dynamics::updraught_along_levels(&winds.ru,&rho_zz,&mesh.cells_on_edge,&mesh.n_edges_on_cell,
+            &mesh.edges_on_cell,&metrics,cfg.theta_adv_order,cfg.coef_3rd_order);
+        winds.rw=zero_columns(n_cells,nz+1);
+    }
     let w=&winds.w;
     clock.mark("ru, rw, w");
 
@@ -1204,6 +1269,7 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
     receipt.seaice = soil::physics_init_seaice(
         cfg.frac_seaice,
         cfg.tsk_seaice_threshold,
+        cfg.corrections.lake_ice_share,
         cfg.seaice_cleanup,
         statics.isice_lu,
         &statics.landmask,
@@ -1336,11 +1402,17 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
         };
         put(&name,values);
     }
+    if let Some(values)=unspc_fine {
+        if capsule::requested_fields(&cfg.capsule_path,&["unspc_fine"])?.len()==1 {put("unspc_fine",values);}
+    }
     for (i,name) in scalars::OUTPUT.iter().enumerate().skip(5) {
         if i==10 || i==11 {continue;}
         if capsule::requested_fields(&cfg.capsule_path,&[*name])?.len()==1 {
             put(name,std::mem::take(&mut scalar_state[i]));
         }
+    }
+    if let Some(volume)=graupel_volume {
+        if capsule::requested_fields(&cfg.capsule_path,&["volg"])?.len()==1 {put("volg",volume);}
     }
     if capsule::requested_fields(&cfg.capsule_path,&["canwat"])?.len()==1 {put("canwat",fg.canwat.clone());}
     for field in reconstruction_geometry {
@@ -1560,7 +1632,7 @@ mod tests {
             ("ST028100", 2, 72.0),
             ("ST100289", 3, 189.0),
         ] {
-            let rule = rule_for(name).unwrap_or_else(|| panic!("{name} has no rule"));
+            let rule = rule_for(name,scalars::AerosolInputs::RrfsA).unwrap_or_else(|| panic!("{name} has no rule"));
             match rule.target {
                 Target::SoilT(got_k, got_dz) => {
                     assert_eq!(got_k, k, "{name}");
@@ -1576,8 +1648,8 @@ mod tests {
     fn soil_temperature_and_moisture_take_different_method_lists() {
         // Temperature leads with the parabolic sixteen-point; moisture does
         // not.  Swapping them changes coastal soil values.
-        let t = rule_for("ST000010").unwrap();
-        let m = rule_for("SM000010").unwrap();
+        let t = rule_for("ST000010",scalars::AerosolInputs::RrfsA).unwrap();
+        let m = rule_for("SM000010",scalars::AerosolInputs::RrfsA).unwrap();
         assert_eq!(t.methods[0], Method::SixteenPoint);
         assert_eq!(m.methods[0], Method::FourPoint);
         assert_eq!(t.mask.unwrap().2, 285.0, "water fill for temperature");
@@ -1597,7 +1669,7 @@ mod tests {
     #[test]
     /// RRFSx/MPAS-Model src/core_init_atmosphere/mpas_init_atm_cases.F:4043-7742 at 1d6e370e.
     fn a_field_the_table_does_not_know_is_ignored_not_guessed() {
-        assert!(rule_for("TOTALCLOUD").is_none());
+        assert!(rule_for("TOTALCLOUD",scalars::AerosolInputs::RrfsA).is_none());
     }
 
     #[test]

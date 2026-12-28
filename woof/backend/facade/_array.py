@@ -474,6 +474,12 @@ def storage_at(address: int):
             return None
 
 
+def _contiguous(arr):
+    """``mx.contiguous``; MLX 0.32 has no copy kernel for a 0-d view of a larger array, so that one goes as 1-d."""
+    mx = _mx()
+    return mx.contiguous(arr.reshape(1)).reshape(()) if arr.ndim == 0 else mx.contiguous(arr)
+
+
 def _materialize(arr):
     mx = _mx()
     return mx.contiguous(arr.reshape(-1))
@@ -1001,11 +1007,11 @@ class ndarray:
             return self.transpose().copy().transpose()
         mx = _mx()
         if self.dtype == np.complex128:
-            return ndarray(self.shape, self.dtype, _storage=Storage(mx.contiguous(self._values()), self.dtype))
+            return ndarray(self.shape, self.dtype, _storage=Storage(_contiguous(self._values()), self.dtype))
         return ndarray(self.shape, self.dtype,
-                       _storage=Storage(mx.contiguous(self._values()), self._st.dtype)) \
+                       _storage=Storage(_contiguous(self._values()), self._st.dtype)) \
             if self._same_item() else ndarray(self.shape, self.dtype, _storage=Storage(
-                mx.contiguous(self._values()).view(storage_mx_dtype(self.dtype)), self.dtype))
+                _contiguous(self._values()).view(storage_mx_dtype(self.dtype)), self.dtype))
 
     def astype(self, dtype, copy=True, order="K", casting=None):
         dtype = np.dtype(dtype)

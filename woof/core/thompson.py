@@ -28,6 +28,14 @@ RAIN_SNOW_CLOSURE_DEFINES = (("THOMPSON_RAIN_SNOW_CLOSURE", 1),)
 #: of the aerosol-aware schemes (thompson_aerosol_warm.cu, thompson_fork.cu)
 #: carry one #ifdef block that forms lamc from the updated cloud mass xrc.
 LAMC_UPDATED_RC_DEFINES = (("THOMPSON_LAMC_UPDATED_RC", 1),)
+#: RunConfig.thompson_warm_rime_to_rain (finding FQ26): every Thompson unit
+#: that computes the at-or-above-0 C frozen block (thompson.cu's warm
+#: network, thompson_classic.cu, the generated column, thompson_fork.cu and
+#: the aerosol warm unit with its shared header) carries an #ifdef block that
+#: takes WRF's dt > 120 s branch at every dt: the cloud water snow and
+#: graupel collect there goes to rain (prr_rcw), not to frozen mass that
+#: then melts with Lf cooling it never released.
+WARM_RIME_TO_RAIN_DEFINES = (("THOMPSON_WARM_RIME_TO_RAIN", 1),)
 
 
 def rain_snow_closure_due(cfg) -> bool:
@@ -47,13 +55,25 @@ def lamc_updated_rc_due(cfg) -> bool:
     return run_reads(cfg, "thompson_lamc_updated_rc")
 
 
-def _closure_kernel(func: str, rain_snow_closure: bool):
+def warm_rime_to_rain_due(cfg) -> bool:
+    """Whether RunConfig.thompson_warm_rime_to_rain (finding FQ26) reaches
+    ``cfg``'s Thompson: on (correct mode's default) and read by the
+    selected microphysics (mp_physics = 8, 28 or 38)."""
+    from woof.quirk_corrections import run_reads
+    return run_reads(cfg, "thompson_warm_rime_to_rain")
+
+
+def _closure_kernel(func: str, rain_snow_closure: bool,
+                    warm_rime_to_rain: bool = False):
     """``thompson.cu``'s ``func``, with the rain-snow closure define when
-    ``rain_snow_closure``; otherwise the stock kernel."""
-    if not rain_snow_closure:
+    ``rain_snow_closure`` and the warm-rime define when
+    ``warm_rime_to_rain``; otherwise the stock kernel."""
+    defines = ((RAIN_SNOW_CLOSURE_DEFINES if rain_snow_closure else ())
+               + (WARM_RIME_TO_RAIN_DEFINES if warm_rime_to_rain else ()))
+    if not defines:
         return get_kernel("thompson", func)
     from woof.core.kernels import get_kernel_int_defines
-    return get_kernel_int_defines("thompson", func, RAIN_SNOW_CLOSURE_DEFINES)
+    return get_kernel_int_defines("thompson", func, defines)
 
 _COLUMN_TPB = 32
 _SHALLOW_KMAX = 64
@@ -854,7 +874,8 @@ def launch_warm_frozen_source_network(
         temperature, pressure, qv, rain_cloud_efficiency,
         snow_cloud_efficiency, rain_snow_tables,
         rain_graupel_tables, dt: float, *,
-        rain_snow_closure: bool = False) -> None:
+        rain_snow_closure: bool = False,
+        warm_rime_to_rain: bool = False) -> None:
     """Apply WRF-ordered warm-level rain and frozen-hydrometeor sources.
 
     The companion fused cold kernel already owns all ambient sub-freezing
@@ -868,6 +889,8 @@ def launch_warm_frozen_source_network(
     rain/graupel collision and melting branches.  ``graupel_number_shadow``
     is classic Thompson's transient same-call ``ng1d`` moment, not a
     prognostic GPUWM state variable.
+    ``warm_rime_to_rain`` (RunConfig.thompson_warm_rime_to_rain, FQ26)
+    compiles the unit with WRF's dt > 120 s riming branch taken at every dt.
     """
     _, size = _validate_fields({
         "qc": qc,
@@ -918,7 +941,8 @@ def launch_warm_frozen_source_network(
     device_id = getattr(getattr(qc, "device", None), "id", None)
     threads = 64 if device_id is None else _warm_network_threads(device_id)
     blocks = (size + threads - 1) // threads
-    _closure_kernel("thompson_warm_frozen_source_network", rain_snow_closure)(
+    _closure_kernel("thompson_warm_frozen_source_network", rain_snow_closure,
+                    warm_rime_to_rain)(
         (blocks,), (threads,),
         (qc, qr, nr, qs, qg, graupel_number_shadow,
          graupel_melt_marker, snow_melt_marker,
@@ -932,7 +956,8 @@ def launch_warm_frozen_source_network_from_owner(
         qc, qr, nr, qs, qg, graupel_number_shadow,
         graupel_melt_marker, snow_melt_marker,
         temperature, pressure, qv, table_owner, dt: float, *,
-        rain_snow_closure: bool = False) -> None:
+        rain_snow_closure: bool = False,
+        warm_rime_to_rain: bool = False) -> None:
     """Launch the complete ambient-warm source path from one table owner."""
     from woof.core.thompson_runtime import DeviceClassicTableSet
 
@@ -947,7 +972,8 @@ def launch_warm_frozen_source_network_from_owner(
         temperature, pressure, qv,
         tables.rain_cloud_efficiency, table_owner.t_Efsw,
         tables.rain_snow_tables, tables.rain_graupel_tables, dt,
-        rain_snow_closure=rain_snow_closure)
+        rain_snow_closure=rain_snow_closure,
+        warm_rime_to_rain=warm_rime_to_rain)
 
 
 def launch_final_phase_cleanup(
@@ -2207,6 +2233,31 @@ def launch_adapter_entry(
          np.int32(ny * nx)))
 
 
+def launch_layer_air(temperature, pressure, qv, interface_scratch) -> None:
+    """The dry air of each layer from the state handed in (kernels/thompson_fall.cu), kept in the first ``nz`` levels of
+    ``interface_scratch`` until :func:`launch_fall_air`."""
+    layer_air = interface_scratch[:-1]
+    _, size = _validate_fields({"temperature": temperature, "pressure": pressure, "qv": qv, "layer_air": layer_air})
+    get_kernel("thompson_fall", "thompson_layer_air")(
+        _element_grid(size), (_ELEMENT_TPB,), (temperature, pressure, qv, layer_air, np.int32(size)))
+
+
+def launch_fall_air(temperature, qv, interface_scratch, frozen_density, rain_density):
+    """Set the fall on the layers' own dry air and return the pressure its kernels are handed.
+
+    Thompson works the density out again after the phase changes, while the model's layers keep theirs, so the ground got
+    more or less water than the layers lost.  ``frozen_density`` and ``rain_density`` (its zero and its sign stay) become
+    the layers' own, and at the pressure returned the kernels' own expression gives it too.
+    """
+    layer_air = interface_scratch[:-1]
+    _, size = _validate_fields({"temperature": temperature, "qv": qv, "layer_air": layer_air,
+                                "frozen_density": frozen_density, "rain_density": rain_density})
+    get_kernel("thompson_fall", "thompson_fall_air")(
+        _element_grid(size), (_ELEMENT_TPB,),
+        (temperature, qv, layer_air, frozen_density, rain_density, np.int32(size)))
+    return layer_air
+
+
 def launch_adapter_masks(qr, qg, entry_graupel, rain_columns,
                          graupel_columns) -> None:
     """The post-source rain and graupel fallout column masks in one launch.
@@ -2286,6 +2337,7 @@ __all__ = [
     "launch_cold_rain_source_network",
     "launch_cold_rain_snow_graupel_network",
     "launch_effective_radius",
+    "launch_fall_air",
     "launch_final_phase_cleanup",
     "launch_frozen_vapor_network",
     "launch_frozen_vapor_network_from_owner",
@@ -2300,6 +2352,7 @@ __all__ = [
     "launch_ice_deposition",
     "launch_ice_nucleation",
     "launch_ice_sedimentation",
+    "launch_layer_air",
     "launch_rain_evaporation",
     "launch_rain_freezing",
     "launch_rain_graupel_collection",

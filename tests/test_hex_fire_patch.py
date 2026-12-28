@@ -18,7 +18,9 @@ def _settings(**fire):
     (dict(sr_x=4), "sr_x"),
     (dict(fire_fuel_read=1), "constant fuel"),
     (dict(fs_firebrand_gen_lim=3), "spotting"),
-    (dict(fire_smoke=True), "smoke"),
+    (dict(fire_smoke=True, fire_smk_scheme=2), "fire_smk_scheme"),
+    (dict(fire_smoke=True, fire_tracer_smoke=-0.1), "fire_tracer_smoke"),
+    (dict(fire_smoke=True, fire_smk_ext=0.0), "fire_smk_ext"),
     (dict(fire_atm_feedback=-1.0), "feedback"),
     (dict(not_a_key=1), "unknown"),
     (dict(fire_fuel_left_method=2), "fuel_left_method"),
@@ -288,3 +290,116 @@ def test_door_seat_refusal_names_the_fire_patch(tmp_path):
     arguments = SimpleNamespace(fire_patch_settings=object(), samehost_devices=[0, 1])
     assert "--fire-patch acts in the one-card resident dycore" in suite_route_seat_refusal(arguments, environ={})
     assert suite_route_seat_refusal(SimpleNamespace(fire_patch_settings=object()), environ={}) is None
+
+
+# ------------------------------------------------------------------------------- crown fire (opt-in)
+
+def test_door_toml_takes_the_opt_in_crown_fire(tmp_path):
+    from woof.hex.fire_patch import load_door_config
+    assert load_door_config(_door(tmp_path)).fire_fields().fire_crown == 0
+    s = load_door_config(_door(tmp_path, _DOOR_TOML.replace(
+        "fire_fuel_cat = 3", "fire_fuel_cat = 4\nfire_crown = 1\nfire_crown_cbh = 2.5", 1)))
+    cfg = s.fire_fields()
+    assert (cfg.fire_crown, cfg.fire_crown_cbh) == (1, 2.5)
+    assert load_door_config(_door(tmp_path, _DOOR_TOML.replace(
+        "fire_fuel_cat = 3", "fire_fuel_cat = 4\nfire_crown = 2", 1), "h.toml")).fire_fields().fire_crown == 2
+
+
+@pytest.mark.parametrize("keys, message", [
+    ("fire_crown = 3", "fire_crown must be"),
+    ("fire_crown = true", "fire_crown must be"),
+    ("fire_crown = 1.0\nfire_crown_cbh = 2.0", "fire_crown must be"),
+    ("fire_crown = 1", "needs fire_crown_cbh > 0"),
+    ("fire_crown = 2\nfire_crown_cbh = -1.0", "fire_crown_cbh must be"),
+    ("fire_crown = 1\nfire_crown_cbh = nan", "fire_crown_cbh must be"),
+])
+def test_door_toml_refuses_a_crown_fire_it_cannot_run(tmp_path, keys, message):
+    from woof.hex.fire_patch import load_door_config
+    with pytest.raises(ValueError, match=message):
+        load_door_config(_door(tmp_path, _DOOR_TOML.replace("fire_fuel_cat = 3", f"fire_fuel_cat = 3\n{keys}", 1)))
+
+
+def test_a_resume_with_another_fire_crown_is_refused_by_name(tmp_path):
+    from woof.hex.fire_patch import check_carried, load_door_config
+    off = load_door_config(_door(tmp_path))
+    crown = load_door_config(_door(tmp_path, _DOOR_TOML.replace("fire_fuel_cat = 3", "fire_fuel_cat = 3\nfire_crown = 2"),
+                                   "c.toml"))
+    check_carried(crown, dict(identity=crown.identity()))
+    for written, now, named in ((off, crown, "[fire] fire_crown (checkpoint 0, now 2)"),
+                                (crown, off, "[fire] fire_crown (checkpoint 2, now 0)")):
+        with pytest.raises(ValueError, match="differs from the fire patch this checkpoint") as info:
+            check_carried(now, dict(identity=written.identity()))
+        assert named in str(info.value)
+    # A checkpoint written before the crown keys existed is the crown-off fire.
+    legacy = off.identity()
+    legacy["fire"] = {k: v for k, v in legacy["fire"].items() if k not in ("fire_crown", "fire_crown_cbh")}
+    check_carried(off, dict(identity=legacy))
+    with pytest.raises(ValueError, match=r"\[fire\] fire_crown \(checkpoint 0, now 2\)"):
+        check_carried(crown, dict(identity=legacy))
+
+
+def test_exact_mode_refuses_the_crown_fire_on_the_patch(tmp_path):
+    from woof.hex.fire_patch import load_door_config, refuse_crown_in_exact_mode
+    off = load_door_config(_door(tmp_path))
+    crown = load_door_config(_door(tmp_path, _DOOR_TOML.replace("fire_fuel_cat = 3", "fire_fuel_cat = 3\nfire_crown = 2"),
+                                   "c.toml"))
+    for mode in ("exact", "correct", None):
+        refuse_crown_in_exact_mode(off, mode)
+        refuse_crown_in_exact_mode(None, mode)
+    refuse_crown_in_exact_mode(crown, "correct")
+    for mode in ("exact", None):
+        with pytest.raises(ValueError, match="fire_crown is refused in physics mode exact"):
+            refuse_crown_in_exact_mode(crown, mode)
+
+
+# -- smoke (opt-in, WRF's tracer_opt = 3) -------------------------------------------------------------------------
+
+
+def _chemistry(tmp_path, block, name="chemistry.json"):
+    import json
+    path = tmp_path / name
+    path.write_text(json.dumps({"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": block}), encoding="utf-8")
+    return path
+
+
+def test_door_toml_takes_the_opt_in_smoke(tmp_path):
+    from woof.hex.fire_patch import load_door_config
+    s = load_door_config(_door(tmp_path, _DOOR_TOML.replace(
+        "fire_fuel_cat = 3", "fire_fuel_cat = 3\nfire_smoke = true\nfire_smk_scheme = 1\nfire_tracer_smoke = 0.03")))
+    cfg = s.fire_fields()
+    assert (cfg.fire_smoke, cfg.fire_smk_scheme, cfg.fire_tracer_smoke) == (True, 1, 0.03)
+    assert s.identity()["fire"]["fire_smoke"] is True
+    # Off by default, as WRF's tracer_opt = 0.
+    assert load_door_config(_door(tmp_path, name="off.toml")).fire_fields().fire_smoke is False
+
+
+def test_a_resume_with_other_smoke_is_refused_by_name(tmp_path):
+    from woof.hex.fire_patch import check_carried, load_door_config
+    carried = dict(identity=load_door_config(_door(tmp_path)).identity())
+    smoky = load_door_config(_door(tmp_path, _DOOR_TOML.replace("fire_fuel_cat = 3", "fire_fuel_cat = 3\nfire_smoke = true"),
+                                   "smoky.toml"))
+    with pytest.raises(ValueError, match=r"\[fire\] fire_smoke \(checkpoint False, now True\)"):
+        check_carried(smoky, carried)
+
+
+def test_the_sfire_smoke_sets_are_fed_by_the_fire_patch(tmp_path):
+    """emission.sfire is a fire-patch-sourced process on hex: the sets load, and the patch and the row pair up."""
+    from woof.hex import chem_wrf
+    from woof.hex.fire_patch import load_door_config, smoke_pairing_refusal, smoke_rows
+    assert "emission.sfire" in chem_wrf.FIRE_PATCH_PROCESSES and "emission.sfire" not in chem_wrf.UNPORTED_PROCESSES
+    for name, processes in (("sfire_smoke", ("emission.sfire",)), ("sfire_smoke_mixed", ("emission.sfire", "mixing.vertmx"))):
+        _set, table, _values = chem_wrf.load_table({"wrf_chem": {"chem_sets": name}})
+        assert tuple(table.processes) == processes
+        assert [row.name for row in table.transported] == ["fire_smoke"]
+        assert smoke_rows(_chemistry(tmp_path, {"chem_sets": name}, f"{name}.json")) == ("fire_smoke",)
+    assert smoke_rows(None) == ()
+    assert smoke_rows(_chemistry(tmp_path, {"chem_sets": "dust"}, "dust.json")) == ()
+    plain = load_door_config(_door(tmp_path))
+    smoky = load_door_config(_door(tmp_path, _DOOR_TOML.replace("fire_fuel_cat = 3", "fire_fuel_cat = 3\nfire_smoke = true"),
+                                   "smoky.toml"))
+    assert smoke_pairing_refusal(None, ()) is None
+    assert smoke_pairing_refusal(plain, ()) is None
+    assert smoke_pairing_refusal(smoky, ("fire_smoke",)) is None
+    assert "chem_sets = \"sfire_smoke\"" in smoke_pairing_refusal(smoky, ())
+    assert "fire_smoke = true" in smoke_pairing_refusal(plain, ("fire_smoke",))
+    assert "fire_smoke = true" in smoke_pairing_refusal(None, ("fire_smoke",))

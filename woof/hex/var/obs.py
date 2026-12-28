@@ -18,8 +18,9 @@ way ``oops::Observers`` / ``ufo::ObsOperator`` / ``ufo::LinearObsOperator`` do i
   about this state at the given outer-loop ``iteration`` on the obs space's
   :class:`~.filters.QCState` (kept across loops by the caller); ``mask`` then also needs the QC
   flag to pass and ``err`` is the filters' effective error;
-* with ``varqc: {huber: delta}`` (opt-in) ``err`` is the Huber-reweighted error about this state
-  and :meth:`HexObsTerm.jo_nonlinear` the Huber Jo (:mod:`.filters`);
+* with ``varqc`` (opt-in: ``{huber: delta}``, ``{andersson_jarvinen: {...}}`` or ``{student_t: {nu}}``)
+  ``err`` is the reweighted error about this state and :meth:`HexObsTerm.jo_nonlinear` the robust
+  Jo (:mod:`.filters`);
 * ``linearisation="full"`` (opt-in, :mod:`.fulltl`) minimises with the derivative of the nonlinear
   operator about each observation's own state; an obs space's ``linear_operator`` is then not used.
 """
@@ -35,7 +36,7 @@ from .geometry import HexVarGeometry
 from .geovals import GeoVaLsRefusal, LinearGetValues, get_values
 from .interp import MISSING, BarycentricInterpolator
 from .ioda import ObsSpace
-from .filters import FilterData, ObsFilters, QCState, huber_error, huber_options, huber_rho
+from .filters import FilterData, ObsFilters, QCState, huber_error, huber_rho, varqc_options
 from .fulltl import FullLinearGetValues, check_linearisation, full_operator
 from .ufo import Operator, OperatorRefusal, make_operator
 
@@ -72,7 +73,9 @@ class _Space:
         if traj is not None:
             slot, self.interp = traj.locate(cfg.obs, self.interp)
         self.filters = ObsFilters(cfg.filters or (), self.simulated)
-        self.huber = huber_options(cfg.varqc)
+        parsed = varqc_options(cfg.varqc)
+        self.huber = parsed.delta if parsed is not None and parsed.family == "huber" else None
+        self.varqc = None if parsed is None or parsed.is_gaussian else parsed   # the robust norm in use
         names = tuple(dict.fromkeys((*self.nl.geovars, *self.lin.geovars, *sorted(self.filters.geovars()))))
         self.geovals = (get_values(geom, state, self.interp, names) if traj is None
                         else traj.get_values(geom, self.interp, names, slot))
@@ -117,15 +120,18 @@ class _Space:
         self.yo, self.mask = yo.ravel(), ok.ravel()
         self.d = np.where(self.mask, yo.ravel() - self.hofx.ravel(), 0.0)
         self.err_obs = np.where(self.mask, err.ravel(), 1.0)
-        self.err = huber_error(self.err_obs, self.d, self.huber) if self.huber else self.err_obs
+        self.err = (huber_error(self.err_obs, self.d, self.huber) if self.huber
+                    else self.varqc.error(self.err_obs, self.d) if self.varqc else self.err_obs)
         self.size = n * nv
 
     def jo_nonlinear(self) -> float:
-        """Jo about this state: 0.5 sum z^2, or the Huber norm with ``varqc``."""
+        """Jo about this state: 0.5 sum z^2, or the robust norm with ``varqc``."""
 
         z = np.where(self.mask, self.d / self.err_obs, 0.0)
         if self.huber:
             return float(np.sum(np.where(self.mask, huber_rho(z, self.huber), 0.0)))
+        if self.varqc:
+            return float(np.sum(np.where(self.mask, self.varqc.rho(z), 0.0)))
         return 0.5 * float(np.dot(z, z))
 
     def tl(self, x):

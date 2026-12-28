@@ -81,12 +81,17 @@ class ComposedRadiation:
     """Keep each spectrum's own heating, flux and restart authority."""
     @property
     def native_eclipse(self):
-        """A Dudhia shortwave leaf dims SOLTOP in its kernel, so the driver must not scale again.
+        """True when the shortwave leaf dims the incoming solar flux itself.
 
-        Only Dudhia is looked through: other leaves keep their post-hoc handling.
+        The driver then must not scale its output again
+        (PhysicsDriver's post-hoc eclipse transmission).  The leaf's own
+        ``native_eclipse`` declaration is the authority: Dudhia dims SOLTOP
+        and legacy RRTMG dims SCON before transport, as WRF's SWRAD and
+        RRTMG_SWRAD do, and either keeps doing so when paired with a
+        different longwave.  A leaf without the declaration, or no
+        shortwave leaf, keeps the post-hoc handling.
         """
-        from woof.core.dudhia import DudhiaShortwaveRadiation
-        return isinstance(self.shortwave_adapter, DudhiaShortwaveRadiation)
+        return bool(getattr(self.shortwave_adapter, "native_eclipse", False))
 
     @property
     def spectrum_adapters(self):
@@ -208,6 +213,7 @@ class ComposedRadiation:
             swddif=getattr(sw, "swddif", None) if sw is not None else None,
             swdownc=getattr(sw, "swdownc", None) if sw is not None else None,
             swddirc=getattr(sw, "swddirc", None) if sw is not None else None,
+            solcon=getattr(sw, "solcon", None) if sw is not None else None,
             aod5503d=getattr(sw,"aod5503d",None),
             aerosol2d=getattr(sw,"aerosol2d",None),
             aodtot=getattr(sw, "aodtot", None) if sw is not None else None,
@@ -436,6 +442,8 @@ def make_radiation(cfg, start_time, latitude_deg, longitude_deg, *,
                 smoke_options["transported_smoke"] = transported
             return RRTMGLegacyRadiation(*args, p_top=p_top, o3input=cfg.o3input,
                 ghg_input=int(getattr(cfg, "ghg_input", 0)),
+                cldovrlp=int(getattr(cfg, "cldovrlp", 2)),
+                idcor=int(getattr(cfg, "idcor", 0)),
                 ozone_parent=ozone_parent, ozone_routing=ozone_routing,
                 longwave=longwave, shortwave=shortwave,
                 aer_opt=int(getattr(cfg, "aer_opt", 0)) if shortwave else 0,
@@ -564,7 +572,7 @@ class ColumnTableRadiation:
         if cup_active:
             from woof.core.kfcup_radiation import merge_kfcup_clouds
             moist['qc'],cf=merge_kfcup_clouds(moist['qc'].copy(),cf,flags,fields,cfg,level_major=True)
-        from woof.core.mynn_radiation import merge_mynn_bl_clouds, mynn_bl_cloud_active, wrf_itimestep, phase_elapsed
+        from woof.core.mynn_radiation import merge_mynn_bl_clouds, mynn_bl_cloud_active, resolved_cloud_kept, wrf_itimestep, phase_elapsed
         active_bl=(int(cfg.icloud)!=3 and mynn_bl_cloud_active(
             getattr(cfg,'bl_pbl_physics',0),getattr(cfg,'icloud_bl',0)))
         if active_bl:
@@ -577,7 +585,7 @@ class ColumnTableRadiation:
             icloud_bl=0 if int(cfg.icloud)==3 else getattr(cfg,'icloud_bl',0),
             itimestep=wrf_itimestep(phase_elapsed(state),cfg.dt) if active_bl else 1,
             bl_mynn_version=getattr(cfg,'bl_mynn_version','wrf_461'),
-            temperature=t if active_bl else None)
+            temperature=t if active_bl else None, keep_resolved=resolved_cloud_kept(cfg))
         from woof.core.column_cumulus import merge_column_cumulus_clouds
         moist['qc'],moist['qi'],cf=merge_column_cumulus_clouds(
             moist['qc'],moist['qi'],cf,fields=fields,cfg=cfg,columns=grid)
@@ -589,7 +597,14 @@ class ColumnTableRadiation:
         julian,xtime,gmt=calendar_scalars(self.start_time,state.elapsed_seconds,generation=getattr(cfg,'solar_generation','wrf_480'))
         declin,solcon=radconst(julian)
         minutes=np.float32(cfg.radt if cfg.radt>0 else cfg.radt_minutes)
-        cosine=cp.asarray(calc_coszen(julian,xtime+minutes*np.float32(.5),gmt,
+        if getattr(cfg,'solar_generation','wrf_480')=='almanac':
+            from datetime import timedelta
+            from woof.core.solar import solar_geometry_device
+            pair,cosine,_=solar_geometry_device(julian,xtime+minutes*np.float32(.5),gmt,
+                cp.asarray(self.latitude_deg).reshape(-1),cp.asarray(self.longitude_deg).reshape(-1),generation='almanac',
+                year=(self.start_time+timedelta(seconds=float(state.elapsed_seconds))).year)
+            solcon=np.float32(cp.asnumpy(pair)[1])
+        else:cosine=cp.asarray(calc_coszen(julian,xtime+minutes*np.float32(.5),gmt,
             cp.asnumpy(self.latitude_deg).reshape(-1),cp.asnumpy(self.longitude_deg).reshape(-1),declin))
         defs=(('GDD_MAX_LEVELS',nz),)
         # Above 256 levels (128 on Metal) goddard_bands_columns keeps its column arrays in a

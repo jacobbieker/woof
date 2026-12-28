@@ -289,7 +289,7 @@ def primal(g, tr):
     get_kernel("smag2d", "wrf_smag3d_km")(grid, (64, 1, 1), common + (
         f32(g.c_s), f32(dycore._PRANDTL), f32(g.dt), f32(g.mix_upper_bound),
         i32(g.isotropic), tr["defor11"], tr["defor22"], tr["defor12"], tr["bn2"]) + tuple(r)
-        + dims)
+        + dims + (i32(0),))   # the slope cap, off under strict numerics
     bc(r[0], r[1]); bc(r[2], r[3])
     return {{"k2": dict(zip(D.K2_STATE, (km, kh))), "n2": {{"bn2": bn}},
              "k3": dict(zip(D.K3_STATE, r))}}

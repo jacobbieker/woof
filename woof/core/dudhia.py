@@ -75,7 +75,7 @@ def wrf_solar_geometry(valid_time: datetime, latitude_deg, longitude_deg,
         raise ValueError("hour_offset_seconds must be finite")
     from woof.core.solar import solar_generation, geometry_at
     solar_generation(generation)
-    if generation == "wrf_480":
+    if generation != "wrf_461":
         import cupy as cp
         ds, cz, _ha = geometry_at(valid_time, latitude_deg, longitude_deg,
             hour_offset_seconds=hour_offset_seconds, generation=generation,
@@ -525,7 +525,8 @@ class DudhiaShortwaveRadiation:
         self.update_count += 1
         return RadiationResult(
             rthratenlw=cp.zeros_like(heating), rthratensw=heating,
-            swdown=swdown, glw=fields["glw"], gsw=gsw, coszen=mu32)
+            swdown=swdown, glw=fields["glw"], gsw=gsw, coszen=mu32,
+            solcon=float(solcon))
 
     def __call__(self, *, atmosphere, fields, state, cfg):
         import cupy as cp
@@ -631,7 +632,8 @@ class DudhiaShortwaveRadiation:
             rthratenlw=cp.zeros_like(heating), rthratensw=heating,
             swdown=swdown.reshape(ny, nx), glw=fields["glw"],
             gsw=gsw.reshape(ny, nx),
-            coszen=cp.asarray(mu, dtype=cp.float32).reshape(ny, nx))
+            coszen=cp.asarray(mu, dtype=cp.float32).reshape(ny, nx),
+            solcon=float(solcon))
         self.update_count += 1
         return result
 

@@ -60,8 +60,8 @@ def setUpModule():
 
 
 def tearDownModule():
-    """pytest does not run unittest's module cleanups, and the patches above would outlive this module."""
-    unittest.case.doModuleCleanups()
+    """pytest does not run unittest's module clean-ups: the stand-in decoder stayed for every test file after this one."""
+    unittest.doModuleCleanups()
 
 
 class DecodeStage(unittest.TestCase):

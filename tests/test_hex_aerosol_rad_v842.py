@@ -141,7 +141,7 @@ def test_the_bound_call_hands_the_engine_the_source(physics):
     provider.session.layout = SimpleNamespace(dimensions=dict(nVertLevels=nl, nCellsSolve=n))
     provider.native = SimpleNamespace(get_table=lambda name: (np.array(1.0, F),))
     provider.values = {}
-    provider.rrtmg_sw_v842_resources = SimpleNamespace(driver_controls=lambda options, **kw: {},
+    provider.rrtmg_sw_v842_resources = SimpleNamespace(driver_controls=lambda options, **kw: dict(o3input=0),
                                                        radiation_sw_from_MPAS=engine_call)
     call = SimpleNamespace(time_seconds=0.0, itimestep=1, options=dict(config_microp_re=False,
                                                                        config_microp_scheme="mp_wsm6"))

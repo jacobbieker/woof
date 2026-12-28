@@ -13,7 +13,14 @@ enters the band's top level instead (on by default in correct mode for the pairs
   with the layers' dry mass.  Kessler has no separate pass: only its rain
   falls, so the flux is what qv + qc + qr lost there.
   Thompson 28 and 38 and Morrison drop rain and ice through tendencies, so
-  there it is what the pass took out of those.
+  there it is what the pass took out of those.  The WSM and WDM schemes, Lin,
+  Goddard and SBU-YLin drop them inside one column kernel, which sums the loss
+  itself in a unit compiled for a parent with such a band only
+  (``WSM6_FALL_LEVEL``, ``BAND_FALL_LEVEL``).  The band's own call may run a
+  unit of its own too (``WSM6_OPEN_TOP``, ``BAND_OPEN_TOP``): WSM6's, WDM5's,
+  WDM6's and WDM7's remap deletes what falls in the top two levels, and Lin,
+  Goddard, SBU-YLin and Milbrandt-Yau never let the top level fall, which a
+  column that reaches the model top never notices.
 * The parent steps first, so the flux of its step is known before the band's
   steps over the same interval: each of the ``parent_time_step_ratio`` steps
   starts by adding an equal part.  A parent cell's flux enters its child cells
@@ -45,14 +52,24 @@ ATTR = "_mp_fall_through"
 
 #: Species that fall, per scheme that can be measured, and their numbers.
 _ALL = ("qc", "qi", "qs", "qg", "qr")
-FALLING = {1: ("qr",), 8: _ALL, 10: _ALL, 28: _ALL, 38: _ALL}
+FALLING = {1: ("qr",), 2: ("qr", "qs", "qg", "qi"), 13: ("qr", "qs", "qi"),
+           7: ("qr", "qs", "qg", "qh", "qi"), 97: ("qr", "qs", "qg", "qi"), 3: ("qr", "qc"), 4: ("qr", "qs", "qi"), 14: ("qr", "qs", "qi"),
+           6: ("qr", "qs", "qg", "qi"), 16: ("qr", "qs", "qg", "qi"),
+           24: ("qr", "qs", "qg", "qh", "qi"), 26: ("qr", "qs", "qg", "qh", "qi"),
+           8: _ALL, 10: _ALL, 28: _ALL, 38: _ALL,
+           9: ("qi", "qs", "qg", "qh", "qr"), 18: _ALL + ("qh",)}
 #: Morrison's droplet number is a constant of the scheme and does not fall.
-NUMBER_OF = {1: {}, 8: {"qi": "ni", "qr": "nr"},
+NUMBER_OF = {**{mp: {} for mp in (1, 2, 3, 4, 6, 7, 13, 24, 97)}, **{mp: {"qr": "nr"} for mp in (14, 16, 26)},
+             8: {"qi": "ni", "qr": "nr"},
              10: {"qi": "ni", "qs": "ns", "qg": "ng", "qr": "nr"},
              28: {"qc": "nc", "qi": "ni", "qr": "nr"},
-             38: {"qc": "nc", "qi": "ni", "qg": "ng", "qr": "nr"}}
-#: What else is carried by the falling mass (graupel volume).
-CARRIED = {38: ("qvolg",)}
+             38: {"qc": "nc", "qi": "ni", "qg": "ng", "qr": "nr"},
+             9: {"qi": "ni", "qs": "ns", "qg": "ng", "qh": "nh", "qr": "nr"},
+             18: {"qc": "qndrop", "qi": "qni", "qs": "qns", "qg": "qng", "qh": "qnh", "qr": "qnr"}}
+#: What else is carried by the falling mass (graupel and hail volume).
+CARRIED = {38: ("qvolg",), 18: ("qvolg", "qvolh")}
+#: Schemes whose fallout pass holds numbers and volumes per m3.
+PER_VOLUME = (9, 18)
 
 
 def fields_of(mp: int) -> tuple:
@@ -60,9 +77,33 @@ def fields_of(mp: int) -> tuple:
     return FALLING[mp] + tuple(NUMBER_OF[mp].values()) + CARRIED.get(mp, ())
 
 
+#: Schemes whose own column kernel sums the fallout, in :func:`fields_of`'s order.
+INLINE = (2, 3, 4, 6, 7, 13, 14, 16, 24, 26, 97)
+#: Carried when the key is set, and not by default: a storm's water budget does
+#: not close with them.
+NOT_BY_DEFAULT = (3, 4, 9, 13, 14, 18)
+#: Measured and taken, and refused all the same, with the reason.
+UNSTABLE = {
+    9: ("Milbrandt-Yau's hail and graupel can grow without limit at the band's top: a two-way "
+        "test supercell stopped after 18 minutes with 1.2 kg of hail per kg of air"),
+}
+#: The parent-state attribute that holds that kernel's arrays.
+INLINE_ATTR = "_mp_fall_inline"
+#: Set on a band's state: its scheme must keep, and drop, what is in its top levels.
+OPEN_TOP_ATTR = "_mp_fall_open_top"
+
 #: Measured without the fallout, as a share of the rain at the ground: a 2 h
 #: supercell and a second storm (two-way, 1 km / 333 m, interface at 8.6 km).
-LOST_IN_STORMS = {6: ("WSM6", "77% and 185%")}
+LOST_IN_STORMS = {
+    3: ("WSM3", "9% and 355%"), 4: ("WSM5", "6% and 191%"), 6: ("WSM6", "77% and 185%"),
+    14: ("WDM5", "a gain of 16% and a loss of 1052%"),
+    16: ("WDM6", "19% and 196%"), 24: ("WSM7", "24% and 61%"), 26: ("WDM7", "23% and 111%"),
+    2: ("Lin", "29% and 67%"), 7: ("Goddard", "29% and 82%"), 97: ("Goddard (97)", "20% and 188%"),
+    9: ("Milbrandt-Yau", "a gain of 16% and a loss of 78%"), 13: ("SBU-YLin", "13% and 297%"),
+    18: ("NSSL two-moment", "14% and 46%")}
+
+_TWO_LEVELS = ("carry_fallout with mp_physics {}: two bands with different k_top share columns "
+               "of one parent, and its kernel measures at one level per column")
 
 _FROZEN = ("qi", "qs", "qg")
 #: Thompson's heat of fusion, lsub - lvap0 (J/kg).
@@ -72,15 +113,23 @@ LFUS = 2.834e6 - 2.5e6
 def refuse(pcfg, ccfg) -> None:
     """Refuse, by name, a pair whose fallout is not measured or not taken."""
     pair = (int(pcfg.mp_physics), int(ccfg.mp_physics))
-    if pair not in ((1, 1), (8, 8), (8, 1), (10, 10), (28, 28), (38, 38)):
+    if pair != (8, 1) and (pair[0] != pair[1] or pair[0] not in FALLING):
         raise PartialNestRefused(
             f"carry_fallout with mp_physics {pair[1]} in the band under {pair[0]}: "
-            "carried for Thompson (8, 28, 38), Morrison (10) or Kessler (1) in both, "
-            "and for Kessler under Thompson (8)")
+            "carried for Thompson (8, 28, 38), Morrison (10), NSSL (18), "
+            "WSM (3, 4, 6, 24), WDM (14, 16, 26), Lin (2), Goddard (7, 97), SBU-YLin (13) or Kessler (1) in both, and for Kessler under Thompson (8)")
+    if pair[0] in UNSTABLE:
+        raise PartialNestRefused(f"carry_fallout with mp_physics {pair[0]}: {UNSTABLE[pair[0]]}.  "
+                                 "Leave the key out, or use a full-depth nest")
     if pair[0] in (28, 38) and getattr(pcfg, "thompson_version", "wrf_461") == "wrf_39_noaa":
         raise PartialNestRefused(
             "carry_fallout with thompson_version = 'wrf_39_noaa' and mp_physics 28: its "
             "rain and ice fall in place and are not measured")
+    if (pair[0] == 26 and getattr(pcfg, "wdm7_version", None) == "wrf_481"
+            and getattr(pcfg, "wdm7_rain_fall_conserves_water", True) is not True):
+        raise PartialNestRefused(
+            "carry_fallout with wdm7_rain_fall_conserves_water = false: WRF 4.8.1's WDM7 "
+            "destroys rain as it falls, and the band would get it as fallout")
     if pair[0] == 8:
         from woof.thompson_generations import CLASSIC_GENERATIONS
         version = getattr(pcfg, "thompson_version", "wrf_461")
@@ -90,10 +139,21 @@ def refuse(pcfg, ccfg) -> None:
                 "inside one generated kernel and is not measured")
 
 
-def default_choice(band, pcfg, ccfg):
+def _shares_columns(band, other) -> bool:
+    """Whether two bands of one parent lie over a common parent column."""
+    def span(b, start, n):
+        first = int(getattr(b, start))
+        return first, first + int(getattr(b, n)) // int(b.parent_grid_ratio)
+    return all(max(a[0], b[0]) < min(a[1], b[1]) for a, b in (
+        (span(band, s, n), span(other, s, n))
+        for s, n in (("i_parent_start", "nx"), ("j_parent_start", "ny"))))
+
+
+def default_choice(band, pcfg, ccfg, siblings=()):
     """``(on, note)`` for a configured band that does not set the key: on in
     correct mode where the pair is carried; ``note`` says that the water is
-    lost where it is not, or is ``None``."""
+    lost where it is not, or is ``None``.  ``siblings``: the parent's other
+    bands so far."""
     from woof import correct_mode
     from woof.quirk_corrections import CORRECTIONS
     # woof_quirk_corrections = 'none' reaches a run as its keys, all off.
@@ -112,6 +172,15 @@ def default_choice(band, pcfg, ccfg):
         refuse(pcfg, ccfg)
     except PartialNestRefused as error:
         why = str(error)
+    if pair[0] in UNSTABLE and pair[0] == pair[1]:
+        why = f"carry_fallout is refused with mp_physics {pair[0]}: {UNSTABLE[pair[0]]}"
+    if why is None and pair[0] in NOT_BY_DEFAULT:
+        why = (f"carry_fallout is not on by default with mp_physics {pair[0]}; "
+               "carry_fallout = true turns it on")
+    if why is None and pair[0] in INLINE and any(
+            other.carry_fallout and int(other.k_top) != int(band.k_top)
+            and _shares_columns(band, other) for other in siblings):
+        why = _TWO_LEVELS.format(pair[0])
     if why is not None:
         return False, (
             f"rain and ice that fall through the top of this partial-depth band are lost "
@@ -152,6 +221,11 @@ def keep_checkpoint_fallout(experiment, restart):
         band, was = dc.partial_nest, stored.get(int(dc.grid_id))
         if band is not None and was is not None:
             kept = bool(was.get("carry_fallout", False))
+            if kept and int(dc.run.mp_physics) in UNSTABLE:
+                raise PartialNestRefused(
+                    f"domain grid_id = {dc.grid_id}: {restart} was written with carry_fallout = true, "
+                    f"which is now refused with mp_physics {int(dc.run.mp_physics)}: "
+                    f"{UNSTABLE[int(dc.run.mp_physics)]}.  It cannot be resumed; start a new forecast")
             if kept != bool(band.carry_fallout):
                 said = (f"domain grid_id = {dc.grid_id}: {restart} was written with "
                         f"carry_fallout = {str(kept).lower()}")
@@ -190,7 +264,8 @@ class FallThrough:
         self.falling, self.numbers = FALLING[mp], NUMBER_OF[mp]
         self.carried = CARRIED.get(mp, ())
         #: What is saved ahead of the pass.
-        self.fields = ("qv", "qc", "qr") if self.kessler else fields_of(mp)
+        self.fields = (() if mp in INLINE else
+                       ("qv", "qc", "qr") if self.kessler else fields_of(mp))
         shape = (nest.pcfg.nz - k, band.ny // r, band.nx // r)
         self.saved = cp.zeros((len(self.fields),) + shape, dtype=DTYPE)
         #: Pa kg/kg (numbers: Pa /kg) per parent step, on the parent's cells.
@@ -259,15 +334,26 @@ class FallThrough:
                 lost = cp.where(active.reshape(-1)[src + col0] != 0, lost, zero)
             self.flux[name].reshape(-1)[at] = cp.maximum(lost * DTYPE(dt), zero)
 
-    def before(self) -> None:
+    def after_inline(self, fell) -> None:
+        """The flux from the kernel's sums, ``(species, ny, nx)``."""
+        import cupy as cp
+        self.left = self.ratio
+        for name, plane in zip(self.flux, fell):
+            self.flux[name][...] = cp.maximum(plane[self.window[1:]], DTYPE(0.0))
+
+    def before(self, planes=None) -> None:
+        """``planes``: the pass's own arrays by name, else the parent's."""
         for n, name in enumerate(self.fields):
-            self.saved[n] = getattr(self.nest.parent, name)[self.window]
+            self.saved[n] = self._now(planes, name)
 
-    def _lost(self, name):
-        now = getattr(self.nest.parent, name)[self.window]
-        return (self.mass * (self.saved[self.fields.index(name)] - now)).sum(axis=0)
+    def _now(self, planes, name):
+        return (getattr(self.nest.parent, name) if planes is None else planes[name])[self.window]
 
-    def after(self) -> None:
+    def _lost(self, name, planes=None, weight=None):
+        weight = self.mass if weight is None else weight
+        return (weight * (self.saved[self.fields.index(name)] - self._now(planes, name))).sum(axis=0)
+
+    def after(self, planes=None) -> None:
         import cupy as cp
         parent, zero = self.nest.parent, DTYPE(0.0)
         self.left = self.ratio
@@ -277,14 +363,27 @@ class FallThrough:
             here = cp.maximum(self.saved[2, 0], parent.qr[self.window][0]) > zero
             self.flux["qr"][...] = cp.maximum(cp.where(here, lost, zero), zero)
             return
+        weight, per_volume = self.mass, int(self.nest.pcfg.mp_physics) in PER_VOLUME
+        if per_volume:                                        # per m3 to per kg
+            weight = weight * parent.alt[self.window]
         for name in self.falling:
-            self.flux[name][...] = cp.maximum(self._lost(name), zero)
+            lost = self._lost(name, planes)
+            if per_volume:
+                # Milbrandt-Yau divides by the next level's depth, so a little
+                # is lost between levels: no flux where the interface has none.
+                here = self.saved[self.fields.index(name), 0] + self._now(planes, name)[0]
+                lost = cp.where(here > zero, lost, zero)
+            self.flux[name][...] = cp.maximum(lost, zero)
+        for name in self.carried:
+            self.flux[name][...] = cp.maximum(self._lost(name, planes, weight), zero)
         for name, number in self.numbers.items():
-            q = self.saved[self.fields.index(name), 0] + getattr(parent, name)[self.window][0]
-            n = self.saved[self.fields.index(number), 0] + getattr(parent, number)[self.window][0]
+            q = self.saved[self.fields.index(name), 0] + self._now(planes, name)[0]
+            n = self.saved[self.fields.index(number), 0] + self._now(planes, number)[0]
+            if weight is not self.mass:
+                n = n * parent.alt[self.window][0]
             top = self.flux[name] * cp.where(q > zero, n / cp.maximum(q, DTYPE(1e-20)), zero)
             self.flux[number][...] = cp.minimum(
-                cp.maximum(self._lost(number), DTYPE(0.25) * top), top)
+                cp.maximum(self._lost(number, planes, weight), DTYPE(0.25) * top), top)
 
     def enter(self) -> None:
         """Add one child step's part to the band's top level."""
@@ -318,16 +417,17 @@ class FallThrough:
         update_diagnostics(c, nest.ccfg.hypsometric_opt)
 
 
-def before(state) -> None:
-    """The adapters' call ahead of a parent's fallout pass."""
+def before(state, planes=None) -> None:
+    """The adapters' call ahead of a parent's fallout pass; ``planes``: the
+    arrays it works on, by name, where they are not the state's own."""
     for fall in getattr(state, ATTR, ()):
-        fall.before()
+        fall.before(planes)
 
 
-def after(state) -> None:
+def after(state, planes=None) -> None:
     """The adapters' call behind it."""
     for fall in getattr(state, ATTR, ()):
-        fall.after()
+        fall.after(planes)
 
 
 def before_tendencies(state, planes, col0=0) -> None:
@@ -342,8 +442,49 @@ def after_tendencies(state, planes, dt, col0=0, active=None) -> None:
         fall.after_tendencies(planes, col0, dt, active)
 
 
+def inline_arrays(state):
+    """The arrays a scheme of :data:`INLINE` measures with, or ``None``: each
+    column's lowest level, the layers' dry mass (Pa) and the sums."""
+    return getattr(state, INLINE_ATTR, None)
+
+
+def band_arguments(state) -> dict:
+    """``fallout`` and ``open_top`` for a launcher of :data:`INLINE`."""
+    return {"fallout": inline_arrays(state), "open_top": getattr(state, OPEN_TOP_ATTR, False)}
+
+
+def after_inline(state) -> None:
+    """The adapters' call behind a scheme of :data:`INLINE`."""
+    arrays = inline_arrays(state)
+    if arrays is not None:
+        for fall in getattr(state, ATTR, ()):
+            fall.after_inline(arrays[2])
+
+
+def _bind_inline(nest, fall) -> None:
+    import cupy as cp
+    parent, cfg = nest.parent, nest.pcfg
+    nz, ny, nx = int(cfg.nz), int(cfg.ny), int(cfg.nx)
+    if inline_arrays(parent) is None:
+        c2h, dnw = (np.asarray(cp.asnumpy(v)) for v in (parent.c2h, parent.dnw))
+        setattr(parent, INLINE_ATTR, (
+            cp.full((ny, nx), nz, dtype=cp.int32),
+            cp.asarray((c2h * np.abs(dnw))[:nz], dtype=DTYPE),
+            cp.zeros((len(fall.flux), ny, nx), dtype=DTYPE)))
+    level = inline_arrays(parent)[0]
+    under = cp.asnumpy(level[fall.window[1:]])
+    if ((under != nz) & (under != nest.k)).any():
+        raise PartialNestRefused(
+            _TWO_LEVELS.format(int(cfg.mp_physics))
+            + "; set carry_fallout = false on one of them")
+    level[fall.window[1:]] = nest.k
+
+
 def attach(nest) -> FallThrough:
     """Measure ``nest``'s fallout in its parent's microphysics from now on."""
     fall = FallThrough(nest)
+    if int(nest.pcfg.mp_physics) in INLINE:
+        _bind_inline(nest, fall)
+    setattr(nest.child, OPEN_TOP_ATTR, True)
     setattr(nest.parent, ATTR, getattr(nest.parent, ATTR, ()) + (fall,))
     return fall

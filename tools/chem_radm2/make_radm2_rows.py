@@ -22,6 +22,9 @@ import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chem_ctrans"))
+from rows import gate as ctrans_gate  # noqa: E402
+
 args = [a for a in sys.argv[1:] if a != "--check"]
 CHECK = "--check" in sys.argv[1:]
 root = Path(args[0] if args else ".")
@@ -292,6 +295,9 @@ def join_shared(row):
 
 
 def dump(path, document):
+    # chem_conv_tr = 1 (convection.grell) acts on every WRF package row.
+    for row in document["rows"]:
+        ctrans_gate(row)
     text = json.dumps(document, indent=2) + "\n"
     if CHECK:
         if not path.exists() or path.read_text(encoding="utf-8") != text:

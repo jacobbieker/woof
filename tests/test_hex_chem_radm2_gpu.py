@@ -35,8 +35,8 @@ class _NoFrames:
 #: bio_emiss_opt = 1 (emission.biogenic) on vegetated USGS classes, one per column in turn: deciduous broadleaf,
 #: evergreen needleleaf, dryland cropland, grassland, mixed forest, cropland/woodland.
 BIO_LAND = (11, 14, 2, 7, 15, 6)
-BLOCKS = {"radm2": {"chem_sets": "radm2"}, "radm2sorg": {"chem_sets": "radm2sorg"},
-          "radm2_bio": {"chem_sets": "radm2", "bio_emiss_opt": 1, "bioemdt": 2.0}}
+BLOCKS = {"radm2": {"chem_sets": "radm2", "chem_conv_tr": 0}, "radm2sorg": {"chem_sets": "radm2sorg", "chem_conv_tr": 0},
+          "radm2_bio": {"chem_sets": "radm2", "chem_conv_tr": 0, "bio_emiss_opt": 1, "bioemdt": 2.0}}
 
 
 @pytest.fixture(scope="module", params=sorted(BLOCKS))
@@ -147,7 +147,7 @@ def test_inventory_emissions_are_the_wrf_paths():
     from woof.core.chem_context import chem_processes
     from woof.core.chem_driver import _cold_start, chem_step
     raw = {"schema": "gpuwm-hex.chemistry/v1",
-           "wrf_chem": {"chem_sets": "radm2", "emiss_opt": 3, "chem_sources": "synthetic-anthro"}}
+           "wrf_chem": {"chem_sets": "radm2", "chem_conv_tr": 0, "emiss_opt": 3, "chem_sources": "synthetic-anthro"}}
     seam = base._seam()
     inputs = base._profile()
     state2 = {n: inputs[n].copy() for n in

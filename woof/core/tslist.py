@@ -9,18 +9,21 @@ from __future__ import annotations
 import ctypes as ct
 import hashlib
 from pathlib import Path
+import sys
 
 import numpy as np
 
+#: ``max_ts_locs`` with no limit set: every station the file lists.
+EVERY_STATION = -1
 
-DEFAULTS = {"tslist": "", "ts_buf_size": 200, "max_ts_locs": 5,
+DEFAULTS = {"tslist": "", "ts_buf_size": 200, "max_ts_locs": EVERY_STATION,
             "max_ts_level": 15, "tslist_unstagger_winds": False}
 
 
 def validate_config(cfg):
     if not isinstance(cfg.tslist, str):
         raise ValueError("tslist must name the WRF station file")
-    for name, lower, upper in (("ts_buf_size", 1, None), ("max_ts_locs", 0, None),
+    for name, lower, upper in (("ts_buf_size", 1, None), ("max_ts_locs", EVERY_STATION, None),
                                ("max_ts_level", 1, 999)):
         value = getattr(cfg, name)
         if type(value) is not int or value < lower or (upper is not None and value > upper):
@@ -79,24 +82,33 @@ def _solar_planes(state, cfg):
     from woof.config import radiation_scheme_ids
     from woof.core.farms import FARMS_FIELDS
     driver, f = state.physics, state.physics.fields
-    if radiation_scheme_ids(cfg)[1] != 4:
-        # WRF fills SWDDNI/SWDDIF for every other shortwave scheme with the
-        # driver's Ruiz-Arias split (module_radiation_driver.F:2884-2914),
-        # which this engine does not run; refuse rather than write zeros.
+    from woof.core.ruiz_arias import RUIZ_ARIAS_SW_SCHEMES
+    sw = radiation_scheme_ids(cfg)[1]
+    if sw != 4 and sw not in RUIZ_ARIAS_SW_SCHEMES:
+        # WRF fills SWDDNI/SWDDIF for Dudhia and GSFC with the driver's
+        # Ruiz-Arias split (module_radiation_driver.F:2882-2914; the physics
+        # driver runs it while this output is on); other schemes are not
+        # wired to hand either over.
         raise ValueError("tslist WRF-Solar output (solar_diagnostics = 1) needs "
-                         "ra_sw_physics = 4: other shortwave schemes take SWDDNI and "
-                         "SWDDIF from WRF's Ruiz-Arias split, which is not ported")
+                         "ra_sw_physics = 4 (RRTMG), 1 (Dudhia) or 2 (GSFC): "
+                         f"ra_sw_physics = {sw} hands over no SWDDNI or SWDDIF")
     from woof.core.solar_diagnostics import HISTORY
     # The diagnostics' persistent (ny, nx) slots (solar_diagnostics.update
     # writes them every step): the pointers the sampler binds stay valid.
     slots = {meta[0]: slot for slot, meta in HISTORY.items()}
     planes = [state.scratch((cfg.ny, cfg.nx), slots[name]) for name in SOLAR_DIAGNOSTIC_COLUMNS]
     planes.extend(f[name] for name in ("swdown", "swddni", "swddif"))
-    if driver.surface_swdownc is None or driver.surface_swddnic is None:
-        raise ValueError("tslist WRF-Solar output needs the shortwave's clear-sky "
-                         "SWDOWNC and SWDDNIC")
-    planes.extend((driver.surface_swdownc, driver.surface_swddnic))
-    if int(getattr(cfg, "swint_opt", 0) or 0) == 2:
+    farms = int(getattr(cfg, "swint_opt", 0) or 0) == 2
+    if sw != 4 and not farms:
+        # wrf_timeseries.F (4.8.1:519-544): clear sky only under RRTMG or
+        # FARMS, MISSING otherwise.
+        planes.extend([None, None])
+    else:
+        if driver.surface_swdownc is None or driver.surface_swddnic is None:
+            raise ValueError("tslist WRF-Solar output needs the shortwave's clear-sky "
+                             "SWDOWNC and SWDDNIC")
+        planes.extend((driver.surface_swdownc, driver.surface_swddnic))
+    if farms:
         planes.extend(f[name] for name in FARMS_FIELDS if name != "swddir2")
     else:
         planes.extend([None] * 5)
@@ -117,6 +129,43 @@ def _transform(grid, first, second, direction):
         raise RuntimeError(rust_bridge.last_error(library))
 
 
+def _names(rows, most=12):
+    """Prefix and station name of plan rows, the first ``most`` of them."""
+    words = [f"{row[9]} ({row[10].strip()})" if row[10].strip() else row[9] for row in rows]
+    return ", ".join(words[:most]) + (
+        f" and {len(words) - most} more" if len(words) > most else "")
+
+
+def skipped_stations(cfg, source, placed):
+    """Name every listed station that gets no file, or None when all do.
+
+    WRF drops both kinds without a word: a station past ``max_ts_locs`` and
+    one whose nearest cell is off the grid. Files exist only for the rest, so
+    a reader who listed twenty stations is told which ones to look for.
+    """
+    from woof.tslist_bridge import read_stations
+    rows = [row.split("\t") for row in source.splitlines()]
+    kept = {row.split("\t")[0] for row in placed.splitlines()}
+    outside = [row for row in rows if row[0] not in kept]
+    beyond = []
+    if cfg.max_ts_locs != EVERY_STATION:
+        read = {row[0] for row in rows}
+        _, everything = read_stations(cfg.tslist, EVERY_STATION, ideal=cfg.map_proj == 0)
+        beyond = [row for row in (line.split("\t") for line in everything.splitlines())
+                  if row[0] not in read]
+    if not outside and not beyond:
+        return None
+    total = len(rows) + len(beyond)
+    words = [f"station time series on domain {cfg.grid_id}: {len(kept)} of "
+             f"{total} listed station(s) get files"]
+    if outside:
+        words.append(f"off this domain: {_names(outside)}")
+    if beyond:
+        words.append(f"past max_ts_locs = {cfg.max_ts_locs}: {_names(beyond)}; "
+                     "leave max_ts_locs out to read them all")
+    return ". ".join(words)
+
+
 def placement(node, streamed=None):
     """One setup readback of selected static header metadata, never per step."""
     import cupy as cp
@@ -129,19 +178,10 @@ def placement(node, streamed=None):
     if geographic and cfg.map_proj != 0:
         _transform(node.grid, first, second, 1)
     placed = place_stations(source, first, second, cfg.nx, cfg.ny)
-    wanted = [row.split("\t") for row in source.splitlines()]
+    skipped = skipped_stations(cfg, source, placed)
+    if skipped is not None:
+        print(f"note: {skipped}", file=sys.stderr, flush=True)
     rows = [row.split("\t") for row in placed.splitlines()]
-    kept = {row[0] for row in rows}
-    outside = [row[9] for row in wanted if row[0] not in kept]
-    if outside:
-        # WRF skips a station that lies outside a domain without a word, so
-        # a mistyped or misplaced station used to mean no files at all.
-        import warnings
-        warnings.warn(
-            f"tslist: d{int(cfg.grid_id):02d} writes no time series for "
-            f"{', '.join(outside)}: outside the domain"
-            + (" (no station in it at all, so no tslist files for this domain)"
-               if not rows else ""), RuntimeWarning, stacklevel=2)
     ij = np.array([(int(row[1]) - 1, int(row[2]) - 1) for row in rows], dtype=np.int32).reshape(-1, 2)
     if not rows:
         return geographic, placed, ij

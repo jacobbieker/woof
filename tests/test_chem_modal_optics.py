@@ -309,7 +309,7 @@ def _radm2sorg_config(**kwargs):
                   run_seconds=3600., moist=True, chem_sets="radm2sorg", bl_pbl_physics=1,
                   sf_sfclay_physics=1, sf_surface_physics=2, ra_lw_physics=4,
                   ra_sw_physics=4, aer_ra_feedback=1, aer_op_opt=1,
-                  ra_rrtmg_variant="rrtmg_legacy")
+                  ra_rrtmg_variant="rrtmg_legacy", chem_conv_tr=0)
     values.update(kwargs)
     return RunConfig(**values)
 

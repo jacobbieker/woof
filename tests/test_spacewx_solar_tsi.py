@@ -22,7 +22,7 @@ from conftest import requires_gpu  # noqa: E402
 
 def _cfg(**overrides):
     values = dict(nx=6, ny=4, nz=5, dx=3000.0, dy=3000.0, ztop=20000.0,
-                  dt=20.0, run_seconds=3600.0, ra_physics=4)
+                  dt=20.0, run_seconds=3600.0, ra_physics=4, solar_generation="wrf_480")
     values.update(overrides)
     return RunConfig(**values)
 
@@ -213,6 +213,14 @@ def test_modes_and_for_run_check_the_whole_window(tmp_path):
     assert si.SolarVariability.for_run(_cfg(), datetime(2024, 5, 10)) is None
 
 
+def test_the_absolute_mode_divides_by_the_constant_of_the_runs_own_sun(tmp_path):
+    path = _csv(tmp_path, [("2024-05-10", 1361.0), ("2024-05-11", 1361.0)])
+    for generation, constant in (("almanac", 1361.0), ("wrf_480", 1370.0), ("wrf_461", 1370.0)):
+        cfg = _cfg(solar_tsi_opt=1, solar_tsi_source=str(path), solar_generation=generation)
+        sv = si.SolarVariability.for_run(cfg, datetime(2024, 5, 10, 6))
+        assert sv.factor(0.0) == pytest.approx(1361.0 / constant), generation
+
+
 def test_scale_moves_every_shortwave_output_and_no_longwave(tmp_path):
     from types import SimpleNamespace
     sv = si.SolarVariability(si.read_series(_csv(tmp_path, [("2024-05-10", 1360.0)])),
@@ -274,7 +282,7 @@ def _driver(tmp_path, **overrides):
 
     cfg = _base_config(ra_physics=0, ra_lw_physics=4, ra_sw_physics=4,
                        sf_surface_physics=2, sf_sfclay_physics=91, bl_pbl_physics=1,
-                       run_seconds=600.0, **overrides)
+                       run_seconds=600.0, solar_generation="wrf_480", **overrides)
     coord = make_vertical_coord(cfg.nz)
     base = make_base_state(coord, lambda z: 298.0 + 0.004 * np.asarray(z),
                            p_surf=cfg.p_surf, ztop=cfg.ztop)

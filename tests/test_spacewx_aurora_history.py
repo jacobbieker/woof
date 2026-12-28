@@ -25,6 +25,7 @@ from woof.spacewx import igrf, indices, solarwind
 from conftest import requires_gpu  # noqa: E402
 from test_spacewx_ionosphere import _dipole  # noqa: E402
 from test_spacewx_ionosphere_history import START, _cfg, _gfz, _radiation  # noqa: E402
+from generic_seam_marks import needs_generic_seam
 
 NAMES = ("AURORA_ZONE", "AURORA_DIST", "MAG_LAT", "MAG_LT")
 ENERGY = ("AURORA_EFLUX", "AURORA_EMEAN", "AURORA_IFLUX")
@@ -383,6 +384,7 @@ def test_streamed_domains_refuse_by_name():
         inspect.getsource(streaming))
 
 
+@needs_generic_seam
 def test_hex_generic_seam_takes_the_keys():
     # The rows themselves: tests/test_hex_spacewx_history_gpu.py.
     from woof.hex.physics_suites import resolve_physics

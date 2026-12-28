@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the hex helpers a source checkout needs where no hex helper archive is
-# published (macOS): the regional contract's host references and the MPAS
-# suite route's table decoders, from the gpuwm-hex 0.4.14 crates vendored in
+# published (macOS): the regional contract's host references, the MPAS
+# suite route's table decoders and the GSL drag's orographic statistics, from the gpuwm-hex 0.4.14 crates vendored in
 # rust/ (rust/PROVENANCE.md), and the Registry pool reader from this tree's
 # tools/rustwx.
 #
@@ -15,12 +15,13 @@
 # The doors find the outputs on their own:
 #   rust/host-prep/target/release/hex_contract_hostprep  (woof.hex.drivers.contract_hostprep)
 #   rust/physics-tables/                                 (built again into the physics-resources cache)
+#   rust/ugwp-oro/target/release/rw_hex_ugwp_oro         (woof.hex.ugwp_oro)
 #   tools/rustwx/target/release/rw_mpas_physics_pool     (woof.hex.mpasphys.resources_build)
 #   tools/rustwx/target/release/rw_mpas_stream           (hex history/restart writer)
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 netcdf=${1:-${CONDA_PREFIX:-}/lib}
-for crate in host-prep physics-tables; do
+for crate in host-prep physics-tables ugwp-oro; do
   cargo build --release --locked --manifest-path "$root/rust/$crate/Cargo.toml"
 done
 if ! ls "$netcdf"/libnetcdf.* >/dev/null 2>&1; then
@@ -43,5 +44,6 @@ for bin in rw_mpas_physics_pool rw_mpas_stream; do
   "$root/tools/rustwx/target/release/$bin" --abi
 done
 echo "built: $root/rust/host-prep/target/release/hex_contract_hostprep"
+echo "built: $root/rust/ugwp-oro/target/release/rw_hex_ugwp_oro"
 echo "built: $root/rust/physics-tables/target/release/{table_decode,rw_mpas_rrtmg_lw_tables,rw_mpas_rrtmg_sw_tables,ruc_table_decode,tempo_table_compute,tempo_table_init,liblookup_decode}"
 echo "built: $root/tools/rustwx/target/release/{rw_mpas_physics_pool,rw_mpas_stream}"

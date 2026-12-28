@@ -494,7 +494,7 @@ def _option_defines(name: str) -> str:
 @lru_cache(maxsize=None)
 def _module_cached(name: str) -> HostModule:
     from woof.core import kernels as K
-    text = _option_defines(name) + K.module_source(name)
+    text = _option_defines(name) + K._strict_words(name, K.module_source(name))      # as load_module compiles it
     transform = _TRANSFORMS.get(name)
     if transform is not None:
         text = transform(text)
@@ -505,7 +505,7 @@ def _module_cached(name: str) -> HostModule:
 @lru_cache(maxsize=None)
 def _module_int_cached(name: str, defines: tuple) -> HostModule:
     from woof.core import kernels as K
-    text = _option_defines(name) + K.module_source_int_defines(name, defines)
+    text = _option_defines(name) + K._strict_words(name, K.module_source_int_defines(name, defines))
     transform = _TRANSFORMS.get(name)
     if transform is not None:
         text = transform(text)

@@ -2428,6 +2428,12 @@ CORRECT_MODE_SOURCE = {
                   f"{head} = kf_min(kf_max((int({var}) + 1), 1), {top}); // L{line}", 1)
                  for head, var, top, lines in (("iptb", "tp", 219, (2406, 2693)), ("ithtb", "tth", 249, (2417, 2703)))
                  for line in lines),
+    # FQ11 (the WRF route's kf_capped_downdraft_rain_floor): when the downdraft is capped (DDINC = TRPPT/TDER,
+    # L1536-1543) binary32 TDER*DDINC can round above TRPPT, and the bare PPTFLX = TRPPT - TDER (L1546) then
+    # publishes a few ulp of negative RAINCV for the whole NCA window.  Correct mode floors it at zero, the
+    # float64 answer.
+    "FQ11": (("    pptflx = __fsub_rn(trppt, tder); // L1546",
+              "    pptflx = fmaxf(__fsub_rn(trppt, tder), 0.0f); // L1546 FQ11", 1),),
 }
 #: Exact mode (OB2 not applied): the upstream reads stay and each column whose reads leave the flat 110423-word
 #: buffer is counted in ``kf_oob``; run_packed refuses a nonzero count.  Reads that stay in the buffer but land in
@@ -2444,17 +2450,27 @@ OOB_PRELUDE = """__device__ unsigned int kf_oob[1];
 """
 
 
-def cuda_source(corrections=()) -> str:
-    """CUDA_SOURCE for a run: OB2 applied (clamped indexes), or the exact text plus the out-of-buffer count."""
+#: Every finding that changes the column text: OB2 and FQ11 above, and KF2 (kain_fritsch_heat).
+TEXT_CORRECTIONS = ("FQ11", "KF2", "OB2")
+
+
+def cuda_text(corrections=()) -> str:
+    """The scheme's column text: MPAS's own, or with the heat of its column closed (KF2, kain_fritsch_heat), the rain flux
+    floored (FQ11) and the table indexes clamped (OB2).  Without OB2 it counts the reads outside the buffer."""
+    from .kain_fritsch_heat import FINDING, corrected
+    from .one_way_out import labelled
+    source = corrected(CUDA_SOURCE) if FINDING in corrections else CUDA_SOURCE
+    if "FQ11" in corrections:
+        source = _substitute(source, CORRECT_MODE_SOURCE["FQ11"])
     if "OB2" in corrections:
-        return _substitute(CUDA_SOURCE, CORRECT_MODE_SOURCE["OB2"])
-    return OOB_PRELUDE + _substitute(CUDA_SOURCE, OOB_GUARD)
+        return labelled(_substitute(source, CORRECT_MODE_SOURCE["OB2"]))
+    return OOB_PRELUDE + labelled(_substitute(source, OOB_GUARD))
 
 
 def _substitute(source, rows):
     for old, new, count in rows:
         if source.count(old) != count:
-            raise RuntimeError(f"kain_fritsch_v842: the OB2 text {old!r} occurs {source.count(old)} times, not {count}")
+            raise RuntimeError(f"kain_fritsch_v842: the correct-mode text {old!r} occurs {source.count(old)} times, not {count}")
         source = source.replace(old, new)
     return source
 
@@ -2481,7 +2497,8 @@ def _module(device_id: int, corrections=()):
         # options. That loses native subnormal ice tendencies (the strict
         # standalone witness has 7 differing words). Invoke the same NVRTC
         # compiler directly so --ftz=false reaches it without that override.
-        source = shared_math_source() + cuda_source(corrections)
+        from .binary32_source import default_text
+        source = default_text(shared_math_source() + cuda_text(corrections))
         architecture = _compilation_target(device_id, xp=cp)
         image_path = os.environ.get("MPAS_KF_CUDA_IMAGE")
         if image_path:
@@ -2494,10 +2511,22 @@ def _module(device_id: int, corrections=()):
         return module
 
 
-def _function(name, corrections=()):
-    """Resolve a translated entry from module_cu_kfeta.F:19-2982."""
+#: device -> the corrections of the text its first module was built from
+_HELD: dict[int, tuple] = {}
+
+
+def _function(name, corrections=None):
+    """Resolve a translated entry from module_cu_kfeta.F:19-2982.
+
+    corrections None is for the entries around the scheme (tables, packing, the driver's steps), whose words are the same in both
+    texts: they come from the module the card already holds, so a run compiles one text."""
     import cupy as cp
-    return _module(cp.cuda.Device().id, tuple(corrections)).get_function(name)
+    device = cp.cuda.Device().id
+    if corrections is None:
+        corrections = _HELD.get(device, TEXT_CORRECTIONS)
+    corrections = tuple(corrections)
+    _HELD.setdefault(device, corrections)
+    return _module(device, corrections).get_function(name)
 
 
 def _device_buffer(array, shape, dtype, name):
@@ -2517,7 +2546,7 @@ def _packed_state(state, surface):
     return padded - 1, nc
 
 
-def build_tables(params, corrections=()):
+def build_tables(params, corrections=None):
     """MPAS-A v8.4.2 module_cu_kfeta.F:2855-2982; no host table path."""
     import cupy as cp
     _device_buffer(params, (len(PARAMETERS),), np.dtype("float32"), "params")
@@ -2742,6 +2771,23 @@ def model_time_step(n_cu):
     alarm (model time) is the test and this makes the scheme's own pass.
     """
     return max(int(n_cu) - 1, 0)
+#: Correct mode: how many steps the scheme is told lie between two of its calls (called_every).
+CADENCE = "KF1"
+
+
+def called_every(n_cu, corrections) -> int:
+    """The convection interval in steps as Kain-Fritsch is told it: MPAS's n_cu, or 1 with KF1.
+
+    WRF calls the scheme at every step and it decides itself: it works when MOD(KTAU, STEPCU) is 0 (module_cu_kfeta.F:249)
+    and averages the trigger's ascent over 2*STEPCU steps (F:187, 224).  MPAS calls it only at the steps its own alarm
+    names, 1, n_cu + 1, 2 n_cu + 1, ..., with KTAU = step + 1 there and STEPCU = n_cu
+    (mpas_atmphys_driver_convection.F:517-541).  MOD(n_cu + 2, n_cu) is 0 only for an interval of one or two steps, and the
+    average runs over 2 n_cu calls, 2 n_cu**2 steps.
+
+    THE BREAKAGE THIS PREVENTS: with config_conv_interval of three steps or more the scheme works at the first step and
+    never again; its convection and convective rain end after the first cloud's 30 to 60 minutes.  Told that every call is
+    one interval, it works at each call and averages the ascent over two of them, WRF's length."""
+    return 1 if CADENCE in corrections else int(n_cu)
 
 
 def launch(call):
@@ -2767,14 +2813,16 @@ def launch(call):
     nc = fields.shape[2]
     active = cp.empty(nc, cp.uint8)
     if nc:
+        asked = tuple(getattr(call, "corrections", ()) or ())
+        steps, text = called_every(pools["n_cu"], asked), tuple(f for f in TEXT_CORRECTIONS if f in asked)    # one module
         _function("kf_driver_flags_kernel")(((nc + 63) // 64,), (64,),
             (np.float32(pools["dt_dyn"]), np.float32(call.dt),
-             np.int32(model_time_step(pools["n_cu"]) if call.options.get(MODEL_TIME_CONVECTION)
-                      else call.itimestep),
-             np.int32(pools["n_cu"]), params, flags, active, np.int32(nc)))
-        from .driver_v842 import slot_corrections
-        run_packed(fields, state, surface, active, params, flags, tables=config.get("tables"),
-                   corrections=slot_corrections(call, CORRECT_MODE_SOURCE))
+             np.int32(model_time_step(steps) if call.options.get(MODEL_TIME_CONVECTION) else call.itimestep),
+             np.int32(steps), params, flags, active, np.int32(nc)))
+        run_packed(fields, state, surface, active, params, flags, tables=config.get("tables"), corrections=text)
+        # WB6, correct mode: the five water rates of the columns computed now, per unit of dry air
+        from .convection_water import per_dry_air_packed
+        per_dry_air_packed(call, state[STATE.index("rqvcuten"):], fields[FIELDS.index("qv")], active)
         convection_to_MPAS(state, surface, pointers)
     # Activation is scratch in native; held rates/NCA/W0AVG are MPAS state.
     return active

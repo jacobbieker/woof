@@ -87,6 +87,8 @@ from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 import numpy as np
 
+from .met_names import met_name
+
 SCHEMA = "gpuwm-hex.metoffice-intermediate/v1"
 SOURCE_NAME = "met-office-global"
 #: The record header's 32-character producing-centre text.
@@ -955,7 +957,7 @@ def build_metoffice_intermediates(request: MetOfficeRequest, *,
             started = time.perf_counter()
             valid = request.cycle + timedelta(hours=int(lead))
             hdate = valid.strftime("%Y-%m-%d_%H:%M:%S")
-            out = out_dir / f"{request.prefix}:{valid:%Y-%m-%d_%H}"
+            out = out_dir / met_name(request.prefix, f"{valid:%Y-%m-%d_%H}")
             opened: dict[str, OpenField] = {}
             try:
                 for key, path in files_by_lead[lead].items():
@@ -1012,7 +1014,7 @@ def build_metoffice_intermediates(request: MetOfficeRequest, *,
     except BaseException:
         for lead in request.leads:
             valid = request.cycle + timedelta(hours=int(lead))
-            _partial(out_dir / f"{request.prefix}:{valid:%Y-%m-%d_%H}").unlink(missing_ok=True)
+            _partial(out_dir / met_name(request.prefix, f"{valid:%Y-%m-%d_%H}")).unlink(missing_ok=True)
         raise
     files: list[dict[str, Any]] = []
     for _lead, out, checked in planned:

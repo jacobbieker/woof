@@ -94,11 +94,13 @@ def package_status(chem_opt: int) -> str:
 CARRIED_KEYS: dict[str, type] = {
     "chemdt": float, "kemit": int, "biomass_burn_opt": int,
     "plumerisefire_frq": int, "dust_opt": int, "seas_opt": int,
-    "dmsemis_opt": int, "wetscav_onoff": int, "chem_conv_tr": int,
+    "dmsemis_opt": int, "dust_schme": int, "wetscav_onoff": int,
+    "chem_conv_tr": int,
     "vertmix_onoff": int, "aer_ra_feedback": int, "aer_op_opt": int,
     "dust_alpha": float, "dust_gamma": float, "dust_smtune": float,
     "dust_ustune": float, "mynn_chem_vertmx": bool, "photdt": float,
-    "bio_emiss_opt": int, "bioemdt": float,
+    "bio_emiss_opt": int, "bioemdt": float, "conv_tr_wetscav": int,
+    "conv_tr_aqchem": int,
 }
 
 #: ``&dynamics`` switches of the chem array, carried under the same names.
@@ -135,8 +137,6 @@ UNCARRIED_PROCESS_SWITCHES = {
     "gas_drydep_opt": "gas dry deposition",
     "aer_drydep_opt": "aerosol dry deposition",
     "cldchem_onoff": "cloud chemistry",
-    "conv_tr_wetscav": "wet scavenging in convective transport",
-    "conv_tr_aqchem": "aqueous chemistry in convective transport",
     "dustwd_onoff": "dust wet deposition",
     "lnox_opt": "lightning NOx",
     "irr_opt": "integrated reaction rates",
@@ -152,8 +152,6 @@ READ_ONLY_UNDER = {
     "nmegan": ("bio_emiss_opt", 0), "photdt": ("phot_opt", 0),
     "kemit_aircraft": ("aircraft_emiss_opt", 0),
     "emiss_inpt_opt": ("emiss_opt", 0), "emiss_ash_hgt": ("emiss_opt_vol", 0),
-    "conv_tr_wetscav": ("chem_conv_tr", 0),
-    "conv_tr_aqchem": ("chem_conv_tr", 0),
 }
 
 #: Keys of the operational WRF 3.9 fork's &chem that v4.7.1 does not
@@ -665,8 +663,10 @@ def _sources_for(chem_set: str, switches: dict) -> tuple[str, ...]:
             for entry in row.boundary:
                 add(entry["source"])
     if any(row.acts_in("chem.sulfur", (chem_set,)) for row in rows):
+        # The data-store oxidant source (cams-oxidants).  WRF-Chem's own
+        # wrf-gocart-bg file is an opt-in a run names in chem_sources.
         for name, source in sorted(table.sources.items()):
-            if source.kind == "oxidant":
+            if source.kind == "oxidant" and source.acquisition is not None:
                 add(name)
     return tuple(chosen)
 

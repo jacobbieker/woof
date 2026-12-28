@@ -67,6 +67,7 @@ def compute_dyn_tend_work_cuda_rrfs(arguments, module_state, *, mesh, context, k
         tend_rho=horizontal.density_tendency(a['ru'],a['rw'],a['rdzw'],physics_tendency=module_state['tend_rho_physics'])
         changed['tend_rho']=tend_rho
         seed=horizontal.pressure_gradient_euler_tendency(a['pp'],dpdz,a['cqu'],a['zz'],a['zxu'])
+        # Native replay boundary: the fork's own arithmetic, so correction FQ30 (fixed_momentum_viscosity) stays off.
         config={f.name:a[f.name] for f in fields(RRFSMixingConfig) if f.name in a}
         config['config_smagorinsky_coef']=a['c_s']
         config['config_h_ScaleWithMesh']=False  # native precomputed pools below

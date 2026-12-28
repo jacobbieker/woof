@@ -153,3 +153,67 @@ def test_a_class_outside_the_tables_is_refused():
         launch_bioemi(rows, e_bio, t1=plane, p1=plane * 300, gsw=plane, dz1=plane,
                       ivgtyp=cp.asarray(np.array([[11, 28]], dtype=np.int32)),
                       julday=180, dtstep=60.0, compute=True)
+
+
+@requires_gpu
+@pytest.mark.parametrize("case", CASES)
+def test_correct_mode_adds_ket_once_and_nothing_else_moves(case):
+    """Finding FQ23 (``bioemi_ket_added_once``): every row but ket is WRF's
+    word; ket is WRF's minus exactly one add of its biogenic flux, i.e. WRF's
+    word is ``ket + e_bio(ket)*conv_rho`` on top of this port's, in binary32
+    (add_biogenics :325 then :351-353)."""
+    import cupy as cp
+    from woof.core.chem_bioemi import ROWS, launch_bioemi
+
+    data = load(ROOT)[f"case{case}"]
+    chem_in = data["chem_in"]
+    nx, nz, ny, _ = chem_in.shape
+    rows = [cp.asarray(_engine(chem_in[..., _index(n)])) for n in ROWS]
+    e_bio = cp.zeros((len(ROWS), ny, nx), dtype=cp.float32)
+    t_phy, p_phy, dz8w = (_engine(data[k]) for k in ("t_phy", "p_phy", "dz8w"))
+    dtstep = np.float32(data["dtstep"])
+    kwargs = dict(t1=cp.asarray(t_phy[0]), p1=cp.asarray(p_phy[0]),
+                  gsw=cp.asarray(_plane(data["gsw"]).astype(np.float32)),
+                  ivgtyp=cp.asarray(_plane(data["ivgtyp"]).astype(np.int32)),
+                  dz1=cp.asarray(dz8w[0]), julday=int(data["julday"]),
+                  dtstep=float(dtstep), ket_once=True)
+    conv_rho = dtstep / (dz8w[0] * np.float32(60.0))
+    flux = _plane(data["e_bio"][:, :, _index("ket") - 1]).astype(np.float32) * conv_rho
+    moved = 0
+    for step, compute in (("chem_step1", True), ("chem_step2", False)):
+        launch_bioemi(rows, e_bio, compute=compute, **kwargs)
+        for name, row in zip(ROWS, rows):
+            got = cp.asnumpy(row)
+            wrf = _engine(data[step][..., _index(name)])
+            if name != "ket":
+                assert np.array_equal(got.view(np.uint32), wrf.view(np.uint32)), (step, name)
+                continue
+            # Above kts nothing is added.
+            assert np.array_equal(got[1:].view(np.uint32), wrf[1:].view(np.uint32)), step
+            assert np.array_equal((got[0] + flux).view(np.uint32), wrf[0].view(np.uint32)), step
+            moved += int(np.count_nonzero(got[0] != wrf[0]))
+        # The next add starts from WRF's state for every row, so each step's
+        # difference is that step's one add.
+        for i, name in enumerate(ROWS):
+            rows[i][...] = cp.asarray(_engine(data[step][..., _index(name)]))
+    assert moved > 0
+
+
+def test_the_correction_reaches_the_launch_only_where_it_is_on():
+    from dataclasses import replace
+
+    from woof import correct_mode
+    from woof.config import RunConfig
+    from woof.quirk_corrections import run_reads
+
+    base = RunConfig(nx=8, ny=8, nz=12, dx=3000.0, dy=3000.0, ztop=12000.0, dt=10.0,
+                     run_seconds=60.0, chem_sets="radm2", bio_emiss_opt=1,
+                     bl_pbl_physics=1, sf_sfclay_physics=1)
+    assert base.bioemi_ket_added_once is correct_mode.CORRECT_KEYS_DEFAULT
+    assert run_reads(base, "bioemi_ket_added_once") is True
+    assert run_reads(replace(base, bioemi_ket_added_once=False), "bioemi_ket_added_once") is False
+    exact = correct_mode.resolve("exact").settings
+    assert exact["bioemi_ket_added_once"] is False
+    assert run_reads(replace(base, **exact), "bioemi_ket_added_once") is False
+    # Read only where the Guenther biogenics run.
+    assert run_reads(replace(base, bio_emiss_opt=0), "bioemi_ket_added_once") is False

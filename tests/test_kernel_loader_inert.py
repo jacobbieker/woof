@@ -116,6 +116,9 @@ _EXPECTED_HEADERS = {
     # v4.7.1 (tests/test_sms3dtke_wrf471_parity.py): glibc's powf/expf and
     # glibc 2.43's correctly rounded tanhf.
     "sms3dtke": ("glibc_flt32.cuh", "sfire_libm.cuh"),
+    # AFWA turbulence (afwa_turb_opt), a new unit graded word for word against
+    # WRF v4.8.1 (tests/test_afwa_turbulence_wrf481.py): glibc 2.43's sinf/cosf.
+    "afwa_turbulence": ("glibc_trig_flt32.cuh",),
     # WRF-Solar EPS (multi_perturb) hooks and module_stoch pattern
     # arithmetic, new units graded word for word against WRF v4.7.1
     # (tests/test_wrfsolar_eps_wrf471_oracle.py, _pattern_oracle.py):
@@ -158,7 +161,7 @@ _EXPECTED_HEADERS = {
     "aer_opt2": ("glibc_flt32.cuh",),
     "sstskin": ("glibc_flt32.cuh",),
 
-    "kf_old": ("glibc_flt32.cuh",),
+    "kf_old": ("glibc_flt32.cuh", "kf_closed_heat.cuh"),
     "ssib": ("glibc_flt32.cuh", "glibc_flt64.cuh"),
     "upper_wind_limiter": ("glibc_flt32.cuh",),
     # New order-five scalar eta entry, qualified against the native fork.
@@ -206,7 +209,7 @@ _EXPECTED_HEADERS = {
     # their source and option identity checks below.
     "cu_osas": ("glibc_flt64.cuh", "column_r8.cuh", "cu_osas_table_seeds.cuh"),
     "ntiedtke": ("glibc_flt32.cuh",),
-    "kfcup": ("glibc_flt32.cuh",),
+    "kfcup": ("glibc_flt32.cuh", "kf_closed_heat.cuh"),
     "pxlsm": ("glibc_flt32.cuh",),
     # The original cu6 kernel: a new module whose GPU column oracle
     # (tools/tiedtke_wrf461_oracle/check.py --gpu) grades it bitwise.
@@ -284,7 +287,7 @@ _EXPECTED_HEADERS = {
     # Kain-Fritsch: WOOF's own float32 expf/logf/powf for its WRF 4.6.1
     # column oracle (2026-10-07); the unit compiles on woof/core/kf.py's
     # own route from this same assembled source.
-    "kf": ("glibc_flt32.cuh",),
+    "kf": ("glibc_flt32.cuh", "kf_closed_heat.cuh"),
     "wsm3": ("glibc_flt32.cuh",),
     "chem_fire": ("glibc_flt32.cuh",),
     "chem_plumerise": ("glibc_flt32.cuh",),
@@ -363,7 +366,7 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
             "wind_farm"}
     no_ftz = {"kf_old", "camzm", "cammgmp", "uwshcu", "gsfcsw", "sbu_ylin", "sbu_ylin_edge", "kfcup", "gsfcgce", "gsfcgce_refl", "g3", "sfclay", "sfclay_tofd", "myjsfc", "mynn_surface", "mynn_pbl", "thompson_column",
               "ysu_480", "shinhong_480", "wsm6r", "aer_opt2"}
-    diffusion = {"smag2d", "km5", "km5_geometry", "diffusion", "diff_opt1", "diff6", "diff6_seam", "sfs_output",
+    diffusion = {"smag2d", "km5", "km5_geometry", "km5_hex", "diffusion", "diff_opt1", "diff6", "diff6_seam", "sfs_output",
                  "smag2d_wfaces", "smag2d_theta_m", "smag2d_uv_faces",
                  "smag2d_tke_faces", "smag2d_vd_s_multi"}
     expected = {name: ("-std=c++17", "--fmad=false") for name in no_fmad}
@@ -410,6 +413,8 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
     expected["theta_m"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     # km_opt = 5 (SMS-3DTKE): tile-exact against WRF v4.7.1, subnormals kept.
     expected["sms3dtke"] = ("-std=c++17", "--fmad=false", "--ftz=false")
+    # AFWA turbulence: column-exact against WRF v4.8.1, subnormals kept.
+    expected["afwa_turbulence"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     # WRF-Solar EPS: column-exact, subnormals kept.
     expected["wrfsolar_eps"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     # phy_prep_part2's use_theta_m RTHFTEN block: the same column-exact options.
@@ -482,6 +487,9 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
                      for name in ("clwrf", "gd")})
     expected.update({name: ("-std=c++17", "--fmad=false")
                      for name in ("cumulus_aerosol", "cumulus_feedback", "thompson_collision")})
+    # WRF-Chem's convective transport (00393c911f) is in the loader's
+    # _NO_FMAD_MODULES with the cumulus units it rides on, fast and strict.
+    expected["chem_convective"] = ("-std=c++17", "--fmad=false")
     expected.update({name: ("-std=c++17", "--fmad=false", "--ftz=false",
                            "-DGPUWM_MSKF_OPERATION_ORDER=1")
                      for name in ("mskf", "mskf_aerosol_replay")})
@@ -509,8 +517,7 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
     expected.update({name: ("-std=c++17", "--fmad=false", "--ftz=false")
                      for name in ("grims", "shcu_nscv", "deng")})
     if not strict:
-        expected["deng"] = ("-std=c++17", "--fmad=true", "--ftz=false")
-        expected["eeps"] = ("-std=c++17", "--ftz=false", "--prec-div=false")
+        expected["deng"] = ("-std=c++17", "--fmad=false", "--ftz=false", "-DGPUWM_ROUNDS_EACH_PRODUCT=1")
         expected["keps"] = ("-std=c++17", "--maxrregcount=112")
     expected.update({name: ("-std=c++17", "--fmad=false", "--ftz=false")
                      for name in ("noah_ua", "noah_mosaic_ua", "noah_ua_sfcdiags")})
@@ -520,6 +527,8 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
     expected.update({name: (("-std=c++17", "--ftz=false", "--fmad=false", "-DGPUWM_WRF_EXACT=1")
                             if strict else ("-std=c++17", "--ftz=false"))
                      for name in ("udm", "rcon")})
+    if not strict:                                          # contracted, UDM makes rain (woof.numerics.effective_options)
+        expected["udm"] += ("--fmad=false", "-DGPUWM_ROUNDS_EACH_PRODUCT=1")
     expected["kfcup"] = (("-std=c++17", "--fmad=false", "--ftz=false")
                           if strict else ("-std=c++17", "--fmad=true", "--ftz=false"))
     if not strict:
@@ -546,6 +555,9 @@ def test_lake_compile_options_do_not_change_existing_modules(monkeypatch, strict
     # WRF-Chem's Guenther biogenics, word for word against WRF v4.8.1
     # (tests/test_chem_bioemi_wrf481_parity.py).
     expected["chem_bioemi"] = ("-std=c++17", "--fmad=false", "--ftz=false")
+    # WRF-Chem's convective chem transport, word for word against WRF v4.8.1
+    # (tests/test_chem_ctrans_wrf481_parity.py).
+    expected["chem_ctrans_grell"] = ("-std=c++17", "--fmad=false", "--ftz=false")
     names = _module_names()
     assert set(expected) <= set(names), sorted(set(expected) - set(names))
     mismatches = {name: (kernel_loader.module_options(name),
@@ -674,7 +686,7 @@ def test_allow_listed_headers_exist_and_translation_units_are_explicit():
                 ("urban_ucm480", "urban_ucm.cu"),
                 ("shinhong_480", "shinhong.cu"),
                 ("sfs_output", "smag2d.cu"),
-                ("km5_geometry", "smag2d.cu"),
+                ("km5_geometry", "smag2d.cu"), ("km5_hex", "km5.cu"),
                 ("lin_refl", "refl.cu"), ("gsfcgce_refl", "refl.cu"),
                 ("morrison_aero", "noahmp_leaves.cu"),
                 ("morrison_aero_refl", "noahmp_leaves.cu"),

@@ -213,6 +213,8 @@ def run_ideal(config, *, sounding, input_directory, outdir, namelist=False,
         if run_seconds is not None:
             changes["run_seconds"] = float(run_seconds)
         cfg = validate_run_config(replace(cfg, **changes), native_fire_ideal=True)
+    from woof.checkpoint_corrections import keep_run_checkpoint_corrections
+    cfg = keep_run_checkpoint_corrections(cfg, restart, config)
     if cfg.use_adaptive_time_step:
         raise ValueError(
             "fire-ideal uses the native fixed ideal clock; adaptive nested "
@@ -253,6 +255,9 @@ def run_ideal(config, *, sounding, input_directory, outdir, namelist=False,
                "configuration_sha256": _sha256(config),
                "native_input_metadata": parsed["_metadata"],
                "prepared_only": prepare_only, "completed": False, "restarted": restart is not None}
+    crown = driver.fire.setup_identity().get("crown") if hasattr(driver.fire, "setup_identity") else None
+    if crown is not None:
+        receipt["non_wrf"] = {"fire_crown": crown}
     outdir.mkdir(parents=True, exist_ok=True)
     (outdir / "prepared-receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
     if prepare_only:
@@ -330,8 +335,10 @@ def _arguments(parser):
     parser.add_argument("--namelist", action="store_true", help="read native WRF ideal namelist.input")
     parser.add_argument("--sounding", type=Path, default=None, help="native input_sounding (default: input directory)")
     parser.add_argument("--input-directory", type=Path, default=None, help="native input files (default: configuration directory)")
-    parser.add_argument("--outdir", type=Path, default=Path("out/fire-ideal"))
-    parser.add_argument("--run-seconds", type=float, default=None)
+    parser.add_argument("--outdir", type=Path, default=Path("out/fire-ideal"),
+                        help="folder for the run's output and receipt (default out/fire-ideal)")
+    parser.add_argument("--run-seconds", type=float, default=None,
+                        help="model seconds to run (default: the configuration's run length)")
     parser.add_argument("--restart", type=Path, default=None, help="restore the byte-exact fire and atmosphere checkpoint")
     parser.add_argument("--prepare-only", action="store_true", help="initialize the complete ideal state and write its receipt")
 

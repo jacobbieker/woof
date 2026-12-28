@@ -14,6 +14,7 @@ from __future__ import annotations
 import numpy as np
 
 from woof.hex.cuda_arwen_physics_v841 import InitialReflectivityViewV841, nonfinite_initial_reflectivity
+from generic_seam_marks import needs_generic_seam
 
 NZ, NCOL = 3, 4
 
@@ -126,6 +127,7 @@ def _resolve(overrides, **kwargs):
     return resolve_physics("arwen_mpas_column", dict(overrides), **kwargs)
 
 
+@needs_generic_seam
 def test_madwrf_opt_2_resolves_with_its_tracers_and_its_refusals_name_themselves():
     import pytest
     from woof.hex.physics_suites import PhysicsSelectionRefusal

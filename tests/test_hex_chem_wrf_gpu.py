@@ -80,7 +80,7 @@ def _profile(seed=3):
 WATER = np.array([0, 1, 0, 0, 1, 0, 1, 0], dtype=bool)
 #: (wrf_chem block, water columns): WRF-Chem's DUST package; GOCART primary aerosol with dust and sea salt
 CASES = {
-    "dust": ({"chem_opt": 401, "dust_opt": 1, "wetscav_onoff": -1}, False),
+    "dust": ({"chem_opt": 401, "dust_opt": 1, "wetscav_onoff": -1, "chem_conv_tr": 0}, False),
     "gocart_primary": ({"chem_sets": "gocart_primary", "dust_opt": 1, "seas_opt": 1,
                         "wetscav_onoff": -1}, True),
     # Fire smoke with plume rise (RAVE frames, synthetic) on cells of unequal area.

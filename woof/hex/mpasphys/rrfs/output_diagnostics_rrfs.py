@@ -6,10 +6,17 @@ update/compute/write/reset order as MPAS-A v8.4.2, with the fork's convective di
 w and 10 m wind means, wind02 maxima and the convective/grid-scale precipitation accumulations) and
 ``mpas_atm_diag_update(configs, stream_mgr, dt)``. The isobaric module is the shared one.
 """
+from datetime import timedelta
+
 from ...mpasdiag import convective_rrfs
 from ...mpasdiag.isobaric import FIELDS as ISOBARIC
 from ..resident_output_diagnostics_v842 import (ACOUSTIC, INITIALIZED, MOMENTUM, PRIMARY,
                                                 ResidentOutputDiagnostics, _Pools)
+from .pv_output_rrfs import FIELDS as PV_OUTPUT, ForkPVOutput
+
+
+#: Prefix of a mean's sample count among a checkpoint's accumulators.
+SAMPLES = 'samples:'
 
 
 class _ForkPools(_Pools):
@@ -163,11 +170,46 @@ def uh_rank_order():
 
 
 class ForkOutputDiagnostics(ResidentOutputDiagnostics):
-    """ResidentOutputDiagnostics with the fork's convective module and its update arguments."""
+    """ResidentOutputDiagnostics with the fork's convective module and its update arguments, and the fork's PV
+    diagnostics and PV tendency budget (pv_output_rrfs: ertel_pv ... depv_dt_fric_pv, iLev_DT, dtheta_dt_mp)."""
     produced = (PRIMARY | frozenset(ISOBARIC) | frozenset(convective_rrfs.FIELDS)
-                | {'t_iso_levels', 'z_iso_levels'} | INITIALIZED | MOMENTUM.keys() | ACOUSTIC)
+                | {'t_iso_levels', 'z_iso_levels'} | INITIALIZED | MOMENTUM.keys() | ACOUSTIC
+                | frozenset(PV_OUTPUT))
     convective_maxima = convective_rrfs.ACCUMULATORS
+    period_totals = ('prec_acc_c', 'prec_acc_nc', 'snow_acc_nc')
     pool_names = ('mesh', 'state', 'diag', 'diag_physics')
+    #: The PV module's adapter (bind()).
+    pv = None
+
+    def bind(self, writer):
+        super().bind(writer)
+        self.pv = ForkPVOutput(self)
+
+    def prepare_step(self, *, step, dt):
+        """Also ask the dycore for its Euler tendencies when this step's output writes a PV budget field."""
+        callback = super().prepare_step(step=step, dt=dt)
+        if self.pv is not None:
+            held = self.when
+            self.when = self.writer.current_time(step=step-1, dt=dt) + timedelta(seconds=float(dt))
+            try:
+                self._begin_event()
+                due = self.pv.budget_due()
+            finally:
+                self._end_event()
+                self.when = held
+            if due or getattr(self.dycore, 'euler_output_callback', None) is not None:
+                # The RRFS dycore (CudaRRFSDycoreDriver) hands them over; any other names its refusal at the write.
+                self.dycore.euler_output_callback = self.pv.capture_euler if due else None
+        return callback
+
+    def before_write(self, *, step, when):
+        super().before_write(step=step, when=when)
+        # mpas_atm_diagnostics_manager.F:121: pv_diagnostics_compute, after the convective module (the event's
+        # stream views are still open: before_write began them).
+        self.pv.compute(step)
+
+    def receipt(self):
+        return dict(super().receipt(), pv=None if self.pv is None else self.pv.receipt())
 
     def _bind_vertex_order(self):
         if self.halo is None and self.session.layout.configs.get('config_apply_lbcs', False):
@@ -205,7 +247,26 @@ class ForkOutputDiagnostics(ResidentOutputDiagnostics):
         return {name: _ForkPools(self, name) for name in self.pool_names}
 
     def _new_convective(self):
-        return convective_rrfs.ConvectiveDiagnosticsModule()
+        module = convective_rrfs.ConvectiveDiagnosticsModule()
+        module.native = getattr(getattr(self.session, 'config', None), 'mode', None) == 'exact'
+        return module
+
+    def accumulator_state(self):
+        """With the sample count of each mean (one word per cell: the checkpoint cuts and joins vectors by cell)."""
+        state = super().accumulator_state()
+        samples = {} if self.convective.native else self.convective.driver.samples
+        import numpy as np
+        for name, count in samples.items():
+            if name in state:
+                state[SAMPLES + name] = np.full(np.shape(state[name]), count, dtype=np.float32)
+        return state
+
+    def resume_accumulators(self, state):
+        counts = {name[len(SAMPLES):]: int(value.max()) for name, value in state.items()
+                  if name.startswith(SAMPLES) and value.size}
+        super().resume_accumulators({name: value for name, value in state.items() if not name.startswith(SAMPLES)})
+        driver = self.convective.driver
+        driver.samples.update({name: count for name, count in counts.items() if name in driver.samples})
 
     def _update_convective(self):
         if self.halo is not None:

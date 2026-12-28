@@ -216,6 +216,10 @@ _EXPLAINED: dict[str, tuple[frozenset[str], str]] = {
         frozenset({"gpl-id"}), _WHY_CCCL),
     "gpuwm-kernels-startup/licenses/LICENSE-CCCL.txt": (
         frozenset({"gpl-id"}), _WHY_CCCL),
+    "woof/hex/flood/EF5-NOTICE.txt": (
+        frozenset({"non-commercial"}),
+        "the Unlicense (EF5 is public domain): its grant covers use 'for any purpose, commercial or "
+        "non-commercial'; it restricts nothing"),
 }
 for _root in ("licenses", "gpuwm-kernels/licenses",
               "gpuwm-kernels-startup/licenses"):
@@ -368,11 +372,14 @@ def _markers_in(path: Path) -> set[str]:
 def _scan() -> dict[str, set[str]]:
     hits: dict[str, set[str]] = {}
     for relative in sorted(_carried_files()):
+        path = REPO_ROOT / relative
         try:
-            found = _markers_in(REPO_ROOT / relative)
+            found = _markers_in(path)
         except FileNotFoundError:
-            # tests/test_sdist_excludes_staged_bridges.py stages a bridge file in the tree for a moment; in a parallel
-            # run it was listed here and gone before it was read.
+            # tests/test_sdist_excludes_staged_bridges.py stages files in this tree for a moment, and another
+            # worker of a parallel run can list one that is gone by now.  A file still there is always read.
+            if path.exists():
+                raise
             continue
         if found:
             hits[relative] = found

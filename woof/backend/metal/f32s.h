@@ -144,15 +144,15 @@ struct f32s {
   constexpr f32s(float x) : v(x) {}
   // a constant table's elements are constructed in constant memory
   constexpr f32s(float x) constant : v(x) {}
-  f32s(int x) : v((float)x) {}
-  f32s(uint x) : v((float)x) {}
-  f32s(long x) : v((float)x) {}
-  f32s(ulong x) : v((float)x) {}
-  f32s(short x) : v((float)x) {}
-  f32s(ushort x) : v((float)x) {}
-  f32s(char x) : v((float)x) {}
-  f32s(uchar x) : v((float)x) {}
-  f32s(bool x) : v(x ? 1.0f : 0.0f) {}
+  constexpr f32s(int x) : v((float)x) {}
+  constexpr f32s(uint x) : v((float)x) {}
+  constexpr f32s(long x) : v((float)x) {}
+  constexpr f32s(ulong x) : v((float)x) {}
+  constexpr f32s(short x) : v((float)x) {}
+  constexpr f32s(ushort x) : v((float)x) {}
+  constexpr f32s(char x) : v((float)x) {}
+  constexpr f32s(uchar x) : v((float)x) {}
+  constexpr f32s(bool x) : v(x ? 1.0f : 0.0f) {}
   explicit f32s(f64 x) : v(f64_to_f32(x.b)) {}
   static f32s bits(uint u) { f32s r; r.v = as_type<float>(u); return r; }
   // `float_lvalue = double`: C++ converts implicitly, and in a dependent
@@ -445,6 +445,9 @@ static inline f32s __logf(f32s a) { return f32s(__logf(a.v)); }
 static inline f32s __sinf(f32s a) { return f32s(__sinf(a.v)); }
 static inline f32s __cosf(f32s a) { return f32s(__cosf(a.v)); }
 static inline f32s __tanf(f32s a) { return f32s(__tanf(a.v)); }
+static inline f32s sinpif(f32s a) { return f32s(sinpif(a.v)); }
+static inline f32s cospif(f32s a) { return f32s(cospif(a.v)); }
+static inline f32s lgammaf(f32s a) { return f32s(lgammaf(a.v)); }
 #define WOOF_F32S_SINCOSF(AS) \
   static inline void __sincosf(f32s a, AS f32s* s, AS f32s* c) { *s = f32s(__sinf(a.v)); *c = f32s(__cosf(a.v)); }
 WOOF_F32S_SINCOSF(thread) WOOF_F32S_SINCOSF(device) WOOF_F32S_SINCOSF(threadgroup)

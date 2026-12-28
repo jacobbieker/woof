@@ -451,6 +451,70 @@ extern "C" __global__ void fast_trig_rint(const float* x, const double* r, float
 '''
 
 
+_HALF_TURN_LGAMMA = r'''
+extern "C" __global__ void half_turn_lgamma(const float* x, float* s, float* c, float* g, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    s[i] = sinpif(x[i]);
+    c[i] = cospif(x[i]);
+    g[i] = lgammaf(x[i]);
+}
+'''
+
+
+def test_half_turns_and_lgammaf(cp):
+    """THE BREAKAGE THIS PREVENTS (1.2.12): the hex suites' binary32 sine calls sinpif and cospif and the hail diagnostics
+    lgammaf, which the translator did not know: no such suite could start on Metal.
+
+    The sine's argument is held to 1,000 radians, 319 half turns; the hail shapes are alpha + 1 from just above 0."""
+    from math import lgamma
+    turns = np.linspace(-320.0, 320.0, 4001).astype(np.float32)
+    shapes = np.concatenate([np.geomspace(1e-6, 8.0, 3000), np.geomspace(8.0, 1e4, 985), np.linspace(-3.9, -0.1, 16)])
+    shapes = shapes.astype(np.float32)
+    for x, trig in ((turns, True), (shapes, False)):
+        s, c, g = (cp.zeros(x.size, dtype=cp.float32) for _ in range(3))
+        cp.RawKernel(_HALF_TURN_LGAMMA, "half_turn_lgamma")((x.size,), (1,), (cp.asarray(x), s, c, g, np.int32(x.size)))
+        exact = x.astype(np.float64)
+        if trig:
+            np.testing.assert_allclose(cp.asnumpy(s), np.sin(np.pi * np.fmod(exact, 2.0)), rtol=0, atol=2.4e-7)
+            np.testing.assert_allclose(cp.asnumpy(c), np.cos(np.pi * np.fmod(exact, 2.0)), rtol=0, atol=2.4e-7)
+        else:
+            np.testing.assert_allclose(cp.asnumpy(g), [lgamma(v) for v in exact], rtol=4e-7, atol=6e-6)
+
+
+def test_a_unit_in_its_binary32_form_translates():
+    """THE BREAKAGE THIS PREVENTS (1.2.12): the text every binary32 unit opens with adds to a binary64 word through a 64-bit
+    compare-and-swap, which Apple GPUs do not have: no such unit compiled on Metal."""
+    from woof import fp32_source
+    from woof.backend import translate
+    text = fp32_source.rewrite('extern "C" __global__ void twice(double* a) { a[0] = a[0] * 2.0; }\n')
+    assert "atomicAdd(gpuwm_w64*" in text
+    left = translate.preprocess(text)
+    assert "atomicCAS" not in left and "gpuwm_trig_reduce" in left and "narrow(bits)" in left
+
+
+@pytest.mark.parametrize("call", ["atomicAdd(a, 1.0)", "atomicCAS((unsigned long long*)a, 0ULL, 1ULL)",
+                                  "atomicAdd((unsigned long long*)a, 1ULL)", "atomicAdd(w, 1.0f)"])
+def test_a_64_bit_atomic_is_refused_by_name(call):
+    """THE BREAKAGE THIS PREVENTS (1.2.12): the translator let a 64-bit atomic through, so the translation gate passed a unit
+    that Apple's compiler refuses: Apple GPUs lack the operation."""
+    from woof import fp32_source
+    from woof.backend import translate
+    source = 'extern "C" __global__ void k(double* a, int* n) { %s; atomicAdd(n, 1); }\n'
+    if "w," in call:
+        source = fp32_source.PRELUDE + source.replace("double* a", "gpuwm_w64* w")
+    with pytest.raises(translate.TranslationError, match="atomic"):
+        translate.translate(source % call)
+    translate.translate(source % "n[1] = 0")
+
+
+@pytest.mark.parametrize("name", ["atomicMin", "atomicMax", "atomicOr", "atomicAnd", "atomicXor"])
+def test_the_64_bit_atomics_metal_has_are_kept(name):
+    """RUC's checks gather their failures in 64-bit words; refusing every 64-bit atomic stopped RUC on Metal."""
+    from woof.backend import translate
+    translate.translate('extern "C" __global__ void k(unsigned long long* a) { %s(a, 1ULL); }\n' % name)
+
+
 def test_fast_trig_and_llrint(cp):
     x = np.linspace(-1.5, 1.5, 64, dtype=np.float32)
     r = np.array([-2.5, -1.5, -0.5, 0.5, 1.5, 2.5, 3.49, -3.51] * 8, dtype=np.float64)
