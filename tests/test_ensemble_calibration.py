@@ -306,7 +306,7 @@ def _run(tmp_path, request):
         current_capture()
         return {"status": "PASS"}
     plain = {f.name: f.default for f in fields(RunConfig) if f.default is not MISSING}
-    cfg = SimpleNamespace(**{**plain, "dt": 3, "use_adaptive_time_step": True, "mp_physics": 16, "dx": 3000.0, "dy": 3000.0,
+    cfg = SimpleNamespace(**{**plain, "dt": 3, "use_adaptive_time_step": True, "mp_physics": 16, "sf_surface_physics": 2, "dx": 3000.0, "dy": 3000.0,
                              "nx": 8, "ny": 8, "nz": 4})
     exp = SimpleNamespace(run_seconds=3600, start_time=datetime(2024, 1, 1), root=SimpleNamespace(run=cfg, parent_id=0),
                           domains=(SimpleNamespace(grid_id=1, run=cfg),))
