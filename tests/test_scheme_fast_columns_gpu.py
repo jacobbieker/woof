@@ -167,7 +167,7 @@ EXACT_APART = {
 def words_of_wrf():
     """The settings under which both forms run WRF's statements: the corrections with a key of their own are off."""
     from woof.correct_mode import CORRECTION_KEYS
-    return {**{key: False for key in CORRECTION_KEYS}, "noahmp_snow_tinit": 1}
+    return {**{key: False for key in CORRECTION_KEYS}, "noahmp_snow_tinit": 1, "seaice_prognostic": False}
 
 
 @pytest.mark.parametrize("before", ("strict", "exact"))
