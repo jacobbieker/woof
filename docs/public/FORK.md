@@ -3023,7 +3023,9 @@ time from the live parent into host stores, with the same words as a resident bi
 it. A restart from a checkpoint in which such a nest already exists is refused by name: resume before its birth, or
 run that nest resident. So are such a nest that moves (or sits under a moving nest) and an adaptive-step birth that needs a wider tile halo
 than planned. Land and physics state are prepared per window by the same code the split (multi-card)
-birth uses. Checked on CUDA on a synthetic two-domain case (Kessler, Noah, YSU, RRTM/Dudhia); not yet run on a real case or on Metal.
+birth uses. Checked on CUDA and Metal on a synthetic two-domain case (Kessler, Noah, YSU, RRTM/Dudhia); a
+fast-mode warm-bubble storm born streamed held the resident birth's words after 30 minutes (CUDA); not yet run on a
+real-data case.
 
 ### Conditional nests (`[hex_nests]`): runs the look does not reach are refused
 
