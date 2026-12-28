@@ -20,6 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 PROBE = """
 import sys
 sys.path.insert(0, "tests")
+import woof  # installs the backend before cupy is imported
 import cupy as cp, numpy as np
 from types import SimpleNamespace
 from woof.wrf_exact import ENABLED

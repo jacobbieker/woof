@@ -65,6 +65,7 @@ def test_every_eager_deform_launch_goes_through_the_launcher():
 
 _CHECK = r"""
 import hashlib, json, os, sys
+import woof  # installs the backend before cupy is imported
 import numpy as np, cupy as cp
 from woof.core import dycore
 from woof.core.kernels import get_kernel

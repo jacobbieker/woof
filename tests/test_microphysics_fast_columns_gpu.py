@@ -154,6 +154,7 @@ def _exact_growth(monkeypatch):
     of the rain in columns like these while every other line agrees to 7e-6.  That scatter is WRF's own; with the line
     exact in both, any other difference shows."""
     from woof.core import p3_device
+    from woof.core.device_cache import module_cache
     real = p3_device.p3_source
     lines = {"(1.0f - expf(-(xx * dt)))": "(-expm1f(-(xx * dt)))",
              "(1.0f - (float)exp(-(double)(xx * dt)))": "((float)(-expm1(-(double)(xx * dt))))"}
@@ -166,6 +167,8 @@ def _exact_growth(monkeypatch):
             text = text.replace(line, exact)
         return text
     monkeypatch.setattr(p3_device, "p3_source", source)
+    # its own compiled modules: one another test left has WRF's line, and one left from here would hand that test the exact line
+    monkeypatch.setattr(p3_device, "_p3_module", module_cache(maxsize=None)(p3_device._p3_module.__wrapped__))
 
 
 #: By scheme, fields whose allowance is WRF's own arithmetic, in the field's unit.  Aerosol-aware Thompson freezes haze by
