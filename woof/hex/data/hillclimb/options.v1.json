@@ -5,7 +5,7 @@
   "allowed_with_gradient": 18,
   "customer": 64,
   "in_track": 609,
-  "options": 4553,
+  "options": 4554,
   "with_gradient": 24
  },
  "engine": {
@@ -43604,6 +43604,35 @@
     "word": "WOOF_HEX_CHECKPOINT_SHARDS"
    },
    "why": "paths, cards, output, logging, fetching or test words: set by the runner or not at all; none changes the scored fields"
+  },
+  "env.WOOF_HEX_CHEM_ROW_BOUNDARY": {
+   "allowed": false,
+   "choices": [
+    "0",
+    "1"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "unmeasured"
+   },
+   "customer": false,
+   "default": null,
+   "description": "`WOOF_HEX_CHEM_ROW_BOUNDARY=0` goes back to the behaviour before this was repaired, in which an ordinary run left the rows alone at the boundary.",
+   "gradient": {
+    "available": false
+   },
+   "id": "env.WOOF_HEX_CHEM_ROW_BOUNDARY",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "doc": "docs/chemistry-transport.md",
+    "read_in": "woof/hex/chem_boundary.py",
+    "table": "environment",
+    "word": "WOOF_HEX_CHEM_ROW_BOUNDARY"
+   },
+   "why": "leaves the gfs_v17 global track (another route or a shape the bench does not run)"
   },
   "env.WOOF_HEX_CLASSIC_READ": {
    "allowed": false,
@@ -128024,7 +128053,7 @@
   "arwen_namelist": 943,
   "constants": 6,
   "dynamics": 49,
-  "environment": 778,
+  "environment": 779,
   "ml": 11,
   "multipliers": 13,
   "suite": 101

@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MICM gas chemistry runs on limited-area hex meshes on the MPAS suites. The `micm` block's `boundary` says what flows
+  in (the initial values, zero, constants or dated files); `initial_frame` reads the starting gases from a file.
+- Fixed: smoke, dust, gas and other tracer rows of limited-area hex runs are pulled to their boundary values again, as
+  MPAS does with its own scalars. Since 10 November 2026 the boundary left them alone. **Default results change for
+  limited-area runs with tracers.** `WOOF_HEX_CHEM_ROW_BOUNDARY=0` goes back.
 - New command `woof hex mesh-export`: writes a hex mesh's cells as a SCRIP grid file or an ESMF unstructured mesh file,
   for regridding tools. `woof hex cull --region` also takes a `channel` row, the band between two parallels round the
   whole globe.
