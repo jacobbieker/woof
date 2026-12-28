@@ -23,9 +23,10 @@ releases and is kept as upstream wrote it.
   `woof import` without `--wrf-version`, and wrfinput files whose title names WRF 4.8.1 or later, WRF 3, or no readable
   release. Files whose title names WRF 4.0 to 4.8.0 take `wrf_471` and never had the fault.
   `lbc_relaxed_mass_heat = false` goes back, and so does `woof_quirk_corrections = "none"`; the word-exact dynamics
-  (`GPUWM_WRF_EXACT=1`) keep every word. `--physics-mode exact` alone keeps the default dynamics and takes the
-  correction too. A checkpoint from before the key resumes without it and says so. Runs that were set to
-  `mu_relax_generation = "wrf_471"` because of this fault can drop that line.
+  (`GPUWM_WRF_EXACT=1`) keep every word. `WOOF_PHYSICS_EXACT=1` alone keeps the default dynamics and takes the
+  correction too. A checkpoint from before the key resumes without it and says so. If you set
+  `mu_relax_generation = "wrf_471"` because of this fault, you can drop that line in a new forecast; one that goes on
+  from its checkpoint must keep it.
 - Metal: `woof go` starts from an installed `metal-woof` wheel. A wheel built from any release from
   `metal-v1.2.10.1` until this one refuses its own libraries at start-up on a Mac. No wheel on PyPI has the fault
   (the newest there is 1.1.6.573), and running from a source checkout is not affected.

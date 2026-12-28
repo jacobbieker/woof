@@ -99,6 +99,20 @@ def test_the_key_restores_the_earlier_form_and_wrf_471_never_reads_it():
 
 
 @requires_gpu
+@pytest.mark.skipif(WRF_EXACT, reason="strict mode keeps WRF's words")
+def test_a_step_that_keeps_the_mass_still_takes_no_heat_for_it():
+    """``step(acoustic=False)`` never adds the held mass, so its heat stays out too."""
+    from woof.core import dycore
+
+    def run(heat):
+        state, cfg = _isentropic(lbc_relaxed_mass_heat=heat)
+        dycore.step(state, cfg, acoustic=False)
+        return state.thp.get()
+
+    np.testing.assert_array_equal(run(True), run(False))
+
+
+@requires_gpu
 @pytest.mark.parametrize("members", (1, 3))
 @pytest.mark.parametrize("ny,nx,spec,relax", ((13, 17, 1, 4), (7, 17, 1, 4), (13, 8, 1, 4), (14, 15, 2, 6)))
 def test_each_cell_of_the_ring_takes_its_heat_once(members, ny, nx, spec, relax):

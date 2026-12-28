@@ -3823,7 +3823,7 @@ def prepare_lateral_boundary_graph(state, cfg) -> None:
                           timescale_s=relax_timescale_seconds(cfg))
 
 
-def apply_state_lateral_boundaries(state, cfg, *, rk_stage: int) -> None:
+def apply_state_lateral_boundaries(state, cfg, *, rk_stage: int, mass_moves: bool = True) -> None:
     """Apply WRF dry specified/relaxation tendencies for one RK stage.
 
     WRF computes u/v/theta/phi relaxation once on stage 1 into held
@@ -3831,6 +3831,8 @@ def apply_state_lateral_boundaries(state, cfg, *, rk_stage: int) -> None:
     stages.  Mu relaxation is stage-1-only at WRF 4.7.1/4.8.0 and held for
     all three stages at 4.8.1 (:func:`mu_relaxation_held`).  ``spec_bdytend`` still replaces
     the outer specified-zone tendency on every stage for every dry field.
+    ``mass_moves``: false on the path that keeps mu' still
+    (``step(acoustic=False)``), where the held mass and so its heat stay out.
     """
     boundaries = state.lateral_boundaries
     if not (cfg.specified or cfg.nested):
@@ -3965,7 +3967,7 @@ def apply_state_lateral_boundaries(state, cfg, *, rk_stage: int) -> None:
         carry_relaxed_mass_heat(
             state.rth_t[-1], state.rmu_t, state.thb[-1:] if state.thb.ndim == 1 else state.thb[-1],
             state.thp[-1], state.rdnw[-1:], state.msft, int(cfg.spec_zone))
-    if held_mass_heat_due(cfg):
+    if mass_moves and held_mass_heat_due(cfg):
         carry_held_mass_heat(
             state.rth_t, state.scratch(state.mup.shape, MU_RELAX_SLOT), state.c1h, state.msft,
             int(cfg.spec_zone), int(cfg.relax_zone))
