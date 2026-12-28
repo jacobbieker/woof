@@ -168,7 +168,11 @@ EXACT_APART = {
                   "scheme in binary64; WRF's order is 0.087 from it", {"rate rtheta": 0.08}),
     "thompson-mp28-mynn-gsd41-mynn-ruc-grell-freitas-rrtmg-legacy-v1": (
         "a rounding decides in Grell-Freitas whether a column rains: 48 of 3072 columns move, 29 to 36 by one flipped bit of the start",
-        {"rate rqc": 1.0e-5, "surface_raincv": 1.0e-5})}
+        {"rate rqc": 1.0e-5, "surface_raincv": 1.0e-5}),
+    "ccpp-tke-edmf-thompson-mm5-noah-gf-rte-v1": (
+        "the same rounding in Grell-Freitas: on Metal 45 of 3072 columns move, 35 or 36 by one flipped bit of the start, and all but "
+        "three of the 45 move by one of four such flips (on CUDA nothing is apart)",
+        {"rate rtheta": 0.09, "rate rqi": 5.1e-6})}
 
 
 def words_of_wrf():
