@@ -213,7 +213,8 @@ releases and is kept as upstream wrote it.
 - Metal: upstream 1.2.13 turns `WOOF_REGIONAL_FAST_LIBM` on by default (32-bit math functions in the regional physics).
   On Metal it stays off, as in earlier releases: with it on, Noah land (`sf_surface_physics = 2`) lost the liquid soil water
   below the top layer and the heating of Grell-Devenyi cumulus (`cu_physics = 93`) moved by up to 2 % of its largest value,
-  both without an error. The cause is not known. `WOOF_REGIONAL_FAST_LIBM=1` turns it on as an experiment, with a line in
+  both without an error. The cause is not known. `--arwen-plus` leaves it off there too.
+  `WOOF_REGIONAL_FAST_LIBM=1` turns it on as an experiment, with a line in
   the log; Noah and Grell-Devenyi then still keep their ordinary functions. Metal runs of earlier versions that set it by
   hand (also through `GPUWM_FWD_SPEED=1` or `WOOF_FWD_SPEED_ALL=1`) with one of the two are affected; no default, suite or
   `--arwen-plus` run was. CUDA takes upstream's default.

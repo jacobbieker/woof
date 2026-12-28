@@ -71,6 +71,18 @@ def test_entering_a_door_turns_every_part_on_and_keeps_a_restore(monkeypatch):
     assert not any(_parts_on().values())
 
 
+def test_the_umbrella_asks_for_the_fast_maths_on_cuda_only(monkeypatch):
+    """--arwen-plus sets WOOF_FWD_SPEED_ALL.  On Metal the fast maths gave wrong numbers, so it needs its own name there."""
+    monkeypatch.setenv(rs.ALL_FAST_ENV, "1")
+    for metal in (False, True):
+        monkeypatch.setattr(rs, "on_metal", lambda metal=metal: metal)
+        monkeypatch.delenv(rs.FAST_LIBM_ENV, raising=False)
+        assert rs.requested_by(rs.FAST_LIBM_ENV) == (None if metal else rs.ALL_FAST_ENV)
+        assert rs.requested_by(rs.LES_FAST_LIBM_ENV) == rs.ALL_FAST_ENV
+        monkeypatch.setenv(rs.FAST_LIBM_ENV, "1")
+        assert rs.requested_by(rs.FAST_LIBM_ENV) == rs.FAST_LIBM_ENV
+
+
 def test_strict_numerics_inside_a_door_keeps_the_ordinary_parts(monkeypatch):
     rs.arwen_door_scope()
     monkeypatch.setenv("GPUWM_NUMERICS", "strict")
