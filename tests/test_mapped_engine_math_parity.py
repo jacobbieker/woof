@@ -396,6 +396,9 @@ def test_both_engines_agree_on_the_hydrostatic_height(tmp_path):
 #: these kernels reads the host's C library.
 PORTABLE_KERNEL_PINS = {
     "surface_relative_humidity":
+        "4323411d849a22a919cca93f2035a2e6059c6a2d5c74af884bced320fc4b05d7",
+    # ungrib's form, which exact mode keeps
+    "surface_relative_humidity_exact":
         "93040713b9a02fcbac20ef77cc68aed81b84417beef7367ccfe3c9586833150a",
     "saturation_mixing_ratio":
         "f8d57c329cc5d221ce07539924ed08981619f044e172108ba7e0aaca6730029a",
@@ -453,8 +456,12 @@ def test_surface_relative_humidity_is_pinned():
     dewpoint = _arguments((273.15, 180.0, 320.0, 300.0, 250.5), 1, 180.0, 320.0)
     temperature = _arguments((273.15, 330.0, 180.0, 300.0, 260.25), 2,
                              180.0, 330.0)
-    values = _surface_relative_humidity(dewpoint, temperature)
-    assert _digest(values) == PORTABLE_KERNEL_PINS["surface_relative_humidity"]
+    from woof import physics_repairs
+
+    for mode, pin in (("correct", "surface_relative_humidity"), ("exact", "surface_relative_humidity_exact")):
+        with physics_repairs.running(mode):
+            values = _surface_relative_humidity(dewpoint, temperature)
+        assert _digest(values) == PORTABLE_KERNEL_PINS[pin]
 
 
 def test_saturation_mixing_ratio_is_pinned():

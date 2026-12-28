@@ -15,6 +15,10 @@ from ..resident_output_diagnostics_v842 import (ACOUSTIC, INITIALIZED, MOMENTUM,
 from .pv_output_rrfs import FIELDS as PV_OUTPUT, ForkPVOutput
 
 
+#: Prefix of a mean's sample count among a checkpoint's accumulators.
+SAMPLES = 'samples:'
+
+
 class _ForkPools(_Pools):
     """The fork convective module's views: vertex fields span nVertices, as cellsOnVertex does here.
 
@@ -172,6 +176,7 @@ class ForkOutputDiagnostics(ResidentOutputDiagnostics):
                 | {'t_iso_levels', 'z_iso_levels'} | INITIALIZED | MOMENTUM.keys() | ACOUSTIC
                 | frozenset(PV_OUTPUT))
     convective_maxima = convective_rrfs.ACCUMULATORS
+    period_totals = ('prec_acc_c', 'prec_acc_nc', 'snow_acc_nc')
     pool_names = ('mesh', 'state', 'diag', 'diag_physics')
     #: The PV module's adapter (bind()).
     pv = None
@@ -242,7 +247,26 @@ class ForkOutputDiagnostics(ResidentOutputDiagnostics):
         return {name: _ForkPools(self, name) for name in self.pool_names}
 
     def _new_convective(self):
-        return convective_rrfs.ConvectiveDiagnosticsModule()
+        module = convective_rrfs.ConvectiveDiagnosticsModule()
+        module.native = getattr(getattr(self.session, 'config', None), 'mode', None) == 'exact'
+        return module
+
+    def accumulator_state(self):
+        """With the sample count of each mean (one word per cell: the checkpoint cuts and joins vectors by cell)."""
+        state = super().accumulator_state()
+        samples = {} if self.convective.native else self.convective.driver.samples
+        import numpy as np
+        for name, count in samples.items():
+            if name in state:
+                state[SAMPLES + name] = np.full(np.shape(state[name]), count, dtype=np.float32)
+        return state
+
+    def resume_accumulators(self, state):
+        counts = {name[len(SAMPLES):]: int(value.max()) for name, value in state.items()
+                  if name.startswith(SAMPLES) and value.size}
+        super().resume_accumulators({name: value for name, value in state.items() if not name.startswith(SAMPLES)})
+        driver = self.convective.driver
+        driver.samples.update({name: count for name, count in counts.items() if name in driver.samples})
 
     def _update_convective(self):
         if self.halo is not None:

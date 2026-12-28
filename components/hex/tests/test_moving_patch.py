@@ -102,6 +102,41 @@ def test_remapped_feedback_preserves_values_with_contiguous_local_columns():
         assert forcing['time_seconds']==1800.
 
 
+@pytest.mark.parametrize('names',('findings','keys'))
+def test_a_move_keeps_off_the_corrections_the_source_ran_without(names,monkeypatch):
+    """A run resumed from a checkpoint older than a correction moves its mesh: the target's own identity names it."""
+    from copy import deepcopy
+    from woof.hex.moving_physics import restore_remapped_backend
+    cells=octants();weights=ConservativeMap.build(cells,cells)
+    mesh=SimpleNamespace(attrs={'sphere_radius':6371229.},
+                         arrays={key:cells.centers[:,i]*6371229. for i,key in enumerate(('xCell','yCell','zCell'))})
+    arrays={'fields/xland':np.ones((1,8),np.float32),'fields/xice':np.zeros((1,8),np.float32),
+            'fields/isltyp':np.ones((1,8),np.int32),'fields/ivgtyp':np.ones((1,8),np.int32)}
+
+    def identity(*later):
+        return {'xice_threshold':.02,**({'physics_correct':['FQ1',*(f for f,_ in later)]} if names=='findings' else
+                                        {'physics':{'cu_physics':3,**{k:True for _,k in later}}})}
+    both=(('FQ33','gf_thin_layer_downdraft'),('FQ22','nest_keeps_parent_ice'))        # the second stands for a next one
+    from woof import checkpoint_corrections
+    monkeypatch.setattr(checkpoint_corrections,'RESUME_KEPT_KEYS',tuple(key for _,key in both))
+    source=dict(identity={},seam=dict(identity=identity(),arrays=arrays,
+                scalars=dict(elapsed_seconds=1800.,carriers={},kf_history_time=1800.)),adapter={})
+    layout=SimpleNamespace(cell_l2g=np.arange(8),n_owned_cells=8)
+
+    def move(now,then):
+        restored=[];fresh=deepcopy(source);fresh['seam']['identity']=now
+        backend=SimpleNamespace(restart_state=lambda:deepcopy(fresh),restore_restart_state=restored.append)
+        old=deepcopy(source);old['seam']['identity']=then
+        restore_remapped_backend(backend,dict(backends=[old],layouts=[layout],mesh=mesh,time_seconds=1800.),
+                                 weights,layout,base_dt=18.75,rate=8,target_mesh=mesh)
+        return restored[0]['seam']['identity']
+    assert move(identity(*both),identity())==identity()                       # restore_restart_state keeps both off
+    assert move(identity(*both),identity(both[0]))==identity(both[0])
+    assert move(identity(*both),identity(*both))==identity(*both)
+    with pytest.raises(ValueError,match='remapped physics selection changed'):
+        move(identity(),identity(*both))
+
+
 def test_noahmp_stores_use_one_geography_compatible_column_and_keep_new_static():
     from copy import deepcopy
     from woof.hex.moving_physics import restore_remapped_backend
@@ -684,7 +719,7 @@ def test_a_class_without_ocean_columns_carries_no_sea_ice_and_still_moves():
     class ReachedRemap(Exception):
         pass
 
-    def reached(payload, weights, target_mesh, target_landmask):
+    def reached(payload, weights, target_mesh, target_landmask, **words):
         assert payload is cache["ice_complete_payload"]
         raise ReachedRemap
 
@@ -706,6 +741,16 @@ def test_a_column_seam_with_an_empty_threshold_takes_the_fractional_rule():
     assert sea_ice_threshold({'xice_threshold': None}) == pytest.approx(0.02)
     assert sea_ice_threshold({'xice_threshold': None, 'fractional_seaice': 0}) == 0.5
     assert sea_ice_threshold({'xice_threshold': 0.3}) == pytest.approx(0.3)
+
+
+def test_a_column_seam_that_seals_only_the_switch_takes_the_fractional_rule():
+    """rrfs_v2_dev hands the seam fractional_seaice and no threshold; its first move died in the KeyError."""
+    from woof.hex.moving_physics import sea_ice_threshold
+    sealed = {'surface': ['landmask', 'xice', 'xland'], 'physics': {'sf_surface_physics': 3, 'fractional_seaice': 1}}
+    assert sea_ice_threshold(sealed) == pytest.approx(0.02)
+    assert sea_ice_threshold({**sealed, 'physics': {'fractional_seaice': 0}}) == 0.5
+    with pytest.raises(KeyError, match='seals neither'):
+        sea_ice_threshold({**sealed, 'physics': {}})
 
 
 def test_a_column_seam_surface_or_soil_field_maps_across_cells_only():

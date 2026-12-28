@@ -3755,7 +3755,7 @@
   },
   "cupy": "14.2.0",
   "device": "b'NVIDIA RTX A6000'",
-  "kernel_source_sha256": "5d1a1e57828f23f3f1f2d9bc16c57e892746f9c48aed5f54df4fbd7b01a5ac83",
+  "kernel_source_sha256": "7e344a0e24f8489c1d7472e9ef3341404d3a30280aa325aa2671668e6cfa6d92",
   "diagnostic_no_fma": false,
   "diagnostic_reference_metrics": false,
   "diagnostic_reference_order": false

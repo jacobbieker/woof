@@ -1488,7 +1488,10 @@ def test_sase_moist_n2_is_not_exempt_from_the_restart_config_match(tmp_path):
          "spacewx_kp_source",
          # The 0-1/0-2/0-3 km updraft-helicity maxima: output only
          # (woof/checkpoint_identity.py, uh_layers).
-         "uh_layers"}), (
+         "uh_layers",
+         # The SFIRE fire-nest sizing check: it reads the run, warns or refuses, and writes no word
+         # (tests/test_sfire_nest_sizing.py).
+         "fire_nest_check", "fire_nest_check_wind"}), (
         # thompson_cloud_surface_booking (correct mode WB1, development branch)
         # joined with its own inertness proof
         # (tests/test_correct_mode_water_budget.py

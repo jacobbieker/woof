@@ -380,16 +380,11 @@ MAX_RRTMGP_MODEL_LEVELS = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
 #: ``nz`` bound, and the radiation column may then carry WRF's 4 hPa
 #: buffer layers above the model top on top of it -- up to
 #: :func:`max_legacy_longwave_layers` ``(p_top)`` = 1,024 + nint(p_top/400 Pa)
-#: layers.  (Until 2026-10 this was a flat 128-layer
-#: ``MAX_LEGACY_LONGWAVE_LAYERS``, the then-fixed ``RLW_MAXLAY``.)
+#: layers.
 MAX_LEGACY_LONGWAVE_MODEL_LEVELS = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
 #: ``RLW_MAXLAY`` as ``kernels/rrtmg_lw_chain.cu`` declares it by default:
 #: every run of at most this many LW layers compiles the unchanged source.
 LEGACY_LONGWAVE_SHIPPED_LAYER_TIER = 128
-#: Deeper runs round their layer count up to a multiple of this, so the
-#: few depths a deployment uses share a handful of compiled units (and
-#: their NVRTC cache entries) rather than one per layer count.
-LEGACY_LONGWAVE_LAYER_TIER_STEP = 64
 #: Within MAX_RRTMGP_MODEL_LEVELS the remaining bound is the RRTMGP
 #: kernels' 32-bit (column, level, g-point) indices within one chunk
 #: (``woof.core.rrtmgp.check_index_extent``), which at the default
@@ -416,8 +411,21 @@ def rrtmgp_fast_layers_fit(layers: int) -> bool:
     return int(layers) <= MAX_RRTMGP_FAST_LAYERS or not _cuda_compiles_kernels()
 
 
-def _cuda_compiles_kernels() -> bool:
-    """Whether a run here compiles for CUDA, without installing a backend.
+#: Deepest radiation column Metal builds both fused solvers for: the shortwave one stops at 127
+#: layers, the longwave one between 128 and 191 (threadgroup memory).
+MAX_RRTMGP_FAST_LAYERS_METAL = 127
+
+
+def rrtmgp_fast_default_fits(layers: int) -> bool:
+    """Whether the fast form runs ``layers`` where it is only the default: a deeper column takes
+    the ordinary solvers.  By name Metal still tries it and answers with its own message."""
+    if not rrtmgp_fast_layers_fit(layers):
+        return False
+    return int(layers) <= MAX_RRTMGP_FAST_LAYERS_METAL or _backend_name() != "mlx"
+
+
+def _backend_name() -> str:
+    """The backend a run here takes, without installing one.
 
     Once a facade is installed ``import cupy`` finds it, so with the variable
     unset the installed backend answers, not ``requested``."""
@@ -425,8 +433,12 @@ def _cuda_compiles_kernels() -> bool:
 
     from woof import backend
     named = os.environ.get(backend.ENV, "").strip()
-    name = backend.requested() if named else backend._active or backend.requested()
-    return name in ("cuda", "hip-nvidia", "cpu")
+    return backend.requested() if named else backend._active or backend.requested()
+
+
+def _cuda_compiles_kernels() -> bool:
+    """Whether a run here compiles for CUDA."""
+    return _backend_name() in ("cuda", "hip-nvidia", "cpu")
 
 
 def rrtmgp_fast_requested() -> str | None:
@@ -444,25 +456,28 @@ def rrtmgp_fast_layer_refusal(by: str, kind: str, layers: int) -> str:
             "over the 48 KB (49,152 bytes) of shared memory CUDA allows a "
             "kernel, and the solvers' file does not compile.  Set "
             "GPUWM_RRTMG_FAST=0 to use the ordinary solvers.")
+
+
+#: Layer counts the legacy longwave march is compiled at, ascending.  Its four
+#: per-thread columns take 16 B a layer.  128 is the literal in
+#: rrtmg_lw_chain.cu, so a run of 128 layers or fewer compiles the text it
+#: always did; a deeper one compiles the smallest of these that holds it.
+#: 1,280 holds the acoustic solver's 1,024 levels under any top below
+#: 1000 hPa (at most 250 layers above the model).
+LEGACY_LONGWAVE_LAYER_TIERS = (LEGACY_LONGWAVE_SHIPPED_LAYER_TIER, 192, 256, 384, 512, 768, 1280)
+MAX_LEGACY_LONGWAVE_LAYERS = LEGACY_LONGWAVE_LAYER_TIERS[-1]
+
+
+def legacy_longwave_layer_tier(layers: int) -> int:
+    """The layer count the legacy longwave march compiles at for ``layers`` model plus cap layers."""
+
+    for tier in LEGACY_LONGWAVE_LAYER_TIERS:
+        if int(layers) <= tier:
+            return tier
+    raise ValueError(f"legacy RRTMG longwave holds {MAX_LEGACY_LONGWAVE_LAYERS} layers, got {layers}")
+
+
 MAX_LEGACY_SHORTWAVE_LAYERS = None  # runtime-sized workspace; no fixed SW layer ceiling
-
-
-def legacy_longwave_layer_tier(nlayers: int) -> int:
-    """``RLW_MAXLAY`` the legacy LW chain is compiled at for ``nlayers``.
-
-    The shipped 128 for every column of at most 128 layers (the unchanged
-    translation unit, so those runs are bit-for-bit the pre-tier engine),
-    else ``nlayers`` rounded up to a multiple of
-    :data:`LEGACY_LONGWAVE_LAYER_TIER_STEP` (192, 256, 320, ...).
-    """
-    if isinstance(nlayers, bool) or int(nlayers) != nlayers or int(nlayers) < 1:
-        raise ValueError(
-            f"legacy LW layer count must be an integer >= 1, got {nlayers!r}")
-    count = int(nlayers)
-    if count <= LEGACY_LONGWAVE_SHIPPED_LAYER_TIER:
-        return LEGACY_LONGWAVE_SHIPPED_LAYER_TIER
-    step = LEGACY_LONGWAVE_LAYER_TIER_STEP
-    return -(-count // step) * step
 
 
 def max_legacy_longwave_layers(p_top: float) -> int:

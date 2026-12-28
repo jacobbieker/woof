@@ -198,6 +198,8 @@ def thompson_aero_sw(nc: int = 6, nl: int = 40):
     scalar_state = {"dt_radtsw": F(1800.0), "has_reqc": 1, "has_reqi": 1, "has_reqs": 1}
     constants = {"degrad": degrad, "dpd": dpd}
     calendar = {"curr_julday": F(172.5), "gmt": F(12.0), "julday": np.int32(172)}
+    # The reader asks for the year too; without corrections nothing uses it, so it is not part of the fixture.
+    clock = dict(calendar, year=np.int32(2024))
     out = {}
     for pool, arrays in pools.items():
         _put(out, "in/" + pool, arrays)
@@ -220,7 +222,7 @@ def thompson_aero_sw(nc: int = 6, nl: int = 40):
     provider = Provider()
     provider.rrtmg_sw_v842_resources = engine
     provider.session = SimpleNamespace(layout=SimpleNamespace(dimensions={"nVertLevels": nl, "nCellsSolve": nc}))
-    provider.native = SimpleNamespace(get_table=lambda name: [np.asarray(calendar[name.split(".")[-1]])])
+    provider.native = SimpleNamespace(get_table=lambda name: [np.asarray(clock[name.split(".")[-1]])])
     call = SimpleNamespace(options=dict(OPTS), time_seconds=1800.0, itimestep=3, dt=60.0, pools=None)
     call.pools = sw.bind_native_pools(provider, call)
     result = sw.shortwave_slot(call)
@@ -368,7 +370,7 @@ def grid_nudging():
     The wind reconstruction and edge coupling around them need a mesh and are not recorded."""
     import cupy as cp
 
-    from woof.hex import nudging
+    from woof.hex import fdda_nudging as nudging
     from woof.spectral_nudging.config import NudgingConfig
 
     nz, nc, dt = 8, 6, 30.0

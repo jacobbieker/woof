@@ -38,6 +38,7 @@ def test_gpu_streamed_writer_is_byte_identical_to_the_materialising_one(
     import cupy as cp
 
     _FrozenClock.install(monkeypatch)
+    monkeypatch.setenv("WOOF_RESTART_COMPRESS", "0")
     cfg = _cfg(moist=True, mp_physics=1)
     state = _shim_state(cfg, monkeypatch)
     _fill_setup(state)

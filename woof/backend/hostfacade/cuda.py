@@ -229,6 +229,7 @@ def _properties(device=0):
         "multiProcessorCount": _workers(),
         "maxThreadsPerBlock": 1024,
         "maxThreadsPerMultiProcessor": 1024,
+        "regsPerMultiprocessor": 65536,      # CUDA's 64 Ki, as the Metal facade: the thread bound then decides (MPAS Grell-Freitas)
         "warpSize": 32,
         "sharedMemPerBlock": 49152,
     }
@@ -760,6 +761,8 @@ nvrtc = types.SimpleNamespace(
 
 driver = types.SimpleNamespace(
     CUDADriverError=RuntimeError, funcGetAttribute=lambda attribute, function_ptr: 0,
+    # a worker holds one block at a time; schemes size their column tiles with it
+    occupancyMaxActiveBlocksPerMultiprocessor=lambda function_ptr, block_size, dynamic_smem_bytes=0: 1,
     CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK=0, CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES=1,
     CU_FUNC_ATTRIBUTE_CONST_SIZE_BYTES=2, CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES=3,
     CU_FUNC_ATTRIBUTE_NUM_REGS=4, CU_FUNC_ATTRIBUTE_PTX_VERSION=5,

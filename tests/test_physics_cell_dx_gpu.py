@@ -42,9 +42,7 @@ def test_a_uniform_mesh_keeps_every_word(drag):
 
 
 @pytest.mark.parametrize("drag", sorted(DRAGS))
-def test_unset_a_graded_mesh_runs_the_per_cell_drag(drag, monkeypatch):
-    # True also moves the gust; hold it, so that only the drag is compared.
-    monkeypatch.setattr(physics, "physics_dx", lambda cfg, driver, shape: cfg.dx)
+def test_unset_a_graded_mesh_runs_the_per_cell_drag(drag):
     unset, true, false = (_seam(drag, value, SPACING) for value in (None, True, False))
     assert [seam.drag_spacing for seam in (unset, true, false)] == ["per cell", "per cell", "one"]
     unset, true, false = (cases.run(cp, seam, STEPS, NCOL) for seam in (unset, true, false))
@@ -121,8 +119,7 @@ def test_a_graded_surface_column_is_the_run_at_its_own_spacing(surface, monkeypa
         # The same run with one scalar where the switch hands the column array; every other reader keeps dx_m.
         spacing = float(SPACING[column])
         with monkeypatch.context() as patch:
-            for module in (physics, physics_cell_dx):
-                patch.setattr(module, "physics_dx", lambda cfg, driver, shape: spacing)
+            patch.setattr(physics_cell_dx, "physics_dx", lambda cfg, driver, shape: spacing)
             single = [dict(_arrays(frame)) for frame in _surface_run(surface, SPACING)]
         for step, (a, b) in enumerate(zip(graded, single)):
             for name, value in a.items():

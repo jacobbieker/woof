@@ -47,8 +47,9 @@ from woof.config import ConfigurationRefused, RunConfig, validate_run_config
 ROOT = Path(__file__).resolve().parents[1]
 KDIR = ROOT / "woof" / "core" / "kernels"
 #: sha256 of each kernel before the option (golden: FQ8's program)
+# noah.cu's moved with WOOF 1.2.0 (the pin was left behind then).
 BEFORE = {
-    "noah.cu": "c812c93845340096214f805aa69fe999e2c8483d2b798671260c6151d59361d4",
+    "noah.cu": "0c1d0f843eb77acc7f6715fadd20a4f3624c9d377f3b78a594db50066bebc395",
     "noah_mosaic.cu": "6c208d40e19e5ceb1804eedb2d3c4deebee0cdcfb7b4a3e10a18991e6e9d60c9",
 }
 BLOCK = re.compile(r"#ifdef NOAH_SNOW_SERIES_CONDUCTIVITY\n.*?#endif\n", re.S)

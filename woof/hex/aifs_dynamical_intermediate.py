@@ -47,6 +47,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 import numpy as np
 
+from .met_names import met_name
+
 SCHEMA = "gpuwm-hex.aifs-dynamical-intermediate/v1"
 MAP_SOURCE = "ECMWF AIFS (dynamical.org)"
 LICENCE = "CC BY 4.0"
@@ -343,7 +345,7 @@ def build_aifs_intermediates(request: AifsRequest, *, log: Callable[[str], None]
         for lead in request.leads:
             valid = request.cycle + timedelta(hours=int(lead))
             hdate = valid.strftime("%Y-%m-%d_%H:%M:%S")
-            out = out_dir / f"{request.prefix}:{valid:%Y-%m-%d_%H}"
+            out = out_dir / met_name(request.prefix, f"{valid:%Y-%m-%d_%H}")
             flat, deep = read_lead(surface, pressure, init=request.cycle, lead=lead,
                                    member=request.member, crop=crop, levels=all_levels)
             keep, drop = usable_levels(deep, all_levels)
@@ -365,7 +367,7 @@ def build_aifs_intermediates(request: AifsRequest, *, log: Callable[[str], None]
     except BaseException:
         for lead in request.leads:
             valid = request.cycle + timedelta(hours=int(lead))
-            _partial(out_dir / f"{request.prefix}:{valid:%Y-%m-%d_%H}").unlink(missing_ok=True)
+            _partial(out_dir / met_name(request.prefix, f"{valid:%Y-%m-%d_%H}")).unlink(missing_ok=True)
         raise
     files = []
     for out, checked in planned:

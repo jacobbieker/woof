@@ -115,7 +115,7 @@ specifics here.
 ## Sync notes
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.10 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.13 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -132,7 +132,27 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0 to 1.2.10 syncs:
+Notes on the 1.2.0 to 1.2.13 syncs:
+
+- Upstream 1.2.13 (gpuwm 3.1.0, gpuwm-hex 0.8.0) comes in as shipped,
+  its changed default forecasts and analyses included. Prepared starts made
+  by 1.2.11 or older are refused: prepare them again. Where upstream now
+  repairs a fault the fork also corrects, upstream's repair is the one that
+  acts. Exact mode leaves the new upstream repairs out. The optional
+  `gpu-cu12` and `gpu-cu13` extras pull NVIDIA's NCCL through pip; no wheel
+  or container image of this fork carries it.
+- Upstream 1.2.11 (WOOF-RDA; the engines are 1.2.10's) comes in as shipped,
+  its changed default analyses included. The fork's own recipes follow it:
+  they write the forecast's state plus the change (`write_mode:
+  incremental`), WIS2 and PrepBUFR aircraft go to the slot nearest their
+  own time, and lightning reads the levels between -10 and -30 C, so
+  `observations.column_levels` now sets the layers of the MTG FCI
+  water-vapour term only. GOES channels use upstream's new
+  radiative-transfer operator; FCI keeps the fork's layer proxy.
+  `--max-vram-gib` also holds on Metal: MLX's own count takes the place
+  of NVIDIA's driver library, and past the limit MLX first gives its
+  cached buffers back. Composite reflectivity, occultations and the 2 m
+  humidity of WIS2 and PrepBUFR carry upstream's corrections too.
 
 - Upstream 1.2.10 (gpuwm 3.0.18, gpuwm-hex 0.7.13) comes in as shipped,
   its default-forecast changes included (the MYNN, RUC, HRRR-start, soil
@@ -469,8 +489,8 @@ Notes on the 1.2.0 to 1.2.10 syncs:
   `--phase da` called directly uses the same default. The any-area
   recipes' floor is 40 GiB (it was 80): on a 48 GB A6000 their 3 km
   stage 2 peaked at 17.6-18.2 GB with a 40 or 44 GiB budget. Separately, `observations.column_levels: pressure` puts
-  the water-vapour and lightning operators on pressure layers instead of
-  upstream's level indices (which upstream's recipes keep). On a high
+  the MTG FCI water-vapour term on pressure layers instead of
+  fixed level indices. On a high
   plateau (Tibet, the Andes, the ice sheets) the lower layers lie under the
   ground and `pressure` refuses; `woof rda run --column-levels pressure_agl`
   puts them relative to the ground instead (each level's median ratio to
@@ -612,8 +632,11 @@ Notes on the 1.1.7 sync:
   `correct`/`exact`) and its default-on corrections as upstream ships them.
   The fork's own quirk corrections follow the same switch: on in correct
   mode (the default), off in exact mode.
-- The hex MPAS-route qsat pole guard is now correction RP9, not RP8. This
-  is a user-visible ID change with no alias.
+- Upstream WOOF's ids IN7, RP9, RP10, RP11 and RP12 name other faults
+  than the fork's findings of those names did. The fork's are now FQ34
+  (RUC soil rescale), FQ35 (MPAS-route qsat pole guard), FQ36 (sea-ice
+  nudging regime), FQ37 and FQ38 (Noah-MP v5.0 dynamic VIC). These are
+  user-visible ID changes.
 
 ## Backends and build
 
@@ -1166,6 +1189,23 @@ tags and writes release notes; PyPI gets the newest `metal-woof` tag once a day
 
 ## Corrections, exact mode and determinism
 
+### Which repairs a run takes
+
+Upstream WOOF 1.2.12 added about 70 repairs of WRF's and MPAS's physics, starts
+and boundaries, and switches most of them by the numerics mode alone. In this
+fork the physics mode decides first:
+
+| Physics mode | Numerics | Upstream's repairs | The fork's correction keys |
+|---|---|---|---|
+| correct (default) | fast (default) | on | on |
+| correct | strict | off: the original words, as upstream has it | on |
+| exact | fast or strict | off | off |
+
+The mode covers the preparation as well as the forecast. An exact forecast
+refuses a start made in correct mode and prints the command that remakes it
+(`woof hex init --physics-mode exact` on the hex route). A resumed run says
+which corrections differ from the ones its checkpoint was written with.
+
 ### Corrections of WRF/MPAS quirks, on by default (correct mode)
 
 Each key changes only the arithmetic it names, where its scheme runs.
@@ -1177,6 +1217,9 @@ strict `GPUWM_WRF_EXACT=1` process or every correct-mode key set false
 (WRF route), `--physics-mode exact` (hex door), or
 `config_physics_mode = 'exact'` (MPAS-Ocean, MALI and MPAS-Seaice config
 dicts).
+Known fault, since WOOF 1.1.0: a hex forecast with WOOF's column physics
+(not the MPAS suites) keeps these corrections on under `--physics-mode exact`
+alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
 - `woof_quirk_corrections` is the umbrella. Unset (the default), the
   corrections follow the mode, and a correction's own key wins: that
   turns one off in correct mode, or on in exact mode. `"all"` / `"none"`
@@ -1197,7 +1240,9 @@ dicts).
   `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
   `bioemi_ket_added_once`, `noahmp_dvic_defined_start`,
   `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor`,
-  `thompson_warm_rime_to_rain` and `gf_thin_layer_downdraft` (WRF route);
+  `thompson_warm_rime_to_rain`,
+  `gf_thin_layer_downdraft`,
+  `temf_calm_exchange_floor` and `morrison_aero_vapour_limit` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1405,7 +1450,7 @@ dicts).
   `RR2` (`:8445`) raises `1 - (DP - R1)/(FMAX*DT)` to `BB + 1`; past the
   curve's domain the base is negative and the column's surface runoff is
   NaN. The second key floors the base at 0, the routine's own other branch
-  (`:8447`). They are the Noah-MP v5.0 opt-in package's OB6 and RP11 on the
+  (`:8447`). They are the Noah-MP v5.0 opt-in package's OB6 and FQ37 on the
   WRF route's v4 port. The corrected text is substituted into the
   `opt_run = 8` units only (`DVIC_TEXT_CORRECTIONS`,
   `woof/core/noahmp_kernel_sources.py`); every other option, and exact mode,
@@ -1424,7 +1469,7 @@ dicts).
   at 0, the floor the routine itself puts on `TOP_MOIST` after infiltrating
   (`:8321`, `:8392`); `TOP_MOIST` itself is untouched. In the probe's 8,414
   columns where it acts, exact mode runs off all the inflow and the key
-  runs off 78 % of it on average. The Noah-MP v5.0 opt-in package's RP12 is
+  runs off 78 % of it on average. The Noah-MP v5.0 opt-in package's FQ38 is
   the same correction.
   Exact mode gives the pinned gfortran build's words, the NaN cells
   included. Its MIN and MAX are x86 `minss`/`maxss`, which return their
@@ -1452,6 +1497,24 @@ dicts).
   (64 x 64 x 50) with the scheme raining in about 800 to 1,100 columns, no
   output word moved. `gf_thin_layer_downdraft = false`, or exact mode,
   restores WRF's arithmetic (finding FQ33).
+- `temf_calm_exchange_floor` (TEMF, `sf_sfclay_physics = 10`, WRF route). WRF
+  floors the surface layer's velocity scale at 0.01 m/s only in the value it
+  carries, so still air on the first step gives zero exchange coefficients and
+  NaN over land, in native WRF too. The option uses the floored scale in the
+  coefficients; points above the floor keep every word. A forecast with wind
+  does not change: in a one-hour idealised storm (64 x 64 x 50, lowest wind
+  8.1 m/s) no output word moved. `temf_calm_exchange_floor = false`, or exact
+  mode, restores WRF's arithmetic (finding FQ24).
+- `morrison_aero_vapour_limit` (aerosol-aware Morrison, `mp_physics = 40`, WRF
+  route). In air near 160 K, WRF's ice nucleation takes more vapour than the
+  cell holds: native 4.6.1 turns 5.9e-9 kg/kg into -4.05e-6 on the test
+  column. The option scales nucleation and deposition to the vapour there,
+  with the ice and heat they make, so nothing is created or lost. Vapour that
+  arrives negative is filled from the cell's condensate where that is enough.
+  All other columns keep every word. In a one-hour idealised storm
+  (64 x 64 x 50) no output word moved.
+  `morrison_aero_vapour_limit = false`, or exact mode, restores WRF's
+  arithmetic (finding FQ25).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -1506,13 +1569,13 @@ is also a quirk correction, so it is on in correct mode):
   hour 0. UGWP non-orographic drag does not help. Evidence:
   [declared-divergences.md](../../components/hex/docs/declared-divergences.md)
   section 1.
-- On the MPAS suite route the 50 km lid needs correction RP9. MPAS
+- On the MPAS suite route the 50 km lid needs correction FQ35. MPAS
   v8.4.2's MYNN `qsat_blend` has a pole where p reaches the saturation
-  vapour pressure, which happens above about 35 km. RP9 adds the
+  vapour pressure, which happens above about 35 km. FQ35 adds the
   NOAA-GSL MYNN-EDMF guards. It is on in correct mode (the route's
-  default), and `--physics-correct-skip RP9` turns it off. This
-  correction was RP8 before the 1.1.7 sync; upstream 1.1.7 uses RP8 for
-  the BouLac sign fix, so the fork's ID changed to RP9 with no alias.
+  default), and `--physics-correct-skip FQ35` turns it off. This
+  correction was RP8 before the 1.1.7 sync and RP9 before the 1.2.13
+  sync; upstream took each name for another fault.
 - The MPAS suite route also runs the declaration's upper damping as
   MPAS v8.4.2's `&damping` options (`config_mpas_cam_coef`,
   `config_rayleigh_damp_u` and their level counts and timescale). The
@@ -2083,15 +2146,14 @@ match WRF 4.6.1's Fortran bit for bit
 all-sky/clear-sky kernel folds one more surface row, the clear direct
 beam; every other output keeps its words.
 
-The opt-in fast form of RTE+RRTMGP (`GPUWM_RRTMG_FAST=1`, or
-`WOOF_FWD_SPEED_ALL=1`) runs up to 191 radiation layers, cap layers
-included. A deeper column needs more shared memory than CUDA allows, so its
-solvers never compiled there; `woof check` now refuses it by name. AMD cards
-(limit not measured) and the host backend (no limit) are not refused, nor is
-Metal, which builds each kernel alone: there the fused shortwave kernel stops
-at 127 layers and the fused longwave one between 128 and 191, and a run that
-needs one past that stops with Metal's own message. The default solvers are
-not affected.
+The fast form of RTE+RRTMGP is the default in fast numerics since 1.2.13. It
+runs up to 191 radiation layers on CUDA and 127 on Metal, cap layers
+included; a deeper column needs more shared memory than the device allows and
+takes the ordinary solvers without a word. Asked for by name
+(`GPUWM_RRTMG_FAST=1`, or `WOOF_FWD_SPEED_ALL=1`) it does not fall back:
+`woof check` refuses such a column on CUDA, and on Metal the run stops with
+Metal's own message. AMD cards (limit not measured) and the host backend (no
+limit) are not refused.
 
 ### Dudhia shortwave: aerosol and eclipse inputs
 
@@ -2261,7 +2323,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   on the MPAS v8.4.2 suite route (opt-in, one card): WRF's SFDDAGD kernels
   on the cells, from files on the mesh carrying `u10`, `v10`, `th2m`, `q2`
   and optionally `odis`; FASDAS (`grid_sfdda = 2`) is refused. Over thick
-  sea ice correct mode goes beyond WRF (RP10,
+  sea ice correct mode goes beyond WRF (FQ36,
   [declared-divergences.md](../../components/hex/docs/declared-divergences.md)
   section 6);
 - `aer_opt = 1, 2`, `w_damping`, grid and spectral analysis nudging, and
@@ -2604,7 +2666,7 @@ snapshot id, the member, the dropped levels and each fill. AIFS run on demand
 through Earth2Studio stays the `earth2-aifs*` rows; AIFS open-data GRIB stays
 `--source aifs`. A new opt-in source only: no default changes.
 
-### RRFS-producer init corrections (IN7, IN8)
+### RRFS-producer init corrections (FQ34, IN8)
 
 The hrrrv5 / RRFS init (`woof hex init --physics-suite hrrrv5`, and every
 `woof hex regional` start on a producer suite) takes `--physics-mode
@@ -2612,7 +2674,7 @@ correct|exact` (default `correct`; regional forwards
 `--forecast-arg=--physics-mode`). The init provenance records `physics_mode`
 and `corrections`; the case-7 job carries `physics_mode`, and a job that does
 not name it runs exact, so replays of the fork stay word-exact.
-- IN7, the RUC soil moisture from a four-layer first guess (IFS, GFS). The
+- FQ34, the RUC soil moisture from a four-layer first guess (IFS, GFS). The
   fork's rescale (initialize_real.F:744-747) sums `smtotr = smtotn +
   smois(i)*dzs(i)` without reading `smtotr`. Its "RUC bucket" is therefore
   the Noah bucket plus the eighth layer's water, and every RUC layer starts
@@ -3666,6 +3728,19 @@ Nothing in a forecast changes. The entries still take the one nominal cell spaci
   checkpoints do not record a numerics mode, and the run says so.
 - Results may differ from an uninterrupted run. The receipt and later
   checkpoints record both builds and the files that differ.
+- A checkpoint from before WOOF 1.2.13 goes on with the settings it ran with,
+  and one line says so: the land values it started with, sunshine held
+  between radiation calls (`swint_opt = 0`), WRF's sun
+  (`solar_generation = wrf_480`), and without the corrections 1.2.13 added
+  (GF1, KF2, SA1, TK1, UW1 and the dry-mass keys of WB4). A checkpoint
+  it writes later resumes without the option. Where the default convection scheme of the mesh changed as well (regions of 3 to 4 km, meshes
+  that reach below 3 km), the refusal names both schemes: give the old one
+  with `--physics config_convection_scheme=`.
+- A `gfs_v17` checkpoint from before 1.2.13 also goes on with that suite's
+  earlier settings where 1.2.13 has a switch for the change
+  (`WOOF_GFS_V17_RAD_LID_LAYERS=0`, `WOOF_ICE_SIZE=0`,
+  `WOOF_GFS_V17_SEA_DROPLETS=0`, `WOOF_GFS_V17_SAMF_WATER=0`). A value you set
+  yourself wins. The changes without a switch are named and stay 1.2.13's.
 
 ## Chemistry, smoke and fire
 
@@ -5501,9 +5576,9 @@ and ported to the device.
 - **Sea ice start (X3-a, step 1).** `global_init_v842 --keep-sea-ice`
   keeps the iced water in the ocean. MPAS-Seaice v8.4.2 then starts on
   the ocean's own mesh (`woof.hex.coupled.seaice_start`). The steps are
-  `seaice_init_mesh` (ported; word for word against a Fortran oracle cut
+  `seaice_init_mesh` (ported; checked against a Fortran oracle cut
   from `mpas_seaice_mesh.F`, `tests/test_mpas_seaice_mesh_init_parity.py`),
-  v8.4.2's column init, and WOOF's named initial condition:
+  and v8.4.2's column init. WOOF names what the ice starts from:
   - area from the atmosphere's `xice`;
   - thickness from `icedepth`, else 1 m north and 0.5 m south; the
     thickness source is pluggable;
@@ -7771,7 +7846,7 @@ from 1.86 to 1.44 m/s (25 SMN stations, 24 h). Caveats
 ([docs/lakes.md](../lakes.md#recommended-settings)): the Great Lakes cool
 2-3 times as fast as GLSEA (WRF's CLM lake), lake-effect cores are
 over-intense (50 mm FSS .81 to .70 at 9 km on Buffalo, Nov 2022),
-`woof go` downloads `lake_depth` itself (2.4 MB, 1.9 GB unpacked; unless `use_lakedepth = 0`), and hex
+the lake model needs the `lake_depth` geography (`woof fetch-geog`, 2.4 MB, 1.9 GB unpacked; unless `use_lakedepth = 0`), and hex
 R2 lakes start about 1.4 K
 cold unless `lake_state_source` is named.
 On the hex MPAS-suite route, `--physics config_clm_lake_backend=hex-cuda`
@@ -8063,7 +8138,7 @@ carry none of the following. Each is off until selected:
   package `--wrf-hydro` still couples Noah only.
   Correct mode (the default) applies two findings in the port's dynamic VIC
   runoff (`iopt_runsrf = 8`); exact mode keeps gfortran's words, and
-  `--physics-correct-skip OB6,RP11,RP12` turns them off. OB6:
+  `--physics-correct-skip OB6,FQ37,FQ38` turns them off. OB6:
   RunoffSurfaceDynamicVic passes DepthYTmp to its first saturation-excess call
   before setting it, on both branches where the inflow exceeds the point
   infiltration capacity, and that call picks the iteration. Exact mode keeps
@@ -8071,16 +8146,16 @@ carry none of the following. Each is off until selected:
   or a NaN on later substeps). Correct mode starts it at the depth that fills
   the top layers to saturation, capped at the inflow, which is the value the
   sibling branch sets before the same call (+0 would make that call return 0
-  for every cell). RP11: iteration 3's infiltration excess raises
+  for every cell). FQ37: iteration 3's infiltration excess raises
   1 - (inflow - saturation excess)/(max point capacity) to b+1, which is
   negative past the curve's domain. powf then gives a NaN, and the routine's
   final MIN turns it into "all inflow runs off". Correct mode floors the base
-  at 0, which is the routine's own other branch at that point. RP12: a soil
+  at 0, which is the routine's own other branch at that point. FQ38: a soil
   substep can leave the top-layer moisture negative, and the infiltration
   capacity WaterDepthInit then raises a negative base to a fractional power;
   correct mode floors the moisture it is computed from at 0, the floor the
   routine itself sets after infiltrating (the WRF route's FQ31). With OB6 and
-  RP11 no NaN arises in dynamic VIC on the cases below, and RP12 changes none
+  FQ37 no NaN arises in dynamic VIC on the cases below, and FQ38 changes none
   of their words. On x1.2562 128-cell heavy-inflow
   cases (rain x10, or a WRF-Hydro ponded head; 20 steps), correct mode
   changes 30-74 of 128 cells. Summed surface runoff changes by -1.1 % to

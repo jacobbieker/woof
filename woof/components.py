@@ -6,11 +6,11 @@ as a subpackage, regional and global (``woof hex global``).  It keeps its own
 complete command-line parser, so the front door hands the rest of the command
 line to it unchanged instead of re-declaring its options here.
 
-(1.2.3) WOOF-RDA, rapid data assimilation on GPUs, is a separate distribution (recast-woof-rda,
-``pip install "recast-woof[rda]"``), experimental and off by default.  Its door is an optional
-component: its door is always listed (so ``woof --help`` and the generated reference page do not depend
-on the environment) and dispatched only when ``importlib.util.find_spec("woof_rda")`` finds the
-package; without it, ``woof rda`` refuses by name and says how to install it.
+WOOF-RDA, rapid data assimilation on GPUs (``woof_rda``), is experimental and runs only when it is
+called.  It is in the distribution recast-woof-rda, which every install brings from 1.2.12 on because the
+native programs are in it too.  Its door is always listed (so ``woof --help`` and the generated reference
+page do not depend on the environment) and dispatched only when ``importlib.util.find_spec("woof_rda")``
+finds the package; without it, ``woof rda`` refuses by name and says how to install it.
 
 The spectral global model (``woof global``) was retired in WOOF 1.1.1; the
 word stays only to say so and to name the global model that replaced it.
@@ -97,12 +97,18 @@ def dispatch_component(tokens: list[str]) -> int | None:
         print(f"woof {tokens[0]}: {RETIRED[tokens[0]]}", file=sys.stderr)
         return 2
     if tokens and tokens[0] in OPTIONAL_COMPONENTS and not _installed(OPTIONAL_COMPONENTS[tokens[0]][0]):
-        package, _module, _func, label, _text = OPTIONAL_COMPONENTS[tokens[0]]
-        print(f"woof {tokens[0]}: the {label} is not installed. Install "
-              f"{package.replace('_', '-').replace('woof-', 'recast-woof-')} "
-              f"(pip install \"recast-woof[{tokens[0]}]\") or use a pixi {tokens[0]} environment.",
-              file=sys.stderr)
+        _package, _module, _func, label, _text = OPTIONAL_COMPONENTS[tokens[0]]
+        from .native_package import install_command, mixed_install
+
+        print(f"woof {tokens[0]}: the {label} is not installed.\n"
+              + (mixed_install() or f"  {install_command()}"), file=sys.stderr)
         return 2
+    if tokens and tokens[0] in OPTIONAL_COMPONENTS:
+        from .native_package import mixed_install
+
+        if mixed_install():
+            print(f"woof {tokens[0]}: {mixed_install()}", file=sys.stderr)
+            return 2
     components = active_components() if tokens else COMPONENTS
     if not tokens or tokens[0] not in components:
         return None
@@ -140,6 +146,12 @@ def dispatch_component(tokens: list[str]) -> int | None:
             return code
         print(code, file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        # Ctrl-C, answered as woof.cli.main answers it for its own commands. THE BREAKAGE THIS PREVENTS (24 Dec 2026):
+        # Ctrl-C on `woof hex global --stage score` had stopped everything and then ended in a page of traceback.
+        print(f"\n{' '.join([prog, *tokens[1:2]])}: interrupted (Ctrl-C); stopped here. What had finished is kept.",
+              file=sys.stderr)
+        return 130
     finally:
         sys.argv[0] = saved
     return 0 if result is None else int(result)

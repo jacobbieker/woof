@@ -69,6 +69,7 @@ FRAME_NAMES = (
     "kpbl",
     "swdown", "glw", "olr", "swddni", "swddif", "coszr",
     "xice", "snow", "snowh",
+    "ust", "znt", "snowc", "lai", "canwat", "grdflx", "sfcrunoff", "udrunoff",
     # WRF's POWER, written only by a wind_farm_scheme = "fitch_wrf" run
     # (woof.hex.wind_farm), and WRF 4.8.x's THRUST, only by one with
     # windfarm_induction = 1.

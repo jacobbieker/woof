@@ -6,6 +6,14 @@ prepare stages build the file only for runs whose physics reads it.
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+
+import numpy as np
+import pytest
+
 from woof.hex import ugwp_oro
 
 
@@ -52,14 +60,6 @@ def test_file_layout_is_rrfs_order():
 # 3c445532...) on this synthetic terrain; a build from rust/ugwp-oro must
 # write the same words, on every host.
 # ---------------------------------------------------------------------------
-
-import hashlib
-import json
-import subprocess
-from pathlib import Path
-
-import numpy as np
-import pytest
 
 #: sha256 of the 21 x 24 float32 words the published 0.8.0 binary writes for SYNTHETIC_CELLS.
 GOLDEN_WORDS_SHA256 = "f01bd26da1eaf65894365953d643de1c33b62cc3753ff4dc01bb553d6d9dfc8c"
@@ -204,3 +204,19 @@ def test_a_generator_of_another_method_is_refused(tmp_path, monkeypatch):
     with pytest.raises(ugwp_oro.UgwpOroError, match="hex-ugwp-oro/3"):
         ugwp_oro.build(tmp_path / "m.grid.nc", out, tmp_path)
     assert not out.exists()
+
+
+def test_a_builder_of_another_method_is_refused(tmp_path, monkeypatch):
+    """Its file would carry this version's name: the box of a method 2 program lies half a pixel off on half the cells."""
+    program = tmp_path / "rw_hex_ugwp_oro"
+    monkeypatch.setattr(ugwp_oro, "cell_boxes", lambda grid: (*np.ones((3, 2)), "test"))
+    monkeypatch.setattr(ugwp_oro, "topo_dir", lambda geog: tmp_path)
+    monkeypatch.setattr(ugwp_oro, "binary", lambda: program)
+    for made_as in (None, "hex-ugwp-oro/2"):
+        said = {"variables": list(ugwp_oro.FIELDS), **({"made_as": made_as} if made_as else {})}
+        program.write_text(f"#!/bin/sh\necho '{json.dumps(said)}'\n")
+        program.chmod(0o755)
+        with pytest.raises(ugwp_oro.UgwpOroError, match="another version"):
+            ugwp_oro.build(tmp_path / "grid.nc", tmp_path / "out.nc", tmp_path)
+    source = Path(__file__).resolve().parents[3] / "rust/ugwp-oro/src/main.rs"
+    assert f'const MADE_AS: &str = "{ugwp_oro.METHOD}";' in source.read_text(encoding="utf-8")

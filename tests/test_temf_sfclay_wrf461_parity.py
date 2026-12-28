@@ -50,9 +50,9 @@ OUTPUT_NAMES = {"ust": "ust", "hfx": "hfx", "qfx": "qfx", "lh": "lh",
 CRLOG10_MAX_ULP = {name: 0 for name in OUTPUT_NAMES}
 
 
-def _launch_product(inputs, carried, outputs):
+def _launch_product(inputs, carried, outputs, **options):
     from woof.core.temf_sfclay import launch_temf_sfclay
-    launch_temf_sfclay(inputs, carried, outputs)
+    launch_temf_sfclay(inputs, carried, outputs, **options)
 
 
 def replay(launch=_launch_product) -> dict[str, np.ndarray]:
@@ -176,6 +176,131 @@ def test_mavail_zero_is_the_limit_not_wrfs_nan(got):
     assert (got["qfx"][:, cols] == 0).all()
 
 
+def _launch_calm_floor(inputs, carried, outputs):
+    from woof.core.temf_sfclay import launch_temf_sfclay
+    launch_temf_sfclay(inputs, carried, outputs, calm_exchange_floor=True)
+
+
+@pytest.mark.gpu
+def test_the_calm_exchange_floor_moves_only_columns_below_it(got):
+    """RunConfig.temf_calm_exchange_floor (FQ24), on every regime of the oracle.
+
+    A column whose velocity scale stays above 0.01 m/s keeps every word; the calm ones, where WRF's exchange
+    coefficients are zero (and Noah divides by them), get those of the floored scale.
+    """
+    floored = replay(_launch_calm_floor)
+    first = load("wrf")["in:wm"][:1]
+    before = (got["ust"] + np.concatenate([first, got["wm"][:-1]])) / np.float32(2)
+    windy = (before > np.float32(1e-2)).all(axis=0)
+    calm = ~windy
+    assert windy.sum() > 40 and calm.any()
+    for name in OUTPUT_NAMES:
+        assert np.array_equal(floored[name][:, windy].view(np.uint32), got[name][:, windy].view(np.uint32)), name
+        # one oracle column has no finite 2 m coefficients in WRF either
+        assert (np.isfinite(floored[name]) | ~np.isfinite(got[name])).all(), name
+    still = (got["chs"] == 0).any(axis=0)
+    assert still.any() and not (still & windy).any()
+    assert (floored["chs"] > 0).all()
+    # nothing but the scale moves on the first call: the coefficients are WRF's times floor / scale
+    moving = calm & (before[0] > 0)
+    assert np.allclose(floored["flhc"][0, moving], got["flhc"][0, moving] * np.maximum(before[0][moving], 1e-2) / before[0][moving],
+                       rtol=1e-5)
+
+
+@pytest.mark.gpu
+def test_still_air_reaches_noah_with_usable_coefficients():
+    """The whole physics driver over still land: NaN in WRF's arithmetic, a finite state with the floor (FQ24)."""
+    import dataclasses
+    from datetime import datetime
+
+    import cupy as cp
+    from woof.core.dycore import run_steps
+    from woof.core.grid import make_base_state, make_vertical_coord
+    from woof.core.physics import initialize_physics
+    from woof.verify.cases import moist_bubble
+    from woof.verify.cases.wk82 import wk82_sounding
+
+    def skin(wind, floor):
+        cfg = dataclasses.replace(moist_bubble.default_config(), nx=8, ny=8, nz=40, dt=2.0, run_seconds=4.0,
+                                  bl_pbl_physics=10, sf_sfclay_physics=10, sf_surface_physics=2, mp_physics=8,
+                                  temf_calm_exchange_floor=floor)
+        vertical = make_vertical_coord(cfg.nz)
+        base = make_base_state(vertical, lambda z: wk82_sounding(z)[0], p_surf=cfg.p_surf, ztop=cfg.ztop)
+        state = moist_bubble.build(cfg, vertical, base)
+        state.u[...], state.v[...] = wind, 0
+        initialize_physics(state, cfg, landmask=1.0, tsk=303.0, soil_temperature=np.array([299., 298., 296., 294.]),
+                           soil_moisture=0.30, liquid_moisture=0.30, ivgtyp=10, isltyp=6, vegfra=55.0, tmn=289.0,
+                           swdown=350.0, glw=310.0, pblh=600.0, radiation_start_time=datetime(1974, 4, 3, 17),
+                           radiation_latitude=np.full((8, 8), 39.0), radiation_longitude=np.full((8, 8), -87.0))
+        run_steps(state, cfg, 2)
+        return {name: cp.asnumpy(state.physics.fields[name]) for name in ("tsk", "hfx", "t2", "chs")}
+
+    assert np.isnan(skin(0.0, False)["tsk"]).all()
+    still = skin(0.0, True)
+    assert all(np.isfinite(value).all() for value in still.values()) and (still["chs"] > 0).all()
+    windy, floored = skin(5.0, False), skin(5.0, True)
+    assert all(np.array_equal(windy[name], floored[name]) for name in windy)
+
+
+@pytest.mark.gpu
+def test_the_calm_exchange_floor_keeps_a_nan():
+    """A NaN wind is a broken state, not calm air: the coefficients stay NaN with the floor on, as WRF leaves them."""
+    def launch(floor):
+        def one(inputs, carried, outputs):
+            from woof.core.temf_sfclay import launch_temf_sfclay
+            inputs["u1"][0, 0] = np.nan
+            launch_temf_sfclay(inputs, carried, outputs, calm_exchange_floor=floor)
+        return one
+    wrf, floored = replay(launch(False)), replay(launch(True))
+    for name in ("ust", "flhc", "chs"):
+        assert np.isnan(wrf[name][0, 0]) and np.isnan(floored[name][0, 0]), name
+
+
+def the_calm_exchange_floor_in_this_process():
+    test_the_calm_exchange_floor_moves_only_columns_below_it(replay())
+    test_the_calm_exchange_floor_keeps_a_nan()
+
+
+@pytest.mark.gpu
+def test_the_calm_exchange_floor_holds_in_fast_numerics():
+    """Fast is the production default; the battery pins strict."""
+    from _numerics_child import run
+    run(__file__, ["the_calm_exchange_floor_in_this_process",
+                   "test_still_air_reaches_noah_with_usable_coefficients"], "fast", "0")
+
+
+def both_ground_exchange_edits_in_this_process():
+    """A default run's kernel: the exchange floor of FQ24, then upstream's limit of one layer's heat per step."""
+    from woof.core.kernels import fast_fix_text
+    from woof.core.temf_sfclay import launch_temf_sfclay
+    assert fast_fix_text("temf_sfclay")
+    case = load("wrf")
+
+    def run(**options):
+        return replay(lambda *fields: launch_temf_sfclay(*fields, **options))
+    wrf, floored = run(), run(calm_exchange_floor=True)
+    dt = 1800.0                                                   # long enough that the limit acts in these layers
+    limited, both = run(dt=dt), run(dt=dt, calm_exchange_floor=True)
+    before = (wrf["ust"] + np.concatenate([case["in:wm"][:1], wrf["wm"][:-1]])) / np.float32(2)
+    windy = (before > np.float32(1e-2)).all(axis=0)
+    most = 2 * (case["in:z"] - case["in:ht"]) / dt
+    speed = lambda out: out["flhc"] / (case["in:rho"] * 1004.5)  # noqa: E731
+    over = speed(floored) > most * 1.0001
+    assert over.any() and not over.any(axis=0).all()
+    assert (speed(both) <= most * 1.0001).all()                   # never past the ground
+    assert (both["chs"] > 0).all()                                # and never zero in still air
+    for name in OUTPUT_NAMES:
+        assert np.array_equal(both[name][:, windy].view(np.uint32), limited[name][:, windy].view(np.uint32)), name
+        free = ~over.any(axis=0)
+        assert np.array_equal(both[name][:, free].view(np.uint32), floored[name][:, free].view(np.uint32)), name
+
+
+@pytest.mark.gpu
+def test_the_exchange_floor_and_the_layer_limit_in_one_kernel():
+    from _numerics_child import run
+    run(__file__, ["both_ground_exchange_edits_in_this_process"], "fast", "0")
+
+
 def _compile_unit(source: str):
     import cupy as cp
 
@@ -188,16 +313,18 @@ def _compile_unit(source: str):
 def _launch_with(kernel):
     import cupy as cp
 
+    from woof.core.kernels import fast_fix_text
     from woof.core.physics_inventory import (TEMF_SFCLAY_CARRIED,
                                               TEMF_SFCLAY_INPUTS,
                                               TEMF_SFCLAY_COLUMN_OUTPUTS)
+    step = (np.float32(0),) if fast_fix_text("temf_sfclay") else ()            # a plain run's kernel takes the step
 
     def launch(inputs, carried, outputs):
         n = int(inputs["psfc"].size)
         args = ([inputs[k] for k in TEMF_SFCLAY_INPUTS]
                 + [carried[k] for k in TEMF_SFCLAY_CARRIED]
                 + [outputs[k] for k in TEMF_SFCLAY_COLUMN_OUTPUTS])
-        kernel(((n + 127) // 128,), (128,), tuple(args) + (np.int32(n),))
+        kernel(((n + 127) // 128,), (128,), tuple(args) + step + (np.int32(n),))
         cp.cuda.runtime.deviceSynchronize()
     return launch
 
@@ -324,7 +451,8 @@ def test_ieee_loader_keeps_a_subnormal_result():
     assert int(cp.asnumpy(y).view(np.uint32)[0]) == 512
 
 @pytest.mark.gpu
-def test_driver_uses_shared_pbl_storage_and_carries_surface_state():
+@pytest.mark.parametrize("floor", (False, True))
+def test_driver_uses_shared_pbl_storage_and_carries_surface_state(floor):
     """Run the actual driver method, without replacing its kernel."""
     import cupy as cp
     from types import SimpleNamespace
@@ -342,8 +470,10 @@ def test_driver_uses_shared_pbl_storage_and_carries_surface_state():
     driver = object.__new__(PhysicsDriver)
     driver.fields = f
     driver.state = SimpleNamespace()
+    driver.bldt_seconds = 0.0   # no step: the recorded WRF words, which know no limit
     f["temf_tskold"] = cp.zeros((1,ncol), np.float32)
-    cfg = RunConfig(nx=8, ny=8, nz=4, dx=1000., dy=1000., ztop=4000., dt=1., run_seconds=8., sf_sfclay_physics=10, bl_pbl_physics=10)
+    cfg = RunConfig(nx=8, ny=8, nz=4, dx=1000., dy=1000., ztop=4000., dt=1., run_seconds=8., sf_sfclay_physics=10, bl_pbl_physics=10,
+                    temf_calm_exchange_floor=floor)
     expected_wm = f["wm_temf"].copy()
     expected_hfx = f["hfx"].copy()
     wm_storage, te_storage = f["wm_temf"].data.ptr, f["te_temf"].data.ptr
@@ -371,7 +501,7 @@ def test_driver_uses_shared_pbl_storage_and_carries_surface_state():
                     for name in TEMF_SFCLAY_COLUMN_OUTPUTS}
         expected_carried = {"te1":f["te_temf"][0].copy(),
                             "hfx":expected_hfx, "wm_temf":expected_wm}
-        _launch_product(inputs, expected_carried, expected)
+        _launch_product(inputs, expected_carried, expected, calm_exchange_floor=floor)
         driver._run_temf_sfclay(atmosphere,cfg)
         expected_pool = {**expected, **expected_carried}
 

@@ -76,7 +76,7 @@ class Problem:
         self.global_total_size = 2 * self.n + self.coarse
         self.block_scale_rel = (1.0, 0.55, 0.45)
         self.cfg = types.SimpleNamespace(jb_weight=1.0)
-        self.n0r_cnz = self.n0g_cnz = self.rhog_cnz = None
+        self.echo_kinds = types.SimpleNamespace(at=lambda step, n_steps: {})
         self.base = self
 
     def forward(self, v):
@@ -219,7 +219,7 @@ def test_split_analysis_file_carries_matching_graupel_and_the_one_card_limits(tm
 
     The forecast then starts with grams of graupel in almost no particles, which is 50 to 65 dBZ for half an hour.
     """
-    from woof_rda.engines.fast.tempo_refl_gpu import consistent_tempo_moments_from_q, extract_bg_n0_rhog
+    from woof_rda.engines.fast.tempo_refl_gpu import HAIL_SHARE_DEFAULT, consistent_tempo_moments_from_q, extract_bg_n0_rhog, file_volume_litres
 
     split = importlib.import_module(PKG + "distributed_4dvar")
     back, best, zz = _whole_state()
@@ -242,7 +242,7 @@ def test_split_analysis_file_carries_matching_graupel_and_the_one_card_limits(tm
             def __init__(self, grid_nc, init_nc, *, apply_lbcs):
                 self.init_template_nc = Path(init_nc)
                 self.mesh = self.terrain = None
-                self.vertical = types.SimpleNamespace(zz=zz, fzm=np.full(NZ, 0.5), fzp=np.full(NZ, 0.5))
+                self.vertical = types.SimpleNamespace(zz=zz, fzm=np.full(NZ, 0.5), fzp=np.full(NZ, 0.5), dzw=np.full(NZ, 500.0))
                 self.scalar_names, self.n_scalars = NAMES, 8
                 self.n_cells, self.n_edges, self.nz = NC, NE, NZ
                 self.n_cells_pad, self.n_edges_pad = NC + 1, NE + 1
@@ -253,6 +253,8 @@ def test_split_analysis_file_carries_matching_graupel_and_the_one_card_limits(tm
                 self._eoc = np.zeros((NC, 3), int)
                 self._we = self._wn = np.zeros((NC, 3), np.float32)
 
+        # this mesh has no edges to sum over: the file's vertical wind has its own test (test_written_vertical_wind.py)
+        monkeypatch.setitem(writer_module.write_trajectory_endpoint_to_init_nc.__globals__, "file_vertical_wind", lambda model, rho, ru, rw: np.asarray(rw, dtype=np.float64))
         monkeypatch.setattr(split, "WholeMeshWriter", Writer)
         import woof.hex.driver as driver
 
@@ -265,8 +267,8 @@ def test_split_analysis_file_carries_matching_graupel_and_the_one_card_limits(tm
     iced = q["qg"] > 1e-4
     assert iced.sum() == 30
     n0r, n0g, rhog = extract_bg_n0_rhog(q["qr"], q["nr"], q["qg"], None, None, q["rho"])
-    _, ng, volg = consistent_tempo_moments_from_q(q["qr"], q["qg"], q["rho"], n0r, n0g, rhog)
+    _, ng, volg = consistent_tempo_moments_from_q(q["qr"], q["qg"], q["rho"], n0r, n0g, rhog, HAIL_SHARE_DEFAULT)
     np.testing.assert_allclose(q["ng"][iced], ng[iced], rtol=2e-2)
-    np.testing.assert_allclose(q["volg"][iced], volg[iced], rtol=1e-4)
+    np.testing.assert_allclose(q["volg"][iced] * file_volume_litres(), volg[iced], rtol=1e-4)
     if mode == "incremental":
         assert q["qr"].max() <= 8.0e-3 + 1e-9

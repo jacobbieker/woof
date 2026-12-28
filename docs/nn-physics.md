@@ -221,7 +221,7 @@ By default the tap's targets are the scheme's own tendency, so a trained
 artefact is an emulator of the scheme, for `mode = "replace"`. A residual
 model needs a reference target. On hex that target is the increment of
 analysis nudging. Run with `--nudging CFG --nudging-analysis INIT ...` (grid
-nudging toward analyses on the run's mesh, `woof.hex.nudging`) and tap with
+nudging toward analyses on the run's mesh, `woof.hex.fdda_nudging`) and tap with
 `tap_target = "nudging"`. The record then holds, at each sampled step, the
 nudging's increment to the held theta and moisture sources, decoupled into
 rates exactly as the scheme's are: what the model lacked to stay on the

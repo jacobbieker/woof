@@ -56,6 +56,7 @@ import sys
 import time
 from typing import Any, Callable, Mapping, Sequence
 
+from .met_names import met_name
 from .errors import MpasPortError
 from .gdt101_door import ICON_GLOBAL_ML, ICON_GLOBAL_PL, FieldFileProduct
 
@@ -639,7 +640,7 @@ def plan_leads(request: GlobalRequest, engine: Path, vtable: Path,
     for lead in request.leads:
         inputs, invariants = found[lead]
         valid = request.cycle + timedelta(hours=int(lead))
-        out = out_dir / f"{request.prefix}:{valid:%Y-%m-%d_%H}"
+        out = out_dir / met_name(request.prefix, f"{valid:%Y-%m-%d_%H}")
         plan = LeadPlan(
             lead=lead, valid_time=valid,
             inputs=[p.absolute() for p in inputs],

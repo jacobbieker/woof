@@ -26,10 +26,10 @@ RP6 (correct mode, ``config_pbl_interval``): Noah-MP steps by MPAS's model time 
 correct mode it steps by dt_pbl, the interval the land surface is called at.  Without config_pbl_interval the two
 are the same word.
 
-OB6 and RP11 (correct mode; they act under ``config_noahmp_iopt_runsrf = 8``): RunoffSurfaceDynamicVic reads DepthYTmp
+OB6 and FQ37 (correct mode; they act under ``config_noahmp_iopt_runsrf = 8``): RunoffSurfaceDynamicVic reads DepthYTmp
 before setting it on the two branches where the inflow exceeds the point infiltration capacity (exact mode gives
 gfortran's frame word there, tools/translate.py DYNAMIC_VIC_WORD; OB6 a defined start), and its iteration 3 raises a
-negative base in RunoffInfilExcessDynamicVic (exact mode keeps glibc's NaN; RP11 floors the base at 0).  RP12 floors
+negative base in RunoffInfilExcessDynamicVic (exact mode keeps glibc's NaN; FQ37 floors the base at 0).  FQ38 floors
 the top-layer moisture the infiltration capacity is computed from at 0 (a soil substep can leave it negative, a NaN
 capacity in exact mode).  With all three, no NaN arises in dynamic VIC, so gfortran's minss NaN select and glibc's negative-base powf word, which exact mode
 keeps, are not reached.  column.TEXT_CORRECTIONS says what each changes and why; the step compiles the translation

@@ -19,6 +19,12 @@ import woof.doctor as doctor
 from woof import bridges
 
 
+@pytest.fixture(autouse=True)
+def _trees_of_index_files(monkeypatch):
+    """The geography trees of this file hold index files only; tests/test_doctor_first_hour.py judges the tiles."""
+    monkeypatch.setattr(doctor, "_short_geog_datasets", lambda geog: [])
+
+
 def test_bridge_env_override_wins_and_fails_loud(monkeypatch, tmp_path):
     exe = tmp_path / "grib1_bridge.exe"
     exe.write_bytes(b"prebuilt")
@@ -148,9 +154,12 @@ def test_doctor_cli_exit_codes_and_report_shape(monkeypatch, capsys,
     if explain:
         assert "woof doctor: runtime estate" in out
     else:
-        # Line 1 is the install headline (which copy of woof produced
-        # this); the report's own banner follows it.
-        assert "\nwoof doctor (WOOF-ArWen)\n" in out
+        # Line 1 says whether a forecast runs here, line 2 what to type.
+        # On a source checkout that is not a named branch, a line about the build stands between them.
+        first, second = [line for line in out.splitlines() if not line.startswith("  info ")][:2]
+        assert first.startswith(("woof doctor: READY", "woof doctor: NOT READY", "woof doctor: ONE STEP LEFT"))
+        # with GPUWM_NO_LOCAL_GPU set nothing is left to type
+        assert second.startswith("  next: ") or "GPUWM_NO_LOCAL_GPU is set" in first
     assert rc_healthy_or_not in (0, 1)
 
     monkeypatch.setattr(doctor, "find_spec", lambda name: None)
@@ -178,7 +187,7 @@ def test_doctor_cli_exit_codes_and_report_shape(monkeypatch, capsys,
         # The CuPy line names a CUDA-major-specific extra, never the
         # bare `gpu` alias: whichever branch this box takes, the brief
         # line has to say which wheel it is recommending.
-        assert "-> pip install 'recast-woof[gpu-cu1" in out
+        assert "  next: pip install 'recast-woof[gpu-cu1" in out
         assert "--explain" in out
 
 
@@ -752,7 +761,8 @@ def test_doctor_reports_absent_geography_even_with_the_root_unset(
     assert geog.status == "missing", (
         "an absent WPS_GEOG tree is a gap, not silence")
     assert "woof fetch-geog" in (geog.remedy or "")
-    assert "Nothing" in geog.detail
+    # A forecast fetches its own part; what still reads the whole world is named.
+    assert "woof go fetches" in geog.detail and "woof mesh" in geog.detail
 
     # And a complete tree at the SAME default location verifies.
     staged = tmp_path / "absent" / "WPS_GEOG"
@@ -825,6 +835,8 @@ def test_the_bridge_remedy_is_a_real_bootstrap_on_a_pip_install(
     monkeypatch.setattr(bridges, "crate_dir",
                         lambda: tmp_path / "tools" / "grib1_bridge")
     monkeypatch.setattr(bridges, "cargo_is_installed", lambda: True)
+    # A system no programs are published for: the one left with a build.
+    _set_staging(monkeypatch, tmp_path, available=False)
     remedy = bridges.bridge_remedy("grib1_bridge")
     assert bridges.REPOSITORY_URL in remedy
     assert f"git clone {bridges.REPOSITORY_URL}" in remedy
@@ -1097,8 +1109,8 @@ def test_the_unpinned_pip_bootstrap_wires_what_it_builds(
     the literal paste finishes.
 
     This is specifically the unpinned-release arm.  A pinned release is
-    separately watched by `test_the_pip_remedy_offers_the_prebuilt_bundle_first`:
-    its only live command is `woof fetch-bridges` and this source route is
+    separately watched by `test_the_pip_remedy_names_the_native_package_first`:
+    its only live command installs recast-woof-rda and this source route is
     deliberately retained as comments.  The destination here is asserted to
     be `default_bridge_dir()` itself, not a lookalike: what makes the copy work
     is that it lands in the exact directory `artifact_candidates` searches.
@@ -1117,6 +1129,7 @@ def test_the_unpinned_pip_bootstrap_wires_what_it_builds(
     # that improvement into a TypeError in an unrelated test.
     monkeypatch.setattr(bridges, "prebuilt_bundle_offer",
                         lambda *a, **k: None)
+    _set_staging(monkeypatch, tmp_path, available=False)
     remedy = bridges.bridge_remedy("grib1_bridge")
     _assert_remedy_lines_are_commands_or_comments(remedy, windows=windows)
 
@@ -1148,6 +1161,7 @@ def test_the_bridge_remedy_stays_one_line_in_a_checkout(monkeypatch,
 
     crate = tmp_path / "tools" / "grib1_bridge"
     crate.mkdir(parents=True)
+    (crate / "Cargo.toml").write_text("", encoding="utf-8")
     monkeypatch.setattr(bridges, "_package_parent", lambda: tmp_path)
     monkeypatch.setattr(bridges, "crate_dir", lambda: crate)
     remedy = bridges.bridge_remedy("grib1_bridge")
@@ -1186,7 +1200,6 @@ def test_every_rust_remedy_is_install_aware(monkeypatch, tmp_path):
 # and joined the Windows build with `&&`, which Windows PowerShell 5.1
 # cannot parse.  These assert the structure instead.
 
-_QUOTED_REQUIREMENT = re.compile(r"""(['"])[A-Za-z][\w.\[\]-]*[<>=!~]=?\d[^'"\s]*\1""")
 
 #: Every command a remedy is allowed to start a line with.  A whitelist,
 #: not a heuristic: `install Rust: winget ...` fails it on the first
@@ -1388,10 +1401,9 @@ def _assert_remedy_lines_are_commands_or_comments(remedy, *, windows):
         stripped = line.strip()
         if not stripped:
             continue
-        # A quoted pip requirement's version bound ('scikit-image>=0.25.2', 'cucim-cu13<26.12') is not a
-        # <placeholder>: it is typed as printed.
-        unbounded = _QUOTED_REQUIREMENT.sub("", stripped)
-        assert "<" not in unbounded and ">" not in unbounded, (
+        # A quoted version bound ('nvidia-nvjitlink<13.3') is an argument, not a placeholder.
+        unbound = re.sub(r"'[A-Za-z0-9_.\[\]-]+(?:[<>=!~]=?[0-9.]+,?)+'", "", stripped)
+        assert "<" not in unbound and ">" not in unbound, (
             f"placeholder in remedy line {index}: {line!r}")
         if stripped.startswith("#"):
             continue
@@ -1525,7 +1537,7 @@ def test_every_remedy_doctor_can_print_obeys_the_closing_claim(
             check.remedy, windows=windows)
 
     for hint in (doctor.GPU_EXTRA_HINT, doctor.RENDER_EXTRA_HINT,
-                 doctor.GEOG_HINT, doctor.REINSTALL_HINT):
+                 doctor.GEOG_HINT, doctor._reinstall_hint()):
         _assert_remedy_lines_are_commands_or_comments(
             hint, windows=windows)
         assert hint.splitlines()[0].split()[0] in _REMEDY_COMMANDS
@@ -1769,13 +1781,19 @@ def _pin_a_bundle(tmp_path, platform="linux-x86_64"):
 def _set_staging(monkeypatch, tmp_path, *, available):
     """Make ``bridges.prebuilt_bundle_offer`` reachable, or not.
 
-    Both are real states of a real install: a release that published a
-    bundle for this platform, and one that did not (every tree before
-    the first bundled release, plus every platform that has no bundle).
+    Both are real states of a real install: a release that published
+    programs for this platform, here with recast-woof-rda missing from the
+    install, and one that did not (every platform that has none).
     doctor's report has to be accurate and pasteable in both.
     """
 
-    from woof import bridge_assets
+    from woof import bridge_assets, native_package
+
+    monkeypatch.setattr(native_package, "installed", lambda: native_package.NativePackage(
+        tmp_path / "recast_woof_rda-9.9.9" / "bridges", "9.9.9", None,
+        "recast-woof-rda is not installed"))
+    monkeypatch.setattr(native_package, "_pip_has_programs_for_this_system", lambda: True)
+    monkeypatch.setattr(native_package, "_is_checkout", lambda root: False)
 
     if not available:
         monkeypatch.setattr(bridge_assets, "host_platform", lambda: None)
@@ -2022,9 +2040,10 @@ def test_the_whole_printed_report_pastes_as_one_sequence(
     bridge, the CPU-library remedy fused prose onto the build command,
     and four remedies were prose with no `#` at all.
 
-    ``staging`` is the fifth: when the release published a bundle for
-    this platform, every Rust remedy on a wheel install leads with
-    `woof fetch-bridges` and demotes the clone-and-build to comments.
+    ``staging`` is the fifth: when the release published programs for
+    this platform, every Rust remedy on a wheel install leads with the pip
+    line of recast-woof-rda (or `woof fetch-bridges`, for a program that package
+    leaves to the bundle) and demotes the clone-and-build to comments.
     A paste that ran BOTH would clone 2.5 GB and compile for two
     minutes to obtain files the line above already staged, so the
     composition has to be checked in that arrangement too.
@@ -2095,9 +2114,10 @@ def test_the_whole_printed_report_pastes_as_one_sequence(
             # An on-demand artifact's block names the same command scoped
             # to itself (`woof fetch-bridges --partial --artifact NAME`),
             # one pinned member instead of the whole bundle.
-            fetch = re.compile(r"woof fetch-bridges( --partial --artifact [\w-]+)?")
+            fetch = re.compile(r"pip install recast-woof-rda==9\.9\.9"
+                               r"|woof fetch-bridges( --partial --artifact [\w-]+)?")
             assert fetch.fullmatch(commands[0]), (
-                f"the prebuilt bundle must be offered first: {commands[:2]}")
+                f"the prebuilt programs must be offered first: {commands[:2]}")
             assert all(fetch.fullmatch(command)
                        for command in commands), (
                 "the source build must be commented out when the bundle "
@@ -2135,12 +2155,12 @@ def test_the_whole_printed_report_pastes_as_one_sequence(
 
 @pytest.mark.parametrize("windows", (False, True))
 @pytest.mark.parametrize("staging", (False, True))
-def test_the_pip_remedy_offers_the_prebuilt_bundle_first(
+def test_the_pip_remedy_names_the_native_package_first(
         monkeypatch, tmp_path, staging, windows):
     """One gap, two true remedies, decided by what the release published.
 
-    With a bundle for this platform the first thing a wheel user is
-    handed is the one command that finishes the job; without one they
+    With programs for this platform the first thing a wheel user is
+    handed is the one command that finishes the job; without them they
     get the clone-and-build bootstrap they have always got.  Neither
     arm may leave the other's route out: the build is the only route on
     a platform with no bundle, so it stays printed -- as comments -- and
@@ -2165,11 +2185,15 @@ def test_the_pip_remedy_offers_the_prebuilt_bundle_first(
         assert "woof fetch-bridges" not in remedy, (
             "a platform with no published bundle must not be offered a "
             "command that would refuse")
+        assert "pip install" not in remedy, (
+            "pip has no programs for this platform, so reinstalling them "
+            "brings the reader back here")
         assert any(line.startswith("git clone") for line in commands)
         assert any(line.startswith("cargo build") for line in commands)
         return
 
-    assert commands == ["woof fetch-bridges"], commands
+    assert commands == ["pip install recast-woof-rda==9.9.9"], commands
+    assert "#   woof fetch-bridges\n" in remedy, "the bundle is the other way, as a comment"
     assert "git clone" in remedy and "cargo build" in remedy, (
         "the source route must still be printed; it is the only one on "
         "a platform with no bundle")
@@ -2366,21 +2390,23 @@ def _looks_like_command(line: str) -> bool:
             or "=" in first)
 
 
-def test_the_readme_states_doctors_contract_not_the_old_overclaim():
-    """The README claim is bound to doctor's behaviour, not free prose.
+def test_the_pages_state_doctors_contract_not_the_old_overclaim():
+    """The README and setup page are bound to doctor's behaviour, not free prose.
 
     v1.1.1 shipped "every gap prints the exact command that fixes it",
-    which the two comment-only gaps above contradict. The README must
-    carry doctor's real contract instead.
+    which the two comment-only gaps above contradict. The setup page
+    carries doctor's real contract instead.
     """
     from pathlib import Path
 
     import woof
 
-    readme = (Path(woof.__file__).resolve().parent.parent
-              / "README.md").read_text(encoding="utf-8")
-    assert "every gap prints the exact command that fixes it" not in readme
-    assert "command or a `#` comment" in readme
+    root = Path(woof.__file__).resolve().parent.parent
+    pages = [(root / page).read_text(encoding="utf-8")
+             for page in ("README.md", "docs/public/SETUP.md")]
+    for page in pages:
+        assert "every gap prints the exact command that fixes it" not in page
+    assert "command or a `#` comment" in pages[1]
 
 
 # ---------------------------------------------------------------------------
@@ -2394,10 +2420,9 @@ def _wheel_shaped_install(monkeypatch, tmp_path):
 
     Every rung of :func:`woof.bridges.artifact_candidates` is redirected,
     including ``packaged_bridge_dir``.  That one is easy to miss and was:
-    it derives from the package's own ``__file__`` rather than from
-    ``_package_parent``, so redirecting the parent does NOT move it.  Once
-    the platform-wheel work began staging real binaries into
-    ``woof/libexec/bridges``, the negative controls below resolved those
+    it is where ``recast-woof-rda`` is installed, which redirecting
+    ``_package_parent`` does NOT move.  With a real ``recast-woof-rda`` beside
+    the suite, the negative controls below resolved its
     binaries and could never observe ``missing`` -- and one of them is the
     control proving doctor BLOCKS a stale decoder.  A negative control
     that cannot fail is worse than no control, so the helper now covers
@@ -2884,7 +2909,7 @@ def test_the_gap_count_agrees_with_the_exit_code():
     brief = doctor.format_brief(only_opt_in)
     full = doctor.format_report(only_opt_in)
     # The count that matters is stated, and it is the exit code.
-    assert "0 of them blocking (exit 0)" in brief
+    assert brief.startswith("woof doctor: READY")
     assert "0 of them blocking (the exit code is 0)" in full
     # ...and the finding itself is not softened away: MISSING stays
     # MISSING and the command that closes it still prints.
@@ -2893,7 +2918,8 @@ def test_the_gap_count_agrees_with_the_exit_code():
     both = [doctor.Check("python", "verified", "3.13"), opt_in, broken]
     assert len(doctor.blocking_gaps(both)) == 1
     brief = doctor.format_brief(both)
-    assert "2 gap(s), 1 of them blocking (exit 1)" in brief
+    assert brief.startswith("woof doctor: NOT READY: 1 problem stops a forecast on this machine\n"
+                            "  next: woof fetch-bridges\n")
 
 
 # --- The CuPy-wheel/box CUDA-major pairing (the rental-box trap) --------
@@ -2970,14 +2996,14 @@ def test_a_working_cublas_load_is_verified_even_across_majors(monkeypatch):
     assert "12.9" in check.detail and "13.3" in check.detail
 
 
-def test_cupy_without_a_device_stays_present_and_nonblocking(monkeypatch):
+def test_cupy_without_a_device_is_a_gap_that_blocks(monkeypatch):
+    """3.0.19 passed such a machine, and its first forecast downloaded the weather data and then stopped."""
     check = _pairing(
         monkeypatch, [("cupy-cuda12x", 12)],
         {"wheel_runtime": 12090, "driver": 0, "devices": 0,
          "device_error": "CUDARuntimeError: cudaErrorNoDevice"})
-    assert check.status == "present"
-    assert not check.blocking
-    assert "not judged" in check.detail
+    assert check.status == "missing" and check.blocking
+    assert "cudaErrorNoDevice" in check.detail and check.action.startswith("nvidia-smi")
 
 
 def test_a_cuda_major_without_a_packaged_extra_gets_the_bare_wheel(
@@ -3106,15 +3132,8 @@ def test_the_gpu_extras_carry_the_cuda_toolkit_cupy_cannot_run_without():
       * `pip install 'cupy-cuda13x[ctk]'` -> 1867 MiB venv; all three ok
         (on CUDA 13 [gpu-cu13] names the same libraries instead of the extra).
 
-    So the extra a reader is told to install has to be the second one.
-    "Fixed" means a bare default run stops showing the defect, and the
-    bare default run here is the quickstart's own pip line.
-
-    The floor is 14.0 BECAUSE of this: `[ctk]` is a CuPy 14 extra, and
-    pip only WARNS on an extra a resolved version does not provide.  With
-    a 13.x floor a box holding cupy 13.6 would resolve, print a warning
-    nobody reads, install no toolkit, and land back on the broken state
-    this test exists to close.
+    So the extra a reader is told to install brings the toolkit with it,
+    through CuPy's own `[ctk]` (tests/test_gpu_libraries.py names the parts).
     """
     extras = _extras()
     for major in (12, 13):
@@ -3138,7 +3157,7 @@ def test_the_gpu_extras_carry_the_cuda_toolkit_cupy_cannot_run_without():
             "silently absent")
         # The one-liner inherits it, since that is the line the
         # quickstart actually prints.
-        assert wheel[0] in _resolve_extra(extras, f"all-cu{major}")
+        assert set(resolved) <= set(_resolve_extra(extras, f"all-cu{major}"))
 
 
 def test_every_cuda_major_doctor_names_has_an_extra_that_exists():
@@ -3403,6 +3422,20 @@ def test_a_matched_companion_is_a_verified_row(monkeypatch):
     assert doctor.blocking_gaps([check]) == []
 
 
+def test_unchanged_data_of_an_earlier_release_is_a_verified_row(monkeypatch):
+    """gpuwm 3.0.20 pins recast-woof-data 3.0.19 when its tables did not change; the row names both and finds no gap."""
+
+    import woof
+    from woof import data_assets
+
+    monkeypatch.setattr(woof, "__version__", "3.0.20")
+    _skewed_pair(monkeypatch, gpuwm_version="3.0.19", companion="3.0.19")
+    check = doctor._companion_pair_check()
+    assert check.status == "verified"
+    assert "woof 3.0.20 pins recast-woof-data==3.0.19" in check.detail
+    assert data_assets.COMPANION_DISTRIBUTION == check.name
+
+
 def test_a_locally_labelled_gpuwm_is_a_verified_row(monkeypatch):
     """A private rebuild of a published release is not a skew.
 
@@ -3416,6 +3449,8 @@ def test_a_locally_labelled_gpuwm_is_a_verified_row(monkeypatch):
     monkeypatch.setattr(data_assets, "_VERSION_CHECKED", False)
     import woof
     monkeypatch.setattr(woof, "__version__", "2.6.1+label.1")
+    # A woof whose metadata carries no pin is held to its own public version.
+    monkeypatch.setattr(woof, "version_distribution", lambda: None)
     monkeypatch.setattr(doctor.importlib.metadata, "version",
                         lambda _name: "2.6.1")
 

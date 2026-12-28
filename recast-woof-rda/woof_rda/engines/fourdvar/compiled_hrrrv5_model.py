@@ -30,6 +30,7 @@ import numpy as np
 
 
 from woof.hex.ad.compiled import engine as _eng_mod
+from woof.hex.moisture_forcing_v841 import RATE_KERNELS
 from woof.hex.ad.compiled.kernels import mpas_dycore_ad as _mpas_dycore_ad
 from woof.hex.ad.compiled.kernels import mpas_v841_fast_gather as _fg
 from woof.hex.config_v841 import V841DryDycoreConfig, V841MpasColumnPhysicsConfig
@@ -225,6 +226,11 @@ class RegionalCompiledHrrrv5Model:
         os.environ["WOOF_SATMEDMF_FAST_FLOAT"] = "1"
         os.environ["WOOF_SATMEDMF_SCALAR_PROMOTE"] = "1"
         os.environ["WOOF_SAS_FAST_FLOAT"] = "1"
+        # THE BREAKAGE THIS PREVENTS: with fewer than 15,000 cell sides on a card the dynamics choose their older transport
+        # kernels, and fct_finish_v841 among them has no backward partner here: the analysis of a region under about 111 km
+        # radius at 3 km (83 km at 2.25 km), or of a larger one on several cards, stopped with "unexpected wengert fallback".
+        # Both forms write the same words (woof.hex.cuda_edge_hoist), so nothing else changes.
+        os.environ["WOOF_HEX_EDGE_HOIST"] = "1"
 
         t0 = time.perf_counter()
         self.grid_nc = Path(grid_nc)
@@ -1087,8 +1093,11 @@ class RegionalCompiledHrrrv5Model:
         wh = int(getattr(eng, "wengert_hits", 0))
         sp = int(getattr(eng, "host_snap_spills", 0))
         hh = int(getattr(eng, "hbm_snap_hits", 0))
+        # fork: the rates for the cumulus schemes, which this physics does not run, need no rule either (as in
+        # woof.hex.ad.compiled.regional). THE BREAKAGE THIS PREVENTS: the transport step launches them since #1667, and
+        # every regional 4D-Var stopped at its first adjoint step.
         uh = sorted(
-            set(getattr(eng, "unhandled_kernels", []) or [])
+            set(getattr(eng, "unhandled_kernels", []) or []) - RATE_KERNELS
             - {"validate_prep_v841_f32", "prep_noahmp_sounding_v841_f32"}
         )
         self.metrics["wengert_hits"] += wh

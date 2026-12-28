@@ -59,11 +59,30 @@ CON_TICE, CON_SBC = 271.2, 5.6704e-8
 _HERE = Path(__file__).resolve().parent
 
 
+#: The repairs nsst.cu ties to NSST_FAST: latent heat fitted in Celsius, rain as a rate, d(qrain)/d(tsea).
+_REPAIRS = ("#if NSST_FAST\n      const R le =", "#if NSST_FAST\n      // Rain's heat", "#if NSST_FAST\n      const R rf_ts =")
+
+
+def without_repairs(text: str) -> str:
+    """nsst.cu with sfc_nst's own lines in place of the repairs, for exact mode; the arithmetic stays the mode's."""
+    for block in _REPAIRS:
+        if text.count(block) != 1:
+            raise RuntimeError(f"nsst.cu no longer holds {block.splitlines()[1].strip()!r} once under NSST_FAST")
+        text = text.replace(block, block.replace("#if NSST_FAST", "#if 0"))
+    return text
+
+
+def in_mode(text: str) -> str:
+    """nsst.cu as this process's physics mode takes it: exact mode takes no repair."""
+    from woof.physics_repairs import process_mode
+    return without_repairs(text) if process_mode() == "exact" else text
+
+
 def module_source(fast: bool) -> str:
     kernels = _HERE.parent.parent / "core" / "kernels"
     return ("#define NSST_FAST %d\n" % int(bool(fast))
             + (kernels / "glibc_flt64.cuh").read_text(encoding="utf-8")
-            + "\n" + (_HERE / "nsst.cu").read_text(encoding="utf-8"))
+            + "\n" + in_mode((_HERE / "nsst.cu").read_text(encoding="utf-8")))
 
 
 STRICT_OPTIONS = ("-std=c++17", "--fmad=false", "--ftz=false", "--prec-div=true", "--prec-sqrt=true")
@@ -72,12 +91,13 @@ _MODULES: dict = {}
 
 
 def module():
-    """The compiled unit for this process's numerics mode (one per device)."""
+    """The compiled unit for this process's numerics and physics mode (one per device)."""
     import cupy as cp
     from woof import numerics
     from woof.certify.kernel_manifest import record_module
+    from woof.physics_repairs import process_mode
     fast = not numerics.is_strict()
-    key = (int(cp.cuda.Device().id), fast)
+    key = (int(cp.cuda.Device().id), fast, process_mode())
     mod = _MODULES.get(key)
     if mod is None:
         source = module_source(fast)

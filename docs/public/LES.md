@@ -397,6 +397,8 @@ These are limits of the current build, not opinions about LES.
   `gf_thin_layer_downdraft`, on by default, replaces the scaling constant that
   overflows, and those columns are finite. In exact mode they are NaN as in
   WRF: use another cumulus scheme, or none, above 300 levels.
+Past 128 radiation layers the longwave program is compiled on the machine at the first
+radiation call, once per depth step.
 
   §2 prices what the vertical grid costs: at 128 the resolved fraction is
   0.921, and the nested child's shared 49-level grid gives up 4.8 points
@@ -450,7 +452,14 @@ These are limits of the current build, not opinions about LES.
   inert on everything a user would begin from. It is still live on the
   five archived records that reproduce committed runs, and it stays
   registered because the divergence is in the operator, not in the
-  configs. Full argument in `PROVENANCE.md`, section D8.
+  configs. Strict numerics take WRF's choice. Full argument in
+  `PROVENANCE.md`, section D8.
+- **`km_opt` 2 and 3 run on terrain.** WRF caps their horizontal
+  coefficient for level surfaces only, and native WRF v4.8.0 blows up with
+  `km_opt = 3` at 3 km where the ground rises three layer depths per cell.
+  Default numerics count the slope in the cap; over level ground that is
+  WRF's cap (`docs/manual/02-dynamics-grids-nesting.md`,
+  section 2.7). Strict numerics keep WRF's cap.
 
 ### The mixing length on every shipped LES child, and why it is 1
 

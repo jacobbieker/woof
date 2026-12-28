@@ -1,15 +1,10 @@
-"""Run explicitly inside a GPU pool lease: WOOF_DOWNSCALE_GPU_TEST=1 pytest ..."""
-import os
-
+"""The analysis-nudging kernels on a card."""
 import numpy as np
 import pytest
 
-from woof import backend
+from conftest import requires_gpu
 
-# (Metal and the CPU backend have no pool lease: the tests always run there)
-pytestmark = pytest.mark.skipif(
-    os.environ.get("WOOF_DOWNSCALE_GPU_TEST") != "1" and backend.active() not in backend.FACADE_BACKENDS,
-    reason="requires an explicit GPU pool lease")
+pytestmark = [pytest.mark.gpu, requires_gpu]
 
 
 def test_captured_four_field_operator():
