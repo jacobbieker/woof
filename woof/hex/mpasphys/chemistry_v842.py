@@ -30,8 +30,9 @@ v8.4.2 physics pools' own words under the names MPAS's drivers hand WRF's scheme
 name), reshaped to the column runtime's ``(1, ncells)`` / ``(nz, 1, ncells)`` layout without a change of value.
 The column config is a ``RunConfig`` on ``ny = 1`` columns whose physics selectors are the suite's
 (``suite_column_config``).  Couplings the suite's physics does not share with the WRF column driver are refused
-by name: aerosol-radiation feedback (the suite's radiation is MPAS's RRTMG, not the WRF driver's); a limited-area
-suite run (chemistry lateral boundaries) is refused too.
+by name: aerosol-radiation feedback (the suite's radiation is MPAS's RRTMG, not the WRF driver's); ``wrf_chem`` on a
+limited-area suite run (chemistry lateral boundaries) is refused too.  ``micm`` runs there with the block's own
+``boundary`` (woof.hex.chem_boundary).
 
 ``aerosol_mp_coupling = "diagnose"`` runs beside ``mp_thompson_aerosols`` only: coupling.thompson, the WOOF
 route's process, overwrites the Registry's own ``nwfa``/``nifa`` rows from the source composition after every
@@ -273,7 +274,9 @@ class SuiteChemistry:
         else:
             rows = chem_micm_hex.declare(path, raw)
         mask = getattr(mesh, "arrays", {}).get("bdyMaskCell")
-        if mask is not None and bool(np.any(np.asarray(mask) != 0)):
+        if mask is not None and bool(np.any(np.asarray(mask) != 0)) and self.mode == "micm":
+            chem_micm_hex.require_boundary(chem_micm_hex.load(path, raw)[2])
+        elif mask is not None and bool(np.any(np.asarray(mask) != 0)):
             raise ValueError(f"{self.mode} on a limited-area MPAS suite run needs chemistry lateral boundaries, "
                              "which the suite route does not drive; run it on the hex WOOF route")
         return tuple(r.name for r in rows)
@@ -394,8 +397,13 @@ class SuiteChemistry:
             fields['xland'] = _column_layout(xland, self.ncells, 'sfc_input.xland')
         backend = SimpleNamespace(chemistry=runtime, _seam=SimpleNamespace(_driver=SimpleNamespace(fields=fields)),
                                   _prepare=lambda atmosphere, names, post_rk: self._columns(atmosphere))
-        host = {'regional': None, 'prepared': SimpleNamespace(mesh=self.mesh), 'start_time_text': self.start_text}
-        module.attach(backend, host, SimpleNamespace(atmosphere=dycore.atmosphere))
+        from .. import chem_emissions
+        grid = SimpleNamespace(mesh=self.mesh)
+        if self.mode == "micm" and any(self.runtime.settings[k] for k in ("boundary", "initial_frame")):
+            grid.input_bytes = {'grid': {'sha256': chem_emissions.digest(self.grid_path)}}
+        regional = getattr(dycore, 'regional_v841', None)
+        host = {'regional': regional, 'prepared': grid, 'start_time_text': self.start_text}
+        module.attach(backend, host, SimpleNamespace(atmosphere=dycore.atmosphere, regional_v841=regional))
         if self.restart is None and getattr(runtime, "coupling", "none") != "none":
             # The start's state went to the physics pools before the chemistry existed, and the first history frame
             # reads them: publish the numbers the coupling just wrote.
@@ -440,7 +448,11 @@ class SuiteChemistry:
         """Clean-air inflow on a region, the start's composition, and the mass the run starts with."""
         if getattr(getattr(self, 'dycore', None), 'regional_v841', None) is not None:
             from ..chem_transport import mark_zero_inflow
-            mark_zero_inflow(self.dycore)
+            mark_zero_inflow(self.dycore, count=len(self.names))
+            source = getattr(runtime, 'boundary_source', None)
+            driving = self.dycore.regional_v841.driving
+            if source is not None and hasattr(type(driving), 'set_row_source'):
+                driving.set_row_source(source)
         if (runtime.restart_provider_receipt is not None
                 and runtime.restart_provider_receipt != runtime.provider_receipt):
             raise ValueError('chemistry restart source-file identity differs')

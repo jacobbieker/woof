@@ -35,6 +35,14 @@ layers on an M3 Max.
 With the run's ``solar_ssi_opt = 1`` (woof.spacewx.solar_spectrum) the day's solar spectrum scales TUV-x's
 extraterrestrial flux per wavelength bin, at the interval's start (``HexMicmChemistry.solar_factor``).
 
+On a limited-area mesh the block must say what flows in, with ``boundary``: ``"initial"`` (the uniform initial
+mixing ratios), ``"zero"``, or an object with ``mass_mixing_ratio`` (kg kg-1 per species) and/or ``frames`` (two or
+more ``{"path", "valid_time"}`` entries: ``gpuwm-hex.chem-source-frame/v1`` files whose variables are the row names,
+kg kg-1 of dry air on the mesh's levels and cells, made for this grid file).  Every species is named in exactly one
+of the two.  The rows then take MPAS's scalar boundary law beside the weather scalars (woof.hex.chem_boundary).
+``initial_frame`` starts the rows from one such file (species it lacks keep ``initial_mass_mixing_ratio``).
+CheMPAS-A has no chemistry boundary of its own, so this has no counterpart there.
+
 Every grid point is its own solve, so (unlike CheMPAS-A, which hands MICM all of a rank's points as one
 state with one shared step size) a column's chemistry does not depend on the decomposition.  Keys follow
 CheMPAS-A's namelist: ``micm_file``, ``chemistry_interval``, ``relative_tolerance``,
@@ -55,7 +63,8 @@ MODE = "micm"
 #: CheMPAS-A mpas_chem_constants.F CHEM_GAS_R.
 GAS_R = 8.314462618
 KEYS = frozenset(("micm_file", "chemistry_interval", "relative_tolerance", "absolute_tolerance",
-                  "photolysis", "rate_parameters", "initial_mass_mixing_ratio", "tuvx"))
+                  "photolysis", "rate_parameters", "initial_mass_mixing_ratio", "tuvx", "boundary",
+                  "initial_frame"))
 TUVX_KEYS = frozenset(("config", "reactions", "data", "route"))
 #: the tuvx block's ``route``: ``auto`` (the device in the corrected mode on CUDA and Metal) or ``host``
 TUVX_ROUTES = ("auto", "host")
@@ -143,11 +152,52 @@ def load(path, raw):
         raise ValueError(f"micm initial_mass_mixing_ratio names species the mechanism does not transport: "
                          f"{sorted(set(initial) - names) if isinstance(initial, dict) else initial!r}")
     settings["initial"] = {k: _number(v, f"initial mass mixing ratio of {k}") for k, v in initial.items()}
+    settings["boundary"] = _load_boundary(path, block.get("boundary"), rows, settings["initial"])
+    settings["initial_frame"] = (None if block.get("initial_frame") is None else
+                                 _frame_path(path, block["initial_frame"], {"path"}, "initial_frame"))
     settings["mechanism"] = str(mech_path)
     settings["mechanism_sha256"] = hashlib.sha256(mech_path.read_bytes()).hexdigest()
     if tuvx is not None and "O3" not in mech.species:
         raise ValueError("micm TUV-x photolysis takes its ozone from the mechanism, which has no O3 species")
     return mech, rows, settings
+
+
+def _frame_path(path, entry, keys, what):
+    if not isinstance(entry, dict) or set(entry) != keys or not isinstance(entry["path"], str):
+        raise ValueError(f"micm {what} needs exactly {sorted(keys)}")
+    return str((Path(path).parent / entry["path"]).resolve())
+
+
+def _load_boundary(path, block, rows, initial):
+    """The ``boundary`` entry as ``{"constants": {species: q}, "frames": [(unix time, path)]}``, or None."""
+    if block is None:
+        return None
+    species = [r.species for r in rows]
+    if block == "zero":
+        return {"constants": dict.fromkeys(species, 0.0), "frames": []}
+    if block == "initial":
+        return {"constants": {n: initial.get(n, 0.0) for n in species}, "frames": []}
+    if not isinstance(block, dict) or not block or set(block) - {"mass_mixing_ratio", "frames"}:
+        raise ValueError('micm boundary is "initial", "zero" or an object with mass_mixing_ratio and/or frames')
+    constants = block.get("mass_mixing_ratio", {})
+    if not isinstance(constants, dict) or set(constants) - set(species):
+        raise ValueError(f"micm boundary mass_mixing_ratio names species the mechanism does not transport: "
+                         f"{sorted(set(constants) - set(species)) if isinstance(constants, dict) else constants!r}")
+    constants = {k: _number(v, f"boundary mass mixing ratio of {k}") for k, v in constants.items()}
+    from .chem_emissions import instant
+    listed = block.get("frames", [])
+    if not isinstance(listed, list):
+        raise ValueError("micm boundary frames must be a list")
+    frames = sorted((instant(e["valid_time"]), p) for e, p in
+                    ((e, _frame_path(path, e, {"path", "valid_time"}, "boundary frame")) for e in listed))
+    if frames and len({at for at, _ in frames}) < max(2, len(frames)):
+        raise ValueError("micm boundary frames need two or more different valid times")
+    missing = [n for n in species if n not in constants]
+    if missing and not frames:
+        raise ValueError(f"micm boundary gives no value for {missing}")
+    if frames and not missing:
+        raise ValueError("micm boundary names every species in mass_mixing_ratio, so its frames would not be read")
+    return {"constants": constants, "frames": frames}
 
 
 def _load_tuvx(path, block):
@@ -237,6 +287,8 @@ class HexMicmChemistry:
         self.steps = 0
         self.driver = None
         self.provider_receipt = None
+        #: SHA-256 of the composition files the run reads, and those of the checkpoint it resumes
+        self.input_files, self.restart_files = {}, None
         self.last_status = None
         self._tuvx = None
         self._tuvx_device = None
@@ -378,8 +430,12 @@ class HexMicmChemistry:
         return self._solar_spectrum.factor((when - self.start_time).total_seconds())
 
     def columns(self, prepared, phase):
-        return {"temperature": prepared.t_p, "pressure": prepared.pres_p, "rho_dry": prepared.rho_dry,
-                "z_interface": prepared.z_p}
+        import cupy as cp
+        found = {"temperature": prepared.t_p, "pressure": prepared.pres_p, "rho_dry": prepared.rho_dry,
+                 "z_interface": prepared.z_p}
+        # A limited-area preparation may carry MPAS's garbage cell past the mesh's cells; no chemistry there.
+        return {name: value if value.shape[-1] == self.ncells else cp.ascontiguousarray(value[..., :self.ncells])
+                for name, value in found.items()}
 
     def step(self, scalars, columns, *, dt, elapsed_seconds, physics_fields=None, microphysics=None):
         """Solve on the post-step columns (``temperature``, ``pressure``, ``rho_dry``, [level, cell])."""
@@ -392,7 +448,8 @@ class HexMicmChemistry:
             return
         chem_dt, self.accumulated = self.accumulated, 0.0
         n, nc = self.nlev, self.ncells
-        rows = scalars[self.offset:self.offset + len(self.rows)]
+        block = self.block(scalars)
+        rows = scalars[block]
         if tuple(rows.shape) != (len(self.rows), n, nc):
             raise ValueError("micm rows and hex columns differ in shape")
         rho = columns["rho_dry"].astype(cp.float64).reshape(n * nc)
@@ -412,7 +469,12 @@ class HexMicmChemistry:
         if bad:
             raise FloatingPointError(f"MICM did not converge at {bad} hex grid points "
                                      f"(states {sorted(set(cp.asnumpy(status).tolist()))})")
-        rows[...] = (out.T * self.molar_mass[:, None] / rho).reshape(len(self.rows), n, nc).astype(cp.float32)
+        scalars[block] = (out.T * self.molar_mass[:, None] / rho).reshape(len(self.rows), n, nc).astype(cp.float32)
+
+    def block(self, scalars):
+        """The rows' place in the scalar array: every column but a limited-area run's garbage cell."""
+        rows = slice(self.offset, self.offset + len(self.rows))
+        return rows if scalars.shape[-1] == self.ncells else (rows, slice(None), slice(None, self.ncells))
 
     def commit(self):
         self.pending = None
@@ -425,7 +487,7 @@ class HexMicmChemistry:
 
     def products(self, scalars, columns):
         import cupy as cp
-        rows = scalars[self.offset:self.offset + len(self.rows)].astype(cp.float64)
+        rows = scalars[self.block(scalars)].astype(cp.float64)
         layer = columns["rho_dry"].astype(cp.float64) * (columns["z_interface"][1:] - columns["z_interface"][:-1])
         return {r.name + "_column_mass": cp.sum(rows[i] * layer, axis=0).astype(cp.float32)
                 for i, r in enumerate(self.rows)}
@@ -438,12 +500,14 @@ class HexMicmChemistry:
                 "products": list(product_names(self.rows)), "committed_steps": self.steps,
                 "solver": "MICM three-stage Rosenbrock, one grid point per solve (woof.chem_micm)",
                 "photolysis": self.settings["photolysis"], "rate_parameters": self.settings["constants"],
+                **({} if self.provider_receipt is None else {"inputs": self.provider_receipt}),
                 **({"tuvx_route": dict(zip(("route", "reason"), self.tuvx_route()))}
                    if "tuvx" in self.settings else {})}
 
     def restart_payload(self):
         return {"mode": MODE, "config_sha256": self.digest, "steps": self.steps,
-                "accumulated": self.accumulated, "mechanism_sha256": self.settings["mechanism_sha256"]}
+                "accumulated": self.accumulated, "mechanism_sha256": self.settings["mechanism_sha256"],
+                **({"input_files": dict(self.input_files)} if self.input_files else {})}
 
     def restore_payload(self, payload):
         if payload is None or payload.get("mode") != MODE or payload.get("config_sha256") != self.digest:
@@ -454,6 +518,7 @@ class HexMicmChemistry:
         recorded = payload.get("mechanism_sha256")
         if recorded is not None and recorded != self.settings["mechanism_sha256"]:
             raise ValueError("chemistry restart mechanism identity differs: the MICM mechanism file changed")
+        self.restart_files = dict(payload.get("input_files", {}))
         self.steps = int(payload["steps"])
         self.accumulated = float(payload["accumulated"])
 
@@ -535,16 +600,104 @@ def attach(backend, host, driver):
     its tracers from the mechanism's initial values only on request)."""
     import cupy as cp
     runtime = backend.chemistry
-    if host.get("regional") is not None:
-        raise ValueError("micm on a regional mesh needs chemistry lateral boundaries, which the hex route "
-                         "does not drive yet")
+    regional = host.get("regional") is not None
+    if regional:
+        require_boundary(runtime.settings)
     arrays = host["prepared"].mesh.arrays
     n = runtime.ncells
-    runtime.set_geometry(np.degrees(np.asarray(arrays["latCell"], dtype=np.float64))[:n],
-                         np.degrees(np.asarray(arrays["lonCell"], dtype=np.float64))[:n])
+    lat, lon = (np.degrees(np.asarray(arrays[name], dtype=np.float64))[:n] for name in ("latCell", "lonCell"))
+    if regional and lat.size == n - 1:
+        # The WOOF route's regional physics runs one garbage column past the mesh cells, a copy of the donor's.
+        from .cuda_regional_forecast_v841 import pad_regional_physics_column
+        donor = getattr(host["prepared"].mesh, "attrs", {}).get("regional_garbage_donor_cell")
+        lat, lon = (pad_regional_physics_column(a, donor_cell=donor) for a in (lat, lon))
+    runtime.set_geometry(lat, lon)
     runtime.driver = driver
+    if not regional and runtime.settings["boundary"] is not None:
+        raise ValueError("micm boundary on a global mesh: a global mesh has no lateral boundary")
+    from .chem_emissions import digest
+    named = [path for _, path in (runtime.settings["boundary"] or {"frames": []})["frames"]]
+    if runtime.settings["initial_frame"] is not None:
+        named.append(runtime.settings["initial_frame"])
+    runtime.input_files = {path: digest(path) for path in named}
+    if runtime.restart_files is not None and runtime.restart_files != runtime.input_files:
+        raise ValueError("chemistry restart source-file identity differs")
+    if regional:
+        install_boundary(runtime, driver, host)
     if runtime.steps == 0:
         seed(runtime, driver.atmosphere.state.scalars)
+        if runtime.settings["initial_frame"] is not None:
+            seed_frame(runtime, driver.atmosphere.state.scalars, host)
+    if named:
+        runtime.provider_receipt = {**(runtime.provider_receipt or {}), "files": runtime.input_files}
+
+
+def require_boundary(settings):
+    if settings["boundary"] is None:
+        raise ValueError('micm on a limited-area mesh needs to know what flows in: set the micm block\'s boundary to '
+                         '"initial" (the uniform initial mixing ratios), "zero", or an object with '
+                         'mass_mixing_ratio and/or frames')
+
+
+def _grid_sha256(host):
+    return host["prepared"].input_bytes["grid"]["sha256"]
+
+
+def _read_frame(path, names, shape, mesh_sha256, at, *, subset=False):
+    """``{row name: [level, cell] float32}`` of one dated composition file, checked against the grid file."""
+    from .chem_emissions import _frame
+    values = _frame(path, names, shape, mesh_sha256, "kg kg-1", at, subset=subset)
+    return {n: np.ascontiguousarray(np.asarray(v), dtype=np.float32) for n, v in values.items()}
+
+
+def install_boundary(runtime, driver, host):
+    """Hand the regional run the rows' boundary values (woof.hex.chem_boundary)."""
+    from . import chem_boundary
+    settings = runtime.settings["boundary"]
+    constants = settings["constants"]
+    if settings["frames"]:
+        cells = int(np.asarray(host["prepared"].mesh.arrays["latCell"]).size)
+        shape, grid = (runtime.nlev, cells), _grid_sha256(host)
+        framed = [r.name for r in runtime.rows if r.species not in constants]
+
+        def reader(at, path):
+            def read():
+                found = _read_frame(path, framed, shape, grid, at)
+                out = np.empty((len(runtime.rows), *shape), dtype=np.float32)
+                for i, r in enumerate(runtime.rows):
+                    out[i] = found[r.name] if r.name in found else np.float32(constants[r.species])
+                return out
+            return read
+
+        source = chem_boundary.FrameRows([(chem_boundary.naive_utc(at), reader(at, path))
+                                          for at, path in settings["frames"]], names=framed)
+    else:
+        source = chem_boundary.ConstantRows([constants[r.species] for r in runtime.rows])
+    chem_boundary.drive_rows(driver, first=runtime.offset, count=len(runtime.rows), source=source)
+    runtime.provider_receipt = {**(runtime.provider_receipt or {}), "boundary": {
+        "law": "MPAS scalar boundary (atm_bdy_adjust_scalars, atm_bdy_set_scalars)", "constants": constants,
+        "frames": {str(at): path for at, path in settings["frames"]}}}
+
+
+def seed_frame(runtime, scalars, host):
+    """The rows' start from the block's ``initial_frame``, dated at the run's start; species the file lacks keep
+    the uniform value ``seed`` gave them."""
+    import cupy as cp
+    from datetime import timezone
+    cells = int(np.asarray(host["prepared"].mesh.arrays["latCell"]).size)
+    start = int(runtime.start_time.replace(tzinfo=timezone.utc).timestamp())
+    found = _read_frame(runtime.settings["initial_frame"], [r.name for r in runtime.rows], (runtime.nlev, cells),
+                        _grid_sha256(host), start, subset=True)
+    both = [r.species for r in runtime.rows if r.name in found and r.species in runtime.settings["initial"]]
+    if both:
+        raise ValueError(f"micm initial_frame and initial_mass_mixing_ratio both give {both}")
+    for i, r in enumerate(runtime.rows):
+        if r.name in found:
+            value = found[r.name]
+            if not np.all(np.isfinite(value) & (value >= 0)):
+                raise ValueError(f"micm initial_frame {r.name} holds a value that is not a finite nonnegative "
+                                 "mixing ratio")
+            scalars[runtime.offset + i, :, :cells] = cp.asarray(value)
 
 
 def seed(runtime, scalars):
