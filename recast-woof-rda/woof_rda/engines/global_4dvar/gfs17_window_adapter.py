@@ -932,12 +932,8 @@ def _build_multi_slot_window_class():
                         restore_fn(self.dycore, self.state_snaps[k], rebuild_saved=True)
 
                 del ext_dev, in_arrs, out_arrs
-                try:
-                    from woof.hex.ad.compiled.kernels import mpas_dycore_ad as _mda
-                    for _tk in list(_mda._TAPE_POOL):
-                        _mda._TAPE_POOL[_tk] = None
-                except Exception:
-                    pass
+                from woof.hex.ad.compiled.kernels.mpas_dycore_ad import clear_tape_pool
+                clear_tape_pool()
                 W.release_card(min_free_bytes=min_free)
 
                 # (2) Column-local GFS v17 physics reverse
