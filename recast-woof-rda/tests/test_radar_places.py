@@ -129,7 +129,13 @@ def test_the_sites_outside_the_lower_48_have_hills_and_a_switch_to_leave_them_ou
     for site in OUTLYING_SITES:
         hill = B.hill_angle(site, az, r)
         assert hill.shape == (360, 46) and (np.diff(hill, axis=1) > -0.005).all() and -9.9 <= hill.min() and hill.max() < 6.0, site
-    assert hidden_share("PHWA", 0.5) > 0.4 and hidden_share("PAEC", 0.5) > 0.4 and hidden_share("PHKI", 0.5) > 0.3
+    for site, share in dict(PHWA=54, PAEC=56, PACG=40, PHKI=38, PAHG=34, PHKM=34, PAKC=21, PGUA=11, PHMO=10, RKJK=4).items():
+        assert abs(100.0 * hidden_share(site, 0.5) - share) < 1.0, site
+    # the highest ground stands where the map has it: Mauna Kea from PHKM, Kawaikini from PHKI, Kamakou from PHMO
+    for site, lat, lon in (("PHKM", 19.821, -155.468), ("PHKI", 22.059, -159.497), ("PHMO", 21.107, -156.868)):
+        la, lo, _ = OUTLYING_SITES[site]
+        bearing = math.degrees(math.atan2((lon - lo) * math.cos(math.radians(la)), lat - la)) % 360.0
+        assert abs(int(B._HORIZON[site][:, -1].argmax()) - bearing) < 4.0, site
     for site in ("TJUA", "PABC", "PAIH", "RODN"):                      # on a mountain, a plain, small islands
         assert hidden_share(site, 0.5) < 0.005, site
     monkeypatch.setenv("WOOF_RDA_OUTLYING_HILLS", "0")

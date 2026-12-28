@@ -199,8 +199,9 @@ What it does:
   split over eight, and from the 1.2.7 wheels on one card and split over one and two. Its gradient repeats
   bit for bit from run to run, except with `WOOF_ZERO_ATOMIC_GATHER=0` (not the default). It also
   runs on smaller cards, down to the budgets listed below; a mesh too large for the card stops at the memory check (exit 5).
-- `build-obs` leaves out the radar gates that hills hide, by a table of the ground around the 144 radars worked out from
-  900 m terrain. Buildings, trees and masts are not in it, nor radars outside the table.
+- `build-obs` leaves out the radar gates that hills hide, by a table of the ground around the 160 radars worked out from
+  900 m terrain. Buildings, trees and masts are not in it, nor radars outside the table. `WOOF_RDA_OUTLYING_HILLS=0`
+  leaves out the hills around the 16 radars outside the lower 48.
 - From sunset into the morning, in the months of migration, birds can look like wind. `build-obs` finds them by comparing
   with the HRRR wind (or that of `--wind-files`) and leaves their winds out; with `--no-hrrr-bg` alone, or when the HRRR file
   cannot be had, they stay in.
