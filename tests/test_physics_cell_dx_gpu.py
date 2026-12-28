@@ -119,8 +119,7 @@ def test_a_graded_surface_column_is_the_run_at_its_own_spacing(surface, monkeypa
         # The same run with one scalar where the switch hands the column array; every other reader keeps dx_m.
         spacing = float(SPACING[column])
         with monkeypatch.context() as patch:
-            for module in (physics, physics_cell_dx):
-                patch.setattr(module, "physics_dx", lambda cfg, driver, shape: spacing)
+            patch.setattr(physics_cell_dx, "physics_dx", lambda cfg, driver, shape: spacing)
             single = [dict(_arrays(frame)) for frame in _surface_run(surface, SPACING)]
         for step, (a, b) in enumerate(zip(graded, single)):
             for name, value in a.items():

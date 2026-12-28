@@ -62,8 +62,12 @@ def test_the_column_warms_by_the_land_heat_flux(arwen_door, pbl, p_surf):
     # The surface layer forms its water flux from potential temperature: nothing to correct.
     assert heat[~land] == pytest.approx(hfx[~land], rel=2e-3, abs=0.5)
 
+    # Without it YSU's own key (correct mode) makes the same repair; WRF's column has neither.
     arwen_door.setenv(pbl_budget.LAND_HEAT_ENV, "0")
-    land, hfx, _, heat, _, pi_s = _budget(pbl, p_surf)
+    if pbl == 1:
+        land, hfx, _, heat, _, pi_s = _budget(pbl, p_surf, ysu_surface_heat_exner=True)
+        assert (heat * pi_s)[land] == pytest.approx(hfx[land], rel=8e-3, abs=0.5)
+    land, hfx, _, heat, _, pi_s = _budget(pbl, p_surf, ysu_surface_heat_exner=False)
     assert heat[land] == pytest.approx(hfx[land], rel=2e-3, abs=0.5)   # WRF: the energy arrives times pi_s
     assert (hfx - heat * pi_s)[land].min() > 9.0
 

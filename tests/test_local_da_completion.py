@@ -48,7 +48,7 @@ def _member_with_real_output(tmp_path, monkeypatch, stop):
                           dx=3000., dy=3000., spec_bdy_width=1,
                           # RunConfig's defaults: one history cadence.
                           history_interval2_s=0., history_interval_change_s=0.,
-                          do_avgflx_em=False)
+                          do_avgflx_em=False, nwp_diagnostics=0, afwa_diag_opt=0)
     state = SimpleNamespace(elapsed_seconds=0., thp=np.zeros((2, 2, 2)),
                             qv=np.full((2, 2, 2), .005), ready=False,
                             physics=SimpleNamespace(fields={'swdown': np.zeros((2, 2))},

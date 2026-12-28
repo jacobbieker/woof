@@ -474,9 +474,8 @@ def test_mp28_graph_captures_and_replays_at_changed_step_word_for_word(monkeypat
 
     def three(steps):
         # The fork's Thompson corrections (on by default; the closed limiter stands in for the rain-snow closure and
-        # the warm rime of wrf_461, lamc stays) run their units as ordinary binary64 variants that carry no graph
-        # step override, so their graph is keyed by the step; with them off every unit is binary32 and a replay
-        # reads the new step from device memory.
+        # the warm rime of wrf_461, lamc stays) run their units as ordinary binary64 variants, which read a graph's
+        # step from device memory too (thompson_f32.GRAPH_STEP_DEFINE).
         import dataclasses
         state, cfg = _mp28_state_and_cfg()
         cfg = dataclasses.replace(cfg, thompson_version=version)
@@ -489,10 +488,8 @@ def test_mp28_graph_captures_and_replays_at_changed_step_word_for_word(monkeypat
         return state, out, refl
 
     s_graph, d_graph, r_graph = three((18.0, 18.0, 12.0))       # warm, capture, changed step
-    # A step-keyed graph meets a new key at the changed step: that call runs
-    # eagerly (first sight of its key) instead of replaying the old capture.
     assert ma._MP28_GRAPH.captures == 1, ma._MP28_GRAPH.last_refusal
-    assert ma._MP28_GRAPH.replays == (1 if not fork_tiers else 0)
+    assert ma._MP28_GRAPH.replays == 1
     assert ma._MP28_GRAPH.last_refusal is None
 
     _fast(monkeypatch, WOOF_THOMPSON_F32="1", WOOF_PHYSICS_CUDA_GRAPH="0")

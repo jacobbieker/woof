@@ -2894,6 +2894,7 @@ tests/test_nest_held.py
 tests/test_noahmp_dvic_corrections.py
 tests/test_partial_nest_fall.py
 tests/test_partial_nest_memory.py
+tests/test_physics_cell_dx.py
 tests/test_physics_cell_dx_gpu.py
 tests/test_radtran_refusals.py
 tests/test_rda_4dvar_short_gpu.py
@@ -2901,6 +2902,7 @@ tests/test_route_host_transfers_gpu.py
 tests/test_rrtmgp_fast_form.py
 tests/test_rtm_crtm_allsky.py
 tests/test_ruiz_arias_split.py
+tests/test_seaice_import_and_notice.py
 tests/test_shinhong_cell_dx_gpu.py
 tests/test_tempo_v305.py
 tests/test_torch_gate_words.py

@@ -207,11 +207,12 @@ def one_text():
     (kernels._FAST_FIX_DEFINES, _FAST_FIX_HEADER_DEFINES), in the saturation fits of the cold, or in a function of the scheme.  They
     stand in the strict process too, so the text judged is the one a plain run ships."""
     from woof import fp32, numerics
+    from woof.correct_mode import matched_text
     from woof.core import gf, kernels, microphysics, mynn_plume_heat, ntu, ntu_corrections, p3_device, refl, udm
     fp32._plain = lambda: True                                  # the fits of the cold
     numerics.strict_promised = lambda: False                    # the radar echo: no melting term of WSM6's kind, moments of SBM's own
     ntu_text = ntu.module_source
-    if numerics.mode() == "strict":                             # NTU's are edits, made as a plain run's text is composed
+    if matched_text():                                          # NTU's are edits, made here where ntu.module_source leaves them out
         ntu.module_source = lambda *args, **how: ntu_corrections.corrected(ntu_text(*args, **how))
     microphysics.kessler_closed_fall = p3_device.dry_air_density = lambda: True
 

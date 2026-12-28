@@ -424,6 +424,9 @@ class PreparedEnsembleSession:
         if self.request.sounding_points:
             from woof.soundings import binary
             binary()
+        if self.request.adaptive is not None and self.restart_roster is not None:      # before the roster is read
+            raise ValueError("[ensemble.adaptive] runs cannot continue from a restart roster: "
+                             "the roster names the planned members, not the ones the rule kept")
         if (out / "ensemble-run.json").exists() and self.restart_roster is None:
             raise FileExistsError("ensemble output already exists; use a new run directory")
         exp = inputs.experiment
@@ -512,9 +515,6 @@ class PreparedEnsembleSession:
         if self.request.adaptive is not None:
             # Opt-in only: woof.ensemble.adaptive. Without the table nothing
             # below changes its plan, packing or products.
-            if self.restart_roster is not None:
-                raise ValueError("[ensemble.adaptive] runs cannot continue from a restart roster: "
-                                 "the roster names the planned members, not the ones the rule kept")
             if self.source_execution is not None or self.native_executor is not None:
                 raise ValueError("[ensemble.adaptive] needs ordinary member waves; posted source "
                                  "executions and native member packs run every member together")

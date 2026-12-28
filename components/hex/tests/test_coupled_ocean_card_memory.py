@@ -52,7 +52,8 @@ def test_both_routes_ask_for_it(coupled, tmp_path, monkeypatch):
 
     from woof.hex import device_admission as memory, forecast_door as door
 
-    request = SimpleNamespace(tc_climate=None, model=SimpleNamespace(levels=55, card=None), physics_resolution=None)
+    request = SimpleNamespace(tc_climate=None, obs_nudging=None, model=SimpleNamespace(levels=55, card=None),
+                              physics_resolution=None)
     assert door.run_allowance_bytes(request) == 0
     init = tmp_path / "init.nc"
     with Dataset(init, "w") as dataset:

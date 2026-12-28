@@ -2146,15 +2146,14 @@ match WRF 4.6.1's Fortran bit for bit
 all-sky/clear-sky kernel folds one more surface row, the clear direct
 beam; every other output keeps its words.
 
-The opt-in fast form of RTE+RRTMGP (`GPUWM_RRTMG_FAST=1`, or
-`WOOF_FWD_SPEED_ALL=1`) runs up to 191 radiation layers, cap layers
-included. A deeper column needs more shared memory than CUDA allows, so its
-solvers never compiled there; `woof check` now refuses it by name. AMD cards
-(limit not measured) and the host backend (no limit) are not refused, nor is
-Metal, which builds each kernel alone: there the fused shortwave kernel stops
-at 127 layers and the fused longwave one between 128 and 191, and a run that
-needs one past that stops with Metal's own message. The default solvers are
-not affected.
+The fast form of RTE+RRTMGP is the default in fast numerics since 1.2.13. It
+runs up to 191 radiation layers on CUDA and 127 on Metal, cap layers
+included; a deeper column needs more shared memory than the device allows and
+takes the ordinary solvers without a word. Asked for by name
+(`GPUWM_RRTMG_FAST=1`, or `WOOF_FWD_SPEED_ALL=1`) it does not fall back:
+`woof check` refuses such a column on CUDA, and on Metal the run stops with
+Metal's own message. AMD cards (limit not measured) and the host backend (no
+limit) are not refused.
 
 ### Dudhia shortwave: aerosol and eclipse inputs
 
@@ -7843,7 +7842,7 @@ from 1.86 to 1.44 m/s (25 SMN stations, 24 h). Caveats
 ([docs/lakes.md](../lakes.md#recommended-settings)): the Great Lakes cool
 2-3 times as fast as GLSEA (WRF's CLM lake), lake-effect cores are
 over-intense (50 mm FSS .81 to .70 at 9 km on Buffalo, Nov 2022),
-`woof go` downloads `lake_depth` itself (2.4 MB, 1.9 GB unpacked; unless `use_lakedepth = 0`), and hex
+the lake model needs the `lake_depth` geography (`woof fetch-geog`, 2.4 MB, 1.9 GB unpacked; unless `use_lakedepth = 0`), and hex
 R2 lakes start about 1.4 K
 cold unless `lake_state_source` is named.
 On the hex MPAS-suite route, `--physics config_clm_lake_backend=hex-cuda`

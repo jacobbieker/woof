@@ -314,7 +314,9 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # RE-PINNED, default compiled program unchanged: MYNN_SFCLAY_DX2D (off
             # by default) reads one spacing per column. Previously 4675ce1b.
             # Re-pinned at the upstream WOOF 1.2.13 merge: the text carries both sides' edits.
-            "mynn_surface": "83c5536d36d375a68be7c44e3508b761a004b2eb71b2ce33ff20a8e93e3ecc48"}
+            # Re-pinned with test_mp8_frozen: the fast z/L search takes the stability tables (b591c28a8), a default run
+            # did not compile without them.  Was 83c5536d.
+            "mynn_surface": "7ec4e1bc9b6fa4b33ae1189767a273c9bdfc0b4a1caedeef078a823d50fc2cc2"}
     for name, pin in pins.items():
         baseline = module_source(name)
         assert hashlib.sha256(baseline.encode()).hexdigest() == pin

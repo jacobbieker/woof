@@ -97,7 +97,7 @@ def _nudger(value, controls, *, live, target=10., slope=0.):
 def test_even_steps_give_the_fixed_runs_field_word_for_word(fgdt, zero):
     import cupy as cp
     controls = NudgingConfig(enabled=True, mode="grid", convention="wrf", guv=.01, fgdt=fgdt, fgdtzero=zero, boundary_cells=0)
-    start = cp.random.default_rng(1).standard_normal((3, 12, 16), dtype=cp.float32)
+    start = cp.asarray(cp.random.default_rng(1).standard_normal((3, 12, 16), dtype=cp.float32))
     fixed, live = start.copy(), start.copy()
     a, b = _nudger(fixed, controls, live=False, slope=6.), _nudger(live, controls, live=True, slope=6.)
     state, cfg = SimpleNamespace(elapsed_seconds=0.), SimpleNamespace(dt=10.)
