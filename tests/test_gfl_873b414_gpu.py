@@ -328,7 +328,7 @@ def test_the_native_words_hold_in_fast_numerics():
 
 @pytest.mark.gpu
 def test_a_run_hands_the_correction_to_the_kernel(monkeypatch):
-    """The flags above are launch arguments: a run in correct mode passes them, the budget in fast numerics."""
+    """The flags above are launch arguments: a run in correct mode passes them all, the budget in fast numerics only."""
     pytest.importorskip("cupy")
     from woof import numerics
     from woof.core import gfl_873b414 as gfl
@@ -336,8 +336,8 @@ def test_a_run_hands_the_correction_to_the_kernel(monkeypatch):
     given, launch = [], gfl.launch_lane_columns
 
     def seen(*args, **kwargs):
-        given.append((kwargs.get("thin_layer_downdraft"), kwargs.get("closed_heat")))
+        given.append((kwargs.get("thin_layer_downdraft"), kwargs.get("closed_heat"), kwargs.get("grid_cloud")))
         return launch(*args, **kwargs)
     monkeypatch.setattr(gfl, "launch_lane_columns", seen)
     route._run(monkeypatch, None)
-    assert given and set(given) == {(True, numerics.mode() == "fast")}
+    assert given and set(given) == {(True, numerics.mode() == "fast", True)}
