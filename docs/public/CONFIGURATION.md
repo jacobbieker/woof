@@ -904,9 +904,9 @@ arrived without its 300 K, so the zone near the edge warmed or cooled for no
 reason. With `true` the air brings its 300 K. Off, the earlier results come
 back. It is read at `mu_relax_generation = "wrf_481"` (the default) only, and
 never by the word-exact dynamics (`GPUWM_WRF_EXACT=1`), which has no such
-fault. `--physics-mode exact` without the word-exact dynamics turns the key
-off, so it keeps the fault; set the key to `true` there to repair it. It is
-not a WRF namelist key; set it in the TOML.
+fault. `woof_quirk_corrections = "none"` turns the key off too and so keeps
+the fault, unless the key is set to `true` by name. It is not a WRF namelist
+key; set it in the TOML.
 
 `morrison_aero_vapour_limit` (default `true` in correct mode, `false` in exact
 mode or with the correction umbrella off; finding FQ25) is a correction to

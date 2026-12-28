@@ -1523,8 +1523,8 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   potential temperature drifted by up to 0.24 K in ten steps; with the option
   it stays within 0.005 K. @@EFFECT@@
   `lbc_relaxed_mass_heat = false` restores the earlier results (finding FQ43).
-  `--physics-mode exact` turns the option off too and so keeps the fault,
-  unless the key is set to `true`; the word-exact dynamics
+  `woof_quirk_corrections = "none"` turns the option off too and so keeps the
+  fault, unless the key is set to `true`; the word-exact dynamics
   (`GPUWM_WRF_EXACT=1`) carries `theta - 300` and never had it.
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
