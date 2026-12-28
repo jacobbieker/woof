@@ -50,6 +50,7 @@ kilometres). The word in the command's own table is the one its `--help` prints.
 | [woof hex lbc-wait](#woof-hex-lbc-wait) | wait until every scheduled boundary file of a run's lbc folder is complete (ready receipts checked) |
 | [woof hex levels](#woof-hex-levels) | write a hex run's native model levels for the globe: every 3-D field on every model level and hour, one cell-exact plane each, beside its tiles (off by default ... |
 | [woof hex mesh-check](#woof-hex-mesh-check) | validate an MPAS mesh |
+| [woof hex mesh-export](#woof-hex-mesh-export) | write a mesh's cells as a SCRIP or ESMF file for regridding tools |
 | [woof hex mesh-plan](#woof-hex-mesh-plan) | size a mesh before it is built, build it, and with --global-mesh run a forecast on it (`woof hex zoom` is that forecast in one short command) |
 | [woof hex mesh-rotate](#woof-hex-mesh-rotate) | move a one-cap variable-resolution global mesh's fine cap to a new centre and build its static there |
 | [woof hex moving](#woof-hex-moving) | a moving fine region that follows a storm (follow; or check, stage, prepare, run, fixed) |
@@ -622,7 +623,7 @@ cut a limited-area grid, static, vertical artifact and initial condition out of 
 | `--parent-static` FILE | the global static file generated with that grid |  |
 | `--parent-vertical` FILE | the global vertical artifact minted on that grid with `woof hex vertical`; cut beside the static so the child's vertical IS the parent's, cell for cell, and the cut can be initialised from it |  |
 | `--receipt` FILE | provenance receipt path (default: \<out-dir>/\<name>.cull.json) |  |
-| `--region` FILE | Shape row naming the piece to keep -- polygon, cap or lat_lon_box |  |
+| `--region` FILE | Shape row naming the piece to keep -- polygon, cap, lat_lon_box, or channel ({"kind": "channel", "lat_deg": [SOUTH, NORTH]}, the band between two parallels round the whole globe) |  |
 
 ### For work on hex itself
 
@@ -2376,6 +2377,30 @@ validate an MPAS mesh.
 
 | Option | What it does | Default |
 |---|---|---|
+| `--numerics` fast\|strict | kernel numerics: 'fast' (the default) compiles with FMA contraction and flush-to-zero (IEEE division and square root kept; land surface keeps its subnormals); 'strict' compiles every kernel the way the bitwise proofs ... |  |
+
+## `woof hex mesh-export`
+
+write a mesh's cells as a SCRIP or ESMF file for regridding tools.
+
+| Common option | What it does | Default |
+|---|---|---|
+| `--grid` | the MPAS grid or static file, global or limited-area | required |
+
+### More options
+
+| Option | What it does | Default |
+|---|---|---|
+| `--esmf` | write an ESMF unstructured mesh file here |  |
+| `--mask-field` NAME | cell field that sets the mask: 1 where it is not zero (default: every cell 1) |  |
+| `--mask-file` | the file that holds --mask-field (default: --grid) |  |
+| `--scrip` | write a SCRIP grid file here |  |
+
+### For work on hex itself
+
+| Option | What it does | Default |
+|---|---|---|
+| `--clobber` | replace files that already exist |  |
 | `--numerics` fast\|strict | kernel numerics: 'fast' (the default) compiles with FMA contraction and flush-to-zero (IEEE division and square root kept; land surface keeps its subnormals); 'strict' compiles every kernel the way the bitwise proofs ... |  |
 
 ## `woof hex mesh-plan`

@@ -44,6 +44,7 @@ specifics here.
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
   - [Hex reads outside an allocation: refusals and zeroed scratch (W09)](#hex-reads-outside-an-allocation-refusals-and-zeroed-scratch-w09)
   - [Binary32 words of the GFS v17 physics kernels (reference fixtures)](#binary32-words-of-the-gfs-v17-physics-kernels-reference-fixtures)
+  - [SCRIP and ESMF mesh files, and channel-shaped limited areas (opt-in)](#scrip-and-esmf-mesh-files-and-channel-shaped-limited-areas-opt-in)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
@@ -3741,6 +3742,19 @@ Nothing in a forecast changes. The entries still take the one nominal cell spaci
   (`WOOF_GFS_V17_RAD_LID_LAYERS=0`, `WOOF_ICE_SIZE=0`,
   `WOOF_GFS_V17_SEA_DROPLETS=0`, `WOOF_GFS_V17_SAMF_WATER=0`). A value you set
   yourself wins. The changes without a switch are named and stay 1.2.13's.
+
+### SCRIP and ESMF mesh files, and channel-shaped limited areas (opt-in)
+
+`woof hex mesh-export --grid G.grid.nc --scrip G.scrip.nc --esmf G.esmf.nc` writes a hex mesh's cells in the two
+formats regridding tools read (ESMF, esmpy, TempestRemap, NCO, CDO), for global and limited-area meshes.
+`--mask-field landmask` sets the mask. Checked with ESMF 8.9.1 on a 2,562-cell global mesh and a 477-cell cut of it:
+ESMF finds the areas written (3e-6 a cell at worst), and a constant field keeps its value to the last bit both ways
+between the hex mesh and a 5-degree grid. Planar meshes are refused.
+
+`woof hex cull --region` also reads `{"kind": "channel", "lat_deg": [SOUTH, NORTH]}`: the band between two parallels
+round the whole globe, with the seven boundary rings on both sides. MPAS-Limited-Area has this shape too; ours is
+written from its description, so it is held to the band's area and rings and not to that tool's bytes. Every other
+region's cut is unchanged.
 
 ## Chemistry, smoke and fire
 
