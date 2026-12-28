@@ -992,29 +992,29 @@ def test_real_face_mass_kernel_batch_words_equal_separate_scalar_launches(member
 def test_real_physical_diagnostics_batch_words_equal_scalar(members, hypso, terrain_opt, monkeypatch):
     """Word for word with the ordinary kernel. By default a single run takes the fast pressure and density kernel,
     which the batch does not have yet: there the two may differ by ``FAST_SLOW_SHARE``."""
-    from woof.core import dycore_fast
-    fast = dycore_fast.slow_enabled()
-    monkeypatch.setenv(dycore_fast.SLOW_ENV, "0")
-    _physical_diagnostics(members, hypso, terrain_opt, share=None)
-    if fast:
-        monkeypatch.undo()
-        assert dycore_fast.slow_enabled()
-        _physical_diagnostics(members, hypso, terrain_opt, share=FAST_SLOW_SHARE)
-
-
-def _physical_diagnostics(members, hypso, terrain_opt, *, share):
     from conftest import HAS_GPU
     if not HAS_GPU:
         pytest.skip("no CUDA GPU / cupy")
     import cupy as cp
     from woof import wrf_exact
+    if wrf_exact.ENABLED:
+        pytest.skip("this physical fixture grades the default diagnostic; exact variants need their canonical WRF inputs")
+    from woof.core import dycore_fast
+    fast = dycore_fast.slow_enabled()
+    monkeypatch.setenv(dycore_fast.SLOW_ENV, "0")
+    _physical_diagnostics(cp, members, hypso, terrain_opt, share=None)
+    if fast:
+        monkeypatch.undo()
+        assert dycore_fast.slow_enabled()
+        _physical_diagnostics(cp, members, hypso, terrain_opt, share=FAST_SLOW_SHARE)
+
+
+def _physical_diagnostics(cp, members, hypso, terrain_opt, *, share):
     from woof.config import RunConfig
     from woof.core.diagnostics import update_diagnostics
     from woof.core.grid import make_base_state, make_vertical_coord
     from woof.core.state import init_at_rest
 
-    if wrf_exact.ENABLED:
-        pytest.skip("this physical fixture grades the default diagnostic; exact variants need their canonical WRF inputs")
     nz, ny, nx = 16, 5, 9
     cfg = RunConfig(nx=nx, ny=ny, nz=nz, dx=1000.0, dy=1000.0,
                     ztop=6400.0, dt=0.5, run_seconds=1.0, moist=True,
