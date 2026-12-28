@@ -504,7 +504,8 @@ def _bare_seam(radiation, *, mp_physics=10, scratch=(), aerosol=False, nz=48, nc
     seam = object.__new__(Bare)
     held = {name: np.full((1, ncol), 3.0, np.float32) for name in scratch}
     seam.out = np.zeros(ncol, np.float32)
-    seam._cp, seam._ncol, seam._pending_phase = np, ncol, mcb._PHASE1
+    seam._cp = SimpleNamespace(asnumpy=np.asarray, asarray=np.asarray, float32=np.float32)
+    seam._ncol, seam._pending_phase = ncol, mcb._PHASE1
     seam._cfg = SimpleNamespace(mp_physics=mp_physics)
     seam._identity, seam._kept_off, seam._step_index = {"schema": "test"}, (), 0
     seam._microphysics_scheme, seam._aerosol_init = f"mp_physics={mp_physics}", None
