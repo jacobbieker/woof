@@ -135,11 +135,23 @@ def test_the_high_frequency_corrections(tmp_path, case, correction, fields):
         wet = got["temperatureAvg0100to0250"] > -1.0e33
         assert wet.all()
         top, below = got["temperatureAvgTopto0100"], got["temperatureAvg0250to0700"]
-        assert ((got["temperatureAvg0100to0250"] <= top) & (got["temperatureAvg0100to0250"] >= below)).all()
+        deep = below > -1.0e33
+        assert deep.any() and (got["temperatureAvg0100to0250"] <= top).all()
+        assert (got["temperatureAvg0100to0250"][deep] >= below[deep]).all()
         assert (want["temperatureAvg0100to0250"] < got["temperatureAvg0100to0250"]).all()
     else:
         assert (want["divergenceTransportVelAt250m"] == 0).all()
         assert np.abs(got["divergenceTransportVelAt250m"]).max() > 0
+
+
+def test_a_first_level_below_250_m_is_refused_in_exact_mode():
+    """v8.4.2 reads level 0 there; the refusal comes at the member's set-up, before any kernel."""
+    pytest.importorskip("cupy")
+    from woof.hex.mpas_ocean.climate_v842 import HighFrequencyOutput
+    mesh = {"nCells": 1, "nEdges": 1, "nVertices": 1, "nVertLevels": 2, "refBottomDepth": np.array([300.0, 800.0])}
+    pools = {"mesh": mesh, "state": {"layerThickness": np.zeros((2, 2))}, "diagnostics": {}, "tracers": {}}
+    with pytest.raises(ConfigurationRefusal, match="woof_hf_level_search = 'grid'"):
+        HighFrequencyOutput(pools=pools, config={}, configs={"config_physics_mode": "exact"})
 
 
 @requires_gpu
@@ -154,7 +166,8 @@ def test_the_member_pool_has_mpas_shapes():
     from woof.hex.mpas_ocean import analysis_v842 as am
     want = _native("high_frequency", "varres", "r4", HF)
     with_mesh = _native_dims(_init("varres", "r4"))
-    shapes = am._pool_shapes("highFrequencyOutputAM", with_mesh["nVertLevels"], with_mesh["nCells"], with_mesh)
+    shapes = am._pool_shapes("highFrequencyOutputAM", with_mesh["nVertLevels"], with_mesh["nCells"],
+                             {d: with_mesh[d] for d in ("nEdges", "nVertices")})
     single = {n: s for n, s in shapes.items() if len(s) == 1}
     assert {n for n in want if n != "xtime" and not n.startswith(("temperature", "salinity"))} == set(single)
     for name, shape in single.items():
