@@ -3749,9 +3749,12 @@ class _Rewriter:
     #: fully inlined, refused every call ("finite positive density") on inputs
     #: that the plain unit and CUDA take; out of line it takes them.  The unit
     #: that only measures the fallout passed either way: it is here so that
-    #: both of WDM7's band units are built alike.
+    #: both of WDM7's band units are built alike.  The default fast unit, with
+    #: the falling layers looked for up to the lid (FALL_FINDS_LID), refused
+    #: every call the same way since 1.2.13.
     INLINE_POLICY_BY_KERNEL_MACRO = {("wdm7_column", "BAND_OPEN_TOP"): "size",
-                                     ("wdm7_column", "BAND_FALL_LEVEL"): "size"}
+                                     ("wdm7_column", "BAND_FALL_LEVEL"): "size",
+                                     ("wdm7_column", "FALL_FINDS_LID"): "size"}
 
     def _unit_inline_policy(self) -> str:
         policy = self.INLINE_POLICY_BY_UNIT.get(self.unit.split("[", 1)[0], "")
