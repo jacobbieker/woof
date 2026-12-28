@@ -16,6 +16,8 @@ releases and is kept as upstream wrote it.
   `woof hex init --first-guess-hydrometeors no` starts without the cloud as before, `WOOF_HEX_SNOW_DEPTH=mpas` with
   the fixed snow density; `--vtable` with a copy of `Vtable.ERA5.rw` without its row 34 leaves the sea temperature out.
   Exact mode takes none of them, as before.
+  Tested with ERA5's own values from the keyless public archive, written as GRIB1 with ECMWF's record names; a file
+  downloaded from the Copernicus store (CDS) itself has not been tested.
 - New correction `morrison_aero_vapour_limit` (correct-mode FQ25, default on; off in exact mode). In air near 160 K,
   WRF's aerosol-aware Morrison (`mp_physics = 40`) can form more ice in one step than the cell has vapour, and leaves
   the vapour negative. The new ice and its heat are now scaled to the vapour there, so water and energy still balance.
