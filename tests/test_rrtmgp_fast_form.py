@@ -102,8 +102,11 @@ def test_a_deep_column_takes_the_ordinary_solvers_when_fast_is_only_the_default(
     for kind in ("longwave", "shortwave"):
         assert rrtmgp._fast_solvers_take(most, kind)
         assert not rrtmgp._fast_solvers_take(most + 1, kind)
-    monkeypatch.setenv("WOOF_BACKEND", "mlx")      # each kernel is built alone: no bound
-    assert rrtmgp._fast_solvers_take(most + 1, "longwave")
+    monkeypatch.setenv("WOOF_BACKEND", "mlx")      # Metal's threadgroup memory ends sooner
+    assert rrtmgp._fast_solvers_take(127, "shortwave")
+    assert not rrtmgp._fast_solvers_take(128, "shortwave")
+    monkeypatch.setattr(rs, "requested_by", lambda env: env)     # by name: Metal answers itself
+    assert rrtmgp._fast_solvers_take(128, "shortwave")
 
 
 @pytest.mark.gpu

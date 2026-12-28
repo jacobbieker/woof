@@ -122,6 +122,9 @@ releases and is kept as upstream wrote it.
     suites stopped at their first output, and on Metal the RUC land surface was refused by the translator.
     With RTE+RRTMGP, whose fast form is now the default, the clear-sky direct sunlight (`SWDDIRC`) was memory nobody
     had written: every fast forecast of the WRF route with it held nonsense there or stopped on a non-finite value.
+    A default RTE+RRTMGP run deeper than 191 radiation layers (127 on Metal) would have stopped at its first radiation
+    call; it takes the ordinary solvers. The shortwave of the WRF route took 50,000 columns at once and four times the
+    memory (6.8 instead of 1.6 GB on a 240 x 240 x 50 grid), which the memory estimate did not count.
     `woof energy plan --topology wrf-tiles` refused every 100 m tile (the terrain drag of the default suite cannot run
     in a tile without a boundary-layer scheme; it is now off there) and every plan in two steps (the middle tiles now
     name the full history they need). In the domain editor, giving a nest an LES closure no longer turns the terrain

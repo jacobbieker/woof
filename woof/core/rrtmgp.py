@@ -6271,15 +6271,15 @@ def _fast_solvers_take(nlay: int, kind: str) -> bool:
     """
     from woof.core import rrtmg_fast
     from woof.physics_vertical_contract import (
-        PhysicsVerticalPreflightError, rrtmgp_fast_layer_refusal,
+        PhysicsVerticalPreflightError, rrtmgp_fast_default_fits, rrtmgp_fast_layer_refusal,
         rrtmgp_fast_layers_fit, rrtmgp_fast_requested)
     if not rrtmg_fast.enabled(rrtmgp=True):
         return False
-    if rrtmgp_fast_layers_fit(nlay):
-        return True
     by = rrtmgp_fast_requested()
     if by is None:
-        return False
+        return rrtmgp_fast_default_fits(nlay)
+    if rrtmgp_fast_layers_fit(nlay):
+        return True
     raise PhysicsVerticalPreflightError(rrtmgp_fast_layer_refusal(by, kind, int(nlay)))
 
 
