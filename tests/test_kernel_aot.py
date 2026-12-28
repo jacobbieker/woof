@@ -555,6 +555,25 @@ def test_the_sm86_pack_resolves_from_the_fork_data_folder(tmp_path):
     assert path.name.startswith("sm86-") and path.name.endswith(".json.xz")
 
 
+def test_every_shipped_pack_has_the_name_the_loader_asks_for():
+    """THE BREAKAGE (the 1.2.13 merge): packs are named by the NVRTC build since 1.2.13, not by the CuPy release too.
+    The fork's sm_86 pack and four MSKF packs kept their old names: nothing read them any more, and an RTX A6000
+    compiled what its pack holds."""
+    from woof.kernel_pack import binding_digest, compiler_of, digest
+    root = Path(__file__).resolve().parents[1]
+    packs = [path for folder in ("woof/data", "gpuwm-kernels/gpuwm_kernels/data",
+                                 "gpuwm-kernels-startup/gpuwm_kernels_startup/data")
+             for path in (root / folder / "kernel-packs").glob("*.json.xz")]
+    assert any(path.name.startswith("sm86-") for path in packs)
+    wrong = []
+    for path in packs:
+        family, _, name = path.name.removesuffix(".json.xz").partition("-")
+        named = digest if family == "sm86hex" else binding_digest       # woof/hex/cuda_backend/aot.py
+        if name != named(compiler_of(path)):
+            wrong.append(path.name)
+    assert not wrong
+
+
 def test_a_recompiled_request_replaces_its_base_row_whatever_its_metadata_key_order(tmp_path, monkeypatch):
     """3.0.16: the regional adjoint's column units kept their source while their headers changed, so the builder compiled
     them again beside the base pack's rows.  The base rows' metadata came back from JSON with sorted keys and the fresh
