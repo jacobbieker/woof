@@ -2,7 +2,7 @@
 
 A mechanism is a generated kernel header plus a table (tools/chem_cmaq/transcribe_ebi.py); solver and driver
 (kernels/ebi.cu) are shared.  Source: US EPA CMAQ, branch MPAS_CMAQ, CCTM/src/gas/ebi_* and MECHS (MIT licence,
-licenses/LICENSE-CMAQ.txt).  Binary64, every operation rounded on its own, word for word gfortran -O0's.
+licenses/LICENSE-CMAQ-MIT.txt).  Binary64, every operation rounded on its own, word for word gfortran -O0's.
 """
 from __future__ import annotations
 

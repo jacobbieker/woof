@@ -1,5 +1,5 @@
 // CMAQ gas mechanism CRACMM2: rate constants and EBI solver routines (US EPA, MIT licence,
-// licenses/LICENSE-CMAQ.txt).  Written whole by tools/chem_cmaq/transcribe_ebi.py; do not edit.
+// licenses/LICENSE-CMAQ-MIT.txt).  Written whole by tools/chem_cmaq/transcribe_ebi.py; do not edit.
 #define CMAQ_NS 189
 #define CMAQ_NR 531
 #define CMAQ_NJ 32

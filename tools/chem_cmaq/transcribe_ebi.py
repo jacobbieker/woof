@@ -176,7 +176,7 @@ def generate(texts):
     bodies = [tr.emit_routine(tr.routines[n]) for n in routines]
     ns, nr = len(mech["species"]), mech["reactions"]
     out = [f"// CMAQ gas mechanism {mech['name']}: rate constants and EBI solver routines (US EPA, MIT licence,",
-           "// licenses/LICENSE-CMAQ.txt).  Written whole by tools/chem_cmaq/transcribe_ebi.py; do not edit.",
+           "// licenses/LICENSE-CMAQ-MIT.txt).  Written whole by tools/chem_cmaq/transcribe_ebi.py; do not edit.",
            f"#define CMAQ_NS {ns}", f"#define CMAQ_NR {nr}", f"#define CMAQ_NJ {len(mech['photolysis'])}",
            f"#define CMAQ_NH {len(mech['surface'])}", f"#define CMAQ_NE {len(order)}"]
     offset = []

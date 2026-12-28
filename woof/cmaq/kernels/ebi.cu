@@ -1,4 +1,4 @@
-// CMAQ's Euler backward iterative gas solver (US EPA, MIT licence, licenses/LICENSE-CMAQ.txt):
+// CMAQ's Euler backward iterative gas solver (US EPA, MIT licence, licenses/LICENSE-CMAQ-MIT.txt):
 // gas/ebi_*/hrsolver.F and hrdriver.F's loop over cells, the same in every mechanism.  The mechanism's own
 // routines come before this file (mech_<name>.cuh).
 
