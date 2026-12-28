@@ -12,7 +12,10 @@ def test_two_domains_replay_their_own_graphs_on_one_stream():
     """THE BREAKAGE THIS PREVENTS: one graph a card.  Two domains then threw each other's away at every step, and each
     new one opened a stream: a 3-1 km nest filled a 16 GB card in three forecast hours."""
     import cupy as cp
+    from woof import backend
     from woof.core import physics_graph
+    if backend.active() == "mlx":
+        pytest.skip("the call allocates inside the capture; Metal's recorder refuses that and the call runs without a graph")
 
     kernel = cp.RawKernel("""extern "C" __global__ void add_one(float* a, int n) {
         int i = blockIdx.x * blockDim.x + threadIdx.x; if (i < n) a[i] += 1.0f; }""", "add_one")
