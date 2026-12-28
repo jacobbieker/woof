@@ -447,17 +447,30 @@ def test_a_kernel_that_writes_through_a_struct_of_addresses_is_finished_before_w
 @pytest.mark.parametrize("name", ["joined_planes", "scalar_pack"])
 def test_the_joined_units_name_their_addresses(cp, name):
     """Every kernel of these units that is given addresses is one whose addresses are read from its arguments."""
-    from pathlib import Path
     from woof.backend.metal.loader import FLAT_ADDRESS_TABLES, translate_unit
     if name == "scalar_pack":
         from woof.core.scalar_pack import unit_source
         from woof.core.dycore_fast import FAST_UNIT_OPTIONS
         source, options = unit_source(), (*FAST_UNIT_OPTIONS, "-DPACK_N=2")
     else:
-        from woof.core import kernels
-        source, options = (Path(kernels.__file__).parent / "joined_planes.cu").read_text(encoding="utf-8"), ()
+        from woof.core.kernels import module_source
+        source, options = module_source(name), ()
     found = {k for k, sig in translate_unit(name, source, options=options).kernels.items() if sig.indirect}
     assert len(found) >= 4 and found <= FLAT_ADDRESS_TABLES
+
+
+def test_what_reads_a_joined_kernels_arrays_next_sees_them(cp):
+    from woof.core import joined_planes
+    if not joined_planes.allowed():
+        pytest.skip("the joined kernels are off in this mode")
+    n = 1 << 18
+    for turn in range(3):
+        a, b = (cp.full((4, n // 4), k + turn, cp.float32) for k in (1.0, 5.0))
+        x, y = cp.zeros_like(a), cp.zeros_like(b)
+        assert joined_planes.copy([x, y], [a, b])
+        assert joined_planes.accumulate([x, y], [a, b], 2.0)
+        total = x + y
+        np.testing.assert_array_equal(cp.asnumpy(total), np.full((4, n // 4), 3.0 * (6.0 + 2 * turn), np.float32))
 
 
 def test_struct_field_array_of_pointers(cp):
