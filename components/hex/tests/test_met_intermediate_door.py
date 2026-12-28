@@ -527,13 +527,13 @@ def _constant_grib1(parameter: int, level_type: int, level: int, value: float) -
     gds = ((32).to_bytes(3, "big") + bytes((0, 255, 0)) + TARGET.nx.to_bytes(2, "big") + TARGET.ny.to_bytes(2, "big")
            + millideg(north) + millideg(TARGET.west) + b"\x88" + millideg(TARGET.south) + millideg(east)
            + (250).to_bytes(2, "big") * 2 + bytes(5))
-    power = 0
+    power, sign, value = 0, 0x80 if value < 0 else 0, abs(value)
     while value >= 16.0 ** power:
         power += 1
     while value and value < 16.0 ** (power - 1):
         power -= 1
-    ibm = bytes((64 + power,)) + int(round(value / 16.0 ** power * 2 ** 24)).to_bytes(3, "big") if value else bytes(4)
-    bds = (12).to_bytes(3, "big") + bytes(3) + ibm + bytes(2)
+    ibm = bytes((sign | 64 + power,)) + int(round(value / 16.0 ** power * 2 ** 24)).to_bytes(3, "big") if value else bytes(4)
+    bds = (12).to_bytes(3, "big") + b"\x08" + bytes(2) + ibm + bytes(2)  # the last byte is padding
     body = bytes(pds) + gds + bds
     return b"GRIB" + (12 + len(body)).to_bytes(3, "big") + b"\x01" + body + b"7777"
 
