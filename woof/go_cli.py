@@ -5830,6 +5830,8 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
             # The runner checks this against the checkpoint itself, which can differ
             # from the plan (partial_nest_fall.keep_checkpoint_fallout).
             and not key.endswith(".partial_nest.carry_fallout")
+            # A confirmation that changes no number (partial_nest.keep_checkpoint_feedback).
+            and not key.endswith(".partial_nest.allow_unstable_feedback")
             # Likewise a correction newer than the run (checkpoint_corrections.keep_checkpoint_corrections),
             # unless this configuration names it: the run's own copy is what gets loaded.
             and not (key not in ran and key not in named
@@ -8761,7 +8763,7 @@ def _archive_dry_readiness(args, payload: dict, cycle) -> int | None:
     return code or None
 
 
-def _refuse_partial_nests(config: Path, payload: dict) -> None:
+def _refuse_partial_nests(config: Path, payload: dict, *, resuming: bool = False) -> None:
     """A forecast launch refuses, before any fetch or preparation, a
     ``partial_nest`` band its route does not carry.  The prepared
     domain-tree route realizes the band on the restored tree
@@ -8769,19 +8771,25 @@ def _refuse_partial_nests(config: Path, payload: dict) -> None:
     it does not carry beside one; the tree preflight asks it again, for a
     direct runner call); a ``[case_data]`` launch builds its children on
     the experiment-tree route, which builds them full depth and refuses the
-    band.  A --prepare-only launch skips it and still prepares the band."""
+    band.  A --prepare-only launch skips it and still prepares the band.
+    Feedback of mu, u or v without its key is refused too; when ``resuming``
+    the runner asks that against the checkpoint."""
     domains = payload.get("domain")
     if not isinstance(domains, list) or not any(
             isinstance(table, dict) and "partial_nest" in table for table in domains):
         return
     from woof.core.model import (refuse_prepared_tree_partial_nests,
                                  refuse_real_partial_nests)
+    from woof.core.partial_nest import refuse_unstable_feedback
     from woof.experiment import load_experiment
     try:
         if declares_case_inputs(payload):
             refuse_real_partial_nests(load_experiment(config), "woof go ([case_data])")
         else:
-            refuse_prepared_tree_partial_nests(load_experiment(config), "woof go")
+            experiment = load_experiment(config)
+            refuse_prepared_tree_partial_nests(experiment, "woof go")
+            if not resuming:
+                refuse_unstable_feedback(experiment, "woof go")
     except ValueError as error:
         raise GoRefusal(str(error)) from None
 
@@ -8871,7 +8879,8 @@ def _go_launch(args, *, observer=None) -> int:
     config, payload = smoke_at_launch(args, config, payload)
     _extend_outdir(args, config, payload)
     if not getattr(args, "prepare_only", False):
-        _refuse_partial_nests(config, payload)
+        _refuse_partial_nests(config, payload,
+                              resuming=getattr(args, "restart", None) is not None)
     from woof.spectral_nudging.cli import source_preparation as nudging_source_preparation
     prepared_nudging = nudging_source_preparation(args, config, payload)
     if prepared_nudging is not None:

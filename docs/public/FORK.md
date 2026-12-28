@@ -5920,6 +5920,29 @@ preflight price what a band holds beside its nest: the shortened state, the
 radiation's full-depth column, the interface coupling and the fallout below.
 Before, a band was priced as a full-depth nest, which was too low.
 
+**What a two-way band returns to its parent: `feedback_fields` in the band's
+`partial_nest` table.** The default is `["t"]`: temperature, and with it water
+vapour, cloud and rain. `"w"` can be added. `"u"`, `"v"` and `"mu"` (wind and
+column mass) are refused unless the band also sets
+`allow_unstable_feedback = true`: what they return can grow from rest until
+the forecast is useless, and it can take over an hour to show. In still air
+over 4 hours on a small test grid (3:1 nest, one or two starts each):
+
+| Band's top (model level) | `u` and `v` returned | `mu` returned |
+|---|---|---|
+| 21 | ran away | ran away |
+| 24 | growing | ran away |
+| 27 | ran away | ran away |
+| 29 | quiet | not tested |
+
+Temperature alone and `w` did not grow. It depends on the grid: on a 1 km grid
+with a 333 m band up to level 42, returned wind did not run away in 6 hours,
+though the still air in the nest moved about twice as fast as with the default
+(5.3 against 2.4 mm/s). The key only confirms the choice. It changes no number,
+and a one-way band does not need it. A run that already returned these fields
+can still be resumed from its checkpoint without the key, with a warning in
+the log. The MPAS route returns no wind or mass from a band.
+
 **Rain and ice that fall through a band's interface (WRF route):
 `carry_fallout` in the band's `partial_nest` table, on by default in correct
 mode with the schemes below.** A band covers the

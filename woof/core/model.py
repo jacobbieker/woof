@@ -774,6 +774,9 @@ def restart_identity_payload(exp) -> dict:
         elif not domain["partial_nest"].get("carry_fallout", True):
             # Off is the band of the checkpoints written before the key.
             domain["partial_nest"].pop("carry_fallout")
+        if domain.get("partial_nest") is not None:
+            # A confirmation: it changes no number the model computes.
+            domain["partial_nest"].pop("allow_unstable_feedback", None)
         # A follower's reach bound takes the same convention one level
         # down: its default (None) drops out so every follower fingerprint
         # written before the key existed is unchanged, and a DECLARED
@@ -3550,11 +3553,12 @@ def realize_partial_nests(model, exp, coord, *, physics=None,
     carried-physics feedback (:class:`~woof.core.partial_nest_run
     .PartialNestCoupler`).  Returns ``{grid_id: PartialNest}``."""
     import dataclasses as _dc
-    from woof.core.partial_nest import (child_damp_opt, truncated_vertical_coord,
-                                        validate_band_chain)
+    from woof.core.partial_nest import (child_damp_opt, refuse_unstable_feedback,
+                                        truncated_vertical_coord, validate_band_chain)
     from woof.core.partial_nest_dyn import truncate_state
     from woof.core.partial_nest_run import PartialNest, PartialNestCoupler
     from woof.core.physics import physics_driver_required
+    refuse_unstable_feedback(exp)
     nests: dict[int, object] = {}
     for node in model.walk_parent_first():
         band = node.cfg.partial_nest

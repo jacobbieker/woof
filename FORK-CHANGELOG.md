@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- **Now refused:** a two-way partial-depth nest (`partial_nest`, WRF route) whose `feedback_fields` name `u`, `v` or
+  `mu`, unless the band also sets the new key `allow_unstable_feedback = true`. Returned wind or column mass can grow
+  from rest until the forecast is useless, depending on the grid and on the height of the band's top. The default
+  (`["t"]`) and every number stay as they were. Checkpoints of runs that already return these fields resume without
+  the key, with a warning.
 - New correction `morrison_aero_vapour_limit` (correct-mode FQ25, default on; off in exact mode). In air near 160 K,
   WRF's aerosol-aware Morrison (`mp_physics = 40`) can form more ice in one step than the cell has vapour, and leaves
   the vapour negative. The new ice and its heat are now scaled to the vapour there, so water and energy still balance.

@@ -99,15 +99,15 @@ _BAND_KEYS = frozenset({
     "k_top", "parent_grid_ratio", "parent_time_step_ratio",
     "i_parent_start", "j_parent_start", "nx", "ny", "spec_levels",
     "relax_levels", "feedback", "smooth_option", "mass_correction",
-    "feedback_fields", "carry_fallout"})
+    "feedback_fields", "allow_unstable_feedback", "carry_fallout"})
 
 #: What a band may restrict onto its parent below the interface.  theta (with
-#: the child's moist scalars) is the default: MEASURED on the envelope cases
-#: (tests/data/receipts/partial-nest-d4; partial_nest_run's "Feedback"
-#: docstring), restricting mu or u/v as well leaves the gravity wave worse
-#: than the parent alone, so they are opt-in.  phi is refused (below).
+#: the child's moist scalars) is the default.  phi is refused (below), and
+#: mu, u and v need ``allow_unstable_feedback`` (:func:`refuse_unstable_feedback`).
 FEEDBACK_FIELDS = ("t", "mu", "u", "v", "w")
 DEFAULT_FEEDBACK_FIELDS = ("t",)
+#: Fields whose feedback grew without limit in still air on the test grid.
+UNSTABLE_FEEDBACK_FIELDS = ("mu", "u", "v")
 
 
 @dataclass(frozen=True)
@@ -146,6 +146,9 @@ class PartialNestBand:
     smooth_option: int = 0
     mass_correction: bool = True
     feedback_fields: tuple = DEFAULT_FEEDBACK_FIELDS
+    #: A confirmation only: it changes no number, and no checkpoint identity
+    #: holds it.
+    allow_unstable_feedback: bool = False
     carry_fallout: bool = False
     #: Whether the configuration sets ``carry_fallout`` itself.  Not a field: it
     #: decides what a resume may keep and reaches no document or identity.
@@ -185,10 +188,11 @@ def band_from_table(table, *, where: str = "[partial_nest]",
         raise PartialNestRefused(f"{where} is missing {sorted(missing)}")
     values = table
     values.setdefault("parent_time_step_ratio", values["parent_grid_ratio"])
-    for key in _BAND_KEYS - {"mass_correction", "feedback_fields", "carry_fallout"}:
+    flags = {"mass_correction", "allow_unstable_feedback", "carry_fallout"}
+    for key in _BAND_KEYS - flags - {"feedback_fields"}:
         if key in values:
             values[key] = int(values[key])
-    for key in ("mass_correction", "carry_fallout"):
+    for key in flags:
         if key in values:
             values[key] = bool(values[key])
     if "feedback_fields" in values:
@@ -356,6 +360,85 @@ def validate_partial_nest(band, parent_cfg, parent_coord: VerticalCoord, *,
     if parent_cfg.open_x or parent_cfg.open_y:
         raise PartialNestRefused("radiative-open parent boundaries are not carried")
     return band
+
+
+def unstable_feedback(band, tree_feedback=1) -> tuple:
+    """The fields of :data:`UNSTABLE_FEEDBACK_FIELDS` a two-way band returns;
+    none where the band or the whole tree is one-way."""
+    if not int(band.feedback) or not int(tree_feedback):
+        return ()
+    return tuple(f for f in band.feedback_fields if f in UNSTABLE_FEEDBACK_FIELDS)
+
+
+def _growth(fields) -> str:
+    return (f"returning {', '.join(fields)} from a partial-depth band to its "
+            "parent can grow from rest until the forecast is useless.  Whether "
+            "it does depends on the grid and on the height of the band's top, "
+            "and it can take over an hour to show")
+
+
+def refuse_unstable_feedback(experiment, route: str = "") -> None:
+    """Refuse a two-way band that returns mu, u or v without
+    ``allow_unstable_feedback``.  MEASURED in still air on the test grid: with
+    u and v, bands with their top at level 21 or 27 ran away and one at 24
+    grew over 4 h (at 29 it stayed quiet); with mu, those at 21, 24 and 27
+    ran away.  u alone grows, v alone did not in 2 h.  Theta alone and w
+    alone did not grow."""
+    for dc in experiment.domains:
+        band = dc.partial_nest
+        if band is None or band.allow_unstable_feedback:
+            continue
+        fields = unstable_feedback(band, experiment.feedback)
+        if fields:
+            raise PartialNestRefused(
+                f"{route + ': ' if route else ''}domain grid_id = {dc.grid_id}: "
+                f"{_growth(fields)}.  Leave them out of the band's "
+                "feedback_fields (the default is [\"t\"]), or set the band's "
+                "allow_unstable_feedback = true to run it all the same")
+
+
+def checkpoint_bands(restart):
+    """``{grid_id: band table}`` of a checkpoint, or ``None`` where it cannot
+    be read (the restart guard reads the same file and names what is wrong)."""
+    from pathlib import Path
+
+    from woof.io.restart import read_restart_header
+    try:
+        parts = read_restart_header(Path(restart))["experiment_fingerprint_components"]
+        # A sealed-extension leg stores its experiment under another name.
+        identity = parts.get("experiment_identity") or parts["experiment"]
+        return {int(d["grid_id"]): d["partial_nest"] for d in identity["domains"]
+                if d.get("partial_nest") is not None}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def keep_checkpoint_feedback(experiment, restart):
+    """The experiment a resume runs: a band that already returned mu, u or v
+    when the checkpoint was written goes on without
+    ``allow_unstable_feedback``, and the log says what it risks."""
+    if restart is None or not any(
+            dc.partial_nest is not None and not dc.partial_nest.allow_unstable_feedback
+            and unstable_feedback(dc.partial_nest, experiment.feedback)
+            for dc in experiment.domains):
+        return experiment
+    from dataclasses import replace
+
+    from woof.explain import warn
+    stored = checkpoint_bands(restart) or {}
+    domains = []
+    for dc in experiment.domains:
+        band, was = dc.partial_nest, stored.get(int(dc.grid_id))
+        if band is not None and was is not None and not band.allow_unstable_feedback:
+            fields = unstable_feedback(band, experiment.feedback)
+            if fields and int(was.get("feedback", 1)) \
+                    and set(fields) <= set(was.get("feedback_fields", ())):
+                warn(f"domain grid_id = {dc.grid_id}: {restart} was written by a run "
+                     f"with this feedback and the resumed run keeps it: {_growth(fields)}.  "
+                     "A new forecast needs the band's allow_unstable_feedback = true.")
+                dc = replace(dc, partial_nest=replace(band, allow_unstable_feedback=True))
+        domains.append(dc)
+    return replace(experiment, domains=tuple(domains))
 
 
 def band_holds_parent(band, parent_cfg, child_cfg) -> bool:

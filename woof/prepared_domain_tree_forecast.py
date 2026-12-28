@@ -4110,8 +4110,12 @@ def run_prepared_tree(
         from dataclasses import replace as _replace_inputs
         from woof.core.tempo import adopt_checkpoint_generation
         from woof.core.partial_nest_fall import keep_checkpoint_fallout
-        inputs = _replace_inputs(inputs, experiment=keep_checkpoint_fallout(
-            adopt_checkpoint_generation(inputs.experiment, restart), restart))
+        from woof.core.partial_nest import keep_checkpoint_feedback
+        inputs = _replace_inputs(inputs, experiment=keep_checkpoint_feedback(
+            keep_checkpoint_fallout(
+                adopt_checkpoint_generation(inputs.experiment, restart), restart), restart))
+    from woof.core.partial_nest import refuse_unstable_feedback
+    refuse_unstable_feedback(inputs.experiment)
 
     from woof.ensemble.runtime_context import current_session
     ensemble_session = current_session()
