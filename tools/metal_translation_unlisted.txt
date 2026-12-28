@@ -88,7 +88,6 @@ woof/hex/obs_nudging.cu  its loader adds Grid
 woof/hydro/kernels/routed_replay.cu  refused on Metal by name (woof/hydro/routed_init.py): its threads wait for one another across threadgroups
 woof/hydro/noahowp/physics.cu  its loader adds OWP_POW
 woof/hydro/pet.cu  its loader adds glibc_exp
-woof/ocean/nsst/nsst.cu  its loader adds glibc_exp
 woof/ocean/surge/kernels/device.cu  a CUDA library built with nvcc; storm surge is refused on Metal by name
 woof/ocean/surge/kernels/surge.cu  a CUDA library built with nvcc; storm surge is refused on Metal by name
 woof/ocean/waves/budget.cu  its loader adds NF

@@ -411,8 +411,21 @@ def rrtmgp_fast_layers_fit(layers: int) -> bool:
     return int(layers) <= MAX_RRTMGP_FAST_LAYERS or not _cuda_compiles_kernels()
 
 
-def _cuda_compiles_kernels() -> bool:
-    """Whether a run here compiles for CUDA, without installing a backend.
+#: Deepest radiation column Metal builds both fused solvers for: the shortwave one stops at 127
+#: layers, the longwave one between 128 and 191 (threadgroup memory).
+MAX_RRTMGP_FAST_LAYERS_METAL = 127
+
+
+def rrtmgp_fast_default_fits(layers: int) -> bool:
+    """Whether the fast form runs ``layers`` where it is only the default: a deeper column takes
+    the ordinary solvers.  By name Metal still tries it and answers with its own message."""
+    if not rrtmgp_fast_layers_fit(layers):
+        return False
+    return int(layers) <= MAX_RRTMGP_FAST_LAYERS_METAL or _backend_name() != "mlx"
+
+
+def _backend_name() -> str:
+    """The backend a run here takes, without installing one.
 
     Once a facade is installed ``import cupy`` finds it, so with the variable
     unset the installed backend answers, not ``requested``."""
@@ -420,8 +433,12 @@ def _cuda_compiles_kernels() -> bool:
 
     from woof import backend
     named = os.environ.get(backend.ENV, "").strip()
-    name = backend.requested() if named else backend._active or backend.requested()
-    return name in ("cuda", "hip-nvidia", "cpu")
+    return backend.requested() if named else backend._active or backend.requested()
+
+
+def _cuda_compiles_kernels() -> bool:
+    """Whether a run here compiles for CUDA."""
+    return _backend_name() in ("cuda", "hip-nvidia", "cpu")
 
 
 def rrtmgp_fast_requested() -> str | None:

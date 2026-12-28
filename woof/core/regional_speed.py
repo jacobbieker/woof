@@ -720,9 +720,11 @@ FAST_LIBM_MODULES = frozenset({
 
 
 #: Large-eddy closure units under WOOF_REGIONAL_LES_FAST_LIBM (not WOOF_REGIONAL_FAST_LIBM):
-#: smag2d holds km_opt=2/3's calculate_N2 and tke_km, km5 the km_opt=5 closure.
+#: smag2d holds km_opt=2/3's calculate_N2 and tke_km, km5 the km_opt=5 closure; smag2d_tke_faces is smag2d's
+#: wrf_tke_rhs on stored faces, and gives its words only with the same powers.
 LES_FAST_LIBM_MODULES = frozenset({
     "smag2d",
+    "smag2d_tke_faces",
     "km5",
 })
 

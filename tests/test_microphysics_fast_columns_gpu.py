@@ -128,6 +128,9 @@ def _ordinary(options):
 
 def _fused_tempo(monkeypatch):
     """Whether each call of WOOF-ArWen+ TEMPO took its fused column, in order."""
+    from woof import backend
+    if backend.active() == "host":
+        pytest.skip("WOOF_BACKEND=host cannot run a shuffle among part of a warp, which the fused TEMPO sorts its columns with")
     from woof.core.arwen_plus_tempo import ArwenPlusTempoRuntime
     taken, real = [], ArwenPlusTempoRuntime._can_use_arwen_fast
     monkeypatch.setattr(ArwenPlusTempoRuntime, "_can_use_arwen_fast",
@@ -151,6 +154,7 @@ def _exact_growth(monkeypatch):
     of the rain in columns like these while every other line agrees to 7e-6.  That scatter is WRF's own; with the line
     exact in both, any other difference shows."""
     from woof.core import p3_device
+    from woof.core.device_cache import module_cache
     real = p3_device.p3_source
     lines = {"(1.0f - expf(-(xx * dt)))": "(-expm1f(-(xx * dt)))",
              "(1.0f - (float)exp(-(double)(xx * dt)))": "((float)(-expm1(-(double)(xx * dt))))"}
@@ -163,6 +167,8 @@ def _exact_growth(monkeypatch):
             text = text.replace(line, exact)
         return text
     monkeypatch.setattr(p3_device, "p3_source", source)
+    # its own compiled modules: one another test left has WRF's line, and one left from here would hand that test the exact line
+    monkeypatch.setattr(p3_device, "_p3_module", module_cache(maxsize=None)(p3_device._p3_module.__wrapped__))
 
 
 #: By scheme, fields whose allowance is WRF's own arithmetic, in the field's unit.  Aerosol-aware Thompson freezes haze by
@@ -222,7 +228,11 @@ def test_the_fast_form_is_the_ordinary_scheme(monkeypatch, case):
     assert taken is None or taken[-1], "WOOF-ArWen+ left TEMPO to the ordinary runtime"
     rain = (ordinary["surface rainnc"] > 0.01).sum()
     assert ordinary["qr"].max() > 1e-3 and rain > 100, f"the columns do not rain: {ordinary['qr'].max()}, {rain}"
-    assert any((fast[name] != ordinary[name]).any() for name in ("qv", "qr", "qi", "thp")), "both runs were one form"
+    differ = any((fast[name] != ordinary[name]).any() for name in ("qv", "qr", "qi", "thp") if name in fast)
+    from woof import backend
+    if not differ and backend.active() == "host":
+        pytest.skip("WOOF_BACKEND=host compiles a unit as it is written: this scheme has no second form there")
+    assert differ, "both runs were one form"
     said = faults(ordinary, fast, nudged, size=SIZE.get(case, 2e-6),
                   absolute={"refl": 0.02, **WRF_SCATTER.get(mp, {}), **SHIFTED.get(case, {})})
     assert not said, "; ".join(said)

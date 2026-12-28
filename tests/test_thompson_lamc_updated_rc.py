@@ -95,6 +95,8 @@ def test_without_the_define_every_unit_is_the_program_before_the_correction(unit
     # FQ26's blocks (tests/test_thompson_warm_rime_to_rain.py) are additions
     # of their own; the digest is the source before this correction.
     _, text = _split_blocks(text, "THOMPSON_WARM_RIME_TO_RAIN")
+    # So is upstream 1.2.13's limit on the droplets a level can lose.
+    _, text = _split_blocks(text, "THOMPSON_AA_COUNTS_ITS_DROPS")
     found, stripped = _split_blocks(text, DEFINE)
     assert len(found) == blocks, unit
     for body in found:

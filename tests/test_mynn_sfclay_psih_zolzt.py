@@ -47,8 +47,9 @@ ORACLE = REPO / "tests" / "data" / "oracles" / "mynn" / "surface-layer.csv"
 #: upstream 1.2.10 merge, which adds upstream's MYNN_ZOLRI_SOLVE fast-numerics
 #: block (previously c16a77aa), and again when the anisotropic helpers
 #: took psi_tab (previously 4f92cf25), and at the upstream 1.2.13 merge, whose
-#: fast-numerics search takes the root WRF's give-up misses (previously 461089db).
-PRE_OPT_IN_SHA256 = "c53c0c9fd9743623328cf780aeeb2aefb89e07053de790f335d648ac3811f84a"
+#: fast-numerics search takes the root WRF's give-up misses (previously 461089db),
+#: and #1718's per-cell spacing beside it (previously c53c0c9f).
+PRE_OPT_IN_SHA256 = "1fdf78f467f61bc9d3512873523bed8544a3333cfc439964ccdd3542d9e95c53"
 
 _BLOCK = re.compile(r"#ifdef MYNN_SL_PSIH_ZOLZT\n.*?#endif\n", re.S)
 #: the later FQ10 block is not part of the unit pinned before this key

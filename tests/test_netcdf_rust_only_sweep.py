@@ -249,7 +249,6 @@ _OPEN_FINDINGS: dict[str, str] = {
     "woof/ducting.py": "reads wrfout fields and writes the ducting product with netCDF4",
     "woof/grad/obs_cost.py": "reads WRF fields for the observation cost with netCDF4",
     "woof/grad/sensitivity.py": "reads and writes WRF sensitivity fields with netCDF4",
-    "woof/io/analysis_bundle.py": "copies the analysis bundle to a NETCDF3 file with netCDF4",
     "woof/obs/imager_scene.py": "writes and reads the imager scene file with netCDF4",
     "woof/obs/lightning.py": "reads flash fields with netCDF4 (CF unpacking, grouped files)",
     "woof/obs/lightning_calibration.py": "reads flash fields from in-memory bytes with netCDF4 (the bridge takes a path)",

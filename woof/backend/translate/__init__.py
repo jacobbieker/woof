@@ -5030,7 +5030,9 @@ class _Rewriter:
                 continue
             if kind == K.CALL_EXPR and node.spelling in _ATOMICS and (first := next(iter(node.get_arguments()), None)) is not None:
                 word = first.type.get_canonical().get_pointee()
-                if word.get_size() == 8 and node.spelling not in _ATOMICS_64:
+                at = self.span(node)[0]
+                if word.get_size() == 8 and node.spelling not in _ATOMICS_64 \
+                        and not any(s <= at < e for s, e in map(self.span, self.pruned.values())):   # those are dropped
                     self.refuse(node, f"{node.spelling} on {word.spelling}: Apple GPUs have no 64-bit atomic add, exchange "
                                       "or compare-and-swap")
             if kind == K.DECL_REF_EXPR and node.spelling in ("threadIdx", "blockIdx", "blockDim", "gridDim") \

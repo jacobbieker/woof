@@ -70,11 +70,12 @@ def start_ice(seam, thickness) -> dict | None:
     taken = seaice.start_thickness(np.asarray(thickness, np.float32).reshape(fields["tsk"].shape), fields["tsk"].shape, cfg)
     if taken is None:
         return None
+    filled = [float(fields["ice_thickness"].min()), float(fields["ice_thickness"].max())]
     # a cell the start has no thickness for keeps what the engine filled in (its prior for the latitude)
     fields["ice_thickness"][taken[1]] = taken[0][taken[1]]
     seaice.cold_seed_in_place(fields, cfg, frozenset(seaice.STATE))
     ice = (fields["ice_volume"] > 0) & taken[1]
-    return {"engine_fill": [float(cfg.seaice_initial_thickness)] * 2, "cells": int(ice.sum()),
+    return {"engine_fill": filled, "cells": int(ice.sum()),
             "start": [float(taken[0][ice].min()), float(taken[0][ice].max())] if bool(ice.any()) else None}
 
 

@@ -121,10 +121,13 @@ def activation_line(columns: int, cfg, *, thickness_given: bool, mean=None, with
         start = f"at the source's own thickness, {mean:.2f} m on average"
         if without:
             start += f" ({without:,} columns without one at the prior)"
+    elif thickness_given:
+        start = "their thickness from the start"
+    elif thickness_prior_choice(cfg) == "hemisphere":
+        from woof.ingest.sea_ice_obs import NORTH_PRIOR_M, SOUTH_PRIOR_M
+        start = f"{NORTH_PRIOR_M:g} m thick in the north and {SOUTH_PRIOR_M:g} m in the south (no thickness of the start's own is used)"
     else:
-        start = ("their thickness from the start" if thickness_given else
-                 f"{cfg.seaice_initial_thickness:g} m thick everywhere "
-                 "(seaice_initial_thickness; the start holds no thickness)")
+        start = f"{cfg.seaice_initial_thickness:g} m thick everywhere (seaice_initial_thickness)"
     return (f"sea ice: {columns:,} ocean-ice columns grow and melt in woof's "
             f"sea-ice model, which WRF does not have, starting {start}; "
             "seaice_prognostic = false keeps the ice as the start gives it, "

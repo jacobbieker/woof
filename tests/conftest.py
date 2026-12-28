@@ -33,6 +33,7 @@ if os.environ.get("WOOF_BACKEND", "").strip().lower() == "host":
 import pathlib
 import sys
 import re
+from collections.abc import Mapping, MutableMapping
 
 # Kernel numerics for the battery (owner ruling 2026-10-16: fast is the default, strict the opt-in).  The
 # column oracles grade units word for word against WRF, so the battery names strict before woof loads when
@@ -1324,6 +1325,35 @@ def _reader_probe_answered_by_the_real_reader():
     yield
 
 
+def _drop_kept_graphs(graph: type) -> None:
+    """Empty the module-level tables that keep CUDA graphs (WSM6, Noah-MP, aerosol Thompson, acoustic, RK3, hex, ocean).
+
+    A graph launches functions of the modules dropped next.  One kept by its fields' addresses was replayed by a later
+    test that got the same addresses, and the driver crashed in cuGraphLaunch (WSM6, about one run in ten of
+    tests/test_shared_card_scratch_gpu.py, 28 Dec 2026).
+    """
+    def holds(value, depth=4) -> bool:
+        if isinstance(value, graph):
+            return True
+        if not depth:
+            return False
+        if isinstance(value, Mapping):
+            return any(holds(kept, depth - 1) for kept in list(value.values()))
+        if isinstance(value, (tuple, list)):
+            return any(holds(kept, depth - 1) for kept in value)
+        return isinstance(getattr(value, "graph", None), graph)
+
+    for name, module in list(sys.modules.items()):
+        if module is None or not name.startswith("woof."):
+            continue
+        for value in list(vars(module).values()):
+            if type(value).__name__ == "StepGraph":
+                value.clear()
+            elif isinstance(value, MutableMapping):
+                for key in [key for key, kept in list(value.items()) if holds(kept)]:
+                    del value[key]
+
+
 def drop_kernel_handles() -> None:
     """Empty this process's caches of loaded kernels, modules and PTX, in every woof module already imported.
 
@@ -1338,6 +1368,9 @@ def drop_kernel_handles() -> None:
     added after that look-up: tests/test_zadvect_implicit.py, run after a fast step with the same module, compared
     the fast one with WRF's words.
     """
+    graph = getattr(getattr(sys.modules.get("cupy"), "cuda", None), "Graph", None)
+    if isinstance(graph, type):
+        _drop_kept_graphs(graph)
     forget = getattr(sys.modules.get("cupy"), "clear_memo", None)       # a test's stand-in for CuPy has none
     if forget is not None:
         forget()

@@ -80,6 +80,10 @@ def changed_schemes(cfg) -> list[str]:
 def changed_line(cfg) -> str:
     """:func:`changed_schemes` as the sentence a continued forecast prints, or an empty text."""
 
+    if exact_words():
+        from woof.boundary_fields import vapour_only_ring
+        return ("In exact mode its edges now take water vapour alone from the boundary files, as wrf.exe does: cloud and rain "
+                "the files hold no longer enter there.") if vapour_only_ring(cfg) else ""
     names = changed_schemes(cfg)
     return (f"It goes on with 1.2.13's {', '.join(names)}: repairs without a setting of their own, so showers may fall "
             "elsewhere than in the run that wrote it.") if names else ""

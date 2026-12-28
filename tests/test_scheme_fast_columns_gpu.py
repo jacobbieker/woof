@@ -120,6 +120,13 @@ APART = {
 }
 
 
+#: W/m2 a field may differ (a tenth of it in the mean over the columns), half as much again as measured on CUDA.  GSFC has no
+#: direct beam of its own, so the driver splits its total by Ruiz-Arias (woof/core/ruiz_arias.py), whose diffuse share is a steep
+#: function of that total.  The fast form's total is 0.0008 of 580 W/m2 up, inside the ordinary limit, and the split turns it into
+#: +0.0012 direct, -0.0004 diffuse and +0.0015 normal beam; the same split in 64 bits of the two totals gives the same shifts.
+SPLIT = {"GSFC shortwave": {"swddir": 0.018, "swddif": 0.006, "swddni": 0.023}}
+
+
 def apart_as_stated(why, most, ordinary, fast, said):
     """A difference whose cause is known: no failure as long as it is no larger than it was when it was traced."""
     for name, limit in most.items():
@@ -136,7 +143,7 @@ def test_the_plain_form_is_the_form_it_replaces(tmp_path, case):
     ordinary, nudged = process(tmp_path, options, before), process(tmp_path, options, before, seed=11)
     fast = process(tmp_path, options, after)
     assert any((fast[name] != ordinary[name]).any() for name in ordinary if name in fast), "both runs were one form"
-    said = faults(ordinary, fast, nudged)
+    said = faults(ordinary, fast, nudged, absolute=SPLIT.get(case))
     if said and case in APART:
         apart_as_stated(*APART[case], ordinary, fast, said)
     assert not said, f"{len(said)} fields: " + "; ".join(said)
@@ -167,7 +174,7 @@ EXACT_APART = {
 def words_of_wrf():
     """The settings under which both forms run WRF's statements: the corrections with a key of their own are off."""
     from woof.correct_mode import CORRECTION_KEYS
-    return {**{key: False for key in CORRECTION_KEYS}, "noahmp_snow_tinit": 1}
+    return {**{key: False for key in CORRECTION_KEYS}, "noahmp_snow_tinit": 1, "seaice_prognostic": False}
 
 
 @pytest.mark.parametrize("before", ("strict", "exact"))

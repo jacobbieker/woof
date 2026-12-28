@@ -26,6 +26,9 @@ def test_the_line_names_the_prior_and_the_switch():
     cfg = SimpleNamespace(seaice_initial_thickness=1.0)
     line = activation_line(12345, cfg, thickness_given=False)
     assert "12,345" in line and "1 m thick" in line and "seaice_prognostic = false" in line
+    assert "0.5 m in the south" in line
+    named = activation_line(5, SimpleNamespace(seaice_initial_thickness=0.3), thickness_given=False)
+    assert "0.3 m thick everywhere" in named and "south" not in named
     assert "1 m" not in activation_line(5, cfg, thickness_given=True)
     line = activation_line(900, cfg, thickness_given=False, mean=0.234, without=12)
     assert "source's own thickness, 0.23 m on average (12 columns without one at the prior)" in line

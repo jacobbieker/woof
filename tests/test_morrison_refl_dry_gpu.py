@@ -76,8 +76,12 @@ def test_the_kernel_writes_the_words_of_the_array_arithmetic(edges, morr_rimed_i
 @requires_gpu
 @pytest.mark.parametrize(*_numerics_child.MODES)
 def test_the_words_hold_under_each_numerics(numerics, exact):
-    """The battery runs strict whatever GPUWM_NUMERICS says; forecasts run fast by default."""
-    _numerics_child.run(__file__, ["test_the_kernel_writes_the_words_of_the_array_arithmetic"], numerics, exact)
+    """The battery runs strict whatever GPUWM_NUMERICS says; forecasts run fast by default.
+
+    Since 1.2.12 a fast run off Metal takes a binary32 kernel of its own, held to 2e-3 dBZ by tests/test_binary32_default.py;
+    WOOF_BINARY32=0 keeps the one judged here."""
+    _numerics_child.run(__file__, ["test_the_kernel_writes_the_words_of_the_array_arithmetic"], numerics, exact,
+                        env={"WOOF_BINARY32": "0"})
 
 
 @requires_gpu

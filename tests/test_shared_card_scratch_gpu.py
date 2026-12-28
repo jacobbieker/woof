@@ -175,3 +175,18 @@ def test_each_card_has_its_own_tempo_runtime(monkeypatch):
     assert tempo._runtime(cfg, 49) is on_first
     card.id = 1
     assert tempo._runtime(cfg, 49) is not on_first and len(built) == 2
+
+
+@pytest.mark.gpu
+def test_dropping_the_kernels_drops_the_graphs_that_launch_them(forecast_wsm6, monkeypatch):
+    """The battery unloads every module after a test that switched numerics; a kept graph replayed after that crashed."""
+    from conftest import drop_kernel_handles
+    from woof.core import physics_graph, wsm6
+    monkeypatch.setattr(physics_graph, "_DEVICE_THREADS", {})     # the two ranks above turned this card's graphs off
+    fields = _wsm6_state(1, ny=8, nx=64)
+    _step(fields, 2)
+    assert wsm6._WSM6_GRAPH_CACHE
+    drop_kernel_handles()
+    assert not wsm6._WSM6_GRAPH_CACHE
+    _step(fields, 2)
+    cp.cuda.runtime.deviceSynchronize()

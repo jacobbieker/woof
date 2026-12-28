@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import pytest
 
-from conftest import requires_gpu
+from conftest import requires_gpu, requires_graphs
 
-pytestmark = [requires_gpu, pytest.mark.gpu]
+pytestmark = [requires_gpu, requires_graphs, pytest.mark.gpu]
 
 
 def test_two_domains_replay_their_own_graphs_on_one_stream():

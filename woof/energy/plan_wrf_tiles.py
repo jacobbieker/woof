@@ -775,6 +775,7 @@ def tile_overrides(parent_cfg: dict, *, child_dx_m: float,
     * A leaf at or finer than :data:`LES_CHILD_DX_M` takes
       :data:`LES_PHYSICS_RECIPE`.  An intermediate tile does not: it
       forces the level below with its parent's boundary-layer physics.
+      The parent's terrain drag goes off with the scheme it acts in.
     * Any tile below the convection-permitting bound
       (:func:`woof.domain_wizard.convection_permitting`, the predicate the
       wizard retires its own cumulus on) takes ``cu_physics = 0``, so a
@@ -791,6 +792,10 @@ def tile_overrides(parent_cfg: dict, *, child_dx_m: float,
     overrides: dict = {}
     if leaf and float(child_dx_m) <= LES_CHILD_DX_M + 1e-9:
         overrides.update(LES_PHYSICS_RECIPE)
+        # Drag acts inside the boundary-layer scheme the recipe turns off
+        # (woof.downscale.child_physics_config).
+        overrides.update({key: 0 for key in ("topo_wind", "gwd_opt")
+                          if parent_cfg.get(key)})
     parent_cu = int(parent_cfg.get("cu_physics", 0) or 0)
     if parent_cu and convection_permitting(float(child_dx_m) / 1000.0):
         overrides["cu_physics"] = 0
@@ -1281,10 +1286,14 @@ def _is_les(tile: _Tile) -> bool:
                for key, value in LES_PHYSICS_RECIPE.items())
 
 
+def _tile_preset(tile: _Tile) -> str:
+    return ENERGY_HISTORY_PRESET if tile.role == "child" else "full"
+
+
 def _child_config_text(tile: _Tile) -> str:
     """The tile's ``--child-config`` TOML, rendered as ``--point`` renders
     its derived config, with the LES recipe already in ``[run]`` (it is in
-    ``tile.run_config``) and the leaf's ``[output]`` preset appended."""
+    ``tile.run_config``) and its ``[output]`` preset appended."""
 
     from types import SimpleNamespace
 
@@ -1328,9 +1337,7 @@ def _child_config_text(tile: _Tile) -> str:
     static = _derived_static_table(
         SimpleNamespace(parent_terrain=False, geog_root=None))
     text = "\n".join(head) + "\n" + "\n".join(body) + static
-    if tile.role == "child":
-        text += f'\n[output]\npreset = "{ENERGY_HISTORY_PRESET}"\n'
-    return text
+    return text + f'\n[output]\npreset = "{_tile_preset(tile)}"\n'
 
 
 def _write_child_config(tile: _Tile, *, outdir: Path,
@@ -1384,7 +1391,7 @@ def _write_child_config(tile: _Tile, *, outdir: Path,
         mismatched.append(
             f"epssm auto label = {tile.parent_auto_epssm} planned, "
             f"{epssm_auto} read back")
-    want_preset = ENERGY_HISTORY_PRESET if tile.role == "child" else "full"
+    want_preset = _tile_preset(tile)
     if selection.preset != want_preset:
         mismatched.append(f"[output] preset = {want_preset!r} planned, "
                           f"{selection.preset!r} read back")
@@ -1454,6 +1461,8 @@ def _tile_domain(tile: _Tile, *, outdir: Path, site_ids: np.ndarray,
     sources = []
     if les:
         sources.append(f"LES closure: {LES_RECIPE_SOURCE}")
+    if {"topo_wind", "gwd_opt"} & set(tile.overrides):
+        sources.append("terrain drag off with the boundary-layer scheme it acts in")
     if "cudt_minutes" in tile.overrides or (
             not les and tile.overrides.get("cu_physics") == 0):
         sources.append(

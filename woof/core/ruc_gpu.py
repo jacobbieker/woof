@@ -1945,6 +1945,14 @@ _RUC_SNOW_TEMPERATURE_SCALAR_OUTPUTS = (
 )
 
 
+def _refuse_snow_books():
+    """The kernel with the snow books takes the snow cover and the mosaic flag, which this route does not have: launched
+    without them it crashed the process.  A forecast runs the fused kernel, which has them."""
+    from woof.core.ruc_tier import SNOW_BOOKS_ENV, snow_books
+    if snow_books():
+        raise RuntimeError(f"RUC kernel by kernel (the reference of the fused kernel) has no snow books: set {SNOW_BOOKS_ENV}=0")
+
+
 def ruc_snow_temperature_step_cuda(
     values: dict[str, object],
     *,
@@ -1972,6 +1980,7 @@ def ruc_snow_temperature_step_cuda(
     ``cst`` and the incoming ``qsg``/``qcg``/``tsnav`` -- are omitted,
     matching the CPU transcription.
     """
+    _refuse_snow_books()
 
     timestep = np.float32(delt)
     raw_flux_depth = conflx
@@ -2179,6 +2188,7 @@ def ruc_snow_soil_step_cuda(
     snow: str = "wrf_461",
 ) -> RucSnowSoilStepCuda:
     """Run the complete snow-covered WRF RUC land column on the GPU."""
+    _refuse_snow_books()
 
     # ``snow`` is the lineage name; the body reuses the word for its outputs.
     snow_form = snow

@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -255,7 +256,12 @@ def test_a_short_regional_4dvar_runs_from_start_to_analysis(tmp_path):
     receipt = json.loads((out / "da_receipt.json").read_text(encoding="utf-8"))
     for stage in ("stage1_summary", "stage2_summary"):
         assert receipt[stage]["iters_completed"] == 2
-        assert receipt[stage]["J_final"] < 0.5 * receipt[stage]["J0"]
+    assert receipt["stage1_summary"]["J_final"] < 0.5 * receipt["stage1_summary"]["J0"]
+    # The second pass starts from the first one's result (WOOF 1.2.12), so its J0 holds that result's distance from
+    # the forecast already: it goes on falling, and ends under half of what the forecast itself costs.
+    forecast = float(re.search(r"([\d,.]+) at the forecast", run.stdout)[1].replace(",", ""))
+    second = receipt["stage2_summary"]
+    assert second["J_final"] < second["J0"] < forecast and second["J_final"] < 0.5 * forecast
     import netCDF4 as nc
 
     with nc.Dataset(receipt["out_an_nc"]) as ds:

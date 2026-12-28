@@ -352,17 +352,6 @@ def forecast_texts(calls) -> list:
     return out
 
 
-def _nvrtc_log(text, options) -> list[str]:
-    """What NVRTC says about a text it refuses; the exception names only the error's number."""
-    from cupy_backends.cuda.libs import nvrtc
-    program = nvrtc.createProgram(text, "unit.cu", [], [])
-    try:
-        nvrtc.compileProgram(program, list(options))
-    except nvrtc.NVRTCError:
-        pass
-    return nvrtc.getProgramLog(program).splitlines()
-
-
 def compile_failure(unit, architecture=120):
     """``(name, first errors)`` when NVRTC refuses the unit, else None.  No card is opened."""
     name, options, text = unit
@@ -371,7 +360,8 @@ def compile_failure(unit, architecture=120):
     try:
         compile_ptx(text, (*options, f"-arch=compute_{architecture}"))
     except Exception as error:  # noqa: BLE001 - every refusal is the finding
-        wrong = ([line for line in (*str(error).splitlines(), *_nvrtc_log(text, (*options, f"-arch=compute_{architecture}")))
+        said = "\n".join([str(error), *getattr(error, "__notes__", ())])      # NVRTC's log is the error's note (compile_program)
+        wrong = ([line for line in said.splitlines()
                   if "error" in line and "NVRTC_ERROR" not in line] or [str(error)])
         return name, "\n    ".join(line[:240] for line in wrong[:3])
     return None

@@ -20,6 +20,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 PROBE = """
 import sys
 sys.path.insert(0, "tests")
+import woof  # installs the backend before cupy is imported
 import cupy as cp, numpy as np
 from types import SimpleNamespace
 from woof.wrf_exact import ENABLED
@@ -57,7 +58,7 @@ assert float(state.rth_t[5, 5, 5]) == 5.0 and held is not None and float(held["q
 
 @requires_gpu
 def test_strict_run_without_mixing_keeps_physics_and_relaxation():
-    env = {name: value for name, value in os.environ.items() if not name.startswith(("GPUWM_", "WOOF_", "ARWEN_"))}
+    env = {name: value for name, value in os.environ.items() if name == "WOOF_BACKEND" or not name.startswith(("GPUWM_", "WOOF_", "ARWEN_"))}
     env = {**env, "GPUWM_WRF_EXACT": "1", "GPUWM_NUMERICS": "strict", "WOOF_FAST_DEFAULTS": "0", "ARWEN_PLUS": "0",
            "PYTHONPATH": os.pathsep.join([str(ROOT), os.environ.get("PYTHONPATH", "")])}
     run = subprocess.run([sys.executable, "-c", PROBE], cwd=ROOT, env=env, capture_output=True, text=True, timeout=500)
