@@ -3,7 +3,8 @@
 :func:`advect_thickness_tracers` is ``li_advection_thickness_tracers``
 (``mpas_li_advection.F``) for ``config_thickness_advection`` 'fo' and
 'none', with or without tracer advection (``advectTracersIn``, which
-``li_time_integration_fe`` sets from ``config_tracer_advection``). The kernels
+``li_time_integration_fe`` sets from ``config_tracer_advection``). E3SM's
+'fct' takes the transport step from :mod:`~woof.hex.mpas_ice.fct_e3sm`. The kernels
 (``advection_v842.cu``) transcribe the layer thicknesses, ``tracer_setup``,
 the first-order upwind advection, the column thickness and dynamic
 thickening, the mass-balance masks, ``apply_mass_balance``, the vertical
@@ -39,7 +40,7 @@ import numpy as np
 
 from woof.hex import numerics as _hex_numerics
 
-from . import geometry_v842, rkind, thermal_init_v842
+from . import fct_e3sm, geometry_v842, rkind, thermal_init_v842
 
 SOURCE_FILES = (
     "src/core_landice/mode_forward/mpas_li_advection.F:74-517,612-1378,1522-1671",
@@ -48,7 +49,7 @@ SOURCE_FILES = (
 COMPILE_OPTIONS = ("--std=c++17", "--fmad=false", "--ftz=false",
                    "--prec-div=true", "--prec-sqrt=true")
 MODULE_OPTIONS = COMPILE_OPTIONS
-THICKNESS_ADVECTION = ("fo", "none")
+THICKNESS_ADVECTION = ("fo", "none", "fct")
 THERMAL_SOLVERS = {"none": 0, "temperature": 1, "enthalpy": 2}
 #: ``woof_enthalpy_advection_units``: 'v842' converts the advected enthalpy
 #: with Kelvin temperatures, as tracer_setup/tracer_finish do; 'corrected'
@@ -97,7 +98,7 @@ def advect_thickness_tracers(*, mesh: dict, geometry: dict, velocity: dict, ther
                              advect_tracers: bool, config_thickness_advection: str, config_thermal_solver: str,
                              config_ice_density: float, config_ocean_density: float, config_sea_level: float,
                              config_dynamic_thickness: float, config_velocity_solver: str = "sia",
-                             woof_enthalpy_advection_units: str = "v842") -> None:
+                             woof_enthalpy_advection_units: str = "v842", fct: dict | None = None) -> None:
     """``li_advection_thickness_tracers``, in place.
 
     ``mesh``: ``nEdgesOnCell``, ``cellsOnCell``, ``cellsOnVertex``,
@@ -110,7 +111,8 @@ def advect_thickness_tracers(*, mesh: dict, geometry: dict, velocity: dict, ther
     ``dynamicThickening``. ``velocity``: ``layerNormalVelocity``. ``thermal``:
     ``temperature``, ``waterfrac``, ``enthalpy``, ``surfaceAirTemperature``,
     ``basalTemperature``. ``config_ice_density`` is also li_thermal's
-    ``rhoi`` (``li_thermal_init`` copies it).
+    ``rhoi`` (``li_thermal_init`` copies it). ``fct`` is the run's options
+    when thickness or tracers take E3SM's flux-corrected transport.
     """
     import cupy as cp
     if config_thickness_advection not in THICKNESS_ADVECTION:
@@ -118,6 +120,10 @@ def advect_thickness_tracers(*, mesh: dict, geometry: dict, velocity: dict, ther
                          f"(one of {THICKNESS_ADVECTION})")
     if config_thermal_solver not in THERMAL_SOLVERS:
         raise ValueError(f"config_thermal_solver must be one of {sorted(THERMAL_SOLVERS)}")
+    if fct is not None:
+        fct_e3sm.check_config(fct)
+    if (config_thickness_advection == "fct") != (fct is not None and fct["config_thickness_advection"] == "fct"):
+        raise ValueError("config_thickness_advection = 'fct' is not a valid option without E3SM's options (fct)")
     if woof_enthalpy_advection_units not in ENTHALPY_ADVECTION_UNITS:
         raise ValueError(f"woof_enthalpy_advection_units must be one of {ENTHALPY_ADVECTION_UNITS}")
     g, m, t = geometry, mesh, thermal
@@ -179,10 +185,16 @@ def advect_thickness_tracers(*, mesh: dict, geometry: dict, velocity: dict, ther
     words = np.int32(n_cells * n_levels)
     _function(precision, "li_copy_v842")(_grid(int(words)), block, (thickness_old, g["layerThickness"], words))
     _function(precision, "li_copy_v842")(_grid(int(words)), block, (tracers_old, tracers, words))
-    _function(precision, "li_advect_upwind_v842")(_grid(ncs), block, (
-        g["layerThickness"], tracers, thickness_old, tracers_old, velocity["layerNormalVelocity"],
-        g["layerThicknessEdge"], m["dvEdge"], m["areaCell"], m["nEdgesOnCell"], m["edgesOnCell"],
-        m["edgeSignOnCell"], m["cellsOnEdge"], dtr, np.int32(ncs), nl, np.int32(max_edges)))
+    if config_thickness_advection == "fo":
+        _function(precision, "li_advect_upwind_v842")(_grid(ncs), block, (
+            g["layerThickness"], tracers, thickness_old, tracers_old, velocity["layerNormalVelocity"],
+            g["layerThicknessEdge"], m["dvEdge"], m["areaCell"], m["nEdgesOnCell"], m["edgesOnCell"],
+            m["edgeSignOnCell"], m["cellsOnEdge"], dtr, np.int32(ncs), nl, np.int32(max_edges)))
+    if fct is not None:
+        fct_e3sm.transport(
+            mesh=m, config=fct, layer_thickness=g["layerThickness"], layer_thickness_old=thickness_old, tracers=tracers,
+            tracers_old=tracers_old, layer_normal_velocity=velocity["layerNormalVelocity"],
+            layer_thickness_edge=g["layerThicknessEdge"], cell_mask=g["cellMask"], dt=dt, advect_tracers=advect_tracers)
     _function(precision, "li_column_thickness_v842")(cells, block, (
         g["thickness"], g["dynamicThickening"], g["layerThickness"], dtr, np.int32(1), nc, nl))
     masks = {"config_ice_density": config_ice_density, "config_ocean_density": config_ocean_density,

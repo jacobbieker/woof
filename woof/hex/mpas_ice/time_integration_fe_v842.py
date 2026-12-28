@@ -63,7 +63,7 @@ from woof.hex import numerics as _hex_numerics
 from woof.hex.errors import ConfigurationRefusal
 from woof import quirk_corrections
 
-from . import (advection_v842, calving_v842, geometry_v842, rkind, sia_v842, subglacial_hydro_v842,
+from . import (advection_v842, calving_v842, fct_e3sm, geometry_v842, iceshelf_melt_e3sm, rkind, sia_v842, subglacial_hydro_v842,
                thermal_init_v842, thermal_solver_v842, velocity_simple_v842)
 
 SOURCE_FILES = (
@@ -127,9 +127,12 @@ def _check_config(config: dict, precision: str, velocity: dict) -> None:
                 "config_velocity_solver = 'sia' | 'simple' | 'none'")
     if config["config_velocity_solver"] == "simple":
         velocity_simple_v842.require_fields(velocity=velocity)
-    for knob in ("config_thickness_advection", "config_tracer_advection"):
+    if fct_e3sm.wanted(config):
+        fct_e3sm.check_config(config)
+    for knob in () if fct_e3sm.wanted(config) else ("config_thickness_advection", "config_tracer_advection"):
         if config[knob] not in ADVECTION:
             raise ValueError(f"{knob} must be one of {ADVECTION}")
+    iceshelf_melt_e3sm.check_config(config, precision)
     units = quirk_corrections.option(config, "woof_enthalpy_advection_units")
     if units not in advection_v842.ENTHALPY_ADVECTION_UNITS:
         _refuse("woof_enthalpy_advection_units", units, "not an option of this port",
@@ -279,11 +282,13 @@ def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: d
               "config_basal_mass_bal_seroussi_amplitude": c["config_basal_mass_bal_seroussi_amplitude"],
               "config_basal_mass_bal_seroussi_period": c["config_basal_mass_bal_seroussi_period"],
               "config_basal_mass_bal_seroussi_phase": c["config_basal_mass_bal_seroussi_phase"]}
-    thermal_solver_v842.basal_melt_floating_ice(
-        mesh=m, geometry=g, config_basal_mass_bal_float=c["config_basal_mass_bal_float"],
-        config_thermal_thickness=c["config_thermal_thickness"],
-        days_since_start=(float(m["daysSinceStart"].get()[0]) if days_since_start is None
-                          else float(days_since_start)), **floats, **masks)
+    days = float(m["daysSinceStart"].get()[0]) if days_since_start is None else float(days_since_start)
+    if c["config_basal_mass_bal_float"] in iceshelf_melt_e3sm.OPTIONS:
+        iceshelf_melt_e3sm.melt(mesh=m, geometry=g, config=c, days_since_start=days)
+    else:
+        thermal_solver_v842.basal_melt_floating_ice(
+            mesh=m, geometry=g, config_basal_mass_bal_float=c["config_basal_mass_bal_float"],
+            config_thermal_thickness=c["config_thermal_thickness"], days_since_start=days, **floats, **masks)
     thermal_solver_v842.thermal_solver(
         mesh=m, geometry=g, velocity=v, thermal=t, deltat=deltat,
         config_thermal_solver=c["config_thermal_solver"], config_thermal_thickness=c["config_thermal_thickness"],
@@ -294,16 +299,18 @@ def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: d
         config_thermal_calculate_bmb=c["config_thermal_calculate_bmb"], **masks)
 
     # === advection_solver
-    thickness_fo = c["config_thickness_advection"] == "fo"
-    if thickness_fo or c["config_tracer_advection"] == "fo":
+    moves = c["config_thickness_advection"] != "none"
+    fct = fct_e3sm.wanted(c)
+    if moves or c["config_tracer_advection"] == "fo":
         _layer_thickness(precision, m, g)
         _function(precision, "li_layer_thickness_edge_v842")(_grid(n_edges), block, (
             g["layerThicknessEdge"], g["layerThickness"], v["normalVelocity"], m["cellsOnEdge"],
             np.int32(n_edges), np.int32(n_levels)))
-    if thickness_fo:
+    if moves:
         advection_v842.advect_thickness_tracers(
             mesh=m, geometry=g, velocity=v, thermal=t, dt=deltat,
-            advect_tracers=c["config_tracer_advection"] == "fo", config_thickness_advection="fo",
+            advect_tracers=c["config_tracer_advection"] != "none",
+            config_thickness_advection=c["config_thickness_advection"], fct=c if fct else None,
             config_thermal_solver=c["config_thermal_solver"],
             woof_enthalpy_advection_units=quirk_corrections.option(c, "woof_enthalpy_advection_units"), **masks)
     _function(precision, "li_clamp_thickness_v842")(_grid(n_cells), block, (g["thickness"], np.int32(n_cells)))

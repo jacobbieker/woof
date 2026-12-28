@@ -31,7 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
-from woof.hex.mpas_ice import analysis_v842
+from woof.hex.mpas_ice import analysis_v842, iceshelf_melt_e3sm
 from woof.verify import mali_hexmesh
 from woof.verify import mali_time_integration_fe_oracle as fe_oracle
 from woof.verify.measure_common import load_by_case, measure_report
@@ -79,6 +79,14 @@ AM_FIELDS = (("mesh", "nRegions", "d", ()), ("mesh", "nRegionGroups", "d", ()),
 AM_POOLS = ("globalStatsAM", "regionalStatsAM", "regions")
 
 
+def e3sm_fields(config: dict) -> tuple:
+    """What E3SM's flux-corrected transport and ice-shelf melt add (runs that ask for them only)."""
+    fct = "fct" in (config.get("config_thickness_advection"), config.get("config_tracer_advection"))
+    melt = iceshelf_melt_e3sm.FIELDS.get(config.get("config_basal_mass_bal_float"), ())
+    return (((("mesh", "angleEdge", "r", (_E,)),) if fct else ())
+            + tuple(("geometry", name, kind, shape) for name, kind, shape, _ in melt))
+
+
 def am_on(config: dict) -> bool:
     """Whether an analysis member is enabled (and so its pools are carried)."""
     return bool(analysis_v842.enabled(config))
@@ -96,7 +104,8 @@ def stats_on(config: dict) -> bool:
 def fields_for(config: dict) -> tuple:
     """The field table of a run with ``config``."""
     return (FIELDS + (SIMPLE_FIELDS if config.get("config_velocity_solver") == "simple" else ())
-            + (STATS_FIELDS if stats_on(config) else ()) + (AM_FIELDS if am_on(config) else ()))
+            + (STATS_FIELDS if stats_on(config) else ()) + (AM_FIELDS if am_on(config) else ())
+            + e3sm_fields(config))
 
 
 def fields(case: dict) -> tuple:

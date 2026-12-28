@@ -10,13 +10,13 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 1106,
+  "site_count": 1108,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 86,
     "cupy.RawKernel": 179,
     "cupy.RawModule": 541,
     "cupy.ReductionKernel": 26,
-    "cupy.cuda.compiler.compile_using_nvrtc": 274
+    "cupy.cuda.compiler.compile_using_nvrtc": 276
   },
   "site_count_by_surface": {
     "other": {
@@ -31,7 +31,7 @@
       "cupy.RawKernel": 62,
       "cupy.RawModule": 256,
       "cupy.ReductionKernel": 13,
-      "cupy.cuda.compiler.compile_using_nvrtc": 185
+      "cupy.cuda.compiler.compile_using_nvrtc": 187
     },
     "tests": {
       "cupy.ElementwiseKernel": 9,
@@ -18137,6 +18137,24 @@
       "call_sha256": "329a28f3cca448c8b5079c17f577c938e9708bfafe018365d55c25af34505cf5"
     },
     {
+      "site": "woof/hex/mpas_ice/fct_e3sm.py::_module_on#0",
+      "file": "woof/hex/mpas_ice/fct_e3sm.py",
+      "qualname": "_module_on",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"li_fct_e3sm_{precision}.cu\")",
+      "call_sha256": "c1e602808d7502b547f9f6994993318a596429a66f8ba4630849343e57b880af"
+    },
+    {
       "site": "woof/hex/mpas_ice/forward_v842.py::_module_on#0",
       "file": "woof/hex/mpas_ice/forward_v842.py",
       "qualname": "_module_on",
@@ -18171,6 +18189,24 @@
       "options_are_literal": false,
       "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"li_geometry_v842_{precision}.cu\")",
       "call_sha256": "0c7ea87d38828734f7a32066534b56c9cef2b400cfeaf58e9fab4ee331a6bfcc"
+    },
+    {
+      "site": "woof/hex/mpas_ice/iceshelf_melt_e3sm.py::_module_on#0",
+      "file": "woof/hex/mpas_ice/iceshelf_melt_e3sm.py",
+      "qualname": "_module_on",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "compile_using_nvrtc",
+      "constructor_kind": "cupy.cuda.compiler.compile_using_nvrtc",
+      "enclosing": "_module_on",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "options",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"li_iceshelf_melt_e3sm_{precision}.cu\")",
+      "call_sha256": "e10c2283ccb9efd82d10f25d353200ea82aa8f4b780448e318f88b5dbb2ea959"
     },
     {
       "site": "woof/hex/mpas_ice/sia_v842.py::_module_on#0",

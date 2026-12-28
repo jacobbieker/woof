@@ -2156,6 +2156,21 @@ and seaice_normal_vectors with its routines from mpas_seaice_mesh.F), under
 the same terms and marking. tools/mpas_seaice_oracle/run_velocity_weak.F90
 drives those modules, compiled verbatim.
 
+woof/hex/mpas_ice/fct_e3sm.cu and woof/hex/mpas_ice/iceshelf_melt_e3sm.cu (and
+their Python wrappers) transcribe the flux-corrected transport and the
+ice-shelf melt of MALI as E3SM carries it (E3SM-Project/E3SM f5749c3,
+components/mpas-albany-landice/src: mode_forward/mpas_li_advection_fct.F,
+mpas_li_advection_fct_shared.F, mpas_li_iceshelf_melt.F, li_flood_fill of
+mpas_li_calving.F and li_is_tf_invalid of mpas_li_ocean_extrap.F; Copyright
+(c) 2013-2018, Los Alamos National Security, LLC and UCAR, BSD 3-Clause), with
+the constants of share/util/pcd_const.F90 (E3SM: Copyright 2024, UChicago
+Argonne, LLC, BSD 3-Clause). Their oracle, tools/mali_oracle/build_e3sm.sh,
+compiles those modules verbatim. The terms are reproduced at
+licenses/LICENSE-MPAS-BSD-3-Clause.txt and
+licenses/LICENSE-E3SM-BSD-3-Clause.txt. These are modified derivatives, not
+the versions available from the E3SM or MPAS projects, and none of their
+copyright holders nor the Department of Energy endorses them.
+
 woof/hex/coupled/prep_ocn_merge_e3sm.cu (and its Python wrapper) transcribe
 E3SM v3.2.0's ocean import merge, prep_ocn_merge, from
 driver-mct/main/prep_ocn_mod.F90 (cpl7: University Corporation for

@@ -300,9 +300,10 @@ def check_config(config: dict, precision: str, velocity: dict) -> None:
 
 
 def setup_config_options(config: dict) -> dict:
-    """``li_setup_config_options``: a thermal solver advects its tracers."""
+    """``li_setup_config_options``: a thermal solver advects its tracers ('fct', E3SM's, does too)."""
     config = dict(config)
-    if config["config_thermal_solver"] in ("temperature", "enthalpy") and config["config_tracer_advection"] != "fo":
+    if (config["config_thermal_solver"] in ("temperature", "enthalpy")
+            and config["config_tracer_advection"] not in ("fo", "fct")):
         config["config_tracer_advection"] = "fo"
     return config
 

@@ -8,9 +8,10 @@ for word against the v8.4.2 oracle) and writes the final state.
 
 - The namelist: every option starts at its v8.4.2 Registry default
   (``data/registry-options*.json``: ``Registry.xml`` and the included
-  ``Registry_subglacial_hydro.xml``); the namelist overrides them. A name
-  that is not a v8.4.2 land-ice option is refused by name, as MPAS's own
-  namelist read stops on it. Options the port does not run are refused by
+  ``Registry_subglacial_hydro.xml``); the namelist overrides them. The
+  options of E3SM's MALI that the port adds (flux-corrected transport,
+  ice-shelf melt: ``data/registry-options-e3sm.json``) are read too. Any
+  other name is refused, as MPAS's own namelist read stops on it. Options the port does not run are refused by
   :func:`woof.hex.mpas_ice.forward_v842.check_config`.
 - The input file: every field the forward mode carries is read by its
   Registry name from the file's ``Time`` record at ``config_start_time``
@@ -49,13 +50,20 @@ import numpy as np
 
 from woof.hex.errors import ConfigurationRefusal
 
-from . import analysis_v842, forward_v842, rkind, statistics_v842
+from . import analysis_v842, forward_v842, iceshelf_melt_e3sm, rkind, statistics_v842
 
 OPTION_FILES = ("registry-options.json", "registry-options-subglacial-hydro.json",
-                "registry-options-global-stats.json", "registry-options-regional-stats.json")
+                "registry-options-global-stats.json", "registry-options-regional-stats.json",
+                "registry-options-e3sm.json")
 #: the fields the forward mode carries with a non-zero Registry default_value
 FIELD_DEFAULTS = {"temperature": 273.15, "surfaceAirTemperature": 273.15, "surfaceTemperature": 273.15,
-                  "basalTemperature": 273.15, "basalHeatFlux": 0.06}
+                  "basalTemperature": 273.15, "basalHeatFlux": 0.06,
+                  **{row[0]: row[3] for rows in iceshelf_melt_e3sm.FIELDS.values() for row in rows}}
+#: what the E3SM options cannot run without
+REQUIRED = {"config_basal_mass_bal_float": {
+    "ismip6": ("ismip6shelfMelt_3dThermalForcing", "ismip6shelfMelt_zOcean", "ismip6shelfMelt_gamma0"),
+    "ismip7": ("ismip6shelfMelt_3dThermalForcing", "ismip6shelfMelt_zOcean", "ismip7shelfMelt_K")},
+    "config_thickness_advection": {"fct": ("angleEdge",)}, "config_tracer_advection": {"fct": ("angleEdge",)}}
 TEXT_DEFAULTS = {"xtime": "", "simulationStartTime": "no_date_available"}
 #: MPAS's vector reconstruction initialisation: read, or computed on the host
 RECONSTRUCTION = ("edgeNormalVectors", "coeffs_reconstruct")
@@ -112,7 +120,7 @@ def read_namelist(path) -> dict:
             name = spelled.get(name, name)
             if name not in options:
                 raise ConfigurationRefusal(
-                    knob=f"&{group}/{name}", value=values, reason="not a MALI v8.4.2 namelist option",
+                    knob=f"&{group}/{name}", value=values, reason="not a namelist option of MALI v8.4.2 or of the E3SM options the port adds",
                     declaration="woof hex ice options lists the land-ice core's options")
             if len(values) != 1:
                 raise ConfigurationRefusal(knob=name, value=values, reason="a land-ice option takes one value",
@@ -198,6 +206,16 @@ def read_input(path, *, config: dict, precision: str) -> tuple[dict, dict]:
                 raise ConfigurationRefusal(knob="input.nRegions", value="absent",
                                            reason="regionalStats sums over each region's cells",
                                            declaration="an input file with nRegions and regionCellMasks")
+        if any(iceshelf_melt_e3sm.LAYERS in row[3] for row in fo.fields_for(config)):
+            layers = iceshelf_melt_e3sm.LAYERS
+            dims[layers] = (len(ds.dimensions[layers]) if layers in ds.dimensions
+                            else int(config.get("config_nISMIP6OceanLayers", 0)))
+        for key, table in REQUIRED.items():
+            for name in table.get(config.get(key), ()):
+                if name not in ds.variables:
+                    raise ConfigurationRefusal(knob=f"input.{name}", value="absent",
+                                               reason=f"{key} = '{config[key]}' reads it",
+                                               declaration=f"an input file carrying {name}")
         for pool, name, kind, shape in fo.fields_for(config):
             if kind == "d":
                 continue
@@ -260,6 +278,8 @@ def write_output(path, *, pools: dict, clock: forward_v842.Clock, config: dict |
             "maxEdges": pools["mesh"]["edgesOnCell"].shape[1],
             "maxEdges2": pools["mesh"]["edgesOnEdge"].shape[1]}
     dims["nVertInterfaces"] = dims["nVertLevels"] + 1
+    if "ismip6shelfMelt_zOcean" in g:
+        dims[iceshelf_melt_e3sm.LAYERS] = g["ismip6shelfMelt_zOcean"].shape[0]
     with netCDF4.Dataset(Path(path), "w") as ds:
         ds.createDimension("Time", None)
         ds.createDimension("StrLen", STRLEN)

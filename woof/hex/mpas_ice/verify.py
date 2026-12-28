@@ -14,15 +14,17 @@ def verify() -> dict:
     from woof import backend
     from woof.hex.coupled import oracle, registry
     from woof.verify import mali_advection_oracle as advection_oracle
+    from woof.verify import mali_fct_oracle as fct_oracle
     from woof.verify import mali_forward_oracle as forward_oracle
     from woof.verify import mali_geometry_oracle as geometry_oracle
+    from woof.verify import mali_melt_oracle as melt_oracle
     from woof.verify import mali_sia_oracle as sia_oracle
     from woof.verify import mali_thermal_oracle as thermal_oracle
     from woof.verify import mali_thermal_solver_oracle as thermal_solver_oracle
     from woof.verify import mali_time_integration_fe_oracle as fe_oracle
 
-    from . import (advection_v842, forward_v842, geometry_v842, rkind, sia_v842, thermal_init_v842,
-                   thermal_solver_v842, time_integration_fe_v842)
+    from . import (advection_v842, fct_e3sm, forward_v842, geometry_v842, iceshelf_melt_e3sm, rkind, sia_v842,
+                   thermal_init_v842, thermal_solver_v842, time_integration_fe_v842)
 
     pieces = []
     for name, module, oracle_module in (("sia_velocity_solver", sia_v842, sia_oracle),
@@ -32,7 +34,9 @@ def verify() -> dict:
                                         ("thermal_solver_and_basal_melt", thermal_solver_v842,
                                          thermal_solver_oracle),
                                         ("forward_euler_step", time_integration_fe_v842, fe_oracle),
-                                        ("forward_mode", forward_v842, forward_oracle)):
+                                        ("forward_mode", forward_v842, forward_oracle),
+                                        ("flux_corrected_transport_e3sm", fct_e3sm, fct_oracle),
+                                        ("ice_shelf_melt_e3sm", iceshelf_melt_e3sm, melt_oracle)):
         if not (oracle_module.FIXTURE_DIR / "oracle-r4.npz").is_file():
             raise FileNotFoundError(
                 f"the MALI oracle fixture is not here ({oracle_module.FIXTURE_DIR}); it ships with the source "

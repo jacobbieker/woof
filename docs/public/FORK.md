@@ -5082,6 +5082,14 @@ friends). So far:
   shortwave tracers. The other
   stages refuse it until its later phases land. The other biogeochemistry flags are
   refused by name until their phases land;
+- MALI, from E3SM's newer version (options, off by default):
+  flux-corrected transport of ice thickness and tracers
+  (`config_thickness_advection` and `config_tracer_advection = 'fct'`) and
+  melting under ice shelves from an ocean temperature profile or from the
+  ISMIP6 and ISMIP7 thermal forcing (`config_basal_mass_bal_float =
+  'temperature_profile'`, `'ismip6'` or `'ismip7'`). `woof hex ice run`
+  reads the forcing by E3SM's names from the input file, and
+  `woof hex ice options --lane e3sm` lists the added options.
 - MALI: the shallow-ice velocity solver, masks and geometry diagnostics,
   thermal initialisation, the thermal solver and basal melt, thickness
   and tracer advection, calving (every option, and front restoration,

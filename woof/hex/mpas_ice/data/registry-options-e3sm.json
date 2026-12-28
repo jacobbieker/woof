@@ -1,0 +1,160 @@
+{
+  "schema": "gpuwm-hex.mpas-core-options/v1",
+  "core": "mpas-albany-landice",
+  "lane": "e3sm-additions",
+  "pin": "f5749c3cb458d5501309bf31148ff08ce2136696",
+  "registry": {
+    "path": "components/mpas-albany-landice/src/Registry.xml",
+    "sha256": "6a128a3be7b3f9c4e0cf0d19c173cd9929aa0585b0d9eba5d3186f8284c9c1bb"
+  },
+  "option_count": 21,
+  "options": [
+    {
+      "name": "config_horiz_tracer_adv_order",
+      "type": "integer",
+      "default": "3",
+      "units": "unitless",
+      "description": "Order of polynomial used for tracer reconstruction at cell edges"
+    },
+    {
+      "name": "config_advection_coef_3rd_order",
+      "type": "real",
+      "default": "0.25",
+      "units": "unitless",
+      "description": "Reconstruction of 3rd-order reconstruction to blend with 4th-order reconstuction. Equivalent to beta in Skamarock and Gassmann (2011) eq. 7. 0 is fully 4th order, 1 is fully 3rd order."
+    },
+    {
+      "name": "config_ismip7_melt_sin_slope",
+      "type": "real",
+      "default": "0.0051117",
+      "units": "unitless",
+      "description": "The sin(theta) factor of the ISMIP7 quadratic melt parameterization, where theta is the ice-draft slope angle.  Held constant here, so despite the name it is simply a dimensionless coefficient: it multiplies K, and only the product K*sin(theta) affects the melt.  It is kept as a separate option purely so that K remains comparable with published values, which were calibrated against a stated slope.  PROVISIONAL DEFAULT: the Antarctic-mean value from Bedmap3 on the ISMIP 8 km grid, matching the published calibration.  The mean slope is resolution dependent, so a value computed on the mesh being run should be preferred, and K recalibrated with it.  (Protocol Eq. 1 also permits a locally varying slope; that variant is deliberately not implemented here -- see MALI-Dev/E3SM PR #48, which found a slope-melt feedback that melted holes in ice shelves.)"
+    },
+    {
+      "name": "config_ismip7_melt_salinity_source",
+      "type": "character",
+      "default": "constant",
+      "units": "unitless",
+      "description": "Where the ISMIP7 local quadratic melt parameterization gets the ocean salinity at the ice draft.  'constant' uses config_ismip7_melt_salinity everywhere and does not read the 3-D salinity field; 'data' interpolates ismip7shelfMelt_3dSalinity to the draft, exactly as the thermal forcing is interpolated.  The default is 'constant' because the ISMIP7 ocean forcing distributed for the MALI projections carries thermal forcing only, so a projection has no salinity field to read; calibrating with a spatially varying salinity would tune K for physics the projections cannot run.  Use 'data' when a 3-D salinity field is genuinely available and the calibration was done with one."
+    },
+    {
+      "name": "config_ismip7_melt_salinity",
+      "type": "real",
+      "default": "34.5",
+      "units": "PSU",
+      "description": "Practical salinity at the ice draft used by the ISMIP7 local quadratic melt parameterization when config_ismip7_melt_salinity_source='constant'.  Melt is linear in salinity, so like config_ismip7_melt_sin_slope this is a coefficient multiplying K and only the product affects the melt; it is a separate option so that K stays comparable with published values.  The default is close to the Antarctic ice-shelf mean, whose per-basin spread is about 0.8 percent.  Note that the published K was calibrated against a locally varying salinity, so with a constant value the comparison is approximate at about the 1 percent level."
+    },
+    {
+      "name": "config_ismip7_melt_coriolis",
+      "type": "real",
+      "default": "1.4e-4",
+      "units": "s^-1",
+      "description": "Magnitude of the Coriolis parameter used by the ISMIP7 local quadratic melt parameterization.  The protocol writes g/(2|f|) but its reference implementation uses a single constant, whose default here corresponds to about 74 degrees S, near the middle of the range spanned by Antarctic ice shelves.  |f| varies by only about 12 percent across those latitudes."
+    },
+    {
+      "name": "config_temperature_profile_melt_scale_factor",
+      "type": "real",
+      "default": "6.0",
+      "units": "m yr^-1 (deg C)^-2",
+      "description": "The scale factor in the 'temperature_profile' melt parameterization that converts a product of two ocean temperatures to a melt rate.  Called kappa in code."
+    },
+    {
+      "name": "config_temperature_profile_sill_elevation",
+      "type": "real",
+      "default": "-700.0",
+      "units": "m above datum",
+      "description": "The sill elevation used by the 'temperature_profile' melt parameterization.  Positive is above sea level."
+    },
+    {
+      "name": "config_temperature_profile_plume_thickness",
+      "type": "real",
+      "default": "30.0",
+      "units": "m",
+      "description": "The plume thickness parameter used by the 'temperature_profile' melt parameterization."
+    },
+    {
+      "name": "config_temperature_profile_draft_slope",
+      "type": "real",
+      "default": "1.0e-2",
+      "units": "unitless",
+      "description": "The parameter defining the slope of the ice sheld draft that is used by the 'temperature_profile' melt parameterization."
+    },
+    {
+      "name": "config_temperature_profile_thermocline_upper_depth",
+      "type": "real",
+      "default": "-200.0",
+      "units": "m",
+      "description": "The parameter defining depth of the top of the ocean thermocline used by the 'temperature_profile' melt parameterization."
+    },
+    {
+      "name": "config_temperature_profile_thermocline_upper_temp",
+      "type": "real",
+      "default": "-1.0",
+      "units": "degrees Celsius",
+      "description": "The parameter defining the ocean temperature at the top of the thermocline used by the 'temperature_profile' melt parameterization."
+    },
+    {
+      "name": "config_temperature_profile_thermocline_lower_depth",
+      "type": "real",
+      "default": "-600.0",
+      "units": "m",
+      "description": "The parameter defining depth of the bottom of the ocean thermocline used by the 'temperature_profile' melt parameterization."
+    },
+    {
+      "name": "config_temperature_profile_thermocline_lower_temp",
+      "type": "real",
+      "default": "1.2",
+      "units": "degrees Celsius",
+      "description": "The parameter defining the ocean temperature at the bottom of the thermocline used by the 'temperature_profile' melt parameterization."
+    },
+    {
+      "name": "config_temperature_profile_variability_amplitude",
+      "type": "real",
+      "default": "0.0",
+      "units": "m",
+      "description": "amplitude on the depth adjustment applied to the 'temperature_profile' melt parameterization"
+    },
+    {
+      "name": "config_temperature_profile_variability_period",
+      "type": "real",
+      "default": "1.0",
+      "units": "a",
+      "description": "period of the periodic depth adjustment applied to the 'temperature_profile' melt parameterization"
+    },
+    {
+      "name": "config_temperature_profile_variability_phase",
+      "type": "real",
+      "default": "0.0",
+      "units": "cycles",
+      "description": "phase of the periodic depth adjustment applied to the 'temperature_profile' melt parameterization. Units are cycles, i.e., 0-1"
+    },
+    {
+      "name": "config_temperature_profile_GL_depth_fraction",
+      "type": "real",
+      "default": "0.25",
+      "units": "unitless",
+      "description": "The fraction of the deepest grounding line depths over which the grounding line depth is averaged to obtain a reference grounding line depth for the 'temperature_profile' melt parameterization."
+    },
+    {
+      "name": "config_front_mass_bal_grounded",
+      "type": "character",
+      "default": "none",
+      "units": "unitless",
+      "description": "Selection of the method for computing the frontal mass balance of submarine grounded ice.  'none' sets the front mass balance field to 0 everywhere. 'uniform' sets faceMeltSpeed to the value given by config_uniform_face_melt_rate. 'ismip6' uses the parameterization provided by ISMIP6 and requires an ocean thermal forcing field and subglacial hydrology."
+    },
+    {
+      "name": "config_invalid_value_TF",
+      "type": "real",
+      "default": "1.0e36",
+      "units": "unitless",
+      "description": "value assigned to indicate invalid thermal forcing value when config_ocean_data_extrapolation is set to true"
+    },
+    {
+      "name": "config_nISMIP6OceanLayers",
+      "type": "integer",
+      "default": "0",
+      "units": "unitless",
+      "description": "Value for nISMIP6OceanLayers dimension.  If the nISMIP6OceanLayers dimension is in an input file, that value will be used instead of the value in this option. This option is only intended to be used for ocean thermal forcing coupling in E3SM, in which case E3SM will set this option, define the values of ismip6shelfMelt_zOcean through the driver, and pass thermal forcing from the ocean model.  Note that the default value of zero will result in this dimension not being defined (unless overridden by the value in an input file)."
+    }
+  ]
+}

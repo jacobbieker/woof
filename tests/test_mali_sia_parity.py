@@ -89,7 +89,8 @@ def test_the_ice_door_verify_grades_the_ported_piece():
     assert [p["name"] for p in report["pieces"]] == ["sia_velocity_solver", "geometry_diagnostics",
                                                      "thermal_init_and_conversions", "thickness_tracer_advection",
                                                      "thermal_solver_and_basal_melt", "forward_euler_step",
-                                                     "forward_mode"]
+                                                     "forward_mode", "flux_corrected_transport_e3sm",
+                                                     "ice_shelf_melt_e3sm"]
 
 
 @requires_gpu

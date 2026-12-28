@@ -10,6 +10,7 @@ _ROW = {
     "name": "landice",
     "module": "woof.hex.mpas_ice",
     "attr": "registry-options.json",
+    "lanes": {"e3sm": "registry-options-e3sm.json"},
     "verify": "woof.hex.mpas_ice.verify:verify",
 }
 
