@@ -66,8 +66,8 @@ def main():
     ap.add_argument("--forms", default="double,mixed,single")
     ap.add_argument("--batch", type=int, default=4096)
     args = ap.parse_args()
+    from woof import backend  # before cupy: the facade must be installed first
     import cupy as cp
-    from woof import backend
     from woof.cmaq import gas
     mech = gas.mechanism("cracmm2")
     ns, nj, nh = len(mech.species), len(mech.photolysis), len(mech.surface)
