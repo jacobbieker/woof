@@ -660,6 +660,16 @@ def _pointer_array_field(t) -> bool:
     return c.kind.name == "POINTER"
 
 
+def _holds_pointer(t, depth=0) -> bool:
+    """A struct, or an array of structs, with a pointer among its fields at any depth."""
+    c = t.get_canonical()
+    while c.kind.name in _ARRAY_KINDS:
+        c = c.element_type.get_canonical()
+    if c.kind.name != "RECORD" or depth > 8:
+        return False
+    return any(_space_qualified_field(f.type) or _holds_pointer(f.type, depth + 1) for f in c.get_fields())
+
+
 def _space_qualified_field(t) -> bool:
     """A field whose declaration carries an address space: a pointer, or an array of pointers."""
     from woof.backend.translate.spaces import _indirection
@@ -4816,6 +4826,11 @@ class _Rewriter:
         for index, p in enumerate(params):
             t = p.type
             pname = self._renamed(p.spelling or f"__woof_unnamed{index}")
+            if _holds_pointer(t.get_pointee() if t.get_canonical().kind == T.POINTER else t):
+                # THE BREAKAGE THIS PREVENTS: gfs_rrtmgp.cu's `const ColWork<R>* wp` holds the addresses the kernel
+                # writes.  MLX does not see those writes, and the arrays computed from them next were computed first:
+                # from the second call on, GFS v17's clouds were missing from its sunlight (up to 660 W/m2).
+                self._indirect_kernels.add(name)
             if t.get_canonical().kind.name in ("INCOMPLETEARRAY", "CONSTANTARRAY"):
                 self.refuse(p, f"kernel {name}: array parameter {pname!r}; declare it as a pointer")
             if t.get_canonical().kind == T.POINTER and t.get_pointee().get_canonical().kind == T.POINTER:

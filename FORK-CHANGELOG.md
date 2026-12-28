@@ -218,6 +218,11 @@ releases and is kept as upstream wrote it.
   the log; Noah and Grell-Devenyi then still keep their ordinary functions. Metal runs of earlier versions that set it by
   hand (also through `GPUWM_FWD_SPEED=1` or `WOOF_FWD_SPEED_ALL=1`) with one of the two are affected; no default, suite or
   `--arwen-plus` run was. CUDA takes upstream's default.
+- Metal: GFS v17's radiation and its Noah-MP lost the clouds in the sunlight from the second radiation call of a run on: up
+  to 660 W/m2 too much at the ground under cloud, without an error (longwave, clear sky and the first call were right). The
+  kernels write through addresses kept in a struct, and what read their results next did not wait for them. Metal runs of
+  `gfs_v17` with an earlier version are affected; CUDA was not. The same wait is in place for upstream 1.2.13's joined
+  tracer and field kernels.
 - Metal: `WOOF_REGIONAL_LES_FAST_LIBM` (the large-eddy closures, `km_opt = 2`, `3` and `5`) also stays off by default there:
   with it the mixing coefficients are ten times further from the strict form (1e-4 against 1e-5). `=1` turns it on.
 - Fix: the GSD 4.1 MYNN boundary layer (`bl_mynn_version = "gsd_41"`) with WOOF-ArWen+ and `WOOF_REGIONAL_FAST_LIBM=0`

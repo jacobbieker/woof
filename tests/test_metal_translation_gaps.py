@@ -409,6 +409,57 @@ extern "C" __global__ void k(float* a, float* b, float* out) {
     np.testing.assert_array_equal(cp.asnumpy(out), 2.0 * np.arange(4) + 10.0)
 
 
+_WRITES_THROUGH_A_STRUCT = r'''
+struct Inner { float* out; };
+struct Work { const float* in; Inner deep; };
+extern "C" __global__ void by_address(const Work* w, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float v = w->in[i];
+    for (int k = 0; k < 20000; ++k) v = v * 0.999f + 0.001f;      // long enough for the next operation to overtake it
+    w->deep.out[i] = v + 5.0f;
+}
+extern "C" __global__ void plain(const float* a, float* b, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) b[i] = a[i];
+}
+'''
+
+
+def test_a_kernel_that_writes_through_a_struct_of_addresses_is_finished_before_what_reads_it(cp):
+    """GFS v17's radiation: the next array operation read the kernel's outputs before the kernel had written them."""
+    import ctypes
+
+    class Work(ctypes.Structure):
+        _fields_ = [("in", ctypes.c_void_p), ("out", ctypes.c_void_p)]
+    module = cp.RawModule(code=_WRITES_THROUGH_A_STRUCT)
+    launched = {name: module.get_function(name) for name in ("by_address", "plain")}
+    assert [module._module.unit.kernels[name].indirect for name in launched] == [True, False]
+    n = 1 << 18
+    a = cp.ones(n, dtype=cp.float32)
+    for _ in range(4):
+        out = cp.zeros(n, dtype=cp.float32)
+        w = cp.asarray(np.frombuffer(bytes(Work(a.data.ptr, out.data.ptr)), dtype=np.uint8).copy())
+        launched["by_address"](((n + 63) // 64,), (64,), (w, np.int32(n)))
+        np.testing.assert_array_equal(cp.asnumpy((out >= 5.0).astype(cp.int32)), np.ones(n, np.int32))
+
+
+@pytest.mark.parametrize("name", ["joined_planes", "scalar_pack"])
+def test_the_joined_units_name_their_addresses(cp, name):
+    """Every kernel of these units that is given addresses is one whose addresses are read from its arguments."""
+    from pathlib import Path
+    from woof.backend.metal.loader import FLAT_ADDRESS_TABLES, translate_unit
+    if name == "scalar_pack":
+        from woof.core.scalar_pack import unit_source
+        from woof.core.dycore_fast import FAST_UNIT_OPTIONS
+        source, options = unit_source(), (*FAST_UNIT_OPTIONS, "-DPACK_N=2")
+    else:
+        from woof.core import kernels
+        source, options = (Path(kernels.__file__).parent / "joined_planes.cu").read_text(encoding="utf-8"), ()
+    found = {k for k, sig in translate_unit(name, source, options=options).kernels.items() if sig.indirect}
+    assert len(found) >= 4 and found <= FLAT_ADDRESS_TABLES
+
+
 def test_struct_field_array_of_pointers(cp):
     import ctypes
 
