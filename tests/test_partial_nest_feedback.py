@@ -88,6 +88,7 @@ def test_a_checkpoint_of_such_a_run_goes_on_with_a_warning(tmp_path, monkeypatch
 
 def test_woof_go_refuses_it_before_the_fetch_but_not_on_a_resume(tmp_path):
     import tomllib
+    from argparse import Namespace
     from woof import go_cli
     _loaded(tmp_path, WIND)
     (config,) = tmp_path.glob("*.toml")
@@ -96,5 +97,25 @@ def test_woof_go_refuses_it_before_the_fetch_but_not_on_a_resume(tmp_path):
         config.write_text(text.replace("[experiment]", "[experiment]\nfeedback = 1", 1))
     payload = tomllib.loads(config.read_text())
     with pytest.raises(go_cli.GoRefusal, match="allow_unstable_feedback"):
-        go_cli._refuse_partial_nests(config, payload)
-    go_cli._refuse_partial_nests(config, payload, resuming=True)
+        go_cli._refuse_unstable_feedback(Namespace(), config, payload)
+    go_cli._refuse_unstable_feedback(Namespace(restart="c.npz"), config, payload)
+    go_cli._refuse_unstable_feedback(Namespace(prepare_only=True), config, payload)
+
+
+def test_a_late_source_run_continues_and_an_ensemble_asks_before_its_members():
+    """The late-source launch resumes a checkpoint without --restart, so it is asked after that; the
+    ensemble route leaves ``go_main`` before ``_go_launch``."""
+    import ast
+    import inspect
+    import textwrap
+    from woof import go_cli
+
+    def calls(function):
+        found = sorted((node.lineno, node.func.id) for node in ast.walk(
+            ast.parse(textwrap.dedent(inspect.getsource(function))))
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name))
+        return [name for _line, name in found]
+    launch, whole = calls(go_cli._go_launch), inspect.getsource(go_cli)
+    assert launch.index("_continue_late_source") < launch.index("_refuse_unstable_feedback")
+    assert launch.index("_refuse_unstable_feedback") < launch.index("_checkpoint_run_bindings")
+    assert whole.index("_refuse_unstable_feedback(args, Path(args.config)") < whole.index("code = _go_recipe(args")

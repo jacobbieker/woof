@@ -5941,7 +5941,9 @@ though the still air in the nest moved about twice as fast as with the default
 (5.3 against 2.4 mm/s). The key only confirms the choice. It changes no number,
 and a one-way band does not need it. A run that already returned these fields
 can still be resumed from its checkpoint without the key, with a warning in
-the log. The MPAS route returns no wind or mass from a band.
+the log. `woof go` refuses before it fetches; `woof run-plan` and a direct
+runner call refuse when the forecast itself starts. The MPAS route returns no
+wind or mass from a band.
 
 **Rain and ice that fall through a band's interface (WRF route):
 `carry_fallout` in the band's `partial_nest` table, on by default in correct

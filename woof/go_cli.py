@@ -7350,6 +7350,7 @@ def _continue_late_source(args, config: Path, payload: dict) -> int | None:
         print(f"go: {said}; without --dry-run this command continues it from "
               f"{stop['checkpoint']} (--start-over starts at hour 0 instead)",
               flush=True)
+        args.late_source_continues = True
         return None
     fetch = payload.get("fetch") or {}
     work = late_source.free_folder(
@@ -8408,6 +8409,7 @@ def _go_config_main(args, *, observer=None) -> int:
         from woof.core.resident_admission import memory_gate_override as _gate
         try:
             with _gate(getattr(args, "no_memory_gate", False)), verification_scope(enabled), _each_advisory_once():
+                _refuse_unstable_feedback(args, Path(args.config), __import__("tomllib").loads(Path(args.config).read_text()))
                 code = _go_recipe(args, request, observer=observer)
             if code == 0 and getattr(args, "_roster_plan", None) is not None:
                 from woof.ensemble import roster_door
@@ -8763,7 +8765,28 @@ def _archive_dry_readiness(args, payload: dict, cycle) -> int | None:
     return code or None
 
 
-def _refuse_partial_nests(config: Path, payload: dict, *, resuming: bool = False) -> None:
+def _has_partial_nest(payload: dict) -> bool:
+    domains = payload.get("domain")
+    return isinstance(domains, list) and any(
+        isinstance(table, dict) and "partial_nest" in table for table in domains)
+
+
+def _refuse_unstable_feedback(args, config: Path, payload: dict) -> None:
+    """Refuse a new forecast whose two-way band returns mu, u or v without its key
+    (:func:`woof.core.partial_nest.refuse_unstable_feedback`), before its fetch.
+    A --restart is left to the runner, which reads the checkpoint."""
+    if (getattr(args, "prepare_only", False) or getattr(args, "restart", None) is not None
+            or declares_case_inputs(payload) or not _has_partial_nest(payload)):
+        return
+    from woof.core.partial_nest import refuse_unstable_feedback
+    from woof.experiment import load_experiment
+    try:
+        refuse_unstable_feedback(load_experiment(config), "woof go")
+    except ValueError as error:
+        raise GoRefusal(str(error)) from None
+
+
+def _refuse_partial_nests(config: Path, payload: dict) -> None:
     """A forecast launch refuses, before any fetch or preparation, a
     ``partial_nest`` band its route does not carry.  The prepared
     domain-tree route realizes the band on the restored tree
@@ -8771,25 +8794,17 @@ def _refuse_partial_nests(config: Path, payload: dict, *, resuming: bool = False
     it does not carry beside one; the tree preflight asks it again, for a
     direct runner call); a ``[case_data]`` launch builds its children on
     the experiment-tree route, which builds them full depth and refuses the
-    band.  A --prepare-only launch skips it and still prepares the band.
-    Feedback of mu, u or v without its key is refused too; when ``resuming``
-    the runner asks that against the checkpoint."""
-    domains = payload.get("domain")
-    if not isinstance(domains, list) or not any(
-            isinstance(table, dict) and "partial_nest" in table for table in domains):
+    band.  A --prepare-only launch skips it and still prepares the band."""
+    if not _has_partial_nest(payload):
         return
     from woof.core.model import (refuse_prepared_tree_partial_nests,
                                  refuse_real_partial_nests)
-    from woof.core.partial_nest import refuse_unstable_feedback
     from woof.experiment import load_experiment
     try:
         if declares_case_inputs(payload):
             refuse_real_partial_nests(load_experiment(config), "woof go ([case_data])")
         else:
-            experiment = load_experiment(config)
-            refuse_prepared_tree_partial_nests(experiment, "woof go")
-            if not resuming:
-                refuse_unstable_feedback(experiment, "woof go")
+            refuse_prepared_tree_partial_nests(load_experiment(config), "woof go")
     except ValueError as error:
         raise GoRefusal(str(error)) from None
 
@@ -8879,8 +8894,7 @@ def _go_launch(args, *, observer=None) -> int:
     config, payload = smoke_at_launch(args, config, payload)
     _extend_outdir(args, config, payload)
     if not getattr(args, "prepare_only", False):
-        _refuse_partial_nests(config, payload,
-                              resuming=getattr(args, "restart", None) is not None)
+        _refuse_partial_nests(config, payload)
     from woof.spectral_nudging.cli import source_preparation as nudging_source_preparation
     prepared_nudging = nudging_source_preparation(args, config, payload)
     if prepared_nudging is not None:
@@ -8901,6 +8915,9 @@ def _go_launch(args, *, observer=None) -> int:
         continued = _continue_late_source(args, config, payload)
         if continued is not None:
             return continued
+    # After the late-source continuation: that one resumes a checkpoint.
+    if not getattr(args, "late_source_continues", False):
+        _refuse_unstable_feedback(args, config, payload)
     # `woof branch` of a go run has resolved the bundle already
     # (woof.branch): CONFIG is the branch's copy and --bound-config the
     # configuration the bundle was prepared from.
