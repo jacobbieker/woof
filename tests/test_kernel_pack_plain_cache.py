@@ -74,3 +74,18 @@ def test_a_rewritten_copy_and_a_corrupt_pack(tmp_path, cache):
     with pytest.raises(lzma.LZMAError):
         kp.read(bad, {"nvrtc": [12, 8]})
     assert kp.compiler_of(bad) is None
+
+
+@pytest.mark.parametrize("value", ["0", "off", "False", "no"])
+def test_the_opt_out_neither_reads_nor_writes_a_copy(tmp_path, cache, monkeypatch, value):
+    monkeypatch.setenv("WOOF_PACK_PLAIN_CACHE", value)
+    path = _pack(tmp_path)
+    assert kp.read(path, {"nvrtc": [12, 8]}) == [{"a": 1}, {"b": "x"}]
+    assert not cache.exists()
+    monkeypatch.delenv("WOOF_PACK_PLAIN_CACHE")
+    kp.read(path, {"nvrtc": [12, 8]})
+    (copy,) = cache.glob("*.json")
+    copy.write_bytes(b"{not json")
+    monkeypatch.setenv("WOOF_PACK_PLAIN_CACHE", value)
+    assert kp.read(path, {"nvrtc": [12, 8]}) == [{"a": 1}, {"b": "x"}]
+    assert copy.read_bytes() == b"{not json"

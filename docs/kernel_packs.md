@@ -175,6 +175,7 @@ Each `.xz` pack a process reads is decoded once into
 and later processes read that copy instead (a rewritten pack drops the older copy of its path). On pb that took a
 `woof` process's pack load from 5.7 s to 1.8 s. The entry digests are checked on every read either way, a missing,
 unparsable or tampered copy is decoded again from the pack, and an unwritable cache only costs the decompression.
+`WOOF_PACK_PLAIN_CACHE=0` (also `off`, `false`, `no`) turns the copies off: every load decodes the pack and no copy is read or written.
 
 ## Persistent images and box provisioning
 
