@@ -37,6 +37,7 @@ import re
 import shutil
 import struct
 import subprocess
+import sys
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -54,6 +55,9 @@ INCLUDE = HERE / "include"
 OPT_FLAGS = ("-O2",)
 CXX_FLAGS = ("-std=c++17", "-fPIC", "-ffp-contract=off", "-fno-fast-math", "-fno-math-errno",
              "-fwrapv", "-fno-strict-aliasing", "-w")
+#: A unit's own names win over the process's.  Without it the kernels ``advance`` and ``step`` were glibc's old
+#: regular-expression functions of those names, and the launch never returned.  A Mac library binds its own already.
+LINK_FLAGS = () if sys.platform == "darwin" else ("-Wl,-Bsymbolic",)
 ENV_CACHE = "WOOF_HOST_CACHE"
 ENV_THREADS = "WOOF_HOST_THREADS"
 
@@ -333,7 +337,7 @@ class HostModule:
         expressions = tuple(str(e) for e in (name_expressions or ()))
         key = hashlib.sha256("\0".join((
             source, repr(defines), repr(include_dirs), *(_tree_digest(d) for d in include_dirs),
-            RT_HEADER.read_text(), _compiler_identity(), " ".join(CXX_FLAGS + _opt_flags()),
+            RT_HEADER.read_text(), _compiler_identity(), " ".join(CXX_FLAGS + _opt_flags() + LINK_FLAGS),
             repr(expressions))).encode()).hexdigest()[:24]
         cache = _cache_dir()
         cache.mkdir(parents=True, exist_ok=True)
@@ -390,7 +394,7 @@ class HostModule:
         tmp = so.with_name(f"{so.stem}.{os.getpid()}.tmp.so")
         rt = runtime()
         cmd = [cxx, *_opt_flags(), *CXX_FLAGS, "-shared", "-Wno-unknown-pragmas", str(cpp), "-o", str(tmp),
-               str(rt), f"-Wl,-rpath,{rt.parent}", "-lm"]
+               str(rt), f"-Wl,-rpath,{rt.parent}", *LINK_FLAGS, "-lm"]
         done = subprocess.run(cmd, capture_output=True, text=True)
         if done.returncode != 0:
             errors = [ln for ln in done.stderr.splitlines() if "error" in ln][:20] or \
