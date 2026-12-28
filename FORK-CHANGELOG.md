@@ -16,11 +16,18 @@ releases and is kept as upstream wrote it.
   then returns NaN. The coefficients now use the scheme's own 0.01 m/s floor, which WRF applies only to the value it
   carries to the next step. Points whose velocity scale is above the floor keep every word.
 - Known fault (correct-mode FQ43), in every release of this fork since 28 November 2026 (350a63746) and in this one:
-  on the WRF route, air in and near the lateral relaxation zone gets a wrong temperature. The mass that the boundary
-  adds there (WRF 4.8.1's form, `mu_relax_generation = "wrf_481"`, the default) brings no heat. In a test with air of
-  one potential temperature the error is 0.03 to 0.24 K after ten steps; its size in a real forecast has not been
-  measured. **Until the fix, which follows in the next pull request, set `mu_relax_generation = "wrf_471"`.** The
-  word-exact dynamics (`GPUWM_WRF_EXACT=1`) do not have the fault; `--physics-mode exact` alone does.
+  in a regional forecast on the WRF route with `mu_relax_generation = "wrf_481"`, air in and near the lateral
+  relaxation zone gets a wrong temperature. The mass that the boundary adds there (WRF 4.8.1's form) brings no heat.
+  In a test with air of one potential temperature the error is 0.03 to 0.24 K after ten steps; its size in a real
+  forecast has not been measured.
+  - Affected, because they take that value by default: `woof go` and our own preparation from global or HRRR data,
+    met_em files, `woof import` without `--wrf-version` (or with 3, 4, 4.8.1 or later), and wrfinput files whose title
+    names WRF 4.8.1 or later, WRF 3, or no readable release.
+  - Not affected, unless you set `"wrf_481"` yourself: wrfinput files whose title names WRF 4.0 to 4.8.0 (4.7.1 for
+    example), and runs continued from a checkpoint written before 28 November.
+  - **Until the fix, which follows in the next pull request, set `mu_relax_generation = "wrf_471"`** in the TOML, or
+    `--scheme mu_relax_generation=wrf_471` with WRF input files. The word-exact dynamics (`GPUWM_WRF_EXACT=1`) do not
+    have the fault; `--physics-mode exact` alone does.
 - Metal: `woof go` starts from an installed `metal-woof` wheel. A wheel built from any release from
   `metal-v1.2.10.1` until this one refuses its own libraries at start-up on a Mac. No wheel on PyPI has the fault
   (the newest there is 1.1.6.573), and running from a source checkout is not affected.
