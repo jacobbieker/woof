@@ -8428,7 +8428,9 @@ def terrain_drag_refusal(*, topo_wind, gwd_opt, bl_pbl_physics,
         return (f"gwd_opt = {gwd_opt} adds its drag inside WRF's PBL driver "
                 "(module_pbl_driver.F), which a run without a PBL scheme "
                 "never calls, and it reads the PBL height and top level the "
-                "scheme writes")
+                "scheme writes. Set gwd_opt = 0 on this domain, or select a PBL "
+                "scheme. A child takes its parent's value: woof downscale "
+                "--child-config FILE states the child's own")
     return None
 
 
