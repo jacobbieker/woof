@@ -184,6 +184,15 @@ def window_weight(start_s, dt, interval_s, *, since_frame=None, fixed_step=False
     return dt / (before + dt)
 
 
+def native_steps(cfg) -> int:
+    """WRF's ``idump``, steps per history interval (module_diag_nwp.F:220), as nwp_windows.cu computes it.
+
+    WRF counts the interval in whole minutes, so it is 0 for an interval under a minute, and WRF then takes
+    MOD(itimestep, 0).  That integer division by zero ended the process of a strict run on the CPU backend, and its result on a
+    card is undefined.  WRF has no answer to keep there, so such a run takes this engine's window."""
+    return int(np.float32(np.int32(cfg.output_interval_s / 60) * np.float32(60.)) / np.float32(cfg.dt))
+
+
 def update(state, cfg):
     """Native end-of-step reset, non-PSD windows, then scheme-specific PSD."""
     if not active(cfg):
@@ -204,7 +213,7 @@ def update(state, cfg):
     if step is None:  # Direct step API without an enclosing DomainClock.
         step = int(np.floor((state.elapsed_seconds-epoch) / cfg.dt + .5)) + 1
     # Strict mode keeps the native window arithmetic, W_MEAN's divisor included.
-    weight = 0. if native_window() else window_weight(
+    weight = 0. if native_window() and native_steps(cfg) > 0 else window_weight(
         float(state.elapsed_seconds)-epoch, float(cfg.dt), float(cfg.output_interval_s),
         since_frame=getattr(state, "_history_window", (None,))[0],
         fixed_step=not cfg.use_adaptive_time_step)
