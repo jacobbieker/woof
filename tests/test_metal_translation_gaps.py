@@ -1143,9 +1143,9 @@ extern "C" __global__ void plain_acc(Box* b, double* out) {
 
 @pytest.mark.parametrize("unit, macro, levels, out_of_line", [
     ("wsm5", "WSM5_KMAX", 128, False), ("wsm5", "WSM5_KMAX", 256, True),
-    ("wdm7", "WDM6_KMAX", 64, False), ("wdm7", "WDM6_KMAX", 80, True)])
+    ("wdm7", "WDM6_KMAX", 64, True), ("wdm7", "WDM6_KMAX", 80, True)])
 def test_the_wsm5_and_wdm7_tiers_that_crash_metals_compiler_are_out_of_line(unit, macro, levels, out_of_line):
-    """Fully inlined, these tiers end Metal's compiler service, and the run with it."""
+    """Fully inlined, these tiers end Metal's compiler service, and the run with it; WDM7 rains wrongly at every depth."""
     from woof.backend.translate import translate
     from woof.core.kernels import module_source_int_defines
     defines = ((macro, levels),) + ((("WDM_HAIL", 1),) if unit == "wdm7" else ())
