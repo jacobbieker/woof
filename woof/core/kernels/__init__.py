@@ -697,15 +697,14 @@ _METAL_ORDINARY_LIBM = {
 def _is_fast_libm_eligible(name: str) -> bool:
     """Whether the unit ``name`` has a fast-libm form that this backend builds right.
 
-    THE BREAKAGE THIS PREVENTS (1.2.13, whose default runs take the fast libm): with all of Noah's fast math in the unit the
+    THE BREAKAGE THIS PREVENTS (1.2.13): with all of Noah's fast math in the unit the
     Metal compiler drops the liquid soil water (SH2O) of layers 2 to 4: it came out empty on warm land in the first step, and
     the latent heat with it.  Leaving out any one part (exp, log, pow or the 32-bit sums) gave the right water, so it is
     the compiler and not the arithmetic; the ordinary form is the one Metal runs had before.  Grell-Devenyi moved nine times
     as far as a last-digit change of its input moves it; its cause is not found."""
     from woof.core import regional_speed
     if name in _METAL_ORDINARY_LIBM:
-        from woof import backend
-        if (backend._active or backend.requested()) == "mlx":       # reading a text does not install a backend
+        if regional_speed.on_metal():
             regional_speed.note_slow_path(regional_speed.FAST_LIBM_ENV, _METAL_ORDINARY_LIBM[name])
             return False
     return (

@@ -86,3 +86,26 @@ def test_noah_and_grell_devenyi_keep_the_ordinary_math_on_metal(monkeypatch, uni
     for name, keeps in (("cuda", False), ("mlx", ordinary)):
         monkeypatch.setattr(backend, "_active", name)
         assert (K.module_source(unit, fast_libm=True) == plain) is keeps, name
+
+
+@pytest.mark.parametrize("asked", ["WOOF_REGIONAL_FAST_LIBM", "GPUWM_FWD_SPEED", "WOOF_FWD_SPEED_ALL"])
+def test_the_fast_math_is_off_on_metal_unless_it_is_asked_for(monkeypatch, capsys, asked):
+    """Named breakage: on by default it gave wrong numbers in two schemes on Metal, without an error."""
+    from woof import backend, numerics
+    from woof.core import regional_speed as rs
+    for name in rs.RECORDED_ENVS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("GPUWM_WRF_EXACT", raising=False)
+    monkeypatch.setenv("GPUWM_NUMERICS", "fast")
+    monkeypatch.setenv(rs.FAST_DEFAULTS_ENV, "1")
+    monkeypatch.setattr(numerics, "_mode", "fast")                    # the tests above fixed it to strict
+    monkeypatch.setattr(rs, "_LIBM_NOTED", False)
+    for name, on in (("cuda", True), ("mlx", False)):
+        monkeypatch.setattr(backend, "_active", name)
+        assert rs.fast_libm_enabled() is on, name
+        assert (rs.FAST_LIBM_ENV in rs.fast_defaults_on()) is on, name
+        assert rs.les_fast_libm_enabled(), name
+    assert "experimental" not in capsys.readouterr().err
+    monkeypatch.setenv(asked, "1")
+    assert rs.fast_libm_enabled() and rs.fast_libm_enabled()
+    assert capsys.readouterr().err.count("experimental on Metal") == 1

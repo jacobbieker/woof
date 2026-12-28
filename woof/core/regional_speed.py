@@ -255,6 +255,22 @@ def fast_default_holds(env: str) -> bool:
     return True
 
 
+def on_metal() -> bool:
+    """Whether this process runs on Metal; asking installs no backend."""
+    from woof import backend
+    return (backend._active or backend.requested()) == "mlx"
+
+
+def default_parts() -> tuple[str, ...]:
+    """The parts of :data:`FAST_DEFAULT_ENVS` that are on by default on this backend.
+
+    THE BREAKAGE THIS PREVENTS (1.2.13): with ``WOOF_REGIONAL_FAST_LIBM`` on, Metal lost Noah's liquid soil water and
+    moved Grell-Devenyi's heating by 2 %, without an error.  It is off there unless it is asked for by name."""
+    if on_metal():
+        return tuple(name for name in FAST_DEFAULT_ENVS if name != FAST_LIBM_ENV)
+    return FAST_DEFAULT_ENVS
+
+
 def requested_by(env: str) -> str | None:
     """The variable that asks for the experimental switch ``env``, or None.
 
@@ -271,7 +287,7 @@ def requested_by(env: str) -> str | None:
         return None
     if all_fast_requested():
         return ALL_FAST_ENV
-    if env in FAST_DEFAULT_ENVS and fast_defaults_active():
+    if env in FAST_DEFAULT_ENVS and fast_defaults_active() and env in default_parts():
         return BY_DEFAULT
     return None
 
@@ -441,7 +457,7 @@ def fast_defaults_on(environ=None) -> list[str]:
     if not fast_defaults_active(environ):
         return []
     on = []
-    for name in FAST_DEFAULT_ENVS:
+    for name in default_parts():
         raw = env.get(name, "").strip().lower()
         if raw in _TRUTHY or raw in _FALSY or name in _DEFAULT_NOT_READ:
             continue
@@ -600,8 +616,18 @@ def _switch_enabled(sub_env: str, numerics_mode: str | None = None) -> bool:
     return fwd_on
 
 
+_LIBM_NOTED = False
+
+
 def fast_libm_enabled(numerics_mode: str | None = None) -> bool:
-    return _switch_enabled(FAST_LIBM_ENV, numerics_mode)
+    global _LIBM_NOTED
+    on = _switch_enabled(FAST_LIBM_ENV, numerics_mode)
+    if on and not _LIBM_NOTED and on_metal():
+        _LIBM_NOTED = True
+        import sys
+        print(f"note: {FAST_LIBM_ENV} is experimental on Metal, where it is off by default: it gave wrong numbers in "
+              "Noah and Grell-Devenyi, which keep their ordinary math", file=sys.stderr, flush=True)
+    return on
 
 
 def les_fast_libm_enabled(numerics_mode: str | None = None) -> bool:

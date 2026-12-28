@@ -58,12 +58,12 @@ def test_every_member_of_the_umbrella_is_a_default():
     assert set(rs.ALL_SUBSWITCH_ENVS) <= set(rs.FAST_DEFAULT_ENVS)
 
 
-@pytest.mark.parametrize("name", rs.FAST_DEFAULT_ENVS)
+@pytest.mark.parametrize("name", rs.default_parts())
 def test_each_part_is_on_and_a_named_zero_turns_that_part_off(name, monkeypatch):
     assert rs.requested_by(name) == rs.BY_DEFAULT
     monkeypatch.setenv(name, "0")
     assert rs.requested_by(name) is None
-    others = [other for other in rs.FAST_DEFAULT_ENVS if other != name]
+    others = [other for other in rs.default_parts() if other != name]
     assert all(rs.requested_by(other) == rs.BY_DEFAULT for other in others)
 
 
@@ -389,7 +389,7 @@ def test_another_configuration_runs_the_binary32_parts_and_one_line_says_why(mon
     said = capsys.readouterr().err
     assert not arwen_plus.requested()
     assert said.count("\n") == 1 and "WOOF-ArWen+ is not used by this run: mp_physics = 10" in said
-    assert all(rs.requested_by(name) == rs.BY_DEFAULT for name in rs.FAST_DEFAULT_ENVS)
+    assert all(rs.requested_by(name) == rs.BY_DEFAULT for name in rs.default_parts())
     assert arwen_plus.default_record() == {"on": False, "why": ["mp_physics = 10"]}
 
 

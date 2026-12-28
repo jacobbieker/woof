@@ -383,6 +383,9 @@ part off, or set one alone to `1` to turn on only that part.
 
 No whole-forecast speed for this group has been measured yet; 3.0.9 stated none.
 
+On Metal `WOOF_REGIONAL_FAST_LIBM` is off by default: it gave wrong numbers in Noah and in Grell-Devenyi there. Setting it
+to `1` turns it on for the other schemes, as an experiment; those two keep their ordinary math.
+
 ### What `WOOF_REGIONAL_FAST_LIBM` also does since 3.0.13
 
 - **Fast forms of five units.** MYNN PBL (all three generations), WSM6, P3, Grell-Freitas and Tiedtke
