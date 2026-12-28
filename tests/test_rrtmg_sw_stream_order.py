@@ -8,7 +8,8 @@ import pytest
 from woof.core import rrtmg_sw as sw
 
 
-def test_first_kernel_waits_once_per_stream_and_retains_the_stream():
+def test_first_kernel_waits_once_per_stream_and_retains_the_stream(monkeypatch):
+    monkeypatch.setenv("GPUWM_RRTMG_FAST", "0")          # the engine here has no kernels; the wait comes before the choice
     calls = []
 
     class Stream:
@@ -34,11 +35,12 @@ def test_first_kernel_waits_once_per_stream_and_retains_the_stream():
     assert engine._table_streams[2] is current[0]
 
 
-def test_a_finished_upload_is_not_waited_for():
+def test_a_finished_upload_is_not_waited_for(monkeypatch):
     """A stream being captured (the digital filter's passes) may not wait on
     an event recorded outside its capture: the unconditional wait stopped
     every DFI start on legacy RRTMG with cudaErrorStreamCaptureIsolation.
     A finished upload needs no wait; the stream is still remembered."""
+    monkeypatch.setenv("GPUWM_RRTMG_FAST", "0")
     calls = []
     stream = SimpleNamespace(ptr=7, wait_event=lambda event: calls.append(event))
     engine = object.__new__(sw.CudaSW)
