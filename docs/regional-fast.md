@@ -383,8 +383,10 @@ part off, or set one alone to `1` to turn on only that part.
 
 No whole-forecast speed for this group has been measured yet; 3.0.9 stated none.
 
-On Metal `WOOF_REGIONAL_FAST_LIBM` is off by default: it gave wrong numbers in Noah and in Grell-Devenyi there. Setting it
-to `1` turns it on for the other schemes, as an experiment; those two keep their ordinary math.
+On Metal `WOOF_REGIONAL_FAST_LIBM` is off by default, and `--arwen-plus` (`WOOF_FWD_SPEED_ALL=1`) does not turn it on: it
+gave wrong numbers in Noah and in Grell-Devenyi there. Setting it to `1` turns it on for the other schemes, as an experiment; those two keep their ordinary math.
+`WOOF_REGIONAL_LES_FAST_LIBM` is off there in the same way: with it, the mixing coefficients of `km_opt = 2` were 1e-4 from
+the strict form, without it 1e-5.
 
 ### What `WOOF_REGIONAL_FAST_LIBM` also does since 3.0.13
 
