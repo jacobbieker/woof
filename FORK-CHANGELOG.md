@@ -114,8 +114,8 @@ releases and is kept as upstream wrote it.
       `docs/regional-fast.md` and `docs/gfs-v17.md` describe each one.
       On the HRRR suite over Kansas (12 km, 18 to 21 UTC in November) the whole step from the last release raises the
       sensible heat flux by 23 W/m2 and the latent by 28 after 20 minutes, by 7 and 9 after one hour, and changes them by
-      -2 and +4 after three. With the sun, the start's interpolation and water, and all these switches put back, 2.7 and
-      1.1 W/m2 are left after 20 minutes and less than 1 from one hour on. The largest single part is
+      -2 and +4 after three. With the sun, the start's interpolation and water, the forced edge (`lbc_outflow`) and all
+      these switches put back, 2.1 and 2.0 W/m2 are left after 20 minutes, unexplained, and 0.4 or less from one hour on. The largest single part is
       `GPUWM_RUC_GROUND_COVER`: 12 and 4 W/m2 after 20 minutes, 8 and 2 after one hour;
     - in the tropics `woof domain` writes the step used elsewhere, 5 s per km, and the adaptive clock where the grid
       allows it: `--clock fixed`, then halve `time_step` in the file. `--clock tropical-adaptive` starts at the old

@@ -1,5 +1,6 @@
 """Opt-in calibrated ensemble products ([ensemble.calibration]), without CUDA (one CUDA cross-check)."""
 from contextlib import nullcontext
+from dataclasses import MISSING, fields
 from datetime import datetime
 import json
 import math
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from woof.config import RunConfig
 from woof.ensemble import calibration
 from woof.ensemble.admission import EnsembleMemoryModel, MemoryComponent
 from woof.ensemble.packing import CardBudget
@@ -303,8 +305,10 @@ def _run(tmp_path, request):
     def runner(member_inputs, **kwargs):
         current_capture()
         return {"status": "PASS"}
-    cfg = SimpleNamespace(dt=3, use_adaptive_time_step=True, mp_physics=16, dx=3000.0)
-    exp = SimpleNamespace(run_seconds=3600, start_time=datetime(2024, 1, 1), root=SimpleNamespace(run=cfg),
+    plain = {f.name: f.default for f in fields(RunConfig) if f.default is not MISSING}
+    cfg = SimpleNamespace(**{**plain, "dt": 3, "use_adaptive_time_step": True, "mp_physics": 16, "dx": 3000.0, "dy": 3000.0,
+                             "nx": 8, "ny": 8, "nz": 4})
+    exp = SimpleNamespace(run_seconds=3600, start_time=datetime(2024, 1, 1), root=SimpleNamespace(run=cfg, parent_id=0),
                           domains=(SimpleNamespace(grid_id=1, run=cfg),))
     session = PreparedEnsembleSession(request, output_directory=run, collector=collector,
         cards=(CardBudget(0, 1000),),
