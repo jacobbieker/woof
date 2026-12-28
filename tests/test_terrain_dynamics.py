@@ -659,9 +659,7 @@ def test_rhs_ph_hadv_order5_specified_narrowing():
     got, meta, cfg = hadv_of(53, "v")
     nz, ny, nx = cfg.nz, cfg.ny, cfg.nx
     hx = got[1:nz]
-    from woof.numerics import is_strict
-    third = (2, nx - 3) if is_strict() else ()
-    for i in (0, *third, nx - 1):              # spec columns
+    for i in (0, 2, nx - 3, nx - 1):           # spec columns, and WRF's x gate
         assert np.all(hx[:, :, i] == 0.0), f"column {i} must get no x adv"
     assert np.abs(hx[:, :, 1]).max() > 0.0     # 2nd-order columns live
     assert np.abs(hx[:, :, nx - 2]).max() > 0.0
@@ -681,17 +679,6 @@ def test_rhs_ph_hadv_order5_specified_narrowing():
     np.testing.assert_allclose(hx[:, :, nx - 2], -hadv2[:, :, nx - 2],
                                rtol=2e-4, atol=2e-4 * scale,
                                err_msg=f"2nd-order col {nx - 2}")
-
-    if not third:
-        csum = fcx[:, :, :nx] + np.roll(fcx[:, :, :nx], -1, axis=2)
-        w4 = np.array([-1.0, 8.0, 0.0, -8.0, 1.0]) / 12.0
-        d4 = sum(w4[o + 2] * np.roll(ph_i, o, axis=2) for o in range(-2, 3))
-        hadv4 = (0.25 / cfg.dx) * csum * d4 / meta["msft"][None]
-        for i in (2, nx - 3):
-            scale = np.abs(hadv4[:, :, i]).max()
-            np.testing.assert_allclose(hx[:, :, i], -hadv4[:, :, i],
-                                       rtol=2e-4, atol=2e-4 * scale,
-                                       err_msg=f"4th-order column {i}")
 
     # ---- y advection only (u = 0) ----
     got, meta, cfg = hadv_of(59, "u")
