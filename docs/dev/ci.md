@@ -231,6 +231,10 @@ source built for Apple silicon. It never touches `publish.yml` or
   the texts of the crates linked into its programs. The wheel lists every
   archive's checksum and the release that holds it. `rw_href` is left out: it
   needs an NVIDIA card.
+- **Linux and Windows:** `tools/build_bridge_bundle.py pack` puts the same three
+  texts, for everything its programs link, in `assets/licences/` of a bundle. The
+  wheels carry theirs in their own `licenses/` folder. This repository publishes
+  no Linux or Windows bundle, so this holds for one built from it.
 - **Reuse:** an archive that an earlier version's release holds is used from
   there and not attached again. That version must be on PyPI, the file must
   come from GitHub Actions, and a fresh download must have the recorded size

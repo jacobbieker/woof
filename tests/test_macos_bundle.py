@@ -148,6 +148,22 @@ def test_the_parts_hold_every_program_and_the_maps_each_with_its_licences(parts,
         _pinned(parts, tmp_path / "one", tmp_path / "pins.json")
 
 
+@pytest.mark.parametrize("platform", bridge_assets.SUPPORTED_PLATFORMS)
+def test_the_linux_and_windows_bundles_carry_the_texts_of_what_they_link(platform, tmp_path):
+    """THE BREAKAGE (found 27 Dec 2026): their only texts were the renderer's, beside the maps; PROJ's, c-blosc's,
+    Icechunk's and some 90 more were missing."""
+    _needs_cargo()
+    module = _load("tools/build_bridge_bundle.py")
+    held = {name: path.read_text() for name, path in module.collect_licences(platform, tmp_path)}
+    folder = f"{bridge_assets.ASSET_ROOT}/{bridge_assets.LICENCE_ROOT}"
+    assert set(held) == {f"{folder}/{name}" for name in ("LICENSE", "NOTICE", "THIRD-PARTY.txt")}
+    assert "PROJ 9.7.1" in held[f"{folder}/NOTICE"] and "licenses/HYDRO-PROJ-BUNDLED.txt" in held[f"{folder}/NOTICE"]
+    third = held[f"{folder}/THIRD-PARTY.txt"]
+    for crate, sign in {"blosc-src": "Francesc Alted", "icechunk": "text|taken under", "aws-lc-sys": "OpenSSL",
+                        **({"clipboard-win": "Boost Software License"} if platform.startswith("win") else {})}.items():
+        assert re.search(rf"^{crate} [\d.]+: ", third, re.M) and re.search(sign, third), crate
+
+
 def _needs_cargo():
     import shutil
     if shutil.which("cargo") is None:
