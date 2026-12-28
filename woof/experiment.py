@@ -3099,8 +3099,7 @@ def _leave_unusable_tree_settings_off(raw: dict, dom: dict, grid_id: int, kw: di
             warn(f"domain grid_id = {grid_id} of {source} runs without "
                  + " and ".join(f"{key} = {kw[key]}" for key in off)
                  + ", which [shared] sets for the whole tree: its bl_pbl_physics = "
-                 f"{int(dom['bl_pbl_physics'] or 0)} does not carry terrain drag; the other "
-                 "domains keep it",
+                 f"{int(dom['bl_pbl_physics'] or 0)} does not carry terrain drag",
                  why="State the key as 0 in this domain's own table to say so in the file.",
                  once=True)
         kw.update(dict.fromkeys(off, 0))

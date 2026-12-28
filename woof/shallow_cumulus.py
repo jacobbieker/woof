@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 #: Where a domain without a boundary-layer scheme got the option, and where to change it.
-_LES_REMEDY = (". A child or tile takes its parent's value: woof downscale --child-config FILE "
-               "states the child's own")
+_LES_REMEDY = (". A child or energy tile takes its parent's value: set it to 0 on the parent, or give "
+               "woof downscale the child's own settings with --child-config FILE")
 
 
 def shallow_refusal(shcu: int, pbl: int, edmf: int, cu: int, *, icloud: int = 1, icloud_bl: int = 1) -> str | None:
