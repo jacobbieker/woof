@@ -145,9 +145,19 @@ def test_the_slot_table_family_is_bit_identical_through_the_generic_entry():
                 f"step {step} {name}")
 
 
-def test_restart_round_trip_continues_bit_identically():
-    physics = dict(suite.MPAS_DEFAULT_PHYSICS, mp_physics=10, cu_physics=16)
-    reference = cases.run(cp, cases.build(physics), 4)
+@pytest.mark.parametrize("options", [
+    {"mp_physics": 10, "cu_physics": 16}, {"ra_lw_physics": 3, "ra_sw_physics": 3}, {"mp_physics": 29},
+    {"mp_physics": 38}, {"mp_physics": 28}], ids=["morrison-tiedtke", "cam-radiation", "rcon", "thompson-hail", "thompson-aero"])
+def test_restart_round_trip_continues_bit_identically(options):
+    if options.get("mp_physics") == 29:
+        from test_microphysics_fast_columns_gpu import _rcon_table
+        from woof.core.rcon import metal_refusal
+        if metal_refusal() is not None:
+            pytest.skip("RCON is refused on Metal")
+        _rcon_table()
+    physics = dict(suite.MPAS_DEFAULT_PHYSICS, **options)
+    reference_seam = cases.build(physics)
+    reference = cases.run(cp, reference_seam, 4)
     first = cases.build(physics)
     cases.run(cp, first, 2)
     payload = first.export_state()
@@ -172,6 +182,10 @@ def test_restart_round_trip_continues_bit_identically():
             theta=theta, pressure=fields["pressure"],
             z_interface=fields["z_interface"], w=fields["w"],
             rho_dry=fields["rho_dry"], species=species)
+    stored, resumed = reference_seam.export_state()["arrays"], second.export_state()["arrays"]
+    assert sorted(stored) == sorted(resumed)
+    for name, value in stored.items():
+        np.testing.assert_array_equal(resumed[name], value, name)
     with pytest.raises(ValueError, match="identity"):
         cases.build(dict(physics, mp_physics=8)).restore_state(payload)
 

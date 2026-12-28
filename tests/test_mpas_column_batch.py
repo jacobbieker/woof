@@ -486,3 +486,101 @@ def test_mp28_first_contact_lives_in_phase2_and_rides_the_payload():
     assert isinstance(
         inspect.getattr_static(mcb.MpasColumnBatchPhysics,
                                "aerosol_init_receipt"), property)
+
+
+def _bare_seam(radiation, *, mp_physics=10, scratch=(), aerosol=False, nz=48, ncol=2):
+    """A seam with only what restore_state touches: NumPy arrays, no device, no physics."""
+    from types import SimpleNamespace
+
+    from woof.io.restart import _radiation_owned_manifest
+
+    class Bare(mcb.MpasColumnBatchPhysics):
+        _starts_aerosol_once = aerosol
+
+        def _restart_manifest(self):
+            return {"seam/out": self.out, **_radiation_owned_manifest(self._driver),
+                    **{f"scratch/{name}": value for name, value in self._state._scratch.items()}}
+
+    seam = object.__new__(Bare)
+    held = {name: np.full((1, ncol), 3.0, np.float32) for name in scratch}
+    seam.out = np.zeros(ncol, np.float32)
+    seam._cp, seam._ncol, seam._pending_phase = np, ncol, mcb._PHASE1
+    seam._cfg = SimpleNamespace(mp_physics=mp_physics)
+    seam._identity, seam._kept_off, seam._step_index = {"schema": "test"}, (), 0
+    seam._microphysics_scheme, seam._aerosol_init = f"mp_physics={mp_physics}", None
+    seam._state = SimpleNamespace(
+        p=np.zeros((nz, 1, ncol), np.float32), elapsed_seconds=0.0, _scratch=held,
+        scratch=lambda shape, slot: held.setdefault(slot, np.zeros(shape, np.float32)))
+    seam._driver = SimpleNamespace(
+        radiation_callable=radiation, cumulus_callable=None, call_counts={}, microphysics_updates=0,
+        ysu_nan_guard_fires=0, carriers=SimpleNamespace(state=dict, restore=lambda _state: None))
+    return seam
+
+
+def test_cam_absorption_resumes_on_the_column_seam():
+    """Breakage: a resume with CAM radiation was refused, and a restore into a stepped seam was lost in copies."""
+    from test_cam_checkpoint import live, scheme
+
+    source = _bare_seam(live())
+    source._step_index = 5
+    payload = source.export_state()
+    fresh = _bare_seam(scheme())
+    fresh.restore_state(payload)
+    kept, want = fresh._driver.radiation_callable, source._driver.radiation_callable
+    assert (kept._abs_time, kept.update_count) == (want._abs_time, want.update_count) == (0.0, 2)
+    assert sorted(kept._retained) == sorted(want._retained) == ["absnxt_3d", "abstot_3d", "emstot_3d"]
+    for name, value in want._retained.items():
+        assert kept._retained[name].tobytes() == value.tobytes()
+    # back to a payload from before the first call
+    stepped = _bare_seam(live())
+    stepped.restore_state(_bare_seam(scheme()).export_state())
+    assert stepped._driver.radiation_callable._retained == {}
+    assert stepped._driver.radiation_callable._abs_time is None
+
+
+def test_a_cam_payload_without_an_array_is_refused_before_anything_changes():
+    from test_cam_checkpoint import live, scheme
+
+    source = _bare_seam(live())
+    source.out[:] = 7.0
+    payload = source.export_state()
+    del payload["arrays"]["radiation/owned/0/emstot_3d"]
+    fresh = _bare_seam(scheme())
+    with pytest.raises(ValueError, match="retained absorption"):
+        fresh.restore_state(payload)
+    assert not fresh.out.any()
+
+
+def test_rcon_resumes_with_its_settled_cloud_total():
+    """RCON makes the total at its first call: a fresh seam has none, and refused the payload that does."""
+    payload = _bare_seam(None, mp_physics=29, scratch=("mp_cloudnc",)).export_state()
+    fresh = _bare_seam(None, mp_physics=29)
+    fresh.restore_state(payload)
+    assert (fresh._state._scratch["mp_cloudnc"] == 3.0).all()
+    with pytest.raises(ValueError, match="do not cover this seam"):
+        _bare_seam(None, mp_physics=8).restore_state(payload)
+
+
+def test_an_aerosol_scheme_does_not_start_its_aerosol_again_after_a_resume():
+    """Breakage: with mp = 29 and 38 the resumed run took the surface emission from the running forecast's lowest
+    level; the payload did not say that the start had run."""
+    from woof.core import mpas_column_suite as suite
+
+    source = _bare_seam(None, mp_physics=38, aerosol=True)
+    source._step_index, source._aerosol_init = 4, {"nwfa2d_source": "caller-aerosol"}
+    payload = source.export_state()
+    fresh = _bare_seam(None, mp_physics=38, aerosol=True)
+    fresh.restore_state(payload)
+    assert fresh._aerosol_init == {"nwfa2d_source": "caller-aerosol"}
+    del payload["scalars"]["aerosol_init"]      # written before the record existed
+    older = _bare_seam(None, mp_physics=38, aerosol=True)
+    older.restore_state(payload)
+    assert older._aerosol_init["nwfa2d_source"] == "checkpoint"
+    payload["scalars"]["step_index"] = 0
+    unstarted = _bare_seam(None, mp_physics=38, aerosol=True)
+    unstarted.restore_state(payload)
+    assert unstarted._aerosol_init is None
+    for mp in suite._FIRST_CONTACT:
+        seam = object.__new__(suite.MpasColumnPhysics)
+        seam._cfg = type("Cfg", (), {"mp_physics": mp})
+        assert seam._starts_aerosol_once
