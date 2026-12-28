@@ -2842,6 +2842,22 @@ words under the fork's flags, so no smoke_05cd754 graph is added. Pull
 requests 215 (anthropogenic emissions) and 169 (RRFS-A smoke and dust
 starts) are in both producer pins already.
 
+### The dust file of the RRFS smoke and dust scheme (`woof hex dust-file`)
+
+The RRFS suites carry NOAA's FENGSHA dust on the GPU, but it reads its soil from a file made for the mesh
+(`dust_input`: sand and clay fraction, threshold friction velocity, sediment supply, monthly drag partition), and
+nothing made that file. `woof hex dust-file --mesh FILE --output dust.init.nc` makes it for any mesh, global or regional,
+from NOAA's published 0.1 degree data (FENGSHA 2022 v3.2, 59 MB, no account; `--show` prints the size, address and
+terms and fetches nothing; `--input` takes another file). Dust stays off by default.
+
+- `woof/hex/cell_overlap.py` gives the exact area each latitude/longitude box shares with each cell, in the plane of
+  longitude and sin(latitude), with neighbouring cells cut at the same points, so nothing is lost or counted twice. It
+  serves any field on such a grid: amounts are conserved, and means can have weights.
+- The sediment supply times area is kept, and checked to one part in a million against the source. The other four fields
+  are means weighted by the supply. NOAA's tool (rrfs-workflow `chem_prep_dust.sh`) interpolates between the four nearest
+  points of a 3 km file that is not public, so its file differs from this one.
+- See `components/hex/docs/smoke.md` for the forecast options.
+
 ### RRFS smoke runs: num_chem and the hourly fire files
 
 With `config_smoke_scheme = 'on'`, `config_dust_scheme = 'on'` or

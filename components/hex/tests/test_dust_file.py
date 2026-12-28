@@ -1,0 +1,133 @@
+"""``woof hex dust-file``: NOAA's dust inputs on a mesh's cells (woof.hex.dust_file)."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+netCDF4 = pytest.importorskip("netCDF4")
+
+from test_cell_overlap import _polygons
+from woof.hex import dust_file
+
+
+def _mesh(path: Path, level=3) -> Path:
+    polygons, _ = _polygons(level)
+    with netCDF4.Dataset(path, "w", format="NETCDF3_64BIT_OFFSET") as d:
+        d.sphere_radius = 1.0
+        d.createDimension("nCells", len(polygons["count"]))
+        d.createDimension("nVertices", polygons["latitude"].size)
+        d.createDimension("maxEdges", polygons["corners"].shape[1])
+        for name, values, dims in (("latVertex", polygons["latitude"], ("nVertices",)),
+                                   ("lonVertex", polygons["longitude"], ("nVertices",)),
+                                   ("areaCell", polygons["area_m2"] / 6371229.0 ** 2, ("nCells",)),
+                                   ("nEdgesOnCell", polygons["count"], ("nCells",)),
+                                   ("verticesOnCell", polygons["corners"] + 1, ("nCells", "maxEdges"))):
+            d.createVariable(name, "f8" if values.dtype.kind == "f" else "i4", dims)[:] = values
+    return path
+
+
+def _source(path: Path, step=2.0, months=range(12), **change) -> Path:
+    """A made-up FENGSHA file: one desert, the sea without soil, the file's own 999 m/s where no dust rises."""
+    lat, lon = np.arange(-90 + step / 2, 90, step), np.arange(-180 + step / 2, 180, step)
+    y, x = np.meshgrid(lat, lon, indexing="ij")
+    land, desert = x > -60, (x > 0) & (x < 60) & (y > -10) & (y < 40)
+    fields = {"sandfrac": np.where(land, 0.6 + x / 1000, np.nan), "clayfrac": np.where(land, 0.1 + y / 1000, np.nan),
+              "uthres": np.where(desert, 0.25 + y / 1000, 999.0), "sep": np.where(desert, 0.3 + x / 200, 0.0),
+              "albedo_drag": np.stack([np.where(desert, 0.5 + m / 100, 1e-6) for m in months])}
+    fields.update(change)
+    with netCDF4.Dataset(path, "w") as d:
+        d.createDimension("time", 12), d.createDimension("lat", lat.size), d.createDimension("lon", lon.size)
+        clock = d.createVariable("time", "f8", ("time",))
+        clock.units = "hours since 2018-01-01"
+        clock[:] = [(np.datetime64(f"2018-{m + 1:02d}-01") - np.datetime64("2018-01-01")).astype("m8[h]").astype(int)
+                    for m in months]
+        d.createVariable("lat", "f8", ("lat",))[:] = lat
+        d.createVariable("lon", "f8", ("lon",))[:] = lon
+        for name, values in fields.items():
+            d.createVariable(name, "f4", ("time", "lat", "lon")[3 - values.ndim:], fill_value=np.nan)[:] = values
+    return path
+
+
+def test_the_file_holds_what_the_scheme_reads_and_the_sources_supply(tmp_path):
+    mesh, source, output = _mesh(tmp_path / "mesh.nc"), _source(tmp_path / "soil.nc"), tmp_path / "dust.init.nc"
+    receipt = dust_file.make(mesh, output, source_file=source)
+    with netCDF4.Dataset(output) as d:
+        assert d.data_model == "NETCDF3_64BIT_OFFSET"
+        held = {name: np.asarray(d.variables[name][:]) for name in d.variables}
+        assert d.variables["rdrag_m_in"].dimensions == ("nCells", "nMonths")
+    assert set(held) == {"sandfrac_in", "clayfrac_in", "uthres_in", "ssm_in", "rdrag_m_in"}
+    assert all(v.dtype == np.float32 and np.isfinite(v).all() for v in held.values())
+    totals = receipt["checks"]["supply_area_m2"]
+    assert receipt["checks"]["mesh_is_global"] and totals["written"] == pytest.approx(totals["source_whole_grid"], rel=1e-6)
+    gives = held["ssm_in"] > 0
+    assert 0 < receipt["cells_with_supply"] == gives.sum() < gives.size
+    # The mark of a box without dust never reaches a cell that has supply, however small its share of desert.
+    assert 0.23 < held["uthres_in"][gives].min() and held["uthres_in"][gives].max() < 0.3
+    assert (held["uthres_in"][~gives] == 999).all() and (held["rdrag_m_in"][~gives] == 0).all()
+    np.testing.assert_allclose(held["rdrag_m_in"][gives], np.broadcast_to(0.5 + np.arange(12) / 100, (gives.sum(), 12)),
+                               rtol=1e-5)
+    assert json.loads((tmp_path / "dust.init.nc.json").read_text())["source_sha256"] == receipt["source_sha256"]
+
+
+def test_the_fields_are_the_ones_the_rrfs_registry_declares():
+    import xml.etree.ElementTree as ET
+    root = ET.parse(Path(dust_file.__file__).parent / "data/mpasphys-framework-rrfs-44c0849/src/core_atmosphere/Registry.xml")
+    stream = next(s for s in root.iter("stream") if s.get("name") == "dust_input")
+    assert {v.get("name") for v in stream.iter("var")} == set(dust_file.UNITS)
+    dims = {v.get("name"): v.get("dimensions") for v in root.iter("var") if v.get("name") in dust_file.UNITS and v.get("type")}
+    assert dims.pop("rdrag_m_in") == "nMonths nCells" and set(dims.values()) == {"nCells"}      # first runs fastest
+    options = {o.get("name") for o in root.iter("nml_option")}
+    assert set(dust_file.SETTINGS) <= options
+
+
+def test_an_unsuitable_source_is_refused_by_name(tmp_path):
+    mesh = _mesh(tmp_path / "mesh.nc", 1)
+    late = _source(tmp_path / "late.nc", months=[*range(1, 12), 0])
+    with pytest.raises(ValueError, match="January first"):
+        dust_file.make(mesh, tmp_path / "a.nc", source_file=late)
+    with pytest.raises(ValueError, match="not a FENGSHA dust input file"):
+        dust_file.make(mesh, tmp_path / "a.nc", source_file=mesh)
+    with pytest.raises(ValueError, match="mesh, static or init file"):
+        dust_file.make(late, tmp_path / "a.nc", source_file=_source(tmp_path / "soil.nc"))
+    assert not list(tmp_path.glob("a.nc*"))
+
+
+def test_an_output_is_not_replaced_unasked(tmp_path):
+    mesh, source = _mesh(tmp_path / "mesh.nc", 1), _source(tmp_path / "soil.nc")
+    dust_file.make(mesh, tmp_path / "a.nc", source_file=source)
+    with pytest.raises(FileExistsError):
+        dust_file.make(mesh, tmp_path / "a.nc", source_file=source)
+    with pytest.raises(ValueError, match="is an input"):
+        dust_file.make(mesh, mesh, source_file=source, overwrite=True)
+
+
+def test_the_download_is_named_first_kept_and_checked(tmp_path, monkeypatch, capsys):
+    import hashlib
+    body = b"soil"
+    row = {"file": "soil.nc", "bytes": 4, "sha256": hashlib.sha256(body).hexdigest(), "urls": ["https://a/", "https://b/"]}
+    asked = []
+
+    def copy(url, path, **_):
+        asked.append(url)
+        Path(path).write_bytes(b"other" if url == "https://a/" else body)
+
+    monkeypatch.setattr("woof.hex.net_retry.copy_url", copy)
+    path = dust_file.fetch(row, cache=tmp_path)
+    assert path.read_bytes() == body and asked == ["https://a/", "https://b/"]
+    assert dust_file.fetch(row, cache=tmp_path) == path and len(asked) == 2
+    path.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="digest differs"):
+        dust_file.fetch(row, cache=tmp_path)
+    row["urls"] = ["https://a/"]
+    path.unlink()
+    with pytest.raises(ValueError, match="another one now"):
+        dust_file.fetch(row, cache=tmp_path)
+    assert not list(tmp_path.iterdir())
+    # --show prints the size and the terms and moves nothing.
+    assert dust_file.main(SimpleNamespace(input=None, source=dust_file.DEFAULT, show=True)) == 0
+    said = capsys.readouterr().err
+    assert "59 MB" in said and "NOAA open data" in said and len(asked) == 3

@@ -51,8 +51,33 @@ own maps include both.
   well, and more of it the shorter the step; `--numerics strict` keeps that.
 - Smoke that is already in the air at the start, and smoke that arrives through the edge of a region, are not there:
   every run starts clean.
-- Dust (`config_dust_scheme`) is in the same scheme and runs on the GPU, but it needs a soil file for the mesh that no
-  command makes yet.
+- Dust is in the same scheme. It is off unless you turn it on, as below.
+
+## Dust
+
+Wind raises dust where the soil allows it. The scheme reads the soil from a file made for the run's mesh:
+
+```text
+woof hex dust-file --show
+woof hex dust-file --mesh init.nc --output dust.init.nc
+```
+
+The first prints what would be downloaded, how large it is (59 MB, once) and under which terms. The second downloads it
+and writes the file for any mesh, global or a region, in under a minute of processor time. It then prints the options that
+turn dust on, to add to `woof hex forecast`; they are the settings of NOAA's RRFS workflow. With `--smoke` as well, give
+`num_chem=3` in place of 2.
+
+- The soil data is NOAA's FENGSHA input of 2022, version 3.2: 0.1 degree, the whole globe, and a drag partition (how much
+  of the wind reaches the soil) for each month, which the run interpolates to its date. `--input` takes another FENGSHA
+  file of your own.
+- Each cell gets averages over its own area. The sediment supply times area is kept, and the command stops if the total
+  on the cells differs from the source's by more than one part in a million. Sand, clay, wind threshold and drag are
+  averaged over the part of the cell that can give dust. NOAA's own tool takes the four nearest source points instead.
+- The dust comes out as `dust_fine` and `dust_coarse`. `PM2_5` counts the fine part with the smoke; `PM10`, as NOAA's code
+  fills it, holds the coarse part alone.
+- `--stream-input`, which hands the file to the run, works on one card.
+- NOAA runs the scheme on cells of 3 km. Over larger cells the mean wind and the mean soil raise a different amount of dust
+  than the places inside them would; compare with observations before you trust totals.
 
 The simpler tracer option of `woof hex global --chemistry-config` is a separate path: see
 [chemistry transport](chemistry-transport.md) and [chemistry sources](chemistry-sources.md).
