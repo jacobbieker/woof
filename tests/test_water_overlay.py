@@ -154,14 +154,15 @@ _CAMPAIGN_KEYS_BOUND_FINGERPRINT = (
 #: below) at their defaults while the ocean is off.  So a default run keeps
 #: the 2.9.3 bytes and the anchor is the pre-campaign anchor again; the
 #: test below proves the keys are absent and that an active value binds.
-#: ... until four default-on correct-mode keys (CORRECT_MODE_DEFAULT_RUN_KEYS
+#: ... until default-on correct-mode keys (CORRECT_MODE_DEFAULT_RUN_KEYS
 #: below) landed in the run identity after it, each echoing its resolved value
 #: because the payload cannot tell a resolved default from a chosen one.  They
 #: are the ONLY move: tolerating them recovers _PRE_CAPABILITY_KEYS_FINGERPRINT
 #: byte for byte (the tests below do exactly that), so this is the rebind of
-#: 2026-12-13, attributed key by key to the commits named below.
+#: 2026-12-13, attributed key by key to the commits named below.  FQ43's
+#: lbc_relaxed_mass_heat is the fifth such key and the only move since.
 _ANCHOR_FINGERPRINT = (
-    "d2c397a830166d26b254644304dd630035623db4876e48e55bb68cfb65a18fae")
+    "b1166d3846b8375cf89ff441d89a30bebd74f5bfb3091bf09efcd7d995151063")
 
 #: development branch's PWP controls, absent while sf_ocean_physics = 0.
 SLAB_OCEAN_RUN_KEYS = ("ocean_levels", "ocean_analysis",
@@ -194,11 +195,12 @@ CORRECT_MODE_DEFAULT_RUN_KEYS = {
     "mu_relax_generation": "350a63746 WRF 4.8.1 P1b",
     "pd_adv_west_courant": "4801054e8 FQ13",
     "diff_6th_rate_per_second": "b6cc523c6 FQ20 (#1167)",
+    "lbc_relaxed_mass_heat": "FQ43",
 }
 
 
 def without_the_correct_mode_default_keys(monkeypatch, exp):
-    """Drop the four default-on keys from the identity payload.
+    """Drop the default-on keys from the identity payload.
 
     The same mechanism as ``_without_the_tiedtke_key``: widen
     RESTART_TOLERATED_RUN_FIELDS so the writer itself produces the payload

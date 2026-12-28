@@ -114,7 +114,9 @@ _KEYS_APPENDED_SINCE: tuple[str, ...] = (
        # WRF 4.8.1 P1b lateral MU relaxation generation (350a63746)
        "mu_relax_generation",
        # FQ22 the ice a Kessler nest leaves its parent (this child is one)
-       "nest_keeps_parent_ice"))
+       "nest_keeps_parent_ice",
+       # FQ43 the heat of the relaxation's held mass (specified or nested)
+       "lbc_relaxed_mass_heat"))
 
 
 def _write(monkeypatch, tmp_path):

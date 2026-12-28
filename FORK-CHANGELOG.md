@@ -15,12 +15,15 @@ releases and is kept as upstream wrote it.
   TEMF surface layer (`sf_sfclay_physics = 10`) gives zero exchange coefficients on the first step, and the land surface
   then returns NaN. The coefficients now use the scheme's own 0.01 m/s floor, which WRF applies only to the value it
   carries to the next step. Points whose velocity scale is above the floor keep every word.
-- Known fault (correct-mode FQ43), in every release of this fork since 28 November 2026 (350a63746) and in this one:
-  on the WRF route, air in and near the lateral relaxation zone gets a wrong temperature. The mass that the boundary
-  adds there (WRF 4.8.1's form, `mu_relax_generation = "wrf_481"`, the default) brings no heat. In a test with air of
-  one potential temperature the error is 0.03 to 0.24 K after ten steps; its size in a real forecast has not been
-  measured. **Until the fix, which follows in the next pull request, set `mu_relax_generation = "wrf_471"`.** The
-  word-exact dynamics (`GPUWM_WRF_EXACT=1`) do not have the fault; `--physics-mode exact` alone does.
+- New correction `lbc_relaxed_mass_heat` (correct-mode FQ43, default on). **Forecasts of the WRF route change near
+  their edges.** Since 28 November 2026 (350a63746) the mass that the lateral boundary adds in the relaxation zone
+  (WRF 4.8.1's form, `mu_relax_generation = "wrf_481"`) brought no heat, so air there got a wrong temperature: 0.03 to
+  0.24 K after ten steps in air of one potential temperature, now at most 0.005 K. @@EFFECT@@
+  Forecasts from `wrfinput` files written by WRF 4.8.0 or older select `wrf_471` by themselves and never had the fault.
+  `lbc_relaxed_mass_heat = false` goes back, and so does `woof_quirk_corrections = "none"`; the word-exact dynamics
+  (`GPUWM_WRF_EXACT=1`) keep every word. `--physics-mode exact` alone keeps the default dynamics and takes the
+  correction too. A checkpoint from before the key resumes without it and says so. Runs that were set to
+  `mu_relax_generation = "wrf_471"` because of this fault can drop that line.
 - Metal: `woof go` starts from an installed `metal-woof` wheel. A wheel built from any release from
   `metal-v1.2.10.1` until this one refuses its own libraries at start-up on a Mac. No wheel on PyPI has the fault
   (the newest there is 1.1.6.573), and running from a source checkout is not affected.
