@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import bz2
 import concurrent.futures as cf
+import gzip
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -83,8 +84,8 @@ class DecodedRadarData:
     max_timestamp_utc: float
 
 
-def _bzip2_all(stream: bytes) -> bytes:
-    """Every bzip2 stream in ``stream`` one after another; a cut-off end keeps what decoded."""
+def _bzip2_all(stream: bytes, whole: bool = False) -> bytes:
+    """Every bzip2 stream in ``stream`` one after another; a cut-off end keeps what decoded, or with ``whole`` raises."""
     out: List[bytes] = []
     rest = stream
     while rest[:3] == b"BZh":
@@ -92,34 +93,45 @@ def _bzip2_all(stream: bytes) -> bytes:
         try:
             out.append(dec.decompress(rest))
         except (OSError, EOFError, ValueError):
+            if whole:
+                raise
             break
         if not dec.eof:
+            if whole:
+                raise EOFError("it ends in the middle of a record")
             break
         rest = dec.unused_data
     return b"".join(out)
 
 
-def message_buffers(raw: bytes, workers: int = 1) -> List[bytes]:
-    """The uncompressed message bytes of a volume or chunk, one buffer per LDM record."""
+def message_buffers(raw: bytes, workers: int = 1, whole: bool = False) -> List[bytes]:
+    """The uncompressed message bytes of a volume or chunk, one buffer per LDM record.  ``whole``: a file that ends in the
+    middle of a record raises EOFError in place of giving the part before the cut."""
+    if raw[:2] == b"\x1f\x8b":        # the archive's files of before June 2016 are zipped as a whole; a cut one raises EOFError
+        raw = gzip.decompress(raw)
     pos = VOLUME_HEADER_BYTES if raw[:4] in (b"AR2V", b"ARCH") else 0
     if raw[pos:pos + 3] == b"BZh":
-        return [_bzip2_all(raw[pos:])]
+        return [_bzip2_all(raw[pos:], whole)]
     pieces: List[Tuple[bool, bytes]] = []
     n = len(raw)
     while pos + 4 <= n:
         size = abs(int.from_bytes(raw[pos:pos + 4], "big", signed=True))
         body = raw[pos + 4:pos + 4 + size]
         if size > 0 and body[:3] == b"BZh":
+            if whole and len(body) < size:
+                raise EOFError(f"it ends in the middle of a record, {size - len(body):,} bytes short")
             pieces.append((True, body))
             pos += 4 + size
             continue
         # no length-prefixed bzip2 record here: the rest is uncompressed messages
+        if whole and pieces and any(raw[pos:]):
+            raise ValueError(f"its record {len(pieces) + 1} is damaged, {n - pos:,} bytes from there on cannot be read")
         pieces.append((False, raw[pos:]))
         break
 
     def _one(item: Tuple[bool, bytes]) -> bytes:
         compressed, data = item
-        return _bzip2_all(data) if compressed else data
+        return _bzip2_all(data, whole) if compressed else data
 
     if workers > 1 and len(pieces) > 1:
         with cf.ThreadPoolExecutor(max_workers=workers) as ex:   # bz2 releases the GIL
@@ -214,8 +226,8 @@ def decode_buffers(buffers: Sequence[bytes], want: set[str], fallback_icao: str 
             if nblocks == 0 or _MSG31_HEADER.size + 4 * nblocks > len(body):
                 continue
             pointers = struct.unpack_from(f">{nblocks}I", body, _MSG31_HEADER.size)
-            if not icao:
-                icao = radar_id.decode("ascii", "replace").strip("\x00 ").upper()
+            has_vol = False
+            named, icao = icao, icao or radar_id.decode("ascii", "replace").strip("\x00 ").upper()
             nyq = float("nan")
             radial_moments: List[Tuple[str, int, float, float, np.ndarray, np.ndarray]] = []
             for ptr in pointers:
@@ -224,6 +236,7 @@ def decode_buffers(buffers: Sequence[bytes], want: set[str], fallback_icao: str 
                 kind = bytes(body[ptr:ptr + 1])
                 name = bytes(body[ptr + 1:ptr + 4])
                 if kind == b"R" and name == b"VOL" and ptr + _VOL_BLOCK.size <= len(body):
+                    has_vol = True
                     vol = _VOL_BLOCK.unpack_from(body, ptr)
                     lat, lon, height_m, feedhorn_m = vol[5], vol[6], vol[7], vol[8]
                     site = (float(lat), float(lon), float(height_m) + float(feedhorn_m))
@@ -235,6 +248,9 @@ def decode_buffers(buffers: Sequence[bytes], want: set[str], fallback_icao: str 
                                                name.decode("ascii", "replace").strip())
                     if mname in want:
                         radial_moments.append(_moment_values(body, ptr))
+            if not has_vol:             # every beam carries this block; what has none is noise read as a beam
+                icao = named
+                continue
             sb = sweeps.setdefault(int(elev_num), _SweepBuilder())
             i = len(sb.az)
             sb.az.append(float(az))
@@ -266,16 +282,17 @@ def _want(moments: Sequence[str]) -> set[str]:
 
 
 def decode_nexrad_bytes(raw: bytes, moments: Sequence[str] = ("REF", "VEL", "SW", "RHO"),
-                        fallback_icao: str = "", decompress_workers: int = 1) -> DecodedRadarData:
-    """Decode a whole Archive II volume or one real-time chunk held in memory."""
-    return decode_buffers(message_buffers(raw, workers=decompress_workers), _want(moments), fallback_icao)
+                        fallback_icao: str = "", decompress_workers: int = 1, whole: bool = False) -> DecodedRadarData:
+    """Decode a whole Archive II volume or one real-time chunk held in memory (``whole``: see message_buffers)."""
+    return decode_buffers(message_buffers(raw, workers=decompress_workers, whole=whole), _want(moments), fallback_icao)
 
 
 def decode_nexrad_file(path: str | Path, moments: Sequence[str] = ("REF", "VEL", "SW", "RHO"),
                        fallback_icao: str = "", decompress_workers: int = 1) -> DecodedRadarData:
-    """Decode an Archive II volume (or chunk) file."""
+    """Decode an Archive II volume file.  One that is empty or ends in the middle of a record raises, so that
+    a part is never counted as the whole volume."""
     return decode_nexrad_bytes(Path(path).read_bytes(), moments=moments, fallback_icao=fallback_icao,
-                               decompress_workers=decompress_workers)
+                               decompress_workers=decompress_workers, whole=True)
 
 
 def sweep_summary(dec: DecodedRadarData) -> Optional[Dict[str, object]]:

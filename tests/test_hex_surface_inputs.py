@@ -784,6 +784,9 @@ def test_the_cumulus_probe_leaves_a_conflicting_scoped_pair_to_validation():
     physics = {"mp_physics": 6, "bl_pbl_physics": 1, "sf_sfclay_physics": 1, "sf_surface_physics": 4,
                "shalconv": 0, "gf_deep_rain_evaporation_booking": True}
     assert probe_cumulus(physics)["cu_physics"] == 3
+    # --physics cu_physics=3 --physics ishallow=1 (and Grell 3D's own key): refused as keys without a Grell scheme.
+    assert probe_cumulus({"ishallow": 1})["cu_physics"] == 3 and probe_cumulus({"cugd_avedx": 3})["cu_physics"] == 5
+    assert "cu_physics" not in probe_cumulus({"ishallow": 0}) and probe_cumulus({"ishallow": 1, "cu_physics": 6})["cu_physics"] == 6
     with pytest.raises(ValueError, match="shalconv"):
         si.plan_config(physics)
 

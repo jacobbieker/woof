@@ -4,10 +4,14 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 
-import cupy as cp
 import numpy as np
 
 from woof.core.kernels import get_kernel
+
+try:
+    import cupy as cp
+except ImportError:      # woof.core.physics imports this module on hosts without a usable CuPy too
+    cp = None
 
 _TPB = 128
 _WORDS_PER_THREAD = 4

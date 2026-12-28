@@ -26,7 +26,7 @@ ORACLE = ROOT / "tests/data/oracles/gfl_wrf480_strict239"
 
 
 def _replay(cp, gfl, tile=1, order=None, files=("pre", "post_native_crgamma", "post_native_glibc239"), oracle=ORACLE,
-            thin_layer_downdraft=False, cloud=None):
+            thin_layer_downdraft=False, closed_heat=False, cloud=None):
     """Run the captured call (its 72 columns repeated ``tile`` times, or the captured columns ``order`` lists, in
     that order); return got, want, ncol, the oracle. ``cloud``: grid cloud water and ice in every word, with
     RunConfig.gf_grid_cloud on."""
@@ -62,7 +62,8 @@ def _replay(cp, gfl, tile=1, order=None, files=("pre", "post_native_crgamma", "p
         f.update({n: cp.full_like(f["t"], cloud) for n in gfl.CLOUD_FIELDS})
     out = gfl.launch_columns(f, ncol=ncol * tile if order is None else len(order), nz=d["kte"],
                              vertical=(d["kms"], d["kme"], d["kds"], d["kde"], d["kts"], d["kte"]),
-                             thin_layer_downdraft=thin_layer_downdraft, grid_cloud=cloud is not None)
+                             thin_layer_downdraft=thin_layer_downdraft, closed_heat=closed_heat,
+                             grid_cloud=cloud is not None)
     got = {n: cp.asnumpy(f[n]).T[None] for n in ("gdc", "gdc2") + LEVEL_INOUT}
     got.update({n: cp.asnumpy(f[n])[None] for n in SURF_INOUT + INT_INOUT})
     referee_gamma = wrf_exact.ENABLED and not wrf_exact.referee_correctly_rounded_trig()
@@ -220,6 +221,44 @@ def test_the_thin_layer_downdraft_changes_only_the_columns_wrf_loses(levels):
 
 
 @pytest.mark.gpu
+@pytest.mark.parametrize("levels", (49, 95, 400))
+def test_the_thin_layer_downdraft_with_the_closed_heat_budget(levels):
+    """Both edits of the scheme's text together, a kernel of its own: every column is
+    finite, the columns WRF finishes keep the words of the closed budget alone, and the budget acts where it rains.
+    No captured column rains at 95 levels, and at 400 only the three that WRF loses."""
+    cp = pytest.importorskip("cupy")
+    from woof.core import gfl_873b414 as gfl
+
+    where = {} if levels == 49 else dict(
+        oracle=ORACLE.with_name("gfl_wrf480_overflow"),
+        files=(f"pre_{levels}", f"post_{levels}_crgamma", f"post_{levels}_glibc239"))
+    closed, want, *_ = _replay(cp, gfl, closed_heat=True, **where)
+    thin, *_ = _replay(cp, gfl, thin_layer_downdraft=True, **where)
+    both, *_ = _replay(cp, gfl, closed_heat=True, thin_layer_downdraft=True, **where)
+    lost = np.isnan(want["rthcuten"]).any(axis=(0, 1))
+    assert lost.any() == (levels == 400)
+    assert np.isnan(closed["rthcuten"][..., lost]).any(axis=(0, 1)).all()       # the budget alone does not save them
+    rains = (thin["pratec"] > 0).reshape(-1, lost.size).any(axis=0)
+    assert rains.any() == (levels != 95)
+    assert (both["rthcuten"] != thin["rthcuten"])[..., rains].any() == rains.any()
+    for n in both:
+        assert np.isfinite(both[n]).all(), n
+        assert np.array_equal(both[n][..., ~lost].view(np.uint32), closed[n][..., ~lost].view(np.uint32)), n
+    if lost.any():
+        assert (both["pratec"][..., lost] > 0).all()
+
+
+@pytest.mark.gpu
+def test_the_edits_together_in_fast_numerics():
+    """Where a forecast runs them: strict numerics leaves the budget open."""
+    pytest.importorskip("cupy")
+    from _numerics_child import run
+    run(__file__, ["test_the_thin_layer_downdraft_with_the_closed_heat_budget",
+                   "test_the_grid_cloud_on_thin_layers",
+                   "test_a_run_hands_the_correction_to_the_kernel"], "fast", "0", timeout=5400)  # cold kernel builds
+
+
+@pytest.mark.gpu
 @pytest.mark.parametrize("key", ("zero_cloud", "grid_cloud"))
 def test_the_grid_cloud_gives_the_words_of_wrf_handed_the_same_cloud(key):
     """RunConfig.gf_grid_cloud (FQ39): 4.8.1's scheme with its driver's qc3d = qi3d = 0 read from the model instead."""
@@ -256,7 +295,8 @@ def test_the_grid_cloud_gives_the_words_of_wrf_handed_the_same_cloud(key):
 @pytest.mark.gpu
 @pytest.mark.parametrize("levels", (49, 95, 400))
 def test_the_grid_cloud_on_thin_layers(levels):
-    """Without cloud the switch gives WRF's words; with it, both corrections on, every column stays finite."""
+    """Without cloud the switch gives WRF's words; with it and both other edits, as a forecast in correct mode runs
+    the scheme, every column stays finite."""
     cp = pytest.importorskip("cupy")
     from woof.core import gfl_873b414 as gfl
 
@@ -269,7 +309,7 @@ def test_the_grid_cloud_on_thin_layers(levels):
         if got[n].dtype.kind == "f":
             same |= np.isnan(got[n]) & np.isnan(want[n])        # 400 levels: WRF's own NaN columns, any NaN
         assert same.all(), n
-    got = _replay(cp, gfl, cloud=1e-5, thin_layer_downdraft=True, **where)[0]
+    got = _replay(cp, gfl, cloud=1e-5, thin_layer_downdraft=True, closed_heat=True, **where)[0]
     for n in got:
         assert np.isfinite(got[n]).all(), n
 
@@ -288,15 +328,16 @@ def test_the_native_words_hold_in_fast_numerics():
 
 @pytest.mark.gpu
 def test_a_run_hands_the_correction_to_the_kernel(monkeypatch):
-    """The flag above is a launch argument: a run in correct mode passes it."""
+    """The flags above are launch arguments: a run in correct mode passes them, the budget in fast numerics."""
     pytest.importorskip("cupy")
+    from woof import numerics
     from woof.core import gfl_873b414 as gfl
     import test_gf_active_column_gpu as route
     given, launch = [], gfl.launch_lane_columns
 
     def seen(*args, **kwargs):
-        given.append(kwargs.get("thin_layer_downdraft"))
+        given.append((kwargs.get("thin_layer_downdraft"), kwargs.get("closed_heat")))
         return launch(*args, **kwargs)
     monkeypatch.setattr(gfl, "launch_lane_columns", seen)
     route._run(monkeypatch, None)
-    assert given and set(given) == {True}
+    assert given and set(given) == {(True, numerics.mode() == "fast")}

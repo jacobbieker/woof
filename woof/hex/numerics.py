@@ -23,11 +23,15 @@ mix in one run.  Every kernel cache key carries the effective options, so they n
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import os
 import threading
 from typing import Iterable
 
 ENV = "WOOF_HEX_NUMERICS"
+#: The engine's own switch: a door reads it too, where nothing names the hex mode.
+ENGINE_ENV = "GPUWM_NUMERICS"
 MODES = ("fast", "strict")
 DEFAULT = "fast"
 
@@ -79,6 +83,34 @@ def mode() -> str:
 
 def is_strict() -> bool:
     return mode() == "strict"
+
+
+def keeps_original() -> str | None:
+    """Why this process takes no repair of the original's arithmetic, or None where it takes them.
+
+    A repair changes what is calculated, so it follows the physics mode (woof.physics_repairs) and stays out under strict
+    numerics too.  A faster form of the same formula asks :func:`is_strict` alone."""
+    if is_strict():
+        return "strict numerics"
+    from woof.physics_repairs import process_mode
+    return "exact mode" if process_mode() == "exact" else None
+
+
+def repair_words() -> str:
+    """The mode a unit's repairs are chosen by: ``strict`` where the original's text stays (:func:`keeps_original`)."""
+    return "strict" if keeps_original() else "fast"
+
+
+def in_the_named_mode(make):
+    """``make`` (an init) with an exact ``physics_mode`` of its call or its arguments held for the process, so every step
+    of it asks :func:`keeps_original` the same question."""
+    @functools.wraps(make)
+    def held(*args, **kwargs):
+        from woof.physics_repairs import running
+        named = kwargs.get("physics_mode") or getattr(args[0] if args else None, "physics_mode", None)
+        with running("exact") if named == "exact" else contextlib.nullcontext():
+            return make(*args, **kwargs)
+    return held
 
 
 def set_mode(value: object, *, source: str = "--numerics") -> str:
@@ -214,8 +246,10 @@ def _determinism_receipt() -> dict:
 
 def resolve(cli_value: str | None, namelist_text: str | None = None) -> tuple[str, str]:
     """The mode a door runs and where it came from: ``--numerics``, else the namelist's
-    ``config_numerics`` (any group), else ``WOOF_HEX_NUMERICS``, else fast.  A namelist and a flag that
-    disagree are refused (the receipt would name one and the deck the other)."""
+    ``config_numerics`` (any group), else ``WOOF_HEX_NUMERICS``, else ``GPUWM_NUMERICS``, else fast.  A namelist and a flag that
+    disagree are refused (the receipt would name one and the deck the other).
+
+    THE BREAKAGE THIS PREVENTS: ``GPUWM_NUMERICS=strict woof hex forecast`` ran fast without a word."""
     named = None
     if namelist_text:
         import re
@@ -233,6 +267,8 @@ def resolve(cli_value: str | None, namelist_text: str | None = None) -> tuple[st
         return named, "namelist config_numerics"
     if os.environ.get(ENV):
         return normalise(os.environ[ENV], ENV), ENV
+    if os.environ.get(ENGINE_ENV):
+        return normalise(os.environ[ENGINE_ENV], ENGINE_ENV), ENGINE_ENV
     return DEFAULT, "default"
 
 
@@ -243,5 +279,5 @@ def _reset_for_tests() -> None:
 
 
 __all__ = ["DEFAULT", "ENV", "FAST_DEFINES", "FAST_FLAGS", "FAST_KERNEL_BASE", "MODES", "NumericsError",
-           "STRICT_KERNEL_BASE", "is_strict", "kernel_base", "mode", "normalise", "options", "receipt_block",
-           "resolve", "set_mode"]
+           "STRICT_KERNEL_BASE", "in_the_named_mode", "is_strict", "keeps_original", "kernel_base", "mode", "normalise", "options",
+           "receipt_block", "repair_words", "resolve", "set_mode"]

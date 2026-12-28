@@ -113,6 +113,7 @@ WOOF_F1(tan) WOOF_F1(asin) WOOF_F1(acos) WOOF_F1(atan) WOOF_F1(sinh) WOOF_F1(cos
 WOOF_F1(tanh) WOOF_F1(asinh) WOOF_F1(acosh) WOOF_F1(atanh) WOOF_F1(fabs) WOOF_F1(floor)
 WOOF_F1(ceil) WOOF_F1(trunc) WOOF_F1(round) WOOF_F1(rint) WOOF_F1(nearbyint) WOOF_F1(erf)
 WOOF_F1(erfc) WOOF_F1(tgamma) WOOF_F1(lgamma) WOOF_F1(rsqrt)
+WOOF_F1(sinpi) WOOF_F1(cospi)
 WOOF_F2(pow) WOOF_F2(atan2) WOOF_F2(fmin) WOOF_F2(fmax) WOOF_F2(fmod) WOOF_F2(copysign)
 WOOF_F2(hypot) WOOF_F2(fdim) WOOF_F2(remainder)
 #undef WOOF_F1

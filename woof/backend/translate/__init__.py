@@ -191,9 +191,22 @@ def _index():
     return ci.Index.create()
 
 
+#: CUDA's atomics; the translator refuses them by name on a 64-bit word.
+_ATOMICS = frozenset("atomic" + n for n in ("Add", "Sub", "Max", "Min", "Exch", "CAS", "Or", "And", "Xor", "Inc", "Dec"))
+#: Those the prelude has on a 64-bit word (its min, max, or, and, xor); the rest have no Metal form.
+_ATOMICS_64 = frozenset(("atomicMin", "atomicMax", "atomicOr", "atomicAnd", "atomicXor"))
+
+#: The binary32 form's add to a binary64 word (woof/fp32_source.py, 1.2.12).  It stands in every rewritten unit and needs a
+#: 64-bit compare-and-swap, which Apple GPUs lack.  It is left out here: a unit that does add to such a word is refused
+#: ("no matching function for call to 'atomicAdd'"), and every other unit compiles.
+_W64_ATOMIC_ADD = re.compile(r"^__device__ __forceinline__ float atomicAdd\(gpuwm_w64\* p, float v\) \{\n(?: .*\n)+\}\n", re.M)
+
+
 def preprocess(source: str, defines=(), include_dirs=()) -> str:
     """``defines``: the -D macros the unit's NVRTC options carry;
     ``include_dirs``: its -I directories, searched before woof's kernels."""
+    if "atomicAdd(gpuwm_w64*" in source:
+        source = _W64_ATOMIC_ADD.sub("", source)
     from woof.io.netcdf_serialization import run_process   # the prefetch thread starts this beside netCDF writes
     result = run_process(
         [_clang(), "-E", "-P", "-x", "c++", "-std=c++17", "-nostdinc", "-nostdinc++",
@@ -1962,6 +1975,43 @@ class _Rewriter:
         first, last = min(marks), max(marks)
         return first, last, self.span(stmts[first])[0], self._statement_end(stmts[last])
 
+    def _retry_to_block_end(self, block, stmts, cases, jumps, chain, wrappers) -> bool:
+        """One label that every jump goes back to -> ``while (true) { the block from the label on; break; }``, a jump
+        being ``continue``: the declarations after the label stay in scope to the block's end, and each pass makes them
+        again, as the jump does.  False (nothing edited) for any other shape: a second label, a jump forward or out of
+        a loop, switch or wrapper, a break or continue of the block meant for a loop around it.
+
+        THE BREAKAGE THIS PREVENTS: RUC's drainage fix (1.2.13, on in a default forecast) solves an overdrawn column a
+        second time this way, and no default forecast with RUC land started on Metal."""
+        if len(cases) != 1:
+            return False
+        label = next(iter(cases.values()))[1]
+        start = self.span(label)[0]
+        inside = [st for st in stmts if self.span(st)[0] >= start]
+        end = self._statement_end(inside[-1])
+        if any(True for st in inside for _ in self._unenclosed_jumps(st)):
+            return False
+        for g in jumps:
+            at = self.span(g)[0]
+            if at < start or any(w["rs"] <= at < w["close"] and w["rs"] >= self.span(block)[0] for w in wrappers):
+                return False
+            for a in chain(g)[1:]:
+                if self.span(a) == self.span(block):
+                    break
+                if a.kind.name in self._LOOPS:
+                    return False
+        tokens = list(label.get_tokens())
+        if len(tokens) < 2 or tokens[1].spelling != ":":
+            return False
+        self.edits.replace(tokens[0].extent.start.offset, tokens[1].extent.end.offset, "")
+        for g in jumps:
+            self.edits.replace(*self.span(g), "continue")
+        self.edits.insert(start, "while (true) { ", rank=-50_000 - (end - start))
+        self.edits.insert(end, " break; }", rank=_GOTO_CLOSE - 1)
+        wrappers.append({"kind": "retry", "rs": start, "close": end, "flag": None, "name": label.spelling,
+                         "jumps": [], "node": label, "block": block})
+        return True
+
     def _dispatch_block(self, block, jumps, n, parent, chain, wrappers):
         """The labels of one block, whatever the shape of their jumps ->
         ``while (true) { switch (st) { case 0: ... case k: ... } break; }``.
@@ -1985,6 +2035,9 @@ class _Rewriter:
             tops.append((g, next(a for a in chain(g) if parent(a) is not None
                                  and self.span(parent(a)) == self.span(block) and parent(a).kind == K.COMPOUND_STMT)))
         region = stmts[first:last + 1]
+        if any(st.kind == K.DECL_STMT for st in region) and self._retry_to_block_end(block, stmts, cases, jumps, chain,
+                                                                                     wrappers):
+            return
         for st in region:
             if st.kind == K.DECL_STMT:
                 self.refuse(st, "a declaration among the statements of a dispatched goto block")
@@ -4975,6 +5028,13 @@ class _Rewriter:
                 s, e = self.span(node)
                 self.edits.replace(s, e, "((void)0)")
                 continue
+            if kind == K.CALL_EXPR and node.spelling in _ATOMICS and (first := next(iter(node.get_arguments()), None)) is not None:
+                word = first.type.get_canonical().get_pointee()
+                at = self.span(node)[0]
+                if word.get_size() == 8 and node.spelling not in _ATOMICS_64 \
+                        and not any(s <= at < e for s, e in map(self.span, self.pruned.values())):   # those are dropped
+                    self.refuse(node, f"{node.spelling} on {word.spelling}: Apple GPUs have no 64-bit atomic add, exchange "
+                                      "or compare-and-swap")
             if kind == K.DECL_REF_EXPR and node.spelling in ("threadIdx", "blockIdx", "blockDim", "gridDim") \
                     and not self._shadows_builtin(node):
                 # Kernels have these as parameters; device functions that

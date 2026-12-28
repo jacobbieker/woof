@@ -15,6 +15,12 @@ from conftest import requires_gpu
 import test_ruc_gpu as T
 
 
+@pytest.fixture(autouse=True)
+def _reference_without_snow_books(monkeypatch):
+    """The kernel-by-kernel reference route has no snow books, a fast default since 1.2.13."""
+    monkeypatch.setenv("GPUWM_RUC_SNOW_BOOKS", "0")
+
+
 pytestmark = [pytest.mark.gpu, requires_gpu]
 FORK = Path(__file__).resolve().parents[1] / 'woof' / 'data' / 'ruc' / 'oracle_fork'
 

@@ -142,10 +142,11 @@ def known_findings() -> frozenset[str]:
 
 
 def route_findings(route: str) -> frozenset[str]:
-    """The finding ids one route applies: this table's rows for that route, plus,
-    for the WOOF-ArWen column route, every finding the imported engine carries."""
+    """The finding ids one route applies: this table's rows for that route and
+    those that correct the start every route reads, plus, for the WOOF-ArWen column
+    route, every finding the imported engine carries."""
 
-    names = {finding for finding, row in FINDINGS.items() if row.get("route") == route}
+    names = {finding for finding, row in FINDINGS.items() if row.get("route") in (route, "start")}
     if route == "arwen-column":
         engine = _engine_registry()
         if engine:
@@ -162,9 +163,13 @@ def validate(mode: Any, correct_skip: Iterable[str] | None = ()) -> tuple[str, t
             f"{list(PHYSICS_MODES)}")
     if isinstance(correct_skip, str):
         correct_skip = (correct_skip,)
+    correct_skip = tuple(correct_skip or ())
+    if correct_skip:
+        from .mpasphys.finding_names import tell_renamed
+        tell_renamed(correct_skip)              # five names that meant another repair in older builds
     known = known_findings()
     skip: list[str] = []
-    for finding in correct_skip or ():
+    for finding in correct_skip:
         if finding not in known:
             raise CorrectModeRefusal(
                 f"physics.correct_skip names {finding!r}, which this tree "
@@ -188,7 +193,8 @@ def terminal_record(value: Any) -> Any:
     """``value`` as a forecast prints it in the terminal: every correct-mode gap row without its ``owner`` field.
 
     The receipt file keeps the field (other programs read it); the line printed when a forecast finishes names each
-    gap, its slot and its reason, which is what a user acts on. The value given is not changed."""
+    gap, its slot and its reason, which is what a user acts on. A list of more than 64 rows is given as its length:
+    a 6 h region's ``stage_timings`` alone put 1.35 MB on one terminal line (0.7.13). The value given is not changed."""
     if isinstance(value, Mapping):
         out = {}
         for key, item in value.items():
@@ -199,6 +205,8 @@ def terminal_record(value: Any) -> Any:
                 out[key] = terminal_record(item)
         return out
     if isinstance(value, list):
+        if len(value) > 64:
+            return f"{len(value)} rows, in the receipt file"
         return [terminal_record(item) for item in value]
     return value
 
@@ -244,11 +252,24 @@ def receipt_block(mode: str, *, applied: Iterable[str] = (), skipped: Iterable[s
 #: THE BREAKAGE THIS PREVENTS: the backends' own receipts are not persisted on
 #: every route (the full-step LTS route writes none of them), so without this a
 #: correct-mode run's named gaps reached stderr and never its run receipt.
-_RUN_RECORD: dict[str, Any] = {"resolutions": 0, "applied": [], "gaps": []}
+_RUN_RECORD: dict[str, Any] = {"resolutions": 0, "applied": [], "gaps": [], "start": {}}
+
+
+def record_start(finding: str, detail: Mapping[str, Any] | None = None, gap: CorrectionGap | None = None) -> None:
+    """A correction of the start's own fields (``hex_route`` "start"), made before any engine resolves its options:
+    applied, or its named gap, with what was done to the fields under the receipt's ``correct_mode.start``."""
+
+    _note((finding,) if gap is None else (), () if gap is None else report_gaps([gap], context="the start's fields"))
+    if detail is not None:
+        _RUN_RECORD["start"][finding] = dict(detail)
 
 
 def _record(applied: Iterable[str], rows: Iterable[Mapping[str, Any]]) -> None:
     _RUN_RECORD["resolutions"] += 1
+    _note(applied, rows)
+
+
+def _note(applied: Iterable[str], rows: Iterable[Mapping[str, Any]]) -> None:
     for finding in applied:
         if finding not in _RUN_RECORD["applied"]:
             _RUN_RECORD["applied"].append(finding)
@@ -260,6 +281,20 @@ def _record(applied: Iterable[str], rows: Iterable[Mapping[str, Any]]) -> None:
             _RUN_RECORD["gaps"].append(dict(row))
 
 
+def older_receipt(receipt: Mapping[str, Any] | None, settings: Iterable[str]) -> Mapping[str, Any] | None:
+    """A backend's receipt, and this process's run record, once it runs without the corrections of WOOF 1.2.13."""
+    from woof.correct_mode import FINDINGS_OF_1_2_13
+    if receipt is None:
+        return None
+
+    def rest(applied: Iterable[str]) -> list[str]:
+        return [finding for finding in applied if finding not in FINDINGS_OF_1_2_13]
+
+    _RUN_RECORD["applied"] = rest(_RUN_RECORD["applied"])
+    _RUN_RECORD["settings_before_1_2_13"] = list(settings)
+    return {**receipt, "applied": rest(receipt.get("applied", ())), "settings_before_1_2_13": list(settings)}
+
+
 def run_record(mode: str, correct_skip: Iterable[str] = ()) -> dict[str, Any]:
     """The ``correct_mode`` block for this process's run receipt: what every
     engine resolution in this process applied and every named gap it hit."""
@@ -267,6 +302,10 @@ def run_record(mode: str, correct_skip: Iterable[str] = ()) -> dict[str, Any]:
     block = receipt_block(mode, applied=_RUN_RECORD["applied"], skipped=tuple(correct_skip),
                           gaps=_RUN_RECORD["gaps"])
     block["engine_resolutions"] = int(_RUN_RECORD["resolutions"])
+    if _RUN_RECORD["start"]:
+        block["start"] = {finding: dict(detail) for finding, detail in _RUN_RECORD["start"].items()}
+    if _RUN_RECORD.get("settings_before_1_2_13") is not None:
+        block["settings_before_1_2_13"] = list(_RUN_RECORD["settings_before_1_2_13"])
     if mode != PHYSICS_MODE_EXACT and not _RUN_RECORD["resolutions"]:
         block["note"] = ("no engine resolution ran in this process (physics off, or the physics ran in "
                          "another process, whose own receipt holds its correct_mode block)")
@@ -283,7 +322,7 @@ def record_kept_off(findings: Iterable[str]) -> None:
 def reset_run_record() -> None:
     """Forget this process's record (a new run in the same process)."""
 
-    _RUN_RECORD.update(resolutions=0, applied=[], gaps=[])
+    _RUN_RECORD.update(resolutions=0, applied=[], gaps=[], start={}, settings_before_1_2_13=None)
 
 
 def _rows(gaps: list[CorrectionGap], report: bool) -> list[dict[str, Any]]:
@@ -420,7 +459,7 @@ __all__ = [
     "KNOWN_FINDINGS", "LBC_FINDINGS", "OPTIONAL_CONSTRUCTOR_KEYS",
     "PHYSICS_MODES", "PHYSICS_MODE_CORRECT", "PHYSICS_MODE_EXACT",
     "door_argv", "engine_accepts", "engine_settings", "known_findings", "terminal_record",
-    "receipt_block", "report_gaps", "reset_run_record", "route_findings", "run_record",
+    "receipt_block", "record_start", "report_gaps", "reset_run_record", "route_findings", "run_record",
     "sealed_scalars", "validate",
     "without_mode_keywords",
 ]

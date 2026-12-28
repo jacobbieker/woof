@@ -153,8 +153,10 @@ def test_the_retention_is_the_flag_then_the_run_plan_knob_then_one(monkeypatch):
 #: (1,807,748,376); b6ea150a040 then made the chain's 3-D tendency rows and
 #: strict-only history strict-only, and 2.9.2's default RTE+RRTMGP
 #: radiation rows (COSZEN, the 16 top/bottom fluxes and their AC* twins,
-#: 33 planes) joined: 1,549,359,360 today.
-CHAIN_HISTORY_GROWTH = 1_549_359_360 / 1_278_768_100
+#: 33 planes) joined: 1,549,359,360.  3.0.20's default history leaves twelve
+#: scheme-internal fields out (041e9e3d93): 1,576,295,880 before it and
+#: 1,397,129,160 after it, read through child_disk_projection on both sides.
+CHAIN_HISTORY_GROWTH = 1_397_129_160 / 1_278_768_100
 
 
 def _the_long_child():
@@ -438,7 +440,7 @@ def test_the_plan_review_carries_the_disk_projection(
 def test_the_plan_review_names_the_child_history_selection(
         tmp_path, capsys, monkeypatch):
     """The plan says which [output] the child writes, on both routes: a
-    --point child the full inventory, and a --child-config child the
+    --point child the default preset, and a --child-config child the
     preset its file names, here with per-domain LES keys beside it (the
     route ``woof energy plan --topology wrf-tiles`` writes tiles for)."""
 
@@ -450,7 +452,7 @@ def test_the_plan_review_names_the_child_history_selection(
     capsys.readouterr()
     plan = json.loads(downscale_plan_path(
         tmp_path / "child-run", dry_run=True).read_text(encoding="utf-8"))
-    assert plan["history_selection"] == "preset=full"
+    assert plan["history_selection"] == "preset=standard"
 
     text = Path(plan["child_config"]).read_text(encoding="utf-8")
     les = {"km_opt": 3, "bl_pbl_physics": 0, "mix_isotropic": 1,

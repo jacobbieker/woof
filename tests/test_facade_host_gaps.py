@@ -285,6 +285,27 @@ def test_percentile_and_quantile_match_numpy(cp):
         np.quantile(a, [0.25], axis=0, keepdims=True).tolist()
 
 
+@pytest.mark.parametrize("numerics", ("fast", "strict"))
+def test_partition_puts_the_largest_last_without_the_host(cp, monkeypatch, numerics):
+    """WOOF-RDA 1.2.11's 4dvar gradient clip takes a block's largest entries with ``cp.partition``; it raised
+    BackendUnsupported at the first iteration."""
+    from woof.backend.facade import _ops
+
+    monkeypatch.setenv("GPUWM_NUMERICS", numerics)
+    monkeypatch.setenv("WOOF_HEX_NUMERICS", numerics)
+    a = np.abs(np.random.default_rng(5).standard_normal(20_001)).astype(np.float32)
+    a[::7] = a[3]
+    d, wide = cp.asarray(a), cp.asarray(a[:20_000].reshape(8, -1))
+    uploads = []
+    real = _ops.from_host
+    monkeypatch.setattr(_ops, "from_host", lambda h: (uploads.append(1), real(h))[1])
+    got, rows = cp.partition(d, a.size - 30), cp.partition(wide, 100, axis=1)
+    assert not uploads
+    assert got.dtype == np.float32
+    assert sorted(cp.asnumpy(got)[-30:].tolist()) == np.sort(a)[-30:].tolist()
+    assert cp.asnumpy(rows)[:, 100].tolist() == np.sort(a[:20_000].reshape(8, -1), axis=1)[:, 100].tolist()
+
+
 def test_cupyx_scatter_add_with_leading_slices_matches_numpy(cp, monkeypatch):
     """WOOF-RDA's global 4D-Var control-transform adjoint folds edge cotangents onto cells with
     ``cupyx.scatter_add(du_b, (slice(None), c0), du_e_b * w0)``; it raised BackendUnsupported."""

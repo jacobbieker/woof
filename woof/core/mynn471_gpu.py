@@ -15,6 +15,7 @@ import re
 import subprocess
 
 import numpy as np
+from woof.core.device_cache import module_cache
 
 DATA = Path(__file__).parents[1]/'data'/'mynn471'
 BUDGET = ('qshear', 'qbuoy', 'qdiss', 'qwt', 'dqke')
@@ -195,10 +196,13 @@ def _nvrtc_image(text,device,exact):
     return module,tuple(module.get_function(name) for name in names)
 
 
-@lru_cache(maxsize=32)
+@module_cache(maxsize=32)
 def image(nz,device,exact):
     import cupy as cp
-    text=source(nz)
+    from woof.fp32 import cold_fits
+    from woof.core.mynn_plume_heat import repaired
+    text=cold_fits(source(nz))         # before the digest: a shipped image must hold the words this run takes
+    text=repaired('mynn471',text)      # the buoyancy of the plumes' cloud (MY10); a strict process keeps WRF's words
     from woof.hip_backend import active
     if active():
         # AMD backend: nvcc cannot build a gfx code object. The same source and

@@ -77,7 +77,8 @@ def _default() -> str:
 
 def requested() -> str:
     """The backend this process would select, without installing it."""
-    name = os.environ.get(ENV, "").strip().lower() or _default()
+    # An installed facade answers to the name "cupy", so _default() would call it CUDA: `woof doctor` on a Mac did.
+    name = os.environ.get(ENV, "").strip().lower() or _active or _default()
     name = ALIASES.get(name, name)
     if name not in BACKENDS:
         raise BackendUnavailable(f"{ENV}={name!r}; expected one of {', '.join(BACKENDS)}")

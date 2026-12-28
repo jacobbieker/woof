@@ -195,6 +195,8 @@ def test_lbc_starts_at_the_boundary_floor_and_forecast_at_the_minute(tmp_path, m
     assert lbc[lbc.index("--stop-time") + 1] == "2026-11-05_20:00:00"
     assert lbc[lbc.index("--met-dir") + 1] == value["paths"]["lbc_met"]
     monkeypatch.setattr(door, "_orographic_statistics", lambda *a: None)
+    monkeypatch.setattr("woof.hex.mesh_rows._dimensions", lambda path: {"nCells": 1000})
+    monkeypatch.setattr(door, "region_cards", lambda *a: None)
     assert door._stage_forecast(args, value, _status())["returncode"] == 0
     forecast = calls[-1]
     assert forecast[forecast.index("--start-time") + 1] == "2026-11-05_07:40:00"

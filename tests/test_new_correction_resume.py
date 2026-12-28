@@ -8,7 +8,10 @@ from woof.quirk_corrections import RESUME_KEPT_KEYS
 
 #: What runs each correction's scheme.
 _GRELL_FREITAS = "moist = true\nmp_physics = 8\ncu_physics = 3\ncudt_minutes = 0.0\nbl_pbl_physics = 1\nsf_sfclay_physics = 1\nsf_surface_physics = 2"
-SCHEME = {"gf_thin_layer_downdraft": _GRELL_FREITAS, "gf_grid_cloud": _GRELL_FREITAS}
+SCHEME = {"gf_thin_layer_downdraft": _GRELL_FREITAS,
+          "temf_calm_exchange_floor": "moist = true\nmp_physics = 8\nbl_pbl_physics = 10\nsf_sfclay_physics = 10\nsf_surface_physics = 2",
+          "morrison_aero_vapour_limit": "moist = true\nmp_physics = 40",
+          "gf_grid_cloud": _GRELL_FREITAS}
 
 
 def _loaded(tmp_path, key, shared=""):
@@ -65,9 +68,9 @@ _FIRST = set("""afwa_ptype_cloud_top_intent bioemi_ket_added_once diff_6th_rate_
 
 def test_a_new_correction_is_added_to_the_kept_keys():
     """Without its key there, no older checkpoint resumes: append it to RESUME_KEPT_KEYS, last."""
-    from woof.correct_mode import CORRECTIONS
+    from woof.correct_mode import CORRECTIONS, KEYS_OF_1_2_13    # those of 1.2.13: keep_writer_settings, before_1_2_13
     keys = {key for c in CORRECTIONS for key in c.keys}
-    assert _FIRST < keys and keys - _FIRST == set(RESUME_KEPT_KEYS)
+    assert _FIRST < keys and keys - _FIRST - set(KEYS_OF_1_2_13) == set(RESUME_KEPT_KEYS)
 
 
 def _finding(key):
@@ -136,6 +139,42 @@ def test_a_nest_without_a_file_does_as_a_domain_that_runs_the_scheme(tmp_path, m
     assert third(runs, runs, d01={key: True}, d02={}) is False    # the nearest first
     assert third(off, off, d01={}, d02={}) is True                # a key the user turned off there tells nothing
     assert third(other, other, d01={}, d02={}) is True            # nor does a run without the scheme
+
+
+@pytest.mark.parametrize("key", RESUME_KEPT_KEYS)
+def test_a_one_domain_resume_of_another_release_reports_the_correction_once(tmp_path, monkeypatch, capsys, key):
+    """keep_writer_settings turns off every correction the checkpoint lacks: this one is off already."""
+    from woof import explain, numerics
+    from woof.config import ConfigurationRefused
+    from woof.core.tempo import adopt_checkpoint_generation
+    from woof.io import restart
+    monkeypatch.setattr(numerics, "is_strict", lambda: False)
+    if "cu_physics = 3" not in SCHEME[key]:            # gf_closed_column below acts on Grell-Freitas alone
+        added = [line for line in _GRELL_FREITAS.splitlines() if line.split(" = ")[0] not in SCHEME[key]]
+        monkeypatch.setitem(SCHEME, key, "\n".join([SCHEME[key], *added]))
+    said = []
+    monkeypatch.setattr(explain, "warn", lambda text, **k: said.append(text))
+    unset, off, on = (replace(e, domains=e.domains[:1]) for e in (
+        _loaded(tmp_path, key, value)[1] for value in ("", f"{key} = false", f"{key} = true")))
+    stored = {k: v for k, v in _echo(off.domains[0].run).items() if k not in (key, "gf_closed_column")}
+    header = {"config": stored, "domain_ids": [1], "producer": {"version": "1.2.10"}}
+    monkeypatch.setattr(restart, "read_restart_header", lambda path: header)
+    run = adopt_checkpoint_generation(unset, tmp_path / "c.npz").domains[0].run
+    printed = capsys.readouterr().err
+    assert (getattr(run, key), run.gf_closed_column) == (False, False)
+    assert sum(text.count(key) for text in said) == 1 and key not in printed
+    assert "gf_closed_column=False" in printed                 # the other one is that function's
+    with pytest.raises(ConfigurationRefused, match=f"{key} = false"):
+        adopt_checkpoint_generation(on, tmp_path / "c.npz")
+    # A correction only keep_writer_settings keeps: a written true is refused, a written false goes on.
+    for value in ("true", "false"):
+        named = _loaded(tmp_path, key, f"gf_closed_column = {value}")[1]
+        named = replace(named, domains=named.domains[:1])
+        if value == "true":
+            with pytest.raises(ConfigurationRefused, match="gf_closed_column = false"):
+                adopt_checkpoint_generation(named, tmp_path / "c.npz")
+        else:
+            assert adopt_checkpoint_generation(named, tmp_path / "c.npz").domains[0].run.gf_closed_column is False
 
 
 @pytest.mark.parametrize("key", RESUME_KEPT_KEYS)

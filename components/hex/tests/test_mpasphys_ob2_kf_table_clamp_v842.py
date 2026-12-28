@@ -51,8 +51,8 @@ def build(tmp_path, name, source):
 @pytest.fixture(scope='module')
 def libs(tmp_path_factory):
     path = tmp_path_factory.mktemp('kf_ob2')
-    return {'raw': build(path, 'raw', kf.CUDA_SOURCE), 'exact': build(path, 'exact', kf.cuda_source(())),
-            'correct': build(path, 'correct', kf.cuda_source(('OB2',)))}
+    return {'raw': build(path, 'raw', kf.CUDA_SOURCE), 'exact': build(path, 'exact', kf.cuda_text(())),
+            'correct': build(path, 'correct', kf.cuda_text(('OB2',)))}
 
 
 def columns():
@@ -126,11 +126,12 @@ def test_counts_only_reads_that_leave_the_buffer_and_clamp_keeps_them_in(libs, k
 
 
 def test_exact_text_is_the_upstream_read_behind_a_count():
-    exact, fixed = kf.cuda_source(()), kf.cuda_source(('OB2',))
+    exact, fixed = kf.cuda_text(()), kf.cuda_text(('OB2',))
     assert exact.count('KF_OOB(') == 5 and 'KF_OOB(' not in fixed.replace('#define KF_OOB', '')
     assert fixed.count('kf_min(kf_max((int(tp) + 1), 1), 219)') == 2 and fixed.count('kf_min(kf_max((int(tth) + 1), 1), 249)') == 2
     plain = '\n'.join(l for l in exact.splitlines() if 'KF_OOB' not in l and 'kf_oob' not in l)
-    assert plain.strip('\n') == kf.CUDA_SOURCE.strip('\n')
+    from woof.hex.mpasphys.one_way_out import labelled
+    assert plain.strip('\n') == labelled(kf.CUDA_SOURCE).strip('\n')
 
 
 class FakeCupy:

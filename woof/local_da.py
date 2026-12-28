@@ -389,7 +389,7 @@ def configuration(request: Request, rung: dict, *, background_probe=None):
     # cycle spine's exact millisecond lattice as well.
     shared = raw['shared']
     root = raw['domain'][0]
-    dt = dw.derived_time_step_s(rung['point'][0], rung['dx_m'],
+    dt = dw.derived_time_step_s(rung['dx_m'], ref_lat=rung['point'][0],
         run_seconds=duration, ratios=(), history_interval_s=rung['cadence_seconds'],
         restart_interval_s=rung['cadence_seconds'],
         physics_periods_s=dw._root_physics_periods(root, shared))

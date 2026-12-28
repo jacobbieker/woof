@@ -146,6 +146,8 @@ def single_to_double_rate() -> int:
     """How many times faster this card is in single than in double precision (its own device attribute)."""
     import cupy as cp
     rt = cp.cuda.runtime
+    if not hasattr(rt, "cudaDevAttrSingleToDoublePrecisionPerfRatio"):
+        return 64  # Apple GPUs have no binary64 hardware: the Metal backend works it in software
     return int(rt.deviceGetAttribute(rt.cudaDevAttrSingleToDoublePrecisionPerfRatio, int(rt.getDevice())))
 
 

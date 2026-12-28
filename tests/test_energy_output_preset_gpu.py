@@ -106,6 +106,17 @@ def _boundary(result):
             for name, value in result.boundary_fluxes.items()}
 
 
+def _unmoved(asked, plain, name):
+    """The same words; the fast RRTMGP form's fused solve has no clear-sky beam, so there the request
+    takes the paired solve, which adds in another order (3e-4 W/m2, 5e-9 K/s)."""
+    from woof.core import rrtmg_fast
+    if rrtmg_fast.enabled(rrtmgp=True):
+        bound = 2e-8 if name.startswith("rthraten") else 1e-3
+        np.testing.assert_allclose(asked, plain, rtol=0.0, atol=bound, err_msg=name)
+    else:
+        np.testing.assert_array_equal(asked, plain, err_msg=name)
+
+
 def test_rrtmgp_returns_the_clear_sky_pair_only_on_request():
     cp = pytest.importorskip("cupy")
     plain, _ = _rrtmgp_call(cp, requested=True)
@@ -128,13 +139,11 @@ def test_rrtmgp_returns_the_clear_sky_pair_only_on_request():
     # The request folds one more row: every other output keeps its words.
     for name in ("swdown", "gsw", "rthratensw", "rthratenlw", "glw",
                  "coszen", "swddir", "swddif"):
-        np.testing.assert_array_equal(
-            cp.asnumpy(getattr(asked, name)), cp.asnumpy(getattr(plain, name)),
-            err_msg=name)
+        _unmoved(cp.asnumpy(getattr(asked, name)), cp.asnumpy(getattr(plain, name)), name)
     before, after = _boundary(plain), _boundary(asked)
     assert set(before) == set(after)
     for name in before:
-        np.testing.assert_array_equal(after[name], before[name], err_msg=name)
+        _unmoved(after[name], before[name], name)
 
 
 def test_paired_clear_direct_beam_is_the_separate_clear_solve():

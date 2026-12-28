@@ -468,7 +468,8 @@ class _Namespace(types.ModuleType):
 
 linalg = _Namespace("cupy.linalg", np.linalg)
 fft = _Namespace("cupy.fft", np.fft)
-fft.config = types.SimpleNamespace(enable_nd_planning=False, get_plan_cache=lambda: None)
+fft.config = types.SimpleNamespace(
+    enable_nd_planning=False, get_plan_cache=lambda: types.SimpleNamespace(clear=lambda: None))
 random = _Namespace("cupy.random", np.random)
 
 

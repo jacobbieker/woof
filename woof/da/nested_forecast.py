@@ -968,13 +968,14 @@ def _initialize_child_physics(initialized, child_run, inventory,
 
     update_diagnostics(state, child_run.hypsometric_opt)
     lat, lon = grid.latlon_mass()
+    domain_center_lat = float(getattr(grid, "cen_lat", grid.ref_lat)
+                              if center_lat is None else center_lat)
     landuse = initialize_landuse(
         static["LU_INDEX"], soil_type=static["SCT_DOM"],
         urban_legend=int(getattr(child_run, "sf_urban_physics", 0)) > 0,
         landmask=static["LANDMASK"], snow=fields["SNOW"],
         xice=fields["SEAICE"], valid_time=valid_time,
-        cen_lat=float(getattr(grid, "cen_lat", grid.ref_lat)
-                      if center_lat is None else center_lat),
+        cen_lat=domain_center_lat,
         mminlu=str(landuse_identity["MMINLU"]),
         iswater=int(landuse_identity["ISWATER"]),
         islake=int(landuse_identity["ISLAKE"]),
@@ -1001,6 +1002,9 @@ def _initialize_child_physics(initialized, child_run, inventory,
         glw=constant_glw_wm2,
         radiation_start_time=valid_time, radiation_latitude=lat,
         radiation_longitude=lon,
+        # Goddard shortwave picks its ozone profile by the domain's centre.
+        **({"radiation_center_lat": domain_center_lat}
+           if int(getattr(child_run, "ra_sw_physics", 0)) == 2 else {}),
         **({"frc_urb2d": static.get("FRC_URB2D")}
            if int(getattr(child_run, "sf_urban_physics", 0)) == 1 else {}),
         **lake_physics_inputs(child_run, static),
@@ -1009,7 +1013,8 @@ def _initialize_child_physics(initialized, child_run, inventory,
             xice=fields["SEAICE"], fractional_seaice=True))
     from woof.core.landuse import surface_snow_albedo
     driver.fields["snoalb"][...] = cp.asarray(
-        surface_snow_albedo(child_run, static, driver.noah_params),
+        surface_snow_albedo(child_run, static, driver.noah_params,
+                            mminlu=landuse_identity["MMINLU"]),
         dtype=cp.float32)
     driver.fields["lai"][...] = cp.asarray(lai, dtype=cp.float32)
     driver.fields["shdmin"][...] = cp.asarray(

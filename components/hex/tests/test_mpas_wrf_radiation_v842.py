@@ -282,7 +282,7 @@ def test_binding_hands_the_slots_obscuration_and_gases(engines):
             arguments=SimpleNamespace(calendar={"current_date": "2024-04-08_18:00:00"}), config=SimpleNamespace())
         session.layout = SimpleNamespace(dimensions=dict(nVertLevels=nl, nCellsSolve=n))
         tables = {"curr_julday": np.array(98.75, np.float32), "gmt": np.array(18.0, np.float32),
-                  "julday": np.array(99, np.int32)}
+                  "julday": np.array(99, np.int32), "year": np.array(2024, np.int32)}
         p.session, p.values, p.rrtmg_sw_v842_resources = session, {}, sw
         p.native = SimpleNamespace(get_table=lambda name: (tables[name.rsplit(".", 1)[1]],))
         return p
