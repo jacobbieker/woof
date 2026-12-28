@@ -240,12 +240,14 @@ SUBGRID = ("fraction", "cloud", "qc", "qi", "qr", "qg")
 
 
 def rates(folder, light, *, now, height, column_ozone, temperature, density, zmid, ztop, ozone, no2, cloud,
-          qc, qi, qr, qs, qg, aerosol=None, subgrid=None, corrected=True, batch=BATCH):
+          qc, qi, qr, qs, qg, aerosol=None, subgrid=None, corrected=True, lowest_layer=None,
+          batch=BATCH):
     """(rates per minute [rate, level, column], light at the ground [wavelength, column], W m-2).
 
     ``light``: sky()'s dict.  Heights in m above ground, ``ozone`` and ``no2`` in ppm, water in kg/kg, ``aerosol``
     (3, wavelength, level, column) of extinction and scattering (1/m) and asymmetry factor.  ``subgrid``: convective
-    cloud, SUBGRID's fields.  ``corrected=False`` is the source's reading of the cloud tables (phot.cu, cq_ice_class)."""
+    cloud, SUBGRID's fields.  ``corrected=False`` is the source's reading of the cloud tables (phot.cu, cq_ice_class).
+    ``lowest_layer``: the lowest layer dims the light too (default: as ``corrected``); the source leaves it out."""
     import cupy as cp
     sizes, adjust, floats, optics = _device_tables(folder)
     nj, nwl = (int(v) for v in tables(folder)[0][[0, 2]])
@@ -278,5 +280,5 @@ def rates(folder, light, *, now, height, column_ozone, temperature, density, zmi
                 "density", "zmid", "ztop", "ozone", "no2", "cloud", "qc", "qi", "qr", "qs", "qg")),
             NULL if aerosol is None else aerosol, *(subgrid[k] if subgrid is not None else NULL for k in SUBGRID),
             np.int32(nlay), np.int32(ncol), np.int32(first), np.int32(count), np.int32(batch),
-            np.int32(bool(corrected)), work, profile, out, part, ground))
+            np.int32(bool(corrected)), np.int32(bool(corrected if lowest_layer is None else lowest_layer)), work, profile, out, part, ground))
     return out, ground

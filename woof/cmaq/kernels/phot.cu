@@ -446,12 +446,12 @@ __device__ void cq_cloud(const CqTables &T, int w, const CqWater &q, float radiu
 enum { D_E1, D_E2, D_E3, D_E4, D_CUP, D_CDN, D_CUPTN, D_CDNTN, D_TAUSLA, D_GAM, D_Y = D_GAM + 2, D_SLOTS = D_Y + 2 };
 enum { F_DENS, F_O3, F_NO2, F_DZ, F_DSDH, F_DTAU, F_OM, F_G, F_SNOW, F_GRAUPEL, F_FLUX = F_GRAUPEL + 2, F_SLOTS = F_FLUX + 2 };
 
-// TWOSTREAM_S (Toon et al. 1989, delta Eddington) with TRIDIAGONAL.  Layers from the top: the air above the
-// model, then the model's, except its lowest one, which the source leaves out (NLEVEL - 1 layers); a model layer's
-// actinic flux is the one at its upper face.  Returns the downward irradiance at the lowest face.
-__device__ float cq_twostream(int nlay, int nlevel, int stride, double *wd, float *wf, float mu, float rsfc, int flux) {
+// TWOSTREAM_S (Toon et al. 1989, delta Eddington) with TRIDIAGONAL.  layers from the top: the air above the
+// model, then the model's nlay, the lowest one only with layers = nlay + 1; the source solves NLEVEL - 1 = nlay.  A
+// model layer's actinic flux is the one at its upper face.  Returns the downward irradiance at the lowest face.
+__device__ float cq_twostream(int layers, int nlay, int nlevel, int stride, double *wd, float *wf, float mu, float rsfc, int flux) {
     double tausla = 0.0, tauc = 0.0;
-    for (int i = 0; i < nlay; ++i) {
+    for (int i = 0; i < layers; ++i) {
         const float gu = WF(F_G, i), omu = WF(F_OM, i);
         const double f = (double)(gu * gu);
         const double gi = ((double)gu - f) / (1.0 - f);
@@ -488,7 +488,7 @@ __device__ float cq_twostream(int nlay, int nlevel, int stride, double *wd, floa
         WD(D_CDNTN, i) = dn * expon1;
         WD(D_TAUSLA, i) = expon1;  // only its exponential is used below
     }
-    const int last = nlay - 1, rows = 2 * nlay;
+    const int last = layers - 1, rows = 2 * layers;
     double bet = 1.0 / WD(D_E1, 0), y = bet * (0.0 - WD(D_CDN, 0)), superdiagonal = -WD(D_E2, 0);
     WD(D_Y, 0) = y;
     for (int row = 1; row < rows; ++row) {
@@ -525,12 +525,12 @@ __device__ float cq_twostream(int nlay, int nlevel, int stride, double *wd, floa
     }
     for (int row = rows - 2; row >= 0; --row) WD(D_Y, row) = WD(D_Y, row) - WD(D_GAM, row + 1) * WD(D_Y, row + 1);
     float down = 0.0f;
-    for (int i = 0; i < nlay; ++i) {
+    for (int i = 0; i < layers; ++i) {
         const double y1 = WD(D_Y, 2 * i), y2 = WD(D_Y, 2 * i + 1);
         const float fdr = (float)WD(D_TAUSLA, i);
         const float edn = (float)(y1 * WD(D_E3, i) + y2 * WD(D_E4, i) + WD(D_CDNTN, i));
         const float eup = (float)(y1 * WD(D_E1, i) + y2 * WD(D_E2, i) + WD(D_CUPTN, i));
-        WF(flux, last - i) = fdr + edn * 2.0f + eup * 2.0f;
+        if (i < nlay) WF(flux, nlay - 1 - i) = fdr + edn * 2.0f + eup * 2.0f;
         if (i == last) down = mu * fdr + edn;
     }
     return down;
@@ -545,7 +545,7 @@ extern "C" __global__ void cmaq_photolysis(
     const float *no2, const float *cloud, const float *qc, const float *qi, const float *qr, const float *qs,
     const float *qg, const float *aerosol, const float *sub_fraction, const float *sub_cloud, const float *sub_qc,
     const float *sub_qi, const float *sub_qr, const float *sub_qg,
-    int nlay, int ncol, int first, int count, int stride, int corrected, double *work, float *profile,
+    int nlay, int ncol, int first, int count, int stride, int corrected, int lowest_layer, double *work, float *profile,
     float *rates, float *sub_rates, float *surface_light) {
     const int t = blockIdx.x * blockDim.x + threadIdx.x;
     if (t >= count) return;
@@ -693,7 +693,7 @@ extern "C" __global__ void cmaq_photolysis(
             WF(F_OM, 0) = top_ray / (top_ray + top_ozone);
             WF(F_G, 0) = 0.05f;
             WF(F_DTAU, 0) = top_ozone + top_ray;
-            const float down = cq_twostream(nlay, nlevel, stride, wd, wf, mu, AT(albedo, w), F_FLUX + pass);
+            const float down = cq_twostream(lowest_layer ? nlevel : nlay, nlay, nlevel, stride, wd, wf, mu, AT(albedo, w), F_FLUX + pass);
             const float light = solar * T.watt[w] * down;
             if (pass == 0) AT(surface_light, w) = light;
             else AT(surface_light, w) = cq_max(1.0f - part, 0.0f) * AT(surface_light, w) + part * light;

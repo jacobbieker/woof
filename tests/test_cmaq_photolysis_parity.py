@@ -125,3 +125,26 @@ def test_the_corrected_cloud_tables_change_ice_cloud_only(case):
     cloudy = np.setdiff1d(np.flatnonzero(lit), clear)
     assert len(cloudy) and (got[:, :, cloudy] != want["rates"][:, :, cloudy]).any()
     assert np.abs(got[3][:, lit] / want["rates"][3][:, lit] - 1.0).max() < 0.5
+
+
+def test_fog_in_the_lowest_layer_dims_the_light(case):
+    """``lowest_layer`` against the source's own solution of the same column on a 1 mm layer, which it leaves out."""
+    import cupy as cp
+    _, _, given, want = case
+    up = lambda a: cp.asarray(np.ascontiguousarray(a, np.float32))  # noqa: E731
+    fog = {k: given[k].copy() for k in ("cloud", "qc", "qr", "qg", "qi", "qs")}
+    for k, value in (("cloud", 1.0), ("qc", 5e-4), ("qr", 0.0), ("qg", 0.0), ("qi", 0.0), ("qs", 0.0)):
+        fog[k][0] = value
+    now = dict(subgrid=None, **{k: up(a) for k, a in fog.items()})
+    _, _, rates, ground = run(case, lowest_layer=True, **now)
+    _, _, without, bright = run(case, lowest_layer=False, **now)
+    below = {k: np.concatenate([a[:1], a]) for k, a in {**{k: given[k] for k in FIELDS if k not in ("pressure", "qv")}, **fog}.items()}
+    below["cloud"][0] = 0.0
+    below["ztop"][0], below["zmid"][0] = 1e-3, 5e-4
+    aerosol = np.concatenate([given["aerosol"][:, :, :1], given["aerosol"]], axis=2)
+    _, _, deeper, floor = run(case, lowest_layer=False, subgrid=None, aerosol=up(aerosol), **{k: up(a) for k, a in below.items()})
+    lit = want["coszen"] > 0.1
+    np.testing.assert_allclose(ground[:, lit], floor[:, lit], rtol=2e-3)
+    np.testing.assert_allclose(rates[3][:, lit], deeper[3][1:][:, lit], rtol=2e-3)
+    assert (ground[5, lit] < 0.95 * bright[5, lit]).all()
+    assert (ground[:, want["coszen"] < 0.0] == 0.0).all()

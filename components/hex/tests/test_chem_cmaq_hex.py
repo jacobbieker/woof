@@ -55,4 +55,4 @@ def test_one_mode_per_config(tmp_path):
 def test_the_defaults_leave_the_mode_to_choose_the_fixes(tmp_path):
     path = config(tmp_path, keep_clock=False)
     _mech, _rows, settings = chem_cmaq_hex.load(path, json.loads(path.read_text()))
-    assert [settings[k] for k in chem_cmaq_hex.FIXES] == [False, None, None]
+    assert [settings[k] for k in chem_cmaq_hex.FIXES] == [False, None, None, None]

@@ -10,17 +10,19 @@ advances each point, in the source's order (PHOT, then CHEM).
 Not here yet: emission, deposition, aerosol dynamics (the surface rates on particles are zero and aerosol does not
 dim the light), cloud chemistry, convective cloud and boundary-layer mixing of the rows, lateral boundaries, and MPAS-CMAQ's ozone from the driving
 model above 300 hPa (a uniform ``initial`` leaves the stratosphere's ozone wrong; it is the O3 row that dims the light).
-As in the source, the lowest layer's own optical depth does not enter the two-stream solution.
+As in the source, a layer's rates take the light at its upper face.
 
 Keys: ``mechanism`` ("cracmm2"), ``total_ozone`` (Dobson units, or the path of CMAQ's OMI table),
 ``chemistry_interval`` (s, 0 = every step), ``initial`` (species -> ppmv, or the unit particles are carried in; the rest start at
 1e-30), ``land_use`` ("modis" or "usgs", the land surface's categories), ``columns`` (species with a burden in the
-history).  Three keys choose the source's behaviour over the corrected one; ``physics-mode exact`` turns all three:
+history).  Four keys choose the source's behaviour over the corrected one; ``physics-mode exact`` turns all four:
 
 * ``keep_clock``: after a failed solver step go on from where it stopped (false: the source starts the whole step
   again from what it had reached);
 * ``corrected_light``: cloud tables read at the particle's size, 10 mbar model top, start time with its minutes
   (woof/cmaq/kernels/phot.cu; false: as the source does);
+* ``lowest_layer_light``: the lowest model layer's gas, cloud and aerosol dim the light at the ground (false: the
+  source's two-stream solution stops at that layer's upper face, so fog in it does nothing);
 * ``particles_per_mass``: false carries the particle species in ug m-3, as the source hands them to MPAS.
 """
 from __future__ import annotations
@@ -37,7 +39,7 @@ import numpy as np
 
 MODE = "cmaq"
 SCHEMA = "gpuwm-hex.chemistry/v1"
-FIXES = ("keep_clock", "corrected_light", "particles_per_mass")
+FIXES = ("keep_clock", "corrected_light", "lowest_layer_light", "particles_per_mass")
 KEYS = frozenset(("mechanism", "total_ozone", "chemistry_interval", "initial", "land_use", "columns", *FIXES))
 COLUMNS = ("O3", "NO2", "CO", "SO2", "HCHO")
 FLOOR = 1.0e-30  # CMIN, hrinit.F
@@ -275,7 +277,7 @@ class HexCmaqChemistry:
             self.mech.folder, light, now=now, height=cp.ascontiguousarray(z[0]), column_ozone=ozone,
             temperature=c["temperature"], density=rho, zmid=middle, ztop=cp.ascontiguousarray(top), ozone=rows[at("O3")],
             no2=rows[at("NO2")], cloud=self._cloud(fields, c), corrected=corrected,
-            **{k: c[k] for k in ("qc", "qi", "qr", "qs", "qg")})
+            lowest_layer=self.fixes["lowest_layer_light"], **{k: c[k] for k in ("qc", "qi", "qr", "qs", "qg")})
         ice = surface["seaice"] if surface["seaice"] is not None else light["seaice"]
         gas.step(self.mech, rows, temperature=c["temperature"], pressure=c["pressure"], qv=c["qv"], density=rho,
                  water=surface["open"], ice=ice, photolysis=rates, seconds=seconds, keep_clock=self.fixes["keep_clock"],
