@@ -8,7 +8,7 @@ seam's identity, so ``--restart-other-build`` refused every column checkpoint of
 from __future__ import annotations
 
 import ast
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from functools import lru_cache
 from types import MappingProxyType
 from typing import Any
@@ -17,6 +17,8 @@ from typing import Any
 SUNSHINE_KEY = "swint_opt"
 #: The sun's position and strength, whose default 1.2.13 changed; in no checkpoint's identity.
 SUN_KEY = "solar_generation"
+#: ``--physics`` keys a suite writes at the engine's own default since 1.2.13: the same run in another text.
+WRITTEN_DEFAULTS = {"ishallow": 0}
 
 
 def later_keys() -> tuple[str, ...]:
@@ -24,20 +26,32 @@ def later_keys() -> tuple[str, ...]:
     return KEYS_OF_1_2_13
 
 
-def without_later_keys(physics: Mapping[str, Any], *, sunshine: bool) -> dict[str, Any]:
-    """``physics`` without the keys 1.2.13 added; ``sunshine``: the sealing set swint_opt, not the run."""
-    drop = {*later_keys(), *((SUNSHINE_KEY,) if sunshine else ())}
+def _later(physics: Mapping[str, Any], sunshine: bool, written: Collection[str]) -> set[str]:
+    return {*later_keys(), *((SUNSHINE_KEY,) if sunshine else ()),
+            *(key for key in written if physics.get(key) == WRITTEN_DEFAULTS[key])}
+
+
+def without_later_keys(physics: Mapping[str, Any], *, sunshine: bool, written: Collection[str] = ()) -> dict[str, Any]:
+    """``physics`` without the keys 1.2.13 added; ``sunshine``: the sealing set swint_opt, not the run; ``written``: the
+    :data:`WRITTEN_DEFAULTS` to leave out too."""
+    drop = _later(physics, sunshine, written)
     return {key: value for key, value in physics.items() if key not in drop}
 
 
-def plan_without_later_keys(plan: Any, *, sunshine: bool) -> Any:
-    """:func:`without_later_keys` on a sealed ``plan_identity``, which holds the plan's read-only mapping as its text."""
+def plan_without(plan: Any, drop: Collection[str]) -> Any:
+    """A sealed ``plan_identity`` whose physics lacks the keys ``drop``. It holds the plan's read-only mapping as its
+    text."""
     if isinstance(plan, str):
         inside = ast.literal_eval(plan.removeprefix("mappingproxy(").removesuffix(")"))
-        return str(MappingProxyType(plan_without_later_keys(inside, sunshine=sunshine)))
+        return str(MappingProxyType(plan_without(inside, drop)))
     if "physics" not in plan:
         return plan
-    return {**plan, "physics": without_later_keys(plan["physics"], sunshine=sunshine)}
+    return {**plan, "physics": {key: value for key, value in plan["physics"].items() if key not in drop}}
+
+
+def plan_without_later_keys(plan: Any, physics: Mapping[str, Any], *, sunshine: bool, written: Collection[str] = ()) -> Any:
+    """:func:`without_later_keys` on a sealed ``plan_identity``, whose run was given ``physics``."""
+    return plan_without(plan, _later(physics, sunshine, written))
 
 
 def runs_older(words: Mapping[str, Any], live: Mapping[str, Any]) -> bool:
@@ -58,13 +72,14 @@ def constructor_of(constructor: Any, payload: Any, live: Any) -> Any | None:
     words = seam.get("identity") if isinstance(seam, Mapping) else None
     if make is None or not all(isinstance(item, Mapping) for item in (identity, words, live)):
         return None
+    written = tuple(key for key in WRITTEN_DEFAULTS if key not in (words.get("physics") or ()))
     if constructor.physics_mode != "exact":
-        return make() if runs_older(words, live) else None
-    written = identity.get("constructor_identity_sha256")
-    if written == constructor.identity_sha256:
+        return make(written) if runs_older(words, live) else None
+    digest = identity.get("constructor_identity_sha256")
+    if digest == constructor.identity_sha256:
         return None
-    older = make()       # exact mode has no corrections to tell by: only the land fields differ
-    return older if older is not None and older.identity_sha256 == written else None
+    older = make(written)       # exact mode has no corrections to tell by: only the land fields differ
+    return older if older is not None and older.identity_sha256 == digest else None
 
 
 def kept(before: Any, after: Any, land: bool) -> list[str]:
@@ -89,4 +104,5 @@ def say(settings: tuple[str, ...], changed: str = "") -> None:
           + (f" {changed}" if changed else ""), flush=True)
 
 
-__all__ = ["SUNSHINE_KEY", "constructor_of", "kept", "later_keys", "plan_without_later_keys", "runs_older", "say", "without_later_keys"]
+__all__ = ["SUNSHINE_KEY", "constructor_of", "kept", "later_keys", "plan_without", "plan_without_later_keys",
+           "runs_older", "say", "without_later_keys"]

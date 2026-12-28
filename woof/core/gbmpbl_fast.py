@@ -367,6 +367,11 @@ def warp_source(source: str) -> str:
     source = _loop(source, '// ---8---',
                    'for (int k = 1; k <= kte; ++k)',
                    'for (int k = 1 + threadIdx.x; k <= kte; k += 32)')
+    # Before the split: the loop's barrier belongs behind the half that writes svs, which the TKE rows read from
+    # another lane.
+    source = _loop(source, '    gb_tridag_pair(w, kte);\n    for',
+                   'for (int k = 1; k <= kte; ++k)',
+                   'for (int k = 1 + threadIdx.x; k <= kte; k += 32)')
     source = _replace(source, '''        w.ux[k] = w.uimp1[k];
         w.vx[k] = w.uimp2[k];
         if (k >= 2) {''', '''        w.ux[k] = w.uimp1[k];
@@ -375,9 +380,6 @@ def warp_source(source: str) -> str:
     __syncwarp();
     for (int k = 1 + threadIdx.x; k <= kte; k += 32) {
         if (k >= 2) {''')
-    source = _loop(source, '    gb_tridag_pair(w, kte);\n    for',
-                   'for (int k = 1; k <= kte; ++k)',
-                   'for (int k = 1 + threadIdx.x; k <= kte; k += 32)')
     source = _replace(source, 'for (int k = 1; k <= kte; ++k) w.rimp1[k] = w.qix[k];',
         'for (int k = 1 + threadIdx.x; k <= kte; k += 32) w.rimp1[k] = w.qix[k];\n    __syncwarp();')
     source = _loop(source, '// ---10---',

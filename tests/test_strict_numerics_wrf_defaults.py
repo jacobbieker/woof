@@ -188,6 +188,17 @@ def test_fast_fills_the_hail_size_wrfs_switch_lacks(fast):
     assert _native_owns_psd(state, SimpleNamespace(mp_physics=8))
 
 
+def test_exact_mode_keeps_wrfs_hail_radar_and_ocean_words_in_fast_numerics(fast, monkeypatch):
+    from woof.core import nwp_diagnostics
+    from woof.core.hail import _native_owns_psd
+    from woof.ocean.mixed_layer import carry_fields
+    monkeypatch.setenv("WOOF_PHYSICS_EXACT", "1")
+    assert _native_owns_psd(SimpleNamespace(_native_nwp_prepared=True), SimpleNamespace(mp_physics=50))
+    assert nwp_diagnostics.hourly_reflectivity_due(_hourly()) is False
+    assert nwp_diagnostics.hourly_reflectivity_due(_hourly(do_radar_ref=1)) is True
+    assert carry_fields(1) == carry_fields(2) == ()
+
+
 def _adaptive_node():
     return SimpleNamespace(cfg=SimpleNamespace(run=RunConfig(nx=8, ny=8, nz=8, dx=3000.0, dy=3000.0, ztop=2.0e4,
                                                                   dt=15.0, run_seconds=3600.0, ra_call_offset=-1)))
@@ -203,3 +214,35 @@ def test_strict_on_the_adaptive_clock_ignores_a_stated_radiation_offset(strict):
 def test_fast_on_the_adaptive_clock_takes_the_radiation_offset(fast):
     from woof.core.adaptive_clock import _radiation_ends_its_interval
     assert _radiation_ends_its_interval(_adaptive_node())
+
+
+def test_an_exact_run_takes_none_of_the_chemistry_and_land_repairs_under_fast_numerics(fast, monkeypatch):
+    from woof import correct_mode, gfs_v17_start, physics_repairs
+    from woof.core import chem_forms, dycore, noahmp_gfs, regional_speed
+    monkeypatch.setattr(regional_speed, "strict_requested", lambda *_: False)
+    monkeypatch.setattr(correct_mode, "matched_text", lambda: physics_repairs.exact_words())
+    for name in (gfs_v17_start.SOIL_LIQUID_ENV, noahmp_gfs.LAND_HEAT_ENV, noahmp_gfs.LAND_WATER_ENV):
+        monkeypatch.delenv(name, raising=False)
+    for exact in (False, True):
+        monkeypatch.setattr(physics_repairs, "exact_words", lambda: exact)
+        monkeypatch.setattr(correct_mode, "exact_run", lambda *_: exact)
+        assert chem_forms.wrf_form() is exact
+        assert gfs_v17_start.soil_liquid_mode() == ("source" if exact else "noahmp")
+        assert noahmp_gfs.land_heat() is noahmp_gfs.land_water() is (not exact)
+    # a switch the user names holds in exact mode too
+    edge = dict(specified=True, nested=False, open_x=False, open_y=False)
+    monkeypatch.setattr(dycore, "_boundary_forced", lambda cfg: True)
+    for key, arms in ((None, 1), (False, 1), (True, 3)):
+        assert dycore.geopotential_edge(SimpleNamespace(rhs_ph_specified_x_fourth=key, **edge)) == arms
+
+
+def test_the_kf_rows_of_a_kernel_pack_name_every_text_of_the_unit():
+    import inspect
+    from tools import kernel_pack_sources
+    from woof.core.kf import _kf_module
+    source = inspect.getsource(kernel_pack_sources)
+    row = next(line for line in source.splitlines() if '"core.kf", "_kf_module"' in line)
+    names = [word.strip(" ]") for word in row.split('"_kf_module",')[1].split(",")]
+    bound = inspect.signature(getattr(_kf_module, "__wrapped__", _kf_module)).bind(*names).arguments
+    assert bound["trigger"] == "trigger" and bound["rain_floor"] == "floor" and bound["closed_heat"] == "closed"
+    assert bound["kmax"] == "None" and bound["cell_dx"] == "False"

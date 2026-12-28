@@ -17,6 +17,7 @@ from conftest import requires_gpu
 _HEAD = """
 import os
 import numpy as np
+import woof  # WOOF_BACKEND's cupy
 import cupy as cp
 from woof import numerics
 assert numerics.mode() == "fast", numerics.mode()

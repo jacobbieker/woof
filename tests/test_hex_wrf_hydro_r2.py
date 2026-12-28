@@ -128,8 +128,8 @@ def test_the_wrf_hydro_build_takes_the_default_builds_compile(monkeypatch, share
         (source, reserve_stack)) or len(seen))
     noah._module_for.cache_clear()
     try:
-        noah._module_for(0, shared, False)
-        noah._module_for(0, shared, True)
+        noah._module_for(0, shared)
+        noah._module_for(0, shared, hydro=True)
     finally:
         noah._module_for.cache_clear()
     (default, stack_default), (hydro, stack_hydro) = seen

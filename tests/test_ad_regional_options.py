@@ -316,3 +316,18 @@ def test_a_limiter_width_on_a_case_without_the_monotonic_filter_is_named_as_iner
     assert inert_options(Regularisation(diff6_limiter_width=2.0), on) == []
     assert inert_options(Regularisation(), off) == []
     assert inert_options(None, off) == []
+
+
+@pytest.mark.parametrize("exact", (False, True))
+def test_the_boundary_adjoint_takes_the_wind_correction_of_its_forward_unit(monkeypatch, exact):
+    """1.2.13: under fast numerics an exact run's forward boundary kept WRF's words and its adjoint did not."""
+    pytest.importorskip("cupy")
+    from woof import numerics
+    from woof.ad.regional.families.diff_lbc import handlers
+    from woof.core.kernels import fast_fix_text
+    monkeypatch.setattr(numerics, "_mode", "fast")
+    if exact:
+        monkeypatch.setenv("WOOF_PHYSICS_EXACT", "1")
+    monkeypatch.setattr(handlers, "load_unit", lambda held, key, source, options, name: source)
+    given = "#define LBC_W_OVER_MAP 1\n"
+    assert (given in handlers._load_mod("smag2d_ad.cu")) == (given in fast_fix_text("lbc_state")) == (not exact)

@@ -93,3 +93,21 @@ def test_a_packed_member_takes_the_edges_it_takes_alone_under_strict(mode, monke
     mode("fast")
     assert {"qc", "qr", "qi", "qs", "qg"} <= set(force_back_scalars(root, FIELDS)), "fast keeps the analysed ring"
     assert supplied_ring(root, FIELDS) == frozenset(FIELDS)
+
+
+def test_an_exact_run_starts_and_takes_its_edges_as_wrf_under_fast_numerics(mode, monkeypatch):
+    from fractions import Fraction
+    from woof import case_data, numerics, physics_repairs
+    from woof.boundary_fields import vapour_only_ring
+    from woof.experiment import boundary_seam_inside_a_step
+    from woof.ingest.open_water import beyond_wps
+    mode("fast")
+    monkeypatch.setattr(numerics, "strict_promised", lambda: False)
+    root = SimpleNamespace(specified=True, nested=False)
+    for exact in (False, True):
+        monkeypatch.setattr(physics_repairs, "exact_words", lambda: exact)
+        assert vapour_only_ring(root) is exact
+        assert beyond_wps() is (not exact)
+        assert case_data._wants_wrf_start(SimpleNamespace()) is exact
+        assert (boundary_seam_inside_a_step(3600, Fraction(54)) is not None) is exact
+        assert boundary_seam_inside_a_step(3600, Fraction(18)) is None

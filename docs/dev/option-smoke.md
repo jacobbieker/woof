@@ -6,6 +6,9 @@ takes one more step with both. It finds a kernel that does not compile, a call w
 carrier that a checkpoint loses. It compares nothing with WRF. Run it after a merge from upstream, and for a PR that
 touches the physics driver, a kernel loader or the checkpoint code.
 
+New float arrays start as 1e30, and a history field that still holds it, or a flux, wind or mixing ratio no atmosphere
+has, is reported as `impossible`: a fast kernel that leaves out one of the ordinary kernel's outputs is found so.
+
 ```
 WOOF_BACKEND=cuda python tools/option_smoke.py --route wrf    --numerics fast   --out wrf-fast.jsonl
 WOOF_BACKEND=cuda python tools/option_smoke.py --route wrf    --numerics strict --out wrf-strict.jsonl
@@ -31,7 +34,8 @@ write the checkpoint with `--fast off` and resume without the option. `CASE.json
 arguments of the case: `{"args": ["--grid", "...", "--static", "...", "--init", "...", "--init-source", "GFS",
 "--start-time", "...", "--hours", "2", "--dt", "300", "--history-every-minutes", "60"], "checkpoint_hours": 1}`.
 
-Nests, maps and the resume of a whole tree need a real case. A 40 x 40 domain for twenty minutes is enough
+Nests, maps and the resume of a whole tree need a real case, started by day: at night the shortwave is zero whatever
+it does. Run one more across sunrise, with its checkpoint just before it. A 40 x 40 domain for twenty minutes is enough
 (`woof domain`, then edit `nx`, `ny`, `run_seconds` and `restart_interval_s`): run `woof go` on it with one grid, with a
 nest (`feedback = 0` and `1`), and with `partial_nest = { k_top = ... }` on the nest, without `--products`, so that the
 default maps are drawn. For the hex suites run `woof hex forecast` for one hour on a small regional mesh, once with a

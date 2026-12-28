@@ -10,6 +10,12 @@ import pytest
 from conftest import requires_gpu
 
 
+@pytest.fixture(autouse=True)
+def _reference_without_snow_books(monkeypatch):
+    """The kernel-by-kernel reference route has no snow books, a fast default since 1.2.13."""
+    monkeypatch.setenv("GPUWM_RUC_SNOW_BOOKS", "0")
+
+
 def _harness():
     path = Path(__file__).with_name("ruc_fused_fixture.py")
     spec = importlib.util.spec_from_file_location("ruc_bench_test", path)

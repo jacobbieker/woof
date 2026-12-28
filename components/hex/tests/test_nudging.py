@@ -325,3 +325,12 @@ def test_the_globe_files_are_made_once(tmp_path, monkeypatch):
     init.write_bytes(b"another start")
     nudge_targets.make(value, status)
     assert len(calls) == 4
+
+
+def test_either_nudging_works_on_a_copy_of_the_scalar_sources():
+    """1.2.13: with both kinds present the fork's --nudging had left the list, so it wrote into the published words."""
+    from types import SimpleNamespace
+    from woof.hex.mpasphys.runtime_v842 import forcing_writes_scalar_sources
+    assert not forcing_writes_scalar_sources(SimpleNamespace(nudging=None, fdda=None))
+    for name in ("nudging", "fdda", "obs_nudging", "iau", "stochastic"):
+        assert forcing_writes_scalar_sources(SimpleNamespace(**{name: object()}))

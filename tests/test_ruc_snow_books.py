@@ -155,3 +155,16 @@ def test_the_books_are_a_fast_door_default_only(monkeypatch, name):
     monkeypatch.setattr(regional_speed, "_mode_now", lambda: "strict")
     assert (name, 1) not in ruc_tier.ruc_module_defines(9)
     assert name in regional_speed.FIXES_ON_BY_DEFAULT_ENVS
+
+
+@pytest.mark.parametrize("route", ["ruc_snow_temperature_step_cuda", "ruc_snow_soil_step_cuda"])
+def test_the_kernel_by_kernel_route_refuses_the_books_before_any_work(monkeypatch, route):
+    """Its launch lacks two of the kernel's arguments with the books on; it crashed the process."""
+    import inspect
+
+    from woof.core import ruc_gpu
+    monkeypatch.setattr("woof.core.ruc_tier.snow_books", lambda: True)
+    step = getattr(ruc_gpu, route)
+    needed = {name: None for name, p in inspect.signature(step).parameters.items() if p.default is p.empty}
+    with pytest.raises(RuntimeError, match="GPUWM_RUC_SNOW_BOOKS=0"):
+        step(**needed)

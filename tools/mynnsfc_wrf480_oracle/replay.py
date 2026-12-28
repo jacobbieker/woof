@@ -108,6 +108,7 @@ def run_gpu(cap) -> dict:
     owner = SimpleNamespace(
         fields=f, spp_patterns={"pbl": cp.asarray(cap["pattern_spp_pbl"],
                                                   dtype=cp.float32)})
+    owner.cell_spacing = lambda cfg: PhysicsDriver.cell_spacing(owner, cfg)
     thr = float(cap["xice_threshold"])
     ice = (f["xice"] >= np.float32(thr)) & (f["xice"] <= np.float32(1.0))
     PhysicsDriver._run_mynnsfc_b66187f(

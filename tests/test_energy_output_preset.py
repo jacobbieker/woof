@@ -80,7 +80,8 @@ def test_energy_keeps_structural_fields_and_sheds_render_only_volumes():
     kept = set(selection.select(produced))
     assert hs.STRUCTURAL_FIELDS <= kept
     assert ENERGY_SPEC <= kept
-    assert kept == ENERGY_SPEC | hs.STRUCTURAL_FIELDS
+    # RAINC and RAINNC keep their bucket counts, without which they are not the rain (1.2.12).
+    assert kept == ENERGY_SPEC | hs.STRUCTURAL_FIELDS | {"I_RAINC", "I_RAINNC"}
     assert not ({"REFL_10CM", "OLR", "EXCH_H", "TSK"} & kept)
 
 

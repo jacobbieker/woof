@@ -401,6 +401,8 @@ def load_carrier(path) -> dict[str, Any]:
         payload = pickle.loads(stream, buffers=buffers)
         del stream, buffers
     del data
+    from ..restart_fast_path import KEY
+    payload.pop(KEY, None)                  # the doors read it from the file
     from . import checkpoint_shards_v842 as shards
     if payload.get("schema") == shards.SCHEMA:
         # The assembled payload, or for a same-host resume on the ranks that sealed it (WOOF_HEX_DIRECT_SHARD_RESTORE,
@@ -441,7 +443,9 @@ def _write_sealed(path: Path, payload: dict[str, Any], summary: dict[str, Any], 
     carrier, 640 arrays, 17 Dec 2026): the in-band unpickle copied 4.19 GB of array bytes on the forecast thread,
     1.45-1.8 s on a shared home node (hexfwd/tools/carrier_proto.py), with the read buffer and the copies both held.
     """
+    from ..restart_fast_path import KEY, mark
     began = time.perf_counter()
+    payload = {**payload, KEY: mark()}      # a resume keeps these switches; without them it takes the run for an older one
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".partial")

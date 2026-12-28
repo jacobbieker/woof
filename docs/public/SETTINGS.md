@@ -988,3 +988,6 @@ out; `woof domain` and the physics profiles write values of their own.
 | `tempo_hailaware` | true | [FORK.md](FORK.md) |
 | `vinterp_ground_floor` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `lbc_outflow` | "model" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `gf_thin_layer_downdraft` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `temf_calm_exchange_floor` | true | [CONFIGURATION.md](CONFIGURATION.md) |
+| `morrison_aero_vapour_limit` | true | [CONFIGURATION.md](CONFIGURATION.md) |

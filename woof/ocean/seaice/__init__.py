@@ -70,8 +70,9 @@ def _launch(name, fields, names, scalars=(), integers=()):
 #: at woof.ingest.sea_ice_obs's hemisphere prior (1.0 m north, 0.5 m south; the rule the MPAS-Seaice
 #: start uses); ``constant`` starts it at ``seaice_initial_thickness`` (1.0 m).  Unset is ``auto``:
 #: ``hemisphere``, unless the run sets ``seaice_initial_thickness`` to a value other than 1.0 or runs in a strict WRF
-#: process (``GPUWM_WRF_EXACT=1``), where it is ``constant``.  ``WOOF_SEA_ICE_THICKNESS=constant``
-#: restores the old start.
+#: process (``GPUWM_WRF_EXACT=1``) or in exact mode, where it is ``constant``.  ``WOOF_SEA_ICE_THICKNESS=constant``
+#: restores the old start.  Under ``auto`` the source's own thickness comes first (:func:`start_thickness`) and the prior
+#: fills the columns without one; either named choice starts all ice at that prior.
 THICKNESS_ENV = "WOOF_SEA_ICE_THICKNESS"
 THICKNESS_CHOICES = ("auto", "constant", "hemisphere")
 #: ``seaice_initial_thickness``'s default, the value ``auto`` reads as "not named".
@@ -87,7 +88,8 @@ def thickness_prior_choice(cfg=None):
     if value != "auto":
         return value
     from woof import correct_mode
-    if correct_mode.STRICT:
+    from woof.physics_repairs import process_mode
+    if correct_mode.STRICT or process_mode() == "exact":
         return "constant"
     named = cfg is not None and float(getattr(cfg, "seaice_initial_thickness", THICKNESS_CONSTANT_DEFAULT_M)) \
         != THICKNESS_CONSTANT_DEFAULT_M
@@ -118,11 +120,14 @@ def activation_line(columns: int, cfg, *, thickness_given: bool, mean=None, with
     if mean is not None:
         start = f"at the source's own thickness, {mean:.2f} m on average"
         if without:
-            start += f" ({without:,} columns without one at {cfg.seaice_initial_thickness:g} m)"
+            start += f" ({without:,} columns without one at the prior)"
+    elif thickness_given:
+        start = "their thickness from the start"
+    elif thickness_prior_choice(cfg) == "hemisphere":
+        from woof.ingest.sea_ice_obs import NORTH_PRIOR_M, SOUTH_PRIOR_M
+        start = f"{NORTH_PRIOR_M:g} m thick in the north and {SOUTH_PRIOR_M:g} m in the south (no thickness of the start's own is used)"
     else:
-        start = ("their thickness from the start" if thickness_given else
-                 f"{cfg.seaice_initial_thickness:g} m thick everywhere "
-                 "(seaice_initial_thickness; the start holds no thickness)")
+        start = f"{cfg.seaice_initial_thickness:g} m thick everywhere (seaice_initial_thickness)"
     return (f"sea ice: {columns:,} ocean-ice columns grow and melt in woof's "
             f"sea-ice model, which WRF does not have, starting {start}; "
             "seaice_prognostic = false keeps the ice as the start gives it, "
@@ -140,9 +145,15 @@ DEFAULT_THICKNESS_M = 1.0
 def start_thickness(source, shape, cfg):
     """``(thickness, has)`` on the device: the source's own where it has one, ``seaice_initial_thickness`` elsewhere.
 
-    None with nothing to take: no source thickness, or a run that sets ``seaice_initial_thickness`` itself.
+    None with nothing to take: no source thickness, a run that names its own (``seaice_initial_thickness``, or a prior in
+    ``WOOF_SEA_ICE_THICKNESS``), or an exact (strict) run, which starts as before.  The hex route asks here too.
     """
+    import os
     import cupy as cp
+    from woof import correct_mode
+    from woof.physics_repairs import process_mode
+    if os.environ.get(THICKNESS_ENV, "").strip().lower() not in ("", "auto") or correct_mode.STRICT or process_mode() == "exact":
+        return None
     if source is None or float(cfg.seaice_initial_thickness) != DEFAULT_THICKNESS_M:
         return None
     source = cp.broadcast_to(cp.asarray(source, dtype=cp.float32), shape)
@@ -178,10 +189,8 @@ def initialize(fields, cfg, source_thickness=None, latitude=None):
         seen.append(True)
     if not has_ocean_ice and not DOMAIN_OCEAN_ICE.get():
         return
-    from woof import correct_mode
-    # Exact (strict) runs start as before: the source's thickness is not taken.
-    taken = (None if "ice_thickness" in fields or correct_mode.STRICT else
-             start_thickness(source_thickness, fields["tsk"].shape, cfg))
+    import os
+    taken = None if "ice_thickness" in fields else start_thickness(source_thickness, fields["tsk"].shape, cfg)
     if has_ocean_ice and seen is None:
         key = (fields["tsk"].shape, float(cfg.seaice_initial_thickness))
         if key not in _SAID:
@@ -197,17 +206,18 @@ def initialize(fields, cfg, source_thickness=None, latitude=None):
     if taken is not None:
         fields["ice_thickness"] = taken[0]
     choice = thickness_prior_choice(cfg)
-    import os
     explicit = os.environ.get(THICKNESS_ENV, "").strip().lower() == "hemisphere"
     if "ice_thickness" not in fields and choice == "hemisphere" and latitude is None and not explicit:
         choice = "constant"  # the default prior needs the latitude; a start that has none keeps the constant
-    if "ice_thickness" not in fields and choice == "hemisphere":
+    if ("ice_thickness" not in fields or taken is not None and latitude is not None) and choice == "hemisphere":
         if latitude is None:
             raise ValueError(f"{THICKNESS_ENV}=hemisphere needs the domain's latitude, which this start did not pass")
         from woof.ingest.sea_ice_obs import thickness_ladder
         prior, _ = thickness_ladder(np.asarray(latitude.get() if hasattr(latitude, "get") else latitude,
                                                dtype=np.float64).reshape(fields["tsk"].shape))
-        fields["ice_thickness"] = cp.asarray(prior, dtype=fields["tsk"].dtype)
+        prior = cp.asarray(prior, dtype=fields["tsk"].dtype)
+        fields["ice_thickness"] = (prior if taken is None else
+                                   cp.ascontiguousarray(cp.where(taken[1], taken[0], prior)))
     for key, prior in (("ice_thickness", cfg.seaice_initial_thickness),
                        ("ice_snow_depth", 0)):
         if key not in fields:

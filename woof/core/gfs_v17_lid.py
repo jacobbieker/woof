@@ -16,7 +16,7 @@ The heating rates of the model's own layers, the surface fluxes and the top-of-a
 top) are what the run gets; the added layers' heating rates are dropped.
 
 Unset, a run whose model top is above ``DEFAULT_TOP_PA`` (1 hPa) in pressure gets ``DEFAULT_LAYERS``; a model that
-reaches higher, such as GFS's own 127 levels, keeps GFS's column, and so does strict numerics, the byte for byte
+reaches higher, such as GFS's own 127 levels, keeps GFS's column, and so do exact mode and strict numerics, the byte for byte
 reference to GFS's Fortran. ``0`` turns the layers off; ``1`` to ``32`` sets their number. Every non-strict radiation
 takes them: the binary64 state, the binary32 state's standard radiation, and the binary32 RRTMGP v2 route, which
 closes the column inside its own kernels (gfs_rrtmgp_fast.cu). The radiation derivative differentiates GFS's own
@@ -43,7 +43,9 @@ def lid_layers(numerics: str | None = None, top_pa: float | None = None) -> int:
     """The number of layers to add above a model top at ``top_pa`` (Pa); unset, the default for that top."""
     raw = os.environ.get(ENV, "").strip()
     if raw == "":
-        deep = numerics != "strict" and top_pa is not None and float(top_pa) > DEFAULT_TOP_PA
+        from woof.physics_repairs import process_mode
+        deep = (numerics != "strict" and process_mode() != "exact"
+                and top_pa is not None and float(top_pa) > DEFAULT_TOP_PA)
         return DEFAULT_LAYERS if deep else 0
     if raw == "0":
         return 0

@@ -114,6 +114,9 @@ def test_the_column_receives_what_the_ground_gives(road, column):
     ("MRF, RUC", pbl_budget.LAND_HEAT_ENV, 0.05), ("GFS v17, RUC", pbl_budget.LAND_HEAT_ENV, 0.05)])
 def test_wrf_text_misses_the_heat_on_high_ground(plain_run, road, switch, off):
     plain_run.setenv(switch, "0")
+    if road.startswith("YSU"):       # with the switch off YSU's own repair of the same fault acts (correct_mode.UPSTREAM_TWINS)
+        settings, *rest = ROADS[road]
+        plain_run.setitem(ROADS, road, (dict(settings, ysu_surface_heat_exner=False), *rest))
     hfx, heat, _, _ = _budget(road, HIGH)
     assert hfx > 50.0 and abs(heat - hfx) > off * hfx
 

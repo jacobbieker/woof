@@ -345,8 +345,8 @@ def _pair_bytes(columns, nl):
 
 def _one_kernel_runs(engine, nl):
     """Whether a batch of ``nl`` layers runs the one-kernel solver, which needs none of the ordinary pair's work arrays."""
-    if not getattr(engine, "_one_kernel", False):
-        return False
+    if not getattr(engine, "_one_kernel", False) or getattr(engine, "_spectral_call", False):
+        return False                                    # the spectral split is read from the ordinary pair's slabs
     from woof.core import rrtmg_fast
     return rrtmg_fast.enabled() and rrtmg_fast.sw_fused_fits(nl)
 
@@ -952,6 +952,7 @@ class MPASShortwave(CudaSW):
         direct = cp.zeros((nc, nl + 1), dtype=cp.float32)
         heat = cp.zeros((nc, nl), dtype=cp.float32)
         from woof.core.physics_inventory import SPECTRAL_WIDTHS
+        self._spectral_call = spectral_output != "none"
         spectral = {name: cp.zeros((nc, SPECTRAL_WIDTHS["sw", spectral_output]), dtype=cp.float32)
                     for name in slot_fields("sw", spectral_output)}
         day = cp.flatnonzero(cosine > 0)

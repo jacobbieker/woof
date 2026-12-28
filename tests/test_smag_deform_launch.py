@@ -65,6 +65,7 @@ def test_every_eager_deform_launch_goes_through_the_launcher():
 
 _CHECK = r"""
 import hashlib, json, os, sys
+import woof  # installs the backend before cupy is imported
 import numpy as np, cupy as cp
 from woof.core import dycore
 from woof.core.kernels import get_kernel
@@ -112,7 +113,7 @@ _MODES = {"default": {}, "fast_defaults_0": {"WOOF_FAST_DEFAULTS": "0"},
 @requires_gpu
 @pytest.mark.parametrize("mode", sorted(_MODES))
 def test_tiled_launch_is_word_identical_to_the_flat_row_at_the_3km_grid(mode):
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("GPUWM_", "WOOF_"))}
+    env = {k: v for k, v in os.environ.items() if k == "WOOF_BACKEND" or not k.startswith(("GPUWM_", "WOOF_"))}
     env.update(_MODES[mode])
     env["PYTHONPATH"] = os.pathsep.join([str(ROOT)] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p])
     proc = subprocess.run([sys.executable, "-c", _CHECK], capture_output=True, text=True, env=env, cwd=ROOT,

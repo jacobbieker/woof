@@ -857,7 +857,10 @@ def _turn_off_unread_suite_settings(raw, asked):
         unread = [row for row in raw["domain"] if not suite_setting_is_read(key, {**shared, **row})]
         if key in asked or not unread:
             continue
-        for table in (shared, *unread):
+        # The loader leaves a shared drag off by itself on a domain without a boundary-layer scheme.
+        own = (key == "gwd_opt" and len(unread) < len(raw["domain"])
+               and not any({**shared, **row}.get("bl_pbl_physics") for row in unread))
+        for table in (unread if own else (shared, *unread)):
             if table.get(key, default) != default:
                 table[key] = default
 

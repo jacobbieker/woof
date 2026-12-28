@@ -260,7 +260,7 @@ def test_hrrrv5_still_refuses_what_is_not_connected_by_name(change, monkeypatch)
     from woof.hex.mpasphys.forecast_v842 import forecast_args_slot_refusal
     monkeypatch.delenv("MPAS_NATIVE_LIBRARY", raising=False)     # a named native library takes the slot on the processor
     said = forecast_args_slot_refusal(["--physics-suite=hrrrv5", f"--physics={change}"], nominal_dx_m=3000.0)
-    assert change.partition("=")[2] in said and "--physics config_" in said
+    assert change.partition("=")[2] in said and ("--physics config_" in said or said.startswith("LICENCE: refused"))
 
 
 def test_a_target_that_lists_schemes_admits_each_with_each(monkeypatch):

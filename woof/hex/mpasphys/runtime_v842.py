@@ -76,13 +76,13 @@ def commit_outer_scalar_groups(session, atmosphere, cp):
 
 
 def forcing_writes_scalar_sources(coupling) -> bool:
-    """Whether a forcing (SPPT/SKEBS, IAU, analysis nudging or an applying --nn seat) adds into the stage's scalar
+    """Whether a forcing (SPPT/SKEBS, IAU, analysis nudging of either kind or an applying --nn seat) adds into the stage's scalar
     sources in place.
 
     Compact resident assembly lends Registry publication its scalar allocation, so such a forcing must work on a
     copy or it would rewrite the published pre-forcing words."""
     return (any(getattr(coupling, name, None) is not None
-                for name in ('stochastic', 'iau', 'nudging', 'obs_nudging'))
+                for name in ('stochastic', 'iau', 'nudging', 'fdda', 'obs_nudging'))
             or bool(getattr(getattr(coupling, 'nn_seat', None), 'applies', False)))
 
 
@@ -3330,6 +3330,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                  'the wave coupling': wave_binding, 'nest triggers': nest_look,
                                  'the balance series': balance, 'the stochastic physics': getattr(coupling, 'stochastic', None),
                                  'IAU': coupling.iau, 'nudging': getattr(coupling, 'nudging', None),
+                                 'FDDA nudging': getattr(coupling, 'fdda', None),
                                  'observation nudging': getattr(coupling, 'obs_nudging', None),
                                  'the WRF-Solar EPS': getattr(session, 'wrfsolar_eps', None),
                                  'the full-step LTS shadow': fullstep_shadow,

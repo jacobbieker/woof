@@ -42,6 +42,10 @@ def test_only_a_pure_policy_table_stays_off_the_declared_route(payload, declared
         "case_data" in payload and not declared)
 
 
+#: What a case without a word on them takes since 1.2.12, beside the three GFS choices.
+_STARTS = {"cloud_fields": "wrf", "lake_ice": "wps", "snow_depth": "source"}
+
+
 def test_policy_only_table_reaches_the_gfs_preparation_policy(tmp_path):
     path = _write(tmp_path, _EXPERIMENT_TOML + _POLICY + _FETCH)
     load_experiment(path)
@@ -49,7 +53,7 @@ def test_policy_only_table_reaches_the_gfs_preparation_policy(tmp_path):
     assert data is None
     assert optional_case_data_from_config(path) is None
     assert policy == {"gfs_snow_convention": "wps",
-                      "gfs_lake_skin": "air_temperature", "gfs_lake_ice": "wps"}
+                      "gfs_lake_skin": "air_temperature", "gfs_lake_ice": "wps", **_STARTS}
 
 
 def test_policy_only_table_values_are_still_validated(tmp_path):
@@ -66,7 +70,7 @@ def test_defaults_are_unchanged_without_a_table_and_with_a_full_table(tmp_path):
     data, policy = optional_case_policy_from_config(bare)
     assert data is None
     assert policy == gfs_preparation_policy(None) == {
-        "gfs_snow_convention": "wps", "gfs_lake_skin": "wps", "gfs_lake_ice": "observed"}
+        "gfs_snow_convention": "wps", "gfs_lake_skin": "wps", "gfs_lake_ice": "observed", **_STARTS}
     full_dir = tmp_path / "full"
     full_dir.mkdir()
     full = make_case_toml(full_dir, case_data=_CASE_DATA_TOML + 'gfs_lake_ice = "wps"\n')

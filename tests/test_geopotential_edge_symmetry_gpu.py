@@ -92,7 +92,9 @@ def test_strict_numerics_keeps_the_empty_third_column():
 import sys; sys.path[:0] = ['tests', '.']
 import cupy as cp, numpy as np
 import test_geopotential_edge_symmetry_gpu as t
+# the fork's correction FQ17 is a key of its own, which correct mode keeps under strict numerics
 state, cfg = t._case(5)
+cfg = t.dataclasses.replace(cfg, rhs_ph_specified_x_fourth=False)
 state.v[...] = 0
 got = t._forcing('faces', state, cfg, None)
 assert np.all(got[:, :, [2, -3]] == 0) and np.abs(got[:, :, 3]).max() > 0

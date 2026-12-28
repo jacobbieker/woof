@@ -110,7 +110,8 @@ def _correction(env: str) -> bool:
     if raw == "1" and strict:
         raise ValueError(f"{env}=1 is refused under strict numerics: those runs are NOAA's GFS v17 "
                          "land model as written")
-    return raw == "1" if raw else not strict
+    from woof.physics_repairs import exact_words
+    return raw == "1" if raw else not (strict or exact_words())
 
 
 #: The process word for another Noah-MP option set (experimental, opt-in): ``WORD=value`` pairs over the GFS v17 set,

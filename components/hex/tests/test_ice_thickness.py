@@ -111,10 +111,10 @@ def test_the_seam_starts_its_ice_at_the_thickness_and_says_so(monkeypatch):
                                      _cfg=types.SimpleNamespace(seaice_initial_thickness=1.0))
 
     values = {"ice_thickness": np.array([0.25, 0.0, 0.0], np.float32)}
-    ice = seam(tsk=[250, 260, 280], ice_volume=[1, 0.5, 0], ice_thickness=[1, 1, 1])
+    ice = seam(tsk=[250, 260, 280], ice_volume=[1, 0.5, 0], ice_thickness=[1, 0.5, 1])   # the engine gave 0.5 m, its southern prior
     receipt = A.bind(ice, values)["ice_thickness"]
-    np.testing.assert_array_equal(ice._driver.fields["ice_thickness"], [[0.25, 1.0, 1.0]])
-    assert seeded == [["ice_volume"]] and receipt == {"engine_fill": [1.0, 1.0], "cells": 1, "start": [0.25, 0.25]}
+    np.testing.assert_array_equal(ice._driver.fields["ice_thickness"], [[0.25, 0.5, 1.0]])
+    assert seeded == [["ice_volume"]] and receipt == {"engine_fill": [0.5, 1.0], "cells": 1, "start": [0.25, 0.25]}
     assert "ice_thickness" not in A.bind(seam(tsk=[250, 260, 280]), values)     # no ice model in this seam
     del seaice.start_thickness                                                  # an engine before 3.0.20
     assert "ice_thickness" not in A.bind(ice, values) and len(seeded) == 1

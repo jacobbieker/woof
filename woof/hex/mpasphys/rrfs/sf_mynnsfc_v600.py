@@ -3595,6 +3595,9 @@ def module(waves=False, corrections=()):
     from ..stable_surface import form
     if form() != 'mynn':
         key = key + (form(),)
+    from woof.physics_repairs import process_mode
+    if process_mode() == "exact":
+        key = key + ('exact',)
     if key not in _MODULES:
         from ..binary32_source import default_text
         binary,_=compiler.compile_using_nvrtc(default_text(cuda_source(waves=waves, corrections=chosen, native_math=native)),

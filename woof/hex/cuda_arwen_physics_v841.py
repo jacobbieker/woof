@@ -560,8 +560,9 @@ class SealedArwenConstructorV841:
     #: the form of a build before 1.2.13 (:meth:`before_1_2_13`)
     older: bool = False
 
-    def before_1_2_13(self) -> "SealedArwenConstructorV841 | None":
-        """The same run as a build before 1.2.13 sealed it (woof.hex.older_settings); None for one that is."""
+    def before_1_2_13(self, written: tuple[str, ...] = ()) -> "SealedArwenConstructorV841 | None":
+        """The same run as a build before 1.2.13 sealed it (woof.hex.older_settings); None for one that is. ``written``
+        is for a constructor with a physics mapping, which this one has not."""
         if self.older:
             return None
         from .arwen_land_statics import FIELDS
@@ -1801,6 +1802,7 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
                 )
 
     def _base_receipt(self) -> dict[str, Any]:
+        from woof.checkpoint_corrections import receipt_without
         return {
             "schema": CUDA_ARWEN_PHYSICS_V841_SCHEMA,
             "adapter_contract_sha256": CUDA_ARWEN_PHYSICS_V841_CONTRACT_SHA256,
@@ -1837,7 +1839,8 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             # physics.mode = "correct" only: the engine's own resolution, so
             # the receipt lists the findings the switch changed.
             **(
-                {"correct_mode": dict(self._correct_mode_receipt)}
+                {"correct_mode": dict(receipt_without(
+                    self._correct_mode_receipt, getattr(self._seam, "_kept_off", ())))}
                 if getattr(self, "_correct_mode_receipt", None) is not None
                 else {}
             ),
@@ -3454,6 +3457,10 @@ class PersistentTwoPhaseCudaPhysicsBackendV841:
             seam = {**seam, "identity": rebind(seam["identity"], live)} if isinstance(live, Mapping) else seam
         fresh.restore_state(seam)
         self._seam = fresh
+        if kept_off := getattr(fresh, "_kept_off", ()):
+            from woof.checkpoint_corrections import findings_of
+            from .correct_mode import record_kept_off
+            record_kept_off(findings_of(kept_off))
         self._follow_scheme_rule(scheme_rule)
         self._wave_restart = payload.get("waves")
         if getattr(self, "wave_binding", None) is not None:

@@ -344,7 +344,7 @@ def test_inactive_constituent_metadata_preserves_active_fields_and_input_dimensi
       </var_struct></registry>''')
     fields = [{'pool': 'emission_input', 'name': 'active'}]
     dimensions = {'nlcat': 20, 'nscat': 16}
-    layout = SimpleNamespace(root=root, fields=fields, dimensions=dimensions,
+    layout = SimpleNamespace(root=root, fields=fields, dimensions=dimensions, configs={},
                              indices={('emission_input', 'num_active'): 1},
                              enabled=lambda node: node.get('packages') != 'inactive')
     prepare_native_layout(layout)

@@ -25,7 +25,7 @@ def test_the_air_takes_up_the_fires_heat_and_water(monkeypatch, scheme, ground_h
     dry = p/(287.0*t*(1+qv*461.6/287.0))
     three = lambda a: cp.asarray(np.repeat(a.astype(np.float32), ny*nx).reshape(len(a), ny, nx))
     heat, water = 5.0e4, 1.2e4                                   # W m-2 over the fire cells
-    grid = SimpleNamespace(interior=(slice(None), slice(None)), data={
+    grid = SimpleNamespace(crown=None, interior=(slice(None), slice(None)), data={
         "fgrnhfx": cp.full((ny*r, nx*r), heat, cp.float32), "fgrnqfx": cp.full((ny*r, nx*r), water, cp.float32),
         "fuel_frac": cp.ones((ny*r, nx*r), cp.float32)})
     plane = lambda: cp.zeros((ny, nx), cp.float32)

@@ -149,8 +149,10 @@ class Reservoirs:
             "fault": ("int32", (n,)),
         }
         arrays = dict(arrays)
-        if not strict:
-            # Fast numerics carry the stage unrounded: `height` is metres above
+        from woof.physics_repairs import repairs_on
+        carried = repairs_on()
+        if carried:
+            # A default run carries the stage unrounded (strict numerics and exact mode do not): `height` is metres above
             # sea level in f32, and one f32 step over a lake is up to tens of
             # m3/s of net inflow. `levelpool_stage` hands it between the two
             # kernels of one step.
@@ -182,7 +184,7 @@ class Reservoirs:
         # existing vector to the driver's output/checkpoint health boundary.
         self.status_arrays = MappingProxyType({"fault": self.arrays["fault"]} if n else {})
         self.restart_identity = {
-            "algorithm": "t-route-reservoirs-v1" + ("" if strict else ", f64 stage"), "source_pin": SOURCE_PIN,
+            "algorithm": "t-route-reservoirs-v1" + (", f64 stage" if carried else ""), "source_pin": SOURCE_PIN,
             "numerics": "strict" if strict else "fast",
             "network_sha256": metadata["network_sha256"],
             "parameters_sha256": metadata["parameters_sha256"],
@@ -201,7 +203,7 @@ class Reservoirs:
         self._assimilate = module.get_function("ngen_reservoir_assimilate")
         self._n, self._grid, self._block = int32(n), ((n + 127) // 128,), (128,)
         self._selection_args = (self._n, uint64(0), self._n)
-        self._stage_args = ((uintp(0), uintp(0)) if strict
+        self._stage_args = ((uintp(0), uintp(0)) if not carried
                             else (arrays["stage"], arrays["levelpool_stage"]))
         a = self.arrays
         self._lp_args = tuple(a[k] for k in ("parameters", "previous_inflow", "inflow", "lateral"))

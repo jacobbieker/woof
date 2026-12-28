@@ -9,6 +9,7 @@ of them, after which woof could not check or size a domain.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -63,8 +64,9 @@ def _run(lib: Path, *arguments: str, cwd: Path | None = None) -> str:
         body = f"sys.argv = {list(arguments[1:])!r}; runpy.run_module({arguments[1]!r}, run_name='__main__', alter_sys=True)"
     else:
         body = arguments[0]
+    # The copy holds no backend package, which woof/__init__ would import on a Mac or under WOOF_BACKEND=mlx|host.
     done = subprocess.run([sys.executable, "-I", "-S", "-c", starter + body], capture_output=True, text=True,
-                          cwd=cwd or lib.parent)
+                          cwd=cwd or lib.parent, env={**os.environ, "WOOF_BACKEND": "cuda"})
     assert done.returncode == 0, done.stderr
     return done.stdout.strip()
 

@@ -1217,6 +1217,9 @@ strict `GPUWM_WRF_EXACT=1` process or every correct-mode key set false
 (WRF route), `--physics-mode exact` (hex door), or
 `config_physics_mode = 'exact'` (MPAS-Ocean, MALI and MPAS-Seaice config
 dicts).
+Known fault, since WOOF 1.1.0: a hex forecast with WOOF's column physics
+(not the MPAS suites) keeps these corrections on under `--physics-mode exact`
+alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
 - `woof_quirk_corrections` is the umbrella. Unset (the default), the
   corrections follow the mode, and a correction's own key wins: that
   turns one off in correct mode, or on in exact mode. `"all"` / `"none"`
@@ -1236,8 +1239,10 @@ dicts).
   `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
   `wdm7_rain_fall_conserves_water`, `nest_keeps_parent_ice`,
   `bioemi_ket_added_once`, `noahmp_dvic_defined_start`,
-  `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor` and
-  `thompson_warm_rime_to_rain` (WRF route);
+  `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor`,
+  `thompson_warm_rime_to_rain`,
+  `gf_thin_layer_downdraft`,
+  `temf_calm_exchange_floor` and `morrison_aero_vapour_limit` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1480,6 +1485,36 @@ dicts).
   differed in the 102,867 columns the port left NaN; no other word moved.
   Every other `opt_run` keeps its words (WATER slab replays at `opt_run` 1-4,
   6 and 7 and the 3/8 runoff split are unchanged).
+- `gf_thin_layer_downdraft` (Grell-Freitas, `cu_physics = 3` with
+  `cu_gf_version = "gfl_873b414"`, WRF route). WRF's downdraft formula
+  overflows on thin layers and returns NaN: on 72 real columns, native 4.8.0
+  gave NaN in 3 at 400 and 512 evenly spaced levels and in 2 at 1,024. The
+  option replaces WRF's scaling constant only where that is not finite, so no
+  word changes in a column WRF finishes. The new constant is not WRF's, but
+  the profile is divided by its maximum afterwards: used in every column as a
+  test, it moved tendencies by about 2e-5 of the column's largest value at 49
+  levels and by up to 3e-4 on deep grids. In a one-hour idealised storm
+  (64 x 64 x 50) with the scheme raining in about 800 to 1,100 columns, no
+  output word moved. `gf_thin_layer_downdraft = false`, or exact mode,
+  restores WRF's arithmetic (finding FQ33).
+- `temf_calm_exchange_floor` (TEMF, `sf_sfclay_physics = 10`, WRF route). WRF
+  floors the surface layer's velocity scale at 0.01 m/s only in the value it
+  carries, so still air on the first step gives zero exchange coefficients and
+  NaN over land, in native WRF too. The option uses the floored scale in the
+  coefficients; points above the floor keep every word. A forecast with wind
+  does not change: in a one-hour idealised storm (64 x 64 x 50, lowest wind
+  8.1 m/s) no output word moved. `temf_calm_exchange_floor = false`, or exact
+  mode, restores WRF's arithmetic (finding FQ24).
+- `morrison_aero_vapour_limit` (aerosol-aware Morrison, `mp_physics = 40`, WRF
+  route). In air near 160 K, WRF's ice nucleation takes more vapour than the
+  cell holds: native 4.6.1 turns 5.9e-9 kg/kg into -4.05e-6 on the test
+  column. The option scales nucleation and deposition to the vapour there,
+  with the ice and heat they make, so nothing is created or lost. Vapour that
+  arrives negative is filled from the cell's condensate where that is enough.
+  All other columns keep every word. In a one-hour idealised storm
+  (64 x 64 x 50) no output word moved.
+  `morrison_aero_vapour_limit = false`, or exact mode, restores WRF's
+  arithmetic (finding FQ25).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -2111,15 +2146,14 @@ match WRF 4.6.1's Fortran bit for bit
 all-sky/clear-sky kernel folds one more surface row, the clear direct
 beam; every other output keeps its words.
 
-The opt-in fast form of RTE+RRTMGP (`GPUWM_RRTMG_FAST=1`, or
-`WOOF_FWD_SPEED_ALL=1`) runs up to 191 radiation layers, cap layers
-included. A deeper column needs more shared memory than CUDA allows, so its
-solvers never compiled there; `woof check` now refuses it by name. AMD cards
-(limit not measured) and the host backend (no limit) are not refused, nor is
-Metal, which builds each kernel alone: there the fused shortwave kernel stops
-at 127 layers and the fused longwave one between 128 and 191, and a run that
-needs one past that stops with Metal's own message. The default solvers are
-not affected.
+The fast form of RTE+RRTMGP is the default in fast numerics since 1.2.13. It
+runs up to 191 radiation layers on CUDA and 127 on Metal, cap layers
+included; a deeper column needs more shared memory than the device allows and
+takes the ordinary solvers without a word. Asked for by name
+(`GPUWM_RRTMG_FAST=1`, or `WOOF_FWD_SPEED_ALL=1`) it does not fall back:
+`woof check` refuses such a column on CUDA, and on Metal the run stops with
+Metal's own message. AMD cards (limit not measured) and the host backend (no
+limit) are not refused.
 
 ### Dudhia shortwave: aerosol and eclipse inputs
 
@@ -3702,6 +3736,11 @@ Nothing in a forecast changes. The entries still take the one nominal cell spaci
   it writes later resumes without the option. Where the default convection scheme of the mesh changed as well (regions of 3 to 4 km, meshes
   that reach below 3 km), the refusal names both schemes: give the old one
   with `--physics config_convection_scheme=`.
+- A `gfs_v17` checkpoint from before 1.2.13 also goes on with that suite's
+  earlier settings where 1.2.13 has a switch for the change
+  (`WOOF_GFS_V17_RAD_LID_LAYERS=0`, `WOOF_ICE_SIZE=0`,
+  `WOOF_GFS_V17_SEA_DROPLETS=0`, `WOOF_GFS_V17_SAMF_WATER=0`). A value you set
+  yourself wins. The changes without a switch are named and stay 1.2.13's.
 
 ## Chemistry, smoke and fire
 
@@ -7803,7 +7842,7 @@ from 1.86 to 1.44 m/s (25 SMN stations, 24 h). Caveats
 ([docs/lakes.md](../lakes.md#recommended-settings)): the Great Lakes cool
 2-3 times as fast as GLSEA (WRF's CLM lake), lake-effect cores are
 over-intense (50 mm FSS .81 to .70 at 9 km on Buffalo, Nov 2022),
-`woof go` downloads `lake_depth` itself (2.4 MB, 1.9 GB unpacked; unless `use_lakedepth = 0`), and hex
+the lake model needs the `lake_depth` geography (`woof fetch-geog`, 2.4 MB, 1.9 GB unpacked; unless `use_lakedepth = 0`), and hex
 R2 lakes start about 1.4 K
 cold unless `lake_state_source` is named.
 On the hex MPAS-suite route, `--physics config_clm_lake_backend=hex-cuda`
@@ -8134,6 +8173,9 @@ carry none of the following. Each is off until selected:
 ```bash
 pip install metal-woof        # macOS 14 or newer on Apple silicon, Python 3.11+
 ```
+
+**The version on PyPI today (1.1.6.573) cannot run forecasts that need the packaged tables** (radiation, Thompson
+microphysics): it refuses its own `recast-woof-data` package. Until a newer version is on PyPI, run from a source checkout.
 
 The `metal-woof` wheel carries the macOS builds of the Rust bridges and the
 MLX stack, and selects the MLX backend on its own. The hex helper libraries

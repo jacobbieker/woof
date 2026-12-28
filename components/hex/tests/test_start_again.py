@@ -169,6 +169,30 @@ def test_it_stops_where_the_new_start_lost_what_the_first_had(start, tmp_path, m
         start_again.make(start, words, tmp_path, start_time="2026-12-20_00:00:00")
 
 
+@pytest.mark.parametrize("made", [{"physics_mode": "correct"}, {}, {
+    "physics_mode": "exact", "start_corrections": {"applied": ["ozone"]}}, {"physics_mode": "exact"}])
+def test_an_exact_start_never_comes_back_corrected(start, tmp_path, monkeypatch, made):
+    """Whatever the start program did with the words, its record decides."""
+    start["physics_mode"] = "exact"
+    ran = []
+
+    def door(command, *, env, **_):
+        ran.append((command[command.index("--physics-mode") + 1], env[start_again_env]))
+        out = Path(command[command.index("--out") + 1])
+        out.write_text("a start")
+        Path(f"{out}.provenance.json").write_text(json.dumps({**{key: start[key] for key in start_again.TAKEN}, **made}))
+        return subprocess.CompletedProcess(command, 0, "", "")
+    from woof.hex.start_corrections import ENV as start_again_env
+    monkeypatch.setattr(start_again.subprocess, "run", door)
+    words = start_again.words(start, "ruc")
+    if made == {"physics_mode": "exact"}:
+        assert start_again.make(start, words, tmp_path, start_time="2026-12-20_00:00:00")[0].is_file()
+    else:
+        with pytest.raises(start_again.NotWhole, match="made in exact mode"):
+            start_again.make(start, words, tmp_path, start_time="2026-12-20_00:00:00")
+    assert ran == [("exact", "none")]
+
+
 def test_a_blend_of_two_sources_is_not_made_again_from_one(start):
     """`init-source --source hrrr-gfs` writes the GFS half's record with `blend` added. The start made again from it was GFS
     alone, everywhere, and the screen said only "made again"."""

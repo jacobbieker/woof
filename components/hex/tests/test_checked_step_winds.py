@@ -74,6 +74,7 @@ class Card:
         stream = SimpleNamespace(record=lambda: Card.cuda.event, wait_event=lambda event: None)
         get_current_stream = staticmethod(lambda: Card.cuda.stream)
         alloc_pinned_memory = staticmethod(bytearray)
+        Event = staticmethod(lambda disable_timing: SimpleNamespace(record=lambda stream: None, done=True))
 
 
 class Words(np.ndarray):

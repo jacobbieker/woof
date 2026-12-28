@@ -106,8 +106,10 @@ def run_door(cases, name: str, numerics: str, case: dict, folder: Path) -> dict:
     bad, moved = [], []
     with netCDF4.Dataset(whole) as first:
         held = {key: np.ma.filled(first[key][:]) for key in first.variables}
+        units = {key: getattr(first[key], "units", "") for key in first.variables}
     bad = [f"history {key}" for key, value in held.items()
            if value.dtype.kind == "f" and not np.isfinite(value).all()]
+    bad += [f"impossible {key}" for key, value in held.items() if impossible(units[key], value)]
     for leg, path in legs.items():
         with netCDF4.Dataset(path) as second:
             moved += [leg + key for key, value in held.items() if key not in second.variables
@@ -165,6 +167,45 @@ def build_wrf(cases, name: str):
     return state, cfg, driver
 
 
+#: What a history field of these units can hold, for memory nobody wrote that is finite all the same.
+POSSIBLE = {"W": (-2000.0, 2000.0), "m s": (-400.0, 400.0), "kg kg": (-0.01, 1.0)}
+#: What ``mark_fresh_memory`` puts in every new float array.
+MARK = 1.0e30
+
+
+def mark_fresh_memory() -> None:
+    """``cp.empty`` and ``cp.empty_like`` hand out :data:`MARK` instead of what the memory held.
+
+    1.2.13's fast RRTMGP never wrote SWDDIRC.  A forecast found 2e16 W/m2 there; a short run in a new process
+    finds zeros, and looks right."""
+    import cupy as cp
+    from functools import wraps
+    if hasattr(cp.empty, "__wrapped__"):
+        return
+    for name in ("empty", "empty_like"):
+        make = getattr(cp, name)
+
+        @wraps(make)
+        def marked(*args, _make=make, **kwargs):
+            array = _make(*args, **kwargs)
+            if array.dtype.kind == "f" and array.size:
+                array.fill(MARK)
+            return array
+        setattr(cp, name, marked)
+
+
+def impossible(units: str, value) -> bool:
+    import numpy as np
+    value = np.asarray(value)
+    if value.dtype.kind != "f" or not value.size:
+        return False
+    if (value == np.float32(MARK)).any() or (value == MARK).any():
+        return True
+    flat = units.replace("/", " ").replace("^", "").replace("{", "").replace("}", "").strip()
+    kind = {"W m-2": "W", "W m2": "W", "m s-1": "m s", "m s": "m s", "kg kg-1": "kg kg", "kg kg": "kg kg"}.get(flat)
+    return kind is not None and bool(((value < POSSIBLE[kind][0]) | (value > POSSIBLE[kind][1])).any())
+
+
 def words(state, driver) -> dict:
     """Every array of the model state and of its physics fields, by name."""
     import cupy as cp
@@ -187,6 +228,7 @@ def run_wrf(cases, name: str, steps: int, folder: Path) -> dict:
     from woof.io.restart import restore_restart, write_restart
     from woof.io.wrfout import WrfoutWriter, state_frame
     from woof.runtime import soil_layer_count
+    mark_fresh_memory()
     state, cfg, driver = build_wrf(cases, name)
     for _ in range(steps):
         step(state, cfg)
@@ -198,6 +240,9 @@ def run_wrf(cases, name: str, steps: int, folder: Path) -> dict:
         writer.write_frame("2026-10-03_18:03:00", frame)
     bad += [f"history {key}" for key, value in frame.items()
             if np.asarray(value).dtype.kind == "f" and not np.isfinite(value).all()]
+    from woof.io.wrf_output_schema import HISTORY_FIELDS_BY_NETCDF_NAME as fields
+    bad += [f"impossible {key}" for key, value in frame.items()
+            if impossible(fields[key].units if key in fields else "", value)]
     path = write_restart(folder / "restart.npz", state, cfg)
     again, _, fresh = build_wrf(cases, name)
     restore_restart(path, again, cfg)
@@ -212,8 +257,12 @@ def run_wrf(cases, name: str, steps: int, folder: Path) -> dict:
 
 def run_column(cases, name: str, steps: int, folder: Path) -> dict:
     import cupy as cp
+    mark_fresh_memory()
     seam = cases.build_named(name)
-    bad = cases._finite(cases.run(cp, seam, steps))
+    frames = cases.run(cp, seam, steps)
+    bad = cases._finite(frames)
+    bad += sorted({f"impossible {key}" for frame in frames for key, value in frame.items()
+                   for array in (value.values() if isinstance(value, dict) else (value,)) if impossible("", array)})
     again = cases.build_named(name)
     again.restore_state(seam.export_state())
     first, second = cases.run(cp, seam, 1)[0], cases.run(cp, again, 1)[0]

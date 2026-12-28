@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from conftest import requires_nvrtc_frames
+
 
 def _skip_control_under_strict_build(what):
     """GPUWM_WRF_EXACT=1 rewrites every compile's arithmetic options to the
@@ -334,6 +336,7 @@ def test_the_registry_prices_exactly_the_slots_p3_asks_for():
     assert p3_rows - p3_asked == set(), sorted(p3_rows - p3_asked)
 
 
+@requires_nvrtc_frames
 def test_the_composed_unit_compiles_to_the_frame_it_is_priced_at():
     """The one platform check the ``.cu`` enumeration cannot reach.
 

@@ -22,7 +22,7 @@ from conftest import requires_gpu  # noqa: E402
 
 def _cfg(**overrides):
     values = dict(nx=6, ny=4, nz=5, dx=3000.0, dy=3000.0, ztop=20000.0,
-                  dt=20.0, run_seconds=3600.0, ra_physics=4)
+                  dt=20.0, run_seconds=3600.0, ra_physics=4, solar_generation="wrf_480")
     values.update(overrides)
     return RunConfig(**values)
 
@@ -282,7 +282,7 @@ def _driver(tmp_path, **overrides):
 
     cfg = _base_config(ra_physics=0, ra_lw_physics=4, ra_sw_physics=4,
                        sf_surface_physics=2, sf_sfclay_physics=91, bl_pbl_physics=1,
-                       run_seconds=600.0, **overrides)
+                       run_seconds=600.0, solar_generation="wrf_480", **overrides)
     coord = make_vertical_coord(cfg.nz)
     base = make_base_state(coord, lambda z: 298.0 + 0.004 * np.asarray(z),
                            p_surf=cfg.p_surf, ztop=cfg.ztop)

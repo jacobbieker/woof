@@ -59,6 +59,8 @@ def _run_port(out: Path, *extra: str, strict: bool = True, tool: str = "run_port
     env["GPUWM_NUMERICS"] = env["WOOF_NUMERICS"] = "strict" if strict else "fast"
     for name in ("GPUWM_FMAD_OFF", "WOOF_FMAD_OFF"):
         env.pop(name, None)
+    # WRF's words in either arithmetic: since 1.2.13 a correct run repairs the heat of melting ice (FERRIER_WET_ICE_HEAT).
+    env["WOOF_PHYSICS_EXACT"] = "1"
     env["PYTHONPATH"] = os.pathsep.join(
         [str(ROOT)] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep)
                        if p])

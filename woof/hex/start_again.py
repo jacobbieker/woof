@@ -205,6 +205,9 @@ def make(record: Mapping[str, Any], asked: Sequence[str], folder: Path, *, start
         if (record.get(name) or {}).get(key) and not got.get(key):
             why = got.get("gap") or got.get("reason") or next(iter(got.get("errors") or ()), None)
             raise NotWhole(f"the new start lacks {what}, which this one has" + (f" ({why})" if why else ""))
+    if record.get("physics_mode") == "exact" and (
+            made.get("physics_mode") != "exact" or (made.get(start_corrections.RECEIPT) or {}).get("applied")):
+        raise NotWhole("the new start has corrections in it, and this one was made in exact mode")
     if made.get("published_static"):
         made["published_static"]["chosen_by"] = "the start that is made again"
     return out, made

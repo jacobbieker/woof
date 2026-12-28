@@ -247,7 +247,7 @@ def test_fast_numerics_fill_once_too(fast_libm):
     delt = inputs["delt"].astype(np.float64)[:, None]
     ref = (_gpu(inputs)["dth"].astype(np.float64)
            - _gpu(inputs, mynn_fill_heat_once=True)["dth"].astype(np.float64)) * delt
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("GPUWM_", "WOOF_"))}
+    env = {k: v for k, v in os.environ.items() if k == "WOOF_BACKEND" or not k.startswith(("GPUWM_", "WOOF_"))}
     env.update(GPUWM_NUMERICS="fast", WOOF_REGIONAL_FAST_LIBM=fast_libm)
     run = subprocess.run([sys.executable, "-c", _FAST], cwd=Path(__file__).resolve().parents[1], env=env,
                          capture_output=True, text=True)
@@ -310,7 +310,7 @@ def _step(once, calls=3):
 def test_arwen_plus_fused_solve_fills_once_as_the_ordinary_one_does():
     """ARWEN_PLUS=1 (experimental) replaces the gsd_41 tendency kernel with a fused one that carries
     its own repair; it must add the same heat as the ordinary fast form."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("GPUWM_", "WOOF_", "ARWEN_PLUS"))}
+    env = {k: v for k, v in os.environ.items() if k == "WOOF_BACKEND" or not k.startswith(("GPUWM_", "WOOF_", "ARWEN_PLUS"))}
     env.update(GPUWM_NUMERICS="fast", WOOF_REGIONAL_FAST_LIBM="1")
     got = {}
     for label, plus in (("ordinary", "0"), ("fused", "1")):

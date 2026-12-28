@@ -782,8 +782,7 @@ def _closure(s, cfg, *, strict):
     launch = {2: dycore.launch_wrf_tke_km, 3: dycore.launch_wrf_smag3d_km}
     km, kh = (s.scratch(s.p.shape, n) for n in ("smag_km", "smag_kh"))
     with pytest.MonkeyPatch.context() as numerics:
-        # raising=False: a tree without the switch fails on the numbers
-        numerics.setattr(dycore, "is_strict", lambda: strict, raising=False)
+        numerics.setattr(dycore, "_keeps_wrf_defects", lambda cfg: strict)
         launch[cfg.km_opt](s, cfg, km, kh, time_t=False)
     return [a.get() for a in (km, kh, s.scratch(s.p.shape, "smag_kmv"),
                               s.scratch(s.p.shape, "smag_khv"))]
@@ -835,8 +834,7 @@ def test_the_explicit_mixing_step_decays_on_a_slope(monkeypatch):
     from woof.core import dycore
 
     def growth(strict):
-        monkeypatch.setattr(dycore, "is_strict", lambda: strict,
-                            raising=False)
+        monkeypatch.setattr(dycore, "_keeps_wrf_defects", lambda cfg: strict)
         cfg, s = _hills()
         shape = s.p.shape
         km = s.scratch(shape, "smag_km")
@@ -909,7 +907,7 @@ def test_strict_gives_the_vertical_w_stress_wrfs_coefficient(
     computes under the namelist, so the driver passes xkmh there; default
     numerics keep xkmv."""
     from woof.core import dycore
-    monkeypatch.setattr(dycore, "is_strict", lambda: strict, raising=False)
+    monkeypatch.setattr(dycore, "_keeps_wrf_defects", lambda cfg: strict)
     cfg, s = _hills()
     took = []
     real_get = dycore.get_kernel
