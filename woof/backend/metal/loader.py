@@ -585,7 +585,10 @@ def _uncontracted(source: str) -> bool:
         text = getattr(importlib.import_module(module), attribute, None)
         if text is not None:            # (None: that module is still importing)
             _UNCONTRACTED_SOURCES.add(_source_digest(text))
-            _UNCONTRACTED_PENDING.remove((module, attribute))
+            try:
+                _UNCONTRACTED_PENDING.remove((module, attribute))
+            except ValueError:          # the prefetch thread read it at the same time: the digest is in either way
+                pass
     return bool(_UNCONTRACTED_SOURCES) and _source_digest(source) in _UNCONTRACTED_SOURCES
 
 
