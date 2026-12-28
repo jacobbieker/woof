@@ -2675,6 +2675,7 @@ tests/test_mpas_seaice_conservation_parity.py
 tests/test_mpas_seaice_coupled_step_parity.py
 tests/test_mpas_seaice_coupling_prep_parity.py
 tests/test_mpas_seaice_evp_parity.py
+tests/test_mpas_seaice_free_trig.py
 tests/test_mpas_seaice_mesh_init_parity.py
 tests/test_mpas_seaice_ocean_mixed_layer_parity.py
 tests/test_mpas_seaice_presubcycle_parity.py

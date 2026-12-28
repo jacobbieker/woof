@@ -493,6 +493,26 @@ def corrections(configs: dict) -> frozenset[str]:
     return named_corrections(configs) | frozenset(quirk_corrections.seaice_names(configs))
 
 
+def trig(configs: dict) -> str | None:
+    """The binary64 sin, cos, atan and asin the thermodynamics, shortwave and mixed layer units compile:
+    ``'glibc239'`` (the LGPL opt-in: v8.4.2's words, either mode), ``'cr'`` (correct mode without it: the
+    correctly rounded ones, each within 1 ulp of glibc's), or None (exact mode without it: refused by name)."""
+    from woof import quirk_corrections
+    from woof.hex.mpas_ice import rkind
+    return rkind.trig64(corrected=quirk_corrections.all_on(configs))
+
+
+def trig_source(kind: str | None) -> str:
+    """The text a unit is prepended with for :func:`trig`'s ``kind`` (None: nothing)."""
+    from woof.core import glibc239_gpu
+    return glibc239_gpu.header_text(kind) if kind else ""
+
+
+#: how a refusal of exact mode's glibc trig is lifted
+TRIG_DECLARATION = "config_physics_mode = 'correct' (correctly rounded, within 1 ulp per call), " \
+    "WOOF_GLIBC239_LIBM64=1 for word-exact parity"
+
+
 def named_corrections(configs: dict) -> frozenset[str]:
     """The opt-in corrections ``configs`` names (``woof_v842_corrections``),
     refusing names that are not in :data:`CORRECTIONS`."""
