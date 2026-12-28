@@ -88,7 +88,7 @@ fn run_config_attrs(existing: &Value, request: Option<&Value>) -> Result<serde_j
     Ok(out)
 }
 /// Native name -> ERA5-style name for one history layout (`wrf` or `hex`).
-#[derive(Deserialize, Default)]
+#[derive(Clone, Deserialize, Default)]
 struct Route {
     #[serde(default)]
     dimensions: BTreeMap<String, String>,
@@ -100,7 +100,7 @@ struct Route {
     standard_names: BTreeMap<String, String>,
 }
 /// CF decoding from the native units to ERA5's; the stored values stay native.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Conversion {
     scale_factor: f64,
     add_offset: f64,
@@ -724,6 +724,28 @@ async fn run(req: Request) -> Result<()> {
         ),
     };
     let naming = names.map_or("native", |n| n.schema.as_str()).to_string();
+    // The table grows under one schema: a field this store has under its native
+    // name keeps it, or its series would break in two at the resume.
+    let mut routes = names.map_or_else(BTreeMap::new, |n| n.routes.clone());
+    if let Some(names) = names.filter(|_| !state.times.is_empty()) {
+        for route in routes.values_mut() {
+            let mut kept = Vec::new();
+            for native in route.variables.keys() {
+                let key = format!("{native}/zarr.json");
+                if store.exists(&key).await? {
+                    let meta: Value =
+                        serde_json::from_slice(&store.get(&key, &ByteRange::ALL).await?)?;
+                    if meta["attributes"]
+                        .get(&names.source_name_attribute)
+                        .is_none()
+                    {
+                        kept.push(native.clone());
+                    }
+                }
+            }
+            route.variables.retain(|native, _| !kept.contains(native));
+        }
+    }
     for path in &req.inputs {
         let file = NcFile::open(path).with_context(|| format!("read {}", path.display()))?;
         let valid = times(&file)?;
@@ -738,7 +760,7 @@ async fn run(req: Request) -> Result<()> {
             let native_fields = arrays.len();
             if let Some(names) = names {
                 let route = route_of(&arrays);
-                if let Some(table) = names.routes.get(route) {
+                if let Some(table) = routes.get(route) {
                     let collided = rename(&mut arrays, table, &names.source_name_attribute);
                     if !collided.is_empty() {
                         println!(

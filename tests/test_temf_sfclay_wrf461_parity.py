@@ -269,6 +269,38 @@ def test_the_calm_exchange_floor_holds_in_fast_numerics():
                    "test_still_air_reaches_noah_with_usable_coefficients"], "fast", "0")
 
 
+def both_ground_exchange_edits_in_this_process():
+    """A default run's kernel: the exchange floor of FQ24, then upstream's limit of one layer's heat per step."""
+    from woof.core.kernels import fast_fix_text
+    from woof.core.temf_sfclay import launch_temf_sfclay
+    assert fast_fix_text("temf_sfclay")
+    case = load("wrf")
+
+    def run(**options):
+        return replay(lambda *fields: launch_temf_sfclay(*fields, **options))
+    wrf, floored = run(), run(calm_exchange_floor=True)
+    dt = 1800.0                                                   # long enough that the limit acts in these layers
+    limited, both = run(dt=dt), run(dt=dt, calm_exchange_floor=True)
+    before = (wrf["ust"] + np.concatenate([case["in:wm"][:1], wrf["wm"][:-1]])) / np.float32(2)
+    windy = (before > np.float32(1e-2)).all(axis=0)
+    most = 2 * (case["in:z"] - case["in:ht"]) / dt
+    speed = lambda out: out["flhc"] / (case["in:rho"] * 1004.5)  # noqa: E731
+    over = speed(floored) > most * 1.0001
+    assert over.any() and not over.any(axis=0).all()
+    assert (speed(both) <= most * 1.0001).all()                   # never past the ground
+    assert (both["chs"] > 0).all()                                # and never zero in still air
+    for name in OUTPUT_NAMES:
+        assert np.array_equal(both[name][:, windy].view(np.uint32), limited[name][:, windy].view(np.uint32)), name
+        free = ~over.any(axis=0)
+        assert np.array_equal(both[name][:, free].view(np.uint32), floored[name][:, free].view(np.uint32)), name
+
+
+@pytest.mark.gpu
+def test_the_exchange_floor_and_the_layer_limit_in_one_kernel():
+    from _numerics_child import run
+    run(__file__, ["both_ground_exchange_edits_in_this_process"], "fast", "0")
+
+
 def _compile_unit(source: str):
     import cupy as cp
 
@@ -281,16 +313,18 @@ def _compile_unit(source: str):
 def _launch_with(kernel):
     import cupy as cp
 
+    from woof.core.kernels import fast_fix_text
     from woof.core.physics_inventory import (TEMF_SFCLAY_CARRIED,
                                               TEMF_SFCLAY_INPUTS,
                                               TEMF_SFCLAY_COLUMN_OUTPUTS)
+    step = (np.float32(0),) if fast_fix_text("temf_sfclay") else ()            # a plain run's kernel takes the step
 
     def launch(inputs, carried, outputs):
         n = int(inputs["psfc"].size)
         args = ([inputs[k] for k in TEMF_SFCLAY_INPUTS]
                 + [carried[k] for k in TEMF_SFCLAY_CARRIED]
                 + [outputs[k] for k in TEMF_SFCLAY_COLUMN_OUTPUTS])
-        kernel(((n + 127) // 128,), (128,), tuple(args) + (np.int32(n),))
+        kernel(((n + 127) // 128,), (128,), tuple(args) + step + (np.int32(n),))
         cp.cuda.runtime.deviceSynchronize()
     return launch
 
@@ -436,6 +470,7 @@ def test_driver_uses_shared_pbl_storage_and_carries_surface_state(floor):
     driver = object.__new__(PhysicsDriver)
     driver.fields = f
     driver.state = SimpleNamespace()
+    driver.bldt_seconds = 0.0   # no step: the recorded WRF words, which know no limit
     f["temf_tskold"] = cp.zeros((1,ncol), np.float32)
     cfg = RunConfig(nx=8, ny=8, nz=4, dx=1000., dy=1000., ztop=4000., dt=1., run_seconds=8., sf_sfclay_physics=10, bl_pbl_physics=10,
                     temf_calm_exchange_floor=floor)

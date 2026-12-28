@@ -1,4 +1,4 @@
-"""Storm surge is a library nvcc builds: Metal and the CPU backend refuse it by name, before any work."""
+"""Storm surge needs binary64 atomics and addresses in structures: Metal and the CPU backend refuse it by name, before any work."""
 from dataclasses import replace
 
 import pytest
@@ -6,14 +6,14 @@ import pytest
 from woof import backend
 from woof.config import RunConfig, validate_run_config
 from woof.ocean import door
-from woof.ocean.surge import device, driver
+from woof.ocean.surge import _gpu, device, driver
 
 
 @pytest.mark.parametrize("name, words", [("mlx", "Metal"), ("host", "the CPU backend")])
-def test_a_backend_without_nvcc_is_refused_by_name(monkeypatch, tmp_path, name, words):
+def test_a_facade_backend_is_refused_by_name(monkeypatch, tmp_path, name, words):
     monkeypatch.setattr(backend, "active", lambda: name)
     with pytest.raises(RuntimeError, match=f"storm surge.*not on {words}"):
-        device._library()
+        _gpu.kernels("device.cu")
     with pytest.raises(RuntimeError, match=f"storm surge.*not on {words}"):
         driver.run(tmp_path / "missing.toml", tmp_path / "out")
     assert not (tmp_path / "out").exists()

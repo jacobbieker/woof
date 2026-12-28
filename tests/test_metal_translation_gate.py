@@ -17,7 +17,7 @@ def units():
 
 def test_every_shipped_kernel_translates_to_metal(units):
     pytest.importorskip("clang.cindex", reason="the translator needs libclang (pip install libclang)")
-    everything = units + gate.standalone(gate.uncovered(units))
+    everything = gate.every_unit(units)
     passed = set(json.loads(gate.PASSED.read_text())["passed"])
     todo = {gate.record_digest(u): u for u in everything}
     bad = gate.failures([u for key, u in todo.items() if key not in passed], min(8, (os.cpu_count() or 2) // 2))

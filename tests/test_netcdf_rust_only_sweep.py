@@ -158,6 +158,8 @@ _PLUMBING_OR_BLOCKED = {
     "woof/ad/gfs_v17/columns.py": "independent-oracle",
     # Byte comparison of two runs of one LES batch member.
     "woof/ensemble/les_batch.py": "bytes",
+    # Whether a history file holds the 3-D state: names of variables only.
+    "woof/soundings.py": "plumbing",
     # One global attribute, DT.
     "woof/ncep_suite/hiresw.py": "plumbing",
     # `python -m woof.io.frame_check`: finds frames written as zeros in runs
@@ -208,6 +210,8 @@ _WORKAROUND_ENGINE = {
 #: Fork modules below that upstream 1.2.10 does not list: the Recast WOOF tree's own
 #: unconverted netCDF4 reads and writes (fork commits and the 1.0.x-1.1.x exports).
 _OPEN_FINDINGS: dict[str, str] = {
+    "woof/ad/regional/door.py": "latitude and longitude of a sensitivity's case, and its start date",
+    "woof/ad/regional/maps.py": "the small CF file of a sensitivity's change maps, written and listed",
     "woof/core/gfs_v17_host.py": "gfs_v17 start fields on the mesh's own cells",
     "woof/core/gfs_v17_pool_f32.py": "gfs_v17 start fields on the mesh's own cells",
     "woof/core/mpas_column_suite.py": "gfs_v17 start fields in the 0 h history frame",
@@ -239,13 +243,15 @@ _OPEN_FINDINGS: dict[str, str] = {
     "woof/da/var/multi_inc.py": "rewrites a WRF file at another resolution with netCDF4",
     "woof/da/var/radiance.py": "reads WRF surface fields for radiance assimilation with netCDF4",
     "woof/chem_user_inventory.py": "reads the user emission inventory from in-memory bytes with netCDF4 (the bridge takes a path)",
+    "woof/chem_gocart_bg.py": "reads the GOCART background file on the WRF levels with netCDF4",
+    "woof/ensemble/training.py": "reads ensemble product frames and a domain's grid file with netCDF4 for the training archive",
+    "woof/globe/ocean_dyn/grid.py": "reads the rows it needs of the ETOPO elevation file with netCDF4",
     "woof/ensemble/calibration.py": "reads ensemble member fields and tree files with netCDF4 for the calibration statistics",
     "woof/obs/snow_ice_verif.py": "reads OSI SAF sea-ice concentration and forecast history fields with netCDF4 for the snow and ice verification scores",
     "woof/fire_whatif.py": "reads the fire state and writes the what-if product with netCDF4",
     "woof/ducting.py": "reads wrfout fields and writes the ducting product with netCDF4",
     "woof/grad/obs_cost.py": "reads WRF fields for the observation cost with netCDF4",
     "woof/grad/sensitivity.py": "reads and writes WRF sensitivity fields with netCDF4",
-    "woof/io/analysis_bundle.py": "copies the analysis bundle to a NETCDF3 file with netCDF4",
     "woof/obs/imager_scene.py": "writes and reads the imager scene file with netCDF4",
     "woof/obs/lightning.py": "reads flash fields with netCDF4 (CF unpacking, grouped files)",
     "woof/obs/lightning_calibration.py": "reads flash fields from in-memory bytes with netCDF4 (the bridge takes a path)",
@@ -382,6 +388,7 @@ _UNLOCKED_OPENS = {
     "woof/obs/grid_product.py": "the named escape writer of a one-threaded observation tool",
     "woof/wrf_direct.py": "the named escape writer of the one-threaded preparation",
     "woof/io/wrf_boundary_extension.py": "a one-threaded door of its own process",
+    "woof/soundings.py": "_netcdf_locks() enters netcdf4_session, behind the hex engine's lock",
     "woof/verify/ensemble/members.py": "WrfoutMember._open, called only by methods that hold the lock",
     "woof/verify/cases/real74_d01.py": "a one-threaded verification case",
     "woof/verify/cases/real74_d02.py": "a one-threaded verification case",

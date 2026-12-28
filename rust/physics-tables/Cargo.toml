@@ -23,6 +23,7 @@
 #   src/bin/tempo_table_init.rs     tempo_init's parameters and bins from its constant words
 #   src/own_gamma.rs                the project's own correctly rounded binary32 gamma (gfk_tgamma) that both
 #                                   TEMPO programs call instead of the host C library's tgammaf
+#   src/own_atan.rs                 the project's own binary64 arctangent, for tempo_table_compute
 # Standard library only: the build needs no registry and runs offline.
 [package]
 name = "hex-physics-tables"

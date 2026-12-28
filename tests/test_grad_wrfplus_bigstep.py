@@ -51,7 +51,10 @@ CONFIGS = {
             dict(open_x=1, open_y=1, order=3), dict(specified=1, order=3),
             dict(specified=1, order=4, has_msf=1), dict(order=6),
             dict(open_y=1, order=2), dict(open_x=1, order=0, has_msf=1),
-            dict(nz=2, ny=7, nx=7, specified=1), dict(nz=3, ny=5, nx=5, order=4)],
+            dict(nz=2, ny=7, nx=7, specified=1), dict(nz=3, ny=5, nx=5, order=4),
+            # word 3 (FQ17 under strict numerics) holds the x edge column too
+            dict(specified=3, order=3), dict(specified=3, order=4, has_msf=1),
+            dict(nz=3, ny=5, nx=5, specified=1, order=3)],
     # periodic, bounded (one axis, both), one level, single-cell lines
     "cc": [dict(), dict(boundary_x=1), dict(boundary_y=1), dict(boundary_x=1, boundary_y=1),
            dict(nz=1), dict(nz=2, ny=2, nx=1), dict(ny=1, nx=3, boundary_x=1)],

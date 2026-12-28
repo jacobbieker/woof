@@ -186,12 +186,11 @@ def test_a_reader_that_imports_pyarrow_eagerly_names_the_extra(monkeypatch):
     assert not doctor.blocking_gaps([check])
 
 
-def test_the_brief_report_stays_one_line(monkeypatch):
+def test_the_brief_report_only_counts_it(monkeypatch):
     check, _ = _check(monkeypatch, _reader())
     brief = doctor.format_brief([check])
-    line = [row for row in brief.splitlines() if "Dynamical" in row]
-    assert len(line) == 1
-    assert "Iowa" not in line[0]
+    assert "Dynamical" not in brief and "Iowa" not in brief
+    assert "1 other check" in brief
     report = doctor.format_report([check])
     assert "Iowa Environmental Mesonet" in report
 

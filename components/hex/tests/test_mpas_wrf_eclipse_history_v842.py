@@ -202,7 +202,7 @@ def _bound(cp, sw, session, seconds):
         "%Y-%m-%d_%H:%M:%S")
     session.layout = SimpleNamespace(dimensions=dict(nVertLevels=nl, nCellsSolve=n))
     tables = {"curr_julday": np.array(98.75, np.float32), "gmt": np.array(18.0, np.float32),
-              "julday": np.array(99, np.int32)}
+              "julday": np.array(99, np.int32), "year": np.array(2024, np.int32)}
     p.session, p.values = session, {}
     p.rrtmg_sw_v842_resources = sw
     p.native = SimpleNamespace(get_table=lambda name: (tables[name.rsplit(".", 1)[1]],))

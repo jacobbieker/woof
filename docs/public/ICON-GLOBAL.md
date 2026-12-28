@@ -293,6 +293,10 @@ native model levels instead of 18 pressure levels:
 Soil, surface, snow, sea ice, land fraction and terrain are the same fields
 `icon-global` reads, taken from the same v1 tree as the model levels.
 
+A model-level window may reach 88 degrees north or south and span at most 180
+degrees of longitude. `icon-global` no longer has these two limits: use it for a
+window over a pole or around the globe.
+
 ```sh
 woof domain --point 53.5,-2.0 --card 16gb --root-dx 12 --hours 6 \
   --source icon-global-ml --cycle latest --out uk-ml.toml

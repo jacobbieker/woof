@@ -51,6 +51,7 @@ import subprocess
 import time
 from typing import Any, Callable, Mapping, Sequence
 
+from .met_names import met_name
 from .met_intermediate_door import (
     ENGINE_RECEIPT_SCHEMA,
     GlobalIntermediateRefusal,
@@ -704,7 +705,7 @@ def build_icon_global_intermediates(
             timing = _timing_summary(receipts, time.perf_counter() - started)
             log(f"  PT{lead:03d}: {len(objects)} fields remapped in {timing['wall_seconds']} s "
                 f"(per field {timing['per_field_seconds']})")
-            out = out_dir / f"{request.prefix}:{valid:%Y-%m-%d_%H}"
+            out = out_dir / met_name(request.prefix, f"{valid:%Y-%m-%d_%H}")
             lead_plan = LeadPlan(
                 lead=lead, valid_time=valid,
                 inputs=[*parts, *invariant_parts] if lead == 0 else parts,

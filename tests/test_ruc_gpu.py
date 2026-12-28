@@ -12,6 +12,12 @@ from conftest import requires_gpu
 from woof.core.fp32_ulp import fp32_ulp_distance
 
 
+@pytest.fixture(autouse=True)
+def _reference_without_snow_books(monkeypatch):
+    """The kernel-by-kernel reference route has no snow books, a fast default since 1.2.13."""
+    monkeypatch.setenv("GPUWM_RUC_SNOW_BOOKS", "0")
+
+
 ORACLE = (
     Path(__file__).parents[1]
     / "woof" / "data" / "ruc" / "oracle" / "soilvegin.csv"
@@ -1120,6 +1126,41 @@ def test_a_full_canopy_sheds_its_drip_to_the_ground_once(monkeypatch, snow, clos
     else:
         assert residual["rain on snow"] < -0.1, residual
         assert residual["rain and snow"] > 1.0, residual
+
+
+@pytest.mark.gpu
+@requires_gpu
+@pytest.mark.parametrize("closed", [False, True])
+@pytest.mark.parametrize("snow", ["wrf_45", "wrf_461"])
+def test_water_on_leaves_that_are_gone_reaches_the_ground(monkeypatch, snow, closed):
+    """A cell whose plant cover has fallen to 0.5% still holds 0.4 mm on its leaves.
+
+    WRF sets the store to zero and the water is in no budget; a fast WOOF-ArWen run
+    hands it to the ground once, over snow and bare ground, dry or in rain.
+    """
+    import cupy as cp
+    from woof.core import ruc_tier
+    from woof.core.ruc import RUC_SNOW_PREP_COLUMN_INPUTS
+    from woof.core.ruc_gpu import ruc_snow_preparation_cuda
+
+    monkeypatch.setattr(ruc_tier, "canopy_drip_closed", lambda: closed)
+    field, delt, held = _snow_prep_oracle(), 20.0, 4.0e-4
+    lost = {}
+    for name, swe, rain in (("dry ground", 0.0, 0.0), ("rain on ground", 0.0, 2.0e-6),
+                            ("dry snow", 0.02, 0.0), ("rain on snow", 0.02, 2.0e-6)):
+        values, keywords = _snow_prep_case(cp, field, 0, RUC_SNOW_PREP_COLUMN_INPUTS)
+        for key, value in dict(
+                snwe=swe, snhei=4.0 * swe, snowfrac=min(1.0, 50.0 * swe),
+                rhosn=250.0, prcpms=rain, newsnms=0.0, vegfra=0.5, lai=1.0,
+                cst=held, tabs=273.9, seaice=0.0, snowrat=1.0, grauprat=0.0,
+                icerat=0.0, curat=0.0).items():
+            values[key] = cp.full_like(values[key], value)
+        keywords.update(delt=delt, snow=snow)
+        out = ruc_snow_preparation_cuda(values, **keywords)
+        get = lambda key: float(cp.asnumpy(getattr(out, key)).ravel()[0])
+        assert get("cst") == 0.0
+        lost[name] = (swe + held + rain * delt - get("snwe") - get("infwater") * delt) / held
+    assert all(abs(value - (0.0 if closed else 1.0)) < 2e-3 for value in lost.values()), lost
 
 
 @pytest.mark.gpu

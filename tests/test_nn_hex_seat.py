@@ -594,7 +594,7 @@ def test_nudging_target_needs_nudging_and_the_wrf_route_refuses_it(tmp_path):
     settings = launch.read_settings(path)
     assert settings.tap_target == "nudging"
     w = _world()
-    coupling = SimpleNamespace(session=SimpleNamespace(native=None), cp=np, names=NAMES, nudging=None,
+    coupling = SimpleNamespace(session=SimpleNamespace(native=None), cp=np, names=NAMES, nudging=None, fdda=None,
                                dycore=SimpleNamespace(atmosphere=SimpleNamespace(state=w.state, vertical=None)))
     mesh = SimpleNamespace(arrays={"bdyMaskCell": BDY})
     with pytest.raises(launch.NNConfigError, match="no analysis nudging"):

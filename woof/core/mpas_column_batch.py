@@ -714,7 +714,8 @@ class MpasColumnBatchPhysics:
                  snow_depth=0.0, soil_temperature=285.0,
                  soil_moisture=0.30, xice_threshold=0.5,
                  wsm6_hail_opt=0, physics_mode=None,
-                 physics_correct_skip=(), pbl_scheme="ysu"):
+                 physics_correct_skip=(), pbl_scheme="ysu",
+                 settings_before_1_2_13=False):
         # ---- pure validation FIRST: every refusal below fires before a
         # single device allocation, so the CPU-hermetic contract tests
         # can exercise the whole refusal surface without touching a GPU.
@@ -778,6 +779,10 @@ class MpasColumnBatchPhysics:
         correct = correct_mode.resolve(
             physics_mode, physics_correct_skip,
             source="MpasColumnBatchPhysics physics_mode")
+        # A run that goes on from an older build's checkpoint keeps its settings.
+        correct_settings = correct.settings
+        if settings_before_1_2_13:
+            correct, correct_settings = correct_mode.before_1_2_13(correct)
         threshold = float(xice_threshold)
         if not np.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
             raise ValueError(
@@ -864,7 +869,9 @@ class MpasColumnBatchPhysics:
             bldt=cadences["bldt_minutes"],
             cudt_minutes=cadences["cudt_minutes"],
             **_snow_tinit_option(),
-            **correct.settings)
+            **correct_settings)
+        if settings_before_1_2_13:
+            cfg = correct_mode.config_before_1_2_13(cfg)
         self._cfg = cfg
         self._correct_mode = correct
         self._cadences = cadences
@@ -1001,6 +1008,8 @@ class MpasColumnBatchPhysics:
         if dx_column is not None:
             self._driver.gf_dx_column = cp.asarray(
                 dx_column.reshape(1, ncol))
+        from woof.core.physics_cell_dx import columns_differ
+        self._driver.column_dx_differs = columns_differ(dx_column, cfg.dx)
         if active_column is not None:
             self._driver.gf_active_column = cp.asarray(
                 active_column.reshape(1, ncol))

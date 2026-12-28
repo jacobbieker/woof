@@ -18,7 +18,7 @@
     "physical_analysis_surface": {
       "source_id": "gdas-pgrb2-0p25-analysis-land-ice-donor-grib2-native",
       "mapping_role": "physical_analysis_surface_mapping",
-      "mapping_sha256": "d7cf604f022585ab4bfdaad292b0d27a09436e4504ff6c43a7d80bbf38366536",
+      "mapping_sha256": "1450cecd4eb7403f541476dc694e3132c405bb098a39a0d7f8c6f032a994a2ee",
       "data_role": "physical_analysis_surface_data",
       "provenance_role": "physical_analysis_surface_provenance",
       "fields": [

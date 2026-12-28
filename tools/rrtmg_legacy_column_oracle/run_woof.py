@@ -53,17 +53,16 @@ def run_regime(cols_dir: Path, meta: dict, name: str) -> dict:
     for q, on in present.items():
         setattr(state, q, grid3(g[q]) if on else None)
     hc, hi, hs = r["has_req"]
-    from woof.wrf_exact import ENABLED as strict
+    from woof.wrf_exact import ENABLED
 
-    def radius(um):
-        # The wrapper reads make_columns' metre word.  The default adapter
-        # derives that word from microns itself; the strict route reads the
-        # state's micron word unchanged, which a strict microphysics port
-        # stores as WRF's metre word times 1.0e6f (wsm6.cu, wsm6r.cu).
-        if not strict:
-            return grid3(um)
-        meters = (np.asarray(um, F) * F(1.0e-6)).astype(F)
-        return grid3((meters * F(1.0e6)).astype(F))
+    def radius(a):
+        # WRF's input file holds metres (make_columns.radius_meters) and the
+        # wrapper multiplies by 1.e6.  A strict forecast's state holds that
+        # product and the adapter takes it as it is; a default one converts
+        # the microns to metres itself.
+        a = np.asarray(a, F)
+        return grid3((a * F(1.0e-6)).astype(F) * F(1.0e6) if ENABLED else a)
+
     state.effc = radius(g["effc"]) if hc else None
     state.effi = radius(g["effi"]) if hi else None
     state.effs = radius(g["effs"]) if hs else None
@@ -78,14 +77,14 @@ def run_regime(cols_dir: Path, meta: dict, name: str) -> dict:
     cfg = SimpleNamespace(mp_physics=r["mp"], radt=0.0,
                           radt_minutes=meta["radt_minutes"], icloud=1,
                           cldovrlp=2, idcor=0, ghg_input=0, aer_opt=r["aer_opt"],
+                          # thompson28_aer3 is the HRRR-fork generation.
+                          rrtmg_aer3_source="operational_fork",
                           o3input=r["o3input"], use_mp_re=1,
                           sf_surface_physics=2, bl_pbl_physics=0, icloud_bl=0,
+                          use_theta_m=0,
                           rrtmg_cloud_optics_form=os.environ.get(
                               "RRTMG_CLOUD_OPTICS_FORM", "wrf_461"),
                           rrtmg_smoke_manifest="", dt=20.0,
-                          use_theta_m=False,
-                          # thompson28_aer3 is the HRRR-fork generation.
-                          rrtmg_aer3_source="operational_fork",
                           # The referee is WRF v4.6.1: its sun.
                           solar_generation="wrf_461")
     start = datetime.fromisoformat(meta["start"])
@@ -101,7 +100,11 @@ def run_regime(cols_dir: Path, meta: dict, name: str) -> dict:
         v = getattr(res, key)
         v = cp.asnumpy(v)
         out[key] = (v.reshape(nz, ncol).T.copy() if v.ndim == 3 else v.reshape(ncol))
-    out["rthraten"] = cp.asnumpy(res.rthratenlw + res.rthratensw).reshape(nz, ncol).T.copy()
+    # The driver's total: the adapter's own where it keeps one (strict mode,
+    # theta_m runs), else the sum the physics driver forms.
+    total = getattr(res, "rthraten_total", None)
+    total = res.rthratenlw + res.rthratensw if total is None else total
+    out["rthraten"] = cp.asnumpy(total).reshape(nz, ncol).T.copy()
     # SWDDNI and SWDDNIC as the driver publishes them, from this result.
     from woof.core.physics import surface_direct_normal
     for name, beam in (("swddni", res.swddir), ("swddnic", res.swddirc)):

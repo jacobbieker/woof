@@ -118,7 +118,7 @@ def surface_frames(paths: Sequence[str | Path], *, start_time: str) -> list[Surf
     """Each surface analysis's valid time, as seconds after the run's initial time, in order."""
     from netCDF4 import Dataset
 
-    from .nudging import HexNudgingRefusal, _xtime
+    from .fdda_nudging import HexNudgingRefusal, _xtime
 
     start = datetime.strptime(str(start_time).replace("T", "_"), "%Y-%m-%d_%H:%M:%S")
     frames = []
@@ -138,7 +138,7 @@ def surface_frames(paths: Sequence[str | Path], *, start_time: str) -> list[Surf
 
 def check_frames(config, frames: Sequence[SurfaceFrame], *, run_seconds: float, dt: float) -> None:
     """Frames at 0, interval, 2 interval, ... covering the surface window."""
-    from .nudging import HexNudgingRefusal
+    from .fdda_nudging import HexNudgingRefusal
 
     interval = float(config.sgfdda_interval_m) * 60.0
     if abs(interval / dt - round(interval / dt)) > 1e-9:
@@ -178,7 +178,7 @@ def smoothed(weight: np.ndarray, mesh) -> np.ndarray:
 
 
 class HexSurfaceNudging:
-    """SFDDAGD tendencies on the real cells; :class:`woof.hex.nudging.HexNudging` adds and couples them."""
+    """SFDDAGD tendencies on the real cells; :class:`woof.hex.fdda_nudging.HexNudging` adds and couples them."""
 
     def __init__(self, config, *, frames: Sequence[SurfaceFrame], mesh, zgrid, dt: float, run_seconds: float,
                  mask):
@@ -218,7 +218,7 @@ class HexSurfaceNudging:
     def _read(self, frame):
         from netCDF4 import Dataset
 
-        from .nudging import HexNudgingRefusal
+        from .fdda_nudging import HexNudgingRefusal
 
         rows = []
         with Dataset(frame.path) as d:

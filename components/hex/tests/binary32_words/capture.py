@@ -4,7 +4,8 @@
     python capture.py [NAME ...]            # recompute and compare with the committed NAME.npz
     python capture.py --write [NAME ...]    # regenerate (CUDA; record a clean woof commit)
 
-NAMES (default all): nsst, samf, satmedmf.
+NAMES (default all): nsst, nsst_exact, samf, satmedmf. ``nsst_exact`` is NSST in exact physics mode, without the
+repairs of its latent heat and rain: those words were taken before the repairs existed.
 
 Each fixture holds the words of a scheme's binary32 routes, in fast numerics as a forecast runs them, on small
 columns: generated ones, or columns of a fixture woof already commits (named with its sha256 in ``meta``); no
@@ -326,7 +327,16 @@ def satmedmf(ref=None, n: int = 64, nz: int = 40, nt: int = 5, dt: float = 180.0
     return out, meta
 
 
-CASES = {"nsst": nsst, "samf": samf, "satmedmf": satmedmf}
+def nsst_exact(ref=None):
+    from woof.correct_mode import EXACT_RUN_ENV
+    os.environ[EXACT_RUN_ENV] = "1"
+    try:
+        return nsst(ref)
+    finally:
+        os.environ.pop(EXACT_RUN_ENV)
+
+
+CASES = {"nsst": nsst, "nsst_exact": nsst_exact, "samf": samf, "satmedmf": satmedmf}
 
 
 def provenance() -> dict:

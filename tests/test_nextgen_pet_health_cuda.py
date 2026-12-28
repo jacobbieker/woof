@@ -1,12 +1,16 @@
 """Real PET CUDA faults at resident publication boundaries; synthetic inputs."""
+import math
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import cupy as cp
 
 from woof.hydro import ResidentHydroDriver, Stage, output
+from woof.numerics import is_strict
 from woof.hydro.pet import PARAMETER_NAMES, prepare
 
 
@@ -33,6 +37,11 @@ class PETHealth(unittest.TestCase):
     def advance(self, driver, stream):
         driver.before_lsm(stream=stream)
         driver.advance(stream=stream)
+
+    def test_exact_mode_keeps_the_native_modules_words(self):
+        with patch.dict(os.environ, WOOF_PHYSICS_EXACT="1"):
+            pet = self.build(cp.float64)[1]
+        self.assertEqual(pet.restart_identity["algorithm"], "noaa-owp-pet-cuda-v2")
 
     def invalid(self, dtype):
         stream = cp.cuda.Stream(non_blocking=True)
@@ -107,6 +116,44 @@ class PETHealth(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "prevent publication"):
                 fresh.checkpoint_metadata()
             self.assertEqual(driver.check_health(stream=stream), {"pet/status": 0})
+
+
+def _aerodynamic(t, q, wind_10m, p, d):
+    """Chow, Maidment and Mays (1988), eq. 3.5.16-17, m/s, for the wind at 2 m."""
+    c = t - 273.15
+    deficit = max(0., 611 * math.exp(17.27 * c / (237.3 + c)) - q * p / .622)
+    u = wind_10m * math.log(2 / d) / math.log(10 / d)
+    rho = p / (287 * (1 + .608 * q) * t)
+    return .622 * .41 ** 2 * rho * deficit * u / (p * math.log(2 / d) ** 2) / 997.75
+
+
+@unittest.skipIf(is_strict(), "strict repeats the native module's slips")
+class PETAnswers(unittest.TestCase):
+    """Breakages (2026-12-22), both of the native module: from the second step the
+    10 m wind was used as the 2 m wind, +54 % of the aerodynamic rate here; and
+    air at or over saturation was given 65 % humidity, so fog evaporated water."""
+
+    def rates(self, humidity, steps):
+        fields = {key: cp.full(1, value, "float32") for key, value in
+                  dict(T2D=298., Q2D=humidity, U2D=3., V2D=4., PSFC=100000.,
+                       LWDOWN=310., SWDOWN=450.).items()}
+        source = SimpleNamespace(fields=fields, restart_identity={"identity": {"scope": "one point"}})
+        pet = prepare(settings={}, options={"forcing_component": "forcing", "method": 2, "parameters": dict(zip(
+                          PARAMETER_NAMES, (10., 2., .5, .1, .03, .003, .98, .23, 70., 20., 0., 25.)))},
+                      state=None, physics=None, device_id=0, mode="standalone", components={"forcing": source})
+        out = []
+        for _ in range(steps):
+            pet.advance(3600)
+            out.append(float(pet.fields["potential_et_m_s"][0]))
+        return out
+
+    def test_every_step_uses_the_wind_at_two_metres(self):
+        right = _aerodynamic(298., .008, 5., 1e5, .1)
+        for rate in self.rates(.008, 3):
+            self.assertAlmostEqual(rate / right, 1, delta=2e-3)
+
+    def test_saturated_air_takes_up_no_water(self):
+        self.assertEqual(self.rates(.0225, 2), [0., 0.])
 
 
 for _case in ("invalid", "sticky", "continuation"):

@@ -312,10 +312,10 @@ def test_the_courant_refusal_prints_a_sub_second_recommendation():
 # ---------------------------------------------------------------------------
 def test_choose_timestep_without_the_flag_takes_the_mesh_rule_unlabelled():
     """Without the flag a 100 m mesh takes MPAS-A's 6 s/km rule (WOOF 1.1.0),
-    600/1024 s, with no label: nothing is refused for lacking an anchor."""
+    0.6 s rounded down to a whole number of sixteenths that divides an hour (1.2.12), with no label: nothing is refused for lacking an anchor."""
 
     chosen = mesh_point.choose_timestep(MIN_DC_100M, fine_dx_m=100.0)
-    assert chosen["dt_seconds"] == 600.0 / 1024
+    assert chosen["dt_seconds"] == 9 / 16
     assert "timestep_evidence" not in chosen
 
 

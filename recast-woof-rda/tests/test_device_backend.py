@@ -5,6 +5,7 @@ MLX, so they run on any host.
 """
 from __future__ import annotations
 
+import os
 import sys
 import types
 from unittest import mock
@@ -217,6 +218,7 @@ def test_global_driver_refuses_multi_card_on_metal_but_runs_one_rank(metal, monk
         raise Reached(str(grid_nc))
 
     monkeypatch.setattr(M, "whole_mesh_part_info", whole_mesh)
+    monkeypatch.setattr(G.window_steps, "global_step", lambda dt_s, *a, **k: dt_s or 90.0)   # no mesh file here
     monkeypatch.setattr(M, "partition_mpas_mesh_for_da",
                         mock.Mock(side_effect=AssertionError("partitioned a one-rank run")))
     base = ["prog", "--grid-nc", str(tmp_path / "g.nc"), "--init-nc", str(tmp_path / "i.nc"),
@@ -242,3 +244,59 @@ def test_global_monitor_samples_mlx_on_metal(metal, monkeypatch):
     mon._stop.wait(0.05)
     rep = mon.stop()
     assert rep["max_gpu_peak_gib"] == 2.0 and rep["n_samples"] >= 1
+
+
+# ---- the 4dvar card budget (--max-vram-gib) on Metal -------------------------------------------------------------
+def test_the_4dvar_need_counts_no_cuda_kernel_stack_on_metal(metal):
+    from woof_rda import vram_need as V
+
+    (row,) = D.metal_gpus()
+    threads = V.card_threads(row.get("uuid"), row["compute_cap"])
+    assert threads == 0 and V.stack_gib(threads) == 0.0
+    assert V.need_gib(0, threads=threads) == V.FIXED_GIB
+    assert V.stack_gib(None) > 4.0                       # a card that does not say keeps the largest
+
+
+def test_the_process_memory_on_metal_is_mlx_active_and_cache(monkeypatch):
+    mlx = _fake_mlx()
+    mlx.get_cache_memory = lambda: 2 * GIB
+    monkeypatch.setattr(D, "_mlx", lambda: mlx)
+    assert D.metal_process_bytes() == 6 * GIB
+
+
+@pytest.mark.skipif(os.environ.get("WOOF_BACKEND") != "mlx", reason="needs the Metal backend")
+def test_the_budget_pool_holds_on_the_metal_gpu():
+    import cupy as cp
+    from woof_rda.engines.fourdvar import hbm_adjoint_engine as H
+
+    cp.get_default_memory_pool().free_all_blocks()
+    keeper = H.BudgetPool()
+    room = int(keeper.pool.total_bytes()) + (256 << 20)
+    try:
+        keeper.hold(room)
+        assert keeper.pool.get_limit() == room
+        for i in range(12):          # 64 to 108 MiB, each larger than any freed before: only the limit bounds the cache
+            a = cp.ones((16 + i) << 20, dtype=cp.float32)
+            float(a.sum())
+            del a
+            H.card_bytes_of_this_process()
+        cp.cuda.Stream.null.synchronize()
+        assert H.card_bytes_of_this_process() <= room + (64 << 20)
+    finally:
+        keeper.hold(0)
+    assert keeper.pool.get_limit() == 0
+
+
+@pytest.mark.skipif(os.environ.get("WOOF_BACKEND") != "mlx", reason="needs the Metal backend")
+def test_a_private_pools_limit_is_not_the_default_pools():
+    import cupy as cp
+
+    pool, private = cp.get_default_memory_pool(), cp.cuda.MemoryPool()
+    private.set_limit(size=1 << 30)
+    assert pool.get_limit() == 0
+    try:
+        pool.set_limit(size=8 << 30)
+        private.set_limit(size=1 << 30)
+        assert pool.get_limit() == 8 << 30
+    finally:
+        pool.set_limit(size=0)

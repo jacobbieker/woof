@@ -4,6 +4,8 @@ Three lists make up "every":
 
 * the units the rounding audit composes (tools/cuda_rounding_check.py: the
   sources and options woof compiles) and the hex kernel pack's inventory;
+* the same units as a default forecast composes them (``@forecast``), where
+  they differ: its fast defaults are off in a plain process;
 * a shipped ``.cu`` whose kernels are in none of those, translated from its
   own text;
 * ``tools/metal_translation_unlisted.txt``: files that are only ever compiled
@@ -35,7 +37,9 @@ from multiprocessing import get_context
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PASSED = Path(__file__).with_name("metal_translation_passed.json")
@@ -94,6 +98,32 @@ def composed(root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...]]]:
     return units
 
 
+def composed_by_a_forecast(root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...]]]:
+    """The audit's units in a process of its own that has entered the forecast door (regional_speed.arwen_door_scope).
+
+    THE BREAKAGE THIS PREVENTS (1.2.13): RUC's drainage fix is on in every default forecast and off in a plain process,
+    so its text was never translated here, and no default forecast with RUC land started on Metal."""
+    code = ("import json, sys; from pathlib import Path; from tools import cuda_rounding_check as audit; "
+            "root = Path(sys.argv[1]); units = audit.source_units(root)[0] + audit.composed_units(root); "
+            "Path(sys.argv[2]).write_text(json.dumps([[u.key, u.source, list(u.options)] for u in units]))")
+    with tempfile.TemporaryDirectory() as folder:
+        found = Path(folder) / "units.json"
+        subprocess.run([sys.executable, "-c", code, str(root), str(found)], check=True, cwd=root,
+                       env={**os.environ, "GPUWM_NUMERICS": "fast", "WOOF_FAST_DEFAULTS": "1",
+                            "PYTHONPATH": os.pathsep.join([str(root), os.environ.get("PYTHONPATH", "")])})
+        rows = json.loads(found.read_text(encoding="utf-8"))
+    return [(key, source, tuple(options)) for key, source, options in rows]
+
+
+def every_unit(units=None, root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...]]]:
+    """The three lists (``units``: :func:`composed`'s), and what a forecast composes otherwise."""
+    units = list(composed(root) if units is None else units)
+    held = {source for _, source, _ in units}
+    units += [(key + "@forecast", source, options) for key, source, options in composed_by_a_forecast(root)
+              if source not in held]
+    return units + standalone(uncovered(units, root), root)
+
+
 def uncovered(units, root: Path = ROOT) -> dict[str, str]:
     """The shipped files with a kernel that is in no composed unit."""
     names = set().union(*(kernel_names(source) for _, source, _ in units))
@@ -109,7 +139,7 @@ def standalone(files, root: Path = ROOT) -> list[tuple[str, str, tuple[str, ...]
 
 def loaded_name(key: str) -> str:
     """The module name the loader is given: it decides which units keep subnormals."""
-    name = key.split(":", 1)[-1]
+    name = key.split(":", 1)[-1].removesuffix("@forecast")
     return Path(name).stem if name.endswith(".cu") else name
 
 
@@ -182,8 +212,7 @@ def main(argv=None) -> int:
     parser.add_argument("--update", action="store_true", help="write the units that translate to the record")
     parser.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 4))
     args = parser.parse_args(argv)
-    units = composed()
-    units += standalone(uncovered(units))
+    units = every_unit()
     unique = {record_digest(unit): unit for unit in units}
     passed = set() if args.all or not PASSED.exists() else set(json.loads(PASSED.read_text())["passed"])
     todo = [unit for key, unit in unique.items() if key not in passed]

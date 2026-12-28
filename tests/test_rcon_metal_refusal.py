@@ -25,5 +25,5 @@ def test_a_missing_table_says_where_it_comes_from(monkeypatch, tmp_path):
     from woof import tables
 
     monkeypatch.setenv("WOOF_RCON_TABLE_ROOT", str(tmp_path / "none"))
-    with pytest.raises(tables.MissingTableAssets, match="native WRF 4.7.1 build"):
+    with pytest.raises(tables.MissingTableAssets, match="builds the table from WRF's own source"):
         tables.ensure(["rcon"], fetch=False)

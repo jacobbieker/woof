@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import numpy as np
+from woof.core.device_cache import module_cache
 
 TABLE_FILENAME = "rcon-wrf471-tables.bin"
 TABLE_BYTES = 380970392
@@ -71,7 +72,7 @@ def tables(root, device):
     return owner,pointers
 
 
-@lru_cache(None)
+@module_cache(maxsize=None)
 def module(device, capacity):
     from woof.core.kernels import load_module, load_module_int_defines
     from woof.core import column_workspace

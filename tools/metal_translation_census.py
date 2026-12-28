@@ -153,6 +153,7 @@ def tier_units() -> dict[str, tuple]:
     from woof.core.flg_levels import nvx_defines
     from woof.core.kf import CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
     from woof.ingest import vert
+    from woof.physics_vertical_contract import LEGACY_LONGWAVE_LAYER_TIERS
     exact = (64, 128, 256, 512, 1024)
     hail = (("WDM_HAIL", 1), ("WDM7_POSITIVE_RAIN_TRANSPORT", 1), ("WDM7_WRF481", 1),
             ("WDM7_CONSERVING_RAIN_FALL", 1))
@@ -197,7 +198,7 @@ def tier_units() -> dict[str, tuple]:
         ("gsfcgce4ice_aux", "G4_AUX_KMAX", exact, ()),
         ("goddard", "GDD_MAX_LEVELS", (32, 64, 128, 256), ()),  # 256 in frame: CUDA only
         ("rrtmgp_rte", "RRTMGP_MAX_LAYERS", exact, ()),
-        ("rrtmg_lw", "RLW_MAXLAY", exact[1:], ()),
+        ("rrtmg_lw", "RLW_MAXLAY", LEGACY_LONGWAVE_LAYER_TIERS, ()),
         ("gfs_rrtmgp", "MAXLAY", (64, 128, 256), ()),
         ("chem_vertmx", "CHEM_NZ", (64, 128, 256), ()),
         ("vert_interp", vert._WRF_VI_DEFINE, vert.WRF_VERT_INTERP_LEVEL_TIERS, ()),
@@ -234,7 +235,7 @@ def _tier_unit(name: str):
         return udm.module_source(values["UDM_COLUMN_KMAX"]), kernels.module_options("udm")
     if unit == "rrtmg_lw":
         from woof.core import rrtmg_lw
-        return rrtmg_lw._float_math(rrtmg_lw._gpu_source(values["RLW_MAXLAY"])), ("-std=c++17", "--ftz=false")
+        return rrtmg_lw._float_math(rrtmg_lw._at_depth(rrtmg_lw._gpu_source(), values["RLW_MAXLAY"])), ("-std=c++17", "--ftz=false")
     if unit == "gfs_rrtmgp":
         source, options = _loader_unit(unit)
         return source, tuple(f"-DMAXLAY={values['MAXLAY']}" if o.startswith("-DMAXLAY") else o for o in options)

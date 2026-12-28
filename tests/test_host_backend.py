@@ -192,3 +192,22 @@ out["col"] = [float(v) for v in cp.ascontiguousarray(e)[:, 1].get()]
     assert out["same"] == 24.0, out
     assert out["shape"] == [3, 4] and out["row"] == [0.0, 1.0, 2.0, 3.0], out
     assert out["src"] == [0.0, 7.0, 2.0, 3.0] and out["col"] == [7.0, 7.0, 7.0], out
+
+
+def test_a_kernel_marked_by_a_restored_global_is_found(tmp_path):
+    """The fused RUC unit undefines ``__global__`` over the text it borrows and restores it as CUDA's own headers
+    spell it; the loader then found no kernel in the unit.  ``__maxnreg__`` is a register bound with no meaning here."""
+    out = _run(tmp_path, r'''
+src = r"""
+#undef __global__
+#define __global__ __device__
+extern "C" __global__ void borrowed(float* x) { x[0] = 2.0f; }
+#undef __global__
+#define __global__ __location__(global)
+extern "C" __global__ __maxnreg__(160) void fill(float* x) { if (threadIdx.x == 0) borrowed(x); }
+"""
+x = cp.zeros(1, dtype=cp.float32)
+cp.RawModule(code=src, options=("-std=c++17",)).get_function("fill")((1,), (4,), (x,))
+out["ran"] = float(x[0]) == 2.0
+''')
+    assert out["ran"]

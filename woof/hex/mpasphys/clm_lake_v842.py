@@ -425,7 +425,8 @@ class LakeColumns:
         longitude = cp.asarray(((longitude + 180.0) % 360.0) - 180.0)
         cfg = SimpleNamespace(lake_state_source=selection["source"], lake_state_path=selection["path"],
                               lake_state_accept_licence=selection["accept_licence"])
-        initial_state, receipt = initialize_surface(
+        # The third is ice for cells no lake model runs on; here the lake model holds its own.
+        initial_state, receipt, _ = initialize_surface(
             fields, cfg, valid_time=provider.session.start_time, latitude=latitude, longitude=longitude)
         self.lake_state_receipt = receipt
         return initial_state

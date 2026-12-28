@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from woof.core.kernels import get_kernel, get_kernel_int_defines
+from woof.core.kernels import fast_fix_text, get_kernel, get_kernel_int_defines
 from woof.core.physics_inventory import (TEMF_SFCLAY_CARRIED,
                                           TEMF_SFCLAY_INPUTS,
                                           TEMF_SFCLAY_COLUMN_OUTPUTS)
@@ -32,7 +32,7 @@ from woof.core.state import DTYPE
 _TPB = 128
 
 
-def launch_temf_sfclay(inputs, carried, outputs, *,
+def launch_temf_sfclay(inputs, carried, outputs, *, dt: float = 0.0,
                        calm_exchange_floor: bool = False) -> None:
     """Run one TEMF surface-layer step in place.
 
@@ -43,6 +43,9 @@ def launch_temf_sfclay(inputs, carried, outputs, *,
     (:data:`TEMF_SFCLAY_COLUMN_OUTPUTS`).  Every array is contiguous float32 of
     one surface shape; ``carried["te1"]`` may be a contiguous view of the
     PBL's TE_TEMF bottom level, which is updated in place.
+
+    ``dt`` is the time the fluxes act for.  In a plain run they take the lowest layer to the ground's temperature and
+    to rest and not past them; 0, and strict numerics, leave WRF's fluxes.
     ``calm_exchange_floor`` is ``RunConfig.temf_calm_exchange_floor`` (finding
     FQ24); False is WRF's arithmetic.
     """
@@ -62,6 +65,8 @@ def launch_temf_sfclay(inputs, carried, outputs, *,
                                      (("TEMF_CALM_EXCHANGE_FLOOR", 1),))
               if calm_exchange_floor else
               get_kernel("temf_sfclay", "temf_sfclay_column"))
+    if fast_fix_text("temf_sfclay"):
+        named.append(np.float32(dt))
     kernel((blocks,), (_TPB,), tuple(named) + (np.int32(n),))
 
 

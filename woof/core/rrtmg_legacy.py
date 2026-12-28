@@ -40,20 +40,18 @@ call must run the device McICA twin and the batched CUDA engines, never
 the NumPy compute chain.
 
 The implemented option envelope (dossier section 1) is pinned here and
-fails closed on anything else: ``icloud=1, 2 or 3``, ``cldovrlp=2`` (McICA
-maximum-random), ``idcor=0``, ``o3input in {0, 2}``, ``ghg_input=0``,
+fails closed on anything else: ``icloud=0, 1, 2 or 3``, ``cldovrlp`` 1 to 5
+(McICA; 2, maximum-random, is WRF's default), ``idcor`` 0 or 1, ``o3input in {0, 2}``, ``ghg_input=0``,
 ``aer_opt=0``, ``swint_opt=0``.  ``o3input=0`` selects the wrapper's
 O3DATA branch; ``o3input=2`` selects CAM climatology.
 
 Night contract (dossier section 3): the driver-level zeroing is realized
-by allocating RTHRATENSW/GSW as zeros and writing only day columns; the
-wrapper-level night write (COSZR + the SW_NIGHT_ZEROED list) still runs
-through ``swrad_night_outputs_batch`` so the wrapper contract stays
-exercised even though none of those diagnostics reach
-:class:`RadiationResult`.  WRF zeroes the SWUPT.. optional-diagnostic
-bundle only IF PRESENT (module_ra_rrtmg_sw.F:11568-11589); woof's
-contract is that the full bundle is ALWAYS materialized (the night
-helper returns every member unconditionally).
+by allocating RTHRATENSW/GSW as zeros and writing only day columns, with
+the day and night column lists built on the card from the device sun
+angle.  The wrapper-level night write (COSZR + the SW_NIGHT_ZEROED list,
+``swrad_night_outputs_batch``) reaches no :class:`RadiationResult` field
+and is not built at each call; WRF zeroes that SWUPT.. optional-diagnostic
+bundle only IF PRESENT (module_ra_rrtmg_sw.F:11568-11589).
 
 Radii seam (dossier sections 9.3, 11): woof state ``effc/effi/effs``
 carry MICRONS; the wrapper takes meters, so the adapter multiplies by
@@ -143,10 +141,12 @@ from woof.core.mynn_radiation import (
     MERGE_QI_BELOW,
     mynn_bl_cloud_active,
     preserve_resolved_cloud,
+    resolved_cloud_kept,
     wrf_itimestep,
     phase_elapsed,
 )
 
+from woof.core import ice_size
 from woof.core import rrtmg_legacy_prep as _prep
 from woof.core import transient_block as _transient
 from woof.core import rrtmg_legacy_device as _prep_device
@@ -166,9 +166,10 @@ __all__ = [
 
 F = np.float32
 #: The LW engine compiles its per-thread column for the run's layer count
-#: (woof.core.rrtmg_lw.rlw_maxlay_tier), so its bound is the model depth:
-#: the dynamical core's own nz ceiling, plus WRF's buffer layers above it.
+#: (woof.core.rrtmg_lw._bind_depth), so its bound is the model depth: the
+#: dynamical core's own nz ceiling, plus WRF's buffer layers above it.
 from woof.physics_vertical_contract import (  # noqa: E402
+    MAX_LEGACY_LONGWAVE_LAYERS as MAX_LONGWAVE_LAYERS,
     MAX_LEGACY_LONGWAVE_MODEL_LEVELS as MAX_LONGWAVE_MODEL_LEVELS)
 MAX_SHORTWAVE_LAYERS = _sw.MAX_RADIATION_LAYERS
 
@@ -188,14 +189,15 @@ _PICONST = F(3.1415926535897932384626433)
 _DEGRAD = F(_PICONST / F(180.0))
 _DPD = F(F(360.0) / F(365.0))
 
-#: The pinned WRF option combination this adapter implements (dossier
-#: section 1).  A config carrying any other explicit value fails closed.
+#: The cloud overlaps WRF's McICA generators define, and the two ways the
+#: exponential ones take their decorrelation length.
 #: swint_opt is not here: it is a radiation-DRIVER option the physics
 #: driver carries (woof.core.swint) and the adapter's call is the same
 #: for 0 and 1.  aer_opt = 3 (Thompson aerosol shortwave optics) is
 #: implemented by this adapter; validate_radiation_driver_options admits
 #: 0, 1, 2 and 3; resident-nest aer_opt=1 refuses with its missing parent forcing path.
-_PINNED_OPTIONS = {"cldovrlp": 2, "idcor": 0}
+_ADMITTED_CLDOVRLP = (1, 2, 3, 4, 5)
+_ADMITTED_IDCOR = (0, 1)
 #: ghg_input 0 (fixed gases, CO2 a REAL(4) function of year) and 1 (the
 #: CAMtr table re-interpolated at every call, woof.core.camtr_gases).
 _ADMITTED_GHG_INPUT = (0, 1)
@@ -266,7 +268,7 @@ def calc_coszen_hrang(julian, xtime, gmt, xlat, xlon, declin, *, generation="wrf
     j = F(julian)
     from woof.core.solar import solar_generation, solar_geometry_device
     solar_generation(generation)
-    if generation == "wrf_480":
+    if generation != "wrf_461":
         import cupy as cp
         _ds, cz, ha = solar_geometry_device(julian, xtime, gmt, xlat, xlon,
             generation=generation, declination=declin)
@@ -1675,13 +1677,18 @@ class RRTMGLegacyRadiation:
                  o3input=2, longwave=True, shortwave=True, trace_gas_overrides=None,
                  ozone_routing=None, aer_opt=0, smoke_provider=None,
                  aer3_type_source="rural", transported_smoke=None,
-                 ghg_input=0):
+                 ghg_input=0, cldovrlp=2, idcor=0):
         if not isinstance(start_time, datetime):
             raise TypeError("radiation_start_time must be a datetime")
         self.start_time = start_time
         if int(ghg_input) not in _ADMITTED_GHG_INPUT:
             raise ValueError(f"ghg_input must be 0 or 1, got {ghg_input!r}")
         self.ghg_input = int(ghg_input)
+        if (int(cldovrlp) not in _ADMITTED_CLDOVRLP
+                or int(idcor) not in _ADMITTED_IDCOR):
+            raise ValueError(f"cldovrlp must be 1 to 5 and idcor 0 or 1, got "
+                             f"{cldovrlp!r} and {idcor!r}")
+        self.cldovrlp, self.idcor = int(cldovrlp), int(idcor)
         self.longwave = bool(longwave)
         self.shortwave = bool(shortwave)
         if not (self.longwave or self.shortwave):
@@ -1772,8 +1779,6 @@ class RRTMGLegacyRadiation:
             raise ValueError(
                 "o3input=0 constructs ozone inside the legacy wrapper and "
                 "must not receive a parent o3rad provider")
-        if self.aer_opt == 1 and ozone_parent is not None:
-            raise ValueError("aer_opt=1 resident nest requires domain-1 aerod parent forcing; child-grid climatology would change WRF routing")
         self._ozone_provider = ozone_parent
         #: How this adapter obtains ozone, in the one vocabulary
         #: woof.core.cam_ozone owns.  Derived from the construction unless
@@ -1961,8 +1966,8 @@ class RRTMGLegacyRadiation:
             "compatibility_token": WRF_RRTMG_LEGACY,
             "permuteseed_lw": int(_mcica.LW_PERMUTESEED),
             "permuteseed_sw": int(_mcica.SW_PERMUTESEED),
-            "icld": 2,
-            "idcor": 0,
+            "icld": self.cldovrlp,
+            "idcor": self.idcor,
             "o3input": self.o3input,
             "ghg_input": self.ghg_input,
             "aer_opt": self.aer_opt,
@@ -2029,7 +2034,7 @@ class RRTMGLegacyRadiation:
                 + self.start_time.microsecond / 3.6e9)
         xtime = F(float(state.elapsed_seconds) / 60.0)
         generation = getattr(cfg, "solar_generation", "wrf_480")
-        if generation == "wrf_480":
+        if generation != "wrf_461":
             # WRF's frame XTIME/GMT for the whole call (upstream 1.1.7,
             # woof.core.solar.radiation_calendar); the caller's julian is
             # the same frame's.
@@ -2048,9 +2053,11 @@ class RRTMGLegacyRadiation:
             coszen_d, _hrang_d, declin, solcon = solar_geometry_device(
                 julian, xt_mid, gmt, lat_d, cp.asarray(lon_flat))
             coszen = cp.asnumpy(coszen_d)
-        elif generation == "wrf_480":
+        elif generation != "wrf_461":
             from woof.core.solar import solar_geometry_device as _solar_device
-            ds, coszen_d, _hrang = _solar_device(julian, xt_mid, gmt, lat_flat, lon_flat)
+            year = (self.start_time + timedelta(seconds=float(state.elapsed_seconds))).year
+            ds, coszen_d, _hrang = _solar_device(
+                julian, xt_mid, gmt, lat_flat, lon_flat, generation=generation, year=year)
             declin, solcon = map(F, cp.asnumpy(ds))
             coszen = cp.asnumpy(coszen_d)
         else:
@@ -2071,7 +2078,7 @@ class RRTMGLegacyRadiation:
                 + valid_time.second / 3600.0
                 + valid_time.microsecond / 3.6e9)
         julian = F((julday - 1) + hour / 24.0)
-        if getattr(cfg, "solar_generation", "wrf_480") == "wrf_480":
+        if getattr(cfg, "solar_generation", "wrf_480") != "wrf_461":
             from woof.core.solar import radiation_calendar
             julian, _xtime, _gmt = radiation_calendar(
                 self.start_time, float(state.elapsed_seconds))
@@ -2083,18 +2090,20 @@ class RRTMGLegacyRadiation:
             self.latitude_deg.shape)
 
     # ------------------------------------------------------------------
+    # ------------------------------------------------------------------
     def _check_pins(self, cfg):
         """Fail closed on any option outside the ported combination."""
-        if int(getattr(cfg, "icloud", 1)) not in (1, 2, 3):
+        if int(getattr(cfg, "icloud", 1)) not in (0, 1, 2, 3):
             raise NotImplementedError(
-                "icloud=0 lacks a recorded legacy clear-sky solve")
-        for name, pinned in _PINNED_OPTIONS.items():
-            value = getattr(cfg, name, pinned)
-            if int(value) != pinned:
-                raise NotImplementedError(
-                    f"rrtmg_legacy implements only {name}={pinned} "
-                    f"(dossier section 1); got {name}={value!r} -- no "
-                    "silent option substitution is applied")
+                f"icloud={getattr(cfg, 'icloud', None)!r}: WRF's radiation takes 0, 1, 2 or 3")
+        for name, default in (("cldovrlp", 2), ("idcor", 0)):
+            bound = self.__dict__.get(name, default)
+            if int(getattr(cfg, name, default)) != bound:
+                raise ValueError(
+                    f"adapter was constructed for {name}={bound} but the run "
+                    f"config requests {name}={getattr(cfg, name, default)}; "
+                    "rebuild the adapter so its clouds and restart identity "
+                    "match")
         if int(getattr(cfg, "ghg_input", 0)) != self.ghg_input:
             raise ValueError(
                 f"adapter was constructed for ghg_input={self.ghg_input} but "
@@ -2268,7 +2277,7 @@ class RRTMGLegacyRadiation:
                 self.start_time.second/3600.+self.start_time.microsecond/3.6e9)
             xt_mid = F(float(elapsed)/60.)+F(cfg.radt if cfg.radt>0 else cfg.radt_minutes)*F(.5)
             generation = getattr(cfg,'solar_generation','wrf_480')
-            if generation == 'wrf_480':
+            if generation != 'wrf_461':
                 # WRF's frame JULIAN/XTIME/GMT (woof.core.solar.radiation_calendar).
                 from woof.core.solar import radiation_calendar
                 julian,xtime_w,gmt = radiation_calendar(self.start_time,float(elapsed))
@@ -2277,9 +2286,10 @@ class RRTMGLegacyRadiation:
                 coszen_d,_,declin,solcon = solar_geometry_device(
                     julian,xt_mid,gmt,self._graph_lat,self._graph_lon)
                 coszen = cp.asnumpy(coszen_d)
-            elif generation == 'wrf_480':
+            elif generation != 'wrf_461':
                 from woof.core.solar import solar_geometry_device as solar480
-                ds,coszen_d,_ = solar480(julian,xt_mid,gmt,lat,lon)
+                ds,coszen_d,_ = solar480(julian,xt_mid,gmt,lat,lon,
+                    generation=generation,year=valid.year)
                 declin,solcon = map(F,cp.asnumpy(ds))
                 coszen = cp.asnumpy(coszen_d)
             else:
@@ -2293,8 +2303,12 @@ class RRTMGLegacyRadiation:
                 pin = np.asarray(self._ozone_climo.plev)
                 if pin.dtype != np.float32 or not np.all(np.diff(pin)>0):
                     raise ValueError('OZN_P_INT: invalid climatology pressure')
-                ozmixt = self._ozone.ozn_latitude_time_int(julday,julian,lat,self._ozone_climo)
-                record.update(pin=cp.asarray(pin),ozmixt=cp.asarray(np.ascontiguousarray(ozmixt)))
+                ozmixt_d = self._ozone.ozn_latitude_time_int_device(
+                    julian, self._graph_lat, self._ozone_climo)
+                if ozmixt_d is None:
+                    ozmixt_d = cp.asarray(np.ascontiguousarray(
+                        self._ozone.ozn_latitude_time_int(julday,julian,lat,self._ozone_climo)))
+                record.update(pin=cp.asarray(pin),ozmixt=ozmixt_d)
             prepared[float(elapsed)] = record
         self._graph_times = prepared
 
@@ -2522,7 +2536,7 @@ class RRTMGLegacyRadiation:
                 + valid_time.second / 3600.0
                 + valid_time.microsecond / 3.6e9)
         julian = F((julday - 1) + hour / 24.0)
-        _wrf_frame = getattr(cfg, "solar_generation", "wrf_480") == "wrf_480"
+        _wrf_frame = getattr(cfg, "solar_generation", "wrf_480") != "wrf_461"
         if _wrf_frame:
             # WRF's frame JULIAN/XTIME/GMT for the whole call: solar, ozone
             # and aerosol read one word (woof.core.solar.radiation_calendar).
@@ -2596,10 +2610,6 @@ class RRTMGLegacyRadiation:
                 levsiz = int(pin_d.size)
                 grid_o3 = cp.empty((nz,ncol),dtype=cp.float32)
             else:
-                ozmixt = np.asarray(self._ozone.ozn_latitude_time_int(
-                    julday, julian, self.latitude_deg.reshape(-1), self._ozone_climo,
-                    out=self.__dict__.get("_ozmixt_buf")))
-                self.__dict__["_ozmixt_buf"] = ozmixt
                 pin = np.asarray(self._ozone_climo.plev)
                 if pin.dtype != np.float32 or pin.ndim != 1:
                     raise ValueError("pin must be float32 (levsiz,)")
@@ -2607,16 +2617,26 @@ class RRTMGLegacyRadiation:
                     # WRF's runtime guard (ozn_p_int's kount > ncol check).
                     raise ValueError("OZN_P_INT: Bad ozone data: "
                                      "non-monotonicity suspected")
-                if (ozmixt.dtype != np.float32
-                        or ozmixt.shape != (ncol, pin.size)):
-                    raise ValueError("ozmixt must be float32 (ncol, levsiz)")
-                ozmixt = np.ascontiguousarray(ozmixt)
+                # The latitude and date interpolation on the card, from the
+                # live latitudes and the small monthly table, bit for bit the
+                # host route's (wrf_ozone.ozn_latitude_time_int_device): no
+                # host table and no (ncol, 59) upload at each radiation call.
+                ozmixt_d = self._ozone.ozn_latitude_time_int_device(
+                    julian, lat_d, self._ozone_climo)
+                if ozmixt_d is None:
+                    ozmixt = np.asarray(self._ozone.ozn_latitude_time_int(
+                        julday, julian, self.latitude_deg.reshape(-1), self._ozone_climo,
+                        out=self.__dict__.get("_ozmixt_buf")))
+                    self.__dict__["_ozmixt_buf"] = ozmixt
+                    if (ozmixt.dtype != np.float32
+                            or ozmixt.shape != (ncol, pin.size)):
+                        raise ValueError("ozmixt must be float32 (ncol, levsiz)")
+                    ozmixt_d = cp.asarray(np.ascontiguousarray(ozmixt))
                 pin_d = cp.asarray(pin)
                 levsiz = int(pin.size)
                 # ozn_p_int on the device over the (nz, ncol) grid, once, for
                 # the field children and restarts retain and chunks reuse.
                 grid_o3 = cp.empty((nz, ncol), dtype=cp.float32)
-                ozmixt_d = cp.asarray(ozmixt)
             _adapter_kernel("rla_ozn_p_int")(
                 ((ncol + 127) // 128,), (128,),
                 (np.int32(ncol), np.int32(nz), np.int32(levsiz),
@@ -2630,14 +2650,18 @@ class RRTMGLegacyRadiation:
             del pin_d
 
         shared = dict(
-            icloud=icloud, warm_rain=warm_rain, cldovrlp=2, idcor=0,
+            icloud=icloud, warm_rain=warm_rain, cldovrlp=self.cldovrlp, idcor=self.idcor,
             o3input=self.o3input,
             rrtmg_cloud_optics_form=getattr(cfg, "rrtmg_cloud_optics_form", "wrf_461"),
             has_reqc=has_req["effc"], has_reqi=has_req["effi"],
             has_reqs=has_req["effs"], f_qc=f_flags["qc"],
             f_qr=f_flags["qr"], f_qi=f_flags["qi"], f_qs=f_flags["qs"],
             f_qg=f_flags["qg"], yr=yr, julian=julian,
-            mp_physics=mp_physics)
+            mp_physics=mp_physics,
+            # What the scheme's radii are for the tables: one row per scheme (woof.core.ice_size), None for WRF's
+            # words.  A scheme that hands none is sized by temperature in the prep and needs no row.
+            cloud_sizes=(ice_size.active_row(cfg, mp_physics)
+                         if any(has_req.values()) or mp_physics == 11 else None))
         ice_rule = bool(has_req["effs"])
 
         # Every grid a chunk reads, gathered in one launch per chunk.
@@ -2789,7 +2813,7 @@ class RRTMGLegacyRadiation:
                         *blk(n),
                         (np.int64(n), moist["qc"], moist["qi"], bl["qc_bl"],
                          bl["cldfra_bl"], t3d, cldfra,
-                         np.int32(1 if itimestep == 1 else 0),
+                         np.int32(1 if itimestep == 1 or resolved_cloud_kept(cfg) else 0),
                          null if keep_source_radii or radii["re_cloud"] is None
                          else radii["re_cloud"],
                          null if keep_source_radii or radii["re_ice"] is None
@@ -2802,7 +2826,7 @@ class RRTMGLegacyRadiation:
                         *blk(n),
                         (np.int64(n), moist["qc"], moist["qi"],
                          bl["qc_bl"], bl["qi_bl"], bl["cldfra_bl"], cldfra,
-                         np.int32(1 if itimestep != 1 else 0),
+                         np.int32(0 if itimestep == 1 else 2 if resolved_cloud_kept(cfg) else 1),
                          null if keep_source_radii or radii["re_cloud"] is None
                          else radii["re_cloud"],
                          null if keep_source_radii or radii["re_ice"] is None
@@ -2875,8 +2899,20 @@ class RRTMGLegacyRadiation:
         # Chunk width is workspace shape only (_wide_chunk), sized here to
         # the columns this call computes.
         lw_columns = ncol if columns is None else int(columns.size)
-        wide = self._wide_chunk(lw_columns, nz, p_top, int(np.count_nonzero(
-            (coszen > F(0.0)) if inside is None else ((coszen > F(0.0)) & inside))))
+        # The day and night split on the card from the device sun angle; a
+        # graph-captured call reads the lists prepared before its capture.
+        if graph_time is None:
+            lit_d = coszen_d > F(0.0)
+            dark_d = coszen_d <= F(0.0)
+            if inside is not None:
+                inside_d = cp.asarray(inside)
+                lit_d &= inside_d
+                dark_d &= inside_d
+            day_columns = int(cp.count_nonzero(lit_d))
+        else:
+            day_columns = int(np.count_nonzero((coszen > F(0.0)) if inside is None
+                                               else ((coszen > F(0.0)) & inside)))
+        wide = self._wide_chunk(lw_columns, nz, p_top, day_columns)
         chunk_lw = wide or _lw.LW_BATCH_COLUMN_CHUNK
         # Result grids live on the device for the whole call. Night SW
         # columns retain the driver's positive zero initialization.
@@ -3060,18 +3096,17 @@ class RRTMGLegacyRadiation:
             del lw_pi3d, lw_rth, lw_glw, lw_olr
 
         # ---- SW: driver-level zeroing (dossier section 3) + day gather
-        day_idx = np.nonzero((coszen > F(0.0)) if inside is None
-                             else ((coszen > F(0.0)) & inside))[0]
-        night_idx = np.nonzero((coszen <= F(0.0)) if inside is None
-                               else ((coszen <= F(0.0)) & inside))[0]
-        if self.shortwave and night_idx.size:
-            # Wrapper-level night contract: COSZR + the SW_NIGHT_ZEROED
-            # list.  None of these reach RadiationResult, but the write
-            # keeps the wrapper contract exercised (dossier section 3).
-            self._night_outputs = _prep.swrad_night_outputs_batch(
-                coszen[night_idx])
+        if graph_time is None:
+            day_idx = cp.nonzero(lit_d)[0].astype(cp.int64, copy=False)
+            night_idx = cp.nonzero(dark_d)[0].astype(cp.int64, copy=False)
+            del lit_d, dark_d
         else:
-            self._night_outputs = None
+            day_idx, night_idx = graph_time['day'], graph_time['night']
+        # The wrapper's night arrays (COSZR and the SW_NIGHT_ZEROED list,
+        # rrtmg_legacy_prep.swrad_night_outputs_batch) are not built here:
+        # none of them reaches RadiationResult, and filling them was host
+        # work at every radiation call.  The night columns' shortwave
+        # outputs are zeroed on the card below, as before.
         # The engine sizes the chunk to this device once per layer count
         # (swrad_prep_batch's nlay is kte + 1 = nz + 1, as the pricing
         # assumes); an explicit column_chunk is untouched.
@@ -3110,14 +3145,13 @@ class RRTMGLegacyRadiation:
             aerosol_diag[sel,:]=diagnostics[cp.asarray([2,3,0,1])].T
             return optics
         if self.aer_opt == 2 or stock_aer3:
-            for off in range(0,night_idx.size,chunk_sw):
-                sel=(graph_time['night'][off:off+chunk_sw] if graph_time is not None else
-                     cp.asarray(night_idx[off:off+chunk_sw].astype(np.int64)))
+            for off in range(0,int(night_idx.size),chunk_sw):
+                sel=night_idx[off:off+chunk_sw]
                 (stock_optics if stock_aer3 else user_optics)(chunk_inputs(sel),sel)
-        day_idx_d = graph_time['day'] if graph_time is not None else cp.asarray(day_idx.astype(np.int64))
-        span_sw = adapter_span(chunk_sw, day_idx.size)
-        for a0 in range(0, day_idx.size if self.shortwave else 0, span_sw):
-            sel = day_idx_d[a0:a0 + span_sw]
+        day_count = int(day_idx.size)
+        span_sw = adapter_span(chunk_sw, day_count)
+        for a0 in range(0, day_count if self.shortwave else 0, span_sw):
+            sel = day_idx[a0:a0 + span_sw]
             kw = chunk_inputs(sel)
             # Optional qualification hook. Off, no extra arrays or transfers.
             # It records all/clear flux at the same radiation-call sun; a
@@ -3242,7 +3276,8 @@ class RRTMGLegacyRadiation:
                             k = -1 if level == "t" else 0
                             spectral_out[base + suffix][:, selw] = slab[q, :, k, :].T
                 if diagnostic_sink is not None:
-                    idx = day_idx[a0 + w0:a0 + w1]
+                    idx = cp.asnumpy(day_idx[a0 + w0:a0 + w1])
+                    coszen = cp.asnumpy(coszen_d)
                     diagnostic_sink(
                         elapsed_seconds=float(state.elapsed_seconds), shape=(ny, nx),
                         indices=idx, coszen=coszen[idx],
@@ -3290,7 +3325,7 @@ class RRTMGLegacyRadiation:
                 if smoke_provider is not None:
                     smoke_receipt["smoke_binding"] = smoke_provider.binding_receipt()
                 diagnostic_sink(elapsed_seconds=float(state.elapsed_seconds),
-                    shape=(ny, nx), coszen=coszen, adapter=self, finish=True,
+                    shape=(ny, nx), coszen=cp.asnumpy(coszen_d), adapter=self, finish=True,
                     **smoke_receipt)
 
         # Preserve native RTHRATEN before the diagnostic subtraction. The
