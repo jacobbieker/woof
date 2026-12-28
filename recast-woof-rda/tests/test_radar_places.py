@@ -113,10 +113,25 @@ def hidden_share(site, tilt):
 
 
 def test_the_table_of_hills_knows_the_mountains_and_has_no_false_ones():
-    from woof_rda.obs.nexrad_sites import NEXRAD_SITES
+    from woof_rda.obs.nexrad_sites import ALL_SITES
     B.hill_angle("KTLX", np.zeros(1), np.ones(1))
-    assert set(NEXRAD_SITES) == set(B._HORIZON)
+    assert set(ALL_SITES) == set(B._HORIZON)
     assert hidden_share("KCXX", 0.5) > 0.4 and hidden_share("KSOX", 0.5) > 0.3 and hidden_share("KEMX", 0.5) > 0.2
     # finer public ground holds points of 1,271 m near Oklahoma City, 2,267 near Tulsa, 1,072 in the sea off Portland, Maine
     for site in ("KTLX", "KINX", "KLCH", "KDLH", "KMPX", "KOHX", "KDMX", "KTBW", "KDDC"):
         assert hidden_share(site, 0.5) < 0.005, site
+
+
+def test_the_sites_outside_the_lower_48_have_hills_and_a_switch_to_leave_them_out(monkeypatch):
+    from woof_rda.obs.nexrad_sites import NEXRAD_SITES, OUTLYING_SITES
+    az, r = np.arange(360.0), np.arange(1, 47) * 5000.0
+    monkeypatch.delenv("WOOF_RDA_OUTLYING_HILLS", raising=False)
+    for site in OUTLYING_SITES:
+        hill = B.hill_angle(site, az, r)
+        assert hill.shape == (360, 46) and (np.diff(hill, axis=1) > -0.005).all() and -9.9 <= hill.min() and hill.max() < 6.0, site
+    assert hidden_share("PHWA", 0.5) > 0.4 and hidden_share("PAEC", 0.5) > 0.4 and hidden_share("PHKI", 0.5) > 0.3
+    for site in ("TJUA", "PABC", "PAIH", "RODN"):                      # on a mountain, a plain, small islands
+        assert hidden_share(site, 0.5) < 0.005, site
+    monkeypatch.setenv("WOOF_RDA_OUTLYING_HILLS", "0")
+    assert all(B.hill_angle(site, az, r) is None for site in OUTLYING_SITES)
+    assert all(B.hill_angle(site, az, r) is not None for site in NEXRAD_SITES)

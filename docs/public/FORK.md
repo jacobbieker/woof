@@ -288,7 +288,9 @@ Notes on the 1.2.0 to 1.2.13 syncs:
   `woof rda run --engine fast --background gfs|ifs|ifs-0p1` (init and
   boundaries from `woof hex regional --source ...`) takes
   `fast_nexrad_2026-12-15.yaml` (spherical locator), and HRRR stays
-  the fast default. `woof rda build-obs --mesh-receipt R` dealiases
+  the fast default. Gates behind a hill are left out at all of these
+  sites (`WOOF_RDA_OUTLYING_HILLS=0`: only in the lower 48, as before).
+  `woof rda build-obs --mesh-receipt R` dealiases
   against the init's winds instead of HRRR (the VAD stays the fallback)
   and, off the IEM ASOS states, reads surface stations from WIS2, else
   GDAS PrepBUFR (`--surface-source`). A region without radar

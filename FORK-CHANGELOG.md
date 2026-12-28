@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA: the table of hills around each WSR-88D now holds the 16 sites outside the lower 48 (Alaska, Hawaii,
+  Puerto Rico, Guam, Korea, Okinawa). Gates behind a ridge there could be read as clear air or as rain that is too weak;
+  they are now left out, as in the lower 48. Made with upstream's script from the same public-domain ground (GMTED2010).
+  Runs inside the lower 48 do not change. `WOOF_RDA_OUTLYING_HILLS=0` gives the earlier behaviour.
 - New correction `morrison_aero_vapour_limit` (correct-mode FQ25, default on; off in exact mode). In air near 160 K,
   WRF's aerosol-aware Morrison (`mp_physics = 40`) can form more ice in one step than the cell has vapour, and leaves
   the vapour negative. The new ice and its heat are now scaled to the vapour there, so water and energy still balance.
