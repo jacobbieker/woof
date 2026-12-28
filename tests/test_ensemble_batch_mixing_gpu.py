@@ -457,9 +457,10 @@ def test_each_metric_mixing_raw_leaf_matches_scalar_identical_input_words(member
     mixing.prepare_fixed_tendencies(batch)()
     # The production selector (batch_mixing._smag_w_launches): the WRF
     # diffusion order is the default arithmetic since 2.8.8, not strict-only.
-    from woof.core.dycore import WRF_EXACT, DIFFUSION_ENABLED
+    from woof.core.dycore import WRF_EXACT, DIFFUSION_ENABLED, _horizontal_closure_mixes_vertically
     assert set(mixing.metric_w_entry_family(exact=WRF_EXACT or DIFFUSION_ENABLED, compute_capability=batch.w.device.compute_capability)) <= set(seen)
-    assert "wrf_smag_vd_w" in seen
+    # km_opt = 4 is a horizontal closure: outside strict numerics it mixes nothing up the column (1.2.12)
+    assert ("wrf_smag_vd_w" in seen) == _horizontal_closure_mixes_vertically(batch.cfg)
 
 
 def test_original_metric_ptx_rounding_matches_raw_cubin(monkeypatch, tmp_path):
