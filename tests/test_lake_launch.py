@@ -128,15 +128,14 @@ def _lakes_config(tmp_path, use_lakedepth=1):
     return config
 
 
-def test_go_fetches_lake_depth_with_the_run_geography_when_the_lake_model_needs_it(tmp_path, monkeypatch):
-    """`woof go --lakes clm` refused on a missing lake_depth; since 1.2.10 go
-    fetches it with the rest of the run's geography into the default folder
-    (upstream's geography_to_fetch replaced the fork's stage_lake_depth)."""
-    from woof import go_cli, run_geography
+def test_go_names_a_missing_lake_depth_when_the_lake_model_needs_it(tmp_path):
+    """Upstream 1.2.12 took back `woof go`'s own geography download: go stops before the forcing download and
+    names every dataset the tree lacks and the command that stages them, lake_depth among them."""
+    from woof import go_cli
     root = tmp_path / "WPS_GEOG"
-    monkeypatch.setattr(run_geography, "may_fetch_into", lambda where: Path(where) == root)
-    assert "lake_depth" in go_cli.geography_to_fetch(root, config=_lakes_config(tmp_path))
-    assert "lake_depth" not in go_cli.geography_to_fetch(root, config=_lakes_config(tmp_path, use_lakedepth=0))
+    said = go_cli.geography_refusal(root, config=_lakes_config(tmp_path))
+    assert "lake_depth/index" in said and "woof fetch-geog --config" in said
+    assert "lake_depth" not in go_cli.geography_refusal(root, config=_lakes_config(tmp_path, use_lakedepth=0))
     (root / "lake_depth").mkdir(parents=True)
     (root / "lake_depth" / "index").write_text("x")
-    assert "lake_depth" not in go_cli.geography_to_fetch(root, config=_lakes_config(tmp_path))
+    assert "lake_depth" not in go_cli.geography_refusal(root, config=_lakes_config(tmp_path))

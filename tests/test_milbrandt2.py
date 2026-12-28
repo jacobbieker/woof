@@ -592,3 +592,40 @@ def test_wrf_destroys_pristine_ice_above_freezing():
     assert lost <= ice_before * 1.05, (
         f"{lost:.6f} kg m-2 vanished but the warm level held only "
         f"{ice_before:.6f}, so the leak is not the documented one")
+
+
+@requires_gpu
+@pytest.mark.parametrize("dt,depth", [(2.0, 50.0), (6.0, 330.0), (10.0, 250.0), (30.0, 400.0), (60.0, 500.0)])
+def test_the_closed_fallout_makes_no_hail(dt, depth):
+    """FQ40: ten minutes of fallout alone, over hail from pea to stone size.  The closed fallout of upstream 1.2.13
+    took WRF's substep count, which rounds down and caps the speed; hail grew up to fivefold."""
+    import cupy as cp
+    from woof.core import kernels, milbrandt2
+
+    source = kernels.module_source("milbrandt2").replace("#define MY2_CLOSED_FALL 1\n", "")
+    module = cp.RawModule(code="#define MY2_CLOSED_FALL 1\n" + source, options=("--std=c++17",))
+    fall = module.get_function("milbrandt2_sediment_64")
+    nz, sizes = 40, np.logspace(-1, 3, 33)
+    n = sizes.size
+    t = np.maximum(300.0 - 6.5e-3 * (np.arange(nz) + 0.5) * depth, 210.0)
+    rho = 1e5 * (t / 300.0) ** 5.255 / (287.0 * t)
+
+    def full(profile):
+        return cp.asarray(np.broadcast_to(np.asarray(profile, np.float32).reshape(nz, 1, 1), (nz, 1, n)).copy())
+
+    qh, nh = np.zeros((nz, 1, n), np.float32), np.zeros((nz, 1, n), np.float32)
+    qh[2:14], nh[2:14] = 8e-3, sizes
+    qh, nh = cp.asarray(qh), cp.asarray(nh)
+    qv, qc, qr, qi, qs, qg, nc, nr, ni, ns, ng = (cp.zeros((nz, 1, n), cp.float32) for _ in range(11))
+    ground = [cp.zeros((1, n), cp.float32) for _ in range(9)]
+    layer = full(np.full(nz, depth))
+
+    def water():
+        return (cp.asnumpy(qh)[:, 0] * (rho * depth)[:, None]).sum(axis=0)
+
+    start = water()
+    for _ in range(int(600 / dt)):
+        fall((1,), (128, 5), (full(t), qv, qc, qr, qi, qs, qg, qh, nc, nr, ni, ns, ng, nh, full(rho), full(1.0 / rho),
+                              layer, 1.0 / layer, full(np.sqrt(1.225 / rho)), *ground, milbrandt2._constants_device(),
+                              np.float32(dt), np.int32(nz), np.int32(1), np.int32(n)), shared_mem=5 * 128 * 4)
+    np.testing.assert_allclose(water() + cp.asnumpy(ground[6])[0], start, rtol=2e-4)

@@ -112,38 +112,33 @@ def _relocation():
     return _RELOCATION_TABLES
 
 
-@pytest.mark.parametrize("option,needle", [
-    ("kim_tofd = true", "kim_tofd = true"),
-    ("topo_wind = 1", "topo_wind = 1"),
-    ("gwd_opt = 3", "gwd_opt = 3")])
-def test_a_moving_child_is_still_refused_before_preparation(
-        tmp_path, option, needle):
-    with pytest.raises(ValueError, match=f"grid_id = 2 .* moves.*{needle}"):
+def test_a_moving_child_keeps_its_drag_and_is_refused_the_form_drag(tmp_path):
+    """Since 1.2.13 a rebuild takes the statistics topo_wind and gwd_opt read; the form drag's are not among them."""
+    with pytest.raises(ValueError, match="grid_id = 2 .* moves.*kim_tofd = true"):
+        _tree(tmp_path, child="kim_tofd = true", tail=_relocation())
+    for option in ("topo_wind = 1", "gwd_opt = 3", ""):
         _tree(tmp_path, child=option, tail=_relocation())
-    _tree(tmp_path, tail=_relocation())
 
 
 @pytest.mark.parametrize("kind", ["relocation", "follow", "spawn"])
-@pytest.mark.parametrize("over", [
-    {"kim_tofd": True}, {"topo_wind": 1}, {"gwd_opt": 3}, {"gwd_opt": 1}])
-def test_every_rebuilt_nest_route_refuses_each_option(kind, over):
-    from woof.experiment import _refuse_child_terrain_drag
+def test_every_rebuilt_nest_route_refuses_the_form_drag(kind):
+    from woof.experiment import _refuse_rebuilt_nest_form_drag
 
     child = SimpleNamespace(
-        grid_id=2, parent_id=1, run=_run(**over),
+        grid_id=2, parent_id=1, run=_run(kim_tofd=True),
         follow=object() if kind == "follow" else None,
         spawn=object() if kind == "spawn" else None)
     relocation = (SimpleNamespace(enabled=True, grid_id=2, moves=(object(),),
                                   follow=None)
                   if kind == "relocation" else None)
-    with pytest.raises(ValueError, match="rebuilds the nest"):
-        _refuse_child_terrain_drag([child], relocation, "drag.toml")
+    with pytest.raises(ValueError, match="the rebuild at the new placement"):
+        _refuse_rebuilt_nest_form_drag([child], relocation, "drag.toml")
     child.follow = child.spawn = None
-    _refuse_child_terrain_drag([child], None, "still.toml")
+    _refuse_rebuilt_nest_form_drag([child], None, "still.toml")
     child.run = _run()
     child.follow = object() if kind == "follow" else None
     child.spawn = object() if kind == "spawn" else None
-    _refuse_child_terrain_drag([child], relocation, "off.toml")
+    _refuse_rebuilt_nest_form_drag([child], relocation, "off.toml")
 
 
 def test_kim_tofd_outside_the_revised_mm5_layer_reads_nothing():
@@ -298,7 +293,7 @@ def test_the_namelist_kim_tofd_column_reaches_each_domain(tmp_path):
 
 
 def test_a_containment_slid_ancestor_is_refused_like_the_mover():
-    from woof.experiment import _refuse_child_terrain_drag
+    from woof.experiment import _refuse_rebuilt_nest_form_drag
 
     ancestor = SimpleNamespace(grid_id=2, parent_id=1, run=_run(kim_tofd=True),
                                follow=None, spawn=None)
@@ -306,9 +301,9 @@ def test_a_containment_slid_ancestor_is_refused_like_the_mover():
                                  follow=None,
                                  containment=SimpleNamespace(grid_id=2))
     with pytest.raises(ValueError, match="grid_id = 2 .* moves.*kim_tofd"):
-        _refuse_child_terrain_drag([ancestor], relocation, "slide.toml")
+        _refuse_rebuilt_nest_form_drag([ancestor], relocation, "slide.toml")
     relocation.containment = None
-    _refuse_child_terrain_drag([ancestor], relocation, "still.toml")
+    _refuse_rebuilt_nest_form_drag([ancestor], relocation, "still.toml")
 
 
 def test_fetch_geog_plans_elvmax_terrain_for_a_wrf_480_child(tmp_path):

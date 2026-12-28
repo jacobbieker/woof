@@ -7,6 +7,11 @@ MLX backend's requirements in its base dependencies so that a plain
 .github/workflows/publish-metal.yml on a throwaway checkout before
 ``python -m build``; recast-woof's own pyproject is never committed changed.
 
+recast-woof takes its native programs and WOOF-RDA from the distribution
+recast-woof-rda, which has no macOS build and no Metal code.  metal-woof is one
+wheel: ``recast_woof_native`` (the staged programs) and this source's own
+``woof_rda`` go in beside ``woof``, with that distribution's requirements.
+
 Usage::
 
     python tools/metal_woof_project.py --version 1.1.3.1 [pyproject.toml]
@@ -18,7 +23,9 @@ rather than publishing a metal-woof that depends on recast-woof.
 from __future__ import annotations
 
 import argparse
+import json
 import re
+import shutil
 import sys
 import tomllib
 from pathlib import Path
@@ -29,9 +36,16 @@ DESCRIPTION = ("Recast WOOF for Apple silicon: GPU-native regional weather "
                "forecasting with WRF-class physics on Metal, its CUDA kernels "
                "translated to Metal (an unofficial build of recast-woof)")
 METAL_EXTRA = "gpu-mlx"
+RDA_DISTRIBUTION = "recast-woof-rda"
+RDA_PACKAGES = ("woof_rda", "recast_woof_native")
 
 
-def rewrite(text: str, version: str) -> str:
+def _is_rda(requirement: str) -> bool:
+    return re.match(r"[A-Za-z0-9._-]+", requirement).group() == RDA_DISTRIBUTION  # type: ignore[union-attr]
+
+
+def rewrite(text: str, version: str, rda: str) -> str:
+    """``text`` (pyproject.toml) as metal-woof's; ``rda`` is recast-woof-rda's own pyproject.toml."""
     project = tomllib.loads(text)["project"]
     if project["name"] != SOURCE_NAME:
         raise SystemExit(f"expected [project].name = {SOURCE_NAME!r}, "
@@ -51,6 +65,22 @@ def rewrite(text: str, version: str) -> str:
     # The extras that name the distribution itself (all-mlx and friends).
     text = text.replace(f'"{SOURCE_NAME}[', f'"{METAL_NAME}[')
     # The MLX backend's requirements become base dependencies.
+    rda_document = tomllib.loads(rda)
+    own = [requirement for requirement in rda_document["project"]["dependencies"]
+           if not requirement.startswith(f"{SOURCE_NAME}==")]
+    named = {re.match(r"[A-Za-z0-9._-]+", requirement).group().lower()  # type: ignore[union-attr]
+             for requirement in project["dependencies"]}
+    extra = [*extra, *(requirement for requirement in own
+                       if re.match(r"[A-Za-z0-9._-]+", requirement).group().lower() not in named)]  # type: ignore[union-attr]
+    text = once(rf'^ *"{RDA_DISTRIBUTION}==[^"]+",\n', "", text)
+    text = once(rf'^rda = \["{RDA_DISTRIBUTION}==[^"]+"\]$', "rda = []", text)
+    text = once(r'^include = \["woof", "woof\.\*", ', 'include = ["woof", "woof.*", "woof_rda", "woof_rda.*", '
+                '"recast_woof_native", ', text)
+    rows = "".join(f'"{package}" = {json.dumps(files)}\n' for package, files in
+                   rda_document["tool"]["setuptools"]["package-data"].items())
+    text = once(r'^\[tool\.setuptools\.package-data\]\n', "[tool.setuptools.package-data]\n" + rows, text)
+    scripts = "".join(f'{name} = "{entry}"\n' for name, entry in rda_document["project"]["scripts"].items())
+    text = once(r'^\[project\.scripts\]\n', "[project.scripts]\n" + scripts, text)
     added = ", ".join(f'"{requirement}"' for requirement in extra)
     text = once(r'^(dependencies = \[(?:[^\]]|\n)*?)\]',
                 lambda m: f"{m.group(1)}, {added}]", text)  # type: ignore[arg-type]
@@ -63,7 +93,17 @@ def rewrite(text: str, version: str) -> str:
     for name, requirements in rewritten["optional-dependencies"].items():
         for requirement in requirements:
             assert not requirement.startswith(f"{SOURCE_NAME}["), (name, requirement)
+            assert not _is_rda(requirement), (name, requirement)
+    assert not any(_is_rda(requirement) for requirement in rewritten["dependencies"])
     return text
+
+
+def add_rda_packages(root: Path, version: str) -> None:
+    """Copy WOOF-RDA's packages to ``root``, each at metal-woof's version (woof reads programs of its own version only)."""
+    for package in RDA_PACKAGES:
+        shutil.copytree(root / RDA_DISTRIBUTION / package, root / package, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        (root / package / "VERSION").write_text(version + "\n", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -75,8 +115,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not re.fullmatch(r"\d+(\.\d+)+", args.version):
         raise SystemExit(f"version {args.version!r} is not a release number")
+    root = args.pyproject.resolve().parent
+    rda = (root / RDA_DISTRIBUTION / "pyproject.toml").read_text(encoding="utf-8")
     args.pyproject.write_text(rewrite(args.pyproject.read_text(encoding="utf-8"),
-                                      args.version), encoding="utf-8")
+                                      args.version, rda), encoding="utf-8")
+    add_rda_packages(root, args.version)
     print(f"{args.pyproject}: {METAL_NAME} {args.version}")
     return 0
 

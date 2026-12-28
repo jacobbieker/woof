@@ -22,9 +22,9 @@ one is a restart field (WRF marks them all ``r``).
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields as dc_fields
-from functools import lru_cache
 
 import numpy as np
+from woof.core.device_cache import module_cache
 
 DTYPE = np.float32
 _TPB = 256
@@ -96,7 +96,7 @@ DENG_MODULE_OPTIONS = ("-std=c++17", "--fmad=false", "--ftz=false")
 DENG_MODULE_KEY = "woof.core.kernels:shcu_deng"
 
 
-@lru_cache(maxsize=None)
+@module_cache(maxsize=None)
 def _deng_module(device):
     import cupy as cp
     from woof import nvrtc_ptx_cache as compiler

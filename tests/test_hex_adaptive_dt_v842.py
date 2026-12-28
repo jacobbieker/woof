@@ -313,7 +313,8 @@ def test_kain_fritsch_launch_hands_the_kernel_a_step_that_follows_the_alarm(monk
     monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(empty=lambda n, dtype: np.zeros(n, np.uint8),
                                                              uint8=np.uint8))
     monkeypatch.setattr(kf, "_device_buffer", lambda *args: None)
-    monkeypatch.setattr(kf, "convection_from_MPAS", lambda *args: (np.zeros((1, 1, 2)), None, None, None))
+    monkeypatch.setattr(kf, "convection_from_MPAS", lambda *args: (np.zeros((len(kf.FIELDS), 1, 2)), np.zeros((len(kf.STATE), 2)), None, None))
+    monkeypatch.setattr("woof.hex.mpasphys.convection_water.per_dry_air_packed", lambda *args: None)
     monkeypatch.setattr(kf, "convection_to_MPAS", lambda *args: None)
     monkeypatch.setattr(kf, "run_packed", lambda *args, **kwargs: None)
     monkeypatch.setattr(kf, "_function", lambda name: lambda grid, block, args: seen.append(int(args[2])))

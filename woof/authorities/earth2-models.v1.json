@@ -298,13 +298,17 @@
           "volumetric_soil_moisture",
           "sea_surface_temperature",
           "sea_ice_fraction",
-          "snow_water_equivalent"
+          "snow_water_equivalent",
+          "snow_density"
         ],
         "why": "these models publish no land surface, orography, land mask, SST, sea ice, snow or 2 m humidity; the analysis they were initialized from supplies it, as the AI-GFS row borrows the same state from GDAS",
         "grid_alignment": "bilinear_mask_aware_nearest"
       },
       "donor": "era5-arco",
-      "boundary_interval_seconds": 3600
+      "boundary_interval_seconds": 3600,
+      "initialization_policies": {
+        "snow_depth": "borrowed_from_companion_analysis"
+      }
     },
     "earth2-sparse-r-netcdf-v1": {
       "status": "runnable",
@@ -345,7 +349,8 @@
           "volumetric_soil_moisture",
           "sea_surface_temperature",
           "sea_ice_fraction",
-          "snow_water_equivalent"
+          "snow_water_equivalent",
+          "snow_density"
         ],
         "why": "these models publish no land surface, orography, land mask, SST, sea ice, snow or 2 m humidity; the analysis they were initialized from supplies it, as the AI-GFS row borrows the same state from GDAS",
         "grid_alignment": "bilinear_mask_aware_nearest"
@@ -411,12 +416,16 @@
           },
           "specific_humidity": {
             "primary_field": "relative_humidity",
-            "representation": "relative_humidity_percent"
+            "representation": "relative_humidity_percent",
+            "saturation": "ifs_mixed"
           }
         }
       },
       "donor": "era5-arco",
-      "boundary_interval_seconds": 3600
+      "boundary_interval_seconds": 3600,
+      "initialization_policies": {
+        "snow_depth": "borrowed_from_companion_analysis"
+      }
     },
     "earth2-pl13-q-gfs-netcdf-v1": {
       "status": "runnable",
@@ -465,13 +474,17 @@
           "volumetric_soil_moisture",
           "sea_surface_temperature",
           "sea_ice_fraction",
-          "snow_water_equivalent"
+          "snow_water_equivalent",
+          "snow_depth"
         ],
         "why": "these models publish no land surface, orography, land mask, SST, sea ice, snow or 2 m humidity; the analysis they were initialized from supplies it, as the AI-GFS row borrows the same state from GDAS",
         "grid_alignment": "bilinear_mask_aware_nearest"
       },
       "donor": "gfs",
-      "boundary_interval_seconds": 3600
+      "boundary_interval_seconds": 3600,
+      "initialization_policies": {
+        "snow_depth": "borrowed_from_companion_analysis"
+      }
     },
     "earth2-pl13-q-ifs-netcdf-v1": {
       "status": "runnable",
@@ -520,13 +533,17 @@
           "volumetric_soil_moisture",
           "sea_surface_temperature",
           "sea_ice_fraction",
-          "snow_water_equivalent"
+          "snow_water_equivalent",
+          "snow_density"
         ],
         "why": "these models publish no land surface, orography, land mask, SST, sea ice, snow or 2 m humidity; the analysis they were initialized from supplies it, as the AI-GFS row borrows the same state from GDAS",
         "grid_alignment": "bilinear_mask_aware_nearest"
       },
       "donor": "ifs",
-      "boundary_interval_seconds": 3600
+      "boundary_interval_seconds": 3600,
+      "initialization_policies": {
+        "snow_depth": "borrowed_from_companion_analysis"
+      }
     },
     "earth2-sparse-r-gfs-netcdf-v1": {
       "status": "runnable",
@@ -567,7 +584,8 @@
           "volumetric_soil_moisture",
           "sea_surface_temperature",
           "sea_ice_fraction",
-          "snow_water_equivalent"
+          "snow_water_equivalent",
+          "snow_depth"
         ],
         "why": "these models publish no land surface, orography, land mask, SST, sea ice, snow or 2 m humidity; the analysis they were initialized from supplies it, as the AI-GFS row borrows the same state from GDAS",
         "grid_alignment": "bilinear_mask_aware_nearest"
@@ -633,12 +651,16 @@
           },
           "specific_humidity": {
             "primary_field": "relative_humidity",
-            "representation": "relative_humidity_percent"
+            "representation": "relative_humidity_percent",
+            "saturation": "ifs_mixed"
           }
         }
       },
       "donor": "gfs",
-      "boundary_interval_seconds": 3600
+      "boundary_interval_seconds": 3600,
+      "initialization_policies": {
+        "snow_depth": "borrowed_from_companion_analysis"
+      }
     },
     "earth2-sparse-r-ifs-netcdf-v1": {
       "status": "runnable",
@@ -679,7 +701,8 @@
           "volumetric_soil_moisture",
           "sea_surface_temperature",
           "sea_ice_fraction",
-          "snow_water_equivalent"
+          "snow_water_equivalent",
+          "snow_density"
         ],
         "why": "these models publish no land surface, orography, land mask, SST, sea ice, snow or 2 m humidity; the analysis they were initialized from supplies it, as the AI-GFS row borrows the same state from GDAS",
         "grid_alignment": "bilinear_mask_aware_nearest"
@@ -745,12 +768,16 @@
           },
           "specific_humidity": {
             "primary_field": "relative_humidity",
-            "representation": "relative_humidity_percent"
+            "representation": "relative_humidity_percent",
+            "saturation": "ifs_mixed"
           }
         }
       },
       "donor": "ifs",
-      "boundary_interval_seconds": 3600
+      "boundary_interval_seconds": 3600,
+      "initialization_policies": {
+        "snow_depth": "borrowed_from_companion_analysis"
+      }
     },
     "earth2-pl13-rh-netcdf-v1": {
       "status": "runnable",
@@ -799,14 +826,19 @@
           "volumetric_soil_moisture",
           "sea_surface_temperature",
           "sea_ice_fraction",
-          "snow_water_equivalent"
+          "snow_water_equivalent",
+          "snow_density"
         ],
         "why": "these models publish no land surface, orography, land mask, SST, sea ice, snow or 2 m humidity; the analysis they were initialized from supplies it, as the AI-GFS row borrows the same state from GDAS",
         "grid_alignment": "bilinear_mask_aware_nearest"
       },
       "donor": "era5-arco",
       "humidity_derivation": "specific_humidity_from_rh",
-      "boundary_interval_seconds": 3600
+      "humidity_saturation": "ifs_mixed",
+      "boundary_interval_seconds": 3600,
+      "initialization_policies": {
+        "snow_depth": "borrowed_from_companion_analysis"
+      }
     },
     "earth2-pl13-rh-gfs-netcdf-v1": {
       "status": "runnable",
@@ -855,14 +887,19 @@
           "volumetric_soil_moisture",
           "sea_surface_temperature",
           "sea_ice_fraction",
-          "snow_water_equivalent"
+          "snow_water_equivalent",
+          "snow_depth"
         ],
         "why": "these models publish no land surface, orography, land mask, SST, sea ice, snow or 2 m humidity; the analysis they were initialized from supplies it, as the AI-GFS row borrows the same state from GDAS",
         "grid_alignment": "bilinear_mask_aware_nearest"
       },
       "donor": "gfs",
       "humidity_derivation": "specific_humidity_from_rh",
-      "boundary_interval_seconds": 3600
+      "humidity_saturation": "ifs_mixed",
+      "boundary_interval_seconds": 3600,
+      "initialization_policies": {
+        "snow_depth": "borrowed_from_companion_analysis"
+      }
     },
     "earth2-pl13-rh-ifs-netcdf-v1": {
       "status": "runnable",
@@ -911,14 +948,19 @@
           "volumetric_soil_moisture",
           "sea_surface_temperature",
           "sea_ice_fraction",
-          "snow_water_equivalent"
+          "snow_water_equivalent",
+          "snow_density"
         ],
         "why": "these models publish no land surface, orography, land mask, SST, sea ice, snow or 2 m humidity; the analysis they were initialized from supplies it, as the AI-GFS row borrows the same state from GDAS",
         "grid_alignment": "bilinear_mask_aware_nearest"
       },
       "donor": "ifs",
       "humidity_derivation": "specific_humidity_from_rh",
-      "boundary_interval_seconds": 3600
+      "humidity_saturation": "ifs_mixed",
+      "boundary_interval_seconds": 3600,
+      "initialization_policies": {
+        "snow_depth": "borrowed_from_companion_analysis"
+      }
     },
     "earth2-stormcast-hrrr-netcdf-v1": {
       "status": "runnable",
@@ -1010,14 +1052,19 @@
           "latin1": 38.5,
           "latin2": 38.5,
           "lov": 262.5,
-          "lat1": 31.139358359689744,
-          "lon1": 252.46869011943866,
+          "lat1": 31.141084819926675,
+          "lon1": 252.4719833556485,
           "dx_m": 3000.0,
           "dy_m": 3000.0,
           "nx": 640,
           "ny": 512,
-          "earth_radius_m": 6371229.0,
+          "earth_radius_m": 6370000.0,
           "shape_of_earth": 6
+        },
+        "file_coordinates": {
+          "lat1": 31.139358359689744,
+          "lon1": 252.46869011943866,
+          "earth_radius_m": 6371229.0
         }
       },
       "diagnostic_channels": {
@@ -1159,14 +1206,19 @@
           "latin1": 38.5,
           "latin2": 38.5,
           "lov": 262.5,
-          "lat1": 21.582358401860812,
-          "lon1": 237.23280724597373,
+          "lat1": 21.582444200323593,
+          "lon1": 237.23279800195115,
           "dx_m": 3000.0,
           "dy_m": 3000.0,
           "nx": 1792,
           "ny": 1024,
-          "earth_radius_m": 6371229.0,
+          "earth_radius_m": 6370000.0,
           "shape_of_earth": 6
+        },
+        "file_coordinates": {
+          "lat1": 21.582358401860812,
+          "lon1": 237.23280724597373,
+          "earth_radius_m": 6371229.0
         }
       },
       "diagnostic_channels": {
@@ -1317,6 +1369,35 @@
             "units": {
               "source": "kg m-2",
               "target": "kg m-2"
+            },
+            "source_axes": [
+              "y",
+              "x"
+            ],
+            "target_axes": [
+              "y",
+              "x"
+            ],
+            "location": "surface",
+            "staggering": "none",
+            "missing": {
+              "kind": "landmask_zero_water"
+            }
+          },
+          "snow_depth": {
+            "optional": true,
+            "selectors": [
+              {
+                "format": "grib2",
+                "discipline": 0,
+                "category": 1,
+                "parameter": 11,
+                "level_type": 1
+              }
+            ],
+            "units": {
+              "source": "m",
+              "target": "m"
             },
             "source_axes": [
               "y",
@@ -1626,6 +1707,18 @@
                 "format": "grib2",
                 "discipline": 0,
                 "category": 1,
+                "parameter": 254,
+                "level_type": 1,
+                "center": 98,
+                "subcenter": 0,
+                "master_table_version": 34,
+                "local_table_version": 1,
+                "scale": 1000.0
+              },
+              {
+                "format": "grib2",
+                "discipline": 0,
+                "category": 1,
                 "parameter": 60,
                 "level_type": 1
               }
@@ -1633,6 +1726,35 @@
             "units": {
               "source": "kg m-2",
               "target": "kg m-2"
+            },
+            "source_axes": [
+              "y",
+              "x"
+            ],
+            "target_axes": [
+              "y",
+              "x"
+            ],
+            "location": "surface",
+            "staggering": "none",
+            "missing": {
+              "kind": "reject"
+            }
+          },
+          "snow_density": {
+            "optional": true,
+            "selectors": [
+              {
+                "format": "grib2",
+                "discipline": 0,
+                "category": 1,
+                "parameter": 61,
+                "level_type": 1
+              }
+            ],
+            "units": {
+              "source": "kg m-3",
+              "target": "kg m-3"
             },
             "source_axes": [
               "y",

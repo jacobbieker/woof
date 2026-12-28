@@ -104,3 +104,12 @@ def test_an_engine_without_declared_slots_refuses_a_species_row_beyond_its_set(t
         except Exception:
             continue
         assert init_physics.declared_slots_refusal(missing, row) is None, scheme
+
+
+def test_aerosol_thompson_fetches_its_climatology_as_tempo_does():
+    """THE BREAKAGE: aerosol Thompson on the WOOF-ArWen route started from a made-up aerosol profile wherever the monthly file
+    was not already on the machine, and said nothing.  The suite and the scheme picked over another suite both ask."""
+    assert init_selection("arwen_thompson_column", None)["requires_climatology"] is True
+    picked = init_selection("arwen_mpas_column", None, overrides=["config_microp_scheme=mp_thompson_aerosols"])
+    assert "nwfa" in picked["scalar_names"] and picked["requires_climatology"] is True
+    assert init_selection("arwen_mpas_column", None)["requires_climatology"] is False

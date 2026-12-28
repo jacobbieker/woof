@@ -84,6 +84,7 @@ def _driver(f, *, sf_surface_physics, column_params=None, itimestep=5, isfflx=1)
         fields=f, sfclay_result=result, column_surface_params=column_params,
         state=SimpleNamespace(elapsed_seconds=dt * (itimestep - 1)),
         _sfclay_form_drag=lambda cfg: {},
+        cell_spacing=lambda cfg: cfg.dx,
         _SEAICE_WRAPPER_BLEND=PhysicsDriver._SEAICE_WRAPPER_BLEND,
         _SEAICE_WRAPPER_HOLD=PhysicsDriver._SEAICE_WRAPPER_HOLD,
         _SEAICE_WRAPPER_SSIB_RESTORE=PhysicsDriver._SEAICE_WRAPPER_SSIB_RESTORE,

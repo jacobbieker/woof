@@ -21,10 +21,10 @@ then multiply with per-entry division failed all 16 initialisation fixtures.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
+from woof.core.device_cache import module_cache
 
 MOSAIC_TILE_FIELDS: tuple[str, ...] = tuple((
     "tsk qsfc canwat snow snowh snowc albedo albbck emiss embck znt z0 "
@@ -540,7 +540,7 @@ def _tier_suffix(smc_floor_booking, land_ice_rain_runoff, snow_series_conductivi
             + (":snow_series_conductivity" if snow_series_conductivity else ""))
 
 
-@lru_cache(maxsize=None)
+@module_cache(maxsize=None)
 def _mosaic_module(ua_phys=False, smc_floor_booking=False, land_ice_rain_runoff=False,
                    snow_series_conductivity=False):
     """Compile ``noah_mosaic.cu`` once, through the recorded, observed path.
@@ -591,11 +591,18 @@ def mosaic_ucm_source(ua_phys=False):
     ua = ""
     if ua_phys:
         ua = (_KDIR / "noah_ua.cuh").read_text(encoding="utf-8") + "\n"
-    return ("#define NOAH_MOSAIC_UCM 1\n" + module_source("urban_ucm")
-            + "\n" + ua + (_KDIR / "noah_mosaic.cu").read_text(encoding="utf-8"))
+    # This unit reads the mosaic's file itself, so the three snow fixes module_source gives the plain mosaic are asked
+    # for here. THE BREAKAGE THIS PREVENTS: with sf_urban_physics = 1 the mosaic ran without them.
+    from .noah_ice_snow import density_kept
+    from .noah_precip_heat import counted_once
+    from .noah_rain import limited
+    tiles = (_KDIR / "noah_mosaic.cu").read_text(encoding="utf-8")
+    for fix in (counted_once, density_kept, limited):
+        tiles = fix("noah_mosaic", tiles)
+    return "#define NOAH_MOSAIC_UCM 1\n" + module_source("urban_ucm") + "\n" + ua + tiles
 
 
-@lru_cache(maxsize=None)
+@module_cache(maxsize=None)
 def _mosaic_ucm_module(ua_phys=False, smc_floor_booking=False, land_ice_rain_runoff=False,
                        snow_series_conductivity=False):
     import cupy as cp

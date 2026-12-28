@@ -67,3 +67,17 @@ def test_a_k_root_carrier_holds_the_ozone_k_radiated():
         np.testing.assert_array_equal(cp.asnumpy(driver.rthratensw),
                                       cp.asnumpy(control.rthratensw))
         assert driver.call_counts["cam_ozone"] == expected_calls
+
+
+def test_the_k_engine_never_asks_the_legacy_fast_module(monkeypatch):
+    """A default forecast has GPUWM_RRTMG_FAST on; that module holds the legacy kernels, not K's."""
+    from types import SimpleNamespace
+    from woof.core import rrtmg_fast, rrtmgk
+
+    engine = object.__new__(rrtmgk.CudaSWK)
+    stream = SimpleNamespace(ptr=1)
+    engine.cp = SimpleNamespace(cuda=SimpleNamespace(get_current_stream=lambda: stream))
+    engine._table_streams = {1: stream}
+    engine.module = SimpleNamespace(get_function=lambda name: name)
+    monkeypatch.setattr(rrtmg_fast, "enabled", lambda *a, **k: True)
+    assert engine._k("rsw_inatm_layers_b") == "rsw_inatm_layers_b"

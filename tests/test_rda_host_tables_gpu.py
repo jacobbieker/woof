@@ -11,7 +11,8 @@ import pytest
 
 pytest.importorskip("woof_rda")
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_rda_host_tables import ARRAYS, DATA, DEGREE, SCALES, _inputs, _points, _write_init  # noqa: E402
+from test_rda_host_tables import (ARRAYS, DATA, DEGREE, SCALES, _inputs, _points, _set_cell_km,  # noqa: E402
+                                   _write_init)
 
 
 def _device_words(init: Path, x: np.ndarray):
@@ -28,7 +29,8 @@ def _device_words(init: Path, x: np.ndarray):
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("regional", (False, True))
-def test_rdab_reference_equals_the_card(tmp_path, regional):
+@pytest.mark.parametrize("cell_km", (None, 1.5))
+def test_rdab_reference_equals_the_card(tmp_path, regional, cell_km):
     """The whole covariance, probes and all, word for word.  CUDA only: the reference is
     written to the NVIDIA compiler's fusing."""
     pytest.importorskip("cupy")
@@ -40,6 +42,8 @@ def test_rdab_reference_equals_the_card(tmp_path, regional):
 
     init = tmp_path / "init.nc"
     _write_init(init, regional=regional)
+    if cell_km is not None:
+        _set_cell_km(init, cell_km)
     kwargs = dict(variables=("t",), stddev={"t": 1.5}, normalise={"samples": 8, "seed": 2}, scales=SCALES)
     device, reference = RdaB(init, **kwargs), RdaB(init, reference=True, **kwargs)
     cells = device.geom.nCells

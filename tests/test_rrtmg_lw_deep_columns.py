@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 from woof.core import rrtmg_legacy_prep as prep
-from woof.physics_vertical_contract import legacy_longwave_layer_tier
+from woof.physics_vertical_contract import LEGACY_LONGWAVE_LAYER_TIERS, legacy_longwave_layer_tier
 
 F = np.float32
 NATIVE = (Path(__file__).parent / "data" / "wrf471_lw_extension"
@@ -157,7 +157,7 @@ def C():
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("maxlay", (128, 192, 256, 320, 512, 1088))
+@pytest.mark.parametrize("maxlay", (128, 192, 256, 384, 512, 1280))
 def test_compiled_tier_frames_are_priced_per_layer(maxlay):
     """rlw_rtrn_march (and its coalesced twin) at RLW_MAXLAY = maxlay is
     the unit's widest frame and never exceeds what preflight charges for
@@ -184,7 +184,7 @@ def test_compiled_tier_frames_are_priced_per_layer(maxlay):
 @pytest.mark.parametrize(("nz", "p_top"), ((256, 100.0), (150, 5000.0),
                                             (1024, 5000.0)))
 def test_deep_column_device_chain_matches_numpy_bitwise(C, nz, p_top):
-    """The 256-level / 1 hPa column (257 radiation layers, tier 320) and a
+    """The 256-level / 1 hPa column (257 radiation layers, tier 384) and a
     150-level / 50 hPa column (163 layers, tier 192): the single-column and
     batched device chains equal the NumPy port word for word, twice."""
     cp = pytest.importorskip("cupy")
@@ -194,7 +194,7 @@ def test_deep_column_device_chain_matches_numpy_bitwise(C, nz, p_top):
                deep_column(nz, p_top, shift=2.0)]
     ins = engine_inputs(columns)
     assert ins["nlay"] > 128
-    assert legacy_longwave_layer_tier(ins["nlay"]) in (192, 256, 320, 1088)
+    assert legacy_longwave_layer_tier(ins["nlay"]) in LEGACY_LONGWAVE_LAYER_TIERS[1:]
     want = _numpy_reference(ins, C)
     for key in OUT_KEYS:
         assert np.isfinite(want[key]).all(), key
@@ -233,7 +233,7 @@ def test_tier_is_address_space_only_at_128_layers(C, monkeypatch):
                          deep_column(115, 5000.0, shift=1.5, cloud=False)])
     assert ins["nlay"] == 128 and legacy_longwave_layer_tier(128) == 128
     shipped = lw.gpu_rrtmg_lw_batched(**ins, C=C)
-    monkeypatch.setattr(lw, "rlw_maxlay_tier", lambda n: 192)
+    monkeypatch.setattr(lw, "legacy_longwave_layer_tier", lambda n: 192)
     deeper = lw.gpu_rrtmg_lw_batched(**ins, C=C)
     for key in shipped:
         _assert_words(deeper[key], shipped[key], key)

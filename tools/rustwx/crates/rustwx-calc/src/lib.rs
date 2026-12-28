@@ -1,11 +1,13 @@
+pub mod buckets;
 pub mod visibility;
 pub mod surface;
 pub mod mslp_smoothing;
 pub mod snow;
+pub mod ice_accretion;
+pub mod places;
 pub mod ptype;
 pub mod ptype_upp;
 pub mod cobb;
-pub mod ice_accretion;
 mod derived;
 mod ecape;
 mod error;
@@ -100,6 +102,7 @@ mod tests {
         let stp = compute_stp(
             grid,
             &[1500.0, 2000.0],
+            &[0.0, -20.0],
             &[1000.0, 1200.0],
             &[150.0, 200.0],
             &[20.0, 25.0],

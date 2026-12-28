@@ -320,6 +320,12 @@ pub fn run(request: &Value) -> Result<Value> {
                 "gridded cohorts must share the exact verification lattice",
             ));
         }
+        // Echo averaged over four points covers a larger area than the nearest cell's: never one against the other.
+        if og.placement != fg.placement || bg.is_some_and(|g| g.placement != fg.placement) {
+            summary.push(json!({"variable":fg.variable,"window_minutes":fg.window_minutes,"state":"echo_placed_by_two_rules","forecast":fg.placement,"observation":og.placement,"baseline":bg.map(|g|&g.placement),"cure":"extract or observe the one without nearest_cell again"}));
+            continue;
+        }
+        let first_pair = pairs.len();
         let n = fg
             .spec
             .nx
@@ -373,11 +379,16 @@ pub fn run(request: &Value) -> Result<Value> {
         };
         let mut continuous = Stats::default();
         let mut continuous_base = Stats::default();
+        // No echo is -35 dBZ here, -10 in HRRR and -35 in the radar grid.
+        // Reflectivity below 0 dBZ is no echo in all three, as in the
+        // end-of-run scorecard (rw-wrfbatch, REFLECTIVITY_FLOOR_DBZ).
+        let floor = if fg.variable == "reflectivity" { 0. } else { f64::NEG_INFINITY };
         for k in 0..n {
             if valid[k] {
-                continuous.add(fg.values[k].unwrap(), og.values[k].unwrap());
+                let observed = og.values[k].unwrap().max(floor);
+                continuous.add(fg.values[k].unwrap().max(floor), observed);
                 if let Some(b) = bg {
-                    continuous_base.add(b.values[k].unwrap(), og.values[k].unwrap());
+                    continuous_base.add(b.values[k].unwrap().max(floor), observed);
                 }
             }
         }
@@ -470,6 +481,11 @@ pub fn run(request: &Value) -> Result<Value> {
                         json!(widths.iter().copied().fold(0., f64::max) / 1000.);
                 }
                 summary.push(json!({"variable":fg.variable,"window_minutes":fg.window_minutes,"threshold":threshold,"scale_km":actual,"actual_box_height_m":(2*hy+1)as f64*dy,"actual_box_width_m_range":[widths.iter().copied().fold(f64::INFINITY,f64::min),widths.iter().copied().fold(0.,f64::max)],"woof_fss":ratio(w.fractions_squared_error.unwrap(),w.fractions_reference.unwrap()).map(|d|1.-d),"baseline_fss":b.as_ref().and_then(|s|ratio(s.fractions_squared_error.unwrap(),s.fractions_reference.unwrap()).map(|d|1.-d)),"valid_cells":w.count}));
+            }
+        }
+        if let Some(rule) = &fg.placement {
+            for pair in &mut pairs[first_pair..] {
+                pair["placement"] = json!(rule);
             }
         }
         cohort

@@ -34,15 +34,18 @@ def _default_bill() -> tuple[float, float]:
 
 def _wrf_bill() -> tuple[float, float]:
     """``--datasets wrf``: GB to download, GB unpacked (README.md, in the unit every other page uses since 1.2.3)."""
-    from woof.geog_assets import GEOG_ARCHIVES, GEOG_CONSUMER_WRF
+    from woof.geog_assets import GEOG_ARCHIVES, GEOG_CONSUMER_WRF, children_needed, part_sizes
     rows = [a for a in GEOG_ARCHIVES if a.fetch_by_default and not a.licence_hold and GEOG_CONSUMER_WRF in a.required_by]
-    return (sum(a.archive_bytes for a in rows) / 1e9, sum(a.extracted_bytes for a in rows) / 1e9)
+    # A container the WRF door reads a part of (soilgrids) is billed for that part, as fetch-geog fetches it.
+    sizes = [part_sizes(a.dataset, children_needed(a.dataset, (GEOG_CONSUMER_WRF,))) for a in rows]
+    return (sum(size[0] for size in sizes) / 1e9, sum(size[1] for size in sizes) / 1e9)
 
 
 def test_the_geography_size_is_one_number_in_both_pages() -> None:
     download, unpacked = _default_bill()
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    setup = (REPO_ROOT / "docs/public/SETUP.md").read_text(encoding="utf-8")
+    # A page's lines are re-wrapped as it is edited: the sentence is read with its line breaks as spaces.
+    readme = " ".join((REPO_ROOT / "README.md").read_text(encoding="utf-8").split())
+    setup = " ".join((REPO_ROOT / "docs/public/SETUP.md").read_text(encoding="utf-8").split())
     said = []
     # Recast WOOF's README states the regional set, `fetch-geog --datasets wrf`, not the default set: it is read
     # against that set's rows of the same pinned table.

@@ -71,6 +71,15 @@ def test_sampling_outside_the_grid_is_a_refusal_not_a_clamp():
 # --------------------------------------------------------------------------
 
 
+def test_the_screen_keeps_the_reports_of_a_cold_wave():
+    """-46 C with a dewpoint of -49 C is what Alberta's airports reported on 13 January 2024."""
+    def report(**values):
+        return StationReport(station_id="S", valid_time="2024-01-13T12:00:00", values=values)
+
+    assert screen_report(report(temperature_2m=227.0, dewpoint_2m=224.0, wind_speed_10m=1.0)) == ()
+    assert screen_report(report(temperature_2m=150.0)) == ("temperature_2m",)
+
+
 def test_the_gross_range_screen_fires_on_each_registered_bound():
     def report(**values):
         return StationReport(station_id="S", valid_time="2026-08-03T12:00:00",
@@ -334,3 +343,19 @@ def test_the_station_shuffle_is_a_derangement_and_is_deterministic():
 def test_a_shuffle_needs_somebody_to_swap_with():
     with pytest.raises(ValueError, match="at least two stations"):
         shuffle_positions({"S": StationPosition("S", 1.0, 1.0)}, seed=1)
+
+
+def test_an_arctic_winter_report_is_scored():
+    """Alaska on 27 January 2024, 12Z: -46 F at PAFS, dewpoint colder still.
+
+    A floor of -40 C took 21 of 105 stations out of the verification of
+    that night, the coldest ones first.
+    """
+
+    from woof.verify.obs.stations import GROSS_RANGE
+
+    for quantity in ("temperature_2m", "dewpoint_2m"):
+        low, high = GROSS_RANGE[quantity]
+        # Below the lowest temperature on record (Vostok, 183.95 K).
+        assert low <= 183.95 and high <= 340.0
+        assert low <= (-46.0 - 32.0) / 1.8 + 273.15 <= high
