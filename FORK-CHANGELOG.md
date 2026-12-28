@@ -218,12 +218,17 @@ releases and is kept as upstream wrote it.
   release from `metal-v1.2.4.1` until this one stops at the first shortwave call (`'CudaSWK' object has no attribute
   '_fast_lock'`), on CUDA and Metal. A hex run was affected
   only when continued with `woof resume` or `woof branch`; strict numerics were not affected.
-- Fix (Metal): Noah land (`sf_surface_physics = 2`) keeps its ordinary math functions on Metal, and says so. Earlier
-  versions with `WOOF_REGIONAL_FAST_LIBM=1` set by hand (also through `GPUWM_FWD_SPEED=1` or `WOOF_FWD_SPEED_ALL=1`) lose
-  the liquid soil water below the top layer on Metal; no default, suite or `--arwen-plus` run with Noah turned it on.
-- Metal: Grell-Devenyi cumulus (`cu_physics = 93`) keeps its ordinary math functions too. With the fast ones its
-  heating moved by up to 2 % of its largest value.
-- Fix: YSU (`bl_pbl_physics = 1`) in calm air. In upstream 1.2.13's default (fast) runs a friction velocity of 1e-13 m/s
+- Metal: upstream 1.2.13 turns `WOOF_REGIONAL_FAST_LIBM` on by default (32-bit math functions in the regional physics).
+  On Metal it stays off, as in earlier releases: with it on, Noah land (`sf_surface_physics = 2`) lost the liquid soil water
+  below the top layer and the heating of Grell-Devenyi cumulus (`cu_physics = 93`) moved by up to 2 % of its largest value,
+  both without an error. The cause is not known. `WOOF_REGIONAL_FAST_LIBM=1` turns it on as an experiment, with a line in
+  the log; Noah and Grell-Devenyi then still keep their ordinary functions. Metal runs of earlier versions that set it by
+  hand (also through `GPUWM_FWD_SPEED=1` or `WOOF_FWD_SPEED_ALL=1`) with one of the two are affected; no default, suite or
+  `--arwen-plus` run was. CUDA takes upstream's default.
+- Fix: the GSD 4.1 MYNN boundary layer (`bl_mynn_version = "gsd_41"`) with WOOF-ArWen+ and `WOOF_REGIONAL_FAST_LIBM=0`
+  stopped with an error about its workspace. This is a fault of plain upstream 1.2.13 too; on Metal, where that switch is
+  off, it would have stopped default runs.
+- Fix: YSU (`bl_pbl_physics = 1`) in calm air. This is a fault of plain upstream 1.2.13 too: in its default (fast) runs a friction velocity of 1e-13 m/s
   gave a heating that was not finite. YSU now keeps its 64-bit repair of that case in every run.
 - Metal: regional gradients and 4D-Var with the Noah land surface load again. Every release from
   `metal-v1.2.10.327` (#1840) until this one stops with a `WorkaroundDrift` error when it loads the Noah gradient

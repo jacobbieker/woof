@@ -64,7 +64,7 @@ def test_a_switch_named_still_reaches_a_program_outside_the_doors(monkeypatch):
 def test_entering_a_door_turns_every_part_on_and_keeps_a_restore(monkeypatch):
     rs.arwen_door_scope()
     assert os.environ[rs.FAST_DEFAULTS_ENV] == "1"
-    assert all(_parts_on().values())
+    assert {name for name, on in _parts_on().items() if on} == set(rs.default_parts())
     monkeypatch.setenv(rs.FAST_DEFAULTS_ENV, "0")
     rs.arwen_door_scope()
     assert os.environ[rs.FAST_DEFAULTS_ENV] == "0"
