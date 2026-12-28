@@ -217,6 +217,9 @@ releases and is kept as upstream wrote it.
   the log; Noah and Grell-Devenyi then still keep their ordinary functions. Metal runs of earlier versions that set it by
   hand (also through `GPUWM_FWD_SPEED=1` or `WOOF_FWD_SPEED_ALL=1`) with one of the two are affected; no default, suite or
   `--arwen-plus` run was. CUDA takes upstream's default.
+- Fix: the GSD 4.1 MYNN boundary layer (`bl_mynn_version = "gsd_41"`) with WOOF-ArWen+ and `WOOF_REGIONAL_FAST_LIBM=0`
+  stopped with an error about its workspace. This is a fault of plain upstream 1.2.13 too; on Metal, where that switch is
+  off, it would have stopped default runs.
 - Fix: YSU (`bl_pbl_physics = 1`) in calm air. This is a fault of plain upstream 1.2.13 too: in its default (fast) runs a friction velocity of 1e-13 m/s
   gave a heating that was not finite. YSU now keeps its 64-bit repair of that case in every run.
 - Metal: regional gradients and 4D-Var with the Noah land surface load again. Every release from
