@@ -592,9 +592,15 @@ class _ZeroInflowDriving:
         setattr(self._inner, name, value)
 
 
-def mark_zero_inflow(driver):
+def mark_zero_inflow(driver, *, count=None):
     """A limited-area run: the chemistry rows take zero (clean-air) inflow in the specified and relaxation zones
-    (0.7.4; it was refused because the boundary series does not carry them)."""
+    (0.7.4; it was refused because the boundary series does not carry them).
+
+    ``count``: the chemistry rows, the last of the scalar block (None: every row past the driven ones).
+
+    THE BREAKAGE THIS FIXES (FQ49): since the scalar kernels launch one run per ``scalar_segments`` entry
+    (6527b826e, 2026-11-10), widening ``driven_scalars`` alone no longer reached them, so the rows were neither
+    relaxed nor set at the boundary.  ``WOOF_HEX_CHEM_ROW_BOUNDARY=0`` keeps that."""
     regional = getattr(driver, "regional_v841", None)
     if regional is None:
         raise ValueError("regional chemistry needs the run's lateral-boundary driver to relax its tracer rows, and "
@@ -604,9 +610,17 @@ def mark_zero_inflow(driver):
     except AttributeError as error:
         raise ValueError("regional chemistry needs the run's scalar rows to relax them at the lateral boundary, and "
                          "this driver does not hold them") from error
-    if isinstance(regional.driving, _ZeroInflowDriving) or rows <= int(regional.driven_scalars):
+    from . import chem_boundary
+    if isinstance(regional.driving, (_ZeroInflowDriving, chem_boundary.RowBoundaryDriving)) or rows <= int(regional.driven_scalars):
         return
     driven = int(regional.driven_scalars)
+    if chem_boundary.rows_driven():
+        first = driven if count is None else rows - int(count)
+        chem_boundary.drive_rows(driver, first=first, count=rows - first, source=chem_boundary.ZeroRows())
+        print(f"woof hex: chemistry on a limited-area mesh: scalar rows {first + 1} to {rows} (not in the boundary "
+              "series) take zero (clean-air) inflow at the lateral boundary unless the chemistry inputs supply "
+              "boundary frames", flush=True)
+        return
     regional.driving = _ZeroInflowDriving(regional.driving, rows)
     regional.driven_scalars = rows
     print(f"woof hex: chemistry on a limited-area mesh: scalar rows {driven + 1} to {rows} (not in the boundary "
@@ -626,7 +640,7 @@ def attach(backend, host, driver):
         return chem_micm_hex.attach(backend, host, driver)
     runtime.driver = driver
     if host.get("regional") is not None:
-        mark_zero_inflow(driver)
+        mark_zero_inflow(driver, count=len(runtime.species))
     if not runtime.raw.get("inputs"):
         raise ValueError("chemistry forecast requires dated initial composition and emission coverage in its inputs block")
     if runtime.raw.get("inputs"):

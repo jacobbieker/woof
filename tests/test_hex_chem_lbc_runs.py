@@ -67,7 +67,7 @@ class _Driving:
         self._garbage_cell = self.ncells - 1
         self._support = {"cell": cp.arange(self.ncells, dtype=cp.int64)}
 
-    def state_at(self, name, when, dt):
+    def state_at(self, name, when, dt, out=None):
         if name in ("rtheta_m", "rho_zz"):
             return self.pool[0] + (1.0 if name == "rho_zz" else 300.0)
         assert name == "scalars"
