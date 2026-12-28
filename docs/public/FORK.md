@@ -1254,7 +1254,8 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback`,
   `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
   `woof_time_series_stats_duration_truncation`,
-  `woof_time_series_stats_reset_xtime_end` and `woof_e3sm_outside_columns` (MPAS-Ocean);
+  `woof_time_series_stats_reset_xtime_end`, `woof_hf_level_search`, `woof_hf_layer_average_weight`,
+  `woof_hf_dry_edge_velocity`, `woof_hf_transport_divergence` and `woof_e3sm_outside_columns` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
@@ -4669,7 +4670,12 @@ friends). So far:
   window's first sample sets `xtime_end`
   (`woof_time_series_stats_reset_xtime_end = 'end'`). Its restart stream,
   months or years in its intervals, a var_struct in its stream and the
-  Daily, Monthly and Climatology instances are refused. The other analysis
+  Daily, Monthly and Climatology instances are refused.
+  highFrequencyOutput runs too (surface, 250 m and bottom fields, zonal and
+  meridional velocities, tracer averages between fixed depths, barotropic
+  speed), word for word; four v8.4.2 slips are corrected by default
+  (`woof_hf_level_search`, `woof_hf_layer_average_weight`,
+  `woof_hf_dry_edge_velocity` and `woof_hf_transport_divergence`, CONFIGURATION.md). The other analysis
   members are refused by name.
   `normalVelocitySurfaceLayer` is the top level's `normalVelocity` on
   every edge by default (`woof_surface_velocity_edges = 'all'`; a

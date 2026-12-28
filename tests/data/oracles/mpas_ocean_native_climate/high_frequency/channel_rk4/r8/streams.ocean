@@ -1,0 +1,9 @@
+<streams>
+<immutable_stream name="mesh" type="input" filename_template="init.nc" input_interval="initial_only" />
+<immutable_stream name="input" type="input" filename_template="init.nc" input_interval="initial_only" />
+<immutable_stream name="restart" type="input;output" filename_template="restart.$Y-$M-$D_$h.$m.$s.nc" filename_interval="output_interval" reference_time="0001-01-01_00:00:00" clobber_mode="truncate" input_interval="initial_only" output_interval="00:00:20" />
+<stream name="highFrequencyOutput" type="output" filename_template="highFrequencyOutput.nc" filename_interval="none" reference_time="0001-01-01_00:00:00" clobber_mode="truncate" output_interval="00:00:10" >
+	<var_struct name="highFrequencyOutputAM"/>
+	<var name="xtime"/>
+</stream>
+</streams>

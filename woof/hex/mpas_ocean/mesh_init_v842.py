@@ -165,6 +165,16 @@ def _dims(m: dict) -> tuple[int, int, int, int]:
     return int(m["nCells"]), int(m["nEdges"]), int(m["nVertices"]), int(m["nVertLevels"])
 
 
+def edge_angle(*, mesh: dict, configs: dict) -> tuple:
+    """``cos(angleEdge)`` and ``sin(angleEdge)`` with the fit's libm (:func:`trig`)."""
+    import cupy as cp
+    angle, n = mesh["angleEdge"], int(mesh["nEdges"])
+    precision = _precision_of(angle)
+    out = tuple(cp.zeros(n + 1, PRECISIONS[precision]) for _ in range(2))
+    _launch(precision, "ocn_mi_edge_angle_v842", n, (*out, angle, np.int32(n)), trig(configs, precision))
+    return out
+
+
 def vert_coord(*, mesh: dict, vertical_mesh: dict, configs: dict) -> None:
     """``ocn_init_routines_vert_coord`` (its log-only consistency checks aside)."""
     import cupy as cp

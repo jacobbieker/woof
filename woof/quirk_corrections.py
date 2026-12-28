@@ -310,6 +310,22 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "config_AM_timeSeriesStatsCustom_enable",
         "timeSeriesStats sets a window's xtime_end at its first sample too, not v8.4.2's previous window's "
         "xtime_end (or a blank) until the second sample"),
+    QuirkCorrection(
+        "woof_hf_level_search", "mpas_ocean", "v842", "grid", "config_AM_highFrequencyOutput_enable",
+        "highFrequencyOutput takes the deepest level for a depth the reference grid does not reach, not v8.4.2's "
+        "level 1 (on a 1000 m grid its 2000 m to bottom averages take in levels 2 to the bottom)"),
+    QuirkCorrection(
+        "woof_hf_layer_average_weight", "mpas_ocean", "v842", "layer", "config_AM_highFrequencyOutput_enable",
+        "highFrequencyOutput's 100 to 250 m tracer average weights its first level by that level's thickness, not "
+        "by the thickness of the level above it"),
+    QuirkCorrection(
+        "woof_hf_dry_edge_velocity", "mpas_ocean", "v842", "zero", "config_AM_highFrequencyOutput_enable",
+        "highFrequencyOutput takes 0 for the velocity on an edge below the sea floor, not the -1e34 v8.4.2 holds there "
+        "until the first step and sums into the rotated and cell-mean velocities (NaN in single precision)"),
+    QuirkCorrection(
+        "woof_hf_transport_divergence", "mpas_ocean", "v842", "computed", "config_AM_highFrequencyOutput_enable",
+        "highFrequencyOutput's divergenceTransportVelAt250m is the divergence of the transport velocity, not the 0 "
+        "of a field v8.4.2 writes and never computes"),
     # MPAS-Ocean, E3SM v3.2.0 (woof.hex.mpas_ocean_e3sm)
     QuirkCorrection(
         "woof_e3sm_framework_constants", "mpas_ocean", "e3sm", "r8", "E3SM v3.2.0 ocean (every step)",

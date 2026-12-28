@@ -596,3 +596,174 @@ extern "C" __global__ void ocn_am_time_series_v842(rk *out, const rk *in, int op
     else if (op == 4) out[e] = A(o, x);
     else out[e] = A(o, M(x, x));
 }
+
+
+// ---------------------------------------------------------------- highFrequencyOutput
+
+// x, a NaN with the sign x86 gives the one it makes (inf - inf of the fill
+// values v8.4.2 sums; the card's has it clear)
+__device__ __forceinline__ rk am_x86_nan(rk x) {
+#ifdef MPAS_RKIND8
+    return (__double_as_longlong(x) & 0x7fffffffffffffffLL) > 0x7ff0000000000000LL
+        ? __longlong_as_double((long long)0xfff8000000000000ULL) : x;
+#else
+    return (__float_as_int(x) & 0x7fffffff) > 0x7f800000 ? __int_as_float((int)0xffc00000u) : x;
+#endif
+}
+
+// 0 for the fill value of an edge below the sea floor (WOOF-only:
+// woof_hf_dry_edge_velocity = 'zero')
+extern "C" __global__ void ocn_hf_dry_edges_v842(rk *u, int n)
+{
+    const int e = am_thread();
+    if (e < n && u[e] < C(-1.0e33)) u[e] = C(0.0);
+}
+
+// out(1..constituents, e) = f(1..constituents, k, e) at level k (1-based, or
+// each element's own level[e] with fixed = 0); width words per element of f
+extern "C" __global__ void ocn_hf_pick_v842(
+    rk *out, const rk *f, const int *level, int fixed, int width, int constituents, int n)
+{
+    const int t = am_thread();
+    if (t >= n) return;
+    const int e = t / constituents, i = t % constituents;
+    const int k = (fixed ? fixed : level[e]) - 1;
+    out[t] = f[(long)e * width + (long)k * constituents + i];
+}
+
+// the tangential velocity from the normal one on the edges around each edge
+extern "C" __global__ void ocn_hf_tangential_v842(
+    rk *out, const rk *u, const rk *weightsOnEdge, const int *nEdgesOnEdge, const int *edgesOnEdge, int nEdges,
+    int maxEdges2)
+{
+    const int e = am_thread();
+    if (e >= nEdges) return;
+    rk v = C(0.0);
+    for (int i = 0; i < nEdgesOnEdge[e]; ++i) {
+        const long j = (long)e * maxEdges2 + i;
+        v = A(v, M(weightsOnEdge[j], u[edgesOnEdge[j] - 1]));
+    }
+    out[e] = v;
+}
+
+// zonal = u cos(angleEdge) - v sin(angleEdge), meridional = u sin + v cos
+extern "C" __global__ void ocn_hf_rotate_v842(
+    rk *zonal, rk *meridional, const rk *u, const rk *v, const rk *cosAngle, const rk *sinAngle, int nEdges)
+{
+    const int e = am_thread();
+    if (e >= nEdges) return;
+    zonal[e] = S(M(u[e], cosAngle[e]), M(v[e], sinAngle[e]));
+    meridional[e] = A(M(u[e], sinAngle[e]), M(v[e], cosAngle[e]));
+}
+
+// the cell velocity: the edges' normal velocity weighted by 0.5*dcEdge*dvEdge
+extern "C" __global__ void ocn_hf_cell_velocity_v842(
+    rk *zonal, rk *meridional, const rk *u, const rk *cosAngle, const rk *sinAngle, const rk *dcEdge,
+    const rk *dvEdge, const int *nEdgesOnCell, const int *edgesOnCell, int nCells, int maxEdges)
+{
+    const int c = am_thread();
+    if (c >= nCells) return;
+    rk area = C(0.0), z = C(0.0), m = C(0.0);
+    for (int i = 0; i < nEdgesOnCell[c]; ++i) {
+        const int e = edgesOnCell[(long)c * maxEdges + i] - 1;
+        area = A(area, M(M(C(0.5), dcEdge[e]), dvEdge[e]));
+        const rk w = M(M(M(u[e], C(0.5)), dcEdge[e]), dvEdge[e]);
+        z = A(z, M(cosAngle[e], w));
+        m = A(m, M(sinAngle[e], w));
+    }
+    zonal[c] = am_x86_nan(D(z, area));
+    meridional[c] = am_x86_nan(D(m, area));
+}
+
+// the tracers' thickness-weighted average over levels first..last (1-based)
+// of the column, level first weighted by the thickness of level firstH
+// (v8.4.2's 100 to 250 m average takes the level above); -1e34 where the
+// column ends above first, and in the garbage element (cell nCells)
+extern "C" __global__ void ocn_hf_layer_average_v842(
+    rk *avg, const rk *tracers, const rk *h, const int *maxLevelCell, int first, int last, int firstH, int nCells,
+    int nl, int nTracers)
+{
+    const int c = am_thread();
+    if (c > nCells) return;
+    const long column = (long)c * nl;
+    if (c == nCells || (first > 1 && first > maxLevelCell[c])) {
+        for (int i = 0; i < nTracers; ++i) avg[(long)c * nTracers + i] = C(-1.0e34);
+        return;
+    }
+    const int end = maxLevelCell[c] < last ? maxLevelCell[c] : last;
+    for (int i = 0; i < nTracers; ++i) {
+        const rk *t = tracers + column * nTracers + i;
+        rk depth = h[column + first - 1];
+        rk sum = M(t[(long)(first - 1) * nTracers], h[column + firstH - 1]);
+        for (int k = first; k < end; ++k) {
+            depth = A(depth, h[column + k]);
+            sum = A(sum, M(t[(long)k * nTracers], h[column + k]));
+        }
+        avg[(long)c * nTracers + i] = D(sum, am_max(depth, C(1.0)));
+    }
+}
+
+// each edge's sum(h*u) and sum(h) over its levels (at least the first)
+extern "C" __global__ void ocn_hf_barotropic_edges_v842(
+    rk *flux, rk *depth, const rk *u, const rk *h, const int *cellsOnEdge, const int *maxLevelEdgeTop, int nEdges,
+    int nl)
+{
+    const int e = am_thread();
+    if (e >= nEdges) return;
+    const long c1 = (long)(cellsOnEdge[e * 2] - 1) * nl, c2 = (long)(cellsOnEdge[e * 2 + 1] - 1) * nl;
+    const rk *ue = u + (long)e * nl;
+    rk he = M(C(0.5), A(h[c1], h[c2]));
+    rk f = M(he, ue[0]), s = he;
+    for (int k = 1; k < maxLevelEdgeTop[e]; ++k) {
+        he = M(C(0.5), A(h[c1 + k], h[c2 + k]));
+        f = A(f, M(he, ue[k]));
+        s = A(s, he);
+    }
+    flux[e] = f;
+    depth[e] = s;
+}
+
+// barotropicSpeed = sqrt(2 ke) of the edges' sum(h*u)/sum(h), and
+// columnIntegratedSpeed = sum(h*sqrt(2*kineticEnergyCell))
+extern "C" __global__ void ocn_hf_speeds_v842(
+    rk *barotropicSpeed, rk *columnIntegratedSpeed, const rk *flux, const rk *depth, const rk *h,
+    const rk *kineticEnergyCell, const rk *dcEdge, const rk *dvEdge, const rk *areaCell, const int *nEdgesOnCell,
+    const int *edgesOnCell, const int *maxLevelCell, int nCells, int nl, int maxEdges)
+{
+    const int c = am_thread();
+    if (c >= nCells) return;
+    const rk invArea = D(C(1.0), areaCell[c]);
+    rk ke = C(0.0);
+    for (int i = 0; i < nEdgesOnCell[c]; ++i) {
+        const int e = edgesOnCell[(long)c * maxEdges + i] - 1;
+        const rk coeff = M(M(M(C(0.25), dcEdge[e]), dvEdge[e]), invArea);
+        const rk u = D(flux[e], depth[e]);
+        ke = A(ke, M(coeff, M(u, u)));
+    }
+    barotropicSpeed[c] = SQRT(M(C(2.0), ke));
+    const rk *hc = h + (long)c * nl, *kc = kineticEnergyCell + (long)c * nl;
+    rk s = M(hc[0], SQRT(M(C(2.0), kc[0])));
+    for (int k = 1; k < maxLevelCell[c]; ++k) s = A(s, M(hc[k], SQRT(M(C(2.0), kc[k]))));
+    columnIntegratedSpeed[c] = s;
+}
+
+// the divergence of the transport velocity at level (1-based), as
+// ocn_diagnostic_solve's divergence; 0 below the column (WOOF-only:
+// woof_hf_transport_divergence = 'computed')
+extern "C" __global__ void ocn_hf_divergence_v842(
+    rk *out, const rk *u, const rk *dvEdge, const rk *areaCell, const int *nEdgesOnCell, const int *edgesOnCell,
+    const int *edgeSignOnCell, const int *maxLevelCell, int level, int nCells, int nl, int maxEdges)
+{
+    const int c = am_thread();
+    if (c >= nCells) return;
+    rk div = C(0.0);
+    if (level <= maxLevelCell[c]) {
+        const rk invArea = D(C(1.0), areaCell[c]);
+        for (int i = 0; i < nEdgesOnCell[c]; ++i) {
+            const long j = (long)c * maxEdges + i;
+            const int e = edgesOnCell[j] - 1;
+            div = S(div, M((rk)edgeSignOnCell[j], M(M(dvEdge[e], u[(long)e * nl + level - 1]), invArea)));
+        }
+    }
+    out[c] = div;
+}
