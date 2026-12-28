@@ -121,6 +121,8 @@ releases and is kept as upstream wrote it.
     name the full history they need). In the domain editor, giving a nest an LES closure no longer turns the terrain
     drag of its parent off.
 - `GPUWM_NUMERICS=strict` reaches the `woof hex` commands, which ran fast without a word; `--numerics` still wins.
+- `woof go --lakes clm` no longer downloads the `lake_depth` geography by itself; upstream 1.2.12 took that out. It
+  stops before the forcing download and names the `woof fetch-geog` command to run.
 - An Icechunk history store begun before a field had an ERA5-style name keeps that field under its old name when a run
   is continued into it. Before, the resume split the field in two half-empty series, and refused a frame offered twice.
 - `woof resume` and `woof branch` changed the results of a hex run: they set the regional route's own switch
