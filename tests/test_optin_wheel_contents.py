@@ -15,6 +15,12 @@ discipline of tests/test_package_data_coverage.py), so what it measures is
 what ``python -m build`` would put in the wheel, and asserts that no selected
 file is under ``optional/``, none carries an opt-in marker line
 (``WOOF-OPTIN:``), and none carries an opt-in's licence text.
+
+For NVIDIA's code the rule covers what is copied or transcribed from it
+(user, 2026-12-27): WOOF's own kernels, compiled by NVIDIA's compiler to PTX
+or to images, may be in wheels and containers.  What must be in neither is an
+opt-in's source, copied into a shipped file or compiled into a shipped image:
+``tools/optin_sources.py`` compares the code itself.
 """
 
 from __future__ import annotations
@@ -242,6 +248,72 @@ def test_a_new_restricted_source_is_caught(text, tmp_path, monkeypatch):
     monkeypatch.setattr(sys.modules[__name__], "REPO_ROOT", tmp_path)
     assert list(_restricted(["optional"])) == ["tools/new/source.cuh"]
     assert not _restricted(["tools/new"])
+
+
+def _optin_sources():
+    sys.path.insert(0, str(REPO_ROOT))
+    try:
+        from tools import optin_sources
+    finally:
+        sys.path.pop(0)
+    return optin_sources
+
+
+def test_the_code_of_every_opt_in_is_known_again_without_its_header():
+    """Copied, renamed and set out differently, down to files of a few lines; and the list has the ignored folders."""
+    _require_source_tree()
+    known = _optin_sources()
+    holders, sizes = known._known()
+    assert len(sizes) > 60 and set(OPT_INS_WITH_KERNELS) <= {path.split("/")[1] for path in sizes if path.startswith("optional/")}
+    for path, count in sizes.items():
+        if count < known.LEAST:
+            continue
+        lines = [line for line in holders if path in holders[line]]
+        assert known.held_in("\n".join(f"    {line[:9]} {line[9:]}  // ours" for line in lines)), path
+    patterns = _ignored()
+    assert not [folder for folder in known.FOLDERS if not _kept_out(folder, patterns)]
+    folders = {re.search(r"^tools/[\w/-]*/", text, re.M).group().rstrip("/") for text in
+               re.split(r"\n-{20,}\n", (REPO_ROOT / "NOTICE").read_text(encoding="utf-8"))
+               if "opt-in, source checkout only" in " ".join(text.strip().split("\n\n")[0].split())}
+    assert folders <= set(known.FOLDERS)
+
+
+#: the opt-ins that have kernels, where their code could be compiled into an image
+OPT_INS_WITH_KERNELS = ("gotm", "nemo", "wrf_hydro", "wrfchem_pnnl", "noahmp_v5")
+
+
+def test_no_shipped_source_holds_code_of_an_opt_in():
+    """A copy that lost its licence header, in any code file the build context has (the sources of the wheels'
+    programs, kernels and PTX among them)."""
+    _require_source_tree()
+    known, patterns, found, read = _optin_sources(), _ignored(), {}, 0
+    for folder, below, names in os.walk(REPO_ROOT):
+        at = Path(folder).relative_to(REPO_ROOT)
+        below[:] = [d for d in below if not _kept_out((at / d).as_posix(), patterns) and d != "vendor"]
+        for name in names:
+            path = (at / name).as_posix()
+            if Path(name).suffix in known.CODE and not _kept_out(path, patterns):
+                read += 1
+                held = known.held_in((REPO_ROOT / path).read_text(encoding="utf-8", errors="replace"))
+                if held:
+                    found[path] = held
+    assert read > 1000 and not found, dict(sorted(found.items())[:8])
+
+
+def test_no_default_build_turns_on_the_glibc_crate():
+    """Its feature is off by default, and only the task named for it asks for it."""
+    _require_source_tree()
+    for crate in ("tools/rustwx/crates/static-fields", "tools/grib1_bridge"):
+        features = tomllib.loads((REPO_ROOT / crate / "Cargo.toml").read_text(encoding="utf-8"))["features"]
+        assert features["glibc239"] and not any("glibc239" in name for name in features.get("default", []))
+    tasks = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["pixi"]["feature"]["base"]["tasks"]
+    asking = {name for name, task in tasks.items() if re.search(r"--(all-)?features\b", str(task)) and "glibc239" in str(task)
+              or "--all-features" in str(task)}
+    assert asking == {"build-native-glibc239"}
+    for path in [*(REPO_ROOT / ".github").rglob("*.yml"), *(REPO_ROOT / ".github").rglob("*.py"),
+                 REPO_ROOT / "deploy" / "Dockerfile", REPO_ROOT / "tools" / "stage_wheel_bridges.py"]:
+        text = path.read_text(encoding="utf-8")
+        assert "--all-features" not in text and "build-native-glibc239" not in text, path
 
 
 def test_every_opt_in_of_the_notice_is_out_of_a_container():
