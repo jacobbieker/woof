@@ -174,7 +174,9 @@ SURFACE_NEST_DOWN = MappingProxyType({
 #: reads first.  Taking the parent's values through the same donor
 #: operator as every other surface field needs no such reasoning and
 #: keeps one rule for the whole surface: the child starts as its parent's
-#: column, replicated.
+#: column, replicated.  The water on the leaves and the sea-ice thickness
+#: come from the parent's driver by the same rule (:func:`parent_leaf_water`,
+#: :func:`parent_ice_thickness`).
 NEAR_SURFACE_NEST_DOWN = MappingProxyType({
     "psfc": "donor", "t2": "donor", "th2": "donor", "q2": "donor",
     "u10": "donor", "v10": "donor",
@@ -994,6 +996,7 @@ def _initialize_child_physics(initialized, child_run, inventory,
         vegfra=vegfra, tmn=fields["TMN"], xice=fields["SEAICE"],
         snow=fields["SNOW"], snow_depth=fields["SNOWH"],
         sst=fields.get("SST", fields["TSK"]),
+        ice_thickness=parent_ice_thickness(parent_driver, registration),
         # The child inherits its parent's DECLARED constant downward
         # longwave, or nothing when a longwave scheme owns the field.
         # initialize_physics refuses to invent one either way, so a suite
@@ -1022,6 +1025,11 @@ def _initialize_child_physics(initialized, child_run, inventory,
     driver.fields["shdmax"][...] = cp.asarray(
         100.0 * static["GREENFRAC"].max(axis=0), dtype=cp.float32)
     _nest_down_near_surface(driver, parent_driver, registration, cp)
+    # After the land model's own start, which empties the leaves, and once
+    # the child has its leaf area.
+    from woof.ingest import leaf_water
+    leaf_water.seed(driver, child_run,
+                    parent_leaf_water(parent_driver, registration))
     if getattr(child_run, "sf_surface_mosaic", 0) == 1:
         from woof.core.noah_mosaic_door import attach_noah_mosaic_to_driver
         # The child's land use above is initialised fractional_seaice=True.
@@ -1030,6 +1038,43 @@ def _initialize_child_physics(initialized, child_run, inventory,
             processed=False, landuse_attrs=landuse_identity,
             landmask=static["LANDMASK"], fractional_seaice=True)
     return driver
+
+
+def parent_leaf_water(parent_driver, registration) -> dict:
+    """The parent's water on its leaves on the child, as a source field.
+
+    THE BREAKAGE THIS PREVENTS: the parent starts with, and then carries,
+    wet leaves, and its child started with dry ones.  Named as the field WRF
+    does not make (:data:`woof.ingest.leaf_water.SOURCE_FIELD`), so a strict
+    or word-exact run starts as before.  Empty for a parent without the
+    field.
+    """
+    from woof.ingest.leaf_water import SOURCE_FIELD
+
+    water = parent_driver.fields.get("canwat")
+    if water is None:
+        return {}
+    water = np.asarray(water.get() if hasattr(water, "get") else water)
+    return {SOURCE_FIELD: np.maximum(
+        donor_nest_down(water, registration), 0.0)}
+
+
+def parent_ice_thickness(parent_driver, registration):
+    """The parent's sea-ice thickness (m) on the child, 0 where the parent
+    has no ice; None for a parent whose sea ice has no thickness.
+
+    THE BREAKAGE THIS PREVENTS: the child started all its ice at the prior
+    (1 m) under a parent that had started from the source's thickness.  The
+    parent's field holds a number on open water too, which is no ice.
+    """
+    thickness = parent_driver.fields.get("ice_thickness")
+    ice = parent_driver.fields.get("xice")
+    if thickness is None or ice is None:
+        return None
+    thickness, ice = (np.asarray(value.get() if hasattr(value, "get") else value)
+                      for value in (thickness, ice))
+    return donor_nest_down(
+        np.where(ice > 0, thickness, 0.0).astype(np.float32), registration)
 
 
 def _nest_down_near_surface(driver, parent_driver, registration, cp) -> None:

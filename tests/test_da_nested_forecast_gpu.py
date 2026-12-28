@@ -448,6 +448,46 @@ def test_the_child_inherits_the_parents_analysed_state_not_an_analysis_file():
 
 @requires_gpu
 @pytest.mark.gpu
+@pytest.mark.parametrize("exact", (False, True))
+def test_the_child_starts_with_the_parents_leaf_water_and_ice_thickness(
+        monkeypatch, exact):
+    """The builder hands both to the child's physics; an exact run starts
+    with dry leaves, as WRF's Noah does."""
+    from woof.core import physics
+    from woof.ingest import leaf_water
+
+    monkeypatch.setattr(leaf_water, "_exact", lambda: exact)
+    exp = _experiment(_parent_run())
+    _model, root, nodes, driver, _cd = _wire(
+        exp, attach_nest=True, geometry=_geometry())
+    driver.fields["canwat"][...] = 0.1
+    driver.fields["ice_thickness"] = driver.fields["tsk"] * 0 + 0.3
+    seen = {}
+    real = physics.initialize_physics
+
+    def attach(*args, **kwargs):
+        seen.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(physics, "initialize_physics", attach)
+    static, surface, identity = _synthetic_land(
+        exp.root.run, _terrain(exp.root.run))
+    _node, child, _receipt = nf.build_nested_child(
+        root, nodes[2].cfg, static=static, surface=surface,
+        landuse_identity=identity, valid_time=exp.start_time,
+        clock=nodes[2].clock, parent_driver=driver,
+        constant_glw_wm2=_IDEALISED_GLW)
+    land = child.fields["xland"].get() < 1.5
+    water = child.fields["canwat"].get()
+    assert land.any() and not land.all()
+    np.testing.assert_array_equal(
+        water, np.where(land, np.float32(0.0 if exact else 0.1), 0.0))
+    # No ice in this parent, so its number on open water is no thickness.
+    assert (seen["ice_thickness"] == 0).all()
+
+
+@requires_gpu
+@pytest.mark.gpu
 def test_the_nested_model_never_shares_a_scratch_arena_between_domains():
     """The shared arena is what would silently corrupt across domains."""
     exp = _experiment(_parent_run())

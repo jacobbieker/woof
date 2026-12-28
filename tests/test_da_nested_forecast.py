@@ -381,6 +381,75 @@ def test_child_land_inventory_keeps_xland_consistent_with_landmask():
 
 
 # ---------------------------------------------------------------------------
+# what the child takes from the parent's running surface
+# ---------------------------------------------------------------------------
+
+def _registration():
+    child_dc = DomainConfig(
+        grid_id=2, parent_id=1, i_parent_start=5, j_parent_start=5,
+        parent_grid_ratio=3, parent_time_step_ratio=3,
+        history_interval_s=900.0,
+        run=_nowcast_run(nx=9, ny=9, dx=1000.0, dy=1000.0, dt=5.0,
+                         grid_id=2, nested=True, specified=False))
+    return nf.donor_registration(child_dc, _nowcast_run(nx=20, ny=20))
+
+
+def test_the_child_takes_the_parents_leaf_water_and_ice_thickness():
+    """THE BREAKAGE THIS PREVENTS: a child under a parent with wet leaves
+    and 0.3 m ice started with dry leaves and 1 m ice."""
+    registration = _registration()
+    rng = np.random.default_rng(5)
+    water = rng.random((20, 20)).astype(np.float32) - 0.1
+    ice = (rng.random((20, 20)) > 0.5).astype(np.float32)
+    # The parent's thickness field holds the prior where there is no ice.
+    thickness = np.where(ice > 0, 0.3, 1.0).astype(np.float32)
+    parent = SimpleNamespace(fields={
+        "canwat": water, "xice": ice, "ice_thickness": thickness})
+    got = nf.parent_leaf_water(parent, registration)
+    assert set(got) == {"CNWAT"}
+    np.testing.assert_array_equal(got["CNWAT"], np.maximum(
+        nf.donor_nest_down(water, registration), 0.0))
+    child_ice = nf.donor_nest_down(ice, registration)
+    assert 0 < child_ice.sum() < child_ice.size
+    np.testing.assert_array_equal(
+        nf.parent_ice_thickness(parent, registration),
+        np.where(child_ice > 0, np.float32(0.3), np.float32(0.0)))
+
+
+def test_a_parent_without_them_leaves_the_child_as_before():
+    registration = _registration()
+    bare = SimpleNamespace(fields={"xice": np.zeros((20, 20), np.float32)})
+    assert nf.parent_leaf_water(bare, registration) == {}
+    assert nf.parent_ice_thickness(bare, registration) is None
+
+
+@pytest.mark.parametrize("exact", (False, True))
+def test_the_childs_leaves_hold_what_their_plants_can(monkeypatch, exact):
+    """The seed that every other start uses, on nested water; an exact run
+    keeps WRF's dry leaves."""
+    from woof.ingest import leaf_water
+
+    monkeypatch.setattr(leaf_water, "_exact", lambda: exact)
+    registration = _registration()
+    parent = SimpleNamespace(fields={
+        "canwat": np.full((20, 20), 0.7, np.float32)})
+    shape = (9, 9)
+    xland = np.ones(shape, np.float32)
+    xland[:, :4] = 2.0
+    child = SimpleNamespace(fields={
+        "canwat": np.zeros(shape, np.float32), "xland": xland,
+        "xice": np.zeros(shape, np.float32),
+        "vegfra": np.full(shape, 60.0, np.float32)})
+    record = leaf_water.seed(
+        child, SimpleNamespace(sf_surface_physics=3),
+        nf.parent_leaf_water(parent, registration))
+    # RUC's leaves hold 0.5 mm.
+    expected = 0.0 if exact else np.where(xland < 1.5, 0.5, 0.0)
+    np.testing.assert_array_equal(child.fields["canwat"], np.float32(expected))
+    assert (record is None) == exact
+
+
+# ---------------------------------------------------------------------------
 # receipt and cost model
 # ---------------------------------------------------------------------------
 

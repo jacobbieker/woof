@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-DA nested free forecasts: the child starts with the water on its parent's leaves and the thickness of its parent's
+  sea ice. Before, its leaves were dry and all its ice 1 m thick. **Default results change for these children** where the
+  parent has wet leaves or sea ice. The parent, a child restored from a checkpoint, and strict and exact runs are as
+  before; `WOOF_SEA_ICE_THICKNESS=constant` starts the ice at 1 m again.
 - New correction `morrison_aero_vapour_limit` (correct-mode FQ25, default on; off in exact mode). In air near 160 K,
   WRF's aerosol-aware Morrison (`mp_physics = 40`) can form more ice in one step than the cell has vapour, and leaves
   the vapour negative. The new ice and its heat are now scaled to the vapour there, so water and energy still balance.
