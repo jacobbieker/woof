@@ -232,7 +232,8 @@ releases and is kept as upstream wrote it.
   How far either fault moved a whole forecast was not measured: repeat Metal runs of `gfs_v17` made with those versions.
 - Metal, every release before this one: RTE+RRTMGP radiation drew other random numbers than CUDA for where in a column its
   clouds overlap. Metal reads a 64-bit literal inside a template as 128 bits, so the step that jumps ahead in the random
-  sequence was wrong. The mean cloud cover came out the same within the scatter of the draws; single columns and hours
+  sequence was wrong. In the test 185 of 224 sampling points drew other numbers. The mean cloud
+  cover stayed the same within the scatter of the draws (0.262 against 0.261 on 64 random columns); single columns and hours
   differed from CUDA's as with another random seed. Cloudy Metal runs with this radiation change in detail for this reason.
 - Metal: `WOOF_REGIONAL_LES_FAST_LIBM` (the large-eddy closures, `km_opt = 2`, `3` and `5`) also stays off by default there:
   with it the mixing coefficients are ten times further from the strict form (1e-4 against 1e-5). `=1` turns it on.
