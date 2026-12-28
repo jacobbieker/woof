@@ -62,3 +62,14 @@ def test_translate_unit_applies_the_rewrites():
     from woof.backend.metal import loader
     unit = loader.translate_unit("noah", K.module_source("noah"), options=K.module_options("noah"))
     assert "smc[k] = sm[k];" in unit.msl
+
+
+def test_the_radiation_adjoint_has_one_type_in_both_arms():
+    """1.2.12 narrows the unit to binary32 and Metal refused float against f64 (``woof sensitivity`` did not start)."""
+    from pathlib import Path
+    import woof.ad
+    unit = Path(woof.ad.__file__).parent / "regional/families/rrtmgp_rad/rrtmgp_rte_ad.cu"
+    source = unit.read_text()
+    rewritten = workarounds.apply(source)
+    assert rewritten.count("static_cast<decltype(z.v)>(exp(-z.v))") == 1
+    assert rewritten.replace("static_cast<decltype(z.v)>(exp(-z.v))", "exp(-z.v)") == source

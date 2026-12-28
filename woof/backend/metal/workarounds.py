@@ -68,7 +68,18 @@ _NOAH_SSTEP = Rewrite(
     ),
 )
 
-REWRITES: tuple[Rewrite, ...] = (_NOAH_SSTEP,)
+# The RTE+RRTMGP adjoint's (1 - exp(-z)) / z (rrtmgp_rte_ad.cu).  In a process that narrows the unit to binary32 the
+# template's exp(-z.v) of a float still takes the f64 overload here (MSL has no exp(float) in the global scope), and
+# the conditional's two arms, float and f64, do not convert to one type.
+_RTE_ONE_MINUS_EXP = Rewrite(
+    name="dn_one_minus_exp_over one type",
+    twin="ad_t",
+    scope="DualN<N> dn_one_minus_exp_over(",
+    marker="(exp(-z.v) - r.v) / z.v;",
+    edits=(("(exp(-z.v) - r.v) / z.v;", "(static_cast<decltype(z.v)>(exp(-z.v)) - r.v) / z.v;"),),
+)
+
+REWRITES: tuple[Rewrite, ...] = (_NOAH_SSTEP, _RTE_ONE_MINUS_EXP)
 
 
 def apply(source: str) -> str:
