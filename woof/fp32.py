@@ -85,7 +85,10 @@ WRONG_IN_BINARY32 = {
 _HOLDS_A_WRONG_ONE = re.compile(r"\b(?:" + "|".join(WRONG_IN_BINARY32) + r")\s*\("
                                 # the RUC snow energy closure solves to 1e-7 W m-2 between terms of hundreds: no snow
                                 # column converged and the run stopped
-                                r"|^#define GPUWM_RUC_SNOW_CLOSURE\b", re.MULTILINE)
+                                r"|^#define GPUWM_RUC_SNOW_CLOSURE\b"
+                                # YSU under calm air (friction velocity below 2e-13 m/s): its cube is zero in binary32,
+                                # and the quotient the unit repairs in binary64 stayed NaN: the heating was not finite
+                                r"|15\.9 \* w / u3", re.MULTILINE)
 
 #: CuPy's generated kernels take their argument types from the host's arrays, so their text is not rewritten: a
 #: binary64 one is fixed where the array is made.
