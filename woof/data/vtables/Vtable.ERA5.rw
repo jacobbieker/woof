@@ -24,6 +24,7 @@ Param| Type |Level1|Level2| Name     | Units    | Description                   
  151 |   1  |   0  |      | PMSL     | Pa       | Sea-level Pressure                       |
  235 |   1  |   0  |      | SKINTEMP | K        | Skin temperature                         |
   31 |   1  |   0  |      | SEAICE   | proprtn  | Sea-Ice-Fraction                         |
+  34 |   1  |   0  |      | SST      | K        | Sea-surface temperature                  |
  141 |   1  |   0  |      | SNOW_EC  | m        |                                          |
   33 |   1  |   0  |      | SNOW_DEN | kg m-3   | Snow density                             |
      |   1  |   0  |      | SNOW     | kg m-2   |Water Equivalent of Accumulated Snow Depth|
@@ -62,5 +63,8 @@ Param| Type |Level1|Level2| Name     | Units    | Description                   
 #  * QC, QI, QR and QS are ERA5's own cloud, rain and snow by level (clwc, ciwc,
 #    crwc, cswc).  A file fetched before they were on the request has none, and
 #    the start has a clear sky, as before.
+#  * SST is ERA5's sea-surface temperature, missing over land.  The init gives
+#    it to sea cells in place of the skin temperature, which beside a coast is
+#    part land.
 #  * A combined retrieval carries every analysis time in one file, so the door
 #    runs met_intermediate with --select-valid-time: one valid time per file.

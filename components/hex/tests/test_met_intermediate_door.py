@@ -540,7 +540,7 @@ def _constant_grib1(parameter: int, level_type: int, level: int, value: float) -
 
 @pytest.mark.skipif(_built_engine() is None, reason="met_intermediate (v3 contract) is not built here")
 @pytest.mark.parametrize("cloud", [True, False], ids=["as fetched now", "fetched before cloud was asked for"])
-def test_era5_hands_over_its_cloud_by_level_and_its_snow_density(tmp_path: Path, cloud: bool) -> None:
+def test_era5_hands_over_its_cloud_by_level_its_snow_density_and_its_sea(tmp_path: Path, cloud: bool) -> None:
     """Without these rows every ERA5 start of this door had a clear sky, and its snow lay at one fixed density."""
     from woof.hex.wps_intermediate import WpsIntermediateReader
 
@@ -551,7 +551,7 @@ def test_era5_hands_over_its_cloud_by_level_and_its_snow_density(tmp_path: Path,
     water = {246: ("QC", 2.0 ** -12), 247: ("QI", 2.0 ** -14), 75: ("QR", 2.0 ** -13), 76: ("QS", 2.0 ** -15)}
     if cloud:
         aloft |= {number: value for number, (_, value) in water.items()}
-        surface[33] = 125.0
+        surface |= {33: 125.0, 34: 285.5}
     grib = tmp_path / "grib"
     grib.mkdir()
     (grib / "era5-combined.grib").write_bytes(b"".join(
@@ -567,7 +567,7 @@ def test_era5_hands_over_its_cloud_by_level_and_its_snow_density(tmp_path: Path,
     names = {name for name, _ in read}
     assert {level for name, level in read if name == "TT"} == {200100.0, 100000.0, 50000.0, 1000.0}
     if not cloud:
-        assert not names & {"QC", "QI", "QR", "QS", "SNOW_DEN"}
+        assert not names & {"QC", "QI", "QR", "QS", "SNOW_DEN", "SST"}
         assert read["SNOWH", 200100.0] == pytest.approx([0.2])
         return
     for name, value in water.values():
@@ -575,3 +575,4 @@ def test_era5_hands_over_its_cloud_by_level_and_its_snow_density(tmp_path: Path,
             (100000.0, 50000.0, 1000.0), [value])
     assert read["SNOW", 200100.0] == [50.0] and read["SNOW_DEN", 200100.0] == [125.0]
     assert read["SNOWH", 200100.0] == pytest.approx([0.4])
+    assert read["SST", 200100.0] == [285.5] and read["SKINTEMP", 200100.0] == [281.0]
