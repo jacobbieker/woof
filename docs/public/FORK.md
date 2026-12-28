@@ -6928,7 +6928,11 @@ seeded surface perturbation there and run to the end, so they cost
 statistics for those hours are suppressed. After h the ensemble is
 under-dispersive while the perturbations grow. Shared-source
 surface-state ensembles only, on one domain or on a tree of nests that are
-fixed and present from the initial time
+fixed and present from the initial time.
+A domain that steps in tiles (`[tiles]`, or split across cards) takes its
+perturbation in its host store: the surface rows go to the card and back
+(tested on synthetic rows; the forced-tiles forecast test needs a retained
+two-domain case)
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 
 Branch keys. A branched child's seed is a pure function of where it

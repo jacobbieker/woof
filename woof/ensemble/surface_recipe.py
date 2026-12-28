@@ -348,7 +348,7 @@ SURFACE_ROWS = ("landmask", "xice", "lakemask", "isltyp", "mavail", "smois", "sh
 
 def _apply_to_domain(state, *, store, array_module=None, **options):
     """:func:`apply_surface_recipe` on the arrays the domain steps: a tiled one's are its store's (tiled_start)."""
-    if store is None or _advanced(state):
+    if store is None or (_advanced(state) and not options.get("at_checkpoint_branch")):
         return apply_surface_recipe(state, array_module=array_module, **options)
     if array_module is None:
         import cupy as array_module
