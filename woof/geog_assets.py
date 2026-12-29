@@ -269,11 +269,9 @@ class GeogArchive:
 #: held out of the default geog set.
 FAO_DSMW_HOLD = (
     "STATSGO (USDA NRCS, public domain) inside CONUS + the FAO-UNESCO "
-    "Digital Soil Map of the World elsewhere, whose notes (Version 3.6, "
-    "Jan 2003, https://swat.tamu.edu/media/116411/notes.txt) say "
-    "\"(C) FAO/UNESCO, 1995 All rights reserved worldwide\" and \"The user "
-    "shall not reproduce for the benefit of third parties the data\" "
-    "without permission from FAO's Publications Division: NOT PERMISSIVE, "
+    "Digital Soil Map of the World elsewhere (FAO/UNESCO, version 3.6, "
+    "https://data.apps.fao.org/catalog/dataset/446ed430-8383-11db-b9b2-000d939bc5d8, "
+    "CC BY 4.0, attribution required), cut into tiles by NCAR, which states no terms for them: "
     "held out of the default geography; the default soil categories are "
     "SoilGrids250m (soilgrids/texture_top, texture_bot, CC BY 4.0)")
 ISLSCP_SOILTEMP_HOLD = (
@@ -298,11 +296,11 @@ BNU_SOIL_HOLD = (
 #: The clay and sand fractions are the 5-minute FAO-SMW particle-size data
 #: (LeGrand et al. 2019, GMD 12, 131, Sect. 3.2: "originally derived from
 #: the global Food and Agriculture Organization digital Soil Map of the
-#: World"), whose terms forbid reproducing the data for third parties.
+#: World", which FAO licenses CC BY 4.0); NCAR states no terms for its files.
 FAO_DUST_MIRROR_HOLD = (
     "5-arc-minute soil particle-size fraction derived from the FAO-UNESCO "
-    "Digital Soil Map of the World (LeGrand et al. 2019, GMD 12, 131), "
-    "\"(C) FAO/UNESCO, 1995 All rights reserved worldwide\": not "
+    "Digital Soil Map of the World (LeGrand et al. 2019, GMD 12, 131; "
+    "CC BY 4.0); NCAR states no terms for this file: not "
     "republished on the mirror; fetched from NCAR")
 EROD_MIRROR_HOLD = (
     "GOCART dust source function (Ginoux et al. 2001) listed by NCAR with "
