@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6350,
+  "site_count": 6355,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6283
+    "prose": 6288
   },
   "sites": [
     {
@@ -107,7 +107,7 @@
     },
     {
       "file": "FORK-CHANGELOG.md",
-      "line": 1441,
+      "line": 1445,
       "kind": "prose",
       "anchor": "instruction, with the GPU's reciprocal seed (`rcp.approx.ftz.f64`) from a table the A6000 measured and the GPU's",
       "anchor_sha256": "43062d61e2a971a8da0980e72ad46f071623b40c29ae0f4745fbfbd4226ab9e4",
@@ -118,7 +118,7 @@
     },
     {
       "file": "FORK-CHANGELOG.md",
-      "line": 1555,
+      "line": 1559,
       "kind": "prose",
       "anchor": "valid and default words do not move. The numerics mode (`f64` soft/df64, subnormals, contraction) and the",
       "anchor_sha256": "e4a7482476970718c86d3a60a5662af43b23682b758bfa4191875fb55960a707",
@@ -129,7 +129,7 @@
     },
     {
       "file": "FORK-CHANGELOG.md",
-      "line": 1751,
+      "line": 1755,
       "kind": "prose",
       "anchor": "(`tests/test_metal_facade_f64_device.py`: 0 mismatches over random, subnormal, signed-zero, infinite and",
       "anchor_sha256": "f614804dc76e4d7f165de676094755c94fb500547aa2f03ecae45482dbce9626",
@@ -1658,7 +1658,7 @@
     },
     {
       "file": "docs/public/FORK.md",
-      "line": 6079,
+      "line": 6108,
       "kind": "prose",
       "anchor": "normalisation on NumPy, with the kernels' fused multiply-adds and subnormal",
       "anchor_sha256": "f1f0af839ab159209569f7bcc8e90955669b0b75db1e6fad93b039e06609ae4c",
@@ -1669,7 +1669,7 @@
     },
     {
       "file": "docs/public/FORK.md",
-      "line": 8233,
+      "line": 8262,
       "kind": "prose",
       "anchor": "binary32 subnormal results) run in the same soft binary64 on the GPU, with",
       "anchor_sha256": "6c33221c0938a2a00912d7da943a4dad326994d784e734ec3ffc7e2dcb96a5ed",
@@ -24593,7 +24593,7 @@
     },
     {
       "file": "tests/test_ntu_wrf481_oracle.py",
-      "line": 107,
+      "line": 120,
       "kind": "prose",
       "anchor": "module = cp.RawModule(code=device_source(), options=(\"-std=c++17\", \"--ftz=false\"))",
       "anchor_sha256": "ff8367c1882d28280d878589944ad3b65c35d4b8057216b1a4a301ba8f48cc03",
@@ -30687,7 +30687,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 4746,
+      "line": 4747,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_route_inventory.py\": 15,",
       "anchor_sha256": "c49246044e8fb9ffadf557dfb2f4b6ade0d5056e2f127f52aed868c64a9a5bdd",
@@ -30698,7 +30698,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 4747,
+      "line": 4748,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_claim_consistency.py\": 22,",
       "anchor_sha256": "06a5e95959fdc49eb2e6b211a1b5767d68c25148cde4bbbcf0a0d50f86f4e4ca",
@@ -30709,7 +30709,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 4748,
+      "line": 4749,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_render.py\": 30,",
       "anchor_sha256": "b867875c16707a72f07fe2ff5e0d850123fadf5f4b35e07b35171de6b23c637f",
@@ -57135,6 +57135,61 @@
       "kind": "prose",
       "anchor": "``tools/ftz_receipt/probe.device_uuid_hex``.",
       "anchor_sha256": "1f7050d058d7d6594e8f8e8a922247b690731558eb6a4c956c855336cbc78acb",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/cmaq/build.py",
+      "line": 1,
+      "kind": "prose",
+      "anchor": "\"\"\"The one compile site of woof.cmaq's kernels: no contraction, binary32 subnormals kept (gfortran's words).\"\"\"",
+      "anchor_sha256": "a8118b5c8030e05b8897bfe926c471b81ed0c201d0564bd33518febe530746ae",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/cmaq/build.py",
+      "line": 6,
+      "kind": "prose",
+      "anchor": "from woof.cuda_subnormals import MARKER",
+      "anchor_sha256": "260b1a19df889f546a544188abceb44bab9497b2a37dd1ba163f03581a8bb61a",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/cmaq/build.py",
+      "line": 8,
+      "kind": "prose",
+      "anchor": "OPTIONS = (\"--std=c++17\", \"--fmad=false\", \"--ftz=false\")",
+      "anchor_sha256": "b5eb1bd44b783fa88bbbeab03a2979d8a94270170ac66b824d9fb03515c00e58",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/cmaq/build.py",
+      "line": 15,
+      "kind": "prose",
+      "anchor": "from woof.cuda_subnormals import install",
+      "anchor_sha256": "77e20aa24ec1bdf403a8030ea48dc45570118647064ab84c3d2b20e295b7dd02",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/cmaq/build.py",
+      "line": 16,
+      "kind": "prose",
+      "anchor": "install()  # CuPy appends -ftz=true after a RawModule's own options",
+      "anchor_sha256": "6f9c502b994acfc8a26caffb7e93aa6c81e6bfc0728545c1f8f0ca2099260482",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
