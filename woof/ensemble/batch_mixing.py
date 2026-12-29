@@ -346,11 +346,12 @@ def _require_wrf461_diff6(cfg):
 
 
 def _require_same_as_single_run(cfg):
-    """Refuse the two exact-mode mixings whose words are not the single run's (GPUWM_WRF_EXACT=1).
+    """Refuse the exact-mode mixings whose words are not the single run's (GPUWM_WRF_EXACT=1).
 
     With prescribed or nested boundaries the single run adds the boundary relaxation to the held momentum rows and
     divides the sum by the map factor once (woof.core.dycore.fold_lateral_relaxation); this graph divides before and has
-    no such sum, so its rows differ from the undivided ones by the map factor.  With use_theta_m = 1 two words of a
+    no such sum, so its rows differ from the undivided ones by the map factor.  The single run filters the moist scalars
+    to sixth order at the end of the first stage (woof.core.dycore.add_scalar_diff6_wrf), this graph at the start.  With use_theta_m = 1 two words of a
     test differed by one bit; the cause is not known.  The batch steps refuse exact mode before they come here, and the
     ensemble commands then run each member alone, so this guards the direct call.
     """
@@ -361,6 +362,10 @@ def _require_same_as_single_run(cfg):
         raise BatchStateUnsupported(
             "exact mode (GPUWM_WRF_EXACT=1) adds the boundary relaxation to the mixing before the map factor divides "
             "it, and the batched mixing does not: run the members one by one")
+    if cfg.moist and dycore._strict_defers_scalar_diff6(cfg):
+        raise BatchStateUnsupported(
+            "exact mode (GPUWM_WRF_EXACT=1) filters moisture to sixth order at the end of the first stage, and the "
+            "batched mixing does it at the start: run the members one by one")
     if getattr(cfg, "use_theta_m", 0):
         raise BatchStateUnsupported(
             "exact mode (GPUWM_WRF_EXACT=1) with use_theta_m = 1: the batched mixing is not word for word the single "

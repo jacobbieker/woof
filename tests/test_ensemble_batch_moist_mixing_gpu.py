@@ -86,6 +86,19 @@ def _same(cp, actual, expected, label):
                         'expected': f'{int(b[tuple(row)]):08x}'} for row in positions]})
 
 
+def _refused_in_exact_mode(inputs, **how):
+    """Whether exact mode refused this mixing, which is then not the single run's word for word (batch_mixing)."""
+    from woof.core import dycore
+    from woof.ensemble.batch_mixing import prepare_fixed_tendencies
+    from woof.ensemble.batch_state import BatchStateUnsupported
+    cfg = inputs[0].cfg
+    if not (dycore.WRF_EXACT and (cfg.specified or cfg.diff_6th_opt > 0)):
+        return False
+    with pytest.raises(BatchStateUnsupported, match='one by one'):
+        prepare_fixed_tendencies(_admit(inputs, **how))
+    return True
+
+
 CASES = (
     (False, False, 'periodic', 4, 0, False, 0.),
     (False, True, 'specified', 4, 0, False, 0.),
@@ -111,6 +124,8 @@ def test_full_moist_fixed_helper_preserves_all_held_and_workspaces(
     from test_ensemble_batch_mixing_gpu import _scalar_state
     inputs = _inputs(count, terrain=terrain, mapped=mapped, boundary=boundary,
                      km_opt=km_opt, diff6=diff6, exempt=exempt, clock_dt=clock_dt)
+    if _refused_in_exact_mode(inputs):
+        return
     batch = _admit(inputs)
     before = {name: cp.asnumpy(batch.storage.arrays[name]).view(np.uint32).tobytes()
               for name in state_array_shapes(batch.cfg)}
@@ -138,6 +153,8 @@ def test_moist_scalar_private_static_fields_preserve_original_words(count):
     from woof.ensemble.batch_mixing import prepare_fixed_tendencies
     from test_ensemble_batch_mixing_gpu import _scalar_state
     inputs = _inputs(count, terrain=True, mapped=True, boundary='specified', diff6=2)
+    if _refused_in_exact_mode(inputs, share=False):
+        return
     batch = _admit(inputs, share=False)
     prepare_fixed_tendencies(batch)()
     for member, source in enumerate(inputs):
@@ -160,7 +177,10 @@ def test_standalone_scalar_mixing_requires_current_metric_coefficients():
 def test_prepared_moist_fixed_submission_allocates_no_device_storage():
     import cupy as cp
     from woof.ensemble.batch_mixing import prepare_fixed_tendencies
-    batch = _admit(_inputs(4, terrain=True, mapped=True, boundary='specified', diff6=2))
+    inputs = _inputs(4, terrain=True, mapped=True, boundary='specified', diff6=2)
+    if _refused_in_exact_mode(inputs):
+        return
+    batch = _admit(inputs)
     launch = prepare_fixed_tendencies(batch)
     launch()
     cp.cuda.get_current_stream().synchronize()

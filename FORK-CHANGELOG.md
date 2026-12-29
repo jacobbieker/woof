@@ -7,10 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- The batched ensemble mixing refuses exact mode (`GPUWM_WRF_EXACT=1`) with prescribed or nested boundaries, or with
-  `use_theta_m = 1`. A test of that part alone found the mixing of the wind off by about 0.3 % with prescribed boundaries:
-  the map factor, which exact mode divides out only after the boundary relaxation is added. Ensemble forecasts never had
-  the difference: in exact mode every ensemble command runs each member alone.
+- The batched ensemble mixing refuses exact mode (`GPUWM_WRF_EXACT=1`) where it is not the single run's word for word:
+  with prescribed or nested boundaries, with moisture and the sixth-order filter, and with `use_theta_m = 1`. A test of
+  that part alone found the mixing of the wind off by about 0.3 % with prescribed boundaries: the map factor, which exact
+  mode divides out only after the boundary relaxation is added. Ensemble forecasts did not have this difference: in exact
+  mode each member computes its own dynamics.
 - metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,
   so that an update downloads less. Nothing changes until that package is on PyPI and recorded in the tree.
 - The hourly maxima (`nwp_diagnostics = 1`) no longer divide by zero under strict numerics when a script builds a `RunConfig`
