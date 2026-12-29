@@ -8336,5 +8336,5 @@ on it:
   NaN payloads are x86's. Under strict numerics, a one-hour moist bubble is
   bit-identical to CUDA.
 - **Not supported:** cooperative launches and grid sync, textures, `__half`
-  arithmetic, partial warp masks, and inline PTX outside woof's idioms. The
+  arithmetic, and inline PTX outside woof's idioms. The
   hex lane is not measured on this backend.
