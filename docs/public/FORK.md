@@ -7549,7 +7549,8 @@ the Met Office global and UKV models, DWD ICON
 
 Hex starts from ERA5 (`woof hex intermediate --source era5`) take its cloud
 water, cloud ice, rain and snow by level, its snow density and its sea-surface
-temperature. Go-back keys are in the changelog; exact mode takes none of them.
+temperature. Go-back keys are in the changelog; exact mode takes none of them,
+except under the RRFS suites, whose start program reads what the file holds.
 
 ### GFS lake and snow choices on a downloaded run
 

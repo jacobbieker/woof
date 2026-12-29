@@ -15,7 +15,10 @@ releases and is kept as upstream wrote it.
   keep working as they are. A GRIB file fetched before the cloud was asked for still gives a clear sky.
   `woof hex init --first-guess-hydrometeors no` starts without the cloud as before, `WOOF_HEX_SNOW_DEPTH=mpas` with
   the fixed snow density; `--vtable` with a copy of `Vtable.ERA5.rw` without its row 34 leaves the sea temperature out.
-  Exact mode takes none of them, as before.
+  Exact mode takes none of them, as before, except under the RRFS suites (`hrrrv5`, `rrfs_*`): NOAA's start program
+  reads cloud and snow depth from the file in every mode, so there the way back is a `--vtable` copy without rows
+  246, 247, 75, 76, 33 and 34. `woof hex surface-update` on such files now reads the sea-surface temperature in place
+  of the skin temperature.
   Tested with ERA5's own values from the keyless public archive, written as GRIB1 with ECMWF's record names; a file
   downloaded from the Copernicus store (CDS) itself has not been tested.
 - Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
