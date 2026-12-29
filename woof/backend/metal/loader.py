@@ -587,7 +587,7 @@ def _uncontracted(source: str) -> bool:
             _UNCONTRACTED_SOURCES.add(_source_digest(text))
             try:
                 _UNCONTRACTED_PENDING.remove((module, attribute))
-            except ValueError:          # the prefetch thread read it at the same time: the digest is in either way
+            except ValueError:          # another thread read it at the same time: the digest is in either way
                 pass
     return bool(_UNCONTRACTED_SOURCES) and _source_digest(source) in _UNCONTRACTED_SOURCES
 

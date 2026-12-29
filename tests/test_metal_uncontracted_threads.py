@@ -1,7 +1,8 @@
-"""The Metal loader's list of sources still to be read, taken by two compiling threads at once.
+"""The Metal loader's list of sources still to be read, taken by two threads at once.
 
-THE BREAKAGE: the prefetch thread and the forecast both translate units.  Each copied the pending list, read the
-source and removed its entry; the second removal raised ValueError ("list.remove(x): x not in list"), which stops a
+THE BREAKAGE: translations take turns, but a hex forecast registers a rewritten source (uncontracted_derivative)
+outside that lock, while the prefetch thread translates.  Each copied the pending list, read the source and removed
+its entry; the second removal raised ValueError ("list.remove(x): x not in list"), which stops a
 forecast's own compile.  A barrier in the copy makes both threads hold the entry; no Metal device is needed.
 """
 import threading
