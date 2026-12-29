@@ -7116,6 +7116,10 @@ about 75 GiB of Metal memory. Reusing an analysis made on a CUDA host,
 copied with its fetch directory, remains the fallback
 ([docs/public/EARTH2.md](EARTH2.md#on-metal-or-another-host-without-cuda-13)).
 
+On CUDA, HealDA's compiled kernels are kept beside the weights between runs
+(`woof/earth2_compile_cache.py`), so only the first run compiles them
+([docs/public/EARTH2.md](EARTH2.md#compiled-kernels-are-kept-between-runs)).
+
 `woof/healda_torch.py` holds pure-torch forms of HealDA's CUDA-only
 kernels: the ragged pixel cross-attention (Triton), the disk spatial
 attention (compiled `flex_attention`), observation featurization (Triton)

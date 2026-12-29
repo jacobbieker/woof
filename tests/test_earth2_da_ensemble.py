@@ -623,6 +623,23 @@ def test_deny_refuses_unknown_prefixes_and_tokens_that_match_nothing():
     assert record["deny"] == {"adpsfc": 600, "adpupa": 650}  # the token also names the adpupa stream
 
 
+def test_streams_are_left_unfetched_only_when_every_token_names_one():
+    streams = ["prepbufr", "gpsro", "satwnd", "amsua"]
+    assert ens.denied_streams(["satwnd", "stream:GPSRO"], streams) == ["gpsro", "satwnd"]
+    # The other token has to see prepbufr's rows: it matches there, or is refused
+    for other in ("ADPUPA", "class:amsua", "120", "none"):
+        assert ens.denied_streams(["prepbufr", other], streams) == []
+    assert ens.denied_streams(streams, streams) == [] == ens.denied_streams([], streams)  # one must be left
+
+
+def test_a_stream_that_was_not_loaded_gives_the_same_set_as_an_emptied_one():
+    frame, spec = _reports(200), {"deny": ["satwnd"]}
+    loaded, _ = ens.apply_member([frame, _reports(50)], ["prepbufr", "satwnd"], spec, 0)
+    out, record = ens.apply_member([frame, None], ["prepbufr", "satwnd"], spec, 0, ["satwnd"])
+    pd.testing.assert_frame_equal(out[0], loaded[0])
+    assert out[1] is None and len(loaded[1]) == 0 and record["deny"]["satwnd"] == "not loaded"
+
+
 def test_a_perturbation_that_perturbs_nothing_is_refused():
     spec = {"base_seed": 1, "perturb": 1.0, "obs_error_table": ens.obs_error_table(), "deny": []}
     radiances = pd.DataFrame({"lat": [1.0, 2.0], "lon": [3.0, 4.0], "observation": [250.0, 251.0]})

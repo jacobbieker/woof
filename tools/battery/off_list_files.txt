@@ -200,6 +200,7 @@ tests/test_ducting.py  # fork-only test; runs on the fork legs, on no upstream b
 tests/test_earth2_aida.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_earth2_analysis_ic.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_earth2_assimilation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_earth2_compile_cache.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_earth2_da_ensemble.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_earth2_minute_domain.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_earth2_offcycle.py  # fork-only test; runs on the fork legs, on no upstream battery list yet

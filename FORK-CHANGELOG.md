@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- HealDA v2 (`earth2-healda-v2`) on CUDA keeps its compiled kernels beside the weights, so only the first run compiles them,
+  also after a reboot or in a new container. `TORCHINDUCTOR_CACHE_DIR`, `TRITON_CACHE_DIR` and `TRITON_HOME` still win.
+  When every `--da-obs-deny` entry names a whole NNJA stream, those streams are no longer loaded; the analysis is the same.
 - metal-woof: what `woof` prints names `metal-woof` where it says what to install; before, about sixty messages outside
   `woof doctor` sent a Mac to `recast-woof`. The hint to build a missing program clones this repository.
 - metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,

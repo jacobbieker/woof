@@ -329,6 +329,35 @@ Measured on an RTX A6000 (CUDA 13), cycle 2026-01-15T00:
   24 h history was finite: surface pressure 523 to 1046 hPa, 2 m
   temperature 226 to 311 K.
 
+### Compiled kernels are kept between runs
+
+HealDA compiles its network on first use. On CUDA, woof keeps the result
+beside the weights, in `<weight cache>/compiled/<key>`, so later runs start
+faster. torch's own default is the temporary folder, which a reboot or a new
+container empties. The network and its kernels are the same.
+
+On a busy, shared RTX A6000 (2026-11-05T00, all 8 frames), the network took
+226 and 227 s from two empty caches, and 53 s in a new process with a
+filled one. Once warm it takes 12 to 18 s in the same process.
+
+HealDA's output is not bit-identical from one process to the next, with or
+without a kept cache: its Triton attention tunes itself in every process,
+and torch's compiler tunes when the cache is empty. Three runs of the
+unchanged network differed by at most 9.5e-3 of a channel's standard
+deviation (rmse), with correlations of at least 0.99995.
+
+- Size: about 85 MB per key. A new torch, Triton, CUDA, driver, GPU model,
+  Python, HealDA or weights version starts a new key, and old ones are not
+  deleted. Delete `compiled/` at any time; `key.json` says what each folder
+  is for.
+- `TORCHINDUCTOR_CACHE_DIR`, `TRITON_CACHE_DIR` and `TRITON_HOME` still win
+  when you set them. With the first one set, woof changes nothing.
+- If the folder cannot be written, its disk has less than 1 GiB free, or
+  the driver version cannot be read (`/proc/driver/nvidia/version`),
+  torch's default is used. The runner log
+  and the receipt (`kernels.compile_cache`) say so.
+- Two runs can share the folder. Metal does not use it.
+
 ### On Metal or another host without CUDA 13
 
 On a Mac, HealDA runs natively on the Metal GPU through torch MPS. The
@@ -885,7 +914,11 @@ are, with the background and seed of a plain fetch. The options:
   single analysis. TYPES is a comma list of streams or AIDA slots
   (`adpsfc`, `satwnd`, `1bamua`), PrepBUFR classes (`ADPUPA`), report
   types (`120`) or satellites; `stream:`, `class:`, `type:` and
-  `satellite:` prefixes name the column.
+  `satellite:` prefixes name the column. When every entry names a whole
+  stream, HealDA v2 with `--earth2-obs nnja` does not load those streams,
+  which saves host memory. The analysis is the same. The receipt then says
+  `not loaded` in place of the number of dropped reports, and the stream's
+  count is `null`.
 - `--seed N`: the base seed. Member k draws from
   `numpy.random.SeedSequence(N).spawn(...)[k]` (its stream per operation
   and observation slot is `SeedSequence(N, spawn_key=(k, op, slot))`).

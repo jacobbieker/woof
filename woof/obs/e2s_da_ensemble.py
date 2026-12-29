@@ -267,6 +267,16 @@ def deny_token(token):
     return kind, word
 
 
+def denied_streams(tokens, streams):
+    """The streams to leave unfetched: those ``tokens`` name, when every token names a whole stream and at
+    least one stream is left. Any other token must see each table, to act on it or be refused."""
+    tokens, names = [deny_token(token) for token in tokens or ()], {str(stream).lower() for stream in streams}
+    if any(kind not in ("", "stream") or word not in names for kind, word in tokens):
+        return []
+    words = {word for _, word in tokens}
+    return [stream for stream in streams if str(stream).lower() in words] if words < names else []
+
+
 def deny(frame, stream, tokens, matched=None):
     """``frame`` without the rows any deny token matches, and the count removed. A token naming the stream
     empties it. ``matched``, a dict, gains each token's count of matching rows."""
@@ -389,8 +399,8 @@ def perturb(frame, stream, scale, key, table):
     return _like(pdf, frame, was_cudf), record
 
 
-def apply_member(frames, streams, spec, member):
-    """One member's observation set: ``(frames, record)``.
+def apply_member(frames, streams, spec, member, not_loaded=()):
+    """One member's observation set: ``(frames, record)``. ``not_loaded``: the denied streams nobody fetched.
 
     Deny applies to every member; thinning and perturbation to members past the control. With nothing to do
     the frames come back as the same objects (member 0 with no deny is the deterministic run, byte for byte)."""
@@ -401,7 +411,8 @@ def apply_member(frames, streams, spec, member):
     base = spec.get("base_seed")
     record = {"member": member, "deny": {}, "thin": {}, "perturb": {}}
     out = list(frames)
-    matched = {str(token): 0 for token in tokens}
+    matched = {str(token): int(bool(not_loaded)) for token in tokens}  # not_loaded: every token named a stream
+    record["deny"].update({stream: "not loaded" for stream in not_loaded})
     for index, (stream, frame) in enumerate(zip(streams, frames)):
         current = frame
         if tokens:

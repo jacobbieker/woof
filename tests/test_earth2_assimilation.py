@@ -6,6 +6,7 @@ stand-ins, numpy and xarray are real.
 from datetime import datetime
 import json
 from pathlib import Path
+import os
 import sys
 from types import ModuleType, SimpleNamespace
 
@@ -119,6 +120,24 @@ def _assimilate(request):
     return result, stages
 
 
+def test_an_analysis_keeps_its_compiled_kernels_beside_the_weights(fake_runtime, monkeypatch, tmp_path):
+    cache = earth2_runner._COMPILE_CACHE
+    monkeypatch.setattr(sys.modules["earth2studio.models.auto"], "Package", lambda root, **_: root, raising=False)
+    monkeypatch.setattr(earth2_runner, "_GIVEN_COMPILE_CACHE", {})
+    monkeypatch.setattr(cache, "cache_key", lambda torch, **parts: parts)
+    order = []
+    monkeypatch.setattr(earth2_runner, "_healda_kernels",
+                        lambda *_: order.append(os.environ[cache.INDUCTOR]) or {"kernels": "upstream", "patched": []})
+    for name in (cache.INDUCTOR, cache.TRITON):
+        monkeypatch.setenv(name, "torch-default")
+    result, _ = _assimilate(_request(tmp_path, weight_cache=str(tmp_path / "weights"), package_root="p@rev"))
+    record = result["kernels"]["compile_cache"]
+    assert record["location"] == "weight cache" and result["kernels"]["kernels"] == "upstream"
+    # Set before the kernels, and so before the model is imported
+    assert order == [record["directories"][cache.INDUCTOR]]
+    assert order[0].startswith(str(tmp_path / "weights" / "compiled"))
+
+
 def test_analysis_is_member_zero_lead_zero_with_observation_inventory(fake_runtime, tmp_path):
     result, stages = _assimilate(_request(tmp_path))
     x = fake_runtime["written"]["array"]
@@ -148,6 +167,21 @@ def test_area_crops_the_written_frame(fake_runtime, tmp_path):
     x = fake_runtime["written"]["array"]
     assert x.coords["lat"].values.tolist() == [45.0, 0.0]
     assert x.coords["lon"].values.tolist() == [45.0, 90.0]
+
+
+def test_a_denied_stream_is_not_fetched(fake_runtime, monkeypatch, tmp_path):
+    ensemble = earth2_runner._load_obs_module("e2s_da_ensemble")
+    # The stand-in tables are lists; what a deny does to a table is tested in test_earth2_da_ensemble.py
+    monkeypatch.setattr(ensemble, "deny", lambda frame, *_: (frame, 0))
+    monkeypatch.setattr(earth2_runner, "_load_obs_module", lambda name: ensemble)
+    result, _ = _assimilate(_request(tmp_path, ensemble={"deny": ["satwnd", "stream:gpsro"]}))
+    assert [schema for _, schema in fake_runtime["requests"]] == ["conv", "atms", "amsua"]
+    assert fake_runtime["frames"] == (list(range(3)), None, None, list(range(2)), list(range(1)))
+    assert result["observations"]["counts"] == {"prepbufr": 3, "gpsro": None, "satwnd": None, "atms": 2, "amsua": 1}
+    assert result["ensemble"]["members"][0]["deny"] == {"satwnd": "not loaded", "gpsro": "not loaded"}
+    fake_runtime["rows"]["value"] = [0, 0, 0]
+    with pytest.raises(ValueError, match="outside the denied gpsro, satwnd"):
+        _assimilate(_request(tmp_path, ensemble={"deny": ["satwnd", "stream:gpsro"]}))
 
 
 def test_an_analysis_from_no_observations_is_refused(fake_runtime, tmp_path):
@@ -338,7 +372,7 @@ def test_healda_inflate_scales_members_about_the_unwritten_control(fake_runtime,
         count.append(1)
         return plain(self, *frames) + float(len(count))  # call k adds k
     model.__call__ = call
-    ensemble = SimpleNamespace(apply_member=lambda frames, names, spec, member: (frames, {"member": member}))
+    ensemble = SimpleNamespace(apply_member=lambda frames, names, spec, member, *_: (frames, {"member": member}))
     spec = {"members": [2, 1], "inflate": 3.0, "member_plan": None}
     monkeypatch.setattr(earth2_runner, "_analysis_ensemble", lambda request: (spec, ensemble))
     written = []
