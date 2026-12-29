@@ -708,7 +708,8 @@ comparison with MPAS-A's own file are in `components/hex/docs/physics-suites.md`
 
 `WOOF_BACKEND=host` runs the same GPU code on
 any CPU. Each `.cu` unit is compiled by the host C++ compiler, and
-`import cupy` resolves to a CuPy-compatible layer over NumPy. It is never
+`import cupy` resolves to a CuPy-compatible layer over NumPy. Barriers,
+shuffles and votes among part of a warp run as on a card. It is never
 selected by default. Design and measurements:
 [docs/dev/host-backend.md](../dev/host-backend.md).
 
@@ -3035,6 +3036,17 @@ second birth reads only setup arrays, which the restore point leaves alone.
 The nest itself is still built resident: if the plan streams it, the run
 is refused by name (give it `tiles = { mode = "off" }` or `start_from =
 "analysis"`). Covered by CPU wiring tests; not yet run on a card.
+
+### Spawned nests that stream on one card (`[tiles]`)
+
+A nest born by a `spawn` trigger whose plan streams it was refused at birth. It is now built one tile window at a
+time from the live parent into host stores, with the same words as a resident birth and as resident steps after
+it. A restart from a checkpoint in which such a nest already exists is refused by name: resume before its birth, or
+run that nest resident. So are such a nest that moves (or sits under a moving nest) and an adaptive-step birth that needs a wider tile halo
+than planned. Land and physics state are prepared per window by the same code the split (multi-card)
+birth uses. Checked on CUDA and Metal on a synthetic two-domain case (Kessler, Noah, YSU, RRTM/Dudhia); a
+fast-mode warm-bubble storm born streamed held the resident birth's words after 30 minutes (CUDA); not yet run on a
+real-data case.
 
 ### Conditional nests (`[hex_nests]`): runs the look does not reach are refused
 
@@ -7571,6 +7583,8 @@ Hex starts from ERA5 (`woof hex intermediate --source era5`) take its cloud
 water, cloud ice, rain and snow by level, its snow density and its sea-surface
 temperature. Go-back keys are in the changelog; exact mode takes none of them,
 except under the RRFS suites, whose start program reads what the file holds.
+The child of a nested WOOF-DA free forecast starts with its parent's leaf
+water and sea-ice thickness, each from the parent cell it lies in.
 
 ### GFS lake and snow choices on a downloaded run
 
@@ -8208,6 +8222,10 @@ MLX stack, and selects the MLX backend on its own. The hex helper libraries
 `woof` package and commands as `recast-woof`; install one or the other, not
 both. From a checkout, `pixi run -e mlx ...` uses the same backend.
 
+The two NVIDIA kernel packages `recast-woof` installs (`gpuwm-kernels` and `gpuwm-kernels-startup`, 180 MB) are left out
+on the Mac, where nothing reads them. Some developer parity checks (`python -m woof.verify.ysu_oracle` and others) grade
+against reference data in the first one: `pip install "metal-woof[verify]"` adds it.
+
 It needs CMake and the Xcode command-line tools (`brew install cmake`,
 `xcode-select --install`): woof builds a small Metal launcher on first use.
 
@@ -8360,5 +8378,5 @@ on it:
   NaN payloads are x86's. Under strict numerics, a one-hour moist bubble is
   bit-identical to CUDA.
 - **Not supported:** cooperative launches and grid sync, textures, `__half`
-  arithmetic, partial warp masks, and inline PTX outside woof's idioms. The
+  arithmetic, and inline PTX outside woof's idioms. The
   hex lane is not measured on this backend.
