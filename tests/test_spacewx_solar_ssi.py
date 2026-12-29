@@ -349,7 +349,9 @@ def test_legacy_rrtmg_band_factor_is_exact_at_one_and_linear():
     uv = [1.0] * 14
     uv[12] = 1.5
     more = _radiate(driver, state, cfg, tuple(uv))
-    assert np.all(more["rthratensw"] >= base["rthratensw"] - 1e-12)
+    # Heating is a difference of net fluxes: one last bit of 500 W/m2 is 1e-9 K/s on a thin level, which fast numerics move.
+    assert np.all(more["rthratensw"] >= base["rthratensw"] - 2e-9)
+    assert (more["rthratensw"] - base["rthratensw"]).max() > 1e-7
     rise = more["swdown"] / base["swdown"] - 1.0
     assert np.all(rise >= 0.0) and rise.max() < 0.5 * REF[12]
     with pytest.raises(ValueError, match="band_factor"):

@@ -31,15 +31,16 @@ What it refuses, by name:
   ``atmo_boundary_layer`` with ``calc_strair`` sets, and merge_fluxes adds it
   into ``airOceanDragCoefficientRatio`` either way, so the oracle's word
   there is undefined;
-- the default build: ``atmo_boundary_layer``'s ``psimhu`` calls glibc's
-  binary64 ``atan`` on every boundary-layer iteration (stable layers
+- exact mode in the default build: ``atmo_boundary_layer``'s ``psimhu`` calls
+  glibc's binary64 ``atan`` on every boundary-layer iteration (stable layers
   multiply it by 0 but still evaluate it). glibc's ``atan`` is not correctly
   rounded (graded with ``tools/mpas_seaice_oracle/grade_atmo_atan.cpp``:
   10,886 of 18,874,368 arguments in psimhu's [1, 161**0.25] differ from the
-  correctly rounded word) and its code is LGPL, so the unit compiles only
-  with ``WOOF_GLIBC239_LIBM64=1`` (:mod:`woof.core.glibc239_gpu`), which
+  correctly rounded word) and its code is LGPL, so v8.4.2's words need
+  ``WOOF_GLIBC239_LIBM64=1`` (:mod:`woof.core.glibc239_gpu`), which
   prepends the opt-in transcription and gives glibc's words for every
-  argument.
+  argument. Correct mode without it takes the correctly rounded ``atan``
+  (:func:`column_v842.trig`).
 
 ``exp`` and ``log`` are the shared glibc transcriptions (``glibc_flt64.cuh``),
 ``deltaT**1.36`` ``glibc_pow``; the constants gfortran folds
@@ -143,10 +144,10 @@ def refuse_unported(configs: dict, dims: dict[str, int]) -> None:
     if c["config_ocean_heat_transfer_type"] != "constant":
         _refuse("config_ocean_heat_transfer_type", c["config_ocean_heat_transfer_type"],
                 "the Cdn_ocn transfer needs form drag, which is not ported", "'constant'")
-    if not rkind.trig64():
+    if not cv.trig(c):
         _refuse("config_thermodynamics_type", c["config_thermodynamics_type"],
                 rkind.trig_refusal("atmo_boundary_layer's psimhu calls glibc's double atan"),
-                "WOOF_GLIBC239_LIBM64=1 (the vertical thermodynamics need glibc's atan)")
+                cv.TRIG_DECLARATION)
 
 
 _NOLEAP_MONTH_START = (0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
@@ -185,31 +186,29 @@ def folded_constants() -> dict[str, float]:
             "al2": float(ctx.ln(Decimal(float(F(10.0) / F(2.0)))))}
 
 
-def module_source(n_ice_layers: int) -> str:
-    from woof.hex.mpas_ice import rkind
+def module_source(n_ice_layers: int, trig: str | None = None) -> str:
     body = files("woof.hex.mpas_seaice").joinpath("column_therm_v842.cu").read_text(encoding="utf-8")
-    return (rkind.r8_trig_prelude() + f"#define COL_NILYR {int(n_ice_layers)}\n" + cv.module_source()
+    return (cv.trig_source(trig) + f"#define COL_NILYR {int(n_ice_layers)}\n" + cv.module_source()
             + "\n" + body)
 
 
 @lru_cache(maxsize=None)
-def _module_on(device: int, options: tuple[str, ...], n_ice_layers: int, trig: bool):
+def _module_on(device: int, options: tuple[str, ...], n_ice_layers: int, trig: str | None):
     import cupy as cp
     from woof.nvrtc_ptx_cache import compile_using_nvrtc
 
-    image, _ = compile_using_nvrtc(module_source(n_ice_layers), options, None,
-                                   f"seaice_column_therm_v842_l{n_ice_layers}.cu")
+    image, _ = compile_using_nvrtc(module_source(n_ice_layers, trig), options, None,
+                                   f"seaice_column_therm_v842_l{n_ice_layers}_{trig}.cu")
     with cp.cuda.Device(device):
         module = cp.cuda.function.Module()
         module.load(image.encode() if isinstance(image, str) else image)
     return module
 
 
-def _function(name: str, n_ice_layers: int):
+def _function(name: str, n_ice_layers: int, trig: str | None):
     import cupy as cp
-    from woof.hex.mpas_ice import rkind
     options = _hex_numerics.options(COMPILE_OPTIONS, keep_ftz=True)
-    return _module_on(cp.cuda.Device().id, options, n_ice_layers, rkind.trig64()).get_function(name)
+    return _module_on(cp.cuda.Device().id, options, n_ice_layers, trig).get_function(name)
 
 
 def _flags(configs: dict, state: "cv.ColumnState", ice_velocity_at_cell: bool | None = None) -> int:
@@ -395,7 +394,7 @@ def vertical_thermodynamics(pools: dict, configs: dict, state: "cv.ColumnState",
                if out and a.ndim and a.shape[0] == n_cells + 1]
     before = [a[:n_solve].copy() for a in written]
     if n_solve:
-        _function("seaice_column_vertical_thermodynamics_v842", nil)(_grid(n_solve), (_BLOCK,), args)
+        _function("seaice_column_vertical_thermodynamics_v842", nil, cv.trig(configs))(_grid(n_solve), (_BLOCK,), args)
     codes = cp.asnumpy(status)[:n_solve]
     bad = np.flatnonzero(codes)
     if not bad.size:
