@@ -79,6 +79,10 @@ def run(in_path, out_path, layout=None):
 
     for s in range(nsteps):
         cp.multiply(f["th"], f["pii"], out=temperature)          # :3644
+        # The closed fallout reads the model's layers; these columns have none,
+        # so it gets the hydrostatic ones.  WRF's fallout writes its own here.
+        drop = cp.concatenate((psfc[None], f["p"][:-1])) - f["p"]
+        scratch["dz"][...] = drop * 287.05 * temperature / (9.80616 * f["p"])
         launch_milbrandt2(
             temperature, f["qv"], f["qc"], f["qr"], f["qi"], f["qs"],
             f["qg"], f["qh"], f["nc"], f["nr"], f["ni"], f["ns"], f["ng"],

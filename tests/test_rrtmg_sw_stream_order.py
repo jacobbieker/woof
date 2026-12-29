@@ -60,7 +60,11 @@ def test_delayed_table_upload_orders_two_member_streams(monkeypatch):
     Only the three constructor uploads are replaced. Each member enters _k
     exactly as the scalar and batched drivers do, then reads every table word.
     Without the constructor event / first-use wait, the reads see zero tables.
+
+    ``_k`` waits before it chooses a module. The fast one is loaded at its first
+    use: here that would be behind the closed gate, and both would wait for ever.
     """
+    monkeypatch.setenv("GPUWM_RRTMG_FAST", "0")
     cp = pytest.importorskip("cupy")
     import inspect
     import threading
