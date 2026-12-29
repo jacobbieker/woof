@@ -50,6 +50,7 @@ guarantee is the original one.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 from pathlib import Path
 import re
@@ -2568,9 +2569,10 @@ def check_startup_bridges() -> None:
     Leave absent optional artifacts to their consumers. Never refresh a
     stale selection or try a lower candidate to make this check pass.
     """
-    from woof import bridge_assets
+    from woof import bridge_assets, native_package
     from woof.netcdf_bridge import NETCDF_NAME, netcdf_candidates, reader_abi_problem
 
+    package = native_package.installed()
     fallback = []
     pins = None
     platform = bridge_assets.host_platform() or (
@@ -2590,6 +2592,10 @@ def check_startup_bridges() -> None:
         if os.environ.get(artifact.env_var) and not candidates[0].is_file():
             raise _bridge_refusal(name, candidates[0], f"set by {artifact.env_var} is missing")
         path = next((p for p in candidates if p.is_file()), None)
+        # An archive that could not be unpacked matters only where nothing ahead of the package is chosen.
+        if package.remedy is not None and (path or not artifact.on_demand) and path not in tuple(
+                itertools.takewhile(lambda p: p.parent != packaged_bridge_dir(), candidates)):
+            raise StaleBridgeError(f"{package.problem}\n  {package.remedy}")
         if path is None:
             continue
         status = checkout_build_status(path)
@@ -2715,7 +2721,8 @@ def _fetch_on_demand_locked(artifact: str) -> bool:
     # "warning: rw_soundings is fetched on demand ..."), which read as
     # something wrong with a run that was doing what it should.  A failure
     # is still said, by the door's own refusal (on_demand_failure).
-    print(f"note: staging {artifact} on first use: recast-woof-rda does "
+    from woof.native_package import carrier
+    print(f"note: staging {artifact} on first use: {carrier()} does "
           f"not carry it, so its pinned copy is fetched from this release's "
           f"bundle into {destination}", file=sys.stderr, flush=True)
     bundle = None
@@ -2813,8 +2820,14 @@ def artifact_remedy(*, env_var: str, filename: str, subject: str,
         f"  #   (relative to the directory you ran git clone in)")
     from woof import native_package
 
-    offer = _offer_for(artifact)
+    from woof.bridge_assets import only_in_wheel
+
+    in_wheel = only_in_wheel(filename)
+    offer = None if in_wheel else _offer_for(artifact)
     package = native_package.remedy(filename, artifact)
+    if in_wheel and package is None:
+        # The wheel's copy is there and does not serve: the release holds no other.
+        package = native_package.put_back(subject)
     if package is not None:
         # The programs came with ``pip install recast-woof`` and this install lost
         # them: one pip line, and no build.

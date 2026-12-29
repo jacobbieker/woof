@@ -11,6 +11,19 @@ releases and is kept as upstream wrote it.
   sea ice. Before, its leaves were dry and all its ice 1 m thick. **Default results change for these children** where the
   parent has wet leaves or sea ice. The parent, a child restored from a checkpoint, and strict and exact runs are as
   before; `WOOF_SEA_ICE_THICKNESS=constant` starts the ice at 1 m again.
+- Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
+  which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
+  releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds
+  two such kernels for newer cards. No such image is used any more. Other runs are not affected.
+- `metal-woof` on PyPI again, up to once a day, and under PyPI's file limit: the Mac wheel leaves out NVIDIA-only files
+  and the reference data of `woof verify`, and carries its Rust programs as one archive, unpacked on first use into
+  `~/.cache/woof/native` (about 105 MB; `WOOF_NATIVE_DIR` names another folder). The last version published before,
+  1.1.6.573, refuses its own data tables and cannot run most forecasts.
+- `metal-woof` fetches the programs its wheel does not carry on first use, from the fork's GitHub releases, and
+  checks them against the checksums in the wheel. Before, they had to be built from source on a Mac.
+- NOTICE names the code of others inside PROJ 9.7.1 (GeographicLib, JSON for Modern C++, LRUCache11; texts in
+  `licenses/HYDRO-PROJ-BUNDLED.txt`) and the port of NOAA-OWP/cfe in the hydro start-up. Earlier releases lacked both.
+- `woof go` and `woof doctor` on a Mac say when CMake or the Xcode command-line tools are missing.
 - New correction `morrison_aero_vapour_limit` (correct-mode FQ25, default on; off in exact mode). In air near 160 K,
   WRF's aerosol-aware Morrison (`mp_physics = 40`) can form more ice in one step than the cell has vapour, and leaves
   the vapour negative. The new ice and its heat are now scaled to the vapour there, so water and energy still balance.
@@ -32,6 +45,16 @@ releases and is kept as upstream wrote it.
   - **Until the fix, which follows in the next pull request, set `mu_relax_generation = "wrf_471"`** in the TOML, or
     `--scheme mu_relax_generation=wrf_471` with WRF input files. The word-exact dynamics (`GPUWM_WRF_EXACT=1`) do not
     have the fault; `--physics-mode exact` alone does.
+- In a default run, an ensemble member computed in a batch no longer equals the same member run alone bit for bit.
+  A single run now also takes a fast kernel for pressure and density (`GPUWM_DYCORE_FAST_SLOW`, on by default since
+  WOOF 1.2.13), which the batch does not have yet; the fast mixing kernel already differed before this release.
+  One evaluation differs by a few last bits: at most 0.031 Pa in the pressure, and at most 2.8e-7 of the field's
+  largest value in the mixing. Strict numerics keep them equal; so do `GPUWM_DYCORE_FAST_SLOW=0` and
+  `GPUWM_DYCORE_FAST_DEFORMATION=0` together in fast numerics, for these two parts.
+- With `GPUWM_WRF_EXACT=1`, members computed in a batch do not equal the same members run alone when the boundaries
+  are prescribed and the sixth-order filter (`diff_6th_opt`) is on: in the test's columns the horizontal mixing of
+  the wind differs in 495 words, by about 0.3 % in the cells looked at. This is not rounding, and earlier releases
+  have it too. The cause is not known yet; run members one at a time in that mode.
 - Metal: `woof go` starts from an installed `metal-woof` wheel. A wheel built from any release from
   `metal-v1.2.10.1` until this one refuses its own libraries at start-up on a Mac. No wheel on PyPI has the fault
   (the newest there is 1.1.6.573), and running from a source checkout is not affected.
@@ -214,12 +237,40 @@ releases and is kept as upstream wrote it.
   release from `metal-v1.2.4.1` until this one stops at the first shortwave call (`'CudaSWK' object has no attribute
   '_fast_lock'`), on CUDA and Metal. A hex run was affected
   only when continued with `woof resume` or `woof branch`; strict numerics were not affected.
-- Fix (Metal): Noah land (`sf_surface_physics = 2`) keeps its ordinary math functions on Metal, and says so. Earlier
-  versions with `WOOF_REGIONAL_FAST_LIBM=1` set by hand (also through `GPUWM_FWD_SPEED=1` or `WOOF_FWD_SPEED_ALL=1`) lose
-  the liquid soil water below the top layer on Metal; no default, suite or `--arwen-plus` run with Noah turned it on.
-- Metal: Grell-Devenyi cumulus (`cu_physics = 93`) keeps its ordinary math functions too. With the fast ones its
-  heating moved by up to 2 % of its largest value.
-- Fix: YSU (`bl_pbl_physics = 1`) in calm air. In upstream 1.2.13's default (fast) runs a friction velocity of 1e-13 m/s
+- Metal: upstream 1.2.13 turns `WOOF_REGIONAL_FAST_LIBM` on by default (32-bit math functions in the regional physics).
+  On Metal it stays off, as in earlier releases: with it on, Noah land (`sf_surface_physics = 2`) lost the liquid soil water
+  below the top layer and the heating of Grell-Devenyi cumulus (`cu_physics = 93`) moved by up to 2 % of its largest value,
+  both without an error. The cause is not known. `--arwen-plus` leaves it off there too.
+  `WOOF_REGIONAL_FAST_LIBM=1` turns it on as an experiment, with a line in
+  the log; Noah and Grell-Devenyi then still keep their ordinary functions. Metal runs of earlier versions that set it by
+  hand (also through `GPUWM_FWD_SPEED=1` or `WOOF_FWD_SPEED_ALL=1`) with one of the two are affected; no default, suite or
+  `--arwen-plus` run was. CUDA takes upstream's default.
+- Metal, `metal-v1.2.4.32` to the last release before this one, `gfs_v17` suite only: the radiation lost the clouds in the
+  sunlight from the second radiation call of a run on. On the test's real columns up to 660 W/m2 too much reached the ground
+  under cloud, without an error; longwave, clear sky and the first call were right. The kernels write through addresses kept
+  in a struct, and what read their results next did not wait for them. Any kernel that is handed such addresses is ordered
+  now. CUDA was not affected.
+- Metal, `metal-v1.2.2.49` to the last release before this one, `gfs_v17` suite only: the land (Noah-MP) in its 32-bit form,
+  which a default run uses, was wrong under plants: the skin temperature was several K off in most vegetated columns of the
+  test, 468 K in one, and not a number in another. Metal's compiler builds this large kernel wrong in its ordinary form
+  since our work-around for another of its faults (binary64 constants) came in; the form that keeps the smallest numbers is
+  right (within 0.0001 K of NOAA's Fortran, as on CUDA) and is used now, also for the land of
+  `WOOF_GFS_V17_FAST_FORWARD=1`. Strict runs and CUDA were right.
+  How far either fault moved a whole forecast was not measured: repeat Metal runs of `gfs_v17` made with those versions.
+- Metal, every release before this one: RTE+RRTMGP radiation drew other random numbers than CUDA for where in a column its
+  clouds overlap. Metal reads a 64-bit literal inside a template as 128 bits, so the step that jumps ahead in the random
+  sequence was wrong. In the test 185 of 224 sampling points drew other numbers. The mean cloud
+  cover stayed the same within the scatter of the draws (0.262 against 0.261 on 64 random columns); single columns and hours
+  differed from CUDA's as with another random seed. Cloudy Metal runs with this radiation change in detail for this reason.
+- Metal: `WOOF_REGIONAL_LES_FAST_LIBM` (the large-eddy closures, `km_opt = 2`, `3` and `5`) also stays off by default there:
+  with it the mixing coefficients are ten times further from the strict form (1e-4 against 1e-5). `=1` turns it on.
+- Fix: the GSD 4.1 MYNN boundary layer (`bl_mynn_version = "gsd_41"`) with WOOF-ArWen+ and `WOOF_REGIONAL_FAST_LIBM=0`
+  stopped with an error about its workspace. This is a fault of plain upstream 1.2.13 too; on Metal, where that switch is
+  off, it would have stopped default runs.
+- Fix (Metal): a start from a source without a skin temperature stopped in 1.2.13's new check of that field.
+- Fix: the global ocean grid builder and the ensemble training archive read NetCDF files under the lock every other reader
+  takes. The NetCDF library is not safe in threads, so a second reader could stop the process.
+- Fix: YSU (`bl_pbl_physics = 1`) in calm air. This is a fault of plain upstream 1.2.13 too: in its default (fast) runs a friction velocity of 1e-13 m/s
   gave a heating that was not finite. YSU now keeps its 64-bit repair of that case in every run.
 - Metal: regional gradients and 4D-Var with the Noah land surface load again. Every release from
   `metal-v1.2.10.327` (#1840) until this one stops with a `WorkaroundDrift` error when it loads the Noah gradient

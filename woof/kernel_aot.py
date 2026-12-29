@@ -552,6 +552,15 @@ def capture_requests():
             compiler._compile_using_nvrtc_no_warning = raw
 
 
+def _flushes_an_exact_run(row) -> bool:
+    """Whether ``row`` is a GPUWM_WRF_EXACT=1 image built with CuPy's appended -ftz=true, which that run takes out.
+
+    THE BREAKAGE THIS PREVENTS (1.2.13): 51 images of the sm86 pack and 2 of upstream's compiler pack are built so; an
+    exact run that loads one sets numbers below 1.2e-38 to zero, where its own compile and WRF keep them."""
+    built = (row.get("effective_compile") or {}).get("options") or ()
+    return "-DGPUWM_WRF_EXACT=1" in (row.get("options") or ()) and "-ftz=true" in built
+
+
 class Pack:
     #: The install's NVRTC is another build than the images' (woof.kernel_pack.serving): its CUDA header folder,
     #: which goes with its NVRTC, is left out of the match; CuPy's headers and every other folder stay in it.
@@ -722,8 +731,10 @@ class Pack:
         from woof.kernel_pack import holds_image
         self._by_key, self._architectures, self._by_image = {}, set(), {}
         for row in self.rows:
-            self._by_key.setdefault(row.get("module_key"), []).append(row)
             self._architectures.add(row.get("arch"))
+            if _flushes_an_exact_run(row):
+                continue
+            self._by_key.setdefault(row.get("module_key"), []).append(row)
             if holds_image(row):
                 self._by_image.setdefault(row.get("cubin_sha256"), row)
 
