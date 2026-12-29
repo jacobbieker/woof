@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `[ensemble] branch_at_hours` works on a domain that steps in tiles or is split across cards: its surface perturbation
+  is applied in the host store. Before, such a run was refused. A split across several cards has not been run.
 - A spawned (waiting) nest can be born streamed (`[tiles]`): its initial state is built tile by tile, so a nest that
   does not fit on the card as one piece can still be born on it. Before, such a run was refused.
 - Tiled forecasts: the automatic tile choice no longer goes over its card-memory allowance. The price of a tile fell

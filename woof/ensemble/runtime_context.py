@@ -169,21 +169,6 @@ def apply_current_member_branch(model, restart_info, *, start_time=None):
         capture.observe_model_counters(model, start_time=start_time)
 
 
-def refuse_branch_on_host_state(grid_ids):
-    """Stop a branched run whose tree keeps a domain's state on the host, before the control runs.
-
-    The perturbation applied at h needs the domain's arrays on the card. The
-    control takes the same road as its members, so it refuses here.
-    """
-    capture = current_capture()
-    if capture is None or not capture.branch_run or not grid_ids:
-        return
-    named = ", ".join(f"d{int(grid_id):02d}" for grid_id in sorted(grid_ids))
-    raise ValueError(f"[ensemble] branch_at_hours cannot perturb a streamed or split domain ({named}): "
-                     "its state is in host memory. Next: set [tiles] off and remove [devices] for it, "
-                     "or drop branch_at_hours")
-
-
 def bind_current_member_model(model):
     """Attach member pattern owners before original restart validation."""
     capture = current_capture()

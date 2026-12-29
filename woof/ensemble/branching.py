@@ -269,25 +269,32 @@ class BranchPlan:
 
     def restored_callback(self, member, *, perturbation, seed, record, array_module=None):
         """Apply member ``member``'s perturbation to its restored state at h."""
-        from woof.ensemble.surface_recipe import apply_surface_recipe, realize_surface_recipe
+        from woof.ensemble.surface_recipe import _apply_to_domain, realize_surface_recipe
+        from woof.ensemble.tiled_start import carrier_store
         def apply(*, model, restart_info=None):
             if member in self.applied:
                 # Once only: a later restore from the member's own
                 # checkpoint resumes the branch, it does not branch again.
                 return
-            nodes = [(getattr(node.cfg, "grid_id", None), node.state) for node in model.walk_parent_first()
+            nodes = [(getattr(node.cfg, "grid_id", None), node) for node in model.walk_parent_first()
                      if node.state is not None and getattr(node, "_started", True)]
             domains = []
             realization = None
-            for domain_id, state in nodes:
-                elapsed = float(getattr(state, "elapsed_seconds", 0.0))
+            for domain_id, node in nodes:
+                state = node.state
+                # A tiled or split domain is perturbed in its carrier store:
+                # the state beside the store is a tile template whose surface
+                # arrays no restore writes. Its clock is read off the node.
+                store = carrier_store(state, model=model, domain_id=domain_id)
+                elapsed = float(node.clock.elapsed_seconds if store is not None
+                                else getattr(state, "elapsed_seconds", 0.0))
                 if abs(elapsed - self.seconds) > 1e-6:
                     raise ValueError(f"branched member {member} restored model time {elapsed:g} s, "
                                      f"not the branch time {self.seconds:g} s")
                 if realization is None:
                     realization = realize_surface_recipe(perturbation, seed=seed, array_module=array_module)
-                receipt = apply_surface_recipe(state, value=perturbation, member_id=member, seed=seed,
-                    domain_id=domain_id, array_module=array_module, realization=realization,
+                receipt = _apply_to_domain(state, store=store, value=perturbation, member_id=member,
+                    seed=seed, domain_id=domain_id, array_module=array_module, realization=realization,
                     at_checkpoint_branch=True)
                 receipt = dict(receipt, phase="restored control checkpoint at branch_at_hours, before the first branch step")
                 domains.append(receipt)

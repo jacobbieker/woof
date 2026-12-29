@@ -6887,8 +6887,6 @@ their raw mean and spread and calibrates each with an untruncated normal
 (the marginal form of the bivariate EMOS of Schuhen et al. 2012).
 `python -m woof.ensemble.calibration archive` builds the training pairs for
 `fit` from finished product trees and the WIS2 archive's station reports.
-`[ensemble] branch_at_hours` on a domain that streams or splits is refused
-before the control runs.
 `python -m woof.ensemble.calibration apply` also runs it on any finished
 product tree, including hex trees
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).
@@ -6959,7 +6957,11 @@ seeded surface perturbation there and run to the end, so they cost
 statistics for those hours are suppressed. After h the ensemble is
 under-dispersive while the perturbations grow. Shared-source
 surface-state ensembles only, on one domain or on a tree of nests that are
-fixed and present from the initial time
+fixed and present from the initial time.
+A domain that steps in tiles (`[tiles]`, or split across cards) takes its
+perturbation in its host store: the surface rows go to the card and back
+(the store write is tested on synthetic rows; no forecast that keeps its
+state in host memory from the start has been branched)
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 
 Branch keys. A branched child's seed is a pure function of where it
