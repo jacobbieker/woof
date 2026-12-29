@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- metal-woof: what `woof` prints names `metal-woof` where it says what to install; before, about sixty messages outside
+  `woof doctor` sent a Mac to `recast-woof`. The hint to build a missing program clones this repository.
+- metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,
+  so that an update downloads less. Nothing changes until that package is on PyPI and recorded in the tree.
+- The hourly maxima (`nwp_diagnostics = 1`) no longer divide by zero under strict numerics when a script builds a `RunConfig`
+  with history under a minute and does not validate it. Configured runs refuse such an interval, as before.
 - Fixed on the CPU backend (`WOOF_BACKEND=host`): a GPU kernel named like an old C library function (`advance`, as in the
   storm-surge solver, or `step`) called that function instead and could hang, and MYNN 4.8.0
   (`bl_mynn_version = "wrf_480"`) did not compile with clang. Where `nvcc` is installed, MYNN 4.7.1 and 4.8.0 now build for

@@ -10,6 +10,7 @@ import importlib.util
 import os
 import shutil
 import subprocess
+import sys
 import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -357,6 +358,25 @@ def test_doctor_on_a_mac_names_metal_woof_in_every_install_line(monkeypatch):
     check = doctor.Check("x", "missing", lines, lines, action=lines)
     assert (check.detail, check.remedy, check.action) == (said, said, said)
     assert hex_doctor.Finding("x", "missing", lines, lines).remedy == said
+
+
+@pytest.mark.parametrize("name, named", [("metal-woof", "metal-woof"), ("recast-woof", "recast-woof")])
+def test_what_a_command_prints_names_the_installed_distribution(tmp_path, name, named):
+    program = ("import sys, woof\n"
+               f"woof.DISTRIBUTION_NAME = {name!r}\n"
+               "from woof import bridges, cli\n"
+               "cli._dispatch_argv = lambda *a, **k: (print(\"needs h5py: pip install 'recast-woof[obs]'\"), "
+               "print('install recast-woof[render]; see recastsystems/recast-woof', file=sys.stderr), "
+               "print('\\n'.join(bridges.build_from_clone_hint())), 0)[-1]\n"
+               "sys.argv = ['woof', 'version']\n"
+               "status = cli.main()\n"
+               "sys.stdout.buffer.write(b'recast-woof[raw]')\n"
+               "sys.exit(status)\n")
+    done = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, cwd=ROOT)
+    assert done.returncode == 0, done.stderr
+    assert f"pip install '{named}[obs]'" in done.stdout and "recast-woof[raw]" in done.stdout
+    assert f"install {named}[render]; see recastsystems/recast-woof" in done.stderr
+    assert ("github.com/jacobbieker/woof" in done.stdout) == (name == "metal-woof")
 
 
 @pytest.mark.parametrize("status, wanted, blocks", [("verified", "verified", False), ("missing", "missing", True)])

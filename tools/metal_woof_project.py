@@ -16,6 +16,9 @@ The two kernel companions (gpuwm-kernels, gpuwm-kernels-startup; 180 MB) hold
 compiled NVIDIA kernels, which no Mac reads.  gpuwm-kernels also carries
 reference captures of the parity checks, so ``metal-woof[verify]`` asks for it.
 
+The data sets that PyPI has in ``metal-woof-data`` stay out of the wheel, which
+asks for that package instead (tools/metal_woof_data.py).
+
 Usage::
 
     python tools/metal_woof_project.py --version 1.1.3.1 [pyproject.toml]
@@ -33,6 +36,9 @@ import shutil
 import sys
 import tomllib
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import metal_woof_data  # noqa: E402
 
 SOURCE_NAME = "recast-woof"
 METAL_NAME = "metal-woof"
@@ -75,8 +81,9 @@ LEFT_OUT = (
 )
 
 
-def rewrite(text: str, version: str, rda: str) -> str:
-    """``text`` (pyproject.toml) as metal-woof's; ``rda`` is recast-woof-rda's own pyproject.toml."""
+def rewrite(text: str, version: str, rda: str, data: str | None = None) -> str:
+    """``text`` (pyproject.toml) as metal-woof's; ``rda`` is recast-woof-rda's own pyproject.toml, ``data`` the
+    requirement on metal-woof-data, if any."""
     project = tomllib.loads(text)["project"]
     if project["name"] != SOURCE_NAME:
         raise SystemExit(f"expected [project].name = {SOURCE_NAME!r}, "
@@ -103,6 +110,8 @@ def rewrite(text: str, version: str, rda: str) -> str:
              for requirement in project["dependencies"]}
     extra = [*extra, *(requirement for requirement in own
                        if re.match(r"[A-Za-z0-9._-]+", requirement).group().lower() not in named)]  # type: ignore[union-attr]
+    if data is not None:
+        extra.append(data)
     text = once(rf'^ *"{RDA_DISTRIBUTION}==[^"]+",\n', "", text)
     if VERIFY_EXTRA in project["optional-dependencies"]:
         raise SystemExit(f"pyproject.toml has a [{VERIFY_EXTRA}] extra of its own now; bring this tool up to date")
@@ -176,10 +185,12 @@ def main(argv: list[str] | None = None) -> int:
     root = args.pyproject.resolve().parent
     rda = (root / RDA_DISTRIBUTION / "pyproject.toml").read_text(encoding="utf-8")
     gone = leave_out(root)
+    sets, data = metal_woof_data.take_out(root)
     args.pyproject.write_text(rewrite(args.pyproject.read_text(encoding="utf-8"),
-                                      args.version, rda), encoding="utf-8")
+                                      args.version, rda, data), encoding="utf-8")
     add_rda_packages(root, args.version)
     print(f"left out {len(gone)} files only an NVIDIA card, a developer tool or `woof verify` reads")
+    print(f"{data}: {', '.join(sets)}" if data else "every data set is in the wheel")
     print(f"{args.pyproject}: {METAL_NAME} {args.version}")
     return 0
 

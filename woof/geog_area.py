@@ -30,12 +30,12 @@ from urllib.request import Request, urlopen
 
 import numpy as np
 
-from woof import fetch_guard, geog_assets
+from woof import fetch_guard, geog_assets, shared_data
 from woof.geog_assets import GeogFetchError
 
 #: A run's own tiles live here under the geography root.
 FOLDER = "regional"
-TABLES = Path(__file__).parent / "data" / "geog_tiles"
+TABLES = shared_data.path("data/geog_tiles")
 #: Datasets this package carries whole (the deep-soil temperature, 143 kB for the globe).
 PACKAGED = Path(__file__).parent / "data" / "geog"
 #: Source cells read around a domain: the builder takes 3 cells of halo and 3 of the source, and terrain

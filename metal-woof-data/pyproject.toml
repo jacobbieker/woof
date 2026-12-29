@@ -1,0 +1,28 @@
+# The sources of the data package beside metal-woof.  `python tools/metal_woof_data.py stage DIR` adds the data, which
+# stays in woof/, and publish-metal-data.yml builds and publishes it.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "metal-woof-data"
+description = "Data tables of metal-woof that rarely change, in a package of their own so that its updates stay small"
+readme = "README.md"
+license = "Apache-2.0 AND CC-BY-4.0 AND CC-BY-3.0 AND CC0-1.0 AND LicenseRef-WRF-Public-Domain AND LicenseRef-NLR-Solar"
+license-files = ["LICENSE", "NOTICE", "licenses/*"]
+requires-python = ">=3.11"
+dependencies = []
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/jacobbieker/woof"
+Repository = "https://github.com/jacobbieker/woof"
+
+[tool.setuptools.dynamic]
+version = { file = ["metal_woof_data/VERSION"] }
+
+[tool.setuptools]
+packages = ["metal_woof_data"]
+
+[tool.setuptools.package-data]
+metal_woof_data = ["VERSION", "MANIFEST.json", "data/**/*", "ad/**/*"]

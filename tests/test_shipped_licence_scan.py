@@ -66,6 +66,7 @@ _DISTRIBUTIONS: dict[str, tuple[tuple[str, str], ...]] = {
         ("LICENSE", ""), ("NOTICE", ""), ("README.md", ""),
     ),
     "recast-woof-data": (("recast-woof-data", "*"),),
+    "metal-woof-data": (("metal-woof-data", "*"),),  # its data files are woof's
     "gpuwm-kernels": (("gpuwm-kernels", "*"),),
     "gpuwm-kernels-startup": (("gpuwm-kernels-startup", "*"),),
 }
