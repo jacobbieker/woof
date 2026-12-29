@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- CPU backend: a tiled run that keeps its state in host memory starts; before, it stopped with "cupy.alloc_pinned_memory
+  returned unpinned memory".
 - metal-woof: what `woof` prints names `metal-woof` where it says what to install; before, about sixty messages outside
   `woof doctor` sent a Mac to `recast-woof`. The hint to build a missing program clones this repository.
 - metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,
