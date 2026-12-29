@@ -708,7 +708,8 @@ comparison with MPAS-A's own file are in `components/hex/docs/physics-suites.md`
 
 `WOOF_BACKEND=host` runs the same GPU code on
 any CPU. Each `.cu` unit is compiled by the host C++ compiler, and
-`import cupy` resolves to a CuPy-compatible layer over NumPy. It is never
+`import cupy` resolves to a CuPy-compatible layer over NumPy. Barriers,
+shuffles and votes among part of a warp run as on a card. It is never
 selected by default. Design and measurements:
 [docs/dev/host-backend.md](../dev/host-backend.md).
 

@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fixed: the CPU backend (`WOOF_BACKEND=host`) crashed Python in TEMPO's fused columns (`ARWEN_PLUS=1`, and the regional
+  dry-column skip). Its warp shuffles and votes ignored the mask that says which threads take part. Cards are not affected.
 - Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
   which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
   releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds
