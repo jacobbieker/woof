@@ -200,11 +200,12 @@ _FIELD_ADDED_IN_3_12 = {"FunctionDef": "type_params", "AsyncFunctionDef": "type_
 
 
 def _dump_as_3_12(node) -> str:
-    """``ast.dump(node, include_attributes=False)`` as Python 3.12 writes it, on Python 3.11.
+    """``ast.dump(node, include_attributes=False)`` as Python 3.12 writes it, on Python 3.11 and from 3.15 on.
 
     The same walk as 3.12's ``ast.dump`` with no indent: every field by name, a field the node lacks left
     out, an optional field holding None left out, empty lists shown, and the PEP 695 ``type_params`` of a
-    function or class definition shown as ``[]`` (no 3.11 source can have type parameters).
+    function or class definition shown as ``[]`` (no 3.11 source can have type parameters).  Python 3.15's
+    ``is_lazy`` of an ordinary import (PEP 810) is left out; a lazy import shows it.
     """
     if isinstance(node, ast.AST):
         cls = type(node)
@@ -219,6 +220,8 @@ def _dump_as_3_12(node) -> str:
                     continue
                 value = []
             if value is None and getattr(cls, name, ...) is None:
+                continue
+            if name == "is_lazy" and not value:
                 continue
             args.append(f"{name}={_dump_as_3_12(value)}")
         return f"{cls.__name__}({', '.join(args)})"
@@ -240,8 +243,10 @@ def _ast_sha256(node: ast.AST) -> str:
     ``type_params`` field, so its dump of every function differed too: the
     public cpu job failed the audit binding on all 268 compile sites of
     3.0.11 with no source changed.  There the 3.12 form is written by hand.
+    Python 3.15 gives every import an ``is_lazy`` field, which changed the
+    hash of each factory that imports inside: the 3.12 form there too.
     """
-    if sys.version_info < (3, 12):
+    if sys.version_info < (3, 12) or sys.version_info >= (3, 15):
         return hashlib.sha256(_dump_as_3_12(node).encode()).hexdigest()
     extra = {"show_empty": True} if sys.version_info >= (3, 13) else {}
     return hashlib.sha256(ast.dump(node, include_attributes=False, **extra).encode()).hexdigest()

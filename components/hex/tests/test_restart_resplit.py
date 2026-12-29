@@ -162,3 +162,11 @@ def test_the_door_lets_any_count_through(tmp_path, monkeypatch):
     monkeypatch.setattr(samehost, "card_free_memory", lambda n: {0: (30 << 30, 32 << 30)})
     monkeypatch.setattr(samehost, "visible_card_memory", lambda: (32 << 30,))
     assert samehost.resumed_cards(SimpleNamespace(restart_from=path)) is None      # one card left: chosen as for any run
+
+
+def test_the_cards_aerosol_receipts_may_differ():
+    """Breakage: one card's columns brought their aerosol and another's were filled, and the re-cut was refused."""
+    values = [{"scalars": {"aerosol_init": {"ccn_filled": filled}}} for filled in (True, False)]
+    assert rs._join(values, [], "physics") == values[0]
+    with pytest.raises(rs.CannotCut):
+        rs._join([{"scalars": {"other": True}}, {"scalars": {"other": False}}], [], "physics")

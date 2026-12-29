@@ -41,6 +41,7 @@ from contextvars import ContextVar
 import importlib.util
 import os
 import sys
+import threading
 from typing import Any, Sequence
 
 import numpy as np
@@ -56,6 +57,9 @@ _STEP_LEDGER: ContextVar[Any] = ContextVar(
     "hexcore_turbo_step_ledger", default=None
 )
 
+#: Held for each lookup and each store-and-evict of the two tables below, never across an upload: rank threads share
+#: them, and an entry another thread evicted between the lookup and ``move_to_end`` was a KeyError in the step.
+_TABLE_CACHE_LOCK = threading.Lock()
 _UINT64_TABLE_CACHE: OrderedDict[tuple[int, tuple[int, ...]], Any] = OrderedDict()
 _INT32_TABLE_CACHE: OrderedDict[tuple[int, tuple[int, ...]], Any] = OrderedDict()
 _ZERO_PLANE_CACHE: dict[tuple[int, tuple[int, ...]], Any] = {}
@@ -682,14 +686,16 @@ def cached_uint64_table(cp: Any, ptrs: Sequence[int]) -> Any:
     """Return a cached resident uint64 pointer table keyed by (device, ptrs)."""
     dev = int(cp.cuda.runtime.getDevice())
     key = (dev, tuple(int(p) for p in ptrs))
-    found = _UINT64_TABLE_CACHE.get(key)
-    if found is not None:
-        _UINT64_TABLE_CACHE.move_to_end(key)
-        return found
+    with _TABLE_CACHE_LOCK:
+        found = _UINT64_TABLE_CACHE.get(key)
+        if found is not None:
+            _UINT64_TABLE_CACHE.move_to_end(key)
+            return found
     arr = cp.asarray(np.asarray(key[1], dtype=np.uint64))
-    _UINT64_TABLE_CACHE[key] = arr
-    if len(_UINT64_TABLE_CACHE) > _TABLE_CACHE_LIMIT:
-        _UINT64_TABLE_CACHE.popitem(last=False)
+    with _TABLE_CACHE_LOCK:
+        _UINT64_TABLE_CACHE[key] = arr
+        if len(_UINT64_TABLE_CACHE) > _TABLE_CACHE_LIMIT:
+            _UINT64_TABLE_CACHE.popitem(last=False)
     return arr
 
 
@@ -697,14 +703,16 @@ def cached_int32_array(cp: Any, values: Sequence[int]) -> Any:
     """Return a cached resident int32 small table keyed by (device, values)."""
     dev = int(cp.cuda.runtime.getDevice())
     key = (dev, tuple(int(v) for v in values))
-    found = _INT32_TABLE_CACHE.get(key)
-    if found is not None:
-        _INT32_TABLE_CACHE.move_to_end(key)
-        return found
+    with _TABLE_CACHE_LOCK:
+        found = _INT32_TABLE_CACHE.get(key)
+        if found is not None:
+            _INT32_TABLE_CACHE.move_to_end(key)
+            return found
     arr = cp.asarray(np.asarray(key[1], dtype=np.int32))
-    _INT32_TABLE_CACHE[key] = arr
-    if len(_INT32_TABLE_CACHE) > _TABLE_CACHE_LIMIT:
-        _INT32_TABLE_CACHE.popitem(last=False)
+    with _TABLE_CACHE_LOCK:
+        _INT32_TABLE_CACHE[key] = arr
+        if len(_INT32_TABLE_CACHE) > _TABLE_CACHE_LIMIT:
+            _INT32_TABLE_CACHE.popitem(last=False)
     return arr
 
 
