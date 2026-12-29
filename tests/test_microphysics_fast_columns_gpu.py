@@ -128,9 +128,6 @@ def _ordinary(options):
 
 def _fused_tempo(monkeypatch):
     """Whether each call of WOOF-ArWen+ TEMPO took its fused column, in order."""
-    from woof import backend
-    if backend.active() == "host":
-        pytest.skip("WOOF_BACKEND=host cannot run a shuffle among part of a warp, which the fused TEMPO sorts its columns with")
     from woof.core.arwen_plus_tempo import ArwenPlusTempoRuntime
     taken, real = [], ArwenPlusTempoRuntime._can_use_arwen_fast
     monkeypatch.setattr(ArwenPlusTempoRuntime, "_can_use_arwen_fast",
