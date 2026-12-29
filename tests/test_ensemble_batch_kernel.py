@@ -937,7 +937,9 @@ def test_supplied_compiler_cache_manifest_and_original_options_are_exact(monkeyp
     assert len(records) == 3
     assert {row["source_sha256"] for row in records.values()} == {
         sha256(module.kwargs["code"].encode()).hexdigest() for module in modules}
-    assert all(row["options"] == list(spec.options) for row in records.values())
+    # the manifest names the process's own numerics options too; only an exact process has any here
+    from woof.numerics import effective_options
+    assert all(row["options"] == list(effective_options(spec.options)) for row in records.values())
     _compiled_source.cache_clear()
 
 
