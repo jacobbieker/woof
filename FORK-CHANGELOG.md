@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- HealDA v2 (`earth2-healda-v2`) on CUDA keeps its compiled kernels beside the weights, so only the first run compiles them,
+  also after a reboot or in a new container. `TORCHINDUCTOR_CACHE_DIR`, `TRITON_CACHE_DIR` and `TRITON_HOME` still win.
+  When every `--da-obs-deny` entry names a whole NNJA stream, those streams are no longer loaded; the analysis is the same.
 - metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,
   so that an update downloads less. Nothing changes until that package is on PyPI and recorded in the tree.
 - The hourly maxima (`nwp_diagnostics = 1`) no longer divide by zero under strict numerics when a script builds a `RunConfig`
