@@ -18,7 +18,8 @@ installs the new ``recast-woof-rda`` first and then removes the old ``woof``,
 whose record names the same paths, and every program is gone.
 
 metal-woof, the Apple-silicon build, is one wheel: it holds ``woof``, ``woof_rda``
-and ``recast_woof_native`` itself.  pip cannot be told that it replaces
+and ``recast_woof_native`` itself, with the programs in one archive
+(:mod:`woof.native_archive`).  pip cannot be told that it replaces
 recast-woof and recast-woof-rda, and installs it over them, so an environment
 that holds both families is refused (:func:`mixed_install`).
 
@@ -30,6 +31,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -49,6 +51,22 @@ _ROOT = Path(__file__).resolve().parent.parent
 
 #: The packages that metal-woof and the recast-woof pair both install.
 SHARED_PACKAGES = ("woof", "woof_rda", NATIVE_PACKAGE)
+
+
+def own_install_lines(text: str | None) -> str | None:
+    """``text`` with its ``pip install`` lines naming the distribution this woof came from.
+
+    THE BREAKAGE: `woof doctor` told a Mac to `pip install --upgrade recast-woof`, which puts the NVIDIA build over
+    metal-woof (:func:`mixed_install`).  The companions (recast-woof-data, recast-woof-rda) keep their names.
+    """
+
+    from woof import DISTRIBUTION_NAME, METAL_DISTRIBUTION_NAME
+
+    if not text or DISTRIBUTION_NAME != METAL_DISTRIBUTION_NAME:
+        return text
+    return "\n".join(re.sub(r"(?<![\w/-])recast-woof(?![\w/-])", METAL_DISTRIBUTION_NAME, line)
+                     if "pip install" in line and "pip uninstall" not in line else line
+                     for line in text.split("\n"))
 
 
 def carrier() -> str:
@@ -117,6 +135,8 @@ class NativePackage:
     required: str | None
     found: str | None
     problem: str | None
+    #: The line that helps when it is not pip's (woof.native_archive: a folder that cannot be written).
+    remedy: str | None = None
 
 
 @functools.lru_cache(maxsize=None)
@@ -152,8 +172,12 @@ def _located() -> Path | None:
 
 @functools.lru_cache(maxsize=1)
 def installed() -> NativePackage:
-    """The installed ``recast-woof-rda``, held to the version ``woof`` pins."""
+    """The installed ``recast-woof-rda``, held to the version ``woof`` pins.
 
+    metal-woof's programs travel as one archive, unpacked here on first use (:mod:`woof.native_archive`).
+    """
+
+    from woof import native_archive
     from woof.data_assets import (_UNKNOWN_VERSION, _public_version,
                                    _required_version)
 
@@ -185,6 +209,14 @@ def installed() -> NativePackage:
                              f"{name} {found} is installed" if name == NATIVE_DISTRIBUTION
                              else f"the programs in it are of version {found}")
     directory = package / NATIVE_SUBDIR
+    archive = package / native_archive.ARCHIVE_NAME
+    if archive.is_file():
+        try:
+            directory = native_archive.unpacked(archive)
+        except native_archive.UnpackError as error:
+            # this version again: --no-deps keeps the companions, which fit no other
+            return NativePackage(absent, required, found, str(error),
+                                 error.remedy or f"pip install --force-reinstall --no-deps {name}=={required}")
     if not (directory / NATIVE_MANIFEST).is_file():
         return NativePackage(
             directory, required, found,
@@ -207,14 +239,25 @@ def bridge_dir() -> Path:
 
 
 def install_command(*, reinstall: bool = False) -> str:
-    """The one pip line that puts the right package in place."""
+    """The one line that puts the programs in place: pip's, unless the package is right and its folder is not."""
 
+    if installed().remedy is not None:
+        return installed().remedy  # type: ignore[return-value]
     name = carrier()
     required = installed().required
     pin = "" if required is None else f"=={required}"
     # metal-woof is the package that is running, so pip changes nothing unless it is told to install it again
     again = "--force-reinstall --no-deps " if reinstall or name != NATIVE_DISTRIBUTION else ""
     return f"pip install {again}{name}{pin}"
+
+
+def put_back(subject: str) -> str:
+    """The lines that bring back ``subject``, which only the wheel carries: a comment, then the command."""
+
+    if mixed_install() is not None:
+        return f"# {mixed_install()}"
+    cause = installed().problem or f"{carrier()} itself carries {subject}; this installs it again"
+    return f"# {cause}:\n  {install_command(reinstall=True)}"
 
 
 def _pip_has_programs_for_this_system() -> bool:
@@ -326,5 +369,5 @@ def stage_cause(artifact: str) -> str:
 
 __all__ = ["SHARED_PACKAGES", "carrier", "mixed_install", "CHECKOUT_RELATIVE", "NATIVE_DISTRIBUTION", "NATIVE_MANIFEST",
            "NATIVE_PACKAGE", "NATIVE_SUBDIR", "NativePackage", "bridge_dir",
-           "checkout_bridge_dir", "install_command", "installed", "remedy",
+           "checkout_bridge_dir", "install_command", "installed", "put_back", "remedy",
            "stage_cause", "stage_command"]

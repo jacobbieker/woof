@@ -8,7 +8,7 @@ by hand from a checkout):
     the decoder, renderer and mapped-engine workspaces and the vendored
     dealiasing crate, collect every artifact of
     ``woof.bridge_assets.BUNDLED_ARTIFACTS``, plus the renderer's map
-    assets, into one zip named for the release and the platform.  The
+    assets and the licence texts of what the programs link, into one zip named for the release and the platform.  The
     archive is deterministic: binaries first in the declared artifact
     order, then the asset tree in sorted path order, fixed timestamps,
     no directory entries, so two packs of the same bytes produce the
@@ -79,11 +79,13 @@ turns up in a bundle.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 from pathlib import Path
 import shutil
 import sys
+import tempfile
 import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -161,6 +163,36 @@ def collect_assets(asset_dir: Path | None = None
     return collected
 
 
+@functools.lru_cache(maxsize=None)
+def _licences(platform: str) -> dict[str, bytes]:
+    try:
+        from tools import archive_licences
+    except ImportError:  # run as a path: tools/ itself is on sys.path
+        import archive_licences
+
+    programs: dict[str, list[str]] = {}
+    for artifact in bridge_assets.BUNDLED_ARTIFACTS:
+        programs.setdefault(artifact.crate, []).append(artifact.name)
+    return archive_licences.texts_of(programs, platform)
+
+
+def collect_licences(platform: str, folder: Path) -> list[tuple[str, Path]]:
+    """The licence texts of what the bundle's programs link, written to ``folder``, as :func:`collect_assets` lists files.
+
+    ``cargo metadata`` answers for either platform on any machine, so
+    ``adopt`` makes the same bytes.  Breakage it prevents: the basemap's
+    collection held the renderer's crates only, so the bundle went out
+    without the texts of PROJ, c-blosc, Icechunk and some 90 more.
+    """
+
+    collected = []
+    for name, text in _licences(platform).items():
+        path = Path(folder) / name
+        path.write_bytes(text)
+        collected.append((f"{bridge_assets.ASSET_ROOT}/{bridge_assets.LICENCE_ROOT}/{name}", path))
+    return collected
+
+
 def pack(release: str, platform: str, search: list[Path],
          out_dir: Path) -> Path:
     if platform not in bridge_assets.SUPPORTED_PLATFORMS:
@@ -173,9 +205,9 @@ def pack(release: str, platform: str, search: list[Path],
                 _locate(bridge_assets.artifact_filename(artifact, platform),
                         search))
                for artifact in bridge_assets.BUNDLED_ARTIFACTS]
-    assets = collect_assets()
-    with zipfile.ZipFile(archive, "w",
-                         compression=zipfile.ZIP_DEFLATED) as zf:
+    with tempfile.TemporaryDirectory() as made, zipfile.ZipFile(
+            archive, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        assets = collect_assets() + collect_licences(platform, Path(made))
         for name, source in sources:
             info = zipfile.ZipInfo(name, date_time=_FIXED_DATE_TIME)
             info.compress_type = zipfile.ZIP_DEFLATED
@@ -191,10 +223,10 @@ def pack(release: str, platform: str, search: list[Path],
             # Data, not programs: 0o644.
             info.external_attr = (0o100644 << 16)
             zf.writestr(info, source.read_bytes())
-    asset_bytes = sum(source.stat().st_size for _, source in assets)
+        asset_bytes = sum(source.stat().st_size for _, source in assets)
     print(f"build_bridge_bundle: packed {archive} "
           f"({archive.stat().st_size:,} B) from "
-          f"{len(sources)} artifacts and {len(assets)} map asset files "
+          f"{len(sources)} artifacts and {len(assets)} map and licence files "
           f"({asset_bytes:,} B unpacked)")
     for name, source in sources:
         print(f"  {name} <- {source}")
@@ -588,8 +620,10 @@ def adopt(release: str, held: Path, bundles_dir: Path,
     asset_sources = dict(collect_assets())
     problems: list[str] = []
     for name, platform in sorted(bundles.items()):
-        problems.extend(_contract_problems(
-            name, held / "assets" / name, platform, asset_sources))
+        with tempfile.TemporaryDirectory() as made:
+            problems.extend(_contract_problems(
+                name, held / "assets" / name, platform,
+                {**asset_sources, **dict(collect_licences(platform, Path(made)))}))
     if manifest is not None and not problems:
         # Only structurally whole zips can be re-pinned for the
         # comparison; structural refusals above already name the members.

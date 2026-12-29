@@ -210,6 +210,9 @@ def image(nz,device,exact):
         # then hiprtc). CUDA keeps the nvcc image route below unchanged.
         return _nvrtc_image(text,device,exact)
     from woof import backend
+    if backend.active()=='host':
+        # CPU backend: an nvcc on the machine cannot build for it.
+        return _nvrtc_image(text,device,exact)
     if backend.active()=='mlx':
         # Metal: no nvcc image; the facade translates the same source under
         # the same arithmetic controls (a RawModule, as the HIP route builds),

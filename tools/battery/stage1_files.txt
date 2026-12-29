@@ -5166,6 +5166,8 @@ tests/test_source_snow_depth.py
 # start that is not from HRRR).
 # 3.0.20: recast-woof-rda carries the programs (prevents a woof wheel whose programs are missing, of another version, or
 # left behind by 3.0.19), the forwarders at the old path, and the names published companions import from woof.
+tests/test_native_archive.py
+tests/test_conftest_per_tree.py
 tests/test_native_package.py
 tests/test_native_forwarders.py
 tests/test_published_companion_imports.py

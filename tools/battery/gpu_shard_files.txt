@@ -609,6 +609,8 @@ tests/test_multislab_hazards_gpu.py
 # Ineligible frame inventories must use producer-fenced DMA for every field.
 # Prevents an unpriced subset of small fields acquiring persistent snapshots.
 tests/test_ranked_domain_gpu.py
+# A nest born streamed (spawn under [tiles]): the resident newborn's words.
+tests/test_tiled_spawn.py
 # Admission, tile-plan and pack readings must not count this process's
 # cycle garbage or cached pool blocks as used.  Prevents the native decline
 # gate being refused (2.87 GiB read free) or split into two packs after other
@@ -2675,6 +2677,7 @@ tests/test_mpas_seaice_conservation_parity.py
 tests/test_mpas_seaice_coupled_step_parity.py
 tests/test_mpas_seaice_coupling_prep_parity.py
 tests/test_mpas_seaice_evp_parity.py
+tests/test_mpas_seaice_free_trig.py
 tests/test_mpas_seaice_mesh_init_parity.py
 tests/test_mpas_seaice_ocean_mixed_layer_parity.py
 tests/test_mpas_seaice_presubcycle_parity.py
@@ -2891,6 +2894,7 @@ tests/test_mpas_ocean_split_step_dry_parity.py
 tests/test_mpas_ocean_units_parity.py
 tests/test_names_of_3_0_19.py
 tests/test_nest_held.py
+tests/test_noah_soil_layers_gpu.py
 tests/test_noahmp_dvic_corrections.py
 tests/test_partial_nest_fall.py
 tests/test_partial_nest_memory.py

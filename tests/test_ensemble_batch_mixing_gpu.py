@@ -24,6 +24,10 @@ from woof.ensemble.batch_state import (
 pytestmark = [pytest.mark.gpu, requires_gpu]
 _HELD = ("smag_ru", "smag_rv", "smag_rw", "smag_rth")
 _TARGETS = ("ru_t", "rv_t", "rw_t", "rth_t")
+#: Single run with the fast deformation kernel against the batch with the ordinary one, as a part of the field's
+#: largest value. Measured over this file's cases (28 Dec 2026, RTX 3070): at most 2.8e-7, a few last bits, and the largest
+#: difference sits in another cell from case to case. The limit is 1.5 times that.
+FAST_DEFORMATION_SHARE = 4.2e-7
 
 
 def _inputs(count, *, terrain=False, mapped=False, km_opt=4, diff6=2,
@@ -125,7 +129,28 @@ def _assert_words(value, reference, label):
         raise AssertionError(summary)
 
 
-def _prove(inputs, *, share=True, add=True):
+def _assert_within(value, reference, label):
+    """The largest difference as a part of the member's largest value of the field."""
+    import cupy as cp
+    got, expected = (cp.asnumpy(field).astype(np.float64) for field in (value, reference))
+    assert got.shape == expected.shape, (label, got.shape, expected.shape)
+    share = np.abs(got - expected).max() / max(np.abs(expected).max(), np.finfo(np.float32).tiny)
+    assert share <= FAST_DEFORMATION_SHARE, (label, share)
+
+
+def _prove(inputs, **how):
+    """Word for word with the ordinary kernels. By default a single run takes the fast deformation kernel, which the
+    batch does not have yet: there the two may differ by ``FAST_DEFORMATION_SHARE``. Strict numerics have no fast form."""
+    from woof.core.dycore_fast import DEFORMATION_ENV, deformation_enabled
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv(DEFORMATION_ENV, "0")
+        result = _compare(inputs, _assert_words, **how)
+    if deformation_enabled():
+        _compare(inputs, _assert_within, **how)
+    return result
+
+
+def _compare(inputs, check, *, share=True, add=True):
     import cupy as cp
     from woof.core.dycore import add_fixed_dry_tendencies, prepare_fixed_tendencies as original
     batch = _admit(inputs, share=share)
@@ -146,14 +171,14 @@ def _prove(inputs, *, share=True, add=True):
         for slot in _HELD:
             value = batch.scratch_member_view(slot, index)
             expected = reference.existing_scratch(slot)
-            _assert_words(value, expected, (slot, index))
+            check(value, expected, (slot, index))
             assert np.isfinite(cp.asnumpy(value)).all(), (slot, index)
         if member.cfg.km_opt == 4:
             for slot in ("smag_km", "smag_kh"):
-                _assert_words(batch.scratch_member_view(slot, index), reference.existing_scratch(slot), (slot, index))
+                check(batch.scratch_member_view(slot, index), reference.existing_scratch(slot), (slot, index))
         if add:
             for name in _TARGETS:
-                _assert_words(batch.member_view(name, index), getattr(reference, name), (name, index))
+                check(batch.member_view(name, index), getattr(reference, name), (name, index))
     for name, value in before.items():
         if not add or name not in _TARGETS:
             # Preserve the immutable input gate without a byte-string diff.
@@ -457,9 +482,10 @@ def test_each_metric_mixing_raw_leaf_matches_scalar_identical_input_words(member
     mixing.prepare_fixed_tendencies(batch)()
     # The production selector (batch_mixing._smag_w_launches): the WRF
     # diffusion order is the default arithmetic since 2.8.8, not strict-only.
-    from woof.core.dycore import WRF_EXACT, DIFFUSION_ENABLED
+    from woof.core.dycore import WRF_EXACT, DIFFUSION_ENABLED, _horizontal_closure_mixes_vertically
     assert set(mixing.metric_w_entry_family(exact=WRF_EXACT or DIFFUSION_ENABLED, compute_capability=batch.w.device.compute_capability)) <= set(seen)
-    assert "wrf_smag_vd_w" in seen
+    # km_opt = 4 is a horizontal closure: outside strict numerics it mixes nothing up the column (1.2.12)
+    assert ("wrf_smag_vd_w" in seen) == _horizontal_closure_mixes_vertically(batch.cfg)
 
 
 def test_original_metric_ptx_rounding_matches_raw_cubin(monkeypatch, tmp_path):

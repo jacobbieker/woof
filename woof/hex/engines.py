@@ -552,6 +552,26 @@ def gpuwm_bundles(spec: EngineSpec) -> bool | None:
         return None
 
 
+def no_bundle_for_this_machine() -> bool:
+    """Is there no release bundle at all for this kind of machine (a Mac today), so nothing can be fetched?"""
+
+    try:
+        from woof import bridge_assets  # noqa: PLC0415 - lazy on purpose
+        return bridge_assets.host_platform() is None
+    except Exception:  # pragma: no cover - a woof without the question
+        return False
+
+
+def _only_in_wheel(name: str) -> bool:
+    """Does metal-woof's wheel carry ``name`` and its release not?"""
+
+    try:
+        from woof.bridge_assets import only_in_wheel  # noqa: PLC0415 - lazy on purpose
+        return only_in_wheel(name)
+    except Exception:  # pragma: no cover - a woof without the question
+        return False
+
+
 def _gpuwm_package_dir() -> Path | None:
     try:
         import woof  # noqa: PLC0415 - lazy on purpose
@@ -764,7 +784,19 @@ def remedy(spec: EngineSpec) -> str:
         "      # Requires a published bundle for this platform.",
     ]
 
+    if _only_in_wheel(spec.name):
+        from woof.native_package import put_back  # noqa: PLC0415 - lazy on purpose
+        staged = ["  " + put_back(spec.name)]
+
     bundled = gpuwm_bundles(spec)
+    if bundled is not None and no_bundle_for_this_machine():
+        # comments only: the build needs a checkout first, so no line here runs as typed in this folder
+        return "\n".join([
+            f"  # {spec.name} needs a woof source checkout: no prebuilt one is published for this kind of",
+            f"  # machine, so `{FETCH_COMMAND}` cannot download it.  In the checkout, at {spec.workspace}:",
+            "  #   " + build[1].strip(),
+            build[-1],
+        ])
     if bundled is None:
         return "\n".join(
             [

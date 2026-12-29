@@ -274,7 +274,9 @@ def _bridge_bundle_name() -> str:
         pins = _ba.load_pins()
         bundle = pins.bundle_for(_ba.host_platform())
         if bundle is not None:
-            return bundle.filename
+            holding = [part.archive.filename for part in bundle.parts
+                       if any(pin.artifact == "rw_mpas_static" for pin in part.archive.binaries)]
+            return holding[0] if holding else bundle.filename
     except Exception:  # a refusal must still print when the pins cannot be read
         pass
     return "the gpuwm-bridges-v<version>-<platform>.zip of the installed woof release"
