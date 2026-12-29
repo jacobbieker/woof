@@ -534,3 +534,18 @@ def test_generated_columns_write_every_shared_word_they_read(version, exact, mon
     # The columns mixed: the comparison is not of untouched zeros.
     assert alone[-1]["field/qke"].max() > 0.1
     assert np.abs(alone[-1]["out/dtheta"]).max() > 0.0
+
+
+@pytest.mark.parametrize("libm, words", [("1", 1), ("0", 80 * 64 * 51)])
+def test_the_gsd41_plume_rows_are_there_when_the_ordinary_kernel_reads_them(monkeypatch, libm, words):
+    """Named breakage: WOOF-ArWen+ without the fast maths (Metal's default) stopped, one word held for these rows."""
+    from woof import numerics
+    from woof.core import mynn_pbl_scratch as scratch
+    for name in ("GPUWM_WRF_EXACT", "GPUWM_FWD_SPEED", "WOOF_FWD_SPEED_ALL", "ARWEN_PLUS_MYNN"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GPUWM_NUMERICS", "fast")
+    monkeypatch.setattr(numerics, "_mode", "fast")
+    monkeypatch.setenv("ARWEN_PLUS", "1")
+    monkeypatch.setenv("WOOF_REGIONAL_FAST_LIBM", libm)
+    shapes = scratch.mynn_pbl_scratch_shapes(64, 50, bl_mynn_version="gsd_41")
+    assert shapes[scratch.SLOT_PLUME_WORK] == (words,)

@@ -819,6 +819,20 @@ except Exception as exc:
 """
 
 
+def _metal_build_tool_missing() -> tuple[str, str] | None:
+    """(what is missing, the command that brings it) of the tools the Metal launcher is built with, or None."""
+
+    import shutil
+
+    if shutil.which("cmake") is None:
+        return "cmake is not on PATH", "brew install cmake"
+    try:
+        found = subprocess.run(["xcrun", "--find", "clang++"], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        found = False
+    return None if found else ("the Xcode command-line tools are not installed", "xcode-select --install")
+
+
 def _metal_runtime_check() -> Check:
     """The MLX backend: mlx imports, a CUDA kernel translates to Metal,
     compiles, runs in place, and its binary64/binary32 words are exact."""
@@ -851,6 +865,11 @@ def _metal_runtime_check() -> Check:
         return Check(name, "missing", "the Metal probe ran but returned wrong words", remedy,
                      action="report the mismatch; the translated backend is wrong on this GPU",
                      brief="Metal probe words wrong")
+    needed = _metal_build_tool_missing()
+    if needed is not None and result.get("stage") == "translate+compile":
+        what, command = needed
+        return Check(name, "missing", f"{what}; woof builds its Metal launcher with it on first use "
+                     f"(the probe said: {result.get('error', '?')})", command, action=command, brief=what)
     return Check(name, "missing",
                  f"the Metal probe failed at {result.get('stage', '?')}: {result.get('error', '?')}",
                  remedy, action="pixi install -e mlx",
@@ -3703,6 +3722,11 @@ def _staged_estate_check() -> Check:
             staged_dir, bundle)
     except Exception:                            # noqa: BLE001 - optional
         held, stale_assets, absent_assets = [], [], []
+    # A part's licence texts come with its first program; none is missing before.
+    texts = f"{bridge_assets.ASSET_ROOT}/{bridge_assets.LICENCE_ROOT}/"
+    absent_assets = [pin for pin in absent_assets if not pin.path.startswith(texts)]
+    stale_texts = [pin.path for pin in stale_assets if pin.path.startswith(texts)]
+    stale_assets = [pin for pin in stale_assets if not pin.path.startswith(texts)]
     if (stale_assets or absent_assets) and _map_assets_resolve_elsewhere(
             staged_dir):
         # The staged copy is what fetch-bridges writes, and the renderer
@@ -3721,6 +3745,11 @@ def _staged_estate_check() -> Check:
     census = (f"{len(current)} of {len(bundle.binaries)} artifact(s) match "
               f"the bytes {pins.release} published; "
               + bridges.staging_location_note())
+    if bundle.parts:
+        census += "; " + bridge_assets.where_from(pins, bundle)
+    if stale_texts:
+        census += (f"; {len(stale_texts)} licence text(s) differ from this release's "
+                   f"({', '.join(stale_texts)}), and `woof fetch-bridges` puts them right")
     if stale:
         return Check(
             _STAGED_ESTATE_NAME, "missing",
@@ -7083,6 +7112,9 @@ def _native_package_check() -> Check:
             f"{state.found} is installed; its programs are in "
             f"{state.directory}",
             brief=f"{name} {state.found} matches")
+    if state.remedy is not None:
+        return Check(name, "missing", state.problem, state.remedy, action=state.remedy,
+                     brief="the programs are not unpacked", severity="broken")
     if state.found is not None and bridge_assets.host_platform() is None:
         return Check(
             name, "info",

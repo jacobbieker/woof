@@ -514,6 +514,8 @@ microphysics): it refuses its own `recast-woof-data` package. Until a newer vers
 
 The wheel selects the MLX backend on its own and installs the same `woof`
 package and commands as `recast-woof`; install one or the other, not both.
+It needs CMake and the Xcode command-line tools (`brew install cmake`,
+`xcode-select --install`): woof builds a small Metal launcher on first use.
 From a checkout, `pixi run -e mlx ...` uses the same backend. More in
 [Install on a Mac](https://github.com/jacobbieker/woof/blob/main/docs/public/FORK.md#install-on-a-mac).
 

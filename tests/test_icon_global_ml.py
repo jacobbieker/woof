@@ -119,9 +119,11 @@ def test_route_document_and_mapping_declare_one_ladder_and_cadence(spec, mapping
         assert fetch_routes.ladder_for(route, CYCLE.replace(hour=hour))[-1] == horizon
     assert spec.native_grid == {"cells": MESH_CELLS, "grid_template": 101,
                                 "originating_centre": 78}
-    # The same window the pressure-level source remaps onto.
+    # The same grid the pressure-level source remaps onto.  Upstream 1.2.10 took that source's
+    # window caps off; this one still has them.
     pressure = norm.load_normalization("icon-gdt101-pressure-v1")
-    assert spec.target == pressure.target
+    assert {k: v for k, v in spec.target.items() if k in pressure.target} == pressure.target
+    assert set(spec.target) - set(pressure.target) == {"max_abs_latitude", "max_longitude_span_degrees"}
 
 
 def test_the_profile_pins_its_normalization_and_owns_its_roles(spec):
