@@ -2919,6 +2919,18 @@ def _unsupported_platform_note(platform: str | None) -> str:
     wheel appears there as the explanation rather than as the step.
     """
 
+    if platform is None and sys.platform == "darwin" and platform_module.machine().lower() == "arm64":
+        return "\n".join([
+            "woof fetch-bridges: this install carries no checksums for the "
+            "macOS programs.  Only a metal-woof wheel from PyPI does; a "
+            "source checkout and a wheel built from one never do, so this "
+            "command has nothing it could stage here.",
+            _MISSING_ARTIFACT_BREAKAGE,
+            "woof fetch-bridges: `pip install metal-woof` in another "
+            "environment fetches them, or build them from a clone:",
+            *_source_build_lines(),
+        ])
+
     if platform is None:
         return "\n".join([
             f"woof fetch-bridges: no bundle is published for "

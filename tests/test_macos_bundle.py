@@ -95,6 +95,40 @@ def test_its_commands_say_so_on_a_mac_before_any_work(tmp_path, monkeypatch, com
     assert not (tmp_path / "out").exists()
 
 
+def test_a_dry_run_of_sref_works_on_a_mac(tmp_path, monkeypatch):
+    from woof.cli import main
+    from woof.ncep_suite import href, sref
+    monkeypatch.setattr(href, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(sref, "run", lambda a: 0 if a.dry_run else pytest.fail("not a dry run"))
+    assert main(["sref", "run", "--cycle", "2026120809", "--out", str(tmp_path), "--dry-run"]) == 0
+
+
+def test_a_mac_without_the_checksums_is_not_told_that_no_wheel_has_programs(monkeypatch):
+    monkeypatch.setattr(bridge_assets.sys, "platform", "darwin")
+    monkeypatch.setattr(bridge_assets.platform_module, "machine", lambda: "arm64")
+    text = bridge_assets._unsupported_platform_note(None)
+    assert "pip install metal-woof" in text and "no released wheel" not in text
+    monkeypatch.setattr(bridge_assets.platform_module, "machine", lambda: "x86_64")
+    assert "no released wheel" in bridge_assets._unsupported_platform_note(None)
+
+
+def test_doctor_does_not_call_a_changed_licence_text_a_missing_map(parts, tmp_path, monkeypatch):
+    from woof import bridges, doctor
+    parts.build("one")
+    bundle, _ = _pinned(parts, tmp_path / "one", tmp_path / "pins.json")
+    pins = bridge_assets.load_pins(tmp_path / "pins.json")
+    monkeypatch.setenv(bridge_assets.ASSET_URL_BASE_ENV, str(tmp_path / "one"))
+    dest = tmp_path / "dest"
+    bridge_assets.fetch_bundle(pins, bundle, dest, progress=lambda _: None)
+    monkeypatch.setattr(bridges, "default_bridge_dir", lambda: dest)
+    monkeypatch.setattr(bridge_assets, "host_platform", lambda: bundle.platform)
+    monkeypatch.setattr(bridge_assets, "load_pins", lambda *_: pins)
+    monkeypatch.setattr(doctor, "_map_assets_resolve_elsewhere", lambda _: False)
+    (dest / "assets/licences/rustwx/NOTICE").write_text("changed")
+    check = doctor._staged_estate_check()
+    assert "coastlines" not in check.detail and "1 licence text(s) differ" in check.detail
+
+
 @pytest.fixture
 def parts(monkeypatch, tmp_path):
     """tools/metal_parts.py over made-up programs; ``build(change)`` packs them."""

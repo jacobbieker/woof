@@ -108,6 +108,11 @@ jobs:
             echo "::error::version '$version' is not a release number (tag metal-vX.Y.Z[.N])"
             exit 1
           fi
+          # What is published, and attached for good to the version's release, is the tag's own source.
+          if [ "$publish" = true ] && [ "$ref" != "refs/tags/metal-v${version}" ]; then
+            echo "::error::to publish ${version}, pick the tag metal-v${version} under 'Use workflow from'; this run has ${ref}"
+            exit 1
+          fi
           # The wheel fetches files from its version's GitHub release.
           if [ "$publish" = true ] && ! gh release view "metal-v${version}" --json tagName > /dev/null; then
             echo "::error::there is no GitHub release metal-v${version}; only a released version is published"

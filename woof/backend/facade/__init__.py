@@ -76,15 +76,15 @@ def isscalar(x):
 
 
 def shape(a):
-    return a.shape
+    return a.shape if isinstance(a, ndarray) else np.shape(a)          # as CuPy: also of None, a number or a list
 
 
 def ndim(a):
-    return a.ndim
+    return a.ndim if isinstance(a, ndarray) else np.ndim(a)
 
 
 def size(a):
-    return a.size
+    return a.size if isinstance(a, ndarray) else np.size(a)
 
 
 def reshape(a, shape):
