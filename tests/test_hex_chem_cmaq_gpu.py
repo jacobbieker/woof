@@ -150,16 +150,8 @@ def test_the_radiations_cloud_fraction_is_used(tmp_path):
     from types import SimpleNamespace
     rt, _ = runtime(tmp_path)
     c, cover = columns(), cp.full((NZ, 1, NC), 0.25, cp.float32)
-    rt.bind_seam(SimpleNamespace(_driver=SimpleNamespace(cldfra=cover, call_counts={"radiation": 3})))
+    rt.bind_seam(SimpleNamespace(_driver=SimpleNamespace(cldfra=cover)))
     assert bool((rt._cloud(fields(), c) == 0.25).all())
-    # resumed between radiation calls: the driver starts from zeros, the checkpoint holds the last call's words
-    again, _ = runtime(tmp_path)
-    again.restore_payload(rt.restart_payload())
-    driver = SimpleNamespace(cldfra=cp.zeros_like(cover), call_counts={"radiation": 3})
-    again.bind_seam(SimpleNamespace(_driver=driver))
-    assert bool((again._cloud(fields(), c) == 0.25).all())
-    driver.call_counts["radiation"] = 4
-    assert not bool(again._cloud(fields(), c).any())
     rt.bind_seam(SimpleNamespace(_driver=SimpleNamespace(cldfra=None)))
     assert float(rt._cloud(fields(), c).max()) > 0.0
 

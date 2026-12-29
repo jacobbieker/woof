@@ -3959,14 +3959,15 @@ differs from the source in named places, each with a key that goes back:
 `keep_clock` (a failed solver step is resumed, not started again from the
 partly advanced state), `corrected_light` (ice, snow and graupel optics read
 at the particle's own size, the co-albedo interpolated towards the next size,
-a 10 hPa model top as 10 mbar, a start time with its minutes),
-`lowest_layer_light` (the lowest model layer's gas, cloud and aerosol dim the
+a 10 hPa model top as 10 mbar, a start time with its minutes,
+the ozone table's date taken at every call and not once a day),
+`lowest_layer_light` (the lowest model layer's gas and cloud dim the
 light too, so fog does; the source leaves that layer out) and
 `particles_per_mass` (particle species are carried per kg of dry air).
 `total_ozone` as a number, uniform `initial` values and the surface fields of
 the run's own land-surface scheme replace CMAQ's input files. This is the first part of
-MPAS-CMAQ: emission, deposition, aerosol, cloud chemistry, mixing of the
-species by the boundary layer, regional boundaries and the driving model's
+MPAS-CMAQ: emission, deposition, aerosol, cloud chemistry, light under
+convective cloud, mixing of the species by the boundary layer, regional boundaries and the driving model's
 ozone above 300 hPa are not in it, so it is not yet an air-quality forecast.
 A regional mesh is refused.
 

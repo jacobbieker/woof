@@ -19,9 +19,10 @@ history).  Four keys choose the source's behaviour over the corrected one; ``phy
 
 * ``keep_clock``: after a failed solver step go on from where it stopped (false: the source starts the whole step
   again from what it had reached);
-* ``corrected_light``: cloud tables read at the particle's size, 10 mbar model top, start time with its minutes
+* ``corrected_light``: cloud tables read at the particle's size, 10 mbar model top, start time with its minutes,
+  the ozone table's date taken at every call and not once a day
   (woof/cmaq/kernels/phot.cu; false: as the source does);
-* ``lowest_layer_light``: the lowest model layer's gas, cloud and aerosol dim the light at the ground (false: the
+* ``lowest_layer_light``: the lowest model layer's gas and cloud dim the light at the ground (false: the
   source's two-stream solution stops at that layer's upper face, so fog in it does nothing);
 * ``particles_per_mass``: false carries the particle species in ug m-3, as the source hands them to MPAS.
 """
@@ -158,7 +159,6 @@ class HexCmaqChemistry:
         ozone = self.settings["ozone"]
         self.ozone = photolysis.TotalOzone(ozone) if isinstance(ozone, str) else ozone
         self.seam = self.lat = self.lon = self.driver = self.pending = self.provider_receipt = None
-        self.held_cloud = None
         self.accumulated, self.steps = 0.0, 0
         self.day_started = None  # the first photolysis time of the day, whose ozone maps the source keeps
 
@@ -218,14 +218,7 @@ class HexCmaqChemistry:
         import cupy as cp
         given = None if fields is None else fields.get("cldfra")
         if given is None and self.seam is not None:
-            driver = self.seam._driver
-            given = getattr(driver, "cldfra", None)
-            if given is not None and self.held_cloud is not None:
-                calls, held = self.held_cloud  # a resumed run's driver has no cloud before its next radiation call
-                if driver.call_counts["radiation"] == calls:
-                    given = held
-                else:
-                    self.held_cloud = None
+            given = getattr(self.seam._driver, "cldfra", None)
         if given is not None:
             return cp.ascontiguousarray(cp.asarray(given).reshape(self.nlev, -1)[:, :self.ncells].astype(cp.float32))
         from woof.core.rrtmgp import cal_cldfra1
@@ -318,30 +311,17 @@ class HexCmaqChemistry:
                                  "upper-level ozone from the driving model"]}
 
     def restart_payload(self):
-        import cupy as cp
-        cloud = None if self.seam is None else self._cloud_words()
-        return {"cloud": None if cloud is None else [cloud[0], cp.asnumpy(cloud[1])],
-                "mode": MODE, "config_sha256": self.digest, "steps": self.steps, "accumulated": self.accumulated,
+        return {"mode": MODE, "config_sha256": self.digest, "steps": self.steps, "accumulated": self.accumulated,
                 "total_ozone_sha256": self.settings["digest"], "fixes": dict(self.fixes),
                 "day_started": None if self.day_started is None else self.day_started.isoformat()}
 
-    def _cloud_words(self):
-        """(radiation calls so far, the cloud fraction the last one left), or None."""
-        driver = self.seam._driver
-        if getattr(driver, "cldfra", None) is None:
-            return None
-        calls = int(driver.call_counts["radiation"])
-        return self.held_cloud if self.held_cloud is not None and self.held_cloud[0] == calls else (calls, driver.cldfra)
-
     def restore_payload(self, payload):
-        import cupy as cp
         if payload is None or payload.get("mode") != MODE or payload.get("config_sha256") != self.digest:
             raise ValueError("chemistry restart config identity differs")
         if payload.get("total_ozone_sha256") != self.settings["digest"] or payload.get("fixes") != self.fixes:
             raise ValueError("chemistry restart identity differs: the ozone table or the physics mode changed")
         self.steps, self.accumulated = int(payload["steps"]), float(payload["accumulated"])
-        cloud, day = payload["cloud"], payload["day_started"]
-        self.held_cloud = None if cloud is None else (int(cloud[0]), cp.asarray(cloud[1]))
+        day = payload["day_started"]
         self.day_started = None if day is None else datetime.fromisoformat(day)
 
 
