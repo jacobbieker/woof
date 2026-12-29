@@ -45,6 +45,12 @@ def test_the_mode_picks_the_trig(monkeypatch, mode, kind):
     assert cv.trig({"config_physics_mode": mode}) == "glibc239"
 
 
+@pytest.mark.parametrize("mode", ["correct", "exact"])
+@pytest.mark.parametrize("umbrella, kind", [("all", "cr"), ("none", None)])
+def test_the_umbrella_wins_over_the_mode(mode, umbrella, kind):
+    assert cv.trig({"config_physics_mode": mode, "woof_quirk_corrections": umbrella}) == kind
+
+
 def test_correct_mode_needs_no_opt_in_and_exact_mode_does():
     checks = ((ct.refuse_unported, co.VT_CASES, "vt_bl99_bubbly"),
               (crad.refuse_unported, co.DEDD_CASES, "dedd_default_level_ponds"),

@@ -5000,7 +5000,8 @@ friends). So far:
   boundary layer calls atan, and the shortwaves call sin, cos, atan and
   asin: correct mode takes the correctly rounded functions (MIT, in every
   build), exact mode needs glibc's words and so the LGPL libm opt-in
-  `WOOF_GLIBC239_LIBM64=1`, without which it is refused by name.
+  `WOOF_GLIBC239_LIBM64=1`, without which it is refused by name
+  (`woof_quirk_corrections = 'all'` or `'none'` decides over the mode).
   Also its ITD thermodynamics (BL99 or mushy: the linear remap of the
   thickness distribution or the delta function, frazil and new ice,
   lateral melt, rebinning and zapping, with level, CESM or topo ponds),

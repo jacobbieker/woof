@@ -496,7 +496,9 @@ def corrections(configs: dict) -> frozenset[str]:
 def trig(configs: dict) -> str | None:
     """The binary64 sin, cos, atan and asin the thermodynamics, shortwave and mixed layer units compile:
     ``'glibc239'`` (the LGPL opt-in: v8.4.2's words, either mode), ``'cr'`` (correct mode without it: the
-    correctly rounded ones, each within 1 ulp of glibc's), or None (exact mode without it: refused by name)."""
+    correctly rounded ones, each within 1 ulp of glibc's), or None (exact mode without it: refused by name).
+    ``woof_quirk_corrections`` wins over the mode, as for every correction: 'all' is correct mode's route,
+    'none' exact mode's."""
     from woof import quirk_corrections
     from woof.hex.mpas_ice import rkind
     return rkind.trig64(corrected=quirk_corrections.all_on(configs))
@@ -509,7 +511,8 @@ def trig_source(kind: str | None) -> str:
 
 
 #: how a refusal of exact mode's glibc trig is lifted
-TRIG_DECLARATION = "config_physics_mode = 'correct' (correctly rounded, within 1 ulp per call), " \
+TRIG_DECLARATION = "config_physics_mode = 'correct' without woof_quirk_corrections = 'none' (correctly " \
+    "rounded, within 1 ulp per call), " \
     "WOOF_GLIBC239_LIBM64=1 for word-exact parity"
 
 

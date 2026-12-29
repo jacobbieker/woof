@@ -23,7 +23,8 @@ of ``branred.c`` rounds some reductions differently
 (``tools/glibc239_libm_gpu/verification.log``).
 
 Corrected-mode routes with no correctly rounded path of their own (the
-E3SM coupler's flux psimhu atan and orbital albedo) take, without this
+E3SM coupler's flux psimhu atan and orbital albedo, MPAS-Seaice's column
+thermodynamics, shortwave and mixed layer) take, without this
 opt-in, ``cr_trig64_g239.cuh`` (:func:`route` with ``corrected=True``,
 :func:`cr_header_text`): the same ``g239::g239_*`` names over woof's
 ``wcr_sin``/``wcr_atan`` (``f64cr.cuh``) and CORE-MATH's ``cr_cos``
