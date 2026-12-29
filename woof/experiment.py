@@ -3094,9 +3094,15 @@ def _leave_unusable_tree_settings_off(raw: dict, dom: dict, grid_id: int, kw: di
     from woof.config import KEPS_PBL_SCHEME
     if ("bl_pbl_physics" in dom
             and int(dom["bl_pbl_physics"] or 0) in (0, KEPS_PBL_SCHEME)):
-        for key in ("topo_wind", "gwd_opt"):
-            if key not in dom and kw.get(key):
-                kw[key] = 0
+        off = [key for key in ("topo_wind", "gwd_opt") if key not in dom and kw.get(key)]
+        if off:
+            warn(f"domain grid_id = {grid_id} of {source} runs without "
+                 + " and ".join(f"{key} = {kw[key]}" for key in off)
+                 + ", which [shared] sets for the whole tree: its bl_pbl_physics = "
+                 f"{int(dom['bl_pbl_physics'] or 0)} does not carry terrain drag",
+                 why="State the key as 0 in this domain's own table to say so in the file.",
+                 once=True)
+        kw.update(dict.fromkeys(off, 0))
     table = raw.get("relocation")
     moved = (isinstance(table, dict) and table.get("enabled") is True
              and table.get("grid_id") == grid_id

@@ -5013,9 +5013,12 @@ friends). So far:
   tracer object, thickness categories, salinity profiles, initial ice
   state, coupler fields, aggregate and state update), and its BL99
   vertical thermodynamics (`ice_atmo`'s stability-corrected boundary
-  layer, the temperature solve, growth and melt, snow ice). That
-  thermodynamics runs only with the LGPL libm opt-in
-  `WOOF_GLIBC239_LIBM64=1`, because it needs glibc's atan word for word.
+  layer, the temperature solve, growth and melt, snow ice). Its
+  boundary layer calls atan, and the shortwaves call sin, cos, atan and
+  asin: correct mode takes the correctly rounded functions (MIT, in every
+  build), exact mode needs glibc's words and so the LGPL libm opt-in
+  `WOOF_GLIBC239_LIBM64=1`, without which it is refused by name
+  (`woof_quirk_corrections = 'all'` or `'none'` decides over the mode).
   Also its ITD thermodynamics (BL99 or mushy: the linear remap of the
   thickness distribution or the delta function, frazil and new ice,
   lateral melt, rebinning and zapping, with level, CESM or topo ponds),
@@ -5025,17 +5028,15 @@ friends). So far:
   Registry default: the orbit, the solar zenith angle and `run_dEdd` with
   level, CESM, topo or no ponds, on BL99, mushy or zero-layer ice), the
   CCSM3 shortwave with constant or computed albedos, the coupled
-  shortwave, `column_prep_radiation` and the initial shortwave. The
-  computed albedos need the opt-in for glibc's atan, and the
-  delta-Eddington shortwave needs it for glibc's sin, cos, atan and asin
-  (the opt-in now carries asin). Also the coupling preparation
+  shortwave, `column_prep_radiation` and the initial shortwave. Also the
+  coupling preparation
   (`seaice_column_coupling_prep` and `seaice_column_scale_fluxes`: cell
   albedos, pond freshwater feedback, shortwave scaling, fluxes per unit
   ice area; RKIND 4 and 8, no opt-in), with the stand-alone ocean mixed
   layer it runs first by default (`ocean_mixed_layer_v842`: the open
   ocean's boundary layer and `colpkg_ocn_mixed_layer`'s SST and
-  freezing/melting potential; RKIND 8, and it needs the opt-in for
-  glibc's atan). Four v8.4.2 column bugs keep their words by default and have
+  freezing/melting potential; RKIND 8, its atan as the thermodynamics'
+  above). Four v8.4.2 column bugs keep their words by default and have
   named opt-in corrections (`woof_v842_corrections`): the swapped coupled
   surface and conductive fluxes, the ice velocity in the boundary layer
   (a vertex's u and no v), CCSM3's absorbed shortwave over `ncat`

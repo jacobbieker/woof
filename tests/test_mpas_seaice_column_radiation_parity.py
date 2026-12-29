@@ -229,7 +229,7 @@ def test_gpu_matches_the_v842_oracle_word_for_word_with_glibc_s_atan(glibc239):
 def test_a_mutated_evaluation_order_is_caught(monkeypatch, glibc239, original, mutated, field, case):
     source = crad.module_source
     assert source().count(original) == 1
-    monkeypatch.setattr(crad, "module_source", lambda: source().replace(original, mutated))
+    monkeypatch.setattr(crad, "module_source", lambda *a: source(*a).replace(original, mutated))
     crad._module_on.cache_clear()
     try:
         got, _ = co.run_gpu(_case(case))

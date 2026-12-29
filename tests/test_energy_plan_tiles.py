@@ -762,9 +762,12 @@ def test_tile_overrides(parent_cu, dx, leaf, expected):
 
 @pytest.mark.parametrize("drag", [
     {"gwd_opt": 1}, {"gwd_opt": 3}, {"topo_wind": 1}, {"topo_wind": 2, "gwd_opt": 3}])
-def test_les_leaf_turns_the_parents_terrain_drag_off(drag):
+def test_les_leaf_turns_the_parents_terrain_drag_off(drag, monkeypatch):
+    said = []
+    monkeypatch.setattr(tiles, "warn", lambda action, *a, **k: said.append(action))
     assert tiles.tile_overrides(drag, child_dx_m=100.0, leaf=True) == {
         **tiles.LES_PHYSICS_RECIPE, **dict.fromkeys(drag, 0)}
+    assert len(said) == 1 and all(f"{key} = {value}" in said[0] for key, value in drag.items())
     # Boundary-layer tiles keep it.
     assert tiles.tile_overrides(drag, child_dx_m=300.0, leaf=True) == {}
     assert tiles.tile_overrides(drag, child_dx_m=500.0, leaf=False) == {}

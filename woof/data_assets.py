@@ -66,6 +66,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from woof import shared_data
+
 #: PyPI name of the companion distribution, spelled once.
 COMPANION_DISTRIBUTION = "recast-woof-data"
 
@@ -494,7 +496,8 @@ def data_path(relative: str | Path) -> Path:
     if _is_verify_oracle(posix):
         return verify_oracle_path(posix)
     root = companion_root() if _is_companion(posix) else _PACKAGE_DATA_ROOT
-    return root.joinpath(*posix.split("/")) if posix else root
+    found = root.joinpath(*posix.split("/")) if posix else root
+    return shared_data.path(f"data/{posix}") if root == _PACKAGE_DATA_ROOT and not found.exists() else found
 
 
 #: The two directories, resolved.  Named because they are what the
