@@ -396,6 +396,11 @@ def stage_tables_for_run(experiment, *, say=print) -> str | None:
     if not missing:
         return None
     families = tuple(dict.fromkeys(item.scheme for item in missing))
+    if any(name in tables.FETCHED_ON_REQUEST for name in families):
+        try:
+            tables.ensure(experiment, fetch=False)  # says which command fetches it; a run does not
+        except (OSError, ValueError) as error:
+            return str(error)
     say(f"tables: the {', '.join(TABLE_SCHEME_NAMES.get(name, name) for name in families)} scheme reads "
         f"{', '.join(item.path.name for item in missing)} "
         f"({sum(item.bytes for item in missing) / 1e6:.0f} MB on disk, once); making or fetching them before the forecast")

@@ -49,6 +49,9 @@ def test_a_run_without_the_tables_stops_with_the_one_command_that_fetches_them(t
         with pytest.raises(tables.MissingTableAssets, match="woof fetch-tables --schemes fast-sbm`") as stopped:
             ask({"mp_physics": 30})
         assert "--replace-damaged" not in str(stopped.value) and not list(tmp_path.iterdir())
+    from woof.preparation_assets import stage_tables_for_run
+    said = []
+    assert "woof fetch-tables --schemes fast-sbm`" in stage_tables_for_run({"mp_physics": 30}, say=said.append) and not said
     with pytest.raises(tables.MissingTableAssets, match="woof fetch-tables --schemes fast-sbm`"):
         tables.table_path("fast-sbm", tmp_path / "tables-float32.npz")
 

@@ -1530,6 +1530,15 @@ def stage_tables_for_config(config, source_dir=None) -> int:
         print(f"{label}: REFUSED: cannot read the configuration: {error}", file=sys.stderr)
         return 2
     missing = tables.not_yet_here(experiment)
+    asked = tuple(dict.fromkeys(item.scheme for item in missing if item.scheme in tables.FETCHED_ON_REQUEST))
+    if asked and not source_dir:  # this command is the request
+        try:
+            tables.stage_schemes(asked)
+        except (TableAssetError, OSError, ValueError) as error:
+            print(f"{label}: REFUSED: {error}", file=sys.stderr)
+            return 2
+        print(f"{label}: fetched and made {', '.join(item.path.name for item in missing if item.scheme in asked)}")
+        missing = tables.not_yet_here(experiment)
     families = tuple(dict.fromkeys(item.scheme for item in missing))
     domains = _run_acquired_wif_domains(experiment, config)
     code = 0

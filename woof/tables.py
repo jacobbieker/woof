@@ -419,7 +419,7 @@ def not_yet_here(config_or_schemes) -> tuple[TableFile, ...]:
     """The tables a run still has to download, from their names alone; no file is read or hashed."""
     files = {}
     for family, cfg in _requests(config_or_schemes):
-        if family in DOWNLOADED_FAMILIES:
+        if family in DOWNLOADED_FAMILIES or family in FETCHED_ON_REQUEST:
             for item in _files(family, cfg):
                 files.setdefault(item.path, item)
     return tuple(item for item in files.values() if not item.path.is_file())
