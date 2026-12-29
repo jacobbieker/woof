@@ -17,11 +17,27 @@ hours while its legs queued, so no run on main completed for days. The full
 Linux suite runs on the schedule instead: 06:17 UTC (with the macOS jobs) and
 00:17, 12:17 and 18:17 UTC (Linux only), each on the head of main when it
 starts, each cron entry in a concurrency group of its own, so four full runs a
-day replace one per merge and a pull request still tests its merge result. On a pull request
-they run only when it changes `woof/backend/`, `tools/metal_*`,
-`tools/f64_soft*`, `tests/test_metal_*`, `pixi.toml`/`pixi.lock` or
-`.github/ci/`, or carries the `macos-ci` label (adding the label starts a
-run). The `changes` job decides this and writes its reason to the run summary.
+day replace one per merge and a pull request still tests its merge result.
+
+On a pull request the macOS jobs run only when it carries the `macos-ci` label;
+adding the label starts a run. The `changes` job decides this and writes its
+reason to the run summary. Set the label once, when the work is finished, not
+while it is still being pushed to. **A pull request that touches the
+native build (`.github/ci/build_native.py`) carries the label as a rule**: runs
+on a Mac of our own do not cover GitHub's build. The label does not build the
+Mac wheel: a change to `publish-metal.yml`, `tools/metal_woof_project.py`,
+`setup.py` or `tools/stage_wheel_bridges.py` needs a manual run of
+`publish-metal.yml` with `publish` off. Until 2026-12-27 a change to the Metal files, the
+environments or `.github/ci/` started them too: of the 1,070 macOS jobs asked
+for in the week before, 985 were cancelled while they waited for a machine and
+16 passed.
+
+A night whose macOS tests did not finish has no result, which is not a pass. The
+Linux job `macOS jobs of the last three nights`
+(`.github/ci/macos_nights.py`) lists the last three nightly runs in its summary
+and fails when no macOS test job finished in any of them. The build and the GPU
+probe do not count.
+
 A public repository gets only a few concurrent macOS jobs, and GitHub
 offers no per-workflow runner priority. Every PR run used to take 13 of them,
 for up to 4 h each, so `publish-metal.yml`'s macOS wheel build waited behind
@@ -58,6 +74,7 @@ are bound to PyPI trusted publishing.
 | `macos (macos-15, mlx env, N)` | macos-15 | `mlx` | The same legs as `cpu` | The CPU tier passes on macOS in the environment Mac users run (`WOOF_BACKEND=mlx` is set by the env) |
 | `metal probe + device-free translator checks` | macos-15 | `mlx` | Checks for an Apple-silicon GPU (`mx.metal.device_info()` architecture `applegpu_*`). Without one it still runs `tools/metal_translation_census.py --translate-only --gate` (both rounding modes) and `tools/f64_soft_grade.py host` | Every CUDA kernel unit translates to MSL, and the soft-binary64 header is word-exact on the host. Whether Metal exists is reported |
 | `metal gates (GPUWM_WRF_EXACT=0/1)` | macos-15 | `mlx` | Runs only if the probe found an Apple-silicon GPU: the Kessler, WSM6 and YSU WRF 4.6.1 parity files, `test_metal_launch_ordering`, `test_metal_memory_order`, `test_metal_mapped_host_memory`, and `tools/f64_soft_grade.py gpu` | The Metal backend reproduces the WRF oracles word for word |
+| `macOS jobs of the last three nights` | ubuntu-24.04 | none | After the nightly macOS jobs: lists what the last three nights got | At least one macOS test job finished in the three nights, or there are not yet three such nights |
 | `cuda (self-hosted, GPUWM_WRF_EXACT=0/1)` | `[self-hosted, linux, cuda]` | `default` | Opt-in. The three WRF 4.6.1 parity files in both modes. With `EXACT=0`, also the pytest members of `components/hex/tools/battery/gpu_gates.txt` (`-m "not assets"`; their `bigcard` members fit a 48 GB card) | The CUDA backend passes the parity gates and the hex GPU gates |
 
 Each test leg uploads its junit XML (`junit-*` artifacts) and writes its
@@ -234,6 +251,10 @@ source built for Apple silicon. It never touches `publish.yml` or
   the texts of the crates linked into its programs. The wheel lists every
   archive's checksum and the release that holds it. `rw_href` is left out: it
   needs an NVIDIA card.
+- **Linux and Windows:** `tools/build_bridge_bundle.py pack` puts the same three
+  texts, for everything its programs link, in `assets/licences/` of a bundle. The
+  wheels carry theirs in their own `licenses/` folder. This repository publishes
+  no Linux or Windows bundle, so this holds for one built from it.
 - **Reuse:** an archive that an earlier version's release holds is used from
   there and not attached again. That version must be on PyPI, the file must
   come from GitHub Actions, and a fresh download must have the recorded size
@@ -269,13 +290,20 @@ source built for Apple silicon. It never touches `publish.yml` or
   its GitHub release `metal-v<version>` is not built for publishing.
 - **Attach** (`.github/ci/attach_bundle.py`): straight after the upload to PyPI,
   a Linux job adds the new archives to the release of that version, and checks
-  that all the wheel names can be read without a login. It is the only job here
-  that may write to the repository. It never replaces or deletes a file, so it can
+  that all the wheel names can be read without a login. Only it and the next
+  job may write to the repository. It never replaces or deletes a file, so it can
   be run again on its own ("Re-run failed jobs"), within the 14 days GitHub
   keeps the build's files. If an upload broke off half way, GitHub can keep an
   empty file under the name; the job then stops, and a person has to remove it.
   A run that publishes nothing says what it would attach, without the right to
   write.
+- **Attach what is missing** (`.github/ci/attach_missing.py`): every scheduled
+  run reads the newest wheel on PyPI and looks for the archives it names. If the
+  attach job had failed or was cancelled, it attaches them, taken from the run
+  that built that very wheel, so from the version's own tag. It fails when that
+  run's files have expired, when a file on the release has other bytes, and when
+  an archive on an earlier release is gone. Then a newer version has to be
+  published. It replaces nothing either.
 
 `macos-arm64` is not one of recast-woof's bundle platforms
 (`bridge_assets.SUPPORTED_PLATFORMS`): only a `metal-woof` wheel of
