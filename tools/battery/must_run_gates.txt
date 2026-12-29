@@ -359,6 +359,7 @@ tests/test_build_drops_release_excluded.py  needs RELEASE-EXCLUDE.txt, which the
 # 3.0.6 shared-host card lock folder (fix/306-shared-host-global-hints).
 tests/test_card_lock_folder_shared.py  needs POSIX folder modes and an account that is not root: on Windows there are no such modes, and root writes any folder, so the refusal it checks cannot happen; the Linux CPU leg (a non-root runner) runs it.
 # 3.0.13 regional speed decks and the shared-card lock: module-level skips that were not declared.
+tests/test_native_archive.py  needs POSIX folder modes and executable bits: the archive of programs it checks is only in metal-woof, the macOS wheel; every Linux and macOS leg runs it.
 tests/test_multi_run_card_sharing.py  needs POSIX file locks: the counted card lock it checks does not exist on Windows; every Linux leg runs it.
 tests/test_regional_fast_physics_gpu.py  needs a CUDA device and CuPy; it is skipped without them, and the GPU shard leg (tools/battery/gpu_shard_files.txt) runs it.
 tests/test_rrtmg_fast_gpu.py  needs a CUDA device and CuPy; it is skipped without them, and the GPU shard leg (tools/battery/gpu_shard_files.txt) runs it.

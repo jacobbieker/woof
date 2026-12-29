@@ -227,8 +227,9 @@ def test_the_fast_form_is_the_ordinary_scheme(monkeypatch, case):
     assert ordinary["qr"].max() > 1e-3 and rain > 100, f"the columns do not rain: {ordinary['qr'].max()}, {rain}"
     differ = any((fast[name] != ordinary[name]).any() for name in ("qv", "qr", "qi", "thp") if name in fast)
     from woof import backend
-    if not differ and backend.active() == "host":
-        pytest.skip("WOOF_BACKEND=host compiles a unit as it is written: this scheme has no second form there")
+    if not differ and backend.active() in ("host", "mlx"):
+        pytest.skip("this scheme has no second form here: the CPU backend compiles a unit as written, and the binary32 "
+                    "forms are CUDA's (woof.fp32)")
     assert differ, "both runs were one form"
     said = faults(ordinary, fast, nudged, size=SIZE.get(case, 2e-6),
                   absolute={"refl": 0.02, **WRF_SCATTER.get(mp, {}), **SHIFTED.get(case, {})})

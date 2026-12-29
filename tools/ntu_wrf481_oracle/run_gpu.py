@@ -52,6 +52,7 @@ def run(batch, out, version="wrf_481", has_req=True, diag=True):
                     ccnty=meta["ccnty"], restart=meta["restart"], version=version)
     fields = {ENGINE[n]: dev[n] for n in ENGINE}
     fields["w"] = dev["W"]
+    fields["rho_dry"] = 1.0 / dev["ALT"]        # only a default run's kernel reads it
     z2 = lambda: cp.zeros((1, ncol), dtype=cp.float32)  # noqa: E731
     surface = dict(rainnc=dev["RAINNC"], rainncv=z2(), snownc=dev["SNOWNC"],
                    snowncv=z2(), graupelnc=dev["GRAPNC"], graupelncv=z2(),
