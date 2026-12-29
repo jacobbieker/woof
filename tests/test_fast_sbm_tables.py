@@ -1,4 +1,4 @@
-"""The packaged fast SBM tables and their loader.
+"""The fast SBM tables `woof fetch-tables --schemes fast-sbm` fetches, and their loader.
 
 THE BREAKAGE THESE GATES PREVENT
 --------------------------------
@@ -27,6 +27,7 @@ from __future__ import annotations
 import ast
 import dataclasses
 import hashlib
+import json
 import math
 import subprocess
 import sys
@@ -37,12 +38,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from tools.fast_sbm_host import tables as T
-from tools.fast_sbm_host.constants import FsbmRefusal
+import _fetched_sets
+from woof.core import fast_sbm_tables as T
+from woof.core.fast_sbm_tables import FsbmRefusal
+
+pytestmark = _fetched_sets.needs_fast_sbm
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "woof" / "data" / "fast_sbm"
-TABLE_DIR = DATA / "SBM_input_33"
+TABLE_DIR = T.table_folder() / T.TEXT_FOLDER
 
 #: Fast-sbm design, appendix A: bytes and SHA-256 of each member FSBM opens.
 APPENDIX_A = {
@@ -150,8 +154,7 @@ def _mirror(tmp_path: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 def test_every_packaged_file_matches_appendix_a_and_is_lf_only():
-    present = sorted(p.name for p in TABLE_DIR.iterdir())
-    assert present == sorted([*APPENDIX_A, "MANIFEST.sha256"])
+    assert sorted(p.name for p in TABLE_DIR.iterdir()) == sorted(APPENDIX_A)
     for name, (size, sha) in APPENDIX_A.items():
         data = (TABLE_DIR / name).read_bytes()
         assert len(data) == size, name
@@ -164,13 +167,6 @@ def test_the_loader_pins_are_appendix_a():
     assert T.TABLE_PINS == APPENDIX_A
     assert T.ARCHIVE_SHA256 == ARCHIVE_SHA256
     assert T.ARCHIVE_BYTES == 1_339_105
-
-
-def test_the_manifest_lists_every_pin_in_sha256sum_form():
-    data = (TABLE_DIR / "MANIFEST.sha256").read_bytes()
-    assert b"\r" not in data
-    expected = "".join(f"{APPENDIX_A[n][1]} *{n}\n" for n in sorted(APPENDIX_A))
-    assert data.decode("ascii") == expected
 
 
 def test_the_licence_is_a_byte_copy_of_the_p3_one():
@@ -524,8 +520,7 @@ def test_nearest_float32_rounds_once_where_double_then_cast_does_not():
 # ---------------------------------------------------------------------------
 
 def test_no_module_of_the_package_imports_cupy():
-    package = ROOT / "tools" / "fast_sbm_host"
-    for path in (package / "tables.py", package / "constants.py"):
+    for path in (ROOT / "woof" / "core" / "fast_sbm_tables.py",):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             names = []
@@ -534,14 +529,6 @@ def test_no_module_of_the_package_imports_cupy():
             elif isinstance(node, ast.ImportFrom) and node.module:
                 names = [node.module]
             assert not any(n.split(".")[0] == "cupy" for n in names), path.name
-
-
-def test_importing_the_package_reads_no_table():
-    code = ("import sys, tools.fast_sbm_host; "
-            "print('tools.fast_sbm_host.tables' in sys.modules)")
-    result = subprocess.run([sys.executable, "-c", code], cwd=ROOT,
-                            capture_output=True, text=True, check=True)
-    assert result.stdout.strip() == "False"
 
 
 def test_the_ywll_zeroing_is_a_no_op_at_33_bins(t64):
@@ -573,13 +560,10 @@ YWLL_SLICE_ORDER_HPA = (1000, 750, 500)
 ICE_SLICE_ORDER_HPA = (300, 500, 750)
 
 
-def _oracle_read_record(build: str) -> dict[str, np.ndarray]:
-    # The fsbm-fortran-oracle item merged in wave 1, so its reader is always
-    # here; the skip that waited on it is retired and a missing reader fails.
-    from tools.fast_sbm_wrf480_oracle import fixtures
-
-    dump = fixtures.load_fixture(f"tables_{build}")
-    return {key.split(".", 1)[1]: value[0] for key, value in dump.items()
+def _oracle_read_record(build: str) -> dict[str, tuple[str, list[int], str]]:
+    """The dtype, shape and SHA-256 of each array of WRF's own dump (the dump holds NCAR's tables and is not kept)."""
+    rows = json.loads((ROOT / "tests/data/fast_sbm_oracle/table-digests.v1.json").read_text(encoding="utf-8"))
+    return {key.split(".", 1)[1]: tuple(value) for key, value in rows["builds"][build].items()
             if key.startswith("read.")}
 
 
@@ -621,8 +605,6 @@ def test_every_table_is_the_array_wrfs_own_read_filled(build, precision):
             continue
         name, mine = _loader_array(tables, field)
         covered.add(name)
-        assert mine.dtype == expected.dtype, field
-        assert mine.shape == expected.shape, field
-        assert mine.tobytes() == expected.tobytes(), field
+        assert (mine.dtype.str, list(mine.shape), hashlib.sha256(mine.tobytes(order="F")).hexdigest()) == expected, field
     loader_fields = {f.name for f in dataclasses.fields(T.FsbmTables)}
     assert covered == loader_fields - {"precision", "root"}

@@ -9,10 +9,11 @@ where HRRR held 114.
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+import _fetched_sets
 import numpy as np
 import pytest
 
-from woof.ingest import land_state as ls
+from woof.ingest import hrrr_soil_class, land_state as ls
 
 NODES = np.array([0.0, 0.01, 0.04, 0.10, 0.30, 0.60, 1.00, 1.60, 3.00])
 PROJECTION = {"lat1": 21.138123, "lon1": 237.280472, "latin1": 38.5, "latin2": 38.5,
@@ -29,8 +30,7 @@ class _State:
 
 
 def _classes():
-    with np.load(ls._TABLE.parent / "ruc-soil-class-hrrr-conus-v4.npz") as stored:
-        return stored["soil_class"].astype(int)
+    return hrrr_soil_class.load().astype(int)
 
 
 def _lend(monkeypatch, soil_type, *, when=datetime(2026, 7, 20, 12, tzinfo=timezone.utc), water=0.09):
@@ -64,6 +64,7 @@ def _index(theta, cls):
     return (theta - wilt) / (ref - wilt)
 
 
+@_fetched_sets.needs_hrrr_soil
 def test_another_soil_takes_the_wetness_not_the_volume(monkeypatch):
     state, receipt = _lend(monkeypatch, np.full((4, 5), SANDY_LOAM))
     # Cells inside a sand area: every donor cell round the point is sand.
@@ -75,12 +76,14 @@ def test_another_soil_takes_the_wetness_not_the_volume(monkeypatch):
     assert receipt["donor"]["cells_of_another_soil"] == 20
 
 
+@_fetched_sets.needs_hrrr_soil
 def test_the_same_soil_keeps_the_volume_to_the_bit(monkeypatch):
     state, receipt = _lend(monkeypatch, np.full((4, 5), SAND))
     assert np.all(np.abs(state.soil_moisture - np.float32(0.09)) < 2e-6)
     assert receipt["donor"]["cells_of_another_soil"] == 0
 
 
+@_fetched_sets.needs_hrrr_soil
 def test_an_analysis_older_than_the_class_map_keeps_its_volume(monkeypatch):
     state, receipt = _lend(monkeypatch, np.full((4, 5), SANDY_LOAM),
                            when=datetime(2019, 7, 1, 12, tzinfo=timezone.utc))
@@ -88,15 +91,43 @@ def test_an_analysis_older_than_the_class_map_keeps_its_volume(monkeypatch):
     assert receipt["donor"]["cells_of_another_soil"] == 0
 
 
+@_fetched_sets.needs_hrrr_soil
 def test_the_class_map_is_hrrrs_grid():
     classes = _classes()
     assert classes.shape == (1059, 1799) and classes.min() >= 1 and classes.max() <= 19
     assert (classes == WATER).mean() > 0.1
 
 
+@_fetched_sets.needs_hrrr_soil
 def test_strict_mode_copies_the_volume_from_the_same_cells(monkeypatch):
     import woof.wrf_exact as wrf_exact
     monkeypatch.setattr(wrf_exact, "ENABLED", True)
     state, receipt = _lend(monkeypatch, np.full((4, 5), SANDY_LOAM))
     assert float(np.median(state.soil_moisture)) == pytest.approx(0.09, abs=1e-5)
     assert receipt["donor"]["cells_of_another_soil"] == 0
+
+
+def test_without_the_map_the_volume_is_copied_and_the_start_says_so(monkeypatch, capsys):
+    """THE BREAKAGE THIS PREVENTS: the map left the package, and a start without it must not differ in silence."""
+    monkeypatch.setattr(hrrr_soil_class, "load", lambda: None)
+    classes = np.full((1059, 1799), SAND)
+    monkeypatch.setitem(globals(), "_classes", lambda: classes)
+    state, receipt = _lend(monkeypatch, np.full((4, 5), SANDY_LOAM))
+    assert np.all(np.abs(state.soil_moisture - np.float32(0.09)) < 2e-6)
+    assert receipt["donor"]["cells_of_another_soil"] == 0
+    assert hrrr_soil_class.COMMAND in receipt["donor"]["soil_map"]
+    assert hrrr_soil_class.COMMAND in "".join(capsys.readouterr())
+
+
+def test_only_the_pinned_field_is_kept(monkeypatch, tmp_path):
+    monkeypatch.setenv("WOOF_TABLE_ROOT", str(tmp_path))
+    from woof.table_assets import TableAssetError
+    asked = []
+    monkeypatch.setattr(hrrr_soil_class, "_block", lambda url: asked.append(url) or bytes(hrrr_soil_class.BYTES))
+    with pytest.raises(TableAssetError, match="not the pinned field"):
+        hrrr_soil_class.fetch()
+    assert len(asked) == 2 and "ncep.noaa.gov" in asked[0] and not hrrr_soil_class.path().exists()
+    hrrr_soil_class.path().parent.mkdir()
+    hrrr_soil_class.path().write_bytes(b"other")
+    with pytest.raises(ValueError, match="woof fetch-tables --hrrr-soil"):
+        hrrr_soil_class.load()

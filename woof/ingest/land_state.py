@@ -927,9 +927,19 @@ def _sample_land(values, donor_land, x, y, radius: int):
     return out.astype(np.float32), found
 
 
+def _has_soil_map(donor, start) -> bool:
+    """Whether the donor's water at ``start`` belongs to the class map its row names."""
+
+    from woof.physics_repairs import exact_words
+    row = donor.get("soil_class")
+    return not (row is None or exact_words()
+                or start < _utc(datetime.fromisoformat(row["valid_from"].replace("Z", "+00:00"))))
+
+
 def _donor_soil(rules, donor, model: str, shape, start):
     """``(wilting point, field capacity, saturation)`` of the donor's own soil
-    at its cells, or ``None`` where the row names no class map for ``start``.
+    at its cells, or ``None`` where the row names no class map for ``start``
+    or the map was not fetched (:mod:`woof.ingest.hrrr_soil_class`).
 
     HRRR ran on another soil map before v4 (2 Dec 2020 12Z): the water of
     neighbouring cells steps with v4's classes from that cycle on and does
@@ -937,15 +947,15 @@ def _donor_soil(rules, donor, model: str, shape, start):
     ``GPUWM_WRF_EXACT=1`` copies the volume too.
     """
 
-    from woof.physics_repairs import exact_words
-    wrf_exact = exact_words()
-    row = donor.get("soil_class")
-    if row is None or wrf_exact or start < _utc(datetime.fromisoformat(row["valid_from"].replace("Z", "+00:00"))):
+    if not _has_soil_map(donor, start):
         return None
-    with np.load(shared_data.path("data/soil/" + row["file"])) as stored:
-        soil_class = stored["soil_class"].astype(np.int64)
+    from woof.ingest import hrrr_soil_class
+    stored = hrrr_soil_class.load()
+    if stored is None:
+        return None
+    soil_class = stored.astype(np.int64)
     if soil_class.shape != tuple(shape):
-        raise ValueError(f"{row['file']} is {soil_class.shape}, the donor analysis {tuple(shape)}")
+        raise ValueError(f"{hrrr_soil_class.FILENAME} is {soil_class.shape}, the donor analysis {tuple(shape)}")
     wp, fc, _, sat = _hydraulics(rules, model, soil_class)
     return np.stack([wp, fc, sat])
 
@@ -1074,6 +1084,12 @@ def apply_land_state_donor(state, *, sf_surface_physics, context, receipt,
             "column_mean_after": round(float(moisture[:, covered].mean()), 4),
             "cells_of_another_soil": on_target_soil,
         }
+        if own_soil is None and soil_type is not None and _has_soil_map(donor, start):
+            from woof.ingest.hrrr_soil_class import COMMAND
+            receipt["donor"]["soil_map"] = f"not on this machine: the volume was copied, not the wetness; `{COMMAND}`"
+            _note(f"soil moisture: {donor['id']}: HRRR's soil map is not on this machine, so its water is copied as a "
+                  f"volume onto this domain's soils, unconverted (some soils start too dry or too wet). Run `{COMMAND}` "
+                  "once (7.6 MB from NOAA) and prepare the start again", warning=True)
         _note(f"soil moisture: {donor['id']} {start:%Y-%m-%d %H}Z (the target land model's own "
               f"analysis) on {receipt['donor']['land_cells_covered']} of "
               f"{int(np.count_nonzero(land))} land cell(s); top level mean "

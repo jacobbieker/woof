@@ -219,10 +219,10 @@
       "water_value": 1.0,
       "search_radius_cells": 3,
       "soil_class": {
-        "file": "ruc-soil-class-hrrr-conus-v4.npz",
+        "fetched_by": "woof fetch-tables --hrrr-soil",
         "valid_from": "2020-12-02T12:00:00Z",
         "description": "HRRR v4's own dominant soil class (SCT_DOM, 16-class STAS) at each donor cell. The donor's water crosses to the target's soil as the soil-moisture index: HRRR's sand holds 0.09 where the default texture's sandy loam of the same place wilts at 0.095.",
-        "citation": "NCEP, HRRR v4 fixed file hrrr_geo_em.d01.nc (hrrr.v4.1.22/fix/conus), a work of the United States Government."
+        "citation": "NCEP, HRRR v4 fixed file hrrr_geo_em.d01.nc (hrrr.v4.1.22/fix/conus). The classes are Beijing Normal University's soil map (Shangguan et al. 2014, doi:10.1002/2013MS000293), whose source states no licence: not in this package, fetched from NOAA on request."
       }
     }
   ]

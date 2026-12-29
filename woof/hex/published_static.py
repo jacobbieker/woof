@@ -8,8 +8,9 @@ on the 60 km globe one cell and eight, on the 120 and 240 km globes one cell's s
 
 The same files count the blank pixels of the satellite's plant cover, two thirds of every town and nearly all land ice, as
 bare ground: London began at 23 % green in July for 43 %. ``rw_mpas_static`` leaves the blank ones out since 0.8. The package
-carries what that does to each cell of the four files (data/published-plant-cover, one factor for the twelve months where the
-blank pixels are the same all year, else the twelve values; made by tools/make_published_plant_cover.py).
+carries what that does to the cells of the four files whose blank pixels are the same all year: one factor of our own for the
+twelve months (data/published-plant-cover, made by tools/make_published_plant_cover.py). A quarter to a third of the changed
+cells need other values from month to month; those would be the satellite's data itself, so they keep the published ones.
 
 The package carries the right values of those cells (data/published-static-repairs.v1.json), by the checksum of the
 published file. The commands that make a start or a sea-surface series read such a file through ``as_read``: a private copy
@@ -92,7 +93,7 @@ def blanks_left_out(static: str | Path) -> bool:
 
 
 def write_plant_cover(path: Path, mesh: str, plants: str | Path = PLANTS) -> int:
-    """The published mesh's plant cover without the blank pixels, written into ``path``: a private copy of its file, or a
+    """The published mesh's plant cover by its factors for the blank pixels, written into ``path``: a private copy of its file, or a
     start made from it. The count of cells, 0 where the package has none for the mesh."""
     file = Path(plants) / f"{mesh}.npz"
     if not file.is_file():
@@ -100,7 +101,7 @@ def write_plant_cover(path: Path, mesh: str, plants: str | Path = PLANTS) -> int
     from netCDF4 import Dataset
     from .netcdf_lock import NETCDF
     with np.load(file, allow_pickle=False) as kept:
-        cell, factor, whole, months = (kept[name] for name in ("cell", "factor", "whole", "months"))
+        cell, factor = kept["cell"], kept["factor"]
     with NETCDF, Dataset(str(path), "r+") as data:
         data.set_auto_maskandscale(False)
         if "greenfrac" not in data.variables:
@@ -108,15 +109,13 @@ def write_plant_cover(path: Path, mesh: str, plants: str | Path = PLANTS) -> int
         green = np.asarray(data["greenfrac"][...])
         held = green.reshape(-1, green.shape[-1])
         held[cell] = held[cell] * factor[:, None]
-        held[whole] = months
         data["greenfrac"][...] = green
-        cells = np.concatenate([cell, whole])
-        for name, value in (("shdmin", held[cells].min(axis=1)), ("shdmax", held[cells].max(axis=1))):
+        for name, value in (("shdmin", held[cell].min(axis=1)), ("shdmax", held[cell].max(axis=1))):
             if name in data.variables:
                 least_most = np.asarray(data[name][...])
-                least_most.reshape(-1)[cells] = value
+                least_most.reshape(-1)[cell] = value
                 data[name][...] = least_most
-    return int(cells.size)
+    return int(cell.size)
 
 
 def complete_start(init: Path, record: Mapping[str, Any] | None) -> None:

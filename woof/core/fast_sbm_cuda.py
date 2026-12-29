@@ -1,18 +1,16 @@
-"""Device column entry for FAST_SBM, using packaged initialiser tables.
+"""Device column entry for FAST_SBM, using the fetched initialiser tables (woof.core.fast_sbm_tables).
 
 No compiler, oracle fixture or host reference is needed at forecast time.
 All mutable workspace is supplied by the state scratch allocator.
 """
 from functools import lru_cache
 from pathlib import Path
-import hashlib,json
 import numpy as np
 from woof.core.device_cache import module_cache
 from woof.core.fast_sbm_contract import (CUDA_OPTIONS,FLAG_FIELDS,TABLE_ORDER,
                                         EXTRA_TABLES,STATE_FIELDS,corrected_flags)
 
 KERNEL_DIR=Path(__file__).parent/"kernels"
-DATA=Path(__file__).parents[1]/"data/fast_sbm"
 
 @module_cache(maxsize=None)
 def module(device):
@@ -38,11 +36,7 @@ def module(device):
 def tables(device,precision="float32"):
     import cupy as cp
     from woof.tables import table_path
-    path=table_path("fast-sbm", DATA/f"tables-{precision}.npz")
-    manifest=json.loads(table_path("fast-sbm", DATA/"packed-manifest.json").read_text())
-    expected=manifest["outputs"][path.name]
-    if hashlib.sha256(path.read_bytes()).hexdigest()!=expected:
-        raise RuntimeError(f"FAST_SBM initialiser table hash differs: {path}")
+    path=table_path("fast-sbm", f"tables-{precision}.npz")
     dtype=np.float32 if precision=="float32" else np.float64
     with cp.cuda.Device(device),np.load(path,allow_pickle=False) as data:
         arrays=[cp.asarray(data[name],dtype=dtype) for name in TABLE_ORDER]

@@ -16,10 +16,11 @@ both fields again on the mesh the start carries, and the background albedo of it
 after the start (seconds; nothing is copied or downloaded). Land ice, sea ice and cells the start has rewritten keep
 their values. The drag statistics are moved the same way where the 30-second terrain and land use are on the machine.
 The published global meshes (240, 120, 60 and 30 km) come with a ready static, so their machine may hold
-no geography: the package carries both forms of their albedo (data/albedo-places, 7 MB), and their drag statistics stay
-as published (the terrain's standard deviation is 3 to 4 % from the centred one at 30 km, 2 % at 60 km). Where the file
-cannot be made (no builder, no MODIS archive) the run goes on with the start's own values and says so by name, as every
-correction does (woof.hex.correct_mode).
+no geography: their albedo is moved once the two MODIS archives are there (``woof fetch-geog --datasets
+albedo_modis,maxsnowalb_modis``, 82 MB from NCAR, whose terms do not let the package carry the fields), and their drag
+statistics stay as published (the terrain's standard deviation is 3 to 4 % from the centred one at 30 km, 2 % at 60 km).
+Where the file cannot be made (no builder, no MODIS archive) the run goes on with the start's own values and says so by
+name, as every correction does (woof.hex.correct_mode).
 """
 from __future__ import annotations
 
@@ -40,9 +41,8 @@ SCHEMA = "gpuwm-hex.albedo-place/v1"
 DATASETS = ("albedo_modis", "maxsnowalb_modis")
 #: The two the drag statistics are made from.
 DRAG_DATASETS = ("topo_gmted2010_30s", "landuse_30s")
-#: Both forms of the published global meshes, packed by ``rw_mpas_static albedo-place --make-table``.
-TABLES = Path(__file__).with_name("data") / "albedo-places"
-TABLE_MAGIC = b"RWALBPL1"
+#: The global meshes; the published ones have a ready static.
+MESHES = Path(__file__).with_name("data") / "global-runs.v1.json"
 
 
 def wanted_form(mode: str, correct_skip=()) -> str:
@@ -65,60 +65,17 @@ def builder_words(forecast_args: Sequence[Any] | None) -> list[str]:
     return ["--native-subpixels"] if forecast_arg_physics(forecast_args).get("mode") == "exact" else []
 
 
-def table_for(start: str | Path, tables: str | Path = TABLES) -> Path | None:
-    """The packed forms of the published mesh ``start`` is on, by the grid its static names as its own."""
+def on_published_mesh(start: str | Path) -> bool:
+    """Whether ``start`` is on a global mesh that comes with a ready static, by the grid its static names as its own."""
     from netCDF4 import Dataset
     from .netcdf_lock import NETCDF
     with NETCDF, Dataset(str(start)) as data:
-        cells = len(data.dimensions["nCells"]) if "nCells" in data.dimensions else None
         try:
             grid = json.loads(data.getncattr("rw_static_provenance_json"))["grid_sha256"]
         except (AttributeError, KeyError, TypeError, ValueError):
-            return None
-    for table in sorted(Path(tables).glob("*.bin")):
-        with table.open("rb") as stream:
-            if stream.read(8) != TABLE_MAGIC:
-                continue
-            header = json.loads(stream.read(int.from_bytes(stream.read(4), "little")))
-        if header["grid_sha256"] == grid and header["n_cells"] == cells:
-            return table
-    return None
-
-
-def table_with_land(table: Path, start: str | Path, out: Path) -> Path:
-    """``table`` for the start's own land: a copy at ``out`` with room for the cells that ``published_static`` made land,
-    else ``table`` itself.
-
-    THE BREAKAGE THIS PREVENTS: the packed table is for the land mask of the published file and the builder refuses it on
-    any other, so a plain start of the 30 and 60 km globes kept MPAS-A's places on a machine without the geography. The
-    new cells hold their right albedo already: their words are zero, which no start holds, and the builder keeps them."""
-    import hashlib
-
-    import numpy as np
-    from netCDF4 import Dataset
-    from .netcdf_lock import NETCDF
-    from .published_static import table as repairs
-    raw = Path(table).read_bytes()
-    size = int.from_bytes(raw[8:12], "little")
-    header = json.loads(raw[12:12 + size])
-    with NETCDF, Dataset(str(start)) as data:
-        land = np.asarray(data["landmask"][:]).reshape(-1).astype(np.uint8)
-    said = lambda mask: hashlib.sha256(mask.tobytes()).hexdigest()
-    if said(land) == header["landmask_sha256"]:
-        return Path(table)
-    for row in repairs().values():
-        new = np.array([item["cell"] for item in row["cells"] if "landmask" in item["fields"]], dtype=np.int64)
-        published = land.copy()
-        published[new[new < land.size]] = 0
-        if said(published) != header["landmask_sha256"]:
-            continue
-        kept = published[land != 0] != 0
-        words = np.zeros((30, kept.size), dtype=np.uint8)
-        words[:, kept] = np.frombuffer(raw, dtype=np.uint8, offset=12 + size).reshape(30, -1)
-        text = json.dumps({**header, "land_cells": int(kept.size), "landmask_sha256": said(land)}).encode()
-        Path(out).write_bytes(TABLE_MAGIC + len(text).to_bytes(4, "little") + text + words.tobytes())
-        return Path(out)
-    return Path(table)
+            return False
+    meshes = json.loads(MESHES.read_text(encoding="utf-8"))["meshes"].values()
+    return any(row["grid_sha256"] == grid and (row.get("static") or {}).get("url") for row in meshes)
 
 
 def _speaks(builder: Path) -> bool:
@@ -127,7 +84,7 @@ def _speaks(builder: Path) -> bool:
 
 
 def place(start: str | Path, wanted: str, out: str | Path, *, geog: str | Path | None = None,
-          builder: str | Path | None = None, tables: str | Path = TABLES,
+          builder: str | Path | None = None,
           run: Callable[..., Any] = subprocess.run) -> dict[str, Any]:
     """The record of ``rw_mpas_static albedo-place`` on ``start``: ``file`` is the side file, None when the start
     holds the wanted form already. ``gap`` names what is missing when it cannot be made."""
@@ -151,23 +108,20 @@ def place(start: str | Path, wanted: str, out: str | Path, *, geog: str | Path |
         except PointPlanRefusal:
             geog = None
     absent = lambda names: [name for name in names if geog is None or not (Path(geog) / name / "index").is_file()]
-    missing, table = absent(DATASETS), table_for(start, tables)
-    if missing and table is None:
+    missing = absent(DATASETS)
+    if missing:
         return gap(f"the MODIS archive(s) {' and '.join(missing)} are not in {geog or 'any WPS_GEOG folder'}; stage them "
                    f"with `woof fetch-geog --datasets {','.join(DATASETS)}` (82 MB)")
     out.parent.mkdir(parents=True, exist_ok=True)
     partial = out.with_name(f".{out.name}.{os.getpid()}.partial")
     receipt = partial.with_name(partial.name + ".json")
-    widened = partial.with_name(partial.name + ".table")
     began = time.monotonic()
     try:
-        if table is not None:
-            table = table_with_land(table, start, widened)
+        published = on_published_mesh(start)
         result = run([str(exe), "albedo-place", "--start", str(start), "--out", str(partial), "--places", wanted,
-                      *(["--table", str(table)] if table is not None else []),
-                      *(["--geog", str(geog)] if not missing or (geog is not None and wanted == NATIVE) else []),
+                      "--geog", str(geog),
                       # A published mesh keeps the drag statistics it was published with, geography or not.
-                      *(["--keep-drag"] if table is not None and wanted == CENTRED else []),
+                      *(["--keep-drag"] if published and wanted == CENTRED else []),
                       "--receipt", str(receipt), "--clobber"], capture_output=True, text=True)
         if result.returncode != 0:
             return gap(f"rw_mpas_static albedo-place exited {result.returncode}: "
@@ -176,7 +130,7 @@ def place(start: str | Path, wanted: str, out: str | Path, *, geog: str | Path |
         record.update(held=native["held"], fields=native["fields"], background_changed=native["background_changed"],
                       forms_from=native["forms_from"], drag=native.get("drag"),
                       builder=str(exe), seconds=round(time.monotonic() - began, 2))
-        if record["drag"] is None and table is None and absent(DRAG_DATASETS) and native["held"] != "both":
+        if record["drag"] is None and not published and absent(DRAG_DATASETS) and native["held"] != "both":
             record["drag_kept"] = (f"the drag statistics keep the start's boxes: {' and '.join(absent(DRAG_DATASETS))} "
                                    f"not in {geog or 'any WPS_GEOG folder'}")
         if native["held"] == "neither" and native["output_path"] is None:
@@ -189,7 +143,6 @@ def place(start: str | Path, wanted: str, out: str | Path, *, geog: str | Path |
     finally:
         partial.unlink(missing_ok=True)
         receipt.unlink(missing_ok=True)
-        widened.unlink(missing_ok=True)
 
 
 def supplier(sources: Sequence[str | Path]) -> Path | None:

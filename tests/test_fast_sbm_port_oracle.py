@@ -13,10 +13,14 @@ default) differs from WRF only through the catalogued defects.
 
 from __future__ import annotations
 
+import hashlib
+import json
+
 import numpy as np
 import pytest
 
 from tools.fast_sbm_host import host as H
+from woof.core.fast_sbm_tables import table_folder
 
 try:
     H.library()
@@ -39,8 +43,8 @@ FAMILIES = (("kc1", 16), ("kc2", 7), ("kc2g", 3), ("kc2edge", 3))
 @glibc_bits
 @pytest.mark.parametrize("build", BUILDS)
 def test_derived_tables_are_wrfs_bit_for_bit(build):
-    t = fx.load_fixture(f"tables_{build}")
-    der = {k.split(".", 1)[1]: v[0] for k, v in t.items() if k.startswith("derived.")}
+    rows = json.loads((H.REPO_ROOT / "tests/data/fast_sbm_oracle/table-digests.v1.json").read_text(encoding="utf-8"))
+    der = {k.split(".", 1)[1]: v for k, v in rows["builds"][build].items() if k.startswith("derived.")}
     d = RP.host_for(build, H.flags_wrf()).derived()
     pairs = (("xl_mg", "xl_mg_6078"), ("ima", "ima"), ("chucm", "chucm"),
              ("ecoal_wrf", "ecoalmassm"), ("prob", "prob"),
@@ -48,9 +52,10 @@ def test_derived_tables_are_wrfs_bit_for_bit(build):
              ("fccnr_con", "fccnr_con"), ("fccnr_mar", "fccnr_mar"),
              ("xccn", "xccn"), ("rccn", "rccn"))
     for mine, theirs in pairs:
-        want = np.asarray(der[theirs], dtype=np.float64).ravel(order="F")
-        assert np.array_equal(d[mine], want), mine
-    assert int(d["ikr_spon_break"][0]) == int(der["ikr_spon_break"])
+        kind, _, digest = der[theirs]
+        assert hashlib.sha256(d[mine].astype(kind).tobytes()).hexdigest() == digest, mine
+    first = d["ikr_spon_break"].astype(der["ikr_spon_break"][0])
+    assert hashlib.sha256(first.tobytes()).hexdigest() == der["ikr_spon_break"][2]
 
 
 # The packed tables were computed with glibc's libm, so comparing against them needs it too (public ci
@@ -59,7 +64,7 @@ def test_derived_tables_are_wrfs_bit_for_bit(build):
 def test_own_bin_efficiencies_match_the_packed_tables():
     """D10 corrected: each bin uses its own fall speed; compare the pinned pack."""
     mine = RP.host_for("o64", H.flags_corrected()).derived()["ecoal_own"]
-    with np.load(H.REPO_ROOT / "woof/data/fast_sbm/tables-float64.npz") as packed:
+    with np.load(table_folder() / "tables-float64.npz") as packed:
         assert np.array_equal(mine, packed["ecoal_own"])
     wrf = RP.host_for("o64", H.flags_wrf()).derived()["ecoal_wrf"]
     assert int(np.sum(mine != wrf)) > 200

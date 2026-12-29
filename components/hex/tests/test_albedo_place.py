@@ -111,15 +111,21 @@ def test_a_start_in_the_other_form_is_given_the_run_s_own(tmp_path, monkeypatch,
     """THE BREAKAGE THIS PREVENTS: every start and published static made before hex 0.7.15 holds both fields 1.85 km
     south-east of their place, and a plain run read them there."""
     exe = builder()
-    monkeypatch.setenv("GPUWM_WPS_GEOG", str(tmp_path / "none"))
-    table(tmp_path / "mesh.bin")
+    packed = table(tmp_path / "mesh.bin")
+
+    def run(words, **how):  # this mesh is made up: the program takes its two forms from a table, not from an archive
+        at = words.index("--geog")
+        monkeypatch.setenv("GPUWM_WPS_GEOG", str(tmp_path / "none"))
+        return subprocess.run([*words[:at], *words[at + 2:], "--table", str(packed)], **how)
+
+    geog = geography(tmp_path / "geog", *albedo_place.DATASETS)
     path = start(tmp_path / "init.nc", centred=centred, sea_ice=5)
     later = tmp_path / "restart-surface.nc"
     later.write_bytes(b"CDF\x01" + bytes(28))
     said = []
     correct_mode.reset_run_record()
     sources, record = albedo_place.with_places([path, later], mode, (), tmp_path / "scratch", log=said.append,
-                                               builder=exe, tables=tmp_path)
+                                               builder=exe, geog=geog, run=run)
     # The file is read right after the start, so a source read later keeps the last word.
     assert sources == [path, Path(record["file"]), later]
     assert record["held"] == ("centred" if centred else "native") and record["forms_from"] == "table"
@@ -160,7 +166,9 @@ def test_the_drag_statistics_follow_except_on_a_published_mesh(tmp_path, monkeyp
     keeps the ones it was published with, whether or not the machine holds the terrain."""
     monkeypatch.setattr(albedo_place, "_speaks", lambda exe: True)
     if on_a_published_mesh:
-        table(tmp_path / "mesh.bin")
+        meshes = tmp_path / "meshes.json"
+        meshes.write_text(json.dumps({"meshes": {"x1.24": {"grid_sha256": GRID, "static": {"url": "ready"}}}}))
+        monkeypatch.setattr(albedo_place, "MESHES", meshes)
     argv = []
 
     def run(words, **_):
@@ -179,7 +187,7 @@ def test_the_drag_statistics_follow_except_on_a_published_mesh(tmp_path, monkeyp
     geog = geography(tmp_path / "geog", *albedo_place.DATASETS, *albedo_place.DRAG_DATASETS)
     path = start(tmp_path / "init.nc", centred=mode == "exact")
     _, record = albedo_place.with_places([path], mode, (), tmp_path / "s", log=said.append, builder="rw_mpas_static",
-                                         tables=tmp_path, geog=geog, run=run)
+                                         geog=geog, run=run)
     assert ("--keep-drag" in argv) is not moves
     assert (record["drag"] is not None) is moves and any(line.startswith("DRAG") for line in said) is moves
 
@@ -199,25 +207,9 @@ def test_a_machine_without_the_terrain_says_that_the_drag_statistics_stay(tmp_pa
     correct_mode.reset_run_record()
     geog = geography(tmp_path / "geog", *albedo_place.DATASETS)
     _, record = albedo_place.with_places([start(tmp_path / "init.nc")], "correct", (), tmp_path / "s", log=said.append,
-                                         builder="rw_mpas_static", tables=tmp_path, geog=geog, run=run)
+                                         builder="rw_mpas_static", geog=geog, run=run)
     assert "topo_gmted2010_30s and landuse_30s" in record["drag_kept"]
     assert said[-1].startswith("DRAG") and "keep the start's boxes" in said[-1]
-
-
-def test_the_published_forms_leave_no_land_cell_nearly_black():
-    """THE BREAKAGE THIS PREVENTS: MPAS-A counts a water sample as 0.08 % of albedo, so a land cell on a coast was too
-    dark: the darkest July land albedo of the published 60 km mesh was 5.0 %, with the water left out it is 7.7."""
-    for path in albedo_place.TABLES.glob("*.bin"):
-        raw = path.read_bytes()
-        size = int.from_bytes(raw[8:12], "little")
-        cells = json.loads(raw[12:12 + size])["land_cells"]
-        planes = np.frombuffer(raw, np.uint8, offset=12 + size).reshape(15, 2, cells).astype(np.uint16)
-        words = planes[:, 0] | planes[:, 1] << 8
-        july = words[0] * 1.3e-3
-        shift = np.cumsum(words[3:].astype(np.int16), axis=0, dtype=np.int16)[6] * 1.0e-3
-        assert (july + shift).min() > july.min() + 1.0, path.name
-        # Without the water rule the largest change is that of the place alone, under 1.3 % at 60 km and coarser.
-        assert shift.max() > 5.0, path.name
 
 
 def test_a_run_that_cannot_make_the_file_goes_on_and_names_the_gap(tmp_path, monkeypatch, capsys):
@@ -226,8 +218,7 @@ def test_a_run_that_cannot_make_the_file_goes_on_and_names_the_gap(tmp_path, mon
     correct_mode.reset_run_record()
     monkeypatch.setattr("woof.hex.mesh_point.resolve_geog", lambda explicit: tmp_path / "none")
     with pytest.warns(Warning):
-        sources, record = albedo_place.with_places([path], "correct", (), tmp_path / "s", builder="rw_mpas_static",
-                                                   tables=tmp_path)
+        sources, record = albedo_place.with_places([path], "correct", (), tmp_path / "s", builder="rw_mpas_static")
     assert sources == [path] and "albedo_modis" in record["gap"]
     receipt = correct_mode.run_record("correct")
     assert receipt["applied"] == [] and [row["finding"] for row in receipt["gaps"]] == ["AL1"]
@@ -235,60 +226,15 @@ def test_a_run_that_cannot_make_the_file_goes_on_and_names_the_gap(tmp_path, mon
     assert "AL1 NOT APPLIED" in text and "woof fetch-geog --datasets albedo_modis,maxsnowalb_modis" in text
 
 
-def test_the_packed_table_is_found_by_its_grid_and_no_other(tmp_path):
+def test_a_published_mesh_is_known_by_its_grid(tmp_path):
     path = start(tmp_path / "init.nc")
-    assert albedo_place.table_for(path, tmp_path) is None
-    table(tmp_path / "a.bin", grid="cd" * 32)
-    assert albedo_place.table_for(path, tmp_path) is None
-    assert albedo_place.table_for(path, table(tmp_path / "b.bin").parent) == tmp_path / "b.bin"
-
-
-def test_the_packed_table_follows_the_land_that_the_start_was_given(tmp_path, monkeypatch):
-    """THE BREAKAGE THIS PREVENTS: albedo_place.table_with_land. The published 30 km globe has 19 land cells more than its
-    file says (published_static), and the builder takes a table for one land mask only."""
-    from woof.hex import published_static
-    # A machine that holds the geography makes the new cell's months from it and needs the whole mesh for that.
-    monkeypatch.setenv("GPUWM_WPS_GEOG", str(tmp_path))
-    path, packed, out = start(tmp_path / "init.nc"), table(tmp_path / "a.bin"), tmp_path / "wide.bin"
-    assert albedo_place.table_with_land(packed, path, out) == packed and not out.exists()
-    wet = int(np.flatnonzero(~LAND)[0])
+    assert not albedo_place.on_published_mesh(path)
+    rows = json.loads(albedo_place.MESHES.read_text(encoding="utf-8"))["meshes"]
+    ready = [row["grid_sha256"] for row in rows.values() if (row.get("static") or {}).get("url")]
+    assert len(ready) == 4
     with netCDF4.Dataset(path, "r+") as data:
-        data["landmask"][wet] = 1
-    assert albedo_place.table_with_land(packed, path, out) == packed  # no row explains this land: the builder refuses it
-    row = {"cells": [{"cell": wet, "fields": {"landmask": 1}}]}
-    monkeypatch.setattr(published_static, "table", lambda *a: {"mesh": row})
-    assert albedo_place.table_with_land(packed, path, out) == out
-
-    def read(file):
-        raw = file.read_bytes()
-        size = int.from_bytes(raw[8:12], "little")
-        return json.loads(raw[12:12 + size]), np.frombuffer(raw, np.uint8, offset=12 + size).reshape(30, -1)
-    (before, old), (after, new) = read(packed), read(out)
-    place = int(LAND[:wet].sum())
-    assert after["land_cells"] == before["land_cells"] + 1 == new.shape[1] and not new[:, place].any()
-    assert (np.delete(new, place, axis=1) == old).all()
-    exe = builder()  # what follows needs the built program: it takes the wider table and leaves the new cell alone
-    record = albedo_place.place(path, "centred", tmp_path / "side.nc", builder=exe, geog=tmp_path, tables=tmp_path)
-    if "grid has no" in record.get("gap", ""):
-        pytest.skip("the program of 0.8 reads a whole mesh, and this made-up start is none")
-    assert "gap" not in record and record["forms_from"] == "table"
-    with netCDF4.Dataset(record["file"]) as side, netCDF4.Dataset(path) as given:
-        assert side["albedo12m"][wet].tolist() == given["albedo12m"][wet].tolist()
-        assert side["albedo12m"][:][LAND].tolist() != given["albedo12m"][:][LAND].tolist()
-
-
-def test_the_published_meshes_have_their_tables():
-    """The four meshes with a ready static run without the geography, so the package must hold both their forms."""
-    rows = json.loads((albedo_place.TABLES.parent / "global-runs.v1.json").read_text(encoding="utf-8"))["meshes"]
-    ready = {row["grid_sha256"] for row in rows.values() if (row.get("static") or {}).get("url")}
-    held = set()
-    for path in albedo_place.TABLES.glob("*.bin"):
-        raw = path.read_bytes()
-        size = int.from_bytes(raw[8:12], "little")
-        header = json.loads(raw[12:12 + size])
-        assert raw[:8] == albedo_place.TABLE_MAGIC and len(raw) == 12 + size + 30 * header["land_cells"]
-        held.add(header["grid_sha256"])
-    assert ready == held and len(held) == 4
+        data.setncattr("rw_static_provenance_json", json.dumps({"grid_sha256": ready[0]}))
+    assert albedo_place.on_published_mesh(path)
 
 
 def test_the_two_forms_never_share_a_stored_static(tmp_path):

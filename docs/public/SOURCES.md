@@ -233,6 +233,12 @@ HRRR's own soil has there (90 % too much on the High Plains in July 2024, 140 % 
 evaporates from. A RUC start now gives that level the share of the water 1 cm down that HRRR has: half over dry ground, all of it
 over wet ground. The levels below keep the source's water. `GPUWM_WRF_EXACT=1` and `flag_sm_adj = 1` keep WRF's surface.
 
+**HRRR's soil water on other soils.** A start over the United States takes RUC's soil water from HRRR's analysis, whatever its own
+source. That water belongs to HRRR's soil map; with the map a start keeps HRRR's wetness on your domain's soils, without it the volume
+is copied and some soils start too dry or too wet. The map's source states no licence, so fetch it once: `woof fetch-tables --hrrr-soil`
+(7.6 MB, one part of a NOAA file, kept in `~/.woof/tables`). A start without it prints that command and says so in its receipt under
+`donor.soil_map`.
+
 **Frozen soil from HRRR, RRFS and RAP** is colder in these models than in the ground. Against 114 stations of the US Climate
 Reference Network on 45 winter days HRRR's frozen soil stood 5 to 6 C too cold at 5, 10 and 20 cm, with and without snow, RAP's
 4 to 5 C; soil above freezing was right to 0.4 C on average. A start keeps the source's soil. `WOOF_FROZEN_SOIL=repaired` (experimental, off by

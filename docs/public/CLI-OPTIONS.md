@@ -2007,13 +2007,14 @@ Takes no options of its own.
 | `--cam3-root DIR` | CAM table cache (same as WOOF_CAM_TABLE_ROOT) |
 | `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
 | `--from DIR` | stage from a local directory instead of downloading (offline installs); verification is identical |
+| `--hrrr-soil` | fetch only HRRR's soil classes (7.6 MB, one part of a NOAA file), which put HRRR's soil water on your domain's soils; their source states no licence, so the package has none |
 | `--ishmael` | stage the three pinned WRF adaptive-habit ice tables |
 | `--ishmael-root DIR` | ISHMAEL staging root, otherwise the selected table cache |
 | `--ocean` | also stage the 12 NOAA WOA18 monthly mixed-layer-depth files (about 85 MB) the mixed-layer ocean (sf_ocean_physics = 1 or 2) initializes from, SHA-256 verified, into the cache forecasts read (WOOF_OCEAN_CACHE, else <case data root>/ocean), so no forecast fetches them from NCEI at start |
 | `--ocean-only` | stage only the ocean climatology and leave the coefficient tables alone |
 | `--ocean-root DIR` | stage the ocean climatology into DIR (same meaning as WOOF_OCEAN_CACHE) |
 | `--replace-damaged` | with --schemes and --from, replace damaged files only after source pin verification |
-| `--schemes FAMILY` | stage only named physics table families, e.g. p3 noah tempo rrtmgp thompson38; see woof.tables |
+| `--schemes FAMILY` | stage only named physics table families, e.g. p3 noah tempo rrtmgp thompson38, or fast-sbm, whose tables no package carries (from NCAR's archive); see woof.tables |
 | `--thompson-fork` | also stage the pinned WRF 3.9 fork Thompson coefficient set (thompson_version = "wrf_39_noaa", the HRRR configurations' tables; 330 MiB) into ~/.woof/tables/thompson-wrf39-noaa: from --from DIR, packaged fork data, an explicitly selected mirror, or the release assets, SHA-256-verified against the packaged pins before install. Runs that select the fork acquire it automatically |
 | `--thompson-fork-only` | stage only the fork coefficient set and leave classic tables alone |
 | `--thompson-fork-root DIR` | stage fork tables into DIR instead of the selected fork cache |

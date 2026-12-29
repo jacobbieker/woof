@@ -214,22 +214,15 @@
     {
       "family": "fast-sbm",
       "relative": "fast_sbm/tables-float32.npz",
-      "bytes": 74647,
-      "sha256": "d41b418330fbbdf092de023963afe814732f06306f8ea31ab1f5ceb550ee7ba1",
+      "bytes": 149742,
+      "sha256": "d7160e904682a7c26e99a381b9e121161a79c786a2ffaca840cf6718e3124a8c",
       "canonical_lf": false
     },
     {
       "family": "fast-sbm",
       "relative": "fast_sbm/tables-float64.npz",
-      "bytes": 108817,
-      "sha256": "8b009ba2d1ebf29d73fbd9a605cab691591183313c10af4eb1f9e12fb0dff31a",
-      "canonical_lf": false
-    },
-    {
-      "family": "fast-sbm",
-      "relative": "fast_sbm/packed-manifest.json",
-      "bytes": 3801,
-      "sha256": "15ec63a935475acad4314be7cd21202fc9222a295bd5e00e3a86cc5282456cbc",
+      "bytes": 243402,
+      "sha256": "4eeec587e783c477f07b624d716b929026e0ac8fb25cfd799b8fcd1462332c95",
       "canonical_lf": false
     },
     {

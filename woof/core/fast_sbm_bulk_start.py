@@ -33,11 +33,8 @@ first tens of minutes.
 """
 from __future__ import annotations
 
-from pathlib import Path
-
 import numpy as np
 
-_TABLES = Path(__file__).resolve().parents[1] / "data" / "fast_sbm" / "tables-float64.npz"
 NBIN = 33
 RHO_W = 1000.0  # kg m-3
 
@@ -56,9 +53,9 @@ THRESHOLD = 1.0e-13    # the refusal's own "carries condensate" threshold
 
 
 def mass_grid_kg() -> np.ndarray:
-    """FAST_SBM bin masses (kg), the packaged ``xl`` table (grams) / 1000."""
+    """FAST_SBM bin masses (kg), the ``xl`` table (grams) / 1000."""
     from woof.tables import table_path
-    with np.load(table_path("fast-sbm", _TABLES)) as t:
+    with np.load(table_path("fast-sbm", "tables-float64.npz")) as t:
         return np.asarray(t["xl"], dtype=np.float64) * 1.0e-3
 
 

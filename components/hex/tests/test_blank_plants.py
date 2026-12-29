@@ -44,9 +44,7 @@ def test_a_published_file_and_a_start_from_it_take_the_packages_plant_cover(tmp_
     ground in the four published files, so London starts a July day at 23 % green for 43 %."""
     plants = tmp_path / "plants"
     plants.mkdir()
-    months = np.arange(12, dtype=np.float32) + 40
-    np.savez(plants / "x1.4.npz", cell=np.array([1], np.int32), factor=np.array([3], np.float32),
-             whole=np.array([2], np.int32), months=months[None])
+    np.savez(plants / "x1.4.npz", cell=np.array([1], np.int32), factor=np.array([3], np.float32))
     monkeypatch.setattr(published_static.write_plant_cover, "__defaults__", (plants,))
     file = static_file(tmp_path / "x1.4.native.static.nc")
     row = {"static_sha256": hashlib.sha256(file.read_bytes()).hexdigest(), "static_bytes": file.stat().st_size,
@@ -57,10 +55,10 @@ def test_a_published_file_and_a_start_from_it_take_the_packages_plant_cover(tmp_
     with published_static.as_read(file, tmp_path, lambda text: None) as (copy, record):
         seen = read(copy, "greenfrac", "shdmin", "shdmax")
     published_static.complete_start(start, record)
-    assert record["plant_cover_cells"] == 2 and file.read_bytes() == before
+    assert record["plant_cover_cells"] == 1 and file.read_bytes() == before
     old, = read(file, "greenfrac")
     for green, least, most in (seen, read(start, "greenfrac", "shdmin", "shdmax")):
-        assert np.array_equal(green[[0, 3]], old[[0, 3]]) and np.array_equal(green[2], months)
+        assert np.array_equal(green[[0, 2, 3]], old[[0, 2, 3]])
         assert np.allclose(green[1], 3 * old[1])
         assert np.array_equal(least[:, 0], green.min(axis=1)) and np.array_equal(most[:, 0], green.max(axis=1))
     monkeypatch.setenv(published_static.ENV, "stored")
@@ -68,23 +66,23 @@ def test_a_published_file_and_a_start_from_it_take_the_packages_plant_cover(tmp_
         assert same == file
 
 
-#: mesh: cells that keep a factor, cells that keep twelve months, and the checksum of the packed values
-#: (tools/make_published_plant_cover.py).
-PACKED: dict[str, tuple[int, int, str]] = {
-    "x1.10242": (1080, 642, "cda56049e6d471c9b466fc34927ca6953fbd1e88e5761d3aa501c97e6509549d"),
-    "x1.40962": (3573, 1495, "d1366ff9689e3cf5433d91ba210b04d378bc027b68165229beb0b1a5c76e3dcc"),
-    "x1.163842": (9577, 3389, "cfd86198adf6cedc4a75ed77ee65e0c45444bdfd52be8bc882e78f2698f21852"),
-    "x1.655362": (21039, 7922, "fd332094e1d84000cfa656507d2d8c3f654869c95fdea95a9aafdaf3aefde429"),
+#: mesh: cells that keep a factor, and the checksum of the packed values (tools/make_published_plant_cover.py).
+PACKED: dict[str, tuple[int, str]] = {
+    "x1.10242": (1080, "6ee196a71c18258afd7bda82059a09b75072ad305625788e3bdd45c4465ad814"),
+    "x1.40962": (3573, "d94b37de4922889600e6448a494daaa3a57af0c4705b1458e908dbeaa2019151"),
+    "x1.163842": (9577, "2c24668c1446b19e1ecc928e3093e521a2ab3e8c0d1d362194629aac5cabef09"),
+    "x1.655362": (21039, "edab2b4808116ea13323c3b24960181d158b8ee0947a5b4d6bc3ed943594f83d"),
 }
 
 
 @pytest.mark.parametrize("mesh", published_static.table())
-def test_the_package_holds_the_plant_cover_of_every_published_file(mesh):
+def test_the_package_holds_its_factors_for_every_published_file_and_no_data_of_the_satellite(mesh):
     with np.load(published_static.PLANTS / f"{mesh}.npz", allow_pickle=False) as kept:
-        values = {name: kept[name] for name in ("cell", "factor", "whole", "months")}
+        assert sorted(kept.files) == ["cell", "factor"]
+        values = {name: kept[name] for name in kept.files}
     digest = hashlib.sha256(b"".join(values[name].tobytes() for name in sorted(values))).hexdigest()
-    assert (values["cell"].size, values["whole"].size, digest) == PACKED[mesh]
-    assert values["factor"].min() > 0.99 and values["months"].max() <= 100 and not set(values["cell"]) & set(values["whole"])
+    assert (values["cell"].size, digest) == PACKED[mesh]
+    assert values["factor"].min() > 0.99
 
 
 def made_here(folder: Path, file: Path, builder: str = "last month's") -> Path:

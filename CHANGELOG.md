@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+**Default results change in three places**, because the package no longer carries data whose sources state no licence. Versions
+already published are not touched.
+
+- **Starts over the United States that take HRRR's soil water** copy its volume unconverted until you run `woof fetch-tables --hrrr-soil`
+  once (7.6 MB, one part of a NOAA file). Some soils then start too dry or too wet. The start prints the command, and its receipt says
+  so under `donor.soil_map`. With the file the start is the same as before.
+- **The published 240, 120, 60 and 30 km globes** keep MPAS-A's ground and snow albedo, 1.85 km out of place, until you run
+  `woof fetch-geog --datasets albedo_modis,maxsnowalb_modis` once (82 MB from NCAR). The run prints `AL1 NOT APPLIED` with the
+  command and lists it under the record's `gaps`. With the archives the albedo is right again, to about a thousandth of a per cent
+  of the earlier values.
+- **Plant cover on the same four globes**: the cells whose correction needed the satellite's own monthly values keep the published
+  ones (642, 1,495, 3,389 and 7,922 cells). The cells with one factor for the year are corrected as before.
+
+**Fast spectral bin microphysics (`mp_physics = 30`) needs `woof fetch-tables --schemes fast-sbm` once** (1.3 MB from NCAR) and stops
+with that command until then. Its answers do not change.
+
+All three commands check SHA-256, keep the files outside the package (`~/.woof/tables`, or the geography folder), so updates leave
+them alone, and take `--from DIR` (the first and third) on a machine without a network.
+
 ## 1.2.13
 
 `recast-woof[gpu-cu12]` and `[gpu-cu13]` install CuPy with its whole CUDA toolkit, so your own CuPy code (`cupy.random`, `cupy.linalg`,

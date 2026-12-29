@@ -260,6 +260,11 @@ jobs:
           key: thompson-tables-${{ hashFiles('woof/core/thompson_contract.py', 'woof/core/thompson_aerosol_contract.py') }}
       - name: stage the externalized Thompson tables (woof fetch-tables, SHA-256 verified)
         run: pixi run -e cpu --locked woof fetch-tables
+      # Two sets whose sources state no licence are in no package and not in this repository; their tests skip without them.
+      - name: fetch the FAST_SBM tables (NCAR) and HRRR's soil classes (NOAA), SHA-256 verified
+        run: |
+          pixi run -e cpu --locked woof fetch-tables --schemes fast-sbm
+          pixi run -e cpu --locked woof fetch-tables --hrrr-soil
       - name: tests/ leg ${{ matrix.leg }} of ${{ env.TEST_LEGS }}
         if: matrix.leg != 'hex' && matrix.leg != 'stage1'
         run: |
@@ -439,6 +444,11 @@ jobs:
           key: thompson-tables-${{ hashFiles('woof/core/thompson_contract.py', 'woof/core/thompson_aerosol_contract.py') }}
       - name: stage the externalized Thompson tables (woof fetch-tables, SHA-256 verified)
         run: pixi run -e mlx --locked woof fetch-tables
+      # Two sets whose sources state no licence are in no package and not in this repository; their tests skip without them.
+      - name: fetch the FAST_SBM tables (NCAR) and HRRR's soil classes (NOAA), SHA-256 verified
+        run: |
+          pixi run -e mlx --locked woof fetch-tables --schemes fast-sbm
+          pixi run -e mlx --locked woof fetch-tables --hrrr-soil
       - name: tests/ leg ${{ matrix.leg }} of ${{ env.TEST_LEGS }}
         if: matrix.leg != 'hex' && matrix.leg != 'stage1'
         run: |

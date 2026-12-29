@@ -29,8 +29,8 @@ PACKAGE = "metal_woof_data"
 MANIFEST = "MANIFEST.json"
 
 #: Each set: the files, as patterns under ``woof``.  A set is in the wheel or in the package, never half.  Every one has
-#: its source and licence in metal-woof-data/NOTICE.  Not here: data/fast_sbm, data/soil/ruc-soil-class-hrrr-conus-v4.npz,
-#: hex/data/albedo-places and hex/data/published-plant-cover (their sources state no terms this tree records), and
+#: its source and licence in metal-woof-data/NOTICE.  Not here: the fast SBM tables, HRRR's soil classes and
+#: the MODIS albedo (their sources state no licence: fetched on request, in no package), and
 #: data/wrf_radiation (its readers are part of recorded source identities).
 SETS = {
     "tempo": ("data/tempo/*",),

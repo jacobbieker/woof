@@ -78,7 +78,8 @@ blank pixel as bare ground, so a town had a third of its plants. `rw_mpas_static
 the pixels that hold a value; a cell with none takes the nearest one within 0.3 degrees. A static that does so says it in the global
 attribute `rw_mpas_blank_plants = "left out"`. `--native-subpixels`, and exact mode, count them as MPAS-A does.
 
-The ready statics of the 240, 120, 60 and 30 km globes were made before. The package carries what the repair does to their cells
-(`data/published-plant-cover`), and a start is made with it, as with the cells beside 180 degrees
+The ready statics of the 240, 120, 60 and 30 km globes were made before. The package carries a factor for each cell whose blank
+pixels are the same all year (`data/published-plant-cover`), and a start is made with it; the other changed cells, a quarter to a
+third, would need the satellite's own monthly values and stay as published. This is done as with the cells beside 180 degrees
 ([the global door](global-door.md)). A static of the 15 and 10 km globes that an older version built on your machine is built again
 once; where that is not possible it is kept, and the command says so.

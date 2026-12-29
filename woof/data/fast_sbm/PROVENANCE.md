@@ -1,12 +1,17 @@
 # Fast SBM lookup table provenance
 
-`SBM_input_33/` holds the 18 table files that WRF's fast spectral bin
-microphysics (FSBM-2, `mp_physics = 30`) opens, byte for byte as NCAR
-distributes them. They are not in the WRF repository; NCAR serves them in a
-separate archive.
+WRF's fast spectral bin microphysics (FSBM-2, `mp_physics = 30`) opens 18
+table files. They are not in the WRF repository; NCAR serves them in a
+separate archive that states no licence, so no version of this package
+carries them. `woof fetch-tables --schemes fast-sbm` downloads the archive,
+checks it and its members against the pins below, and makes the two files a
+forecast reads (`tables-float32.npz`, `tables-float64.npz`) in the user's own
+table folder. `derived-last-bits.v1.json` here holds the last four bits of the
+numbers computed from the tables, so that they are the same with every C
+library.
 
-WRF is NCAR/UCAR public domain and asks that its notice travel with partial
-copies; the notice is `LICENSE-WRF.txt` beside this file (a byte copy of
+The scheme's code is WRF's. WRF is NCAR/UCAR public domain and asks that its
+notice travel with partial copies; the notice is `LICENSE-WRF.txt` beside this file (a byte copy of
 `gpuwm/data/p3/LICENSE-WRF.txt`) and the repository `NOTICE`.
 
 ## Source
@@ -20,15 +25,12 @@ copies; the notice is `LICENSE-WRF.txt` beside this file (a byte copy of
 | Members | 54: the directory `SBM_input_33/` and 53 regular files |
 | Reader | WRF v4.8.0 `phys/module_mp_fast_sbm.F`, LF SHA-256 `fd72158202a98d4ad618ebb608eeadffd50852a9875f8bfd9bb8ad63c15f1a2e` (identical in v4.6.1 and v4.7.1) |
 
-The 18 files were extracted with Python's `tarfile` straight from the verified
-archive into this directory, never through an editor or a Windows copy tool
-(the P3 table in `gpuwm/data/p3/` picked up CR bytes that way). Every member
-is LF text with no CR byte. `SBM_input_33/MANIFEST.sha256` lists the digests
-in `sha256sum -c` form; the authority the loader checks is `TABLE_PINS` in
-`tools/fast_sbm_host/tables.py`, and `tests/test_fast_sbm_tables.py` holds
-the two equal.
+The 18 files are read with Python's `tarfile` straight from the verified
+archive. Every member is LF text with no CR byte. The authority the loader
+checks is `TABLE_PINS` in `woof/core/fast_sbm_tables.py`, and
+`tests/test_fast_sbm_tables.py` holds this page equal to it.
 
-## Packaged files
+## The files used
 
 READ is the line in `module_mp_fast_sbm.F` that consumes the file.
 
@@ -59,13 +61,13 @@ The OPEN statements are at :5443, :5497, :5546, :5596, :5646, :5693, :5798,
 files by the hard-coded path `SBM_input_33/` (:8696-8697). The FORMAT(6E13.5)
 label is `900` at :5499.
 
-## Members not packaged
+## Members not used
 
-Of the archive's 54 members, 36 are not packaged: the directory entry
+Of the archive's 54 members, 36 are not used: the directory entry
 `SBM_input_33/` itself and these 35 regular files, none of which the code
 opens.
 
-| Member | Bytes | SHA-256 | Why it is not packaged |
+| Member | Bytes | SHA-256 | Why it is not used |
 | --- | ---: | --- | --- |
 | `ckii_300mb_As` | 219107 | `0ba0124f7a559b2afae24f864f1d9e9a82105749d918b62c171bfc09ef779fee` | 43-bin per-pressure kernel; its file name and READ are commented out (:5851) |
 | `ckii_500mb_As` | 219107 | `d8494231edfc26827a47097442d6749b6068ba00624ee73b9bbc8024359b9530` | as above (:5854) |

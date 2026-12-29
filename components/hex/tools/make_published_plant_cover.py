@@ -4,8 +4,8 @@
     make_published_plant_cover.py PUBLISHED NEW OUT.npz
 
 PUBLISHED is the ready file of a global mesh and NEW the same mesh from a builder that leaves the blank pixels out. A cell whose
-twelve months change by one factor (its blank pixels are blank all year) keeps the factor, any other its twelve values. The
-cells of data/published-static-repairs.v1.json, land that the published file has as sea among them, take their values from there."""
+twelve months change by one factor (its blank pixels are blank all year) keeps the factor. Any other would need the satellite's
+twelve values, which the package does not carry: it stays as published, and is only counted. The cells of data/published-static-repairs.v1.json, land that the published file has as sea among them, take their values from there."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -20,7 +20,7 @@ from woof.hex.published_static import blanks_left_out, row_of
 SAME = 2e-6
 
 
-def table(published: Path, new: Path) -> dict[str, np.ndarray]:
+def table(published: Path, new: Path) -> tuple[dict[str, np.ndarray], int]:
     found = row_of(published)
     if found is None:
         raise SystemExit(f"{published} is not a published file of data/published-static-repairs.v1.json")
@@ -33,13 +33,13 @@ def table(published: Path, new: Path) -> dict[str, np.ndarray]:
     total = old.sum(axis=1, dtype=np.float64)
     factor = np.divide(now.sum(axis=1, dtype=np.float64), total, out=np.ones(total.shape), where=total > 0).astype(np.float32)
     one = changed & (np.abs(old * factor[:, None] - now).max(axis=1) <= SAME * now.max(axis=1))
-    cell, whole = np.flatnonzero(one).astype(np.int32), np.flatnonzero(changed & ~one).astype(np.int32)
-    return {"cell": cell, "factor": factor[cell], "whole": whole, "months": now[whole]}
+    cell = np.flatnonzero(one).astype(np.int32)
+    return {"cell": cell, "factor": factor[cell]}, int((changed & ~one).sum())
 
 
 if __name__ == "__main__":
     published, new, out = map(Path, sys.argv[1:4])
-    made = table(published, new)
+    made, left = table(published, new)
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(out, **made)
-    print(f"{out}: {made['cell'].size} cells by a factor, {made['whole'].size} by their months, {out.stat().st_size} bytes")
+    print(f"{out}: {made['cell'].size} cells by a factor, {left} more stay as published, {out.stat().st_size} bytes")

@@ -2663,6 +2663,31 @@ licenses/LICENSE-MT19937-BSD-3-Clause.txt, reads:
     SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==========================================================================
+6a. Data that is fetched on request and is not in this distribution
+==========================================================================
+
+The sources of these three sets state no licence, so no wheel, source package
+or image carries them. A command fetches each from its publisher, on your
+request, and checks its SHA-256:
+
+  - the 18 tables of WRF's fast spectral bin microphysics (FSBM-2), from
+    NCAR's archive SBM_input_33.tgz: woof fetch-tables --schemes fast-sbm.
+    This distribution holds their checksums, and the last four bits of the
+    numbers it computes from them (woof/data/fast_sbm/);
+
+  - HRRR's soil classes, which are Beijing Normal University's soil map
+    (Shangguan et al. 2014, doi:10.1002/2013MS000293), from one part of NOAA's
+    hrrr_geo_em.d01.nc: woof fetch-tables --hrrr-soil;
+
+  - NASA MODIS ground and largest snow albedo in NCAR's edition for WPS:
+    woof fetch-geog --datasets albedo_modis,maxsnowalb_modis.
+
+The factors in woof/hex/data/published-plant-cover are this project's own: the
+ratio of a mesh cell's mean plant cover with and without the blank pixels of
+NASA's MODIS plant cover (FPAR), as NCAR distributes it for WPS. They hold no
+value of that data.
+
+==========================================================================
 7. Elementary-function maths -- MIT (Arm, CORE-MATH) and the Sun notice
 ==========================================================================
 

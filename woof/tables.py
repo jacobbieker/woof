@@ -151,6 +151,8 @@ def _resolved_path(relative, original=None):
     override = os.environ.get("WOOF_TABLE_ROOT", "").strip()
     if override:
         return Path(override) / relative
+    if relative.startswith("fast_sbm/"):
+        return _user_path(relative)  # never in the package (FETCHED_ON_REQUEST)
     packaged = _packaged_path(relative)
     if original is not None and Path(original) != packaged:
         return Path(original)
@@ -337,7 +339,14 @@ def status(config_or_schemes) -> TableStatus:
     return _status(config_or_schemes)
 
 
+#: Families whose source states no licence: no version of the package carries them, no run fetches them by itself, and
+#: this command does. The value names the source.
+FETCHED_ON_REQUEST = {"fast-sbm": "1.3 MB from NCAR's archive, which states no licence"}
+
+
 def _remedy(item):
+    if item.scheme in FETCHED_ON_REQUEST:
+        return f"woof fetch-tables --schemes {item.scheme}"
     return f"woof fetch-tables --schemes {item.scheme} --from DIR --replace-damaged"
 
 
@@ -377,6 +386,11 @@ def _refuse(report):
             "with a directory holding the pinned files.")
     if report.missing:
         item = report.missing[0]
+        if item.scheme in FETCHED_ON_REQUEST:
+            raise MissingTableAssets(
+                f"{item.scheme} needs {item.path}, which is not in this package. Run `{_remedy(item)}` once "
+                f"({FETCHED_ON_REQUEST[item.scheme]}; it stays in place when the package is updated). Offline: the same "
+                "command with `--from DIR`, a folder with the archive or its files.")
         companion = ""
         if item.relative:
             from woof import data_assets
@@ -397,6 +411,7 @@ def _refuse(report):
 
 
 #: Families whose tables come over the network (or a long local build) the first time.
+#: One that is FETCHED_ON_REQUEST is not among them: a run does not fetch it.
 DOWNLOADED_FAMILIES = ("thompson", "thompson28", "thompson-fork", "thompson38", "tempo")
 
 
@@ -447,6 +462,8 @@ def _ensure(config_or_schemes, *, fetch=True, for_load=False):
             elif family == "thompson38":
                 from woof.thompson_density_tables import ensure_thompson_hail_tables
                 ensure_thompson_hail_tables()
+            elif family in FETCHED_ON_REQUEST:
+                continue
             elif family == "rcon":
                 from woof.rcon_tables import ensure_rcon_tables, why_not_here
                 if why_not_here() is None:
@@ -521,9 +538,16 @@ def _copy(item, source, replace):
 
 def stage_schemes(schemes, *, source_dir=None, replace_damaged=False):
     """CLI staging leg, using the same pins and atomic installer as Thompson."""
+    report = status(schemes)
+    if any(item.scheme == "fast-sbm" for item in (*report.missing, *report.corrupt)):
+        from woof.core.fast_sbm_tables import FsbmRefusal, install
+        try:
+            install(source_dir)
+        except (FsbmRefusal, OSError) as error:
+            raise TableAssetError(f"fast-sbm: {error}") from error
+        report = status(schemes)
     if source_dir is None:
         return ensure(schemes)
-    report = status(schemes)
     if report.corrupt and not replace_damaged:
         _refuse(report)
     for item in (*report.missing, *report.corrupt):

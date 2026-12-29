@@ -1228,6 +1228,9 @@ def fetch_tables_main(args) -> int:
             return 2
         print(f"woof fetch-tables: {len(report.present)} required files verified (size + SHA-256)")
         return 0
+    if getattr(args, "hrrr_soil", False):
+        from woof.ingest.hrrr_soil_class import stage
+        return stage(getattr(args, "from_dir", None))
     if bool(getattr(args, "ishmael", False)):
         from woof.core.ishmael import ISHMAEL_TABLE_ASSETS, TABLE_URL_BASE, table_root
         root = Path(getattr(args, "ishmael_root", None) or table_root())
@@ -1417,7 +1420,8 @@ def register_cli(subparsers) -> None:
              "before install; idempotent when everything is already "
              "present")
     parser.add_argument("--schemes", nargs="+", metavar="FAMILY",
-                        help="stage only named physics table families, e.g. p3 noah tempo rrtmgp thompson38; see woof.tables")
+                        help="stage only named physics table families, e.g. p3 noah tempo rrtmgp thompson38, or fast-sbm, "
+                             "whose tables no package carries (from NCAR's archive); see woof.tables")
     parser.add_argument("--cam3-only", action="store_true",
                         help="stage only the pinned WRF CAM radiation tables")
     parser.add_argument("--cam3-root", metavar="DIR", default=None,
@@ -1474,6 +1478,9 @@ def register_cli(subparsers) -> None:
         "--ocean-root", metavar="DIR", default=None,
         help="stage the ocean climatology into DIR (same meaning as "
              "WOOF_OCEAN_CACHE)")
+    parser.add_argument("--hrrr-soil", action="store_true",
+                        help="fetch only HRRR's soil classes (7.6 MB, one part of a NOAA file), which put HRRR's soil "
+                             "water on your domain's soils; their source states no licence, so the package has none")
     parser.add_argument("--ishmael", action="store_true",
                         help="stage the three pinned WRF adaptive-habit ice tables")
     parser.add_argument("--ishmael-root", metavar="DIR", default=None,

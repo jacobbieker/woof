@@ -10,6 +10,7 @@ import numpy as np
 
 from tools.fast_sbm_wrf480_oracle import fixtures as fx
 from tools.fast_sbm_host import host as H
+from woof.core.fast_sbm_tables import packed
 
 POST_FIELDS = ("th", "qv", "th_old", "qv_old", "chem", "qc", "qr", "qi", "qs", "qg",
                "qnc", "qnr", "qni", "qns", "qng", "qna", "rainnc", "rainncv", "snownc",
@@ -23,9 +24,8 @@ def build_tag(build: str) -> str:
 def host_for(build: str, flags: dict) -> H.Host:
     tag = build_tag(build)
     dtype = np.float64 if tag == "f64" else np.float32
-    t = fx.load_fixture(f"tables_{build}")
-    read = {k.split(".", 1)[1]: v[0] for k, v in t.items() if k.startswith("read.")}
-    return H.Host(H.tables_from_read(read, dtype), flags, tag)
+    tables = packed(np.dtype(dtype).name)   # WRF's own words: tests/test_fast_sbm_tables.py
+    return H.Host([tables[name] for name in H.TABLE_ORDER], flags, tag)
 
 
 class Case:

@@ -127,6 +127,9 @@ REQUIRED_M2 = sorted(
                             "kc2edge_probe") for b in ("o64", "o32")]
     + [f"sweep_{f}_{b}" for f in COLD_SWEEPS for b in ("o64", "o32")])
 REQUIRED = sorted(REQUIRED_M1 + REQUIRED_M2)
+#: In the manifest but not in the tree: dumps of NCAR's tables, which state no licence (table-digests.v1.json has their hashes).
+NOT_KEPT = ("kernels_o32", "kernels_o64", "tables_o32", "tables_o64")
+KEPT = [name for name in REQUIRED if name not in NOT_KEPT]
 HARNESS_FILES = ("build.sh", "sources.sha256", "stubs_wrf.F90", "transform_access.py",
                  "instrument_probes.py", "fsbm_probe.F90", "run_dump_tables.F90",
                  "run_sweeps.F90", "run_column.F90", "transform_graupel.py", "run_kc2.F90")
@@ -229,10 +232,10 @@ def test_every_required_family_is_present(manifest):
     assert sorted(set(REQUIRED) - names) == []
     assert sorted(manifest["required_families"]) == REQUIRED
     on_disk = {p.name for p in ORACLE.glob("*.bin.gz")}
-    assert on_disk == {entry["file"] for entry in manifest["files"].values()}
+    assert on_disk == {entry["file"] for name, entry in manifest["files"].items() if name not in NOT_KEPT}
 
 
-@pytest.mark.parametrize("name", REQUIRED)
+@pytest.mark.parametrize("name", KEPT)
 def test_each_fixture_matches_its_manifest_entry(name, manifest):
     entry = manifest["files"][name]
     raw = _raw(name, manifest)
@@ -280,12 +283,10 @@ def test_the_native_build_keeps_wrfs_float32_tables(manifest):
     # the native fixtures must show both, the promoted ones float64 only.
     assert "f4" in manifest["files"]["tables_o32"]["field_kinds"]
     assert "f4" not in manifest["files"]["tables_o64"]["field_kinds"]
-    t32 = fx.load_fixture("tables_o32")
-    assert t32["read.xl"].dtype == np.float32 and t32["derived.chucm"].dtype == np.float64
 
 
 def test_no_value_is_nan_or_inf(manifest):
-    for name in manifest["files"]:
+    for name in KEPT:
         if manifest["files"][name].get("container"):
             records = [r for ref in fx.iter_refusals(name=name) for r in ref.records]
         else:
@@ -435,24 +436,12 @@ def test_replay_and_probe_iterators(manifest):
 
 def test_total_size_is_within_budget(manifest):
     total = sum(p.stat().st_size for p in ORACLE.glob("*.bin.gz"))
-    assert total == manifest["total_gzip_bytes"]
+    assert total == manifest["total_gzip_bytes"] - sum(manifest["files"][name]["gzip_bytes"] for name in NOT_KEPT)
     assert total <= SIZE_LIMIT
 
 
 def test_load_fixture_round_trip_returns_named_arrays(manifest):
-    data = fx.load_fixture("tables_o64")
-    assert data["read.xl"].shape == (1, 33) and data["read.xl"].dtype == np.float64
-    assert data["derived.ima"].dtype == np.int32 and data["derived.ima"].shape == (1, 33, 33)
-    assert data["read.pkij"].shape == (1, 18, 18, 18)
-    data32 = fx.load_fixture("tables_o32")
-    assert data32["read.xl"].dtype == np.float32
-    # Bins double in mass to the tables' five significant digits.
-    xl = data["read.xl"][0]
-    assert np.all(np.abs(xl[1:] / xl[:-1] - 2.0) < 1e-4)
-    kern = fx.load_fixture("kernels_o64")
-    assert kern["kernels.p_hpa"].tolist() == [1000., 950., 850., 750., 700., 600., 500., 400.,
-                                              300., 250.]
-    assert kern["kernels.cwll"].shape == (10, 33, 33)
+    assert fx.load_fixture("sweep_polysvp_o64")["case.es"].dtype == np.float64
     refusals = fx.load_fixture("refusals")
     assert int(refusals["case6_o64.exit_status"]) == 0
 

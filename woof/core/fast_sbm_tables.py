@@ -10,8 +10,10 @@ identical to v4.6.1).  The READ that consumes each file is at the line
 at :3935-3964 and sized by the ALLOCATE statements beside each READ; the
 ``YWLL`` zeroing is :5698-5706.  WRF is NCAR/UCAR public domain; the notice
 is in ``NOTICE`` and ``woof/data/fast_sbm/LICENSE-WRF.txt``.  The tables come
-from NCAR's ``SBM_input_33`` distribution; ``PROVENANCE.md`` beside them
-records the archive and per-file pins.
+from NCAR's ``SBM_input_33`` distribution, which states no licence, so no
+version of this package carries them: ``woof fetch-tables --schemes fast-sbm``
+downloads the archive and :func:`install` makes the scheme's two table files
+from it.  ``woof/data/fast_sbm/PROVENANCE.md`` records the archive and per-file pins.
 
 What the loader promises
 ------------------------
@@ -70,30 +72,46 @@ The ``YWLL`` zeroing at :5698-5706 sets entries with an index above 33 to
 zero; with 33 bins no such entry exists, and the statement below is the
 same no-op.
 
-This module is the verification authority for the table values, not a
-production data path: the production reader moves to a byte-verified binary
-pack in milestone 2 of the fast-sbm design.
+A forecast reads the two files :func:`install` made, held to the pins in
+``woof/data/physics_tables.v1.json``; it never parses the text.
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
+import json
 import math
 import os
 import re
+import tarfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from .constants import (
-    FsbmRefusal,
-    ICEMAX,
-    JBREAK,
-    NKR,
-)
+from woof.core.fast_sbm_contract import TABLE_ORDER
 
-#: Where NCAR serves the archive the packaged files were extracted from.
+#: The bin counts at WRF :3894-3902, and the aerosol bins and COL of FAST_HUCMINIT.
+NKR, ICEMAX, JBREAK, NKR_AERO, COL = 33, 3, 18, 43, 0.23105
+
+
+class FsbmRefusal(RuntimeError):
+    """A WRF fatal check, or an input the reference cannot honour.
+
+    ``where`` names the WRF routine (and line) or the port function that
+    refused; ``condition`` states what was found.  WRF's ``wrf_error_fatal``
+    calls on the transcribed paths become this exception.
+    """
+
+    def __init__(self, where: str, condition: str) -> None:
+        self.where = where
+        self.condition = condition
+        super().__init__(f"{where}: {condition}")
+
+
+#: Where NCAR serves the archive.
 ARCHIVE_URL = "https://www2.mmm.ucar.edu/wrf/src/wrf_files/SBM_input_33.tgz"
 #: SHA-256 of that archive, and its size in bytes.
 ARCHIVE_SHA256 = (
@@ -103,9 +121,19 @@ ARCHIVE_BYTES = 1_339_105
 #: Environment variable naming a byte-identical mirror of the table directory.
 TABLE_ROOT_ENV = "WOOF_FSBM_TABLE_ROOT"
 
-#: The packaged table directory.
-PACKAGED_ROOT = (Path(__file__).resolve().parents[2]
-                 / "woof" / "data" / "fast_sbm" / "SBM_input_33")
+#: The archive's own folder name, kept beside the two files made from it.
+TEXT_FOLDER = "SBM_input_33"
+#: The two files a forecast reads, by precision.
+OUTPUTS = {precision: f"tables-{precision}.npz" for precision in ("float32", "float64")}
+#: The last four bits of each derived number, WRF's own on glibc (:func:`settle`).
+LAST_BITS = Path(__file__).resolve().parents[1] / "data" / "fast_sbm" / "derived-last-bits.v1.json"
+
+
+def table_folder() -> Path:
+    """Where the scheme's files are: under ``WOOF_TABLE_ROOT``, else in the user's own table folder, which updates of
+    the package leave alone."""
+    named = os.environ.get("WOOF_TABLE_ROOT", "").strip()
+    return (Path(named) if named else Path.home() / ".woof" / "tables" / "packaged") / "fast_sbm"
 
 #: Size in bytes and SHA-256 of each file the scheme opens (fast-sbm design,
 #: appendix A).  These pins, not ``MANIFEST.sha256``, are the authority.
@@ -342,7 +370,7 @@ def _resolve_root(root: str | os.PathLike | None) -> Path:
     elif env:
         chosen, source = Path(env), TABLE_ROOT_ENV
     else:
-        chosen, source = PACKAGED_ROOT, "the package"
+        chosen, source = table_folder() / TEXT_FOLDER, "`woof fetch-tables --schemes fast-sbm`"
     if not chosen.is_dir():
         raise FsbmRefusal("load_tables", f"table directory {chosen} (from "
                           f"{source}) does not exist")
@@ -668,7 +696,7 @@ def load_tables(precision: str = "float64",
     """Validate the 18 files byte for byte, then parse them as WRF does.
 
     ``root`` defaults to ``WOOF_FSBM_TABLE_ROOT`` when that is set and to
-    the packaged directory otherwise; either way every file must match its
+    the fetched folder otherwise; either way every file must match its
     pin.  Refuses with ``FsbmRefusal`` naming each file that differs.
     """
     if precision not in _PRECISIONS:
@@ -704,3 +732,242 @@ def double_rounding_census(root: str | os.PathLike | None = None
             1 for t in tokens
             if np.float32(nearest_float64(t)) != nearest_float32(t))
     return census
+
+
+# ---------------------------------------------------------------------------
+# The files a forecast reads
+# ---------------------------------------------------------------------------
+
+def derived_tables(xl, xs, xg, xh, vr1):
+    """The arrays ``fsbm_derive`` leaves, as float64 (``ima`` and ``ikr_spon_break`` hold whole numbers).
+
+    Every operation is the C one in its order and kind, so on glibc the words are WRF's; another C library's ``exp``,
+    ``log``, ``pow``, ``sin`` and ``cos`` can differ in the last bits (:func:`settle` puts those right)."""
+    from math import cos, exp, log, pow, sin, sqrt
+    real = xl.dtype.type
+    r = lambda value: float(real(value))
+    n, aero, pi_short = NKR, NKR_AERO, 3.1415927
+    xl_d, vr_d = [float(v) for v in xl], [float(v) for v in vr1]
+    out = {f"{name}_mg": (table * real(1.0e3)).astype(np.float64)
+           for name, table in (("xl", xl), ("xs", xs), ("xg", xg), ("xh", xh))}
+
+    # courant_bott_KS (:1636-1689)
+    chucm, ima = np.zeros((n, n)), np.zeros((n, n))
+    mg, dlnr = [v * 1.0e3 for v in xl_d], 0.6931471805599453 / 3.0
+    for i in range(n):
+        for j in range(i, n):
+            x0 = mg[i] + mg[j]
+            for k in range(max(j, 1), n):
+                if mg[k] >= x0 and mg[k - 1] < x0:
+                    kk, c = k + 1, log(x0 / mg[k - 1]) / (3.0 * dlnr)
+                    if c > 1.0 - 1.0e-08:
+                        c, kk = 0.0, kk + 1
+                    chucm[i, j], ima[i, j] = c, min(n - 1, kk - 1)
+                    break
+            chucm[j, i], ima[j, i] = chucm[i, j], ima[i, j]
+    out["chucm"], out["ima"] = chucm.ravel(order="F"), ima.ravel(order="F")
+
+    third = real(1.0) / real(3.0)
+    if real is np.float32:
+        radii = [float(np.float32(pow(float(real(3.0) * v / real(4.0) / real(3.141593) / real(1.0)), float(third))))
+                 for v in xl]
+    else:
+        radii = [pow(3.0 * v / 4.0 / 3.141593 / 1.0, float(third)) for v in xl_d]
+    out["dropradii"] = np.array(radii)
+
+    # LogNormal_modes_Aerosol (:3735-3838)
+    x0ccn = xl_d[1] / 2.0 ** aero
+    mass = [x0ccn * 2.0 ** k for k in range(1, aero + 1)]
+    out["xccn"] = np.array([r(m) for m in mass])
+    rccn = [r(pow(3.0 * m / 4.0 / 3.141593 / r(1.79), 1.0 / 3.0)) for m in mass]
+    out["rccn"] = np.array(rccn)
+    l23 = 0.6931471805599453 / 3.0 if real is np.float64 else float(np.float32(0.6931472) / np.float32(3.0))
+    for name, modes in (("fccnr_con", ((1000.0, 0.008e-04, 1.6), (800.0, 0.034e-04, 2.1), (0.72, 0.46e-04, 2.2))),
+                        ("fccnr_mar", ((340.0, 0.005e-04, 1.6), (60.0, 0.035e-04, 2.0), (3.1, 0.31e-04, 2.7)))):
+        found = np.zeros(aero)
+        for k, rc in enumerate(rccn):
+            if not 0.00048e-4 < rc < 0.4e-4:
+                continue
+            total = 0.0
+            for count, mean, width in modes:
+                spread = log(r(width))
+                height = r(count) / (sqrt(2.0 * 3.14159265) * spread)
+                total = total + height * exp(-pow(log(rc / mean), 2.0) / (2.0 * pow(spread, 2.0))) * l23
+            found[k] = total / r(COL)
+        out[name] = found
+
+    # BREAKINIT_KS's coalescence efficiencies (:8761-8772, :9026-9048)
+    akpi = 6.0 / pi_short
+    own = [pow(akpi * v / 1.0, 1.0 / 3.0) / 2.0 for v in xl_d]
+    cube = lambda v: v * (v * v)
+
+    def efficiency(deta, dksi, radius):
+        def fall(diameter):
+            a, v = diameter / 2.0, 0.0
+            if a <= radius[0]:
+                v = vr_d[0]
+            if a > radius[-1]:
+                v = vr_d[-1]
+            for k in range(n - 1):
+                if radius[k] < a <= radius[k + 1]:
+                    v = vr_d[k + 1]
+            return v
+
+        def low_list():
+            big, small, cke = max(dgr, 1.0e-30), max(dkl, 1.0e-30), 0.0
+            two, three = big * big + small * small, cube(big) + cube(small)
+            if big != small:
+                dv = max(fall(big) - fall(small), 1.0e-30)
+                dv = max(dv * dv, 1.0e-30)
+                cke = 1.0 * pi_short / 12.0 * dv * (cube(big) * cube(small)) / three
+            st, sc = pi_short * 72.8 * two, pi_short * 72.8 * pow(three, 2.0 / 3.0)
+            et = cke + (st - sc)
+            if not et < 50.0:
+                return 0.0
+            q0 = 1.0 + small / big
+            return 0.778 / (q0 * q0) * exp(-(2.61e-4 * 72.8 * (et * et) / (sc + 1.0e-20)))
+
+        def ochs():
+            rs, rl = 0.5 * dkl, 0.5 * dgr
+            p = rs / rl
+            dv = max(abs(fall(dgr) - fall(dkl)), 1.0e-30)
+            weber = rs * (dv * dv) / 72.8
+            p2 = p * p
+            g = sqrt(8.0) / (6.0 * pi_short) * (p2 * p2) * (1.0 + p) / ((1.0 + p * p) * (1.0 + cube(p)))
+            return 0.767 - 10.14 * (pow(weber, 0.5) * g)
+
+        dgr, dkl = max(deta, dksi), min(deta, dksi)
+        q, low, high = 0.5 * (0.5 * dkl + 0.5 * dgr), 250.0e-4, 500.0e-4
+        if dkl < 100.0e-4:
+            e = 1.0
+        elif q < low:
+            e = ochs()
+        elif q < high:
+            x = (q - low) / (high - low)
+            s, c = sin(pi_short / 2.0 * x), cos(pi_short / 2.0 * x)
+            e = c * c * ochs() + s * s * low_list()
+        else:
+            e = low_list()
+        return max(min(1.0, e), 1.0e-30)
+
+    diameter = [pow(akpi * v / 1.0, 1.0 / 3.0) for v in xl_d]
+    for name, radius in (("ecoal_wrf", radii), ("ecoal_own", own)):
+        table = np.array([[efficiency(diameter[i], diameter[j], radius) for j in range(n)] for i in range(n)])
+        table[n - 1, 24:31] = 0.1e-29
+        out[name] = table.ravel(order="F")
+
+    # Spontanous_Init (:120-189)
+    first = next((k for k in range(n) if radii[k] >= r(0.3)), n - 1)
+    out["prob"] = np.array([2.94e-7 * exp(34.0 * v) for v in radii])
+    gain = np.zeros((n, n))
+    for j in range(first, n):
+        for i in range(j):
+            gain[j, i] = 145.37 / xl_d[i] * (radii[i] / radii[j]) * exp(-7.0 * radii[i] / radii[j])
+    water = 0.0
+    for i in range(first):
+        water = water + gain[first, i] * (xl_d[i] * xl_d[i])
+    out["gain_var_new"] = (gain / (water / xl_d[first])).ravel(order="F")
+    out["ikr_spon_break"] = np.array([float(first + 1)])
+    return out
+
+
+#: Tables ``fsbm_derive`` holds as REAL: their last bits are those of the kind they were made in.
+_REAL_DERIVED = ("dropradii", "xccn", "rccn")
+
+
+def _words(name, values, precision):
+    single = precision == "float32" and name in _REAL_DERIVED
+    return values.astype(np.float32).view(np.int32).astype(np.int64) if single else values.view(np.int64)
+
+
+def last_bits(name, values, precision) -> str:
+    """The last four bits of each number as one hexadecimal digit."""
+    return "".join(f"{word:x}" for word in _words(name, values, precision) & 15)
+
+
+def settle(name, values, precision, digits: str) -> np.ndarray:
+    """``values`` with the last four bits ``digits`` names: the nearest such number, at most eight units away.
+
+    macOS's and Windows's C libraries give one or two units in the last place more or less than glibc's in a handful of
+    the derived numbers; the scheme's answers would differ from machine to machine."""
+    words = _words(name, values, precision)
+    wanted = np.array([int(digit, 16) for digit in digits], dtype=np.int64)
+    words = words + ((wanted - words + 8) & 15) - 8
+    if precision == "float32" and name in _REAL_DERIVED:
+        return words.astype(np.int32).view(np.float32).astype(np.float64)
+    return words.view(np.float64)
+
+
+def packed(precision: str, root: str | os.PathLike | None = None) -> dict[str, np.ndarray]:
+    """The arrays of ``tables-<precision>.npz``: the text tables in the kernel's order, then the derived ones."""
+    tables = load_tables(precision, root)
+    dtype, arrays = np.dtype(precision), {}
+    for name in TABLE_ORDER:
+        table = getattr(tables, name)
+        if name in ("ywll", "ywls", "ywlg", "ywlh", "ywss"):
+            table = table.transpose(1, 2, 0)
+        arrays[name] = np.ascontiguousarray(table.ravel(order="F"), dtype=dtype)
+    digits = json.loads(LAST_BITS.read_text(encoding="utf-8"))["last_bits"][precision]
+    derived = derived_tables(*(arrays[name] for name in ("xl", "xs", "xg", "xh", "vr1")))
+    return arrays | {name: settle(name, values, precision, digits[name]) for name, values in derived.items()}
+
+
+def npz_bytes(arrays) -> bytes:
+    """An ``.npz`` whose bytes depend on the arrays alone, not on the machine, the day or the compression library."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as archive:
+        for name, array in arrays.items():
+            member = io.BytesIO()
+            np.lib.format.write_array(member, array, version=(1, 0), allow_pickle=False)
+            info = zipfile.ZipInfo(f"{name}.npy", date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 3
+            archive.writestr(info, member.getvalue())
+    return out.getvalue()
+
+
+def _text_files(source: Path) -> dict[str, bytes]:
+    """The 18 files from NCAR's archive, or from a folder holding them or the archive."""
+    if source.is_dir():
+        for folder in (source, source / TEXT_FOLDER, source / "fast_sbm" / TEXT_FOLDER):
+            if (folder / "masses33.asc").is_file():
+                return _validate(folder)
+        source = source / ARCHIVE_URL.rsplit("/", 1)[1]
+    blobs = {}
+    with tarfile.open(source) as archive:
+        for member in archive:
+            name = member.name.rsplit("/", 1)[-1]
+            if member.isfile() and name in TABLE_PINS and member.size == TABLE_PINS[name][0]:
+                blobs[name] = archive.extractfile(member).read()
+    wrong = [name for name, (_, sha) in TABLE_PINS.items() if hashlib.sha256(blobs.get(name, b"")).hexdigest() != sha]
+    if wrong:
+        raise FsbmRefusal("install", f"{source}: {', '.join(wrong)} missing or not NCAR's pinned bytes")
+    return blobs
+
+
+def install(source: str | os.PathLike | None = None) -> Path:
+    """Download NCAR's archive (or read ``source``, a folder or the archive) and make the scheme's files from it.
+
+    Every file is written under another name and moved into place, and :mod:`woof.tables` holds the two table files to
+    their pins afterwards."""
+    from woof.core.thompson_contract import TableAsset
+    from woof.table_assets import _fetch_asset_from_url, _staging_path, hold_tables, install_table
+    root = table_folder()
+    root.mkdir(parents=True, exist_ok=True)
+    archive = TableAsset(ARCHIVE_URL.rsplit("/", 1)[1], ARCHIVE_BYTES, ARCHIVE_SHA256)
+    fetched = None if source is not None else _fetch_asset_from_url(root, archive, ARCHIVE_URL)
+    blobs = _text_files(Path(source) if source is not None else fetched)
+
+    def put(path: Path, data: bytes) -> None:
+        temporary = _staging_path(path.parent, TableAsset(path.name, len(data), ""))
+        temporary.write_bytes(data)
+        install_table(temporary, path)
+
+    with hold_tables(root):
+        (root / TEXT_FOLDER).mkdir(exist_ok=True)
+        for name, data in blobs.items():
+            put(root / TEXT_FOLDER / name, data)
+        for precision, name in OUTPUTS.items():
+            put(root / name, npz_bytes(packed(precision, root / TEXT_FOLDER)))
+    if fetched is not None:
+        fetched.unlink(missing_ok=True)
+    return root

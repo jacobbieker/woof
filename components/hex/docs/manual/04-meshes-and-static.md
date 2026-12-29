@@ -370,6 +370,8 @@ not changed.
 
 - A plain run reads the centred form. On the published 240 to 30 km meshes it moves the two albedo fields and keeps MPAS-A's
   drag statistics.
+- It needs NCAR's two MODIS archives: `woof fetch-geog --datasets albedo_modis,maxsnowalb_modis` (82 MB; the default set has them).
+  Without them the run keeps the start's albedo, prints `AL1 NOT APPLIED` with that command, and lists the gap in its record.
 - `--physics-mode exact` reads MPAS-A's form; `--physics-correct-skip AL1` does the same in a plain run.
 - `rw_mpas_static --native-subpixels` writes a static in MPAS-A's form, byte for byte what the builder wrote before.
 - Beside 180 degrees the default static reads the land-use and soil data's false water as the land next to it. MPAS-A's form keeps
@@ -380,7 +382,8 @@ not changed.
 The satellite's plant cover and leaf area are blank on 64 % of the pixels of towns and 93 % of those of land ice, and MPAS-A counts a
 blank pixel as bare ground. A town cell of a 3 km mesh held 18 % of plants where its known pixels say 47, and its afternoons
 came out 0.5 to 0.9 K too warm. Since 0.8 a static takes the mean of the pixels that hold a value, and says so in the global
-attribute `rw_mpas_blank_plants = "left out"`. The published 240, 120, 60 and 30 km statics are mended as they are read;
+attribute `rw_mpas_blank_plants = "left out"`. The published 240, 120, 60 and 30 km statics are mended as they are read, where one factor
+does it;
 a static an older version built for the 15 or 10 km globe is built again once. `rw_mpas_static --native-subpixels`, and
 `--physics-mode exact` on the global, country and zoom doors, count the blanks as MPAS-A does. More in
 [repairs of the start](../start-corrections.md#the-plant-cover-of-towns).

@@ -12,8 +12,9 @@ SHA-256 in the mesh's row) from the mirror. Where the mirror does not serve it, 
 `--geog`, it builds the static on your machine, which needs the geography archive. `woof fetch-geog` stages it once
 (about 2.2 GB to download with gpuwm 3.1.0, 2.7 GB with an older one, and about 32 GB on the disk, by default in
 `~/.local/share/woof/WPS_GEOG`, where the static stage looks); `--geog DIR` names an archive you already have. Without a ready static or the geography, the command stops at its static stage, exit 2, with "no geography
-root". The ready statics are MPAS-A's own form; the forecast moves their two albedo fields into place from a table in the
-package, without the geography ([where albedo lies](manual/04-meshes-and-static.md#where-albedo-and-the-drag-statistics-lie)).
+root". The ready statics are MPAS-A's own form; the forecast moves their two albedo fields into place once the two
+MODIS archives are on the machine (`woof fetch-geog --datasets albedo_modis,maxsnowalb_modis`, 82 MB). Without them it runs with the
+published albedo, prints `AL1 NOT APPLIED` with that command, and lists the gap in its record ([where albedo lies](manual/04-meshes-and-static.md#where-albedo-and-the-drag-statistics-lie)).
 
 The land-use and soil data have false water beside 180 degrees, and so have the ready statics: on the 30 km globe 19 land cells
 of Chukotka and Fiji are sea in the file, and 18 more have another soil; on the 60 km globe one and eight, on the 120 and 240 km
@@ -24,8 +25,9 @@ not changed. `WOOF_HEX_PUBLISHED_STATIC=stored` leaves the cells as they are in 
 as it is; `--rebuild-init` makes it again.
 
 The ready statics count a blank pixel of the satellite's plant cover as bare ground, so towns and glacier edges hold too few plants.
-The package holds a factor for each cell this changes (`data/published-plant-cover`), and the start is made with it, in the same line and
-under the same switch ([repairs of the start](start-corrections.md#the-plant-cover-of-towns)).
+The package holds a factor of its own for the cells whose blank pixels are the same all year (`data/published-plant-cover`), and the
+start is made with it, in the same line and under the same switch. The other changed cells, a quarter to a third, would need the
+satellite's own values and stay as published ([repairs of the start](start-corrections.md#the-plant-cover-of-towns)).
 
 `woof hex global` runs a whole global forecast from one row of
 `woof/hex/data/global-runs.v1.json` and one cycle. It composes the doors this
