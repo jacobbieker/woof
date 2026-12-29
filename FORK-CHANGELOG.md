@@ -11,6 +11,14 @@ releases and is kept as upstream wrote it.
   sea ice. Before, its leaves were dry and all its ice had one thickness (1 m in the north, 0.5 m in the south). **Default results change for these children** where the
   parent has wet leaves or sea ice. The parent, a child restored from a checkpoint, and strict and exact runs are as
   before; `WOOF_SEA_ICE_THICKNESS=hemisphere` starts the ice as before; the leaf water has no switch.
+- Tiled forecasts: the automatic tile choice no longer goes over its card-memory allowance. The price of a tile fell
+  where its state passes 256 MiB, because the batched species planes are left out there, and the search took a price that
+  never falls for granted. It could choose a smaller tile that cost more than allowed (up to 126 MiB more on a 49-level
+  Thompson forecast with two buffers). Results do not depend on the tile.
+- Fixed: several threads of one process could stop a run with a `KeyError`, `RuntimeError` or `IndexError` in six small
+  shared caches (hex pointer tables, urban classes, inland and water labels, emission regridding plans, pinned slabs),
+  and a hex run on Metal with a `ValueError` while kernels compile. Results are the same.
+- The rounding audit (`tools/cuda_rounding_check.py`) gives the same hashes on Python 3.15 as on 3.11 to 3.14.
 - Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
   which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
   releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds
@@ -217,6 +225,13 @@ releases and is kept as upstream wrote it.
 - `--physics cu_physics=3 --physics ishallow=1` on a hex run is no longer refused as a Grell key without a Grell scheme.
 - Metal: the hex suites whose 32-bit sine and cosine came with 1.2.12, and the hail diagnostics, translate again (`sinpif`,
   `cospif` and `lgammaf` were unknown to the translator).
+- Hex column route: a run with RCON (`mp_physics = 29`) or CAM radiation (`ra_lw_physics` or `ra_sw_physics = 3`) can be
+  resumed from a checkpoint. It stopped with "restart payload arrays do not cover this seam".
+- **Changes results** of a resumed hex column run with RCON or Thompson with predicted hail (`mp_physics = 29` or `38`): the
+  resumed run keeps the checkpoint's surface aerosol emission, so it continues as the unbroken run does. Before, it set
+  the emission again from the lowest level of the running forecast. Checkpoints written before this resume as well.
+- A hex checkpoint with an aerosol-aware microphysics scheme can be cut for another number of cards when the cards
+  differ in whether the scheme filled in its own aerosol. That was refused.
 - A resumed one-domain forecast with Thompson aerosol-aware microphysics keeps its settled-cloud total (CLOUDNC); 1.2.13
   dropped it at every resume. No other field was affected.
 - A forecast continued from a checkpoint of before 1.2.13 names each scheme that was repaired without a setting.
