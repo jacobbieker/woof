@@ -87,9 +87,8 @@ from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean.forward_v842 import calendar_of, format_time, parse_time
 from woof import quirk_corrections
 
-from . import fct_e3sm, iceshelf_melt_e3sm
-from . import (advection_v842, analysis_v842, geometry_v842, rkind, statistics_v842, subglacial_hydro_v842, thermal_init_v842,
-               velocity_simple_v842)
+from . import (advection_v842, analysis_v842, fct_e3sm, geometry_v842, iceshelf_melt_e3sm, rkind, statistics_v842,
+               subglacial_hydro_v842, thermal_init_v842, velocity_simple_v842)
 from . import time_integration_fe_v842 as fe
 
 SOURCE_FILES = (

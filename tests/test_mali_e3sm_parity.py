@@ -202,7 +202,7 @@ def test_the_edge_thickness_follows_the_layers_velocity(monkeypatch):
 
     monkeypatch.setattr(advection_v842, "advect_thickness_tracers", stop)
     for tracers in ("fct", "fo"):
-        config = dict(run_v842.default_config(), **case["config"], config_calving="none")
+        config = {**run_v842.default_config(), **case["config"], "config_calving": "none"}
         config.update(config_thickness_advection="fo", config_tracer_advection=tracers)
         pools = fo.device_pools(case)
         if tracers == "fct":
@@ -225,7 +225,7 @@ def test_a_state_without_the_options_fields_is_refused_before_the_step(tmp_path)
     from woof.hex.mpas_ice import forward_v842, run_v842
     from woof.verify import mali_forward_oracle as fo
     case = next(c for c in fo.cases("r4") if c["name"].startswith("simple_radial_shelf"))
-    config = dict(run_v842.default_config(), **case["config"], config_calving="none")
+    config = {**run_v842.default_config(), **case["config"], "config_calving": "none"}
     pools = fo.device_pools(case)
     pools["mesh"].pop("angleEdge", None)
     clock = forward_v842.cold_start(pools=pools, config=config)
