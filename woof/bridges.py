@@ -731,6 +731,11 @@ def build_from_clone_hint(
     after the first block.
     """
 
+    from woof import DISTRIBUTION_NAME, METAL_DISTRIBUTION_NAME
+
+    # metal-woof's Metal code is in the fork alone.
+    repository = ("https://github.com/jacobbieker/woof" if DISTRIBUTION_NAME == METAL_DISTRIBUTION_NAME
+                  else REPOSITORY_URL)
     lines: list[str] = []
     if not cargo_is_installed():
         lines += [
@@ -744,7 +749,7 @@ def build_from_clone_hint(
         f"  # skip the clone if {CLONE_DIR}/ already exists -- doctor prints",
         "  # one block per gap and they all start from the same clone, so",
         "  # this line repeats; a second clone into it just errors.",
-        f"  git clone {REPOSITORY_URL} {CLONE_DIR}",
+        f"  git clone {repository} {CLONE_DIR}",
         f"  cd {_shell_path(CLONE_DIR, crate_relative)}",
         *(["  cargo fetch --locked"]
           if crate_relative in _CARGO_REGISTRY_WORKSPACES else []),
