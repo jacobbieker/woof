@@ -396,9 +396,9 @@ def stage_tables_for_run(experiment, *, say=print) -> str | None:
     if not missing:
         return None
     families = tuple(dict.fromkeys(item.scheme for item in missing))
-    if any(name in tables.FETCHED_ON_REQUEST for name in families):
+    if asked := [name for name in families if name in tables.FETCHED_ON_REQUEST]:
         try:
-            tables.ensure(experiment, fetch=False)  # says which command fetches it; a run does not
+            tables.ensure(asked, fetch=False)  # says which command fetches it; a run does not
         except (OSError, ValueError) as error:
             return str(error)
     say(f"tables: the {', '.join(TABLE_SCHEME_NAMES.get(name, name) for name in families)} scheme reads "

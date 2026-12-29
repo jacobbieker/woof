@@ -86,6 +86,7 @@ import os
 import re
 import tarfile
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -933,11 +934,14 @@ def _text_files(source: Path) -> dict[str, bytes]:
                 return _validate(folder)
         source = source / ARCHIVE_URL.rsplit("/", 1)[1]
     blobs = {}
-    with tarfile.open(source) as archive:
-        for member in archive:
-            name = member.name.rsplit("/", 1)[-1]
-            if member.isfile() and name in TABLE_PINS and member.size == TABLE_PINS[name][0]:
-                blobs[name] = archive.extractfile(member).read()
+    try:
+        with tarfile.open(source) as archive:
+            for member in archive:
+                name = member.name.rsplit("/", 1)[-1]
+                if member.isfile() and name in TABLE_PINS and member.size == TABLE_PINS[name][0]:
+                    blobs[name] = archive.extractfile(member).read()
+    except (tarfile.TarError, EOFError, zlib.error) as error:
+        raise FsbmRefusal("install", f"{source} is damaged or cut off ({error}); download {ARCHIVE_URL} again") from error
     wrong = [name for name, (_, sha) in TABLE_PINS.items() if hashlib.sha256(blobs.get(name, b"")).hexdigest() != sha]
     if wrong:
         raise FsbmRefusal("install", f"{source}: {', '.join(wrong)} missing or not NCAR's pinned bytes")
@@ -954,7 +958,8 @@ def install(source: str | os.PathLike | None = None) -> Path:
     root = table_folder()
     root.mkdir(parents=True, exist_ok=True)
     archive = TableAsset(ARCHIVE_URL.rsplit("/", 1)[1], ARCHIVE_BYTES, ARCHIVE_SHA256)
-    fetched = None if source is not None else _fetch_asset_from_url(root, archive, ARCHIVE_URL)
+    fetched = None if source is not None else _fetch_asset_from_url(
+        root, archive, ARCHIVE_URL, offline_command="woof fetch-tables --schemes fast-sbm --from DIR")
     blobs = _text_files(Path(source) if source is not None else fetched)
 
     def put(path: Path, data: bytes) -> None:

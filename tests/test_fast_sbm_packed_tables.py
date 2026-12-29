@@ -56,6 +56,26 @@ def test_a_run_without_the_tables_stops_with_the_one_command_that_fetches_them(t
         tables.table_path("fast-sbm", tmp_path / "tables-float32.npz")
 
 
+def test_no_set_without_a_licence_is_in_the_package():
+    """The wheel takes everything under woof/data: one file left there would ship."""
+    from pathlib import Path
+    import woof
+    root = Path(woof.__file__).parent
+    assert sorted(p.name for p in (root / "data/fast_sbm").rglob("*")) == [
+        "LICENSE-WRF.txt", "PROVENANCE.md", "derived-last-bits.v1.json"]
+    assert not list((root / "data/soil").glob("ruc-soil-class*")) and not (root / "hex/data/albedo-places").exists()
+
+
+def test_a_damaged_archive_and_flags_that_do_not_go_together_are_refused(tmp_path, capsys):
+    from woof.cli import main
+    (tmp_path / "SBM_input_33.tgz").write_bytes(b"\x1f\x8b\x08" + bytes(40))
+    with pytest.raises(T.FsbmRefusal, match="damaged or cut off"):
+        T.install(tmp_path)
+    for more in (["--schemes", "fast-sbm"], ["--wif"]):
+        assert main(["fetch-tables", "--hrrr-soil", *more]) == 2
+        assert "separate" in capsys.readouterr().err
+
+
 @_fetched_sets.needs_fast_sbm
 def test_a_folder_or_the_archive_serves_a_machine_without_a_network(tmp_path, monkeypatch):
     from woof import tables

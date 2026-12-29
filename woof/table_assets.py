@@ -1209,6 +1209,12 @@ def fetch_tables_main(args) -> int:
             print("woof fetch-tables: --cam3-only selects its own table set; run other table legs separately", file=sys.stderr)
             return 2
         return stage_cam3_tables(getattr(args, "from_dir", None), getattr(args, "cam3_root", None))
+    if getattr(args, "hrrr_soil", False) and (schemes or getattr(args, "config", None) or any(
+            getattr(args, key, False) for key in ("wif", "wif_only", "ocean", "ocean_only", "thompson_fork",
+                                                  "thompson_fork_only", "ishmael"))):
+        print("woof fetch-tables: --hrrr-soil fetches one field alone; run the other legs in a separate "
+              "fetch-tables command", file=sys.stderr)
+        return 2
     if getattr(args, "replace_damaged", False) and (not schemes or not getattr(args, "from_dir", None)):
         print("woof fetch-tables: --replace-damaged requires --schemes and --from DIR "
               "so the replacement source is explicit", file=sys.stderr)
