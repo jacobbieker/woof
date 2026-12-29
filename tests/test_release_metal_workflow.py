@@ -5,9 +5,12 @@ the versions it plans from the tags are the ones the workflow would tag.
 """
 from __future__ import annotations
 
+import http.client
+import importlib.util
 import os
 import shutil
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -136,7 +139,7 @@ def test_runs_on_main_and_releases_every_planned_version_without_publishing():
     assert on["push"]["branches"] == ["main"]
     assert wf["concurrency"]["cancel-in-progress"] is False
     job = wf["jobs"]["release"]
-    # PyPI is publish-metal.yml's daily schedule, so this job dispatches nothing.
+    # PyPI is publish-metal.yml's own schedule, so this job dispatches nothing.
     assert job["permissions"] == {"contents": "write"}
     assert "refs/heads/main" in job["if"]
     checkout = next(s for s in _steps() if s.get("uses", "").startswith("actions/checkout"))
@@ -151,10 +154,10 @@ def _publish_workflow():
     return yaml.safe_load((ROOT / ".github" / "workflows" / "publish-metal.yml").read_text(encoding="utf-8"))
 
 
-def test_publish_metal_runs_daily_on_the_newest_tag_wheel_only():
+def test_publish_metal_tries_four_times_a_day_on_the_newest_tag_wheel_only():
     wf = _publish_workflow()
     on = wf.get("on", wf.get(True))
-    assert on["schedule"] == [{"cron": "17 4 * * *"}]
+    assert on["schedule"] == [{"cron": "17 4,10,16,22 * * *"}]
     assert on["push"]["tags"] == ["metal-v*"] and "workflow_dispatch" in on
     jobs = wf["jobs"]
     resolve = "\n".join(s.get("run", "") for s in jobs["resolve"]["steps"])
@@ -165,3 +168,189 @@ def test_publish_metal_runs_daily_on_the_newest_tag_wheel_only():
     assert jobs["publish"]["if"] == "needs.resolve.outputs.publish == 'true'"
     assert jobs["publish"]["concurrency"]["cancel-in-progress"] is False
     assert jobs["publish"]["concurrency"]["queue"] == "max"
+
+
+def _due_module():
+    spec = importlib.util.spec_from_file_location("pypi_publish_due", ROOT / ".github/ci/pypi_publish_due.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+NOW = datetime(2026, 1, 10, 12, 0, tzinfo=timezone.utc)
+
+
+def _pypi(hours_ago: dict[str, float]) -> dict:
+    return {"releases": {version: [
+        {"upload_time_iso_8601": (NOW - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")}]
+        for version, h in hours_ago.items()}}
+
+
+@pytest.mark.parametrize("hours_ago, due", [
+    ({"1.2.1": 40, "1.2.2": 21}, True),
+    ({"1.2.1": 40, "1.2.2": 19}, False),    # one version a day
+    ({"1.2.1": 40, "1.2.3": 30}, False),    # this version is there
+])
+def test_a_scheduled_publish_is_due_once_a_day(hours_ago, due):
+    assert _due_module().decide(_pypi(hours_ago), "1.2.3", NOW)[0] is due
+
+
+@pytest.mark.parametrize("answer", [OSError("no route"), http.client.IncompleteRead(b""), {}, {"releases": {}}, []])
+def test_no_usable_answer_from_pypi_publishes_nothing(monkeypatch, capsys, answer):
+    module = _due_module()
+
+    def fetch():
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(module, "fetch", fetch)
+    assert module.main(["1.2.3"]) == 1
+    assert "due=" not in capsys.readouterr().out
+
+
+def _resolve(tmp_path, pypi_body="print('due=true')\n", released=True, **settings):
+    """The resolve step's own script, on a schedule unless ``settings`` say otherwise, with the PyPI script replaced."""
+    repo = _scratch(tmp_path)
+    _commit(repo, "1.2.1", "a")
+    _git(repo, "tag", "metal-v1.2.1.9")
+    _git(repo, "tag", "metal-v1.2.1.10")
+    _push(repo)
+    script = repo / ".github/ci/pypi_publish_due.py"
+    script.parent.mkdir(parents=True)
+    script.write_text(pypi_body)
+    out = tmp_path / "github_output"
+    out.write_text("")
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir(exist_ok=True)
+    gh.write_text(f'#!/bin/sh\n[ "$*" = "release view metal-v1.2.1.10 --json tagName" ] || exit 2\nexit {int(not released)}\n')
+    gh.chmod(0o755)
+    (step,) = [s for s in _publish_workflow()["jobs"]["resolve"]["steps"] if s.get("id") == "v"]
+    done = subprocess.run(["bash", "-c", step["run"]], cwd=repo, capture_output=True, text=True,
+                          env={**os.environ, "GITHUB_OUTPUT": str(out), "EVENT": "schedule",
+                               "PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}", "REF": "refs/heads/main", "REF_NAME": "main",
+                               "INPUT_VERSION": "", "INPUT_PUBLISH": "", **settings})
+    return done.returncode, dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+
+@pytest.mark.parametrize("due, skip", [("true", "false"), ("false", "true")])
+def test_the_linux_job_skips_a_try_that_is_not_due(tmp_path, due, skip):
+    code, outputs = _resolve(tmp_path, f"print('due={due}')\n")
+    assert code == 0 and outputs["version"] == "1.2.1.10" and outputs["skip"] == skip
+
+
+def test_a_version_without_a_github_release_is_not_published(tmp_path):
+    code, outputs = _resolve(tmp_path, "print('due=true')\n", released=False)
+    assert code != 0 and outputs == {}
+
+
+@pytest.mark.parametrize("ref, publish, runs", [
+    ("refs/heads/main", "true", False), ("refs/tags/metal-v1.2.1.9", "true", False),
+    ("refs/tags/metal-v1.2.1.10", "true", True), ("refs/heads/main", "false", True),
+])
+def test_a_manual_run_publishes_only_from_the_versions_own_tag(tmp_path, ref, publish, runs):
+    """Its files stay on that version's release for good."""
+    curl = tmp_path / "bin" / "curl"
+    curl.parent.mkdir()
+    curl.write_text("#!/bin/sh\nprintf 404\n")
+    curl.chmod(0o755)
+    code, outputs = _resolve(tmp_path, EVENT="workflow_dispatch", REF=ref, INPUT_VERSION="1.2.1.10", INPUT_PUBLISH=publish)
+    assert (code == 0) == runs
+    assert outputs == ({"version": "1.2.1.10", "ref": ref, "skip": "false", "publish": publish} if runs else {})
+
+
+def test_the_linux_job_stops_when_pypi_does_not_answer(tmp_path):
+    code, outputs = _resolve(tmp_path, "raise SystemExit(1)\n")
+    assert code != 0 and outputs == {}
+
+
+def test_publish_metal_steps_that_failed_or_let_a_fault_through():
+    jobs = _publish_workflow()["jobs"]
+    ordinary = [s["run"] for s in jobs["build"]["steps"] if "build-env/bin/python" in s.get("run", "")]
+    assert len(ordinary) == 2
+    assert all(run.index("unset PYTHON_GIL PYTHONPATH WOOF_BACKEND") < run.index("build-env") for run in ordinary)
+    smoke = "\n".join(s.get("run", "") for s in jobs["smoke"]["steps"])
+    assert "thompson_table_dir()" in smoke
+    assert "check_startup_bridges()" in smoke and 'woof" go --help' in smoke
+    upload = jobs["publish"]["steps"][-1]
+    assert upload["uses"].startswith("pypa/gh-action-pypi-publish")
+    assert "steps.due.outputs.due == 'true'" in upload["if"]
+
+
+def _script(name: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / f".github/ci/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("size, fits, level", [
+    (1001, False, "::error::"), (1000, True, "::warning::"), (950, True, "::warning::"), (949, True, "")])
+def test_the_wheel_is_measured_against_pypis_file_limit(size, fits, level):
+    ok, message = _script("wheel_under_limit").verdict("w.whl", size, 1000)
+    assert ok is fits and message.startswith(level or "w.whl is")
+    assert f"{size:,} bytes" in message and "limit of 1,000 bytes" in message
+
+
+def test_the_size_check_follows_the_build_before_the_upload_of_the_wheel():
+    steps = _publish_workflow()["jobs"]["build"]["steps"]
+    at = {key: next(i for i, s in enumerate(steps) if key in s.get("run", "") + s.get("uses", ""))
+          for key in ("-m build --wheel", "wheel_under_limit.py", "actions/upload-artifact")}
+    assert at["-m build --wheel"] < at["wheel_under_limit.py"] < at["actions/upload-artifact"]
+
+
+def _project_tool():
+    spec = importlib.util.spec_from_file_location("metal_woof_project", ROOT / "tools/metal_woof_project.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_mac_wheels_tree_loses_only_the_named_files(tmp_path):
+    tool = _project_tool()
+    kept = {"woof/data/mynn/tables.bin", "woof/hex/data/places.v1.json", "woof/verify/mrf_oracle.py"}
+    dropped = {"woof/data/keps/wrf471/defined/a.xz"} | {
+        pattern.replace("**/*", "a.bin").replace("*", "x") for pattern in tool.LEFT_OUT}
+    for name in kept | dropped:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("x")
+    assert set(tool.leave_out(tmp_path)) == dropped
+    assert {p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()} == kept
+
+
+def test_a_checkout_is_never_thinned(tmp_path):
+    (tmp_path / ".git").write_text("gitdir: elsewhere")
+    with pytest.raises(SystemExit, match="git checkout"):
+        _project_tool().leave_out(tmp_path)
+
+
+def test_every_left_out_pattern_names_files_of_this_tree():
+    for pattern in _project_tool().LEFT_OUT:
+        assert any(path.is_file() for path in ROOT.glob(pattern)), pattern
+
+
+def test_a_build_is_never_cancelled_and_stops_early_when_another_try_published():
+    """GitHub does not say whether a job waiting for a machine counts as running, so neither kind may be cancelled."""
+    jobs = _publish_workflow()["jobs"]
+    assert jobs["build"]["concurrency"]["cancel-in-progress"] is False
+    assert jobs["build"]["concurrency"]["queue"] == "max"
+    steps = jobs["build"]["steps"]
+    at = next(i for i, s in enumerate(steps) if s.get("id") == "due")
+    assert "pypi_publish_due.py" in steps[at]["run"]
+    assert all("setup-pixi" not in s.get("uses", "") and "cargo" not in s.get("run", "") for s in steps[:at])
+    assert len(steps) > at + 8 and all(s["if"] == "steps.due.outputs.due == 'true'" for s in steps[at + 1:])
+    assert jobs["smoke"]["if"] == "needs.build.outputs.due == 'true'"
+
+
+@pytest.mark.parametrize("event, answer, due", [
+    ("schedule", "true", "true"), ("schedule", "false", "false"), ("workflow_dispatch", "false", "true"),
+    ("push", "false", "true")])
+def test_the_macos_machine_asks_again_only_for_a_scheduled_try(tmp_path, event, answer, due):
+    script = tmp_path / ".github/ci/pypi_publish_due.py"
+    script.parent.mkdir(parents=True)
+    script.write_text(f"print('due={answer}')\n")
+    (step,) = [s for s in _publish_workflow()["jobs"]["build"]["steps"] if s.get("id") == "due"]
+    out = tmp_path / "out"
+    subprocess.run(["bash", "-c", step["run"]], cwd=tmp_path, check=True,
+                   env={"PATH": "/usr/bin:/bin", "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(out), "VERSION": "1.2.3"})
+    assert out.read_text() == f"due={due}\n"

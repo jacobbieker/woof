@@ -1,0 +1,7 @@
+# How the programs of the published macOS wheel are built (tools/metal_parts.py).
+# A change here marks every one of them as changed.
+rust = "1.100.0"  # what pixi.lock has for osx-arm64
+
+[env]
+MACOSX_DEPLOYMENT_TARGET = "14.0"
+ZERO_AR_DATE = "1"  # the file times of C objects stay out of the programs

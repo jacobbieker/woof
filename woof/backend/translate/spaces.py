@@ -339,6 +339,28 @@ def _template_typed_name(e) -> bool:
         and t.get_canonical().kind.name in ("UNEXPOSED", "DEPENDENT")
 
 
+def holds_pointer(t, template_of=lambda name: None, depth=0) -> bool:
+    """A struct, or an array of structs, with a pointer among its fields at any depth.
+
+    ``template_of``: a name's class template, for a type clang has not instantiated."""
+    c = t.get_canonical()
+    while c.kind.name in _ARRAY_KINDS:
+        c = c.element_type.get_canonical()
+    if depth > 8 or _indirection(c) == "ref":
+        return False
+    fields = [f.type for f in c.get_fields()] if c.kind.name == "RECORD" else []
+    if not fields:
+        cls = template_of(_record_name(c) or "")
+        fields = [f.type for f in cls.get_children() if f.kind.name == "FIELD_DECL"] if cls is not None else []
+    for f in fields:
+        inner = f.get_canonical()
+        while inner.kind.name in _ARRAY_KINDS:
+            inner = inner.element_type.get_canonical()
+        if inner.kind.name == "POINTER" or holds_pointer(f, template_of, depth + 1):
+            return True
+    return False
+
+
 def _pointer_record(t):
     """The struct a pointer type points to (``RevTape<T>*``: ``RevTape``), else None."""
     if _indirection(t) != "ptr":
@@ -1074,6 +1096,10 @@ class SpaceAnalysis:
                         self.casting_instances.add(self._instance)
                     else:
                         space = self.space(o, env)
+                        if space in (DEVICE, CONSTANT) and holds_pointer(node.type.get_pointee(), self._class_template):
+                            # (const Work*)bytes: a buffer read as a struct of addresses
+                            self.address_casts = True
+                            self.casting_instances.add(self._instance)
                     key = (node.extent.start.offset, node.extent.end.offset)
                     bucket = self.cast_spaces.setdefault(self._instance, {}).setdefault(key, set())
                     if space not in (None, NULL):
