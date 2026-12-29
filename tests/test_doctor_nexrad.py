@@ -239,6 +239,7 @@ def test_doctor_imports_without_the_scientific_stack():
     is what happens at import time in a process that never had it.
     """
 
+    import os
     import subprocess
     import sys
 
@@ -255,8 +256,10 @@ def test_doctor_imports_without_the_scientific_stack():
         "import woof.doctor\n"
         "print('OK')\n"
     )
+    # WOOF_BACKEND=host is the NumPy backend itself; what counts is the backend an install picks on its own.
+    env = {key: value for key, value in os.environ.items() if key not in ("WOOF_BACKEND", "GPUWM_BACKEND")}
     done = subprocess.run([sys.executable, "-c", program],
-                          capture_output=True, text=True)
+                          capture_output=True, text=True, env=env)
     assert done.returncode == 0, (
         "woof.doctor no longer imports without numpy; a module-scope "
         f"import pulled the scientific stack in:\n{done.stderr}")

@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import functools
 import os
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,6 +51,22 @@ _ROOT = Path(__file__).resolve().parent.parent
 
 #: The packages that metal-woof and the recast-woof pair both install.
 SHARED_PACKAGES = ("woof", "woof_rda", NATIVE_PACKAGE)
+
+
+def own_install_lines(text: str | None) -> str | None:
+    """``text`` with its ``pip install`` lines naming the distribution this woof came from.
+
+    THE BREAKAGE: `woof doctor` told a Mac to `pip install --upgrade recast-woof`, which puts the NVIDIA build over
+    metal-woof (:func:`mixed_install`).  The companions (recast-woof-data, recast-woof-rda) keep their names.
+    """
+
+    from woof import DISTRIBUTION_NAME, METAL_DISTRIBUTION_NAME
+
+    if not text or DISTRIBUTION_NAME != METAL_DISTRIBUTION_NAME:
+        return text
+    return "\n".join(re.sub(r"(?<![\w/-])recast-woof(?![\w/-])", METAL_DISTRIBUTION_NAME, line)
+                     if "pip install" in line and "pip uninstall" not in line else line
+                     for line in text.split("\n"))
 
 
 def carrier() -> str:

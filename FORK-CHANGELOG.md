@@ -11,6 +11,9 @@ releases and is kept as upstream wrote it.
   without the LGPL maths opt-in: `sin`, `cos`, `atan` and `asin` are then the correctly rounded functions (MIT), each
   within one unit in the last place of glibc's. Until now these parts refused to run without
   `WOOF_GLIBC239_LIBM64=1`. With it set, and in exact mode (which still needs it), every word is as before.
+- New command `woof hex mesh-export`: writes a hex mesh's cells as a SCRIP grid file or an ESMF unstructured mesh file,
+  for regridding tools. `woof hex cull --region` also takes a `channel` row, the band between two parallels round the
+  whole globe.
 - WOOF-DA nested free forecasts: the child starts with the water on its parent's leaves and the thickness of its parent's
   sea ice (ice under 0.1 m starts at 0.1 m, as at every start). Before, its leaves were dry and all its ice had one thickness (1 m in the north, 0.5 m in the south). **Default results change for these children** where the
   parent has wet leaves or sea ice. The parent, a child restored from a checkpoint, and strict and exact runs are as
@@ -35,6 +38,8 @@ releases and is kept as upstream wrote it.
   and the reference data of `woof verify`, and carries its Rust programs as one archive, unpacked on first use into
   `~/.cache/woof/native` (about 105 MB; `WOOF_NATIVE_DIR` names another folder). The last version published before,
   1.1.6.573, refuses its own data tables and cannot run most forecasts.
+- On a Mac, `woof hex doctor` checks the Apple GPU. It said "NOT READY" for want of CUDA's CuPy on installs that ran
+  hex forecasts. The install lines of `woof doctor` and `woof hex doctor` name `metal-woof`, not `recast-woof`.
 - `metal-woof` no longer installs `gpuwm-kernels` and `gpuwm-kernels-startup`, 180 MB of NVIDIA kernels that a Mac never
   reads. Parity checks that need the reference data in the first one ask for `pip install "metal-woof[verify]"`.
 - `metal-woof` fetches the programs its wheel does not carry on first use, from the fork's GitHub releases, and
