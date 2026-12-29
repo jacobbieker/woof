@@ -10,14 +10,17 @@ from woof.quirk_corrections import RESUME_KEPT_KEYS
 _GRELL_FREITAS = "moist = true\nmp_physics = 8\ncu_physics = 3\ncudt_minutes = 0.0\nbl_pbl_physics = 1\nsf_sfclay_physics = 1\nsf_surface_physics = 2"
 SCHEME = {"gf_thin_layer_downdraft": _GRELL_FREITAS,
           "temf_calm_exchange_floor": "moist = true\nmp_physics = 8\nbl_pbl_physics = 10\nsf_sfclay_physics = 10\nsf_surface_physics = 2",
-          "morrison_aero_vapour_limit": "moist = true\nmp_physics = 40"}
+          "morrison_aero_vapour_limit": "moist = true\nmp_physics = 40",
+          "lbc_relaxed_mass_heat": ""}
+#: The outer domain's own settings: a lateral relaxation runs on a specified domain (and on its nest).
+OUTER = {"lbc_relaxed_mass_heat": "specified = true"}
 
 
 def _loaded(tmp_path, key, shared=""):
     from test_experiment import BASE, _write
     from woof.experiment import load_experiment
     path = _write(tmp_path, text=BASE.replace("nz = 8", "nz = 40").format(
-        experiment="restart_interval_s = 0.0", shared=f"{SCHEME[key]}\n{shared}", d01="", d02=""))
+        experiment="restart_interval_s = 0.0", shared=f"{SCHEME[key]}\n{shared}", d01=OUTER.get(key, ""), d02=""))
     return path, load_experiment(path)
 
 

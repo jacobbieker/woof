@@ -3378,9 +3378,21 @@ def _member_names(path) -> list[str]:
 #: dropping that key recovers the previous child digest
 #: (_PRE_FQ22_CHILD_DIGEST), and every older reconstruction unwinds it
 #: (_digest_without_config_keys unwind_nest_parent_ice).
+#:
+#: RE-PINNED for FQ43's lbc_relaxed_mass_heat echo key: root and nested child
+#: both carry it at the correct-mode default True.  The attribution is
+#: test_the_checkpoint_pins_moved_for_the_relaxed_mass_heat_key_and_nothing_else:
+#: dropping that key recovers the previous pair (_PRE_FQ43_*), and every older
+#: reconstruction unwinds it (_digest_without_config_keys
+#: unwind_relaxed_mass_heat).
 _LIFECYCLE_FREE_ROOT_DIGEST = \
-    "707034f8b71e59f80a143f3afeac27cc9d091f0545483b28d5da70434f8ae543"
+    "c8b4ba5608ad6bc38282c943555bb654f118aedb4d3a2779809d7994a1857359"
 _LIFECYCLE_FREE_CHILD_DIGEST = \
+    "92543f5b8749d2ee96ebfada8a5ace25609b3c5976c78c87f1f5e6efde845778"
+#: The pair above before FQ43's lbc_relaxed_mass_heat echo key.
+_PRE_FQ43_ROOT_DIGEST = \
+    "707034f8b71e59f80a143f3afeac27cc9d091f0545483b28d5da70434f8ae543"
+_PRE_FQ43_CHILD_DIGEST = \
     "79d5764a68b677f269feeec8233b75c1037ceafb991646ea1e0db778b0aa6b16"
 #: The child digest above before FQ22's nest_keeps_parent_ice echo key.
 _PRE_FQ22_CHILD_DIGEST = \
@@ -3497,7 +3509,8 @@ def _digest_without_config_keys(path, keys, *, config_overrides=None,
                                 unwind_hailcast_version=True,
                                 unwind_pd_west_courant=True,
                                 unwind_mu_relax=True,
-                                unwind_nest_parent_ice=True) -> str:
+                                unwind_nest_parent_ice=True,
+                                unwind_relaxed_mass_heat=True) -> str:
     """The canonical member digest as it would read WITHOUT ``keys``.
 
     Same construction as :func:`_canonical_member_digest`, with exactly
@@ -3541,6 +3554,11 @@ def _digest_without_config_keys(path, keys, *, config_overrides=None,
     predates FQ22) drops ``nest_keeps_parent_ice`` from the echo, which a
     Kessler nest writes at its correct-mode default True.
 
+    ``unwind_relaxed_mass_heat`` (default on: every digest this reconstructs
+    predates FQ43) drops ``lbc_relaxed_mass_heat`` from the echo, which a
+    specified or nested domain that holds the relaxed mass writes at its
+    correct-mode default True.
+
     ``algorithm_overrides`` reconstructs a declared scheme identity move
     (``physics_setup.algorithms``) the same way: the named components take
     their previous identity and the fingerprint is recomputed; nothing
@@ -3570,6 +3588,8 @@ def _digest_without_config_keys(path, keys, *, config_overrides=None,
             header["config"].pop("pd_adv_west_courant", None)
         if unwind_mu_relax:
             header["config"].pop("mu_relax_generation", None)
+        if unwind_relaxed_mass_heat:
+            header["config"].pop("lbc_relaxed_mass_heat", None)
         if unwind_nest_parent_ice:
             header["config"].pop("nest_keeps_parent_ice", None)
         for key, value in (config_overrides or {}).items():
@@ -3856,7 +3876,8 @@ def test_the_checkpoint_pins_moved_for_the_mu_relax_generation_key_and_nothing_e
         assert _digest_without_config_keys(
             path, (), unwind_hailcast=False, unwind_nest_archive=False,
             unwind_hailcast_version=False, unwind_pd_west_courant=False,
-            unwind_mu_relax=False, unwind_nest_parent_ice=False
+            unwind_mu_relax=False, unwind_nest_parent_ice=False,
+            unwind_relaxed_mass_heat=False
         ) == current_digest
         assert _digest_without_config_keys(
             path, ("mu_relax_generation",), unwind_hailcast=False,
@@ -3879,9 +3900,35 @@ def test_the_checkpoint_pins_moved_for_the_nest_parent_ice_key_and_nothing_else(
     kept = dict(unwind_hailcast=False, unwind_nest_archive=False,
                 unwind_hailcast_version=False, unwind_pd_west_courant=False,
                 unwind_mu_relax=False, unwind_nest_parent_ice=False)
-    assert _digest_without_config_keys(child_path, (), **kept) == _LIFECYCLE_FREE_CHILD_DIGEST
+    assert _digest_without_config_keys(
+        child_path, (), unwind_relaxed_mass_heat=False,
+        **kept) == _LIFECYCLE_FREE_CHILD_DIGEST
     assert _digest_without_config_keys(
         child_path, ("nest_keeps_parent_ice",), **kept) == _PRE_FQ22_CHILD_DIGEST
+
+
+def test_the_checkpoint_pins_moved_for_the_relaxed_mass_heat_key_and_nothing_else(
+        monkeypatch, tmp_path):
+    """FQ43's echo key moved both echoes, not the format."""
+    source, start = _sealed_tree_fixture(
+        monkeypatch, forcing_count=2, run_seconds=3600.0, payload_seed=31,
+        run_overrides=_PINNED_UNDER_MEASURED_CLOCK)
+    root_path = restart.write_tree_restart(
+        tmp_path, source, start + timedelta(seconds=3600))
+    child_path = next(p for p in tmp_path.glob("gpuwmrst_d02_*.npz"))
+    kept = dict(unwind_hailcast=False, unwind_nest_archive=False,
+                unwind_hailcast_version=False, unwind_pd_west_courant=False,
+                unwind_mu_relax=False, unwind_nest_parent_ice=False,
+                unwind_relaxed_mass_heat=False)
+    for path, old_digest, current_digest in (
+            (root_path, _PRE_FQ43_ROOT_DIGEST, _LIFECYCLE_FREE_ROOT_DIGEST),
+            (child_path, _PRE_FQ43_CHILD_DIGEST, _LIFECYCLE_FREE_CHILD_DIGEST)):
+        assert restart.read_restart_header(path)["config"][
+            "lbc_relaxed_mass_heat"] is True
+        assert _canonical_member_digest(path) == current_digest
+        assert _digest_without_config_keys(path, (), **kept) == current_digest
+        assert _digest_without_config_keys(
+            path, ("lbc_relaxed_mass_heat",), **kept) == old_digest
 
 
 def test_the_checkpoint_pins_moved_for_the_moist_cq_default_and_nothing_else(

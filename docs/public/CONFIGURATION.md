@@ -454,7 +454,7 @@ mass and its transported number concentration. The default is `false`.
 At 320 m the effect varied by storm. In the second trial both 1 km
 reflectivity power scores moved farther from the WRF values.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 514,
+**Which keys a `[[domain]]` table may override.** Exactly these 515,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -492,34 +492,34 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
     nest_keeps_parent_ice  gf_thin_layer_downdraft  temf_calm_exchange_floor
-    morrison_aero_vapour_limit  woof_quirk_corrections  mynn_sfclay_psih_zolzt
-    urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
-    obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
-    obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
-    kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
-    convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
-    bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
-    wrf_rrtmg_compatibility  o3input  use_mp_re  swrad_scat  diff_6th_factor  epssm
-    spec_exp  mp_physics  moist  moist_cq  nest_microphysics_transition  spp_conv
-    spp_pbl  km_opt  bl_pbl_physics  sf_sfclay_physics  c_s  c_k  tke_adv_opt
-    sfs_opt  m_opt  tke_mix2_off  tke_mix6_off  moist_mix6_off  rain_mix6_off
-    diff_6th_factor2  diff_6th_opt  mix_isotropic  mix_upper_bound  isfflx
-    tke_heat_flux  tke_drag_coefficient  tke_upper_bound  diff_6th_slopeopt
-    diff_6th_thresh  dampcoef  zdamp  emdiv  smdiv  khdif  kvdif  diff_opt
-    mix_full_fields  h_sca_adv_order  moist_adv_opt  scalar_adv_opt  tracer_opt
-    tracer_adv_opt  tracer_mix2_off  tracer_mix6_off  tracer_pblmix  dm_has_traj
-    trajectory_input  v_sca_adv_order  v_mom_adv_order  h_mom_adv_order  rk_ord
-    momentum_adv_opt  tke_budget  sase_flux_diag  hmix_k_diag  surface_energy_diag
-    rrtmg_spectral_output  radtran_wavelengths  radtran_interval_s  radtran_umu
-    radtran_phi  radtran_mol_abs_param  radtran_solver  radtran_streams
-    radtran_pseudospherical  radtran_aerosol  multi_perturb  pert_farms
-    pert_farms_albedo  pert_farms_aod  pert_farms_angexp  pert_farms_aerasy
-    pert_farms_qv  pert_farms_qc  pert_farms_qs  pert_deng  pert_deng_qv
-    pert_deng_qc  pert_deng_t  pert_deng_w  pert_thom  pert_thom_qv  pert_thom_qc
-    pert_thom_qi  pert_thom_qs  pert_thom_ni  pert_cld3  pert_cld3_qv  pert_cld3_t
-    spdt  pert_mynn  pert_mynn_qv  pert_mynn_qc  pert_mynn_t  pert_mynn_qke
-    pert_noah  pert_noah_qv  pert_noah_t  pert_noah_smois  pert_noah_tslb
-    inflow_perturbation  inflow_perturbation_seed
+    morrison_aero_vapour_limit  lbc_relaxed_mass_heat  woof_quirk_corrections
+    mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt  obstacle_file
+    obstacle_solid_fraction  obstacle_relax_factor  obstacle_drag_coefficient
+    obstacle_wall_z0  obstacle_heat_opt  obstacle_wall_temperature
+    obstacle_roof_temperature  kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim
+    cu_diag  convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt
+    radt_minutes  bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics
+    ra_rrtmg_variant  wrf_rrtmg_compatibility  o3input  use_mp_re  swrad_scat
+    diff_6th_factor  epssm  spec_exp  mp_physics  moist  moist_cq
+    nest_microphysics_transition  spp_conv  spp_pbl  km_opt  bl_pbl_physics
+    sf_sfclay_physics  c_s  c_k  tke_adv_opt  sfs_opt  m_opt  tke_mix2_off
+    tke_mix6_off  moist_mix6_off  rain_mix6_off  diff_6th_factor2  diff_6th_opt
+    mix_isotropic  mix_upper_bound  isfflx  tke_heat_flux  tke_drag_coefficient
+    tke_upper_bound  diff_6th_slopeopt  diff_6th_thresh  dampcoef  zdamp  emdiv
+    smdiv  khdif  kvdif  diff_opt  mix_full_fields  h_sca_adv_order  moist_adv_opt
+    scalar_adv_opt  tracer_opt  tracer_adv_opt  tracer_mix2_off  tracer_mix6_off
+    tracer_pblmix  dm_has_traj  trajectory_input  v_sca_adv_order  v_mom_adv_order
+    h_mom_adv_order  rk_ord  momentum_adv_opt  tke_budget  sase_flux_diag
+    hmix_k_diag  surface_energy_diag  rrtmg_spectral_output  radtran_wavelengths
+    radtran_interval_s  radtran_umu  radtran_phi  radtran_mol_abs_param
+    radtran_solver  radtran_streams  radtran_pseudospherical  radtran_aerosol
+    multi_perturb  pert_farms  pert_farms_albedo  pert_farms_aod  pert_farms_angexp
+    pert_farms_aerasy  pert_farms_qv  pert_farms_qc  pert_farms_qs  pert_deng
+    pert_deng_qv  pert_deng_qc  pert_deng_t  pert_deng_w  pert_thom  pert_thom_qv
+    pert_thom_qc  pert_thom_qi  pert_thom_qs  pert_thom_ni  pert_cld3  pert_cld3_qv
+    pert_cld3_t  spdt  pert_mynn  pert_mynn_qv  pert_mynn_qc  pert_mynn_t
+    pert_mynn_qke  pert_noah  pert_noah_qv  pert_noah_t  pert_noah_smois
+    pert_noah_tslb  inflow_perturbation  inflow_perturbation_seed
     inflow_perturbation_amplitude_scale  inflow_perturbation_faces  target_cfl
     target_hcfl  max_step_increase_pct  starting_time_step  starting_time_step_den
     max_time_step  max_time_step_den  min_time_step  min_time_step_den
@@ -893,6 +893,21 @@ NaN. With `true` the exchange uses the floored scale. Points whose scale is
 above 0.01 m/s keep WRF's words. Off, and in exact mode, the arithmetic is
 WRF's. It is not a WRF namelist key; set it in the TOML.
 
+`lbc_relaxed_mass_heat` (default `true` in correct mode, `false` in exact mode
+or with the correction umbrella off; finding FQ43) repairs this fork's own
+default dynamics, not WRF, per domain on the same terms. Near the edges of a
+specified or nested domain the boundary adds air to each column or takes some
+away. WRF 4.8.1 counts that air in the column and not in the vertical motion,
+and because it stores temperature as the difference from 300 K it needs no
+further term. The default dynamics stores the full temperature, and the air
+arrived without its 300 K, so the zone near the edge warmed or cooled for no
+reason. With `true` the air brings its 300 K. Off, the earlier results come
+back. It is read at `mu_relax_generation = "wrf_481"` (the default) only, and
+never by the word-exact dynamics (`GPUWM_WRF_EXACT=1`), which has no such
+fault. `woof_quirk_corrections = "none"` turns the key off too and so keeps
+the fault, unless the key is set to `true` by name. It is not a WRF namelist
+key; set it in the TOML.
+
 `morrison_aero_vapour_limit` (default `true` in correct mode, `false` in exact
 mode or with the correction umbrella off; finding FQ25) is a correction to
 WRF's aerosol-aware Morrison microphysics (`mp_physics = 40`), per domain on
@@ -1038,8 +1053,10 @@ likewise. In correct mode, or under `"all"`, these are on:
   with `opt_run = 8`),
   `gf_thin_layer_downdraft = true` (`cu_physics = 3`,
   `cu_gf_version = "gfl_873b414"`),
-  `temf_calm_exchange_floor = true` (`sf_sfclay_physics = 10`) and
-  `morrison_aero_vapour_limit = true` (`mp_physics = 40`).
+  `temf_calm_exchange_floor = true` (`sf_sfclay_physics = 10`),
+  `morrison_aero_vapour_limit = true` (`mp_physics = 40`) and
+  `lbc_relaxed_mass_heat = true` (a specified or nested domain at
+  `mu_relax_generation = "wrf_481"`).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1776,12 +1793,13 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `gf_thin_layer_downdraft` | Grell-Freitas (`cu_physics = 3`, `cu_gf_version = "gfl_873b414"`) | FQ33 | Grell-Freitas scales the downdraft's profile with a constant that does not overflow where WRF's gamma function does and returns NaN tendencies on thin layers |
 | `temf_calm_exchange_floor` | TEMF surface layer (`sf_sfclay_physics = 10`) | FQ24 | the TEMF surface layer's exchange coefficients take the velocity scale with its 0.01 m/s floor, where WRF floors only the carried value and still air gives zero coefficients and NaN over land |
 | `morrison_aero_vapour_limit` | aerosol-aware Morrison (`mp_physics = 40`) | FQ25 | aerosol-aware Morrison scales ice nucleation and deposition to the vapour a cell holds where they would take more, where WRF leaves vapour negative in very cold air |
+| `lbc_relaxed_mass_heat` | specified or nested domain at `mu_relax_generation = "wrf_481"` | FQ43 | the mass the lateral relaxation adds brings its 300 K, which the default dynamics' full theta needs and WRF 4.8.1's `theta - 300` does not |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the settings it was written with; a
 mismatch is refused, and the refusal names the key to set. A checkpoint from
-before `gf_thin_layer_downdraft`, `temf_calm_exchange_floor` or
-`morrison_aero_vapour_limit` existed resumes
+before `gf_thin_layer_downdraft`, `temf_calm_exchange_floor`,
+`morrison_aero_vapour_limit` or `lbc_relaxed_mass_heat` existed resumes
 without that correction, with one line per domain saying so, also under
 `woof_quirk_corrections = "all"`; a configuration that names the key and turns
 it on is refused. The other

@@ -3448,6 +3448,15 @@ class RunConfig:
     # physics.mode = 'exact'.
     morrison_aero_vapour_limit: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # Correction, appended.  WRF 4.8.1 adds the lateral relaxation's mass to
+    # the column and leaves it out of omega; its theta is theta - 300 K, so
+    # the mass needs no heat of its own there.  The default dynamics carries
+    # full theta.  True gives that mass its 300 K; False leaves it without.
+    # Read on a specified or nested domain with mu_relax_generation =
+    # "wrf_481", never by the word-exact dynamics.  Correct-mode finding
+    # FQ43: on by default, off in physics.mode = 'exact'.
+    lbc_relaxed_mass_heat: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -3769,7 +3778,8 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "shallow_dry_mass_coupling, uwshcu_surface_rain, "
     "gf_thin_layer_downdraft, "
     "temf_calm_exchange_floor, "
-    "morrison_aero_vapour_limit); otherwise "
+    "morrison_aero_vapour_limit, "
+    "lbc_relaxed_mass_heat); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -11655,6 +11665,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("temf_calm_exchange_floor must be true or false")
     if type(cfg.morrison_aero_vapour_limit) is not bool:
         raise ConfigurationRefused("morrison_aero_vapour_limit must be true or false")
+    if type(cfg.lbc_relaxed_mass_heat) is not bool:
+        raise ConfigurationRefused("lbc_relaxed_mass_heat must be true or false")
     _validate_blowing_snow(cfg)
     from woof.core import cumulus_cell_dx, physics_cell_dx
     for switch in (cumulus_cell_dx, physics_cell_dx):
@@ -11663,7 +11675,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31 and FQ33)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31, FQ33 and FQ43)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

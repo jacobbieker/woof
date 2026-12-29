@@ -470,6 +470,14 @@
     "status": "unresolved"
    },
    {
+    "call_sha256": "360843e24a3434d2844504627840b8bc0adad85b1c32dab8fdaa8fb9adff62d3",
+    "constructor": "ElementwiseKernel",
+    "factory": "_held_mass_heat_kernel",
+    "factory_sha256": "ededd424795de1324f149c2d834b2587f559a461c47af96ec9c42c3520abfba6",
+    "file": "woof/ingest/lateral_bc.py",
+    "status": "unresolved"
+   },
+   {
     "call_sha256": "36a9e9b1aee08b8c2b9cb7ad73401fd402e59ec62ad0506fb7a8b4ad3243b1f7",
     "constructor": "compile_using_nvrtc",
     "factory": "_module",
@@ -6559,7 +6567,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "20e252872190230625b0e5400a1186e9a0ffcbb198ae902fad2833135a494c75"
+    "sha256": "b3ca1ca793c31f53bff6569a796017c8490e1c8011a8ca3732fbf9ea95278227"
    },
    {
     "file": "woof/core/etanew.py",
@@ -7263,7 +7271,7 @@
    },
    {
     "file": "woof/ingest/lateral_bc.py",
-    "sha256": "9c516f0012f399ac1d42344e53a5a6c24dd7b0fb1d957e78cead442889dbc031"
+    "sha256": "1fff6511f548b6bb98131325899e03a6bd25b0d5ccffd427316f9c9af1f64842"
    },
    {
     "file": "woof/kernel_aot.py",
@@ -36924,6 +36932,49 @@
     ]
    },
    "source_sha256": "eb6f228fe8d7f58314d8d058ed39ab74c0b93ccbf66ceab07c27f27b25cb68e9"
+  },
+  "operation:woof/ingest/lateral_bc.py:_held_mass_heat_kernel[360843e24a]": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "4790d7ad31d82ba6013a14bdfecbc6b996ae4bef2e8794c96ea3c85f217c80ef"
   },
   "operation:woof/ingest/lateral_bc.py:_relaxed_mass_heat_kernel[ecf2839eb8]": {
    "assessment": "static_diagnostic_only",

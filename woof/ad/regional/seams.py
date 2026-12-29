@@ -1044,6 +1044,33 @@ def _hook_relaxed_mass_heat(_orig_carry, rth_top, rmu, thb_top, thp_top, rdnw_to
     _orig_carry(rth_top, rmu, thb_top, thp_top, rdnw_top, msft, spec_zone)
 
 
+@_seam('lateral_bc.carry_held_mass_heat')
+def _hook_held_mass_heat(_orig_carry, rth, relaxed, c1h, msft, spec_zone, relax_zone):
+    e = _eng()
+    _orig_carry(rth, relaxed, c1h, msft, spec_zone, relax_zone)
+    if e is None:
+        return
+    ny, nx = rth.shape[-2:]
+    # the mass is a constant zero outside the ring the kernel visits
+    ring = cp.zeros((ny, nx), dtype=W.dtype)
+    ring[spec_zone:ny - spec_zone, spec_zone:nx - spec_zone] = 1.0
+    ring[relax_zone:ny - relax_zone, relax_zone:nx - relax_zone] = 0.0
+    gain = 300.0 * ring / msft.astype(W.dtype)
+    weight = c1h.astype(W.dtype)[:, None, None]
+    for array in (rth, relaxed):
+        e.pin(array)
+
+    def _bwd_held_mass_heat():
+        if not e.has_dirty_grad(rth):
+            return
+        g = e.grad_view(rth)
+        if g is not None:
+            e.add_grad(relaxed, gain * (weight * g).sum(axis=0))
+
+    e.mark_written(rth)
+    e.record_custom_op("seam::held_mass_heat", _bwd_held_mass_heat)
+
+
 @_seam('lateral_bc._apply_legacy_held_interior')
 def _hook_lbc_int(_orig_lbc_int, tendency, held, msft, active_width, *a, **kw):
     res = _orig_lbc_int(tendency, held, msft, active_width, *a, **kw)

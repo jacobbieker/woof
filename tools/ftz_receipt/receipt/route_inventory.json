@@ -10,9 +10,9 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 1106,
+  "site_count": 1107,
   "site_count_by_kind": {
-    "cupy.ElementwiseKernel": 86,
+    "cupy.ElementwiseKernel": 87,
     "cupy.RawKernel": 179,
     "cupy.RawModule": 541,
     "cupy.ReductionKernel": 26,
@@ -27,7 +27,7 @@
       "cupy.cuda.compiler.compile_using_nvrtc": 29
     },
     "package": {
-      "cupy.ElementwiseKernel": 70,
+      "cupy.ElementwiseKernel": 71,
       "cupy.RawKernel": 62,
       "cupy.RawModule": 256,
       "cupy.ReductionKernel": 13,
@@ -20771,6 +20771,24 @@
       "options_are_literal": false,
       "text": "self._module = cp.RawModule(code=source, options=options)",
       "call_sha256": "e572c975167175735f15c5ebba8bf41df94cde42f9c2d9899c51e6eed2fc41fc"
+    },
+    {
+      "site": "woof/ingest/lateral_bc.py::_held_mass_heat_kernel#0",
+      "file": "woof/ingest/lateral_bc.py",
+      "qualname": "_held_mass_heat_kernel",
+      "ordinal": 0,
+      "surface": "package",
+      "constructor": "cp.ElementwiseKernel",
+      "constructor_kind": "cupy.ElementwiseKernel",
+      "enclosing": "_held_mass_heat_kernel",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "return cp.ElementwiseKernel(",
+      "call_sha256": "e50a90b4aa2a716349d8a91da528120899cc8951c71285563e04c8e298059b33"
     },
     {
       "site": "woof/ingest/lateral_bc.py::_relaxed_mass_heat_kernel#0",

@@ -493,6 +493,15 @@ def _carry_relaxed_mass_heat(state, cfg):
         top("msft"), int(cfg.spec_zone))
 
 
+def _carry_held_mass_heat(state, cfg):
+    """:func:`woof.ingest.lateral_bc.carry_held_mass_heat` over every member."""
+    shape = _field_shape(cfg, "theta")
+    original.carry_held_mass_heat(
+        state.rth_t.reshape((state.members,) + shape),
+        state.scratch((cfg.ny, cfg.nx), original.MU_RELAX_SLOT), state.c1h, state.msft,
+        int(cfg.spec_zone), int(cfg.relax_zone))
+
+
 def prepare_dry_lateral_tendencies(state, cfg, tables, clock, *, rk_stage):
     """Bind the real stage-1 held relaxation and all-stage specified tendency work."""
     if not (cfg.specified or cfg.nested):
@@ -550,6 +559,8 @@ def prepare_dry_lateral_tendencies(state, cfg, tables, clock, *, rk_stage):
         mu()
         if rk_stage == 0:
             _carry_relaxed_mass_heat(state, cfg)
+        if original.held_mass_heat_due(cfg):
+            _carry_held_mass_heat(state, cfg)
 
     return launch
 

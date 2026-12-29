@@ -394,6 +394,10 @@ _DOMAIN_RUN_OVERRIDES = (
     # Aerosol-aware Morrison's vapour limit (FQ25), on the same terms: a
     # [shared] value reaches the mp_physics == 40 domains only.
     "morrison_aero_vapour_limit",
+    # The heat of the lateral relaxation's mass (FQ43), on the same terms: a
+    # [shared] value reaches the specified or nested domains at
+    # mu_relax_generation = "wrf_481" only.
+    "lbc_relaxed_mass_heat",
     # The umbrella over the opt-in quirk corrections (woof.quirk_corrections):
     # per domain like the corrections it turns on, each where its scheme runs.
     "woof_quirk_corrections",
@@ -4758,6 +4762,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
             dom.get("mp_physics",
                     shared.get("mp_physics", RunConfig.mp_physics))) == 40
         for dom in domain_tables)
+    tree_relaxes_mass = len(domain_tables) > 1 or any(dom.get("specified") for dom in domain_tables)
     tree_runs_diff6 = any(
         physics_mode.settings.get(
             "diff_6th_opt",
@@ -5487,6 +5492,11 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and kw.get("mp_physics", RunConfig.mp_physics) != 40
                 and "morrison_aero_vapour_limit" not in dom):
             kw["morrison_aero_vapour_limit"] = False
+        if (tree_relaxes_mass
+                and not ((kw.get("specified") or kw.get("nested"))
+                         and kw.get("mu_relax_generation", RunConfig.mu_relax_generation) == "wrf_481")
+                and "lbc_relaxed_mass_heat" not in dom):
+            kw["lbc_relaxed_mass_heat"] = False
         if (tree_runs_diff6
                 and kw.get("diff_6th_opt", RunConfig.diff_6th_opt) not in (1, 2)
                 and "diff_6th_rate_per_second" not in dom):
@@ -6941,6 +6951,7 @@ def _drop_inert_public_run_keys(run_document: dict) -> None:
                           ("gf_thin_layer_downdraft", False),
                           ("temf_calm_exchange_floor", False),
                           ("morrison_aero_vapour_limit", False),
+                          ("lbc_relaxed_mass_heat", False),
                           *OBSTACLE_RUN_DEFAULTS.items(),
                           *OBSTACLE_HEAT_RUN_DEFAULTS.items()):
         value = run_document.get(name, default)

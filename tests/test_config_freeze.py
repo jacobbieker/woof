@@ -380,6 +380,10 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert groundwater.kw_only and groundwater.default == 30.0
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
+    # The heat of the lateral relaxation's mass (finding FQ43), appended.
+    assert names.pop() == "lbc_relaxed_mass_heat"
+    assert RunConfig.__dataclass_fields__["lbc_relaxed_mass_heat"].default is _cm.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["lbc_relaxed_mass_heat"].kw_only
     # Aerosol-aware Morrison's vapour limit (finding FQ25), appended.
     from woof import correct_mode as _cm25
     assert names.pop() == "morrison_aero_vapour_limit"
@@ -1353,6 +1357,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("gf_thin_layer_downdraft") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # TEMF's calm-air exchange floor (FQ24).
     assert actual.pop("temf_calm_exchange_floor") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
+    # The heat of the lateral relaxation's mass (FQ43).
+    assert actual.pop("lbc_relaxed_mass_heat") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # Aerosol-aware Morrison's vapour limit (FQ25).
     assert actual.pop("morrison_aero_vapour_limit") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # WDM7's conserving rain fall (FQ21).

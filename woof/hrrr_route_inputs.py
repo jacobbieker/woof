@@ -1894,6 +1894,7 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "diff_6th_rate_per_second": "woof/core/dycore.py, sixth-order diffusion",
     "wdm7_rain_fall_conserves_water": "woof/core/wdm6.py, WDM7 rain fall",
     "morrison_aero_vapour_limit": "woof/core/morrison_aero.py, aerosol-aware Morrison",
+    "lbc_relaxed_mass_heat": "woof/ingest/lateral_bc.py, the lateral relaxation's mass",
     "temf_calm_exchange_floor": "woof/core/temf_sfclay.py, TEMF surface layer",
     "gf_thin_layer_downdraft": "woof/core/gfl.py, Grell-Freitas downdraft",
     "nest_keeps_parent_ice": (

@@ -1359,6 +1359,9 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # Aerosol-aware Morrison's vapour limit (FQ25): step-time physics;
     # preparation never reads it.
     "run.morrison_aero_vapour_limit",
+    # The heat of the lateral relaxation's mass (FQ43): step-time dynamics;
+    # preparation never reads it.
+    "run.lbc_relaxed_mass_heat",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",

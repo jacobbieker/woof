@@ -72,7 +72,7 @@ def test_every_engine_seam_has_an_adjoint_handler_and_no_handler_is_orphaned():
 
 def test_the_seam_list_is_the_one_documented():
     names = {n for n in _all_seams() if not n.startswith(("test.", "tests."))}
-    assert len(names) == 55, sorted(names)
+    assert len(names) == 56, sorted(names)
 
 
 def test_the_radiation_bound_passes_its_gradient_inside_the_tables_and_none_at_an_edge(monkeypatch):
@@ -182,6 +182,63 @@ def test_the_relaxed_mass_heat_passes_its_gradient_to_the_mass_and_the_top_theta
     slope = ((forward(1e-3) - forward(-1e-3)) / 2e-3 * weight).sum()
     dot = (tape.grads[id(rmu)] * d_mu).sum() + (tape.grads[id(thp)] * d_th).sum()
     assert abs(dot - slope) < 1e-8 * abs(slope)
+
+
+@pytest.mark.parametrize("ny,nx", ((13, 11), (7, 9)))
+def test_the_held_mass_heat_adjoint_is_the_forwards_transpose(monkeypatch, ny, nx):
+    """lateral_bc.carry_held_mass_heat (FQ43), with an open middle and where the zones of two sides meet."""
+    import numpy as np
+
+    from woof.ad.regional import seams
+
+    class Tape:
+        def __init__(self):
+            self.ops, self.grads = [], {}
+
+        def pin(self, arr):
+            pass
+
+        def mark_written(self, arr):
+            self.written = id(arr)
+
+        def record_custom_op(self, name, fn):
+            self.ops.append((name, fn))
+
+        def has_dirty_grad(self, arr):
+            return id(arr) in self.grads
+
+        def grad_view(self, arr):
+            return self.grads[id(arr)]
+
+        def add_grad(self, arr, g):
+            self.grads[id(arr)] = self.grads.get(id(arr), 0.0) + g
+
+    spec, relax = 1, 4
+    edge = np.minimum.reduce(np.broadcast_arrays(
+        *(np.arange(n) if axis else np.arange(n)[:, None] for axis, n in ((0, ny), (1, nx))),
+        *((n - 1 - np.arange(n)) if axis else (n - 1 - np.arange(n))[:, None] for axis, n in ((0, ny), (1, nx)))))
+    ring = (edge >= spec) & (edge < relax)
+
+    def carry(rth, relaxed, c1h, msft, spec_zone, relax_zone):
+        rth += np.where(ring, 300.0 * c1h[:, None, None] * relaxed / msft, 0.0)
+
+    rng = np.random.default_rng(5)
+    tape = Tape()
+    monkeypatch.setattr(seams, "cp", np)
+    monkeypatch.setattr(seams, "_eng", lambda: tape)
+    relaxed, msft = rng.normal(0, 0.3, (ny, nx)) * ring, rng.uniform(0.9, 1.1, (ny, nx))
+    c1h, rth = rng.uniform(0, 1, 6), rng.normal(0, 5, (6, ny, nx))
+    base = rth.copy()
+    seams.SEAMS["lateral_bc.carry_held_mass_heat"](carry, rth, relaxed, c1h, msft, spec, relax)
+    assert tape.written == id(rth) and [n for n, _ in tape.ops] == ["seam::held_mass_heat"]
+    weight, step = rng.normal(0, 1, rth.shape), rng.normal(0, 1, (ny, nx))
+    tape.grads[id(rth)] = weight.copy()
+    tape.ops[0][1]()
+    moved = base.copy()
+    carry(moved, relaxed + step, c1h, msft, spec, relax)
+    slope = ((moved - rth) * weight).sum()
+    assert abs((tape.grads[id(relaxed)] * step).sum() - slope) < 1e-9 * abs(slope)
+    np.testing.assert_array_equal(tape.grads[id(rth)], weight)      # the theta tendency's own passes unchanged
 
 
 def test_watched_modules_and_elementwise_kernels_are_inert_while_the_slot_is_empty():

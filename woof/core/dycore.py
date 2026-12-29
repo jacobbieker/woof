@@ -6237,7 +6237,7 @@ def _step_body(state: DomainState, cfg: RunConfig, *, acoustic: bool,
                 state, cfg, weno=(istage == len(stage_lengths)-1
                                  and cfg.momentum_adv_opt == 3),
                 scalar_weno=(istage == len(stage_lengths)-1 and _theta_weno(cfg)))
-            apply_state_lateral_boundaries(state, cfg, rk_stage=istage)
+            apply_state_lateral_boundaries(state, cfg, rk_stage=istage, mass_moves=False)
             _advance_stage(state, dt_eff)
             if istage < len(stage_lengths) - 1:
                 _stage_boundary(state, istage)

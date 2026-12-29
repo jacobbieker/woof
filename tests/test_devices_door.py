@@ -617,6 +617,7 @@ def test_default_authority_and_fingerprint_base_golden(name, authority, fingerpr
                             noah_snow_series_conductivity=False,
                             pd_adv_west_courant=False,
                             rhs_ph_specified_x_fourth=False,
+                            lbc_relaxed_mass_heat=False,
                             ysu_surface_heat_exner=False,
                             cumulus_dry_mass_coupling=False, cumulus_rain_ends_with_hold=False,
                             gf_closed_column=False, tiedtke_closed_budget=False,

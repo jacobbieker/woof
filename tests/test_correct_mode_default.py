@@ -28,9 +28,9 @@ from woof import correct_mode
 from woof.config import RunConfig, validate_run_config
 
 ROOT = Path(__file__).resolve().parents[1]
-#: the fork's quirk ledger on the WRF route (woof.quirk_corrections), FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31 and FQ33
+#: the fork's quirk ledger on the WRF route (woof.quirk_corrections), FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31, FQ33 and FQ43
 _FQ = ("FQ1", "FQ2", "FQ3", "FQ4", "FQ5", "FQ6", "FQ7", "FQ8", "FQ9", "FQ10", "FQ11", "FQ12",
-       "FQ13", "FQ16", "FQ17", "FQ18", "FQ19", "FQ20", "FQ21", "FQ22", "FQ23", "FQ26", "FQ28", "FQ29", "FQ31", "FQ33", "FQ24", "FQ25")
+       "FQ13", "FQ16", "FQ17", "FQ18", "FQ19", "FQ20", "FQ21", "FQ22", "FQ23", "FQ26", "FQ28", "FQ29", "FQ31", "FQ33", "FQ24", "FQ25", "FQ43")
 _FQ_KEYS = ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner",
             "mynn_sfclay_psih_zolzt", "noah_smc_floor_booking",
             "thompson_rain_snow_closure", "rrtmg_lw_model_top",
@@ -54,7 +54,8 @@ _FQ_KEYS = ("gf_deep_rain_evaporation_booking", "ysu_surface_heat_exner",
             "noahmp_dvic_i0_moisture_floor",
             "gf_thin_layer_downdraft",
             "temf_calm_exchange_floor",
-            "morrison_aero_vapour_limit")
+            "morrison_aero_vapour_limit",
+            "lbc_relaxed_mass_heat")
 
 # -------------------------------------------------------------- the switch --
 def test_exact_mode_authors_every_key_off():
@@ -542,7 +543,9 @@ def test_every_carrier_scheme_is_a_shipped_scheme():
                # FQ20: the sixth-order filter
                "diff_6th_opt": {1, 2},
                # FQ23: WRF-Chem's simple Guenther biogenics
-               "bio_emiss_opt": {1}}
+               "bio_emiss_opt": {1},
+               # FQ43: a lateral relaxation (specified or nested)
+               "specified": {1}}
     for c in correct_mode.CORRECTIONS:
         assert c.carriers, c.finding
         for selector, schemes in c.carriers:

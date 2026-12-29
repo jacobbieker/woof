@@ -228,7 +228,7 @@ MOVED = {
     # transport runs on a specified or nested domain.
     "pd_adv_west_courant": (
         dict(pd_adv_west_courant=True, specified=True),
-        {"pd_adv_west_courant", "mu_relax_generation"}),
+        {"pd_adv_west_courant", "mu_relax_generation", "lbc_relaxed_mass_heat"}),
     # Correct-mode FQ16 (on by default): echoed where WRF-Solar EPS
     # perturbs Deng's inputs, beside the EPS keys that moved.
     "eps_deng_w_factor": (
@@ -239,7 +239,7 @@ MOVED = {
     # branch runs on a forced domain.
     "rhs_ph_specified_x_fourth": (
         dict(h_sca_adv_order=5, specified=True),
-        {"rhs_ph_specified_x_fourth", "mu_relax_generation", "pd_adv_west_courant"}),
+        {"rhs_ph_specified_x_fourth", "mu_relax_generation", "pd_adv_west_courant", "lbc_relaxed_mass_heat"}),
     # Correct-mode FQ18 (on by default): echoed where AFWA's precipitation
     # type runs.
     "afwa_ptype_cloud_top_intent": (
@@ -263,7 +263,7 @@ MOVED = {
     "nest_keeps_parent_ice": (
         dict(mp_physics=1, moist=True, nested=True),
         {"nest_keeps_parent_ice", "nest_accumulation_archive",
-         "mu_relax_generation", "pd_adv_west_courant"}),
+         "mu_relax_generation", "pd_adv_west_courant", "lbc_relaxed_mass_heat"}),
     # Correct-mode FQ23 (on by default): echoed where bio_emiss_opt = 1.
     "bioemi_ket_added_once": (
         dict(chem_sets="radm2", bio_emiss_opt=1),
@@ -295,10 +295,14 @@ MOVED = {
     "morrison_aero_vapour_limit": (
         dict(mp_physics=40, moist=True),
         {"morrison_aero_vapour_limit"}),
+    # Correct-mode FQ43 (on by default).
+    "lbc_relaxed_mass_heat": (
+        dict(specified=True),
+        {"lbc_relaxed_mass_heat", "mu_relax_generation", "pd_adv_west_courant"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
-        {"mu_relax_generation", "pd_adv_west_courant"}),
+        {"mu_relax_generation", "pd_adv_west_courant", "lbc_relaxed_mass_heat"}),
     # The gridded urban morphology rides the single-layer UCM.
     "urban_param_file": (dict(sf_surface_physics=2, sf_urban_physics=1,
                               urban_param_file="geo_em.d01.nc"),
@@ -771,6 +775,8 @@ DEFAULT_OFF = frozenset({
     "temf_calm_exchange_floor",
     # Aerosol-aware Morrison's vapour limit (FQ25), absent unless mp_physics == 40.
     "morrison_aero_vapour_limit",
+    # The heat of the lateral relaxation's mass (FQ43), absent unless a lateral relaxation runs at wrf_481.
+    "lbc_relaxed_mass_heat",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",

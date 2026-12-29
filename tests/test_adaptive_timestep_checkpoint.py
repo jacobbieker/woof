@@ -91,6 +91,9 @@ def _digest_without_the_adaptive_config_keys(
                 # FQ22's ice a Kessler nest leaves its parent, echoed on a
                 # moist nest with mp_physics = 1.
                 "nest_keeps_parent_ice",
+                # FQ43's heat of the relaxation's held mass, echoed on a
+                # specified or nested domain at 'wrf_481'.
+                "lbc_relaxed_mass_heat",
                 # WRF 4.8.1's diffusion generation, echoed under diff_opt
                 # = 1 or km_opt = 5 at 'wrf_481'.
                 "diffusion_generation",

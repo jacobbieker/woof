@@ -114,7 +114,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31 and FQ33 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31, FQ33 and FQ43 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -310,6 +310,16 @@ FQ25 WRF's aerosol-aware Morrison (mp_physics = 40) limits vapour
      nucleation and deposition, and the ice and heat they make, to the vapour
      in the cell, only where it would end the call negative
      (``morrison_aero_vapour_limit``).
+FQ43 Not a WRF defect: the default dynamics' own. WRF 4.8.1 holds the lateral
+     relaxation's mass for all three RK stages and adds it to the column alone
+     (MU_RELAX_TEND, module_small_step_em.F:1104), not to omega (:1112), so
+     each layer takes c1h * MU_RELAX_TEND with no flux behind it. WRF's theta
+     is theta - 300 K, whose own relaxation carries that layer's share; the
+     default dynamics carries full theta and left the 300 K out, so an
+     atmosphere of one potential temperature drifted by up to 0.24 K in ten
+     steps. The key adds 300 K * c1h * MU_RELAX_TEND to the theta tendency
+     (``lbc_relaxed_mass_heat``). The word-exact dynamics
+     (GPUWM_WRF_EXACT = 1) carries theta - 300 and never reads it.
 
 MY2  MYNN's vertical transport loses or makes column water on three of its
      four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
@@ -946,6 +956,15 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("mp_physics", (40,)),),
     ),
     Correction(
+        finding="FQ43",
+        keys=("lbc_relaxed_mass_heat",),
+        summary=(
+            "the mass the lateral relaxation adds to a specified or nested "
+            "domain brings its 300 K, which the default dynamics' full theta "
+            "needs and WRF 4.8.1's theta - 300 does not"),
+        carriers=(("specified", (1,)),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -1137,6 +1156,8 @@ CARRIER_GENERATIONS: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
     # repair into thl and rebuild theta after; wrf_480 rebuilds it from the
     # pre-mixing cloud.
     "MY3": ("bl_mynn_version", "wrf_461", ("wrf_461", "gsd_41", "wrf_471", "wrf_480")),
+    # FQ43: wrf_471 passes the mass down in omega, with its theta.
+    "FQ43": ("mu_relax_generation", "wrf_471", ("wrf_481",)),
 }
 
 #: Key -> ``(selector, absent value, values)``: a key read only under one
@@ -1152,6 +1173,7 @@ KEY_GENERATIONS: Mapping[str, tuple[str, str, tuple[str, ...]]] = {
     "wdm7_rain_fall_conserves_water": ("wdm7_version", "wrf_461", ("wrf_481",)),
     "gf_deep_rain_evaporation_booking": ("cu_gf_version", "wrf_461", ("wrf_461",)),
     "gf_thin_layer_downdraft": ("cu_gf_version", "wrf_461", ("gfl_873b414",)),
+    "lbc_relaxed_mass_heat": ("mu_relax_generation", "wrf_471", ("wrf_481",)),
 }
 
 #: Key -> ``(selector, values)``: the scheme selection under which the key is
@@ -1242,6 +1264,9 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "temf_calm_exchange_floor": ("sf_sfclay_physics", (10,)),
     # FQ25: Aerosol-aware Morrison's vapour limit.
     "morrison_aero_vapour_limit": ("mp_physics", (40,)),
+    # FQ43: a domain with a lateral relaxation, specified or nested
+    # (_selector_int), at wrf_481 (KEY_GENERATIONS).
+    "lbc_relaxed_mass_heat": ("specified", (1,)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.
@@ -1505,8 +1530,11 @@ KEY_READ_WHEN = {"ysu_surface_heat_exner": _ysu_heat_read,
 def _selector_int(selector: str, values: Mapping) -> int:
     """``values[selector]`` as an int.  ``ra_lw_physics`` of -1 (or absent)
     is "not stated": the aggregate ``ra_physics`` names the longwave scheme
-    (woof.config.radiation_scheme_ids)."""
+    (woof.config.radiation_scheme_ids).  ``specified`` is 1 on a nest too:
+    both have the lateral boundary."""
     value = values.get(selector, _ABSENT_SELECTOR.get(selector, 0))
+    if selector == "specified":
+        return int(bool(value or values.get("nested", False)))
     if selector == "ra_lw_physics" and (value is None or value == -1):
         value = values.get("ra_physics", 0)
     return int(value or 0)
@@ -1792,7 +1820,7 @@ def resolution_of(cfg) -> CorrectModeResolution:
 def _selector_value(cfg, selector: str) -> int | None:
     values = (cfg if isinstance(cfg, Mapping) else
               {name: getattr(cfg, name, _ABSENT_SELECTOR.get(name, 0))
-               for name in (selector, "ra_physics")})
+               for name in (selector, "ra_physics", "nested")})
     try:
         return _selector_int(selector, values)
     except (TypeError, ValueError):
