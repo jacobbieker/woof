@@ -552,8 +552,7 @@ def mynn_pbl_scratch_shapes(chunk: int, nz: int, *,
         shapes.update(scratch_shapes(chunk, nz))
     if bl_mynn_version == "gsd_41":
         shapes[SLOT_GSD41_DIAGNOSTICS] = (len(GSD41_DIAGNOSTICS) * chunk,)
-        from woof.core import arwen_plus
-        if arwen_plus.on("ARWEN_PLUS_MYNN"):
+        if _plumes_in_registers():
             # ARWEN_PLUS (experimental, opt-in): the plumes march in registers.
             shapes[SLOT_PLUME_WORK] = shapes[SLOT_PLUME_SCRATCH] = (1,)
         else:
@@ -988,6 +987,15 @@ def mynn_pricing_total_bytes(vram_gib: float, *, measured: bool = False) -> int:
     return _pricing_card_memory_rows().get(float(vram_gib), total)
 
 
+def _plumes_in_registers() -> bool:
+    """Whether the gsd_41 mass flux of this run needs no plume work rows: WOOF-ArWen+'s MYNN with the unit's fast form.
+
+    THE BREAKAGE THIS PREVENTS (28 Dec 2026): with ``WOOF_REGIONAL_FAST_LIBM`` off, as on Metal, the solver took its
+    ordinary kernel, and the workspace held one word for the rows that kernel reads: the step stopped with an error."""
+    from woof.core import arwen_plus, regional_speed
+    return arwen_plus.on("ARWEN_PLUS_MYNN") and regional_speed.fast_libm_enabled()
+
+
 def mynn_column_chunk_for_memory(nz: int, *, total_bytes: int,
                                  free_bytes: int,
                                  environ: Mapping[str, str] | None = None
@@ -996,8 +1004,7 @@ def mynn_column_chunk_for_memory(nz: int, *, total_bytes: int,
     override = mynn_column_chunk_override(environ)
     if override is not None:
         return _chunk_choice(override, "override", nz)
-    from woof.core import arwen_plus
-    if (arwen_plus.on("ARWEN_PLUS_MYNN") and int(total_bytes) >= (23 << 30)
+    if (_plumes_in_registers() and int(total_bytes) >= (23 << 30)
             and int(free_bytes) >= (14 << 30)):
         # ARWEN_PLUS (experimental, opt-in): without plume work rows a whole domain of up to this many
         # columns fits one launch, which then reads and writes the state in place.
