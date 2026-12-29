@@ -45,6 +45,8 @@ def woof_chain(arrays, meta, arm):
         "ustm": cp.asarray(arrays["ust"]), "hfx": cp.asarray(arrays["hfx"])})
     cfg = RunConfig(nx=nx, ny=ny, nz=nz, dx=meta["dx"], dy=meta["dy"],
                     ztop=meta["ztop"], dt=meta["dt"], run_seconds=0.0,
+                    # wrf_side.py fills zx and zy at the periodic seam on every w level; WRF itself keeps a zero at the top
+                    diff_metrics_seam_slope=True,
                     open_x=bool(meta["bx"]), open_y=bool(meta["by"]),
                     km_opt=2, diff_opt=2, bl_pbl_physics=0,
                     sf_sfclay_physics=0 if isfflx == 0 else 1,
