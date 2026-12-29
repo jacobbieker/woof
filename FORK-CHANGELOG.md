@@ -9,6 +9,8 @@ releases and is kept as upstream wrote it.
 
 - Fixed: the CPU backend (`WOOF_BACKEND=host`) crashed Python in TEMPO's fused columns (`ARWEN_PLUS=1`, and the regional
   dry-column skip). Its warp shuffles and votes ignored the mask that says which threads take part. Cards are not affected.
+- A spawned (waiting) nest can be born streamed (`[tiles]`): its initial state is built tile by tile, so a nest that
+  does not fit on the card as one piece can still be born on it. Before, such a run was refused.
 - Tiled forecasts: the automatic tile choice no longer goes over its card-memory allowance. The price of a tile fell
   where its state passes 256 MiB, because the batched species planes are left out there, and the search took a price that
   never falls for granted. It could choose a smaller tile that cost more than allowed (up to 126 MiB more on a 49-level
