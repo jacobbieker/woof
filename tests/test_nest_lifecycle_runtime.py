@@ -459,7 +459,8 @@ def test_one_followers_window_reset_leaves_the_others_intact(tmp_path):
 def _tree_node(grid_id, parent=None):
     node = SimpleNamespace(
         cfg=SimpleNamespace(grid_id=grid_id, run=_NO_AUX_RUN), parent=parent, children=[],
-        state=SimpleNamespace(), grid=f"grid-d{grid_id:02d}", _started=True)
+        state=SimpleNamespace(), grid=f"grid-d{grid_id:02d}", _started=True,
+        coupler=SimpleNamespace())
     if parent is not None:
         parent.children.append(node)
     return node
