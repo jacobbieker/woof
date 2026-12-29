@@ -71,11 +71,11 @@ _KERNEL = re.compile(r"\b__woof_kernel__\b")
 #: A unit's own fixed-width typedefs (NVRTC has no <stdint.h>): the host's
 #: C library already declares them, with a 64-bit ``long`` where the unit
 #: says ``long long``, so the unit's are dropped.
-#: An unroll hint with no loop under it: NVRTC ignores it, clang refuses the unit (MYNN 4.8.0).
-_LOOSE_UNROLL = re.compile(r"^[ \t]*#[ \t]*pragma[ \t]+unroll\b[^\n]*\n(?!\s*(?:for|while|do|#)\b|\s*#)", re.M)
 _STDINT_TYPEDEF = re.compile(
     r"\btypedef\s+(?:(?:un)?signed\s+)?(?:long\s+long|long|int|short|char)(?:\s+int)?\s+"
     r"u?int(?:8|16|32|64)_t\s*;")
+#: An unroll hint with no loop under it: NVRTC ignores it, clang refuses the unit (MYNN 4.8.0).
+_LOOSE_UNROLL = re.compile(r"^[ \t]*#[ \t]*pragma[ \t]+unroll\b[^\n]*\n(?!\s*(?:for|while|do|#)\b|\s*#)", re.M)
 _UNIT_BEGIN = "#pragma woof_host_unit_begin"
 
 
@@ -377,7 +377,7 @@ class HostModule:
             raise CompileError(str(exc)) from None
         unit = rewrite_extern_shared(unit)
         unit = _STDINT_TYPEDEF.sub("", unit)
-        unit = _LOOSE_UNROLL.sub("", unit)
+        unit = _LOOSE_UNROLL.sub("\n", unit)   # the line stays, for the compiler's line numbers
         names = _kernel_names(unit)
         unit, renamed = _overloaded_kernels(unit, names)
         fibers = bool(_BARRIER.search(unit))

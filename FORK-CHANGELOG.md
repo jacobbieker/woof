@@ -7,8 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- Fixed: on the CPU backend (`WOOF_BACKEND=host`), GPU kernels named `advance` or `step` called the C library's old
-  functions of those names and never returned (NextGen hydrology timing, storm surge), and MYNN 4.8.0
+- Fixed on the CPU backend (`WOOF_BACKEND=host`): a GPU kernel named like an old C library function (`advance`, as in the
+  storm-surge solver, or `step`) called that function instead and could hang, and MYNN 4.8.0
   (`bl_mynn_version = "wrf_480"`) did not compile with clang. Cards are not affected.
 - A run without a boundary-layer scheme says which settings it cannot use, with their values. Terrain drag (`gwd_opt`,
   `topo_wind`) was turned off without a word on LES nests, `woof downscale` LES children and LES energy tiles; the refusals
