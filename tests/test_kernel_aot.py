@@ -548,6 +548,29 @@ def test_the_sm86_packs_stay_inside_the_wheels_size_budget():
     assert sum(p.stat().st_size for p in folder.glob("sm86*.json.xz")) <= 6_000_000
 
 
+def test_an_exact_image_that_flushes_subnormals_is_not_served(tmp_path, monkeypatch):
+    """Upstream's compiler pack, which comes from PyPI, holds such images too: the loader leaves them out."""
+    asked = ["--ftz=false", "-DGPUWM_WRF_EXACT=1"]
+    good = dict(row(), options=asked, effective_compile={"options": asked})
+    bad = dict(good, effective_compile={"options": [*asked, "-ftz=true"]})
+    assert pack(tmp_path, monkeypatch, [good]).select("hexcore.test", "source", asked, "sm_120")[0] is not None
+    assert pack(tmp_path, monkeypatch, [bad]).select("hexcore.test", "source", asked, "sm_120") == (None, "module_missing")
+
+
+def test_no_shipped_exact_image_flushes_subnormals():
+    """The image of a GPUWM_WRF_EXACT=1 request is the one that run compiles itself: without CuPy's appended -ftz=true.
+
+    THE BREAKAGE: 51 images of the sm86 pack had it: Morrison's reflectivity as array arithmetic gave NaN where a number was 1e-40."""
+    import lzma
+    from pathlib import Path
+    packs = list((Path(__file__).resolve().parents[1] / "woof" / "data" / "kernel-packs").glob("*.json.xz"))
+    assert packs
+    for path in packs:
+        for entry in json.loads(lzma.decompress(path.read_bytes()))["entries"]:
+            options = entry["arguments"].get("effective_compile", {}).get("options", ())
+            assert not ("-DGPUWM_WRF_EXACT=1" in options and "-ftz=true" in options), entry["arguments"]["module_key"]
+
+
 def test_the_sm86_pack_resolves_from_the_fork_data_folder(tmp_path):
     from woof import kernel_aot as aot
     identity = {"nvrtc": [13, 4], "build": "no-such"}

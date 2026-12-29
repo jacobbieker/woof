@@ -11,6 +11,10 @@ releases and is kept as upstream wrote it.
   moist air; its rain, ice, snow, graupel and hail numbers were off as well. The edge used WRF's air density, and the
   scheme itself the density of dry air since 1.2.13. Both now use the same. The conversion of an offline child is corrected too. **Default results change** for such
   nests. Exact mode and strict numerics keep WRF's formula in both places.
+- Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
+  which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
+  releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds
+  two such kernels for newer cards. No such image is used any more. Other runs are not affected.
 - `metal-woof` on PyPI again, up to once a day, and under PyPI's file limit: the Mac wheel leaves out NVIDIA-only files
   and the reference data of `woof verify`, and carries its Rust programs as one archive, unpacked on first use into
   `~/.cache/woof/native` (about 105 MB; `WOOF_NATIVE_DIR` names another folder). The last version published before,
