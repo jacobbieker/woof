@@ -13,6 +13,8 @@ import pytest
 
 from woof import native_archive as na
 
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="only metal-woof, for macOS, carries the archive")
+
 FILES = {"rw_tool": b"\x7fprogram" * 4000, "librw_a.dylib": b"library a" * 3000, "librw_b.dylib": b"library b" * 3000}
 
 
@@ -75,6 +77,42 @@ def test_a_damaged_set_is_put_right(archive, damage):
         tool.chmod(0o644)
     assert na.unpacked(archive) == directory and _whole(directory)
     assert os.access(tool, os.X_OK)
+
+
+@pytest.mark.parametrize("record", ["no size", "a program not listed", "not a table"])
+def test_a_record_that_is_not_whole_is_made_again(archive, record):
+    directory = na.unpacked(archive)
+    rows = json.loads((directory / na.RECORD).read_text())
+    (directory / "rw_tool").unlink()
+    if record == "no size":
+        del rows["rw_tool"]["bytes"]
+    elif record == "a program not listed":
+        del rows["rw_tool"]
+    else:
+        rows["rw_tool"] = 7
+    (directory / na.RECORD).write_text(json.dumps(rows))
+    assert na.unpacked(archive) == directory and _whole(directory)
+    assert set(json.loads((directory / na.RECORD).read_text())) == {*FILES, na.MANIFEST}
+
+
+def test_the_slower_of_two_starts_writes_nothing_into_a_whole_set(archive, monkeypatch):
+    """The set may be another user's, whole and not writable here."""
+    directory, real = na.root() / na._sha256(archive), na._extract
+
+    def beaten(source, target):
+        monkeypatch.setattr(na, "_extract", real)
+        na.unpacked(source)
+        monkeypatch.setattr(na, "_write_record", lambda folder, rows: folder == directory and pytest.fail("written"))
+        return real(source, target)
+
+    monkeypatch.setattr(na, "_extract", beaten)
+    assert na.unpacked(archive) == directory and _whole(directory)
+
+
+def test_an_archive_that_cannot_be_read_asks_for_a_new_install(tmp_path):
+    with pytest.raises(na.UnpackError, match="cannot be read") as refusal:
+        na.unpacked(tmp_path / "absent.tar.xz")
+    assert refusal.value.remedy is None
 
 
 def test_an_interrupted_start_leaves_no_set_behind(archive, monkeypatch, tmp_path):
@@ -147,7 +185,7 @@ def test_an_archive_with_changed_bytes_is_damaged_too(archive):
         na.unpacked(archive)
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root writes anywhere")
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: 1)() == 0, reason="root writes anywhere")
 def test_a_whole_set_in_a_folder_nobody_may_write_is_used(archive, monkeypatch):
     directory = na.unpacked(archive)
     os.utime(directory / "rw_tool", (1, 1))
@@ -201,11 +239,23 @@ def test_the_installed_package_answers_with_the_unpacked_folder(installed, tmp_p
 
 
 def test_woof_go_stops_with_the_folder_and_the_setting(installed, tmp_path, monkeypatch):
-    from woof import bridges
+    from woof import bridge_assets, bridges
 
     blocked = tmp_path / "a file"
     blocked.write_text("")
     monkeypatch.setenv(na.DIRECTORY_ENV, str(blocked))
+    library = next(a for a in bridge_assets.BUNDLED_ARTIFACTS if a.kind == "library" and not a.on_demand)
+    monkeypatch.setattr(bridge_assets, "BUNDLED_ARTIFACTS", (library,))
+    monkeypatch.setattr(bridges, "_package_parent", lambda: tmp_path / "no checkout")
+    monkeypatch.delenv(library.env_var, raising=False)
+    own = tmp_path / "own library"
+    own.write_bytes(b"built here")
+    with monkeypatch.context() as chosen:       # a library the user names is used, whatever the archive's state
+        chosen.setenv(library.env_var, str(own))
+        chosen.setattr(bridges, "checked_library", lambda name, path: used.append(path))
+        used = []
+        bridges.check_startup_bridges()
+        assert used == [own.resolve()]
     with pytest.raises(bridges.StaleBridgeError) as refusal:
         bridges.check_startup_bridges()
     assert str(blocked) in str(refusal.value) and f"export {na.DIRECTORY_ENV}=" in str(refusal.value)

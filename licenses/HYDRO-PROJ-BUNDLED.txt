@@ -124,7 +124,7 @@ Copyright (c) 2016, 2017, 2018 Thomas Knudsen / SDFE
 Copyright (c) 2016, 2017, 2018, Thomas Knudsen/SDFE
 Copyright (c) 2016, 2017, Thomas Knudsen / SDFE
 Copyright (c) 2016, Kristian Evers
-Copyright (c) 2016, SDFE http://www.sdfe.dk / Thomas Knudsen / Karsten
+Copyright (c) 2016, SDFE http://www.sdfe.dk / Thomas Knudsen / Karsten Engsager
 Copyright (c) 2016, Thomas Knudsen / SDFE
 Copyright (c) 2017, Kristian Evers
 Copyright (c) 2017, Kristian Evers / SDFE

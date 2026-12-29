@@ -93,10 +93,16 @@ def _extract(archive: Path, directory: Path) -> dict:
 
 
 def _read_record(directory: Path) -> dict | None:
+    """The record's rows; None when it is not there, cannot be read or does not list the manifest's files."""
+
     try:
         rows = json.loads((directory / RECORD).read_text(encoding="utf-8"))
-        return rows if isinstance(rows, dict) and MANIFEST in rows else None
-    except (OSError, ValueError):
+        declared = json.loads((directory / MANIFEST).read_text(encoding="utf-8"))["artifacts"]
+        whole = set(rows) == {MANIFEST, *(row["filename"] for row in declared)} and all(
+            type(row["bytes"]) is int and type(row["mtime_ns"]) is int and type(row["sha256"]) is str
+            for row in rows.values())
+        return rows if whole else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
@@ -156,7 +162,10 @@ def _put_in_place(archive: Path, directory: Path) -> None:
         # The folder is there: another process was first, or files in it are damaged.  Each file is replaced
         # whole, so a program that is running keeps the one it opened.
         held = _read_record(directory)
-        for name in rows if held is None else _damaged(directory, held)[0]:
+        bad = rows if held is None else _damaged(directory, held)[0]
+        if not bad:
+            return
+        for name in bad:
             os.replace(fresh / name, directory / name)
         _write_record(directory, {name: _row(directory / name, row["sha256"]) for name, row in rows.items()})
     finally:
@@ -166,9 +175,12 @@ def _put_in_place(archive: Path, directory: Path) -> None:
 def unpacked(archive: Path) -> Path:
     """The folder with ``archive``'s programs, unpacked and checked if it is not there yet."""
 
-    directory = root()
     try:
-        directory = directory / _sha256(archive)
+        checksum = _sha256(archive)
+    except OSError as error:
+        raise UnpackError(f"woof's native programs could not be unpacked: {archive} cannot be read: {error}") from error
+    directory = root() / checksum
+    try:
         _put_in_place(archive, directory)
     except (OSError, EOFError, ValueError, KeyError, TypeError, tarfile.TarError, lzma.LZMAError) as error:
         text = f"woof's native programs could not be unpacked into {directory}: {error}"
