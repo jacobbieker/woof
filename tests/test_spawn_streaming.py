@@ -637,5 +637,7 @@ def test_a_waiting_nest_the_plan_streams_is_refused_before_the_first_step():
     with pytest.raises(RuntimeError, match=r"d02 \(600 x 600\).*size_km"):
         refuse_streamed_dormant_nests(exp, streams)
     refuse_streamed_dormant_nests(exp, streams, split_ids={2})
+    # A store-direct route builds the newborn streamed instead.
+    refuse_streamed_dormant_nests(exp, streams, store_direct=True)
     refuse_streamed_dormant_nests(exp, {1: SimpleNamespace(stream=True),
                                         2: SimpleNamespace(stream=False)})

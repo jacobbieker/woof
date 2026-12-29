@@ -572,6 +572,7 @@ _DOORS: tuple[tuple[tuple[str, ...], Callable[[argparse._SubParsersAction], None
     (("run-plan",), _door(".global_door", "add_run_plan_parser")),
     (("sources",), _door(".global_door", "add_sources_parser")),
     (("chem-sources",), _door(".chem_emissions", "add_parser")),
+    (("dust-file",), _door(".dust_file", "add_parser")),
     (("global-cycle",), _door(".global_cycle", "add_global_cycle_parser")),
     (("regional",), _door(".regional_door", "add_regional_parser")),
     (("coupled",), _door(".coupled.door", "add_coupled_parser")),
