@@ -118,6 +118,7 @@ from woof.energy.contracts import (
 )
 # Where --source auto writes its receipt, beside plan.json.
 from woof.energy.source_select import RECEIPT_FILE as SOURCE_CHOICE_FILE
+from woof.explain import warn
 
 TOPOLOGY = "wrf-tiles"
 
@@ -794,8 +795,13 @@ def tile_overrides(parent_cfg: dict, *, child_dx_m: float,
         overrides.update(LES_PHYSICS_RECIPE)
         # Drag acts inside the boundary-layer scheme the recipe turns off
         # (woof.downscale.child_physics_config).
-        overrides.update({key: 0 for key in ("topo_wind", "gwd_opt")
-                          if parent_cfg.get(key)})
+        off = [key for key in ("topo_wind", "gwd_opt") if parent_cfg.get(key)]
+        if off:
+            warn("the LES tiles run without their parent's "
+                 + " and ".join(f"{key} = {parent_cfg[key]}" for key in off)
+                 + ": they have no boundary-layer scheme for the terrain drag to act in",
+                 once=True)
+        overrides.update(dict.fromkeys(off, 0))
     parent_cu = int(parent_cfg.get("cu_physics", 0) or 0)
     if parent_cu and convection_permitting(float(child_dx_m) / 1000.0):
         overrides["cu_physics"] = 0
