@@ -24,5 +24,6 @@ unless said.
 | `channel_rk4` | channel | RK4, two 10 s steps (barotropic and baroclinic parts 0) | 3 |
 
 The words carry v8.4.2's faults: `basin` the 100 to 250 m average's first weight, `varres` level 1 for the 2000 m the
-grid does not reach, both `divergenceTransportVelAt250m` = 0. Graded in exact mode; the corrections are tested against
+grid does not reach, both `divergenceTransportVelAt250m` = 0, and
+`basin`'s startup record -1e34 at 250 m on three edges below the sea floor (a NaN cell mean at RKIND 4). Graded in exact mode; the corrections are tested against
 these cases. No case reaches a first level deeper than 250 m (v8.4.2 reads outside its arrays there).

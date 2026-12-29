@@ -120,6 +120,10 @@ def test_the_depth_levels():
     ("varres", "woof_hf_level_search = 'grid'", {f"{t}Avg{r}" for t in ("temperature", "salinity")
                                                  for r in ("0700to2000", "2000toBottom")}),
     ("basin", "woof_hf_layer_average_weight = 'layer'", {f"{t}Avg0100to0250" for t in ("temperature", "salinity")}),
+    ("basin", "woof_hf_dry_edge_velocity = 'zero'",
+     {f"{d}VelAt250m" for d in ("normal", "zonal", "meridional")}
+     | {f"{d}AreaWeightedCellVelAt250m" for d in ("zonal", "meridional")}
+     | {f"{d}BaroclinicVelAt250m" for d in ("normal", "tangential", "zonal", "meridional")}),
     ("basin", "woof_hf_transport_divergence = 'computed'", {"divergenceTransportVelAt250m"}),
 ])
 def test_the_high_frequency_corrections(tmp_path, case, correction, fields):
@@ -139,6 +143,15 @@ def test_the_high_frequency_corrections(tmp_path, case, correction, fields):
         assert deep.any() and (got["temperatureAvg0100to0250"] <= top).all()
         assert (got["temperatureAvg0100to0250"][deep] >= below[deep]).all()
         assert (want["temperatureAvg0100to0250"] < got["temperatureAvg0100to0250"]).all()
+    elif "dry_edge" in correction:
+        # v8.4.2's startup record: fill values on three edges, a NaN in the cell they surround
+        assert (want["normalVelAt250m"][0] < -1.0e33).sum() == 3
+        assert np.isnan(want["zonalAreaWeightedCellVelAt250m"][0]).sum() == 1
+        for name in fields:
+            assert np.abs(got[name]).max() < 1.0, name
+            ordinary = np.abs(want[name]) < 1.0
+            if name.startswith("normal"):
+                assert np.array_equal(got[name][ordinary], want[name][ordinary]), name
     else:
         assert (want["divergenceTransportVelAt250m"] == 0).all()
         assert np.abs(got["divergenceTransportVelAt250m"]).max() > 0
@@ -156,7 +169,8 @@ def test_a_first_level_below_250_m_is_refused_in_exact_mode():
 
 @requires_gpu
 def test_high_frequency_refusals(tmp_path):
-    for key in ("woof_hf_level_search", "woof_hf_layer_average_weight", "woof_hf_transport_divergence"):
+    for key in ("woof_hf_level_search", "woof_hf_layer_average_weight", "woof_hf_dry_edge_velocity",
+                "woof_hf_transport_divergence"):
         with pytest.raises(ConfigurationRefusal, match=key):
             _run("high_frequency", "varres", "r4", tmp_path / key, f"    {key} = 'no'\n", n_steps=1)
 
