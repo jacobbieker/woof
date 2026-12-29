@@ -7,9 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- Fixed: a run with strict numerics or exact mode, `nwp_diagnostics = 1` and history more often than once a minute divided
-  by zero in the hourly maxima, because WRF counts the interval in whole minutes. The CPU backend crashed; on a card the
-  result was undefined. `W_MEAN` and the maxima of such a run now follow its own history interval. All other runs are unchanged.
+- The hourly maxima (`nwp_diagnostics = 1`) no longer divide by zero under strict numerics when a script builds a `RunConfig`
+  with history under a minute and does not validate it. Configured runs refuse such an interval, as before.
 - Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
   which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
   releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds

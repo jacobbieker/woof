@@ -189,7 +189,8 @@ def native_steps(cfg) -> int:
 
     WRF counts the interval in whole minutes, so it is 0 for an interval under a minute, and WRF then takes
     MOD(itimestep, 0).  That integer division by zero ended the process of a strict run on the CPU backend, and its result on a
-    card is undefined.  WRF has no answer to keep there, so such a run takes this engine's window."""
+    card is undefined.  WRF has no answer to keep there, so such a run takes this engine's window.  validate_run_config
+    refuses the interval; this covers a RunConfig used without it."""
     return int(np.float32(np.int32(cfg.output_interval_s / 60) * np.float32(60.)) / np.float32(cfg.dt))
 
 
