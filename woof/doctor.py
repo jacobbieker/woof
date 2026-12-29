@@ -1889,6 +1889,7 @@ _IMPORT_NAME = {
     "nanobind": "nanobind",
     # The Dynamical.org ASOS Parquet reader ([obs] extra).
     "pyarrow": "pyarrow",
+    "pandas": "pandas",
     "cupy-rocm-7-0": "cupy",
     # [gpu-cu13] narrows the toolkit CuPy installs (NVRTC and nvJitLink below 13.5); both live in the
     # nvidia namespace package, and the installed version is judged against the declared range.
