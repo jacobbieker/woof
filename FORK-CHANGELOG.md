@@ -9,7 +9,8 @@ releases and is kept as upstream wrote it.
 
 - Fixed on the CPU backend (`WOOF_BACKEND=host`): a GPU kernel named like an old C library function (`advance`, as in the
   storm-surge solver, or `step`) called that function instead and could hang, and MYNN 4.8.0
-  (`bl_mynn_version = "wrf_480"`) did not compile with clang. Cards are not affected.
+  (`bl_mynn_version = "wrf_480"`) did not compile with clang. Where `nvcc` is installed, MYNN 4.7.1 and 4.8.0 now build for
+  the CPU instead of asking `nvcc` for a card image. Cards are not affected.
 - A run without a boundary-layer scheme says which settings it cannot use, with their values. Terrain drag (`gwd_opt`,
   `topo_wind`) was turned off without a word on LES nests, `woof downscale` LES children and LES energy tiles; the refusals
   of `gwd_opt`, `shcu_physics = 3` and `5` name the way out, and `woof hex` names `config_gwdo_scheme`. Results are unchanged.

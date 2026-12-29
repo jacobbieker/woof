@@ -160,7 +160,8 @@ def image(nz,device,exact):
     text=cold_fits(source(nz))         # before the digest: a shipped image must hold the words this run takes
     if repairs_on(): text=repaired(text)
     from woof.hip_backend import active
-    if active():
+    from woof import backend
+    if active() or backend.active()=='host':      # an nvcc on the machine cannot build for either
         return _nvrtc_image(text,device,exact)
     arch='sm_'+''.join(map(str,cp.cuda.Device(device).compute_capability))
     mode='strict' if exact else 'fast'
