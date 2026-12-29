@@ -70,7 +70,7 @@ turn dust on, to add to `woof hex forecast`; they are the settings of NOAA's RRF
 - The soil data is NOAA's FENGSHA input of 2022, version 3.2: 0.1 degree, the whole globe, and a drag partition (how much
   of the wind reaches the soil) for each month, which the run interpolates to its date. `--input` takes another FENGSHA
   file of your own.
-- Each cell gets averages over its own area. The sediment supply times area is kept: on a global mesh the command stops
+- Each cell gets averages over its own area. By default the sediment supply times area is kept: on a global mesh the command stops
   if the total differs from the source's by more than one part in a million, on a region if a cell is not covered exactly
   once. Source points without sand, clay or a wind threshold (1.5% of the supply) cannot raise dust and are left out. Sand, clay, wind threshold and drag are
   averaged over the part of the cell that can give dust. NOAA's own tool takes the four nearest source points instead.
@@ -83,8 +83,8 @@ turn dust on, to add to `woof hex forecast`; they are the settings of NOAA's RRF
   59%, 71% and 80%. On 240 km cells over the globe the averages gave 65% to 79%, the four points 91% to 93%. `dust_alpha`
   scales the flux; compare with observations before you trust totals.
 - `--conserve dust` makes up for that loss. It fits supply, wind threshold and drag, so that over dry soil each cell raises
-  the dust of its source points in strong wind and, summed over the twelve months, at one friction velocity:
-  `--reference-ustar`, 0.7 m/s if not given, which the file records. By the same measure, 13 km cells then gave 55% at
+  the dust of its source points in strong wind and, summed over the twelve months, at one friction velocity
+  (a cell that cannot do both gets up to a fifth too much in strong wind): `--reference-ustar`, 0.7 m/s if not given, which the file records. By the same measure, 13 km cells then gave 55% at
   0.4 m/s, 74% at 0.5, 98% at 0.7, 106% at 1.0 and 104% at 1.4; 240 km cells gave 53%, 76%, 100%, 106% and 103%. The fields
   are then no longer averages (the supply can pass 1), and they assume `dust_gamma` is 1. No forecast has been compared
   with observations for either form.

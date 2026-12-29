@@ -182,3 +182,44 @@ def test_a_reference_wind_without_its_method_or_out_of_range_is_refused(tmp_path
         dust_file.make("m", tmp_path / "a.nc", source_file="s", reference_ustar=0.6)
     with pytest.raises(ValueError, match="0.2 to 3 m/s"):
         dust_file.make("m", tmp_path / "a.nc", source_file="s", conserve="dust", reference_ustar=20)
+
+
+def _one_cell(shares, uthres, drag, ustar, supply=0.5):
+    """The fit for one cell made of boxes with these shares, thresholds and (box, month) drags."""
+    boxes = len(shares)
+    shares = np.asarray(shares) / np.sum(shares)
+    grid = SimpleNamespace(box_area=lambda: shares[None])
+    remap = SimpleNamespace(cells=1, grid=grid, radius_m=1.0, outline_area=np.ones(1),
+                            integral=lambda f: np.array([np.sum(np.asarray(f).reshape(-1) * shares)]))
+    source = {"clay": np.full((1, boxes), 0.1), "uthres": np.asarray(uthres, "f8")[None], "drag": np.asarray(drag, "f8").T[:, None]}
+    made = {"ssm_in": np.array([supply]), "clayfrac_in": np.array([0.1]), "uthres_in": np.array([np.dot(shares, uthres)])}
+    fitted = np.array([np.dot(shares, np.asarray(drag))]).reshape(1, 12)
+    told = dust_file._conserve_dust(source, np.full((1, boxes), supply), np.ones((1, boxes), bool), remap, made, fitted, ustar)
+    return made, fitted, told
+
+
+def test_a_cell_of_one_box_is_fitted_with_that_box():
+    for drag in ([1.0] + [0.4] * 11, [0.6] * 12):
+        made, fitted, told = _one_cell([1.0], [0.1], [drag], 1.0)
+        assert made["uthres_in"][0] == pytest.approx(0.1, abs=1e-6) and made["ssm_in"][0] == pytest.approx(0.5, rel=1e-6)
+        np.testing.assert_allclose(fitted[0], drag, rtol=1e-9)
+        assert told["cells_scaled"] == 0 and told["year_difference"] < 1e-5
+
+
+def test_the_supply_is_never_scaled_by_more_than_the_bound():
+    made, _, _ = _one_cell([1.0, 6e-8], [0.6, 0.2], [[0.536] * 12] * 2, 0.7)      # hardly any dust at the reference wind
+    assert made["ssm_in"][0] == pytest.approx(0.5, rel=1e-6)
+    random = np.random.default_rng(5)
+    for _ in range(200):
+        made, _, told = _one_cell(random.random(4), 0.05 + 0.6 * random.random(4), random.random((4, 12)), 0.7)
+        assert 0.5 * (1 - 1e-6) <= made["ssm_in"][0] <= 0.5 * 32 / 27 * (1 + 1e-3)
+
+
+def test_a_wrong_option_is_refused_before_the_download(tmp_path, monkeypatch):
+    monkeypatch.setattr(dust_file, "fetch", lambda *a, **k: pytest.fail("fetched"))
+    given = dict(input=None, source=dust_file.DEFAULT, show=False, mesh="m", overwrite=False, cache=None)
+    with pytest.raises(ValueError, match="0.2 to 3 m/s"):
+        dust_file.main(SimpleNamespace(**given, output=tmp_path / "a.nc", conserve="dust", reference_ustar=20))
+    (tmp_path / "b.nc").write_bytes(b"")
+    with pytest.raises(FileExistsError):
+        dust_file.main(SimpleNamespace(**given, output=tmp_path / "b.nc", conserve="supply", reference_ustar=None))
