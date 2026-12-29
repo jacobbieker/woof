@@ -4,8 +4,15 @@ import json
 
 import pytest
 
-from woof.hex import chem_cmaq_hex
+from woof.hex import chem_cmaq_hex, chem_micm_hex, chem_wrf
 from woof.hex.chem_transport import configure, history_metadata, history_units, load_config
+
+
+@pytest.fixture(autouse=True)
+def _no_other_modes_units(monkeypatch):
+    # Units of the modes that earlier tests configured in this process; a run carries one mode.
+    monkeypatch.setattr(chem_wrf, "_UNITS", {})
+    monkeypatch.setattr(chem_micm_hex, "_UNITS", {})
 
 
 def config(tmp_path, **block):
