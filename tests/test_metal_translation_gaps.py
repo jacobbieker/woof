@@ -1170,3 +1170,33 @@ extern "C" __global__ void k(char* workspace, int n)
     assert "device char * threadgroup __woof_sh_0[1];" in msl
     assert "device char * threadgroup* __woof_sh_0" in msl
     assert "threadgroup char *" not in msl
+
+
+_LONG_LONG_IN_A_TEMPLATE = r'''
+template<unsigned int P> __device__ __forceinline__ void words(unsigned long long x, unsigned long long* o) {
+    constexpr unsigned long long mu = (~0ull / P);
+    o[0] = mu;
+    o[1] = (x + 0x8000000000000000ull) >> 60;
+    o[2] = (0ull - x) >> 60;
+    o[3] = ((unsigned long long)P * 0x9E3779B97F4A7C15ull) >> 40;
+}
+extern "C" __global__ void k(const unsigned long long* x, unsigned long long* o) {
+    if (threadIdx.x == 0 && blockIdx.x == 0) words<1179647999u>(x[0], o);
+}
+'''
+
+
+def test_a_long_long_literal_in_a_template_has_64_bits(cp):
+    """RRTMGP's cloud sampling: Metal gives such a literal 128 bits in a template, and the random draws were others."""
+    x, p, word = 0xFEDCBA9876543211, 1179647999, 2**64 - 1
+    out = cp.zeros(4, dtype=cp.uint64)
+    cp.RawModule(code=_LONG_LONG_IN_A_TEMPLATE).get_function("k")(
+        (1,), (1,), (cp.asarray(np.array([x], np.uint64)), out))
+    assert [int(v) for v in cp.asnumpy(out)] == [word // p, ((x + 2**63) & word) >> 60, ((-x) & word) >> 60,
+                                                 ((p * 0x9E3779B97F4A7C15) & word) >> 40]
+
+
+def test_only_a_template_changes_its_long_long_literals():
+    from woof.backend.translate import long_literals_in_templates
+    text = "ulong a = 1ull; template<int N> ulong f(){ return 0xFFull + 2LL + 3u + n9ull; } ulong b = 4ull;"
+    assert long_literals_in_templates(text) == text.replace("0xFFull + 2LL", "0xFFul + 2l")

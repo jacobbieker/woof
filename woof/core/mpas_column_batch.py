@@ -1687,6 +1687,11 @@ class MpasColumnBatchPhysics:
             manifest[f"seam/{name}"] = self._out[name]
         return manifest
 
+    @property
+    def _starts_aerosol_once(self) -> bool:
+        """Whether the first microphysics call starts the aerosol, which a payload must record."""
+        return self._microphysics_scheme in ("thompson_aero", "tempo")
+
     def export_state(self) -> dict:
         """Host-side payload of every persisted item (step boundary only)."""
         if self._pending_phase != _PHASE1:
@@ -1712,7 +1717,7 @@ class MpasColumnBatchPhysics:
             # and when rides here.
             "carriers": driver.carriers.state(),
         }
-        if self._microphysics_scheme in ("thompson_aero", "tempo"):
+        if self._starts_aerosol_once:
             # Scheme-asymmetric like the identity's "microphysics" key:
             # the wsm6/p3 payloads stay byte-identical.  A restored
             # mp=28 seam must know first contact already happened, or
@@ -1755,6 +1760,19 @@ class MpasColumnBatchPhysics:
         driver, state = self._driver, self._state
         live = self._restart_manifest()
         stored = dict(payload["arrays"])
+        # CAM radiation keeps its absorption arrays and their clock itself, has none before its first call, and
+        # hands out copies: its own hooks check and restore them, as on the WRF route. Without this a resume was
+        # refused, and a restore into a stepped seam wrote into the copies.
+        from woof.io.restart import _radiation_owned_payloads
+        owned = _radiation_owned_payloads(stored, driver)
+        for adapter, arrays in owned:
+            adapter.checkpoint_validate(arrays, state)
+        live, stored = ({key: value for key, value in table.items() if not key.startswith("radiation/owned/")}
+                        for table in (live, stored))
+        # RCON makes its settled-cloud total at its first call.
+        if (int(self._cfg.mp_physics) == 29 and "scratch/mp_cloudnc" in stored
+                and "scratch/mp_cloudnc" not in live):
+            live["scratch/mp_cloudnc"] = state.scratch((1, self._ncol), "mp_cloudnc")
         # The two lazily-born carriers may legitimately exist in the
         # payload but not yet on a fresh seam; every OTHER asymmetry is
         # a coverage error.
@@ -1798,6 +1816,8 @@ class MpasColumnBatchPhysics:
                     f"restart array {key!r} has shape {source.shape}, "
                     f"live {target.shape}")
             target[...] = cp.asarray(source, dtype=target.dtype)
+        for adapter, arrays in owned:
+            adapter.checkpoint_restore(arrays, state, cp.asarray)
         if kept_off:
             from woof.explain import warn
             from woof.quirk_corrections import run_scheme_active
@@ -1832,7 +1852,12 @@ class MpasColumnBatchPhysics:
         adapter = driver.cumulus_callable
         if adapter is not None and hasattr(adapter, "_history_time"):
             adapter._history_time = scalars["kf_history_time"]
-        if self._microphysics_scheme in ("thompson_aero", "tempo"):
+        if self._starts_aerosol_once:
+            if "aerosol_init" not in scalars and self._microphysics_scheme not in ("thompson_aero", "tempo"):
+                # Payloads of mp = 29 and 38 lacked the record: a resume started the aerosol again and took the
+                # surface emission from the lowest level of the running forecast. The emission itself was stored.
+                scalars = dict(scalars, aerosol_init=None if self._step_index == 0 else {
+                    "ccn_filled": False, "in_filled": False, "nwfa2d_source": "checkpoint"})
             if "aerosol_init" not in scalars:
                 raise ValueError(
                     "restart payload lacks scalars['aerosol_init']: an "

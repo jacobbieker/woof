@@ -12,8 +12,8 @@ precipitation accumulators and SR.  The device integrates from its own
 output after the first call, so a single rounding difference anywhere
 would compound into later calls.
 
-The process's arithmetic is whatever the environment selects: the default
-build and the strict GPUWM_WRF_EXACT=1 build must both pass, because the
+The runs take strict numerics whatever the process was started with; there
+the ordinary build and the GPUWM_WRF_EXACT=1 build must both pass, because the
 unit compiles without FMA contraction in both
 (woof/core/kernels/__init__.py ``_NO_FMAD_MODULES``) and calls WOOF's own
 gfk_exp/gfk_log/gfk_log10/gfk_pow, never CUDA's.
@@ -74,6 +74,18 @@ def _fixture(set_name, tmp_path):
     return path_in, path_out
 
 
+@pytest.fixture
+def wrfs_scheme(monkeypatch):
+    """Strict numerics, which hold WRF's words.  A fast process repairs the fallout and the melting and works in 32 bits."""
+    from fast_form_columns import forget_compiled
+    from woof import numerics
+    monkeypatch.setattr(numerics, "_mode", "strict")
+    forget_compiled()
+    yield
+    monkeypatch.undo()
+    forget_compiled()
+
+
 @pytest.mark.parametrize("set_name", sorted(SETS))
 def test_fixtures_are_the_recorded_bytes(set_name, tmp_path):
     """CPU: the committed fixtures decompress to the digests in the README."""
@@ -103,6 +115,7 @@ def _run_and_compare(set_name, tmp_path, layout=None):
 
 @pytest.mark.gpu
 @requires_gpu
+@pytest.mark.usefixtures("wrfs_scheme")
 @pytest.mark.parametrize("set_name", sorted(SETS))
 def test_device_scheme_is_bitwise_wrf_on_every_output_word(set_name,
                                                            tmp_path):
@@ -114,6 +127,7 @@ def test_device_scheme_is_bitwise_wrf_on_every_output_word(set_name,
 
 @pytest.mark.gpu
 @requires_gpu
+@pytest.mark.usefixtures("wrfs_scheme")
 def test_column_layout_does_not_move_a_word(tmp_path):
     """The same columns on a (4, 64) grid instead of (1, 256)."""
     misses = _run_and_compare("stress50", tmp_path, layout=(4, 64))
@@ -122,6 +136,7 @@ def test_column_layout_does_not_move_a_word(tmp_path):
 
 @pytest.mark.gpu
 @requires_gpu
+@pytest.mark.usefixtures("wrfs_scheme")
 def test_the_comparison_sees_cudas_powf(tmp_path, monkeypatch):
     """Control: with CUDA's powf in place of gfk_pow the oracle must miss."""
     import cupy as cp

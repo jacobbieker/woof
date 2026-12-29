@@ -13,7 +13,7 @@ Nothing else changes: a request it lacks compiles as before, and no arithmetic o
 
 Run it in each exact pinned CuPy/NVRTC environment (the compiler identity names the file), with the build capped on a
 shared host, e.g. ``systemd-run --user -p MemoryMax=16G``.  It compiles on CPU workers without a CUDA context.
-Sources that carry NVIDIA-derived code (``cuda_powf``, an opt-in) are never put in the pack.
+Sources that hold code of an opt-in (:mod:`tools.optin_sources`) are never put in the pack.
 Without ``--output`` it writes ``sm86-<compiler digest>.json.xz`` beside the other unit packs.
 """
 from __future__ import annotations
@@ -26,8 +26,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-#: opt-in sources whose images never ship in a default pack (NVIDIA-derived)
-OPT_IN_MARKERS = ("cuda_powf",)
+from optin_sources import held_in  # noqa: E402
 
 
 def build_hex(args):
@@ -43,7 +42,7 @@ def build_hex(args):
             except ValueError:
                 skipped["unsupported_route"] += 1
                 continue
-            if any(marker in row["source"] for marker in OPT_IN_MARKERS):
+            if held_in(row["source"]):
                 skipped["opt_in"] += 1
                 continue
             rows.setdefault((row["module_key"], tuple(row["options"]), json.dumps(row["compile_request"], sort_keys=True)),
@@ -86,7 +85,7 @@ def main():
             except ValueError:
                 skipped["unsupported_route"] += 1
                 continue
-            if any(marker in row["source"] for marker in OPT_IN_MARKERS):
+            if held_in(row["source"]):
                 skipped["opt_in"] += 1
                 continue
             if unbindable(row, snapshots):

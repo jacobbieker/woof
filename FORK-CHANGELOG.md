@@ -7,6 +7,29 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- A spawned (waiting) nest can be born streamed (`[tiles]`): its initial state is built tile by tile, so a nest that
+  does not fit on the card as one piece can still be born on it. Before, such a run was refused.
+- Tiled forecasts: the automatic tile choice no longer goes over its card-memory allowance. The price of a tile fell
+  where its state passes 256 MiB, because the batched species planes are left out there, and the search took a price that
+  never falls for granted. It could choose a smaller tile that cost more than allowed (up to 126 MiB more on a 49-level
+  Thompson forecast with two buffers). Results do not depend on the tile.
+- Fixed: several threads of one process could stop a run with a `KeyError`, `RuntimeError` or `IndexError` in six small
+  shared caches (hex pointer tables, urban classes, inland and water labels, emission regridding plans, pinned slabs),
+  and a hex run on Metal with a `ValueError` while kernels compile. Results are the same.
+- The rounding audit (`tools/cuda_rounding_check.py`) gives the same hashes on Python 3.15 as on 3.11 to 3.14.
+- Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
+  which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
+  releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds
+  two such kernels for newer cards. No such image is used any more. Other runs are not affected.
+- `metal-woof` on PyPI again, up to once a day, and under PyPI's file limit: the Mac wheel leaves out NVIDIA-only files
+  and the reference data of `woof verify`, and carries its Rust programs as one archive, unpacked on first use into
+  `~/.cache/woof/native` (about 105 MB; `WOOF_NATIVE_DIR` names another folder). The last version published before,
+  1.1.6.573, refuses its own data tables and cannot run most forecasts.
+- `metal-woof` fetches the programs its wheel does not carry on first use, from the fork's GitHub releases, and
+  checks them against the checksums in the wheel. Before, they had to be built from source on a Mac.
+- NOTICE names the code of others inside PROJ 9.7.1 (GeographicLib, JSON for Modern C++, LRUCache11; texts in
+  `licenses/HYDRO-PROJ-BUNDLED.txt`) and the port of NOAA-OWP/cfe in the hydro start-up. Earlier releases lacked both.
+- `woof go` and `woof doctor` on a Mac say when CMake or the Xcode command-line tools are missing.
 - New correction `morrison_aero_vapour_limit` (correct-mode FQ25, default on; off in exact mode). In air near 160 K,
   WRF's aerosol-aware Morrison (`mp_physics = 40`) can form more ice in one step than the cell has vapour, and leaves
   the vapour negative. The new ice and its heat are now scaled to the vapour there, so water and energy still balance.
@@ -28,6 +51,16 @@ releases and is kept as upstream wrote it.
   - **Until the fix, which follows in the next pull request, set `mu_relax_generation = "wrf_471"`** in the TOML, or
     `--scheme mu_relax_generation=wrf_471` with WRF input files. The word-exact dynamics (`GPUWM_WRF_EXACT=1`) do not
     have the fault; `--physics-mode exact` alone does.
+- In a default run, an ensemble member computed in a batch no longer equals the same member run alone bit for bit.
+  A single run now also takes a fast kernel for pressure and density (`GPUWM_DYCORE_FAST_SLOW`, on by default since
+  WOOF 1.2.13), which the batch does not have yet; the fast mixing kernel already differed before this release.
+  One evaluation differs by a few last bits: at most 0.031 Pa in the pressure, and at most 2.8e-7 of the field's
+  largest value in the mixing. Strict numerics keep them equal; so do `GPUWM_DYCORE_FAST_SLOW=0` and
+  `GPUWM_DYCORE_FAST_DEFORMATION=0` together in fast numerics, for these two parts.
+- With `GPUWM_WRF_EXACT=1`, members computed in a batch do not equal the same members run alone when the boundaries
+  are prescribed and the sixth-order filter (`diff_6th_opt`) is on: in the test's columns the horizontal mixing of
+  the wind differs in 495 words, by about 0.3 % in the cells looked at. This is not rounding, and earlier releases
+  have it too. The cause is not known yet; run members one at a time in that mode.
 - Metal: `woof go` starts from an installed `metal-woof` wheel. A wheel built from any release from
   `metal-v1.2.10.1` until this one refuses its own libraries at start-up on a Mac. No wheel on PyPI has the fault
   (the newest there is 1.1.6.573), and running from a source checkout is not affected.
@@ -190,6 +223,13 @@ releases and is kept as upstream wrote it.
 - `--physics cu_physics=3 --physics ishallow=1` on a hex run is no longer refused as a Grell key without a Grell scheme.
 - Metal: the hex suites whose 32-bit sine and cosine came with 1.2.12, and the hail diagnostics, translate again (`sinpif`,
   `cospif` and `lgammaf` were unknown to the translator).
+- Hex column route: a run with RCON (`mp_physics = 29`) or CAM radiation (`ra_lw_physics` or `ra_sw_physics = 3`) can be
+  resumed from a checkpoint. It stopped with "restart payload arrays do not cover this seam".
+- **Changes results** of a resumed hex column run with RCON or Thompson with predicted hail (`mp_physics = 29` or `38`): the
+  resumed run keeps the checkpoint's surface aerosol emission, so it continues as the unbroken run does. Before, it set
+  the emission again from the lowest level of the running forecast. Checkpoints written before this resume as well.
+- A hex checkpoint with an aerosol-aware microphysics scheme can be cut for another number of cards when the cards
+  differ in whether the scheme filled in its own aerosol. That was refused.
 - A resumed one-domain forecast with Thompson aerosol-aware microphysics keeps its settled-cloud total (CLOUDNC); 1.2.13
   dropped it at every resume. No other field was affected.
 - A forecast continued from a checkpoint of before 1.2.13 names each scheme that was repaired without a setting.
@@ -218,14 +258,23 @@ releases and is kept as upstream wrote it.
   the log; Noah and Grell-Devenyi then still keep their ordinary functions. Metal runs of earlier versions that set it by
   hand (also through `GPUWM_FWD_SPEED=1` or `WOOF_FWD_SPEED_ALL=1`) with one of the two are affected; no default, suite or
   `--arwen-plus` run was. CUDA takes upstream's default.
-- Metal: GFS v17's radiation (`gfs_v17` suite) lost the clouds in the sunlight from the second radiation call of a run on.
-  On the test's real columns up to 660 W/m2 too much reached the ground under cloud, without an error; longwave, clear sky
-  and the first call were right. The kernels write through addresses kept in a struct, and what read their results next did
-  not wait for them. Any kernel that is handed such addresses is ordered now. CUDA was not affected.
-- Metal: GFS v17's land (Noah-MP) in its 32-bit form, which a default run uses, was wrong under plants: the skin
-  temperature was several K off in most vegetated columns of the test, 468 K in one, and not a number in another. The kernel
-  keeps the smallest numbers on Metal now and is within 0.0001 K of NOAA's Fortran, as on CUDA. Strict runs were right.
-  How far either fault moved a whole forecast was not measured: repeat Metal runs of `gfs_v17` made with an earlier version.
+- Metal, `metal-v1.2.4.32` to the last release before this one, `gfs_v17` suite only: the radiation lost the clouds in the
+  sunlight from the second radiation call of a run on. On the test's real columns up to 660 W/m2 too much reached the ground
+  under cloud, without an error; longwave, clear sky and the first call were right. The kernels write through addresses kept
+  in a struct, and what read their results next did not wait for them. Any kernel that is handed such addresses is ordered
+  now. CUDA was not affected.
+- Metal, `metal-v1.2.2.49` to the last release before this one, `gfs_v17` suite only: the land (Noah-MP) in its 32-bit form,
+  which a default run uses, was wrong under plants: the skin temperature was several K off in most vegetated columns of the
+  test, 468 K in one, and not a number in another. Metal's compiler builds this large kernel wrong in its ordinary form
+  since our work-around for another of its faults (binary64 constants) came in; the form that keeps the smallest numbers is
+  right (within 0.0001 K of NOAA's Fortran, as on CUDA) and is used now, also for the land of
+  `WOOF_GFS_V17_FAST_FORWARD=1`. Strict runs and CUDA were right.
+  How far either fault moved a whole forecast was not measured: repeat Metal runs of `gfs_v17` made with those versions.
+- Metal, every release before this one: RTE+RRTMGP radiation drew other random numbers than CUDA for where in a column its
+  clouds overlap. Metal reads a 64-bit literal inside a template as 128 bits, so the step that jumps ahead in the random
+  sequence was wrong. In the test 185 of 224 sampling points drew other numbers. The mean cloud
+  cover stayed the same within the scatter of the draws (0.262 against 0.261 on 64 random columns); single columns and hours
+  differed from CUDA's as with another random seed. Cloudy Metal runs with this radiation change in detail for this reason.
 - Metal: `WOOF_REGIONAL_LES_FAST_LIBM` (the large-eddy closures, `km_opt = 2`, `3` and `5`) also stays off by default there:
   with it the mixing coefficients are ten times further from the strict form (1e-4 against 1e-5). `=1` turns it on.
 - Fix: the GSD 4.1 MYNN boundary layer (`bl_mynn_version = "gsd_41"`) with WOOF-ArWen+ and `WOOF_REGIONAL_FAST_LIBM=0`

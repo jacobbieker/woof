@@ -607,7 +607,8 @@ def test_dry_run_refuses_pins_that_do_not_name_the_bundle_exactly(
     def mutate(platforms: dict) -> None:
         record = platforms[bridge_assets.SUPPORTED_PLATFORMS[0]]
         if direction == "under-declared":
-            record["assets"].pop()
+            record["assets"] = [row for row in record["assets"]
+                                if row["path"] != "assets/basemap/fixture-geometry-2.bin"]
         else:
             record["assets"].append(
                 {

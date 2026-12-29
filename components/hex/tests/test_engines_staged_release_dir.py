@@ -18,6 +18,22 @@ def test_a_bundled_artifact_is_found_in_the_installed_release_staging_folder(tmp
     assert str(staged) in engines.remedy(engines.SOUNDINGS)
 
 
+def test_a_machine_without_a_bundle_is_told_to_build_not_to_download(monkeypatch):
+    """metal-woof 1.2.13 on a Mac: doctor said `woof fetch-bridges` for six programs no Mac bundle holds."""
+    from woof import bridge_assets
+    from woof.hex import doctor
+
+    monkeypatch.setattr(bridge_assets, "host_platform", lambda: None)
+    monkeypatch.setattr(engines, "locate", lambda spec: (None, "not found"))
+    monkeypatch.setattr(engines, "fetched_on_first_use", lambda spec: False)
+    gaps = [f for f in doctor.check_engines() if f.required]
+    assert len(gaps) == len(engines.ENGINES)
+    for gap in gaps:
+        assert "source checkout" in gap.brief and "source checkout" in gap.remedy
+        assert gap.commands() == []
+        assert "cargo build" in gap.remedy
+
+
 def test_an_artifact_the_release_does_not_bundle_is_not_looked_for_there(tmp_path, monkeypatch):
     staged = tmp_path / "bridges" / "v3.0.14-abcdef"
     monkeypatch.setattr(bridges, "default_bridge_dir", lambda: staged)

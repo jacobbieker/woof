@@ -6901,6 +6901,39 @@ def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
     return result
 
 
+_LONG_LONG_LITERAL = re.compile(r"(?<![\w.])(0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)([uU]?(?:ll|LL)|(?:ll|LL)[uU])\b")
+
+
+def long_literals_in_templates(msl: str) -> str:
+    """``~0ull`` as ``~0ul`` in every template definition.
+
+    Inside a template Metal's compiler gives a ``long long`` literal 128 bits, so a
+    quotient, a right shift or a comparison comes out wrong (outside one it is 64).
+    """
+    spans = []
+    for m in re.finditer(r"\btemplate\s*<", msl):
+        if spans and m.start() < spans[-1][1]:
+            continue                        # a member template: inside the span already
+        i, depth = m.end(), 1
+        while depth and i < len(msl):
+            depth += (msl[i] == "<") - (msl[i] == ">")
+            i += 1
+        body, end = msl.find("{", i), msl.find(";", i)
+        if body < 0 or 0 <= end < body:
+            continue                        # a declaration
+        i, depth = body + 1, 1
+        while depth and i < len(msl):
+            depth += (msl[i] == "{") - (msl[i] == "}")
+            i += 1
+        spans.append((m.start(), i))
+    out, at = [], 0
+    for a, b in spans:
+        out += [msl[at:a], _LONG_LONG_LITERAL.sub(
+            lambda k: k.group(1) + ("ul" if "u" in k.group(2).lower() else "l"), msl[a:b])]
+        at = b
+    return "".join(out) + msl[at:]
+
+
 def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool,
                             retain_subnormals: bool, defines, f64: str, name_expressions=()) -> TranslatedUnit:
     native = text.startswith(NATIVE_MARK)
@@ -6920,6 +6953,7 @@ def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool
     result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,
                        macros=_integer_macros(source, defines), provided_builtins=have,
                        name_expressions=name_expressions).run()
+    result.msl = long_literals_in_templates(result.msl)
     head = prelude(contract=contract, retain_subnormals=retain_subnormals,
                    ieee_helpers="__woof_ieee_" in result.msl, f64=f64, native=native)
     if "__woof_gfk_" in result.msl:
