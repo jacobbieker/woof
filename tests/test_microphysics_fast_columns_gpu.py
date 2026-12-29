@@ -128,9 +128,6 @@ def _ordinary(options):
 
 def _fused_tempo(monkeypatch):
     """Whether each call of WOOF-ArWen+ TEMPO took its fused column, in order."""
-    from woof import backend
-    if backend.active() == "host":
-        pytest.skip("WOOF_BACKEND=host cannot run a shuffle among part of a warp, which the fused TEMPO sorts its columns with")
     from woof.core.arwen_plus_tempo import ArwenPlusTempoRuntime
     taken, real = [], ArwenPlusTempoRuntime._can_use_arwen_fast
     monkeypatch.setattr(ArwenPlusTempoRuntime, "_can_use_arwen_fast",
@@ -230,8 +227,9 @@ def test_the_fast_form_is_the_ordinary_scheme(monkeypatch, case):
     assert ordinary["qr"].max() > 1e-3 and rain > 100, f"the columns do not rain: {ordinary['qr'].max()}, {rain}"
     differ = any((fast[name] != ordinary[name]).any() for name in ("qv", "qr", "qi", "thp") if name in fast)
     from woof import backend
-    if not differ and backend.active() == "host":
-        pytest.skip("WOOF_BACKEND=host compiles a unit as it is written: this scheme has no second form there")
+    if not differ and backend.active() in ("host", "mlx"):
+        pytest.skip("this scheme has no second form here: the CPU backend compiles a unit as written, and the binary32 "
+                    "forms are CUDA's (woof.fp32)")
     assert differ, "both runs were one form"
     said = faults(ordinary, fast, nudged, size=SIZE.get(case, 2e-6),
                   absolute={"refl": 0.02, **WRF_SCATTER.get(mp, {}), **SHIFTED.get(case, {})})
@@ -347,5 +345,13 @@ def test_a_plain_run_is_the_strict_one(tmp_path, mp):
     if mp == 29:
         _rcon_table()
     ordinary, nudged, fast = process("strict"), process("strict", 11), process("plain")
-    said = faults(ordinary, fast, nudged, absolute={"refl": 0.02, **WRF_SCATTER.get(mp, {})})
+    limits = {"refl": 0.02, **WRF_SCATTER.get(mp, {})}
+    said = faults(ordinary, fast, nudged, absolute=limits)
+    # One flipped bit may or may not reach the one cell that holds most of a difference: Morrison's ice number moves by 810
+    # to 6220 /kg from one seed to the next.  A field is at fault when it is so against each seed.
+    for seed in (13, 15, 16):
+        if not said:
+            break
+        still = {line.split(" by ")[0] for line in faults(ordinary, fast, process("strict", seed), absolute=limits)}
+        said = [line for line in said if line.split(" by ")[0] in still]
     assert not said, "; ".join(said)

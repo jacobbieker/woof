@@ -47,6 +47,9 @@ def recipe_catalogs(data: Path) -> list[Path]:
 
 def read_catalog(path: Path):
     """A catalog's rows, from its JSON or its ``.xz``."""
+    if not path.is_file():
+        raise FileNotFoundError(f"{path} is not installed. It lists kernels to compile ahead for an NVIDIA card; "
+                                "the metal-woof wheel leaves it out, a source checkout has it")
     if path.name.endswith(".xz"):
         import lzma
         return json.loads(lzma.decompress(path.read_bytes()).decode("utf-8"))

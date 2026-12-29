@@ -38,10 +38,14 @@ def test_the_transport_cases_cover_the_branches(precision):
         high, second = out["advMaskHighOrder"], out["advMask2ndOrder"]
         assert (second == 1).any() and (second == 0).any() and ((high == 0) & (second == 1)).any()
         assert (high == 1).any() == (case["order"] != 2)
-        # mass is conserved, the tracer stays within its range
+        # mass is conserved but for what the wind takes over the rim of a hole, the tracer stays within its range
         area = case["areaCell"].astype(np.float64)[:, None]
         before, after = (area * case["layerThickness"]).sum(), (area * out["layerThickness"]).sum()
-        assert abs(after - before) < 1e-5 * before and word_mismatches(out["layerThickness"], case["layerThickness"])
+        rim = (case["cellsOnEdge"] > case["nCells"]).any(1)          # these edges name the cell that is there first
+        lost = (float(case["dt"]) * case["dvEdge"].astype(np.float64)[rim, None] * case["layerNormalVelocity"][rim]
+                * case["layerThicknessEdge"][rim]).sum()
+        assert rim.any() == (case["nCells"] < fct.MESH_N**2) == (lost != 0.0)
+        assert abs(after - before + lost) < 1e-7 * before and word_mismatches(out["layerThickness"], case["layerThickness"])
         if case["tracerAdvection"] == "fct":
             assert out["tracer"].max() < 273.01 and word_mismatches(out["tracer"], case["tracer"])
     assert (fct.make_case(*fct.CASES[2])["cellsOnEdge"] > fct.make_case(*fct.CASES[2])["nCells"]).any()
@@ -83,8 +87,9 @@ def test_gpu_matches_the_e3sm_oracle_word_for_word(name, precision):
 
 @requires_gpu
 @pytest.mark.parametrize("name, original, mutated, case, field", [
-    ("fct", "M(M(invArea, dvEdge[e]), (rk)edgeSignOnCell[c * maxEdges + i])",
-     "M(invArea, M(dvEdge[e], (rk)edgeSignOnCell[c * maxEdges + i]))", "fct_fct_varres", "tracer"),
+    ("fct", "tracer[p] = M(A(M(tracer[p], layerThickness[p]), M(dt, work)), hProvInv[p]);",
+     "tracer[p] = A(M(M(tracer[p], layerThickness[p]), hProvInv[p]), M(M(dt, work), hProvInv[p]));", "fct_fct_varres",
+     "tracer"),
     ("fct", "M(M(t, wgt), A(advCoefs[e * nAdv + i], M(coef3, sgn)))",
      "M(t, M(wgt, A(advCoefs[e * nAdv + i], M(coef3, sgn))))", "fct_fct_varres", "layerThickness"),
     ("melt", "D(A(M(S(zUp, draft), t[above]), M(S(draft, zLow), t[above - 1])), S(zUp, zLow))",
@@ -189,7 +194,7 @@ def test_a_run_from_an_input_file_takes_both_options(tmp_path):
     write_namelist(tmp_path / "namelist.landice", config)
     write_input(tmp_path / "input.nc", case)
     normals = np.asarray(case["pools"]["mesh"]["edgeNormalVectors"])
-    fields = {"ismip6shelfMelt_zOcean": (("nISMIP6OceanLayers",), np.array([-20.0, -600.0])),
+    fields = {"ismip6shelfMelt_zOcean": (("nISMIP6OceanLayers",), np.array([-20.0, -300.0])),
               "ismip6shelfMelt_3dThermalForcing": (("nCells", "nISMIP6OceanLayers"), np.tile([1.0, 3.0], (case["dims"]["nCells"], 1))),
               "ismip7shelfMelt_3dSalinity": (("nCells", "nISMIP6OceanLayers"), np.tile([33.0, 35.0], (case["dims"]["nCells"], 1))),
               "ismip7shelfMelt_K": ((), np.array(8.5e-5))}
@@ -217,6 +222,8 @@ def test_a_run_from_an_input_file_takes_both_options(tmp_path):
     salt = end["dev:geometry/ismip7shelfMelt_Sdraft"]
     under = melt_rate < 0
     assert under.any() and np.isfinite(end["dev:geometry/thickness"]).all()
-    # both between their two layers, at the same depth
-    assert (forcing[under] >= 1.0).all() and (forcing[under] <= 3.0).all() and forcing[under].max() > 1.0
-    assert np.allclose(salt[under] - 33.0, forcing[under] - 1.0, atol=2e-4)
+    # between the two layers both are taken at the same depth; where the next layer is under the bed the upper one's
+    # salinity stays and the forcing follows the freezing point down
+    between = under & (salt > 33.0) & (salt < 35.0)
+    assert between.any() and np.allclose(salt[between] - 33.0, forcing[between] - 1.0, atol=2e-4)
+    assert (salt[under] >= 33.0).all() and (salt[under] <= 35.0).all() and (forcing[under] >= 1.0).all()

@@ -10,11 +10,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 1108,
+  "site_count": 1112,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 86,
     "cupy.RawKernel": 179,
-    "cupy.RawModule": 541,
+    "cupy.RawModule": 545,
     "cupy.ReductionKernel": 26,
     "cupy.cuda.compiler.compile_using_nvrtc": 276
   },
@@ -36,7 +36,7 @@
     "tests": {
       "cupy.ElementwiseKernel": 9,
       "cupy.RawKernel": 82,
-      "cupy.RawModule": 160,
+      "cupy.RawModule": 164,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 39
     },
@@ -4743,6 +4743,60 @@
       "call_sha256": "ff2866d0b6347879f6ed915e12306c213102aeafc95b72eebb6c614457c9105d"
     },
     {
+      "site": "tests/test_metal_translation_gaps.py::test_a_field_array_of_pointers_does_not_take_the_space_of_its_bound#0",
+      "file": "tests/test_metal_translation_gaps.py",
+      "qualname": "test_a_field_array_of_pointers_does_not_take_the_space_of_its_bound",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_a_field_array_of_pointers_does_not_take_the_space_of_its_bound",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=\"\"\"",
+      "call_sha256": "11d83d1fd9b0aa2cafa7cd2b3f75128022260596054a3c1e59e3ad3a3faf7fac"
+    },
+    {
+      "site": "tests/test_metal_translation_gaps.py::test_a_kernel_that_writes_through_a_struct_of_addresses_is_finished_before_what_reads_it#0",
+      "file": "tests/test_metal_translation_gaps.py",
+      "qualname": "test_a_kernel_that_writes_through_a_struct_of_addresses_is_finished_before_what_reads_it",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_a_kernel_that_writes_through_a_struct_of_addresses_is_finished_before_what_reads_it",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=_WRITES_THROUGH_A_STRUCT)",
+      "call_sha256": "60cbd8ad0a7a25750b7068834fc84ee539c8ab9492e935655ab2ac6af3924f5c"
+    },
+    {
+      "site": "tests/test_metal_translation_gaps.py::test_a_long_long_literal_in_a_template_has_64_bits#0",
+      "file": "tests/test_metal_translation_gaps.py",
+      "qualname": "test_a_long_long_literal_in_a_template_has_64_bits",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_a_long_long_literal_in_a_template_has_64_bits",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawModule(code=_LONG_LONG_IN_A_TEMPLATE).get_function(\"k\")(",
+      "call_sha256": "798998f003039331ef7a8db2f8a779ae3b34fd5dbbbe343b806dc597adc6c874"
+    },
+    {
       "site": "tests/test_metal_translation_gaps.py::test_accessor_field_holding_only_threadgroup_memory#0",
       "file": "tests/test_metal_translation_gaps.py",
       "qualname": "test_accessor_field_holding_only_threadgroup_memory",
@@ -4759,6 +4813,24 @@
       "options_are_literal": false,
       "text": "cp.RawKernel(_THREADGROUP_FIELD, \"threadgroup_field\")((1,), (32,), (cp.asarray(host), out, np.int32(4)))",
       "call_sha256": "68af4628820db960991183ed4b6e20c94dc1b6e04f947e279023512080b66367"
+    },
+    {
+      "site": "tests/test_metal_translation_gaps.py::test_an_array_of_pointers_declared_with_plain_arrays_after_it#0",
+      "file": "tests/test_metal_translation_gaps.py",
+      "qualname": "test_an_array_of_pointers_declared_with_plain_arrays_after_it",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_an_array_of_pointers_declared_with_plain_arrays_after_it",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=\"\"\"",
+      "call_sha256": "733e66bf518051ea7f10180a0bdbd7e81b4161c0fe7e0a171ea8883026fe9507"
     },
     {
       "site": "tests/test_metal_translation_gaps.py::test_dependent_overloaded_call_from_a_device_copy#0",
@@ -18889,8 +18961,8 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"seaice_column_radiation_v842.cu\")",
-      "call_sha256": "f79f3a7792f355347f4d1e1b606bb04fc0cd3ec43e561211441c9af0e4bac17b"
+      "text": "image, _ = compile_using_nvrtc(module_source(trig), options, None,",
+      "call_sha256": "a1a3e540f12c5cf838f59b41b78d5883220476d4f187a7fb927c18d374c465d7"
     },
     {
       "site": "woof/hex/mpas_seaice/column_ridge_v842.py::_module_on#0",
@@ -18925,8 +18997,8 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "image, _ = compile_using_nvrtc(module_source(n_ice_layers), options, None,",
-      "call_sha256": "246a786e34fa69169b0bcd7b0201d7cf62f81d41b3c5fa5998250d94a130c3a0"
+      "text": "image, _ = compile_using_nvrtc(module_source(n_ice_layers, trig), options, None,",
+      "call_sha256": "30a9d986d4c2f50094d3e98e4563b778ce0d365650bdee17a420eff74fc9eb80"
     },
     {
       "site": "woof/hex/mpas_seaice/column_v842.py::_module_on#0",

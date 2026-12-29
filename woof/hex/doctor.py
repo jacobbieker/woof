@@ -103,6 +103,10 @@ class Finding:
     #: A step of the README a good install still has ahead of it: no fault, and not ready either.
     next_step: bool = False
 
+    def __post_init__(self) -> None:
+        from woof.native_package import own_install_lines  # a Mac's lines name metal-woof
+        self.detail, self.remedy, self.brief = map(own_install_lines, (self.detail, self.remedy, self.brief))
+
     def commands(self) -> list[str]:
         """The commands of the remedy, in the order to type them; what follows a "# or" line is another way."""
         found = []
@@ -443,6 +447,31 @@ def _amd_backend() -> bool:
     except ImportError:
         return False
     return is_amd()
+
+
+def _metal_backend() -> bool:
+    """Whether this process runs on the Apple GPU (WOOF_BACKEND=mlx, or a Mac's own default), or is metal-woof without MLX."""
+
+    try:
+        from woof import METAL_DISTRIBUTION_NAME
+        from woof.backend import requested
+        backend = requested()
+        return backend == "mlx" or backend == "cpu" and DISTRIBUTION_NAME == METAL_DISTRIBUTION_NAME
+    except Exception:  # noqa: BLE001 - without a usable woof the import findings speak
+        return False
+
+
+def check_metal_runtime() -> list[Finding]:
+    """The Apple GPU: the probe `woof doctor` runs, in place of the CuPy and card checks.
+
+    THE BREAKAGE: on a Mac this report said NOT READY, "No module named 'cupy'", and to install the CUDA extra, on an
+    install whose hex forecasts ran."""
+
+    from woof.doctor import _metal_runtime_check
+    check = _metal_runtime_check()
+    status = {"verified": VERIFIED, "missing": MISSING}.get(check.status, WARN)
+    return [Finding(subject=check.name, status=status, detail=check.detail, remedy=check.remedy or "",
+                    required=True, brief=check.brief or "")]
 
 
 def check_gpu_runtime() -> list[Finding]:
@@ -1439,7 +1468,9 @@ def check_engines() -> list[Finding]:
                 ),
                 remedy=engines.chmod_remedy(source) or engines.remedy(spec),
                 required=True,
-                brief="there, but not executable" if engines.chmod_remedy(source) else "not in this install",
+                brief=("there, but not executable" if engines.chmod_remedy(source)
+                       else "needs a woof source checkout; there is no download for this kind of machine"
+                       if engines.no_bundle_for_this_machine() else "not in this install"),
                 evidence={"resolution_order": engines.resolution_order(spec)},
             )
         )
@@ -1968,8 +1999,9 @@ def collect() -> list[Finding]:
     """Every finding, in the order a reader should meet them."""
 
     findings: list[Finding] = []
-    for check in (check_interpreter, check_python_dependencies, check_physics_seam, check_cards, check_gpu_runtime,
-                  check_gpu_packages, check_gpu_architecture, check_kernel_pack, check_engines, check_assets,
+    gpu = ((check_metal_runtime,) if _metal_backend() else
+           (check_cards, check_gpu_runtime, check_gpu_packages, check_gpu_architecture, check_kernel_pack))
+    for check in (check_interpreter, check_python_dependencies, check_physics_seam, *gpu, check_engines, check_assets,
                   check_geography, check_suite_geography, check_on_demand_assets, check_host_memory,
                   check_physics_resources, check_hrrrv5_downloads, check_gfs_v17_downloads):
         findings.extend(_ran(check))
