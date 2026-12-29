@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- A Milbrandt-Yau nest (`mp_physics = 9`) in a parent with another scheme got about 0.9 % too few droplets at its edge in
+  moist air (rain and ice numbers were off as well). The edge used WRF's air density, and the scheme itself the density of dry air since
+  1.2.13. Both now use the same. The conversion of an offline child is corrected too. **Default results change** for such
+  nests. Exact mode and strict numerics keep WRF's formula in both places.
 - `metal-woof` on PyPI again, up to once a day, and under PyPI's file limit: the Mac wheel leaves out NVIDIA-only files
   and the reference data of `woof verify`, and carries its Rust programs as one archive, unpacked on first use into
   `~/.cache/woof/native` (about 105 MB; `WOOF_NATIVE_DIR` names another folder). The last version published before,
