@@ -945,10 +945,10 @@ def test_mp28_is_a_translation_not_a_substitution():
     assert _MP_MAP[28][0] == 28
     assert _MP_MAP[28][1] == _MP_MAP[28][2] == "Thompson aerosol-aware"
     # The microphysics map substitutes nothing: every row runs the scheme
-    # its WRF number names.
+    # its WRF number names. TEMPO (WRF 88) has the number 900 here.
     substitutions = {wrf for wrf, (mapped, _w, _g) in _MP_MAP.items()
                      if mapped != wrf}
-    assert substitutions == set()
+    assert substitutions == {88} and _MP_MAP[88][1] == "TEMPO"
     assert 37 not in _MP_MAP
 
 
