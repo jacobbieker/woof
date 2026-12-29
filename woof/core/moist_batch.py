@@ -117,3 +117,25 @@ def scratch_shapes(cfg) -> dict[str, tuple[int, ...]]:
     if fold_planes(cfg):
         shapes[FOLD_SLOT] = plane
     return shapes
+
+
+def bound_bytes(cfg) -> int:
+    """The most both slots take on a window like ``cfg``'s, as long or shorter.
+
+    THE BREAKAGE THIS PREVENTS: the planes go away where a window's state passes :data:`LARGE_DOMAIN_BYTES`, so a tile
+    window's price fell there by all of them (126 MiB on a 49-level Thompson forecast with two buffers).  The planner
+    looks for the largest window under its bound and takes a price that never falls for granted: it could choose a
+    smaller tile that cost more than the bound.  This figure never falls as the window grows."""
+    from woof.core.device_inventory import state_array_shapes
+    from woof.wrf_exact import ENABLED as WRF_EXACT
+    rows, budget = min(_transported_count(cfg), MAX_ROWS), budget_bytes()
+    if WRF_EXACT or not getattr(cfg, "moist", False) or rows < 2:
+        return 0
+    planes = 2 if fold_planes(cfg) else 1
+    state = 4 * sum(math.prod(shape) for shape in state_array_shapes(cfg).values())
+    cells = cfg.nz * cfg.ny * cfg.nx
+    small = min(cells, -(-cells * LARGE_DOMAIN_BYTES // state))     # the largest window that still takes them all
+    bound = min(budget, 4 * rows * planes * small)
+    if state >> 6 >= 8 * planes * cells:        # so many species that a sixty-fourth of the state holds two rows
+        bound = max(bound, min(budget, state >> 6))
+    return bound

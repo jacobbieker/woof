@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 import textwrap
 
 import pytest
@@ -352,10 +353,34 @@ def test_the_shape_free_bound_is_monotone_for_the_planners_inversion(tmp_path):
     assert fp.vram_bytes(cells, 1) <= budget < fp.vram_bytes(cells + 49, 1)
 
 
+@pytest.mark.parametrize("budget_mb", ["", "40"])
+def test_the_bound_does_not_fall_where_a_window_loses_its_species_planes(tmp_path, monkeypatch, budget_mb):
+    """THE BREAKAGE THIS PREVENTS: a window whose state passes 256 MiB drops the batched species planes, and the bound
+    fell by 126 MiB there.  A budget just above the step let the planner choose a smaller tile that cost more."""
+    from woof.core import moist_batch
+    monkeypatch.setenv("WOOF_MOIST_SPECIES_BATCH_MB", budget_mb)
+    exp = pf._load_experiment_any(_user_config(tmp_path))
+    _phases_, machine = _phases(exp, free_gib=10.69)
+    fp = _footprint(exp, machine)
+    pm = fp.prepared_memory
+    run = lambda columns: replace(pm.cfg, **dict(zip(("nx", "ny"), pm.sizing_shape(columns))))
+    lo, hi = 1369, 95000                               # the last window with the planes, and the first without
+    assert moist_batch.species_batch_rows(run(lo)) and not moist_batch.species_batch_rows(run(hi))
+    while lo + 1 < hi:
+        mid = (lo + hi) // 2
+        lo, hi = (mid, hi) if moist_batch.species_batch_rows(run(mid)) else (lo, mid)
+    walk = [fp.vram_bytes(columns * 49, 2) for columns in range(lo - 400, hi + 400, 9)]
+    assert all(b >= a for a, b in zip(walk, walk[1:]))
+    # whatever the budget near the step, every smaller window fits it too
+    for budget in range(int(walk[0]), int(walk[-1]) + (200 << 20), 25 << 20):
+        columns = ap._max_window_cells(fp, 2, budget) // 49
+        for smaller in (columns, columns - 1, lo, lo - 40):
+            a, b = pm.sizing_shape(smaller)
+            assert a * b > columns or pm.vram_bytes(a * b * 49, 2, (a, b)) <= budget, (budget, smaller)
+
+
 def test_the_planner_prices_the_tile_it_chose_at_that_tiles_window(tmp_path):
     """The planner-driven road: the plan's price is the exact window's."""
-    from dataclasses import replace
-
     exp = pf._load_experiment_any(_user_config(tmp_path))
     exp = replace(exp, tiles=st.StreamingOptions(mode="auto"))
     profile = _profile()
