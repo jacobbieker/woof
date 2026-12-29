@@ -251,6 +251,10 @@ source built for Apple silicon. It never touches `publish.yml` or
   the texts of the crates linked into its programs. The wheel lists every
   archive's checksum and the release that holds it. `rw_href` is left out: it
   needs an NVIDIA card.
+- **Linux and Windows:** `tools/build_bridge_bundle.py pack` puts the same three
+  texts, for everything its programs link, in `assets/licences/` of a bundle. The
+  wheels carry theirs in their own `licenses/` folder. This repository publishes
+  no Linux or Windows bundle, so this holds for one built from it.
 - **Reuse:** an archive that an earlier version's release holds is used from
   there and not attached again. That version must be on PyPI, the file must
   come from GitHub Actions, and a fresh download must have the recorded size
@@ -286,13 +290,20 @@ source built for Apple silicon. It never touches `publish.yml` or
   its GitHub release `metal-v<version>` is not built for publishing.
 - **Attach** (`.github/ci/attach_bundle.py`): straight after the upload to PyPI,
   a Linux job adds the new archives to the release of that version, and checks
-  that all the wheel names can be read without a login. It is the only job here
-  that may write to the repository. It never replaces or deletes a file, so it can
+  that all the wheel names can be read without a login. Only it and the next
+  job may write to the repository. It never replaces or deletes a file, so it can
   be run again on its own ("Re-run failed jobs"), within the 14 days GitHub
   keeps the build's files. If an upload broke off half way, GitHub can keep an
   empty file under the name; the job then stops, and a person has to remove it.
   A run that publishes nothing says what it would attach, without the right to
   write.
+- **Attach what is missing** (`.github/ci/attach_missing.py`): every scheduled
+  run reads the newest wheel on PyPI and looks for the archives it names. If the
+  attach job had failed or was cancelled, it attaches them, taken from the run
+  that built that very wheel, so from the version's own tag. It fails when that
+  run's files have expired, when a file on the release has other bytes, and when
+  an archive on an earlier release is gone. Then a newer version has to be
+  published. It replaces nothing either.
 
 `macos-arm64` is not one of recast-woof's bundle platforms
 (`bridge_assets.SUPPORTED_PLATFORMS`): only a `metal-woof` wheel of
