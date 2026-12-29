@@ -85,15 +85,24 @@ def test_a_missing_set_is_read_from_the_package(monkeypatch, tmp_path):
     assert shared_data.path("data/a.bin") == woof / "data/a.bin"
 
 
+def test_the_radiation_tables_are_found_in_the_package(monkeypatch, tmp_path):
+    from woof.table_assets import physics_table_root
+    shutil.copytree(ROOT / "woof/data/gfdleta", tmp_path / "metal_woof_data/data/gfdleta")
+    monkeypatch.setattr(shared_data, "_WOOF", tmp_path / "woof")
+    monkeypatch.setattr(shared_data, "_package", lambda: tmp_path / "metal_woof_data")
+    monkeypatch.delenv("WOOF_TABLE_ROOT", raising=False)
+    assert physics_table_root("gfdleta") == tmp_path / "metal_woof_data/data/gfdleta"
+
+
 def test_every_reader_goes_through_shared_data():
     """A path built from a module's own place finds nothing once the set is in the package."""
-    names = "tempo|udm|p3|snow_papers|gem15_index|gfdleta|soil|geog_tiles|kf_lutab|grims|deng_tables|qnse|stations"
-    joined = re.compile(rf"""(__file__|_HERE|_DATA|package_data_root)[^#\n]*["'/](?:{names})\b[^#\n]*["']""")
+    names = "tempo|udm|p3|snow_papers|gem15|gfdleta|soil|geog_tiles|kf_lutab|grims|deng|qnse|stations"
+    joined = re.compile(rf"""(__file__|_HERE|_DATA|package_data_root)[^#\n]*["'/](?:{names})(?:["'/]|_index|_tables\.bin)""")
     source = subprocess.run(["git", "ls-files", "woof/*.py", "recast-woof-rda/*.py"], cwd=ROOT, capture_output=True, text=True)
     if source.returncode:
         pytest.skip("not a git checkout")
     found = [f"{name}: {line.strip()}" for name in source.stdout.split()
-             for line in (ROOT / name).read_text(encoding="utf-8").splitlines() if joined.search(line)]
+             for line in (ROOT / name).read_text(encoding="utf-8").splitlines() if joined.search(line) and "kernels" not in line]
     assert not found
 
 

@@ -74,6 +74,7 @@ import uuid
 
 from woof import bridges
 from woof import fetch_guard
+from woof import shared_data
 from woof.progress import ByteCounter
 from woof.core.thompson_contract import (
     CLASSIC_TABLE_ASSETS,
@@ -1612,14 +1613,14 @@ def physics_table_root(family: str, root=None) -> Path:
         raise ValueError("physics table family must be a simple name")
     if root is None:
         override = os.environ.get("WOOF_TABLE_ROOT")
-        root = Path(override) / family if override else Path(__file__).parent / "data" / family
+        root = Path(override) / family if override else shared_data.path(f"data/{family}")
     else:
         root = Path(root)
     manifest_path = root / "MANIFEST.json"
     if not manifest_path.is_file():
         raise MissingTableAssets(f"{family} physics tables need {manifest_path}")
     manifest = json.loads(manifest_path.read_text())
-    pinned = json.loads((Path(__file__).parent / "data" / family / "MANIFEST.json").read_text())
+    pinned = json.loads(shared_data.path(f"data/{family}/MANIFEST.json").read_text())
     if manifest != pinned:
         raise TableAssetError(f"{family} table manifest differs from the package pin")
     for name, expected in pinned["assets"].items():
