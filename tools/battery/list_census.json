@@ -1707,7 +1707,7 @@
    "environment": {
     "GPUWM_NO_LOCAL_GPU": "1"
    },
-   "collected_total": 84116,
+   "collected_total": 84127,
    "files": {
     "tests/test_rrtmg_fast_sw_own_kernels.py": 4,
     "tests/test_fast_defaults_scope.py": 14,
@@ -4719,7 +4719,8 @@
     "tests/test_names_scripts_use.py": 11,
     "tests/test_no_unreachable_definitions.py": 2,
     "tests/test_native_archive.py": 27,
-    "tests/test_conftest_per_tree.py": 2
+    "tests/test_conftest_per_tree.py": 2,
+    "tests/test_metal_woof_data.py": 11
    }
   },
   "always": {
