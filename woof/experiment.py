@@ -606,7 +606,7 @@ _DOMAIN_KEY_ROWS = key_rows(
            "a partial-depth nest (height-dependent resolution): this child "
            "covers its footprint from the surface to the root's full level "
            "k_top only (k_top, spec_levels, relax_levels, feedback, "
-           "feedback_fields, smooth_option, mass_correction, "
+           "feedback_fields, allow_unstable_feedback, smooth_option, mass_correction, "
            "carry_fallout, on by default in correct mode for the schemes it supports); absent, the "
            "child is full depth.  Runs on the idealized tree and on woof "
            "go's prepared domain tree (fixed clock)"),

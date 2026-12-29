@@ -5830,6 +5830,8 @@ def _setting_differences(config: Path, recorded: dict) -> list[str] | None:
             # The runner checks this against the checkpoint itself, which can differ
             # from the plan (partial_nest_fall.keep_checkpoint_fallout).
             and not key.endswith(".partial_nest.carry_fallout")
+            # A confirmation that changes no number (partial_nest.keep_checkpoint_feedback).
+            and not key.endswith(".partial_nest.allow_unstable_feedback")
             # Likewise a correction newer than the run (checkpoint_corrections.keep_checkpoint_corrections),
             # unless this configuration names it: the run's own copy is what gets loaded.
             and not (key not in ran and key not in named
@@ -7348,6 +7350,7 @@ def _continue_late_source(args, config: Path, payload: dict) -> int | None:
         print(f"go: {said}; without --dry-run this command continues it from "
               f"{stop['checkpoint']} (--start-over starts at hour 0 instead)",
               flush=True)
+        args.late_source_continues = True
         return None
     fetch = payload.get("fetch") or {}
     work = late_source.free_folder(
@@ -8406,6 +8409,7 @@ def _go_config_main(args, *, observer=None) -> int:
         from woof.core.resident_admission import memory_gate_override as _gate
         try:
             with _gate(getattr(args, "no_memory_gate", False)), verification_scope(enabled), _each_advisory_once():
+                _refuse_unstable_feedback(args, Path(args.config), __import__("tomllib").loads(Path(args.config).read_text()))
                 code = _go_recipe(args, request, observer=observer)
             if code == 0 and getattr(args, "_roster_plan", None) is not None:
                 from woof.ensemble import roster_door
@@ -8761,6 +8765,27 @@ def _archive_dry_readiness(args, payload: dict, cycle) -> int | None:
     return code or None
 
 
+def _has_partial_nest(payload: dict) -> bool:
+    domains = payload.get("domain")
+    return isinstance(domains, list) and any(
+        isinstance(table, dict) and "partial_nest" in table for table in domains)
+
+
+def _refuse_unstable_feedback(args, config: Path, payload: dict) -> None:
+    """Refuse a new forecast whose two-way band returns mu, u or v without its key
+    (:func:`woof.core.partial_nest.refuse_unstable_feedback`), before its fetch.
+    A --restart is left to the runner, which reads the checkpoint."""
+    if (getattr(args, "prepare_only", False) or getattr(args, "restart", None) is not None
+            or declares_case_inputs(payload) or not _has_partial_nest(payload)):
+        return
+    from woof.core.partial_nest import refuse_unstable_feedback
+    from woof.experiment import load_experiment
+    try:
+        refuse_unstable_feedback(load_experiment(config), "woof go")
+    except ValueError as error:
+        raise GoRefusal(str(error)) from None
+
+
 def _refuse_partial_nests(config: Path, payload: dict) -> None:
     """A forecast launch refuses, before any fetch or preparation, a
     ``partial_nest`` band its route does not carry.  The prepared
@@ -8770,9 +8795,7 @@ def _refuse_partial_nests(config: Path, payload: dict) -> None:
     direct runner call); a ``[case_data]`` launch builds its children on
     the experiment-tree route, which builds them full depth and refuses the
     band.  A --prepare-only launch skips it and still prepares the band."""
-    domains = payload.get("domain")
-    if not isinstance(domains, list) or not any(
-            isinstance(table, dict) and "partial_nest" in table for table in domains):
+    if not _has_partial_nest(payload):
         return
     from woof.core.model import (refuse_prepared_tree_partial_nests,
                                  refuse_real_partial_nests)
@@ -8892,6 +8915,9 @@ def _go_launch(args, *, observer=None) -> int:
         continued = _continue_late_source(args, config, payload)
         if continued is not None:
             return continued
+    # After the late-source continuation: that one resumes a checkpoint.
+    if not getattr(args, "late_source_continues", False):
+        _refuse_unstable_feedback(args, config, payload)
     # `woof branch` of a go run has resolved the bundle already
     # (woof.branch): CONFIG is the branch's copy and --bound-config the
     # configuration the bundle was prepared from.

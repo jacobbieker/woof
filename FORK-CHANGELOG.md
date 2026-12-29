@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- **Now refused:** a two-way partial-depth nest (`partial_nest`, WRF route) whose `feedback_fields` name `u`, `v` or
+  `mu`, unless the band also sets the new key `allow_unstable_feedback = true`. Returned wind or column mass can grow
+  from rest until the forecast is useless, depending on the grid and on the height of the band's top. The default
+  (`["t"]`) and every number stay as they were. Checkpoints of runs that already return these fields resume without
+  the key, with a warning.
 - Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
   which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
   releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds

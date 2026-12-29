@@ -204,17 +204,10 @@ def keep_checkpoint_fallout(experiment, restart):
     if restart is None or not any(dc.partial_nest is not None for dc in experiment.domains):
         return experiment
     from dataclasses import replace
-    from pathlib import Path
 
-    from woof.io.restart import read_restart_header
-    try:
-        parts = read_restart_header(Path(restart))["experiment_fingerprint_components"]
-        # A sealed-extension leg stores its experiment under another name.
-        identity = parts.get("experiment_identity") or parts["experiment"]
-        stored = {int(d["grid_id"]): d["partial_nest"] for d in identity["domains"]
-                  if d.get("partial_nest") is not None}
-    except (OSError, ValueError, KeyError, TypeError):
-        # The restart guard reads the same file and names what is wrong.
+    from woof.core.partial_nest import checkpoint_bands
+    stored = checkpoint_bands(restart)
+    if stored is None:
         return experiment
     domains = []
     for dc in experiment.domains:

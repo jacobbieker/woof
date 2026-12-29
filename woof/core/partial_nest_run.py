@@ -109,7 +109,10 @@ m/s):
   restricted onto a parent that cannot carry them;
 * the smoother (smooth_option 1/2) makes each variant worse.
 
-mu, u, v and w stay selectable (``feedback_fields``); restricted column mass
+w stays selectable (``feedback_fields``).  mu, u and v are refused in a
+two-way band unless it sets ``allow_unstable_feedback``: in still air on the
+test grid they grew without limit
+(:func:`woof.core.partial_nest.refuse_unstable_feedback`).  Restricted column mass
 carries the constant offset back, ``mu_parent = R(mu_child) + (p_i -
 p_top)``, up to the base states' own difference.
 
