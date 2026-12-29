@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fixed: several threads of one process could stop a run with a `KeyError` or `IndexError` in six small shared caches
+  (hex turbulence tables, urban classes, inland and water labels, emission regridding plans, pinned slabs), and on
+  Metal with a `ValueError` while kernels compile. Results are the same.
+- The rounding audit (`tools/cuda_rounding_check.py`) gives the same hashes on Python 3.15 as on 3.11 to 3.14.
 - Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
   which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
   releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds
