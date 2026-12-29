@@ -10,6 +10,12 @@ releases and is kept as upstream wrote it.
 - New command `woof hex mesh-export`: writes a hex mesh's cells as a SCRIP grid file or an ESMF unstructured mesh file,
   for regridding tools. `woof hex cull --region` also takes a `channel` row, the band between two parallels round the
   whole globe.
+- WOOF-DA nested free forecasts: the child starts with the water on its parent's leaves and the thickness of its parent's
+  sea ice (ice under 0.1 m starts at 0.1 m, as at every start). Before, its leaves were dry and all its ice had one thickness (1 m in the north, 0.5 m in the south). **Default results change for these children** where the
+  parent has wet leaves or sea ice. The parent, a child restored from a checkpoint, and strict and exact runs are as
+  before; `WOOF_SEA_ICE_THICKNESS=hemisphere` starts the ice as before; the leaf water has no switch.
+- Fixed: the CPU backend (`WOOF_BACKEND=host`) crashed Python in TEMPO's fused columns (`ARWEN_PLUS=1`, and the regional
+  dry-column skip). Its warp shuffles and votes ignored the mask that says which threads take part. Cards are not affected.
 - A spawned (waiting) nest can be born streamed (`[tiles]`): its initial state is built tile by tile, so a nest that
   does not fit on the card as one piece can still be born on it. Before, such a run was refused.
 - Tiled forecasts: the automatic tile choice no longer goes over its card-memory allowance. The price of a tile fell
@@ -28,6 +34,8 @@ releases and is kept as upstream wrote it.
   and the reference data of `woof verify`, and carries its Rust programs as one archive, unpacked on first use into
   `~/.cache/woof/native` (about 105 MB; `WOOF_NATIVE_DIR` names another folder). The last version published before,
   1.1.6.573, refuses its own data tables and cannot run most forecasts.
+- `metal-woof` no longer installs `gpuwm-kernels` and `gpuwm-kernels-startup`, 180 MB of NVIDIA kernels that a Mac never
+  reads. Parity checks that need the reference data in the first one ask for `pip install "metal-woof[verify]"`.
 - `metal-woof` fetches the programs its wheel does not carry on first use, from the fork's GitHub releases, and
   checks them against the checksums in the wheel. Before, they had to be built from source on a Mac.
 - NOTICE names the code of others inside PROJ 9.7.1 (GeographicLib, JSON for Modern C++, LRUCache11; texts in

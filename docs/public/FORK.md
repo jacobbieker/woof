@@ -709,7 +709,8 @@ comparison with MPAS-A's own file are in `components/hex/docs/physics-suites.md`
 
 `WOOF_BACKEND=host` runs the same GPU code on
 any CPU. Each `.cu` unit is compiled by the host C++ compiler, and
-`import cupy` resolves to a CuPy-compatible layer over NumPy. It is never
+`import cupy` resolves to a CuPy-compatible layer over NumPy. Barriers,
+shuffles and votes among part of a warp run as on a card. It is never
 selected by default. Design and measurements:
 [docs/dev/host-backend.md](../dev/host-backend.md).
 
@@ -7592,6 +7593,9 @@ No default changes. Details in
 the Met Office global and UKV models, DWD ICON
 (global and the machine-learning variant) and additional mapped routes.
 
+The child of a nested WOOF-DA free forecast starts with its parent's leaf
+water and sea-ice thickness, each from the parent cell it lies in.
+
 ### GFS lake and snow choices on a downloaded run
 
 A `[case_data]` table
@@ -8228,6 +8232,10 @@ MLX stack, and selects the MLX backend on its own. The hex helper libraries
 `woof` package and commands as `recast-woof`; install one or the other, not
 both. From a checkout, `pixi run -e mlx ...` uses the same backend.
 
+The two NVIDIA kernel packages `recast-woof` installs (`gpuwm-kernels` and `gpuwm-kernels-startup`, 180 MB) are left out
+on the Mac, where nothing reads them. Some developer parity checks (`python -m woof.verify.ysu_oracle` and others) grade
+against reference data in the first one: `pip install "metal-woof[verify]"` adds it.
+
 It needs CMake and the Xcode command-line tools (`brew install cmake`,
 `xcode-select --install`): woof builds a small Metal launcher on first use.
 
@@ -8380,5 +8388,5 @@ on it:
   NaN payloads are x86's. Under strict numerics, a one-hour moist bubble is
   bit-identical to CUDA.
 - **Not supported:** cooperative launches and grid sync, textures, `__half`
-  arithmetic, partial warp masks, and inline PTX outside woof's idioms. The
+  arithmetic, and inline PTX outside woof's idioms. The
   hex lane is not measured on this backend.
