@@ -8,7 +8,7 @@ releases and is kept as upstream wrote it.
 ## Unreleased
 
 - WOOF-DA nested free forecasts: the child starts with the water on its parent's leaves and the thickness of its parent's
-  sea ice. Before, its leaves were dry and all its ice had one thickness (1 m in the north, 0.5 m in the south). **Default results change for these children** where the
+  sea ice (ice under 0.1 m starts at 0.1 m, as at every start). Before, its leaves were dry and all its ice had one thickness (1 m in the north, 0.5 m in the south). **Default results change for these children** where the
   parent has wet leaves or sea ice. The parent, a child restored from a checkpoint, and strict and exact runs are as
   before; `WOOF_SEA_ICE_THICKNESS=hemisphere` starts the ice as before; the leaf water has no switch.
 - A spawned (waiting) nest can be born streamed (`[tiles]`): its initial state is built tile by tile, so a nest that

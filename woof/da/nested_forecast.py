@@ -1066,6 +1066,8 @@ def parent_ice_thickness(parent_driver, registration):
     THE BREAKAGE THIS PREVENTS: the child started all its ice at the prior
     (1 m north, 0.5 m south) under a parent that had started from the source's thickness.  The
     parent's field holds a number on open water too, which is no ice.
+    The child's start holds it to 0.1-8 m, as it does a source's
+    (:data:`woof.ocean.seaice.THICKNESS_BOUNDS_M`).
     """
     thickness = parent_driver.fields.get("ice_thickness")
     ice = parent_driver.fields.get("xice")
