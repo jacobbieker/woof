@@ -18,7 +18,8 @@ installs the new ``recast-woof-rda`` first and then removes the old ``woof``,
 whose record names the same paths, and every program is gone.
 
 metal-woof, the Apple-silicon build, is one wheel: it holds ``woof``, ``woof_rda``
-and ``recast_woof_native`` itself.  pip cannot be told that it replaces
+and ``recast_woof_native`` itself, with the programs in one archive
+(:mod:`woof.native_archive`).  pip cannot be told that it replaces
 recast-woof and recast-woof-rda, and installs it over them, so an environment
 that holds both families is refused (:func:`mixed_install`).
 
@@ -117,6 +118,8 @@ class NativePackage:
     required: str | None
     found: str | None
     problem: str | None
+    #: The line that helps when it is not pip's (woof.native_archive: a folder that cannot be written).
+    remedy: str | None = None
 
 
 @functools.lru_cache(maxsize=None)
@@ -152,8 +155,12 @@ def _located() -> Path | None:
 
 @functools.lru_cache(maxsize=1)
 def installed() -> NativePackage:
-    """The installed ``recast-woof-rda``, held to the version ``woof`` pins."""
+    """The installed ``recast-woof-rda``, held to the version ``woof`` pins.
 
+    metal-woof's programs travel as one archive, unpacked here on first use (:mod:`woof.native_archive`).
+    """
+
+    from woof import native_archive
     from woof.data_assets import (_UNKNOWN_VERSION, _public_version,
                                    _required_version)
 
@@ -185,6 +192,14 @@ def installed() -> NativePackage:
                              f"{name} {found} is installed" if name == NATIVE_DISTRIBUTION
                              else f"the programs in it are of version {found}")
     directory = package / NATIVE_SUBDIR
+    archive = package / native_archive.ARCHIVE_NAME
+    if archive.is_file():
+        try:
+            directory = native_archive.unpacked(archive)
+        except native_archive.UnpackError as error:
+            # this version again: --no-deps keeps the companions, which fit no other
+            return NativePackage(absent, required, found, str(error),
+                                 error.remedy or f"pip install --force-reinstall --no-deps {name}=={required}")
     if not (directory / NATIVE_MANIFEST).is_file():
         return NativePackage(
             directory, required, found,
@@ -207,8 +222,10 @@ def bridge_dir() -> Path:
 
 
 def install_command(*, reinstall: bool = False) -> str:
-    """The one pip line that puts the right package in place."""
+    """The one line that puts the programs in place: pip's, unless the package is right and its folder is not."""
 
+    if installed().remedy is not None:
+        return installed().remedy  # type: ignore[return-value]
     name = carrier()
     required = installed().required
     pin = "" if required is None else f"=={required}"

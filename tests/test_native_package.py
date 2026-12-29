@@ -8,6 +8,8 @@ so and names the pip line, instead of running older programs.
 
 from __future__ import annotations
 
+import csv  # noqa: F401  (woof reads RECORD with it; the fixture empties sys.path)
+import importlib.metadata
 import os
 from pathlib import Path
 import re
@@ -259,6 +261,8 @@ def _record(site: Path, name: str, version: str, *packages: str) -> None:
         (site / package).mkdir(exist_ok=True)
         (site / package / "__init__.py").touch()
     (info / "RECORD").write_text("".join(f"{package}/__init__.py,,\n" for package in packages), encoding="utf-8")
+    # its folder listing is kept by the folder's time: two records within one clock tick, and the second was not seen
+    importlib.metadata.MetadataPathFinder.invalidate_caches()
 
 
 def test_metal_woof_over_an_installed_recast_woof_rda_is_refused(site, capsys):

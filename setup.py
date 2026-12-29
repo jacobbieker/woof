@@ -215,12 +215,12 @@ def _mark_forwarders_executable(wheel: Path) -> None:
 
     prefix = f"woof/{_FORWARDERS['SUBDIR']}/"
     packed = wheel.with_suffix(".whl.part")
-    with zipfile.ZipFile(wheel) as source, zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as target:
+    with zipfile.ZipFile(wheel) as source, zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as target:
         for info in source.infolist():
             payload = source.read(info)
             if info.filename.startswith(prefix):
                 info.external_attr = 0o100755 << 16
-            target.writestr(info, payload)
+            target.writestr(info, payload, compresslevel=9)
     packed.replace(wheel)
 
 
@@ -234,7 +234,8 @@ class _EngineWheel(_BdistWheel):
         if _self_contained_platform() is None:
             _refuse_unpinned_wheel()
         super().run()
-        if os.name == "nt":
+        if os.name == "nt" or _self_contained_platform() is not None:
+            # On Windows for the modes, on a Mac for the size: the rewrite packs a little tighter.
             for _command, _version, path in self.distribution.dist_files:
                 if path.endswith(".whl"):
                     _mark_forwarders_executable(Path(path))
@@ -475,6 +476,13 @@ class _OperationalBuildPy(_BuildPy):
             return  # an editable install reads the checkout's plain files
         for relative, plain, packed in pack_wheel_xz_data(Path(self.build_lib)):
             self.announce(f"packed {relative} as xz: {plain:,} -> {packed:,} B", level=2)
+        programs = Path(self.build_lib) / "recast_woof_native" / "bridges"
+        if _self_contained_platform() is not None and programs.is_dir():
+            # The Mac wheel carries its programs as one archive (woof/native_archive.py says why).
+            native_archive = runpy.run_path(str(_HERE / "woof" / "native_archive.py"))
+            packed = native_archive["pack"](programs, programs.with_name(native_archive["ARCHIVE_NAME"]))
+            shutil.rmtree(programs)
+            self.announce(f"packed the native programs: {packed:,} B", level=2)
 
     def find_package_modules(self, package, package_dir):  # noqa: D102
         return [row for row in super().find_package_modules(package, package_dir)
