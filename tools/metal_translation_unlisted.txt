@@ -51,6 +51,7 @@ woof/hex/flood/hand.cu  its loader adds gfk_pow_fma
 woof/hex/flood/local_inertial.cu  its loader adds LI_REAL
 woof/hex/init_gpu/physics.cu  its loader adds gfk_log
 woof/hex/kernels/wave_ordered.cu  woof's own wave solver brings ordered kernels (woof/ocean/waves/ordered.cu), so this copy is not compiled
+woof/hex/mpas_ice/iceshelf_melt_e3sm.cu  its loader adds gfk_exp
 woof/hex/mpas_ice/sia_v842.cu  its loader adds gfk_exp
 woof/hex/mpas_ice/subglacial_hydro_v842.cu  its loader adds glibc_sinf
 woof/hex/mpas_ice/thermal_solver_v842.cu  its loader adds sfire_tanhf

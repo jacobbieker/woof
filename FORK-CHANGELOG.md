@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof hex ice run` has two options of E3SM's land ice (MALI), both off by default: flux-corrected transport of thickness
+  and tracers (`config_thickness_advection` and `config_tracer_advection = 'fct'`), and melting under ice shelves from ocean
+  temperatures (`config_basal_mass_bal_float = 'temperature_profile'`, `'ismip6'` or `'ismip7'`). Melting of the grounded
+  ice front is refused by name.
 - CPU backend: a tiled run that keeps its state in host memory starts; before, it stopped with "cupy.alloc_pinned_memory
   returned unpinned memory".
 - WOOF-RDA: the table of hills around each WSR-88D now holds the 16 sites outside the lower 48 (Alaska, Hawaii,

@@ -77,6 +77,20 @@ compiled for the host. It equals pb's glibc 2.44 `expf` and `tanhf` on all
 committed fixtures word for word (gfortran 16.2.0 from Homebrew, arm64).
 `TOOLCHAIN.txt` records which `powf`/`expf` the build used.
 
+## What E3SM adds
+
+`build_e3sm.sh` compiles E3SM's flux-corrected transport and ice-shelf melt
+(f5749c3, `SOURCES-E3SM.sha256`) with the drivers `run_e3sm_fct.F90` and
+`run_e3sm_melt.F90`:
+
+```bash
+bash tools/mali_oracle/build_e3sm.sh "$E3SM_ROOT" "$BUILD_DIR"
+pixi run -e default python tools/mali_oracle/make_e3sm_fixture.py "$BUILD_DIR"
+```
+
+The RKIND 8 binaries call glibc's `sin`, `cos` and `exp`; the committed
+fixtures are glibc 2.39's.
+
 ## Grade the GPU port
 
 ```bash

@@ -393,6 +393,27 @@ NCAR aerosols as a small PR whenever it fits.
    calculation, and the SHMIP C and D forcings (at RKIND 8 the SHMIP
    forcings are refused by name without the opt-in: glibc's binary64 `sin`/`cos`)
    (`woof/hex/mpas_ice/subglacial_hydro_v842.py`).
+   From E3SM's MALI (f5749c3, newer than v8.4.2), two options of the same
+   step, off by default:
+   - `config_thickness_advection`/`config_tracer_advection = 'fct'`
+     (`woof/hex/mpas_ice/fct_e3sm.py`): flux-corrected transport of thickness
+     and tracers (`config_horiz_tracer_adv_order`,
+     `config_advection_coef_3rd_order`), with 'fct' or 'none' tracers under
+     'fct' thickness and 'fct' tracers under 'fo'. Mass balance and vertical
+     remap stay v8.4.2's.
+   - `config_basal_mass_bal_float = 'temperature_profile' | 'ismip6' |
+     'ismip7'` (`woof/hex/mpas_ice/iceshelf_melt_e3sm.py`), only under
+     shelves the open ocean reaches. It reads the time at the step's end, as in
+     E3SM, whose clock moves before the melt. The ocean forcing is the input
+     file's start record for the whole run; E3SM can update it from streams.
+
+   Both are held word for word at RKIND 4 and 8 to E3SM's own modules
+   (`tests/test_mali_e3sm_parity.py`). E3SM itself builds MALI at RKIND 8
+   only; the RKIND 4 reference is the same source at RKIND 4. Not ported from
+   E3SM: melting of the grounded ice front (`config_front_mass_bal_grounded`,
+   which needs `li_apply_front_ablation_velocity`), its newer calving laws,
+   the ocean forcing's extrapolation into cavities, damage, and Runge-Kutta
+   time steps.
 5. The forward mode around the step (`mpas_li_core.F`,
    `mpas_li_time_integration.F`; `woof/hex/mpas_ice/forward_v842.py`):
    `li_simulation_clock_init` (start, `config_dt`, run duration or stop time

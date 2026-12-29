@@ -87,8 +87,8 @@ from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean.forward_v842 import calendar_of, format_time, parse_time
 from woof import quirk_corrections
 
-from . import (advection_v842, analysis_v842, geometry_v842, rkind, statistics_v842, subglacial_hydro_v842, thermal_init_v842,
-               velocity_simple_v842)
+from . import (advection_v842, analysis_v842, fct_e3sm, geometry_v842, iceshelf_melt_e3sm, rkind, statistics_v842,
+               subglacial_hydro_v842, thermal_init_v842, velocity_simple_v842)
 from . import time_integration_fe_v842 as fe
 
 SOURCE_FILES = (
@@ -296,13 +296,22 @@ def check_config(config: dict, precision: str, velocity: dict) -> None:
             and config.get("on_a_sphere", False)):
         _refuse("on_a_sphere", True, "the barycentric weights on the sphere call glibc's tan and atan",
                 "on_a_sphere = .false. with 'from_vertex_barycentric'")
-    fe._check_config(config, precision, velocity)
+    # as the step sees it: a thermal solver turns config_tracer_advection = 'none' into 'fo'
+    fe._check_config(setup_config_options(config), precision, velocity)
+
+
+def require_state(config: dict, pools: dict) -> None:
+    """Refuse, before a step changes the state, one that lacks what E3SM's transport or melt reads."""
+    if fct_e3sm.wanted(config):
+        fct_e3sm.require_mesh(pools["mesh"], config)
+    iceshelf_melt_e3sm.require_fields(pools["geometry"], config)
 
 
 def setup_config_options(config: dict) -> dict:
-    """``li_setup_config_options``: a thermal solver advects its tracers."""
+    """``li_setup_config_options``: a thermal solver advects its tracers ('fct', E3SM's, does too)."""
     config = dict(config)
-    if config["config_thermal_solver"] in ("temperature", "enthalpy") and config["config_tracer_advection"] != "fo":
+    if (config["config_thermal_solver"] in ("temperature", "enthalpy")
+            and config["config_tracer_advection"] not in ("fo", "fct")):
         config["config_tracer_advection"] = "fo"
     return config
 
@@ -471,6 +480,11 @@ def _mesh_view(pools: dict) -> dict:
     return dict(m, nCellsSolve=m["nEdgesOnCell"].shape[0], nEdgesSolve=m["cellsOnEdge"].shape[0])
 
 
+def _days_since_start(clock: Clock, now: int, real, dtype):
+    """``daysSinceStart`` at ``now``: the interval in RKIND seconds over ``seconds_per_day``."""
+    return dtype.type(interval_dt(now - clock.start, real) / real(float(SECONDS_PER_DAY)))
+
+
 def _set_days_since_start(pools: dict, clock: Clock, real) -> float:
     """Sets ``daysSinceStart`` from the clock; returns the word it holds."""
     mesh = pools["mesh"]
@@ -546,6 +560,7 @@ def cold_start(*, pools: dict, config: dict, on_statistics=None, on_analysis=Non
     precision = rkind.precision_of(g["thickness"])
     real = rkind.PRECISIONS[precision]
     check_config(config, precision, v)
+    require_state(config, pools)
     for name in ("edgeNormalVectors", "coeffs_reconstruct"):
         if name not in m or not bool(cp.any(m[name] != 0)):
             _refuse(name, "missing" if name not in m else "all zero",
@@ -628,6 +643,7 @@ def advance(*, pools: dict, config: dict, clock: Clock, n_steps: int | None = No
     precision = rkind.precision_of(g["thickness"])
     real = rkind.PRECISIONS[precision]
     check_config(config, precision, pools["velocity"])
+    require_state(config, pools)
     config = setup_config_options(config)
     adaptive = bool(config["config_adaptive_timestep"])
     if adaptive and clock.force_interval is None:
@@ -654,7 +670,8 @@ def advance(*, pools: dict, config: dict, clock: Clock, n_steps: int | None = No
                 hydro=pools.get("hydro"),
                 seconds_to_next_force_time=(interval_dt(clock.seconds_to_next_force_time(), real) if adaptive
                                             else None), deltat=None if adaptive else deltat,
-                days_since_start=days)
+                days_since_start=days, days_at_end=lambda dt: _days_since_start(
+                    clock, clock.now + (int(float(dt)) if adaptive else clock.step), real, m["daysSinceStart"].dtype))
         except BaseException:
             m["timestepNumber"][...], m["deltat"][...] = counters
             raise
@@ -736,6 +753,7 @@ def read_restart(path, *, config: dict, precision: str | None = None) -> tuple[d
     if precision is not None and precision != stored:
         _refuse("precision", precision, f"the restart's arrays are RKIND {stored}", f"precision = '{stored}'")
     check_config(config, stored, pools["velocity"])
+    require_state(config, pools)
     if bool(config["config_adaptive_timestep"]) != (clock.force_interval is not None):
         _refuse("config_adaptive_timestep", config["config_adaptive_timestep"],
                 "the restart's clock was " + ("adaptive" if clock.force_interval is not None else "fixed"),
