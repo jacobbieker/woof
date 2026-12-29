@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- New, opt-in on the hex mesh: the gas chemistry and photolysis of EPA's MPAS-CMAQ (CRACMM2, 189 species, 531
+  reactions), with a `cmaq` block in `--chemistry-config`. It matches the Fortran word for word in exact mode; correct
+  mode mends named faults of the source, with keys to go back. Emission, deposition, aerosol, cloud chemistry,
+  mixing by the boundary layer and regional boundaries are not in it yet, so it is not yet an air-quality forecast.
 - Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
   which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
   releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds
