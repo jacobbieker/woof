@@ -18,7 +18,7 @@ fields = "lakes"     # lake extent from 100 m land cover
 ```
 
 ```text
-woof fetch-geog --datasets lake_depth --source ncar     # the geography the clm lakes need
+woof fetch-geog --datasets lake_depth --source ncar     # the geography that CLM's lakes need
 woof go forecast.toml --lakes clm
 ```
 

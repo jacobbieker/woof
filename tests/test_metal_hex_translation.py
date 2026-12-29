@@ -256,6 +256,9 @@ def test_thrust_binary64_complex_log_square_root_and_abs(cp):
     """MPAS WSM6's diagnostic radar header takes Thrust's complex<double>
     log (FreeBSD's clog: log1p near |z| = 1, the trimmed sum of squares
     between), csqrt and abs.  Every branch against NumPy's complex128."""
+    from woof import numerics
+    if numerics.mode() != "strict":
+        pytest.skip("Metal's fast numerics holds a double as two float32 values: about 14 digits, and nothing near 1e-200")
     a = np.array([[1.5, -2.0], [3.0, 4.0], [-3.0, 4.0], [0.6, 0.7], [0.2, 0.3],
                   [1.0, 1e-200], [1.0, 0.5], [1e-60, 2.0], [0.0, 0.0], [-0.75, -0.1]])
     n = len(a)
@@ -380,7 +383,13 @@ extern "C" __global__ void produce(const float* a, const float* b, float* y, int
 def fast(monkeypatch):
     """Fast numerics for this test (the battery runs strict)."""
     from woof import numerics
+    from woof.hex import numerics as hex_numerics
     monkeypatch.setattr(numerics, "_mode", "fast")
+    # One run has one mode: the hex units ask their own knob and refuse to compile when it names the other one.
+    monkeypatch.setattr(hex_numerics, "_mode", "fast")
+    monkeypatch.setattr(hex_numerics, "_bound", hex_numerics._bound)     # put back what a compile here sets
+    monkeypatch.setenv("WOOF_HEX_NUMERICS", "fast")
+    monkeypatch.setenv("GPUWM_NUMERICS", "fast")
     # GPUWM_WRF_EXACT=1 (the exact gate pass) adds --fmad=false through woof.wrf_exact.effective_options, so every
     # unit is uncontracted there by design; these tests are about fast numerics' default contraction.
     monkeypatch.delenv("GPUWM_WRF_EXACT", raising=False)
@@ -567,8 +576,9 @@ def test_strict_hex_mynn_compiles_on_metal(cp, monkeypatch):
     (about 4 minutes on an M3 Max)."""
     from woof.hex import numerics as hex_numerics
     from woof.hex.mpasphys import bl_mynn_v842 as bl, resources_build as resources
-    if hex_numerics._bound and not hex_numerics.is_strict():
-        pytest.skip("this process compiled hex kernels in fast numerics")
+    from woof import numerics
+    if numerics.mode() != "strict" or (hex_numerics._bound and not hex_numerics.is_strict()):
+        pytest.skip("this process runs fast numerics")
     monkeypatch.setattr(hex_numerics, "_mode", "strict")
     module = bl.MynnCudaModule(shared_math_source=resources.mynn_maths(resources._vendored_maths()))
     assert module.module.get_function("mynn_mmm_run") is not None
