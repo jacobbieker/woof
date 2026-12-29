@@ -116,7 +116,9 @@ def _declared_extras() -> dict[str, list[str]]:
 
 
 #: `recast-woof[a,b]` and the checkout form `.[a,b]`, in quotes or bare.
-_EXTRA_PATTERN = re.compile(r"(?:woof|\.)\[([a-z0-9,._-]+)\]")
+_EXTRA_PATTERN = re.compile(r"(?:(?<!metal-)woof|\.)\[([a-z0-9,._-]+)\]")
+#: The Mac wheel's, whose pyproject tools/metal_woof_project.py writes at publish time.
+_METAL_EXTRA_PATTERN = re.compile(r"metal-woof\[([a-z0-9,._-]+)\]")
 
 
 def _fenced_lines(text: str) -> list[str]:
@@ -132,8 +134,8 @@ def _fenced_lines(text: str) -> list[str]:
     return out
 
 
-def _extras_named_in(paths: list[Path],
-                     only_install_lines: bool) -> dict[str, list[str]]:
+def _extras_named_in(paths: list[Path], only_install_lines: bool,
+                     pattern: re.Pattern = _EXTRA_PATTERN) -> dict[str, list[str]]:
     """Map extra -> ["path:lineno", ...] over the given files."""
     found: dict[str, list[str]] = {}
     root = _repo_root()
@@ -145,7 +147,7 @@ def _extras_named_in(paths: list[Path],
         for lineno, line in enumerate(text.splitlines(), start=1):
             if only_install_lines and "pip install" not in line:
                 continue
-            for hit in _EXTRA_PATTERN.findall(line):
+            for hit in pattern.findall(line):
                 for name in hit.split(","):
                     name = name.strip()
                     if not name:
@@ -194,6 +196,16 @@ def test_every_extra_the_docs_install_is_declared_by_pyproject():
         "shipped docs tell a reader to install an extra pyproject does "
         "not declare, so the command fails when pasted:\n  "
         + "\n  ".join(offenders))
+
+
+def test_every_metal_woof_extra_the_docs_install_is_one_its_wheel_declares():
+    from tools import metal_woof_project
+    root = _repo_root()
+    text = metal_woof_project.rewrite((root / "pyproject.toml").read_text(encoding="utf-8"), "1.2.3.4",
+                                      (root / "recast-woof-rda/pyproject.toml").read_text(encoding="utf-8"))
+    declared = tomllib.loads(text)["project"]["optional-dependencies"]
+    named = _extras_named_in(_docs(), True, _METAL_EXTRA_PATTERN)
+    assert "verify" in named and not set(named) - set(declared), named
 
 
 def test_the_docs_do_name_extras_so_direction_one_is_not_vacuous():

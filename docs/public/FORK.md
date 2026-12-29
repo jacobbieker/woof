@@ -7580,6 +7580,9 @@ No default changes. Details in
 the Met Office global and UKV models, DWD ICON
 (global and the machine-learning variant) and additional mapped routes.
 
+The child of a nested WOOF-DA free forecast starts with its parent's leaf
+water and sea-ice thickness, each from the parent cell it lies in.
+
 ### GFS lake and snow choices on a downloaded run
 
 A `[case_data]` table
@@ -8215,6 +8218,10 @@ MLX stack, and selects the MLX backend on its own. The hex helper libraries
 (host preparation and physics tables) are built from source on macOS. It installs the same
 `woof` package and commands as `recast-woof`; install one or the other, not
 both. From a checkout, `pixi run -e mlx ...` uses the same backend.
+
+The two NVIDIA kernel packages `recast-woof` installs (`gpuwm-kernels` and `gpuwm-kernels-startup`, 180 MB) are left out
+on the Mac, where nothing reads them. Some developer parity checks (`python -m woof.verify.ysu_oracle` and others) grade
+against reference data in the first one: `pip install "metal-woof[verify]"` adds it.
 
 It needs CMake and the Xcode command-line tools (`brew install cmake`,
 `xcode-select --install`): woof builds a small Metal launcher on first use.

@@ -284,7 +284,8 @@ source built for Apple silicon. It never touches `publish.yml` or
   wheel leaves out what only an NVIDIA card, a developer tool or `woof verify`
   reads (`LEFT_OUT` in `tools/metal_woof_project.py`), and carries the Rust
   programs as one archive that is unpacked on first use
-  (`woof/native_archive.py`).
+  (`woof/native_archive.py`). It does not require the two NVIDIA kernel
+  companions; the `verify` extra asks for `gpuwm-kernels`, for its captures.
 - **Publish:** PyPI trusted publishing, environment `pypi-metal`, after the
   digests are re-checked against the build's `SHA256SUMS`. A version without
   its GitHub release `metal-v<version>` is not built for publishing.
