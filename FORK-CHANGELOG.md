@@ -23,6 +23,8 @@ releases and is kept as upstream wrote it.
   and the reference data of `woof verify`, and carries its Rust programs as one archive, unpacked on first use into
   `~/.cache/woof/native` (about 105 MB; `WOOF_NATIVE_DIR` names another folder). The last version published before,
   1.1.6.573, refuses its own data tables and cannot run most forecasts.
+- `metal-woof` no longer installs `gpuwm-kernels` and `gpuwm-kernels-startup`, 180 MB of NVIDIA kernels that a Mac never
+  reads. Parity checks that need the reference data in the first one ask for `pip install "metal-woof[verify]"`.
 - `metal-woof` fetches the programs its wheel does not carry on first use, from the fork's GitHub releases, and
   checks them against the checksums in the wheel. Before, they had to be built from source on a Mac.
 - NOTICE names the code of others inside PROJ 9.7.1 (GeographicLib, JSON for Modern C++, LRUCache11; texts in
