@@ -9,6 +9,22 @@ releases and is kept as upstream wrote it.
 
 - metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,
   so that an update downloads less. Nothing changes until that package is on PyPI and recorded in the tree.
+- The hourly maxima (`nwp_diagnostics = 1`) no longer divide by zero under strict numerics when a script builds a `RunConfig`
+  with history under a minute and does not validate it. Configured runs refuse such an interval, as before.
+- Fixed on the CPU backend (`WOOF_BACKEND=host`): a GPU kernel named like an old C library function (`advance`, as in the
+  storm-surge solver, or `step`) called that function instead and could hang, and MYNN 4.8.0
+  (`bl_mynn_version = "wrf_480"`) did not compile with clang. Where `nvcc` is installed, MYNN 4.7.1 and 4.8.0 now build for
+  the CPU instead of asking `nvcc` for a card image. Cards are not affected.
+- A run without a boundary-layer scheme says which settings it cannot use, with their values. Terrain drag (`gwd_opt`,
+  `topo_wind`) was turned off without a word on LES nests, `woof downscale` LES children and LES energy tiles; the refusals
+  of `gwd_opt`, `shcu_physics = 3` and `5` name the way out, and `woof hex` names `config_gwdo_scheme`. Results are unchanged.
+- MPAS-Seaice's column thermodynamics (BL99), delta-Eddington shortwave and ocean mixed layer run in correct mode
+  without the LGPL maths opt-in: `sin`, `cos`, `atan` and `asin` are then the correctly rounded functions (MIT), each
+  within one unit in the last place of glibc's. Until now these parts refused to run without
+  `WOOF_GLIBC239_LIBM64=1`. With it set, and in exact mode (which still needs it), every word is as before.
+- New command `woof hex mesh-export`: writes a hex mesh's cells as a SCRIP grid file or an ESMF unstructured mesh file,
+  for regridding tools. `woof hex cull --region` also takes a `channel` row, the band between two parallels round the
+  whole globe.
 - WOOF-DA nested free forecasts: the child starts with the water on its parent's leaves and the thickness of its parent's
   sea ice (ice under 0.1 m starts at 0.1 m, as at every start). Before, its leaves were dry and all its ice had one thickness (1 m in the north, 0.5 m in the south). **Default results change for these children** where the
   parent has wet leaves or sea ice. The parent, a child restored from a checkpoint, and strict and exact runs are as

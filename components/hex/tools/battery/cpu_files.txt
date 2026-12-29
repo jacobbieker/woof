@@ -2655,3 +2655,8 @@ tests/test_mpasphys_fq_correct_mode_v842.py
 tests/test_pv_output_rrfs.py
 tests/test_rrfs_fixed_momentum_viscosity.py
 tests/test_rrfs_v842_findings.py
+# SCRIP and ESMF mesh files (woof hex mesh-export) and the channel cut's door text, host-only.
+tests/test_mesh_export.py
+# Fields on hex cells by shared area, and the RRFS dust file for any mesh (woof hex dust-file), host-only.
+tests/test_cell_overlap.py
+tests/test_dust_file.py

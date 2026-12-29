@@ -18925,8 +18925,8 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "image, _ = compile_using_nvrtc(module_source(), options, None, \"seaice_column_radiation_v842.cu\")",
-      "call_sha256": "f79f3a7792f355347f4d1e1b606bb04fc0cd3ec43e561211441c9af0e4bac17b"
+      "text": "image, _ = compile_using_nvrtc(module_source(trig), options, None,",
+      "call_sha256": "a1a3e540f12c5cf838f59b41b78d5883220476d4f187a7fb927c18d374c465d7"
     },
     {
       "site": "woof/hex/mpas_seaice/column_ridge_v842.py::_module_on#0",
@@ -18961,8 +18961,8 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "image, _ = compile_using_nvrtc(module_source(n_ice_layers), options, None,",
-      "call_sha256": "246a786e34fa69169b0bcd7b0201d7cf62f81d41b3c5fa5998250d94a130c3a0"
+      "text": "image, _ = compile_using_nvrtc(module_source(n_ice_layers, trig), options, None,",
+      "call_sha256": "30a9d986d4c2f50094d3e98e4563b778ce0d365650bdee17a420eff74fc9eb80"
     },
     {
       "site": "woof/hex/mpas_seaice/column_v842.py::_module_on#0",

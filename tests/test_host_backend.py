@@ -105,6 +105,41 @@ out["dynamic_shared"] = bool((r.get() == expect).all())
     assert all(out.values()), out
 
 
+def test_a_kernel_named_as_a_library_function_is_the_units_own(tmp_path):
+    """glibc still exports ``advance`` and ``step``; the launch called them instead and never returned."""
+    out = _run(tmp_path, r'''
+mod = cp.RawModule(code=r"""
+extern "C" __global__ void advance(int* x, int* n) { x[threadIdx.x] += 1; if (threadIdx.x == 0) n[0] += 60; }
+extern "C" __global__ void step(const int* x, int* y) { y[threadIdx.x] = 2 * x[threadIdx.x]; }
+""")
+x, y, n = cp.zeros(64, cp.int32), cp.zeros(64, cp.int32), cp.zeros(1, cp.int32)
+mod.get_function("advance")((1,), (64,), (x, n))
+mod.get_function("step")((1,), (64,), (x, y))
+out["advance"] = bool((x.get() == 1).all()) and int(n.get()[0]) == 60
+out["step"] = bool((y.get() == 2).all())
+''')
+    assert all(out.values()), out
+
+
+def test_an_unroll_hint_without_a_loop_is_left_out(tmp_path):
+    """clang refused the whole unit for one stray hint, so MYNN 4.8.0 did not run on the CPU backend."""
+    out = _run(tmp_path, r'''
+mod = cp.RawModule(code=r"""
+extern "C" __global__ void total(int* x) {
+#pragma unroll 1
+  int top = 0;
+#pragma unroll 1
+  for (int k = 0; k < 5; ++k) top += k;
+  x[0] = top;
+}
+""")
+x = cp.zeros(1, cp.int32)
+mod.get_function("total")((1,), (1,), (x,))
+out["total"] = int(x.get()[0]) == 10
+''')
+    assert all(out.values()), out
+
+
 def test_a_warp_collective_waits_for_the_lanes_its_mask_names(tmp_path):
     """The lanes that voted yes shuffle among themselves while the rest of the warp is at the next vote, or has left it
     for the block barrier.  The mask was ignored, so TEMPO's column sort read the vote as its place in the list and

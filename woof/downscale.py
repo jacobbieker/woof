@@ -1242,7 +1242,13 @@ def child_physics_config(parent_config: dict, *, child_dx_m: float,
         name = DEFAULT_LES_CLOSURE if les_closure is None else str(les_closure)
         merged = {**merged, **dict(les_closure_keys(name))}
         # Drag acts inside the boundary-layer scheme this closure turns off.
-        merged.update({key: 0 for key in ("topo_wind", "gwd_opt") if merged.get(key)})
+        off = [key for key in ("topo_wind", "gwd_opt") if merged.get(key)]
+        if off:
+            warn(f"the {float(child_dx_m):g} m child runs without "
+                 + " and ".join(f"{key} = {merged[key]}" for key in off)
+                 + ": its LES closure has no boundary-layer scheme for the terrain drag to act in",
+                 why="--les-below-m 0 keeps the boundary-layer scheme and the drag.")
+        merged.update(dict.fromkeys(off, 0))
         basis += (f"; LES closure (PBL off, {LES_CLOSURE_WORDS[name]}): "
                   f"{float(child_dx_m):g} m is at or below "
                   f"{float(les_below_m):g} m")
