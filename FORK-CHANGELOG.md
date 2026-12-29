@@ -24,6 +24,7 @@ releases and is kept as upstream wrote it.
 - A run without a boundary-layer scheme says which settings it cannot use, with their values. Terrain drag (`gwd_opt`,
   `topo_wind`) was turned off without a word on LES nests, `woof downscale` LES children and LES energy tiles; the refusals
   of `gwd_opt`, `shcu_physics = 3` and `5` name the way out, and `woof hex` names `config_gwdo_scheme`. Results are unchanged.
+- AIDA (`earth2-aida`): `WOOF_AIDA_HOST=fast` (opt-in, CUDA) runs its CPU stages on threads or the GPU, with word-identical output.
 - MPAS-Seaice's column thermodynamics (BL99), delta-Eddington shortwave and ocean mixed layer run in correct mode
   without the LGPL maths opt-in: `sin`, `cos`, `atan` and `asin` are then the correctly rounded functions (MIT), each
   within one unit in the last place of glibc's. Until now these parts refused to run without

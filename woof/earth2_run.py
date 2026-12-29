@@ -1376,6 +1376,11 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
             request["cuda_only"] = f"{model_id}: {row['cuda_only']}"
         if request["healda_kernels"] not in ("auto", "torch"):
             raise ValueError(f"WOOF_HEALDA_KERNELS={request['healda_kernels']!r}: use auto or torch")
+        aida_host = os.environ.get("WOOF_AIDA_HOST", "upstream")
+        if aida_host not in ("upstream", "fast"):
+            raise ValueError(f"WOOF_AIDA_HOST={aida_host!r}: use upstream or fast")
+        if aida_host == "fast" and request["model_class"] == "AIDA":
+            request["aida_host"] = aida_host
         if "assimilation_steps" in observations:
             request["loader_kwargs"] = dict(request["loader_kwargs"],
                                             assimilation_steps=observations["assimilation_steps"])

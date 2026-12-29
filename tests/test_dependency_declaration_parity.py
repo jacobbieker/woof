@@ -117,6 +117,7 @@ _PROVIDERS: dict[str, tuple[str, ...]] = {
     "earth2bufr": ("earth2bufr",),
     "earth2grid": ("earth2grid",),
     "healda": ("healda",),
+    "weathermesh5c": ("weathermesh-5c",),
     "triton": ("triton",),
     "affine": ("affine",),
     "cupy": ("cupy-cuda12x", "cupy-cuda13x", "cupy-rocm-7-0"),
@@ -506,6 +507,10 @@ _OPTIONAL_BY_DESIGN: dict[str, str] = {
     "healda": (
         "woof/healda_torch.py is loaded by path by the Earth-2 runner in WOOF_EARTH2_PYTHON; it replaces "
         "HealDA's Triton kernels, so HealDA is present wherever it runs."
+    ),
+    "weathermesh5c": (
+        "woof/earth2_aida_fast.py is loaded by path by the Earth-2 runner in WOOF_EARTH2_PYTHON, only with "
+        "WOOF_AIDA_HOST=fast; it replaces weathermesh-5c's CPU stages, so the runtime is present wherever it runs."
     ),
     "triton": (
         "woof/healda_torch.py probes for it inside try/except ImportError in the Earth-2 interpreter: "

@@ -451,6 +451,40 @@ recipe's torch 2.14.1 with a uv override, because weathermesh-5c declares
 torch below 2.14. Earth2Studio's badge asks for a 40 GB GPU. The row's floor is
 16 GiB free, the runtime's own check before loading.
 
+### Faster CPU stages (opt-in)
+
+Most of an AIDA analysis is single-threaded CPU work around the network:
+packing the reports, preparing the background and turning the decoder's
+output into physical units. `WOOF_AIDA_HOST=fast` replaces these stages
+with threaded or GPU forms (`woof/earth2_aida_fast.py`). The network and
+its kernels are unchanged, and the output is the same word for word. The
+default, `upstream`, uses the runtime's own stages.
+
+| RTX A6000, 2026-11-05T00, NNJA, two updates | `upstream` | `fast` |
+| --- | --- | --- |
+| One analysis in a loaded process, median of 5 alternating pairs | 67.9 s (59.8 to 87.5) | 21.7 s (17.2 to 29.4) |
+| GPU memory, allocated / reserved | 11.45 / 13.50 GiB | 11.72 / 13.76 GiB |
+| Host memory, peak | 7.3 GiB | 5.6 GiB |
+| Output words that differ | | 0 of 139,968,000 |
+
+The host was shared and busy (load average 28 to 72), so the times are
+rough. An earlier, quieter set had `upstream` at 47.4 s (median of 3).
+Imports, the model load and the downloads are not in these times, and
+the switch does not shorten them.
+
+At 2026-09-15T12, with MHS (1.46 M rows), ATMS (2.32 M) and IASI (0.65 M)
+present, the output was word-identical too: 158 s instead of 288 s, one
+pair at a load average of 81. GPU memory was 13.3 GiB allocated (13.0 with
+`upstream`) and host memory about 16 GiB both ways. Packing the sounders
+is most of what remains there.
+
+The Triton attention takes 0.17 s of the 2026-11-05T00 analysis, so a
+faster attention kernel would not help.
+
+The switch runs only on CUDA, as AIDA does: Metal and CPU stay refused by
+name. It also refuses any weathermesh-5c version but 0.1.0. The receipt
+records it under `kernels`. HealDA v2 ignores it.
+
 ### What AIDA reads, from NNJA and from WIS2
 
 `--earth2-obs` works as it does for HealDA v2. With `wis2` the slots WIS2

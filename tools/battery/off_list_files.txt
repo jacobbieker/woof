@@ -198,6 +198,7 @@ tests/test_domain_wizard_vertical_column.py  # fork-only test; runs on the fork 
 tests/test_downscale_child_ladder_spellings.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_ducting.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_earth2_aida.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
+tests/test_earth2_aida_fast.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_earth2_analysis_ic.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_earth2_assimilation.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
 tests/test_earth2_da_ensemble.py  # fork-only test; runs on the fork legs, on no upstream battery list yet
