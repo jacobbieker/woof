@@ -352,7 +352,8 @@ deviation (rmse), with correlations of at least 0.99995.
   is for.
 - `TORCHINDUCTOR_CACHE_DIR`, `TRITON_CACHE_DIR` and `TRITON_HOME` still win
   when you set them. With the first one set, woof changes nothing.
-- If the folder cannot be written, or its disk has less than 1 GiB free,
+- If the folder cannot be written, its disk has less than 1 GiB free, or
+  the driver version cannot be read (`/proc/driver/nvidia/version`),
   torch's default is used. The runner log
   and the receipt (`kernels.compile_cache`) say so.
 - Two runs can share the folder. Metal does not use it.
