@@ -204,8 +204,9 @@ source built for Apple silicon. It never touches `publish.yml` or
   by the next run with consecutive build numbers. A commit whose message
   carries `[skip release]` is not released. To publish a particular tag, run
   `publish-metal.yml` by hand with `version` set to it and `publish` ticked,
-  and pick the same tag under "Use workflow from": a manual run builds the
-  branch or tag picked there, whatever version it is given.
+  and pick the same tag under "Use workflow from": the run stops at any
+  other branch or tag. A manual run that does not publish builds what is
+  picked there, whatever version it is given.
 - **Concurrency:** on the build job, scheduled and tag runs share one group.
   No build is cancelled or replaced, running or waiting. Each try takes its
   turn and, once on its macOS machine, asks PyPI again and stops early when an
