@@ -2960,8 +2960,8 @@ the WRF route the 15 July total falls instead, from 0.92 to 0.75 mm at 3 km
 rises from 0.79 to 0.89 and from 0.83 to 0.94. The mean 2 m temperature error
 against stations moves by 0.2 K or less either way. One region, four days and
 6 h forecasts: no claim is made elsewhere or for longer runs. The forecasts
-were made before WOOF 1.2.13 was taken in, whose `gf_closed_column` and other
-new defaults change the same rain; they have not been repeated with it.
+were made before WOOF 1.2.12 and 1.2.13 were taken in, whose
+`gf_closed_column` and other new defaults change the same rain; they have not been repeated with it.
 
 Historical measurement of the previous scheme, GFDRV (now `cu_gf_version =
 "wrf_461"`), before advective forcing was coupled and before GFL became the
