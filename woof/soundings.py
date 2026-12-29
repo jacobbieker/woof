@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 
+from woof import shared_data
 from woof.products_missing import DOES_NOT_LOAD, loader_words
 import re
 import subprocess
@@ -145,7 +146,7 @@ def binary() -> Path:
     return found
 
 
-STATION_TABLE = Path(__file__).resolve().parent / "data" / "stations" / "world-stations.v1.json"
+STATION_TABLE = shared_data.path("data/stations/world-stations.v1.json")
 
 
 def known_site(code: str) -> tuple[float, float] | None:

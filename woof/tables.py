@@ -17,6 +17,7 @@ import sys
 import threading
 from collections.abc import Mapping
 
+from woof import shared_data
 from woof.table_assets import (
     MissingTableAssets, TableAssetError, fetch_asset_from_dir,
 )
@@ -183,7 +184,7 @@ def _files(family, cfg):
                           "p3/tables/" + asset.filename)]
     if family == "gfdleta":
         # Resolve from the package pin, so an override cannot redefine identity.
-        pin = json.loads((Path(__file__).parent / "data/gfdleta/MANIFEST.json").read_text())
+        pin = json.loads(shared_data.path("data/gfdleta/MANIFEST.json").read_text())
         return [TableFile(family, _resolved_path("gfdleta/" + name),
                           row["bytes"], row["sha256"], "gfdleta/" + name)
                 for name, row in pin["assets"].items()]

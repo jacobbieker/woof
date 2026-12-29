@@ -6683,7 +6683,7 @@
    },
    {
     "file": "woof/core/kf.py",
-    "sha256": "ed5de6f5758683ae4975f6a9b2edb661f413f69f3bbe78b863877e33a7f31490"
+    "sha256": "046dd9a1770306ac938410ed6cca303dfc7126aa5f31649e9e2f9bd520c7b452"
    },
    {
     "file": "woof/core/lbc_nest_units.py",
@@ -7087,7 +7087,7 @@
    },
    {
     "file": "woof/doctor.py",
-    "sha256": "a601e232db0a007edc38b7ca223e17ed6832552af3f342e7718a08212faf5e87"
+    "sha256": "7b610c261cdd402b1f220be0820308ff877ee71e38e5be60b8a2d9e24d902bef"
    },
    {
     "file": "woof/ensemble/batch_acoustic_fusion.py",

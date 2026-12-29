@@ -26,10 +26,12 @@ from pathlib import Path
 
 import numpy as np
 
+from woof import shared_data
+
 SPECIES = ("bc_hydrophilic", "bc_hydrophobic", "oc_hydrophilic", "oc_hydrophobic",
            "dust1", "dust2", "dust3", "dust4", "dust5")
-TABLE = Path(__file__).resolve().parent/"data"/"snow_papers"/"lap_sources.json"
-SPECIES_TABLE = Path(__file__).resolve().parent/"data"/"snow_papers"/"lap_species.json"
+TABLE = shared_data.path("data/snow_papers")/"lap_sources.json"
+SPECIES_TABLE = shared_data.path("data/snow_papers")/"lap_species.json"
 
 
 def source_row(name: str) -> dict:
