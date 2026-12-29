@@ -677,8 +677,15 @@ def require_verify_oracle(path: str | Path) -> Path:
         return path
     if path.is_relative_to(_PACKAGE_DATA_ROOT) and not _is_verify_oracle(
             path.relative_to(_PACKAGE_DATA_ROOT).as_posix()):
-        from woof import __version__
+        from woof import DISTRIBUTION_NAME, METAL_DISTRIBUTION_NAME, __version__
 
+        if DISTRIBUTION_NAME == METAL_DISTRIBUTION_NAME:
+            raise CompanionDataMissing(
+                f"woof cannot find its verification data: {path} is absent.  "
+                f"The {METAL_DISTRIBUTION_NAME} wheel leaves the reference captures of "
+                f"`woof verify` and the parity checks out, to stay under PyPI's file "
+                f"limit.  Forecasts are not affected.  A source checkout has them:\n"
+                f"    git clone https://github.com/jacobbieker/woof")
         pin = "" if __version__ == _UNKNOWN_VERSION else f"=={__version__}"
         raise CompanionDataMissing(
             f"woof cannot find its verification data: {path} is absent.  It "

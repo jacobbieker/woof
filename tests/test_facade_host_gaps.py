@@ -24,6 +24,13 @@ def cp():
     return cupy
 
 
+def test_shape_ndim_and_size_take_what_is_not_an_array(cp):
+    """CuPy's do.  A start from a source without a skin temperature asks the shape of None (woof/ingest/real.py) and stopped."""
+    on_card = cp.zeros((2, 3), dtype=cp.float32)
+    for value, shape in ((None, ()), (1.5, ()), ([[1, 2, 3]], (1, 3)), (on_card, (2, 3))):
+        assert (cp.shape(value), cp.ndim(value), cp.size(value)) == (shape, len(shape), int(np.prod(shape)))
+
+
 def test_divmod_argwhere_and_angle_match_numpy(cp):
     a = np.arange(-7, 13, dtype=np.int32)
     q, r = cp.divmod(cp.asarray(a), 4)

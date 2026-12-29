@@ -47,7 +47,7 @@ def _parts_on():
 
 
 def test_a_process_outside_arwens_doors_runs_none_of_the_parts():
-    assert set(_parts_on()) == set(rs.default_parts())
+    assert set(_parts_on()) == set(rs.FAST_DEFAULT_ENVS)
     assert not any(_parts_on().values())
     assert all(rs.requested_by(name) is None for name in rs.FAST_DEFAULT_ENVS)
     assert rs.fast_defaults_record() == {}
@@ -64,11 +64,24 @@ def test_a_switch_named_still_reaches_a_program_outside_the_doors(monkeypatch):
 def test_entering_a_door_turns_every_part_on_and_keeps_a_restore(monkeypatch):
     rs.arwen_door_scope()
     assert os.environ[rs.FAST_DEFAULTS_ENV] == "1"
-    assert all(_parts_on().values())
+    assert {name for name, on in _parts_on().items() if on} == set(rs.default_parts())
     monkeypatch.setenv(rs.FAST_DEFAULTS_ENV, "0")
     rs.arwen_door_scope()
     assert os.environ[rs.FAST_DEFAULTS_ENV] == "0"
     assert not any(_parts_on().values())
+
+
+def test_the_umbrella_asks_for_the_fast_maths_on_cuda_only(monkeypatch):
+    """--arwen-plus sets WOOF_FWD_SPEED_ALL.  On Metal the fast maths gave wrong numbers, so it needs its own name there."""
+    monkeypatch.setenv(rs.ALL_FAST_ENV, "1")
+    for metal in (False, True):
+        monkeypatch.setattr(rs, "on_metal", lambda metal=metal: metal)
+        assert rs.requested_by("GPUWM_NEST_FAST_INTERP") == rs.ALL_FAST_ENV
+        for env in (rs.FAST_LIBM_ENV, rs.LES_FAST_LIBM_ENV):
+            monkeypatch.delenv(env, raising=False)
+            assert rs.requested_by(env) == (None if metal else rs.ALL_FAST_ENV)
+            monkeypatch.setenv(env, "1")
+            assert rs.requested_by(env) == env
 
 
 def test_strict_numerics_inside_a_door_keeps_the_ordinary_parts(monkeypatch):
