@@ -212,8 +212,18 @@ def _reuse_shaped_buffer(owner: Any, attr: str, cp: Any, shape: tuple[int, ...],
     return _scratch_slot(owner, attr, cp, tuple(shape), dtype, lambda: cp.empty(shape, dtype=dtype))
 
 
+def _one_leading_run(regional: Any) -> bool:
+    """Whether the pool's rows are the model's leading scalars, the only layout the fast stage writes.  Driven rows
+    further on (chemistry after undriven species) take the ordinary stage, one launch per run."""
+    segments = tuple(getattr(regional, "scalar_segments", ()))
+    return not segments or (len(segments) == 1 and tuple(segments[0][:2]) == (0, 0))
+
+
 def _bdy_adjust_scalars_fast(self: Any, scalars: Any, rk_step: int) -> None:
     """Fast scalar boundary stage reusing a stream-scoped uninitialized ``updates`` buffer when ``GPUWM_FWD_SPEED=1``."""
+    if not _one_leading_run(self):
+        self._bdy_adjust_driven_scalars(scalars, rk_step)
+        return
     dt_rk, at = scalar_pull_times(self, rk_step)
     if self._ring_scalars_on() and hasattr(self.driving, "state_at_support"):
         driving, support = self.driving.state_at_support("scalars", self.clock, at)
@@ -260,6 +270,9 @@ def _bdy_adjust_scalars_fast(self: Any, scalars: Any, rk_step: int) -> None:
 
 def _bdy_adjust_scalars_ring_fast(self: Any, scalars: Any, driving: Any, dt_rk: Any) -> None:
     """Fast compact-ring scalar boundary stage with layout-validated direct CUDA gather/scatter when ``GPUWM_FWD_SPEED=1``."""
+    if not _one_leading_run(self):
+        type(self)._bdy_adjust_scalars_ring(self, scalars, driving, dt_rk)
+        return
     cp = self.cp
     masks = self.masks
     mesh = self.atmosphere.mesh

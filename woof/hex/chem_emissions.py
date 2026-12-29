@@ -404,6 +404,27 @@ def attach(backend, host):
     if regional and len(boundary) < 2:
         raise ValueError("regional chemistry needs bracketing lateral composition frames")
 
+    # The same frames drive the rows' relaxation and specified zones (woof.hex.chem_boundary).
+    source = None
+    if len(boundary) >= 2:
+        from . import chem_boundary
+        if chem_boundary.rows_driven():
+            order = [s.name for s in runtime.species]
+
+            def reader(gpu):
+                import numpy as np
+                zero = np.zeros(shape, dtype=np.float32)
+                return lambda: np.stack([cp.asnumpy(gpu[n]) if n in gpu else zero for n in order])
+
+            source = chem_boundary.FrameRows([(chem_boundary.naive_utc(at), reader(gpu)) for at, gpu in boundary],
+                                             names=order)
+    runtime.boundary_source = source
+    driving = getattr(getattr(runtime.driver, "regional_v841", None), "driving", None)
+    driven = source is not None and hasattr(type(driving), "set_row_source")
+    if driven:
+        source.require_start(chem_boundary.naive_utc(start + float(runtime.driver.atmosphere.state.time_seconds)))
+        driving.set_row_source(source)
+
     def update(atmosphere, transport, elapsed, dt=0.):
         now = start + elapsed
         if not math.isfinite(elapsed) or not math.isfinite(dt) or dt < 0:
@@ -431,7 +452,7 @@ def attach(backend, host):
             weight = (min(b, end)-max(a, now))/dt if dt else 1.
             for name, value in values.items():
                 transport.surface_flux[name][...] += value*weight
-        if regional:
+        if regional and not driven:
             if not boundary or now < boundary[0][0] or now > boundary[-1][0]:
                 raise ValueError(f"lateral chemistry does not bracket {now}")
             right = next((i for i, (at, _) in enumerate(boundary) if at >= now), len(boundary)-1)

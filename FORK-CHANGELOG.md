@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MICM gas chemistry runs on limited-area hex meshes on the MPAS suites. The `micm` block's `boundary` says what flows
+  in (the initial values, zero, constants or dated files); `initial_frame` reads the starting gases from a file.
+- Fixed: smoke, dust, gas and other tracer rows of limited-area hex runs are pulled to their boundary values again, as
+  MPAS does with its own scalars. Since 10 November 2026 the boundary left them alone. **Default results change for
+  limited-area runs with tracers.** `WOOF_HEX_CHEM_ROW_BOUNDARY=0` goes back.
 - Fixed on the CPU backend (`WOOF_BACKEND=host`): a GPU kernel named like an old C library function (`advance`, as in the
   storm-surge solver, or `step`) called that function instead and could hang, and MYNN 4.8.0
   (`bl_mynn_version = "wrf_480"`) did not compile with clang. Where `nvcc` is installed, MYNN 4.7.1 and 4.8.0 now build for

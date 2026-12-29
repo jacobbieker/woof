@@ -26,7 +26,19 @@ def _driver(rows=5):
     return SimpleNamespace(regional_v841=regional, atmosphere=atmosphere)
 
 
-def test_rows_past_the_boundary_series_are_driven_by_zeros(capsys):
+def test_rows_past_the_boundary_series_are_driven_by_zeros():
+    """The rows get zeros and their own place among the runs the scalar kernels launch."""
+    driver = _driver(rows=8)                # three driven, three the stream lacks, two tracers
+    chem_transport.mark_zero_inflow(driver, count=2)
+    regional = driver.regional_v841
+    assert regional.driven_scalars == 5 and regional.scalar_segments == ((0, 0, 3), (6, 3, 2))
+    values = regional.driving.state_at("scalars", None, 1.0)
+    assert values.shape == (5, 2, 5) and np.all(values[:3] == 1.0) and np.all(values[3:] == 0.0)
+    assert regional.driving.state_at("theta_m", None, 1.0).shape == (1, 2, 5)
+
+
+def test_the_go_back_key_keeps_the_earlier_wrapper(capsys, monkeypatch):
+    monkeypatch.setenv("WOOF_HEX_CHEM_ROW_BOUNDARY", "0")
     driver = _driver()
     chem_transport.mark_zero_inflow(driver)
     regional = driver.regional_v841

@@ -3987,6 +3987,14 @@ interval on 1000 cells drops from 20 s to 0.07 s on an A6000 (40,000 cells:
 `"route": "host"` in the `tuvx` block keep the host route, with glibc's
 words. Not every combination of these has been run as a live forecast.
 
+On a limited-area mesh, MICM runs when its block says what flows in
+(`boundary`: the uniform start, zero, constants per species, or dated files).
+The gases then take MPAS's own scalar boundary treatment. Tracer rows of
+`--chemistry-config` (smoke, dust) again take clean air, or their boundary
+files, at the edge: between 10 November 2026 and this change an ordinary run
+left them alone there. `WOOF_HEX_CHEM_ROW_BOUNDARY=0` goes back to that.
+Details: [chemistry-transport.md](../../components/hex/docs/chemistry-transport.md).
+
 ### Fire suppression
 
 Opt-in `fire_suppression = "plan.toml"` adds firefighting to the coupled
