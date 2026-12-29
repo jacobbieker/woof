@@ -36,11 +36,12 @@ from pathlib import Path
 
 import numpy as np
 
+from woof import shared_data
 from woof.ad import gates
 from woof.ad.revolve import optimal_advances, run_schedule, schedule
 from woof.ad.tape import TapeOverflow
 
-FIXTURE = Path(__file__).resolve().parent / "fixtures" / "selftest_states.npz"
+FIXTURE = shared_data.path("ad/fixtures/selftest_states.npz")
 
 
 # ----------------------------------------------------------------- states

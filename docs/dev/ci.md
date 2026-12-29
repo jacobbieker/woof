@@ -286,6 +286,18 @@ source built for Apple silicon. It never touches `publish.yml` or
   programs as one archive that is unpacked on first use
   (`woof/native_archive.py`). It does not require the two NVIDIA kernel
   companions; the `verify` extra asks for `gpuwm-kernels`, for its captures.
+- **Data package** (`metal-woof-data`, `tools/metal_woof_data.py`): 15 data
+  sets that rarely change, 18 MB of the wheel, can live in a package of their
+  own. The files stay in `woof/`, and `woof.shared_data` reads either place.
+  The wheel leaves a set out, and asks for the package, only when
+  `metal-woof-data/published.json` says that PyPI has the same bytes, so
+  `metal-woof` can be published at any time. A set that changed later is in
+  the wheel again by itself. To publish the package: raise
+  `metal-woof-data/metal_woof_data/VERSION`, merge, and run
+  `publish-metal-data.yml` on `main` by hand with `publish` ticked (trusted
+  publishing, environment `pypi-metal-data`). Then download the wheel from
+  PyPI, run `python tools/metal_woof_data.py record WHEEL`, and merge the
+  changed `published.json`.
 - **Publish:** PyPI trusted publishing, environment `pypi-metal`, after the
   digests are re-checked against the build's `SHA256SUMS`. A version without
   its GitHub release `metal-v<version>` is not built for publishing.

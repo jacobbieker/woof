@@ -21,6 +21,17 @@ releases and is kept as upstream wrote it.
   of the skin temperature.
   Tested with ERA5's own values from the keyless public archive, written as GRIB1 with ECMWF's record names; a file
   downloaded from the Copernicus store (CDS) itself has not been tested.
+- metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,
+  so that an update downloads less. Nothing changes until that package is on PyPI and recorded in the tree.
+- The hourly maxima (`nwp_diagnostics = 1`) no longer divide by zero under strict numerics when a script builds a `RunConfig`
+  with history under a minute and does not validate it. Configured runs refuse such an interval, as before.
+- Fixed on the CPU backend (`WOOF_BACKEND=host`): a GPU kernel named like an old C library function (`advance`, as in the
+  storm-surge solver, or `step`) called that function instead and could hang, and MYNN 4.8.0
+  (`bl_mynn_version = "wrf_480"`) did not compile with clang. Where `nvcc` is installed, MYNN 4.7.1 and 4.8.0 now build for
+  the CPU instead of asking `nvcc` for a card image. Cards are not affected.
+- A run without a boundary-layer scheme says which settings it cannot use, with their values. Terrain drag (`gwd_opt`,
+  `topo_wind`) was turned off without a word on LES nests, `woof downscale` LES children and LES energy tiles; the refusals
+  of `gwd_opt`, `shcu_physics = 3` and `5` name the way out, and `woof hex` names `config_gwdo_scheme`. Results are unchanged.
 - MPAS-Seaice's column thermodynamics (BL99), delta-Eddington shortwave and ocean mixed layer run in correct mode
   without the LGPL maths opt-in: `sin`, `cos`, `atan` and `asin` are then the correctly rounded functions (MIT), each
   within one unit in the last place of glibc's. Until now these parts refused to run without

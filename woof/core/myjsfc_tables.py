@@ -155,10 +155,10 @@ def build_qnse_psi_tables(correctly_rounded_atan: bool = False):
     """
     import hashlib
     import json
-    from pathlib import Path
+    from woof import shared_data
     from woof.netcdf_bridge import open_dataset
 
-    directory = Path(__file__).resolve().parents[1] / "data" / "qnse"
+    directory = shared_data.path("data/qnse")
     generation = "glibc241" if correctly_rounded_atan else "glibc239"
     receipt = json.loads((directory / "source.json").read_text())
     path = directory / f"qnsesfcinit-{generation}.nc"

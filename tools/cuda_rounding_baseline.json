@@ -649,7 +649,7 @@
     "call_sha256": "48e27108571f506536a5b041d2b9a4e8aa899d6324ff9d70ea12f386fe084eb6",
     "constructor": "RawModule",
     "factory": "image",
-    "factory_sha256": "ad72f8d8908c995267695993c0252432c27910d00bf460139a03360ea93c27d8",
+    "factory_sha256": "9994b30ef565ed0fbc9eab95ad18b76ff3d099a795a80c9fe3be2020ae11a394",
     "file": "woof/core/mynn471_gpu.py",
     "status": "unresolved"
    },
@@ -6447,7 +6447,7 @@
    },
    {
     "file": "woof/backend/host/loader.py",
-    "sha256": "257d580c20ce72bf5682c90d8033659ff18574284acd1336990f7ccc59397821"
+    "sha256": "1a8d587edcf5825dbc77e17062e96532637e3b1fe6455c8f85dc69c74acd8948"
    },
    {
     "file": "woof/backend/hostfacade/__init__.py",
@@ -6683,7 +6683,7 @@
    },
    {
     "file": "woof/core/kf.py",
-    "sha256": "ed5de6f5758683ae4975f6a9b2edb661f413f69f3bbe78b863877e33a7f31490"
+    "sha256": "046dd9a1770306ac938410ed6cca303dfc7126aa5f31649e9e2f9bd520c7b452"
    },
    {
     "file": "woof/core/lbc_nest_units.py",
@@ -6719,11 +6719,11 @@
    },
    {
     "file": "woof/core/mynn471_gpu.py",
-    "sha256": "068f3a5e4396c63dc417b1d8cf0f08817aad8aca8f1b0d3d3c952d39c50108c3"
+    "sha256": "af49bf69fa560bd75eb6ceb0d248cae46fb8430b3afaab61ff7e3533b86baec1"
    },
    {
     "file": "woof/core/mynn480_gpu.py",
-    "sha256": "c0b5e898efb044b50425aa63db4b859ca54553da7f038855aa71f2541447f35a"
+    "sha256": "b77a7619a0e4e4f3ce418b92d829418675d1829aaff8276013685050b6ef7c1a"
    },
    {
     "file": "woof/core/mynn_pbl_gpu.py",
@@ -7087,7 +7087,7 @@
    },
    {
     "file": "woof/doctor.py",
-    "sha256": "a601e232db0a007edc38b7ca223e17ed6832552af3f342e7718a08212faf5e87"
+    "sha256": "7b610c261cdd402b1f220be0820308ff877ee71e38e5be60b8a2d9e24d902bef"
    },
    {
     "file": "woof/ensemble/batch_acoustic_fusion.py",
