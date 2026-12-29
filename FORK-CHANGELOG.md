@@ -7,7 +7,7 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- metal-woof: what a command prints names `metal-woof` where it says what to install; before, about sixty messages outside
+- metal-woof: what `woof` prints names `metal-woof` where it says what to install; before, about sixty messages outside
   `woof doctor` sent a Mac to `recast-woof`. The hint to build a missing program clones this repository.
 - metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,
   so that an update downloads less. Nothing changes until that package is on PyPI and recorded in the tree.
