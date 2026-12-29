@@ -12,6 +12,17 @@ releases and is kept as upstream wrote it.
 - Fixed: smoke, dust, gas and other tracer rows of limited-area hex runs are pulled to their boundary values again, as
   MPAS does with its own scalars. Since 10 November 2026 the boundary left them alone. **Default results change for
   limited-area runs with tracers.** `WOOF_HEX_CHEM_ROW_BOUNDARY=0` goes back.
+- Fixed on the CPU backend (`WOOF_BACKEND=host`): a GPU kernel named like an old C library function (`advance`, as in the
+  storm-surge solver, or `step`) called that function instead and could hang, and MYNN 4.8.0
+  (`bl_mynn_version = "wrf_480"`) did not compile with clang. Where `nvcc` is installed, MYNN 4.7.1 and 4.8.0 now build for
+  the CPU instead of asking `nvcc` for a card image. Cards are not affected.
+- A run without a boundary-layer scheme says which settings it cannot use, with their values. Terrain drag (`gwd_opt`,
+  `topo_wind`) was turned off without a word on LES nests, `woof downscale` LES children and LES energy tiles; the refusals
+  of `gwd_opt`, `shcu_physics = 3` and `5` name the way out, and `woof hex` names `config_gwdo_scheme`. Results are unchanged.
+- MPAS-Seaice's column thermodynamics (BL99), delta-Eddington shortwave and ocean mixed layer run in correct mode
+  without the LGPL maths opt-in: `sin`, `cos`, `atan` and `asin` are then the correctly rounded functions (MIT), each
+  within one unit in the last place of glibc's. Until now these parts refused to run without
+  `WOOF_GLIBC239_LIBM64=1`. With it set, and in exact mode (which still needs it), every word is as before.
 - New command `woof hex mesh-export`: writes a hex mesh's cells as a SCRIP grid file or an ESMF unstructured mesh file,
   for regridding tools. `woof hex cull --region` also takes a `channel` row, the band between two parallels round the
   whole globe.

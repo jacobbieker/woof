@@ -1299,6 +1299,13 @@ def _engine_profile(*, table, selectors, rows, settings, generation, frac_seaice
             "an engine tree carrying woof.core.mpas_column_suite."
             f"{engine_registry.GENERIC_SEAM_ENTRYPOINT} (--gpuwm-checkout)"))
         return None, None, None, ()
+    if selectors["config_pbl_scheme"] == "off" and plan_physics.get("gwd_opt"):
+        refusals.append(OptionRefusal(
+            "config_gwdo_scheme", selectors["config_gwdo_scheme"],
+            "the engine adds the mountain drag inside its boundary-layer slot, which "
+            "config_pbl_scheme='off' leaves empty, so the drag could not act",
+            "config_gwdo_scheme=off with config_pbl_scheme=off, or a boundary-layer scheme"))
+        return None, None, None, ()
     try:
         plan = engine_registry.describe_selection(plan_physics, engine_checkout)
     except (ValueError, TypeError, KeyError) as error:
