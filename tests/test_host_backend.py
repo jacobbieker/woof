@@ -121,6 +121,25 @@ out["step"] = bool((y.get() == 2).all())
     assert all(out.values()), out
 
 
+def test_an_unroll_hint_without_a_loop_is_left_out(tmp_path):
+    """clang refused the whole unit for one stray hint, so MYNN 4.8.0 did not run on the CPU backend."""
+    out = _run(tmp_path, r'''
+mod = cp.RawModule(code=r"""
+extern "C" __global__ void total(int* x) {
+#pragma unroll 1
+  int top = 0;
+#pragma unroll 1
+  for (int k = 0; k < 5; ++k) top += k;
+  x[0] = top;
+}
+""")
+x = cp.zeros(1, cp.int32)
+mod.get_function("total")((1,), (1,), (x,))
+out["total"] = int(x.get()[0]) == 10
+''')
+    assert all(out.values()), out
+
+
 def test_binary32_words(tmp_path):
     out = _run(tmp_path, r'''
 src = r"""
