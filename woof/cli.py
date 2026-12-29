@@ -1260,6 +1260,8 @@ def main(argv: list[str] | None = None) -> int:
         # after netCDF4's import); see woof.free_threading.
         from woof.free_threading import keep_gil_disabled
         keep_gil_disabled()
+        from woof.native_package import name_own_distribution_in_output
+        name_own_distribution_in_output()
     from woof.explain import explain_scope
     from woof.progress import line_buffer_stdout
 
