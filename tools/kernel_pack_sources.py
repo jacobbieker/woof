@@ -322,10 +322,13 @@ def evaluate(calls) -> list:
     """``sha256`` of each composed source (or a reason it does not compose), in this process's mode."""
     _record_compiler_requests()
     _load_everything()
+    from tools.optin_sources import held_in
     out = []
     for call in calls:
         try:
-            out.append(digest(compose(call)))
+            source = compose(call)
+            optin = held_in(source)      # no wheel may hold an image of it, however it got into the source
+            out.append(f"opt-in code of {optin}" if optin else digest(source))
         except Exception as error:  # noqa: BLE001 - a call the tree no longer answers proves nothing
             out.append(f"{type(error).__name__}: {str(error)[:160]}")
     return out

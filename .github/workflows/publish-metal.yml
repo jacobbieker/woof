@@ -447,6 +447,10 @@ jobs:
     if: >-
       ${{ !cancelled() && (contains(fromJSON('["success", "failure"]'), needs.publish.outputs.upload)
       || (github.run_attempt > 1 && needs.publish.outputs.upload == 'skipped')) }}
+    concurrency: &one-attach
+      group: publish-metal-attach
+      cancel-in-progress: false
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -478,3 +482,23 @@ jobs:
     permissions:
       contents: read
     steps: *bundle-steps
+
+  attach-missing:
+    name: the newest version on PyPI has its programs on its release
+    # Closes what an attach-bundle that was cancelled or failed leaves open:
+    # later runs skip a version PyPI has.  Independent of this run's own build.
+    if: github.event_name == 'schedule'
+    concurrency: *one-attach
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read     # the files of the run that built the wheel
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/ci
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci/attach_missing.py
