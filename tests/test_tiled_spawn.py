@@ -40,6 +40,7 @@ class _Preparer:
 def test_the_store_holds_the_resident_newborns_words(monkeypatch):
     import cupy as cp
     from woof.core import streaming
+    from woof.core.uh_diag import follow_window_slot
     from woof.ingest.nest_spawn_init import spawn_child_from_parent
     from woof.ingest.tiled_spawn import materialize_tiled_spawn
 
@@ -61,13 +62,16 @@ def test_the_store_holds_the_resident_newborns_words(monkeypatch):
     receipt = materialize_tiled_spawn(
         child_dc, parent, static_fields=statics, preparer=preparer,
         blend_width=5, trigger_receipt=None, vertical=exp.vertical,
-        decision=decision)
+        decision=decision, follower_slots=(follow_window_slot(7),))
     assert receipt["tiles"]["count"] > 1 and len(preparer.windows) == receipt["tiles"]["count"]
     bundle, chosen = preparer.prepared_by_grid_id[child_dc.grid_id].tiled_birth
     assert chosen is decision
 
     have = streaming.streamed_store_inventory()(want)
-    assert have.keys() == bundle.store.keys()
+    # a followed child's window is in the store before the carrier set freezes; the resident birth adds it later
+    (window,) = [name for name in bundle.store if name not in have]
+    assert follow_window_slot(7) in window and not bundle.store[window].any()
+    assert have.keys() == bundle.store.keys() - {window}
     differ = [name for name, value in have.items()
               if cp.asnumpy(value).tobytes() != bundle.store[name].tobytes()]
     assert differ == []

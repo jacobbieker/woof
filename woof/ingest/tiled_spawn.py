@@ -29,7 +29,7 @@ from tilestream.physics_inventory import carrier_scalars
 
 
 def materialize_tiled_spawn(child_dc, parent_node, *, static_fields, preparer,
-                            blend_width, trigger_receipt, vertical, decision):
+                            blend_width, trigger_receipt, vertical, decision, follower_slots=()):
     """Build the newborn into a host store and publish it.
 
     ``decision`` is the tiling the cold plan chose for this grid; the
@@ -91,6 +91,9 @@ def materialize_tiled_spawn(child_dc, parent_node, *, static_fields, preparer,
         if getattr(slab.state, "_wrf_mass_carriers_cold", False):
             slab.state._wrf_mass_carriers_ready = False
         scalars = carrier_scalars(slab.state)
+        # The windows its followed children fold into, before the carrier set freezes.
+        for slot in follower_slots:
+            slab.state.scratch((spec.cny, spec.cnx), slot)
         inventories = (take_inventory(slab.state), geography_inventory(slab.state))
         if mirror is None:
             mirror = _allocate_stores(inventories, cfg, spec, None)

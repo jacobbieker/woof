@@ -5380,11 +5380,16 @@ def run_prepared_tree(
                     if not retired.tiled_run.closed:
                         retired.tiled_run.close()
                     streaming.release_outgoing_store(retired)
-                return materialize_tiled_spawn(
-                    child_dc, parent_node, static_fields=kwargs["static_fields"],
-                    preparer=kwargs["on_child_built"], blend_width=kwargs["blend_width"],
-                    trigger_receipt=kwargs["trigger_receipt"],
-                    vertical=kwargs["vertical"], decision=decision)
+                from woof.core.uh_diag import declared_follower_slots
+                from woof.supervisor import writing_progress
+                # Between two parent steps, a window at a time: timed as a write, as a split birth is.
+                with writing_progress(progress_callback, f"spawn-d{gid:02d}"):
+                    return materialize_tiled_spawn(
+                        child_dc, parent_node, static_fields=kwargs["static_fields"],
+                        preparer=kwargs["on_child_built"], blend_width=kwargs["blend_width"],
+                        trigger_receipt=kwargs["trigger_receipt"],
+                        vertical=kwargs["vertical"], decision=decision,
+                        follower_slots=declared_follower_slots(exp.domains).get(gid, ()))
             from woof.ingest.nest_spawn_init import spawn_child_from_parent
             return spawn_child_from_parent(child_dc, parent_node, **kwargs)
         from woof.ingest.ranked_spawn import materialize_ranked_spawn
