@@ -84,6 +84,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import sys
+import threading
 from types import MappingProxyType
 from typing import Mapping
 
@@ -196,6 +197,7 @@ def _label_components(mask):
 #: costs a recompute and never a wrong answer: the value is a pure function
 #: of the key.
 _LABEL_CACHE: dict[tuple, tuple] = {}
+_LABEL_CACHE_LOCK = threading.Lock()     # two threads evicting at once: KeyError, or a dict changed while iterated
 _LABEL_CACHE_LIMIT = 4
 
 
@@ -237,9 +239,10 @@ def label_surface_components(target_land, target_lake):
     labels = labels.astype(np.int32)
     labels.flags.writeable = False
     entry = (labels, MappingProxyType(classes))
-    if len(_LABEL_CACHE) >= _LABEL_CACHE_LIMIT:
-        _LABEL_CACHE.pop(next(iter(_LABEL_CACHE)))
-    _LABEL_CACHE[key] = entry
+    with _LABEL_CACHE_LOCK:
+        if len(_LABEL_CACHE) >= _LABEL_CACHE_LIMIT:
+            _LABEL_CACHE.pop(next(iter(_LABEL_CACHE)))
+        _LABEL_CACHE[key] = entry
     return entry
 
 

@@ -202,8 +202,6 @@ other jobs were running, so treat them as approximate:
   fails to build, naming the line.
 * Template kernels, except those named by `name_expressions`. Kernels in
   namespaces, and overloaded C++-linkage kernels.
-* Partial warp masks. A warp collective waits for every live lane of the
-  warp, whatever the mask says.
 * The ternary max/min idiom on signed zeros (`a > b ? a : b`). NVRTC may
   compile it to `max.f32`, and the host keeps C++'s answer; the Metal
   translator spells that idiom out.

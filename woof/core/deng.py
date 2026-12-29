@@ -1,8 +1,8 @@
 """WRF 4.7.1 Deng driver: resident prognostic cloud state and CUDA columns."""
-from pathlib import Path
 import hashlib
 import cupy as cp
 import numpy as np
+from woof import shared_data
 from woof.core.deng_contract import ARGUMENTS, arena_slots
 
 
@@ -12,7 +12,7 @@ def step(driver, a, state, cfg):
     from woof.core.kernels import load_module
     f=driver.fields;owner=workspace(driver)
     nz,ny,nx=state.p.shape;ncol=ny*nx
-    table_path=Path(__file__).parents[1]/'data/deng_tables.bin'
+    table_path=shared_data.path('data/deng_tables.bin')
     if not hasattr(driver,'_deng_tables'):
         payload=table_path.read_bytes()
         if hashlib.sha256(payload).hexdigest() != 'dd7d5e24bb57816816f68b790b46c4c7341107edf0c2f22155df601ac5bf301a':

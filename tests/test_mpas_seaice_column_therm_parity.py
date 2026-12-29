@@ -202,7 +202,7 @@ def test_a_mutated_evaluation_order_is_caught(monkeypatch, glibc239, original, m
     source = ct.module_source
     probe = source(7)
     assert probe.count(original) == 1
-    monkeypatch.setattr(ct, "module_source", lambda n: source(n).replace(original, mutated))
+    monkeypatch.setattr(ct, "module_source", lambda *a: source(*a).replace(original, mutated))
     ct._module_on.cache_clear()
     try:
         got, _ = co.run_gpu(_case(case))

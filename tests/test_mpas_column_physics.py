@@ -121,6 +121,13 @@ def test_the_allocator_agrees_with_the_frozen_species_rows(
         frozen_only) <= set(plan.state_fields)
 
 
+@pytest.mark.parametrize("mp", [28, 29, 38])
+def test_the_surface_aerosol_emission_is_checkpointed(mp):
+    """A resumed seam does not start its aerosol again, so the emission must come from the payload."""
+    plan = suite.column_physics_plan(dict(suite.MPAS_DEFAULT_PHYSICS, mp_physics=mp))
+    assert {"nwfa2d", "nifa2d"} <= set(plan.state_fields)
+
+
 def test_a_named_scheme_is_selected_by_its_name():
     plan = suite.column_physics_plan(
         dict(suite.MPAS_DEFAULT_PHYSICS, mp_physics="tempo"))

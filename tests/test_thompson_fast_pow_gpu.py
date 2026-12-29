@@ -134,7 +134,13 @@ def test_wrf_reference_columns_hold_with_the_rewritten_unit(monkeypatch, name):
 
     fixture = json.loads(FIXTURE_CORRECTED_RACG.read_text(encoding="utf-8"))
     case = next(c for c in fixture["cases"] if c["name"] == name)
-    state, cfg = _column(cp, case)
+    # WRF's columns: this fork's corrections, on in a default configuration, move them by design
+    from woof.config import RunConfig
+    from woof.correct_mode import CORRECTION_KEYS
+    made = RunConfig.__init__
+    with monkeypatch.context() as wrf:
+        wrf.setattr(RunConfig, "__init__", lambda self, **k: made(self, **{**dict.fromkeys(CORRECTION_KEYS, False), **k}))
+        state, cfg = _column(cp, case)
     result = microphysics._apply_thompson(state, cfg, cfg.dt, refl_10cm_due=False)
     cp.cuda.Stream.null.synchronize()
     assert (tfp.UNIT in units or tfp.F32_UNIT in units) and "thompson" not in units, sorted(set(units))

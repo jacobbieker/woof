@@ -14,7 +14,7 @@ def test_root_hydro_rust_checkpoint_continuation(tmp_path, monkeypatch, capsys):
     from woof.hydro import output
 
     prepared = []
-    factory = ModuleType("gpuwm._nextgen_transport")
+    factory = ModuleType("woof._nextgen_transport")
 
     class Resource:
         def __init__(self):
@@ -58,11 +58,11 @@ enabled = true
 interval_seconds = 60
 [[hydro.stages]]
 name = "resource"
-factory = "gpuwm._nextgen_transport:resource"
+factory = "woof._nextgen_transport:resource"
 phase = "prepare"
 [[hydro.stages]]
 name = "transport"
-factory = "gpuwm._nextgen_transport:prepare"
+factory = "woof._nextgen_transport:prepare"
 parallelism = "one CUDA block, two threads"
 [hydro.stages.options]
 identity = "continuation-v1"

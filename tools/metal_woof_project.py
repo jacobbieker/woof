@@ -12,6 +12,13 @@ recast-woof-rda, which has no macOS build and no Metal code.  metal-woof is one
 wheel: ``recast_woof_native`` (the staged programs) and this source's own
 ``woof_rda`` go in beside ``woof``, with that distribution's requirements.
 
+The two kernel companions (gpuwm-kernels, gpuwm-kernels-startup; 180 MB) hold
+compiled NVIDIA kernels, which no Mac reads.  gpuwm-kernels also carries
+reference captures of the parity checks, so ``metal-woof[verify]`` asks for it.
+
+The data sets that PyPI has in ``metal-woof-data`` stay out of the wheel, which
+asks for that package instead (tools/metal_woof_data.py).
+
 Usage::
 
     python tools/metal_woof_project.py --version 1.1.3.1 [pyproject.toml]
@@ -30,6 +37,9 @@ import sys
 import tomllib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools import metal_woof_data  # noqa: E402
+
 SOURCE_NAME = "recast-woof"
 METAL_NAME = "metal-woof"
 DESCRIPTION = ("Recast WOOF for Apple silicon: GPU-native regional weather "
@@ -38,14 +48,42 @@ DESCRIPTION = ("Recast WOOF for Apple silicon: GPU-native regional weather "
 METAL_EXTRA = "gpu-mlx"
 RDA_DISTRIBUTION = "recast-woof-rda"
 RDA_PACKAGES = ("woof_rda", "recast_woof_native")
+#: Requirements of recast-woof that metal-woof does not install.
+KERNEL_DISTRIBUTIONS = ("gpuwm-kernels", "gpuwm-kernels-startup")
+#: The one of them with reference captures (woof.data_assets.VERIFY_ORACLE_TREES), and the extra that asks for it.
+VERIFY_DISTRIBUTION = "gpuwm-kernels"
+VERIFY_EXTRA = "verify"
+
+
+def _name(requirement: str) -> str:
+    return re.match(r"[A-Za-z0-9._-]+", requirement).group()  # type: ignore[union-attr]
 
 
 def _is_rda(requirement: str) -> bool:
-    return re.match(r"[A-Za-z0-9._-]+", requirement).group() == RDA_DISTRIBUTION  # type: ignore[union-attr]
+    return _name(requirement) == RDA_DISTRIBUTION
 
 
-def rewrite(text: str, version: str, rda: str) -> str:
-    """``text`` (pyproject.toml) as metal-woof's; ``rda`` is recast-woof-rda's own pyproject.toml."""
+#: What the Mac wheel leaves out, as patterns under the tree's root: files
+#: only an NVIDIA (or AMD) card or a developer tool reads, and the reference
+#: data `woof verify` and the parity checks grade against (no forecast reads
+#: it; woof.data_assets.require_verify_oracle says where it is).  PyPI refuses
+#: a wheel above 104,857,600 bytes, and with all of it the 1.2.13 wheel came to
+#: about 149 MB.  The tree and recast-woof's wheel keep them, so a source
+#: checkout on a Mac has them too.
+LEFT_OUT = (
+    "woof/data/kernel-packs/*",         # compiled NVIDIA images (woof.kernel_aot, woof.hex.cuda_backend.aot)
+    "woof/data/mynn471/images/*",       # compiled NVIDIA images (woof.core.mynn471_gpu)
+    "woof/data/mynn480/images/*",       # compiled NVIDIA images (woof.core.mynn480_gpu)
+    "woof/hex/data/compiler-recipes*.json",  # NVIDIA compiler requests (woof.hex.cuda_backend.aot_build)
+    "woof/verify/ftz_claim_sites.json",      # read by tools/ftz_receipt and its test
+    *(f"woof/data/{tree}/**/*" for tree in ("gbmpbl/oracle", "gfs_pbl/oracle", "keps/oracle", "keps/wrf471",
+                                            "mrf/oracle", "mynn/oracle", "pxlsm/oracle")),
+)
+
+
+def rewrite(text: str, version: str, rda: str, data: str | None = None) -> str:
+    """``text`` (pyproject.toml) as metal-woof's; ``rda`` is recast-woof-rda's own pyproject.toml, ``data`` the
+    requirement on metal-woof-data, if any."""
     project = tomllib.loads(text)["project"]
     if project["name"] != SOURCE_NAME:
         raise SystemExit(f"expected [project].name = {SOURCE_NAME!r}, "
@@ -72,7 +110,16 @@ def rewrite(text: str, version: str, rda: str) -> str:
              for requirement in project["dependencies"]}
     extra = [*extra, *(requirement for requirement in own
                        if re.match(r"[A-Za-z0-9._-]+", requirement).group().lower() not in named)]  # type: ignore[union-attr]
+    if data is not None:
+        extra.append(data)
     text = once(rf'^ *"{RDA_DISTRIBUTION}==[^"]+",\n', "", text)
+    if VERIFY_EXTRA in project["optional-dependencies"]:
+        raise SystemExit(f"pyproject.toml has a [{VERIFY_EXTRA}] extra of its own now; bring this tool up to date")
+    captures = [requirement for requirement in project["dependencies"] if _name(requirement) == VERIFY_DISTRIBUTION]
+    for name in KERNEL_DISTRIBUTIONS:
+        text = once(rf'"{name}==[^"]+",[ ]?', "", text)
+    text = once(r'^\[project\.optional-dependencies\]\n',
+                f"[project.optional-dependencies]\n{VERIFY_EXTRA} = {json.dumps(captures)}\n", text)
     text = once(rf'^rda = \["{RDA_DISTRIBUTION}==[^"]+"\]$', "rda = []", text)
     text = once(r'^include = \["woof", "woof\.\*", ', 'include = ["woof", "woof.*", "woof_rda", "woof_rda.*", '
                 '"recast_woof_native", ', text)
@@ -94,7 +141,8 @@ def rewrite(text: str, version: str, rda: str) -> str:
         for requirement in requirements:
             assert not requirement.startswith(f"{SOURCE_NAME}["), (name, requirement)
             assert not _is_rda(requirement), (name, requirement)
-    assert not any(_is_rda(requirement) for requirement in rewritten["dependencies"])
+    assert not {_name(requirement) for requirement in rewritten["dependencies"]} & {RDA_DISTRIBUTION, *KERNEL_DISTRIBUTIONS}
+    assert len(captures) == 1 and rewritten["optional-dependencies"][VERIFY_EXTRA] == captures, captures
     return text
 
 
@@ -104,6 +152,25 @@ def add_rda_packages(root: Path, version: str) -> None:
         shutil.copytree(root / RDA_DISTRIBUTION / package, root / package, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("__pycache__"))
         (root / package / "VERSION").write_text(version + "\n", encoding="utf-8")
+
+
+def leave_out(root: Path) -> list[str]:
+    """Delete the :data:`LEFT_OUT` files of ``root``, an exported copy; the names deleted.
+
+    Not an exclude list in pyproject.toml: MANIFEST.in and the namespace packages under woof/data bring the
+    reference trees back into the wheel past any such list (measured on 1.2.13: 22.5 MB).
+    """
+    if (root / ".git").exists():
+        raise SystemExit(f"{root} is a git checkout; run this on an exported copy (git archive), its files are deleted")
+    gone = []
+    for pattern in LEFT_OUT:
+        found = [path for path in sorted(root.glob(pattern)) if path.is_file()]
+        if not found:
+            raise SystemExit(f"nothing in {root} matches {pattern}: bring LEFT_OUT up to date")
+        for path in found:
+            path.unlink()
+            gone.append(path.relative_to(root).as_posix())
+    return gone
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -117,9 +184,13 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"version {args.version!r} is not a release number")
     root = args.pyproject.resolve().parent
     rda = (root / RDA_DISTRIBUTION / "pyproject.toml").read_text(encoding="utf-8")
+    gone = leave_out(root)
+    sets, data = metal_woof_data.take_out(root)
     args.pyproject.write_text(rewrite(args.pyproject.read_text(encoding="utf-8"),
-                                      args.version, rda), encoding="utf-8")
+                                      args.version, rda, data), encoding="utf-8")
     add_rda_packages(root, args.version)
+    print(f"left out {len(gone)} files only an NVIDIA card, a developer tool or `woof verify` reads")
+    print(f"{data}: {', '.join(sets)}" if data else "every data set is in the wheel")
     print(f"{args.pyproject}: {METAL_NAME} {args.version}")
     return 0
 

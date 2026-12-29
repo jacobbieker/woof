@@ -49,7 +49,7 @@ from pathlib import Path
 
 import numpy as np
 
-from woof import fetch_endpoints
+from woof import fetch_endpoints, shared_data
 
 from . import cog_range, utm
 from . import highres_fetch as hf
@@ -59,7 +59,7 @@ from .highres_fetch import (EXPERIMENTAL_TERRAIN_SOURCES, FootprintBBox,
 from .highres_refusal import HighresRefusal
 
 _DATA = Path(__file__).resolve().parent.parent / "data"
-INDEX_PATH = _DATA / "gem15_index.v1.json.gz"
+INDEX_PATH = shared_data.path("data/gem15_index.v1.json.gz")
 REGIONS_PATH = _DATA / "gem15_fallback_regions.v1.json"
 INDEX_SCHEMA = "woof.gem15-index.v1"
 REGIONS_SCHEMA = "woof.gem15-fallback-regions.v1"
