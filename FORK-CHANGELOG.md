@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Seaice's column thermodynamics (BL99), delta-Eddington shortwave and ocean mixed layer run in correct mode
+  without the LGPL maths opt-in: `sin`, `cos`, `atan` and `asin` are then the correctly rounded functions (MIT), each
+  within one unit in the last place of glibc's. Until now these parts refused to run without
+  `WOOF_GLIBC239_LIBM64=1`. With it set, and in exact mode (which still needs it), every word is as before.
 - New command `woof hex mesh-export`: writes a hex mesh's cells as a SCRIP grid file or an ESMF unstructured mesh file,
   for regridding tools. `woof hex cull --region` also takes a `channel` row, the band between two parallels round the
   whole globe.

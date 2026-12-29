@@ -24,8 +24,10 @@ The kernel (``seaice_column_ocean_mixed_layer_v842`` in
 ``column_therm_v842.cu``) is held word for word to v8.4.2 compiled with
 gfortran -O0 -ffp-contract=off at RKIND 8
 (``tests/test_mpas_seaice_ocean_mixed_layer_parity.py``). The stability
-functions call glibc's binary64 atan (``psimhu``), so it runs only with the
-LGPL opt-in ``WOOF_GLIBC239_LIBM64=1`` and is refused by name without it.
+functions call glibc's binary64 atan (``psimhu``): exact mode runs only with
+the LGPL opt-in ``WOOF_GLIBC239_LIBM64=1`` and is refused by name without it;
+correct mode without it takes the correctly rounded atan, within 1 ulp of
+glibc's (:func:`column_v842.trig`).
 
 v8.4.2's own behaviour, kept: ``airOceanDragCoefficientRatio`` is the grid
 field v8.4.2 passes as ``Cdn_atm_ratio_n``, so under
@@ -78,10 +80,10 @@ def check_config(configs: dict) -> None:
     if method != "ccsm3":
         _refuse("config_atmos_boundary_method", method,
                 "the open ocean's atmo_boundary_const is not ported", "config_atmos_boundary_method = 'ccsm3'")
-    if not rkind.trig64():
+    if not cv.trig(configs):
         _refuse("config_use_ocean_mixed_layer", True,
                 rkind.trig_refusal("the open ocean's atmo_boundary_layer (psimhu) calls glibc's double atan"),
-                "WOOF_GLIBC239_LIBM64=1, or config_use_ocean_mixed_layer = .false.")
+                cv.TRIG_DECLARATION + ", or config_use_ocean_mixed_layer = .false.")
 
 
 #: the fields the kernel reads or writes, per pool, in its argument order
@@ -149,7 +151,8 @@ def ocean_mixed_layer(pools: dict, configs: dict, n_cells_solve: int) -> None:
 
     land_ice = pools["ocean_coupling"]["landIceMask"] if test_ice_shelf else cp.zeros(n_cells, np.int32)
     folded = ct.folded_constants()
-    kernel = ct._function("seaice_column_ocean_mixed_layer_v842", int(configs["config_nIceLayers"]))
+    kernel = ct._function("seaice_column_ocean_mixed_layer_v842", int(configs["config_nIceLayers"]),
+                          cv.trig(configs))
     kernel(((n_cells_solve + _BLOCK - 1) // _BLOCK,), (_BLOCK,), (
         *arrays, land_ice, np.float64(configs["config_dt"]), np.float64(folded["al2"]),
         np.int32(_config(configs, "config_boundary_layer_iteration_number")),
