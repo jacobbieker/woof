@@ -113,10 +113,35 @@ def hidden_share(site, tilt):
 
 
 def test_the_table_of_hills_knows_the_mountains_and_has_no_false_ones():
-    from woof_rda.obs.nexrad_sites import NEXRAD_SITES
+    from woof_rda.obs.nexrad_sites import ALL_SITES
     B.hill_angle("KTLX", np.zeros(1), np.ones(1))
-    assert set(NEXRAD_SITES) == set(B._HORIZON)
+    assert set(ALL_SITES) == set(B._HORIZON)
     assert hidden_share("KCXX", 0.5) > 0.4 and hidden_share("KSOX", 0.5) > 0.3 and hidden_share("KEMX", 0.5) > 0.2
     # finer public ground holds points of 1,271 m near Oklahoma City, 2,267 near Tulsa, 1,072 in the sea off Portland, Maine
     for site in ("KTLX", "KINX", "KLCH", "KDLH", "KMPX", "KOHX", "KDMX", "KTBW", "KDDC"):
         assert hidden_share(site, 0.5) < 0.005, site
+
+
+def test_the_sites_outside_the_lower_48_have_hills_and_a_switch_to_leave_them_out(monkeypatch):
+    from woof_rda.obs.nexrad_sites import NEXRAD_SITES, OUTLYING_SITES
+    az, r = np.arange(360.0), np.arange(1, 47) * 5000.0
+    monkeypatch.delenv("WOOF_RDA_OUTLYING_HILLS", raising=False)
+    for site in OUTLYING_SITES:
+        hill = B.hill_angle(site, az, r)
+        assert hill.shape == (360, 46) and (np.diff(hill, axis=1) > -0.005).all() and -9.9 <= hill.min() and hill.max() < 6.0, site
+    for site, share in dict(PHWA=54, PAEC=56, PACG=40, PHKI=38, PAHG=34, PHKM=34, PAKC=21, PGUA=11, PHMO=10, RKJK=4).items():
+        assert abs(100.0 * hidden_share(site, 0.5) - share) < 1.0, site
+    # every row: its highest hill (hundredths of a degree) and the azimuth it stands at
+    highest = dict(PABC=(21, 132), PACG=(286, 69), PAEC=(318, 351), PAHG=(190, 323), PAIH=(22, 47), PAKC=(103, 112), PAPD=(53, 166), PHKI=(437, 18),
+                   PHKM=(350, 137), PHMO=(179, 94), PHWA=(547, 336), TJUA=(25, 276), PGUA=(87, 29), RKJK=(66, 180), RKSG=(65, 30), RODN=(42, 351))
+    assert highest == {site: (int(B._HORIZON[site][:, -1].max()), int(B._HORIZON[site][:, -1].argmax())) for site in OUTLYING_SITES}
+    # the highest ground stands where the map has it: Mauna Kea from PHKM, Kawaikini from PHKI, Kamakou from PHMO
+    for site, lat, lon in (("PHKM", 19.821, -155.468), ("PHKI", 22.059, -159.497), ("PHMO", 21.107, -156.868)):
+        la, lo, _ = OUTLYING_SITES[site]
+        bearing = math.degrees(math.atan2((lon - lo) * math.cos(math.radians(la)), lat - la)) % 360.0
+        assert abs(int(B._HORIZON[site][:, -1].argmax()) - bearing) < 4.0, site
+    for site in ("TJUA", "PABC", "PAIH", "RODN"):                      # on a mountain, a plain, small islands
+        assert hidden_share(site, 0.5) < 0.005, site
+    monkeypatch.setenv("WOOF_RDA_OUTLYING_HILLS", "0")
+    assert all(B.hill_angle(site, az, r) is None for site in OUTLYING_SITES)
+    assert all(B.hill_angle(site, az, r) is not None for site in NEXRAD_SITES)
