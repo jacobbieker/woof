@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-DA nested free forecasts: the child starts with the water on its parent's leaves and the thickness of its parent's
+  sea ice (ice under 0.1 m starts at 0.1 m, as at every start). Before, its leaves were dry and all its ice had one thickness (1 m in the north, 0.5 m in the south). **Default results change for these children** where the
+  parent has wet leaves or sea ice. The parent, a child restored from a checkpoint, and strict and exact runs are as
+  before; `WOOF_SEA_ICE_THICKNESS=hemisphere` starts the ice as before; the leaf water has no switch.
+- Fixed: the CPU backend (`WOOF_BACKEND=host`) crashed Python in TEMPO's fused columns (`ARWEN_PLUS=1`, and the regional
+  dry-column skip). Its warp shuffles and votes ignored the mask that says which threads take part. Cards are not affected.
+- A spawned (waiting) nest can be born streamed (`[tiles]`): its initial state is built tile by tile, so a nest that
+  does not fit on the card as one piece can still be born on it. Before, such a run was refused.
 - Tiled forecasts: the automatic tile choice no longer goes over its card-memory allowance. The price of a tile fell
   where its state passes 256 MiB, because the batched species planes are left out there, and the search took a price that
   never falls for granted. It could choose a smaller tile that cost more than allowed (up to 126 MiB more on a 49-level
@@ -23,6 +31,8 @@ releases and is kept as upstream wrote it.
   and the reference data of `woof verify`, and carries its Rust programs as one archive, unpacked on first use into
   `~/.cache/woof/native` (about 105 MB; `WOOF_NATIVE_DIR` names another folder). The last version published before,
   1.1.6.573, refuses its own data tables and cannot run most forecasts.
+- `metal-woof` no longer installs `gpuwm-kernels` and `gpuwm-kernels-startup`, 180 MB of NVIDIA kernels that a Mac never
+  reads. Parity checks that need the reference data in the first one ask for `pip install "metal-woof[verify]"`.
 - `metal-woof` fetches the programs its wheel does not carry on first use, from the fork's GitHub releases, and
   checks them against the checksums in the wheel. Before, they had to be built from source on a Mac.
 - NOTICE names the code of others inside PROJ 9.7.1 (GeographicLib, JSON for Modern C++, LRUCache11; texts in
@@ -221,6 +231,13 @@ releases and is kept as upstream wrote it.
 - `--physics cu_physics=3 --physics ishallow=1` on a hex run is no longer refused as a Grell key without a Grell scheme.
 - Metal: the hex suites whose 32-bit sine and cosine came with 1.2.12, and the hail diagnostics, translate again (`sinpif`,
   `cospif` and `lgammaf` were unknown to the translator).
+- Hex column route: a run with RCON (`mp_physics = 29`) or CAM radiation (`ra_lw_physics` or `ra_sw_physics = 3`) can be
+  resumed from a checkpoint. It stopped with "restart payload arrays do not cover this seam".
+- **Changes results** of a resumed hex column run with RCON or Thompson with predicted hail (`mp_physics = 29` or `38`): the
+  resumed run keeps the checkpoint's surface aerosol emission, so it continues as the unbroken run does. Before, it set
+  the emission again from the lowest level of the running forecast. Checkpoints written before this resume as well.
+- A hex checkpoint with an aerosol-aware microphysics scheme can be cut for another number of cards when the cards
+  differ in whether the scheme filled in its own aerosol. That was refused.
 - A resumed one-domain forecast with Thompson aerosol-aware microphysics keeps its settled-cloud total (CLOUDNC); 1.2.13
   dropped it at every resume. No other field was affected.
 - A forecast continued from a checkpoint of before 1.2.13 names each scheme that was repaired without a setting.

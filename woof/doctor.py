@@ -2272,6 +2272,12 @@ _EXTRA_FACTS: dict[str, _ExtraFacts] = {
         doors=("woof rda (WOOF-RDA, rapid data assimilation on GPUs, experimental)",),
         still_works="every door of WOOF-ArWen and WOOF-HEX-A",
         blocking=False, severity=SEVERITY_OPT_IN, expected_absent=True),
+    # Only metal-woof declares it (tools/metal_woof_project.py): recast-woof installs the package itself.
+    "verify": _ExtraFacts(
+        doors=("the parity checks of woof.verify that grade against native-WRF captures "
+               "(python -m woof.verify.ysu_oracle and others)",),
+        still_works="every forecast door, and the cases of `woof verify`",
+        blocking=False, severity=SEVERITY_OPT_IN, expected_absent=True),
     "nccl-cu12": _ExtraFacts(
         doors=("woof hex forecast --hosts ... (ranks on several machines, CUDA 12 driver)",),
         still_works="every forecast door of both engines on one machine",
@@ -2375,7 +2381,7 @@ _SCATTERED_FOLD_GROUPS = frozenset({_GROUP_EXTRA_ALIASES})
 def _extra_install_line(extra: str) -> str:
     """The one command that installs ``extra``, as it must be typed."""
 
-    return f"pip install 'recast-woof[{extra}]'"
+    return f"pip install '{_DISTRIBUTION}[{extra}]'"
 
 
 def _version_outside(requirement: _Requirement, version: str) -> bool | None:
@@ -2823,7 +2829,7 @@ def _base_dependency_check(base: tuple[_Requirement, ...],
     reader learns to believe neither.
     """
 
-    name = "base dependencies (installed by `pip install recast-woof`)"
+    name = f"base dependencies (installed by `pip install {_DISTRIBUTION}`)"
     states = [(item, *_package_evidence(item, probe))
               for item in base
               if not item.alias and item.distribution not in _DEEP_CHECKED]
@@ -2837,12 +2843,12 @@ def _base_dependency_check(base: tuple[_Requirement, ...],
         return Check(
             name, "missing", detail,
             "# these are not optional and not extras: they are what\n"
-            "  # `pip install recast-woof` itself installs, so an absent one\n"
+            f"  # `pip install {_DISTRIBUTION}` itself installs, so an absent one\n"
             "  # means a damaged install rather than a choice --\n"
-            "pip install --force-reinstall --no-deps recast-woof\n"
+            f"pip install --force-reinstall --no-deps {_DISTRIBUTION}\n"
             "  # then, if it persists, reinstall with its dependencies:\n"
-            "pip install --force-reinstall recast-woof",
-            action="pip install --force-reinstall recast-woof",
+            f"pip install --force-reinstall {_DISTRIBUTION}",
+            action=f"pip install --force-reinstall {_DISTRIBUTION}",
             brief=_short(detail), blocking=True, severity=SEVERITY_BROKEN)
     incomplete = [(label, why) for _i, state, label, why in states
                   if state == "untested"]

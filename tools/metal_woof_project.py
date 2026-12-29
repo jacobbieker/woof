@@ -12,6 +12,10 @@ recast-woof-rda, which has no macOS build and no Metal code.  metal-woof is one
 wheel: ``recast_woof_native`` (the staged programs) and this source's own
 ``woof_rda`` go in beside ``woof``, with that distribution's requirements.
 
+The two kernel companions (gpuwm-kernels, gpuwm-kernels-startup; 180 MB) hold
+compiled NVIDIA kernels, which no Mac reads.  gpuwm-kernels also carries
+reference captures of the parity checks, so ``metal-woof[verify]`` asks for it.
+
 Usage::
 
     python tools/metal_woof_project.py --version 1.1.3.1 [pyproject.toml]
@@ -38,10 +42,19 @@ DESCRIPTION = ("Recast WOOF for Apple silicon: GPU-native regional weather "
 METAL_EXTRA = "gpu-mlx"
 RDA_DISTRIBUTION = "recast-woof-rda"
 RDA_PACKAGES = ("woof_rda", "recast_woof_native")
+#: Requirements of recast-woof that metal-woof does not install.
+KERNEL_DISTRIBUTIONS = ("gpuwm-kernels", "gpuwm-kernels-startup")
+#: The one of them with reference captures (woof.data_assets.VERIFY_ORACLE_TREES), and the extra that asks for it.
+VERIFY_DISTRIBUTION = "gpuwm-kernels"
+VERIFY_EXTRA = "verify"
+
+
+def _name(requirement: str) -> str:
+    return re.match(r"[A-Za-z0-9._-]+", requirement).group()  # type: ignore[union-attr]
 
 
 def _is_rda(requirement: str) -> bool:
-    return re.match(r"[A-Za-z0-9._-]+", requirement).group() == RDA_DISTRIBUTION  # type: ignore[union-attr]
+    return _name(requirement) == RDA_DISTRIBUTION
 
 
 #: What the Mac wheel leaves out, as patterns under the tree's root: files
@@ -91,6 +104,13 @@ def rewrite(text: str, version: str, rda: str) -> str:
     extra = [*extra, *(requirement for requirement in own
                        if re.match(r"[A-Za-z0-9._-]+", requirement).group().lower() not in named)]  # type: ignore[union-attr]
     text = once(rf'^ *"{RDA_DISTRIBUTION}==[^"]+",\n', "", text)
+    if VERIFY_EXTRA in project["optional-dependencies"]:
+        raise SystemExit(f"pyproject.toml has a [{VERIFY_EXTRA}] extra of its own now; bring this tool up to date")
+    captures = [requirement for requirement in project["dependencies"] if _name(requirement) == VERIFY_DISTRIBUTION]
+    for name in KERNEL_DISTRIBUTIONS:
+        text = once(rf'"{name}==[^"]+",[ ]?', "", text)
+    text = once(r'^\[project\.optional-dependencies\]\n',
+                f"[project.optional-dependencies]\n{VERIFY_EXTRA} = {json.dumps(captures)}\n", text)
     text = once(rf'^rda = \["{RDA_DISTRIBUTION}==[^"]+"\]$', "rda = []", text)
     text = once(r'^include = \["woof", "woof\.\*", ', 'include = ["woof", "woof.*", "woof_rda", "woof_rda.*", '
                 '"recast_woof_native", ', text)
@@ -112,7 +132,8 @@ def rewrite(text: str, version: str, rda: str) -> str:
         for requirement in requirements:
             assert not requirement.startswith(f"{SOURCE_NAME}["), (name, requirement)
             assert not _is_rda(requirement), (name, requirement)
-    assert not any(_is_rda(requirement) for requirement in rewritten["dependencies"])
+    assert not {_name(requirement) for requirement in rewritten["dependencies"]} & {RDA_DISTRIBUTION, *KERNEL_DISTRIBUTIONS}
+    assert len(captures) == 1 and rewritten["optional-dependencies"][VERIFY_EXTRA] == captures, captures
     return text
 
 

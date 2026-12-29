@@ -7087,7 +7087,7 @@
    },
    {
     "file": "woof/doctor.py",
-    "sha256": "a8127fa6894476fe6903ea3696d93d714844b72b97e7861a120c3abeb8d91b20"
+    "sha256": "b09c358e721e985fe1eacb8991c7ee7d9d38040d15c7f0aa987e355beff8d15f"
    },
    {
     "file": "woof/ensemble/batch_acoustic_fusion.py",
