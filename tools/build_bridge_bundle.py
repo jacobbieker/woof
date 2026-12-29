@@ -165,9 +165,10 @@ def collect_assets(asset_dir: Path | None = None
 
 @functools.lru_cache(maxsize=None)
 def _licences(platform: str) -> dict[str, bytes]:
-    if str(REPO_ROOT / "tools") not in sys.path:
-        sys.path.insert(0, str(REPO_ROOT / "tools"))
-    import archive_licences
+    try:
+        from tools import archive_licences
+    except ImportError:  # run as a path: tools/ itself is on sys.path
+        import archive_licences
 
     programs: dict[str, list[str]] = {}
     for artifact in bridge_assets.BUNDLED_ARTIFACTS:
