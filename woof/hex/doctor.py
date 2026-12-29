@@ -450,11 +450,13 @@ def _amd_backend() -> bool:
 
 
 def _metal_backend() -> bool:
-    """Whether this process runs on the Apple GPU (WOOF_BACKEND=mlx, or a Mac's own default)."""
+    """Whether this process runs on the Apple GPU (WOOF_BACKEND=mlx, or a Mac's own default), or is metal-woof without MLX."""
 
     try:
+        from woof import METAL_DISTRIBUTION_NAME
         from woof.backend import requested
-        return requested() == "mlx"
+        backend = requested()
+        return backend == "mlx" or backend == "cpu" and DISTRIBUTION_NAME == METAL_DISTRIBUTION_NAME
     except Exception:  # noqa: BLE001 - without a usable woof the import findings speak
         return False
 

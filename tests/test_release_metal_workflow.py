@@ -373,6 +373,15 @@ def test_the_hex_doctor_judges_a_mac_by_its_apple_gpu(monkeypatch, status, wante
     assert bool(hex_doctor.blocking_gaps(list(found.values()))) is blocks
 
 
+def test_a_mac_install_without_mlx_is_not_sent_to_cuda(monkeypatch):
+    from woof import backend
+    from woof.hex import doctor as hex_doctor
+    monkeypatch.setattr(backend, "requested", lambda: "cpu")
+    assert not hex_doctor._metal_backend()
+    monkeypatch.setattr(hex_doctor, "DISTRIBUTION_NAME", "metal-woof")
+    assert hex_doctor._metal_backend()
+
+
 def test_a_checkout_is_never_thinned(tmp_path):
     (tmp_path / ".git").write_text("gitdir: elsewhere")
     with pytest.raises(SystemExit, match="git checkout"):
