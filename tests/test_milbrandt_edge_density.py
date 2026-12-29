@@ -15,6 +15,11 @@ def test_only_a_milbrandt_target_with_the_repair_on_asks_for_it(monkeypatch, on)
     assert mt._my2_edge_defines(8) == mt._my2_edge_defines(18) == ()
 
 
+def test_the_launcher_asks_for_it_by_the_target_scheme():
+    import inspect
+    assert "+ _my2_edge_defines(contract.target_mp_physics))" in inspect.getsource(mt.launch_microphysics_edge_field)
+
+
 def test_the_unit_changes_in_one_statement():
     define = ((kernels.MY2_EDGE_DRY_DEFINE, 1),)
     theta = (("GPUWM_USE_THETA_M", 1),)
