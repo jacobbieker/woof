@@ -386,10 +386,15 @@ the 2.8.7 release carries the file; later releases point at it there.
 
 - **Source**: NOAA/NCEP NCO production tree,
   https://www.nco.ncep.noaa.gov/pmb/codes/nwprod/hrrr.v4.1.21/fix/conus/hrrr_geo_em.d01.nc
-  (served with `Last-Modified: Tue, 15 Jul 2025 17:56:18 GMT`).
+  (served with `Last-Modified: Tue, 15 Jul 2025 17:56:18 GMT`; since then the
+  same size from `hrrr.v4.1.22`, the address the row names now).
 - **Licence**: operational HRRR v4 static data made by NOAA/NCEP and NOAA
   GSL, a work of the United States Government and in the public domain
-  (NOTICE).  Redistributed unmodified.
+  (NOTICE), except for its soil classes (`SCT_DOM`, `SCB_DOM`, `SOILCTOP`,
+  `SOILCBOT`).  They equal Beijing Normal University's soil map (Shangguan et
+  al. 2014, doi:10.1002/2013MS000293) in 96 % of the cells in the United
+  States and 99 % in Canada and Mexico; its source states no licence.
+  Redistributed unmodified.
 - **File**: `hrrr_geo_em.d01.nc`, 1,112,724,420 bytes, sha256
   `a785b53fdb8493e376b88ece6e166ddd8046588dd1c0062181141bf2b012f6e2`.
 - **How it was made**: as the row's `provenance` key records it: GEOGRID

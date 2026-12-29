@@ -357,9 +357,12 @@ The HRRR CONUS static file that the HRRR configurations take their
 geography from (static-source row hrrr-conus-v4,
 woof/data/static_sources/static-sources.v1.toml) is NOAA/NCEP
 operational HRRR v4 static data, a work of the United States Government
-and in the public domain. It is downloaded on first use from NCO's
+and in the public domain, except for its soil classes (SCT_DOM, SCB_DOM,
+SOILCTOP, SOILCBOT): those are Beijing Normal University's (Shangguan W.
+et al. 2014, doi:10.1002/2013MS000293), whose source states no licence.
+It is downloaded on first use from NCO's
 production tree,
-https://www.nco.ncep.noaa.gov/pmb/codes/nwprod/hrrr.v4.1.21/fix/conus/hrrr_geo_em.d01.nc,
+https://www.nco.ncep.noaa.gov/pmb/codes/nwprod/hrrr.v4.1.22/fix/conus/hrrr_geo_em.d01.nc,
 and is redistributed unmodified as an asset of the v2.8.7 release of this
 project, so the download survives NCO's version folders moving:
 
@@ -1615,16 +1618,19 @@ terms of their own:
 The dust door's archives are fetched from NCAR only and are not on the
 mirror: clayfrac_5m and sandfrac_5m are FAO-UNESCO Digital Soil Map of
 the World particle sizes (LeGrand et al. 2019, Geosci. Model Dev. 12,
-131; FAO's terms below), and NCAR states no producer or terms for erod.
+131; credit and licence below), and NCAR states no producer or terms for erod.
 
 Held out of the default set and fetched from NCAR only when named:
 
   * soiltype_top_30s and soiltype_bot_30s use the FAO-UNESCO Digital Soil
     Map of the World outside the United States (STATSGO, USDA public
-    domain, inside it). Its notes (Version 3.6, Jan 2003,
-    https://swat.tamu.edu/media/116411/notes.txt) say "(C) FAO/UNESCO,
-    1995 All rights reserved worldwide" and "The user shall not reproduce
-    for the benefit of third parties the data"; not permissive.
+    domain, inside it). Credit: FAO/UNESCO, Digital Soil Map of the World,
+    version 3.6 (2007), https://data.apps.fao.org/catalog/dataset/
+    446ed430-8383-11db-b9b2-000d939bc5d8, licensed CC BY 4.0
+    (https://creativecommons.org/licenses/by/4.0/); changed by NCAR to
+    30-second tiles of 16 texture classes. The notes of the 2003 CD-ROM,
+    "All rights reserved worldwide", are older than that licence. NCAR
+    states no terms for its tiles, so they stay out of the default set.
   * soiltemp_1deg is ISLSCP-I's 1987-88 ECMWF annual-mean temperature;
     the ISLSCP-I Vol. 4 record at CEDA states Permitted Use "Unstated" and
     NCAR states none; licence unclear.
