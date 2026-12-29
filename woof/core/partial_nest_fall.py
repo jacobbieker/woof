@@ -57,7 +57,8 @@ FALLING = {1: ("qr",), 2: ("qr", "qs", "qg", "qi"), 13: ("qr", "qs", "qi"),
            6: ("qr", "qs", "qg", "qi"), 16: ("qr", "qs", "qg", "qi"),
            24: ("qr", "qs", "qg", "qh", "qi"), 26: ("qr", "qs", "qg", "qh", "qi"),
            8: _ALL, 10: _ALL, 28: _ALL, 38: _ALL,
-           9: ("qi", "qs", "qg", "qh", "qr"), 18: _ALL + ("qh",)}
+           9: ("qi", "qs", "qg", "qh", "qr"), 18: _ALL + ("qh",),
+           **{mp: ("qc", "qi", "qr") for mp in (50, 51, 53)}, 52: ("qc", "qi", "qi2", "qr")}
 #: Morrison's droplet number is a constant of the scheme and does not fall.
 NUMBER_OF = {**{mp: {} for mp in (1, 2, 3, 4, 6, 7, 13, 24, 97)}, **{mp: {"qr": "nr"} for mp in (14, 16, 26)},
              8: {"qi": "ni", "qr": "nr"},
@@ -65,9 +66,14 @@ NUMBER_OF = {**{mp: {} for mp in (1, 2, 3, 4, 6, 7, 13, 24, 97)}, **{mp: {"qr": 
              28: {"qc": "nc", "qi": "ni", "qr": "nr"},
              38: {"qc": "nc", "qi": "ni", "qg": "ng", "qr": "nr"},
              9: {"qi": "ni", "qs": "ns", "qg": "ng", "qh": "nh", "qr": "nr"},
-             18: {"qc": "qndrop", "qi": "qni", "qs": "qns", "qg": "qng", "qh": "qnh", "qr": "qnr"}}
-#: What else is carried by the falling mass (graupel and hail volume).
-CARRIED = {38: ("qvolg",), 18: ("qvolg", "qvolh")}
+             18: {"qc": "qndrop", "qi": "qni", "qs": "qns", "qg": "qng", "qh": "qnh", "qr": "qnr"},
+             50: {"qi": "ni", "qr": "nr"},
+             **{mp: {"qc": "nc", "qi": "ni", "qr": "nr"} for mp in (51, 53)},
+             52: {"qc": "nc", "qi": "ni", "qi2": "ni2", "qr": "nr"}}
+#: What else is carried by the falling mass: graupel and hail volume; P3's rime
+#: mass and volume, and its sixth moment, which falls faster than the mass.
+CARRIED = {38: ("qvolg",), 18: ("qvolg", "qvolh"), 50: ("qir", "qib"), 51: ("qir", "qib"),
+           52: ("qir", "qib", "qir2", "qib2"), 53: ("qir", "qib", "qzi")}
 #: Schemes whose fallout pass holds numbers and volumes per m3.
 PER_VOLUME = (9, 18)
 
@@ -81,7 +87,7 @@ def fields_of(mp: int) -> tuple:
 INLINE = (2, 3, 4, 6, 7, 13, 14, 16, 24, 26, 97)
 #: Carried when the key is set, and not by default: a storm's water budget does
 #: not close with them.
-NOT_BY_DEFAULT = (3, 4, 9, 13, 14, 18)
+NOT_BY_DEFAULT = (3, 4, 9, 13, 14, 18, 50, 51, 52, 53)
 #: Measured and taken, and refused all the same, with the reason.
 UNSTABLE = {
     9: ("Milbrandt-Yau's hail and graupel can grow without limit at the band's top: a two-way "
@@ -100,7 +106,9 @@ LOST_IN_STORMS = {
     16: ("WDM6", "19% and 196%"), 24: ("WSM7", "24% and 61%"), 26: ("WDM7", "23% and 111%"),
     2: ("Lin", "29% and 67%"), 7: ("Goddard", "29% and 82%"), 97: ("Goddard (97)", "20% and 188%"),
     9: ("Milbrandt-Yau", "a gain of 16% and a loss of 78%"), 13: ("SBU-YLin", "13% and 297%"),
-    18: ("NSSL two-moment", "14% and 46%")}
+    18: ("NSSL two-moment", "14% and 46%"),
+    50: ("P3", "11% and 155%"), 51: ("P3", "9% and 150%"), 52: ("P3", "27% and 109%"),
+    53: ("P3", "14% and 199%")}
 
 _TWO_LEVELS = ("carry_fallout with mp_physics {}: two bands with different k_top share columns "
                "of one parent, and its kernel measures at one level per column")
@@ -116,7 +124,7 @@ def refuse(pcfg, ccfg) -> None:
     if pair != (8, 1) and (pair[0] != pair[1] or pair[0] not in FALLING):
         raise PartialNestRefused(
             f"carry_fallout with mp_physics {pair[1]} in the band under {pair[0]}: "
-            "carried for Thompson (8, 28, 38), Morrison (10), NSSL (18), "
+            "carried for Thompson (8, 28, 38), Morrison (10), NSSL (18), P3 (50 to 53), "
             "WSM (3, 4, 6, 24), WDM (14, 16, 26), Lin (2), Goddard (7, 97), SBU-YLin (13) or Kessler (1) in both, and for Kessler under Thompson (8)")
     if pair[0] in UNSTABLE:
         raise PartialNestRefused(f"carry_fallout with mp_physics {pair[0]}: {UNSTABLE[pair[0]]}.  "
@@ -125,6 +133,9 @@ def refuse(pcfg, ccfg) -> None:
         raise PartialNestRefused(
             "carry_fallout with thompson_version = 'wrf_39_noaa' and mp_physics 28: its "
             "rain and ice fall in place and are not measured")
+    if pair[0] in (50, 51, 52, 53) and getattr(pcfg, "p3_backend", "cuda") == "reference":
+        raise PartialNestRefused(
+            "carry_fallout with p3_backend = 'reference': the host path's fallout is not measured")
     if (pair[0] == 26 and getattr(pcfg, "wdm7_version", None) == "wrf_481"
             and getattr(pcfg, "wdm7_rain_fall_conserves_water", True) is not True):
         raise PartialNestRefused(
@@ -403,8 +414,16 @@ class FallThrough:
             return cp.repeat(cp.repeat(self.flux[name], r, axis=0), r, axis=1)[inner] * share
 
         if int(nest.ccfg.mp_physics) == int(nest.pcfg.mp_physics):
+            # P3's state holds (N Z)**0.5; what fell is Z (module_mp_p3.F:826-838).
+            sixth = None
+            if "qzi" in self.flux:
+                sixth = part("qzi") + cp.where(
+                    c.ni[at] > DTYPE(0.0), c.qzi[at] ** 2 / cp.maximum(c.ni[at], DTYPE(1e-14)), DTYPE(0.0))
             for name in self.flux:
-                getattr(c, name)[at] += part(name)
+                if name != "qzi":
+                    getattr(c, name)[at] += part(name)
+            if sixth is not None:
+                c.qzi[at] = cp.sqrt(sixth * c.ni[at])
             return
         frozen = sum(part(name) for name in _FROZEN)
         c.qr[at] += part("qr") + part("qc") + frozen

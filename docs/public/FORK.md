@@ -5932,7 +5932,8 @@ volume) that fall with them. It runs with Thompson (`mp_physics` 8, 28 or 38),
 Morrison (10), WSM6 (6), WSM7 (24), WDM6 (16), WDM7 (26), Lin (2), Goddard (7 and 97)
 or Kessler (1) in band and parent, and with Kessler under
 Thompson 8, where everything enters as rain and the band's top level gives up
-the heat of fusion. WSM3 (3), WSM5 (4), WDM5 (14), SBU-YLin (13) and NSSL two-moment (18) also take it
+the heat of fusion. WSM3 (3), WSM5 (4), WDM5 (14), SBU-YLin (13), NSSL two-moment (18)
+and P3 (50 to 53, with the rime mass, the rime volume and the sixth moment) also take it
 when the key is set; the default is off there, and loading such a band says so. With Milbrandt-Yau (9),
 with any other scheme, with Thompson 28's
 `thompson_version = "wrf_39_noaa"`, and with WDM7's
@@ -5975,6 +5976,10 @@ The other schemes in the same two storms, water error as a share of the rain:
 | SBU-YLin (13), off by default | -13.2% / +13.5% / +0.3% | -297% / +26.8% / +6.3% |
 | Milbrandt-Yau (9), the key is refused | +16.4% / stopped / +12.5% | -77.7% / not run / +8.1% |
 | NSSL two-moment (18), off by default | -14.2% / +6.4% / -0.2% | -46.0% / +0.5% / -0.8% |
+| P3 (50), off by default | -10.5% / +17.0% / -0.6% | -155% / +9.4% / -1.1% |
+| P3 (51), off by default | -8.6% / +21.6% / -0.4% | -150% / +11.1% / -0.8% |
+| P3 (52), off by default | -27.4% / +21.1% / +0.3% | -109% / +16.3% / -7.6% |
+| P3 (53), off by default | -14.2% / +23.2% / -0.5% | -199% / +8.1% / -0.8% |
 
 The second storm rains little with WSM3, WSM5, WDM5 and SBU-YLin (0.6e9 to 3.9e9 kg),
 so its shares are large there. In the supercell a band with one of the schemes

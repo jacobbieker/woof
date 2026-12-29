@@ -27,7 +27,9 @@ PAIRS = {"thompson": (8, 8), "kessler": (1, 1), "kessler_under_thompson": (8, 1)
          "wdm5": (14, 14), "wdm6": (16, 16), "wdm7": (26, 26),
          "wsm3": (3, 3), "wsm5": (4, 4), "wsm7": (24, 24),
          "milbrandt": (9, 9), "nssl": (18, 18),
-         "lin": (2, 2), "goddard": (7, 7), "sbu_ylin": (13, 13), "goddard_3ice": (97, 97)}
+         "lin": (2, 2), "goddard": (7, 7), "sbu_ylin": (13, 13), "goddard_3ice": (97, 97),
+         **{f"p3_{mp}": (mp, mp) for mp in (50, 51, 52, 53)}}
+P3 = (50, 51, 52, 53)
 INLINE = (2, 3, 4, 6, 7, 13, 14, 16, 24, 26, 97)
 #: Their remap loses what falls in a column's top two levels.
 OPEN_TOP = (6, 14, 16, 26)
@@ -38,12 +40,15 @@ NUMBER_PER_MASS = {8: {"qr": 1.5e6, "qi": 1e9},
                    10: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6},
                    9: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6, "qh": 1e5},
                    18: {"qr": 1.5e6, "qi": 1e9, "qs": 1e7, "qg": 1e6, "qh": 1e5, "qc": 1e11},
+                   50: {"qr": 1.5e6, "qi": 1e7},
+                   **{mp: {"qr": 1.5e6, "qi": 1e7, "qc": 1e11} for mp in (51, 53)},
+                   52: {"qr": 1.5e6, "qi": 1e7, "qi2": 1e6, "qc": 1e11},
                    2: {}, 3: {}, 4: {}, 6: {}, 7: {}, 13: {}, 24: {}, 97: {},
                    14: {"qr": 1.5e6}, 16: {"qr": 1.5e6}, 26: {"qr": 1.5e6}}
 SURFACE = {3: "wsm3_conservative_surface", 4: "wsm5_conservative_surface",
            24: "wsm7_conservative_surface", 6: "wsm6_conservative_surface", 16: "wdm6_conservative_surface"}
-WATER = ("qv", "qc", "qr", "qi", "qs", "qg", "qh")
-ICE = ("qi", "qs", "qg", "qh")
+WATER = ("qv", "qc", "qr", "qi", "qi2", "qs", "qg", "qh")
+ICE = ("qi", "qi2", "qs", "qg", "qh")
 
 
 def _water(state):
@@ -62,25 +67,30 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
     p, k = nest.parent, nest.k
     above = slice(k - 2, k + 4)
     p.qr[above] = 2e-3
-    for name, q in {"qs": 5e-4, "qi": 1e-4, "qg": 1e-3, "qh": 5e-4}.items():
+    for name, q in {"qs": 5e-4, "qi": 1e-3 if parent_mp in P3 else 1e-4, "qi2": 5e-4, "qg": 1e-3, "qh": 5e-4}.items():
         if name in FALLING[parent_mp]:
             getattr(p, name)[above] = q
-    if parent_mp in (9, 18):
+    if parent_mp in (9, 18) + P3:
         for name, number in NUMBER_OF[parent_mp].items():
             getattr(p, number)[above] = NUMBER_PER_MASS[parent_mp][name] * getattr(p, name)[above]
         if parent_mp == 18:
             p.qvolg[above], p.qvolh[above] = p.qg[above] / 500.0, p.qh[above] / 800.0
+        for c in ("", "2")[:(parent_mp in P3) + (parent_mp == 52)]:     # half rime, 400 kg/m3
+            getattr(p, "qir" + c)[above] = 0.5 * getattr(p, "qi" + c)[above]
+            getattr(p, "qib" + c)[above] = getattr(p, "qir" + c)[above] / 400.0
+        if parent_mp == 53:                      # (N Z)**0.5 of exponential spheres, 500 kg/m3
+            p.qzi[above] = 0.0171 * p.qi[above]
     elif "qr" in NUMBER_OF[parent_mp]:
         p.nr[above] = 2e3
     if parent_mp == 3:                           # its cloud water is ice, and falls, below 0 C
         p.qc[above] = 1e-4
-    if parent_mp not in (1, 9, 18) + INLINE:
+    if parent_mp not in (1, 9, 18) + INLINE + P3:
         p.ni[above] = 1e5
     if parent_mp == 10:
         p.ns[above], p.ng[above] = 5e3, 1e3
     if parent_mp == 38:
         p.ng[above], p.qvolg[above] = 1e3, 2e-6
-    if parent_mp in (10, 18, 28, 38):            # cloud water falls there too, in cloudy air
+    if parent_mp in (10, 18, 28, 38) + P3:            # cloud water falls there too, in cloudy air
         import cupy as cp
         thb = p.thb if p.thb.ndim == 3 else p.thb[:, None, None]
         theta, sat = (thb + p.thp)[above], 0.0
@@ -90,7 +100,8 @@ def falling_band(parent_mp, child_mp, *, build=None, **band):
             sat = 0.622 * es / (p.p[above] - es)
         p.qv[above] = sat
         p.qc[above] = 1e-3
-        getattr(p, NUMBER_OF[parent_mp].get("qc", "nc"))[above] = 1e8
+        if parent_mp != 50:                      # its droplet number is a constant
+            getattr(p, NUMBER_OF[parent_mp].get("qc", "nc"))[above] = 1e8
     p.qr[above, :, ::2] *= np.float32(0.5)       # not uniform, in x or in y
     p.qr[above, ::3] *= np.float32(0.7)
     return nest
@@ -143,6 +154,8 @@ def test_what_is_not_measured_is_refused_by_name():
     from woof.core.partial_nest_fall import refuse
     with pytest.raises(PartialNestRefused, match="wrf_39_noaa"):
         refuse(*(NS(mp_physics=28, thompson_version="wrf_39_noaa"),) * 2)
+    with pytest.raises(PartialNestRefused, match="p3_backend"):
+        refuse(*(NS(mp_physics=50, p3_backend="reference"),) * 2)
     for conserves in (True, False):
         wdm7 = NS(mp_physics=26, wdm7_version="wrf_481", wdm7_rain_fall_conserves_water=conserves)
         if conserves:
@@ -247,7 +260,7 @@ def test_the_default_follows_the_mode_and_the_schemes(tmp_path, monkeypatch):
     for other in (beside, replace(first, carry_fallout=False), replace(first, k_top=band.k_top)):
         assert default_choice(band, wsm6, wsm6, (other,)) == (True, None)
     assert default_choice(band, thompson, thompson, (first,)) == (True, None)
-    for mp in (3, 4, 9, 13, 14, 18):
+    for mp in (3, 4, 9, 13, 14, 18, 50, 51, 52, 53):
         wdm = replace(thompson, mp_physics=mp)
         on, note = default_choice(band, wdm, wdm)
         assert not on and "carry_fallout = true turns it on" in note
@@ -403,11 +416,21 @@ def test_the_band_gains_what_the_parent_drops(pair):
         if parent_mp == 18:                      # filled at 500 and 800 kg/m3
             np.testing.assert_allclose(flux["qvolg"] * 500.0, flux["qg"], rtol=0.15)
             np.testing.assert_allclose(flux["qvolh"] * 800.0, flux["qh"], rtol=0.15)
-        if parent_mp in (10, 18):
+        if parent_mp in P3:                      # filled as half rime
+            for cat in ("", "2")[:1 + (parent_mp == 52)]:
+                assert flux["ni" + cat].max() > 0.0
+                np.testing.assert_allclose(flux["qir" + cat], 0.5 * flux["qi" + cat], rtol=0.3)
+                np.testing.assert_allclose(flux["qib" + cat] * 400.0, flux["qir" + cat], rtol=0.3)
+        if parent_mp == 53:                      # Z itself, not the (N Z)**0.5 of the state
+            per_mass = flux["qzi"] / flux["qi"] / (0.0171 ** 2 / NUMBER_PER_MASS[53]["qi"])
+            assert 0.5 < per_mass.min() and per_mass.max() < 10.0, (per_mass.min(), per_mass.max())
+        if parent_mp in (10, 18) + P3:
             assert flux["qc"].max() > 0.0
 
     top, r = nest.k - 1, nest.band.parent_grid_ratio
     names = [n for n in dict.fromkeys(WATER + fields_of(parent_mp) + ("thp",)) if getattr(c, n, None) is not None]
+    if parent_mp == 53:                          # as much ice there as enters, of another Z per N
+        c.qi[top], c.ni[top], c.qzi[top] = 2e-6, 10.0, 5e-8
     old = {n: _host(getattr(c, n)) for n in names}
     exner = (_host(c.p[top]) / P0) ** RCP
     for _ in range(fall.ratio + 1):               # one too many adds nothing
@@ -424,6 +447,10 @@ def test_the_band_gains_what_the_parent_drops(pair):
     np.testing.assert_allclose(got[inner], entered[inner], rtol=2e-3)
     if child_mp == parent_mp:
         assert not gain["thp"].any()
+        if parent_mp == 53:                      # held as (N Z)**0.5; Z is what enters
+            ni, was = _host(c.ni), old["ni"]
+            assert flux["qzi"].min() > 0.0
+            gain["qzi"] = _host(c.qzi) ** 2 / np.maximum(ni, 1e-14) - old["qzi"] ** 2 / np.maximum(was, 1e-14)
         for n in fields_of(parent_mp):
             np.testing.assert_allclose((gain[n][top] * mass)[inner],
                                        np.kron(flux[n], np.ones((r, r)))[inner],
@@ -621,7 +648,8 @@ def test_what_enters_the_top_level_falls_out_of_it(mp):
 
 
 # Fall speeds (m/s) that 1 g/kg of each kind (0.1 g/kg of cloud ice) can have.
-FALL_SPEED = {"qi": (0.1, 1.5), "qs": (0.3, 2.5), "qg": (1.0, 12.0), "qh": (2.0, 20.0)}
+# P3's second category (qi2) holds large unrimed crystals here: snow's speeds.
+FALL_SPEED = {"qi": (0.1, 1.5), "qi2": (0.3, 2.5), "qs": (0.3, 2.5), "qg": (1.0, 12.0), "qh": (2.0, 20.0)}
 
 
 @requires_gpu
@@ -668,6 +696,23 @@ def test_ice_in_the_top_level_falls_out_of_it(mp):
         # Against what fell, not against the column: one step moves < 1 %.
         lost = ((_column_water(c) + rain - before) / before)[inner] * amount / below
         assert np.abs(lost).max() < 0.05, (n, np.abs(lost).max())
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_p3s_fused_path_measures_the_same_fallout():
+    """``p3_backend = "fused"`` runs other launches: the same bits must fall."""
+    _skip_strict()
+    from dataclasses import replace
+    from woof.core.microphysics import apply as apply_microphysics
+    flux = {}
+    for backend in ("cuda", "fused"):
+        nest = falling_band(53, 53, carry_fallout=True)
+        apply_microphysics(nest.parent, replace(nest.pcfg, p3_backend=backend), float(nest.pcfg.dt))
+        flux[backend] = {n: _host(v) for n, v in nest.fall.flux.items()}
+    assert flux["fused"]["qi"].min() > 0.0
+    for n, v in flux["cuda"].items():
+        np.testing.assert_array_equal(flux["fused"][n], v, err_msg=n)
 
 
 @requires_gpu

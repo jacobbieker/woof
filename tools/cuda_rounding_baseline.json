@@ -6823,7 +6823,7 @@
    },
    {
     "file": "woof/core/p3_device.py",
-    "sha256": "704eaf0c853272f768434c24a649bc576f1a31dcaf76962c67c347b707710a10"
+    "sha256": "75fa506443de7ae0234339b14c60d57ee50290e90d0baabd1700fe8dde5e874a"
    },
    {
     "file": "woof/core/pbl_budget.py",
