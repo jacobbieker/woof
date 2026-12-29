@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,7 @@ import netCDF4 as nc
 import numpy as np
 
 from .level2_decoder import DecodedRadarData, MomentGrid, SweepData
+from .nexrad_sites import OUTLYING_SITES
 from .radar_birds import (BIRD_LOW_RHO, BIRD_LOW_RHO_SHARE, BIRD_ORDER_MAX_DBZ, BIRD_RANGE_M, bird_layers, flying,
                           layer_of)
 
@@ -653,7 +655,10 @@ _HORIZON: Dict[str, Any] = {}
 def hill_angle(icao: str, az_deg: np.ndarray, r_m: np.ndarray) -> Optional[np.ndarray]:
     """Highest ground angle (degrees, float32) on the way to each gate (radial, gate); None for a radar not in the table.
 
-    ``wsr88d_horizon.npz`` holds it per site, degree of azimuth and 5 km of range, for the bent beam (4/3 earth)."""
+    ``wsr88d_horizon.npz`` holds it per site, degree of azimuth and 5 km of range, for the bent beam (4/3 earth).
+    WOOF_RDA_OUTLYING_HILLS=0 leaves the sites outside the lower 48 without hills, as before they were in the table."""
+    if icao in OUTLYING_SITES and os.environ.get("WOOF_RDA_OUTLYING_HILLS", "1").strip().lower() in ("0", "false", "no", "off"):
+        return None
     if not _HORIZON:
         with np.load(Path(__file__).with_name("wsr88d_horizon.npz")) as f:
             _HORIZON.update(zip(f["sites"].tolist(), f["hundredths"]))
