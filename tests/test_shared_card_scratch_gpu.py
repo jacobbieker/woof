@@ -180,6 +180,8 @@ def test_each_card_has_its_own_tempo_runtime(monkeypatch):
 @pytest.mark.gpu
 def test_dropping_the_kernels_drops_the_graphs_that_launch_them(forecast_wsm6, monkeypatch):
     """The battery unloads every module after a test that switched numerics; a kept graph replayed after that crashed."""
+    if getattr(cp, "__woof_facade__", False):
+        pytest.skip("only CuPy's kernel modules are unloaded")
     from conftest import drop_kernel_handles
     from woof.core import physics_graph, wsm6
     monkeypatch.setattr(physics_graph, "_DEVICE_THREADS", {})     # the two ranks above turned this card's graphs off
