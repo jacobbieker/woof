@@ -65,8 +65,38 @@ def own_install_lines(text: str | None) -> str | None:
     if not text or DISTRIBUTION_NAME != METAL_DISTRIBUTION_NAME:
         return text
     return "\n".join(re.sub(r"(?<![\w/-])recast-woof(?![\w/-])", METAL_DISTRIBUTION_NAME, line)
-                     if "pip install" in line and "pip uninstall" not in line else line
+                     if "pip install" in line and "pip uninstall" not in line
+                     else re.sub(r"(?<![\w/-])recast-woof\[", METAL_DISTRIBUTION_NAME + "[", line)
                      for line in text.split("\n"))
+
+
+def name_own_distribution_in_output() -> None:
+    """Put what a command of a metal-woof install prints through :func:`own_install_lines`.
+
+    Some sixty messages of upstream's modules name recast-woof.  Only ``write`` of the two text streams is replaced:
+    bytes, ``isatty`` and the descriptors stay the stream's own.
+    """
+
+    from woof import DISTRIBUTION_NAME, METAL_DISTRIBUTION_NAME
+
+    if DISTRIBUTION_NAME != METAL_DISTRIBUTION_NAME:
+        return
+    for stream in (sys.stdout, sys.stderr):
+        plain = getattr(stream, "write", None)
+        if plain is None or getattr(plain, "names_own", False):
+            continue
+
+        def write(text, plain=plain):
+            if isinstance(text, str) and "recast-woof" in text:
+                plain(own_install_lines(text))
+                return len(text)
+            return plain(text)
+
+        write.names_own = True  # type: ignore[attr-defined]
+        try:
+            stream.write = write  # type: ignore[method-assign,union-attr]
+        except AttributeError:
+            pass
 
 
 def carrier() -> str:
