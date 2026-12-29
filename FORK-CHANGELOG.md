@@ -12,6 +12,10 @@ releases and is kept as upstream wrote it.
   from rest until the forecast is useless, depending on the grid and on the height of the band's top. The default
   (`["t"]`) and every number stay as they were. Checkpoints of runs that already return these fields resume without
   the key, with a warning.
+- Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
+  which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
+  releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds
+  two such kernels for newer cards. No such image is used any more. Other runs are not affected.
 - `metal-woof` on PyPI again, up to once a day, and under PyPI's file limit: the Mac wheel leaves out NVIDIA-only files
   and the reference data of `woof verify`, and carries its Rust programs as one archive, unpacked on first use into
   `~/.cache/woof/native` (about 105 MB; `WOOF_NATIVE_DIR` names another folder). The last version published before,

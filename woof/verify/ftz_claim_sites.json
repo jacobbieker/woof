@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6336,
+  "site_count": 6350,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6269
+    "prose": 6283
   },
   "sites": [
     {
@@ -107,7 +107,7 @@
     },
     {
       "file": "FORK-CHANGELOG.md",
-      "line": 1435,
+      "line": 1441,
       "kind": "prose",
       "anchor": "instruction, with the GPU's reciprocal seed (`rcp.approx.ftz.f64`) from a table the A6000 measured and the GPU's",
       "anchor_sha256": "43062d61e2a971a8da0980e72ad46f071623b40c29ae0f4745fbfbd4226ab9e4",
@@ -118,7 +118,7 @@
     },
     {
       "file": "FORK-CHANGELOG.md",
-      "line": 1549,
+      "line": 1555,
       "kind": "prose",
       "anchor": "valid and default words do not move. The numerics mode (`f64` soft/df64, subnormals, contraction) and the",
       "anchor_sha256": "e4a7482476970718c86d3a60a5662af43b23682b758bfa4191875fb55960a707",
@@ -129,7 +129,7 @@
     },
     {
       "file": "FORK-CHANGELOG.md",
-      "line": 1745,
+      "line": 1751,
       "kind": "prose",
       "anchor": "(`tests/test_metal_facade_f64_device.py`: 0 mismatches over random, subnormal, signed-zero, infinite and",
       "anchor_sha256": "f614804dc76e4d7f165de676094755c94fb500547aa2f03ecae45482dbce9626",
@@ -1669,7 +1669,7 @@
     },
     {
       "file": "docs/public/FORK.md",
-      "line": 8222,
+      "line": 8233,
       "kind": "prose",
       "anchor": "binary32 subnormal results) run in the same soft binary64 on the GPU, with",
       "anchor_sha256": "6c33221c0938a2a00912d7da943a4dad326994d784e734ec3ffc7e2dcb96a5ed",
@@ -17497,8 +17497,107 @@
       "attribution": "unattributed"
     },
     {
+      "file": "tests/test_kernel_aot.py",
+      "line": 551,
+      "kind": "prose",
+      "anchor": "def test_an_exact_image_that_flushes_subnormals_is_not_served(tmp_path, monkeypatch):",
+      "anchor_sha256": "c63e4372eab73ced053176a70460495ce6211bc60310c31f0ebffe3d8c855e53",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_aot.py",
+      "line": 553,
+      "kind": "prose",
+      "anchor": "asked = [\"--ftz=false\", \"-DGPUWM_WRF_EXACT=1\"]",
+      "anchor_sha256": "e0c0fcf52100eb34857ed330174ffc59c1d260b89c8910151d8e21314d4f7517",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_aot.py",
+      "line": 555,
+      "kind": "prose",
+      "anchor": "bad = dict(good, effective_compile={\"options\": [*asked, \"-ftz=true\"]})",
+      "anchor_sha256": "ad834995022f533dabc692cb6df303489f42f5ab6d66b0d6b594824c83be70b9",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_aot.py",
+      "line": 560,
+      "kind": "prose",
+      "anchor": "def test_no_shipped_exact_image_flushes_subnormals():",
+      "anchor_sha256": "4a99230fe364befb349c3cd33678e1e0275e8a9e524641d4265f2f9e4adb4060",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_aot.py",
+      "line": 561,
+      "kind": "prose",
+      "anchor": "\"\"\"The image of a GPUWM_WRF_EXACT=1 request is the one that run compiles itself: without CuPy's appended -ftz=true.",
+      "anchor_sha256": "aca15a6e638a8a791acdfe72369ee2477fb0411bdec742c85e978ef7b8b4d022",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_aot.py",
+      "line": 571,
+      "kind": "prose",
+      "anchor": "assert not (\"-DGPUWM_WRF_EXACT=1\" in options and \"-ftz=true\" in options), entry[\"arguments\"][\"module_key\"]",
+      "anchor_sha256": "a365406d0593240a0018c2696ab8a3d771d185a921e616c090dca1cddd8b1b4a",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
       "file": "tests/test_kernel_aot_raw.py",
-      "line": 137,
+      "line": 79,
+      "kind": "prose",
+      "anchor": "\"\"\"A raw request holds CuPy's -ftz=true already, and an exact run's own compile takes it out (woof.wrf_exact).\"\"\"",
+      "anchor_sha256": "4684b857ab04b91b5c0be15e50b844e3b187fa8af8d32db414a1c005cf60d881",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_aot_raw.py",
+      "line": 88,
+      "kind": "prose",
+      "anchor": "kernel_aot_build.compile_entry(aot.recipe(request() | {\"options\": [*exact, \"-ftz=true\"]}), \"sm_120\")",
+      "anchor_sha256": "ddcefa9e1d09db4af6d529ad948f719ee4904785a06434fa3eeb3aeb2fff9409",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_aot_raw.py",
+      "line": 90,
+      "kind": "prose",
+      "anchor": "assert \"-ftz=true\" in ordinary and \"-ftz=true\" not in exact",
+      "anchor_sha256": "e90d07ba64f77b3eb973c4f38d480bf64d30e1f1962a312d7d841c29b4f30001",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "tests/test_kernel_aot_raw.py",
+      "line": 152,
       "kind": "prose",
       "anchor": "fast = strict | {\"options\": [\"--std=c++17\", \"--ftz=false\", \"--fmad=true\"]}",
       "anchor_sha256": "9595ab90393d5fec89ce12de669a391135fcca528ac80c8bc95d76915ad4dd38",
@@ -68262,6 +68361,28 @@
       "attribution": "unattributed"
     },
     {
+      "file": "woof/kernel_aot.py",
+      "line": 556,
+      "kind": "prose",
+      "anchor": "\"\"\"Whether ``row`` is a GPUWM_WRF_EXACT=1 image built with CuPy's appended -ftz=true, which that run takes out.",
+      "anchor_sha256": "9021b6759ad50d33f9c42dec3429592edab36c870aa094c6394a013c62f32901",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/kernel_aot.py",
+      "line": 561,
+      "kind": "prose",
+      "anchor": "return \"-DGPUWM_WRF_EXACT=1\" in (row.get(\"options\") or ()) and \"-ftz=true\" in built",
+      "anchor_sha256": "1ce7e3d9ac555ab0d09450460b1d407013aefdbc0b443e2f1e1b535028a93131",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
       "file": "woof/kernel_aot_build.py",
       "line": 54,
       "kind": "prose",
@@ -68333,6 +68454,39 @@
       "kind": "prose",
       "anchor": "options = _retain_subnormals(row[\"source\"], options)",
       "anchor_sha256": "74d66ac93ac22d0f1ddab52e84e23fb4509bb362511744246485f9b1c89f3b21",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/kernel_aot_build.py",
+      "line": 87,
+      "kind": "prose",
+      "anchor": "# An exact run takes CuPy's appended -ftz=true out again (woof.wrf_exact.install).  THE BREAKAGE THIS PREVENTS",
+      "anchor_sha256": "1b97861e26ec90efcfe2bc32d2c9cb744ccb14bf0203822f2aba1fa169f6a75b",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/kernel_aot_build.py",
+      "line": 88,
+      "kind": "prose",
+      "anchor": "# (sm86 pack, 18 Dec 2026): built with it, five images flushed subnormal numbers that the run's own compile keeps.",
+      "anchor_sha256": "b7ebbe5b431b4f066b9d5536b7013b59cb87ab11fca2d1f576a356387e0f2302",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/kernel_aot_build.py",
+      "line": 89,
+      "kind": "prose",
+      "anchor": "options = tuple(option for option in options if option != \"-ftz=true\")",
+      "anchor_sha256": "387e4dd5cdd8713592815fd9c11bc29382d1a3b9f81584d131f3ffe2e6c71de9",
       "route": null,
       "mechanism": null,
       "asserted_token": null,
@@ -68505,7 +68659,7 @@
     },
     {
       "file": "woof/kernel_plan.py",
-      "line": 983,
+      "line": 985,
       "kind": "prose",
       "anchor": "options.append(\"-ftz=true\")",
       "anchor_sha256": "be1e4e1bab657b0896783e22557a2db90e28f87e9e95e164ecf2291be4b4b675",
