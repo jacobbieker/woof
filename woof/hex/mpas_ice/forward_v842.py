@@ -87,6 +87,7 @@ from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean.forward_v842 import calendar_of, format_time, parse_time
 from woof import quirk_corrections
 
+from . import fct_e3sm, iceshelf_melt_e3sm
 from . import (advection_v842, analysis_v842, geometry_v842, rkind, statistics_v842, subglacial_hydro_v842, thermal_init_v842,
                velocity_simple_v842)
 from . import time_integration_fe_v842 as fe
@@ -298,6 +299,13 @@ def check_config(config: dict, precision: str, velocity: dict) -> None:
                 "on_a_sphere = .false. with 'from_vertex_barycentric'")
     # as the step sees it: a thermal solver turns config_tracer_advection = 'none' into 'fo'
     fe._check_config(setup_config_options(config), precision, velocity)
+
+
+def require_state(config: dict, pools: dict) -> None:
+    """Refuse, before a step changes the state, one that lacks what E3SM's transport or melt reads."""
+    if fct_e3sm.wanted(config):
+        fct_e3sm.require_mesh(pools["mesh"], config)
+    iceshelf_melt_e3sm.require_fields(pools["geometry"], config)
 
 
 def setup_config_options(config: dict) -> dict:
@@ -553,6 +561,7 @@ def cold_start(*, pools: dict, config: dict, on_statistics=None, on_analysis=Non
     precision = rkind.precision_of(g["thickness"])
     real = rkind.PRECISIONS[precision]
     check_config(config, precision, v)
+    require_state(config, pools)
     for name in ("edgeNormalVectors", "coeffs_reconstruct"):
         if name not in m or not bool(cp.any(m[name] != 0)):
             _refuse(name, "missing" if name not in m else "all zero",
@@ -635,6 +644,7 @@ def advance(*, pools: dict, config: dict, clock: Clock, n_steps: int | None = No
     precision = rkind.precision_of(g["thickness"])
     real = rkind.PRECISIONS[precision]
     check_config(config, precision, pools["velocity"])
+    require_state(config, pools)
     config = setup_config_options(config)
     adaptive = bool(config["config_adaptive_timestep"])
     if adaptive and clock.force_interval is None:
@@ -744,6 +754,7 @@ def read_restart(path, *, config: dict, precision: str | None = None) -> tuple[d
     if precision is not None and precision != stored:
         _refuse("precision", precision, f"the restart's arrays are RKIND {stored}", f"precision = '{stored}'")
     check_config(config, stored, pools["velocity"])
+    require_state(config, pools)
     if bool(config["config_adaptive_timestep"]) != (clock.force_interval is not None):
         _refuse("config_adaptive_timestep", config["config_adaptive_timestep"],
                 "the restart's clock was " + ("adaptive" if clock.force_interval is not None else "fixed"),

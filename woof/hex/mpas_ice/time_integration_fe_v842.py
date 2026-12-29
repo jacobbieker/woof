@@ -309,9 +309,13 @@ def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: d
         geometry_v842.calculate_mask(mesh=m, geometry=g, **masks)
     if moves or c["config_tracer_advection"] == "fo":
         _layer_thickness(precision, m, g)
-        _function(precision, "li_layer_thickness_edge_v842")(_grid(n_edges), block, (
-            g["layerThicknessEdge"], g["layerThickness"], v["normalVelocity"], m["cellsOnEdge"],
-            np.int32(n_edges), np.int32(n_levels)))
+        if fct:
+            fct_e3sm.layer_thickness_edge(out=g["layerThicknessEdge"], layer_thickness=g["layerThickness"],
+                                          layer_normal_velocity=v["layerNormalVelocity"], cells_on_edge=m["cellsOnEdge"])
+        else:
+            _function(precision, "li_layer_thickness_edge_v842")(_grid(n_edges), block, (
+                g["layerThicknessEdge"], g["layerThickness"], v["normalVelocity"], m["cellsOnEdge"],
+                np.int32(n_edges), np.int32(n_levels)))
     if moves:
         advection_v842.advect_thickness_tracers(
             mesh=m, geometry=g, velocity=v, thermal=t, dt=deltat,

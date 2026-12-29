@@ -77,7 +77,7 @@ FIELDS = {
                ("ismip6shelfMelt_basin", "i", ("nCells",), 1), ("ismip6shelfMelt_offset", "r", ("nCells",), 0.0),
                ("ismip6shelfMelt_gamma0", "r", (), 0.0)),
     "ismip7": (("connectedOceanMask", "i", ("nCells",), 0), *_ISMIP,
-               ("ismip7shelfMelt_3dSalinity", "r", ("nCells", LAYERS), 34.5),
+               ("ismip7shelfMelt_3dSalinity", "r", ("nCells", LAYERS), 34.5),     # with the salinity source 'data' only
                ("ismip7shelfMelt_Sdraft", "r", ("nCells",), 0.0), ("ismip7shelfMelt_K", "r", (), 0.0)),
 }
 _MAX_BINS, _BASINS = 500, 32
@@ -163,11 +163,19 @@ def check_config(config: dict, precision: str) -> None:
                 _refuse(name, option(config, name), "it must be positive", f"{name} > 0")
 
 
+def fields(config: dict) -> tuple:
+    """The rows of :data:`FIELDS` a run carries. The ocean's salinity is one only where it is read, so that a restart
+    that turns 'data' on is refused and does not melt with the Registry's default."""
+    data = option(config, "config_ismip7_melt_salinity_source") == "data"
+    return tuple(row for row in FIELDS.get(config.get("config_basal_mass_bal_float"), ())
+                 if data or row[0] != "ismip7shelfMelt_3dSalinity")
+
+
 def require_fields(geometry: dict, config: dict) -> None:
     """Refuse a geometry pool without the fields the option reads, by name (an input or a restart of a run
     without the option)."""
     kind = config.get("config_basal_mass_bal_float")
-    missing = [row[0] for row in FIELDS.get(kind, ()) if row[0] not in geometry]
+    missing = [row[0] for row in fields(config) if row[0] not in geometry]
     if missing:
         _refuse("config_basal_mass_bal_float", kind, "it reads fields this state does not carry: " + ", ".join(missing),
                 "a cold start from an input file (absent fields take their Registry defaults)")
@@ -251,7 +259,7 @@ def melt(*, mesh: dict, geometry: dict, config: dict, days_since_start: float = 
         g["ismip6shelfMelt_TFdraft"], g["ismip7shelfMelt_Sdraft"] if ismip7 else g["ismip6shelfMelt_TFdraft"], status,
         g["cellMask"], ocean, g["lowerSurface"], g["bedTopography"],
         g["cellMask"] if ismip7 else g["ismip6shelfMelt_basin"], g["ismip6shelfMelt_zOcean"], tf,
-        g["ismip7shelfMelt_3dSalinity"] if ismip7 else tf, real(option(config, "config_invalid_value_TF")),
+        g["ismip7shelfMelt_3dSalinity"] if data else tf, real(option(config, "config_invalid_value_TF")),
         real(option(config, "config_ismip7_melt_salinity")), np.int32(ismip7), np.int32(data), n,
         np.int32(tf.shape[1])))
     _raise(int(np.bitwise_or.reduce(status.get())))

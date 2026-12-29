@@ -5135,7 +5135,8 @@ friends). So far:
   melting under ice shelves from an ocean temperature profile or from the
   ISMIP6 and ISMIP7 thermal forcing (`config_basal_mass_bal_float =
   'temperature_profile'`, `'ismip6'` or `'ismip7'`). `woof hex ice run`
-  reads the forcing by E3SM's names from the input file, and
+  reads the forcing by E3SM's names from the input file's start record and
+  holds it for the whole run (E3SM can also update it from streams), and
   `woof hex ice options --lane e3sm` lists the added options.
 - MALI: the shallow-ice velocity solver, masks and geometry diagnostics,
   thermal initialisation, the thermal solver and basal melt, thickness

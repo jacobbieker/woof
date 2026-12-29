@@ -5,6 +5,7 @@
 //   components/mpas-albany-landice/src/mode_forward/
 //     mpas_li_advection_fct.F:64-540         li_tracer_advection_fct_tend
 //     mpas_li_advection_fct_shared.F:139-172 the masks of li_tracer_advection_fct_shared_init
+//     mpas_li_time_integration_fe_rk.F:1722-1738 calculate_layerThicknessEdge
 // Copyright (c) 2013-2018, Los Alamos National Security, LLC (LANS) and the
 // University Corporation for Atmospheric Research (UCAR); BSD-3-Clause, the
 // terms in licenses/LICENSE-MPAS-BSD-3-Clause.txt. This is not the version
@@ -49,6 +50,25 @@ __device__ __forceinline__ bool lf_cell(int c, int nCells) { return c >= 0 && c 
 __device__ __forceinline__ bool lf_dynamic(const int *cellMask, int cell, int nCells)
 {
     return cell >= 1 && cell <= nCells && (cellMask[cell - 1] & LF_MASK_DYNAMIC) == LF_MASK_DYNAMIC;
+}
+
+// calculate_layerThicknessEdge: the upwind thickness by the sign of the layer's own velocity (v8.4.2 takes the sign at
+// the layer's upper interface). As gfortran's max, the first argument stays where the two are equal (+0 and -0).
+extern "C" __global__ void li_fct_layer_thickness_edge_e3sm(
+    rk *layerThicknessEdge, const rk *layerThickness, const rk *layerNormalVelocity, const int *cellsOnEdge,
+    int nCells, int nEdges, int nLevels)
+{
+    const int e = blockIdx.x * blockDim.x + threadIdx.x;
+    if (e >= nEdges) return;
+    const int c1 = cellsOnEdge[2 * e] - 1, c2 = cellsOnEdge[2 * e + 1] - 1;
+    for (int k = 0; k < nLevels; ++k) {
+        const rk sign = LF_SIGN1(layerNormalVelocity[e * nLevels + k]);
+        const rk a = M(sign, lf_cell(c1, nCells) ? layerThickness[c1 * nLevels + k] : LF_C(0.0));
+        const rk b = M(M(sign, LF_C(-1.0)), lf_cell(c2, nCells) ? layerThickness[c2 * nLevels + k] : LF_C(0.0));
+        rk upwind = a;
+        if (b > a) upwind = b;
+        layerThicknessEdge[e * nLevels + k] = upwind;
+    }
 }
 
 // boundaryCell: 1 where a neighbour has no dynamic ice.

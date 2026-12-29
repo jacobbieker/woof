@@ -82,7 +82,7 @@ AM_POOLS = ("globalStatsAM", "regionalStatsAM", "regions")
 def e3sm_fields(config: dict) -> tuple:
     """What E3SM's flux-corrected transport and ice-shelf melt add (runs that ask for them only)."""
     fct = "fct" in (config.get("config_thickness_advection"), config.get("config_tracer_advection"))
-    melt = iceshelf_melt_e3sm.FIELDS.get(config.get("config_basal_mass_bal_float"), ())
+    melt = iceshelf_melt_e3sm.fields(config)
     return (((("mesh", "angleEdge", "r", (_E,)),) if fct else ())
             + tuple(("geometry", name, kind, shape) for name, kind, shape, _ in melt))
 

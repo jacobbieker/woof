@@ -173,11 +173,83 @@ def test_the_melt_takes_the_time_at_the_steps_end(monkeypatch):
     config = dict(run_v842.default_config(), **case["config"])
     config.update(config_basal_mass_bal_float="temperature_profile", config_calving="none")
     pools = fo.device_pools(case)
+    pools["geometry"]["connectedOceanMask"] = pools["geometry"]["cellMask"] * 0
     clock = forward_v842.cold_start(pools=pools, config=config)
     for _ in range(2):
         forward_v842.advance(pools=pools, config=config, clock=clock, n_steps=1)
         assert np.float32(seen[-1]) == pools["mesh"]["daysSinceStart"].get()[0] and seen[-1] > 0
     assert len(seen) == 2 and seen[0] < seen[1]
+
+
+@requires_gpu
+def test_the_edge_thickness_follows_the_layers_velocity(monkeypatch):
+    """E3SM takes the upwind cell by the layer's own velocity, v8.4.2 by the one at its upper interface; the 'fo' flux
+    under 'fct' tracers is a product of both, so it had the wrong cell's ice where the two signs differ."""
+    import cupy as cp
+    from woof.hex.mpas_ice import advection_v842, forward_v842, run_v842
+    from woof.verify import mali_forward_oracle as fo
+    case = next(c for c in fo.cases("r4") if c["name"].startswith("simple_radial_shelf"))
+    seen = {}
+
+    class Seen(Exception):
+        pass
+
+    def stop(*, mesh, geometry, velocity, **_):
+        seen.update(h=geometry["layerThickness"].get(), edge=geometry["layerThicknessEdge"].get(),
+                    v=velocity["layerNormalVelocity"].get(), top=velocity["normalVelocity"].get()[:, :-1],
+                    cells=mesh["cellsOnEdge"].get() - 1)
+        raise Seen
+
+    monkeypatch.setattr(advection_v842, "advect_thickness_tracers", stop)
+    for tracers in ("fct", "fo"):
+        config = dict(run_v842.default_config(), **case["config"], config_calving="none")
+        config.update(config_thickness_advection="fo", config_tracer_advection=tracers)
+        pools = fo.device_pools(case)
+        if tracers == "fct":
+            pools["mesh"].setdefault("angleEdge", cp.zeros_like(pools["mesh"]["dcEdge"]))
+        clock = forward_v842.cold_start(pools=pools, config=config)
+        speed = pools["velocity"]["normalVelocity"]
+        speed[...] = 0
+        speed[::2, 0], speed[::2, 1], speed[1::4, 0] = 1e-8, -3e-8, -0.0
+        with pytest.raises(Seen):
+            forward_v842.advance(pools=pools, config=config, clock=clock, n_steps=1)
+        by = seen["v"] if tracers == "fct" else seen["top"]
+        first = np.where(np.signbit(by), -seen["h"][seen["cells"][:, 0]], seen["h"][seen["cells"][:, 0]])
+        second = np.where(np.signbit(by), seen["h"][seen["cells"][:, 1]], -seen["h"][seen["cells"][:, 1]])
+        assert word_mismatches(seen["edge"], np.where(second > first, second, first)) == 0
+        assert (np.signbit(seen["v"]) != np.signbit(seen["top"])).any()
+
+
+@requires_gpu
+def test_a_state_without_the_options_fields_is_refused_before_the_step(tmp_path):
+    from woof.hex.mpas_ice import forward_v842, run_v842
+    from woof.verify import mali_forward_oracle as fo
+    case = next(c for c in fo.cases("r4") if c["name"].startswith("simple_radial_shelf"))
+    config = dict(run_v842.default_config(), **case["config"], config_calving="none")
+    pools = fo.device_pools(case)
+    pools["mesh"].pop("angleEdge", None)
+    clock = forward_v842.cold_start(pools=pools, config=config)
+    forward_v842.write_restart(tmp_path / "restart.npz", pools=pools, clock=clock)
+    before = pools["geometry"]["thickness"].get().tobytes()
+    for change, words in ((dict(config_thickness_advection="fct", config_tracer_advection="fct"), "angleEdge"),
+                          (dict(config_basal_mass_bal_float="ismip6"), "ismip6shelfMelt_gamma0")):
+        with pytest.raises(ConfigurationRefusal, match=words):
+            forward_v842.read_restart(tmp_path / "restart.npz", config=dict(config, **change))
+        with pytest.raises(ConfigurationRefusal, match=words):
+            forward_v842.advance(pools=pools, config=dict(config, **change), clock=clock, n_steps=1)
+    assert pools["geometry"]["thickness"].get().tobytes() == before
+
+
+def test_the_salinity_is_carried_only_where_it_is_read():
+    """A 'constant' run kept the default 34.5 as the ocean's salinity, and a restart with 'data' melted with it."""
+    from woof.hex.mpas_ice import iceshelf_melt_e3sm
+    constant = {"config_basal_mass_bal_float": "ismip7"}
+    data = dict(constant, config_ismip7_melt_salinity_source="data")
+    state = {row[0]: None for row in iceshelf_melt_e3sm.fields(constant)}
+    iceshelf_melt_e3sm.require_fields(state, constant)
+    with pytest.raises(ConfigurationRefusal, match="ismip7shelfMelt_3dSalinity"):
+        iceshelf_melt_e3sm.require_fields(state, data)
+    assert len(iceshelf_melt_e3sm.fields(data)) == len(state) + 1
 
 
 @requires_gpu

@@ -33,6 +33,7 @@ SOURCE_FILES = (
     "components/mpas-albany-landice/src/mode_forward/mpas_li_advection_fct.F:64-599",
     "components/mpas-albany-landice/src/mode_forward/mpas_li_advection_fct_shared.F:81-775",
     "components/mpas-albany-landice/src/mode_forward/mpas_li_advection.F:480-541",
+    "components/mpas-albany-landice/src/mode_forward/mpas_li_time_integration_fe_rk.F:1684-1759",
 )
 COMPILE_OPTIONS = ("--std=c++17", "--fmad=false", "--ftz=false", "--prec-div=true", "--prec-sqrt=true")
 MODULE_OPTIONS = COMPILE_OPTIONS
@@ -40,6 +41,8 @@ MODULE_OPTIONS = COMPILE_OPTIONS
 ORDER, COEF_3RD_ORDER = 3, 0.25
 COMBINATIONS = (("fct", "fct"), ("fct", "none"), ("fo", "fct"))
 _COEFFICIENTS = "_fct_coefficients"
+MESH_FIELDS = ("nEdgesOnCell", "cellsOnCell", "edgesOnCell", "cellsOnEdge", "verticesOnEdge", "xCell", "yCell", "zCell",
+               "xVertex", "yVertex", "zVertex", "angleEdge", "dcEdge", "dvEdge")
 _BLOCK = 128
 
 
@@ -90,6 +93,27 @@ def check_config(config: dict) -> None:
                                    declaration="config_horiz_tracer_adv_order = 2 | 3 | 4")
 
 
+def require_mesh(mesh: dict, config: dict) -> None:
+    """Refuse, before a step changes the state, a mesh or a run :func:`coefficients` cannot fit its polynomials for."""
+    if mesh.get(_COEFFICIENTS) is not None:
+        return
+    from woof.hex.mpas_ocean import mesh_init_v842 as ocean
+    missing = [name for name in MESH_FIELDS if name not in mesh]
+    if missing:
+        raise ConfigurationRefusal(knob="mesh", value=", ".join(missing), reason="flux-corrected transport needs these fields",
+                                   declaration="a mesh file with " + ", ".join(MESH_FIELDS))
+    ocean.check_mesh(mesh)
+    ocean.trig(config, rkind.precision_of(mesh["dcEdge"]))
+
+
+def layer_thickness_edge(*, out, layer_thickness, layer_normal_velocity, cells_on_edge) -> None:
+    """E3SM's ``calculate_layerThicknessEdge``: ``out`` is the upwind layer thickness on every edge."""
+    n_edges, n_levels = out.shape
+    _run(rkind.precision_of(out), "li_fct_layer_thickness_edge_e3sm", n_edges, (
+        out, layer_thickness, layer_normal_velocity, cells_on_edge, np.int32(layer_thickness.shape[0]),
+        np.int32(n_edges), np.int32(n_levels)))
+
+
 def coefficients(mesh: dict, config: dict) -> dict:
     """The stencil and weights of every edge; kept in ``mesh`` (a run's view of its mesh pool, never written out)."""
     kept = mesh.get(_COEFFICIENTS)
@@ -98,16 +122,11 @@ def coefficients(mesh: dict, config: dict) -> dict:
     import cupy as cp
     from woof.hex.mpas_ocean import mesh_init_v842 as ocean
 
-    needed = ("nEdgesOnCell", "cellsOnCell", "edgesOnCell", "cellsOnEdge", "verticesOnEdge", "xCell", "yCell", "zCell",
-              "xVertex", "yVertex", "zVertex", "angleEdge", "dcEdge", "dvEdge")
-    missing = [name for name in needed if name not in mesh]
-    if missing:
-        raise ConfigurationRefusal(knob="mesh", value=", ".join(missing), reason="flux-corrected transport needs these fields",
-                                   declaration="a mesh file with " + ", ".join(needed))
+    require_mesh(mesh, config)
     real = mesh["dcEdge"].dtype
     n_cells, max_edges = mesh["edgesOnCell"].shape
     n_edges = mesh["dcEdge"].shape[0]
-    m = {name: mesh[name] for name in needed}
+    m = {name: mesh[name] for name in MESH_FIELDS}
     m.update(
         nCells=n_cells, nEdges=n_edges, nVertices=mesh["xVertex"].shape[0], nVertLevels=1,
         # one block: the local index sorts as the global id does
