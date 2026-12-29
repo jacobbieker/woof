@@ -53,7 +53,8 @@ def test_actual_geographic_constructor_passes_native_units_to_ignition_kernel(in
     static=dict(FIRE_COORDINATE_MODE='geographic',CEN_LAT=latitude,ZSF=cp.zeros(shape,cp.float32),
         DZDXF=cp.zeros(shape,cp.float32),DZDYF=cp.zeros(shape,cp.float32),FZ0=cp.full(shape,.1,cp.float32),
         FXLONG=cp.full(shape,-121.,cp.float32),FXLAT=cp.full(shape,latitude,cp.float32))
-    state=SimpleNamespace(p=cp.zeros((nz,ny,nx),cp.float32),ht=cp.zeros((ny,nx),cp.float32),elapsed_seconds=0.)
+    state=SimpleNamespace(u=cp.zeros((nz,ny,nx+1),cp.float32),v=cp.zeros((nz,ny+1,nx),cp.float32),
+                          p=cp.zeros((nz,ny,nx),cp.float32),ht=cp.zeros((ny,nx),cp.float32),elapsed_seconds=0.)
     fire=FireCoupler(state,cfg,dict(znt=cp.full((ny,nx),.1,cp.float32)),static)
     assert_bit_exact(np.asarray([fire.grid.unit_x,fire.grid.unit_y],np.float32),f['units'][:,index],'constructor units')
     original=sfire_core.ignite_fire_device;calls=[]

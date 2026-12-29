@@ -255,11 +255,34 @@ def fast_default_holds(env: str) -> bool:
     return True
 
 
+def on_metal() -> bool:
+    """Whether this process runs on Metal; asking installs no backend."""
+    from woof import backend
+    return (backend._active or backend.requested()) == "mlx"
+
+
+#: The fast maths, which Metal takes only when its own switch is set.
+METAL_BY_NAME = (FAST_LIBM_ENV, LES_FAST_LIBM_ENV)
+
+
+def default_parts() -> tuple[str, ...]:
+    """The parts of :data:`FAST_DEFAULT_ENVS` that are on by default on this backend.
+
+    THE BREAKAGE THIS PREVENTS (1.2.13): with ``WOOF_REGIONAL_FAST_LIBM`` on, Metal lost Noah's liquid soil water and
+    moved Grell-Devenyi's heating by 2 %, without an error.  It is off there unless it is asked for by name; ``WOOF_FWD_SPEED_ALL`` (``--arwen-plus``) does not ask for it.
+    So is ``WOOF_REGIONAL_LES_FAST_LIBM``: against the strict form, km_opt 2's mixing coefficients there are 1e-4 off with it
+    and 1e-5 without."""
+    if on_metal():
+        return tuple(name for name in FAST_DEFAULT_ENVS if name not in METAL_BY_NAME)
+    return FAST_DEFAULT_ENVS
+
+
 def requested_by(env: str) -> str | None:
     """The variable that asks for the experimental switch ``env``, or None.
 
     ``env`` itself when it is set truthy; None when it is set falsy (``0`` keeps that part off
-    under the umbrella and by default); otherwise ``WOOF_FWD_SPEED_ALL`` when the umbrella is set;
+    under the umbrella and by default); otherwise ``WOOF_FWD_SPEED_ALL`` when the umbrella is set
+    (on Metal not for :data:`METAL_BY_NAME`, which need their own names there);
     otherwise :data:`BY_DEFAULT` for a part of :data:`FAST_DEFAULT_ENVS` while the fast defaults are
     on (:func:`fast_defaults_active`).  Reads the environment only, so a default process never
     consults or freezes its numerics mode.
@@ -269,9 +292,9 @@ def requested_by(env: str) -> str | None:
         return env
     if raw in _FALSY:
         return None
-    if all_fast_requested():
-        return ALL_FAST_ENV
-    if env in FAST_DEFAULT_ENVS and fast_defaults_active():
+    if all_fast_requested():        # --arwen-plus sets it; on Metal the fast maths needs its own name (default_parts)
+        return None if env in METAL_BY_NAME and on_metal() else ALL_FAST_ENV
+    if env in FAST_DEFAULT_ENVS and fast_defaults_active() and env in default_parts():
         return BY_DEFAULT
     return None
 
@@ -441,7 +464,7 @@ def fast_defaults_on(environ=None) -> list[str]:
     if not fast_defaults_active(environ):
         return []
     on = []
-    for name in FAST_DEFAULT_ENVS:
+    for name in default_parts():
         raw = env.get(name, "").strip().lower()
         if raw in _TRUTHY or raw in _FALSY or name in _DEFAULT_NOT_READ:
             continue
@@ -600,8 +623,18 @@ def _switch_enabled(sub_env: str, numerics_mode: str | None = None) -> bool:
     return fwd_on
 
 
+_LIBM_NOTED = False
+
+
 def fast_libm_enabled(numerics_mode: str | None = None) -> bool:
-    return _switch_enabled(FAST_LIBM_ENV, numerics_mode)
+    global _LIBM_NOTED
+    on = _switch_enabled(FAST_LIBM_ENV, numerics_mode)
+    if on and not _LIBM_NOTED and on_metal():
+        _LIBM_NOTED = True
+        import sys
+        print(f"note: {FAST_LIBM_ENV} is experimental on Metal, where it is off by default: it gave wrong numbers in "
+              "Noah and Grell-Devenyi, which keep their ordinary math", file=sys.stderr, flush=True)
+    return on
 
 
 def les_fast_libm_enabled(numerics_mode: str | None = None) -> bool:

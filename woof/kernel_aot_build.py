@@ -83,6 +83,10 @@ def compile_entry(row, arch):
     # image of the regional adjoint's diff6/Smagorinsky units could be built.
     from woof.kernel_plan import _retain_subnormals
     options = _retain_subnormals(row["source"], options)
+    if "-DGPUWM_WRF_EXACT=1" in options:
+        # An exact run takes CuPy's appended -ftz=true out again (woof.wrf_exact.install).  THE BREAKAGE THIS PREVENTS
+        # (sm86 pack, 18 Dec 2026): built with it, five images flushed subnormal numbers that the run's own compile keeps.
+        options = tuple(option for option in options if option != "-ftz=true")
     arguments = dict(source=row["source"], options=options, arch=target, filename=filename,
                      name_expressions=metadata.get("name_expressions"),
                      cache_in_memory=False, method=None)
