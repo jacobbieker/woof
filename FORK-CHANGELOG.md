@@ -7,6 +7,20 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof hex intermediate --source era5`: hex starts made this way now have ERA5's own cloud water, cloud ice, rain and
+  snow by level, ERA5's snow density and its sea-surface temperature. Until now such a start had a clear sky, its snow
+  lay at one fixed density and its coastal sea was mixed with the land's temperature, though `woof fetch --source era5`
+  already brought all three. **Default results change for these starts** and for the
+  boundaries made from the same files. Make the intermediates again to get it; starts and intermediates made earlier
+  keep working as they are. A GRIB file fetched before the cloud was asked for still gives a clear sky.
+  `woof hex init --first-guess-hydrometeors no` starts without the cloud as before, `WOOF_HEX_SNOW_DEPTH=mpas` with
+  the fixed snow density; `--vtable` with a copy of `Vtable.ERA5.rw` without its row 34 leaves the sea temperature out.
+  Exact mode takes none of them, as before, except under the RRFS suites (`hrrrv5`, `rrfs_*`): NOAA's start program
+  reads cloud and snow depth from the file in every mode, so there the way back is a `--vtable` copy without rows
+  246, 247, 75, 76, 33 and 34. `woof hex surface-update` on such files now reads the sea-surface temperature in place
+  of the skin temperature.
+  Tested with ERA5's own values from the keyless public archive, written as GRIB1 with ECMWF's record names; a file
+  downloaded from the Copernicus store (CDS) itself has not been tested.
 - CPU backend: a tiled run that keeps its state in host memory starts; before, it stopped with "cupy.alloc_pinned_memory
   returned unpinned memory".
 - WOOF-RDA: the table of hills around each WSR-88D now holds the 16 sites outside the lower 48 (Alaska, Hawaii,

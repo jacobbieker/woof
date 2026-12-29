@@ -7596,6 +7596,10 @@ No default changes. Details in
 the Met Office global and UKV models, DWD ICON
 (global and the machine-learning variant) and additional mapped routes.
 
+Hex starts from ERA5 (`woof hex intermediate --source era5`) take its cloud
+water, cloud ice, rain and snow by level, its snow density and its sea-surface
+temperature. Go-back keys are in the changelog; exact mode takes none of them,
+except under the RRFS suites, whose start program reads what the file holds.
 The child of a nested WOOF-DA free forecast starts with its parent's leaf
 water and sea-ice thickness, each from the parent cell it lies in.
 

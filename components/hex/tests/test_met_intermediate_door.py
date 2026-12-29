@@ -513,3 +513,66 @@ def test_real_met_intermediate_converts_the_gdas_fixtures(tmp_path: Path) -> Non
         assert item["engine_receipt"]["matched_valid_times"] == [item["valid_time"]]
         assert item["soil_layers"] == 4 and item["fields"]["LANDSEA"] == 1
     assert receipt["init_switches"]["--nfgsoillevels"] == 4
+
+
+def _constant_grib1(parameter: int, level_type: int, level: int, value: float) -> bytes:
+    """One ECMWF table-128 GRIB1 analysis of 2026-09-24 12Z on TARGET's grid, every point ``value``."""
+    millideg = lambda angle: (int(round(abs(angle) * 1000)) | (0x800000 if angle < 0 else 0)).to_bytes(3, "big")
+    pds = bytearray(28)
+    pds[0:3] = (28).to_bytes(3, "big")
+    pds[3:5], pds[7:10] = bytes((128, 98)), bytes((128, parameter, level_type))
+    pds[10:12] = level.to_bytes(2, "big")
+    pds[12:18], pds[24] = bytes((26, 9, 24, 12, 0, 1)), 21
+    north, east = TARGET.south + TARGET.dlat * (TARGET.ny - 1), TARGET.west + TARGET.dlon * (TARGET.nx - 1)
+    gds = ((32).to_bytes(3, "big") + bytes((0, 255, 0)) + TARGET.nx.to_bytes(2, "big") + TARGET.ny.to_bytes(2, "big")
+           + millideg(north) + millideg(TARGET.west) + b"\x88" + millideg(TARGET.south) + millideg(east)
+           + (250).to_bytes(2, "big") * 2 + bytes(5))
+    power, sign, value = 0, 0x80 if value < 0 else 0, abs(value)
+    while value >= 16.0 ** power:
+        power += 1
+    while value and value < 16.0 ** (power - 1):
+        power -= 1
+    ibm = bytes((sign | 64 + power,)) + int(round(value / 16.0 ** power * 2 ** 24)).to_bytes(3, "big") if value else bytes(4)
+    bds = (12).to_bytes(3, "big") + b"\x08" + bytes(2) + ibm + bytes(2)  # the last byte is padding
+    body = bytes(pds) + gds + bds
+    return b"GRIB" + (12 + len(body)).to_bytes(3, "big") + b"\x01" + body + b"7777"
+
+
+@pytest.mark.skipif(_built_engine() is None, reason="met_intermediate (v3 contract) is not built here")
+@pytest.mark.parametrize("cloud", [True, False], ids=["as fetched now", "fetched before cloud was asked for"])
+def test_era5_hands_over_its_cloud_by_level_its_snow_density_and_its_sea(tmp_path: Path, cloud: bool) -> None:
+    """Without these rows every ERA5 start of this door had a clear sky, and its snow lay at one fixed density."""
+    from woof.hex.wps_intermediate import WpsIntermediateReader
+
+    aloft = {129: 50000.0, 130: 270.0, 131: 5.0, 132: -2.0, 157: 60.0}
+    surface = {165: 5.0, 166: -2.0, 167: 280.0, 168: 278.0, 172: 1.0, 129: 98.1, 134: 101000.0, 151: 101300.0,
+               235: 281.0, 31: 0.0, 141: 0.05, 139: 280.0, 170: 280.0, 183: 280.0, 236: 280.0, 39: 0.3, 40: 0.3,
+               41: 0.3, 42: 0.3}
+    water = {246: ("QC", 2.0 ** -12), 247: ("QI", 2.0 ** -14), 75: ("QR", 2.0 ** -13), 76: ("QS", 2.0 ** -15)}
+    if cloud:
+        aloft |= {number: value for number, (_, value) in water.items()}
+        surface |= {33: 125.0, 34: 285.5}
+    grib = tmp_path / "grib"
+    grib.mkdir()
+    (grib / "era5-combined.grib").write_bytes(b"".join(
+        [_constant_grib1(number, 100, level, value) for level in (1000, 500, 10) for number, value in aloft.items()]
+        + [_constant_grib1(number, 1, 0, value) for number, value in surface.items()]))
+    request = door.GlobalRequest(
+        source=door.GLOBAL_SOURCES["era5"], grib_dir=grib, cycle=CYCLE, leads=(0,), interval_hours=6,
+        out_dir=tmp_path / "out", engine=_built_engine())
+    receipt = door.build_global_intermediates(request, log=lambda _m: None)
+    assert receipt["valid_times"] == ["2026-09-24_12:00:00"]
+    with WpsIntermediateReader(next((tmp_path / "out").glob("*2026-09-24_12"))) as reader:
+        read = {(field.field, field.level): np.unique(np.asarray(field.values)).tolist() for field in reader.iter_fields()}
+    names = {name for name, _ in read}
+    assert {level for name, level in read if name == "TT"} == {200100.0, 100000.0, 50000.0, 1000.0}
+    if not cloud:
+        assert not names & {"QC", "QI", "QR", "QS", "SNOW_DEN", "SST"}
+        assert read["SNOWH", 200100.0] == pytest.approx([0.2])
+        return
+    for name, value in water.values():
+        assert {level: read[name, level] for level in (100000.0, 50000.0, 1000.0)} == dict.fromkeys(
+            (100000.0, 50000.0, 1000.0), [value])
+    assert read["SNOW", 200100.0] == [50.0] and read["SNOW_DEN", 200100.0] == [125.0]
+    assert read["SNOWH", 200100.0] == pytest.approx([0.4])
+    assert read["SST", 200100.0] == [285.5] and read["SKINTEMP", 200100.0] == [281.0]

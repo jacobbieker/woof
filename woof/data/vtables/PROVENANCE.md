@@ -35,10 +35,12 @@ trailing comment block says which fields are derived, which are dropped and why.
   were read off a 2026-09-24 12Z IFS oper file: ordinal type-151 soil, surface
   geopotential 0-3-4, snow depth (m of water equivalent) 0-1-254, snow density
   0-1-61.
-- `Vtable.ERA5.rw` (sha256 `9d1a6514ed5af72a17e7cac7875ce1776e901dcd42dbe3588f1546bef5a416cc`):
+- `Vtable.ERA5.rw` (sha256 `c617596037b898cf7335b23331e91ee9fc72dd84a9db3eae317e7f4a8fc907c0`):
   CDS ERA5 GRIB1 (table 128), map source `ecmwf`.  It follows WPS's
   `Vtable.ECMWF`, with native level-type 112 soil rows plus the CDO-flattened
-  level-type 1 aliases that `Vtable.ERA5_CDO` uses.
+  level-type 1 aliases that `Vtable.ERA5_CDO` uses.  The cloud rows (clwc 246,
+  ciwc 247, crwc 75, cswc 76 by pressure level), the snow density (rsn 33) and
+  the sea-surface temperature (sst 34) are ECMWF table 128, checked against its parameter database (2026-12-28).
 
 ## Vtable.ICON-GLOBAL.rw, Vtable.ICON-GLOBAL-ML.rw
 

@@ -7,6 +7,10 @@ Param| Type |Level1|Level2| Name     | Units    | Description                   
  132 | 100  |   *  |      | VV       | m s-1    | V                                        |
  157 | 100  |   *  |      | RH       | %        | Relative Humidity                        |
  133 | 100  |   *  |      | SPECHUMD | kg kg-1  | Specific Humidity                        |
+ 246 | 100  |   *  |      | QC       | kg kg-1  | Specific cloud liquid water content      |
+ 247 | 100  |   *  |      | QI       | kg kg-1  | Specific cloud ice water content         |
+  75 | 100  |   *  |      | QR       | kg kg-1  | Specific rain water content              |
+  76 | 100  |   *  |      | QS       | kg kg-1  | Specific snow water content              |
      | 100  |   *  |      | HGT      | m        | Height                                   |
  165 |   1  |   0  |      | UU       | m s-1    | U                    At 10 m             |
  166 |   1  |   0  |      | VV       | m s-1    | V                    At 10 m             |
@@ -20,7 +24,9 @@ Param| Type |Level1|Level2| Name     | Units    | Description                   
  151 |   1  |   0  |      | PMSL     | Pa       | Sea-level Pressure                       |
  235 |   1  |   0  |      | SKINTEMP | K        | Skin temperature                         |
   31 |   1  |   0  |      | SEAICE   | proprtn  | Sea-Ice-Fraction                         |
+  34 |   1  |   0  |      | SST      | K        | Sea-surface temperature                  |
  141 |   1  |   0  |      | SNOW_EC  | m        |                                          |
+  33 |   1  |   0  |      | SNOW_DEN | kg m-3   | Snow density                             |
      |   1  |   0  |      | SNOW     | kg m-2   |Water Equivalent of Accumulated Snow Depth|
      |   1  |   0  |      | SNOWH    | m        | Physical Snow Depth                      |
  139 | 112  |   0  |   7  | ST000007 | K        | T of 0-7 cm ground layer                 |
@@ -52,6 +58,13 @@ Param| Type |Level1|Level2| Name     | Units    | Description                   
 #    row carrying a name supplies its units and description.
 #  * HGT is derived from GEOPT / 9.81, 2 m RH from 2 m dewpoint, SOILHGT from
 #    the surface geopotential, SNOW from snow depth in metres of water
-#    equivalent and SNOWH from SNOW (rrpr.F); their rows only name the output.
+#    equivalent and SNOWH from SNOW over the published snow density (rsn), or
+#    at 250 kg m-3 in a file without it (rrpr.F); their rows only name the output.
+#  * QC, QI, QR and QS are ERA5's own cloud, rain and snow by level (clwc, ciwc,
+#    crwc, cswc).  A file fetched before they were on the request has none, and
+#    the start has a clear sky, as before.
+#  * SST is ERA5's sea-surface temperature, missing over land.  The init gives
+#    it to sea cells in place of the skin temperature, which beside a coast is
+#    part land.
 #  * A combined retrieval carries every analysis time in one file, so the door
 #    runs met_intermediate with --select-valid-time: one valid time per file.
