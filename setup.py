@@ -66,8 +66,8 @@ def _build_provenance(version: str) -> dict:
 
 
 #: metal-woof's Apple-silicon wheel carries its own programs, in the package ``recast_woof_native`` beside ``woof``
-#: (tools/metal_woof_project.py): no bundle and no recast-woof-rda wheel is published for macOS, so the packaged pins have
-#: nothing to point at and the staged bytes are what `woof setup` finds.  Built on the macos-14 SDK floor, macOS 14.
+#: (tools/metal_woof_project.py): no recast-woof-rda wheel is published for macOS, and only publish-metal.yml pins a bundle
+#: (the on-demand programs), so the pins may name none and the staged bytes are what `woof setup` finds.  Built on the macos-14 SDK floor, macOS 14.
 _SELF_CONTAINED_PLATFORMS = {"macos-arm64": "macosx_14_0_arm64"}
 _OWN_PROGRAMS = _HERE / "recast_woof_native" / "bridges" / "BUNDLE.json"
 

@@ -49,8 +49,9 @@ def root() -> Path:
     chosen = os.environ.get(DIRECTORY_ENV)
     if chosen:
         return Path(chosen).expanduser().absolute()
-    cache = os.environ.get("XDG_CACHE_HOME")
-    return (Path(cache).expanduser() if cache else Path.home() / ".cache") / "woof" / "native"
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or "")
+    # The XDG rule: a relative path is ignored.  It would name another folder in every working directory.
+    return (cache if cache.is_absolute() else Path.home() / ".cache") / "woof" / "native"
 
 
 def _sha256(path: Path) -> str:
@@ -179,7 +180,11 @@ def unpacked(archive: Path) -> Path:
         checksum = _sha256(archive)
     except OSError as error:
         raise UnpackError(f"woof's native programs could not be unpacked: {archive} cannot be read: {error}") from error
-    directory = root() / checksum
+    try:
+        directory = root() / checksum
+    except RuntimeError as error:  # pathlib found no home folder
+        raise UnpackError(f"woof's native programs have no folder to be unpacked into: {error}.  "
+                          f"{DIRECTORY_ENV} names one", f"export {DIRECTORY_ENV}=/path/to/a/folder") from error
     try:
         _put_in_place(archive, directory)
     except (OSError, EOFError, ValueError, KeyError, TypeError, tarfile.TarError, lzma.LZMAError) as error:

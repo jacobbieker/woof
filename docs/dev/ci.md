@@ -203,7 +203,10 @@ source built for Apple silicon. It never touches `publish.yml` or
   concurrency group, so merges that land while a release runs are caught up
   by the next run with consecutive build numbers. A commit whose message
   carries `[skip release]` is not released. To publish a particular tag, run
-  this workflow by hand with `version` set to it and `publish` ticked.
+  `publish-metal.yml` by hand with `version` set to it and `publish` ticked,
+  and pick the same tag under "Use workflow from": the run stops at any
+  other branch or tag. A manual run that does not publish builds what is
+  picked there, whatever version it is given.
 - **Concurrency:** on the build job, scheduled and tag runs share one group.
   No build is cancelled or replaced, running or waiting. Each try takes its
   turn and, once on its macOS machine, asks PyPI again and stops early when an
@@ -220,9 +223,33 @@ source built for Apple silicon. It never touches `publish.yml` or
   recast-woof) keeps working. The macOS bridges are staged in the checkout
   (`tools/stage_wheel_bridges.py --platform macos-arm64`) and copied into
   the wheel's export. No sdist is built.
+- **Bundle:** the programs the wheel does not carry, and the map data, are
+  packed as `woof-macos-arm64-<part>-<checksum of the content>.zip`
+  (`tools/metal_parts.py`): one archive for each native workspace and one for
+  the maps. The programs the wheel itself carries are not in them, except
+  `rw_wrfbatch` and `rw_fetch`, which some of the others look for in their own
+  folder. `woof fetch-bridges` checks the wheel's own programs too, and names the
+  pip line if one is missing. Each archive carries the licence texts of what is in it, and no others
+  (`tools/archive_licences.py`): LICENSE, the entries of NOTICE that apply, and
+  the texts of the crates linked into its programs. The wheel lists every
+  archive's checksum and the release that holds it. `rw_href` is left out: it
+  needs an NVIDIA card.
+- **Reuse:** an archive that an earlier version's release holds is used from
+  there and not attached again. That version must be on PyPI, the file must
+  come from GitHub Actions, and a fresh download must have the recorded size
+  and checksum and hold the same files as this build, byte for byte. In any
+  doubt the version attaches its own copy. **So never delete a `metal-v`
+  release or a file on one: newer versions fetch from it.** Unchanged programs
+  come out the same because `build_native.py build --input-stamps` stamps them
+  with the last commit that changed what they are built from, not with HEAD:
+  the workspace with its Cargo.lock, the shared crates and data it reads, and
+  the compiler and flags in `tools/metal_build.toml`. When `pixi.lock` gets a
+  new Rust, name it there; a test says so. `woof doctor` and
+  `woof fetch-bridges --list` say which release a program belongs to.
 - **Smoke:** the wheel is installed into a fresh venv outside the checkout;
   it must report `metal-woof` at the tag's version, carry its bridges and
-  import the MLX stack, its libraries must pass the check `woof go` makes at
+  import the MLX stack, stage the bundle from a folder, whole and one program at
+  a time, its libraries must pass the check `woof go` makes at
   start-up, a packaged data table must be readable, and `woof go --help` must
   run. No forecast runs there: GitHub's macOS machines have a virtual GPU that
   computes NaN where an Apple GPU computes WRF's words.
@@ -238,9 +265,20 @@ source built for Apple silicon. It never touches `publish.yml` or
   programs as one archive that is unpacked on first use
   (`woof/native_archive.py`).
 - **Publish:** PyPI trusted publishing, environment `pypi-metal`, after the
-  digests are re-checked against the build's `SHA256SUMS`.
+  digests are re-checked against the build's `SHA256SUMS`. A version without
+  its GitHub release `metal-v<version>` is not built for publishing.
+- **Attach** (`.github/ci/attach_bundle.py`): straight after the upload to PyPI,
+  a Linux job adds the new archives to the release of that version, and checks
+  that all the wheel names can be read without a login. It is the only job here
+  that may write to the repository. It never replaces or deletes a file, so it can
+  be run again on its own ("Re-run failed jobs"), within the 14 days GitHub
+  keeps the build's files. If an upload broke off half way, GitHub can keep an
+  empty file under the name; the job then stops, and a person has to remove it.
+  A run that publishes nothing says what it would attach, without the right to
+  write.
 
-`macos-arm64` is a wheel-only platform (`bridge_assets.WHEEL_PLATFORMS`): no
-downloadable bundle is published for it, so `setup.py` does not require the
-packaged pins to name one (`_SELF_CONTAINED_PLATFORMS`). The wheel was 96.3 MB
+`macos-arm64` is not one of recast-woof's bundle platforms
+(`bridge_assets.SUPPORTED_PLATFORMS`): only a `metal-woof` wheel of
+`publish-metal.yml` pins a bundle for it, and `setup.py` does not require one
+(`_SELF_CONTAINED_PLATFORMS`). In a checkout on a Mac nothing is fetched. The wheel was 96.3 MB
 at 1.1.3.1, under PyPI's 100 MB per-file limit.

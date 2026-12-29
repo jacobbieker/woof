@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -23,6 +24,12 @@ def door():
     """The Rust program (env override, source build, bundle, fetched on first use)."""
     from woof.obs.frontdoor import FrontDoor
     return FrontDoor(name="rw_href", env_var="WOOF_RW_HREF", subject="the HREF ensemble-product writer", abi_marker="")
+
+
+def refuse_without_nvidia(name: str) -> None:
+    """Say it before members are fetched or run: a Mac has no card rw_href can use."""
+    if sys.platform == "darwin":
+        raise SystemExit(f"{name}: these products are computed on an NVIDIA card only (rw_href); a Mac cannot make them")
 
 
 def members_for(sources: dict, asked: str = "", local_root: Path | None = None) -> list[str]:
@@ -76,6 +83,7 @@ def write_products(*, cycle: str, hours: str, out: Path, work: Path, slots: list
 
 
 def cli_main(args) -> int:
+    refuse_without_nvidia("href")
     sources = json.loads(SOURCES.read_text(encoding="utf-8"))
     return write_products(cycle=args.cycle, hours=args.hours, out=args.out, work=args.work or args.out / "work",
                           slots=members_for(sources, args.members, args.local_root), local_root=args.local_root,

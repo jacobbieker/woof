@@ -2721,7 +2721,8 @@ def _fetch_on_demand_locked(artifact: str) -> bool:
     # "warning: rw_soundings is fetched on demand ..."), which read as
     # something wrong with a run that was doing what it should.  A failure
     # is still said, by the door's own refusal (on_demand_failure).
-    print(f"note: staging {artifact} on first use: recast-woof-rda does "
+    from woof.native_package import carrier
+    print(f"note: staging {artifact} on first use: {carrier()} does "
           f"not carry it, so its pinned copy is fetched from this release's "
           f"bundle into {destination}", file=sys.stderr, flush=True)
     bundle = None
@@ -2819,8 +2820,14 @@ def artifact_remedy(*, env_var: str, filename: str, subject: str,
         f"  #   (relative to the directory you ran git clone in)")
     from woof import native_package
 
-    offer = _offer_for(artifact)
+    from woof.bridge_assets import only_in_wheel
+
+    in_wheel = only_in_wheel(filename)
+    offer = None if in_wheel else _offer_for(artifact)
     package = native_package.remedy(filename, artifact)
+    if in_wheel and package is None:
+        # The wheel's copy is there and does not serve: the release holds no other.
+        package = native_package.put_back(subject)
     if package is not None:
         # The programs came with ``pip install recast-woof`` and this install lost
         # them: one pip line, and no build.

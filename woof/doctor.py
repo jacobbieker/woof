@@ -3722,6 +3722,11 @@ def _staged_estate_check() -> Check:
             staged_dir, bundle)
     except Exception:                            # noqa: BLE001 - optional
         held, stale_assets, absent_assets = [], [], []
+    # A part's licence texts come with its first program; none is missing before.
+    texts = f"{bridge_assets.ASSET_ROOT}/{bridge_assets.LICENCE_ROOT}/"
+    absent_assets = [pin for pin in absent_assets if not pin.path.startswith(texts)]
+    stale_texts = [pin.path for pin in stale_assets if pin.path.startswith(texts)]
+    stale_assets = [pin for pin in stale_assets if not pin.path.startswith(texts)]
     if (stale_assets or absent_assets) and _map_assets_resolve_elsewhere(
             staged_dir):
         # The staged copy is what fetch-bridges writes, and the renderer
@@ -3740,6 +3745,11 @@ def _staged_estate_check() -> Check:
     census = (f"{len(current)} of {len(bundle.binaries)} artifact(s) match "
               f"the bytes {pins.release} published; "
               + bridges.staging_location_note())
+    if bundle.parts:
+        census += "; " + bridge_assets.where_from(pins, bundle)
+    if stale_texts:
+        census += (f"; {len(stale_texts)} licence text(s) differ from this release's "
+                   f"({', '.join(stale_texts)}), and `woof fetch-bridges` puts them right")
     if stale:
         return Check(
             _STAGED_ESTATE_NAME, "missing",

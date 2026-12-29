@@ -170,6 +170,27 @@ def test_a_full_disk_is_named_and_leaves_nothing(archive, tmp_path, monkeypatch)
     assert not list((tmp_path / "cache").iterdir())
 
 
+def test_a_relative_cache_folder_is_not_used(tmp_path, monkeypatch):
+    monkeypatch.delenv(na.DIRECTORY_ENV, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_CACHE_HOME", "cache")
+    assert na.root() == tmp_path / ".cache" / "woof" / "native"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    assert na.root() == tmp_path / "cache" / "woof" / "native"
+
+
+def test_an_account_without_a_home_folder_is_told_the_setting(archive, monkeypatch):
+    def none(_cls):
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.delenv(na.DIRECTORY_ENV, raising=False)
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
+    monkeypatch.setattr(na.Path, "home", classmethod(none))
+    with pytest.raises(na.UnpackError, match="no folder") as refusal:
+        na.unpacked(archive)
+    assert refusal.value.remedy == f"export {na.DIRECTORY_ENV}=/path/to/a/folder"
+
+
 def test_a_damaged_archive_asks_for_a_new_install(archive):
     archive.write_bytes(archive.read_bytes()[:-200])
     with pytest.raises(na.UnpackError) as refusal:

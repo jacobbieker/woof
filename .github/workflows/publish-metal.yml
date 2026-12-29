@@ -79,6 +79,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_PUBLISH: ${{ inputs.publish }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           ref="$REF"
@@ -105,6 +106,16 @@ jobs:
           esac
           if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)+$'; then
             echo "::error::version '$version' is not a release number (tag metal-vX.Y.Z[.N])"
+            exit 1
+          fi
+          # What is published, and attached for good to the version's release, is the tag's own source.
+          if [ "$publish" = true ] && [ "$ref" != "refs/tags/metal-v${version}" ]; then
+            echo "::error::to publish ${version}, pick the tag metal-v${version} under 'Use workflow from'; this run has ${ref}"
+            exit 1
+          fi
+          # The wheel fetches files from its version's GitHub release.
+          if [ "$publish" = true ] && ! gh release view "metal-v${version}" --json tagName > /dev/null; then
+            echo "::error::there is no GitHub release metal-v${version}; only a released version is published"
             exit 1
           fi
           skip=false
@@ -150,6 +161,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.resolve.outputs.ref }}
+          # The history, without old file contents: which commit last changed
+          # what a program is built from (tools/metal_parts.py).
+          fetch-depth: 0
+          filter: blob:none
       - id: version
         name: the version this run builds
         env:
@@ -200,7 +215,7 @@ jobs:
           save-if: false
       - if: steps.due.outputs.due == 'true'
         name: cargo build --release --locked --offline (every build-native workspace)
-        run: python .github/ci/build_native.py build
+        run: python .github/ci/build_native.py build --input-stamps
       # The bridges are staged in the checkout, by the pixi env.  The rename
       # happens only in exported copies of the committed tree: the checkout
       # keeps recast-woof's manifest, so pixi (which installs it as the
@@ -220,6 +235,19 @@ jobs:
           python tools/metal_woof_project.py --version "$VERSION" "$dir/pyproject.toml"
           # The copy carries the staged bridges.
           cp -R recast-woof-rda/recast_woof_native/bridges "$RUNNER_TEMP/metal-wheel/recast_woof_native/"
+      # The programs the wheel fetches on first use, and their checksums in
+      # the wheel.  A part an earlier version's release holds is used from
+      # there; attach-bundle puts the others on this version's release.
+      - if: steps.due.outputs.due == 'true'
+        name: pack the macOS programs in parts and pin them in the wheel's copy
+        env:
+          GH_TOKEN: ${{ github.token }}   # reads the releases
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python tools/metal_parts.py pack --out bundle
+          python tools/metal_parts.py pin --version "$VERSION" --parts bundle \
+            --out "$RUNNER_TEMP/metal-wheel/woof/data/bridges/bridge-pins.json"
       - if: steps.due.outputs.due == 'true'
         id: py
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -262,6 +290,16 @@ jobs:
           path: |
             dist/
             SHA256SUMS
+          retention-days: 14
+          if-no-files-found: error
+      - if: steps.due.outputs.due == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metal-woof-bundle
+          path: |
+            bundle/
+            SHA256SUMS
+          compression-level: 0
           retention-days: 14
           if-no-files-found: error
 
@@ -321,6 +359,27 @@ jobs:
           EOF
           "$RUNNER_TEMP/smoke/bin/woof" --help > /dev/null
           "$RUNNER_TEMP/smoke/bin/woof" go --help > /dev/null
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: metal-woof-bundle
+          path: ${{ runner.temp }}/bundle
+      # Before anything is uploaded: the wheel takes this archive, by the
+      # checksums it carries, whole and one program at a time.
+      - name: the installed wheel fetches its programs from the bundle
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          export WOOF_BRIDGE_ASSET_URL_BASE="$RUNNER_TEMP/bundle/bundle"
+          HOME="$RUNNER_TEMP/one" "$RUNNER_TEMP/smoke/bin/python" - <<'EOF'
+          import subprocess
+          from woof import bridge_assets, bridges
+          assert bridge_assets.host_platform() == "macos-arm64"
+          assert bridges.fetch_on_demand("rw_hail"), bridges.on_demand_failure("rw_hail")
+          program = bridges.default_bridge_dir() / "rw_hail"
+          # It starts: an unsigned or foreign program is killed by a signal.
+          assert subprocess.run([program, "--help"]).returncode >= 0
+          EOF
+          HOME="$RUNNER_TEMP/all" "$RUNNER_TEMP/smoke/bin/woof" fetch-bridges | tail -n 3
 
   publish:
     name: publish to PyPI (metal-woof)
@@ -340,6 +399,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      upload: ${{ steps.upload.outcome }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'schedule'
@@ -362,10 +423,58 @@ jobs:
         run: |
           set -euo pipefail
           (cd dist && shasum -a 256 -c ../SHA256SUMS)
-      - name: publish
+      - id: upload
+        name: publish
         if: github.event_name != 'schedule' || steps.due.outputs.due == 'true'
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
           attestations: true
           print-hash: true
+
+  # The programs the published wheel fetches on first use go to the GitHub
+  # release of the same version, straight after the upload, but for those an
+  # earlier release holds.  Adds files; replaces and deletes nothing, so "re-run failed jobs" is safe at any time
+  # (.github/ci/attach_bundle.py).  The only job here that may write to the
+  # repository.
+  attach-bundle:
+    name: attach the macOS programs to the GitHub release
+    needs: [resolve, publish]
+    # Also after a failed upload: PyPI can hold the wheel although the step
+    # failed.  "Re-run failed jobs" then finds the version published and skips
+    # the upload, so a later attempt attaches after a skipped one too.  The
+    # script attaches only when PyPI serves this run's wheel.
+    if: >-
+      ${{ !cancelled() && (contains(fromJSON('["success", "failure"]'), needs.publish.outputs.upload)
+      || (github.run_attempt > 1 && needs.publish.outputs.upload == 'skipped')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps: &bundle-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/ci
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: metal-woof-bundle
+      - name: attach (or, in a run that publishes nothing, only say what would be)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.resolve.outputs.version }}
+          DRY_RUN: ${{ needs.resolve.outputs.publish == 'true' && ' ' || '--dry-run' }}
+        run: |
+          # shellcheck disable=SC2086  # empty or one flag
+          python3 .github/ci/attach_bundle.py "$VERSION" \
+            bundle SHA256SUMS $DRY_RUN
+
+  attach-rehearsal:
+    name: what attaching the macOS programs would do
+    needs: [resolve, smoke]
+    if: needs.resolve.outputs.publish != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps: *bundle-steps

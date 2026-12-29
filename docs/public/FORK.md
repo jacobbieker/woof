@@ -8190,10 +8190,21 @@ It needs CMake and the Xcode command-line tools (`brew install cmake`,
 The first command that needs one unpacks them all, about 105 MB, into
 `~/.cache/woof/native/<checksum>` (under `$XDG_CACHE_HOME` when that is set).
 Nothing is downloaded. `WOOF_NATIVE_DIR` names another folder, for example when
-the home folder is full or cannot be written. Each release that changes a
+the home folder is full or cannot be written. Take a folder that only you, or an
+administrator you trust, can write to: woof runs the programs it finds there. Each release that changes a
 program unpacks its own set, and woof never deletes an older one: when no woof
 is running, `rm -r ~/.cache/woof/native` removes them all, and the next command
 unpacks the current set again.
+
+**What it fetches on first use.** Programs that few runs need, such as those of
+`woof scoreboard` and `woof tc-tracks`, are not in the wheel. The first command that
+needs one fetches it from the fork's GitHub releases, with the licence texts, and
+checks it against the checksum in the wheel. The wheel names the release: this
+version's, or an earlier one's where the files have not changed since.
+`woof fetch-bridges` fetches all of them, about 155 MB, for a machine that will be
+offline, and `woof fetch-bridges --list` says which release each belongs to. The
+files of a new version can appear a few minutes after the version itself. `rw_href` (`woof href`,
+`woof sref`) is not among them: it needs an NVIDIA card.
 
 **What it leaves out.** Compiled NVIDIA kernels, and the reference data that
 `woof verify` and the parity checks grade against. No forecast on a Mac reads
