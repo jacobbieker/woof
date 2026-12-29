@@ -66,6 +66,9 @@ def test_delayed_table_upload_orders_two_member_streams(monkeypatch):
     """
     monkeypatch.setenv("GPUWM_RRTMG_FAST", "0")
     cp = pytest.importorskip("cupy")
+    from woof import backend
+    if backend.active() == "host":
+        pytest.skip("the CPU backend runs a copy at once: behind the closed gate it waits for ever")
     import inspect
     import threading
     import time

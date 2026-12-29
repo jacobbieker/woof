@@ -7267,11 +7267,11 @@
    },
    {
     "file": "woof/kernel_aot.py",
-    "sha256": "5bc523939f277547ce4c079972696ce3b0a71ecf65b5d7042d91c7d5fe103541"
+    "sha256": "123410f0e08845f3521f86f4615d0410830c12b3d3f5ad6a1147a904c916f382"
    },
    {
     "file": "woof/kernel_plan.py",
-    "sha256": "214243ceca3d16b319b40f5eeff4d1799cc60e6d5ea828285eca4e98e0da9365"
+    "sha256": "2298cc7125f76088c3b3907e15249844eb348984e22326b6c0f2b0e2d46d9165"
    },
    {
     "file": "woof/kernel_prebuild.py",
