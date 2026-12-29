@@ -1758,7 +1758,8 @@ def launch_microphysics_edge_field(
     ny, nx = shape[1:]
     kernel, ccn_args = _nssl2_edge_kernel(
         "microphysics_edge_field", contract.target_nssl_cccn, contract.target_nssl_shapes,
-        extra_defines=(("GPUWM_USE_THETA_M", 1),) if getattr(state, "use_theta_m", 0) else ())
+        extra_defines=((("GPUWM_USE_THETA_M", 1),) if getattr(state, "use_theta_m", 0) else ())
+        + _my2_edge_defines(contract.target_mp_physics))
     kernel(
         ((count + _THREADS - 1) // _THREADS,), (_THREADS,), (
             state.alt, *source_arrays, *rime_arrays, *my2_arrays,
@@ -1993,6 +1994,13 @@ def _nssl2_background_ccn(value):
     return nssl2_background_ccn_per_kg(value)
 
 
+def _my2_edge_defines(target_mp) -> tuple:
+    """Into Milbrandt-Yau: the scheme's own density, wherever the scheme's closed fallout is on."""
+    from woof.core.kernels import MY2_EDGE_DRY_DEFINE
+    from woof.physics_repairs import repairs_on
+    return ((MY2_EDGE_DRY_DEFINE, 1),) if int(target_mp) == 9 and repairs_on() else ()
+
+
 def _nssl2_edge_kernel(name, nssl_cccn, nssl_shapes=(0.0, 1.0), *, extra_defines=()):
     from woof.core.kernels import get_kernel, get_kernel_int_defines
     from woof.core.nssl2_shape import shape_defines
@@ -2019,11 +2027,11 @@ FAST_EDGE_OPTIONS = ("-std=c++17", "-ftz=true")
 _FAST_EDGE_MODULES = {}
 
 
-def fast_edge_source() -> str:
+def fast_edge_source(defines=()) -> str:
     """The nest edge unit under WOOF_REGIONAL_FAST_LIBM (regional_speed.rewrite_nest_microphysics_fast_libm)."""
-    from woof.core.kernels import module_source
+    from woof.core.kernels import module_source, my2_edge_text
     from woof.core.regional_speed import rewrite_nest_microphysics_fast_libm
-    return rewrite_nest_microphysics_fast_libm(module_source("nest_microphysics"))
+    return rewrite_nest_microphysics_fast_libm(my2_edge_text(module_source("nest_microphysics"), defines))
 
 
 def _fast_edge_module(defines):
@@ -2040,7 +2048,7 @@ def _fast_edge_module(defines):
         from woof.core.kernels import _load_module_preserving_subnormals
         options = FAST_EDGE_OPTIONS + tuple(f"-D{k}={int(v)}" for k, v in defines)
         module = _load_module_preserving_subnormals(
-            "nest_microphysics_fast", fast_edge_source(), options)
+            "nest_microphysics_fast", fast_edge_source(defines), options)
         _FAST_EDGE_MODULES[key] = module
     return module
 

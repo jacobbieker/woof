@@ -2209,7 +2209,7 @@ def module_source_int_defines(
               + prefix + "\n" + wsm6_open_top_text(name, wsm6_fall_text(name, vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
                   acoustic_deep_text(name, _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines),
                   defines), defines), defines), defines), defines))
-    source = band_text(name, source, defines)
+    source = my2_edge_text(band_text(name, source, defines), defines)
     from woof.core.kernel_shape import specialize_source
     source = specialize_source(name, source, tuple(defines))
     given = dict(defines)
@@ -2776,6 +2776,23 @@ def band_tiers(fallout, open_top) -> tuple:
     """A partial-depth band's defines (:mod:`woof.core.partial_nest_fall`)."""
     return ((((BAND_FALL_DEFINE, 1),) if fallout is not None else ())
             + (((BAND_OPEN_TOP_DEFINE, 1),) if open_top else ()))
+
+
+#: Milbrandt-Yau's edge: the numbers per volume and per kg go by the dry-air density the scheme itself takes under
+#: MY2_CLOSED_FALL (milbrandt2.cu, MY2_DRY), not by WRF's p/(Rd T).
+MY2_EDGE_DRY_DEFINE = "MY2_EDGE_DRY_DENSITY"
+MY2_EDGE_DRY_EDIT = ("    const float de = pr / (MY2E_RGASD * t);\n",
+                     "    const float de = pr / ((287.0f * t) * (1.0f + RVOVRD * qv));\n")
+
+
+def my2_edge_text(text: str, defines) -> str:
+    """The nest edge unit's ``text`` with :data:`MY2_EDGE_DRY_EDIT` when ``defines`` asks for it, else unchanged."""
+    if MY2_EDGE_DRY_DEFINE not in {str(key) for key, _ in defines}:
+        return text
+    old, new = MY2_EDGE_DRY_EDIT
+    if text.count(old) != 1:
+        raise ValueError(f"{MY2_EDGE_DRY_DEFINE}: expected one {old!r}, found {text.count(old)}")
+    return text.replace(old, new)
 
 
 def band_text(name: str, text: str, defines) -> str:
