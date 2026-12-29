@@ -82,8 +82,8 @@ def crate_texts(package: dict) -> list[Path]:
     """The licence files of a vendored crate, with those of the C sources in it, or of the project it is part of."""
     place = folder(package)
     while place.name not in ("vendor", "crates-io") and place != ROOT:
-        texts = sorted(path for path in place.rglob("*") if path.is_file() and TEXT_NAME.search(path.name)
-                       and path.suffix.lower() not in NOT_TEXT, key=lambda path: path.parts)
+        texts = sorted((path for path in place.rglob("*") if path.is_file() and TEXT_NAME.search(path.name)
+                        and path.suffix.lower() not in NOT_TEXT), key=lambda path: path.parts)
         if texts:
             return texts
         place = place.parent
