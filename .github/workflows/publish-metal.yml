@@ -352,6 +352,9 @@ jobs:
           # The check every `woof go` makes first: the wheel's own libraries
           # must be accepted on this machine.
           bridges.check_startup_bridges()
+          # The NVIDIA kernel companions (180 MB) stay out of a Mac install.
+          import importlib.util
+          assert not any(importlib.util.find_spec(name) for name in ("gpuwm_kernels", "gpuwm_kernels_startup"))
           # recast-woof-data must be the version this wheel asks for: 1.1.6.573
           # asked for its own number and refused every packaged table.
           from woof import data_assets

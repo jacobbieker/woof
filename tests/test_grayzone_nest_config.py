@@ -43,7 +43,8 @@ def test_grayzone_tree_differs_from_shipped_by_the_one_parent_row():
         for key, value in run_a.items():
             if value != run_b[key]:
                 deltas[(a.grid_id, key)] = (value, run_b[key])
-    assert deltas == {(2, "bl_pbl_physics"): (1, 11)}
+    # YSU's heat flux correction is read by YSU only, so it is off in the domain that runs Shin-Hong.
+    assert deltas == {(2, "bl_pbl_physics"): (1, 11), (2, "ysu_surface_heat_exner"): (True, False)}
 
 
 def test_grayzone_tree_selects_the_ladder_scored_configuration():

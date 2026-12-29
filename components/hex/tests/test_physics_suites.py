@@ -707,6 +707,14 @@ def test_the_door_finds_the_drag_statistics_beside_the_grid(tmp_path, door_seams
     assert argv[argv.index("--physics-mesh") + 1] == "conus12km"
 
 
+def test_a_run_without_a_boundary_layer_names_the_drag_it_cannot_run():
+    """It was refused as a combination, under the engine's name for the drag."""
+    _needs_suite_engine()
+    with pytest.raises(ConfigurationRefusal, match="config_gwdo_scheme") as caught:
+        ps.resolve_physics("rrfs_v2_dev", overrides={"config_pbl_scheme": "off"})
+    assert "config_gwdo_scheme=off with config_pbl_scheme=off" in str(caught.value)
+
+
 def test_the_door_refuses_two_sources_for_one_decision(tmp_path, door_seams):
     with pytest.raises(door.ForecastDoorRefusal, match="two backends"):
         door.resolve_request(_namespace(

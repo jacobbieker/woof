@@ -84,7 +84,9 @@ def test_one_check_that_stops_is_one_line(monkeypatch):
     assert finding.status == WARN and finding.subject == "engines" and "no such thing" in finding.detail
 
 
-def test_geography_never_fetched_is_the_one_step_left():
+def test_geography_never_fetched_is_the_one_step_left(monkeypatch):
+    # READY names the globe the largest card holds; without a card that is the 240 km one.
+    monkeypatch.setattr(cards, "installed_cards", lambda: (cards.Card("Card A", "sm_89", 24 * 2**30, 24 * 2**30),))
     step = Finding("WPS_GEOG", INFO, "not fetched yet", remedy="woof fetch-geog --datasets mesh", next_step=True)
     assert doctor.verdict([step]) == [
         "woof hex doctor: ONE STEP LEFT before the first forecast: the land and terrain data",
