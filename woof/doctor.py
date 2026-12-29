@@ -7007,6 +7007,24 @@ def _cpu_library_check() -> Check:
 # Packaged tables: the model's own validators, not directory counts
 # ---------------------------------------------------------------------------
 
+def _shared_data_check() -> list[Check]:
+    """Whether metal-woof-data (woof.shared_data) is there in the version this install asks for; nothing where it asks for none."""
+
+    from woof import data_assets
+    wanted = data_assets._pinned_version("metal-woof-data")
+    if wanted is None:
+        return []
+    try:
+        found = importlib.metadata.version("metal-woof-data")
+    except importlib.metadata.PackageNotFoundError:
+        found = None
+    command = f"pip install --force-reinstall metal-woof-data=={wanted}"
+    if found == wanted:
+        return [Check("metal-woof-data", "verified", f"{found}, the version this metal-woof asks for")]
+    return [Check("metal-woof-data", "missing", f"{found or 'not installed'}; metal-woof reads its microphysics, snow and soil "
+                  f"tables from {wanted}", command, action=command)]
+
+
 def _companion_pair_check() -> Check:
     """Is ``recast-woof-data`` the version this ``woof`` pins?
 
@@ -8854,6 +8872,7 @@ def _collect_checks(sources: tuple[str, ...] | None = None,
     # answers: a skewed companion passes each validator and is still the
     # wrong tables.  A reader meets the cause before the symptom.
     checks.append(_companion_pair_check())
+    checks.extend(_shared_data_check())
     checks.append(_thompson_tables_check())
     checks.append(_p3_table_check())
     checks.append(_noah_tables_check())

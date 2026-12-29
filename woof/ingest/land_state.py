@@ -70,7 +70,9 @@ from typing import Mapping
 
 import numpy as np
 
-_TABLE = Path(__file__).resolve().parent.parent / "data" / "soil" / "land-state.v1.json"
+from woof import shared_data
+
+_TABLE = shared_data.path("data/soil/land-state.v1.json")
 _SCHEMA = "gpuwm-land-state-v1"
 _LAYER_NAME = re.compile(r"^(?P<prefix>(?:[A-Z0-9]+_)?)SM(?P<top>\d{3})(?P<bottom>\d{3})$")
 _STAS_WATER = 14
@@ -314,7 +316,7 @@ def _class_map(row) -> np.ndarray:
 
     name = row["file"]
     if name not in _CLASS_MAPS:
-        with np.load(_TABLE.parent / name) as data:
+        with np.load(shared_data.path(f"data/soil/{name}")) as data:
             classes = np.asarray(data["soil_class"], dtype=np.uint8)
         step = float(row["spacing_deg"])
         expected = (int(round(180.0 / step)) + 1, int(round(360.0 / step)))
@@ -940,7 +942,7 @@ def _donor_soil(rules, donor, model: str, shape, start):
     row = donor.get("soil_class")
     if row is None or wrf_exact or start < _utc(datetime.fromisoformat(row["valid_from"].replace("Z", "+00:00"))):
         return None
-    with np.load(_TABLE.parent / row["file"]) as stored:
+    with np.load(shared_data.path("data/soil/" + row["file"])) as stored:
         soil_class = stored["soil_class"].astype(np.int64)
     if soil_class.shape != tuple(shape):
         raise ValueError(f"{row['file']} is {soil_class.shape}, the donor analysis {tuple(shape)}")
