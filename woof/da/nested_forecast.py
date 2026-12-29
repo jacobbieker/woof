@@ -1064,7 +1064,7 @@ def parent_ice_thickness(parent_driver, registration):
     has no ice; None for a parent whose sea ice has no thickness.
 
     THE BREAKAGE THIS PREVENTS: the child started all its ice at the prior
-    (1 m) under a parent that had started from the source's thickness.  The
+    (1 m north, 0.5 m south) under a parent that had started from the source's thickness.  The
     parent's field holds a number on open water too, which is no ice.
     """
     thickness = parent_driver.fields.get("ice_thickness")

@@ -8,9 +8,9 @@ releases and is kept as upstream wrote it.
 ## Unreleased
 
 - WOOF-DA nested free forecasts: the child starts with the water on its parent's leaves and the thickness of its parent's
-  sea ice. Before, its leaves were dry and all its ice 1 m thick. **Default results change for these children** where the
+  sea ice. Before, its leaves were dry and all its ice had one thickness (1 m in the north, 0.5 m in the south). **Default results change for these children** where the
   parent has wet leaves or sea ice. The parent, a child restored from a checkpoint, and strict and exact runs are as
-  before; `WOOF_SEA_ICE_THICKNESS=constant` starts the ice at 1 m again.
+  before; `WOOF_SEA_ICE_THICKNESS=hemisphere` starts the ice as before; the leaf water has no switch.
 - Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
   which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
   releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds
