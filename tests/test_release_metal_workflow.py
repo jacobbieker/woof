@@ -10,6 +10,7 @@ import importlib.util
 import os
 import shutil
 import subprocess
+import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -316,6 +317,69 @@ def test_the_mac_wheels_tree_loses_only_the_named_files(tmp_path):
         (tmp_path / name).write_text("x")
     assert set(tool.leave_out(tmp_path)) == dropped
     assert {p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()} == kept
+
+
+def test_a_mac_install_asks_for_the_kernel_companions_only_through_verify():
+    source = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    text = _project_tool().rewrite(source, "1.2.13.7", (ROOT / "recast-woof-rda/pyproject.toml").read_text(encoding="utf-8"))
+    before, after = (tomllib.loads(t)["project"] for t in (source, text))
+    kernels = [r for r in before["dependencies"] if r.startswith("gpuwm-kernels")]
+    assert len(kernels) == 2 and not any(r.startswith("gpuwm") for r in after["dependencies"])
+    assert after["optional-dependencies"]["verify"] == [r for r in kernels if r.startswith("gpuwm-kernels==")]
+    kept = [r for r in before["dependencies"] if not r.startswith(("gpuwm-kernels", "recast-woof-rda"))]
+    assert after["dependencies"][:len(kept)] == kept
+
+
+@pytest.mark.parametrize("name, wanted, unwanted", [
+    ("metal-woof", 'pip install "metal-woof[verify]', "gpuwm-kernels"),
+    ("recast-woof", "pip install --force-reinstall gpuwm-kernels", "metal-woof")])
+def test_a_check_without_its_captures_names_the_install_that_has_them(monkeypatch, tmp_path, name, wanted, unwanted):
+    import woof
+    from woof import data_assets
+    monkeypatch.setattr(woof, "DISTRIBUTION_NAME", name)
+    with pytest.raises(data_assets.CompanionDataMissing) as caught:
+        data_assets.require_verify_oracle(tmp_path / "absent")
+    assert wanted in str(caught.value) and unwanted not in str(caught.value)
+
+
+def test_doctor_on_a_mac_names_metal_woof_in_every_install_line(monkeypatch):
+    import woof
+    from woof import doctor
+    from woof.hex import doctor as hex_doctor
+    lines = ("pip install --upgrade recast-woof\n#   pip install 'recast-woof[obs]'  # or recast-woof[obs]\n"
+             "pip install recast-woof-data==1\ngit clone https://x/recast-woof recast-woof\n"
+             "pip uninstall --yes metal-woof recast-woof")
+    assert doctor.Check("x", "missing", lines, lines, action=lines).remedy == lines
+    monkeypatch.setattr(woof, "DISTRIBUTION_NAME", "metal-woof")
+    said = ("pip install --upgrade metal-woof\n#   pip install 'metal-woof[obs]'  # or metal-woof[obs]\n"
+            "pip install recast-woof-data==1\ngit clone https://x/recast-woof recast-woof\n"
+            "pip uninstall --yes metal-woof recast-woof")
+    check = doctor.Check("x", "missing", lines, lines, action=lines)
+    assert (check.detail, check.remedy, check.action) == (said, said, said)
+    assert hex_doctor.Finding("x", "missing", lines, lines).remedy == said
+
+
+@pytest.mark.parametrize("status, wanted, blocks", [("verified", "verified", False), ("missing", "missing", True)])
+def test_the_hex_doctor_judges_a_mac_by_its_apple_gpu(monkeypatch, status, wanted, blocks):
+    from woof import doctor
+    from woof.hex import doctor as hex_doctor
+    monkeypatch.setenv("WOOF_BACKEND", "mlx")
+    monkeypatch.setattr(doctor, "_metal_runtime_check", lambda: doctor.Check("mlx (Apple GPU runtime)", status, "said", "fix"))
+    monkeypatch.setattr(hex_doctor, "_ran", lambda check, *a: check(*a) if check is hex_doctor.check_metal_runtime else
+                        [hex_doctor.Finding(check.__name__, "info", "")])
+    found = {f.subject: f for f in hex_doctor.collect()}
+    assert found["mlx (Apple GPU runtime)"].status == wanted
+    assert not {"check_cards", "check_gpu_runtime", "check_gpu_packages", "check_gpu_architecture", "check_kernel_pack"} & set(found)
+    assert bool(hex_doctor.blocking_gaps(list(found.values()))) is blocks
+
+
+def test_a_mac_install_without_mlx_is_not_sent_to_cuda(monkeypatch):
+    from woof import backend
+    from woof.hex import doctor as hex_doctor
+    monkeypatch.setattr(backend, "requested", lambda: "cpu")
+    assert not hex_doctor._metal_backend()
+    monkeypatch.setattr(hex_doctor, "DISTRIBUTION_NAME", "metal-woof")
+    assert hex_doctor._metal_backend()
 
 
 def test_a_checkout_is_never_thinned(tmp_path):

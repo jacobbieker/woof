@@ -207,6 +207,8 @@ def _files_on_disk(package_root: Path = PACKAGE_ROOT,
     present: set[str] = set()
     for dirpath, dirnames, filenames in os.walk(package_root):
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
+        if Path(dirpath) == PACKAGE_ROOT / "libexec":
+            dirnames[:] = [d for d in dirnames if d != "bridges"]  # programs built here; git and the wheel leave them out
         for name in filenames:
             if name.endswith(_MODULE_SUFFIXES):
                 continue

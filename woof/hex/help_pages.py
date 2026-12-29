@@ -31,7 +31,7 @@ OTHER_COMMANDS = (
     ("Ocean, sea and land ice", ("coupled", "ocean", "seaice", "ice")),
     ("Data assimilation", ("var", "var-cycle", "var-osse")),
     ("Prepare a start", ("init-source", "init", "intermediate", "lbc", "lbc-wait", "cull", "mesh-plan", "mesh-check",
-                         "mesh-rotate", "noaa-mesh",
+                         "mesh-rotate", "mesh-export", "noaa-mesh",
                          "surface-update", "surface-series", "chem-sources", "dust-file", "vertical", "density",
                          "register", "remap",
                          "static-highres", "surface-statics")),

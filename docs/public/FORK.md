@@ -44,6 +44,7 @@ specifics here.
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
   - [Hex reads outside an allocation: refusals and zeroed scratch (W09)](#hex-reads-outside-an-allocation-refusals-and-zeroed-scratch-w09)
   - [Binary32 words of the GFS v17 physics kernels (reference fixtures)](#binary32-words-of-the-gfs-v17-physics-kernels-reference-fixtures)
+  - [SCRIP and ESMF mesh files, and channel-shaped limited areas (opt-in)](#scrip-and-esmf-mesh-files-and-channel-shaped-limited-areas-opt-in)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
@@ -3774,6 +3775,19 @@ Nothing in a forecast changes. The entries still take the one nominal cell spaci
   `WOOF_GFS_V17_SEA_DROPLETS=0`, `WOOF_GFS_V17_SAMF_WATER=0`). A value you set
   yourself wins. The changes without a switch are named and stay 1.2.13's.
 
+### SCRIP and ESMF mesh files, and channel-shaped limited areas (opt-in)
+
+`woof hex mesh-export --grid G.grid.nc --scrip G.scrip.nc --esmf G.esmf.nc` writes a hex mesh's cells in the two
+formats regridding tools read (ESMF, esmpy, TempestRemap, NCO, CDO), for global and limited-area meshes.
+`--mask-field landmask` sets the mask. Checked with ESMF 8.9.1 on a 2,562-cell global mesh and a 477-cell cut of it:
+ESMF finds the areas written (3e-6 a cell at worst), and a constant field keeps its value to the last bit both ways
+between the hex mesh and a 5-degree grid. Planar meshes are refused.
+
+`woof hex cull --region` also reads `{"kind": "channel", "lat_deg": [SOUTH, NORTH]}`: the band between two parallels
+round the whole globe, with the seven boundary rings on both sides (fewer where a parallel is within seven cells of a pole). MPAS-Limited-Area has this shape too; ours is
+written from its description, so it is held to the band's area and rings and not to that tool's bytes. Every other
+region's cut is unchanged.
+
 ## Chemistry, smoke and fire
 
 ### Inventory temporal profiles
@@ -4997,9 +5011,12 @@ friends). So far:
   tracer object, thickness categories, salinity profiles, initial ice
   state, coupler fields, aggregate and state update), and its BL99
   vertical thermodynamics (`ice_atmo`'s stability-corrected boundary
-  layer, the temperature solve, growth and melt, snow ice). That
-  thermodynamics runs only with the LGPL libm opt-in
-  `WOOF_GLIBC239_LIBM64=1`, because it needs glibc's atan word for word.
+  layer, the temperature solve, growth and melt, snow ice). Its
+  boundary layer calls atan, and the shortwaves call sin, cos, atan and
+  asin: correct mode takes the correctly rounded functions (MIT, in every
+  build), exact mode needs glibc's words and so the LGPL libm opt-in
+  `WOOF_GLIBC239_LIBM64=1`, without which it is refused by name
+  (`woof_quirk_corrections = 'all'` or `'none'` decides over the mode).
   Also its ITD thermodynamics (BL99 or mushy: the linear remap of the
   thickness distribution or the delta function, frazil and new ice,
   lateral melt, rebinning and zapping, with level, CESM or topo ponds),
@@ -5009,17 +5026,15 @@ friends). So far:
   Registry default: the orbit, the solar zenith angle and `run_dEdd` with
   level, CESM, topo or no ponds, on BL99, mushy or zero-layer ice), the
   CCSM3 shortwave with constant or computed albedos, the coupled
-  shortwave, `column_prep_radiation` and the initial shortwave. The
-  computed albedos need the opt-in for glibc's atan, and the
-  delta-Eddington shortwave needs it for glibc's sin, cos, atan and asin
-  (the opt-in now carries asin). Also the coupling preparation
+  shortwave, `column_prep_radiation` and the initial shortwave. Also the
+  coupling preparation
   (`seaice_column_coupling_prep` and `seaice_column_scale_fluxes`: cell
   albedos, pond freshwater feedback, shortwave scaling, fluxes per unit
   ice area; RKIND 4 and 8, no opt-in), with the stand-alone ocean mixed
   layer it runs first by default (`ocean_mixed_layer_v842`: the open
   ocean's boundary layer and `colpkg_ocn_mixed_layer`'s SST and
-  freezing/melting potential; RKIND 8, and it needs the opt-in for
-  glibc's atan). Four v8.4.2 column bugs keep their words by default and have
+  freezing/melting potential; RKIND 8, its atan as the thermodynamics'
+  above). Four v8.4.2 column bugs keep their words by default and have
   named opt-in corrections (`woof_v842_corrections`): the swapped coupled
   surface and conductive fluxes, the ice velocity in the boundary layer
   (a vertex's u and no v), CCSM3's absorbed shortwave over `ncat`
@@ -7579,6 +7594,9 @@ No default changes. Details in
 the Met Office global and UKV models, DWD ICON
 (global and the machine-learning variant) and additional mapped routes.
 
+The child of a nested WOOF-DA free forecast starts with its parent's leaf
+water and sea-ice thickness, each from the parent cell it lies in.
+
 ### GFS lake and snow choices on a downloaded run
 
 A `[case_data]` table
@@ -8214,6 +8232,10 @@ MLX stack, and selects the MLX backend on its own. The hex helper libraries
 (host preparation and physics tables) are built from source on macOS. It installs the same
 `woof` package and commands as `recast-woof`; install one or the other, not
 both. From a checkout, `pixi run -e mlx ...` uses the same backend.
+
+The two NVIDIA kernel packages `recast-woof` installs (`gpuwm-kernels` and `gpuwm-kernels-startup`, 180 MB) are left out
+on the Mac, where nothing reads them. Some developer parity checks (`python -m woof.verify.ysu_oracle` and others) grade
+against reference data in the first one: `pip install "metal-woof[verify]"` adds it.
 
 It needs CMake and the Xcode command-line tools (`brew install cmake`,
 `xcode-select --install`): woof builds a small Metal launcher on first use.
