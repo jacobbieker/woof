@@ -7547,6 +7547,9 @@ No default changes. Details in
 the Met Office global and UKV models, DWD ICON
 (global and the machine-learning variant) and additional mapped routes.
 
+The child of a nested WOOF-DA free forecast starts with its parent's leaf
+water and sea-ice thickness, each from the parent cell it lies in.
+
 ### GFS lake and snow choices on a downloaded run
 
 A `[case_data]` table
