@@ -10,11 +10,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 1109,
+  "site_count": 1110,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 86,
     "cupy.RawKernel": 179,
-    "cupy.RawModule": 544,
+    "cupy.RawModule": 545,
     "cupy.ReductionKernel": 26,
     "cupy.cuda.compiler.compile_using_nvrtc": 274
   },
@@ -36,7 +36,7 @@
     "tests": {
       "cupy.ElementwiseKernel": 9,
       "cupy.RawKernel": 82,
-      "cupy.RawModule": 163,
+      "cupy.RawModule": 164,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 39
     },
@@ -4777,6 +4777,24 @@
       "options_are_literal": false,
       "text": "module = cp.RawModule(code=_WRITES_THROUGH_A_STRUCT)",
       "call_sha256": "60cbd8ad0a7a25750b7068834fc84ee539c8ab9492e935655ab2ac6af3924f5c"
+    },
+    {
+      "site": "tests/test_metal_translation_gaps.py::test_a_long_long_literal_in_a_template_has_64_bits#0",
+      "file": "tests/test_metal_translation_gaps.py",
+      "qualname": "test_a_long_long_literal_in_a_template_has_64_bits",
+      "ordinal": 0,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_a_long_long_literal_in_a_template_has_64_bits",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "cp.RawModule(code=_LONG_LONG_IN_A_TEMPLATE).get_function(\"k\")(",
+      "call_sha256": "798998f003039331ef7a8db2f8a779ae3b34fd5dbbbe343b806dc597adc6c874"
     },
     {
       "site": "tests/test_metal_translation_gaps.py::test_accessor_field_holding_only_threadgroup_memory#0",
