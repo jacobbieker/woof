@@ -250,6 +250,7 @@ def test_native_held_sources_upload_before_contiguous_and_are_cached():
     coupling.sources=None
     coupling.widen_sources=None  # one card: no multi-card source widening
     coupling.exchange_sources=None  # nor halo exchange of the held sources
+    coupling.fdda=coupling.obs_nudging=None  # stage() reads both; __new__ skips the __init__ that sets them
     kwargs=dict(rk_step=1,dynamics_substep=1,state=SimpleNamespace(rho=host),
                 saved=None,diagnostics=SimpleNamespace(h_edge=host))
     result=coupling.stage(**kwargs)
