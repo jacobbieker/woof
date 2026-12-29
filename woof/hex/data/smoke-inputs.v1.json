@@ -1,0 +1,17 @@
+{
+ "schema": "woof-hex.smoke-inputs/v1",
+ "dust": {
+  "fengsha-2022": {
+   "title": "NOAA FENGSHA dust inputs 2022 v3.2 (NESDIS), global, 0.1 degree, twelve months of drag partition",
+   "file": "FENGSHA_2022_NESDIS_inputs_10km_v3.2.nc",
+   "bytes": 58886437,
+   "sha256": "a2d3c6c5f685759724f007ef98c9535c5cb54d38cbbcdd50132e16c1912e8941",
+   "urls": [
+    "https://noaa-ufs-regtests-pds.s3.amazonaws.com/input-data-20260621/GOCART/p8/ExtData/dust/FENGSHA_2022_NESDIS_inputs_10km_v3.2.nc",
+    "https://noaa-nws-global-pds.s3.amazonaws.com/fix/chem/20220805/Emission_data/FENGSHA/FENGSHA_2022_NESDIS_inputs_10km_v3.2.nc"
+   ],
+   "terms": "NOAA open data: open to the public, can be used as desired; no NOAA endorsement may be implied and changed data may not be called original NOAA data",
+   "terms_url": "https://registry.opendata.aws/noaa-ufs-regtests/"
+  }
+ }
+}
