@@ -79,6 +79,9 @@ def _words(fields):
 @pytest.mark.gpu
 @pytest.mark.parametrize("threads", [False, True], ids=["two tile buffers", "two ranks on one card"])
 def test_wsm6_windows_on_one_card_do_not_share_a_workspace(threads, forecast_wsm6):
+    from woof import backend
+    if backend.active() == "host":
+        pytest.skip("the CPU backend runs one launch after the other, and the work that keeps a card busy takes it an hour")
     calls = 30                               # small windows: both launches fit on the card at once
     alone = []
     for seed in (1, 2):
