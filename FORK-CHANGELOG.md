@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA: the table of hills around each WSR-88D now holds the 16 sites outside the lower 48 (Alaska, Hawaii,
+  Puerto Rico, Guam, Korea, Okinawa). Gates behind a ridge there could be read as clear air or as rain that is too weak;
+  they are now left out, as in the lower 48. Made with upstream's script from the same public-domain ground (GMTED2010).
+  Runs inside the lower 48 do not change. `WOOF_RDA_OUTLYING_HILLS=0` gives the earlier behaviour.
 - metal-woof: what `woof` prints names `metal-woof` where it says what to install; before, about sixty messages outside
   `woof doctor` sent a Mac to `recast-woof`. The hint to build a missing program clones this repository.
 - metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,
