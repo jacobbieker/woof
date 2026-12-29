@@ -181,3 +181,22 @@ def test_scalar_ptx_compile_uses_the_ordinary_module_policy(monkeypatch, strict)
         architecture, "--device-as-default-execution-space")
     assert receipt["scalar_nvrtc_options"] == captured["options"]
     assert ptx == "// V12.9.0\n"
+
+
+@pytest.mark.parametrize("settings,refused", [
+    (dict(specified=True), True), (dict(nested=True), True), (dict(use_theta_m=1), True), ({}, False),
+    (dict(open_x=True), False)])
+def test_exact_mode_refuses_the_mixing_that_is_not_the_single_runs(monkeypatch, settings, refused):
+    """THE BREAKAGE THIS PREVENTS: the held momentum rows of a batch, already divided by the map factor, read as the
+    single run's, which exact mode divides only after the boundary relaxation is in them."""
+    from woof.core import dycore
+    from woof.ensemble.batch_mixing import _require_same_as_single_run
+    cfg = SimpleNamespace(**{**dict(specified=False, nested=False, use_theta_m=0), **settings})
+    monkeypatch.setattr(dycore, "WRF_EXACT", False)
+    _require_same_as_single_run(cfg)
+    monkeypatch.setattr(dycore, "WRF_EXACT", True)
+    if refused:
+        with pytest.raises(BatchStateUnsupported, match="one by one"):
+            _require_same_as_single_run(cfg)
+    else:
+        _require_same_as_single_run(cfg)

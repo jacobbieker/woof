@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- The batched ensemble mixing refuses exact mode (`GPUWM_WRF_EXACT=1`) with prescribed or nested boundaries, or with
+  `use_theta_m = 1`, where its fields are not the single run's word for word. Ensemble commands are not affected: in exact
+  mode they already run each member alone.
 - metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,
   so that an update downloads less. Nothing changes until that package is on PyPI and recorded in the tree.
 - The hourly maxima (`nwp_diagnostics = 1`) no longer divide by zero under strict numerics when a script builds a `RunConfig`

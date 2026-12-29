@@ -214,7 +214,15 @@ def test_continued_macro_grid_read_uses_virtual_components_in_helper():
         assert generate_batch_source(source, SPEC, 1) == source
 
 
-def test_real_default_diagnostics_signature_is_resolved_with_original_body():
+def _ordinary_options(monkeypatch):
+    """These tests name the default build's options; a GPUWM_WRF_EXACT=1 test process adds its own."""
+    from woof import wrf_exact
+    monkeypatch.setattr(wrf_exact, "ENABLED", False)
+    monkeypatch.setattr(wrf_exact, "DIAGNOSTICS_ENABLED", False)
+
+
+def test_real_default_diagnostics_signature_is_resolved_with_original_body(monkeypatch):
+    _ordinary_options(monkeypatch)
     from woof.ensemble.batch_kernel import _active_source, _close
     from woof.core.kernels import module_source
     source = module_source("diagnostics")
@@ -740,6 +748,7 @@ def _supplied_cpu_arrays(members):
 
 
 def test_supplied_prepared_binding_reuses_args_and_records_source_context(monkeypatch):
+    _ordinary_options(monkeypatch)
     from hashlib import sha256
     calls = []
     monkeypatch.setattr("woof.ensemble.batch_kernel._current_device", lambda: 0)
@@ -891,6 +900,7 @@ def test_supplied_source_binding_keeps_array_and_memory_owner_live(monkeypatch):
 
 
 def test_supplied_compiler_cache_manifest_and_original_options_are_exact(monkeypatch):
+    _ordinary_options(monkeypatch)
     import sys
     from types import ModuleType
     from hashlib import sha256

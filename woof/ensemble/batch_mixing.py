@@ -345,6 +345,28 @@ def _require_wrf461_diff6(cfg):
             f"diff_6th_form = {cfg.diff_6th_form!r} runs on the ordinary door")
 
 
+def _require_same_as_single_run(cfg):
+    """Refuse the two exact-mode mixings whose words are not the single run's (GPUWM_WRF_EXACT=1).
+
+    With prescribed or nested boundaries the single run adds the boundary relaxation to the held momentum rows and
+    divides the sum by the map factor once (woof.core.dycore.fold_lateral_relaxation); this graph divides before and has
+    no such sum, so its rows differ from the undivided ones by the map factor.  With use_theta_m = 1 two words of a
+    test differed by one bit; the cause is not known.  The batch steps refuse exact mode before they come here, and the
+    ensemble commands then run each member alone, so this guards the direct call.
+    """
+    from woof.core import dycore
+    if not dycore.WRF_EXACT:
+        return
+    if dycore._wrf_relaxation_fold(cfg):
+        raise BatchStateUnsupported(
+            "exact mode (GPUWM_WRF_EXACT=1) adds the boundary relaxation to the mixing before the map factor divides "
+            "it, and the batched mixing does not: run the members one by one")
+    if getattr(cfg, "use_theta_m", 0):
+        raise BatchStateUnsupported(
+            "exact mode (GPUWM_WRF_EXACT=1) with use_theta_m = 1: the batched mixing is not word for word the single "
+            "run's: run the members one by one")
+
+
 def workspace_specs(cfg, *, has_msf=True):
     """Declare every additional backing before prepared host input admission.
 
@@ -788,6 +810,7 @@ def prepare_fixed_tendencies(state, *, mass="mixing_mut", inverse="mixing_inv_ms
     import cupy as cp
     from woof.core.dycore import _clock_scaled_diff6_factor, diff6_exempt_slots
     cfg, bigstep = _context(state)
+    _require_same_as_single_run(cfg)
     if cfg.km_opt != 4 and cfg.diff_6th_opt <= 0:
         def no_work():
             return None
