@@ -649,7 +649,7 @@
     "call_sha256": "48e27108571f506536a5b041d2b9a4e8aa899d6324ff9d70ea12f386fe084eb6",
     "constructor": "RawModule",
     "factory": "image",
-    "factory_sha256": "ad72f8d8908c995267695993c0252432c27910d00bf460139a03360ea93c27d8",
+    "factory_sha256": "9994b30ef565ed0fbc9eab95ad18b76ff3d099a795a80c9fe3be2020ae11a394",
     "file": "woof/core/mynn471_gpu.py",
     "status": "unresolved"
    },
