@@ -2237,6 +2237,9 @@ def _noahmp_compact_f32_module(options: tuple):
     import cupy as cp
     src = _build_noahmp_compact_f32_source()
     flags = ["-std=c++17", "--fmad=true", "-DNMP_FP32", "-diag-suppress=177,550,549"]
+    from woof.core.regional_speed import on_metal
+    if on_metal():
+        flags.append("--ftz=false")     # noahmp_gfs.NoahmpGFS says why
     flags += [f"-DNMP_OPT_{k}={v}" for k, v in options]
     from woof.certify.kernel_manifest import record_module
     opts = tuple(flags)
