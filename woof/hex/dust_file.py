@@ -16,6 +16,11 @@ What is averaged how. The flux is proportional to the sediment supply (``ssm ** 
   says nothing about the dust of the cell. The source marks such boxes with a threshold of 999 m s-1; a plain mean, or
   interpolation, mixes that mark in and turns off every cell at the edge of a desert.
 
+Averages raise too little dust: the best sources inside a cell are smoothed away. ``--conserve dust`` fits
+supply, threshold and drag instead, so that over dry soil the scheme raises from each cell the dust its source boxes raise
+one by one, in strong wind and, summed over the twelve months, at one reference friction velocity. In between, below that
+wind and over wet soil the two still differ. Sand and clay stay the averages.
+
 A cell without supply gets zeros and the source's own 999 m s-1: the scheme raises no dust there.
 """
 from __future__ import annotations
@@ -126,8 +131,75 @@ def read_source(path) -> dict:
     return held
 
 
-def on_cells(source: dict, remap) -> tuple[dict, dict]:
-    """The scheme's five fields on the mesh's cells, and what the check of the totals found."""
+#: What ``--conserve`` can keep, and the reference friction velocity (m s-1) of ``dust`` when none is given.
+CONSERVE = ("supply", "dust")
+REFERENCE_USTAR = 0.7
+
+
+def dry_flux(supply, clay, uthres, drag, ustar):
+    """The scheme's flux over dry soil without its constant factors (alpha / g, air density, soil moisture), gamma 1:
+    dust_fengsha_mod.F90 fengsha_emissions with DustFluxV2HRatioMB95."""
+    ratio = np.where(clay > 0.2, 2.0e-4, 10.0 ** (13.4 * clay - 6.0))
+    return supply * ratio * np.maximum(drag * ustar - uthres, 0.0) * (drag * ustar + uthres) ** 2
+
+
+def _conserve_dust(source, supply, usable, remap, made, drag, ustar) -> dict:
+    """Fit supply, drag and threshold of every cell to the dust of its boxes, in place; what the fit keeps.
+
+    With k the clay's flux ratio, supply times k is the boxes' mean and each month's drag is their cube-root mean weighted
+    by it: that is the flux of strong wind, where the threshold no longer matters. The threshold then takes the value at
+    which the twelve months together give the boxes' dust at ``ustar``. A cell whose boxes raise nothing at ``ustar``
+    keeps its mean threshold, or the wind it reaches at ``ustar`` if that is higher, so it raises nothing there either."""
+    ratio = np.where(usable, dry_flux(1.0, np.where(usable, source["clay"], 0.0).astype(np.float64), 0.0, 1.0, 1.0), 0.0)
+    uthres = np.where(usable, source["uthres"], 0.0).astype(np.float64)
+    cell_ratio = dry_flux(1.0, made["clayfrac_in"].astype(np.float32).astype(np.float64), 0.0, 1.0, 1.0)
+    size = remap.outline_area * remap.radius_m ** 2
+    weight = supply * ratio
+    strength = remap.integral(weight) / size
+    gives = strength > 0
+    wanted, before = np.zeros((remap.cells, 12)), np.zeros((remap.cells, 12))
+    for month in range(12):
+        partition = np.nan_to_num(source["drag"][month]).astype(np.float64)
+        wanted[:, month] = remap.integral(dry_flux(weight, 0.0, uthres, partition, ustar) / 1e-6) / size
+        before[:, month] = dry_flux(made["ssm_in"], made["clayfrac_in"], made["uthres_in"], drag[:, month], ustar)
+        cubed = remap.integral(weight * partition ** 3) / size
+        drag[gives, month] = np.cbrt(cubed[gives] / strength[gives])
+    reached = drag * ustar
+
+    def raised(threshold):
+        return strength * np.sum(np.maximum(reached - threshold[:, None], 0.0) * (reached + threshold[:, None]) ** 2, axis=1)
+
+    year = wanted.sum(axis=1)
+    # Between a third of the strongest month's wind and that wind the dust falls as the threshold rises.
+    high = reached.max(axis=1)
+    low = high / 3.0
+    for _ in range(60):
+        middle = 0.5 * (low + high)
+        more = raised(middle) > year
+        low, high = np.where(more, middle, low), np.where(more, high, middle)
+    rises = gives & (year > 0)
+    threshold = np.where(rises, 0.5 * (low + high), np.maximum(made["uthres_in"], reached.max(axis=1)))
+    made["uthres_in"] = np.where(gives, threshold, made["uthres_in"])
+    # Where even that threshold gives too little, the supply makes up the rest.
+    given = raised(made["uthres_in"].astype(np.float32).astype(np.float64))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        scale = np.where(rises & (given > 0), year / given, 1.0)
+    made["ssm_in"] = np.where(gives, strength / cell_ratio * scale, 0.0)
+    fields = [made[name].astype(np.float32).astype(np.float64) for name in ("ssm_in", "clayfrac_in", "uthres_in")]
+    after = np.stack([dry_flux(*fields, drag[:, m].astype(np.float32).astype(np.float64), ustar) for m in range(12)], 1)
+    total = lambda values: np.sum(values * size[:, None], axis=0)  # noqa: E731
+    want, got, plain = total(wanted), total(after), total(before)
+    share = lambda a: [float(x / y) if y else 1.0 for x, y in zip(a, want)]  # noqa: E731
+    return {"reference_friction_velocity_m_s": ustar, "source_dust": float(want.sum()), "year_difference":
+            float(abs(got.sum() - want.sum()) / max(want.sum(), 1e-300)), "share_of_source_by_month": share(got),
+            "averages_would_raise": share(plain), "largest_supply_scale": float(scale.max()),
+            "cells_scaled": int((np.abs(scale - 1.0) > 1e-3).sum()), "largest_drag_partition": float(drag.max())}
+
+
+def on_cells(source: dict, remap, *, reference_ustar: float | None = None) -> tuple[dict, dict]:
+    """The scheme's five fields on the mesh's cells, and what the check of the totals found.
+
+    With ``reference_ustar`` (m s-1) the cells keep the source's dust at that wind instead of its supply."""
     usable = (np.isfinite(source["sand"]) & np.isfinite(source["clay"]) & (source["uthres"] < NO_DUST_UTHRES))
     supply = np.where(usable & (source["supply"] > 0), source["supply"], 0.0).astype(np.float64)
     without_soil = np.where(usable, 0.0, np.nan_to_num(source["supply"])).astype(np.float64)
@@ -142,12 +214,16 @@ def on_cells(source: dict, remap) -> tuple[dict, dict]:
         field = source["drag"][month]
         known = np.where(np.isfinite(field), supply, 0.0)
         drag[:, month] = np.where(gives, np.nan_to_num(remap.mean(field, known)[0]), 0.0)
+    dust = None if reference_ustar is None else _conserve_dust(source, supply, usable, remap, made, drag, reference_ustar)
     made["rdrag_m_in"] = drag
+    supply_kept = ssm.astype(np.float32).astype(np.float64)
     made = {name: values.astype(np.float32) for name, values in made.items()}
     totals = remap.totals(supply)
-    totals["written"] = float(np.sum(made["ssm_in"].astype(np.float64) * remap.outline_area)) * remap.radius_m ** 2
+    totals["written"] = float(np.sum(supply_kept * remap.outline_area)) * remap.radius_m ** 2
     totals["difference"] = abs(totals["written"] - totals["on_the_cells"]) / max(totals["on_the_cells"], 1e-300)
     totals["supply_without_soil"] = float(np.sum(without_soil * remap.grid.box_area())) * remap.radius_m ** 2
+    if dust is not None:
+        totals["dust"] = dust
     return made, totals
 
 
@@ -156,11 +232,19 @@ TOLERANCE = 1e-6
 UNITS = {"sandfrac_in": "1", "clayfrac_in": "1", "uthres_in": "m s-1", "ssm_in": "1", "rdrag_m_in": "1"}
 
 
-def make(mesh, output, *, source_file, row=None, overwrite=False) -> dict:
+def make(mesh, output, *, source_file, row=None, overwrite=False, conserve="supply", reference_ustar=None) -> dict:
     """Write the dust file of ``mesh`` and return its receipt."""
     import netCDF4
     from .cell_overlap import Overlap, mesh_polygons
     from .netcdf_lock import NETCDF
+    if conserve not in CONSERVE:
+        raise ValueError(f"conserve is {' or '.join(CONSERVE)}, not {conserve!r}")
+    if conserve == "supply" and reference_ustar is not None:
+        raise ValueError("a reference friction velocity is used only with --conserve dust")
+    if conserve == "dust":
+        reference_ustar = REFERENCE_USTAR if reference_ustar is None else float(reference_ustar)
+        if not 0.2 <= reference_ustar <= 3.0:
+            raise ValueError(f"the reference friction velocity must be 0.2 to 3 m/s, not {reference_ustar:g}")
     mesh, output, source_file = Path(mesh), Path(output), Path(source_file)
     if output.exists() and not overwrite:
         raise FileExistsError(f"{output} exists; --overwrite replaces it")
@@ -169,7 +253,7 @@ def make(mesh, output, *, source_file, row=None, overwrite=False) -> dict:
     source = read_source(source_file)
     polygons = mesh_polygons(mesh)
     remap = Overlap(source["grid"], polygons)
-    made, totals = on_cells(source, remap)
+    made, totals = on_cells(source, remap, reference_ustar=reference_ustar)
     whole_sphere = bool(abs(np.sum(remap.outline_area) / (4.0 * np.pi) - 1.0) < 1e-6)
     checks = {"supply_area_m2": totals, "mesh_is_global": whole_sphere,
               "cell_area_largest_difference": float(np.max(np.abs(
@@ -183,10 +267,13 @@ def make(mesh, output, *, source_file, row=None, overwrite=False) -> dict:
     if away > TOLERANCE or totals["largest_share_of_a_box"] > 1.0 + 1e-6:
         raise ValueError(f"the supply on the cells differs from the source's by {away:.2g} (limit {TOLERANCE:g}) and a box "
                          f"was shared out {totals['largest_share_of_a_box']:.6f} times: the mesh's cells do not tile")
+    if conserve == "dust" and totals["dust"]["year_difference"] > 1e-5:
+        raise ValueError(f"the dust at {reference_ustar:g} m/s differs from the source boxes' by "
+                         f"{totals['dust']['year_difference']:.2g} over the year (limit 1e-5)")
     bad = [name for name, values in made.items() if not np.isfinite(values).all()]
     if bad:
         raise ValueError(f"missing values left in {', '.join(bad)}")
-    receipt = {"schema": "woof-hex.dust-file/v1", "mesh": str(mesh), "cells": remap.cells, "source": str(source_file),
+    receipt = {"schema": "woof-hex.dust-file/v1", "mesh": str(mesh), "cells": remap.cells, "source": str(source_file), "conserve": conserve,
                "source_sha256": row["sha256"] if row else _digest(source_file), "source_name": row["name"] if row else None,
                "terms": row and f"{row['terms']} ({row['terms_url']})",
                "cells_with_supply": int((made["ssm_in"] > 0).sum()),
@@ -204,6 +291,12 @@ def make(mesh, output, *, source_file, row=None, overwrite=False) -> dict:
                 held[:] = values
             data.title = "Dust inputs on the cells of an MPAS mesh, made by woof hex dust-file; not a NOAA product"
             data.source = (f"{row['title']}, averaged over the cells" if row else source_file.name)
+            data.conserve = conserve
+            if conserve == "dust":
+                data.reference_friction_velocity_m_s = reference_ustar
+                data.comment = ("ssm_in, uthres_in and rdrag_m_in are fitted, not averages: over dry soil each cell raises the "
+                                f"dust of its source boxes at a friction velocity of {reference_ustar:g} m s-1, summed over the "
+                                "twelve months, and in strong wind")
         os.replace(part, output)
     finally:
         part.unlink(missing_ok=True)
@@ -225,11 +318,16 @@ def main(arguments) -> int:
     if arguments.mesh is None or arguments.output is None:
         raise ValueError("dust-file needs --mesh and --output (or --show, which only prints the source)")
     receipt = make(arguments.mesh, arguments.output, row=row, overwrite=arguments.overwrite,
+                   conserve=arguments.conserve, reference_ustar=arguments.reference_ustar,
                    source_file=arguments.input or fetch(row, cache=arguments.cache))
     held = receipt["checks"]["supply_area_m2"]
     print(f"{arguments.output}: dust can rise from {receipt['cells_with_supply']} of {receipt['cells']} cells; "
           f"sediment supply times area {held['written'] / 1e6:.6g} km2 on the cells, {held['source_whole_grid'] / 1e6:.6g} "
           "km2 in the source where it has soil and a threshold" + ("" if receipt["checks"]["mesh_is_global"] else " (the mesh is a region)"))
+    if "dust" in held:
+        print(f"dust kept at a friction velocity of {held['dust']['reference_friction_velocity_m_s']:g} m/s over dry soil, summed over the year; "
+              f"averages would raise {100 * min(held['dust']['averages_would_raise']):.0f} to "
+              f"{100 * max(held['dust']['averages_would_raise']):.0f}% of it, by month")
     print("woof hex forecast options: " + run_line(arguments.output))
     print("with --smoke as well: give num_chem=3")
     return 0
@@ -241,6 +339,11 @@ def add_parser(commands) -> None:
     parser.add_argument("--output", type=Path, metavar="FILE", help="the dust file to write, for example dust.init.nc")
     parser.add_argument("--source", default=DEFAULT, help=f"the published soil data to use (default {DEFAULT})")
     parser.add_argument("--input", type=Path, metavar="FILE", help="a FENGSHA input file of your own, in place of --source")
+    parser.add_argument("--conserve", choices=CONSERVE, default="supply",
+                        help="what the cells keep of the source: the sediment supply (default), or the dust it raises at one "
+                             "wind (--reference-ustar), which averages lose part of")
+    parser.add_argument("--reference-ustar", type=float, metavar="M_S",
+                        help=f"the friction velocity in m/s at which --conserve dust keeps the dust (default {REFERENCE_USTAR})")
     parser.add_argument("--show", action="store_true", help="print the source, its download size and its terms, and stop")
     parser.add_argument("--cache", type=Path, metavar="DIR", help="where the download is kept (default: the hex cache)")
     parser.add_argument("--overwrite", action="store_true", help="replace the output file if it exists")

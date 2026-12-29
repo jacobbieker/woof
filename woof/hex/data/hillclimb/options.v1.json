@@ -5,7 +5,7 @@
   "allowed_with_gradient": 18,
   "customer": 64,
   "in_track": 609,
-  "options": 4544,
+  "options": 4546,
   "with_gradient": 24
  },
  "engine": {
@@ -35385,6 +35385,38 @@
    },
    "why": "an option of a door the track does not run"
   },
+  "dust-file.conserve": {
+   "allowed": false,
+   "choices": [
+    "supply",
+    "dust"
+   ],
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": "supply",
+   "description": "what the cells keep of the source: the sediment supply (default), or the dust it raises at one wind (--reference-ustar), which averages lose part of",
+   "gradient": {
+    "available": false
+   },
+   "id": "dust-file.conserve",
+   "in_track": "no",
+   "kind": "enum",
+   "source": {
+    "dest": "conserve",
+    "door": "woof hex dust-file",
+    "flag": "--conserve",
+    "flags": [
+     "--conserve"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
   "dust-file.input": {
    "allowed": false,
    "class": "control",
@@ -35528,6 +35560,35 @@
     ],
     "table": "argparse",
     "true_flag": "--overwrite"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "dust-file.reference_ustar": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "the friction velocity in m/s at which --conserve dust keeps the dust (default 0.7)",
+   "gradient": {
+    "available": false
+   },
+   "id": "dust-file.reference_ustar",
+   "in_track": "no",
+   "kind": "float",
+   "metavar": "M_S",
+   "source": {
+    "dest": "reference_ustar",
+    "door": "woof hex dust-file",
+    "flag": "--reference-ustar",
+    "flags": [
+     "--reference-ustar"
+    ],
+    "table": "argparse"
    },
    "why": "an option of a door the track does not run"
   },
@@ -127758,7 +127819,7 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2643,
+  "argparse": 2645,
   "arwen_namelist": 943,
   "constants": 6,
   "dynamics": 49,

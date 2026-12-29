@@ -143,3 +143,42 @@ def test_a_missing_drag_value_is_left_out_of_the_mean(tmp_path):
         values = np.asarray(d["rdrag_m_in"][:])[gives]
     assert receipt["cells_with_supply"] and set(np.unique(values)) <= {np.float32(0.5), np.float32(0.0)}
     assert (values[:, 3] == 0.5).any()
+
+
+def test_conserving_the_dust_raises_what_the_source_boxes_raise_at_the_reference_wind(tmp_path):
+    rough = 0.4 + 0.5 * np.random.default_rng(4).random((12, 90, 180))
+    mesh, source = _mesh(tmp_path / "mesh.nc"), _source(tmp_path / "soil.nc", albedo_drag=rough)
+    dust_file.make(mesh, tmp_path / "plain.nc", source_file=source)
+    receipt = dust_file.make(mesh, tmp_path / "kept.nc", source_file=source, conserve="dust", reference_ustar=0.6)
+    held = {}
+    for name in ("plain", "kept"):
+        with netCDF4.Dataset(tmp_path / f"{name}.nc") as d:
+            held[name] = {v: np.asarray(d[v][:], "f8") for v in d.variables}
+            assert d.conserve == ("dust" if name == "kept" else "supply")
+            assert getattr(d, "reference_friction_velocity_m_s", None) == (0.6 if name == "kept" else None)
+    for name in ("clayfrac_in", "sandfrac_in"):
+        np.testing.assert_array_equal(held["plain"][name], held["kept"][name])
+    # The whole globe's dust, summed over the made-up source itself without the remap.
+    s = dust_file.read_source(source)
+    land = np.nan_to_num(s["supply"].astype("f8"))
+    area, cells = s["grid"].box_area(), _polygons(3)[0]["area_m2"] / 6371229.0 ** 2
+    clay, uthres = np.nan_to_num(s["clay"].astype("f8")), s["uthres"].astype("f8")
+
+    def share(file, u):
+        f = held[file]
+        cell = sum(np.sum(cells * dust_file.dry_flux(f["ssm_in"], f["clayfrac_in"], f["uthres_in"], f["rdrag_m_in"][:, m], u))
+                   for m in range(12))
+        return cell / sum(np.sum(area * dust_file.dry_flux(land, clay, uthres, s["drag"][m].astype("f8"), u)) for m in range(12))
+
+    assert share("kept", 0.6) == pytest.approx(1.0, abs=5e-3)      # the outline's area against areaCell
+    assert share("kept", 50.0) == pytest.approx(1.0, abs=6e-3)
+    assert share("plain", 0.6) < 0.97
+    dust = receipt["checks"]["supply_area_m2"]["dust"]
+    assert dust["year_difference"] < 1e-5 and max(dust["averages_would_raise"]) < 0.97
+
+
+def test_a_reference_wind_without_its_method_or_out_of_range_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="only with --conserve dust"):
+        dust_file.make("m", tmp_path / "a.nc", source_file="s", reference_ustar=0.6)
+    with pytest.raises(ValueError, match="0.2 to 3 m/s"):
+        dust_file.make("m", tmp_path / "a.nc", source_file="s", conserve="dust", reference_ustar=20)

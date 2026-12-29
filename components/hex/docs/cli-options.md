@@ -806,10 +806,12 @@ make the soil file the smoke scheme needs to raise dust, for a mesh.
 | Option | What it does | Default |
 |---|---|---|
 | `--cache` DIR | where the download is kept (default: the hex cache) |  |
+| `--conserve` supply\|dust | what the cells keep of the source: the sediment supply (default), or the dust it raises at one wind (--reference-ustar), which averages lose part of |  |
 | `--input` FILE | a FENGSHA input file of your own, in place of --source |  |
 | `--mesh` | the run's mesh, static or init file |  |
 | `--output` FILE | the dust file to write, for example dust.init.nc |  |
 | `--overwrite` | replace the output file if it exists |  |
+| `--reference-ustar` M_S | the friction velocity in m/s at which --conserve dust keeps the dust (default 0.7) |  |
 | `--show` | print the source, its download size and its terms, and stop |  |
 | `--source` | the published soil data to use (default fengsha-2022) |  |
 

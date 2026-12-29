@@ -2857,6 +2857,9 @@ terms and fetches nothing; `--input` takes another file). Dust stays off by defa
   cell by cell (each covered exactly once) on a region. Source points without soil or threshold are left out (1.5%). The other four fields
   are means weighted by the supply. NOAA's tool (rrfs-workflow `chem_prep_dust.sh`) interpolates between the four nearest
   points of a 3 km file that is not public, so its file differs from this one.
+- Averages raise less dust than the source boxes one by one (numbers in `smoke.md`). `--conserve dust` fits supply,
+  threshold and drag to that dust instead, for strong wind and for one friction velocity (`--reference-ustar`, 0.7 m/s if
+  not given), which the file carries as `reference_friction_velocity_m_s`. Averages stay the default.
 - See `components/hex/docs/smoke.md` for the forecast options.
 
 ### RRFS smoke runs: num_chem and the hourly fire files

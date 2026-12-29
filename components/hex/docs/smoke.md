@@ -82,6 +82,12 @@ turn dust on, to add to `woof hex forecast`; they are the settings of NOAA's RRF
   source points taken one by one at 0.5 m/s, 68% at 0.7 and 77% at 1.0. Interpolating between the four nearest points gave
   59%, 71% and 80%. On 240 km cells over the globe the averages gave 65% to 79%, the four points 91% to 93%. `dust_alpha`
   scales the flux; compare with observations before you trust totals.
+- `--conserve dust` makes up for that loss. It fits supply, wind threshold and drag, so that over dry soil each cell raises
+  the dust of its source points in strong wind and, summed over the twelve months, at one friction velocity:
+  `--reference-ustar`, 0.7 m/s if not given, which the file records. By the same measure, 13 km cells then gave 55% at
+  0.4 m/s, 74% at 0.5, 98% at 0.7, 106% at 1.0 and 104% at 1.4; 240 km cells gave 53%, 76%, 100%, 106% and 103%. The fields
+  are then no longer averages (the supply can pass 1), and they assume `dust_gamma` is 1. No forecast has been compared
+  with observations for either form.
 
 The simpler tracer option of `woof hex global --chemistry-config` is a separate path: see
 [chemistry transport](chemistry-transport.md) and [chemistry sources](chemistry-sources.md).
