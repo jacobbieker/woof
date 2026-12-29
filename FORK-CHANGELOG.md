@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- CPU backend: a tiled run that keeps its state in host memory starts; before, it stopped with "cupy.alloc_pinned_memory
+  returned unpinned memory".
 - WOOF-RDA: the table of hills around each WSR-88D now holds the 16 sites outside the lower 48 (Alaska, Hawaii,
   Puerto Rico, Guam, Korea, Okinawa). Gates behind a ridge there could be read as clear air or as rain that is too weak;
   they are now left out, as in the lower 48. Made with upstream's script from the same public-domain ground (GMTED2010).
