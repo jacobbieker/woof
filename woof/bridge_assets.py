@@ -144,14 +144,28 @@ PINS_RESOURCE = "data/bridges/bridge-pins.json"
 
 #: Platform keys a release publishes bundles for.  A key names an OS and
 #: a machine architecture and nothing else: it answers "can this box run
-#: those bytes", never "who is asking".
+#: those bytes", never "who is asking".  These are recast-woof's two; the
+#: macOS one belongs to metal-woof's releases (:data:`METAL_PLATFORM`).
 SUPPORTED_PLATFORMS = ("win-x86_64", "linux-x86_64")
 
 #: Platform keys a platform WHEEL can carry staged bridges for: every
-#: bundle platform, plus Apple silicon, whose bridges ship only inside the
-#: metal-woof wheel (.github/workflows/publish-metal.yml) and are not
-#: published as a downloadable bundle.
-WHEEL_PLATFORMS = SUPPORTED_PLATFORMS + ("macos-arm64",)
+#: bundle platform, plus Apple silicon.
+METAL_PLATFORM = "macos-arm64"
+WHEEL_PLATFORMS = SUPPORTED_PLATFORMS + (METAL_PLATFORM,)
+
+#: Where the macOS programs of a published metal-woof version are: the
+#: releases publish-metal.yml attaches them to, ``metal-v<version>``.  A
+#: version names, for each part, the release that holds it: its own, or an
+#: earlier one that holds the same bytes (tools/metal_parts.py).
+METAL_RELEASE_PREFIX = "metal-v"
+#: In the staging folder, beside the maps: a folder of texts for each part,
+#: which comes along with any program of it.
+LICENCE_ROOT = "licences"
+METAL_RELEASES_URL = "https://github.com/jacobbieker/woof/releases/download"
+
+#: Programs of no use on Apple silicon, so not in its bundle: ``rw_href``
+#: runs its products on an NVIDIA card only.
+NOT_FOR_METAL = frozenset({"rw_href"})
 
 #: Override the download base URL (private mirrors, tests).  The bundle
 #: filename is appended to it.
@@ -1096,6 +1110,18 @@ def on_demand_artifacts() -> tuple[BundledArtifact, ...]:
     return tuple(artifact for artifact in BUNDLED_ARTIFACTS if artifact.on_demand)
 
 
+def metal_artifacts() -> tuple[BundledArtifact, ...]:
+    """What metal-woof's wheel leaves to its releases, in roster order.
+
+    The on-demand programs, and the two the wheel carries that others need
+    beside them (:func:`woof.bridge_partial.fetch_partial`).
+    """
+    beside = {"rw_wrfbatch", "rw_fetch"}
+    return tuple(artifact for artifact in BUNDLED_ARTIFACTS
+                 if (artifact.on_demand or artifact.name in beside)
+                 and artifact.name not in NOT_FOR_METAL)
+
+
 def library_abi_for(name: str) -> tuple[str, int]:
     """``(symbol, expected_version)`` for the library artifact ``name``.
 
@@ -1147,6 +1173,9 @@ def host_platform() -> str | None:
     architecture, which together decide whether the bytes in a bundle
     can execute here.  None is not a refusal of service -- it routes to
     the build-from-source remedy, which works everywhere.
+
+    Apple silicon has a bundle only in a metal-woof wheel that pins one:
+    a checkout on a Mac, and a wheel built by hand, build from source.
     """
 
     machine = platform_module.machine().lower()
@@ -1154,7 +1183,27 @@ def host_platform() -> str | None:
         return "win-x86_64"
     if sys.platform.startswith("linux") and machine == "x86_64":
         return "linux-x86_64"
+    if sys.platform == "darwin" and machine == "arm64" and _pins_name(METAL_PLATFORM):
+        return METAL_PLATFORM
     return None
+
+
+def _pins_name(platform: str) -> bool:
+    """Do this install's packaged pins hold a bundle for ``platform``?"""
+
+    try:
+        path = packaged_pins_path()
+        return platform in _pinned_platforms(str(path), path.stat().st_mtime_ns)
+    except OSError:
+        return False
+
+
+@functools.lru_cache(maxsize=4)
+def _pinned_platforms(path: str, _mtime_ns: int) -> frozenset[str]:
+    try:
+        return frozenset(load_pins(Path(path)).platforms)
+    except BridgeAssetError:
+        return frozenset()
 
 
 def wheel_host_platform() -> str | None:
@@ -1162,11 +1211,11 @@ def wheel_host_platform() -> str | None:
 
     :func:`host_platform` answers "is a bundle published for this box";
     this answers "can this box stage a platform wheel", which Apple
-    silicon can (metal-woof) though no bundle is published for it.
+    silicon can (metal-woof) whether or not its install pins a bundle.
     """
 
     if sys.platform == "darwin" and platform_module.machine().lower() == "arm64":
-        return "macos-arm64"
+        return METAL_PLATFORM
     return host_platform()
 
 
@@ -1216,6 +1265,11 @@ class BundlePin:
     asset half existed still parses; a *release* with no assets is
     refused by ``tools/build_bridge_bundle.py pin``, which is where that
     staleness would otherwise be introduced.
+
+    ``parts`` is metal-woof's form: several archives, each with the release
+    that holds it.  The bundle's own ``binaries`` and ``assets`` are then
+    theirs together, and its ``filename`` and ``sha256`` name the set; no
+    archive has them.
     """
 
     platform: str
@@ -1224,14 +1278,30 @@ class BundlePin:
     sha256: str
     binaries: tuple[BinaryPin, ...]
     assets: tuple[AssetPin, ...] = ()
+    parts: tuple[BundlePart, ...] = ()
+
+
+@dataclass(frozen=True)
+class BundlePart:
+    """One archive of a bundle in parts, and the release that holds it."""
+
+    release: str
+    archive: BundlePin
+    #: The last commit that changed what its programs are built from.
+    source_revision: str | None = None
 
 
 @dataclass(frozen=True)
 class BridgePins:
-    """The packaged pins: which release, and one bundle per platform."""
+    """The packaged pins: which release, and one bundle per platform.
+
+    ``held_for`` is set on the pins of one part (:func:`part_pins`): the
+    release of the install that asks for it.
+    """
 
     release: str | None
     platforms: dict[str, BundlePin]
+    held_for: str | None = None
 
     def bundle_for(self, platform: str | None) -> BundlePin | None:
         if platform is None:
@@ -1272,7 +1342,7 @@ def parse_pins(payload: object, *, origin: str = "pins") -> BridgePins:
     assert isinstance(raw_platforms, dict)
     platforms: dict[str, BundlePin] = {}
     for key, record in sorted(raw_platforms.items()):
-        if key not in SUPPORTED_PLATFORMS:
+        if key not in WHEEL_PLATFORMS:
             # A pins document from a newer release may name a platform
             # this build does not know; that entry is irrelevant to
             # this host and skipping it keeps the document usable.
@@ -1280,38 +1350,70 @@ def parse_pins(payload: object, *, origin: str = "pins") -> BridgePins:
                  "not know; skipping that entry")
             continue
         _require(isinstance(record, dict), f"{key}: record is not an object")
-        bundle = record.get("bundle")
-        _require(isinstance(bundle, dict), f"{key}: bundle is not an object")
-        binaries_raw = record.get("binaries")
-        _require(isinstance(binaries_raw, list) and binaries_raw,
-                 f"{key}: binaries must be a non-empty list")
-        binaries: list[BinaryPin] = []
-        for entry in binaries_raw:
-            _require(isinstance(entry, dict),
-                     f"{key}: a binaries entry is not an object")
-            binaries.append(BinaryPin(
-                artifact=_string(entry, "artifact", key),
-                filename=_string(entry, "filename", key),
-                bytes=_size(entry, key),
-                sha256=_digest(entry, key)))
-        assets_raw = record.get("assets", [])
-        _require(isinstance(assets_raw, list),
-                 f"{key}: assets must be a list")
-        assets: list[AssetPin] = []
-        for entry in assets_raw:
-            _require(isinstance(entry, dict),
-                     f"{key}: an assets entry is not an object")
-            assets.append(AssetPin(
-                path=_asset_path(entry, key),
-                bytes=_size(entry, key),
-                sha256=_digest(entry, key)))
+        if "parts" in record:
+            _require(release is not None,
+                     f"{key}: a platform is pinned but the release is null")
+            platforms[key] = _bundle_in_parts(key, record["parts"], str(release))
+            continue
+        platforms[key] = _bundle_pin(key, record)
         _require(release is not None,
                  f"{key}: a platform is pinned but the release is null")
-        platforms[key] = BundlePin(
-            platform=key, filename=_string(bundle, "filename", key),
-            bytes=_size(bundle, key), sha256=_digest(bundle, key),
-            binaries=tuple(binaries), assets=tuple(assets))
     return BridgePins(release=release, platforms=platforms)
+
+
+def _bundle_in_parts(key: str, raw: object, release: str) -> BundlePin:
+    _require(isinstance(raw, list) and bool(raw),
+             f"{key}: parts must be a non-empty list")
+    parts = []
+    for entry in raw:                                # type: ignore[attr-defined]
+        _require(isinstance(entry, dict), f"{key}: a part is not an object")
+        holder = _string(entry, "release", key)
+        _require(holder.startswith(METAL_RELEASE_PREFIX) and "/" not in holder,
+                 f"{key}: a part names {holder!r}, which is no metal-woof release")
+        parts.append(BundlePart(holder, _bundle_pin(key, entry, data_only=bool(entry.get("assets"))),
+                                entry.get("source_revision")))
+    names = [pin.filename for part in parts for pin in part.archive.binaries]
+    names += [pin.path for part in parts for pin in part.archive.assets]
+    _require(len(names) == len(set(names)), f"{key}: two parts hold the same file")
+    digest = hashlib.sha256("".join(part.archive.sha256 for part in parts).encode()).hexdigest()
+    return BundlePin(
+        platform=key, filename=f"gpuwm-bridges-{release}-{key}",
+        bytes=sum(part.archive.bytes for part in parts), sha256=digest,
+        binaries=tuple(pin for part in parts for pin in part.archive.binaries),
+        assets=tuple(pin for part in parts for pin in part.archive.assets),
+        parts=tuple(parts))
+
+
+def _bundle_pin(key: str, record: dict, data_only: bool = False) -> BundlePin:
+    bundle = record.get("bundle")
+    _require(isinstance(bundle, dict), f"{key}: bundle is not an object")
+    binaries_raw = record.get("binaries")
+    _require(isinstance(binaries_raw, list) and (binaries_raw or data_only),
+             f"{key}: binaries must be a non-empty list")
+    binaries: list[BinaryPin] = []
+    for entry in binaries_raw:
+        _require(isinstance(entry, dict),
+                 f"{key}: a binaries entry is not an object")
+        binaries.append(BinaryPin(
+            artifact=_string(entry, "artifact", key),
+            filename=_string(entry, "filename", key),
+            bytes=_size(entry, key),
+            sha256=_digest(entry, key)))
+    assets_raw = record.get("assets", [])
+    _require(isinstance(assets_raw, list),
+             f"{key}: assets must be a list")
+    assets: list[AssetPin] = []
+    for entry in assets_raw:
+        _require(isinstance(entry, dict),
+                 f"{key}: an assets entry is not an object")
+        assets.append(AssetPin(
+            path=_asset_path(entry, key),
+            bytes=_size(entry, key),
+            sha256=_digest(entry, key)))
+    return BundlePin(
+        platform=key, filename=_string(bundle, "filename", key),
+        bytes=_size(bundle, key), sha256=_digest(bundle, key),
+        binaries=tuple(binaries), assets=tuple(assets))
 
 
 def _string(record: dict, field: str, where: str) -> str:
@@ -1405,10 +1507,55 @@ def asset_url_base(pins: BridgePins) -> str:
         raise BridgeAssetError(
             "the packaged pins declare no release, so there is no URL to "
             f"download from; set {ASSET_URL_BASE_ENV} or use --from DIR")
+    if pins.release.startswith(METAL_RELEASE_PREFIX):
+        return f"{METAL_RELEASES_URL}/{pins.release}"
     return f"{bridges.REPOSITORY_URL}/releases/download/{pins.release}"
 
 
+def part_pins(pins: BridgePins, part: BundlePart) -> BridgePins:
+    """``pins`` for one part alone: the release that holds it."""
+
+    return BridgePins(part.release, {}, held_for=pins.release)
+
+
+def where_from(pins: BridgePins, bundle: BundlePin) -> str:
+    """Which release a version's programs belong to, and which hold the files."""
+
+    if not bundle.parts:
+        return ""
+    held: dict[str, int] = {}
+    for part in bundle.parts:
+        held[part.release] = held.get(part.release, 0) + len(part.archive.binaries)
+    older = ", ".join(f"{count} from {release}" for release, count in sorted(held.items())
+                      if release != pins.release and count)
+    return (f"all {len(bundle.binaries)} belong to {pins.release}"
+            + (f"; unchanged since an earlier version and fetched from its release: {older}" if older else "")
+            + "; the commit a program names is the last that changed its sources, which can be older")
+
+
+def not_there_yet(pins: BridgePins, error: object) -> str:
+    """What a 404 of a metal-woof file most likely is, or "".
+
+    The wheel is on PyPI some minutes before its files are on GitHub
+    (publish-metal.yml attaches them after the upload).
+    """
+
+    if (getattr(error, "code", None) != 404 or not pins.release
+            or not pins.release.startswith(METAL_RELEASE_PREFIX)
+            or os.environ.get(ASSET_URL_BASE_ENV, "").strip()):
+        return ""
+    if pins.held_for not in (None, pins.release):
+        return (f"; it was looked for on the earlier release {pins.release}, "
+                f"which holds this part of {pins.held_for}, and is gone from "
+                "there: install a newer metal-woof")
+    return (f"; it was looked for on release {pins.release}: the files of a "
+            "new version can take a few minutes to appear after the version "
+            "itself, so try again shortly")
+
+
 def bundle_url(pins: BridgePins, bundle: BundlePin) -> str:
+    if bundle.parts:
+        return asset_url_base(pins)
     return f"{asset_url_base(pins)}/{bundle.filename}"
 
 
@@ -1461,6 +1608,8 @@ def offline_bundle_remedy(bundle: BundlePin | None) -> str:
     """The way an offline or pre-publication site points woof at a local bundle."""
 
     name = bundle.filename if bundle is not None else "this release's bridges bundle"
+    if bundle is not None and bundle.parts:
+        name = "the files `woof fetch-bridges --list` names"
     return (f"an offline site, or one ahead of this release's published "
             f"assets, sets {ASSET_URL_BASE_ENV} to a folder holding {name} "
             f"(or runs woof fetch-bridges --from that folder)")
@@ -2299,6 +2448,13 @@ def _bundle_members(archive: Path) -> list[str]:
                                f"archive: {error}")
 
 
+def _data_kind(bundle: BundlePin) -> str:
+    texts = {pin.path.startswith(f"{ASSET_ROOT}/{LICENCE_ROOT}/")
+             for pin in bundle.assets}
+    return ("licence" if texts == {True} else
+            "map and licence" if True in texts else "map asset")
+
+
 def stage_from_bundle(archive: Path, bundle: BundlePin, dest: Path,
                       *, progress) -> list[Path]:
     """Extract, verify and install every pinned artifact from ``archive``.
@@ -2383,10 +2539,12 @@ def stage_from_bundle(archive: Path, bundle: BundlePin, dest: Path,
         staged_assets = len(verified) - binary_count
         if staged_assets:
             progress(
-                f"woof fetch-bridges: staged {staged_assets} map asset "
+                f"woof fetch-bridges: staged {staged_assets} {_data_kind(bundle)} "
                 f"file(s) ({asset_bytes / (1024 * 1024):.1f} MiB) under "
-                f"{dest / ASSET_ROOT}; the renderer finds them there "
-                "without any environment variable")
+                f"{dest / ASSET_ROOT}"
+                + ("" if _data_kind(bundle) == "licence" else
+                   "; the renderer finds them there without any environment "
+                   "variable"))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return installed
@@ -2494,6 +2652,13 @@ def stage_from_loose_files(source_dir: Path, bundle: BundlePin, dest: Path,
             progress(f"woof fetch-bridges: staged {staged_assets} map "
                      f"asset file(s) under {dest / ASSET_ROOT}")
         if missing_assets:
+            texts = f"{ASSET_ROOT}/{LICENCE_ROOT}/"
+            if any(path.startswith(texts) for path in missing_assets):
+                warn(f"{source_dir} carries no licence texts ({texts}) for "
+                     "these programs; `woof fetch-bridges` stages them")
+                missing_assets = [path for path in missing_assets
+                                  if not path.startswith(texts)]
+        if missing_assets:
             warn(f"{source_dir} carries no {ASSET_ROOT}/ tree for "
                  f"{len(missing_assets)} pinned map asset file(s); the "
                  "renderer will draw plots without coastlines or borders "
@@ -2512,6 +2677,18 @@ def stage_from_dir(source_dir: Path, bundle: BundlePin, dest: Path,
     listed as missing, because it was read as a folder.
     """
 
+    if bundle.parts:
+        held = [part.archive for part in bundle.parts
+                if (source_dir.name == part.archive.filename if source_dir.is_file()
+                    else (source_dir / part.archive.filename).is_file())]
+        if held:
+            return [path for archive in held
+                    for path in stage_from_dir(source_dir, archive, dest,
+                                               progress=progress)]
+        if source_dir.is_file() or not any((source_dir / pin.filename).is_file() for pin in bundle.binaries):
+            raise BridgeAssetError(
+                f"{source_dir} is or holds none of this version's files, which are "
+                + ", ".join(part.archive.filename for part in bundle.parts))
     archive = source_dir if source_dir.is_file() else source_dir / bundle.filename
     if archive.is_file():
         verify_pinned_file(archive, expected_bytes=bundle.bytes,
@@ -2629,6 +2806,15 @@ def fetch_bundle(pins: BridgePins, bundle: BundlePin, dest: Path, *,
 
 def _fetch_bundle_owned(pins: BridgePins, bundle: BundlePin, dest: Path, *,
                         keep_bundle: bool, progress, urlopen_fn) -> list[Path]:
+    if bundle.parts:
+        # One after another, each whole or not at all: a run that breaks off
+        # keeps the parts it has, and the next one fetches the rest.
+        return [path for part in bundle.parts
+                if not _estate_complete(dest, part.archive)
+                for path in _fetch_bundle_owned(
+                    part_pins(pins, part), part.archive, dest,
+                    keep_bundle=keep_bundle, progress=progress,
+                    urlopen_fn=urlopen_fn)]
     local = verified_local_archive(bundle)
     if local is not None:
         progress(f"woof fetch-bridges: staging from {local} "
@@ -2645,8 +2831,14 @@ def _fetch_bundle_owned(pins: BridgePins, bundle: BundlePin, dest: Path, *,
     else:
         progress(f"woof fetch-bridges: downloading {bundle.filename} "
                  f"({bundle.bytes / (1024 * 1024):.1f} MiB) from {url}")
-        download_bundle(url, archive, expected_bytes=bundle.bytes,
-                        progress=progress, urlopen_fn=urlopen_fn)
+        try:
+            download_bundle(url, archive, expected_bytes=bundle.bytes,
+                            progress=progress, urlopen_fn=urlopen_fn)
+        except BridgeAssetError as error:
+            later = not_there_yet(pins, error.__context__)
+            if later:
+                raise BridgeAssetError(f"{error}{later}") from error
+            raise
         try:
             verify_pinned_file(archive, expected_bytes=bundle.bytes,
                                expected_sha256=bundle.sha256,
@@ -2727,6 +2919,18 @@ def _unsupported_platform_note(platform: str | None) -> str:
     wheel appears there as the explanation rather than as the step.
     """
 
+    if platform is None and sys.platform == "darwin" and platform_module.machine().lower() == "arm64":
+        return "\n".join([
+            "woof fetch-bridges: this install carries no checksums for the "
+            "macOS programs.  Only a metal-woof wheel from PyPI does; a "
+            "source checkout and a wheel built from one never do, so this "
+            "command has nothing it could stage here.",
+            _MISSING_ARTIFACT_BREAKAGE,
+            "woof fetch-bridges: `pip install metal-woof` in another "
+            "environment fetches them, or build them from a clone:",
+            *_source_build_lines(),
+        ])
+
     if platform is None:
         return "\n".join([
             f"woof fetch-bridges: no bundle is published for "
@@ -2798,10 +3002,19 @@ def _print_listing(pins: BridgePins, bundle: BundlePin, dest: Path) -> None:
           f"({host_platform_description()})")
     print(f"woof fetch-bridges: release {pins.release}")
     try:
-        print(f"woof fetch-bridges: bundle {bundle_url(pins, bundle)} "
-              f"({bundle.bytes / (1024 * 1024):.1f} MiB)")
+        for held, archive in ([(part_pins(pins, part), part.archive) for part in bundle.parts]
+                              or [(pins, bundle)]):
+            print(f"woof fetch-bridges: bundle {bundle_url(held, archive)} "
+                  f"({archive.bytes / (1024 * 1024):.1f} MiB)")
     except BridgeAssetError as error:
         print(f"woof fetch-bridges: bundle URL unavailable: {error}")
+    if bundle.parts:
+        print(f"woof fetch-bridges: {where_from(pins, bundle)}")
+        carried = {a.name for a in wheel_artifacts()} - {p.artifact for p in bundle.binaries}
+        print(f"woof fetch-bridges: {len(carried)} more programs are in the "
+              "wheel itself and are not fetched")
+    origin = {pin.filename: f", from {part.release}" + (f", commit {part.source_revision[:12]}" if part.source_revision else "")
+              for part in bundle.parts for pin in part.archive.binaries}
     print(f"woof fetch-bridges: destination {dest}")
     staged, stale, absent = classify_destination(dest, bundle)
     states: dict[str, str] = {}
@@ -2811,7 +3024,7 @@ def _print_listing(pins: BridgePins, bundle: BundlePin, dest: Path) -> None:
             states[pin.filename] = state
     for pin in bundle.binaries:
         print(f"  {states[pin.filename]:<8} {pin.filename} "
-              f"({pin.bytes:,} B)")
+              f"({pin.bytes:,} B{origin.get(pin.filename, '')})")
     print(f"woof fetch-bridges: {len(staged)} of "
           f"{len(bundle.binaries)} artifacts already staged and pin-valid")
     if bundle.assets:
@@ -2864,23 +3077,69 @@ def _fetch_bridges_main(args) -> int:
                 source = getattr(args, "from_dir", None)
                 if source is not None:
                     source = Path(source)
-                    source = source if source.is_file() else source / bundle.filename
-                    if not source.is_file():
-                        raise BridgeAssetError(f"--from names no {bundle.filename}: {source}")
+                    if not bundle.parts:
+                        source = source if source.is_file() else source / bundle.filename
+                    if not source.exists():
+                        raise BridgeAssetError(
+                            f"--from names no {'such file or folder' if bundle.parts else bundle.filename}: {source}")
                 fetch_partial(pins, bundle, dest, getattr(args, "artifact", None),
                               source_archive=source)
                 return 0
             if getattr(args, "artifact", None):
                 raise BridgeAssetError("--artifact requires --partial")
             code = _stage_estate(args, pins, bundle, dest)
+            if getattr(args, "dest", None) is None:
+                code = max(code, _check_wheel_programs(bundle))
             if code == 0 and getattr(args, "dest", None) is None:
                 code = _stage_hex_helpers(args)
             return code
     except BridgeFolderUnwritable as error:
-        return _unwritable_estate(bundle, dest, error)
+        return max(_unwritable_estate(bundle, dest, error),
+                   _check_wheel_programs(bundle) if getattr(args, "dest", None) is None else 0)
     except BridgeAssetError as error:
         print(f"woof fetch-bridges: REFUSED: {error}")
         return 2
+
+
+def only_in_wheel(name: str) -> bool:
+    """Does the wheel here carry ``name`` (a program, or its file name) and the release not?  True only on a Mac."""
+
+    try:
+        bundle = load_pins().bundle_for(host_platform())
+    except BridgeAssetError:
+        return False
+    return (bundle is not None and bool(bundle.parts)
+            and any(name in (row.name, artifact_filename(row, bundle.platform)) for row in wheel_artifacts())
+            and not any(name in (pin.artifact, pin.filename) for pin in bundle.binaries))
+
+
+def _check_wheel_programs(bundle: BundlePin) -> int:
+    """The programs only the wheel carries: say that they are there, or the pip line that brings them back.
+
+    Doctor and many refusals name ``woof fetch-bridges`` for any missing program, so on a Mac it answers for these too.
+    """
+
+    if not bundle.parts:
+        return 0
+    from woof import native_package
+
+    here = [row for row in wheel_artifacts() if only_in_wheel(row.name)]
+    missing = {row.name: line for row in here
+               if (line := native_package.remedy(artifact_filename(row, bundle.platform), row.name))}
+    if native_package.mixed_install() is not None:
+        print(f"woof fetch-bridges: the programs that come in the wheel cannot be used\n{native_package.put_back('')}")
+        return 1
+    if missing:
+        print(f"woof fetch-bridges: {len(missing)} program(s) that come in the wheel, not from the release, "
+              f"are missing: {', '.join(missing)}\n{next(iter(missing.values()))}")
+        return 1
+    for row in here:
+        if os.environ.get(row.env_var):
+            print(f"woof fetch-bridges: NOTE: {row.env_var} is set to {os.environ[row.env_var]}, which wins over "
+                  "the wheel's copy; unset it to use that")
+    if native_package.installed().problem is None:
+        print(f"woof fetch-bridges: the {len(here)} programs that come in the wheel are in place")
+    return 0
 
 
 def _stage_hex_helpers(args) -> int:
@@ -2912,7 +3171,7 @@ def _stage_hex_helpers(args) -> int:
 def _print_verified(bundle: BundlePin, dest: Path, staged: list,
                     held_assets: list) -> None:
     print(f"woof fetch-bridges: all {len(staged)} artifacts and "
-          f"{len(held_assets)} map asset file(s) at {dest} verified "
+          f"{len(held_assets)} {_data_kind(bundle)} file(s) at {dest} verified "
           "(exact size + SHA-256); nothing to fetch")
     for note in _override_warnings(bundle):
         print(note)
@@ -3007,7 +3266,7 @@ def _stage_estate(args, pins: BridgePins, bundle: BundlePin,
              "plots without coastlines or borders unless it finds them "
              "elsewhere")
     elif bundle.assets:
-        print(f"woof fetch-bridges: {len(bundle.assets)} map asset file(s) "
+        print(f"woof fetch-bridges: {len(bundle.assets)} {_data_kind(bundle)} file(s) "
               f"verified under {dest / ASSET_ROOT}")
     for note in _override_warnings(bundle):
         print(note)
@@ -3116,6 +3375,7 @@ __all__ = [
     "SOURCE_REV_MARKER", "STALE_POLICIES", "STALE_POLICY_ENV",
     "StagedPinStatus", "forget_pin_memo", "refresh_staged_bundle",
     "staged_pin_status", "stale_policy",
+    "METAL_PLATFORM", "BundlePart", "metal_artifacts", "part_pins", "where_from",
     "SUPPORTED_PLATFORMS", "WHEEL_PLATFORMS", "wheel_host_platform", "artifact_filename", "asset_url_base",
     "bundle_url", "classify_assets", "classify_destination",
     "download_bundle", "embedded_source_revisions", "fetch_bundle",

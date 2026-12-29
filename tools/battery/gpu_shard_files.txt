@@ -2893,6 +2893,7 @@ tests/test_mpas_ocean_split_step_dry_parity.py
 tests/test_mpas_ocean_units_parity.py
 tests/test_names_of_3_0_19.py
 tests/test_nest_held.py
+tests/test_noah_soil_layers_gpu.py
 tests/test_noahmp_dvic_corrections.py
 tests/test_partial_nest_fall.py
 tests/test_partial_nest_memory.py
