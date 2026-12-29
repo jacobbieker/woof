@@ -2600,6 +2600,10 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
                         if rainc is None else rainc.reshape(ncol).copy())
         return out
 
+    @property
+    def _starts_aerosol_once(self) -> bool:
+        return int(self._cfg.mp_physics) in _FIRST_CONTACT
+
     def export_state(self) -> dict:
         payload = super().export_state()
         if self._gfs_group and self._gfs_host is not None:
