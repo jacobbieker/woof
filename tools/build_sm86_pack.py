@@ -26,7 +26,10 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from optin_sources import held_in  # noqa: E402
+try:
+    from tools.optin_sources import held_in
+except ImportError:  # run as a path: tools/ itself is on sys.path
+    from optin_sources import held_in
 
 
 def build_hex(args):
