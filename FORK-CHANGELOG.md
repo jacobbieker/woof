@@ -27,19 +27,19 @@ releases and is kept as upstream wrote it.
 - New correction `lbc_relaxed_mass_heat` (correct-mode FQ43, default on). **Forecasts of the WRF route change near
   their edges.** Since 28 November 2026 (350a63746) the mass that the lateral boundary adds in the relaxation zone
   (WRF 4.8.1's form, `mu_relax_generation = "wrf_481"`) brought no heat, so air there got a wrong temperature: 0.03 to
-  0.24 K after ten steps in air of one potential temperature, now at most 0.005 K. In a 6-hour forecast over the Alps (3 km domain with a 1 km nest) without the fix, 2 m temperature in the three rings
-  next to the boundary was off by 0.39 K rms after 6 hours and by up to 2.1 K at single points; further in, by 0.21 K
-  and up to 3.0 K, and in the nest by 0.20 K and up to 3.0 K. With the fix the same three figures are 0.14, 0.04 and
-  0.05 K, though single points in the nest still differ by up to 3.3 K. All are differences from a run in WRF 4.7.1's form, which never had the fault. The first affected
-  release is metal-woof 1.1.7.123, and 1.2.13.4 still has it.
-  Affected were the runs that take that value by default: `woof go` and our own preparation, met_em files,
-  `woof import` without `--wrf-version`, and wrfinput files whose title names WRF 4.8.1 or later, WRF 3, or no readable
-  release. Files whose title names WRF 4.0 to 4.8.0 take `wrf_471` and never had the fault.
-  `lbc_relaxed_mass_heat = false` goes back, and so does `woof_quirk_corrections = "none"`; the word-exact dynamics
-  (`GPUWM_WRF_EXACT=1`) keep every word. `--physics-mode exact` without `GPUWM_WRF_EXACT=1` runs the default dynamics with the
-  correction off, so it still has the fault. A checkpoint from before the key resumes without it and says so. If you set
-  `mu_relax_generation = "wrf_471"` because of this fault, you can drop that line in a new forecast; one that goes on
-  from its checkpoint must keep it.
+  0.24 K after ten steps in air of one potential temperature, now at most 0.005 K. In a 6-hour forecast over the Alps
+  (3 km domain with a 1 km nest) without the fix, 2 m temperature in the three rings next to the boundary was off by
+  0.39 K rms after 6 hours and by up to 2.1 K at single points; further in, by 0.21 K and up to 3.0 K, and in the nest
+  by 0.20 K and up to 3.0 K. With the fix the same three figures are 0.14, 0.04 and 0.05 K, though single points in
+  the nest still differ by up to 3.3 K. All are differences from a run in WRF 4.7.1's form, which never had the fault.
+  The first affected release is metal-woof 1.1.7.123, and 1.2.13.4 still has it. Affected were the runs that take that
+  value by default: `woof go` and our own preparation, met_em files, `woof import` without `--wrf-version`, and
+  wrfinput files whose title names WRF 4.8.1 or later, WRF 3, or no readable release. Files whose title names WRF 4.0
+  to 4.8.0 take `wrf_471` and never had the fault. `lbc_relaxed_mass_heat = false` goes back, and so does
+  `woof_quirk_corrections = "none"`; the word-exact dynamics (`GPUWM_WRF_EXACT=1`) keep every word. `--physics-mode
+  exact` without `GPUWM_WRF_EXACT=1` runs the default dynamics with the correction off, so it still has the fault. A
+  checkpoint from before the key resumes without it and says so. If you set `mu_relax_generation = "wrf_471"` because
+  of this fault, you can drop that line in a new forecast; one that goes on from its checkpoint must keep it.
 - In a default run, an ensemble member computed in a batch no longer equals the same member run alone bit for bit.
   A single run now also takes a fast kernel for pressure and density (`GPUWM_DYCORE_FAST_SLOW`, on by default since
   WOOF 1.2.13), which the batch does not have yet; the fast mixing kernel already differed before this release.

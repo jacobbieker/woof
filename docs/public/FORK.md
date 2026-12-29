@@ -1521,9 +1521,9 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   omega; its theta is `theta - 300`, so nothing is missing. The default
   dynamics carries full theta and left the 300 K out. An atmosphere of one
   potential temperature drifted by up to 0.24 K in ten steps; with the option
-  it stays within 0.005 K. In a 6-hour Alps forecast (3 km,
-  with a 1 km nest), 2 m temperature near the boundary was off by 0.39 K rms
-  without the fix and differs by 0.14 K with it, both against WRF 4.7.1's form.
+  it stays within 0.005 K. In a 6-hour Alps forecast (3 km, with a 1 km nest),
+  2 m temperature near the boundary was off by 0.39 K rms without the fix and
+  by 0.14 K with it, both against WRF 4.7.1's form.
   `lbc_relaxed_mass_heat = false` restores the earlier results (finding FQ43).
   `woof_quirk_corrections = "none"` turns the option off too and so keeps the
   fault, unless the key is set to `true`; the word-exact dynamics
