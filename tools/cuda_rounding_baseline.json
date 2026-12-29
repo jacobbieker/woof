@@ -2030,6 +2030,14 @@
     "status": "resolved_literal"
    },
    {
+    "call_sha256": "a84423dfec863c4b2b57016c10cc22510357b2cd379d8befe206511503e1857e",
+    "constructor": "RawModule",
+    "factory": "module",
+    "factory_sha256": "d86dac0d0aca4eba27b03d97956e3c6b204e849f807054c49d0257b38d39c634",
+    "file": "woof/cmaq/build.py",
+    "status": "unresolved"
+   },
+   {
     "call_sha256": "a940e4abbf5cffc1a64284519c2cb02a928d945a30758369eb5bdf748ddaa68c",
     "constructor": "ElementwiseKernel",
     "factory": "_kernels",
@@ -3614,6 +3622,22 @@
    {
     "file": "woof/chem_tuvx_device.cu",
     "sha256": "0c8d603f77f41326fac513368150eabdffe3a0a95fe0714c78c4c88ce6394145"
+   },
+   {
+    "file": "woof/cmaq/kernels/ebi.cu",
+    "sha256": "da83197eaeb111d048762a3449bfc8a2a2213fa552aa4e2ddecf7594e3560268"
+   },
+   {
+    "file": "woof/cmaq/kernels/ebi_support.cuh",
+    "sha256": "078dedb80def6b566cc0fbd3fc401a6ab655200a8e629967e3fa38c0f07afaa8"
+   },
+   {
+    "file": "woof/cmaq/kernels/mech_cracmm2.cuh",
+    "sha256": "c8a2ea57f80efda44f31d916991f640ea2a867c56bacdf2eb3c49184c60b7957"
+   },
+   {
+    "file": "woof/cmaq/kernels/phot.cu",
+    "sha256": "263373a350a6ff64a2dd22898e39871496c846f9b6d521a73d6c48a64c7d6fbe"
    },
    {
     "file": "woof/core/kernels/acm2pbl.cu",
@@ -6472,6 +6496,10 @@
    {
     "file": "woof/chem_tuvx_device.py",
     "sha256": "30deb54bca8a8368e646991367fb642b40f789d760b4655b152e140b1345e051"
+   },
+   {
+    "file": "woof/cmaq/build.py",
+    "sha256": "ed1d02a11d672c56e2de34092c9ab640ab35f465af833dcb2a8dde110b38d6d1"
    },
    {
     "file": "woof/compiler_metadata.py",

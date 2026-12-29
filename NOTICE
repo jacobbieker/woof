@@ -3387,3 +3387,18 @@ Licence texts the hex model's components ship, by their path in this tree:
   licenses/s2s-rust-serde-1.0.218-LICENSE-MIT
   licenses/s2s-rust-serde_json-1.0.140-LICENSE-APACHE
   licenses/s2s-rust-serde_json-1.0.140-LICENSE-MIT
+--------------------------------------------------------------------------
+
+EPA CMAQ gas chemistry and photolysis (opt-in, woof/cmaq)
+
+woof/cmaq's gas solver, reaction rates and mechanism tables are translated
+by tools/chem_cmaq from the Community Multiscale Air Quality model,
+https://github.com/USEPA/CMAQ, branch MPAS_CMAQ at commit b5d2dcce2343
+(CCTM/src/gas/ebi_cracmm2 and CCTM/src/MECHS/cracmm2). The photolysis
+(woof/cmaq/kernels/phot.cu, photolysis.py and data/phot_*.json) follows
+CCTM/src/phot/inline of the same commit. CMAQ is under the
+MIT License, Copyright (c) 2019 U.S. Federal Government (in countries where
+recognized), reproduced at licenses/LICENSE-CMAQ-MIT.txt. EPA does not
+endorse WOOF. The double precision log10 in woof/cmaq/kernels/ebi_support.cuh
+follows the fdlibm source, whose notice stands in that file.
+

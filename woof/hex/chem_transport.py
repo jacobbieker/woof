@@ -52,9 +52,9 @@ def load_config(path):
     raw = json.loads(path.read_text())
     if raw.get("schema") != SCHEMA:
         raise ValueError(f"chemistry config must use {SCHEMA}")
-    modes = [key for key in ("species", "wrf_chem", "micm") if key in raw]
+    modes = [key for key in ("species", "wrf_chem", "micm", "cmaq") if key in raw]
     if len(modes) > 1:
-        raise ValueError(f"chemistry config carries one of species, wrf_chem or micm, not {modes}")
+        raise ValueError(f"chemistry config carries one of species, wrf_chem, micm or cmaq, not {modes}")
     if "wrf_chem" in raw:
         # WRF-Chem rows and processes (woof.hex.chem_wrf); no bulk species rows.
         from . import chem_wrf
@@ -64,6 +64,11 @@ def load_config(path):
         # A MechanismConfiguration mechanism through WOOF's MICM port (woof.hex.chem_micm_hex).
         from . import chem_micm_hex
         chem_micm_hex.load(path, raw)
+        return path, raw, ()
+    if "cmaq" in raw:
+        # CMAQ's gas chemistry and photolysis (woof.hex.chem_cmaq_hex).
+        from . import chem_cmaq_hex
+        chem_cmaq_hex.load(path, raw)
         return path, raw, ()
     species = tuple(ChemistrySpecies(**row) for row in raw["species"])
     if not species or len({s.name for s in species}) != len(species):
@@ -93,6 +98,9 @@ def product_slugs(forecast_dir):
     if raw.get("mode") == "micm":
         from . import chem_micm_hex
         return chem_micm_hex.product_slugs(raw)
+    if raw.get("mode") == "cmaq":
+        from . import chem_cmaq_hex
+        return chem_cmaq_hex.product_slugs(raw)
     species = tuple(ChemistrySpecies(**row) for row in raw["species"])
     if not species or len({s.name for s in species}) != len(species):
         raise ValueError(f"{receipt} requires unique species rows")
@@ -140,15 +148,16 @@ def configure(path):
     path, raw, species = load_config(path)
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
     name = "chemistry_" + digest[:16]
-    if "wrf_chem" in raw or "micm" in raw:
-        from . import chem_micm_hex, chem_wrf
+    if "wrf_chem" in raw or "micm" in raw or "cmaq" in raw:
+        from . import chem_cmaq_hex, chem_micm_hex, chem_wrf
         if "wrf_chem" in raw:
             # The WOOF-physics column route carries no fire patch, so the SFIRE smoke row would have no source.
             _name, table, _values = chem_wrf.load_table(raw)
             patch_sourced = sorted(set(table.processes) & chem_wrf.FIRE_PATCH_PROCESSES)
             if patch_sourced:
                 raise ValueError(f"wrf_chem set {_name!r} on the hex WOOF-physics route: {chem_wrf.FIRE_PATCH_REFUSAL}")
-        rows = chem_wrf.declare(raw) if "wrf_chem" in raw else chem_micm_hex.declare(path, raw)
+        rows = (chem_wrf.declare(raw) if "wrf_chem" in raw else
+                (chem_micm_hex if "micm" in raw else chem_cmaq_hex).declare(path, raw))
         names = tuple(r.name for r in rows)
         declared = tuple(SpeciesDeclaration(r.name, AEROSOL_MASS, True, r.name.upper(),
                                             f"WRF-Chem row in {r.units} ({r.phase})") for r in rows)
@@ -251,7 +260,7 @@ def carry(physics, path):
         return physics
     path, raw, species = load_config(path)
     if not species:
-        raise ValueError(f"a wrf_chem or micm block is not carried by {physics.suite}: its chemistry runs beside the "
+        raise ValueError(f"a wrf_chem, micm or cmaq block is not carried by {physics.suite}: its chemistry runs beside the "
                          "default WSM6 or aerosol-aware Thompson column. Leave out --physics-suite, or name "
                          "arwen_mpas_column")
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -408,9 +417,9 @@ def build_column_backend(row, *, constructor, prep_geometry, kernel_cache,
     from .cuda_arwen_physics_v841 import PersistentTwoPhaseCudaPhysicsBackendV841
     from .species_row import WSM6_SPECIES_ROW
     path, raw, _species, species_row, digest = _CONFIGS[row.name]
-    if "wrf_chem" in raw or "micm" in raw:
-        from . import chem_micm_hex, chem_wrf
-        return (chem_wrf if "wrf_chem" in raw else chem_micm_hex).build_column_backend(
+    if "wrf_chem" in raw or "micm" in raw or "cmaq" in raw:
+        from . import chem_cmaq_hex, chem_micm_hex, chem_wrf
+        return (chem_wrf if "wrf_chem" in raw else chem_micm_hex if "micm" in raw else chem_cmaq_hex).build_column_backend(
             row, (path, raw, digest, species_row), constructor=constructor,
             prep_geometry=prep_geometry, kernel_cache=kernel_cache, gwdo_static=gwdo_static,
             gwdo_kernel_cache=gwdo_kernel_cache, checkout=checkout, cell_area_m2=cell_area_m2,
@@ -624,6 +633,9 @@ def attach(backend, host, driver):
     if "micm" in runtime.raw:
         from . import chem_micm_hex
         return chem_micm_hex.attach(backend, host, driver)
+    if "cmaq" in runtime.raw:
+        from . import chem_cmaq_hex
+        return chem_cmaq_hex.attach(backend, host, driver)
     runtime.driver = driver
     if host.get("regional") is not None:
         mark_zero_inflow(driver)
@@ -662,8 +674,8 @@ def attach(backend, host, driver):
 
 
 def history_units(name):
-    from . import chem_micm_hex, chem_wrf
-    declared = chem_wrf.history_units(name) or chem_micm_hex.history_units(name)
+    from . import chem_cmaq_hex, chem_micm_hex, chem_wrf
+    declared = chem_wrf.history_units(name) or chem_micm_hex.history_units(name) or chem_cmaq_hex.history_units(name)
     if declared is not None:
         return declared
     if name.endswith(("_column_mass", "_dry_deposition", "_settled_mass")):
@@ -686,6 +698,9 @@ def history_metadata(path, expected_sha256):
     if "micm" in raw:
         from . import chem_micm_hex
         return chem_micm_hex.history_metadata(path, raw, digest)
+    if "cmaq" in raw:
+        from . import chem_cmaq_hex
+        return chem_cmaq_hex.history_metadata(path, raw, digest)
     return json.dumps({"schema": SCHEMA, "config_sha256": digest, "basis": "dry_air",
                        "species": [s.__dict__ for s in species],
                        "aod550": "dry bulk mass-extinction proxy; no humidity-dependent growth",
