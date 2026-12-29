@@ -49,7 +49,7 @@ DECLARED = ((re.compile(r"^(block2?|dispatch|objc.*)$"), "licenses/soundings/LIC
 def linked(crate: str, programs: list[str], platform: str = "macos-arm64") -> list[dict]:
     """The packages linked into ``programs`` of the workspace ``crate``."""
     done = subprocess.run(["cargo", "metadata", "--offline", "--locked", "--format-version", "1",
-                           "--filter-platform", TARGETS[platform]], cwd=ROOT / crate, capture_output=True, text=True)
+                           "--filter-platform", TARGETS[platform]], cwd=ROOT / crate, capture_output=True, encoding="utf-8")
     if done.returncode:
         raise SystemExit(f"archive_licences: {crate}: {done.stderr.strip()[-600:]}")
     found = json.loads(done.stdout)
@@ -83,7 +83,7 @@ def crate_texts(package: dict) -> list[Path]:
     place = folder(package)
     while place.name not in ("vendor", "crates-io") and place != ROOT:
         texts = sorted(path for path in place.rglob("*") if path.is_file() and TEXT_NAME.search(path.name)
-                       and path.suffix.lower() not in NOT_TEXT)
+                       and path.suffix.lower() not in NOT_TEXT, key=lambda path: path.parts)
         if texts:
             return texts
         place = place.parent
@@ -99,7 +99,7 @@ def crate_texts(package: dict) -> list[Path]:
 def own_texts(package: dict) -> list[Path]:
     """The licence and notice files in the folder of a crate of ours: of code ported into it, fonts and data."""
     place = folder(package)
-    held = subprocess.run(["git", "-C", str(place), "ls-files"], capture_output=True, text=True, check=True).stdout.split("\n")
+    held = subprocess.run(["git", "-C", str(place), "ls-files"], capture_output=True, encoding="utf-8", check=True).stdout.split("\n")
     found = []
     for path in (place / name for name in held if name):
         inside = path.relative_to(place).parts
@@ -107,7 +107,7 @@ def own_texts(package: dict) -> list[Path]:
                 and not path.name.startswith("THIRD-PARTY-LICENSES")     # the collections beside the maps
                 and not any((place.joinpath(*inside[:depth]) / "Cargo.toml").is_file() for depth in range(1, len(inside)))):
             found.append(path)
-    return sorted(found)
+    return sorted(found, key=lambda path: path.parts)
 
 
 def notice_entries(text: str) -> list[str]:

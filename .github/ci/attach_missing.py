@@ -34,8 +34,8 @@ import pypi_publish_due  # noqa: E402
 
 PINS = "woof/data/bridges/bridge-pins.json"
 ARTIFACT = "metal-woof-bundle"
-#: A build waits this long at most between its last step and its upload.
-BEFORE_UPLOAD = timedelta(days=3)
+#: As long as GitHub keeps a run's files: its upload can have been run again late.
+BEFORE_UPLOAD = timedelta(days=14)
 RUNS = 8
 
 
