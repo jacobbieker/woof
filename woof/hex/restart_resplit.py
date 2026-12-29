@@ -101,6 +101,8 @@ def _join(values: Sequence[Any], ranks: Sequence[Mapping[str, Any]], path: str) 
     """The ranks' copies of one leaf or tree, as one tree over the whole mesh."""
 
     first = values[0]
+    if path.rsplit("/", 1)[-1] in _RECEIPTS:
+        return first
     if isinstance(first, Mapping):
         names = [set(value) for value in values]
         if any(each != names[0] for each in names):

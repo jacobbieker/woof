@@ -32,6 +32,7 @@ from __future__ import annotations
 import importlib.util
 import pathlib
 import subprocess
+import sys
 import warnings
 
 _HOOK = (pathlib.Path(__file__).resolve().parent
@@ -115,7 +116,63 @@ try:
 except ImportError:  # imported outside a pytest run
     pytest = None
 
+class _Trees:
+    """Gives each test tree its own ``conftest`` and its own files of a shared name.
+
+    THE BREAKAGE: tests/ and components/hex/tests/ are both on sys.path, and a module name holds one file.  In one pytest
+    call the conftest loaded last answered every ``from conftest import ...`` (1,838 failures, 27 Dec 2026: names
+    missing, ``_cupy_scope`` with the other tree's arguments), and the second of two test files with one name was refused
+    as a mismatch.  Before a test file is imported, and before a test runs, the shared names are put to its own tree's.
+    """
+
+    def __init__(self, config):
+        self.config = config
+        self.current = None
+        self.kept = {}      # tree folder -> {module name: module}
+        self.names = {}     # tree folder -> the names of its .py files
+
+    def _conftests(self):
+        """Loaded conftests by folder: only files imported under the plain name ``conftest`` can clash."""
+        return {pathlib.Path(plugin.__file__).resolve().parent: plugin
+                for plugin in self.config.pluginmanager.get_plugins()
+                if getattr(plugin, "__name__", None) == "conftest" and getattr(plugin, "__file__", None)}
+
+    def enter(self, path):
+        conftests = self._conftests()
+        conftests.pop(pathlib.Path(__file__).resolve().parent, None)
+        tree = next((folder for folder in pathlib.Path(path).resolve().parents if folder in conftests), None)
+        if tree is None or (tree == self.current and sys.modules.get("conftest") is conftests[tree]):
+            return
+        for folder in conftests:
+            self.names.setdefault(folder, {file.stem for file in folder.glob("*.py")})
+        others = [folder for folder in conftests if folder != tree]
+        for name in self.names[tree] & set().union(*(self.names[other] for other in others)):
+            held = sys.modules.get(name)
+            if held is None or not getattr(held, "__file__", None):
+                continue
+            home = pathlib.Path(held.__file__).resolve().parent
+            if home != tree and home in conftests:
+                self.kept.setdefault(home, {})[name] = sys.modules.pop(name)
+        sys.modules.update(self.kept.pop(tree, {}))
+        sys.modules["conftest"] = conftests[tree]
+        if others:
+            while str(tree) in sys.path:
+                sys.path.remove(str(tree))
+            sys.path.insert(0, str(tree))
+        self.current = tree
+
+
 if pytest is not None:
+    _TREES = pytest.StashKey[_Trees]()
+
+    def pytest_configure(config):
+        config.stash[_TREES] = _Trees(config)
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_runtest_protocol(item, nextitem):
+        item.config.stash[_TREES].enter(item.path)
+        return (yield)
+
     @pytest.hookimpl(wrapper=True)
     def pytest_runtest_makereport(item, call):
         report = yield
@@ -134,6 +191,8 @@ if pytest is not None:
         # Fork rule (3e3e8cb67): CollectReport carries no ``call``, so the
         # import is asked again for the exception itself; a failure the
         # rule does not name stays an error.
+        if isinstance(collector, pytest.Module):
+            collector.config.stash[_TREES].enter(collector.path)
         report = yield
         if (report.failed and isinstance(collector, pytest.Module)
                 and _snapshot_module() is not None):
