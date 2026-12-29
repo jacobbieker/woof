@@ -598,7 +598,7 @@ def mark_zero_inflow(driver, *, count=None):
 
     ``count``: the chemistry rows, the last of the scalar block (None: every row past the driven ones).
 
-    THE BREAKAGE THIS FIXES (FQ49): since the scalar kernels launch one run per ``scalar_segments`` entry
+    THE BREAKAGE THIS FIXES: since the scalar kernels launch one run per ``scalar_segments`` entry
     (6527b826e, 2026-11-10), widening ``driven_scalars`` alone no longer reached them, so the rows were neither
     relaxed nor set at the boundary.  ``WOOF_HEX_CHEM_ROW_BOUNDARY=0`` keeps that."""
     regional = getattr(driver, "regional_v841", None)

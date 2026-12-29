@@ -93,7 +93,7 @@ def test_the_rows_take_the_kernels_words_and_nothing_else_moves(ring, fast, firs
 
 
 def test_clean_air_inflow_reaches_the_boundary_cells(monkeypatch, capsys):
-    """FQ49: ``mark_zero_inflow`` widened ``driven_scalars`` and the kernels launch per ``scalar_segments``."""
+    """``mark_zero_inflow`` widened ``driven_scalars`` and the kernels launch per ``scalar_segments``."""
     cp = pytest.importorskip("cupy")
     model, pool = strip._fields(8, 3, 5), strip._fields(3, 3, 6)      # stream 3, undriven 3, two tracers
     spec = np.flatnonzero(strip._RINGS > N_RELAX_ZONE)

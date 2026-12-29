@@ -27,7 +27,7 @@ def _driver(rows=5):
 
 
 def test_rows_past_the_boundary_series_are_driven_by_zeros():
-    """The rows get zeros and their own place among the runs the scalar kernels launch (FQ49)."""
+    """The rows get zeros and their own place among the runs the scalar kernels launch."""
     driver = _driver(rows=8)                # three driven, three the stream lacks, two tracers
     chem_transport.mark_zero_inflow(driver, count=2)
     regional = driver.regional_v841
