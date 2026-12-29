@@ -821,9 +821,10 @@ _MAX_POOLED_SLABS = 32
 
 def borrow_pinned_slab() -> _PinnedSlab:
     """Borrow a warm page-locked host slab from the pool (avoids cudaHostAlloc overhead)."""
-    if _PINNED_SLAB_POOL:
-        return _PINNED_SLAB_POOL.pop()
-    return _PinnedSlab()
+    try:
+        return _PINNED_SLAB_POOL.pop()      # one step: another thread may take the last slab after a length test
+    except IndexError:
+        return _PinnedSlab()
 
 
 def return_pinned_slab(slab: _PinnedSlab | None) -> None:

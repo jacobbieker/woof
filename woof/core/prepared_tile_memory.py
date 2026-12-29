@@ -500,6 +500,11 @@ class PreparedTileMemory:
                 resident = max(resident, turned.resident_bytes)
                 transient = max(transient, turned.transient_bytes)
             run = replace(self.cfg, nx=nx, ny=ny)
+            if shape is None:
+                # A bound may not fall as the window grows; the species planes do (moist_batch.bound_bytes).
+                from woof.core import moist_batch
+                resident += max(0, moist_batch.bound_bytes(run) - 4 * sum(
+                    math.prod(plane) for plane in moist_batch.scratch_shapes(run).values()))
             work_exp = replace(exp, domains=(replace(self.domain_config, run=run),))
             self._cache[key] = {
                 "resident_bytes": resident,
