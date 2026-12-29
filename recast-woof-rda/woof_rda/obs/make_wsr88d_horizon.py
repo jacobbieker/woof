@@ -11,6 +11,10 @@ the nine cells around a point is added, beyond 5 km from the radar (nearer it wo
 on). With it the share of the ring from 10 to 230 km that hills hide agrees with ground of 120 m resolution at 20 radars to
 2.7, 0.9 and 1.2 points (rms, at 0.5, 0.9 and 1.3 degrees; without it 7.7, 3.6 and 2.7). Finer public tiles were tried before
 and hold false points: 1,271 m near Oklahoma City where the ground is 330, 1,072 m in the sea off Portland, Maine.
+
+The sites are ALL_SITES: upstream's 144 of the lower 48 and the fork's 16 outside them, made the same way. The three tenths
+were fitted in the lower 48. The ground was topo_gmted2010_30s.tar.bz2 of the WPS geography (NCAR), SHA-256
+20e02ef61b16c8d66753db8f1ede0edc0ac74e6e1b87961cdbdc483040ff22d7, as `woof fetch-geog` pins it.
 """
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .nexrad_sites import NEXRAD_SITES
+from .nexrad_sites import ALL_SITES
 
 R = 6371000.0
 RP = 4.0 / 3.0 * R
@@ -77,12 +81,12 @@ def row(ground, lat, lon, antenna):
 
 def one(job):
     folder, site = job
-    return row(Ground(folder, *NEXRAD_SITES[site][:2]), *NEXRAD_SITES[site])
+    return row(Ground(folder, *ALL_SITES[site][:2]), *ALL_SITES[site])
 
 
 def main(folder, out, workers=4):
     from concurrent.futures import ProcessPoolExecutor
-    sites = sorted(NEXRAD_SITES)
+    sites = sorted(ALL_SITES)
     with ProcessPoolExecutor(int(workers)) as ex:
         rows = list(ex.map(one, [(folder, s) for s in sites]))
     np.savez_compressed(out, sites=np.array(sites), hundredths=np.stack(rows))

@@ -15,6 +15,7 @@ import os
 import threading
 import time
 import types
+import weakref
 
 import numpy as np
 
@@ -527,15 +528,27 @@ def get_default_pinned_memory_pool():
     return _PINNED
 
 
+class _PinnedOwner:
+    """What every array over one ``alloc_pinned_memory`` block holds: not an
+    ndarray, which NumPy would drop from a view's base chain."""
+
+    def __init__(self, ptr, nbytes):
+        self.block = _HOST_BLOCKS[ptr]            # keeps the bytes
+        self.__array_interface__ = dict(version=3, shape=(nbytes,), typestr="|u1", data=(ptr, False))
+
+
 class PinnedMemoryPointer:
-    """``cupy.cuda.alloc_pinned_memory``'s result: host bytes, exported
-    through the buffer protocol."""
+    """``cupy.cuda.alloc_pinned_memory``'s result: a hostAlloc block (so
+    ``pointerGetAttributes`` reports page-locked host memory, which a tiled
+    run's host store asks for), exported through the buffer protocol."""
 
     def __init__(self, nbytes):
-        self._host = np.empty(max(int(nbytes), 1), np.uint8)
-        self.ptr = self._host.__array_interface__["data"][0]
+        self.ptr = _host_alloc(nbytes)
         self.size = int(nbytes)
-        self._host = self._host[:self.size]
+        owner = _PinnedOwner(self.ptr, self.size)
+        # freed when the last array over its bytes goes, as the Metal facade's
+        weakref.finalize(owner, _free_host, self.ptr, owner.block)
+        self._host = np.asarray(owner)
 
     def __buffer__(self, flags):
         return memoryview(self._host)

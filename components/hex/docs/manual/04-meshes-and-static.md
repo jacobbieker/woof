@@ -335,7 +335,7 @@ different ground than the same mesh with NCAR's file:
 | deep soil temperature | ERA5's 1990-2019 mean 2 m temperature at sea level | ISLSCP-I | about 2 C warmer over land: mean +1.9 K, 95 % of land cells -0.6 to +4.8 K |
 | soil type | SoilGrids | STATSGO in the United States, FAO elsewhere | other classes in many cells |
 
-ISLSCP-I has no stated licence and the FAO map is not free for every use, so neither is fetched or read unless it is
+ISLSCP-I has no stated licence and NCAR states no terms for its tiles of the FAO map, so neither is fetched or read unless it is
 named: `rw_mpas_static --soilcat-data STATSGO --soiltemp-data ISLSCP`, or `--deep-soil-temperature islscp-i` on the
 regional commands with an `hrrrv5` or RRFS suite. A forecast prints which sets its mesh was made from in its first
 lines (`START SETTING deep soil temperature from ERA5 ...`). [RRFS starts](../rrfs-init.md) has the numbers by region.
