@@ -588,19 +588,20 @@ def test_kf_prewarm_uses_the_production_trigger_variant(monkeypatch, name, trigg
 
 
 def test_parallel_plan_covers_selected_physics_and_code_dependent_shapes():
-    experiment = _hrrr_recipe_experiment()
+    from woof.core.mynn_pbl_gpu import mynn_pbl_defines
+    experiment, mynn = _hrrr_recipe_experiment(), mynn_pbl_defines("gsd_41")       # fast numerics have a text of their own
     jobs = kernel_prewarm.static_jobs(experiment)
     tiers = {(args[0], args[1]) for _, _, args in jobs
              if len(args) == 2 and isinstance(args[1], tuple)}
     assert ("thompson_aerosol_sed", (("THOMPSON_AA_WRF39", 1),)) in tiers
-    assert ("mynn_pbl", (("MYNN_GSD41", 1),)) in tiers
+    assert ("mynn_pbl", mynn) in tiers
     for cfg in [experiment.domains[0].run, *kernel_prewarm.forecast_columns(experiment)]:
         dims = (("GPUWM_SHAPE_NZ", cfg.nz), ("GPUWM_SHAPE_NY", cfg.ny),
                 ("GPUWM_SHAPE_NX", cfg.nx))
         assert ("acoustic", dims) in tiers
         columns = (("GPUWM_SHAPE_NZ", cfg.nz), ("GPUWM_SHAPE_NY", 1),
                    ("GPUWM_SHAPE_NX", cfg.ny * cfg.nx))
-        shaped = ("mynn_pbl", (("MYNN_GSD41", 1),) + columns)
+        shaped = ("mynn_pbl", mynn + columns)
         # A column count whose 80 x (nz + 1) plume offsets pass int32 keeps
         # the generic MYNN tier asserted above: NVRTC 12.9 segfaults on the
         # shaped one (kernel_shape._COLUMN_VECTORS; full CONUS is 1.9 M
