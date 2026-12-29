@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Tiled forecasts: the automatic tile choice no longer goes over its card-memory allowance. The price of a tile fell
+  where its state passes 256 MiB, because the batched species planes are left out there, and the search took a price that
+  never falls for granted. It could choose a smaller tile that cost more than allowed (up to 126 MiB more on a 49-level
+  Thompson forecast with two buffers). Results do not depend on the tile.
+- Fixed: several threads of one process could stop a run with a `KeyError`, `RuntimeError` or `IndexError` in six small
+  shared caches (hex pointer tables, urban classes, inland and water labels, emission regridding plans, pinned slabs),
+  and a hex run on Metal with a `ValueError` while kernels compile. Results are the same.
+- The rounding audit (`tools/cuda_rounding_check.py`) gives the same hashes on Python 3.15 as on 3.11 to 3.14.
 - Fixed: exact mode (`GPUWM_WRF_EXACT=1`) on RTX 30 and RTX A cards (sm_86) could set numbers below 1.2e-38 to zero,
   which WRF keeps. 51 of the prebuilt kernel images for these cards were built with that setting. It concerns the
   releases that load them: `metal-v1.2.7.19` up to 1.2.9, and from `metal-v1.2.13.1`. Upstream's own kernel package holds

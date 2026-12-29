@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Mapping
 from hashlib import sha256
+import threading
 import numpy as np
 
 from woof.core.urban_state import BEP_SPEC
@@ -124,6 +125,8 @@ def pack_bep_table(params):
 # Device and byte identity are both part of this cache key. Events make a
 # class first initialized on one stream safe to consume on another stream.
 _CLASS_CACHE = OrderedDict()
+#: Rank threads share the cache: held for the lookup and for the store-and-evict, not across the kernels.
+_CLASS_CACHE_LOCK = threading.Lock()
 #: Default column-scratch budget per BEP call.  A BEP column's scratch is
 #: ~36 KB at nz = 30 (bep_workspace_slots), so this holds ~7,000 city
 #: columns per tile.
@@ -150,10 +153,13 @@ def _class_for_table(cp, params, *, with_views=False):
     packed = pack_bep_table(params).tobytes()
     key = (cp.cuda.Device().id, sha256(packed).digest())
     stream = cp.cuda.get_current_stream()
-    if key in _CLASS_CACHE:
-        table, classes, views, ready = _CLASS_CACHE[key]
+    with _CLASS_CACHE_LOCK:
+        held = _CLASS_CACHE.get(key)
+        if held is not None:
+            _CLASS_CACHE.move_to_end(key)
+    if held is not None:
+        table, classes, views, ready = held
         stream.wait_event(ready)
-        _CLASS_CACHE.move_to_end(key)
         return (classes, views) if with_views else classes
     table = cp.asarray(np.frombuffer(packed, dtype=np.uint8))
     classes = cp.zeros(CLASS_BYTES, dtype=cp.uint8)
@@ -164,9 +170,10 @@ def _class_for_table(cp, params, *, with_views=False):
         (NURBMAX,), (1,), (classes, views, scratch))
     ready = cp.cuda.Event()
     ready.record(stream)
-    _CLASS_CACHE[key] = (table, classes, views, ready)
-    if len(_CLASS_CACHE) > 16:
-        _CLASS_CACHE.popitem(last=False)
+    with _CLASS_CACHE_LOCK:
+        _CLASS_CACHE[key] = (table, classes, views, ready)
+        if len(_CLASS_CACHE) > 16:
+            _CLASS_CACHE.popitem(last=False)
     return (classes, views) if with_views else classes
 
 

@@ -16,6 +16,7 @@ weights, and results are FP32.
 from __future__ import annotations
 
 import sys
+import threading
 from dataclasses import dataclass, replace, field
 from datetime import datetime
 from types import MappingProxyType
@@ -2155,6 +2156,7 @@ INLAND_WATER_SOURCE_REACH_M = 3000.0
 #: Source 2 m air temperature field the fallback averages.
 _INLAND_AIR_FIELD = "T2"
 _INLAND_LABEL_CACHE: dict[tuple, np.ndarray] = {}
+_INLAND_LABEL_LOCK = threading.Lock()     # two threads evicting at once: KeyError, or a dict changed while iterated
 _REPORTED_INLAND_AIR: set = set()
 
 
@@ -2178,9 +2180,10 @@ def inland_water_targets(target_land, target_lake=None):
         edge = np.unique(np.concatenate(
             (labels[0], labels[-1], labels[:, 0], labels[:, -1])))
         inland = water & ~np.isin(labels, edge[edge > 0])
-        if len(_INLAND_LABEL_CACHE) >= 4:
-            _INLAND_LABEL_CACHE.pop(next(iter(_INLAND_LABEL_CACHE)))
-        _INLAND_LABEL_CACHE[key] = inland
+        with _INLAND_LABEL_LOCK:
+            if len(_INLAND_LABEL_CACHE) >= 4:
+                _INLAND_LABEL_CACHE.pop(next(iter(_INLAND_LABEL_CACHE)))
+            _INLAND_LABEL_CACHE[key] = inland
     if target_lake is not None:
         inland = inland | (np.asarray(target_lake, dtype=bool) & water)
     return inland

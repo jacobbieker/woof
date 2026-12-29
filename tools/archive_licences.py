@@ -1,10 +1,11 @@
-"""The licence texts of one archive of tools/metal_parts.py: of what its programs link, and nothing else.
+"""The licence texts of an archive of programs: of what they link, and nothing else.
 
     python tools/archive_licences.py tools/rustwx     # what goes along with that folder's programs
 
-Three files: LICENSE; NOTICE, with the repository NOTICE's entries that name a
+tools/metal_parts.py puts them in each archive for a Mac, tools/build_bridge_bundle.py
+in the bundles for Linux and Windows.  Three files: LICENSE; NOTICE, with the repository NOTICE's entries that name a
 crate, a folder or a program in the archive, and the texts in licenses/ they
-point at; THIRD-PARTY.txt, with every crate linked for macOS (``cargo
+point at; THIRD-PARTY.txt, with every crate linked for that system (``cargo
 metadata``, normal dependencies from the programs' own packages) and its
 licence texts, each text once.  A crate without a text stops the build unless
 its declared grant is covered below, so an archive cannot go out without one.
@@ -18,10 +19,12 @@ import json
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGET = "aarch64-apple-darwin"
+TARGETS = {"macos-arm64": "aarch64-apple-darwin", "linux-x86_64": "x86_64-unknown-linux-gnu",
+           "win-x86_64": "x86_64-pc-windows-msvc"}
 TEXT_NAME = re.compile(r"(?i)^(un)?licen[cs]e|^copying|^copyright|^notice|^patents|^third.party.notices"
                        r"|[-_.](licen[cs]e|notice)(\.\w+)?$|^(ofl|ufl)\.txt$|^hack-regular\.txt$")
 NOT_TEXT = {".rs", ".py", ".c", ".h", ".go", ".sh", ".pl", ".cmake", ".toml", ".json", ".ttf"}
@@ -37,14 +40,16 @@ CALLED = {"hydro-proj": ("PROJ 9.7.1",), "grib-core": ("grib-core",)}
 #: No text of their own in the crate; the grant they declare is in this file.
 #: Crates that declare Apache-2.0 as one choice are taken under LICENSE.
 DECLARED = ((re.compile(r"^(block2?|dispatch|objc.*)$"), "licenses/soundings/LICENSE-objc2-MIT.txt"),
+            (re.compile(r"^blosc-src$"), "licenses/LICENSE-c-blosc-BSD-3-Clause.txt"),
+            (re.compile(r"^clipboard-win$"), "tools/rustwx/vendor/crates-io/error-code-3.4.0/LICENSE"),   # BSL-1.0, same author
             (re.compile(r"^hexf-parse$"), "licenses/soundings/LICENSE-CC0-1.0.txt"),
             (re.compile(r"^(metrust|wx-(core|field|math|radar)|grib-core|wrf-core)$"), "tools/rustwx/LICENSE"))
 
 
-def linked(crate: str, programs: list[str]) -> list[dict]:
+def linked(crate: str, programs: list[str], platform: str = "macos-arm64") -> list[dict]:
     """The packages linked into ``programs`` of the workspace ``crate``."""
     done = subprocess.run(["cargo", "metadata", "--offline", "--locked", "--format-version", "1",
-                           "--filter-platform", TARGET], cwd=ROOT / crate, capture_output=True, text=True)
+                           "--filter-platform", TARGETS[platform]], cwd=ROOT / crate, capture_output=True, encoding="utf-8")
     if done.returncode:
         raise SystemExit(f"archive_licences: {crate}: {done.stderr.strip()[-600:]}")
     found = json.loads(done.stdout)
@@ -77,8 +82,8 @@ def crate_texts(package: dict) -> list[Path]:
     """The licence files of a vendored crate, with those of the C sources in it, or of the project it is part of."""
     place = folder(package)
     while place.name not in ("vendor", "crates-io") and place != ROOT:
-        texts = sorted(path for path in place.rglob("*") if path.is_file() and TEXT_NAME.search(path.name)
-                       and path.suffix.lower() not in NOT_TEXT)
+        texts = sorted((path for path in place.rglob("*") if path.is_file() and TEXT_NAME.search(path.name)
+                        and path.suffix.lower() not in NOT_TEXT), key=lambda path: path.parts)
         if texts:
             return texts
         place = place.parent
@@ -94,7 +99,7 @@ def crate_texts(package: dict) -> list[Path]:
 def own_texts(package: dict) -> list[Path]:
     """The licence and notice files in the folder of a crate of ours: of code ported into it, fonts and data."""
     place = folder(package)
-    held = subprocess.run(["git", "-C", str(place), "ls-files"], capture_output=True, text=True, check=True).stdout.split("\n")
+    held = subprocess.run(["git", "-C", str(place), "ls-files"], capture_output=True, encoding="utf-8", check=True).stdout.split("\n")
     found = []
     for path in (place / name for name in held if name):
         inside = path.relative_to(place).parts
@@ -102,7 +107,7 @@ def own_texts(package: dict) -> list[Path]:
                 and not path.name.startswith("THIRD-PARTY-LICENSES")     # the collections beside the maps
                 and not any((place.joinpath(*inside[:depth]) / "Cargo.toml").is_file() for depth in range(1, len(inside)))):
             found.append(path)
-    return sorted(found)
+    return sorted(found, key=lambda path: path.parts)
 
 
 def notice_entries(text: str) -> list[str]:
@@ -162,8 +167,24 @@ def map_texts() -> dict[str, bytes]:
 
 
 def texts(crate: str, programs: list[str]) -> dict[str, bytes]:
-    """Of ``programs`` from the workspace ``crate``."""
-    packages = linked(crate, programs)
+    """Of ``programs`` from the workspace ``crate``, for a Mac."""
+    return texts_of({crate: programs})
+
+
+def texts_of(programs: dict[str, list[str]], platform: str = "macos-arm64") -> dict[str, bytes]:
+    """Of the programs of each workspace, together."""
+    packages, seen = [], set()
+    with ThreadPoolExecutor(4) as pool:
+        found = list(pool.map(lambda row: linked(*row, platform), programs.items()))
+    for rows in found:
+        for package in rows:
+            # one crate is vendored by several workspaces
+            key = folder(package) if ours(package) else (package["name"], package["version"], package["source"])
+            if key not in seen:
+                seen.add(key)
+                packages.append(package)
+    packages.sort(key=lambda row: (row["name"], row["version"]))
+    names = set().union(*(called(packages, wanted) for wanted in programs.values()))
     listed, bodies = [], {}
     for package in packages:
         found, numbers = own_texts(package) if ours(package) else crate_texts(package), []
@@ -189,7 +210,7 @@ def texts(crate: str, programs: list[str]) -> dict[str, bytes]:
              "(Apache-2.0 OR MIT, taken under Apache-2.0: LICENSE).  The numbers name the texts below.\n\n"
              + "\n".join(listed) + "\n")
     third += "".join(f"\n{'=' * 74}\ntext {number}\n{'=' * 74}\n\n{body}\n" for number, body in bodies.values())
-    return {"LICENSE": (ROOT / "LICENSE").read_bytes(), "NOTICE": with_texts(called(packages, programs)).encode(),
+    return {"LICENSE": (ROOT / "LICENSE").read_bytes(), "NOTICE": with_texts(names).encode(),
             "THIRD-PARTY.txt": third.encode()}
 
 
