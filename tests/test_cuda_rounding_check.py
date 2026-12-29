@@ -1,5 +1,6 @@
 """Architecture rounding diagnostics retain local differences and coverage."""
 from pathlib import Path
+import ast
 import hashlib
 import os
 import json
@@ -12,7 +13,7 @@ import time
 
 import pytest
 
-from tools.cuda_rounding_check import (floating_signatures, inventory, literal_unit_key,
+from tools.cuda_rounding_check import (_ast_sha256, floating_signatures, inventory, literal_unit_key,
                                        signature_differences,
                                        capture_compiler_sources, compare_unit,
                                        audit_inventory, inventory_changes,
@@ -236,6 +237,13 @@ def build():
     site = inventory(tmp_path)["compile_sites"][0]
     assert site["call_sha256"] == "7e6663240264943090f42aef0eb7742eaef1401e2b700415ceabe01a3e1d32ab"
     assert site["factory_sha256"] == "8f647e8f93899167824e8c30c37d26df54735a72c5c266a97495f88886502f13"
+
+
+def test_a_factory_that_imports_hashes_the_same_on_every_python():
+    """Python 3.15 added ``is_lazy=0`` to the dump of every import, so a factory with an import inside hashed
+    differently there.  The value is the 3.12 to 3.14 one."""
+    tree = ast.parse("def build():\n    import cupy as cp\n    from os import path\n    return cp, path\n")
+    assert _ast_sha256(tree.body[0]) == "82d9620d5bfb670d238b9b2250d28e2774739ba60c0b2194e760e6777461bf26"
 
 
 def test_every_cuda_source_and_compiler_factory_is_bound_to_the_rounding_audit(_root_inventory):
