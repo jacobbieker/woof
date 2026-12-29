@@ -257,7 +257,7 @@ def test_doctor_imports_without_the_scientific_stack():
         "print('OK')\n"
     )
     # WOOF_BACKEND=host is the NumPy backend itself; what counts is the backend an install picks on its own.
-    env = {key: value for key, value in os.environ.items() if key != "WOOF_BACKEND"}
+    env = {key: value for key, value in os.environ.items() if key not in ("WOOF_BACKEND", "GPUWM_BACKEND")}
     done = subprocess.run([sys.executable, "-c", program],
                           capture_output=True, text=True, env=env)
     assert done.returncode == 0, (
