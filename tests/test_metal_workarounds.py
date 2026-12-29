@@ -104,7 +104,7 @@ def test_the_fast_math_is_off_on_metal_unless_it_is_asked_for(monkeypatch, capsy
         monkeypatch.setattr(backend, "_active", name)
         assert rs.fast_libm_enabled() is on, name
         assert (rs.FAST_LIBM_ENV in rs.fast_defaults_on()) is on, name
-        assert rs.les_fast_libm_enabled(), name
+        assert rs.les_fast_libm_enabled() is on, name
     assert "experimental" not in capsys.readouterr().err
     monkeypatch.setenv(asked, "1")
     assert rs.fast_libm_enabled() and rs.fast_libm_enabled()

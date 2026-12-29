@@ -158,6 +158,9 @@ def test_an_existing_file_and_the_grid_itself_are_not_overwritten(tmp_path):
     with pytest.raises(mesh_export.MeshExportRefusal, match="--clobber"):
         mesh_export.export_mesh(grid, scrip=out)
     assert out.read_bytes() == b"kept" and grid.read_bytes() == before
+    with pytest.raises(mesh_export.MeshExportRefusal, match="is a folder"):
+        mesh_export.export_mesh(grid, scrip=out, esmf=tmp_path, clobber=True)
+    assert out.read_bytes() == b"kept" and not list(tmp_path.glob("*.partial"))
     with pytest.raises(mesh_export.MeshExportRefusal, match="nothing to write"):
         mesh_export.export_mesh(grid)
 

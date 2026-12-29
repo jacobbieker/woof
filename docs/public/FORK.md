@@ -2843,6 +2843,26 @@ words under the fork's flags, so no smoke_05cd754 graph is added. Pull
 requests 215 (anthropogenic emissions) and 169 (RRFS-A smoke and dust
 starts) are in both producer pins already.
 
+### The dust file of the RRFS smoke and dust scheme (`woof hex dust-file`)
+
+The RRFS suites carry NOAA's FENGSHA dust on the GPU, but it reads its soil from a file made for the mesh
+(`dust_input`: sand and clay fraction, threshold friction velocity, sediment supply, monthly drag partition), and
+nothing made that file. `woof hex dust-file --mesh FILE --output dust.init.nc` makes it for any mesh, global or regional,
+from NOAA's published 0.1 degree data (FENGSHA 2022 v3.2, 59 MB, no account; `--show` prints the size, address and
+terms and fetches nothing; `--input` takes another file). Dust stays off by default.
+
+- `woof/hex/cell_overlap.py` gives the exact area each latitude/longitude box shares with each cell, in the plane of
+  longitude and sin(latitude), with neighbouring cells cut at the same points, so nothing is lost or counted twice. It
+  serves any field on such a grid: amounts are conserved, and means can have weights.
+- The sediment supply times area is kept, checked to one part in a million: against the source's total on a global mesh,
+  cell by cell (each covered exactly once) on a region. Source points without soil or threshold are left out (1.5%). The other four fields
+  are means weighted by the supply. NOAA's tool (rrfs-workflow `chem_prep_dust.sh`) interpolates between the four nearest
+  points of a 3 km file that is not public, so its file differs from this one.
+- Averages raise less dust than the source boxes one by one (numbers in `smoke.md`). `--conserve dust` fits supply,
+  threshold and drag to that dust instead, for strong wind and for one friction velocity (`--reference-ustar`, 0.7 m/s if
+  not given), which the file carries as `reference_friction_velocity_m_s`. Averages stay the default.
+- See `components/hex/docs/smoke.md` for the forecast options.
+
 ### RRFS smoke runs: num_chem and the hourly fire files
 
 With `config_smoke_scheme = 'on'`, `config_dust_scheme = 'on'` or
@@ -3016,6 +3036,17 @@ second birth reads only setup arrays, which the restore point leaves alone.
 The nest itself is still built resident: if the plan streams it, the run
 is refused by name (give it `tiles = { mode = "off" }` or `start_from =
 "analysis"`). Covered by CPU wiring tests; not yet run on a card.
+
+### Spawned nests that stream on one card (`[tiles]`)
+
+A nest born by a `spawn` trigger whose plan streams it was refused at birth. It is now built one tile window at a
+time from the live parent into host stores, with the same words as a resident birth and as resident steps after
+it. A restart from a checkpoint in which such a nest already exists is refused by name: resume before its birth, or
+run that nest resident. So are such a nest that moves (or sits under a moving nest) and an adaptive-step birth that needs a wider tile halo
+than planned. Land and physics state are prepared per window by the same code the split (multi-card)
+birth uses. Checked on CUDA and Metal on a synthetic two-domain case (Kessler, Noah, YSU, RRTM/Dudhia); a
+fast-mode warm-bubble storm born streamed held the resident birth's words after 30 minutes (CUDA); not yet run on a
+real-data case.
 
 ### Conditional nests (`[hex_nests]`): runs the look does not reach are refused
 
@@ -8196,6 +8227,33 @@ MLX stack, and selects the MLX backend on its own. The hex helper libraries
 (host preparation and physics tables) are built from source on macOS. It installs the same
 `woof` package and commands as `recast-woof`; install one or the other, not
 both. From a checkout, `pixi run -e mlx ...` uses the same backend.
+
+It needs CMake and the Xcode command-line tools (`brew install cmake`,
+`xcode-select --install`): woof builds a small Metal launcher on first use.
+
+**What the wheel unpacks.** The Rust programs travel as one compressed archive.
+The first command that needs one unpacks them all, about 105 MB, into
+`~/.cache/woof/native/<checksum>` (under `$XDG_CACHE_HOME` when that is set).
+Nothing is downloaded. `WOOF_NATIVE_DIR` names another folder, for example when
+the home folder is full or cannot be written. Take a folder that only you, or an
+administrator you trust, can write to: woof runs the programs it finds there. Each release that changes a
+program unpacks its own set, and woof never deletes an older one: when no woof
+is running, `rm -r ~/.cache/woof/native` removes them all, and the next command
+unpacks the current set again.
+
+**What it fetches on first use.** Programs that few runs need, such as those of
+`woof scoreboard` and `woof tc-tracks`, are not in the wheel. The first command that
+needs one fetches it from the fork's GitHub releases, with the licence texts, and
+checks it against the checksum in the wheel. The wheel names the release: this
+version's, or an earlier one's where the files have not changed since.
+`woof fetch-bridges` fetches all of them, about 155 MB, for a machine that will be
+offline, and `woof fetch-bridges --list` says which release each belongs to. The
+files of a new version can appear a few minutes after the version itself. `rw_href` (`woof href`,
+`woof sref`) is not among them: it needs an NVIDIA card.
+
+**What it leaves out.** Compiled NVIDIA kernels, and the reference data that
+`woof verify` and the parity checks grade against. No forecast on a Mac reads
+them; a source checkout has them.
 
 ## Limitations of the MLX backend
 

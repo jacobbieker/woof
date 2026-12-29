@@ -115,6 +115,8 @@ def _mask(grid: Any, path: Path, field: str | None, mask_file: Path | None, n_ce
 
 def _create(path: Path, clobber: bool, largest: int) -> Any:
     from netCDF4 import Dataset
+    if path.is_dir():
+        raise MeshExportRefusal(f"{path} is a folder; name a file")
     if path.exists() and not clobber:
         raise MeshExportRefusal(f"{path} already exists; pass --clobber to replace it")
     file = Dataset(_partial(path), "w", format="NETCDF3_64BIT_OFFSET" if largest <= CLASSIC_LIMIT else "NETCDF4")
@@ -124,7 +126,7 @@ def _create(path: Path, clobber: bool, largest: int) -> Any:
 
 def _partial(path: Path) -> Path:
     """Where ``path`` is written until every output is complete, so a failure leaves an older file as it was."""
-    return path.with_name(path.name + ".partial")
+    return path.with_name(f"{path.name}.{os.getpid()}.partial")
 
 
 def _variable(file: Any, name: str, kind: str, dims: tuple[str, ...], fill: Any = None, **attributes: str) -> Any:
@@ -155,12 +157,13 @@ def export_mesh(grid_path: Path, *, scrip: Path | None = None, esmf: Path | None
                 os.replace(_partial(path), path)
             return receipt
         except BaseException:
-            for path, file in made:
+            for _, file in made:
                 try:
                     if file.isopen():
                         file.close()
                 except (OSError, RuntimeError):
                     pass                                        # the first error is the one to report
+            for path in outputs:                                # also one that could not be opened
                 _partial(path).unlink(missing_ok=True)
             raise
 

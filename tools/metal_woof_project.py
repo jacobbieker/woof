@@ -44,6 +44,24 @@ def _is_rda(requirement: str) -> bool:
     return re.match(r"[A-Za-z0-9._-]+", requirement).group() == RDA_DISTRIBUTION  # type: ignore[union-attr]
 
 
+#: What the Mac wheel leaves out, as patterns under the tree's root: files
+#: only an NVIDIA (or AMD) card or a developer tool reads, and the reference
+#: data `woof verify` and the parity checks grade against (no forecast reads
+#: it; woof.data_assets.require_verify_oracle says where it is).  PyPI refuses
+#: a wheel above 104,857,600 bytes, and with all of it the 1.2.13 wheel came to
+#: about 149 MB.  The tree and recast-woof's wheel keep them, so a source
+#: checkout on a Mac has them too.
+LEFT_OUT = (
+    "woof/data/kernel-packs/*",         # compiled NVIDIA images (woof.kernel_aot, woof.hex.cuda_backend.aot)
+    "woof/data/mynn471/images/*",       # compiled NVIDIA images (woof.core.mynn471_gpu)
+    "woof/data/mynn480/images/*",       # compiled NVIDIA images (woof.core.mynn480_gpu)
+    "woof/hex/data/compiler-recipes*.json",  # NVIDIA compiler requests (woof.hex.cuda_backend.aot_build)
+    "woof/verify/ftz_claim_sites.json",      # read by tools/ftz_receipt and its test
+    *(f"woof/data/{tree}/**/*" for tree in ("gbmpbl/oracle", "gfs_pbl/oracle", "keps/oracle", "keps/wrf471",
+                                            "mrf/oracle", "mynn/oracle", "pxlsm/oracle")),
+)
+
+
 def rewrite(text: str, version: str, rda: str) -> str:
     """``text`` (pyproject.toml) as metal-woof's; ``rda`` is recast-woof-rda's own pyproject.toml."""
     project = tomllib.loads(text)["project"]
@@ -106,6 +124,25 @@ def add_rda_packages(root: Path, version: str) -> None:
         (root / package / "VERSION").write_text(version + "\n", encoding="utf-8")
 
 
+def leave_out(root: Path) -> list[str]:
+    """Delete the :data:`LEFT_OUT` files of ``root``, an exported copy; the names deleted.
+
+    Not an exclude list in pyproject.toml: MANIFEST.in and the namespace packages under woof/data bring the
+    reference trees back into the wheel past any such list (measured on 1.2.13: 22.5 MB).
+    """
+    if (root / ".git").exists():
+        raise SystemExit(f"{root} is a git checkout; run this on an exported copy (git archive), its files are deleted")
+    gone = []
+    for pattern in LEFT_OUT:
+        found = [path for path in sorted(root.glob(pattern)) if path.is_file()]
+        if not found:
+            raise SystemExit(f"nothing in {root} matches {pattern}: bring LEFT_OUT up to date")
+        for path in found:
+            path.unlink()
+            gone.append(path.relative_to(root).as_posix())
+    return gone
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--version", required=True,
@@ -117,9 +154,11 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"version {args.version!r} is not a release number")
     root = args.pyproject.resolve().parent
     rda = (root / RDA_DISTRIBUTION / "pyproject.toml").read_text(encoding="utf-8")
+    gone = leave_out(root)
     args.pyproject.write_text(rewrite(args.pyproject.read_text(encoding="utf-8"),
                                       args.version, rda), encoding="utf-8")
     add_rda_packages(root, args.version)
+    print(f"left out {len(gone)} files only an NVIDIA card, a developer tool or `woof verify` reads")
     print(f"{args.pyproject}: {METAL_NAME} {args.version}")
     return 0
 

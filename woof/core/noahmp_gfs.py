@@ -295,6 +295,13 @@ class NoahmpGFS:
             flags.append("-DNMP_FAST")
         if precision == "f32":
             flags.append("-DNMP_FP32")
+            from woof.core.regional_speed import on_metal
+            if on_metal():
+                # THE BREAKAGE THIS PREVENTS: Metal's compiler builds this large unit wrong in its ordinary 32-bit form, since
+                # binary64 constants pass through memory there (F64_K, metal/f64_soft.h, against another of its faults): skin
+                # temperature several K off under plants, 468 K in one column, not a number in another.  The form that keeps
+                # subnormals is built right (7e-5 K from NOAA's Fortran, as CUDA's).  The flush itself changes no word on CUDA.
+                flags.append("--ftz=false")
         flags += [f"-DNMP_OPT_{k}={v}" for k, v in sorted(opts.items())]
         self.source_sha256 = hashlib.sha256(src.encode()).hexdigest()
         from woof.certify.kernel_manifest import record_module
