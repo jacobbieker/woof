@@ -75,6 +75,21 @@ def test_raw_builder_keeps_final_flags_filename_and_aliases(compiler, monkeypatc
     assert output["name_mapping"] == {"f<float>": "symbol"}
 
 
+def test_raw_builder_leaves_the_flush_out_of_an_exact_image(compiler, monkeypatch):
+    """A raw request holds CuPy's -ftz=true already, and an exact run's own compile takes it out (woof.wrf_exact)."""
+    from woof import kernel_aot_build, kernel_compile_worker
+    from woof.certify import compile_platform
+    captured = []
+    monkeypatch.setattr(kernel_compile_worker, "compile_request",
+                        lambda arguments, *a: captured.append(arguments) or ((b"\x7fELFimage", None), {"seconds": 0.01}))
+    monkeypatch.setattr(kernel_aot_build, "compiler_identity", lambda: {"test": 1})
+    monkeypatch.setattr(compile_platform, "nvrtc_banner", lambda: "test")
+    for exact in ([], ["-DGPUWM_WRF_EXACT=1"]):
+        kernel_aot_build.compile_entry(aot.recipe(request() | {"options": [*exact, "-ftz=true"]}), "sm_120")
+    ordinary, exact = (arguments["options"] for arguments in captured)
+    assert "-ftz=true" in ordinary and "-ftz=true" not in exact
+
+
 def test_builder_binds_header_bytes_and_declines_a_changed_install(compiler, monkeypatch, tmp_path):
     from woof import kernel_aot_build, kernel_compile_worker
     from woof.certify import compile_platform

@@ -1326,6 +1326,14 @@ def test_the_sounding_notice_generator_is_idempotent_on_the_tree() -> None:
             f"run python tools/update_soundings_license_notice.py\n{result.stderr[-2000:]}")
 
 
+def test_the_notices_of_the_further_crates_are_current() -> None:
+    """14 crates linked into programs the wheels carry (crc and lzma-rust2 in rw_p3, csv in the forcing reader, ...)
+    were in no inventory, so the wheels shipped without their licence texts."""
+    _requires_source_tree()
+    tool = _notice_tool("update_added_crates_license_notice.py")
+    assert tool.main(["--check"]) == 0
+
+
 def test_the_hydro_output_notice_generator_is_current_on_the_tree() -> None:
     """librw_nextgen_output joined the bridge roster at 2.9.4 (on demand), so its
     locked closure (parquet, thrift, snap, crc32fast, ...) reaches users in binary

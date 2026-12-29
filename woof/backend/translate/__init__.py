@@ -647,7 +647,7 @@ def _ref_to_pointer_array(t) -> bool:
         and a.element_type.get_canonical().kind.name == "POINTER"
 
 
-from woof.backend.translate.spaces import _ARRAY_KINDS, _dependent, _word_pointer  # noqa: E402  (spaces is a leaf module)
+from woof.backend.translate.spaces import _ARRAY_KINDS, _dependent, _word_pointer, holds_pointer  # noqa: E402  (spaces is a leaf module)
 
 
 def _pointer_array_field(t) -> bool:
@@ -3749,9 +3749,12 @@ class _Rewriter:
     #: fully inlined, refused every call ("finite positive density") on inputs
     #: that the plain unit and CUDA take; out of line it takes them.  The unit
     #: that only measures the fallout passed either way: it is here so that
-    #: both of WDM7's band units are built alike.
+    #: both of WDM7's band units are built alike.  The default fast unit, with
+    #: the falling layers looked for up to the lid (FALL_FINDS_LID), refused
+    #: every call the same way since 1.2.13.
     INLINE_POLICY_BY_KERNEL_MACRO = {("wdm7_column", "BAND_OPEN_TOP"): "size",
-                                     ("wdm7_column", "BAND_FALL_LEVEL"): "size"}
+                                     ("wdm7_column", "BAND_FALL_LEVEL"): "size",
+                                     ("wdm7_column", "FALL_FINDS_LID"): "size"}
 
     def _unit_inline_policy(self) -> str:
         policy = self.INLINE_POLICY_BY_UNIT.get(self.unit.split("[", 1)[0], "")
@@ -3862,14 +3865,19 @@ class _Rewriter:
         cannot carry the space its uses are given: the alias names the
         pointee and every use spells the ``*`` after it, so a use's
         ``device`` qualifies the pointee as on a plain pointer."""
+        from woof.backend.translate.spaces import _record_name
         K = self.ci.CursorKind
         aliases = {}
         for node in self.tu.cursor.walk_preorder():
             if node.kind not in (K.TYPE_ALIAS_DECL, K.TYPEDEF_DECL) or not self.main_file(node):
                 continue
             under = node.underlying_typedef_type
-            if under.kind.name != "POINTER" or under.get_pointee().get_canonical().kind.name in (
-                    "POINTER", "FUNCTIONPROTO", "FUNCTIONNOPROTO", "RECORD"):
+            if under.kind.name != "POINTER":
+                continue
+            pointee = under.get_pointee().get_canonical()
+            # gpuwm_w64 is the double of a unit narrowed to binary32 (woof/fp32_source.py)
+            if pointee.kind.name in ("POINTER", "FUNCTIONPROTO", "FUNCTIONNOPROTO") or (
+                    pointee.kind.name == "RECORD" and _record_name(pointee) != "gpuwm_w64"):
                 continue
             toks = list(node.get_tokens())
             if node.kind == K.TYPE_ALIAS_DECL:
@@ -4351,12 +4359,28 @@ class _Rewriter:
         if op not in ("<", ">", "<=", ">=", "==", "!="):
             return
         left, right = self._operand_spaces(kids[0]), self._operand_spaces(kids[1])
-        if not left or not right or (len(left) == 1 and left == right):
+        # an element of a field that holds pointers, in a class template: its method is instantiated for pointers of
+        # either space (woof.ad's find_store: `store_ptrs[cur_s] == dout_ptr`, asked about a constant input)
+        held = op in ("==", "!=") and any(self._pointer_array_element(k) for k in kids)
+        if not held and (not left or not right or (len(left) == 1 and left == right)):
             return
         for k in kids:
             start, end = self.span(k)
             if start < end:
                 self.edits.wrap(start, end, "reinterpret_cast<ulong>(", ")", 10_000)
+
+    @staticmethod
+    def _pointer_array_element(e) -> bool:
+        """``e`` is ``field[k]`` of a field that is an array of pointers."""
+        while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
+            e = next(e.get_children())
+        if e.kind.name != "ARRAY_SUBSCRIPT_EXPR":
+            return False
+        base = next(e.get_children(), None)
+        while base is not None and base.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR"):
+            base = next(base.get_children(), None)
+        return base is not None and base.referenced is not None and base.referenced.kind.name == "FIELD_DECL" \
+            and _pointer_array_field(base.referenced.type)
 
     def _generic_return_type(self, method):
         name = self.spaces.generic_name(method.result_type)
@@ -4629,6 +4653,34 @@ class _Rewriter:
         tokens = list(node.get_tokens())
         if tokens:
             self.edits.insert(tokens[0].extent.start.offset, f"{next(iter(spaces), 'thread')} ", rank=-20_000)
+            self._split_after_pointer_array(node, stmt)
+
+    def _split_after_pointer_array(self, node, stmt):
+        """``float *low[2]={tlo,slo},was[2][10],gain[2][10];`` (upstream 1.2.13's
+        pwp.cu): the array's space must not qualify the plain values declared
+        after it, so they become a declaration of their own."""
+        K = self.ci.CursorKind
+        declared = [c for c in stmt.get_children() if c.kind == K.VAR_DECL] if stmt is not None else []
+        if len(declared) < 2:
+            return
+        def plain(t):
+            t = t.get_canonical()
+            while t.kind.name == "CONSTANTARRAY":
+                t = t.element_type.get_canonical()
+            return t if t.kind.name not in ("POINTER", "LVALUEREFERENCE") else None
+        rest = [plain(d.type) for d in declared[1:]]
+        if declared[0].get_usr() != node.get_usr() or None in rest or len({t.spelling for t in rest}) != 1:
+            self.refuse(node, f"the array of pointers {node.spelling!r} is declared together with other pointers")
+        depth = 0
+        for tok in stmt.get_tokens():
+            if tok.spelling in ("(", "[", "{"):
+                depth += 1
+            elif tok.spelling in (")", "]", "}"):
+                depth -= 1
+            elif tok.spelling == "," and depth == 0:
+                self.edits.replace(tok.extent.start.offset, tok.extent.end.offset,
+                                   f"; {self._spell_type(rest[0], drop_const=True)} ")
+                return
 
     def _is_null(self, e):
         while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR", "CSTYLE_CAST_EXPR") and list(e.get_children()):
@@ -4667,6 +4719,11 @@ class _Rewriter:
         if given:
             return next(iter(given))
         inits = [c for c in field.get_children() if c.kind.name not in ("TYPE_REF", "ANNOTATE_ATTR")]
+        if field.type.get_canonical().kind.name in ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY"):
+            # an array's bound is a child too, and no initialiser: woof.ad's `const T* store_ptrs[STORE_MAX]`
+            # took the space of the constant STORE_MAX in a unit that names its pointers nowhere else
+            at = next((t.extent.start.offset for t in field.get_tokens() if t.spelling == "="), None)
+            inits = [c for c in inits if at is not None and c.extent.start.offset > at]
         if inits:
             sp = self.spaces.space(inits[-1], {})
             if sp in ("constant", "device", "threadgroup", "thread"):
@@ -4775,6 +4832,11 @@ class _Rewriter:
         for index, p in enumerate(params):
             t = p.type
             pname = self._renamed(p.spelling or f"__woof_unnamed{index}")
+            if holds_pointer(t.get_pointee() if t.get_canonical().kind == T.POINTER else t, self.spaces._class_template):
+                # THE BREAKAGE THIS PREVENTS: gfs_rrtmgp.cu's `const ColWork<R>* wp` holds the addresses the kernel
+                # writes.  MLX does not see those writes, and the arrays computed from them next were computed first:
+                # from the second call on, GFS v17's clouds were missing from its sunlight (up to 660 W/m2).
+                self._indirect_kernels.add(name)
             if t.get_canonical().kind.name in ("INCOMPLETEARRAY", "CONSTANTARRAY"):
                 self.refuse(p, f"kernel {name}: array parameter {pname!r}; declare it as a pointer")
             if t.get_canonical().kind == T.POINTER and t.get_pointee().get_canonical().kind == T.POINTER:
@@ -6839,6 +6901,39 @@ def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
     return result
 
 
+_LONG_LONG_LITERAL = re.compile(r"(?<![\w.])(0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)([uU]?(?:ll|LL)|(?:ll|LL)[uU])\b")
+
+
+def long_literals_in_templates(msl: str) -> str:
+    """``~0ull`` as ``~0ul`` in every template definition.
+
+    Inside a template Metal's compiler gives a ``long long`` literal 128 bits, so a
+    quotient, a right shift or a comparison comes out wrong (outside one it is 64).
+    """
+    spans = []
+    for m in re.finditer(r"\btemplate\s*<", msl):
+        if spans and m.start() < spans[-1][1]:
+            continue                        # a member template: inside the span already
+        i, depth = m.end(), 1
+        while depth and i < len(msl):
+            depth += (msl[i] == "<") - (msl[i] == ">")
+            i += 1
+        body, end = msl.find("{", i), msl.find(";", i)
+        if body < 0 or 0 <= end < body:
+            continue                        # a declaration
+        i, depth = body + 1, 1
+        while depth and i < len(msl):
+            depth += (msl[i] == "{") - (msl[i] == "}")
+            i += 1
+        spans.append((m.start(), i))
+    out, at = [], 0
+    for a, b in spans:
+        out += [msl[at:a], _LONG_LONG_LITERAL.sub(
+            lambda k: k.group(1) + ("ul" if "u" in k.group(2).lower() else "l"), msl[a:b])]
+        at = b
+    return "".join(out) + msl[at:]
+
+
 def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool,
                             retain_subnormals: bool, defines, f64: str, name_expressions=()) -> TranslatedUnit:
     native = text.startswith(NATIVE_MARK)
@@ -6858,6 +6953,7 @@ def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool
     result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,
                        macros=_integer_macros(source, defines), provided_builtins=have,
                        name_expressions=name_expressions).run()
+    result.msl = long_literals_in_templates(result.msl)
     head = prelude(contract=contract, retain_subnormals=retain_subnormals,
                    ieee_helpers="__woof_ieee_" in result.msl, f64=f64, native=native)
     if "__woof_gfk_" in result.msl:

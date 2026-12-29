@@ -205,7 +205,10 @@ def floors(suite, seconds=60.0):
         return {**{name: 0.02 for name in _FLUXES}, "hfx": 0.01, "achfx": 0.01 * seconds, "mol": 5e-5, "sfcrunoff": 3e-8, "acsnom": 1e-7,
                 "snopcx": 2e-3}
     if "rrtmg-legacy" not in suite:
-        return {"ice_ocean_exchange": 1e-20}               # kg/m2: nothing, which the exact process rounds otherwise
+        # The exchange (kg/m2) is nothing, which the exact process rounds otherwise.  The energy error is what is left between an
+        # energy before and after, and one flipped bit of the start scatters its mean: four of them moved it by 0.6e-5, 3.1e-5,
+        # -1.1e-5 and 3.3e-5 J/m2 (rms up to 1.5e-3, field 3.5), the fast form by 1.2e-5 at most.
+        return {"ice_ocean_exchange": 1e-20, "ice_energy_error": 2e-3}
     # with old SAS the runoff is what little rain the soil does not take: 8e-9 mm apart of 0.0023, without a shift
     return {**({"sfcrunoff": 2e-8} if "-osas-" in suite else {}), **{name: 0.02 for name in _FLUXES}, **{"ac" + name: 0.02 * seconds for name in _FLUXES},
             "ice_energy": 0.01, "ice_energy_error": 0.01, "ice_ocean_heat": 0.01, "ice_thickness_change": 1e-10,

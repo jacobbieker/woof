@@ -662,6 +662,12 @@ def verify_oracle_path(relative: str | Path) -> Path:
 def verify_oracle_install_command() -> str:
     """The pip line that restores the companion carrying the oracles."""
 
+    from woof import DISTRIBUTION_NAME, METAL_DISTRIBUTION_NAME, __version__
+
+    if DISTRIBUTION_NAME == METAL_DISTRIBUTION_NAME:
+        # Not a base requirement there: the companion is mostly NVIDIA kernels (tools/metal_woof_project.py).
+        pin = "" if __version__ == _UNKNOWN_VERSION else f"=={__version__}"
+        return f'pip install "{METAL_DISTRIBUTION_NAME}[verify]{pin}"'
     required = _required_version(VERIFY_ORACLE_DISTRIBUTION)
     if required == _UNKNOWN_VERSION:
         return f"pip install --force-reinstall {VERIFY_ORACLE_DISTRIBUTION}"
@@ -677,14 +683,30 @@ def require_verify_oracle(path: str | Path) -> Path:
         return path
     if path.is_relative_to(_PACKAGE_DATA_ROOT) and not _is_verify_oracle(
             path.relative_to(_PACKAGE_DATA_ROOT).as_posix()):
-        from woof import __version__
+        from woof import DISTRIBUTION_NAME, METAL_DISTRIBUTION_NAME, __version__
 
+        if DISTRIBUTION_NAME == METAL_DISTRIBUTION_NAME:
+            raise CompanionDataMissing(
+                f"woof cannot find its verification data: {path} is absent.  "
+                f"The {METAL_DISTRIBUTION_NAME} wheel leaves the reference captures of "
+                f"`woof verify` and the parity checks out, to stay under PyPI's file "
+                f"limit.  Forecasts are not affected.  A source checkout has them:\n"
+                f"    git clone https://github.com/jacobbieker/woof")
         pin = "" if __version__ == _UNKNOWN_VERSION else f"=={__version__}"
         raise CompanionDataMissing(
             f"woof cannot find its verification data: {path} is absent.  It "
             f"ships in the woof package itself, so this install lost files.  "
             f"Forecasts are not affected.  Fix it:\n"
             f"    pip install --force-reinstall --no-deps recast-woof{pin}")
+    from woof import DISTRIBUTION_NAME, METAL_DISTRIBUTION_NAME
+
+    if DISTRIBUTION_NAME == METAL_DISTRIBUTION_NAME:
+        raise CompanionDataMissing(
+            f"woof cannot find its verification data: {path} is absent.  This "
+            f"parity check grades against native-WRF captures that a plain "
+            f"{METAL_DISTRIBUTION_NAME} install leaves out.  Forecasts are not "
+            f"affected.  Add them (about 100 MB):\n"
+            f"    {verify_oracle_install_command()}")
     raise CompanionDataMissing(
         f"woof cannot find its verification data: {path} is absent.  The "
         f"native-WRF reference captures that `woof verify` and the parity "

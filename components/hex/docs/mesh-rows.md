@@ -105,6 +105,10 @@ is moved onto its ladder, and the plan says what was asked and what is built:
 | `polygon` | `vertices_deg` [[lat, lon], ...] |
 | GeoJSON | a Polygon, MultiPolygon, Feature or FeatureCollection ([lon, lat]; the largest outer ring) |
 
+`woof hex cull --region` cuts an existing global mesh and also reads `channel`, with `lat_deg` [south, north]: the
+band between two parallels all the way round the globe, with boundary rings on both sides. It is not a zone: a mesh
+row cannot refine one. Cut the static and the start together with the grid (`--parent-static`, `--parent-init`).
+
 A drawn outline may reach at most 60 degrees from its centre. Each ring around a drawn zone is the
 outline grown outward, simplified to at most 64 corners.
 

@@ -548,11 +548,54 @@ def test_the_sm86_packs_stay_inside_the_wheels_size_budget():
     assert sum(p.stat().st_size for p in folder.glob("sm86*.json.xz")) <= 6_000_000
 
 
+def test_an_exact_image_that_flushes_subnormals_is_not_served(tmp_path, monkeypatch):
+    """Upstream's compiler pack, which comes from PyPI, holds such images too: the loader leaves them out."""
+    asked = ["--ftz=false", "-DGPUWM_WRF_EXACT=1"]
+    good = dict(row(), options=asked, effective_compile={"options": asked})
+    bad = dict(good, effective_compile={"options": [*asked, "-ftz=true"]})
+    assert pack(tmp_path, monkeypatch, [good]).select("hexcore.test", "source", asked, "sm_120")[0] is not None
+    assert pack(tmp_path, monkeypatch, [bad]).select("hexcore.test", "source", asked, "sm_120") == (None, "module_missing")
+
+
+def test_no_shipped_exact_image_flushes_subnormals():
+    """The image of a GPUWM_WRF_EXACT=1 request is the one that run compiles itself: without CuPy's appended -ftz=true.
+
+    THE BREAKAGE: 51 images of the sm86 pack had it: Morrison's reflectivity as array arithmetic gave NaN where a number was 1e-40."""
+    import lzma
+    from pathlib import Path
+    packs = list((Path(__file__).resolve().parents[1] / "woof" / "data" / "kernel-packs").glob("*.json.xz"))
+    assert packs
+    for path in packs:
+        for entry in json.loads(lzma.decompress(path.read_bytes()))["entries"]:
+            options = entry["arguments"].get("effective_compile", {}).get("options", ())
+            assert not ("-DGPUWM_WRF_EXACT=1" in options and "-ftz=true" in options), entry["arguments"]["module_key"]
+
+
 def test_the_sm86_pack_resolves_from_the_fork_data_folder(tmp_path):
     from woof import kernel_aot as aot
     identity = {"nvrtc": [13, 4], "build": "no-such"}
     path = aot.unit_pack_path("sm86", identity)
     assert path.name.startswith("sm86-") and path.name.endswith(".json.xz")
+
+
+def test_every_shipped_pack_has_the_name_the_loader_asks_for():
+    """THE BREAKAGE (the 1.2.13 merge): packs are named by the NVRTC build since 1.2.13, not by the CuPy release too.
+    The fork's sm_86 pack and four MSKF packs kept their old names: nothing read them any more, and an RTX A6000
+    compiled what its pack holds."""
+    from pathlib import Path
+    from woof.kernel_pack import binding_digest, compiler_of, digest
+    root = Path(__file__).resolve().parents[1]
+    packs = [path for folder in ("woof/data", "gpuwm-kernels/gpuwm_kernels/data",
+                                 "gpuwm-kernels-startup/gpuwm_kernels_startup/data")
+             for path in (root / folder / "kernel-packs").glob("*.json.xz")]
+    assert any(path.name.startswith("sm86-") for path in packs)
+    wrong = []
+    for path in packs:
+        family, _, name = path.name.removesuffix(".json.xz").partition("-")
+        named = digest if family == "sm86hex" else binding_digest       # woof/hex/cuda_backend/aot.py
+        if name != named(compiler_of(path)):
+            wrong.append(path.name)
+    assert not wrong
 
 
 def test_a_recompiled_request_replaces_its_base_row_whatever_its_metadata_key_order(tmp_path, monkeypatch):

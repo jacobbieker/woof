@@ -51,8 +51,43 @@ own maps include both.
   well, and more of it the shorter the step; `--numerics strict` keeps that.
 - Smoke that is already in the air at the start, and smoke that arrives through the edge of a region, are not there:
   every run starts clean.
-- Dust (`config_dust_scheme`) is in the same scheme and runs on the GPU, but it needs a soil file for the mesh that no
-  command makes yet.
+- Dust is in the same scheme. It is off unless you turn it on, as below.
+
+## Dust
+
+Wind raises dust where the soil allows it. The scheme reads the soil from a file made for the run's mesh:
+
+```text
+woof hex dust-file --show
+woof hex dust-file --mesh init.nc --output dust.init.nc
+```
+
+The first prints what would be downloaded, how large it is (59 MB, once) and under which terms. The second downloads it
+and writes the file for any mesh, global or a region. It then prints the options that
+turn dust on, to add to `woof hex forecast`; they are the settings of NOAA's RRFS workflow. With `--smoke` as well, give
+`num_chem=3` in place of 2.
+
+- The soil data is NOAA's FENGSHA input of 2022, version 3.2: 0.1 degree, the whole globe, and a drag partition (how much
+  of the wind reaches the soil) for each month, which the run interpolates to its date. `--input` takes another FENGSHA
+  file of your own.
+- Each cell gets averages over its own area. By default the sediment supply times area is kept: on a global mesh the command stops
+  if the total differs from the source's by more than one part in a million, on a region if a cell is not covered exactly
+  once. Source points without sand, clay or a wind threshold (1.5% of the supply) cannot raise dust and are left out. Sand, clay, wind threshold and drag are
+  averaged over the part of the cell that can give dust. NOAA's own tool takes the four nearest source points instead.
+- The dust comes out as `dust_fine` and `dust_coarse`. `PM2_5` counts the fine part with the smoke; `PM10`, as NOAA's code
+  fills it, holds the coarse part alone.
+- `--stream-input`, which hands the file to the run, works on one card.
+- Averages raise too little dust, because the best sources inside a cell are smoothed away. With the scheme's dry-soil
+  formula and one friction velocity everywhere, April soil on 13 km cells over North America gave 53% of the dust of the
+  source points taken one by one at 0.5 m/s, 68% at 0.7 and 77% at 1.0. Interpolating between the four nearest points gave
+  59%, 71% and 80%. On 240 km cells over the globe the averages gave 65% to 79%, the four points 91% to 93%. `dust_alpha`
+  scales the flux; compare with observations before you trust totals.
+- `--conserve dust` makes up for that loss. It fits supply, wind threshold and drag, so that over dry soil each cell raises
+  the dust of its source points in strong wind and, summed over the twelve months, at one friction velocity
+  (a cell that cannot do both gets up to a fifth too much in strong wind): `--reference-ustar`, 0.7 m/s if not given, which the file records. By the same measure, 13 km cells then gave 55% at
+  0.4 m/s, 74% at 0.5, 98% at 0.7, 106% at 1.0 and 104% at 1.4; 240 km cells gave 53%, 76%, 100%, 106% and 103%. The fields
+  are then no longer averages (the supply can pass 1), and they assume `dust_gamma` is 1. No forecast has been compared
+  with observations for either form.
 
 The simpler tracer option of `woof hex global --chemistry-config` is a separate path: see
 [chemistry transport](chemistry-transport.md) and [chemistry sources](chemistry-sources.md).
