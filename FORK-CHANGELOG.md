@@ -11,6 +11,8 @@ releases and is kept as upstream wrote it.
   sea ice. Before, its leaves were dry and all its ice had one thickness (1 m in the north, 0.5 m in the south). **Default results change for these children** where the
   parent has wet leaves or sea ice. The parent, a child restored from a checkpoint, and strict and exact runs are as
   before; `WOOF_SEA_ICE_THICKNESS=hemisphere` starts the ice as before; the leaf water has no switch.
+- A spawned (waiting) nest can be born streamed (`[tiles]`): its initial state is built tile by tile, so a nest that
+  does not fit on the card as one piece can still be born on it. Before, such a run was refused.
 - Tiled forecasts: the automatic tile choice no longer goes over its card-memory allowance. The price of a tile fell
   where its state passes 256 MiB, because the batched species planes are left out there, and the search took a price that
   never falls for granted. It could choose a smaller tile that cost more than allowed (up to 126 MiB more on a 49-level
