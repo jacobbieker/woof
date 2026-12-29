@@ -434,7 +434,8 @@ class SuiteChemistry:
                 raise ValueError('chemistry inputs and weather initialization valid times differ')
         if runtime.raw['inputs']['mesh_sha256'] != grid_hash:
             raise ValueError('chemistry inputs and weather grid SHA-256 differ')
-        if (getattr(getattr(self, 'dycore', None), 'regional_v841', None) is not None
+        from ..chem_boundary import rows_driven
+        if (rows_driven() and getattr(getattr(self, 'dycore', None), 'regional_v841', None) is not None
                 and len(runtime.raw['inputs'].get('boundary', [])) == 1):
             raise ValueError('regional chemistry needs at least two boundary frames, or none for clean air')
         # attach binds the emission/boundary update to model time since the provider's start; a restart's
@@ -450,11 +451,14 @@ class SuiteChemistry:
     def _open_ledger(self, runtime):
         """Clean-air inflow on a region, the start's composition, and the mass the run starts with."""
         if getattr(getattr(self, 'dycore', None), 'regional_v841', None) is not None:
+            from datetime import datetime, timedelta
             from ..chem_transport import mark_zero_inflow
             mark_zero_inflow(self.dycore, count=len(self.names))
             source = getattr(runtime, 'boundary_source', None)
             driving = self.dycore.regional_v841.driving
             if source is not None and hasattr(type(driving), 'set_row_source'):
+                source.require_start(datetime.strptime(self.start_text, '%Y-%m-%d_%H:%M:%S') + timedelta(
+                    seconds=float(self.dycore.atmosphere.state.time_seconds)))
                 driving.set_row_source(source)
         if (runtime.restart_provider_receipt is not None
                 and runtime.restart_provider_receipt != runtime.provider_receipt):

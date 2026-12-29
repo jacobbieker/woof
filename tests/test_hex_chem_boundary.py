@@ -290,3 +290,28 @@ def test_one_boundary_frame_is_refused_on_a_limited_area_suite_run(monkeypatch):
                          grid_path=None, start_text="2021-06-21_10:00:00", dycore=SimpleNamespace(regional_v841=object()))
     with pytest.raises(ValueError, match="at least two boundary frames"):
         chem._attach_inputs()
+    # the go-back key takes such a run as before: it goes on to bind the frames
+    monkeypatch.setenv(chem_boundary.ROWS_ENV, "0")
+    monkeypatch.setattr(chem_emissions, "attach", lambda *a: (_ for _ in ()).throw(LookupError("bound")))
+    with pytest.raises(LookupError, match="bound"):
+        chem._attach_inputs()
+
+
+def test_frames_that_start_after_the_run_stop_a_suite_tracer_run_at_attach(monkeypatch):
+    from types import SimpleNamespace
+    from woof.hex import chem_transport as transport
+    from woof.hex.mpasphys.chemistry_v842 import SuiteChemistry
+    monkeypatch.setattr(transport, "mark_zero_inflow", lambda *a, **k: None)
+    source = chem_boundary.FrameRows([(T0 + timedelta(hours=h), lambda: None) for h in (1, 2)])
+    driving = chem_boundary.RowBoundaryDriving(object(), pool_rows=1, count=1, source=chem_boundary.ZeroRows())
+    dycore = SimpleNamespace(regional_v841=SimpleNamespace(driving=driving), atmosphere=SimpleNamespace(
+        state=SimpleNamespace(time_seconds=0.0)))
+    chem = object.__new__(SuiteChemistry)
+    chem.__dict__.update(names=("a",), dycore=dycore, start_text=T0.strftime("%Y-%m-%d_%H:%M:%S"))
+    runtime = SimpleNamespace(boundary_source=source, restart_provider_receipt=LookupError, provider_receipt=None)
+    with pytest.raises(ValueError, match="the run starts at"):
+        chem._open_ledger(runtime)
+    dycore.atmosphere.state.time_seconds = 3600.0
+    with pytest.raises(ValueError, match="source-file identity"):
+        chem._open_ledger(runtime)
+    assert driving.row_source is source
