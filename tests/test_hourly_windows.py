@@ -78,6 +78,31 @@ def test_the_step_end_restarts_the_window_on_each_hours_first_step(monkeypatch):
     assert all(abs(s % HOUR) < 0.01 or HOUR - s % HOUR < 0.01 for s, w in zip(starts, weights) if w >= 1.0)
 
 
+@pytest.mark.parametrize("interval, dt, steps", [(12, 6, 0), (59, 6, 0), (60, 6, 10), (90, 6, 10), (3600, 18, 200)])
+def test_a_strict_run_with_history_under_a_minute_keeps_a_window(monkeypatch, interval, dt, steps):
+    """WRF's steps per interval, counted in whole minutes, are 0 there: the kernel divided by it and the process died."""
+    from woof.core import kernels, nwp_hail
+    from test_restart import _cfg, _shim_state
+    calls = []
+    monkeypatch.setattr(nwp, "native_window", lambda: True)
+    monkeypatch.setattr(kernels, "get_kernel", lambda *name: lambda grid, block, args: calls.append(args))
+    monkeypatch.setattr(nwp_hail, "update", lambda *a, **k: None)
+    cfg = _cfg(nwp_diagnostics=1, output_interval_s=interval, dt=dt)
+    assert nwp.native_steps(cfg) == steps
+    state = _shim_state(cfg, monkeypatch)
+    state.physics = None
+    weights = []
+    for count in range(4):
+        state.elapsed_seconds = float(count * dt)
+        nwp.update(state, cfg)
+        weights.append(float(calls[-1][-1]))
+    if steps:
+        assert weights == [0.0] * 4          # WRF's own window
+    else:
+        assert weights[:2] == [1.0, 0.5] and min(weights) > 0
+        assert weights[2] == (1.0 if interval == 12 else pytest.approx(1 / 3))
+
+
 def test_a_plain_run_computes_reflectivity_at_every_microphysics_call():
     from woof.domain_wizard import _SHARED_GRID_AND_DYNAMICS as wizard
     plain = SimpleNamespace(nwp_diagnostics=wizard["nwp_diagnostics"], gsd_diagnostics=0,

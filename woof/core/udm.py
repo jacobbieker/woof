@@ -8,16 +8,16 @@ and ``"wrf_471"`` compiles the generated source as is.
 from functools import lru_cache
 import hashlib
 import json
-from pathlib import Path
 
 import numpy as np
 
+from woof import shared_data
 from woof.core.device_cache import cuda_cache
 
 #: WRF source generation (woof.mp_generations); RunConfig.udm_version.
 DEFAULT_GENERATION = "wrf_481"
 
-DATA = Path(__file__).resolve().parents[1] / "data/udm"
+DATA = shared_data.path("data/udm")
 VOLUME = "th q qc qr qi qs qg qh nn nc nr den pii p delz re_cloud re_ice re_snow".split()
 SURFACE = "xland xice rain rainncv sr".split()
 OPTIONAL = "refl_10cm snow snowncv graupel graupelncv hail hailncv".split()

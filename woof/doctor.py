@@ -179,7 +179,7 @@ def _reinstall_hint() -> str:
         return ("pip install -e .\n"
                 "  # run it in the source checkout this woof is imported from")
     try:
-        version = importlib.metadata.version("recast-woof")
+        version = importlib.metadata.version(_DISTRIBUTION)
     except importlib.metadata.PackageNotFoundError:
         version = None
     return (f"pip install --force-reinstall --no-deps 'recast-woof{f'=={version}' if version else ''}'\n"
@@ -366,6 +366,9 @@ class Check:
             object.__setattr__(
                 self, "severity",
                 SEVERITY_BROKEN if self.blocking else SEVERITY_OPT_IN)
+        from woof.native_package import own_install_lines
+        for name in ("detail", "remedy", "action", "brief"):
+            object.__setattr__(self, name, own_install_lines(getattr(self, name)))
 
 
 #: Terse-report fold keys.  Both name a crate, because that is what
@@ -819,17 +822,34 @@ except Exception as exc:
 """
 
 
+def _metal_build_tool_missing() -> tuple[str, str] | None:
+    """(what is missing, the command that brings it) of the tools the Metal launcher is built with, or None."""
+
+    import shutil
+
+    if shutil.which("cmake") is None:
+        return "cmake is not on PATH", "brew install cmake"
+    try:
+        found = subprocess.run(["xcrun", "--find", "clang++"], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        found = False
+    return None if found else ("the Xcode command-line tools are not installed", "xcode-select --install")
+
+
 def _metal_runtime_check() -> Check:
     """The MLX backend: mlx imports, a CUDA kernel translates to Metal,
     compiles, runs in place, and its binary64/binary32 words are exact."""
 
     name = "mlx (Apple GPU runtime)"
-    remedy = ("pixi install -e mlx\n"
+    action = "pixi install -e mlx"
+    if not (Path(__file__).resolve().parents[1] / "pyproject.toml").is_file():
+        action = f"pip install --force-reinstall '{_DISTRIBUTION}[gpu-mlx]'"  # an install has no pixi environment
+    remedy = (f"{action}\n"
               "# or: pip install 'recast-woof[all-mlx]'  (needs the Xcode\n"
               "#   command-line tools and cmake for the Metal launch extension)")
     if find_spec("mlx") is None:
         return Check(name, "missing", "WOOF_BACKEND=mlx but mlx is not installed", remedy,
-                     action="pixi install -e mlx", brief="mlx not installed")
+                     action=action, brief="mlx not installed")
     try:
         probe = subprocess.run([sys.executable, "-c", _METAL_PROBE], capture_output=True,
                                text=True, timeout=900)
@@ -851,9 +871,14 @@ def _metal_runtime_check() -> Check:
         return Check(name, "missing", "the Metal probe ran but returned wrong words", remedy,
                      action="report the mismatch; the translated backend is wrong on this GPU",
                      brief="Metal probe words wrong")
+    needed = _metal_build_tool_missing()
+    if needed is not None and result.get("stage") == "translate+compile":
+        what, command = needed
+        return Check(name, "missing", f"{what}; woof builds its Metal launcher with it on first use "
+                     f"(the probe said: {result.get('error', '?')})", command, action=command, brief=what)
     return Check(name, "missing",
                  f"the Metal probe failed at {result.get('stage', '?')}: {result.get('error', '?')}",
-                 remedy, action="pixi install -e mlx",
+                 remedy, action=action,
                  brief=f"Metal probe failed ({result.get('stage', '?')})")
 
 
@@ -1870,6 +1895,7 @@ _IMPORT_NAME = {
     "nanobind": "nanobind",
     # The Dynamical.org ASOS Parquet reader ([obs] extra).
     "pyarrow": "pyarrow",
+    "pandas": "pandas",
     "cupy-rocm-7-0": "cupy",
     # [gpu-cu13] narrows the toolkit CuPy installs (NVRTC and nvJitLink below 13.5); both live in the
     # nvidia namespace package, and the installed version is judged against the declared range.
@@ -2252,6 +2278,12 @@ _EXTRA_FACTS: dict[str, _ExtraFacts] = {
         doors=("woof rda (WOOF-RDA, rapid data assimilation on GPUs, experimental)",),
         still_works="every door of WOOF-ArWen and WOOF-HEX-A",
         blocking=False, severity=SEVERITY_OPT_IN, expected_absent=True),
+    # Only metal-woof declares it (tools/metal_woof_project.py): recast-woof installs the package itself.
+    "verify": _ExtraFacts(
+        doors=("the parity checks of woof.verify that grade against native-WRF captures "
+               "(python -m woof.verify.ysu_oracle and others)",),
+        still_works="every forecast door, and the cases of `woof verify`",
+        blocking=False, severity=SEVERITY_OPT_IN, expected_absent=True),
     "nccl-cu12": _ExtraFacts(
         doors=("woof hex forecast --hosts ... (ranks on several machines, CUDA 12 driver)",),
         still_works="every forecast door of both engines on one machine",
@@ -2355,7 +2387,7 @@ _SCATTERED_FOLD_GROUPS = frozenset({_GROUP_EXTRA_ALIASES})
 def _extra_install_line(extra: str) -> str:
     """The one command that installs ``extra``, as it must be typed."""
 
-    return f"pip install 'recast-woof[{extra}]'"
+    return f"pip install '{_DISTRIBUTION}[{extra}]'"
 
 
 def _version_outside(requirement: _Requirement, version: str) -> bool | None:
@@ -2803,7 +2835,7 @@ def _base_dependency_check(base: tuple[_Requirement, ...],
     reader learns to believe neither.
     """
 
-    name = "base dependencies (installed by `pip install recast-woof`)"
+    name = f"base dependencies (installed by `pip install {_DISTRIBUTION}`)"
     states = [(item, *_package_evidence(item, probe))
               for item in base
               if not item.alias and item.distribution not in _DEEP_CHECKED]
@@ -2817,12 +2849,12 @@ def _base_dependency_check(base: tuple[_Requirement, ...],
         return Check(
             name, "missing", detail,
             "# these are not optional and not extras: they are what\n"
-            "  # `pip install recast-woof` itself installs, so an absent one\n"
+            f"  # `pip install {_DISTRIBUTION}` itself installs, so an absent one\n"
             "  # means a damaged install rather than a choice --\n"
-            "pip install --force-reinstall --no-deps recast-woof\n"
+            f"pip install --force-reinstall --no-deps {_DISTRIBUTION}\n"
             "  # then, if it persists, reinstall with its dependencies:\n"
-            "pip install --force-reinstall recast-woof",
-            action="pip install --force-reinstall recast-woof",
+            f"pip install --force-reinstall {_DISTRIBUTION}",
+            action=f"pip install --force-reinstall {_DISTRIBUTION}",
             brief=_short(detail), blocking=True, severity=SEVERITY_BROKEN)
     incomplete = [(label, why) for _i, state, label, why in states
                   if state == "untested"]
@@ -3703,6 +3735,11 @@ def _staged_estate_check() -> Check:
             staged_dir, bundle)
     except Exception:                            # noqa: BLE001 - optional
         held, stale_assets, absent_assets = [], [], []
+    # A part's licence texts come with its first program; none is missing before.
+    texts = f"{bridge_assets.ASSET_ROOT}/{bridge_assets.LICENCE_ROOT}/"
+    absent_assets = [pin for pin in absent_assets if not pin.path.startswith(texts)]
+    stale_texts = [pin.path for pin in stale_assets if pin.path.startswith(texts)]
+    stale_assets = [pin for pin in stale_assets if not pin.path.startswith(texts)]
     if (stale_assets or absent_assets) and _map_assets_resolve_elsewhere(
             staged_dir):
         # The staged copy is what fetch-bridges writes, and the renderer
@@ -3721,6 +3758,11 @@ def _staged_estate_check() -> Check:
     census = (f"{len(current)} of {len(bundle.binaries)} artifact(s) match "
               f"the bytes {pins.release} published; "
               + bridges.staging_location_note())
+    if bundle.parts:
+        census += "; " + bridge_assets.where_from(pins, bundle)
+    if stale_texts:
+        census += (f"; {len(stale_texts)} licence text(s) differ from this release's "
+                   f"({', '.join(stale_texts)}), and `woof fetch-bridges` puts them right")
     if stale:
         return Check(
             _STAGED_ESTATE_NAME, "missing",
@@ -6965,6 +7007,24 @@ def _cpu_library_check() -> Check:
 # Packaged tables: the model's own validators, not directory counts
 # ---------------------------------------------------------------------------
 
+def _shared_data_check() -> list[Check]:
+    """Whether metal-woof-data (woof.shared_data) is there in the version this install asks for; nothing where it asks for none."""
+
+    from woof import data_assets
+    wanted = data_assets._pinned_version("metal-woof-data")
+    if wanted is None:
+        return []
+    try:
+        found = importlib.metadata.version("metal-woof-data")
+    except importlib.metadata.PackageNotFoundError:
+        found = None
+    command = f"pip install --force-reinstall metal-woof-data=={wanted}"
+    if found == wanted:
+        return [Check("metal-woof-data", "verified", f"{found}, the version this metal-woof asks for")]
+    return [Check("metal-woof-data", "missing", f"{found or 'not installed'}; metal-woof reads its microphysics, snow and soil "
+                  f"tables from {wanted}", command, action=command)]
+
+
 def _companion_pair_check() -> Check:
     """Is ``recast-woof-data`` the version this ``woof`` pins?
 
@@ -7083,6 +7143,9 @@ def _native_package_check() -> Check:
             f"{state.found} is installed; its programs are in "
             f"{state.directory}",
             brief=f"{name} {state.found} matches")
+    if state.remedy is not None:
+        return Check(name, "missing", state.problem, state.remedy, action=state.remedy,
+                     brief="the programs are not unpacked", severity="broken")
     if state.found is not None and bridge_assets.host_platform() is None:
         return Check(
             name, "info",
@@ -8809,6 +8872,7 @@ def _collect_checks(sources: tuple[str, ...] | None = None,
     # answers: a skewed companion passes each validator and is still the
     # wrong tables.  A reader meets the cause before the symptom.
     checks.append(_companion_pair_check())
+    checks.extend(_shared_data_check())
     checks.append(_thompson_tables_check())
     checks.append(_p3_table_check())
     checks.append(_noah_tables_check())

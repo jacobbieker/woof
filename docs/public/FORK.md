@@ -44,6 +44,7 @@ specifics here.
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
   - [Hex reads outside an allocation: refusals and zeroed scratch (W09)](#hex-reads-outside-an-allocation-refusals-and-zeroed-scratch-w09)
   - [Binary32 words of the GFS v17 physics kernels (reference fixtures)](#binary32-words-of-the-gfs-v17-physics-kernels-reference-fixtures)
+  - [SCRIP and ESMF mesh files, and channel-shaped limited areas (opt-in)](#scrip-and-esmf-mesh-files-and-channel-shaped-limited-areas-opt-in)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
@@ -708,7 +709,8 @@ comparison with MPAS-A's own file are in `components/hex/docs/physics-suites.md`
 
 `WOOF_BACKEND=host` runs the same GPU code on
 any CPU. Each `.cu` unit is compiled by the host C++ compiler, and
-`import cupy` resolves to a CuPy-compatible layer over NumPy. It is never
+`import cupy` resolves to a CuPy-compatible layer over NumPy. Barriers,
+shuffles and votes among part of a warp run as on a card. It is never
 selected by default. Design and measurements:
 [docs/dev/host-backend.md](../dev/host-backend.md).
 
@@ -2842,6 +2844,26 @@ words under the fork's flags, so no smoke_05cd754 graph is added. Pull
 requests 215 (anthropogenic emissions) and 169 (RRFS-A smoke and dust
 starts) are in both producer pins already.
 
+### The dust file of the RRFS smoke and dust scheme (`woof hex dust-file`)
+
+The RRFS suites carry NOAA's FENGSHA dust on the GPU, but it reads its soil from a file made for the mesh
+(`dust_input`: sand and clay fraction, threshold friction velocity, sediment supply, monthly drag partition), and
+nothing made that file. `woof hex dust-file --mesh FILE --output dust.init.nc` makes it for any mesh, global or regional,
+from NOAA's published 0.1 degree data (FENGSHA 2022 v3.2, 59 MB, no account; `--show` prints the size, address and
+terms and fetches nothing; `--input` takes another file). Dust stays off by default.
+
+- `woof/hex/cell_overlap.py` gives the exact area each latitude/longitude box shares with each cell, in the plane of
+  longitude and sin(latitude), with neighbouring cells cut at the same points, so nothing is lost or counted twice. It
+  serves any field on such a grid: amounts are conserved, and means can have weights.
+- The sediment supply times area is kept, checked to one part in a million: against the source's total on a global mesh,
+  cell by cell (each covered exactly once) on a region. Source points without soil or threshold are left out (1.5%). The other four fields
+  are means weighted by the supply. NOAA's tool (rrfs-workflow `chem_prep_dust.sh`) interpolates between the four nearest
+  points of a 3 km file that is not public, so its file differs from this one.
+- Averages raise less dust than the source boxes one by one (numbers in `smoke.md`). `--conserve dust` fits supply,
+  threshold and drag to that dust instead, for strong wind and for one friction velocity (`--reference-ustar`, 0.7 m/s if
+  not given), which the file carries as `reference_friction_velocity_m_s`. Averages stay the default.
+- See `components/hex/docs/smoke.md` for the forecast options.
+
 ### RRFS smoke runs: num_chem and the hourly fire files
 
 With `config_smoke_scheme = 'on'`, `config_dust_scheme = 'on'` or
@@ -3015,6 +3037,17 @@ second birth reads only setup arrays, which the restore point leaves alone.
 The nest itself is still built resident: if the plan streams it, the run
 is refused by name (give it `tiles = { mode = "off" }` or `start_from =
 "analysis"`). Covered by CPU wiring tests; not yet run on a card.
+
+### Spawned nests that stream on one card (`[tiles]`)
+
+A nest born by a `spawn` trigger whose plan streams it was refused at birth. It is now built one tile window at a
+time from the live parent into host stores, with the same words as a resident birth and as resident steps after
+it. A restart from a checkpoint in which such a nest already exists is refused by name: resume before its birth, or
+run that nest resident. So are such a nest that moves (or sits under a moving nest) and an adaptive-step birth that needs a wider tile halo
+than planned. Land and physics state are prepared per window by the same code the split (multi-card)
+birth uses. Checked on CUDA and Metal on a synthetic two-domain case (Kessler, Noah, YSU, RRTM/Dudhia); a
+fast-mode warm-bubble storm born streamed held the resident birth's words after 30 minutes (CUDA); not yet run on a
+real-data case.
 
 ### Conditional nests (`[hex_nests]`): runs the look does not reach are refused
 
@@ -3741,6 +3774,19 @@ Nothing in a forecast changes. The entries still take the one nominal cell spaci
   (`WOOF_GFS_V17_RAD_LID_LAYERS=0`, `WOOF_ICE_SIZE=0`,
   `WOOF_GFS_V17_SEA_DROPLETS=0`, `WOOF_GFS_V17_SAMF_WATER=0`). A value you set
   yourself wins. The changes without a switch are named and stay 1.2.13's.
+
+### SCRIP and ESMF mesh files, and channel-shaped limited areas (opt-in)
+
+`woof hex mesh-export --grid G.grid.nc --scrip G.scrip.nc --esmf G.esmf.nc` writes a hex mesh's cells in the two
+formats regridding tools read (ESMF, esmpy, TempestRemap, NCO, CDO), for global and limited-area meshes.
+`--mask-field landmask` sets the mask. Checked with ESMF 8.9.1 on a 2,562-cell global mesh and a 477-cell cut of it:
+ESMF finds the areas written (3e-6 a cell at worst), and a constant field keeps its value to the last bit both ways
+between the hex mesh and a 5-degree grid. Planar meshes are refused.
+
+`woof hex cull --region` also reads `{"kind": "channel", "lat_deg": [SOUTH, NORTH]}`: the band between two parallels
+round the whole globe, with the seven boundary rings on both sides (fewer where a parallel is within seven cells of a pole). MPAS-Limited-Area has this shape too; ours is
+written from its description, so it is held to the band's area and rings and not to that tool's bytes. Every other
+region's cut is unchanged.
 
 ## Chemistry, smoke and fire
 
@@ -4965,9 +5011,12 @@ friends). So far:
   tracer object, thickness categories, salinity profiles, initial ice
   state, coupler fields, aggregate and state update), and its BL99
   vertical thermodynamics (`ice_atmo`'s stability-corrected boundary
-  layer, the temperature solve, growth and melt, snow ice). That
-  thermodynamics runs only with the LGPL libm opt-in
-  `WOOF_GLIBC239_LIBM64=1`, because it needs glibc's atan word for word.
+  layer, the temperature solve, growth and melt, snow ice). Its
+  boundary layer calls atan, and the shortwaves call sin, cos, atan and
+  asin: correct mode takes the correctly rounded functions (MIT, in every
+  build), exact mode needs glibc's words and so the LGPL libm opt-in
+  `WOOF_GLIBC239_LIBM64=1`, without which it is refused by name
+  (`woof_quirk_corrections = 'all'` or `'none'` decides over the mode).
   Also its ITD thermodynamics (BL99 or mushy: the linear remap of the
   thickness distribution or the delta function, frazil and new ice,
   lateral melt, rebinning and zapping, with level, CESM or topo ponds),
@@ -4977,17 +5026,15 @@ friends). So far:
   Registry default: the orbit, the solar zenith angle and `run_dEdd` with
   level, CESM, topo or no ponds, on BL99, mushy or zero-layer ice), the
   CCSM3 shortwave with constant or computed albedos, the coupled
-  shortwave, `column_prep_radiation` and the initial shortwave. The
-  computed albedos need the opt-in for glibc's atan, and the
-  delta-Eddington shortwave needs it for glibc's sin, cos, atan and asin
-  (the opt-in now carries asin). Also the coupling preparation
+  shortwave, `column_prep_radiation` and the initial shortwave. Also the
+  coupling preparation
   (`seaice_column_coupling_prep` and `seaice_column_scale_fluxes`: cell
   albedos, pond freshwater feedback, shortwave scaling, fluxes per unit
   ice area; RKIND 4 and 8, no opt-in), with the stand-alone ocean mixed
   layer it runs first by default (`ocean_mixed_layer_v842`: the open
   ocean's boundary layer and `colpkg_ocn_mixed_layer`'s SST and
-  freezing/melting potential; RKIND 8, and it needs the opt-in for
-  glibc's atan). Four v8.4.2 column bugs keep their words by default and have
+  freezing/melting potential; RKIND 8, its atan as the thermodynamics'
+  above). Four v8.4.2 column bugs keep their words by default and have
   named opt-in corrections (`woof_v842_corrections`): the swapped coupled
   surface and conductive fluxes, the ice velocity in the boundary layer
   (a vertex's u and no v), CCSM3's absorbed shortwave over `ncat`
@@ -7552,6 +7599,9 @@ No default changes. Details in
 the Met Office global and UKV models, DWD ICON
 (global and the machine-learning variant) and additional mapped routes.
 
+The child of a nested WOOF-DA free forecast starts with its parent's leaf
+water and sea-ice thickness, each from the parent cell it lies in.
+
 ### GFS lake and snow choices on a downloaded run
 
 A `[case_data]` table
@@ -8188,6 +8238,37 @@ MLX stack, and selects the MLX backend on its own. The hex helper libraries
 `woof` package and commands as `recast-woof`; install one or the other, not
 both. From a checkout, `pixi run -e mlx ...` uses the same backend.
 
+The two NVIDIA kernel packages `recast-woof` installs (`gpuwm-kernels` and `gpuwm-kernels-startup`, 180 MB) are left out
+on the Mac, where nothing reads them. Some developer parity checks (`python -m woof.verify.ysu_oracle` and others) grade
+against reference data in the first one: `pip install "metal-woof[verify]"` adds it.
+
+It needs CMake and the Xcode command-line tools (`brew install cmake`,
+`xcode-select --install`): woof builds a small Metal launcher on first use.
+
+**What the wheel unpacks.** The Rust programs travel as one compressed archive.
+The first command that needs one unpacks them all, about 105 MB, into
+`~/.cache/woof/native/<checksum>` (under `$XDG_CACHE_HOME` when that is set).
+Nothing is downloaded. `WOOF_NATIVE_DIR` names another folder, for example when
+the home folder is full or cannot be written. Take a folder that only you, or an
+administrator you trust, can write to: woof runs the programs it finds there. Each release that changes a
+program unpacks its own set, and woof never deletes an older one: when no woof
+is running, `rm -r ~/.cache/woof/native` removes them all, and the next command
+unpacks the current set again.
+
+**What it fetches on first use.** Programs that few runs need, such as those of
+`woof scoreboard` and `woof tc-tracks`, are not in the wheel. The first command that
+needs one fetches it from the fork's GitHub releases, with the licence texts, and
+checks it against the checksum in the wheel. The wheel names the release: this
+version's, or an earlier one's where the files have not changed since.
+`woof fetch-bridges` fetches all of them, about 155 MB, for a machine that will be
+offline, and `woof fetch-bridges --list` says which release each belongs to. The
+files of a new version can appear a few minutes after the version itself. `rw_href` (`woof href`,
+`woof sref`) is not among them: it needs an NVIDIA card.
+
+**What it leaves out.** Compiled NVIDIA kernels, and the reference data that
+`woof verify` and the parity checks grade against. No forecast on a Mac reads
+them; a source checkout has them.
+
 ## Limitations of the MLX backend
 
 The Metal backend is younger than the CUDA one and narrower. Before relying
@@ -8313,5 +8394,5 @@ on it:
   NaN payloads are x86's. Under strict numerics, a one-hour moist bubble is
   bit-identical to CUDA.
 - **Not supported:** cooperative launches and grid sync, textures, `__half`
-  arithmetic, partial warp masks, and inline PTX outside woof's idioms. The
+  arithmetic, and inline PTX outside woof's idioms. The
   hex lane is not measured on this backend.

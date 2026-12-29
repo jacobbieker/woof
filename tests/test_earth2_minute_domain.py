@@ -146,7 +146,7 @@ def _generated(tmp_path, *, cycle, ic_block=True):
     receipt = {"schema": "gpuwm-earth2-fetch-v2", "source": "earth2-fcn3", "model": "fcn3",
                "model_table_sha256": "t", "cycle": cycle.isoformat(), "forecast_start_hour": 0,
                "members": [0], "runner": {"files": files, "weights": "w", "seed": 7},
-               "donor": {"supplements": {}}}
+               "donor": {"analysis": str(out / "donor.nc"), "supplements": {}}}
     if ic_block:
         receipt["ic_analysis"] = {"model": "healda-v2", "source": HEALDA, "cycle": cycle.isoformat()}
     (out / earth2_run.RECEIPT).write_text(json.dumps(receipt))
@@ -220,7 +220,7 @@ def _fake_fetch(root, cycle):
                "cycle": cycle.isoformat(), "forecast_start_hour": 0, "members": [0],
                "runner": {"files": [{"path": str(forecast), "member": 0, "lead_hours": 0}],
                           "load_seconds": 1, "inference_seconds": 2},
-               "donor": {"supplements": {}}, "forecast": str(forecast), "wall_seconds": 5,
+               "donor": {"analysis": str(source / "donor.nc"), "supplements": {}}, "forecast": str(forecast), "wall_seconds": 5,
                "ic_analysis": {"model": "healda-v2", "source": HEALDA, "cycle": cycle.isoformat()}}
     (source / "earth2-run.json").write_text(json.dumps(receipt))
     earth2_run.publish_handoffs(receipt, source)

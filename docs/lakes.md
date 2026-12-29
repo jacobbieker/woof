@@ -18,7 +18,8 @@ fields = "lakes"     # lake extent from 100 m land cover
 ```
 
 ```text
-woof go forecast.toml --lakes clm     # needs the lake_depth geography (woof fetch-geog --datasets lake_depth --source ncar)
+woof fetch-geog --datasets lake_depth --source ncar     # the geography that CLM's lakes need
+woof go forecast.toml --lakes clm
 ```
 
 They stay opt-in because they change the forecast. `--lakes clm` is refused

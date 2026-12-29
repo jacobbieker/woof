@@ -197,6 +197,25 @@ def test_rows_are_bounded_by_the_budget(monkeypatch):
     assert moist_batch.species_batch_rows(cfg) == expected
 
 
+@pytest.mark.parametrize("mp_physics", [8, 10, 30])
+@pytest.mark.parametrize("budget_mb", ["", "100", "0"])
+def test_the_bound_never_falls_and_holds_what_a_window_takes(mp_physics, budget_mb, monkeypatch):
+    """The spectral-bin scheme (30) has so many species that a large window takes planes from its state's share."""
+    from dataclasses import replace
+    from woof.core import moist_batch
+    monkeypatch.setenv("WOOF_MOIST_SPECIES_BATCH_MB", budget_mb)
+    cfg = RunConfig(nx=40, ny=40, nz=49, dx=3000., dy=3000., ztop=20000., dt=10., run_seconds=60., moist=True,
+                    mp_physics=mp_physics)
+    held = before = 0
+    for nx in [*range(40, 3000, 29), *range(3000, 24000, 211)]:
+        window = replace(cfg, nx=nx)
+        held = max(held, 4 * sum(int(np.prod(plane)) for plane in moist_batch.scratch_shapes(window).values()))
+        bound = moist_batch.bound_bytes(window)
+        assert bound >= before and bound >= held, nx
+        before = bound
+    assert (held > 0) == (budget_mb != "0")
+
+
 def test_large_domain_takes_no_rows_at_the_headline_size():
     """The 550x550x49 headline domain prices exactly as before the batch."""
     from woof.core import moist_batch

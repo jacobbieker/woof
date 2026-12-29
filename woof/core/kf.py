@@ -17,11 +17,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import IntEnum
 from functools import lru_cache
+from woof import shared_data
 from woof.config import P3_MP_PHYSICS as _P3_MP_PHYSICS
 from woof.core.device_cache import cuda_cache, module_cache
 from woof.core.mp_column_schemes import (SIX_MASS_TABLE_SCHEMES,
                                          TABLE_SCHEMES)
-from pathlib import Path
 
 import numpy as np
 
@@ -313,8 +313,7 @@ def load_kf_table() -> KFTable:
     The generating transcription and SHA-256 provenance live beside the
     table in ``woof/data/kf_lutab``.
     """
-    path = (Path(__file__).parents[1] / "data" / "kf_lutab" /
-            "kf_lutab.npz")
+    path = shared_data.path("data/kf_lutab/kf_lutab.npz")
     from woof.tables import table_path
     path = table_path("kf", path)
     with np.load(path, allow_pickle=False) as data:

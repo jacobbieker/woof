@@ -30,6 +30,7 @@ kilometres). The word in the command's own table is the one its `--help` prints.
 | [woof hex cycle](#woof-hex-cycle) | follow weather across cycles: plan, cull, force, forecast, render |
 | [woof hex density](#woof-hex-density) | write a woof-hex.density.v1 spacing raster from energy corridors and/or terrain gradient |
 | [woof hex doctor](#woof-hex-doctor) | report what this install can reach, and the command for each gap |
+| [woof hex dust-file](#woof-hex-dust-file) | make the soil file the smoke scheme needs to raise dust, for a mesh |
 | [woof hex ensemble](#woof-hex-ensemble) | hourly global MPAS ensemble, 20 members at 60 km by default |
 | [woof hex ensemble-prepare](#woof-hex-ensemble-prepare) | prepare source members and lagged cycles with a common valid time |
 | [woof hex examples](#woof-hex-examples) | print where the runnable examples are, or copy them to a folder |
@@ -50,6 +51,7 @@ kilometres). The word in the command's own table is the one its `--help` prints.
 | [woof hex lbc-wait](#woof-hex-lbc-wait) | wait until every scheduled boundary file of a run's lbc folder is complete (ready receipts checked) |
 | [woof hex levels](#woof-hex-levels) | write a hex run's native model levels for the globe: every 3-D field on every model level and hour, one cell-exact plane each, beside its tiles (off by default ... |
 | [woof hex mesh-check](#woof-hex-mesh-check) | validate an MPAS mesh |
+| [woof hex mesh-export](#woof-hex-mesh-export) | write a mesh's cells as a SCRIP or ESMF file for regridding tools |
 | [woof hex mesh-plan](#woof-hex-mesh-plan) | size a mesh before it is built, build it, and with --global-mesh run a forecast on it (`woof hex zoom` is that forecast in one short command) |
 | [woof hex mesh-rotate](#woof-hex-mesh-rotate) | move a one-cap variable-resolution global mesh's fine cap to a new centre and build its static there |
 | [woof hex moving](#woof-hex-moving) | a moving fine region that follows a storm (follow; or check, stage, prepare, run, fixed) |
@@ -622,7 +624,7 @@ cut a limited-area grid, static, vertical artifact and initial condition out of 
 | `--parent-static` FILE | the global static file generated with that grid |  |
 | `--parent-vertical` FILE | the global vertical artifact minted on that grid with `woof hex vertical`; cut beside the static so the child's vertical IS the parent's, cell for cell, and the cut can be initialised from it |  |
 | `--receipt` FILE | provenance receipt path (default: \<out-dir>/\<name>.cull.json) |  |
-| `--region` FILE | Shape row naming the piece to keep -- polygon, cap or lat_lon_box |  |
+| `--region` FILE | Shape row naming the piece to keep -- polygon, cap, lat_lon_box, or channel ({"kind": "channel", "lat_deg": [SOUTH, NORTH]}, the band between two parallels round the whole globe) |  |
 
 ### For work on hex itself
 
@@ -791,6 +793,28 @@ report what this install can reach, and the command for each gap.
 |---|---|---|
 | `--explain` | print the evidence and the whole pasteable remedy for each finding |  |
 | `--json` | emit the findings as JSON instead of the text report |  |
+
+### For work on hex itself
+
+| Option | What it does | Default |
+|---|---|---|
+| `--numerics` fast\|strict | kernel numerics: 'fast' (the default) compiles with FMA contraction and flush-to-zero (IEEE division and square root kept; land surface keeps its subnormals); 'strict' compiles every kernel the way the bitwise proofs ... |  |
+
+## `woof hex dust-file`
+
+make the soil file the smoke scheme needs to raise dust, for a mesh.
+
+| Option | What it does | Default |
+|---|---|---|
+| `--cache` DIR | where the download is kept (default: the hex cache) |  |
+| `--conserve` supply\|dust | what the cells keep of the source: the sediment supply (default), or the dust it raises at one wind (--reference-ustar), which averages lose part of |  |
+| `--input` FILE | a FENGSHA input file of your own, in place of --source |  |
+| `--mesh` | the run's mesh, static or init file |  |
+| `--output` FILE | the dust file to write, for example dust.init.nc |  |
+| `--overwrite` | replace the output file if it exists |  |
+| `--reference-ustar` M_S | the friction velocity in m/s at which --conserve dust keeps the dust (default 0.7) |  |
+| `--show` | print the source, its download size and its terms, and stop |  |
+| `--source` | the published soil data to use (default fengsha-2022) |  |
 
 ### For work on hex itself
 
@@ -2376,6 +2400,30 @@ validate an MPAS mesh.
 
 | Option | What it does | Default |
 |---|---|---|
+| `--numerics` fast\|strict | kernel numerics: 'fast' (the default) compiles with FMA contraction and flush-to-zero (IEEE division and square root kept; land surface keeps its subnormals); 'strict' compiles every kernel the way the bitwise proofs ... |  |
+
+## `woof hex mesh-export`
+
+write a mesh's cells as a SCRIP or ESMF file for regridding tools.
+
+| Common option | What it does | Default |
+|---|---|---|
+| `--grid` | the MPAS grid or static file, global or limited-area | required |
+
+### More options
+
+| Option | What it does | Default |
+|---|---|---|
+| `--esmf` | write an ESMF unstructured mesh file here |  |
+| `--mask-field` NAME | cell field that sets the mask: 1 where it is not zero (default: every cell 1) |  |
+| `--mask-file` | the file that holds --mask-field (default: --grid) |  |
+| `--scrip` | write a SCRIP grid file here |  |
+
+### For work on hex itself
+
+| Option | What it does | Default |
+|---|---|---|
+| `--clobber` | replace files that already exist |  |
 | `--numerics` fast\|strict | kernel numerics: 'fast' (the default) compiles with FMA contraction and flush-to-zero (IEEE division and square root kept; land surface keeps its subnormals); 'strict' compiles every kernel the way the bitwise proofs ... |  |
 
 ## `woof hex mesh-plan`
