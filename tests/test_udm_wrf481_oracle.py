@@ -58,11 +58,12 @@ def test_udm_generation_matches_its_native_release(tmp_path, native, version):
     if not is_strict():
         pytest.skip("bitwise native replay requires GPUWM_NUMERICS=strict")
     different = _replay(tmp_path, native, version)
-    # The one other word is a NaN reflectivity whose payload differs.
+    # The one other word: rain with mass and no number has a reflectivity of NaN, and what WRF's max(-35., dbz) makes of
+    # it is the compiler's choice: NaN in this capture's build, -35 in exact mode since 1.2.10 (woof/core/kernels/udm.cu).
     assert set(different) == {"refl_10cm"}
     assert different["refl_10cm"]["different"] == 1
     (word,) = different["refl_10cm"]["first"]
-    assert _nan(word["native"]) and _nan(word["gpu"])
+    assert _nan(word["native"]) and int(word["gpu"], 16) == 0xC20C0000
 
 
 @pytest.mark.gpu
