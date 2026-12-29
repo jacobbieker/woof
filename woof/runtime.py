@@ -4320,6 +4320,13 @@ def _detach_retired_children(model, grid_ids, writers, steppers) -> list[int]:
             close = getattr(stepper, "close", None)
             if callable(close):
                 close()
+            # A streamed nest's tiles and store go with it: nothing else holds its stepper.
+            tiled = getattr(stepper, "tiled_run", None)
+            if tiled is not None:
+                from woof.core.streaming import release_outgoing_store
+                if not tiled.closed:
+                    tiled.close()
+                release_outgoing_store(stepper)
         node._started = False
         node.parent.children[:] = [c for c in node.parent.children
                                    if int(c.cfg.grid_id) != gid]
