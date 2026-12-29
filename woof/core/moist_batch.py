@@ -120,7 +120,7 @@ def scratch_shapes(cfg) -> dict[str, tuple[int, ...]]:
 
 
 def bound_bytes(cfg) -> int:
-    """The most both slots take on any window of this configuration with at most ``cfg``'s columns.
+    """The most both slots take on a window like ``cfg``'s, as long or shorter.
 
     THE BREAKAGE THIS PREVENTS: the planes go away where a window's state passes :data:`LARGE_DOMAIN_BYTES`, so a tile
     window's price fell there by all of them (126 MiB on a 49-level Thompson forecast with two buffers).  The planner
@@ -136,5 +136,6 @@ def bound_bytes(cfg) -> int:
     cells = cfg.nz * cfg.ny * cfg.nx
     small = min(cells, -(-cells * LARGE_DOMAIN_BYTES // state))     # the largest window that still takes them all
     bound = min(budget, 4 * rows * planes * small)
-    share = min(budget, state >> 6)
-    return max(bound, share) if share >= 8 * planes * cells else bound
+    if state >> 6 >= 8 * planes * cells:        # so many species that a sixty-fourth of the state holds two rows
+        bound = max(bound, min(budget, state >> 6))
+    return bound
