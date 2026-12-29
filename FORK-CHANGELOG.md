@@ -7,6 +7,7 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- AIDA (`earth2-aida`): `WOOF_AIDA_HOST=fast` (opt-in, CUDA) runs its CPU stages on threads or the GPU, with word-identical output.
 - metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,
   so that an update downloads less. Nothing changes until that package is on PyPI and recorded in the tree.
 - The hourly maxima (`nwp_diagnostics = 1`) no longer divide by zero under strict numerics when a script builds a `RunConfig`
