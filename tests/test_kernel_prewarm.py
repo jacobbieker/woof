@@ -1184,6 +1184,7 @@ def test_the_child_compiles_what_the_forecast_of_its_configuration_loads(monkeyp
 
     # The forecast at its door ...
     monkeypatch.setenv("WOOF_FAST_DEFAULTS", "1")
+    monkeypatch.setenv("WOOF_REGIONAL_FAST_LIBM", "1")          # off by default on Metal
     monkeypatch.delenv(arwen_plus.ENV, raising=False)
     experiment = load_experiment(config)
     with arwen_plus.environment_scope():
@@ -1209,6 +1210,7 @@ def test_the_static_plan_names_the_texts_the_mynn_launcher_loads(monkeypatch):
     monkeypatch.setenv("GPUWM_NUMERICS", "fast")
     monkeypatch.setattr(numerics, "_mode", "fast")
     monkeypatch.setenv("WOOF_FAST_DEFAULTS", "1")
+    monkeypatch.setenv("WOOF_REGIONAL_FAST_LIBM", "1")          # off by default on Metal
     loaded = []
     monkeypatch.setattr(mynn_pbl_gpu, "get_kernel_int_defines",
                         lambda module, func, defines, shape=None: loaded.append((module, tuple(defines))))
