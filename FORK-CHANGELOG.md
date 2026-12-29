@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `woof hex ice run` has two options of E3SM's land ice (MALI), both off by default: flux-corrected transport of thickness
+  and tracers (`config_thickness_advection` and `config_tracer_advection = 'fct'`), and melting under ice shelves from ocean
+  temperatures (`config_basal_mass_bal_float = 'temperature_profile'`, `'ismip6'` or `'ismip7'`). Melting of the grounded
+  ice front is refused by name.
 - The hourly maxima (`nwp_diagnostics = 1`) no longer divide by zero under strict numerics when a script builds a `RunConfig`
   with history under a minute and does not validate it. Configured runs refuse such an interval, as before.
 - Fixed on the CPU backend (`WOOF_BACKEND=host`): a GPU kernel named like an old C library function (`advance`, as in the
