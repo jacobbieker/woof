@@ -467,7 +467,10 @@ def _etopo_rows(path: Path, lat0: float, lat1: float):
     edge in arc-minutes from -90)."""
     import netCDF4
 
-    with netCDF4.Dataset(path) as ds:
+    from woof.io.netcdf_serialization import NETCDF4_IO_LOCK
+
+    # The NetCDF library is not safe in threads: a second reader in another thread can crash the process.
+    with NETCDF4_IO_LOCK, netCDF4.Dataset(path) as ds:
         lat = ds.variables["lat"][:]
         lon = ds.variables["lon"][:]
         m0 = int(round((lat0 + 90.0) * 60.0))

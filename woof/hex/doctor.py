@@ -1439,7 +1439,9 @@ def check_engines() -> list[Finding]:
                 ),
                 remedy=engines.chmod_remedy(source) or engines.remedy(spec),
                 required=True,
-                brief="there, but not executable" if engines.chmod_remedy(source) else "not in this install",
+                brief=("there, but not executable" if engines.chmod_remedy(source)
+                       else "needs a woof source checkout; there is no download for this kind of machine"
+                       if engines.no_bundle_for_this_machine() else "not in this install"),
                 evidence={"resolution_order": engines.resolution_order(spec)},
             )
         )

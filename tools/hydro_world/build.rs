@@ -1,6 +1,10 @@
 // Records the source revision in the binary (fabric_metadata.builder_revision).
 use std::process::Command;
 fn main() {
+    // A build that names the revision (a release) is not a build of HEAD.
+    let given = std::env::var("GPUWM_BRIDGE_SOURCE_REV")
+        .ok()
+        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
     let rev = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .output()
@@ -15,7 +19,8 @@ fn main() {
         .filter(|r| r.status.success())
         .map(|r| !r.stdout.is_empty())
         .unwrap_or(false);
-    println!("cargo:rustc-env=HYDRO_WORLD_REV={rev}{}", if dirty { "+dirty" } else { "" });
+    let recorded = given.unwrap_or_else(|| format!("{rev}{}", if dirty { "+dirty" } else { "" }));
+    println!("cargo:rustc-env=HYDRO_WORLD_REV={recorded}");
     // The release pin step reads GPUWM_BRIDGE_SOURCE_REV=<commit> from every bundled binary.
     println!("cargo:rerun-if-env-changed=GPUWM_BRIDGE_SOURCE_REV");
     let stamp = std::env::var("GPUWM_BRIDGE_SOURCE_REV")
