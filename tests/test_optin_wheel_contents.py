@@ -282,6 +282,19 @@ def test_the_code_of_every_opt_in_is_known_again_without_its_header():
 OPT_INS_WITH_KERNELS = ("gotm", "nemo", "wrf_hydro", "wrfchem_pnnl", "noahmp_v5")
 
 
+def test_a_comment_hides_no_code_and_missing_opt_ins_are_no_pass(tmp_path, monkeypatch):
+    known = _optin_sources()
+    code = "float converted = first_value * second_value + third;"
+    hidden = known.code_lines(f"// LOG/**(real)\n{code}\n/* {code}1 */ // */\n")
+    assert hidden == {code.replace(" ", "")}
+    known._known.cache_clear()
+    monkeypatch.setattr(known, "ROOT", tmp_path)
+    with pytest.raises(RuntimeError, match="source checkout"):
+        known.held_in(code)
+    monkeypatch.undo()
+    known._known.cache_clear()
+
+
 def test_no_shipped_source_holds_code_of_an_opt_in():
     """A copy that lost its licence header, in any code file the build context has (the sources of the wheels'
     programs, kernels and PTX among them)."""
@@ -294,7 +307,8 @@ def test_no_shipped_source_holds_code_of_an_opt_in():
             path = (at / name).as_posix()
             if Path(name).suffix in known.CODE and not _kept_out(path, patterns):
                 read += 1
-                held = known.held_in((REPO_ROOT / path).read_text(encoding="utf-8", errors="replace"))
+                held = known.held_in(known.kernel_text(
+                    name, (REPO_ROOT / path).read_text(encoding="utf-8", errors="replace")))
                 if held:
                     found[path] = held
     assert read > 1000 and not found, dict(sorted(found.items())[:8])
