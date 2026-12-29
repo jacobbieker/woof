@@ -163,6 +163,8 @@ def test_a_branch_perturbs_every_domain_and_leaves_the_control_alone(nest_inputs
 
 
 def test_a_streamed_branched_member_holds_the_resident_members_words(nest_inputs, tmp_path):
+    """A wrfinput nest tree restores on the card and attaches its tiles after the branch, so this does not
+    reach the host-store write; the synthetic test below covers that."""
     resident = _branched(nest_inputs, tmp_path / "resident", SOMETHING)
     streamed = _branched(_tiled(nest_inputs), tmp_path / "streamed", SOMETHING)
     for key in ("surface_sha256_before", "surface_sha256_after"):
