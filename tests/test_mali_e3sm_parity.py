@@ -210,7 +210,7 @@ def test_the_edge_thickness_follows_the_layers_velocity(monkeypatch):
         clock = forward_v842.cold_start(pools=pools, config=config)
         speed = pools["velocity"]["normalVelocity"]
         speed[...] = 0
-        speed[::2, 0], speed[::2, 1], speed[1::4, 0] = 1e-8, -3e-8, -0.0
+        speed[::2, 0], speed[::2, 1], speed[1::4] = 1e-8, -3e-8, -0.0
         with pytest.raises(Seen):
             forward_v842.advance(pools=pools, config=config, clock=clock, n_steps=1)
         by = seen["v"] if tracers == "fct" else seen["top"]
@@ -231,12 +231,14 @@ def test_a_state_without_the_options_fields_is_refused_before_the_step(tmp_path)
     clock = forward_v842.cold_start(pools=pools, config=config)
     forward_v842.write_restart(tmp_path / "restart.npz", pools=pools, clock=clock)
     before = pools["geometry"]["thickness"].get().tobytes()
-    for change, words in ((dict(config_thickness_advection="fct", config_tracer_advection="fct"), "angleEdge"),
+    for change, words in ((dict(config_thickness_advection="fct", config_tracer_advection="fct"), "mesh='angleEdge' is refused"),
                           (dict(config_basal_mass_bal_float="ismip6"), "ismip6shelfMelt_gamma0")):
         with pytest.raises(ConfigurationRefusal, match=words):
             forward_v842.read_restart(tmp_path / "restart.npz", config=dict(config, **change))
         with pytest.raises(ConfigurationRefusal, match=words):
             forward_v842.advance(pools=pools, config=dict(config, **change), clock=clock, n_steps=1)
+        with pytest.raises(ConfigurationRefusal, match=words):
+            forward_v842.cold_start(pools=pools, config=dict(config, **change))
     assert pools["geometry"]["thickness"].get().tobytes() == before
 
 
