@@ -140,7 +140,13 @@ def _assert_within(value, reference, label):
 
 def _prove(inputs, **how):
     """Word for word with the ordinary kernels. By default a single run takes the fast deformation kernel, which the
-    batch does not have yet: there the two may differ by ``FAST_DEFORMATION_SHARE``. Strict numerics have no fast form."""
+    batch does not have yet: there the two may differ by ``FAST_DEFORMATION_SHARE``. Strict numerics have no fast form.
+    Exact mode refuses the mixings that are not the single run's word for word."""
+    from woof.core import dycore
+    if dycore.WRF_EXACT and (inputs[0].cfg.specified or inputs[0].cfg.use_theta_m):
+        with pytest.raises(BatchStateUnsupported, match="one by one"):
+            prepare_fixed_tendencies(_admit(inputs, share=how.get("share", True)))
+        return None
     from woof.core.dycore_fast import DEFORMATION_ENV, deformation_enabled
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv(DEFORMATION_ENV, "0")

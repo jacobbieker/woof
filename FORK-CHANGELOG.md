@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- The batched ensemble mixing refuses exact mode (`GPUWM_WRF_EXACT=1`) where it is not the single run's word for word:
+  with prescribed or nested boundaries, with moisture and the sixth-order filter, and with `use_theta_m = 1`. A test of
+  that part alone found the mixing of the wind off by about 0.3 % with prescribed boundaries: the map factor, which exact
+  mode divides out only after the boundary relaxation is added. Ensemble forecasts did not have this difference: in exact
+  mode each member computes its own dynamics.
 - metal-woof: 15 data sets that rarely change (18 MB of the wheel) can move into a package of their own, `metal-woof-data`,
   so that an update downloads less. Nothing changes until that package is on PyPI and recorded in the tree.
 - The hourly maxima (`nwp_diagnostics = 1`) no longer divide by zero under strict numerics when a script builds a `RunConfig`
@@ -85,10 +90,6 @@ releases and is kept as upstream wrote it.
   One evaluation differs by a few last bits: at most 0.031 Pa in the pressure, and at most 2.8e-7 of the field's
   largest value in the mixing. Strict numerics keep them equal; so do `GPUWM_DYCORE_FAST_SLOW=0` and
   `GPUWM_DYCORE_FAST_DEFORMATION=0` together in fast numerics, for these two parts.
-- With `GPUWM_WRF_EXACT=1`, members computed in a batch do not equal the same members run alone when the boundaries
-  are prescribed and the sixth-order filter (`diff_6th_opt`) is on: in the test's columns the horizontal mixing of
-  the wind differs in 495 words, by about 0.3 % in the cells looked at. This is not rounding, and earlier releases
-  have it too. The cause is not known yet; run members one at a time in that mode.
 - Metal: `woof go` starts from an installed `metal-woof` wheel. A wheel built from any release from
   `metal-v1.2.10.1` until this one refuses its own libraries at start-up on a Mac. No wheel on PyPI has the fault
   (the newest there is 1.1.6.573), and running from a source checkout is not affected.
