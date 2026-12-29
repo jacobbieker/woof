@@ -273,13 +273,20 @@ source built for Apple silicon. It never touches `publish.yml` or
   its GitHub release `metal-v<version>` is not built for publishing.
 - **Attach** (`.github/ci/attach_bundle.py`): straight after the upload to PyPI,
   a Linux job adds the new archives to the release of that version, and checks
-  that all the wheel names can be read without a login. It is the only job here
-  that may write to the repository. It never replaces or deletes a file, so it can
+  that all the wheel names can be read without a login. Only it and the next
+  job may write to the repository. It never replaces or deletes a file, so it can
   be run again on its own ("Re-run failed jobs"), within the 14 days GitHub
   keeps the build's files. If an upload broke off half way, GitHub can keep an
   empty file under the name; the job then stops, and a person has to remove it.
   A run that publishes nothing says what it would attach, without the right to
   write.
+- **Attach what is missing** (`.github/ci/attach_missing.py`): every scheduled
+  run reads the newest wheel on PyPI and looks for the archives it names. If the
+  attach job had failed or was cancelled, it attaches them, taken from the run
+  that built that very wheel, so from the version's own tag. It fails when that
+  run's files have expired, when a file on the release has other bytes, and when
+  an archive on an earlier release is gone. Then a newer version has to be
+  published. It replaces nothing either.
 
 `macos-arm64` is not one of recast-woof's bundle platforms
 (`bridge_assets.SUPPORTED_PLATFORMS`): only a `metal-woof` wheel of

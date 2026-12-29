@@ -7,6 +7,7 @@ import importlib.util
 import json
 import re
 import subprocess
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -622,7 +623,89 @@ def test_nothing_is_attached_without_pypi_or_with_changed_bytes_or_in_a_dry_run(
     assert module.main(bundle[1]) == 1 and hub.sent() == 0
 
 
-def test_only_the_attach_job_may_write_and_only_after_the_upload():
+class Published(GitHub):
+    """PyPI with one wheel that names two archives, and the files earlier runs kept."""
+
+    def __init__(self, module, monkeypatch, tmp_path, *, runs, assets=(), fetches=True):
+        super().__init__(module.ab, monkeypatch, assets=assets)
+        data = b"the programs"
+        self.new = {"filename": "woof-macos-arm64-maps-0123.zip", "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        parts = [{"release": TAG, "bundle": self.new},
+                 {"release": "metal-v1.2.3.3", "bundle": {"filename": "older.zip", "bytes": 5, "sha256": "e" * 64}}]
+        wheel = tmp_path / "served.whl"
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr(module.PINS, json.dumps({"platforms": {"macos-arm64": {"parts": parts}} if fetches else {}}))
+        name, digest = "metal_woof-1.2.3.4-py3-none-macosx_14_0_arm64.whl", hashlib.sha256(wheel.read_bytes()).hexdigest()
+        row = {"filename": name, "yanked": False, "url": wheel.as_uri(), "digests": {"sha256": digest},
+               "upload_time_iso_8601": "2026-12-29T06:00:00.5Z"}
+        old = {**row, "filename": name.replace("3.4", "3.3"), "upload_time_iso_8601": "2026-12-28T06:00:00Z"}
+        monkeypatch.setattr(module.pypi_publish_due, "fetch", lambda: {"releases": {"1.2.3.4": [row], "1.2.3.3": [old]}})
+        monkeypatch.setattr(module, "subprocess", SimpleNamespace(run=self.run, PIPE=subprocess.PIPE))
+        monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+        self.runs = []
+        for number, (created, whose, expired) in enumerate(runs):
+            path = tmp_path / f"run{number}.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("SHA256SUMS", f"{digest if whose == 'its' else 'd' * 64}  ./{name}\n")
+                archive.writestr(f"bundle/{self.new['filename']}", data)
+            self.runs.append({"id": number, "created_at": created, "expired": expired, "path": path})
+
+    def gh(self, *args):
+        if "/actions/artifacts?" in args[-1]:
+            return json.dumps([{"artifacts": [{k: v for k, v in run.items() if k != "path"} for run in self.runs]}])
+        return super().gh(*args)
+
+    def run(self, command, stdout, stderr):
+        number = int(command[-1].split("/")[-2])
+        self.calls.append(("fetched", number))
+        stdout.write(self.runs[number]["path"].read_bytes())
+        return SimpleNamespace(returncode=0, stderr=b"")
+
+
+BUILT = "2026-12-29T05:30:00Z"
+
+
+def test_a_scheduled_run_attaches_what_an_earlier_one_left_out(monkeypatch, tmp_path, capsys):
+    """THE BREAKAGE: PyPI had the version, so every later run skipped it, and its programs could never be fetched."""
+    module = _load(".github/ci/attach_missing.py")
+    hub = Published(module, monkeypatch, tmp_path, runs=[(BUILT, "its", False), ("2026-12-29T05:45:00Z", "another", False),
+                                                         ("2026-12-29T07:00:00Z", "its", False)])
+    assert module.main() == 0 and [a["name"] for a in hub.assets] == [hub.new["filename"]]
+    assert [call[1] for call in hub.calls if call[0] == "fetched"] == [1, 0]     # never one from after the upload
+    assert module.main() == 0 and hub.sent() == 1
+    assert "all 2 files are on their releases" in capsys.readouterr().out
+    assert ("read", "https://github.com/o/r/releases/download/metal-v1.2.3.3/older.zip") in hub.calls
+
+
+@pytest.mark.parametrize("runs", [[], [(BUILT, "its", True)], [(BUILT, "another", False)]])
+def test_it_fails_when_no_run_has_the_files_of_that_wheel(monkeypatch, tmp_path, capsys, runs):
+    module = _load(".github/ci/attach_missing.py")
+    hub = Published(module, monkeypatch, tmp_path, runs=runs)
+    assert module.main() == 1 and hub.sent() == 0 and "::error::1 files are missing" in capsys.readouterr().out
+
+
+def test_it_leaves_another_file_of_that_name_alone_and_passes_a_version_that_fetches_nothing(monkeypatch, tmp_path, capsys):
+    module = _load(".github/ci/attach_missing.py")
+    hub = Published(module, monkeypatch, tmp_path, runs=[(BUILT, "its", False)],
+                    assets=[_asset("woof-macos-arm64-maps-0123.zip", b"other bytes!")])
+    assert module.main() == 1 and hub.sent() == 0 and "nothing is replaced or deleted" in capsys.readouterr().out
+    hub = Published(module, monkeypatch, tmp_path, runs=[], fetches=False)
+    assert module.main() == 0 and hub.calls == []
+
+
+def test_an_archive_gone_from_an_earlier_release_is_reported(monkeypatch, tmp_path, capsys):
+    module = _load(".github/ci/attach_missing.py")
+    hub = Published(module, monkeypatch, tmp_path, runs=[], assets=[_asset("woof-macos-arm64-maps-0123.zip", b"the programs")])
+
+    def readable(url, size):
+        if "older" in url:
+            raise OSError(f"404 {url}")
+
+    monkeypatch.setattr(module.ab, "readable", readable)
+    assert module.main() == 1 and hub.sent() == 0 and "older.zip" in capsys.readouterr().out.splitlines()[-1]
+
+
+def test_only_the_attach_jobs_may_write_and_only_after_the_upload():
     yaml = pytest.importorskip("yaml")
     path = ROOT / ".github/workflows/publish-metal.yml"
     if not path.is_file():
@@ -631,13 +714,16 @@ def test_only_the_attach_job_may_write_and_only_after_the_upload():
     flow = yaml.safe_load(text)
     assert flow["permissions"] == {"contents": "read"}
     rights = {name: job.get("permissions", {}) for name, job in flow["jobs"].items()}
-    assert [name for name, held in rights.items() if held.get("contents") == "write"] == ["attach-bundle"]
+    assert [name for name, held in rights.items() if held.get("contents") == "write"] == ["attach-bundle", "attach-missing"]
+    assert rights["attach-missing"] == {"actions": "read", "contents": "write"}
     assert rights["attach-bundle"] == {"contents": "write"}
     assert rights["publish"] == {"contents": "read", "id-token": "write"}
     jobs = flow["jobs"]
     assert jobs["attach-bundle"]["if"] == (
         """${{ !cancelled() && (contains(fromJSON('["success", "failure"]'), needs.publish.outputs.upload) """
         """|| (github.run_attempt > 1 && needs.publish.outputs.upload == 'skipped')) }}""")
+    assert jobs["attach-missing"]["if"] == "github.event_name == 'schedule'" and "needs" not in jobs["attach-missing"]
+    assert jobs["attach-missing"]["concurrency"] == jobs["attach-bundle"]["concurrency"]
     assert jobs["attach-rehearsal"]["if"] == "needs.resolve.outputs.publish != 'true'"
     assert jobs["publish"]["outputs"] == {"upload": "${{ steps.upload.outcome }}"}
     build, = [s for s in jobs["build"]["steps"] if "build_native.py build" in s.get("run", "")]
