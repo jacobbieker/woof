@@ -964,12 +964,14 @@ def _aot_coverage():
     """Scheduling hint only; the loader still checks the full pack contract."""
     if getattr(_compiler(), "__name__", None) != "cupy.cuda.compiler":
         return set()
-    from woof.kernel_aot import Pack
+    from woof.kernel_aot import Pack, _flushes_an_exact_run
     pack = Pack()
     if pack.reason:
         return set()
     held = set()
     for row in pack.rows:
+        if _flushes_an_exact_run(row):         # the loader does not serve it: compile it ahead like any other
+            continue
         if row.get("compiler_route") == "raw-nvrtc":
             metadata = row.get("compile_request") or {}
             if metadata.get("cache_in_memory") or metadata.get("method") is not None:

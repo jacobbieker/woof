@@ -1889,9 +1889,19 @@ licenses/turbine-models-BSD-3-Clause.txt.
 Hydro projection libraries
 -------------------------
 The hydro bridges include PROJ 9.7.1 and its embedded resource database under
-the MIT-style terms reproduced in licenses/HYDRO-PROJ-COPYING.txt. They also
+the MIT-style terms reproduced in licenses/HYDRO-PROJ-COPYING.txt. The code
+of others inside PROJ (GeographicLib, JSON for Modern C++, LRUCache11) keeps
+its notices, reproduced in licenses/HYDRO-PROJ-BUNDLED.txt. They also
 include the public-domain SQLite 3.46.1 amalgamation. Pinned source archives,
 checksums and build options are documented in tools/hydro_proj/README.md.
+
+CFE spin-up before the forecast
+-------------------------------
+tools/hydro_world_init/src/cfe.rs is a Rust port of NOAA-OWP/cfe
+(https://github.com/NOAA-OWP/cfe, commit
+f9182dfb3d81c407c66c5b782114173893c30cf2), Apache-2.0: the CFE step, its
+conceptual reservoirs, unit hydrograph, Nash cascade and start-up. Changed:
+another language, and only Schaake partitioning with GIUH surface runoff.
 
 Prebuilt forecast startup kernels
 --------------------------------

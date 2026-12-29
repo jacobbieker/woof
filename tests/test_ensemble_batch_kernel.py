@@ -25,6 +25,10 @@ extern "C" __global__ void advance(const real* __restrict__ shared,
 SPEC = KernelSpec("sample", "advance", (
     PointerSpec("shared", "shared"), PointerSpec("state", "member"),
 ))
+#: Single run with the fast pressure and density kernel against the batch with the ordinary one, as a part of the
+#: field's largest value. Measured over the 20 cases (28 Dec 2026, RTX A6000): 0.031 Pa of 101,400 (3.1e-7) and the last
+#: bit of the specific volume, spread over every level. The limit is 1.5 times that.
+FAST_SLOW_SHARE = 4.6e-7
 
 
 def test_n1_source_is_identical_and_has_no_descriptor():
@@ -985,19 +989,32 @@ def test_real_face_mass_kernel_batch_words_equal_separate_scalar_launches(member
 @pytest.mark.parametrize("members", [1, 4, 10, 20, 40])
 @pytest.mark.parametrize("hypso", [1, 2])
 @pytest.mark.parametrize("terrain_opt", [0, 1])
-def test_real_physical_diagnostics_batch_words_equal_scalar(members, hypso, terrain_opt):
+def test_real_physical_diagnostics_batch_words_equal_scalar(members, hypso, terrain_opt, monkeypatch):
+    """Word for word with the ordinary kernel. By default a single run takes the fast pressure and density kernel,
+    which the batch does not have yet: there the two may differ by ``FAST_SLOW_SHARE``."""
     from conftest import HAS_GPU
     if not HAS_GPU:
         pytest.skip("no CUDA GPU / cupy")
     import cupy as cp
     from woof import wrf_exact
+    if wrf_exact.ENABLED:
+        pytest.skip("this physical fixture grades the default diagnostic; exact variants need their canonical WRF inputs")
+    from woof.core import dycore_fast
+    fast = dycore_fast.slow_enabled()
+    monkeypatch.setenv(dycore_fast.SLOW_ENV, "0")
+    _physical_diagnostics(cp, members, hypso, terrain_opt, share=None)
+    if fast:
+        monkeypatch.undo()
+        assert dycore_fast.slow_enabled()
+        _physical_diagnostics(cp, members, hypso, terrain_opt, share=FAST_SLOW_SHARE)
+
+
+def _physical_diagnostics(cp, members, hypso, terrain_opt, *, share):
     from woof.config import RunConfig
     from woof.core.diagnostics import update_diagnostics
     from woof.core.grid import make_base_state, make_vertical_coord
     from woof.core.state import init_at_rest
 
-    if wrf_exact.ENABLED:
-        pytest.skip("this physical fixture grades the default diagnostic; exact variants need their canonical WRF inputs")
     nz, ny, nx = 16, 5, 9
     cfg = RunConfig(nx=nx, ny=ny, nz=nz, dx=1000.0, dy=1000.0,
                     ztop=6400.0, dt=0.5, run_seconds=1.0, moist=True,
@@ -1046,7 +1063,12 @@ def test_real_physical_diagnostics_batch_words_equal_scalar(members, hypso, terr
     for name, array in outputs.items():
         actual, expected = cp.asnumpy(array), cp.asnumpy(reference[name])
         assert np.isfinite(actual).all(), name
-        assert actual.tobytes() == expected.tobytes(), (name, members, hypso, terrain_opt)
+        if share is None:
+            assert actual.tobytes() == expected.tobytes(), (name, members, hypso, terrain_opt)
+        else:
+            whole = cp.asnumpy(reference["alt" if name == "al" else name])      # al is alt less its base value
+            largest = np.abs(actual.astype(np.float64) - expected).max() / np.abs(whole).max()
+            assert largest <= share, (name, members, hypso, terrain_opt, largest)
 
 
 @pytest.mark.gpu

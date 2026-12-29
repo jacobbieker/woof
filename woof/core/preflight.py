@@ -2641,6 +2641,7 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     # chem_optics (1,904 B against 1,648).  development branch's chem rows and
     # the dycore-host units follow in their own places below.
     "chem_ageing": 0,
+    "chem_bioemi": 0,  # sm_86 at NVRTC 13.4.92 (2026-12-28)
     "chem_drydep_gocart": 0,
     "chem_dust": 72,
     "chem_inventory": 0,
