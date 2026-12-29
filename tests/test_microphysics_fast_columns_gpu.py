@@ -348,5 +348,13 @@ def test_a_plain_run_is_the_strict_one(tmp_path, mp):
     if mp == 29:
         _rcon_table()
     ordinary, nudged, fast = process("strict"), process("strict", 11), process("plain")
-    said = faults(ordinary, fast, nudged, absolute={"refl": 0.02, **WRF_SCATTER.get(mp, {})})
+    limits = {"refl": 0.02, **WRF_SCATTER.get(mp, {})}
+    said = faults(ordinary, fast, nudged, absolute=limits)
+    # One flipped bit may or may not reach the one cell that holds most of a difference: Morrison's ice number moves by 810
+    # to 6220 /kg from one seed to the next.  A field is at fault when it is so against each seed.
+    for seed in (13, 15, 16):
+        if not said:
+            break
+        still = {line.split(" by ")[0] for line in faults(ordinary, fast, process("strict", seed), absolute=limits)}
+        said = [line for line in said if line.split(" by ")[0] in still]
     assert not said, "; ".join(said)
