@@ -47,7 +47,7 @@ def _clean(monkeypatch):
     monkeypatch.setattr(rs, "_ANNOUNCED", set())
 
 
-FIVE = " ".join(rs.FAST_DEFAULT_ENVS)
+FIVE = " ".join(rs.default_parts())
 
 
 def test_a_default_run_records_its_fast_defaults_and_no_switch(monkeypatch):
@@ -55,7 +55,7 @@ def test_a_default_run_records_its_fast_defaults_and_no_switch(monkeypatch):
     fields = rs.report_fields()
     assert set(fields) == {"fast_numerics_defaults"}
     own = fields["fast_numerics_defaults"]
-    assert (own["on"], own["taken"]) == (list(rs.FAST_DEFAULT_ENVS), [])
+    assert (own["on"], own["taken"]) == (list(rs.default_parts()), [])
     assert own["binary32"]["binary32_kernels"] is True      # the arithmetic is on the record even before a kernel is built
     assert rs.wrfout_global_attrs() == {rs.FAST_DEFAULTS_ATTR: FIVE}
     # A switch set to 0 alone is a default run without that part.
@@ -127,7 +127,7 @@ def test_a_run_with_switches_on_records_them_as_set(monkeypatch, capsys):
     monkeypatch.setenv("GPUWM_DYCORE_FAST_ACOUSTIC", "1")
     line = "WOOF_THOMPSON_FAST_POW=1 GPUWM_RRTMG_FAST=1 GPUWM_DYCORE_FAST_ACOUSTIC=1"
     assert rs.switches_line() == line
-    rest = " ".join(name for name in rs.FAST_DEFAULT_ENVS if name not in line)
+    rest = " ".join(name for name in rs.default_parts() if name not in line)
     assert rs.wrfout_global_attrs() == {rs.WRFOUT_ATTR: line, rs.FAST_DEFAULTS_ATTR: rest}
     fields = rs.report_fields()
     assert fields["experimental_switches"] == {"set": {

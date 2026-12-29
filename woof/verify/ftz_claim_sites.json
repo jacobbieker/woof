@@ -11,10 +11,10 @@
   ],
   "attribution_note": "route/mechanism attribution is judgment across five measured routes and is not machine-derivable; unattributed records carry asserted_token: null and the gate requires only that a token, once written, agrees with the receipt",
   "anchoring_note": "a site is its file plus the exact text of its line (anchor, anchor_sha256), and identical lines in one file are counted; line is where the generator last found the site, a hint the check does not fail on, so lines added or removed above a claim leave the census valid",
-  "site_count": 6332,
+  "site_count": 6336,
   "site_count_by_kind": {
     "behavioural": 67,
-    "prose": 6265
+    "prose": 6269
   },
   "sites": [
     {
@@ -107,7 +107,7 @@
     },
     {
       "file": "FORK-CHANGELOG.md",
-      "line": 1376,
+      "line": 1435,
       "kind": "prose",
       "anchor": "instruction, with the GPU's reciprocal seed (`rcp.approx.ftz.f64`) from a table the A6000 measured and the GPU's",
       "anchor_sha256": "43062d61e2a971a8da0980e72ad46f071623b40c29ae0f4745fbfbd4226ab9e4",
@@ -118,7 +118,7 @@
     },
     {
       "file": "FORK-CHANGELOG.md",
-      "line": 1490,
+      "line": 1549,
       "kind": "prose",
       "anchor": "valid and default words do not move. The numerics mode (`f64` soft/df64, subnormals, contraction) and the",
       "anchor_sha256": "e4a7482476970718c86d3a60a5662af43b23682b758bfa4191875fb55960a707",
@@ -129,7 +129,7 @@
     },
     {
       "file": "FORK-CHANGELOG.md",
-      "line": 1686,
+      "line": 1745,
       "kind": "prose",
       "anchor": "(`tests/test_metal_facade_f64_device.py`: 0 mismatches over random, subnormal, signed-zero, infinite and",
       "anchor_sha256": "f614804dc76e4d7f165de676094755c94fb500547aa2f03ecae45482dbce9626",
@@ -1669,7 +1669,7 @@
     },
     {
       "file": "docs/public/FORK.md",
-      "line": 8206,
+      "line": 8222,
       "kind": "prose",
       "anchor": "binary32 subnormal results) run in the same soft binary64 on the GPU, with",
       "anchor_sha256": "6c33221c0938a2a00912d7da943a4dad326994d784e734ec3ffc7e2dcb96a5ed",
@@ -3121,7 +3121,7 @@
     },
     {
       "file": "docs/regional-fast.md",
-      "line": 421,
+      "line": 426,
       "kind": "prose",
       "anchor": "binary32 units (`thompson_aerosol_<unit>_f32`: every `double` a `float`, binary32 literals, a subnormal literal 0 and",
       "anchor_sha256": "90c978722c30646904508d02e118de765841ef2bff852c0a23ba9f51acde4a72",
@@ -3132,7 +3132,7 @@
     },
     {
       "file": "docs/regional-fast.md",
-      "line": 544,
+      "line": 549,
       "kind": "prose",
       "anchor": "and the unit compiled with contracted multiply-adds and flushed subnormals (the ordinary unit is IEEE). On synthetic",
       "anchor_sha256": "348454c3e0f0b3fe1541d13bb6d822223529493c804241b6600da0963d8a1783",
@@ -14847,7 +14847,7 @@
     },
     {
       "file": "tests/test_binary32_default.py",
-      "line": 459,
+      "line": 468,
       "kind": "prose",
       "anchor": "\"\"\"THE BREAKAGE: the radiation drivers prove subnormals and the random draws on the card before their first call and",
       "anchor_sha256": "6e53f32dd3fcb9f70a5b805124be8b661ef9939043fbaeb5f1952f5d090504c9",
@@ -15529,7 +15529,7 @@
     },
     {
       "file": "tests/test_ensemble_batch_kernel.py",
-      "line": 174,
+      "line": 178,
       "kind": "prose",
       "anchor": "requested = (\"-std=c++17\", \"--ftz=true\", \"-DGPUWM_WRF_EXACT=0\")",
       "anchor_sha256": "01e667db221d990e19c5070a341b104d783eb50e4548d3389aa8f1e8b4631afd",
@@ -15540,7 +15540,7 @@
     },
     {
       "file": "tests/test_ensemble_batch_mixing_gpu.py",
-      "line": 307,
+      "line": 332,
       "kind": "prose",
       "anchor": "known_options = wrf_exact.effective_options(spec.options + (\"-ftz=true\",)) if wrf_exact.ENABLED else spec.options + (\"-ftz=true\",)",
       "anchor_sha256": "d564ca03a91706823f21648611bc2d24bc3b218328abfe9bfbc62712b64b729d",
@@ -21370,7 +21370,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 727,
+      "line": 828,
       "kind": "prose",
       "anchor": "def test_float_trait_and_integer_conversions_in_an_ftz_false_unit(cp):",
       "anchor_sha256": "4b8dd239a3c3d372f4ccbcd0cb3b64eaab818692d6fd1c0e933a1f7628492f32",
@@ -21381,7 +21381,7 @@
     },
     {
       "file": "tests/test_metal_translation_gaps.py",
-      "line": 730,
+      "line": 831,
       "kind": "prose",
       "anchor": "module = cp.RawModule(code=_FLOAT_TRAIT, options=(\"--ftz=false\",))",
       "anchor_sha256": "8a973d00eb8472e61e165f6d2ff52e7cfcfff6f972342cdb9920828629f0db50",
@@ -30566,7 +30566,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 2647,
+      "line": 2648,
       "kind": "prose",
       "anchor": "\"tests/test_urban_default_subnormals.py\": 5,",
       "anchor_sha256": "edc88aebaa2edfaf8d4f35013a4a4432b683e9678ed987cfd5c5d98375e7c43a",
@@ -30577,7 +30577,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 3445,
+      "line": 3450,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_device_identity.py\": 13,",
       "anchor_sha256": "38995c96319ada5c545eea717d040ba00f8fc2695e3f0849b756a9e77014c8a4",
@@ -30588,7 +30588,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 4741,
+      "line": 4746,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_route_inventory.py\": 15,",
       "anchor_sha256": "c49246044e8fb9ffadf557dfb2f4b6ade0d5056e2f127f52aed868c64a9a5bdd",
@@ -30599,7 +30599,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 4742,
+      "line": 4747,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_claim_consistency.py\": 22,",
       "anchor_sha256": "06a5e95959fdc49eb2e6b211a1b5767d68c25148cde4bbbcf0a0d50f86f4e4ca",
@@ -30610,7 +30610,7 @@
     },
     {
       "file": "tools/battery/list_census.json",
-      "line": 4743,
+      "line": 4748,
       "kind": "prose",
       "anchor": "\"tests/test_ftz_render.py\": 30,",
       "anchor_sha256": "b867875c16707a72f07fe2ff5e0d850123fadf5f4b35e07b35171de6b23c637f",
@@ -45217,6 +45217,17 @@
       "attribution": "unattributed"
     },
     {
+      "file": "tools/metal_woof_project.py",
+      "line": 59,
+      "kind": "prose",
+      "anchor": "\"woof/verify/ftz_claim_sites.json\",      # read by tools/ftz_receipt and its test",
+      "anchor_sha256": "26f7a34981bd290798183dd178ebf1d747072689bec166c86abf3e4d6a245277",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
       "file": "tools/milbrandt2_wrf461_oracle/gen_columns.py",
       "line": 18,
       "kind": "prose",
@@ -56108,7 +56119,7 @@
     },
     {
       "file": "woof/backend/metal/loader.py",
-      "line": 608,
+      "line": 611,
       "kind": "prose",
       "anchor": "def retains_subnormals(name: str, source: str, options) -> bool:",
       "anchor_sha256": "765682f6e2b58d9264cf970d601a22533c724756b18065c68d560b8e4a4c6577",
@@ -56119,7 +56130,7 @@
     },
     {
       "file": "woof/backend/metal/loader.py",
-      "line": 609,
+      "line": 612,
       "kind": "prose",
       "anchor": "\"\"\"Whether CUDA keeps this unit's binary32 subnormals (--ftz=false):",
       "anchor_sha256": "e3537b2d79a4c272f7539f9cee09ca30bfaa6e345501610d75e43b8923fb5452",
@@ -56130,7 +56141,7 @@
     },
     {
       "file": "woof/backend/metal/loader.py",
-      "line": 613,
+      "line": 616,
       "kind": "prose",
       "anchor": "from woof.cuda_subnormals import MARKER",
       "anchor_sha256": "260b1a19df889f546a544188abceb44bab9497b2a37dd1ba163f03581a8bb61a",
@@ -56141,7 +56152,7 @@
     },
     {
       "file": "woof/backend/metal/loader.py",
-      "line": 615,
+      "line": 618,
       "kind": "prose",
       "anchor": "if any(o in (\"--ftz=false\", \"-ftz=false\") for o in effective):",
       "anchor_sha256": "5b789dff8e16411682a2bfa81ad04c5560628007702b392127314302560e3df2",
@@ -56152,7 +56163,7 @@
     },
     {
       "file": "woof/backend/metal/loader.py",
-      "line": 620,
+      "line": 623,
       "kind": "prose",
       "anchor": "sets = (kernels._NO_FTZ_MODULES, kernels._SOLAR_NO_FTZ_MODULES,",
       "anchor_sha256": "723647390b1f1b626bb4cf5dba5a9016d0d26580426477e0397f552d49ec9655",
@@ -56163,7 +56174,7 @@
     },
     {
       "file": "woof/backend/metal/loader.py",
-      "line": 621,
+      "line": 624,
       "kind": "prose",
       "anchor": "kernels._URBAN_NO_FTZ_MODULES, kernels._UNFLUSHED_MODULES)",
       "anchor_sha256": "e96a829e9f0ac79a97eb3c0a3682e2752d3356a6b6f6d6d1340c930b600f065d",
@@ -56174,7 +56185,7 @@
     },
     {
       "file": "woof/backend/metal/loader.py",
-      "line": 626,
+      "line": 629,
       "kind": "prose",
       "anchor": "#: unit's base name, as retains_subnormals reads it).  Empty: no unit has",
       "anchor_sha256": "96d60055e53632173cd0e22ce006bc8d8cb5578eb7ed6accc54e906d9970c3e2",
@@ -56185,7 +56196,7 @@
     },
     {
       "file": "woof/backend/metal/loader.py",
-      "line": 683,
+      "line": 686,
       "kind": "prose",
       "anchor": "return translate(source, unit=unit, contract=contract, retain_subnormals=retain, defines=defines,",
       "anchor_sha256": "a9cd8b81457e88f1c6f4cc17be294d98c23e8c353b27c62c6a056d12a62d743a",
@@ -56196,7 +56207,7 @@
     },
     {
       "file": "woof/backend/metal/loader.py",
-      "line": 719,
+      "line": 722,
       "kind": "prose",
       "anchor": "return _translated(source, name, contracts(options, source), retains_subnormals(name, source, options),",
       "anchor_sha256": "be616a59847e24c3f95e1e8bd0695d4cf19355a771f3fca561893f875c93bc54",
@@ -56559,7 +56570,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 4447,
+      "line": 4471,
       "kind": "prose",
       "anchor": "# spelled as the translator spells types (f32s in a subnormal-retaining unit, f64): the replacement text",
       "anchor_sha256": "29e31fa8a46f6033a6937345aac24c01af002129c1dc586ae0b82a701c82fb4c",
@@ -56570,7 +56581,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5260,
+      "line": 5322,
       "kind": "prose",
       "anchor": "\"\"\"``-x`` on a binary32 value in a -ftz=true unit: CUDA's neg.ftz",
       "anchor_sha256": "6a004e80fe164bd982a267040947baea0cea8d8d482c7071cd4c9b721bb9d331",
@@ -56581,7 +56592,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5261,
+      "line": 5323,
       "kind": "prose",
       "anchor": "flushes a subnormal x to -0, Metal's negation flips the bit and keeps",
       "anchor_sha256": "6e6b096bcb33a4faa1f0627210c7289959330dd61379f474a383b199a25423d9",
@@ -56592,7 +56603,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5319,
+      "line": 5381,
       "kind": "prose",
       "anchor": "subnormals): an arm of another arithmetic type converts implicitly in",
       "anchor_sha256": "4696eb3385d8feab45d7479825a1af0a44a608ad67baadd061e9a145f088886c",
@@ -56603,7 +56614,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5336,
+      "line": 5398,
       "kind": "prose",
       "anchor": "# (a concrete arm MSL holds as a class: double, or float in a unit keeping subnormals)",
       "anchor_sha256": "cfeadfeacc5e0e62c7b43884d61510ca6af011adb73cf97efd24c2171c021460",
@@ -56614,7 +56625,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5367,
+      "line": 5429,
       "kind": "prose",
       "anchor": "(woof.ad's ``ad_scalar_t``), in a unit that keeps subnormals: f64",
       "anchor_sha256": "ccb45b24a362ee6331f8db254badcb6f726701fbfd1a03e18cdc7dd62f1f9526",
@@ -56625,7 +56636,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5422,
+      "line": 5484,
       "kind": "prose",
       "anchor": "\"\"\"In a subnormal-retaining unit ``float`` is ``f32s``, but a float",
       "anchor_sha256": "b20dd5541efeb12fafa00081793a92b06bf52512e3e8dbff7a73d4e220cb293b",
@@ -56636,7 +56647,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5751,
+      "line": 5813,
       "kind": "prose",
       "anchor": "\"\"\"``retain_subnormals``: float vector components stay ``float`` (a",
       "anchor_sha256": "425d6634b3426123a07cb7f50d6a03668330502bf2e5cd1b8d755c4db57e52d1",
@@ -56647,7 +56658,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5756,
+      "line": 5818,
       "kind": "prose",
       "anchor": "keeps subnormals, as CUDA's --ftz=false does;",
       "anchor_sha256": "7b3cc7a06f756827321c22a31bb98b2962ad9d4c3eed6bace57828bcba4847a0",
@@ -56658,7 +56669,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5913,
+      "line": 5975,
       "kind": "prose",
       "anchor": "def prelude(*, contract: bool, retain_subnormals: bool = False, ieee_helpers: bool = False,",
       "anchor_sha256": "e39fe1ef71800a02605ec1326b414358052821d8cbe99709214b8c369cba68a7",
@@ -56669,7 +56680,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5915,
+      "line": 5977,
       "kind": "prose",
       "anchor": "\"\"\"``retain_subnormals``: the unit is --ftz=false (float is f32s);",
       "anchor_sha256": "5db4f8ba7ba2cfd0444abcd53d8613c6444d3a2d7e866579bc3dd34ef6a25ae1",
@@ -56680,7 +56691,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5916,
+      "line": 5978,
       "kind": "prose",
       "anchor": "``ieee_helpers``: it uses the subnormal-keeping ops of non-.ftz PTX,",
       "anchor_sha256": "57d2b149ff107b2be641232518c75d1844af0937289d0f3731f77e9169ddbb41",
@@ -56691,7 +56702,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5924,
+      "line": 5986,
       "kind": "prose",
       "anchor": "return (_df64_prelude(soft, contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=ieee_helpers)",
       "anchor_sha256": "ee63ef5ecbd8f72f8c2179ff7fbee79108bebbea4e75bf9ad192364f1561b359",
@@ -56702,7 +56713,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5927,
+      "line": 5989,
       "kind": "prose",
       "anchor": "return _df64_prelude(soft, contract=contract, retain_subnormals=retain_subnormals,",
       "anchor_sha256": "e6584e21d16826daf39622dede5db885753fb59fd6a3436b242b11a1889874c9",
@@ -56713,7 +56724,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5939,
+      "line": 6001,
       "kind": "prose",
       "anchor": "if retain_subnormals:",
       "anchor_sha256": "8747498c0775c864e7c0df98116ca012f99107565ff4d5a71c1c75fc64505c17",
@@ -56724,7 +56735,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5940,
+      "line": 6002,
       "kind": "prose",
       "anchor": "text = \"#define WOOF_RETAIN_SUBNORMALS 1\\n\" + text",
       "anchor_sha256": "4b3c45afa52c0b892352effc29d7f8635ff93fbb80865a365900bd5125d28078",
@@ -56735,7 +56746,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5941,
+      "line": 6003,
       "kind": "prose",
       "anchor": "if retain_subnormals or ieee_helpers:",
       "anchor_sha256": "4437f4782795f6038d9c103293cd2b9cef1a91888afa6339960c2a105df25069",
@@ -56746,7 +56757,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5950,
+      "line": 6012,
       "kind": "prose",
       "anchor": "def _df64_prelude(soft: str, *, contract: bool, retain_subnormals: bool, ieee_helpers: bool) -> str:",
       "anchor_sha256": "473c4352f33e0711603d25e896f51524322d04b823a2c0482a871f8c3675d8fc",
@@ -56757,7 +56768,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5957,
+      "line": 6019,
       "kind": "prose",
       "anchor": "if retain_subnormals:",
       "anchor_sha256": "8747498c0775c864e7c0df98116ca012f99107565ff4d5a71c1c75fc64505c17",
@@ -56768,7 +56779,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5958,
+      "line": 6020,
       "kind": "prose",
       "anchor": "text = \"#define WOOF_RETAIN_SUBNORMALS 1\\n\" + text",
       "anchor_sha256": "4b3c45afa52c0b892352effc29d7f8635ff93fbb80865a365900bd5125d28078",
@@ -56779,7 +56790,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 5959,
+      "line": 6021,
       "kind": "prose",
       "anchor": "if retain_subnormals or ieee_helpers:",
       "anchor_sha256": "4437f4782795f6038d9c103293cd2b9cef1a91888afa6339960c2a105df25069",
@@ -56790,7 +56801,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6154,
+      "line": 6216,
       "kind": "prose",
       "anchor": "\"\"\"``retain_subnormals`` with inheritance: ``f32s`` converts to the",
       "anchor_sha256": "12b6d2626363800c88805ed13cbec521d5d3b83fca81a41a14a441a1b9c5a075",
@@ -56801,7 +56812,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6483,
+      "line": 6545,
       "kind": "prose",
       "anchor": "def _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64, name_expressions=()):",
       "anchor_sha256": "ab9bee21e1ac666a9ff380ee86b7fb8beb5302ef882ab52923da660cb7ae86ab",
@@ -56812,7 +56823,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6496,
+      "line": 6558,
       "kind": "prose",
       "anchor": "translator_digest(), unit, str(bool(contract)), str(bool(retain_subnormals)), f64,",
       "anchor_sha256": "d8c48ca337ca927ae3b4f780ba61d526c5fabcfbef563c3c84dd5c6fb2d679e8",
@@ -56823,7 +56834,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6790,
+      "line": 6852,
       "kind": "prose",
       "anchor": "retain_subnormals: bool = False, defines=(), include_dirs=(),",
       "anchor_sha256": "dde70b43f1af78f5922e985f385ee8bd5dadabddf41cc4dc8502495923480ad1",
@@ -56834,7 +56845,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6795,
+      "line": 6857,
       "kind": "prose",
       "anchor": "``retain_subnormals``: the unit's ``float`` is ``f32s`` (gradual",
       "anchor_sha256": "462887cb8437e000a5a26f34dc6f0238ecf1081bee9e8728a5ed4a8f7bd4c853",
@@ -56845,7 +56856,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6797,
+      "line": 6859,
       "kind": "prose",
       "anchor": "f32s.h) -- CUDA's --ftz=false.",
       "anchor_sha256": "9b45fddd4b1773c521d687ae9d3267b6cff3522013530e18c9d88932ca68cbff",
@@ -56856,7 +56867,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6831,
+      "line": 6893,
       "kind": "prose",
       "anchor": "cached, store = _translation_cache(text, unit, contract, retain_subnormals, source, defines, f64,",
       "anchor_sha256": "8cd1d5ce478aa623fdf2b5b6e37f9af9fda5b694e8f203cd3913a662caeaa24b",
@@ -56867,7 +56878,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6836,
+      "line": 6898,
       "kind": "prose",
       "anchor": "retain_subnormals=retain_subnormals, defines=defines, f64=f64,",
       "anchor_sha256": "e37c4fd85db4c9ec5074f99b1c5d8e888c66bf7b7867a0f1519437380adbba27",
@@ -56878,7 +56889,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6843,
+      "line": 6938,
       "kind": "prose",
       "anchor": "retain_subnormals: bool, defines, f64: str, name_expressions=()) -> TranslatedUnit:",
       "anchor_sha256": "0f29f53f6a467f30bd10e27dfe1857e2917f9bab998eded505342e03e3a90fb9",
@@ -56889,7 +56900,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6846,
+      "line": 6941,
       "kind": "prose",
       "anchor": "if retain_subnormals:",
       "anchor_sha256": "8747498c0775c864e7c0df98116ca012f99107565ff4d5a71c1c75fc64505c17",
@@ -56900,7 +56911,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6854,
+      "line": 6949,
       "kind": "prose",
       "anchor": "have = provided(prelude(contract=contract, retain_subnormals=retain_subnormals, ieee_helpers=False, f64=f64))",
       "anchor_sha256": "06f68b441d91a956d8a815a5912efde10e53cbe92cff17fe50370da1975ef8fd",
@@ -56911,7 +56922,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6858,
+      "line": 6953,
       "kind": "prose",
       "anchor": "result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,",
       "anchor_sha256": "22ac765d2130695c1bc0cd1ff567ecfa927cca0ef9a3e1254530b4453c41e017",
@@ -56922,7 +56933,7 @@
     },
     {
       "file": "woof/backend/translate/__init__.py",
-      "line": 6861,
+      "line": 6957,
       "kind": "prose",
       "anchor": "head = prelude(contract=contract, retain_subnormals=retain_subnormals,",
       "anchor_sha256": "566041581e5e4c4195e6135af94ee2cc6ef9e015dfb9b1e095ecc0a1b50e1ac9",
@@ -56977,7 +56988,7 @@
     },
     {
       "file": "woof/bridges.py",
-      "line": 396,
+      "line": 397,
       "kind": "prose",
       "anchor": "b\"--oned-underflow preserve|reproduce-ifx-ftz \"",
       "anchor_sha256": "6168760c58e7469ca61e7c5034684297af19b0c1022165ceaefff5d09c0a574b",
@@ -57867,6 +57878,17 @@
       "attribution": "unattributed"
     },
     {
+      "file": "woof/core/gfs_v17_fast_kernels.py",
+      "line": 2242,
+      "kind": "prose",
+      "anchor": "flags.append(\"--ftz=false\")     # noahmp_gfs.NoahmpGFS says why",
+      "anchor_sha256": "a77722356653ca44c916fba1349495e9c036a515c4f2a42fd54f300809558cca",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
       "file": "woof/core/global_acoustic.py",
       "line": 9,
       "kind": "prose",
@@ -58539,7 +58561,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1176,
+      "line": 1194,
       "kind": "prose",
       "anchor": "from woof.cuda_subnormals import MARKER",
       "anchor_sha256": "260b1a19df889f546a544188abceb44bab9497b2a37dd1ba163f03581a8bb61a",
@@ -58550,7 +58572,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1177,
+      "line": 1195,
       "kind": "prose",
       "anchor": "prefix = MARKER if name in _URBAN_NO_FTZ_MODULES else \"\"",
       "anchor_sha256": "7b38bbb4a8e47e61d5ae51eb31de1d0f88967d3209f88fecb00465da3bc461c0",
@@ -58561,7 +58583,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1251,
+      "line": 1269,
       "kind": "prose",
       "anchor": "#: build, takes the direct no-FTZ compile.  ``load_module`` and",
       "anchor_sha256": "79c30bca8c34cc0d455fc0b326e40a3578932735ba0e049c8b5ce9ea28814bf9",
@@ -58572,7 +58594,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1253,
+      "line": 1271,
       "kind": "prose",
       "anchor": "#: :func:`_strict_noftz_route`, so a compile-time tier of one of these",
       "anchor_sha256": "9d041e5ed4d72a7b5afa0124c7df7361bf06bedbf32f6dd2803aafdd0b5c7ab0",
@@ -58583,7 +58605,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1255,
+      "line": 1273,
       "kind": "prose",
       "anchor": "_STRICT_NOFTZ_MODULES = frozenset({\"boulac\"})",
       "anchor_sha256": "f24c11284fd3fa418aa04e834a1da72909e54f52577941aed81b56d514b4b052",
@@ -58594,7 +58616,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1258,
+      "line": 1276,
       "kind": "prose",
       "anchor": "def _strict_noftz_route(name: str) -> bool:",
       "anchor_sha256": "cc473f4d4656bd6f5020a8fca34af8f5d9832fe379e90dd0807117c22827e7e0",
@@ -58605,7 +58627,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1259,
+      "line": 1277,
       "kind": "prose",
       "anchor": "if name not in _STRICT_NOFTZ_MODULES:",
       "anchor_sha256": "1c22732abf019ff53366d770f35569ccc11a6ccab4b2d6f130357882b93a8ba6",
@@ -58616,7 +58638,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1266,
+      "line": 1284,
       "kind": "prose",
       "anchor": "#: swint_opt=1 interpolation) keep subnormals but not the no-FMA request: their",
       "anchor_sha256": "acc3f092754672784ad2e7e04a9ac0a6c106e2f8e1b933040ef2db354ead85ed",
@@ -58627,7 +58649,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1271,
+      "line": 1289,
       "kind": "prose",
       "anchor": "_SOLAR_NO_FTZ_MODULES = frozenset({\"rrtmg_legacy_solar\", \"swint\", \"cldfra3\", \"farms\"})",
       "anchor_sha256": "d7dcbb64057957a4198086e158e4fd3ee5ac53bc0f01f0f7becf1763af982df9",
@@ -58638,7 +58660,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1276,
+      "line": 1294,
       "kind": "prose",
       "anchor": "#: urban rain clamps and small momentum terms need IEEE subnormals.  They keep",
       "anchor_sha256": "c1ae3599eb9c3c1e176025c4c9640406f71144fb3343258d58a1dfc464ea1b67",
@@ -58649,7 +58671,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1277,
+      "line": 1295,
       "kind": "prose",
       "anchor": "#: the urban lanes' own route (woof.cuda_subnormals marker on RawModule) and",
       "anchor_sha256": "92f7aa1b7fd3cddb494601556f8502e92e21f2646a14dcb9c829857ba581beaf",
@@ -58660,7 +58682,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1280,
+      "line": 1298,
       "kind": "prose",
       "anchor": "_URBAN_NO_FTZ_MODULES = frozenset({\"urban_ucm\", \"urban_ucm480\", \"urban_bep\",",
       "anchor_sha256": "db5caf77702f15c690cb3234a4390c0aad8306cc32c40865ef4308ff3fe31c5a",
@@ -58671,7 +58693,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1282,
+      "line": 1300,
       "kind": "prose",
       "anchor": "# aer_opt2: WRF keeps the aerosol optics' subnormal operands (port289-final 550349628).",
       "anchor_sha256": "7bad36829a9c1f2bcef08923ab205a39d8074db345eb5f38c1ba1ca5453d341e",
@@ -58682,7 +58704,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1293,
+      "line": 1311,
       "kind": "prose",
       "anchor": "# subnormal mixing ratios pass the multipliers unflushed.  sms3dtke: WRF",
       "anchor_sha256": "91eb537500ea471fa75ef323dc0bbd98765632369b3ad2785a24f0f66820999a",
@@ -58693,7 +58715,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1295,
+      "line": 1313,
       "kind": "prose",
       "anchor": "# nothing and keeps subnormal words.  New units, so every existing unit",
       "anchor_sha256": "40d01ff307c72b9e043949e710f25d88df78e7e91f9b413a227bb79afd7d4a9e",
@@ -58704,7 +58726,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1297,
+      "line": 1315,
       "kind": "prose",
       "anchor": "_NO_FTZ_MODULES = frozenset({\"deng\", \"grims\", \"shcu_nscv\", \"wind_mav\", \"wind_legacy\", \"wind_fitch_480\", \"gfs_pbl\", \"sf_gfs\", \"bmj\", \"gsfcsw\", \"wdm5\", \"wdm7\", \"wdm7_refl\", \"sbu_ylin\", \"sbu_ylin_edge\", \"kfcup\", \"gsfcgce\", \"gsfcgce_refl\", \"g3\", \"gd\", \"nsas\", \"sfclay\", \"sfclay_tofd\", \"myjsfc\", \"mynn_surface\", \"mynn_pbl\",",
       "anchor_sha256": "0033ada268e5ef58f40e79a8afe4d53c6bda6faaede2ddf41d8ef02af73ed3a4",
@@ -58715,7 +58737,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1302,
+      "line": 1320,
       "kind": "prose",
       "anchor": "\"sms3dtke\", \"afwa_turbulence\"}) | _SOLAR_NO_FTZ_MODULES",
       "anchor_sha256": "1d8a70a53ca84d987f5f89e5f41b3a9504a91aaea32617de79d47957504cbca1",
@@ -58726,7 +58748,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1322,
+      "line": 1340,
       "kind": "prose",
       "anchor": "# rounded reciprocal multiplies under CuPy's appended -ftz=true. Use direct",
       "anchor_sha256": "308655bf2d3bafdbf0d3e9e9c21c24ce63e65376be0b3c5c6145215781fafcd1",
@@ -58737,7 +58759,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1324,
+      "line": 1342,
       "kind": "prose",
       "anchor": "# policy; disabling FTZ alone keeps IEEE division on Blackwell. CAM's",
       "anchor_sha256": "a468f4cf4c913949b4a5bd5f0cd3d9727897b001e35637dfdb8be5cd27055932",
@@ -58748,7 +58770,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1343,
+      "line": 1361,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--fmad=false\", \"--ftz=false\") if is_strict()",
       "anchor_sha256": "da834ed73d9e65bf80c15894bbcc89d875a0ffdf78c972ac508269afa9e2e91c",
@@ -58759,7 +58781,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1344,
+      "line": 1362,
       "kind": "prose",
       "anchor": "else (\"-std=c++17\", \"--fmad=false\", \"--ftz=false\", \"-DGPUWM_ROUNDS_EACH_PRODUCT=1\"))",
       "anchor_sha256": "9d5b394bd4ac2e1edcb50b1bff22e08fa0dfe08b60013626bfaf3e4a6385b5c5",
@@ -58770,7 +58792,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1348,
+      "line": 1366,
       "kind": "prose",
       "anchor": "return (\"-std=c++17\", \"--fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "3ac9836701953bb725bb7de5d9735c8de237c2206663a5c714c361cb4a485b34",
@@ -58781,7 +58803,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1352,
+      "line": 1370,
       "kind": "prose",
       "anchor": "return (\"-std=c++17\", \"--ftz=false\")",
       "anchor_sha256": "23e0947ea4fe137209be539583a7ffc321a06b251c69490c260c67783443c95f",
@@ -58792,7 +58814,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1361,
+      "line": 1379,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--ftz=false\", \"--fmad=false\") if ENABLED",
       "anchor_sha256": "03d88237504de9457c2fff70fd4ac8635d7c4fb78a7edfd9f953f4c55f05e8b7",
@@ -58803,7 +58825,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1362,
+      "line": 1380,
       "kind": "prose",
       "anchor": "else (\"-std=c++17\", \"--ftz=false\", \"--fmad=true\"))",
       "anchor_sha256": "77becad211cbf550c5823f1a9a0233b42fc251569feb47dc88f848d1c93d9a93",
@@ -58814,7 +58836,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1366,
+      "line": 1384,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--fmad=true\", \"--ftz=false\")",
       "anchor_sha256": "ee9abee9e2524ba55a3d562e15721ccffd3376db02f717b16d7bb7bf708ee388",
@@ -58825,7 +58847,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1372,
+      "line": 1390,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--fmad=false\", \"--ftz=false\") if ENABLED or is_strict()",
       "anchor_sha256": "ebec7d12722beb97033218317dff66f696a1753923d9151de211a1ba8c3081f4",
@@ -58836,7 +58858,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1373,
+      "line": 1391,
       "kind": "prose",
       "anchor": "else (\"-std=c++17\", \"--ftz=false\"))",
       "anchor_sha256": "01eb6e02788f3ce8caf7513daaf0b4fba241eb8f5be940b3f2fb19599fec9d7b",
@@ -58847,7 +58869,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1375,
+      "line": 1393,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--ftz=false\", \"--fmad=false\")",
       "anchor_sha256": "3f82ad1603bed802a85fa4a17c79ef67755d31f14fb36674bf9ea5d77bd86de1",
@@ -58858,7 +58880,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1376,
+      "line": 1394,
       "kind": "prose",
       "anchor": "if _sas_strict_numerics() else (\"-std=c++17\", \"--ftz=false\"))",
       "anchor_sha256": "b62ef416f65d41ae3696a67e69f84e7ad86442b2f88e4003cc5b72813582482f",
@@ -58869,7 +58891,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1379,
+      "line": 1397,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--ftz=false\", \"--fmad=false\", \"-DGPUWM_GFDLETA_STRICT=1\")",
       "anchor_sha256": "e540f7ec87f719f5f85576d17772b87191081a7bfe349ae423b69d4c338413a4",
@@ -58880,7 +58902,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1380,
+      "line": 1398,
       "kind": "prose",
       "anchor": "if ENABLED else (\"-std=c++17\", \"--ftz=false\"))",
       "anchor_sha256": "9d1db6f448e02057a2149e4d9c1865ff4f5077df3acc4db94c5a0f9de948b21e",
@@ -58891,7 +58913,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1383,
+      "line": 1401,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--ftz=false\", \"--fmad=false\") if ENABLED",
       "anchor_sha256": "03d88237504de9457c2fff70fd4ac8635d7c4fb78a7edfd9f953f4c55f05e8b7",
@@ -58902,7 +58924,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1384,
+      "line": 1402,
       "kind": "prose",
       "anchor": "else (\"-std=c++17\", \"--ftz=false\"))",
       "anchor_sha256": "01eb6e02788f3ce8caf7513daaf0b4fba241eb8f5be940b3f2fb19599fec9d7b",
@@ -58913,7 +58935,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1387,
+      "line": 1405,
       "kind": "prose",
       "anchor": "options = (\"-std=c++17\", \"--ftz=false\")",
       "anchor_sha256": "9005e6b29710b42c06c971b190c62b14ef679151dcd181729f784abede4b8281",
@@ -58924,7 +58946,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1397,
+      "line": 1415,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--fmad=false\", \"--ftz=false\",",
       "anchor_sha256": "997c4a0af84db358ab18474724c971533b1520f735c317b14ccc62f4f56a7bdf",
@@ -58935,7 +58957,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1399,
+      "line": 1417,
       "kind": "prose",
       "anchor": "else (\"-std=c++17\", \"--ftz=false\"))",
       "anchor_sha256": "01eb6e02788f3ce8caf7513daaf0b4fba241eb8f5be940b3f2fb19599fec9d7b",
@@ -58946,7 +58968,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1403,
+      "line": 1421,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "0dd4626eb3d0987370b4cd5e430137908b969692fd5c6d7b80ab923a4dc916d1",
@@ -58957,7 +58979,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1404,
+      "line": 1422,
       "kind": "prose",
       "anchor": "if ENABLED else (\"-std=c++17\", \"--ftz=false\"))",
       "anchor_sha256": "9d1db6f448e02057a2149e4d9c1865ff4f5077df3acc4db94c5a0f9de948b21e",
@@ -58968,7 +58990,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1408,
+      "line": 1426,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "0dd4626eb3d0987370b4cd5e430137908b969692fd5c6d7b80ab923a4dc916d1",
@@ -58979,7 +59001,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1413,
+      "line": 1431,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--fmad=false\", \"--ftz=false\") if is_strict()",
       "anchor_sha256": "da834ed73d9e65bf80c15894bbcc89d875a0ffdf78c972ac508269afa9e2e91c",
@@ -58990,7 +59012,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1414,
+      "line": 1432,
       "kind": "prose",
       "anchor": "else (\"-std=c++17\", \"--ftz=false\", \"-DGPUWM_CAM_FAST=1\"))",
       "anchor_sha256": "f0d0938669c7e499ff472a4a90bbb483f095268a93d7ccdf4189e94ea7b2accc",
@@ -59001,7 +59023,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1420,
+      "line": 1438,
       "kind": "prose",
       "anchor": "return (\"-std=c++17\", \"--fmad=false\", \"--ftz=false\", \"-DGPUWM_MSKF_OPERATION_ORDER=1\")",
       "anchor_sha256": "177dd8ef3d8ba352d199ad8861922efb49c53e00b1b617952528018a45503d0f",
@@ -59012,7 +59034,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1424,
+      "line": 1442,
       "kind": "prose",
       "anchor": "options = (\"-std=c++17\", \"--fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "dd99c178ff4d4bce7a5816fa71ad2a98713e0b11a5f3ab314c1b9a11d2a4d6b3",
@@ -59023,7 +59045,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1428,
+      "line": 1446,
       "kind": "prose",
       "anchor": "return (\"-std=c++17\", \"--ftz=false\", \"--fmad=false\")",
       "anchor_sha256": "340e3a955c1cc7e25ae609b6ba2845b940a2042e8f79e3b2b64ad9076c70f62c",
@@ -59034,7 +59056,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1432,
+      "line": 1450,
       "kind": "prose",
       "anchor": "return (\"-std=c++17\", \"--ftz=false\", \"--fmad=false\")",
       "anchor_sha256": "340e3a955c1cc7e25ae609b6ba2845b940a2042e8f79e3b2b64ad9076c70f62c",
@@ -59045,7 +59067,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1435,
+      "line": 1453,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--fmad=false\", \"--ftz=false\", \"--prec-div=true\", \"--prec-sqrt=true\")",
       "anchor_sha256": "98d8381979ad6578ceec2c7afc64f03d5a47cadc59d106a84ca33c01ba35c1c1",
@@ -59056,7 +59078,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1436,
+      "line": 1454,
       "kind": "prose",
       "anchor": "if ENABLED else (\"-std=c++17\", \"--ftz=false\"))",
       "anchor_sha256": "9d1db6f448e02057a2149e4d9c1865ff4f5077df3acc4db94c5a0f9de948b21e",
@@ -59067,7 +59089,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1438,
+      "line": 1456,
       "kind": "prose",
       "anchor": "return ('-std=c++17', '--ftz=false', '--fmad=false')",
       "anchor_sha256": "2dc3fe3e91ce99d19f02a66598e26ff00aa8b4ae3a35e0105455471f95a74e12",
@@ -59078,7 +59100,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1440,
+      "line": 1458,
       "kind": "prose",
       "anchor": "return (\"-std=c++17\", \"--ftz=false\", \"--fmad=false\")",
       "anchor_sha256": "340e3a955c1cc7e25ae609b6ba2845b940a2042e8f79e3b2b64ad9076c70f62c",
@@ -59089,7 +59111,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1441,
+      "line": 1459,
       "kind": "prose",
       "anchor": "if name in _URBAN_NO_FTZ_MODULES:",
       "anchor_sha256": "684097f533a6d312feb2a6bf416d588aa036176733348293038f5ac0a205ecfa",
@@ -59100,7 +59122,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1442,
+      "line": 1460,
       "kind": "prose",
       "anchor": "return (\"-std=c++17\", \"--ftz=false\")",
       "anchor_sha256": "23e0947ea4fe137209be539583a7ffc321a06b251c69490c260c67783443c95f",
@@ -59111,7 +59133,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1443,
+      "line": 1461,
       "kind": "prose",
       "anchor": "if name in _SOLAR_NO_FTZ_MODULES:",
       "anchor_sha256": "3e60606d0e7e3db88868b9434d88ea9f20bf59861bf69b736c09f29d6e16305a",
@@ -59122,7 +59144,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1444,
+      "line": 1462,
       "kind": "prose",
       "anchor": "return (\"-std=c++17\", \"--ftz=false\")",
       "anchor_sha256": "23e0947ea4fe137209be539583a7ffc321a06b251c69490c260c67783443c95f",
@@ -59133,7 +59155,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1447,
+      "line": 1465,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--ftz=false\", \"--fmad=false\") if ENABLED",
       "anchor_sha256": "03d88237504de9457c2fff70fd4ac8635d7c4fb78a7edfd9f953f4c55f05e8b7",
@@ -59144,7 +59166,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1448,
+      "line": 1466,
       "kind": "prose",
       "anchor": "else (\"-std=c++17\", \"--ftz=false\"))",
       "anchor_sha256": "01eb6e02788f3ce8caf7513daaf0b4fba241eb8f5be940b3f2fb19599fec9d7b",
@@ -59155,7 +59177,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1450,
+      "line": 1468,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--fmad=false\", \"--ftz=false\") if _sas_strict_numerics()",
       "anchor_sha256": "79689e639dc607fece653149a7cf1dc9c9dc5289abf3511653987814f7ac9945",
@@ -59166,7 +59188,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1451,
+      "line": 1469,
       "kind": "prose",
       "anchor": "else (\"-std=c++17\", \"--fmad=true\", \"--ftz=false\"))",
       "anchor_sha256": "0640316ce31d7fcf2c209eb15cfd817d5f761c18ee7834fbed295b6263bef9cb",
@@ -59177,7 +59199,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1452,
+      "line": 1470,
       "kind": "prose",
       "anchor": "if name in _NO_FTZ_MODULES:",
       "anchor_sha256": "fa3fc1f4ad5ad77e354b7120dfc4fb96d2a78e02a3f87fe646a087675d524a47",
@@ -59188,7 +59210,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1453,
+      "line": 1471,
       "kind": "prose",
       "anchor": "return (\"-std=c++17\", \"--fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "3ac9836701953bb725bb7de5d9735c8de237c2206663a5c714c361cb4a485b34",
@@ -59199,7 +59221,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1457,
+      "line": 1475,
       "kind": "prose",
       "anchor": "return ((\"-std=c++17\", \"--fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "0dd4626eb3d0987370b4cd5e430137908b969692fd5c6d7b80ab923a4dc916d1",
@@ -59210,7 +59232,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1458,
+      "line": 1476,
       "kind": "prose",
       "anchor": "if _needs_no_fmad(name) else (\"-std=c++17\", \"--ftz=false\"))",
       "anchor_sha256": "92640480860f16b1372fa6fe12cd5702f464558a423048c3b6543f50df42d415",
@@ -59221,7 +59243,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1468,
+      "line": 1486,
       "kind": "prose",
       "anchor": "DIFFUSION_OPTIONS = (\"-std=c++17\", \"--fmad=false\", \"--ftz=false\",",
       "anchor_sha256": "ec7449f120c47ce6dbedf63a0b9a50a48c5ab35fbd02fb47710d8025e7248afd",
@@ -59232,7 +59254,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1494,
+      "line": 1512,
       "kind": "prose",
       "anchor": "overridden = {\"std\", \"fmad\", \"ftz\", \"prec-div\", \"prec-sqrt\", \"use_fast_math\",",
       "anchor_sha256": "3ba46548bd4797ed1f399a473cb850563506cd43956b3c91115ece0b7e5c2bab",
@@ -59243,7 +59265,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1525,
+      "line": 1543,
       "kind": "prose",
       "anchor": "RawModule appends FTZ after caller options. Direct NVRTC keeps the",
       "anchor_sha256": "abf1b99ecab9388b763550b0c54b58cdc0aa5ba779bec69bc2a456b5887562dc",
@@ -59254,7 +59276,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1526,
+      "line": 1544,
       "kind": "prose",
       "anchor": "requested --ftz=false and records the actual image and option tuple.",
       "anchor_sha256": "fab41b7074e9b57980a41eef217a7049dc377759bc814c99a819636c8757eb8b",
@@ -59265,7 +59287,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1577,
+      "line": 1595,
       "kind": "prose",
       "anchor": "again, on every lookup, so every no-FTZ unit (MYNN surface, YSU 4.8,",
       "anchor_sha256": "57057dffb0e392847d1fe79afd847cae43b4b7429aacf5aaff6d6851ad7a7c1f",
@@ -59276,7 +59298,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1597,
+      "line": 1615,
       "kind": "prose",
       "anchor": "def compile_noftz_module(name: str, src: str, key: str):",
       "anchor_sha256": "4e87325f76956fb36a37c4c5a78d95722a66d61ff8e8aed998721778e6ab0a9e",
@@ -59287,7 +59309,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1598,
+      "line": 1616,
       "kind": "prose",
       "anchor": "\"\"\"Compile the requested image without CuPy's appended FTZ option.\"\"\"",
       "anchor_sha256": "68179fcb2ecd3ca97f42b4e6eedf68fe2e5a449570b4e22ba0e1dd8fddeeb24a",
@@ -59298,7 +59320,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1620,
+      "line": 1638,
       "kind": "prose",
       "anchor": "def _load_urban_module_without_ftz(name: str, src: str):",
       "anchor_sha256": "4b5344381402e6c2b00637fcf8b94b4350a872bcc063765640e058c5a20760e1",
@@ -59309,7 +59331,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1621,
+      "line": 1639,
       "kind": "prose",
       "anchor": "\"\"\"Urban rain clamps and small momentum terms require IEEE subnormals.\"\"\"",
       "anchor_sha256": "04a04487f299cbf3da1d4fb097f134381562b7ec52aa04adb654892726ae29d1",
@@ -59320,7 +59342,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1623,
+      "line": 1641,
       "kind": "prose",
       "anchor": "from woof.cuda_subnormals import install",
       "anchor_sha256": "77e20aa24ec1bdf403a8030ea48dc45570118647064ab84c3d2b20e295b7dd02",
@@ -59331,7 +59353,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1656,
+      "line": 1674,
       "kind": "prose",
       "anchor": "literal tuple, so the FTZ route inventory still reads route R1's options.",
       "anchor_sha256": "4c57437257eea13dba723345a4a667aa0d988ca241ba600f56fc696423874172",
@@ -59342,7 +59364,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1685,
+      "line": 1703,
       "kind": "prose",
       "anchor": "def compile_ishmael_no_ftz(name: str, src: str, options: tuple[str, ...]):",
       "anchor_sha256": "5d519ee0ea1f34cdd9536d163b40343ba6b63e070c3269898082ddc4f6299066",
@@ -59353,7 +59375,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1686,
+      "line": 1704,
       "kind": "prose",
       "anchor": "\"\"\"Use the shared direct-NVRTC cache for kernels that retain subnormals.",
       "anchor_sha256": "59b398fb8b7bb5a3f6a3ca36077b2731e50b818d3eefa2f1f37292e93868c268",
@@ -59364,7 +59386,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1688,
+      "line": 1706,
       "kind": "prose",
       "anchor": "RawModule appends FTZ and changes closure decisions in G3. The existing",
       "anchor_sha256": "28b44c81bb48712b0574937fd33f544cf378e0e38b9942fd68ba12d9a3dd2028",
@@ -59375,7 +59397,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1695,
+      "line": 1713,
       "kind": "prose",
       "anchor": "if \"--ftz=false\" not in options:",
       "anchor_sha256": "c22dbb798afb97e4600ac6971174c73a1e6ff2e34ba58ffb97b82c5d15fdc14c",
@@ -59386,7 +59408,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1696,
+      "line": 1714,
       "kind": "prose",
       "anchor": "raise ValueError(\"the no-FTZ route requires --ftz=false to retain subnormals\")",
       "anchor_sha256": "8c2e4c74512ac206d776df8fe0627fe2643da24d53105571d2ba6802f8c21990",
@@ -59397,7 +59419,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1711,
+      "line": 1729,
       "kind": "prose",
       "anchor": "def compile_cam_module_no_ftz(name: str, src: str, options: tuple[str, ...] | None = None,",
       "anchor_sha256": "d00c18ee1d0e0f31fb919401af6a3be184ed08fe31834989f266795f1eb3ad20",
@@ -59408,7 +59430,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1719,
+      "line": 1737,
       "kind": "prose",
       "anchor": "if \"--ftz=false\" not in options:",
       "anchor_sha256": "c22dbb798afb97e4600ac6971174c73a1e6ff2e34ba58ffb97b82c5d15fdc14c",
@@ -59419,7 +59441,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1720,
+      "line": 1738,
       "kind": "prose",
       "anchor": "raise ValueError(\"the no-FTZ route requires --ftz=false to retain subnormals\")",
       "anchor_sha256": "8c2e4c74512ac206d776df8fe0627fe2643da24d53105571d2ba6802f8c21990",
@@ -59430,7 +59452,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1735,
+      "line": 1753,
       "kind": "prose",
       "anchor": "def _load_module_preserving_subnormals(name: str, src: str, options, key=None):",
       "anchor_sha256": "ed459b89df02a2bd6b3a80931b81d8b374bb065d5796beb6a6e44c96327f948a",
@@ -59441,7 +59463,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1736,
+      "line": 1754,
       "kind": "prose",
       "anchor": "\"\"\"Use the shared direct NVRTC cache so CuPy cannot append FTZ=true.\"\"\"",
       "anchor_sha256": "07504528f4de4720f06a3c904fd11103484c0c4107961e07eed6747d397f4c97",
@@ -59452,7 +59474,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1752,
+      "line": 1770,
       "kind": "prose",
       "anchor": "\"\"\"Shared-loader facade for the direct no-FTZ route and image receipt.\"\"\"",
       "anchor_sha256": "19982d7ba30932f52078a89f254c6f011790ef39ee45f76e1f4532ea553f5954",
@@ -59463,7 +59485,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1788,
+      "line": 1806,
       "kind": "prose",
       "anchor": "def compile_no_ftz(source: str, *, module_key: str, filename: str,",
       "anchor_sha256": "6f8384a1e0abf37fa29881ec0a2b1b572001559df3488646e6dc06989c969d35",
@@ -59474,7 +59496,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1790,
+      "line": 1808,
       "kind": "prose",
       "anchor": "\"\"\"Load a column unit without FTZ, honoring the selected numerics mode.",
       "anchor_sha256": "969e22cfa147f9eed27a270b033a980c95eec12e256e40f6580806946e7cf349",
@@ -59485,7 +59507,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1793,
+      "line": 1811,
       "kind": "prose",
       "anchor": "FTZ after its caller's options, which loses subnormal tendencies.",
       "anchor_sha256": "a08a03bb7396fc7cf55b419e5b485a69a464b8fa7ee9ea7d539d6223e92a911e",
@@ -59496,7 +59518,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1803,
+      "line": 1821,
       "kind": "prose",
       "anchor": "options = effective_options((\"-std=c++17\", \"--fmad=false\", \"--ftz=false\"))",
       "anchor_sha256": "93327ea637ad78db8b5ff0942dc71ee49fd9120ab7fd8092d2028eb753f69755",
@@ -59507,7 +59529,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1860,
+      "line": 1878,
       "kind": "prose",
       "anchor": "return compile_ishmael_no_ftz(name, module_source(name), module_options(name))",
       "anchor_sha256": "1dd9e8721764a1ad61c580f7fad3361270aaef22bd7def365a814acecb4351e4",
@@ -59518,7 +59540,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1871,
+      "line": 1889,
       "kind": "prose",
       "anchor": "return compile_noftz_module(name, src, f\"{MODULE_KEY_ROOT}:{name}\")",
       "anchor_sha256": "0924120648a2623feb839efc4e7a4eb00782f678bc157f92c4b5cb346a20e29b",
@@ -59529,7 +59551,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1873,
+      "line": 1891,
       "kind": "prose",
       "anchor": "if _strict_noftz_route(name):",
       "anchor_sha256": "7e5794384b05e878adc850bc024810cc77aa7010d04f4cac2a349a7f282ba194",
@@ -59540,7 +59562,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1874,
+      "line": 1892,
       "kind": "prose",
       "anchor": "return compile_noftz_module(name, src, f\"{MODULE_KEY_ROOT}:{name}\")",
       "anchor_sha256": "0924120648a2623feb839efc4e7a4eb00782f678bc157f92c4b5cb346a20e29b",
@@ -59551,7 +59573,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1877,
+      "line": 1895,
       "kind": "prose",
       "anchor": "return compile_noftz_module(name, src, f\"{MODULE_KEY_ROOT}:{name}\")",
       "anchor_sha256": "0924120648a2623feb839efc4e7a4eb00782f678bc157f92c4b5cb346a20e29b",
@@ -59562,7 +59584,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1879,
+      "line": 1897,
       "kind": "prose",
       "anchor": "return compile_noftz_module(name, src, f\"{MODULE_KEY_ROOT}:{name}\")",
       "anchor_sha256": "0924120648a2623feb839efc4e7a4eb00782f678bc157f92c4b5cb346a20e29b",
@@ -59573,7 +59595,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1880,
+      "line": 1898,
       "kind": "prose",
       "anchor": "if name == \"tslist\" and \"--ftz=false\" in module_options(name):",
       "anchor_sha256": "769c832487f79b1e83a84ea55ae8459cd70496482204568804032e26e7662c56",
@@ -59584,7 +59606,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1881,
+      "line": 1899,
       "kind": "prose",
       "anchor": "return _load_module_preserving_subnormals(name, src, module_options(name))",
       "anchor_sha256": "c14b9dbde604e5b126e5487faef5e73bf2c127a7dc9db847793efbef3afd10fe",
@@ -59595,7 +59617,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1882,
+      "line": 1900,
       "kind": "prose",
       "anchor": "if name in _URBAN_NO_FTZ_MODULES:",
       "anchor_sha256": "684097f533a6d312feb2a6bf416d588aa036176733348293038f5ac0a205ecfa",
@@ -59606,7 +59628,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1883,
+      "line": 1901,
       "kind": "prose",
       "anchor": "return _load_urban_module_without_ftz(name, src)",
       "anchor_sha256": "4e918da7546b0b270bf122e45c9a90d1a2e4ccb6d5c4f41c8ee15a4a8f0d9a37",
@@ -59617,7 +59639,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1884,
+      "line": 1902,
       "kind": "prose",
       "anchor": "if name in _NO_FTZ_MODULES or name in {\"mskf\", \"mskf_aerosol_replay\"}:",
       "anchor_sha256": "04c80a2077a7c8031f2d9c5a41c2d50a284df3e639fac9fe867230d0b8de78ed",
@@ -59628,7 +59650,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1885,
+      "line": 1903,
       "kind": "prose",
       "anchor": "return compile_noftz_module(name, src, f\"{MODULE_KEY_ROOT}:{name}\")",
       "anchor_sha256": "0924120648a2623feb839efc4e7a4eb00782f678bc157f92c4b5cb346a20e29b",
@@ -59639,7 +59661,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1890,
+      "line": 1908,
       "kind": "prose",
       "anchor": "return _load_module_preserving_subnormals(name, src, options)",
       "anchor_sha256": "4273356f7393f86d56cd1dc2b9c03b26335bb43d42d475967bd3ffc55fee911e",
@@ -59650,7 +59672,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1893,
+      "line": 1911,
       "kind": "prose",
       "anchor": "return compile_cam_module_no_ftz(name, src, options)",
       "anchor_sha256": "7b9d1edd6f96dc57b50b0127ed5f2c4ffc610099d9298cc454c52c78efc91455",
@@ -59661,7 +59683,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1894,
+      "line": 1912,
       "kind": "prose",
       "anchor": "if name in _NO_FTZ_MODULES:",
       "anchor_sha256": "fa3fc1f4ad5ad77e354b7120dfc4fb96d2a78e02a3f87fe646a087675d524a47",
@@ -59672,7 +59694,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1895,
+      "line": 1913,
       "kind": "prose",
       "anchor": "return _load_module_preserving_subnormals(name, src, options)",
       "anchor_sha256": "4273356f7393f86d56cd1dc2b9c03b26335bb43d42d475967bd3ffc55fee911e",
@@ -59683,7 +59705,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1915,
+      "line": 1933,
       "kind": "prose",
       "anchor": "# The loader's literal tuple: tools/ftz_receipt reads it from this",
       "anchor_sha256": "518aa1a435d467f38e42987218614fe3bcb8cf7e3445c4f28396b1f3089a8276",
@@ -59694,7 +59716,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1958,
+      "line": 1976,
       "kind": "prose",
       "anchor": "if (name in _NO_FTZ_MODULES | _PORT_IEEE_DIVISION_MODULES",
       "anchor_sha256": "4ff089e2ee59ac55f7dd6329d05bcfa50b099834fd856a1e0e94981219f6d842",
@@ -59705,7 +59727,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1959,
+      "line": 1977,
       "kind": "prose",
       "anchor": "or name == \"pxsfclay\" or _strict_noftz_route(name)):",
       "anchor_sha256": "69df2c809dfd5a088bbefb8ae47730051aabe319a9fbc2d16b68e71f81846860",
@@ -59716,7 +59738,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1961,
+      "line": 1979,
       "kind": "prose",
       "anchor": "return compile_noftz_module(name, src, f\"{MODULE_KEY_ROOT}:{name}[{tier}]\")",
       "anchor_sha256": "f57da6af089bb021bb4fbc04901dd74dcc9ef85996e7a7f947525afca140d5c2",
@@ -59727,7 +59749,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1967,
+      "line": 1985,
       "kind": "prose",
       "anchor": "# direct NVRTC route (no FMA contraction, subnormals kept).",
       "anchor_sha256": "d6b4c99f4be8acc3bb46ae4f4d4c013cf8ddf15be63bbae6aea39dfb9226ae49",
@@ -59738,7 +59760,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1969,
+      "line": 1987,
       "kind": "prose",
       "anchor": "return _load_module_preserving_subnormals(",
       "anchor_sha256": "e2bf3e9492d864316cc7b2ac930a45513a59c50a37d76ad96c5c4f45ff9afec2",
@@ -59749,7 +59771,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 1973,
+      "line": 1991,
       "kind": "prose",
       "anchor": "return compile_cam_module_no_ftz(name, src, suffix=f\"[{tier}]\")",
       "anchor_sha256": "cc23306165afa55baa5580afdb99e956975783dc4849cb693686ac4475926161",
@@ -59760,7 +59782,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2017,
+      "line": 2035,
       "kind": "prose",
       "anchor": "UNFLUSHED_OPTIONS = (\"-std=c++17\", \"--fmad=false\", \"--ftz=false\")",
       "anchor_sha256": "d696629a4d049c0370c68297d1862dc7dc01a0a10c0aec886288688517cb9648",
@@ -59771,7 +59793,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2021,
+      "line": 2039,
       "kind": "prose",
       "anchor": "#: WRF's own build (tests/test_wsm5.py), whose trajectories carry subnormal",
       "anchor_sha256": "2c1651c4cf78c11171d061a523300843974d10ed21ab84289a8252113ba78d77",
@@ -59782,7 +59804,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2025,
+      "line": 2043,
       "kind": "prose",
       "anchor": "#: radar transcription; retain IEEE subnormals in its PSD powers. Strict",
       "anchor_sha256": "d999b006ff9ef2ab3569b00cbe07457901e13e8ab12c73b9a51becd68d438120",
@@ -59793,7 +59815,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2034,
+      "line": 2052,
       "kind": "prose",
       "anchor": "The breakage this prevents: ``cp.RawModule`` appends ``-ftz=true`` after",
       "anchor_sha256": "50505d592b1b4a6a5e432fbffce37da8b89d2b934907bd9e8e12459bba2783b8",
@@ -59804,7 +59826,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2036,
+      "line": 2054,
       "kind": "prose",
       "anchor": "``--ftz=false`` would make), so a unit loaded by :func:`load_module` or",
       "anchor_sha256": "f4487c0f7f50d50b3cf2c06d179d96b8f847127bd9744432826fc776349cef8b",
@@ -59815,7 +59837,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2037,
+      "line": 2055,
       "kind": "prose",
       "anchor": ":func:`load_module_int_defines` flushes every subnormal it computes --",
       "anchor_sha256": "47fad6d51132866ca9708dd92dc882fb6e7d777ffd9cff791b573e86aa82be0b",
@@ -59826,7 +59848,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2041,
+      "line": 2059,
       "kind": "prose",
       "anchor": "(CuPy injects no ``-ftz`` on it), so the default build and the strict",
       "anchor_sha256": "34431f6640ff34776f89ba37feca331f0a0238317893d6bb4c84ef230a9ff573",
@@ -59837,7 +59859,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2107,
+      "line": 2125,
       "kind": "prose",
       "anchor": "#: Declared below them because the FTZ receipt pins their RawModule lines.",
       "anchor_sha256": "cf29df6e0e7eb9fc0207ea5bf8e4564445ec40e0f6778ae45b51fd4cde349372",
@@ -59848,7 +59870,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2855,
+      "line": 2873,
       "kind": "prose",
       "anchor": "def compile_module_no_ftz(name: str, src: str, options=None):",
       "anchor_sha256": "2fdc0eab277a3ff84942db400b2048b3041c2bcdc1036bb5c78fa5ed838cac75",
@@ -59859,7 +59881,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2858,
+      "line": 2876,
       "kind": "prose",
       "anchor": "raise ValueError(\"NSAS probes require the scheme compiler options to preserve subnormals and operation order\")",
       "anchor_sha256": "bc3906527cb25e1c8293c13095185f71caa632b85981837856d6935a25884632",
@@ -59870,7 +59892,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2859,
+      "line": 2877,
       "kind": "prose",
       "anchor": "return compile_noftz_module(",
       "anchor_sha256": "fb8ae7155b621edff5aa9e2f10499b20055106f865d86d8a8c10f24d84b337ad",
@@ -59881,7 +59903,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2861,
+      "line": 2879,
       "kind": "prose",
       "anchor": "def _load_module_no_ftz(name: str, src: str):",
       "anchor_sha256": "dd9346e22c86c478f1fd7676c4bc5acb2be0001aa1fdb355df33ddaada992516",
@@ -59892,7 +59914,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2863,
+      "line": 2881,
       "kind": "prose",
       "anchor": "return compile_noftz_module(\"sas\", src, f\"{MODULE_KEY_ROOT}:{name}\")",
       "anchor_sha256": "5dc39e5f23210963582f975faf9edbb9d87e7f5f74e8c487c96230b52ad2b06a",
@@ -59903,7 +59925,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2876,
+      "line": 2894,
       "kind": "prose",
       "anchor": "def compile_wdm5_no_ftz(source: str, module_key: str):",
       "anchor_sha256": "289a40b2b3037cd569058c04674abfaf7989e73cf34502c9db6c88fca1aff203",
@@ -59914,7 +59936,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2879,
+      "line": 2897,
       "kind": "prose",
       "anchor": "Named apart from :func:`compile_no_ftz`: sharing that name, this later",
       "anchor_sha256": "8763d7397f8c9358ac87325a39998c82e41879dae603b515f58a748aea1cee17",
@@ -59925,7 +59947,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2883,
+      "line": 2901,
       "kind": "prose",
       "anchor": "return compile_noftz_module(\"wdm5\", source, module_key)",
       "anchor_sha256": "e5c9ec95bff3c85b973ad8e8a2e55bbc4c4571b49a00b38f1fb4561194c8627b",
@@ -59936,7 +59958,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2885,
+      "line": 2903,
       "kind": "prose",
       "anchor": "def load_module_no_ftz(name: str, *, no_fmad: bool = False):",
       "anchor_sha256": "a2e08507eab29d30afb8805496e96db3dd6f39cda6a4d0592740a2b9b69cd0e0",
@@ -59947,7 +59969,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2886,
+      "line": 2904,
       "kind": "prose",
       "anchor": "\"\"\"Shared direct NVRTC route retaining subnormal operands and results.\"\"\"",
       "anchor_sha256": "8e57f2547b48f179376ca5d3ea763be82cbf0543efd5c3d2382e1152e00f343a",
@@ -59958,7 +59980,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2893,
+      "line": 2911,
       "kind": "prose",
       "anchor": "options = (\"-std=c++17\", \"--ftz=false\", \"--prec-div=true\", \"--prec-sqrt=true\")",
       "anchor_sha256": "19c6663796da15d742895baf9484d4fc324c6bddaa82c50b8358bb5420d0348f",
@@ -59969,7 +59991,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2908,
+      "line": 2926,
       "kind": "prose",
       "anchor": "# DFI shares the same direct NVRTC cache and subnormal-preserving image.",
       "anchor_sha256": "576ec6bfea50e6a90ace6ff9d06e98656689cd6f9235789a7a2dab29fee893c8",
@@ -59980,7 +60002,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2909,
+      "line": 2927,
       "kind": "prose",
       "anchor": "compile_module_preserving_subnormals = compile_ishmael_no_ftz",
       "anchor_sha256": "451ad6d66254fbdbf2adc860da40d1622aa4e6e9204df79cf1fa216c43b6a6a8",
@@ -59991,7 +60013,7 @@
     },
     {
       "file": "woof/core/kernels/__init__.py",
-      "line": 2977,
+      "line": 2995,
       "kind": "prose",
       "anchor": "load_module_no_ftz = _mode_split_cache(load_module_no_ftz, observe=True)",
       "anchor_sha256": "6f8ae07b1d4baa77ae94c493987f56eef5ce069234b490e4340e645b3904eb41",
@@ -65028,6 +65050,28 @@
       "attribution": "unattributed"
     },
     {
+      "file": "woof/core/noahmp_gfs.py",
+      "line": 303,
+      "kind": "prose",
+      "anchor": "# subnormals is built right (7e-5 K from NOAA's Fortran, as CUDA's).  The flush itself changes no word on CUDA.",
+      "anchor_sha256": "5186655445a376921dfa1db87015c933b995d8e3e70a2143c1805aa8bf247dae",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
+      "file": "woof/core/noahmp_gfs.py",
+      "line": 304,
+      "kind": "prose",
+      "anchor": "flags.append(\"--ftz=false\")",
+      "anchor_sha256": "f566f33a45f9a4d529cad89361ca5b9d72eb52cf7e91a4a20ff6547d46759018",
+      "route": null,
+      "mechanism": null,
+      "asserted_token": null,
+      "attribution": "unattributed"
+    },
+    {
       "file": "woof/core/noahmp_kernel_sources.py",
       "line": 118,
       "kind": "prose",
@@ -65469,7 +65513,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 2727,
+      "line": 2728,
       "kind": "prose",
       "anchor": "# The FTZ receipt's probe rides the production loader from the same",
       "anchor_sha256": "75c3f0473733e9afa9e3d7d9d9230537ef1cb78f9e5b6cc2d4d6828fcdc97f33",
@@ -65480,7 +65524,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 2730,
+      "line": 2731,
       "kind": "prose",
       "anchor": "\"ftz_probe\": 0,",
       "anchor_sha256": "3bb7365d1801c6f82b6bd565fa112638740c9bf31ab17e74f29348ed03a9d956",
@@ -65491,7 +65535,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 4295,
+      "line": 4296,
       "kind": "prose",
       "anchor": "# Direct no-FTZ units compose their math and radar headers. The column",
       "anchor_sha256": "184948054ba022bbad69bebea2f81b001a2e7b7ecb87d70239779c61b7c82b7a",
@@ -65502,7 +65546,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 4313,
+      "line": 4314,
       "kind": "prose",
       "anchor": "# Strict -std=c++17 --fmad=false --ftz=false: acm2_pbl_column keeps scalars",
       "anchor_sha256": "9e2c3aa7d94671e8f147fc58dbf1a25417824d5ce144d07fe2b7ca715d74fb41",
@@ -65513,7 +65557,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 4808,
+      "line": 4809,
       "kind": "prose",
       "anchor": "# the direct NVRTC route (--ftz=false); the column arrays live in a",
       "anchor_sha256": "f2e5728c42b24c29e0cdbaee8dae62e5470b144a7383f39941bdf8b4959d8e1e",
@@ -65524,7 +65568,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 4814,
+      "line": 4815,
       "kind": "prose",
       "anchor": "# --ftz=false and strict-only --fmad=false, priced as acm2pbl_composed. Its column",
       "anchor_sha256": "8c902ee0768eea050e9eb4c49a9c618660b542f690745a745db2cbb4e0f91960",
@@ -65535,7 +65579,7 @@
     },
     {
       "file": "woof/core/preflight.py",
-      "line": 4821,
+      "line": 4822,
       "kind": "prose",
       "anchor": "# MRF's column unit uses the direct no-FTZ compiler; the separate",
       "anchor_sha256": "c58e3c51ed2580a30a90a625ada80e2683a99b24f0ab860af67502df588d0d58",
@@ -65634,7 +65678,7 @@
     },
     {
       "file": "woof/core/regional_speed.py",
-      "line": 1143,
+      "line": 1176,
       "kind": "prose",
       "anchor": "subnormal roughness distinct, which leaves 1,814 binary64 instructions in sfclay_column's",
       "anchor_sha256": "0fe649b50d31064c2572f9f01572e5418d385924358d6a12d64f8ad6272e0380",
@@ -65645,7 +65689,7 @@
     },
     {
       "file": "woof/core/regional_speed.py",
-      "line": 1144,
+      "line": 1177,
       "kind": "prose",
       "anchor": "fast-libm image.  In fast libm the floor is applied in binary32: a subnormal z0 then reads as",
       "anchor_sha256": "735f1360d94c0202ec5b2a3030610b1b3428b776584f3a49c33ddfb591d3e2b0",

@@ -350,14 +350,14 @@
   "sides": 64
  },
  "core/kernels/fast/rrtmgp_rte_default.cu.diff": {
-  "conditions": "64c5c7324d02f6fe",
+  "conditions": "8d140ae2706fa728",
   "open": {
    "rrf_compute_flavor_weight: (cm > 2.3509887e-38f)#1: never false": "",
    "rrf_compute_flavor_weight: (g0 == 0)#1: never true": "",
    "rrtmgp_fused_lw_pair: (im == 0)#1: never true": "",
+   "rrtmgp_fused_lw_pair: (path_a > tau_thresh)#1: never false": "",
    "rrtmgp_fused_lw_pair: b < nband#1: never false": "",
    "rrtmgp_fused_lw_pair: b < nband#2: never false": "",
-   "rrtmgp_fused_lw_pair: col >= ncol || gpt >= ngpt || nlay > 62#1: never true": "",
    "rrtmgp_fused_lw_pair: col >= ncol || gpt >= ngpt || nlay > 63#1: never true": "",
    "rrtmgp_fused_lw_pair: col >= ncol || gpt >= ngpt || nlay > 85#1: never true": "",
    "rrtmgp_fused_lw_pair: ct > 0.0f#2: never false": "",
@@ -369,7 +369,6 @@
    "rrtmgp_fused_sw_pair: (mu0_top > 0.0f)#1: never false": "",
    "rrtmgp_fused_sw_pair: (tau_g > 2.3509887e-38f)#1: never false": "",
    "rrtmgp_fused_sw_pair: b < nband#1: never false": "",
-   "rrtmgp_fused_sw_pair: col >= ncol || gpt >= ngpt || nlay > 50#1: never true": "",
    "rrtmgp_fused_sw_pair: col >= ncol || gpt >= ngpt || nlay > 51#1: never true": "",
    "rrtmgp_fused_sw_pair: col >= ncol || gpt >= ngpt || nlay > 81#1: never true": "",
    "rrtmgp_fused_sw_pair: ct > 0.0f#2: never false": "",
@@ -409,6 +408,7 @@
    "rrtmgp_lw_noscat_pair: top_at_1#7: never true": "",
    "rrtmgp_lw_noscat_pair: top_at_1#8: never true": "",
    "rrtmgp_lw_noscat_pair: top_at_1#9: never true": "",
+   "rrtmgp_sw_2stream_pair: clr_dir_on#1: never true": "",
    "rrtmgp_sw_2stream_pair: col >= ncol#1: never true": "the launch grid ends with the array here, so no thread falls outside it",
    "rrtmgp_sw_2stream_pair: fz_have_mask#1: never false": "",
    "rrtmgp_sw_2stream_pair: gpt >= ngpt#1: never true": "",
@@ -418,7 +418,7 @@
    "rrtmgp_sw_2stream_pair: nlay > 51#1: never true": "",
    "rrtmgp_sw_2stream_pair: nlay > 81#1: never true": ""
   },
-  "sides": 412
+  "sides": 396
  },
  "core/kernels/fast/tiedtke.cu.diff": {
   "conditions": "2822fe84bfacc9f1",
