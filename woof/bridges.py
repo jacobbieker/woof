@@ -50,6 +50,7 @@ guarantee is the original one.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 from pathlib import Path
 import re
@@ -2572,9 +2573,6 @@ def check_startup_bridges() -> None:
     from woof.netcdf_bridge import NETCDF_NAME, netcdf_candidates, reader_abi_problem
 
     package = native_package.installed()
-    if package.remedy is not None:
-        raise StaleBridgeError(f"{package.problem}\n  {package.remedy}")
-
     fallback = []
     pins = None
     platform = bridge_assets.host_platform() or (
@@ -2594,6 +2592,10 @@ def check_startup_bridges() -> None:
         if os.environ.get(artifact.env_var) and not candidates[0].is_file():
             raise _bridge_refusal(name, candidates[0], f"set by {artifact.env_var} is missing")
         path = next((p for p in candidates if p.is_file()), None)
+        # An archive that could not be unpacked matters only where nothing ahead of the package is chosen.
+        if package.remedy is not None and (path or not artifact.on_demand) and path not in tuple(
+                itertools.takewhile(lambda p: p.parent != packaged_bridge_dir(), candidates)):
+            raise StaleBridgeError(f"{package.problem}\n  {package.remedy}")
         if path is None:
             continue
         status = checkout_build_status(path)

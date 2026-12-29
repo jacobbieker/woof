@@ -170,6 +170,43 @@ EXACT_APART = {
         "a rounding decides in Grell-Freitas whether a column rains: 48 of 3072 columns move, 29 to 36 by one flipped bit of the start",
         {"rate rqc": 1.0e-5, "surface_raincv": 1.0e-5})}
 
+#: Suites where Grell-Freitas, on Metal, moves more columns than one flipped bit of the start does: the most columns that may move,
+#: and the change of the temperature tendency (K/day) that counts as moved.  Measured (Apple M3 Max): 45 of 3072 columns, one flipped
+#: bit moves 35, 36, 36 and 35; the largest cell is 1429.4 K/day against 1429.4, 1429.4, 331 and 1210.  On CUDA nothing is apart.
+GF_COLUMNS = {"ccpp-tke-edmf-thompson-mm5-noah-gf-rte-v1": (55, 0.5)}
+
+
+def only_grell_freitas_moved(limit, ordinary, fast, nudges, said, **how):
+    """The difference is that a rounding decides in Grell-Freitas how a column convects, and nothing else.
+
+    No more than ``limit`` columns move, none by more than a flipped bit moves one, all of them where the scheme is active or a
+    flipped bit moves them too; every other column holds the ordinary limits."""
+    most, threshold = limit
+    moved = [(np.abs(run["rate rtheta"].astype(np.float64) - ordinary["rate rtheta"]) > threshold).any(axis=0) for run in (fast, *nudges)]
+    reach = np.logical_or.reduce([(run["rthcuten"] != 0).any(axis=0) for run in (ordinary, *nudges)] + moved[1:])
+    assert moved[0].sum() <= most, f"{moved[0].sum()} columns move, {[int(m.sum()) for m in moved[1:]]} by a flipped bit"
+    assert not (moved[0] & ~reach).any(), f"columns move where Grell-Freitas is not active: {np.argwhere(moved[0] & ~reach)[:8].tolist()}"
+    for name in (line.split(": ")[0] for line in said):
+        size = [float(np.nanmax(np.abs(run[name].astype(np.float64) - ordinary[name]))) for run in (fast, *nudges)]
+        assert size[0] <= 1.05 * max(size[1:]), f"{name}: a cell {size[0]:.3g} apart, {max(size[1:]):.3g} by a flipped bit"
+
+    def held(run):
+        out = {}
+        for name in (name for name in ordinary if name in run):
+            near = np.zeros(run[name].shape[-2:], bool)       # a staggered field has one column more: both its neighbours count
+            near[:reach.shape[0], :reach.shape[1]] |= reach
+            near[-reach.shape[0]:, -reach.shape[1]:] |= reach
+            out[name] = np.where(near, ordinary[name], run[name])
+        return out
+
+    for nudged in nudges:
+        rest = faults({name: ordinary[name] for name in fast if name in ordinary}, held(fast), held(nudged), **how)
+        if not rest:
+            break
+    assert not rest, "outside the columns Grell-Freitas reaches: " + "; ".join(rest)
+    pytest.xfail(f"a rounding decides in Grell-Freitas how {moved[0].sum()} of {reach.size} columns convect, "
+                 f"{[int(m.sum()) for m in moved[1:]]} by one flipped bit of the start: " + "; ".join(said))
+
 
 def words_of_wrf():
     """The settings under which both forms run WRF's statements: the corrections with a key of their own are off."""
@@ -187,7 +224,7 @@ def test_a_plain_run_is_the_strict_one(tmp_path, suite, before):
         pytest.skip(EXACT_BY_DECLARATION[suite])
     options = WHOLE[suite] if before == "strict" else {**WHOLE[suite], **words_of_wrf()}
     ordinary, nudged = (process(tmp_path, options, STRICT if before == "strict" else EXACT, seed) for seed in (None, 11))
-    fast = process(tmp_path, options, PLAIN)
+    fast, whole, nudges = process(tmp_path, options, PLAIN), ordinary, [nudged]
     if before == "exact":            # that process also keeps WRF's own copies of the rates (rublten and so on) for its history
         ordinary = {name: values for name, values in ordinary.items() if name in fast or name.startswith("rate ")}
         if WHOLE[suite].get("sf_surface_physics") == 3:         # it leaves RUC's sums at zero, as WRF does (physics.py)
@@ -197,9 +234,11 @@ def test_a_plain_run_is_the_strict_one(tmp_path, suite, before):
     for seed in (12, 13, 14) if before == "exact" else ():
         if not said:
             break       # one nudge may miss the cell at a threshold that another one moves: a field is apart if it is so from all four
-        more = {line.split(" by ")[0] for line in faults(ordinary, fast, process(tmp_path, options, EXACT, seed),
-                                                      size=SIZE.get(suite, 2e-6), absolute=floors(suite))}
+        nudges.append(process(tmp_path, options, EXACT, seed))
+        more = {line.split(" by ")[0] for line in faults(ordinary, fast, nudges[-1], size=SIZE.get(suite, 2e-6), absolute=floors(suite))}
         said = [line for line in said if line.split(" by ")[0] in more]
     if said and before == "exact" and suite in EXACT_APART:
         apart_as_stated(*EXACT_APART[suite], ordinary, fast, said)
+    if said and before == "exact" and suite in GF_COLUMNS:
+        only_grell_freitas_moved(GF_COLUMNS[suite], whole, fast, nudges, said, size=SIZE.get(suite, 2e-6), absolute=floors(suite))
     assert not said, f"{suite}: {len(said)} fields: " + "; ".join(said)

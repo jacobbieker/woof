@@ -8190,7 +8190,8 @@ It needs CMake and the Xcode command-line tools (`brew install cmake`,
 The first command that needs one unpacks them all, about 105 MB, into
 `~/.cache/woof/native/<checksum>` (under `$XDG_CACHE_HOME` when that is set).
 Nothing is downloaded. `WOOF_NATIVE_DIR` names another folder, for example when
-the home folder is full or cannot be written. Each release that changes a
+the home folder is full or cannot be written. Take a folder that only you, or an
+administrator you trust, can write to: woof runs the programs it finds there. Each release that changes a
 program unpacks its own set, and woof never deletes an older one: when no woof
 is running, `rm -r ~/.cache/woof/native` removes them all, and the next command
 unpacks the current set again.
