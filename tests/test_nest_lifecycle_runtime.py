@@ -479,6 +479,21 @@ def _detach_model(nodes):
         _prepared_by_grid_id={gid: object() for gid in nodes})
 
 
+def test_detaching_a_retired_streamed_nest_frees_its_tiles_and_store(monkeypatch):
+    """Breakage: a retired streamed newborn held its tile buffers and pinned store to the end of the run."""
+    from woof.core import streaming
+    released = []
+    monkeypatch.setattr(streaming, "release_outgoing_store", released.append)
+    run = SimpleNamespace(closed=False)
+    run.close = lambda: setattr(run, "closed", True)
+    stepper = SimpleNamespace(tiled_run=run)
+    root = _tree_node(1)
+    model = _detach_model({1: root, 2: _tree_node(2, root)})
+
+    assert _detach_retired_children(model, [2], None, {2: stepper}) == [2]
+    assert run.closed and released == [stepper]
+
+
 def test_detaching_a_retired_parent_takes_its_whole_subtree():
     root = _tree_node(1)
     d02 = _tree_node(2, root)
