@@ -8,7 +8,7 @@ releases and is kept as upstream wrote it.
 ## Unreleased
 
 - `woof hex ocean run`: MPAS-Ocean v8.4.2's `highFrequencyOutput` analysis member
-  (`config_AM_highFrequencyOutput_enable`), 90 fields at the surface, 250 m and the bottom. Four faults of v8.4.2
+  (`config_AM_highFrequencyOutput_enable`), 82 fields at the surface, 250 m and the bottom. Four faults of v8.4.2
   are corrected by default, each with a go-back key: `woof_hf_level_search` (a depth below the grid took level 1),
   `woof_hf_layer_average_weight` (the 100 to 250 m average weighted its first level by the wrong thickness),
   `woof_hf_dry_edge_velocity` (-1e34 on edges below the sea floor entered the startup record's means) and
