@@ -22,7 +22,9 @@ temperatures; here each surface is a *facet* with a live temperature:
 
 The temperatures are float32 pairs (``t_hi + t_lo``): a step's increment is
 usually far below one float32 word of 300 K.  The surface's shortwave and
-longwave terms enter the same step (``q_sw``, ``lw_in``).
+longwave terms enter the same step (``q_sw``, ``lw_in``): the longwave a
+facet receives from the sky and the ground through its view factors, and
+its emission to them (the walls it sees are taken at its own temperature).
 
 Checkpoints carry the facets as records keyed by face, ``(global mass-cell
 index) * 5 + slot`` with the slots of :data:`woof.core.obstacles.HEAT_FACES`,
@@ -79,6 +81,8 @@ DEFAULT_MATERIAL = "concrete"
 #: (horizontal heat flow) and 0.10 for roofs (heat flow upward).
 INDOOR_COEFFICIENT = {"wall": 1.0 / 0.13, "roof": 1.0 / 0.10}
 
+#: Stefan-Boltzmann (W m-2 K-4), the kernel's OBF_SIGMA.
+SIGMA = 5.67e-8
 #: The view-factor rays per facet: cosine-weighted rings about the facet's
 #: normal, each ring split into equal azimuths (equal weights).
 SKY_RINGS = 16
@@ -155,6 +159,10 @@ class Facets:
     #: ``dict(direction=(x, y, z) grid frame, direct_horizontal=W m-2,
     #: diffuse=W m-2, ground_albedo=...)``; None reads the physics driver.
     sun_override: dict | None = None
+    #: A prescribed longwave for idealised runs without radiation:
+    #: ``dict(sky=W m-2, ground_temperature=K, ground_emissivity=...)``;
+    #: None reads the physics driver (GLW, TSK, EMISS).
+    lw_override: dict | None = None
     #: The radiation period whose sun ``q_sw`` holds (not checkpointed: a
     #: resume recomputes it from the same held fields and time).
     sun_period: object = None
@@ -205,7 +213,8 @@ class Facets:
             thickness=f32(self.thickness), conductivity=f32(self.conductivity),
             heat_capacity=f32(self.heat_capacity), emissivity=f32(self.emissivity),
             h_in=f32(self.h_in), q_sw=cp.zeros(n, cp.float32),
-            lw_in=cp.zeros(n, cp.float32), hflux=cp.zeros(n, cp.float32),
+            lw_in=cp.zeros(n, cp.float32), lw_view=cp.ones(n, cp.float32),
+            hflux=cp.zeros(n, cp.float32),
             q_surf=cp.zeros(n, cp.float32), q_inside=cp.zeros(n, cp.float32),
             work_c=cp.zeros((n, NODES), cp.float32),
             work_d=cp.zeros((n, NODES), cp.float32))
@@ -214,6 +223,7 @@ class Facets:
         if self.f_sky is not None:
             self.device["f_sky"] = cp.asarray(self.f_sky)
             self.device["f_ground"] = cp.asarray(self.f_ground)
+            self.device["lw_view"] = cp.asarray(self.f_sky + self.f_ground)
         return self
 
 
@@ -306,6 +316,7 @@ def attach_geometry(facets: Facets, cells, cfg, z_w, solid, *,
     if facets.device is not None:
         facets.device["f_sky"] = cp.asarray(facets.f_sky)
         facets.device["f_ground"] = cp.asarray(facets.f_ground)
+        facets.device["lw_view"] = cp.asarray(facets.f_sky + facets.f_ground)
 
 
 def _upload_geometry(facets: Facets) -> None:
@@ -428,6 +439,40 @@ def update_sun(state, cfg, facets: Facets) -> None:
     facets.lit = lit
 
 
+def update_longwave(state, facets: Facets) -> bool:
+    """Each facet's incoming longwave (W m-2) from the sky and the ground
+    through its view factors:
+    ``F_sky GLW + F_ground (eps_g sigma T_g^4 + (1 - eps_g) GLW)``, with the
+    radiation driver's GLW, the land surface's TSK and EMISS at the
+    facet's column (every step: the ground's temperature moves).  False
+    (longwave off) without a longwave scheme or prescribed longwave."""
+    import cupy as cp
+    d = facets.device
+    col = d["column"]
+    if facets.lw_override is not None:
+        lw = facets.lw_override
+        glw = cp.float32(lw["sky"])
+        tg = cp.float32(lw["ground_temperature"])
+        eg = cp.float32(lw.get("ground_emissivity", 1.0))
+    else:
+        driver = getattr(state, "physics", None)
+        if driver is None or not int(getattr(driver, "ra_lw_physics", 0) or 0):
+            return False
+        f = driver.fields
+        missing = [n for n in ("glw", "tsk", "emiss") if n not in f]
+        if missing:
+            raise RuntimeError(
+                "obstacle_heat_opt = 2 reads the ground's longwave from "
+                f"GLW, TSK and EMISS; this run has no {', '.join(missing)}")
+        glw = f["glw"].ravel()[col]
+        tg = f["tsk"].ravel()[col]
+        eg = f["emiss"].ravel()[col]
+    sigma = cp.float32(SIGMA)
+    ground = eg * sigma * tg ** 4 + (cp.float32(1.0) - eg) * glw
+    d["lw_in"][...] = d["f_sky"] * glw + d["f_ground"] * ground
+    return True
+
+
 def attach(state, cfg, cells, *, z_w=None, solid=None, periodic=(True, True)) -> Facets | None:
     """Build ``state._obstacle_facets`` from the heat cells; a resumed
     domain installs the records its checkpoint carried."""
@@ -481,9 +526,11 @@ def apply(state, cfg, cells, *, final: bool) -> None:
             state.u, state.v, state.w, state.dnw, state.msft,
             np.int32(bool(state.has_msf)), state.rth_t, d["hflux"]))
     if final:
+        lw_on = False
         if facets.rays is not None:
             update_sun(state, cfg, facets)
-        step(facets, cfg.dt, lw_on=False)
+            lw_on = update_longwave(state, facets)
+        step(facets, cfg.dt, lw_on=lw_on)
 
 
 def step(facets: Facets, dt: float, *, lw_on: bool) -> None:
@@ -495,14 +542,16 @@ def step(facets: Facets, dt: float, *, lw_on: bool) -> None:
             np.int32(n), np.int32(NODES), np.float32(dt),
             np.float32(facets.indoor_temperature), d["thickness"],
             d["conductivity"], d["heat_capacity"], d["emissivity"], d["h_in"],
-            d["q_sw"], d["lw_in"], np.int32(bool(lw_on)), d["hflux"],
+            d["q_sw"], d["lw_in"], d["lw_view"], np.int32(bool(lw_on)),
+            d["hflux"],
             d["t_hi"], d["t_lo"], d["work_c"], d["work_d"], d["q_surf"],
             d["q_inside"]))
 
 
 def slab_probe(*, nodes: int, steps: int, dt: float, t_start, thickness,
                conductivity, heat_capacity, q_sw, h_in=0.0, t_in=0.0,
-               hflux=0.0, emissivity=0.9, lw_in=0.0, lw_on=False):
+               hflux=0.0, emissivity=0.9, lw_in=0.0, lw_view=1.0,
+               lw_on=False):
     """The step kernel alone on standalone slabs (the conduction checks):
     ``steps`` steps of ``nodes`` nodes from ``t_start``; returns the
     temperatures (float64 of the pair), ``q_surf`` and ``q_inside`` of the
@@ -517,7 +566,7 @@ def slab_probe(*, nodes: int, steps: int, dt: float, t_start, thickness,
     q_surf, q_inside = cp.zeros(n, cp.float32), cp.zeros(n, cp.float32)
     args = [full(thickness), full(conductivity), full(heat_capacity),
             full(emissivity), full(h_in), cp.asarray(q_sw), full(lw_in),
-            np.int32(bool(lw_on)), full(hflux)]
+            full(lw_view), np.int32(bool(lw_on)), full(hflux)]
     fn = _module().get_function("obstacle_facet_step")
     before = None
     for i in range(int(steps)):
@@ -619,7 +668,7 @@ def gather(parts) -> dict:
     return {name: value[keep] for name, value in out.items()}
 
 
-__all__ = ["NORMALS", "SKY_AZIMUTHS", "SKY_RINGS", "attach_geometry", "cast",
+__all__ = ["SIGMA", "update_longwave", "NORMALS", "SKY_AZIMUTHS", "SKY_RINGS", "attach_geometry", "cast",
            "sky_directions", "sun_vector", "update_sun", "DEFAULT_MATERIAL", "Facets", "HEADER_KEY", "INDOOR_COEFFICIENT",
            "LAYERS", "MATERIALS", "Material", "NAMESPACE", "NODES", "RECORDS",
            "apply", "attach", "build", "gather", "header", "manifest",

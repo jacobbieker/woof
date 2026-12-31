@@ -29,8 +29,10 @@
 //   (c_i/dt + sum g) d_i - g d_(i-1) - g d_(i+1) = r_i
 // c_i = C h per node (C h / 2 at both surfaces), g = k / h, r_i the explicit
 // conduction plus the surface terms: at the skin
-//   q_sw + hflux + eps (lw_in - sigma T0^4),  the emission linearised
-//   implicitly (4 eps sigma T0^3 on the diagonal);
+//   q_sw + hflux + eps (lw_in - v sigma T0^4),  the emission linearised
+//   implicitly (4 eps v sigma T0^3 on the diagonal), v = lw_view the
+//   facet's view of the sky and ground (the rest of its hemisphere is other
+//   walls, taken at its own temperature, so that exchange nets to zero);
 // at the inside surface h_in (T_in - T_nl), implicit.  Summing the rows
 // telescopes the conduction away, so sum c_i d_i = dt (q_surf + q_inside)
 // with q_surf and q_inside the fluxes written out: the slab stores exactly
@@ -123,7 +125,7 @@ extern "C" __global__ void obstacle_facet_step(
     int nface, int nn, float dt, float t_in,
     const float *thick, const float *cond, const float *heatcap,
     const float *emis, const float *h_in, const float *q_sw,
-    const float *lw_in, int lw_on, const float *hflux,
+    const float *lw_in, const float *lw_view, int lw_on, const float *hflux,
     float *t_hi, float *t_lo, float *work_c, float *work_d,
     float *q_surf, float *q_inside) {
     int f = blockDim.x * blockIdx.x + threadIdx.x;
@@ -142,9 +144,10 @@ extern "C" __global__ void obstacle_facet_step(
     float lin = 0.0f;
     if (lw_on) {
         float t3 = __fmul_rn(__fmul_rn(t0, t0), t0);
-        float emit = __fmul_rn(__fmul_rn(OBF_SIGMA, t3), t0);
+        float sv = __fmul_rn(OBF_SIGMA, lw_view[f]);
+        float emit = __fmul_rn(__fmul_rn(sv, t3), t0);
         source = __fadd_rn(source, __fmul_rn(emis[f], __fsub_rn(lw_in[f], emit)));
-        lin = __fmul_rn(__fmul_rn(4.0f, __fmul_rn(emis[f], OBF_SIGMA)), t3);
+        lin = __fmul_rn(__fmul_rn(4.0f, __fmul_rn(emis[f], sv)), t3);
     }
     float hin = h_in[f];
     float inside = __fmul_rn(hin, __fsub_rn(__fsub_rn(t_in, hi[nl]), lo[nl]));
