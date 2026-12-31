@@ -17,6 +17,7 @@ words.  tests/test_var_radiance_device.py.
 
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 
 import numpy as np
@@ -110,6 +111,49 @@ extern "C" __global__ void woof_rad_scatter_ordered(
   double acc = field[target[t]];
   for (long long e = start[t]; e < start[t + 1]; ++e) acc = acc + v[entry[e]];
   field[target[t]] = acc;
+}
+
+// VarBC's control block (woof/da/var/varbc.py _Control), the host's serial sums in its order.
+// One thread per control index g of entry base[g] (npred[g] predictors, matrix at moff[g]):
+// out[g] = sum_j x[base + j] * m[i, j] from 0, left to right (diag: x[g] * m[i, j], wrfda_exact's grad_jp).
+extern "C" __global__ void woof_vbc_matvec(
+    int size, const int* base, const int* npred, const long long* moff, const double* m,
+    const double* x, int diag, double* out)
+{
+  int g = blockIdx.x * blockDim.x + threadIdx.x;
+  if (g >= size) return;
+  int o = base[g], n = npred[g];
+  const double* row = m + moff[g] + (long long)(g - o) * n;
+  double acc = 0.0;
+  for (int j = 0; j < n; ++j) acc = acc + (diag ? x[g] : x[o + j]) * row[j];
+  out[g] = acc;
+}
+
+// da_varbc_tl: one thread per good (observation, channel) row: y += sum_i p[i] pred[i], i in order.
+extern "C" __global__ void woof_vbc_tl_add(
+    long long nrow, const long long* yidx, const long long* prow, const int* rbase, const int* rnp,
+    const double* pred, const double* p, double* y)
+{
+  long long r = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (r >= nrow) return;
+  const double* pr = pred + prow[r];
+  const double* pp = p + rbase[r];
+  double acc = 0.0;
+  for (int i = 0; i < rnp[r]; ++i) acc = acc + pp[i] * pr[i];
+  y[yidx[r]] = y[yidx[r]] + acc;
+}
+
+// da_varbc_adj's pixel sum: one thread per control index, its entry's good rows in order.
+extern "C" __global__ void woof_vbc_ad_pa(
+    int size, const int* base, const long long* rstart, const long long* rend,
+    const long long* yidx, const long long* prow, const double* pred, const double* y, double* pa)
+{
+  int g = blockIdx.x * blockDim.x + threadIdx.x;
+  if (g >= size) return;
+  int i = g - base[g];
+  double acc = 0.0;
+  for (long long r = rstart[g]; r < rend[g]; ++r) acc = acc + y[yidx[r]] * pred[prow[r] + i];
+  pa[g] = acc;
 }
 """
 
@@ -215,3 +259,105 @@ class DeviceBatch:
             _fn("woof_rad_ad_ps")(_grid(self.n), (_TPB,), (
                 np.int64(self.n), np.int32(self.nchan), self.dx, self.dy, self.dxm, self.dym, self.kps, yb, vp))
             self.surface.add(vp, fps)
+
+
+class DeviceVarBC:
+    """A :class:`~woof.da.var.varbc._Control` resident on the GPU (binary64): its TL, AD and ``grad Jp`` as the
+    host's operations in the host's order (the serial sums by one thread each), so the host's words."""
+
+    def __init__(self, ctl):
+        cp = _cp()
+        base, npred, moff, mat, matt, coef, rows, pos = [], [], [], [], [], [], [], []
+        yidx, prow, rbase, rnp, preds, rstart, rend = [], [], [], [], [], [], []
+        nrow = npos = mo = 0
+        for entry in ctl.layout:
+            bc, o = entry["bc"], int(entry["offset"])
+            n = int(bc.npred)
+            vtox = np.asarray(bc.vtox, dtype=np.float64).reshape(n, n)
+            bg = np.asarray(bc.bgerr, dtype=np.float64)
+            c = np.zeros(n)
+            for i in range(n):
+                if bg[i] > 0.0:
+                    c[i] = 1.0 / math.sqrt(bg[i])
+            r0 = nrow
+            for kb, ch, pred in entry["members"]:
+                good = np.flatnonzero(ctl.good[kb][:, ch])
+                nchan = ctl.good[kb].shape[1]
+                yidx.append(int(ctl.offsets[kb]) + good * nchan + ch)
+                preds.append(np.ascontiguousarray(np.asarray(pred, dtype=np.float64)[good]).ravel())
+                prow.append(npos + np.arange(good.size, dtype=np.int64) * n)
+                npos += good.size * n
+                nrow += good.size
+            rbase.append(np.full(nrow - r0, o, np.int32))
+            rnp.append(np.full(nrow - r0, n, np.int32))
+            base += [o] * n
+            npred += [n] * n
+            moff += [mo] * n
+            mo += n * n
+            mat.append(vtox.ravel())
+            matt.append(vtox.T.ravel())
+            coef.append(c)
+            rows.append(np.array([_serial(vtox[i, :]) for i in range(n)]))
+            pos.append(bg > 0.0)
+            rstart += [r0] * n
+            rend += [nrow] * n
+        self.size = int(ctl.size)
+        self.jp_form = ctl.jp_form
+        cat = lambda a, dt: np.concatenate(a).astype(dt) if a else np.zeros(0, dt)
+        up = lambda a, dt: cp.asarray(np.ascontiguousarray(a, dtype=dt))
+        self.base, self.npred, self.moff = up(base, np.int32), up(npred, np.int32), up(moff, np.int64)
+        self.m, self.mt = up(cat(mat, np.float64), np.float64), up(cat(matt, np.float64), np.float64)
+        coef = cat(coef, np.float64)
+        rows = cat(rows, np.float64)
+        self.coef, self.rows, self.w = up(coef, np.float64), up(rows, np.float64), up(coef * rows, np.float64)
+        self.pos = up(cat(pos, bool), bool)
+        self.nrow = nrow
+        self.yidx, self.prow = up(cat(yidx, np.int64), np.int64), up(cat(prow, np.int64), np.int64)
+        self.rbase, self.rnp = up(cat(rbase, np.int32), np.int32), up(cat(rnp, np.int32), np.int32)
+        self.pred = up(cat(preds, np.float64), np.float64)
+        self.rstart, self.rend = up(rstart, np.int64), up(rend, np.int64)
+
+    def _matvec(self, m, x, diag=False):
+        cp = _cp()
+        out = cp.empty(self.size, dtype=np.float64)
+        if self.size:
+            _fn("woof_vbc_matvec")(_grid(self.size), (_TPB,), (
+                np.int32(self.size), self.base, self.npred, self.moff, m, x, np.int32(bool(diag)), out))
+        return out
+
+    @staticmethod
+    def _f64(v):
+        return _cp().ascontiguousarray(_cp().asarray(v), dtype=np.float64).reshape(-1)
+
+    def tl_add(self, y, v) -> None:
+        """``da_varbc_tl`` into the flat binary64 device ``y`` (the term's layout) for the block ``v``."""
+        p = self._matvec(self.m, self._f64(v))
+        if self.nrow:
+            _fn("woof_vbc_tl_add")(_grid(self.nrow), (_TPB,), (
+                np.int64(self.nrow), self.yidx, self.prow, self.rbase, self.rnp, self.pred, p, y))
+
+    def ad(self, y):
+        """``da_varbc_adj`` of the flat binary64 device ``y``: the block's adjoint, on the device."""
+        pa = _cp().empty(self.size, dtype=np.float64)
+        if self.size:
+            _fn("woof_vbc_ad_pa")(_grid(self.size), (_TPB,), (
+                np.int32(self.size), self.base, self.rstart, self.rend, self.yidx, self.prow, self.pred,
+                self._f64(y), pa))
+        return self._matvec(self.m, pa)
+
+    def jp_grad(self, v):
+        """``grad Jp`` of the block ``v`` (binary64, on the device), each ``jp_form`` as the host's."""
+        cp = _cp()
+        v = self._f64(v)
+        if self.jp_form == "wrfda":
+            return self.w * ((self.coef * v) * self.rows)
+        if self.jp_form == "wrfda_exact":
+            return cp.where(self.pos, self.coef * self._matvec(self.m, v, diag=True), 0.0)
+        return self._matvec(self.mt, self.coef * (self.coef * self._matvec(self.m, v)))
+
+
+def _serial(a) -> float:
+    acc = 0.0
+    for x in np.ravel(a).tolist():
+        acc = acc + x
+    return acc
