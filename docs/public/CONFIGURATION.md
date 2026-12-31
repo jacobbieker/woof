@@ -1493,6 +1493,7 @@ face of a solid obstacle cell, horizontal and vertical. It needs
 `obstacle_opt = 1` or `2` under `diff_opt = 2`, `km_opt = 2` or `3` and
 `bl_pbl_physics = 0`. Off, or with no solid cell, nothing changes. See
 [BUILDINGS.md](BUILDINGS.md).
+
 `nest_loglaw_fill` (default `0`, woof's own, set on a nest) shares the
 parent's first layer among the child's finer layers inside it by the log
 law at the child's lateral faces: the u and v the parent hands the
