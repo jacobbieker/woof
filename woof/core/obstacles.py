@@ -32,7 +32,9 @@ path is the code that ran before. Scalars are not masked: advection through
 a blocked face vanishes with its velocity, but sub-grid diffusion across it
 does not, and buildings exchange no heat or moisture (documented
 limitations).  ``obstacle_opt = 2`` is all of the above plus chem rows kept
-out of the solid cells (:mod:`woof.core.obstacle_scalars`).
+out of the solid cells (:mod:`woof.core.obstacle_scalars`), and
+``obstacle_diffusion_opt = 1`` closes the sub-grid diffusion at the solid
+cells' faces (:mod:`woof.core.obstacle_diffusion`).
 """
 from __future__ import annotations
 
@@ -260,6 +262,7 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
         state._obstacles = None
         state._obstacle_heat = None
         state._obstacle_scalars = None
+        state._obstacle_diffusion = None
         return None
     digest = None
     if morph is None:
@@ -295,6 +298,7 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
                    option=int(cfg.obstacle_opt), product_sha256=digest)
     state._obstacle_heat = None
     state._obstacle_scalars = None
+    state._obstacle_diffusion = None
     if sum(counts) == 0:
         state._obstacles = None
         state._obstacles_receipt = receipt
@@ -308,6 +312,15 @@ def attach(state, cfg, morph=None) -> ObstacleFaces | None:
                                         periodic_x=periodic_x,
                                         periodic_y=periodic_y)
         receipt["scalars"] = walls.receipt
+    if getattr(cfg, "obstacle_diffusion_opt", 0):
+        # obstacle_diffusion_opt = 1: the LES closure's scalar fluxes closed
+        # at the solid cells' faces (woof.core.obstacle_diffusion).
+        from woof.core import obstacle_diffusion
+        _, solid, _ = _solid_cells(morph, z_w, cfg, _boundary_ring(cfg))
+        closed = obstacle_diffusion.build(solid > 0, periodic_x=periodic_x,
+                                          periodic_y=periodic_y)
+        receipt["diffusion"] = closed.receipt
+        state._obstacle_diffusion = closed.upload()
     if getattr(cfg, "obstacle_heat_opt", 0):
         cells = build_heat_cells(
             morph, z_w, cfg, periodic_x=periodic_x, periodic_y=periodic_y,

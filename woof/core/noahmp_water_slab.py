@@ -233,6 +233,38 @@ def _dvic_key(findings: tuple[str, ...]) -> str:
     return ":dvic-" + "+".join(findings) if findings else ""
 
 
+#: One (opt_inf, opt_run) column of k_water_selected as its own entry point, same arguments.
+_ONE_OPTION_KERNEL = """
+extern "C" __global__ void k_water_selected_one(const float *par,const float *fin,
+    const int *iin,float *fout,int *iout,int n,int inf,int run,int infdv,int soil_steps,int calculate_soil,int tdrn,int irrigation,int compaction,
+    int hydro) {{
+    noahmp_water_options::column<{inf},{run}>(par,fin,iin,fout,iout,n,infdv,soil_steps,calculate_soil,tdrn,irrigation,compaction,hydro);
+}}
+"""
+
+
+def _metal_selected_kernel(card, opt_inf, opt_run, fast_libm, dvic_corrections):
+    """k_water_selected's (opt_inf, opt_run) column on Metal, as a unit of its own.
+
+    THE BREAKAGE THIS PREVENTS: Metal built k_water_selected, which instantiates every (opt_inf, opt_run) column
+    in one function, with MMF groundwater (opt_run = 5) wrong -- zwt, smcwtd and rech came back unchanged or 0, 78
+    of 5,760 words unlike CUDA's -- or not at all (the pipeline build ran over an hour and the compiler connection
+    dropped).  The same column template as its own entry point gives CUDA's words.  The selected unit's text is
+    unchanged; CUDA keeps its one kernel.
+    """
+    from woof.core.noahmp_kernel_sources import compile_runtime_unit, runtime_unit
+    key = ("metal-one", card, opt_inf, opt_run, fast_libm, dvic_corrections)
+    if key not in _SELECTED_MODULES:
+        unit = runtime_unit("noahmp_water", selected_options=True, fast_libm=fast_libm,
+                            dvic_corrections=dvic_corrections)
+        _SELECTED_MODULES[key] = compile_runtime_unit(
+            "noahmp_water", selected_options=True, dvic_corrections=dvic_corrections,
+            module_key=(f"noahmp_water_selected:inf{opt_inf}-run{opt_run}" + (":fwd_speed_libm" if fast_libm else "")
+                        + _dvic_key(dvic_corrections)),
+            source=unit.source + _ONE_OPTION_KERNEL.format(inf=opt_inf, run=opt_run))
+    return _SELECTED_MODULES[key].get_function("k_water_selected_one")
+
+
 def evaluate_water_slab(fields: dict, n: int, *, opt_inf=1, opt_run=3, opt_infdv=0, soil_update_steps=1, calculate_soil=True, opt_tdrn=0, opt_irr=0, opt_snow_compact=1, opt_runsub=0, wetland=0, sfcheadrt=None,
                         dvic_corrections=()) -> dict:
     """Evaluate ``n`` land columns of WATER in one launch, slab in slab out.
@@ -398,11 +430,15 @@ def evaluate_water_slab(fields: dict, n: int, *, opt_inf=1, opt_run=3, opt_infdv
             card = cp.cuda.runtime.getDevice()
             fast_libm = regional_speed.fast_libm_enabled()
             skey = (card, fast_libm, dvic_corrections)
-            if skey not in _SELECTED_MODULES:
-                _SELECTED_MODULES[skey] = compile_runtime_unit(
-                    "noahmp_water", module_key="noahmp_water_selected" + _dvic_key(dvic_corrections),
-                    selected_options=True, fast_libm=fast_libm, dvic_corrections=dvic_corrections)
-            kernel = _SELECTED_MODULES[skey].get_function("k_water_selected")
+            from woof import backend
+            if backend.active() == "mlx":
+                kernel = _metal_selected_kernel(card, opt_inf, opt_run, fast_libm, dvic_corrections)
+            else:
+                if skey not in _SELECTED_MODULES:
+                    _SELECTED_MODULES[skey] = compile_runtime_unit(
+                        "noahmp_water", module_key="noahmp_water_selected" + _dvic_key(dvic_corrections),
+                        selected_options=True, fast_libm=fast_libm, dvic_corrections=dvic_corrections)
+                kernel = _SELECTED_MODULES[skey].get_function("k_water_selected")
             extra = (np.int32(opt_inf), np.int32(opt_run), np.int32(opt_infdv),np.int32(soil_update_steps),np.int32(calculate_soil),np.int32(opt_tdrn),np.int32(bool(opt_irr)),np.int32(opt_snow_compact),np.int32(hydro))
         blocks = (n + THREADS - 1) // THREADS
         # Every *input* pointer is made contiguous first.  All three are

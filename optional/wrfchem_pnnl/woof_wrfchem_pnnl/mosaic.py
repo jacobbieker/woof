@@ -25,9 +25,14 @@ _MODULES: dict = {}
 CHUNK = 2048
 
 
+#: the driver layer's sea salt and dust code takes binary32 log10 too (glibc's log10f words)
+_DEPS_EXTRA = {"mosaic_driver.cu": ("log10_flt32.cuh",), "cbmz.cu": ("log10_flt32.cuh",)}
+
+
 def _source(kernel: Path = KERNEL) -> str:
     kernels = Path(__import__("woof.core.kernels", fromlist=["x"]).__file__).parent
-    return "\n".join((kernels / dep).read_text(encoding="utf-8") for dep in _DEPS) + "\n" + \
+    deps = _DEPS + _DEPS_EXTRA.get(kernel.name, ())
+    return "\n".join((kernels / dep).read_text(encoding="utf-8") for dep in deps) + "\n" + \
         kernel.read_text(encoding="utf-8")
 
 
@@ -86,12 +91,19 @@ def setup_counts(kernel: Path = KERNEL) -> tuple[int, int, int]:
 
 
 def module_bytes(kernel: Path = KERNEL) -> int:
-    """sizeof(MosaicModule): its members in order, C's natural alignment."""
+    """sizeof the unit's module struct (MosaicModule, CbmzModule): its members in order, C's natural alignment."""
     text = kernel.read_text(encoding="utf-8")
-    body = text[text.index("struct MosaicModule {") + len("struct MosaicModule {"):]
+    head = re.search(r"struct \w+Module \{", text)      # MosaicModule, CbmzModule
+    body = text[head.end():]
     body = body[:body.index("};")]
     size, align = 0, 4
     for line in body.strip().splitlines():
+        pointers = re.match(r"\s*(?:int|float|double) \*\w+(?:, \*\w+)*;", line)
+        if pointers:      # the workspace stack pointers: 8 bytes each
+            for _ in range(line.split("//")[0].count("*")):
+                size = (size + 7) // 8 * 8 + 8
+            align = 8
+            continue
         m = re.match(r"\s*(int|float|double|bool) (\w+)(?:\[(\d+)\])?;", line)
         if not m:
             raise ValueError(f"MosaicModule member {line!r}")
@@ -195,3 +207,135 @@ def launch_column(setup_i, setup_f, rsub, clm, dtchem: float, *, vbs_nbin: int =
         fn(((n + block - 1) // block,), (block,),
            (mods, d_si, d_sf, d_sd, d_rsub, d_clm, ws, ipar, np.float32(dtchem), status))
     return cp.asnumpy(d_rsub).reshape(ncol, nk, nl), cp.asnumpy(status).reshape(ncol, 3)
+
+
+#: the driver layer (set-up, chem <-> rsub, the aerosol step, dry deposition, emissions):
+#: tools/transcribe_mosaic_driver.py
+DRIVER_KERNEL = Path(__file__).resolve().parent / "mosaic_driver.cu"
+#: per-thread workspace of mosaic_driver.cu (MO_WS_F, MO_WS_D, MO_WS_I)
+_WS = (65536, 8192, 8192)
+DRIVER_CHUNK = 128
+
+
+def runtime_names() -> list[str]:
+    """The names ``setup`` takes values for, in order: the Registry's species indices (``p_*``) and counts and the
+    namelist keys MOSAIC reads (``cfg_*``) -- oracle/mosaic_driver/runtime_names.txt."""
+    path = Path(__file__).resolve().parents[1] / "oracle" / "mosaic_driver" / "runtime_names.txt"
+    return path.read_text().split()
+
+
+def _workspace(n):
+    import cupy as cp
+    return (cp.zeros(n * _WS[0], cp.float32), cp.zeros(n * _WS[1], cp.float64), cp.zeros(n * _WS[2], cp.int32))
+
+
+class Setup:
+    """MOSAIC's set-up (WRF's ``init_data_mosaic_asect``) on device, once: ``runtime`` holds a value for every
+    ``runtime_names()`` entry.  ``template`` is the module state every column starts from; ``is_aerosol`` the
+    chem species MOSAIC carries."""
+
+    def __init__(self, runtime, *, vbs_nbin: int = 0):
+        import cupy as cp
+        rt = np.ascontiguousarray(runtime, np.int32).ravel()
+        self._runtime = rt
+        if rt.size != len(runtime_names()):
+            raise ValueError(f"setup takes {len(runtime_names())} runtime values, given {rt.size}")
+        from woof import backend
+        self.bytes = module_bytes(DRIVER_KERNEL) + 256
+        # On Metal the set-up runs on the host compiler (the same CUDA source, woof's host facade): Metal's compiler
+        # service drops the pipeline of init_data_mosaic_ptr's one 4,000-line routine (XPC_ERROR_CONNECTION_
+        # INTERRUPTED).  The template it leaves is plain data, copied to the device as it is.
+        xp = cp
+        if backend.active() == "mlx":
+            import woof.backend.hostfacade as xp
+        template = xp.zeros(self.bytes // 4, xp.int32)
+        flags = xp.zeros(256, xp.int32)
+        status = xp.zeros(1, xp.int32)
+        wf, wd, wi = (xp.zeros(n, t) for n, t in zip(_WS, (xp.float32, xp.float64, xp.int32)))
+        unit = _module(DRIVER_KERNEL) if xp is cp else xp.RawModule(code=_source(DRIVER_KERNEL), options=OPTIONS[:1])
+        unit.get_function("wrfchem_pnnl_mosaic_init")(
+            (1,), (1,), (template, xp.asarray(rt), np.int32(vbs_nbin), flags, wf, wd, wi, status))
+        if int(status.get()[0]):
+            raise RuntimeError(f"MOSAIC set-up: fatal at line {int(status.get()[0])}")
+        self.template = template if xp is cp else cp.asarray(template.get())
+        flags = flags.get()
+        names = runtime_names()
+        self.num_chem = int(rt[names.index("num_chem")])
+        self.num_moist = int(rt[names.index("num_moist")])
+        self.vbs_nbin = vbs_nbin
+        self.is_aerosol = np.asarray(flags)[:self.num_chem].astype(bool)
+
+    def _run(self, name, ncol, args_of, block=32):
+        import cupy as cp
+        chunk = min(DRIVER_CHUNK, ncol)
+        mods = cp.zeros(chunk * self.bytes // 4, cp.int32)
+        wf, wd, wi = _workspace(chunk)
+        status = cp.zeros(max(ncol, 1), cp.int32)
+        fn = _module(DRIVER_KERNEL).get_function(name)
+        for offset in range(0, ncol, chunk):
+            n = min(chunk, ncol - offset)
+            fn(((n + block - 1) // block,), (block,), args_of(offset, mods, wf, wd, wi, status))
+        st = cp.asnumpy(status)[:ncol]
+        if st.any():
+            raise RuntimeError(f"{name}: fatal at line(s) {sorted(set(st[st != 0].tolist()))}")
+
+    def aerchem(self, chem, moist, t_phy, p_phy, rho_phy, dtstep, *, curr_secs=0.0, ktau=1, ktauc=None,
+                dtstepc=None):
+        """``mosaic_aerchem_driver`` on each column: chem (ncol, num_chem, nk) and moist (ncol, num_moist, nk) in
+        WRF's units, t/p/rho (ncol, nk).  Returns (chem after, pH (ncol, 4, nk))."""
+        import cupy as cp
+        chem = np.ascontiguousarray(chem, np.float32)
+        ncol, nc, nk = chem.shape
+        d = [cp.asarray(np.ascontiguousarray(a, np.float32).ravel()) for a in (chem, moist, t_phy, p_phy, rho_phy)]
+        ph = cp.full(ncol * 4 * nk, -7.0, cp.float32)
+        fpar = cp.asarray(np.array([dtstep, dtstep if dtstepc is None else dtstepc], np.float32))
+        dpar = cp.asarray(np.array([curr_secs], np.float64))
+        args = lambda off, mods, wf, wd, wi, st: (
+            mods, self.template, d[0], d[1], d[2], d[3], d[4], ph, wf, wd, wi,
+            cp.asarray(np.array([nk, ncol, off, ktau, ktau if ktauc is None else ktauc, self.vbs_nbin], np.int32)),
+            fpar, dpar, st)
+        self._run("wrfchem_pnnl_mosaic_aerchem", ncol, args)
+        return cp.asnumpy(d[0]).reshape(ncol, nc, nk), cp.asnumpy(ph).reshape(ncol, 4, nk)
+
+    def drydep(self, chem, moist, t_phy, p_phy, rho_phy, ust, aer_res, dtstep, *, curr_secs=0.0, ktau=1, gmt=12.0,
+               julday=180):
+        """``mosaic_drydep_driver`` on each column; ust, aer_res (ncol).  Returns (ddvel (ncol, num_chem), chem)."""
+        import cupy as cp
+        chem = np.ascontiguousarray(chem, np.float32)
+        ncol, nc, nk = chem.shape
+        d = [cp.asarray(np.ascontiguousarray(a, np.float32).ravel())
+             for a in (chem, moist, t_phy, p_phy, rho_phy, ust, aer_res)]
+        ddvel = cp.full(ncol * nc, -7.0, cp.float32)
+        fpar = cp.asarray(np.array([dtstep, gmt], np.float32))
+        dpar = cp.asarray(np.array([curr_secs], np.float64))
+        args = lambda off, mods, wf, wd, wi, st: (
+            mods, self.template, d[0], d[1], d[2], d[3], d[4], d[5], d[6], ddvel, wf, wd, wi,
+            cp.asarray(np.array([nk, ncol, off, ktau, julday], np.int32)), fpar, dpar, st)
+        self._run("wrfchem_pnnl_mosaic_drydep", ncol, args)
+        return cp.asnumpy(ddvel).reshape(ncol, nc), cp.asnumpy(d[0]).reshape(ncol, nc, nk)
+
+    def addemiss(self, chem, col, emis_ant, ipar, dtstep, dx, *, ebu=None, smois=None, erod=None):
+        """``mosaic_addemiss`` on each column.  col (ncol, 6 + 6 nk): u10, v10, xland, slai, ust, g, then alt, dz8w,
+        u_phy, v_phy, rho_phy and a spare row per level; emis_ant (ncol, num_emis_ant, kemit); ipar (ncol-free):
+        ktau, biom_active, dust_opt, dust_emiss_active, seasalt_emiss_active, kemit, ivgtyp, isltyp.  Returns (chem
+        after, seas_flux (ncol))."""
+        import cupy as cp
+        chem = np.ascontiguousarray(chem, np.float32)
+        ncol, nc, nk = chem.shape
+        nsoil = int(self._runtime_value("num_soil_layers"))
+        nebu = int(self._runtime_value("num_ebu"))
+        ebu = np.zeros((ncol, nebu, nk), np.float32) if ebu is None else ebu
+        smois = np.full((ncol, nsoil), 0.2, np.float32) if smois is None else smois
+        erod = np.zeros((ncol, 3), np.float32) if erod is None else erod
+        d = [cp.asarray(np.ascontiguousarray(a, np.float32).ravel()) for a in (chem, col, emis_ant, ebu, smois, erod)]
+        flux = cp.full(ncol, -7.0, cp.float32)
+        ktau, biom, dust_opt, dust_act, seas_act, kemit, ivg, isl = (int(x) for x in ipar)
+        args = lambda off, mods, wf, wd, wi, st: (
+            mods, self.template, d[0], d[1], d[2], d[3], d[4], d[5], flux, wf, wd, wi,
+            cp.asarray(np.array([nk, ncol, off, ktau, biom, dust_opt, dust_act, seas_act, kemit, ivg, isl], np.int32)),
+            cp.asarray(np.array([dtstep, dx], np.float32)), st)
+        self._run("wrfchem_pnnl_mosaic_addemiss", ncol, args)
+        return cp.asnumpy(d[0]).reshape(ncol, nc, nk), cp.asnumpy(flux)
+
+    def _runtime_value(self, name):
+        return self._runtime[runtime_names().index(name)]

@@ -507,7 +507,7 @@ class Scope:
                 name, value = item.split("=", 1)
                 self.set_param(name.strip().lower(), value, evaluator)
             return True
-        m = re.match(r"^data\s+(.*)$", stmt, re.I)
+        m = re.match(r"^data(?=[\s(])\s*(.*)$", stmt, re.I)
         if m:
             for objs, values in _data_groups(m.group(1)):
                 vals = []
@@ -1017,8 +1017,11 @@ class Emitter:
             return f"((float)({vals[0][0]}))", "float"
         if name == "dble":
             return f"((double)({vals[0][0]}))", "double"
-        if name == "int":
+        if name in ("int", "ifix", "idint"):
             return f"((int)({vals[0][0]}))", "int"
+        if name == "floor":
+            fn = "floorf" if kinds[0] == "float" else "floor"
+            return f"((int){fn}({vals[0][0]}))", "int"
         if name == "nint":
             fn = "roundf" if kinds[0] == "float" else "round"
             return f"((int){fn}({vals[0][0]}))", "int"
@@ -1033,7 +1036,7 @@ class Emitter:
 
 INTRINSICS = {"acos", "cos", "sin", "exp", "log", "alog", "sqrt", "log10", "alog10", "dexp", "dlog", "dsqrt",
               "max", "min", "amax1", "amin1", "max0", "min0", "dmax1", "dmin1",
-              "abs", "dabs", "iabs", "sign", "float", "real", "sngl", "dble", "int",
+              "abs", "dabs", "iabs", "sign", "float", "real", "sngl", "dble", "int", "ifix", "idint", "floor",
               "nint", "mod", "tan", "atan", "sum", "dot_product", "maxval", "count",
               "size", "tiny", "huge", "epsilon", "allocated", "selected_real_kind"}
 #: TINY, HUGE and EPSILON of each real kind, exactly.
