@@ -6219,9 +6219,15 @@ box perturbation (BSD-3; notice in NOTICE). It is a per-domain
   split children (refused by name), hex. A run resumed from a checkpoint
   redraws every face at the resume, so it is not bitwise the unbroken run.
 
-Fetch receipt (`tools/box_perturbation_fetch_receipt.py`, a dry CBL under an
-8 m/s westerly, 300 m YSU parent, 100 m LES child, two hours): see the PR
-for the numbers; the tool prints them.
+Fetch receipt (`tools/box_perturbation_fetch_receipt.py`: a dry CBL under an
+8 m/s westerly, 300 m YSU parent, 100 m LES child, two hours, `var(w)` at
+mid-CBL averaged over the last 30 minutes, parent PBLH 1.36 km; Metal run).
+D90 from the west face, by the inflow fetch meter's rule: no seeding 2.4 km,
+`inflow_perturbation` 1.9 km, `box_perturbation = "source"` 2.0 km,
+`"direct"` 2.1 km. At 1.5 km from the face `var(w)` is 0.75, 0.77, 0.87 and
+0.87 m^2/s^2. This parent already resolves some convection, so the unseeded
+fetch is short; the box modes put more energy near the face than the cell
+method and reach the plateau about as soon.
 
 ### Terrain drag on nests
 
