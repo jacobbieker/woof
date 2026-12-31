@@ -1164,6 +1164,7 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.obstacle_heat_opt", "run.obstacle_wall_temperature",
     "run.obstacle_roof_temperature",
     "run.obstacle_diffusion_opt",
+    "run.nest_loglaw_fill", "run.nest_loglaw_z0",
     # The one-map urban scale rule: read when the physics initialises the
     # urban model, never by preparation.
     "run.urban_scale_opt", "run.urban_scale_dx_m",
@@ -1346,7 +1347,7 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The biogenic ket added once (FQ23): a step-time chem emission;
     # preparation never reads it.
     "run.bioemi_ket_added_once",
-    # Thompson's warm rime to rain (FQ26, mp_physics = 8, 28, 38 only, on in
+    # Thompson's warm rime to rain (FQ26, mp_physics = 8, 28, 29, 38 only, on in
     # correct mode): step-time; preparation never reads it.
     "run.thompson_warm_rime_to_rain",
     # KF's convective snow ratio for Noah (FQ27, cu_physics = 1, 10, 11 under
@@ -1497,6 +1498,17 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.inflow_perturbation_seed",
     "run.inflow_perturbation_amplitude_scale",
     "run.inflow_perturbation_faces",
+    # The nest child's box perturbation acts at forecast time alone.
+    "run.box_perturbation",
+    "run.box_perturbation_seed",
+    "run.box_perturbation_faces",
+    "run.box_perturbation_layers",
+    "run.box_perturbation_offset",
+    "run.box_perturbation_box_cells",
+    "run.box_perturbation_depth",
+    "run.box_perturbation_richardson",
+    "run.box_perturbation_theta_ref",
+    "run.box_perturbation_intensity",
     # THE ADAPTIVE CONTROLLER'S TARGETS AND CLAMPS, on the same argument
     # one step stronger than the tolerant table could carry.  Tolerance
     # forgives a field absent from an older header AT ITS DEFAULT; these

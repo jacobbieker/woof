@@ -207,6 +207,11 @@ def fuse_process_loops(s):
 #: each process one factor (Thompson's, woof/core/thompson_closed.py), so what leaves one species is what the others
 #: get.  woof.core.kernels defines RCON_CLOSED_WATER outside strict numerics.
 CLOSED = "RCON_CLOSED_WATER"
+#: RCON's repair of finding FQ26's fault (woof.correct_mode, thompson_warm_rime_to_rain): cloud water snow and graupel
+#: collect at or above 0 C is charged its heat of fusion, so the melting it then pays for is balanced.  It is FQ26's twin
+#: on RCON: woof.core.rcon defines this macro where the run skips FQ26 (``--physics-correct-skip FQ26`` or the key set
+#: false), and WRF's warm temperature tendency, which has no riming term, is used there, as in exact mode.
+WARM_RIME_AS_WRF = "RCON_WARM_RIME_AS_WRF"
 #: The bounds WRF puts on single rates, by source line: the closed limiter bounds all of them together.
 SINGLE_BOUNDS = {
     2228: "prr_wau", 2243: "prr_rcw", 2448: "prs_scw", 2540: "prr_rcs", 2541: "prs_rcs", 2542: "prg_rcs",
@@ -236,9 +241,9 @@ def close_water(s):
     first, last = s.index("// source:2901\n"), s.index("// source:2998\n")
     s = s[:first] + f"#ifdef {CLOSED}\n{t.closed_limiter()}#else\n{s[first:last]}#endif\n" + s[last:]
     start, _ = _statement(s, 3224)
-    s = (s[:start] + f"#ifdef {CLOSED}\n"
+    s = (s[:start] + f"#if defined({CLOSED}) && !defined({WARM_RIME_AS_WRF})\n"
          "// repair, not WRF's: cloud water taken up by snow and graupel at or above 0 C joins the ice, and its melting\n"
-         "// is charged in full, so it gives its heat of fusion\n"
+         "// is charged in full, so it gives its heat of fusion (finding FQ26's twin; skipping FQ26 leaves it out)\n"
          f"tten{_K} = (tten{_K}+((((lfus*ocp{_K})*((prs_scw+prg_gcw)))*orho)*((1-ifdry))));\n#endif\n" + s[start:])
     at = s.index("struct RconColumn")
     return s[:at] + t.closed_words(CLOSED, "rcon", "tools/rcon_wrf471_oracle/translate.py") + s[at:]

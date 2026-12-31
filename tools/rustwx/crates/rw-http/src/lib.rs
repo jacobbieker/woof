@@ -29,6 +29,14 @@
 //!    plain `agent.get(url).call()` returns, so call sites that match on a
 //!    404 keep working.
 //!
+//! 5. **One NOMADS, two names.** NOAA moves NOMADS to
+//!    `nomads.hpc.noaa.gov` from January 2027 and keeps
+//!    `nomads.ncep.noaa.gov` serving in parallel for a while. Both names
+//!    (and `WOOF_NOMADS_HOST` when set) share one pacing slot, and a request
+//!    to the new host that cannot connect or answers 404 is asked once more
+//!    of the old one, as woof's Python governor does
+//!    (`woof.nomads_governor.paced_urlopen`).
+//!
 //! [`get_bytes_cached`] adds an opt-in URL-keyed body cache on top, for
 //! archive windows that are asked for more than once (two arms of an A/B
 //! scoring the same frame, a rerun of a scorer).
@@ -61,8 +69,99 @@ use ureq::{Agent, Body};
 ///   fetches to; prepbufr comes from the same host.
 pub const HOST_MIN_GAP: &[(&str, u64)] = &[
     ("mesonet.agron.iastate.edu", 2000),
-    ("nomads.ncep.noaa.gov", 2500),
+    (NEW_NOMADS_HOST, 2500),
 ];
+
+/// NOMADS' host from January 2027.
+pub const NEW_NOMADS_HOST: &str = "nomads.hpc.noaa.gov";
+/// NOMADS' host until then, serving in parallel for a transition period.
+pub const LEGACY_NOMADS_HOST: &str = "nomads.ncep.noaa.gov";
+/// Names another NOMADS host (a bare host name, optionally `:port`), as for
+/// woof's Python side (`woof.nomads_governor.nomads_host`).
+pub const NOMADS_HOST_ENV: &str = "WOOF_NOMADS_HOST";
+
+/// The NOMADS host requests go to: `WOOF_NOMADS_HOST`, else the new one.
+///
+/// woof refuses a setting that is not a bare host name before it starts a
+/// Rust process; one that reaches here anyway (a scheme, a path, a space)
+/// is not used.
+pub fn nomads_host() -> String {
+    match std::env::var(NOMADS_HOST_ENV) {
+        Ok(value) if bare_host(value.trim()) => value.trim().to_string(),
+        _ => NEW_NOMADS_HOST.to_string(),
+    }
+}
+
+fn bare_host(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == ':')
+}
+
+/// Is `url` on NOMADS, under the new name, the old one or the setting?
+pub fn is_nomads_url(url: &str) -> bool {
+    url.contains(NEW_NOMADS_HOST) || url.contains(LEGACY_NOMADS_HOST) || url.contains(&nomads_host())
+}
+
+/// `text` with either NOMADS host name replaced by [`nomads_host`].
+pub fn retarget_nomads(text: &str) -> String {
+    retarget_nomads_to(text, &nomads_host())
+}
+
+/// One pass, so a `host` that itself contains a NOMADS name is not
+/// rewritten again.
+fn retarget_nomads_to(text: &str, host: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let next = [LEGACY_NOMADS_HOST, NEW_NOMADS_HOST]
+            .iter()
+            .filter_map(|name| rest.find(name).map(|at| (at, name.len())))
+            .min();
+        match next {
+            Some((at, len)) => {
+                out.push_str(&rest[..at]);
+                out.push_str(host);
+                rest = &rest[at + len..];
+            }
+            None => {
+                out.push_str(rest);
+                return out;
+            }
+        }
+    }
+}
+
+/// `url` on the old NOMADS host, or `None` when it is not on [`nomads_host`]
+/// (or that is the old host already).
+pub fn legacy_nomads_url(url: &str) -> Option<String> {
+    legacy_url_from(url, &nomads_host())
+}
+
+fn legacy_url_from(url: &str, host: &str) -> Option<String> {
+    if host == LEGACY_NOMADS_HOST || !url.contains(host) {
+        return None;
+    }
+    Some(url.replacen(host, LEGACY_NOMADS_HOST, 1))
+}
+
+/// The pacing slot for `host`: every NOMADS name shares the new host's.
+pub fn pace_slot(host: &str) -> String {
+    if host == LEGACY_NOMADS_HOST || host == NEW_NOMADS_HOST || host.eq_ignore_ascii_case(&nomads_host()) {
+        NEW_NOMADS_HOST.to_string()
+    } else {
+        host.to_string()
+    }
+}
+
+/// A connection failure or a 404: the new NOMADS host is not serving this.
+fn falls_back(error: &ureq::Error) -> bool {
+    match error {
+        ureq::Error::StatusCode(code) => *code == 404,
+        _ => true,
+    }
+}
 
 /// Retry policy. [`Policy::from_env`] is what [`send`] uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -148,6 +247,9 @@ pub fn send(
 }
 
 /// [`send`] under an explicit policy.
+///
+/// A request to the new NOMADS host that cannot connect or answers 404 is
+/// sent once more to the old host ([`legacy_nomads_url`]).
 pub fn send_with(
     agent: &Agent,
     method: Method,
@@ -155,13 +257,43 @@ pub fn send_with(
     headers: &[(&str, &str)],
     policy: &Policy,
 ) -> Result<Response<Body>, ureq::Error> {
+    send_falling_back(agent, method, url, headers, policy, legacy_nomads_url(url))
+}
+
+/// `url`, then `fallback` once when `url` could not connect or answered 404.
+fn send_falling_back(
+    agent: &Agent,
+    method: Method,
+    url: &str,
+    headers: &[(&str, &str)],
+    policy: &Policy,
+    fallback: Option<String>,
+) -> Result<Response<Body>, ureq::Error> {
+    let result = send_once(agent, method, url, headers, policy);
+    match (&result, fallback) {
+        (Err(error), Some(old)) if falls_back(error) => {
+            eprintln!("rw-http: {error} from {url}; asking the old NOMADS host once more: {old}");
+            send_once(agent, method, &old, headers, policy)
+        }
+        _ => result,
+    }
+}
+
+fn send_once(
+    agent: &Agent,
+    method: Method,
+    url: &str,
+    headers: &[(&str, &str)],
+    policy: &Policy,
+) -> Result<Response<Body>, ureq::Error> {
     let host = host_of(url);
-    let gap = host.as_deref().map(min_gap_for).unwrap_or(Duration::ZERO);
+    let slot = host.as_deref().map(pace_slot);
+    let gap = slot.as_deref().map(min_gap_for).unwrap_or(Duration::ZERO);
     let mut attempt = 0u32;
     loop {
         attempt += 1;
-        if let Some(host) = host.as_deref() {
-            pace(host, gap);
+        if let Some(slot) = slot.as_deref() {
+            pace(slot, gap);
         }
         let outcome = names::fetch(|| match method {
             Method::Get => {
@@ -202,8 +334,8 @@ pub fn send_with(
                             asked.as_secs(),
                             policy.max_retry_after.as_secs()
                         );
-                        if let Some(host) = host.as_deref() {
-                            cool_down(host, policy.max_retry_after);
+                        if let Some(slot) = slot.as_deref() {
+                            cool_down(slot, policy.max_retry_after);
                         }
                         return Err(ureq::Error::StatusCode(status));
                     }
@@ -228,8 +360,8 @@ pub fn send_with(
                 // 429 and 503 are the host saying "slow down": every process
                 // on this machine hears it, not only this one.
                 if matches!(status, 429 | 503) {
-                    if let Some(host) = host.as_deref() {
-                        cool_down(host, wait);
+                    if let Some(slot) = slot.as_deref() {
+                        cool_down(slot, wait);
                     }
                 }
                 std::thread::sleep(wait);
@@ -594,6 +726,69 @@ mod tests {
     }
 
     #[test]
+    fn a_404_on_the_new_nomads_host_is_asked_once_of_the_old() {
+        isolated_state();
+        let (new, new_count) = serve(vec![reply("404 Not Found", "", "")]);
+        let (old, old_count) = serve(vec![reply("200 OK", "", "x")]);
+        let agent: Agent = Agent::config_builder().build().into();
+        let response = send_falling_back(
+            &agent, Method::Get, &format!("{new}/x"), &[], &fast(), Some(format!("{old}/x")),
+        )
+        .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+        assert_eq!((new_count.load(Ordering::SeqCst), old_count.load(Ordering::SeqCst)), (1, 1));
+    }
+
+    #[test]
+    fn a_refused_connection_falls_back_and_a_rate_limit_does_not() {
+        isolated_state();
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead = format!("http://127.0.0.1:{}/x", closed.local_addr().unwrap().port());
+        drop(closed);
+        let (old, old_count) = serve(vec![reply("200 OK", "", "x")]);
+        let agent: Agent = Agent::config_builder().build().into();
+        let policy = Policy { max_transport_attempts: 1, ..fast() };
+        let response =
+            send_falling_back(&agent, Method::Get, &dead, &[], &policy, Some(format!("{old}/x"))).unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+        assert_eq!(old_count.load(Ordering::SeqCst), 1);
+
+        let (limited, _) = serve(vec![reply("429 Too Many Requests", "Retry-After: 3600\r\n", "")]);
+        let (spare, spare_count) = serve(vec![reply("200 OK", "", "x")]);
+        let error = send_falling_back(
+            &agent, Method::Get, &format!("{limited}/x"), &[], &fast(), Some(format!("{spare}/x")),
+        )
+        .unwrap_err();
+        assert!(matches!(error, ureq::Error::StatusCode(429)));
+        assert_eq!(spare_count.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn both_nomads_names_are_one_service() {
+        let url = format!("https://{NEW_NOMADS_HOST}/pub/data/nccf/com/gfs/prod/x");
+        assert_eq!(
+            legacy_url_from(&url, NEW_NOMADS_HOST).as_deref(),
+            Some("https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod/x")
+        );
+        assert_eq!(legacy_url_from(&url.replace(NEW_NOMADS_HOST, LEGACY_NOMADS_HOST), NEW_NOMADS_HOST), None);
+        assert_eq!(legacy_url_from("https://example.org/x", NEW_NOMADS_HOST), None);
+        assert_eq!(legacy_url_from(&url, LEGACY_NOMADS_HOST), None);
+        assert_eq!(
+            retarget_nomads_to("https://nomads.ncep.noaa.gov/a https://nomads.hpc.noaa.gov/b", NEW_NOMADS_HOST),
+            "https://nomads.hpc.noaa.gov/a https://nomads.hpc.noaa.gov/b"
+        );
+        assert_eq!(
+            retarget_nomads_to("https://nomads.ncep.noaa.gov/a", "nomads.hpc.noaa.gov:8080"),
+            "https://nomads.hpc.noaa.gov:8080/a"
+        );
+        assert_eq!(pace_slot(LEGACY_NOMADS_HOST), NEW_NOMADS_HOST);
+        assert_eq!(pace_slot(NEW_NOMADS_HOST), NEW_NOMADS_HOST);
+        assert_eq!(pace_slot("mesonet.agron.iastate.edu"), "mesonet.agron.iastate.edu");
+        assert!(bare_host("nomads.hpc.noaa.gov:443"));
+        assert!(!bare_host("https://nomads.hpc.noaa.gov/"));
+    }
+
+    #[test]
     fn a_retry_after_past_the_ceiling_is_not_waited_out() {
         isolated_state();
         let (base, count) = serve(vec![reply("429 Too Many Requests", "Retry-After: 3600\r\n", ""), reply("200 OK", "", "x")]);
@@ -635,6 +830,7 @@ mod tests {
         assert_eq!(host_of("not a url"), None);
         assert_eq!(min_gap_for("mesonet.agron.iastate.edu"), Duration::from_millis(2000));
         assert_eq!(min_gap_for("noaa-mrms-pds.s3.amazonaws.com"), Duration::ZERO);
+        assert_eq!(min_gap_for(NEW_NOMADS_HOST), Duration::from_millis(2500));
     }
 
     #[test]

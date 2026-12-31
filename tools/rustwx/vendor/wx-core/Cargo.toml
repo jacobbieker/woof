@@ -19,6 +19,10 @@ keywords = ["grib2", "weather", "meteorology", "nwp", "forecast"]
 categories = ["science", "parser-implementations"]
 authors = ["Fahrenheit Research"]
 
+[target.'cfg(unix)'.dependencies]
+# kill(pid, 0): is the NOMADS sentinel's holder still running (client.rs).
+libc = "0.2"
+
 [features]
 default = ["network", "jpeg2000"]
 network = ["ureq", "rustls", "rustls-rustcrypto", "webpki-roots"]

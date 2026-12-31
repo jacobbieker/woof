@@ -102,6 +102,7 @@ from woof.core.microphysics_transition import (
     transition_source_field_shape,
 )
 from woof.core.inflow_perturbation import build_inflow_perturbation
+from woof.core.box_perturbation import build_box_perturbation
 from woof.core.nest_interp import (bdy_interp1, copy_fcn,
                                     feedback_parent_bounds, register_nest,
                                     smoother)
@@ -353,6 +354,13 @@ class NestCoupler:
         self.crosses_ladders = (
             parent.run.nz != child.run.nz
             or _run_ladder(parent.run) != _run_ladder(child.run))
+        if (int(getattr(child.run, "nest_loglaw_fill", 0) or 0)
+                and not self.crosses_ladders):
+            raise ValueError(
+                "nest_loglaw_fill shares the parent's first layer among the "
+                "child's finer layers inside it, which needs the child on its "
+                "own eta ladder (eta_levels, WRF vert_refine_method = 2); "
+                "this child keeps its parent's levels")
         if self.feedback == 1 and self.crosses_ladders:
             raise ValueError(
                 "experimental feedback is horizontal-only and requires "
@@ -385,6 +393,10 @@ class NestCoupler:
         # None -- the OFF trajectory is gated byte-identical to a build
         # without the mechanism (INFLOW-GENERATOR-ACCEPTANCE-V2 G1).
         self.inflow_perturbation = build_inflow_perturbation(child_node)
+        # Box perturbation inside the child's faces: None unless the child
+        # sets box_perturbation; the force then latches the depth and
+        # attaches it to the child state, which the dycore steps with.
+        self.box_perturbation = build_box_perturbation(child_node)
         #: Warn once per coupler, not once per parent step, when a parent
         #: species has nothing to restrict into it.
         self._feedback_drop_warned = False
@@ -421,6 +433,7 @@ class NestCoupler:
         #: built from the two loaded bases at the first force; ``None``
         #: on an edge inside one ladder, which runs exactly as before.
         self._vertical_plan = None
+        self._loglaw_share = None
         self._vertical_windows: dict = {}
         #: The resident FORCE as one CUDA graph (:meth:`_force_resident`):
         #: ``(operand key, graph or None)``; ``None`` until an eager FORCE has
@@ -1085,7 +1098,23 @@ class NestCoupler:
         cropped, donor = self._vertical_window(_STAGGER.get(kind, "m"))
         full = self._coupled_parent_field(kind)
         window = cp.ascontiguousarray(full[(slice(None),) + donor])
-        return plan.interp(window), cropped
+        child = plan.interp(window)
+        if kind in ("u", "v") and self.loglaw_share() is not None:
+            # Opt-in (nest_loglaw_fill): the parent's first layer shared
+            # among the child's layers inside it by the wall's log law.
+            self.loglaw_share().apply(child)
+        return child, cropped
+
+    def loglaw_share(self):
+        """The child's ``nest_loglaw_fill`` shares (built once), or None."""
+        run = self.child_node.cfg.run
+        if not int(getattr(run, "nest_loglaw_fill", 0) or 0):
+            return None
+        if self._loglaw_share is None:
+            from woof.core.nest_vertical import LogLawShare
+            self._loglaw_share = LogLawShare.build(
+                self.vertical_plan(), float(run.nest_loglaw_z0))
+        return self._loglaw_share
 
     def _vertical_forcing(self, node, kinds):
         """t_2, QV and ph_2 interpolated and rebalanced on the child's
@@ -1430,6 +1459,10 @@ class NestCoupler:
                     parent_source=parent_source)
             else:
                 self.inflow_perturbation.apply_at_force(node, fields)
+
+        if self.box_perturbation is not None:
+            self.box_perturbation.at_force(
+                node, parent_source=parent_source if bounded_operands else None)
 
         if bounded_operands:
             self.force_sync_bytes += (parent_source.host_to_device_bytes

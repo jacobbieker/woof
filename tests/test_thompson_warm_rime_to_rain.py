@@ -71,7 +71,7 @@ def _run(**kw):
 
 def test_the_key_is_correct_mode_finding_fq26():
     assert correct_mode.FINDING_BY_KEY[KEY] == "FQ26"
-    assert correct_mode.KEY_SCOPE[KEY] == ("mp_physics", (8, 28, 38))
+    assert correct_mode.KEY_SCOPE[KEY] == ("mp_physics", (8, 28, 29, 38))
     assert RunConfig.__dataclass_fields__[KEY].default is correct_mode.CORRECT_KEYS_DEFAULT
     assert correct_mode.resolve("exact").settings[KEY] is False
     assert correct_mode.resolve("correct").settings[KEY] is True
@@ -87,10 +87,10 @@ def test_the_launchers_read_it_where_thompson_runs(mp):
     assert warm_rime_to_rain_due(exact) is False
 
 
-@pytest.mark.parametrize("mp", [6, 10, 29])
+@pytest.mark.parametrize("mp", [6, 10])
 def test_it_is_inert_where_thompson_does_not_run(mp):
-    """RCON (29) carries the same branch and is not corrected; WSM6 and
-    Morrison never read the key."""
+    """WSM6 and Morrison never read the key.  RCON (29) reads it to switch its
+    own twin repair (tests/test_rcon_warm_rime_twin.py)."""
     from woof.core.thompson import warm_rime_to_rain_due
     assert warm_rime_to_rain_due(_run(mp_physics=mp, **{KEY: True})) is False
 

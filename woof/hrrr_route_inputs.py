@@ -1808,6 +1808,16 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
         "woof/core/inflow_perturbation.py build_inflow_perturbation"),
     "inflow_perturbation_faces": (
         "woof/core/inflow_perturbation.py build_inflow_perturbation"),
+    "box_perturbation": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_seed": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_faces": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_layers": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_offset": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_box_cells": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_depth": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_richardson": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_theta_ref": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
+    "box_perturbation_intensity": "woof/core/box_perturbation.py build_box_perturbation, per child by the NestCoupler",
     "sase_moist_n2": "woof/core/sase.py, the SASE closure",
     "sase_stable_dissipation": "woof/core/sase.py, the SASE closure",
     "sase_additive_dissipation": "woof/core/sase.py, the SASE closure",
@@ -2055,6 +2065,10 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
         "woof/core/obstacles.py build_heat_cells, the roof temperature"),
     "obstacle_diffusion_opt": (
         "woof/core/obstacle_diffusion.py, the closed sub-grid scalar faces"),
+    "nest_loglaw_fill": (
+        "woof/core/nest_vertical.py LogLawShare, the nest-edge log-law share"),
+    "nest_loglaw_z0": (
+        "woof/core/nest_vertical.py LogLawShare, the share's roughness"),
     # The one-map urban scale rule, read at urban init (woof.core.urban_scale).
     "urban_scale_opt": (
         "woof/core/urban_scale.py clear_canopy, the per-domain rule"),

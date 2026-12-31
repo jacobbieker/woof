@@ -995,5 +995,17 @@ out; `woof domain` and the physics profiles write values of their own.
 | `eclipse_dims_every_shortwave` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `kf_convective_snow_ratio` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `obstacle_diffusion_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `nest_loglaw_fill` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `nest_loglaw_z0` | 0.1 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_seed` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_faces` | "all" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_layers` | (3,) | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_offset` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_box_cells` | empty | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_depth` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_richardson` | 0.042 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_theta_ref` | 300 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `box_perturbation_intensity` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `urban_scale_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `urban_scale_dx_m` | 500 | [CONFIGURATION.md](CONFIGURATION.md) |

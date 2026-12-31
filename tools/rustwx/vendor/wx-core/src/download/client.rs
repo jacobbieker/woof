@@ -413,8 +413,45 @@ fn body_read_error(url: &str, err: ureq::Error) -> crate::RustmetError {
     }
 }
 
+/// NOMADS' host from January 2027.
+pub const NEW_NOMADS_HOST: &str = "nomads.hpc.noaa.gov";
+/// NOMADS' host until then, serving in parallel for a transition period.
+pub const LEGACY_NOMADS_HOST: &str = "nomads.ncep.noaa.gov";
+
+/// The NOMADS host requests go to: `WOOF_NOMADS_HOST` (a bare host name,
+/// optionally `:port`, as woof's `nomads_governor.nomads_host` reads it),
+/// else the new one.  A setting that is not a bare host name is not used.
+pub fn nomads_host() -> String {
+    match std::env::var("WOOF_NOMADS_HOST") {
+        Ok(value)
+            if !value.trim().is_empty()
+                && value
+                    .trim()
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':')) =>
+        {
+            value.trim().to_string()
+        }
+        _ => NEW_NOMADS_HOST.to_string(),
+    }
+}
+
+/// NOMADS under either name or the setting: one service, one governor.
 fn is_nomads_url(url: &str) -> bool {
-    url.contains("nomads.ncep.noaa.gov") || url.contains("nomads.hpc.noaa.gov")
+    url.contains(NEW_NOMADS_HOST) || url.contains(LEGACY_NOMADS_HOST) || url.contains(&nomads_host())
+}
+
+/// `url` on the old NOMADS host, or `None` when it is not on
+/// [`nomads_host`] (or that is the old host already).  A request there that
+/// cannot connect or answers 404 is asked once more of the old host during
+/// the parallel period, as woof's Python governor does
+/// (`woof.nomads_governor.paced_urlopen`).
+pub fn legacy_nomads_url(url: &str) -> Option<String> {
+    let host = nomads_host();
+    if host == LEGACY_NOMADS_HOST || !url.contains(&host) {
+        return None;
+    }
+    Some(url.replacen(&host, LEGACY_NOMADS_HOST, 1))
 }
 
 fn is_probable_nomads_rate_limit(url: &str, err: &ureq::Error) -> bool {
@@ -626,11 +663,14 @@ fn nomads_lock_is_stale(lock_path: &Path) -> bool {
         return true;
     }
 
+    // A recorded process that is gone frees the sentinel at once.  This
+    // asked /proc, which macOS does not have: there every sentinel read as
+    // left by a gone process and was taken from its live holder.
     #[cfg(unix)]
     {
         if let Ok(text) = fs::read_to_string(lock_path) {
             if let Some(pid) = text.split_whitespace().next() {
-                if pid.parse::<u32>().is_ok() && !Path::new("/proc").join(pid).exists() {
+                if pid.parse::<u32>().is_ok_and(process_is_gone) {
                     return true;
                 }
             }
@@ -638,6 +678,21 @@ fn nomads_lock_is_stale(lock_path: &Path) -> bool {
     }
 
     false
+}
+
+/// Is there no process `pid`?  Signal 0 asks without sending anything; a
+/// process of another account answers EPERM, which is a live one.
+#[cfg(unix)]
+fn process_is_gone(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return true;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: kill with signal 0 only checks that `pid` exists.
+    let answer = unsafe { libc::kill(pid, 0) };
+    answer != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
 }
 
 /// Take the governor's sentinel, waiting at most [`NOMADS_LOCK_WAIT_LIMIT`].
@@ -997,22 +1052,45 @@ impl DownloadClient {
         url: &str,
         range_header: Option<&str>,
     ) -> crate::error::Result<ureq::http::Response<ureq::Body>> {
+        match self.get_response_following_redirects_once(url, range_header) {
+            Err((error, true)) => match legacy_nomads_url(url) {
+                Some(old) => {
+                    eprintln!("  NOMADS: {error}; asking the old host once more: {old}");
+                    self.get_response_following_redirects_once(&old, range_header)
+                        .map_err(|(error, _)| error)
+                }
+                None => Err(error),
+            },
+            other => other.map_err(|(error, _)| error),
+        }
+    }
+
+    /// One URL and its redirects; a failure says whether it falls back
+    /// (see [`Self::with_retry_classified`]).
+    fn get_response_following_redirects_once(
+        &self,
+        url: &str,
+        range_header: Option<&str>,
+    ) -> Result<ureq::http::Response<ureq::Body>, (crate::RustmetError, bool)> {
         let mut current_url = url.to_string();
         let mut malformed_redirect_retries = 0u32;
 
         for redirect_count in 0..=MAX_REDIRECTS {
             let request_url = current_url.clone();
-            let response = self.with_retry(&request_url, |fresh| {
+            let response = self.with_retry_classified(&request_url, |fresh| {
                 self.perform_get(&request_url, range_header, fresh)
             })?;
             let status = response.status();
 
             if is_redirect_status(status) {
                 if redirect_count == MAX_REDIRECTS {
-                    return Err(crate::RustmetError::Http(format!(
-                        "too many redirects while requesting {}",
-                        url
-                    )));
+                    return Err((
+                        crate::RustmetError::Http(format!(
+                            "too many redirects while requesting {}",
+                            url
+                        )),
+                        false,
+                    ));
                 }
 
                 let location = response
@@ -1032,23 +1110,27 @@ impl DownloadClient {
                         continue;
                     }
 
-                    return Err(crate::RustmetError::Http(format!(
-                        "redirect response missing Location header for {} (status {})",
-                        request_url, status
-                    )));
+                    return Err((
+                        crate::RustmetError::Http(format!(
+                            "redirect response missing Location header for {} (status {})",
+                            request_url, status
+                        )),
+                        false,
+                    ));
                 };
 
-                current_url = resolve_redirect_url(&request_url, location)?;
+                current_url =
+                    resolve_redirect_url(&request_url, location).map_err(|error| (error, false))?;
                 continue;
             }
 
             return Ok(response);
         }
 
-        Err(crate::RustmetError::Http(format!(
-            "too many redirects while requesting {}",
-            url
-        )))
+        Err((
+            crate::RustmetError::Http(format!("too many redirects while requesting {}", url)),
+            false,
+        ))
     }
 
     /// Whether NOMADS serves `url`, asked with a one-byte range GET.
@@ -1216,15 +1298,34 @@ impl DownloadClient {
     where
         F: Fn(bool) -> Result<T, ureq::Error>,
     {
+        self.with_retry_classified(url, attempt_fn).map_err(|(error, _)| error)
+    }
+
+    /// [`Self::with_retry`], with whether the last failure was a connection
+    /// that failed or a 404 (and not NOMADS' over-rate-limit answer): the
+    /// failures that send a request to the new NOMADS host to the old one.
+    fn with_retry_classified<T, F>(
+        &self,
+        url: &str,
+        attempt_fn: F,
+    ) -> Result<T, (crate::RustmetError, bool)>
+    where
+        F: Fn(bool) -> Result<T, ureq::Error>,
+    {
         let mut last_err = String::new();
         let mut last_retryable = false;
+        let mut last_falls_back = false;
 
         for attempt in 0..=self.max_retries {
-            pace_request(url)?;
+            pace_request(url).map_err(|error| (error, false))?;
             match attempt_fn(attempt > 0) {
                 Ok(val) => return Ok(val),
                 Err(e) => {
                     let probable_nomads_rate_limit = is_probable_nomads_rate_limit(url, &e);
+                    last_falls_back = match &e {
+                        ureq::Error::StatusCode(code) => *code == 404,
+                        _ => !probable_nomads_rate_limit,
+                    };
                     if probable_nomads_rate_limit {
                         mark_nomads_rate_limited(url, "retry_rate_limit_error");
                     }
@@ -1269,11 +1370,14 @@ impl DownloadClient {
         // A connection that failed or a 429/5xx that outlived every retry
         // is the network's doing; a 4xx is the origin's answer.
         let text = format!("HTTP request failed for {}: {}", url, last_err);
-        Err(if last_retryable {
-            crate::RustmetError::Transfer(text)
-        } else {
-            crate::RustmetError::Http(text)
-        })
+        Err((
+            if last_retryable {
+                crate::RustmetError::Transfer(text)
+            } else {
+                crate::RustmetError::Http(text)
+            },
+            last_falls_back,
+        ))
     }
 
     /// Send a HEAD request and return true if the server responds with 200 OK.
@@ -1299,7 +1403,25 @@ impl DownloadClient {
     /// error, none on 404 or 403.
     pub fn head_status(&self, url: &str) -> HeadOutcome {
         if is_nomads_url(url) {
-            return self.probe_nomads_range(url);
+            let outcome = self.probe_nomads_range(url);
+            // Absent, or no connection (not the over-rate-limit answer):
+            // the new host is not serving it, so the old one is asked.
+            let falls_back = match &outcome {
+                HeadOutcome::Present => false,
+                HeadOutcome::Absent => true,
+                HeadOutcome::Unreachable(why) => {
+                    // The reason after the URL: a cycle date in the URL
+                    // may read 0429 or 0503 itself.
+                    let reason = why.rsplit("failed twice: ").next().unwrap_or(why);
+                    !(reason.contains("Location") || reason.contains("429") || reason.contains("503"))
+                }
+            };
+            if falls_back {
+                if let Some(old) = legacy_nomads_url(url) {
+                    return self.probe_nomads_range(&old);
+                }
+            }
+            return outcome;
         }
 
         for attempt in 0..=1u32 {
@@ -1770,6 +1892,7 @@ mod tests {
         read_nomads_state, write_nomads_state, DownloadClient, DownloadConfig, HeadOutcome,
         StallLimit, TransferProgress,
         acquire_nomads_rate_lock, acquire_nomads_rate_lock_within, default_nomads_state_path,
+        is_nomads_url, legacy_nomads_url, LEGACY_NOMADS_HOST, NEW_NOMADS_HOST,
     };
     use std::fs;
     use std::io::{Read, Write};
@@ -2209,6 +2332,51 @@ mod tests {
             test_client().head_status(&nomads_url(&throttled_once)),
             HeadOutcome::Present
         );
+    }
+
+    /// The same object on the new NOMADS host, carried in the local origin's
+    /// path as [`nomads_url`] does; its old-host twin is the same origin.
+    fn new_host_nomads_url(base: &str) -> String {
+        nomads_url(base).replace(LEGACY_NOMADS_HOST, NEW_NOMADS_HOST)
+    }
+
+    /// The new host answers 404: the old one is asked once, for the probe
+    /// and for the body, as woof's Python governor does.  An old-host 404
+    /// is final.
+    #[test]
+    fn a_new_host_404_is_asked_once_of_the_old_host() {
+        let base = spawn_http_server(vec![MISSING.to_vec(), PARTIAL.to_vec()]);
+        assert_eq!(
+            test_client().head_status(&new_host_nomads_url(&base)),
+            HeadOutcome::Present
+        );
+        let base = spawn_http_server(vec![
+            MISSING.to_vec(),
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello".to_vec(),
+        ]);
+        let body = test_client()
+            .get_bytes(&new_host_nomads_url(&base))
+            .expect("the old host's answer");
+        assert_eq!(body, b"hello");
+        let base = spawn_http_server(vec![MISSING.to_vec(), PARTIAL.to_vec()]);
+        assert_eq!(test_client().head_status(&nomads_url(&base)), HeadOutcome::Absent);
+    }
+
+    /// NOMADS' over-rate-limit answer is the service's, on either name: it
+    /// is not a reason to ask the old host.
+    #[test]
+    fn a_throttled_new_host_is_not_asked_of_the_old_host() {
+        let base = spawn_http_server(vec![THROTTLED.to_vec(), THROTTLED.to_vec(), PARTIAL.to_vec()]);
+        let why = unreachable_reason(test_client().head_status(&new_host_nomads_url(&base)));
+        assert!(why.contains("no Location header"), "{why}");
+    }
+
+    #[test]
+    fn both_nomads_names_are_paced_as_one() {
+        assert!(is_nomads_url("https://nomads.hpc.noaa.gov/x"));
+        assert!(is_nomads_url("https://nomads.ncep.noaa.gov/x"));
+        assert_eq!(legacy_nomads_url("https://nomads.ncep.noaa.gov/x"), None);
+        assert_eq!(legacy_nomads_url("https://example.org/x"), None);
     }
 
     #[test]
