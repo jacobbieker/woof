@@ -239,7 +239,7 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
                 cudt_minutes: float, phase: MskfPhase, aercu_opt: int = 0,
                 aercu_fct: float = 1.0, kf_edrates: int = 1,
                 aerocu=None, rain_floor: bool = False,
-                closed_heat: bool = False) -> int:
+                closed_heat: bool = False, frzfrac=None) -> int:
     """One MSKF_CPS call over every column, writing ``outputs`` in place.
 
     ``inputs``: INPUT_3D (nz, ny, nx) and INPUT_2D (ny, nx) float32 device
@@ -255,6 +255,9 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
     column (RunConfig.cumulus_cell_dx).
     ``closed_heat`` is ``RunConfig.kf_closed_heat``
     (kernels/kf_closed_heat.cuh); False is WRF's scheme.
+    ``frzfrac`` (RunConfig.kf_convective_snow_ratio, FQ27): a (ny, nx) float32
+    array written like ``pratec`` with each active column's frozen share of it
+    (a held column keeps its value); None compiles the unit without the define.
     """
     import cupy as cp
 
@@ -283,6 +286,13 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
         # aerosol tier (woof.kernel_prewarm warms the same tuple).
         from woof.core.kf import CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
         defines += CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
+    if frzfrac is not None:
+        # RunConfig.kf_convective_snow_ratio (FQ27), after FQ11's define.
+        from woof.core.kf import CONVECTIVE_SNOW_RATIO_DEFINES
+        if (frzfrac.shape != tuple(inputs["t"].shape[1:]) or frzfrac.dtype != DTYPE
+                or not frzfrac.flags.c_contiguous):
+            raise ValueError("MSKF frzfrac must be C-contiguous float32 (ny, nx)")
+        defines += CONVECTIVE_SNOW_RATIO_DEFINES
     dx_arg, cell_dx = dx_argument(dx, ncol)
     defines += cell_dx
     if closed_heat:
@@ -307,7 +317,8 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
     args_out = tuple(outputs[n] for n in OUTPUT_3D[:26]) + (
         outputs["raincv"], outputs["pratec"], outputs["nca"],
         outputs["cutop"], outputs["cubot"], outputs["ainc_frac"],
-        outputs["timec_kf"], outputs["cu_act"], status)
+        outputs["timec_kf"], outputs["cu_act"], status) + (
+        (frzfrac,) if frzfrac is not None else ())
     for col0 in range(0, ncol, tile):
         span = min(tile, ncol - col0)
         blocks = (span + _TPB - 1) // _TPB

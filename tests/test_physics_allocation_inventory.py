@@ -2471,3 +2471,8 @@ _PHYSICS_ALLOCATION_INVENTORY['woof/core/satmedmf.py']['run_physics_fused'] -= 1
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/physics.py']['initialize_physics'] += 1
 # 3.0.20: a nest edge between two schemes makes one float32 field of the edge strip for a drop or crystal number it closes from mass.
 _PHYSICS_ALLOCATION_INVENTORY['woof/core/microphysics_transition.py']['_close_number_field'] = 1
+
+# KF convective snow ratio (FQ27): launch_kf's (ny, nx) frozen share output,
+# and KF-CuP's own (ny, nx) holder for a direct caller with no driver.
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/kf.py']['launch_kf'] += 1
+_PHYSICS_ALLOCATION_INVENTORY['woof/core/kf.py']['__call__'] += 1
