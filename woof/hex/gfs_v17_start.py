@@ -116,16 +116,15 @@ def receipt_grid(receipt: dict) -> Path | None:
 
 
 def orography_files(grid: Path, mesh_name: str | None = None) -> list[Path]:
-    """The mesh's orographic statistics the GFS v17 drag reads: MPAS PR #1408's (var2d con oa ol + elvmax, the
-    drag's blocking height) and the GSL generator's ls/ss sets.  Both are built from the 30" terrain once per mesh.
+    """The mesh's orographic statistics the GFS v17 drag reads: the GSL generator's ls/ss sets and the cell's own
+    highest terrain (elvmax, the drag's blocking height), built from the 30" terrain once per mesh: one file, or two
+    where the ls/ss sets are a published file (woof.hex.ugwp_oro.cell_maximum_for).
 
     THE BREAKAGE THIS PREVENTS: without them the GFS v17 GSL drag would run on zero statistics (no blocking below
     elvmax, no small-scale or form drag) and look like a drag run while carrying none."""
-    from . import kim_gwd_static
-    from .ugwp_oro import default_path, ensure, statistics_for
+    from .ugwp_oro import cell_maximum_for, default_path, ensure, statistics_for
     grid = Path(grid)
     mesh = grid.name.split(".grid.nc")[0]
-    kim = kim_gwd_static.ensure(grid)
     # Chosen by the mesh identity each file records (woof.hex.ugwp_oro.statistics_for), never by name or time stamp.
     # The forecast's own mesh name first (the file its forecast door reads beside the grid), then the grid's.
     names = tuple(dict.fromkeys(n for n in (mesh_name, mesh, f"hex-{mesh}-native") if n))
@@ -133,7 +132,7 @@ def orography_files(grid: Path, mesh_name: str | None = None) -> list[Path]:
     if oro is None:
         oro = default_path(grid, mesh)
         ensure(grid, oro)
-    return [Path(kim), oro]
+    return list(dict.fromkeys((Path(oro), cell_maximum_for(grid, oro))))
 
 
 #: Tries of each analysis-ozone request (the index and every O3MR byte range) before the start stops, and the

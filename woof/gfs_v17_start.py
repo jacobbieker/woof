@@ -92,8 +92,10 @@ SURFACE_ROWS = (
 )
 CATEGORICAL_ROWS = (("gfs_vtype", "vtype", "land"), ("gfs_stype", "sotyp", "land"), ("gfs_slope", "sltyp", "land"))
 
-# (mesh statistics name, GFS name): MPAS PR #1408 statistics (<mesh>.gwd-kim2026.nc: var2d con oa ol elvmax) are GFS's
-# hprime(1..10,14); the GSL generator's ls/ss sets (<mesh>.ugwp_oro_data.nc) are drag_suite's *_ls / *ss inputs.
+# (mesh statistics name, GFS name): the GSL generator's ls/ss sets (<mesh>.ugwp_oro_data.nc) are drag_suite's *_ls / *ss
+# inputs and its elvmax (the cell's own highest 30" terrain; <mesh>.cell_terrain.nc beside a published file) is GFS's
+# hprime(14).  The first file that carries a field gives it.  var2d con oa ol (GFS hprime(1..10)) are read only from a
+# file that carries them; the GFS v17 drag at gwd_opt 2 reads the ls/ss sets instead.
 OROGRAPHY_ROWS = (("var2d", "gfs_hprime"), ("con", "gfs_oc"),
                   ("oa1", "gfs_oa1"), ("oa2", "gfs_oa2"), ("oa3", "gfs_oa3"), ("oa4", "gfs_oa4"),
                   ("ol1", "gfs_clx1"), ("ol2", "gfs_clx2"), ("ol3", "gfs_clx3"), ("ol4", "gfs_clx4"),
@@ -1272,7 +1274,7 @@ def main(argv=None):
     ap.add_argument("--date", required=True, help="YYYY-MM-DD_HH:MM:SS")
     ap.add_argument("--noahmp-table", required=True)
     ap.add_argument("--orography", action="append", default=[],
-                    help="mesh orographic statistics file (<mesh>.gwd-kim2026.nc, <mesh>.ugwp_oro_data.nc); repeatable")
+                    help="mesh orographic statistics file (<mesh>.ugwp_oro_data.nc, <mesh>.cell_terrain.nc); repeatable")
     ap.add_argument("--soil-color-tile", action="append", default=[],
                     help="GFS fix soil_color tile (C768.mx025.soil_color.tileN.nc); give all six")
     ap.add_argument("--precision", default="double", choices=("double", "float"))

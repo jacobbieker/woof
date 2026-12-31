@@ -142,8 +142,13 @@ suite's own interval; the runs named it as well.
 - **Start files.** The init door writes the ordinary physics init plus one more file beside it,
   `<physics-init>.gfs_v17.nc`: GFS v17's surface, land, sea-ice and ozone start fields on the mesh, made from the GFS
   analysis (`gfs.tHHz.pgrb2.0p25.f000` and `gfs.tHHz.sfcanl.nc`, including its ozone) and NOAA's public fix files.
-  The drag suite's orographic statistics are built once per mesh on the user's machine
-  (`rw_mpas_static --gwd-recipe kim2026`) at the door's prepare stage, before any card.
+  The drag suite's orographic statistics are built once per mesh on the user's machine, before any card: the GSL
+  large- and small-scale sets and the blocking height `elvmax`, the highest 30" terrain in the cell's own box, all
+  from `<mesh>.ugwp_oro_data.nc` (`hex-ugwp-oro/3`, below). Where the ls/ss sets are a published file without
+  `elvmax` (RRFS's, MPAS-A's), `elvmax` comes from `<mesh>.cell_terrain.nc`, which the same generator makes beside
+  the grid; one there that records another mesh or another cell count is refused. Until 2026-12-26 `elvmax` came
+  from the KIM drag's statistics (`rw_mpas_static --gwd-recipe kim2026`), whose box is twice the cell each way, so
+  a peak in a neighbouring cell blocked the flow (gpuwm-hex 0.8.0 made the same move).
 - **NOAA's data files.** RRTMGP's k-distributions and cloud optics, the solar-constant and CO2 tables, GOCART aerosol
   optics, the photochemistry forcing, the C768 soil-colour tiles and the two MERRA-2 aerosol months around the start
   (about 1 GB each) are fetched from NOAA's public bucket into `~/.cache/woof/gfs_v17/` before a card is taken, each

@@ -78,7 +78,12 @@ for _scale, _what in (("ls", "meso-scale GWD"), ("ss", "small-scale GWD")):
     for _k, _flow in enumerate(("westerly", "southerly", "south-westerly", "north-westerly"), start=1):
         VARIABLES[f"ol{_k}{_scale}"] = ("unitless", f"effective orographic length for {_flow} flow ({_what})")
 ORDER = tuple(VARIABLES)
-#: The generator's own field after RRFS's twenty: the highest 30" terrain in the cell's box (m above sea level).
+#: The generator's own field after RRFS's twenty: the highest 30" terrain in the cell's box (m above sea level), the
+#: blocking height of the GFS v17 form of the drag (woof.hex.gfs_v17_start, woof.hex.arwen_gfs_drag).
+#: THE BREAKAGE THIS PREVENTS: that drag took its elvmax from the KIM drag's statistics, whose box is twice the cell
+#: each way (config_gwd_cell_scaling 2.0), so a peak in a neighbouring cell blocked the flow here: over the mountains of
+#: a 120 km globe 1902 m above the surface where the cell's own terrain reaches 1454 m, and the drag of blocked flow
+#: over land came out twice its size.
 CELL_MAXIMUM = "elvmax"
 FIELDS = ORDER + (CELL_MAXIMUM,)
 
@@ -322,6 +327,38 @@ def _recorded(path: Path) -> tuple[int | None, dict[str, Any] | None, str | None
     except (TypeError, ValueError):
         provenance = None
     return cells, provenance if isinstance(provenance, dict) else None, None
+
+
+def cell_maximum_path(grid: str | Path) -> Path:
+    """Where this module keeps ``grid``'s own cell maximum when its ls/ss sets are a published file:
+    ``<mesh>.cell_terrain.nc`` beside the grid."""
+    grid = Path(grid)
+    return grid.with_name(grid.name.split(".grid.nc")[0] + ".cell_terrain.nc")
+
+
+def cell_maximum_for(grid: str | Path, statistics: str | Path) -> Path:
+    """The file that carries each cell's own highest terrain (``elvmax``) for ``grid``: ``statistics`` itself where this
+    module made it, else (a published or native file holds RRFS's twenty fields alone) this module's file for the mesh,
+    kept beside the grid as ``<mesh>.cell_terrain.nc`` (gpuwm-hex 0.8.0's ``cell_maximum_for``).
+
+    A file beside the grid that records another mesh, or another cell count, is refused by name, never read."""
+    from woof.netcdf_bridge import open_dataset
+    if CELL_MAXIMUM in open_dataset(Path(statistics)).variables:
+        return Path(statistics)
+    own = cell_maximum_path(grid)
+    ensure(grid, own)
+    cells, provenance, unreadable = _recorded(own)
+    recorded = (provenance or {}).get("mesh_sha256")
+    if unreadable or CELL_MAXIMUM not in open_dataset(own).variables:
+        raise UgwpOroError(f"{own}: {unreadable or f'carries no {CELL_MAXIMUM}'}; remove it and the run makes it anew")
+    if recorded and recorded != mesh_identity(grid):
+        raise UgwpOroError(f"{own} records mesh {str(recorded)[:16]}..., not {Path(grid).name}'s; "
+                           "remove it and the run makes the mesh's own")
+    expected = len(open_dataset(Path(grid)).dimensions["nCells"])
+    if cells != expected:
+        raise UgwpOroError(f"{own} has {cells} cells, {Path(grid).name} has {expected}; "
+                           "remove it and the run makes the mesh's own")
+    return own
 
 
 def superseded(path: str | Path) -> bool:
