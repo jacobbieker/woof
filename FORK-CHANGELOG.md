@@ -7,6 +7,25 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- RCON (`mp_physics = 29`) is listed under correct-mode finding FQ26 (`thompson_warm_rime_to_rain`): it carries
+  Thompson's warm-rime branch and is repaired by its own twin, which charges cloud water rimed at or above 0 C its
+  heat of fusion. `--physics-correct-skip FQ26` (or the key set false) now leaves that twin out, as exact mode does.
+  Default and exact-mode RCON results are unchanged. RCON stays refused on Metal.
+- Resolved obstacles: new opt-in `obstacle_diffusion_opt = 1` (woof's own, default 0, per domain, WRF route) closes
+  the LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every face of a solid obstacle cell,
+  horizontally and vertically, under `diff_opt = 2`, `km_opt = 2` or `3`, `bl_pbl_physics = 0`. Before, a
+  building's cells exchanged heat and moisture with the street by diffusion through the walls. In still air beside a
+  building 1 K warmer than the air, the open air's theta gain over 5 s falls from 245 to 223 K kg (the diffusion
+  share; the rest is the dynamics'). Off, or
+  with no solid cell, runs step to the same words. CUDA and Metal (new unit `kernels/obstacle_diffusion.cu`).
+- `woof buildings --split-resolved N --subgrid-output NC` (opt-in): one building map for the grey zone. The
+  product is split building by building (edge-joined blocks of building pixels). Blocks at least N grid spacings
+  across go to `--output` (`obstacle_file`), and the rest go to `--subgrid-output` (`urban_param_file`). Each
+  building pixel lands in exactly one product. Both receipts carry the split and its drag and heat budget (plan,
+  wall and frontal area, and volume: whole, resolved, sub-grid and closure), and a budget that does not close is
+  refused. With nothing resolved, or everything, the products are the unsplit product word for word. Tests:
+  `tests/test_building_split.py` (closure, limits, connectivity, and a 50-500 m drag ladder). Without the flag
+  nothing changes.
 - `woof var`: a device tier's CG products keep the device route when a term has a VarBC control block. Before, any
   block sent each iteration to the host: the TL and residual, the whole control vector in the adjoint, and the
   whole gradient for the block's `grad Jp`. VarBC's TL (`da_varbc_tl`), adjoint (`da_varbc_adj`) and `grad Jp` (every

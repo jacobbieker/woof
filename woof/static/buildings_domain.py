@@ -41,7 +41,8 @@ import numpy as np
 
 from woof.static import building_heights as bh
 from woof.static.buildings import (BUILDING_SOURCES, HeightRaster,
-                                   ProjectionGrid, TALL_BIN_EDGES, _mosaic,
+                                   LES_BIN_EDGES, ProjectionGrid,
+                                   TALL_BIN_EDGES, _mosaic,
                                    aggregate, gem15_building_rasters,
                                    rasterize_footprints, read_footprints,
                                    utm_raster, write_product)
@@ -227,8 +228,9 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
                            overture_parts: bool | None = None,
                            tall_bins: bool = False,
                            heights: str | None = None,
-                           allow_odbl: bool = False, ndsm: Sequence = ()
-                           ) -> tuple[Path, dict]:
+                           allow_odbl: bool = False, ndsm: Sequence = (),
+                           split_min_cells: float | None = None,
+                           subgrid_output=None) -> tuple[Path, dict]:
     """Write the buildings product of one WRF domain (``grid``, a
     :class:`woof.static.projection.ProjectedGrid`) to ``output``.
 
@@ -259,6 +261,13 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
     that come first in the chain.  ``allow_odbl`` must be True for any ODbL
     footprints (``overture``, or ``footprints`` tagged ``overture``,
     ``microsoft`` or ``osm``).
+
+    ``split_min_cells`` (opt-in) splits the buildings for the grey zone
+    (:mod:`woof.static.building_split`): ``output`` then holds only the
+    buildings at least that many grid spacings across (for
+    ``obstacle_file``) and ``subgrid_output`` the rest (for
+    ``urban_param_file``); both receipts carry the split's drag and heat
+    budget, which must close.
     """
     model = ProjectionGrid(grid)
     receipt = {"grid": dict(nx=model.nx, ny=model.ny, dx=model.dx, dy=model.dy)}
@@ -271,7 +280,9 @@ def build_domain_buildings(grid, output, *, footprints: Sequence = (),
                   grid_note=grid_note, urlopen=urlopen, index=index,
                   overture=overture, overture_filesystem=overture_filesystem,
                   overture_parts=overture_parts, tall_bins=tall_bins,
-                  heights=heights, allow_odbl=allow_odbl, ndsm=ndsm)
+                  heights=heights, allow_odbl=allow_odbl, ndsm=ndsm,
+                  split_min_cells=split_min_cells,
+                  subgrid_output=subgrid_output)
 
 
 def _resolve_heights(heights, gem15: bool) -> str:
@@ -313,12 +324,19 @@ def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
            default_height_m, min_area_m2, grid_note, urlopen, index,
            overture, overture_filesystem, overture_parts=None,
            tall_bins=False, post=None, heights=None, allow_odbl=False,
-           ndsm=()):
+           ndsm=(), split_min_cells=None, subgrid_output=None):
     """The model-independent part of a product build: heights from GEM-15
     and footprints over ``bbox`` (lon/lat), aggregated onto ``model``.
     ``fetch_box`` is the Overture request box (``bbox`` plus a halo);
     ``post`` may rewrite the aggregated morphology before it is written."""
     footprints = list(footprints)
+    if (split_min_cells is None) != (subgrid_output is None):
+        raise ValueError("the grey-zone split needs both split_min_cells "
+                         "and subgrid_output (--split-resolved with "
+                         "--subgrid-output)")
+    if split_min_cells is not None and post is not None:
+        raise ValueError("the grey-zone split runs on WRF-route domains "
+                         "only, not on a hex mesh")
     heights = _resolve_heights(heights, gem15)
     asked = {source for _, source in footprints}
     if overture is not None:
@@ -493,12 +511,49 @@ def _build(model, bbox, fetch_box, receipt, output, *, footprints, gem15,
             files.append(dict(burn, file=Path(path).name, source=source,
                               crs=str(crs)))
         receipt["footprint_files"] = files
+    if split_min_cells is not None:
+        return _write_split(rasters, model, receipt, output, subgrid_output,
+                            min_cells=split_min_cells, tall_bins=tall_bins,
+                            grid_note=grid_note)
     morph = (aggregate(rasters, model, bin_edges=TALL_BIN_EDGES) if tall_bins
              else aggregate(rasters, model))
     if post is not None:
         morph = post(morph, receipt)
     path = write_product(output, morph, grid_note=grid_note,
                          extra_receipt=receipt)
+    return path, receipt
+
+
+def _write_split(rasters, model, receipt, output, subgrid_output, *,
+                 min_cells, tall_bins, grid_note):
+    """Write the resolved (``output``) and sub-grid (``subgrid_output``)
+    products of the grey-zone split; refuse a budget that does not close."""
+    import json
+
+    from woof.static import building_split as bs
+
+    if Path(output).resolve() == Path(subgrid_output).resolve():
+        raise ValueError("--subgrid-output must differ from --output")
+    edges = TALL_BIN_EDGES if tall_bins else LES_BIN_EDGES
+    full = aggregate(rasters, model, bin_edges=edges)
+    res_r, sub_r, split = bs.split_rasters(rasters, model,
+                                           min_cells=min_cells)
+    resolved = aggregate(res_r, model, bin_edges=edges)
+    subgrid = aggregate(sub_r, model, bin_edges=edges)
+    split["budget"] = report = bs.budget(full, resolved, subgrid)
+    if not report["closed"]:
+        raise ValueError(
+            "the grey-zone split's budget does not close (resolved plus "
+            "sub-grid is not the whole): " + json.dumps(report["terms"]))
+    pair = bs.split_identity(split)
+    receipt["urban_split"] = dict(split, pair=pair, role="resolved",
+                                  subgrid_output=str(subgrid_output))
+    path = write_product(output, resolved, grid_note=grid_note,
+                         extra_receipt=receipt)
+    sub_receipt = dict(receipt, urban_split=dict(
+        split, pair=pair, role="subgrid", resolved_output=str(output)))
+    write_product(subgrid_output, subgrid, grid_note=grid_note,
+                  extra_receipt=sub_receipt)
     return path, receipt
 
 
@@ -752,6 +807,18 @@ def _arguments(parser) -> None:
                         help="height of footprints with no height, storeys "
                              "or GEM-15 value (default: such footprints "
                              "are left out)")
+    parser.add_argument("--split-resolved", type=float, default=None,
+                        metavar="N",
+                        help="grey-zone split (opt-in): buildings at least "
+                             "N grid spacings across (square root of the "
+                             "plan area) go to --output, for obstacle_file; "
+                             "the rest to --subgrid-output, for "
+                             "urban_param_file; the receipt carries the "
+                             "drag and heat budget (default: no split)")
+    parser.add_argument("--subgrid-output", type=Path, default=None,
+                        metavar="NC",
+                        help="with --split-resolved: the sub-grid buildings' "
+                             "product")
     parser.add_argument("--min-area", type=float, default=200.0,
                         metavar="M2",
                         help="GEM-15 alone: drop nDSM objects smaller than "
@@ -773,6 +840,12 @@ def _run(args) -> int:
                                   or args.bbox is not None):
         print("woof buildings: --hex-static and --bbox apply to --hex-mesh "
               "only", file=sys.stderr)
+        return 2
+    if args.hex_mesh is not None and (args.split_resolved is not None
+                                      or args.subgrid_output is not None):
+        print("woof buildings: --split-resolved and --subgrid-output apply "
+              "to --namelist only (the urban schemes run on WRF-route "
+              "domains)", file=sys.stderr)
         return 2
     if args.hex_mesh is not None and args.domain is not None:
         print("woof buildings: --domain applies to --namelist only",
@@ -815,6 +888,8 @@ def _run(args) -> int:
             min_area_m2=args.min_area, overture=args.overture,
             overture_parts=args.overture_parts, tall_bins=args.tall_bins,
             heights=args.heights, allow_odbl=args.allow_odbl, ndsm=ndsm,
+            split_min_cells=args.split_resolved,
+            subgrid_output=args.subgrid_output,
             grid_note=f"{args.namelist.name} d{number:02d}")
     except (ValueError, KeyError, OSError, HighresRefusal) as exc:
         # PreparationRefusal (a ValueError) carries its own remedy line.

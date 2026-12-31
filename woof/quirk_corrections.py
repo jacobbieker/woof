@@ -195,10 +195,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "its common block and again in its CRIMECH block",
         active=lambda get: int(get("bio_emiss_opt") or 0) == 1),
     QuirkCorrection(
-        "thompson_warm_rime_to_rain", "wrf", False, True, "mp_physics = 8, 28 or 38",
+        "thompson_warm_rime_to_rain", "wrf", False, True, "mp_physics = 8, 28, 29 or 38",
         "Thompson's snow and graupel collecting cloud water at or above 0 C send it to rain (WRF's dt > 120 s "
-        "branch at every dt) instead of frozen mass that melts with Lf cooling it never released",
-        active=lambda get: int(get("mp_physics")) in (8, 28, 38)),
+        "branch at every dt) instead of frozen mass that melts with Lf cooling it never released; RCON "
+        "(mp_physics = 29) repairs the same fault with its own twin, the heat of fusion of that rime",
+        active=lambda get: int(get("mp_physics")) in (8, 28, 29, 38)),
     QuirkCorrection(
         "kf_convective_snow_ratio", "wrf", False, True, "cu_physics = 1, 10 or 11 with sf_surface_physics = 2",
         "Kain-Fritsch's frozen convective precipitation reaches Noah as snow: Noah's snow ratio is the frozen share "
@@ -655,9 +656,12 @@ def apply_run_corrections(kw: dict) -> dict:
 #: Corrections added on by default after checkpoints existed that ran without
 #: them.  A checkpoint without the key resumes without the correction
 #: (woof.checkpoint_corrections).  Append a new correction last: the order is
-#: the order the builds got them in, and a hex checkpoint is known by it.
+#: the order the builds got them in, and a hex checkpoint is known by it.  A
+#: key a scheme already carried before it existed (correct_mode.KEY_ABSENT_ON)
+#: is kept off only in a hex digest: a WRF-route record without it ran it on.
 RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft", "temf_calm_exchange_floor",
-                    "morrison_aero_vapour_limit", "kf_convective_snow_ratio")
+                    "morrison_aero_vapour_limit", "eclipse_dims_every_shortwave",
+                    "kf_convective_snow_ratio")
 
 
 def run_scheme_active(key: str, cfg, defaults=None) -> bool:

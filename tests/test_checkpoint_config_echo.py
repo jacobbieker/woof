@@ -338,6 +338,11 @@ MOVED = {
                           {"obstacle_opt", "obstacle_file", "obstacle_heat_opt",
                            "obstacle_wall_temperature",
                            "obstacle_roof_temperature"}),
+    # The obstacle diffusion closure rides obstacle_opt = 1 (and its file).
+    "obstacle_diffusion_opt": (dict(obstacle_opt=1, obstacle_file="city.nc",
+                                    dx=5.0, dy=5.0, obstacle_diffusion_opt=1),
+                               {"obstacle_opt", "obstacle_file",
+                                "obstacle_diffusion_opt"}),
     # On, all three keys are echoed (the mode at its default too).
     "solar_tsi_opt": (dict(solar_tsi_opt=1, solar_tsi_source="tsi.csv"),
                       {"solar_tsi_opt", "solar_tsi_source", "solar_tsi_mode"}),
@@ -494,6 +499,8 @@ DEFAULT_OFF = frozenset({
     *__import__("woof.config", fromlist=["x"]).OBSTACLE_RUN_DEFAULTS,
     # The opt-in obstacle heat exchange, each absent at its default.
     *__import__("woof.config", fromlist=["x"]).OBSTACLE_HEAT_RUN_DEFAULTS,
+    # The opt-in obstacle diffusion closure, absent at its default.
+    *__import__("woof.config", fromlist=["x"]).OBSTACLE_DIFFUSION_RUN_DEFAULTS,
     # The opt-in TSI forcing (woof.spacewx), absent while off.
     "solar_tsi_opt", "solar_tsi_source", "solar_tsi_mode",
     # The opt-in ionosphere history (woof.spacewx), absent while off.
@@ -1200,6 +1207,7 @@ def test_the_digest_drops_what_the_echo_drops():
     "bl_mynn_version", "bl_mynn_gsd41_unsquared_qtke",
     "bl_mynn_cloud_tendency_form", "swint_opt", "aer_opt", "alb_sol",
     "obstacle_opt", "obstacle_relax_factor", "obstacle_heat_opt",
+    "obstacle_diffusion_opt",
 ))
 def test_inherited_default_off_fields_bind_both_restart_directions(field):
     """An old header may omit the default, never an active selector."""

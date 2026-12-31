@@ -1163,6 +1163,7 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # the obstacles when the forecast starts, never read by preparation.
     "run.obstacle_heat_opt", "run.obstacle_wall_temperature",
     "run.obstacle_roof_temperature",
+    "run.obstacle_diffusion_opt",
     # The gridded urban morphology (woof.core.urban_param): read when the
     # physics initialises the urban model, never by preparation, so one
     # prepared bundle serves a run with and without it.  The restart
@@ -1342,7 +1343,7 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # The biogenic ket added once (FQ23): a step-time chem emission;
     # preparation never reads it.
     "run.bioemi_ket_added_once",
-    # Thompson's warm rime to rain (FQ26, mp_physics = 8, 28, 38 only, on in
+    # Thompson's warm rime to rain (FQ26, mp_physics = 8, 28, 29, 38 only, on in
     # correct mode): step-time; preparation never reads it.
     "run.thompson_warm_rime_to_rain",
     # KF's convective snow ratio for Noah (FQ27, cu_physics = 1, 10, 11 under
