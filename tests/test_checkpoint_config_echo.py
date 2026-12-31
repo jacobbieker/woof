@@ -224,6 +224,7 @@ MOVED = {
         dict(cu_physics=1, moist=True, sf_surface_physics=2, bl_pbl_physics=1,
              sf_sfclay_physics=1),
         {"kf_convective_snow_ratio", "ysu_surface_heat_exner", "ysu_version",
+         "cumulus_dry_mass_coupling", "cumulus_rain_ends_with_hold", "kf_closed_heat",
          "noah_smc_floor_booking",
          "noah_land_ice_rain_runoff", "noah_snow_series_conductivity",
          *_SEAICE_BOUND}),

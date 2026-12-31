@@ -382,6 +382,10 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     names.remove("wtddt")
     # Aerosol-aware Morrison's vapour limit (finding FQ25), appended.
     from woof import correct_mode as _cm25
+    # KF's convective snow ratio for Noah (finding FQ27), appended last.
+    assert names.pop() == "kf_convective_snow_ratio"
+    assert RunConfig.__dataclass_fields__["kf_convective_snow_ratio"].default is _cm25.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["kf_convective_snow_ratio"].kw_only
     assert names.pop() == "morrison_aero_vapour_limit"
     assert RunConfig.__dataclass_fields__["morrison_aero_vapour_limit"].default is _cm25.CORRECT_KEYS_DEFAULT
     assert RunConfig.__dataclass_fields__["morrison_aero_vapour_limit"].kw_only
@@ -405,10 +409,6 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     # Noah-MP dynamic VIC's defined YD start, floored RR2 base and floored
     # I_0 moisture (findings FQ28, FQ29, FQ31), appended.
     from woof import correct_mode as _cm24
-    # KF's convective snow ratio for Noah (finding FQ27), appended last.
-    assert names.pop() == "kf_convective_snow_ratio"
-    assert RunConfig.__dataclass_fields__["kf_convective_snow_ratio"].default is _cm24.CORRECT_KEYS_DEFAULT
-    assert RunConfig.__dataclass_fields__["kf_convective_snow_ratio"].kw_only
     # WRF v4.8 TEMPO's aerosol- and hail-aware switches (the mp_physics = 88 door), appended on.
     for name in ("tempo_hailaware", "tempo_aerosolaware"):
         assert names.pop() == name

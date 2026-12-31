@@ -650,7 +650,7 @@ def apply_run_corrections(kw: dict) -> dict:
 #: (woof.checkpoint_corrections).  Append a new correction last: the order is
 #: the order the builds got them in, and a hex checkpoint is known by it.
 RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft", "temf_calm_exchange_floor",
-                    "morrison_aero_vapour_limit")
+                    "morrison_aero_vapour_limit", "kf_convective_snow_ratio")
 
 
 def run_scheme_active(key: str, cfg, defaults=None) -> bool:
