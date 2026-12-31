@@ -49,14 +49,14 @@ def test_worker_count_must_be_positive(bad):
 
 def test_host_key_is_the_netloc_and_tolerates_absence():
     assert fetch_pool.host_key(
-        "https://nomads.ncep.noaa.gov/cgi-bin/x?f=1") == "nomads.ncep.noaa.gov"
+        "https://nomads.hpc.noaa.gov/cgi-bin/x?f=1") == "nomads.hpc.noaa.gov"
     assert fetch_pool.host_key("https://Example.COM:443/a") == "example.com:443"
     assert fetch_pool.host_key(None) == ""
 
 
 def test_nomads_host_cap_is_two_and_other_hosts_are_uncapped():
-    assert fetch_pool.host_worker_cap("nomads.ncep.noaa.gov", 6) == 2
-    assert fetch_pool.host_worker_cap("nomads.ncep.noaa.gov", 1) == 1
+    assert fetch_pool.host_worker_cap("nomads.hpc.noaa.gov", 6) == 2
+    assert fetch_pool.host_worker_cap("nomads.hpc.noaa.gov", 1) == 1
     assert fetch_pool.host_worker_cap("noaa-gfs-bdp-pds.s3.amazonaws.com",
                                       6) == 6
     assert fetch_pool.host_worker_cap("", 6) == 6
@@ -162,11 +162,11 @@ def test_concurrency_is_bounded_by_the_worker_count():
 
 def test_nomads_jobs_never_exceed_the_politeness_cap():
     gauge = _Gauge()
-    url = "https://nomads.ncep.noaa.gov/cgi-bin/filter_gfs_0p25.pl?f=x"
+    url = "https://nomads.hpc.noaa.gov/cgi-bin/filter_gfs_0p25.pl?f=x"
     jobs = [_job(f"n{i}", gauge.action(f"n{i}"), url=url) for i in range(6)]
     _entries, receipt = fetch_pool.run_transfers(jobs, workers=6)
     assert gauge.peak <= 2
-    assert receipt["host_caps"] == {"nomads.ncep.noaa.gov": 2}
+    assert receipt["host_caps"] == {"nomads.hpc.noaa.gov": 2}
 
 
 def _record_grants(monkeypatch):
@@ -194,7 +194,7 @@ def _assert_started_behind_the_grants(started, count):
     every file at least the host's cap ahead of it started, since its slot
     was freed by one of them."""
 
-    cap = fetch_pool.host_worker_cap("nomads.ncep.noaa.gov", 6)
+    cap = fetch_pool.host_worker_cap("nomads.hpc.noaa.gov", 6)
     assert sorted(started) == list(range(count))
     for position, index in enumerate(started):
         assert set(range(index - cap + 1)) <= set(started[:position]), started
@@ -215,7 +215,7 @@ def test_a_capped_hosts_files_start_in_submission_order(monkeypatch):
     granted = _record_grants(monkeypatch)
     started = []
     lock = threading.Lock()
-    url = "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod/x"
+    url = "https://nomads.hpc.noaa.gov/pub/data/nccf/com/gens/prod/x"
 
     def make(index):
         def action():
@@ -241,7 +241,7 @@ def test_a_file_waiting_inside_its_slot_keeps_earlier_files_first(monkeypatch):
     started = []
     lock = threading.Lock()
     posted = threading.Event()
-    url = "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod/y"
+    url = "https://nomads.hpc.noaa.gov/pub/data/nccf/com/gens/prod/y"
 
     def make(index):
         def action():
@@ -271,7 +271,7 @@ def test_a_stop_ends_files_still_waiting_for_their_turn():
 
     ran = []
     lock = threading.Lock()
-    url = "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod/z"
+    url = "https://nomads.hpc.noaa.gov/pub/data/nccf/com/gens/prod/z"
 
     def make(index):
         def action():

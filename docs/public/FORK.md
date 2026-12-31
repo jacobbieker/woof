@@ -8058,6 +8058,12 @@ without MPS each ran 2.2-9.1x slower, so packing gains only start-up
 overlap there. MPS options compete on their measured makespan like the
 others ([docs/public/HARDWARE.md](HARDWARE.md#packing-runs-onto-cards-woof-pack-plan)).
 
+- **NOMADS host.** NOAA moves NOMADS to `nomads.hpc.noaa.gov` from
+  January 2027. woof asks that host first and, during the parallel period,
+  asks `nomads.ncep.noaa.gov` once more when the new one will not connect
+  or answers 404. `WOOF_NOMADS_HOST` names another host. The pacing,
+  politeness caps and fetch ladders treat both names as one service.
+
 ## Licensing and opt-ins
 
 The default build and the published wheels (`metal-woof`, `recast-woof`)

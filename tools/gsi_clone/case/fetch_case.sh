@@ -11,7 +11,7 @@
 # that cannot be fetched from there again, which is why the hashes are kept.
 set -euo pipefail
 PDY="$1"; cyc="$2"; case_dir="$3"; fix_dir="$4"; crtm_dir="$5"
-obsproc=https://nomads.ncep.noaa.gov/pub/data/nccf/com/obsproc/prod
+obsproc=https://nomads.hpc.noaa.gov/pub/data/nccf/com/obsproc/prod
 mkdir -p "$case_dir/obs" "$case_dir/rap" "$fix_dir" "$crtm_dir"
 
 get() {  # get <directory> <url> [<name>]
