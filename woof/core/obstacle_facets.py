@@ -207,6 +207,7 @@ class Facets:
         import cupy as cp
         f32 = lambda a: cp.asarray(np.ascontiguousarray(a, np.float32))
         n = self.count
+        self.sun_period = None      # q_sw starts at zero again below
         self.device = dict(
             slot_face=cp.asarray(np.ascontiguousarray(self.slot_face, np.int32)),
             t_hi=f32(self.t_hi), t_lo=f32(self.t_lo),
@@ -395,12 +396,18 @@ def update_sun(state, cfg, facets: Facets) -> None:
                 or not int(getattr(driver, "ra_sw_physics", 0) or 0)):
             return  # no shortwave: q_sw stays zero
         radt = float(driver.radt_seconds)
-        period = int(np.floor(float(state.elapsed_seconds) / radt + 1e-6))
+        call = getattr(driver, "obstacle_sun_call", None)
+        if call is None:
+            # A resumed driver before its first radiation call: the call of
+            # the regular cadence (an adaptive or offset cadence takes its
+            # own from the next call on).
+            call = np.floor(float(state.elapsed_seconds) / radt + 1e-6) * radt
+        period = float(call)
         if period == facets.sun_period:
             return
         start, lat, lon, centre = geography
         from woof.core.urban_driver import solar_geometry
-        solar = solar_geometry(start, period * radt, lat[centre:centre + 1],
+        solar = solar_geometry(start, period, lat[centre:centre + 1],
                                lon[centre:centre + 1], radt_seconds=radt,
                                generation=getattr(cfg, "solar_generation", "wrf_480"))
         sina = float(cp.asnumpy(state.sina).ravel()[centre])
