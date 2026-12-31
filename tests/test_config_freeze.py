@@ -380,6 +380,12 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert groundwater.kw_only and groundwater.default == 30.0
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
+    # The eclipse dimming of CAM, FLG, RRTMG-K and GFDL Eta shortwave
+    # (finding FQ32), appended last.
+    from woof import correct_mode as _cm32
+    assert names.pop() == "eclipse_dims_every_shortwave"
+    assert RunConfig.__dataclass_fields__["eclipse_dims_every_shortwave"].default is _cm32.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["eclipse_dims_every_shortwave"].kw_only
     # Aerosol-aware Morrison's vapour limit (finding FQ25), appended.
     from woof import correct_mode as _cm25
     assert names.pop() == "morrison_aero_vapour_limit"
@@ -1339,6 +1345,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("lbc_outflow") == "model"
     # The AFWA turbulence diagnostics, output only, appended off.
     assert actual.pop("afwa_turb_opt") == 0
+    # The eclipse dimming of the shortwave WRF leaves undimmed (FQ32).
+    assert actual.pop("eclipse_dims_every_shortwave") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # Thompson's warm rime to rain (FQ26).
     assert actual.pop("thompson_warm_rime_to_rain") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # Noah-MP dynamic VIC's defined YD start, floored RR2 base and floored I_0 moisture (FQ28, FQ29, FQ31).

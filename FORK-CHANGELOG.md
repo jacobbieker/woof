@@ -360,6 +360,13 @@ releases and is kept as upstream wrote it.
   `dt > 120 s` sends that water to rain; correct mode now does so at every `dt` (`mp_physics = 8`, `28`, `38`; the
   hail-aware scheme's rime volume goes with the mass). Default results change for Thompson runs with `dt <= 120 s`
   where snow or graupel meet cloud water above 0 C. Exact mode stays WRF's, word for word.
+- New correction `eclipse_dims_every_shortwave` (correct-mode FQ32, default on; off in exact mode). WRF 4.8.1's
+  radiation driver hands the eclipse obscuration to Dudhia, GSFC, New Goddard and RRTMG shortwave only, so CAM,
+  Fu-Liou-Gu, RRTMG-K and GFDL Eta radiate the full sun under the shadow. woof has always dimmed them after the
+  call; that is now registered as FQ32, so default results do not change. Exact mode, and
+  `--physics-correct-skip FQ32`, leave those four schemes undimmed, as WRF does. Also, an FLG run inside an
+  eclipse window no longer stops on a shape mismatch when it dims (FLG holds its columns flat); exact-mode CAM,
+  FLG, RRTMG-K and GFDL Eta checkpoints now echo the key as false.
 - WRF-Chem GOCART sulfur: opt-in source `wrf-gocart-bg` reads WRF-Chem's own background oxidant file for
   `backg_oh`, `backg_h2o2` and `backg_no3` on the regional route, in place of `cams-oxidants`. The file is either
   prep_chem_sources' `-gocartBG.bin`, carried onto the run's levels as `chem/convert_emiss.F` does (word for word

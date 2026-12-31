@@ -114,7 +114,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31 and FQ33 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ28, FQ29, FQ31, FQ32 and FQ33 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -310,6 +310,14 @@ FQ25 WRF's aerosol-aware Morrison (mp_physics = 40) limits vapour
      nucleation and deposition, and the ice and heat they make, to the vapour
      in the cell, only where it would end the call negative
      (``morrison_aero_vapour_limit``).
+FQ32 WRF 4.8.1's radiation_driver hands the eclipse obscuration to SWRAD,
+     GSFCSWRAD, goddardrad and RRTMG_SWRAD only (module_radiation_driver.F
+     :2343-2635); CAM (ra_sw_physics = 3), FLG (7), RRTMG-K (14) and GFDL
+     Eta (99) take no obscur, so they radiate the full sun under the shadow
+     while the other schemes and the published ECOBSC dim.  The key dims
+     their shortwave outputs by 1 - obscur after the call, the
+     transmission woof applied to them before the key existed
+     (``eclipse_dims_every_shortwave``, woof.eclipse_windows; KEY_ABSENT_ON).
 
 MY2  MYNN's vertical transport loses or makes column water on three of its
      four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
@@ -582,6 +590,11 @@ SHALLOW_DRY_MASS_SCHEMES: tuple[int, ...] = (2, 3, 4)
 #: The schemes that hold an event for NCA seconds: Kain-Fritsch (1), KF-CuP
 #: (10), multi-scale KF (11) and the previous Kain-Fritsch (99).
 CUMULUS_HOLD_SCHEMES: tuple[int, ...] = (1, 10, 11, 99)
+
+#: FQ32: the shortwave schemes WRF 4.8.1's radiation_driver hands no
+#: eclipse obscuration (CAM, FLG, RRTMG-K, GFDL Eta); woof.eclipse_windows
+#: dims them after the call only under ``eclipse_dims_every_shortwave``.
+ECLIPSE_UNHOOKED_SW: tuple[int, ...] = (3, 7, 14, 99)
 
 #: Every correction this engine carries.  Order is the receipt order.
 CORRECTIONS: tuple[Correction, ...] = (
@@ -946,6 +959,16 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("mp_physics", (40,)),),
     ),
     Correction(
+        finding="FQ32",
+        keys=("eclipse_dims_every_shortwave",),
+        summary=(
+            "an eclipse dims CAM, FLG, RRTMG-K and GFDL Eta shortwave by the "
+            "transmission 1 - obscur after the call, where WRF's radiation "
+            "driver hands those schemes no obscuration and they radiate the "
+            "full sun under the shadow"),
+        carriers=(("ra_sw_physics", ECLIPSE_UNHOOKED_SW),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -1242,6 +1265,9 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "temf_calm_exchange_floor": ("sf_sfclay_physics", (10,)),
     # FQ25: Aerosol-aware Morrison's vapour limit.
     "morrison_aero_vapour_limit": ("mp_physics", (40,)),
+    # FQ32: the shortwave schemes WRF hands no obscur (read under
+    # ra_sw_eclipse = 1, KEY_READ_WHEN).
+    "eclipse_dims_every_shortwave": ("ra_sw_physics", ECLIPSE_UNHOOKED_SW),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.
@@ -1489,6 +1515,15 @@ def _dvic_read(values: Mapping) -> bool:
         return True
 
 
+def _eclipse_read(values: Mapping) -> bool:
+    """FQ32 is read where the eclipse is on: ra_sw_eclipse = 1."""
+    view = _FieldView(values)
+    try:
+        return int(view.ra_sw_eclipse) == 1
+    except (TypeError, ValueError):
+        return True
+
+
 #: Key -> predicate over the selection: a key read only where the predicate
 #: holds, inside its :data:`KEY_SCOPE` scheme.
 KEY_READ_WHEN = {"ysu_surface_heat_exner": _ysu_heat_read,
@@ -1499,7 +1534,8 @@ KEY_READ_WHEN = {"ysu_surface_heat_exner": _ysu_heat_read,
                  "diff_metrics_seam_slope": _diff_metrics_seam_read,
                  "pd_adv_west_courant": _pd_west_courant_read,
                  "eps_deng_w_factor": _eps_deng_read,
-                 "rhs_ph_specified_x_fourth": _rhs_ph_x_fourth_read}
+                 "rhs_ph_specified_x_fourth": _rhs_ph_x_fourth_read,
+                 "eclipse_dims_every_shortwave": _eclipse_read}
 
 
 def _selector_int(selector: str, values: Mapping) -> int:
@@ -1507,7 +1543,8 @@ def _selector_int(selector: str, values: Mapping) -> int:
     is "not stated": the aggregate ``ra_physics`` names the longwave scheme
     (woof.config.radiation_scheme_ids)."""
     value = values.get(selector, _ABSENT_SELECTOR.get(selector, 0))
-    if selector == "ra_lw_physics" and (value is None or value == -1):
+    if (selector in ("ra_lw_physics", "ra_sw_physics")
+            and (value is None or value == -1)):
         value = values.get("ra_physics", 0)
     return int(value or 0)
 
@@ -1541,8 +1578,10 @@ SCOPE_SELECTORS: tuple[str, ...] = tuple(dict.fromkeys(
     + [twin[0] for twin in UPSTREAM_TWINS.values()] + ["thompson_version"]
     # the aggregate radiation selection stands for ra_lw_physics = -1
     + ["ra_physics"]
-    # FQ12's, FQ13's, FQ16's, FQ17's, FQ28's, FQ29's and FQ31's read predicates (KEY_READ_WHEN)
-    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist", "opt_run", "sf_surface_physics"]))
+    # FQ12's, FQ13's, FQ16's, FQ17's, FQ28's, FQ29's, FQ31's and FQ32's read
+    # predicates (KEY_READ_WHEN)
+    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist", "opt_run", "sf_surface_physics",
+                            "ra_sw_eclipse"]))
 
 
 def launch_values(cfg) -> dict:
@@ -1585,6 +1624,9 @@ OUTPUT_ONLY_KEYS: tuple[str, ...] = ("thompson_cloud_surface_booking",)
 #: kfcup.cu ran WRF's bare subtraction until the key gated all three.
 KEY_ABSENT_ON: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "kf_capped_downdraft_rain_floor": ("cu_physics", (1, 11)),
+    # FQ32: the after-the-call eclipse transmission dimmed every shortwave
+    # scheme without native dimming before the key gated these four.
+    "eclipse_dims_every_shortwave": ("ra_sw_physics", ECLIPSE_UNHOOKED_SW),
 }
 
 

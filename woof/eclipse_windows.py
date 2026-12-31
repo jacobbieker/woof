@@ -169,6 +169,23 @@ class EclipseGeometry:
         return self.obscuration
 
 
+def undimmed_shortwave(cfg) -> bool:
+    """Whether WRF leaves this run's shortwave undimmed under an eclipse
+    and the run keeps it so (correct-mode finding FQ32 off).
+
+    WRF 4.8.1's radiation_driver passes ``obscur`` to SWRAD, GSFCSWRAD,
+    goddardrad and RRTMG_SWRAD only; CAM (3), FLG (7), RRTMG-K (14) and
+    GFDL Eta (99) radiate the full sun under the shadow.  The driver's
+    after-the-call transmission dims them only under
+    ``RunConfig.eclipse_dims_every_shortwave`` (on in correct mode); exact
+    mode leaves their words as the scheme computed them.
+    """
+    from woof.config import radiation_scheme_ids
+    from woof.correct_mode import ECLIPSE_UNHOOKED_SW
+    return (radiation_scheme_ids(cfg)[1] in ECLIPSE_UNHOOKED_SW
+            and getattr(cfg, "eclipse_dims_every_shortwave", True) is not True)
+
+
 class EclipseRadiation:
     """WRF eclipse geometry at radiation cadence, using xtime+radt.
 
@@ -195,11 +212,20 @@ class EclipseRadiation:
             start = start.astimezone(timezone.utc).replace(tzinfo=None)
         if not eclipses_during(start, start+timedelta(seconds=cfg.run_seconds)):
             return None
-        return cls(radiation)
+        return cls(radiation, shape=(int(cfg.ny), int(cfg.nx)))
 
-    def __init__(self, radiation):
+    def __init__(self, radiation, shape=None):
         self.start_time = radiation.start_time
-        self.geometry = EclipseGeometry(radiation.latitude_deg, radiation.longitude_deg)
+        latitude, longitude = radiation.latitude_deg, radiation.longitude_deg
+        # An adapter that holds its columns flat (FLG's (ny*nx,) row-major
+        # grids) still publishes ECOBSC/ECMASK and dims (ny, nx) fields:
+        # view its grids on the domain's shape (a reshape of a contiguous
+        # device grid still aliases it).
+        if shape is not None and getattr(latitude, "ndim", 2) == 1 \
+                and latitude.size == shape[0] * shape[1]:
+            latitude = latitude.reshape(shape)
+            longitude = longitude.reshape(shape)
+        self.geometry = EclipseGeometry(latitude, longitude)
         self.base_fields = None
         self.base_heating = None
         self.base_diagnostics = None

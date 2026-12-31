@@ -1246,7 +1246,8 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   `noahmp_dvic_capacity_base_floor`, `noahmp_dvic_i0_moisture_floor`,
   `thompson_warm_rime_to_rain`,
   `gf_thin_layer_downdraft`,
-  `temf_calm_exchange_floor` and `morrison_aero_vapour_limit` (WRF route);
+  `temf_calm_exchange_floor`, `morrison_aero_vapour_limit` and
+  `eclipse_dims_every_shortwave` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1519,6 +1520,20 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   (64 x 64 x 50) no output word moved.
   `morrison_aero_vapour_limit = false`, or exact mode, restores WRF's
   arithmetic (finding FQ25).
+- `eclipse_dims_every_shortwave` (`ra_sw_physics = 3`, `7`, `14` or `99`
+  with `ra_sw_eclipse = 1`, WRF route; finding FQ32). WRF 4.8.1's
+  `radiation_driver` hands the eclipse obscuration to Dudhia, GSFC, New
+  Goddard and RRTMG shortwave only (`module_radiation_driver.F`); CAM,
+  Fu-Liou-Gu, RRTMG-K and GFDL Eta take none, so under the shadow they
+  radiate the full sun while the published `ECOBSC` and every other
+  scheme dim. The option dims their shortwave outputs (SWDOWN, GSW, the
+  direct/diffuse split, the clear-sky and TOA fluxes and the shortwave
+  heating) by `1 - obscur` after the call, as woof did before the key
+  existed, so default results do not change. Off (exact mode, or
+  `--physics-correct-skip FQ32`) those four schemes keep the words they
+  computed, WRF's undimmed shortwave; ECOBSC, ECMASK and the shadow track
+  are published either way. WRF's fast RRTMG shortwave
+  (`ra_sw_physics = 24`) takes no obscuration either; woof does not run it.
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -2191,7 +2206,12 @@ driver's after-the-call transmission, giving `(1-obscur)**2` where WRF
 gives `(1-obscur)`. Its words now equal the 4/4 pair's
 (`tests/test_eclipse_composed_radiation.py`). Shortwave schemes that do
 not dim natively (RTE+RRTMGP, the default `ra_rrtmg_variant`, among
-them) keep the after-the-call transmission, applied once.
+them) keep the after-the-call transmission, applied once. For CAM, FLG,
+RRTMG-K and GFDL Eta, which WRF never dims, that transmission is
+correction FQ32 (`eclipse_dims_every_shortwave`): exact mode skips it.
+FLG holds its columns flat; the eclipse geometry now takes the domain's
+(ny, nx) shape, so an FLG run inside an eclipse window no longer stops
+on a shape mismatch when it dims, and ECOBSC/ECMASK are (ny, nx).
 
 ## Hex (MPAS) model
 
