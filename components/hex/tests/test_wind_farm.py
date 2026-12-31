@@ -68,6 +68,7 @@ def test_whole_inventory_ids_do_not_exceed_a_netcdf_attribute(tmp_path):
     import hashlib
     import json
     wind = WindFarm.__new__(WindFarm)
+    wind.crop = None   # a whole inventory: no region crop
     ids = [f'turbine-{i}' for i in range(70000)]
     wind.farm = SimpleNamespace(ids=ids, farm_ids=['farm-a', 'farm-b'],
         table_sha256='1' * 64, options={'tke_factor': .25},
