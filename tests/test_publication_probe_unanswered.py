@@ -137,12 +137,12 @@ def test_a_rung_not_heard_keeps_the_answer_open_when_another_rung_says_no():
     """The operational server timed out and the archive has not caught up: either may be the truth."""
 
     def probe(url):
-        return None if "nomads.ncep.noaa.gov" in url else False
+        return None if "nomads.hpc.noaa.gov" in url else False
 
     check = fetch.cycle_publication_check("gfs", CYCLE, 6, now=NOW, probe=probe)
 
     assert check.state == "unchecked"
-    assert "could not reach nomads.ncep.noaa.gov to check" in check.why
+    assert "could not reach nomads.hpc.noaa.gov to check" in check.why
     assert fetch.cycle_publication_refusal("gfs", CYCLE, 6, now=NOW, probe=probe) is None
 
 

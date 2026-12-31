@@ -184,7 +184,8 @@ ROUTE_TABLE_SHA256 = (
     # The GEFS halves take the snow water and depth that GEFS publishes.
     # Re-pinned at the 1.2.13 sync to the merged table (upstream's rows beside
     # the fork's ICON, UKV and run-listing rows).
-    "b85fb992b3d6d3410b7bb59383ed5f16c9ee7d24328bd78722ad1d5dd54025aa"
+    # Moved by the NOMADS host move: the operational server rows name nomads.hpc.noaa.gov.
+    "c2e33e1037e774e2945c82b30032d3a46a042ab42d2d77a583cdbb2869249b34"
 )
 
 #: Sources whose acquisition predates the route table and keeps its own

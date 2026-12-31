@@ -53,7 +53,7 @@ def test_gfs_subset_does_not_ask_a_missing_object_again(tmp_path, monkeypatch):
     asked, naps = _network(gfs_transport, monkeypatch, _missing)
 
     with pytest.raises(HTTPError) as error:
-        gfs_transport._download("https://nomads.ncep.noaa.gov/cgi-bin/x",
+        gfs_transport._download("https://nomads.hpc.noaa.gov/cgi-bin/x",
                                 tmp_path / "gfs.t00z.pgrb2.0p25.f003.subset.grib2")
 
     assert error.value.code == 404
@@ -67,7 +67,7 @@ def test_gfs_subset_waits_out_a_dropped_connection_on_the_shared_schedule(
     asked, naps = _network(gfs_transport, monkeypatch, _reset)
 
     with pytest.raises(URLError):
-        gfs_transport._download("https://nomads.ncep.noaa.gov/cgi-bin/x",
+        gfs_transport._download("https://nomads.hpc.noaa.gov/cgi-bin/x",
                                 tmp_path / "gfs.t00z.pgrb2.0p25.f003.subset.grib2")
 
     assert len(asked) == fetch_endpoints.TRANSIENT_ATTEMPTS
@@ -78,7 +78,7 @@ def test_gfs_subset_never_asks_more_than_the_shared_budget(tmp_path, monkeypatch
     asked, _naps = _network(gfs_transport, monkeypatch, _reset)
 
     with pytest.raises(URLError):
-        gfs_transport._download("https://nomads.ncep.noaa.gov/cgi-bin/x",
+        gfs_transport._download("https://nomads.hpc.noaa.gov/cgi-bin/x",
                                 tmp_path / "subset.grib2", retries=10)
 
     assert len(asked) == fetch_endpoints.TRANSIENT_ATTEMPTS
@@ -101,7 +101,7 @@ def test_gfs_subset_asks_an_incomplete_body_again(tmp_path, monkeypatch):
     asked, naps = _network(gfs_transport, monkeypatch, lambda url: _Truncated())
 
     with pytest.raises(RuntimeError, match="not a complete GRIB2 stream"):
-        gfs_transport._download("https://nomads.ncep.noaa.gov/cgi-bin/x",
+        gfs_transport._download("https://nomads.hpc.noaa.gov/cgi-bin/x",
                                 tmp_path / "subset.grib2")
 
     assert len(asked) == fetch_endpoints.TRANSIENT_ATTEMPTS
