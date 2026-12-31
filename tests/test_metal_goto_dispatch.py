@@ -214,6 +214,43 @@ def test_backward_goto_from_inside_a_loop(cp):
     assert cp.asnumpy(out).tolist() == [_retry(int(v)) for v in x]
 
 
+_SOLVE_AGAIN = r'''
+extern "C" __global__ void solve_again(const int* x, int* out, int n) {
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (c >= n) return;
+    int share = 4;
+    bool shared = false;
+solve:
+    int work[3] = {0};
+    int total = 0;
+    for (int i = 0; i < 3; ++i) { work[i] += x[c] * share; total += work[i]; }
+    if (total > 40 && !shared) {
+        shared = true;
+        bool less = false;
+        for (int i = 0; i < 3; ++i) if (work[i] > 12) { share = 1; less = true; }
+        if (less) goto solve;
+    }
+    int kept = total * 2 + (shared ? 1 : 0);
+    out[c] = kept;
+}
+'''
+
+
+def _solve_again(x):
+    total = 12 * x
+    if total <= 40:
+        return total * 2
+    return (3 * x if 4 * x > 12 else total) * 2 + 1
+
+
+def test_a_backward_goto_over_declarations_that_are_read_after_it(cp):
+    """RUC's drainage fix: the label stands before declarations, and the code after the jump reads them."""
+    x = np.arange(N, dtype=np.int32) % 23
+    out = cp.zeros(N, dtype=cp.int32)
+    _launch(cp, _SOLVE_AGAIN, "solve_again", cp.asarray(x), out, np.int32(N))
+    assert cp.asnumpy(out).tolist() == [_solve_again(int(v)) for v in x]
+
+
 _TABLES = r'''
 __device__ void fill(float* const* out, int c, float v) {
     for (int f = 0; f < 3; ++f)

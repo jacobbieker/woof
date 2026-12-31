@@ -50,13 +50,14 @@ DEFINE = "KF_CAPPED_DOWNDRAFT_RAIN_FLOOR"
 
 #: Each unit: (WRF's bare statement, the floor in the block, sha256 of the
 #: unit with the block removed).
+# Digests moved with WOOF 1.2.13: its table reads that stay inside the arrays and loops with one way out.
 UNITS = {
     "kf.cu": ("pptflx = trppt - tder;", "pptflx = fmaxf(pptflx, 0.0f);",
-              "cec65b1c6d537c0960b910283e49623b2ff1fce12c7776ccad38d6787b168093"),
+              "54e79bf4b0b80e6734ec4ef4de031a0429ab179ff5d3af35ba08fca601c51a5e"),
     "kfcup.cu": ("PPTFLX = TRPPT - TDER;", "PPTFLX = fmaxf(TRPPT - TDER, 0.0f);",
-                 "5371fe0d61cecc270fd720969647067ad46f0e10d23b8325fc2ab6726c05442a"),
+                 "66047f8e1f54e670df0d81558a1dfbd2ac3f8c4209667bdad7e7ce5df20f7ba0"),
     "mskf.cu": ("PPTFLX = TRPPT - TDER;", "PPTFLX = fmaxf(TRPPT - TDER, 0.0f);",
-                "152862f854fe9c9841e4de0ed9f1096020940d9e165b6136974b6cb162b5bb83"),
+                "b4f798c6f7109d5111d5efacf0203010bde225c1ea178f19b19a07f88b4c3bfd"),
 }
 
 
@@ -163,7 +164,11 @@ def _without_cell_dx(text, unit):
 
 @pytest.mark.parametrize("unit", sorted(UNITS))
 def test_without_the_define_every_unit_is_wrfs_subtraction(unit):
-    text = _without_cell_dx((KERNELS / unit).read_text(encoding="utf-8"), unit)
+    # FQ27's blocks (tests/test_kf_convective_snow_ratio.py) are additions of
+    # their own; the digest is the source before either correction.
+    from test_kf_convective_snow_ratio import strip_snow_ratio
+    _, text = strip_snow_ratio((KERNELS / unit).read_text(encoding="utf-8"))
+    text = _without_cell_dx(text, unit)
     bare, floor, digest = UNITS[unit]
     bodies, stripped = _split_blocks(text)
     assert len(bodies) == 1, unit

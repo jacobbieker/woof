@@ -329,7 +329,7 @@ _NOW = datetime(2026, 2, 1, 7, 30)
 def _hosts(nomads_newest: datetime, s3_newest: datetime):
     """The operational server ahead of the archive."""
     def probe(url):
-        newest = nomads_newest if "nomads.ncep.noaa.gov" in url else s3_newest
+        newest = nomads_newest if "nomads.hpc.noaa.gov" in url else s3_newest
         return _cycle_of(url) <= newest
     return probe
 
@@ -481,6 +481,7 @@ def _polygon_plan(folder: Path) -> Path:
     return plan_path
 
 
+@pytest.mark.usefixtures("staged_wif")
 def test_run_plan_resolve_reads_a_relative_polygon_beside_the_plan(
         tmp_path, monkeypatch, capsys):
     plan_path = _polygon_plan(tmp_path / "portable plan")
@@ -704,7 +705,7 @@ def test_an_old_cycle_pinned_to_nomads_names_retention_and_s3(
     # As posted (the default) and whole-cycle alike: a pinned host is the
     # whole ladder, so a cycle past its retention can never start there.
     _with_probe(monkeypatch, "require_published_cycle",
-                lambda url: "nomads.ncep.noaa.gov" not in url)
+                lambda url: "nomads.hpc.noaa.gov" not in url)
     monkeypatch.setattr(fetch, "fetch_hrrr",
                         lambda **kwargs: pytest.fail("transfer started"))
     rc = cli.main(["fetch", *rule, "--source", "hrrr", "--cycle", "2026-01-10T06",
@@ -721,7 +722,7 @@ def test_a_young_cycle_pinned_to_nomads_is_still_not_published_yet():
     """Inside the retention window a miss is publication, not retention."""
     refusal = fetch.cycle_publication_refusal(
         "hrrr", datetime(2026, 2, 1, 6), 1, now=_NOW,
-        probe=lambda url: "nomads.ncep.noaa.gov" not in url,
+        probe=lambda url: "nomads.hpc.noaa.gov" not in url,
         transport="nomads")
     assert "not published through f001 yet" in refusal
     assert "keeps only" not in refusal
@@ -756,7 +757,7 @@ def test_a_complete_recent_gfs_folder_is_reused_without_asking_anyone(
     monkeypatch.setattr(gfs_transport, "_download",
                         _dated_gfs_download(downloads))
     out = tmp_path / "gfs"
-    fetch.fetch_gfs(cycle=cycle, hours=(0, 3), area=fetch.parse_area(AREA),
+    fetch.fetch_gfs(cycle=cycle, hours=(0, 1, 2, 3), area=fetch.parse_area(AREA),
                     out=out, progress=lambda line: None)
     before = _files(out)
 
@@ -862,7 +863,7 @@ def _retiring_hrrr_hosts(downloads: list, retired: set):
     serve = _dated_hrrr_product(downloads)
 
     def product(request, *, workers, retries, expected_count=-1, extras=()):
-        host = ("nomads" if "nomads.ncep.noaa.gov" in request.url
+        host = ("nomads" if "nomads.hpc.noaa.gov" in request.url
                 else "s3")
         if host in retired:
             raise HTTPError(request.url + ".idx", 404, "Not Found", {}, None)
@@ -909,7 +910,7 @@ def test_a_damaged_file_is_fetched_again_from_a_host_that_still_has_it(
     retired.add("nomads")
 
     def keeps(url):
-        return "nomads.ncep.noaa.gov" not in url
+        return "nomads.hpc.noaa.gov" not in url
 
     monkeypatch.setattr(fetch, "_head_ok", keeps)
     # The as-posted lead gate and the native prefix's host choice ask
@@ -988,7 +989,7 @@ def test_a_404_past_the_hosts_retention_names_the_host_that_keeps_it():
     from urllib.error import HTTPError
 
     cycle = datetime(2026, 1, 31, 18)
-    error = HTTPError("https://nomads.ncep.noaa.gov/x", 404, "Not Found",
+    error = HTTPError("https://nomads.hpc.noaa.gov/x", 404, "Not Found",
                       {}, None)
     said = fetch.hrrr_reach_refusal("nomads", cycle, 1, "atmosphere", error,
                                     now=cycle + timedelta(hours=96))
@@ -1010,7 +1011,7 @@ def test_an_offline_gfs_rerun_names_no_host_for_files_it_only_checks(
     monkeypatch.setattr(gfs_transport, "_download",
                         _dated_gfs_download(downloads))
     out = tmp_path / "gfs"
-    fetch.fetch_gfs(cycle=datetime(2026, 1, 31, 18), hours=(0, 3),
+    fetch.fetch_gfs(cycle=datetime(2026, 1, 31, 18), hours=(0, 1, 2, 3),
                     area=fetch.parse_area(AREA), out=out,
                     progress=lambda line: None)
     capsys.readouterr()
@@ -1023,7 +1024,7 @@ def test_an_offline_gfs_rerun_names_no_host_for_files_it_only_checks(
     assert "without asking the provider" in captured.out
     assert "nomads" not in captured.err
     assert "starting (" not in captured.err
-    assert captured.err.count("is already on disk; checking it here") == 2
+    assert captured.err.count("is already on disk; checking it here") == 4
 
 
 def _never_asked(monkeypatch) -> None:
@@ -1057,7 +1058,7 @@ def test_a_damaged_gfs_crop_is_refused_by_name_before_any_host_is_asked(
     monkeypatch.setattr(gfs_transport, "_download",
                         _dated_gfs_download(downloads))
     out = tmp_path / "gfs"
-    fetch.fetch_gfs(cycle=cycle, hours=(0, 3), area=fetch.parse_area(AREA),
+    fetch.fetch_gfs(cycle=cycle, hours=(0, 1, 2, 3), area=fetch.parse_area(AREA),
                     out=out, progress=lambda line: None)
     capsys.readouterr()
     downloads.clear()

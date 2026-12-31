@@ -13,7 +13,14 @@ from __future__ import annotations
 
 
 
+def split_level_parallel(source: str) -> tuple[str, str]:
+    """The text up to the level-parallel solver, which the oracle never launches, and the rest."""
+    at = source.find("void advance_w_phi_msf_kpar(")
+    return (source, "") if at < 0 else (source[:at], source[at:])
+
+
 def workspace_source(source: str) -> str:
+    source, rest = split_level_parallel(source)
     prototype = "real cf1, real cf2, real cf3, real rdx, real rdy,"
     if source.count(prototype) != 2:
         raise ValueError("the two native vertical prototypes changed")
@@ -41,4 +48,4 @@ def workspace_source(source: str) -> str:
         end = source.index(";", start) + 1
         source = source[:end] + store + source[end:]
         cursor = end + len(store)
-    return source
+    return source + rest

@@ -214,7 +214,7 @@
             "interpolation": {"enum": ["linear", "daily_mean", "hold"]}
           }
         },
-        "remap": {"enum": ["bilinear", "cell_sum", "cell_sum_split", "native_levels", "geogrid", "analytic", "convert_emiss"]},
+        "remap": {"enum": ["bilinear", "cell_mean", "cell_sum", "cell_sum_split", "native_levels", "geogrid", "analytic", "convert_emiss"]},
         "raises_mixing_floor": {"type": "boolean"},
         "default_for_fetch_sources": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "role": {"enum": ["anthropogenic_inventory", "fire_emission"]},

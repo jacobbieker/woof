@@ -217,7 +217,7 @@ def test_go_route_dry_run_lists_no_forecast(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(go_cli, "resolve_bridge", lambda: tmp_path / "bridge")
     capsys.readouterr()
     assert main(["go", str(config), "--outdir", str(tmp_path / "out"),
-                 "--prepare-only", "--dry-run"]) == 0
+                 "--prepare-only", "--dry-run", "--stages"]) == 0
     printed = capsys.readouterr().out
     assert "go: gfs, 1 domain(s); fetch -> prepare\n" in printed
     assert "4. prepare" in printed

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from woof.hex import nudging
+from woof.hex import fdda_nudging as nudging
 from woof.spectral_nudging.config import NudgingConfig
 
 

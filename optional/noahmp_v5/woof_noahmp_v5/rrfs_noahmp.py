@@ -79,7 +79,8 @@ def _register():
     table = load_table()
     for key, replaced in ADMITTED_ROWS.items():
         for target in table[key].get("resident", {}).get("targets", ()):
-            if target.get("land_surface") == replaced:
+            named = target.get("land_surface")  # one scheme, or a list of alternatives
+            if replaced in ((named,) if isinstance(named, str) else named or ()):
                 route_table.register_resident_target(key, dict(target, land_surface=SCHEME))
 
 

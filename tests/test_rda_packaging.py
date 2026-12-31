@@ -26,21 +26,21 @@ def test_rda_version_pin_and_version_file_equal_the_root_version():
     root = _toml(ROOT / "pyproject.toml")["project"]["version"]
     rda = _toml(RDA / "pyproject.toml")["project"]
     assert (RDA / "woof_rda" / "VERSION").read_text(encoding="utf-8").strip() == root
+    assert rda["version"] == root
     assert f"recast-woof=={root}" in rda["dependencies"]
     # recast-woof's own `rda` extra pins the same version (the pin the pixi override below leaves unenforced)
     assert f"recast-woof-rda=={root}" in _toml(ROOT / "pyproject.toml")["project"]["optional-dependencies"]["rda"]
 
 
-def test_pixi_rda_feature_is_an_editable_source_install_of_this_checkout():
+def test_every_model_environment_installs_this_checkout_of_the_rda():
     pixi = _toml(ROOT / "pyproject.toml")["tool"]["pixi"]
-    dep = pixi["feature"]["rda"]["pypi-dependencies"]["recast-woof-rda"]
+    dep = pixi["feature"]["base"]["pypi-dependencies"]["recast-woof-rda"]
     assert dep == {"path": "recast-woof-rda", "editable": True, "extras": ["dev"]}
     # the gpu extra would add a second CuPy line beside the environment's own
     assert "gpu" not in dep["extras"]
-    # pixi locks the dynamic-version RDA as 0a0.dev0: the override keeps recast-woof's `rda` pin satisfiable.
-    # It names the checkout itself: an override replaces every requirement on the package, so a version
+    # recast-woof itself requires the RDA distribution, which holds the native programs.  The override names the checkout itself: an override replaces every requirement on the package, so a version
     # range here (">=0") made the lock take the PyPI wheel instead of this tree.
-    assert pixi["feature"]["rda"]["pypi-options"]["dependency-overrides"] == {
+    assert pixi["feature"]["base"]["pypi-options"]["dependency-overrides"] == {
         "recast-woof-rda": {"path": "recast-woof-rda", "editable": True}}
     envs = pixi["environments"]
     assert "rda" in envs["rda"]["features"] and "rda" in envs["rda-cpu"]["features"]
@@ -55,7 +55,7 @@ def test_every_rda_environment_locks_this_checkout_not_the_wheel():
     lock = (ROOT / "pixi.lock").read_text(encoding="utf-8")
     envs = lock.split("\nenvironments:\n", 1)[1].split("\npackages:\n", 1)[0]
     blocks = dict(re.findall(r"^  (\S+):\n((?:(?:    .*)?\n)*)", envs, re.M))
-    for name in ("rda", "rda-cpu", "rda-mlx"):
+    for name in ("default", "cuda12", "cpu", "mlx", "rda", "rda-cpu", "rda-mlx"):
         assert "      - pypi: ./recast-woof-rda\n" in blocks[name], name
     assert "/recast_woof_rda-" not in lock
 

@@ -71,8 +71,9 @@ def test_a_checkpoint_carries_the_cloud_fraction_farms_reads():
     """FARMS reads the last radiation call's cldfrac every step, and the Registry restart stream lacks it."""
     from woof.hex.mpasphys.checkpoint_v842 import persistent_names
     cloud = ("diag_physics", "cldfrac")
-    assert cloud in persistent_names(_route(["swint_opt=2"]))
-    assert cloud not in persistent_names(_route([])) and cloud not in persistent_names(_route(["swint_opt=1"]))
+    # a run without FARMS holds it for its history (HELD_OUTPUT_WORDS)
+    for physics in (["swint_opt=2"], ["swint_opt=1"], []):
+        assert cloud in persistent_names(_route(physics))
 
 
 def _driver(services, **changes):
@@ -184,7 +185,8 @@ def test_a_move_carries_the_cloud_fraction_and_leaves_the_ground_to_the_new_mesh
     held = {"diag_physics.cldfrac", "sfc_input.sst"}
     assert rows(farms, held, True) == move_set | {cloud}
     assert rows(farms, {"sfc_input.sst"}, True) == move_set          # a carrier sealed before it was carried
-    assert rows(persistent_names(_route([])), held, True) == move_set
+    # the history writes the held cloud fraction too, so every run carries it (checkpoint_v842.HELD_OUTPUT_WORDS)
+    assert rows(persistent_names(_route([])), held, True) == move_set | {cloud}
     assert {cloud, ("sfc_input", "sst")} <= rows(farms, held, False)
 
 

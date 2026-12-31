@@ -353,7 +353,9 @@ def test_prepared_session_recursion_preserves_the_explicit_dispatch_only_when_ac
     session = SimpleNamespace(run_prepared=lambda *args, **kwargs: calls.append((args, kwargs)) or "handled")
     monkeypatch.setattr(context, "current_session", lambda: session)
     dispatch = (lambda **unused: None) if enabled else None
-    assert run_prepared_tree(SimpleNamespace(), output_directory="unused", io_mode="none", schedule_dispatch=dispatch) == "handled"
+    # The fork reads the run's physics mode from the inputs (woof.physics_repairs.of_the_run).
+    inputs = SimpleNamespace(experiment=SimpleNamespace(root=SimpleNamespace(run=SimpleNamespace())))
+    assert run_prepared_tree(inputs, output_directory="unused", io_mode="none", schedule_dispatch=dispatch) == "handled"
     assert ("schedule_dispatch" in calls[0][1]) is enabled
     if enabled:
         assert calls[0][1]["schedule_dispatch"] is dispatch

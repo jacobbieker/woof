@@ -36,8 +36,9 @@ from woof.config import ConfigurationRefused, RunConfig, validate_run_config
 ROOT = Path(__file__).resolve().parents[1]
 KDIR = ROOT / "woof" / "core" / "kernels"
 #: sha256 of each kernel before the option (golden: the default program)
+# noah.cu's moved with WOOF 1.2.0 (the pin was left behind then).
 BEFORE = {
-    "noah.cu": "96e0b62e529d90ecdc25f06b91bf5aaa918afd508513d66073bec7553b8cef03",
+    "noah.cu": "0beaddef207a5f7f1e5654dbfe7f746c653f2432f4621dcc129649925e2cd450",
     "noah_mosaic.cu": "d8739ffa18b0f3f594871cd88a7be274697ba3fb583bf788b4ed49209bdc7e19",
 }
 BLOCK = re.compile(r"#ifdef NOAH_SMC_FLOOR_BOOKING\n.*?#endif\n", re.S)

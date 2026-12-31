@@ -51,7 +51,7 @@ def test_a_latest_cycle_takes_the_operational_server_on_every_ncep_source():
             source, cycle=now - timedelta(hours=2), now=now)
         assert serving, source
         assert serving[0].name == "nomads", source
-        assert "nomads.ncep.noaa.gov" == serving[0].host, source
+        assert "nomads.hpc.noaa.gov" == serving[0].host, source
 
 
 def test_an_old_cycle_skips_the_operational_server_it_cannot_serve():
@@ -146,14 +146,14 @@ def test_a_non_ncep_route_plans_byte_identical_urls():
 def test_the_pool_reads_its_host_caps_from_the_table():
     assert (fetch_pool.HOST_FILE_WORKER_CAPS
             == dict(fetch_endpoints.host_caps()))
-    assert "nomads.ncep.noaa.gov" in fetch_pool.HOST_FILE_WORKER_CAPS
+    assert "nomads.hpc.noaa.gov" in fetch_pool.HOST_FILE_WORKER_CAPS
 
 
 def test_the_operational_server_gets_a_polite_cap_that_says_why():
-    cap = fetch_pool.host_worker_cap("nomads.ncep.noaa.gov", 16)
+    cap = fetch_pool.host_worker_cap("nomads.hpc.noaa.gov", 16)
     assert cap == 2
     assert 1 <= cap <= 3
-    why = fetch_endpoints.host_cap_why("nomads.ncep.noaa.gov")
+    why = fetch_endpoints.host_cap_why("nomads.hpc.noaa.gov")
     assert "governor" in why and "2.5" in why
 
 
@@ -162,7 +162,7 @@ def test_the_operational_server_gets_a_polite_cap_that_says_why():
 # --------------------------------------------------------------------------
 
 def _http_error(code, headers=None):
-    return HTTPError("https://nomads.ncep.noaa.gov/x", code, "no",
+    return HTTPError("https://nomads.hpc.noaa.gov/x", code, "no",
                      headers or {}, None)
 
 
@@ -230,7 +230,7 @@ def test_a_refused_connection_falls_through_too(tmp_path):
     payload = fetch_routes.run_plan(
         plan, out=tmp_path, progress=lambda *_: None, probe=_mirror_lagging,
         downloader=_ladder_downloader(
-            failing="nomads.ncep.noaa.gov",
+            failing="nomads.hpc.noaa.gov",
             error=URLError(ConnectionRefusedError(61, "refused")), seen=[]))
     assert payload["files"][0]["endpoint"] == "aws"
 
@@ -247,7 +247,7 @@ def test_the_whole_ladder_failing_names_every_endpoint_and_why(tmp_path):
         fetch_routes.run_plan(plan, out=tmp_path, progress=lambda *_: None,
                               probe=_mirror_lagging, downloader=always_fails)
     message = str(error.value)
-    assert "nomads.ncep.noaa.gov" in message
+    assert "nomads.hpc.noaa.gov" in message
     assert "noaa-rap-pds" in message
     assert "503" in message and "403" in message
     assert "Retry-After" in message
@@ -346,7 +346,7 @@ def test_the_mirror_is_probed_per_object_not_per_request(tmp_path):
     assert len(probed) == len(plan.objects)
     assert all("noaa-rap-pds" in url for url in probed)
     assert any("noaa-rap-pds" in url for url in seen)
-    assert any("nomads.ncep.noaa.gov" in url for url in seen)
+    assert any("nomads.hpc.noaa.gov" in url for url in seen)
 
 
 def test_a_mirror_probe_that_errors_does_not_spend_the_transfer_ladder(
@@ -368,12 +368,12 @@ def test_a_mirror_probe_that_errors_does_not_spend_the_transfer_ladder(
     payload = fetch_routes.run_plan(
         plan, out=tmp_path, progress=lambda *_: None, probe=probe,
         downloader=_ladder_downloader(
-            failing="nomads.ncep.noaa.gov", error=_http_error(503, {"Retry-After": "900"}),
+            failing="nomads.hpc.noaa.gov", error=_http_error(503, {"Retry-After": "900"}),
             seen=seen))
 
     # The operational server was still the transfer's head, and the
     # mirror was still behind it to catch the fall-through.
-    assert any("nomads.ncep.noaa.gov" in url for url in seen)
+    assert any("nomads.hpc.noaa.gov" in url for url in seen)
     assert payload["files"][0]["endpoint"] == "aws"
     assert payload["endpoints"]["considered"] == ["nomads", "aws"]
 
@@ -427,7 +427,7 @@ def test_the_freshness_note_prints_only_when_the_mirror_lags(tmp_path):
     assert lagging_payload["endpoints"]["considered"] == ["nomads", "aws"]
     assert lagging_payload["endpoints"]["served"] == ["nomads"]
     assert all(entry["endpoint"] == "nomads" and
-               entry["url"].startswith("https://nomads.ncep.noaa.gov/")
+               entry["url"].startswith("https://nomads.hpc.noaa.gov/")
                for entry in lagging_payload["files"])
 
 
@@ -454,7 +454,7 @@ def test_a_resume_across_endpoints_is_the_same_request(tmp_path):
     payload = fetch_routes.run_plan(
         plan, out=tmp_path, progress=lambda *_: None, probe=_mirror_caught_up,
         downloader=_ladder_downloader(
-            failing="nomads.ncep.noaa.gov",
+            failing="nomads.hpc.noaa.gov",
             error=_http_error(503), seen=second))
     assert all(entry["reused"] for entry in payload["files"])
     assert second == []
@@ -564,7 +564,7 @@ def test_a_mirrored_whole_object_fetch_still_falls_back_to_freshness(
 
 def test_the_whole_object_route_falls_through_to_the_archive(
         tmp_path, monkeypatch):
-    urls = _gfs_env(monkeypatch, failing="nomads.ncep.noaa.gov",
+    urls = _gfs_env(monkeypatch, failing="nomads.hpc.noaa.gov",
                     error=_http_error(503, {"Retry-After": "900"}))
     manifest = fetch.fetch_gfs_fullfile(
         cycle=_recent_synoptic_cycle(), hours=(0,), area=None,
@@ -584,7 +584,7 @@ def test_the_whole_object_route_refuses_naming_every_endpoint(
             cycle=_recent_synoptic_cycle(), hours=(0,), area=None,
             out=tmp_path / "gfs", progress=lambda line: None)
     message = str(error.value)
-    assert "nomads.ncep.noaa.gov" in message
+    assert "nomads.hpc.noaa.gov" in message
     assert "noaa-gfs-bdp-pds" in message
     assert message.count("403") >= 2
 
@@ -593,7 +593,7 @@ def test_an_archive_era_cycle_never_asks_the_operational_server(
         tmp_path, monkeypatch):
     """The doomed attempt this ladder exists to skip."""
 
-    urls = _gfs_env(monkeypatch, failing="nomads.ncep.noaa.gov",
+    urls = _gfs_env(monkeypatch, failing="nomads.hpc.noaa.gov",
                     error=AssertionError("must not be asked"))
     fetch.fetch_gfs_fullfile(
         cycle=datetime(2026, 7, 28, 6), hours=(0,), area=None,
@@ -603,7 +603,7 @@ def test_an_archive_era_cycle_never_asks_the_operational_server(
 
 def test_a_pinned_host_on_the_whole_object_route_does_not_fall_through(
         tmp_path, monkeypatch):
-    urls = _gfs_env(monkeypatch, failing="nomads.ncep.noaa.gov",
+    urls = _gfs_env(monkeypatch, failing="nomads.hpc.noaa.gov",
                     error=_http_error(503))
     with pytest.raises(RuntimeError):
         fetch.fetch_gfs_fullfile(
@@ -624,4 +624,6 @@ def test_archives_that_lag_do_not_serve_a_cycle_younger_than_their_delay():
     day_old = [e.name for e in serving_ladder("gfs", cycle=datetime(2026, 10, 25, 0), now=now)]
     assert "gdex" not in day_old
     old = [e.name for e in serving_ladder("gfs", cycle=datetime(2026, 10, 20, 0), now=now)]
-    assert "gdex" in old and "ncei-0p5" in old
+    assert "gdex" in old and "ncei-0p5" not in old  # NCEI's tree ran about a week behind on 2026-12-18
+    older = [e.name for e in serving_ladder("gfs", cycle=datetime(2026, 10, 17, 0), now=now)]
+    assert "gdex" in older and "ncei-0p5" in older

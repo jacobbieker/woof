@@ -174,3 +174,22 @@ def test_a_reader_survives_the_collector_inside_it(monkeypatch):
         (gc.enable if collecting else gc.disable)()
         gc.set_threshold(*old)
         gc.unfreeze()
+
+
+def test_the_cpu_backends_pinned_memory_is_registered_as_long_as_an_array_holds_it():
+    """A tiled run's host store asks ``pointerGetAttributes`` whether its memory is page-locked, and stopped."""
+    import gc
+
+    import numpy as np
+    from woof.backend.hostfacade import cuda
+    memory = cuda.alloc_pinned_memory(64)
+    address = memory.ptr
+    values = np.frombuffer(memory, dtype=np.float32, count=16).reshape(4, 4)[1:]
+    values[...] = 3.0
+    del memory
+    gc.collect()
+    assert cuda.runtime.pointerGetAttributes(address + 16).type == cuda.runtime.memoryTypeHost
+    assert float(values.sum()) == 36.0
+    del values
+    gc.collect()
+    assert address not in cuda._HOST_BLOCKS

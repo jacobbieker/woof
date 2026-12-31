@@ -45,7 +45,8 @@ import numpy as np
 
 from woof.config import RunConfig
 from woof.core import constants as c
-from woof.core.kernels import get_kernel
+from woof.core import partial_nest_fall
+from woof.core.kernels import band_tiers, get_kernel, get_kernel_int_defines
 from woof.core.milbrandt2_constants import ck_vector_device
 from woof.core.state import DTYPE, DomainState
 
@@ -97,7 +98,7 @@ def launch_milbrandt2(
         rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv,
         hailnc, hailncv, sr, zet,
         *, pres, de, ide, dz, idz, gamfact, qsw, qsi,
-        qc_in, qr_in, nc_in, nr_in) -> None:
+        qc_in, qr_in, nc_in, nr_in, fallout_state=None, open_top=False) -> None:
     """Run one WRF Milbrandt-Yau call over an FP32 column batch.
 
     ``t`` is ABSOLUTE temperature (WRF's ``t2d = th*pii``, :3644), not
@@ -108,7 +109,10 @@ def launch_milbrandt2(
     ``sr`` and ``zet``.  The keyword arguments are the caller-owned scratch
     volumes the six kernels hand to one another -- they are part of the
     contract because the adapter parks them in named ``DomainState`` slots
-    so a run's allocation is budgeted, not per-step.
+    so a run's allocation is budgeted, not per-step.  ``dz`` is also an input
+    of fast numerics: the model's layer depths, which the fallout needs to
+    close the water budget (``MY2_CLOSED_FALL`` in the unit).  Strict numerics
+    overwrites it with WRF's own thicknesses.
 
     ``w`` is WRF's ``WZ``: the vertical velocity on MASS levels, which the
     microphysics driver receives as ``grid%w_2`` indexed ``w(i,k,j)`` over
@@ -165,10 +169,10 @@ def launch_milbrandt2(
     geometry = get_kernel("milbrandt2", "milbrandt2_geometry")
     cold = get_kernel("milbrandt2", "milbrandt2_cold")
     warm = get_kernel("milbrandt2", "milbrandt2_warm")
-    sediment = get_kernel(
-        "milbrandt2",
-        "milbrandt2_sediment_64" if nz <= _SHALLOW_KMAX
-        else "milbrandt2_sediment_256")
+    entry = ("milbrandt2_sediment_64" if nz <= _SHALLOW_KMAX
+             else "milbrandt2_sediment_256")
+    sediment = (get_kernel_int_defines("milbrandt2", entry, band_tiers(None, True)) if open_top
+                else get_kernel("milbrandt2", entry))
     diagnostics = get_kernel("milbrandt2", "milbrandt2_diagnostics")
 
     prelim((cell_blocks,), (_CELL_TPB,),
@@ -183,14 +187,18 @@ def launch_milbrandt2(
     warm((cell_blocks,), (_CELL_TPB,),
          (t, qv, qc, qr, qi, nc, nr, ni, w, pres, de, ide, qsw,
           qc_in, qr_in, nc_in, nr_in, ck, DTYPE(dt)) + dims)
+    if fallout_state is not None:                # a band's interface below
+        partial_nest_fall.before(fallout_state)
     sediment((column_blocks,), (_COLUMN_TPB, 5),
              (t, qv, qc, qr, qi, qs, qg, qh, nc, nr, ni, ns, ng, nh,
               de, ide, dz, idz, gamfact,
               rainnc, rainncv, snownc, snowncv, graupelnc, graupelncv,
               hailnc, hailncv, sr, ck, DTYPE(dt)) + dims, shared_mem=5 * _COLUMN_TPB * 4)
+    if fallout_state is not None:
+        partial_nest_fall.after(fallout_state)
     diagnostics((cell_blocks,), (_CELL_TPB,),
                 (t, qv, qc, qr, qi, qs, qg, qh, nc, nr, ni, ns, ng, nh,
-                 pres, zet, ck) + dims)
+                 pres, zet, ck, ide) + dims)
 
 
 def apply(state: DomainState, cfg: RunConfig, dt: float, *,
@@ -233,6 +241,8 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
     z8w[...] = (phb + state.php) / DTYPE(c.G)
     zh[...] = 0.5 * (z8w[:nz] + z8w[1:])
     _surface_pressure(state.p, zh, z8w[0], psfc)
+    dz = state.scratch((nz, ny, nx), "my2_dz")
+    cp.subtract(z8w[1:], z8w[:nz], out=dz)
 
     # WRF hands the microphysics driver grid%w_2 indexed kts:kte -- the
     # LOWER full-level slice, not a mass-level average.  This is the same
@@ -264,7 +274,7 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
         pres=state.scratch((nz, ny, nx), "my2_pres"),
         de=state.scratch((nz, ny, nx), "my2_de"),
         ide=state.scratch((nz, ny, nx), "my2_ide"),
-        dz=state.scratch((nz, ny, nx), "my2_dz"),
+        dz=dz,
         idz=state.scratch((nz, ny, nx), "my2_idz"),
         gamfact=state.scratch((nz, ny, nx), "my2_gamfact"),
         qsw=state.scratch((nz, ny, nx), "my2_qsw"),
@@ -273,7 +283,8 @@ def apply(state: DomainState, cfg: RunConfig, dt: float, *,
         qr_in=state.scratch((nz, ny, nx), "my2_qr_in"),
         nc_in=state.scratch((nz, ny, nx), "my2_nc_in"),
         nr_in=state.scratch((nz, ny, nx), "my2_nr_in"),
-    )
+        **({"fallout_state": state} if getattr(state, partial_nest_fall.ATTR, ()) else {}),
+        **({"open_top": True} if getattr(state, partial_nest_fall.OPEN_TOP_ATTR, False) else {}))
     if refl_10cm_due:
         # No generic operator call: the scheme already filled the slot, so
         # the history frame gets the SCHEME's dBZ.  Stashing the same array

@@ -79,7 +79,7 @@ import numpy as np
 MODE = "wrf_chem"
 #: The process keys hex runs (woof.chem_table.CHEM_PROCESS_MODULES).
 PORTED_PROCESSES = frozenset((
-    "emission.dust", "emission.seasalt", "emission.inventory", "drydep.wesely", "drydep.gocart",
+    "emission.dust", "emission.seasalt", "emission.dms", "emission.inventory", "drydep.wesely", "drydep.gocart",
     "mixing.vertmx", "settling.gocart", "aging.gocart", "wetdep.ls", "optics.gocart",
     "coupling.thompson", "emission.fire", "plumerise.freitas",
     # RADM2 / RADM2SORG (chem_opt 1/2): WRF-Chem's gas phase, Fast-TUV photolysis, anthropogenic emissions
@@ -87,11 +87,18 @@ PORTED_PROCESSES = frozenset((
     "emission.radm2", "photolysis.ftuv", "chem.radm2", "drydep.sorgam", "aerosol.sorgam",
     # bio_emiss_opt = 1: WRF-Chem's simple Guenther biogenics on the RADM2 rows (the WRF path's module).
     "emission.biogenic",
+    # bio_emiss_opt = 3 (MEGAN) rows: carried so the RADM2 sets load, inert at bio_emiss_opt != 3, and
+    # bio_emiss_opt = 3 itself is refused (MEGAN_REFUSAL).
+    "emission.megan", "emission.beis",
     # chem_conv_tr = 1: WRF-Chem's grelldrvct, column-local, closed on the column physics' RAINCV_B (the WRF
     # PhysicsDriver's raincv_b).
     "convection.grell",
     # GOCART sulfur (gocart_simple, gocart_lite) on its prescribed background oxidant rows.
     "chem.sulfur"))
+#: Why the hex route refuses bio_emiss_opt = 3.
+MEGAN_REFUSAL = ("MEGAN's input (bio_emiss.exe's wrfbiochemi file: isoprene emission factor, plant functional "
+                 "types, monthly LAI, temperature and shortwave) exists only on a WRF grid, and no tool writes it on "
+                 "an MPAS mesh; use bio_emiss_opt = 1 (Guenther, from the run's own land use) or the WRF route")
 #: Process keys the hex mesh cannot run yet, and why.
 UNPORTED_PROCESSES = {}
 #: Process keys whose source is the fire patch (woof.hex.fire_patch, [fire] fire_smoke = true): it emits before
@@ -100,7 +107,7 @@ FIRE_PATCH_PROCESSES = frozenset(("emission.sfire",))
 FIRE_PATCH_REFUSAL = ("emission.sfire (WRF-SFIRE's bulk fire smoke) takes its source from the fire patch: run the "
                       "MPAS suite route with --fire-patch whose [fire] sets fire_smoke = true")
 #: ``&chem`` keys carried with their WRF meaning, and their Python types.
-INT_KEYS = ("dust_opt", "seas_opt", "dmsemis_opt", "wetscav_onoff", "vertmix_onoff", "aer_op_opt",
+INT_KEYS = ("dust_opt", "dust_schme", "seas_opt", "dmsemis_opt", "wetscav_onoff", "vertmix_onoff", "aer_op_opt",
             "kemit", "chem_conv_tr", "aer_drydep_opt", "aer_ra_feedback", "biomass_burn_opt",
             "plumerisefire_frq", "spacewx_epp_opt", "bio_emiss_opt", "conv_tr_wetscav",
             "conv_tr_aqchem")
@@ -191,6 +198,12 @@ def knobs(block):
     for key, reason in OFF_ONLY_KEYS.items():
         if key in block and block[key] not in (0, False):
             raise ValueError(f"wrf_chem {key}={block[key]!r}: {reason}; only WRF's off value is accepted")
+    if out.get("bio_emiss_opt") == 3:
+        raise ValueError(f"wrf_chem bio_emiss_opt=3: {MEGAN_REFUSAL}")
+    if out.get("bio_emiss_opt") == 2:
+        raise ValueError("wrf_chem bio_emiss_opt=2: BEIS's reference emissions (the wrfbiochemi file's SEBIO_*, "
+                         "NOAG_* and SLAI) exist only on a WRF grid, and no tool writes them on an MPAS mesh; use "
+                         "bio_emiss_opt = 1 (Guenther) or the WRF route")
     return out
 
 
@@ -263,10 +276,6 @@ def emission_switches(name, block):
                 raise ValueError(f"wrf_chem {key} = {value}: set {name!r} answers {sorted(answered) or 'none'}")
         out[key] = value
     return out
-    if not sources:
-        raise ValueError(f"wrf_chem {[k for k, v in on.items() if v]} asks for input chemistry, and set "
-                         f"{name!r} declares no boundary source for its rows")
-    return sources
 
 
 def load_table(raw):
@@ -1096,13 +1105,18 @@ def _sample(data, lat, lon, fill, land, options):
     return planes[0] if data.index.nz == 1 else np.stack(planes)
 
 
-def attach_statics(runtime, *, lat_deg, lon_deg, landmask=None, fields=None, geog_root=None):
-    """Write the dust statics the dust process reads at init; returns the source receipt."""
+def attach_statics(runtime, *, lat_deg, lon_deg, landmask=None, fields=None, geog_root=None, isltyp=None):
+    """Write the dust statics the dust process reads at init; returns the source receipt.
+
+    Under dust_opt = 4 (University of Cologne) the scheme also reads top-soil texture fractions.  An MPAS
+    mesh carries only each cell's dominant soil category (isltyp), so the cell's fractions are all of it in
+    that category: SOILCTOP is the one-hot of ``isltyp``."""
     from woof.core.chem_statics import DUST_KEY, attach_dust_static_fields
     s = runtime.state
     if not runtime.table.rows_for(DUST_KEY):
         return None
     receipt = {"dust_statics": "supplied fields"}
+    uoc = int(getattr(runtime.cfg, "dust_opt", 0)) == 4
     if fields is None:
         if geog_root is None:
             from woof.geog_assets import default_geog_root
@@ -1112,6 +1126,17 @@ def attach_statics(runtime, *, lat_deg, lon_deg, landmask=None, fields=None, geo
         fields = sample_dust_statics(geog_root, lat_deg, lon_deg, landmask)
         receipt = {"dust_statics": "sampled at the cell centres", "geog_root": str(geog_root),
                    "sources": statics_receipt(geog_root)}
+    if uoc and "SOILCTOP" not in fields:
+        if isltyp is None:
+            raise ValueError("dust_opt = 4 needs the mesh's soil categories (isltyp) for its soil texture")
+        soil = np.asarray(isltyp).reshape(-1).astype(np.int64)
+        if soil.size != runtime.ncells:
+            raise ValueError(f"isltyp carries {soil.size} cells for {runtime.ncells} chemistry columns")
+        top = np.zeros((16, soil.size), dtype=np.float32)
+        inside = (soil >= 1) & (soil <= 16)
+        top[soil[inside] - 1, np.flatnonzero(inside)] = 1.0
+        fields = dict(fields, SOILCTOP=top)
+        receipt["soil_top_cat"] = "one-hot of the mesh's dominant soil category (isltyp)"
     shaped = {name: np.asarray(value).reshape(*np.shape(value)[:-1], 1, runtime.ncells)
               for name, value in fields.items()}
     attach_dust_static_fields(s, shaped)
@@ -1412,10 +1437,12 @@ def attach(backend, host, driver):
     if lat.size != runtime.ncells:
         raise ValueError(f"the mesh carries {lat.size} cell centres for {runtime.ncells} chemistry columns")
     landmask = cp.asnumpy(backend._seam._driver.fields["xland"]).reshape(-1) < 1.5
+    soil = backend._seam._driver.fields.get("isltyp")
+    soil = None if soil is None else cp.asnumpy(soil).reshape(-1)
     runtime.set_geography(lat, lon)
     block = runtime.raw["wrf_chem"]
     runtime.provider_receipt = attach_statics(runtime, lat_deg=lat, lon_deg=lon, landmask=landmask,
-                                              geog_root=block.get("geog_root"))
+                                              geog_root=block.get("geog_root"), isltyp=soil)
     attach_solar_geometry(runtime, lat_deg=lat, lon_deg=lon)
     if (runtime.restart_provider_receipt is not None
             and runtime.restart_provider_receipt != runtime.provider_receipt):

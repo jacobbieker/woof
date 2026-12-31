@@ -62,6 +62,10 @@ class _Twin:
         a("yout")[...] = 0.0
 
 
+#: random directions the draw-dependent cases are judged on (7 is the one the single-draw cases use)
+DIRECTIONS = tuple(range(12))
+
+
 def _gates(cp, forward, deriv, x, seed=7):
     from woof.ad.gfs_v17.check import slot_gates
     n = x.size
@@ -90,10 +94,131 @@ def test_truncation_alone_does_not_fail_a_correct_tangent():
 
 
 def test_a_tangent_wrong_by_1e_5_still_fails():
+    # for every direction, and a larger error too: 1e-4 sets so many words aside that for some directions no size is
+    # resolved on the rest, and the pair passed as "within rounding" at the smallest sizes
+    cp = _cupy()
+    x = np.random.default_rng(1).uniform(0.5, 1.0, 256)
+    fwd = lambda a: 2e10 + cp.exp(10 * a)
+    for seed in DIRECTIONS:
+        for err in (1e-5, -1e-5, 1e-4):
+            r = _gates(cp, fwd, lambda a: 10 * cp.exp(10 * a) * (1 + err), x, seed)
+            assert not _passes(r), (seed, err, r["pairs"][0].get("best"))
+            # the size of the error is reported, not what is left of it on the words that hide it
+            assert abs(r["tl_vs_fd_worst_dev"] - abs(err)) < 0.1 * abs(err), (seed, err, r["pairs"][0].get("best"))
+        r = _gates(cp, fwd, lambda a: 10 * cp.exp(10 * a), x, seed)
+        assert _passes(r) and "pairs_contradicted_over_all_words" not in r, (seed, r["pairs"][0].get("best"))
+
+
+def _read_over_all_words(fwd, slope, x, seed, wrong):
+    """woof.ad.gfs_v17.check.contradiction on host arrays: the finding for a tangent ``wrong`` (relative) too large."""
+    from woof.ad.gfs_v17.check import contradiction
+    sizes = (1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7)
+    v = np.random.default_rng(seed).standard_normal(x.shape) * x
+    y0, per_size = fwd(x), {}
+    for h in sizes:
+        yp, ym = fwd(x + h * v), fwd(x - h * v)
+        per_size[h] = ((yp - ym) / (2 * h), np.maximum(abs(yp), abs(ym)), yp - y0, y0 - ym,
+                       np.maximum(np.maximum(abs(yp), abs(ym)), abs(y0)), np.ones(x.shape, dtype=bool), None)
+    ref = np.median([per_size[h][0] for h in sizes[-3:]], axis=0)
+    rnd = np.max([abs(2 * h * (per_size[h][0] - ref)) for h in sizes[-3:]], axis=0)
+    return contradiction(slope(x) * v * (1 + wrong), sizes, per_size, rnd, out_cols=np.zeros(x.size, dtype=bool))
+
+
+@pytest.mark.parametrize("carried", [1e6, 1e7, 1e8, 1e9])
+def test_an_error_of_1e_5_shows_where_the_forward_cancels_inside(carried):
+    # y = (Y + f) - Y rounds like Y, not like y.  With 8 eps |y| as its rounding every word read as a switch and was left
+    # out, and at Y = 1e9 a tangent 1e-5 too large passed for 11 of 12 directions
+    x = np.random.default_rng(1).uniform(0.5, 1.0, 256)
+    fwd, slope = (lambda a: (carried + np.exp(10 * a)) - carried), (lambda a: 10 * np.exp(10 * a))
+    for seed in DIRECTIONS:
+        for err in (1e-5, -1e-5, 1e-4):
+            found = _read_over_all_words(fwd, slope, x, seed, err)
+            assert found is not None and abs(found["dev"] - abs(err)) < 0.5 * abs(err), (seed, err, found)
+        assert _read_over_all_words(fwd, slope, x, seed, 0.0) is None, seed
+
+
+def test_a_kink_close_by_is_not_taken_for_the_rounding_of_a_forward_that_cancels():
+    # the rounding is read from the second difference at the smallest sizes, where a kink 1e-8 to 1e-5 away shows too
+    x = np.random.default_rng(1).uniform(0.5, 1.0, 256)
+    c = x * (1 + 10 ** np.random.default_rng(9).uniform(-8, -5, 256))
+    for carried in (0.0, 1e6, 1e9):
+        fwd = lambda a: (carried + np.exp(3 * a) + np.maximum(a - c, 0.0)) - carried
+        for seed in DIRECTIONS:
+            assert _read_over_all_words(fwd, lambda a: 3 * np.exp(3 * a) + (a > c), x, seed, 0.0) is None, (carried, seed)
+
+
+def test_a_tangent_wrong_by_1e_5_fails_where_the_forward_cancels_inside():
+    cp = _cupy()
+    x = np.random.default_rng(1).uniform(0.5, 1.0, 256)
+    fwd = lambda a: (1e9 + cp.exp(10 * a)) - 1e9
+    for seed in DIRECTIONS:
+        assert not _passes(_gates(cp, fwd, lambda a: 10 * cp.exp(10 * a) * (1 + 1e-5), x, seed)), seed
+        assert _passes(_gates(cp, fwd, lambda a: 10 * cp.exp(10 * a), x, seed)), seed
+
+
+def test_the_reading_over_all_words_names_what_it_overrules():
     cp = _cupy()
     x = np.random.default_rng(1).uniform(0.5, 1.0, 256)
     r = _gates(cp, lambda a: 2e10 + cp.exp(10 * a), lambda a: 10 * cp.exp(10 * a) * (1 + 1e-5), x)
-    assert not _passes(r)
+    b = r["pairs"][0]["best"]
+    assert b["words_left_out"] == 0 and b["words_kept"] == 256 and "unexplained words set aside" in b["overrules"], b
+    assert b["confirmed_at"] < b["h"] and abs(b["confirmed_ratio"] - b["ratio"]) < 0.25 * b["dev"], b
+    assert len(r["pairs_contradicted_over_all_words"]) == 1
+
+
+@pytest.mark.parametrize("distance", [1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, -1e-2, -1e-4, -1e-5, -1e-6])
+def test_a_correct_tangent_beside_switches_is_not_contradicted_for_any_direction(distance):
+    # every word has a kink or a jump somewhere within ``distance`` of it (relative; above or below), so words cross at
+    # some sizes and not at others; the held branch's slope is right.  The weak kinks are hidden under the curvature,
+    # so the words that carry them are not seen to sit on a switch: the bound on what they can carry must hold them
+    cp = _cupy()
+    z = np.random.default_rng(3).uniform(0.5, 1.0, 256)
+    c = cp.asarray(z * (1 + distance * np.random.default_rng(9).uniform(0, 1, 256)))
+    for seed in DIRECTIONS:
+        for fwd, der in (
+                (lambda a: cp.maximum(a - c, 0.0) + a, lambda a: 1.0 + (a > c)),
+                (lambda a: 1e-3 * cp.maximum(a - c, 0.0) + cp.exp(3 * a), lambda a: 1e-3 * (a > c) + 3 * cp.exp(3 * a)),
+                (lambda a: 1e-3 * (a > c) + a * a, lambda a: 2 * a),
+                (lambda a: 300 + 1e-2 * cp.maximum(a - c, 0.0) + cp.sin(4 * a),
+                 lambda a: 1e-2 * (a > c) + 4 * cp.cos(4 * a))):
+            r = _gates(cp, fwd, der, z, seed)
+            assert _passes(r) and "pairs_contradicted_over_all_words" not in r, (seed, r["pairs"][0].get("best"))
+
+
+def test_a_kink_nearer_than_the_smallest_sizes_does_not_hide_as_rounding():
+    # a kink 1e-7 to 1e-6 from every word: it leaves the straight-line fit that measures the forward's rounding, so it
+    # raised the rounding it was compared with, stayed among the kept words unseen, and a right tangent failed at 2e-6
+    # for 9 of these 12 directions
+    cp = _cupy()
+    z = np.random.default_rng(3).uniform(0.5, 1.0, 256)
+    c = cp.asarray(z * (1 + 10 ** np.random.default_rng(9).uniform(-7, -6, 256)))
+    for seed in DIRECTIONS:
+        r = _gates(cp, lambda a: 1e5 + cp.exp(10 * a) + cp.maximum(a - c, 0.0),
+                   lambda a: 10 * cp.exp(10 * a) + (a > c), z, seed)
+        assert _passes(r) and "pairs_contradicted_over_all_words" not in r, (seed, r["pairs"][0].get("best"))
+
+
+def test_truncation_at_two_sizes_does_not_confirm_itself():
+    # sin(k x): near k = 45 the Richardson value at 1e-3 and the centred difference at 1e-4 are off by the same few parts
+    # in 1e6 a word, both truncation, and the offset hides the smaller sizes; the reading over all words says nothing
+    cp = _cupy()
+    x = np.random.default_rng(1).uniform(0.5, 1.0, 256)
+    for off in (1e6, 3e6, 1e7):
+        for k in (27.0, 45.0):
+            for seed in DIRECTIONS[:4]:
+                r = _gates(cp, lambda a: off + cp.sin(k * a), lambda a: k * cp.cos(k * a), x, seed)
+                assert "pairs_contradicted_over_all_words" not in r, (off, k, seed, r["pairs"][0].get("best"))
+
+
+def test_held_branch_kink_and_truncation_pass_for_any_direction():
+    cp = _cupy()
+    y = np.random.default_rng(2).uniform(0.5, 1.0, 256)
+    y[::4] = 0.0
+    for seed in DIRECTIONS:
+        r = _gates(cp, lambda a: 3 * cp.maximum(a, 0.0), lambda a: 3 * (a > 0), y, seed)
+        assert _passes(r) and r["switch_columns"] == 64, (seed, r["pairs"][0])
+        r = _gates(cp, lambda a: 3 * cp.maximum(a, 0.0) + 2 * a, lambda a: 3 * (a > 0), y, seed)
+        assert not _passes(r), seed
 
 
 #: the directions of the seed-robust tests: every seed of 0..SEEDS-1 must give the same verdict

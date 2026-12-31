@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ26, FQ28, FQ29 and FQ31
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13, FQ16-FQ23, FQ24, FQ25, FQ26, FQ27, FQ28, FQ29, FQ31, FQ32 and FQ33
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -200,6 +200,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "branch at every dt) instead of frozen mass that melts with Lf cooling it never released",
         active=lambda get: int(get("mp_physics")) in (8, 28, 38)),
     QuirkCorrection(
+        "kf_convective_snow_ratio", "wrf", False, True, "cu_physics = 1, 10 or 11 with sf_surface_physics = 2",
+        "Kain-Fritsch's frozen convective precipitation reaches Noah as snow: Noah's snow ratio is the frozen share "
+        "of RAINBL, KF's own share (0 where its downdraft melts it) weighted by its rain",
+        active=lambda get: int(get("cu_physics") or 0) in (1, 10, 11) and int(get("sf_surface_physics") or 0) == 2),
+    QuirkCorrection(
         "noahmp_dvic_defined_start", "wrf", False, True, "sf_surface_physics = 4 with opt_run = 8",
         "Noah-MP's dynamic VIC runoff starts the depth its first saturation-excess call reads at MIN(I_MAX - I_0, "
         "DP), the value the sibling branch sets, where WRF reads an unassigned local",
@@ -214,6 +219,28 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "Noah-MP's dynamic VIC runoff floors the top-layer moisture its infiltration capacity is computed from at 0, "
         "where WRF raises a negative relative moisture to a fractional power and the column's runoff turns NaN",
         active=lambda get: int(get("sf_surface_physics") or 0) == 4 and int(get("opt_run") or 3) == 8),
+    QuirkCorrection(
+        "gf_thin_layer_downdraft", "wrf", False, True, 'cu_physics = 3 with cu_gf_version = "gfl_873b414"',
+        "Grell-Freitas scales the downdraft's profile with a constant that does not overflow where WRF's gamma "
+        "function does and returns NaN tendencies on thin layers",
+        active=lambda get: int(get("cu_physics") or 0) == 3 and get("cu_gf_version") == "gfl_873b414"),
+    QuirkCorrection(
+        "temf_calm_exchange_floor", "wrf", False, True, 'sf_sfclay_physics = 10',
+        "the TEMF surface layer's exchange coefficients take the velocity scale with its 0.01 m/s floor, where "
+        "WRF floors only the carried value and still air gives zero coefficients and NaN over land",
+        active=lambda get: int(get("sf_sfclay_physics") or 0) == 10),
+    QuirkCorrection(
+        "morrison_aero_vapour_limit", "wrf", False, True, 'mp_physics = 40',
+        "aerosol-aware Morrison scales ice nucleation and deposition to the vapour a cell holds where they "
+        "would take more, where WRF leaves vapour negative in very cold air",
+        active=lambda get: int(get("mp_physics") or 0) == 40),
+    QuirkCorrection(
+        "eclipse_dims_every_shortwave", "wrf", False, True, "ra_sw_physics = 3, 7, 14 or 99 with ra_sw_eclipse = 1",
+        "an eclipse dims CAM, FLG, RRTMG-K and GFDL Eta shortwave by 1 - obscur after the call, where WRF hands "
+        "those schemes no obscuration and they radiate the full sun under the shadow",
+        active=lambda get: int(get("ra_physics") if int(get("ra_sw_physics")) == -1
+                               else get("ra_sw_physics")) in (3, 7, 14, 99)
+        and int(get("ra_sw_eclipse")) == 1),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
@@ -623,6 +650,14 @@ def apply_run_corrections(kw: dict) -> dict:
         # write 'none' over the individual keys that won
         out[UMBRELLA] = None
     return out
+
+
+#: Corrections added on by default after checkpoints existed that ran without
+#: them.  A checkpoint without the key resumes without the correction
+#: (woof.checkpoint_corrections).  Append a new correction last: the order is
+#: the order the builds got them in, and a hex checkpoint is known by it.
+RESUME_KEPT_KEYS = ("gf_thin_layer_downdraft", "temf_calm_exchange_floor",
+                    "morrison_aero_vapour_limit", "kf_convective_snow_ratio")
 
 
 def run_scheme_active(key: str, cfg, defaults=None) -> bool:

@@ -76,9 +76,10 @@ def _gdps_urls(cycle=CYCLE):
     return fetch.cycle_probe_urls("gem-gdps", cycle, 6, transport="msc")
 
 
-def test_three_timeouts_among_174_heads_do_not_refuse_a_published_start(wire):
+def test_three_timeouts_among_176_heads_do_not_refuse_a_published_start(wire):
     urls = _gdps_urls()
-    assert len(urls) == 174
+    # 175 until aa58d16cef added GDPS's soil ice record (SoilVolumetricIceContent).
+    assert len(urls) == 176
     flaky = (urls[5], urls[80], urls[170])
     network = wire(_Network({url: ["timeout", 200] for url in flaky}))
 
@@ -87,7 +88,7 @@ def test_three_timeouts_among_174_heads_do_not_refuse_a_published_start(wire):
     assert refusal is None
     # Each flaky object was asked again, and nothing else was.
     assert all(network.asked.count(url) == 2 for url in flaky)
-    assert len(network.asked) == 174 + 3
+    assert len(network.asked) == len(urls) + 3
 
     network = wire(_Network({url: ["timeout", 200] for url in flaky}))
     assert fetch.cycle_publication_check("gem-gdps", CYCLE, 6, now=NOW).state == "published"
@@ -136,12 +137,12 @@ def test_a_rung_not_heard_keeps_the_answer_open_when_another_rung_says_no():
     """The operational server timed out and the archive has not caught up: either may be the truth."""
 
     def probe(url):
-        return None if "nomads.ncep.noaa.gov" in url else False
+        return None if "nomads.hpc.noaa.gov" in url else False
 
     check = fetch.cycle_publication_check("gfs", CYCLE, 6, now=NOW, probe=probe)
 
     assert check.state == "unchecked"
-    assert "could not reach nomads.ncep.noaa.gov to check" in check.why
+    assert "could not reach nomads.hpc.noaa.gov to check" in check.why
     assert fetch.cycle_publication_refusal("gfs", CYCLE, 6, now=NOW, probe=probe) is None
 
 

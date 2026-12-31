@@ -35,7 +35,8 @@ for stem in ("raincv", "rainncv"):
         HISTORY[slot] = (slot.upper(), "minute" if slot.startswith("t") else "kg m-2 s-1",
                          "Climate interval precipitation flux statistic " + slot)
 
-# Counter values are overwritten by INT(window*60/dt), not incremented.
+# Native counter values are overwritten by INT(window*60/dt), not incremented;
+# outside strict numerics they count the steps taken (interval_marks).
 # Planes keep their ownership identical on resident and streamed routes.
 PERSISTENT = (*HISTORY, "cl_nsteps", "cl_nsteps_wind")
 
@@ -65,14 +66,40 @@ def update(state, cfg, *, is_restart=False, curr_secs2=None):
     fields = getattr(state.physics, "fields", {})
     surface = tuple(fields.get(name, zero) for name in
                     ("t2", "q2", "tsk", "swdown", "swddni", "u10", "v10"))
+    if _history_only_split(state.physics, state, cfg):
+        # SUNSHINE keeps the zero SWDDNI it read before Dudhia/GSFC history
+        # published the driver's Ruiz-Arias split; an opt-in consumer of the
+        # split (swint_opt = 1, tslist solar rows, solar sites) feeds it the
+        # split as before.
+        surface = (*surface[:4], zero, *surface[5:])
     micro = getattr(state.physics, "microphysics", None)
     rainc = getattr(state.physics, "cu_raincv", None)
     rain = getattr(micro, "rainncv", None) if cfg.mp_physics else None
+    from woof.core.domain_step import domain_elapsed
+    from woof.core.output_diagnostics import domain_marks, interval_marks
+    # WRF's curr_secs2: this domain's own seconds, a late nest's included.
+    seconds = domain_elapsed(state) if curr_secs2 is None else curr_secs2
+    def marks(minutes):
+        return (domain_marks(state, cfg, minutes) if curr_secs2 is None
+                else interval_marks(cfg, seconds, minutes))
     get_kernel("climate_diagnostics", "clwrf_output_calc")(
         (((cfg.nx * cfg.ny + 255) // 256),), (256,),
         (*surface, zero if rainc is None else rainc, zero if rain is None else rain,
          *(state.existing_scratch(slot) for slot in PERSISTENT),
          np.int32(cfg.nx * cfg.ny), np.float32(cfg.dt),
          np.float32(state.elapsed_seconds / 60.),
-         np.float32(state.elapsed_seconds if curr_secs2 is None else curr_secs2),
-         np.int32(cfg.diag_int), np.int32(cfg.wind_int), np.int32(is_restart)))
+         np.float32(seconds),
+         np.int32(cfg.diag_int), np.int32(cfg.wind_int), np.int32(is_restart),
+         np.int32(marks(cfg.diag_int)),
+         np.int32(marks(cfg.wind_int))))
+
+
+def _history_only_split(physics, state, cfg) -> bool:
+    """Whether the driver's SWDDNI holds a Ruiz-Arias split that runs only
+    for history (no opt-in consumer of it)."""
+    consumer = getattr(physics, "_ruiz_arias_consumer", None)
+    if consumer is None:
+        return False
+    from woof.core.ruiz_arias import RUIZ_ARIAS_SW_SCHEMES, split_history_default
+    return (int(getattr(physics, "ra_sw_physics", 0) or 0) in RUIZ_ARIAS_SW_SCHEMES
+            and split_history_default(cfg) and not consumer(state, cfg))

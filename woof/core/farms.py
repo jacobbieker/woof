@@ -120,7 +120,7 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
         column = lambda value: cp.ascontiguousarray(value, dtype=cp.float32).reshape(-1, nc)
         surface = lambda value: cp.ascontiguousarray(value, dtype=cp.float32).reshape(nc)
         cf = cp.zeros((nz,ny,nx), cp.float32)
-        qc, qi = atmosphere['qc'], atmosphere['qi']
+        qc, qi, qs = atmosphere['qc'], atmosphere['qi'], atmosphere['qs']
         diagnosed = False
         if int(cfg.icloud) == 3 or cfg.cu_rad_feedback:
             from woof.core.cloud_fraction import prepare_radiation_clouds
@@ -136,7 +136,7 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
                 f_qc=int(cfg.mp_physics)!=0, f_qi=fqi).reshape(nz,ny,nx)
         if int(cfg.icloud) == 1:
             from woof.core.uwpbl import uwpbl_radiation_cloud_fraction
-            from woof.core.mynn_radiation import merge_mynn_bl_clouds, mynn_bl_cloud_active, wrf_itimestep, phase_elapsed
+            from woof.core.mynn_radiation import merge_mynn_bl_clouds, mynn_bl_cloud_active, resolved_cloud_kept, wrf_itimestep, phase_elapsed
             if not diagnosed:
                 if int(cfg.mp_physics) == 95:
                     # Eta carries its saturation ice weight as F_ICE_PHY.
@@ -158,11 +158,21 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
                     bl_pbl_physics=cfg.bl_pbl_physics, icloud_bl=cfg.icloud_bl,
                     itimestep=wrf_itimestep(phase_elapsed(state),cfg.dt),
                     bl_mynn_version=cfg.bl_mynn_version,
-                    temperature=atmosphere['temperature'])
+                    temperature=atmosphere['temperature'], keep_resolved=resolved_cloud_kept(cfg))
         if int(cfg.shcu_physics) == 5:
             from woof.core.column_cumulus import merge_column_cumulus_clouds
             qc, qi, cf = merge_column_cumulus_clouds(
                 qc, qi, cf, fields=driver.fields, cfg=cfg, columns=lambda value: value)
+        # MSKF hands radiation its clouds itself, whatever cu_rad_feedback says (WRF module_radiation_driver.F, Solar_step).
+        # THE BREAKAGE THIS PREVENTS: without them here FARMS gave the sun of a sky without the convective cloud, and with
+        # the switch on the run stopped at its first radiation step ("needs carried qc_cu").
+        feedback, blended = atmosphere.get('cumulus_feedback'), None
+        if feedback is not None and int(cfg.icloud):
+            from woof.core.cumulus_feedback import merge_cumulus_feedback
+            aerosol = cfg.aercu_opt > 0
+            own = dict(effc=state.efcg, effi=state.efig, effs=state.efsg) if aerosol else None
+            qc, qi, qs, cf, mixed = merge_cumulus_feedback(qc, qi, qs, cf, feedback, aerosol=aerosol, radii=own)
+            blended = mixed if aerosol else None
         # WRF Solar_step updates CLDFRA on every FARMS step, including
         # steps between full radiation calls. Publish that same fraction
         # for history and consumers holding the radiation cloud field.
@@ -172,12 +182,19 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
             driver.fields['uw_cldfra'][...] = cf
         flags = legacy_scheme_has_req(cfg.mp_physics, cfg.use_mp_re)
         zero = cp.zeros((nz,nc), cp.float32)
-        radii = []
+        if blended is None:
+            blended = {name: getattr(state, name, None) for name in ('effc','effi','effs')}
+        else:
+            flags = (1, 1, 1)
+        handed = {}
         for name, flag in zip(('effc','effi','effs'), flags):
-            value = getattr(state, name, None)
-            if flag and value is None:
+            if flag and blended[name] is None:
                 raise ValueError(f'FARMS microphysics radius state.{name} is missing')
-            radii.append(column(value) * np.float32(1.e-6) if flag else zero)
+            handed[name] = column(blended[name]) if flag else None
+        # FARMS takes 2 r of solid ice for its effective diameter.
+        from woof.core.ice_size import surface_radii
+        radii = [zero if value is None else value * np.float32(1.e-6)
+                 for value in surface_radii(cp, cfg, cfg.mp_physics, handed).values()]
         if cfg.aer_opt == 0:
             aer = cp.zeros(nc, cp.float32)
             ssa, asy, aod, ang = aer, aer, aer, aer
@@ -216,7 +233,7 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
             column(atmosphere['p_interface']), column(atmosphere['rho']),
             column(atmosphere['dz']), surface(driver.fields['albedo']),
             ssa, asy, aod, ang, self.coszen_loc(state.elapsed_seconds),
-            column(atmosphere['qv']), column(qi), column(atmosphere['qs']),
+            column(atmosphere['qv']), column(qi), column(qs),
             column(qc), *radii, column(cf), julian=julian,
             has_reqc=int(flags[0]), has_reqi=int(flags[1]), has_reqs=int(flags[2]))
         if eps_fac is not None:
@@ -225,9 +242,9 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
             driver.fields[name][...] = value.reshape(ny,nx)
         if cfg.couple_farms:
             driver.fields['swdown'][...] = driver.fields['swdown2']
-            from woof.core.radiation_carriers import CARRIER_SOURCE_RADIATION_SCHEME
+            from woof.core.radiation_carriers import CARRIER_SOURCE_RADIATION_SCHEME, adaptive_step
             driver.carriers.declare('swdown', source=CARRIER_SOURCE_RADIATION_SCHEME,
-                                    model_time=float(state.elapsed_seconds))
+                                    model_time=float(state.elapsed_seconds), step_seconds=adaptive_step(cfg))
 
     # -- the one-launch path -------------------------------------------------
 
@@ -244,6 +261,13 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
         if int(cfg.icloud) != 1 or cfg.cu_rad_feedback or int(cfg.mp_physics) == 95:
             return None
         if int(getattr(cfg, 'shcu_physics', 0)) == 5:
+            return None
+        if atmosphere.get('cumulus_feedback') is not None:
+            return None
+        from woof.core.ice_size import active_row
+        from woof.core.mynn_radiation import resolved_cloud_kept
+        if active_row(cfg, cfg.mp_physics) is not None or resolved_cloud_kept(cfg):
+            # The cloud sizes and the kept resolved cloud are the per-step path's.
             return None
         provider = getattr(driver, 'multi_perturb', None)
         if provider is not None and provider.factors('pert_farms') is not None:
@@ -361,6 +385,6 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
             driver.fields['uw_cldfra'][...] = driver.cldfra
         if cfg.couple_farms:
             driver.fields['swdown'][...] = driver.fields['swdown2']
-            from woof.core.radiation_carriers import CARRIER_SOURCE_RADIATION_SCHEME
+            from woof.core.radiation_carriers import CARRIER_SOURCE_RADIATION_SCHEME, adaptive_step
             driver.carriers.declare('swdown', source=CARRIER_SOURCE_RADIATION_SCHEME,
-                                    model_time=float(state.elapsed_seconds))
+                                    model_time=float(state.elapsed_seconds), step_seconds=adaptive_step(cfg))

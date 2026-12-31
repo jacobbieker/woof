@@ -70,6 +70,8 @@ from typing import Mapping, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 
+from woof import nomads_governor
+
 #: The packaged acquisition authority.  One document: a source's cycle
 #: and lead grammar, its file keys, and -- here -- its endpoints.
 TABLE_NAME = "rw-wps-fetch-routes.v1.json"
@@ -160,7 +162,8 @@ def _table_path() -> Path:
 def document() -> Mapping[str, object]:
     """The packaged acquisition authority, parsed once."""
 
-    return json.loads(_table_path().read_text(encoding="utf-8"))
+    return json.loads(nomads_governor.retarget_nomads(
+        _table_path().read_text(encoding="utf-8")))
 
 
 @functools.lru_cache(maxsize=1)
@@ -715,7 +718,7 @@ def missing_path_statuses(host: str) -> frozenset[int]:
     a lead that never posted was reported as a host not heard.
     """
 
-    raw = _policy().get(str(host).lower(), {}).get("missing_path")
+    raw = _policy().get(_policy_key(host), {}).get("missing_path")
     if not raw:
         return frozenset()
     statuses = frozenset(int(code) for code in raw["statuses"])
@@ -822,10 +825,15 @@ def alternatives_for(source: str, cycle: datetime, *,
     except (KeyError, ValueError):
         own = None
     own_id = own.source_id if own is not None else source
+    # A transport with dated layout rows was decided by its rows above: its
+    # calendar window starts at its oldest row, and a cycle in a gap between
+    # rows (NCEI's 0.5 degree tree holds nothing from 2023-11-26 18Z to
+    # 2025-12-12) is not held by it.
+    dated = {str(row["transport"]) for row in archive_rows(source)}
     if own is not None:
         for window in own.archive_windows:
-            if held(window) and window.transport not in gone and not any(
-                    f"--transport {window.transport}" in text for text in found):
+            if (held(window) and window.transport not in gone and window.transport not in dated
+                    and not any(f"--transport {window.transport}" in text for text in found)):
                 add(f"--source {own_id} --transport {window.transport}")
     # Keyless reanalyses first (they reach furthest back), then the rest
     # in registry order.
@@ -958,11 +966,20 @@ def settled_object_answer(url: str, *, timeout: float = 60.0,
 # Host politeness, from the table
 # --------------------------------------------------------------------------
 
+def _policy_key(host: str) -> str:
+    """The table key for ``host``: either NOMADS name is the one NOMADS row."""
+
+    if nomads_governor.is_nomads_host(str(host)):
+        return nomads_governor.nomads_host().lower()
+    return str(host).lower()
+
+
 @functools.lru_cache(maxsize=1)
 def _policy() -> Mapping[str, Mapping[str, object]]:
-    return MappingProxyType({
+    table = {
         str(host).lower(): MappingProxyType(dict(raw))
-        for host, raw in dict(document().get("host_policy", {})).items()})
+        for host, raw in dict(document().get("host_policy", {})).items()}
+    return MappingProxyType(table)
 
 
 @functools.lru_cache(maxsize=1)
@@ -982,7 +999,7 @@ def host_caps() -> Mapping[str, int]:
 def host_cap_why(host: str) -> str:
     """Why ``host`` is capped where it is -- the table's own sentence."""
 
-    return str(_policy().get(host.lower(), {}).get("why", ""))
+    return str(_policy().get(_policy_key(host), {}).get("why", ""))
 
 
 @dataclass(frozen=True)
@@ -1018,7 +1035,7 @@ class Throttle:
 def throttle_policy(host: str) -> Throttle | None:
     """The throttle row ``host`` declares in ``host_policy``, or None."""
 
-    raw = _policy().get(str(host).lower(), {}).get("throttle")
+    raw = _policy().get(_policy_key(host), {}).get("throttle")
     if not raw:
         return None
     policy = Throttle(
@@ -1085,7 +1102,7 @@ def transfer_watch(host: str | None) -> TransferWatch | None:
 
     if not host:
         return None
-    raw = _policy().get(str(host).lower(), {}).get("transfer")
+    raw = _policy().get(_policy_key(host), {}).get("transfer")
     if not raw:
         return None
     watch = TransferWatch(
@@ -1098,7 +1115,7 @@ def transfer_watch(host: str | None) -> TransferWatch | None:
         wide_below_bytes_per_s=float(raw["wide_below_bytes_per_s"]),
         sample=int(raw["sample"]),
         sample_min_bytes=int(raw.get("sample_min_bytes", 0)),
-        why=str(_policy().get(str(host).lower(), {}).get("why", "")))
+        why=str(_policy().get(_policy_key(host), {}).get("why", "")))
     # Named breakage: a zero idle wait closes every connection before its
     # first byte, and a zero sample widens on no evidence at all.
     if not (watch.idle_s > 0 and watch.slow_after_s > 0 and watch.sample >= 1
@@ -1185,9 +1202,9 @@ def throttled(endpoint: Endpoint, error: BaseException) -> Throttle | None:
 def host_worker_cap(host: str, workers: int) -> int:
     """How many of ``workers`` may target ``host`` at once."""
 
-    if aws_fetch_policy() and host.lower() == "nomads.ncep.noaa.gov":
+    if aws_fetch_policy() and nomads_governor.is_nomads_host(host):
         return min(1, workers)
-    cap = host_caps().get(host.lower())
+    cap = host_caps().get(_policy_key(host))
     if cap is None:
         return workers
     return min(cap, workers)

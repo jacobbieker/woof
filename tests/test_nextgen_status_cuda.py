@@ -70,9 +70,9 @@ class ResidentDiagnosticsTests(unittest.TestCase):
             component = self.component()
             from woof.hydro.assembly import prepare
             factory = SimpleNamespace(prepare=lambda **unused: component)
-            with patch.dict(sys.modules, {"gpuwm._status_protocol": factory}):
+            with patch.dict(sys.modules, {"woof._status_protocol": factory}):
                 driver = prepare(settings={"interval_seconds": 60, "stages": [{
-                    "name": "noah", "factory": "gpuwm._status_protocol:prepare",
+                    "name": "noah", "factory": "woof._status_protocol:prepare",
                     "status_fatal_masks": {"lsm": 6}}]}, state=None, physics=None,
                     device_id=cp.cuda.runtime.getDevice(), mode="standalone")
             self.advance(driver, component, 1, stream)

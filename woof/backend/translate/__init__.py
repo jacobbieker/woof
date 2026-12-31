@@ -191,9 +191,22 @@ def _index():
     return ci.Index.create()
 
 
+#: CUDA's atomics; the translator refuses them by name on a 64-bit word.
+_ATOMICS = frozenset("atomic" + n for n in ("Add", "Sub", "Max", "Min", "Exch", "CAS", "Or", "And", "Xor", "Inc", "Dec"))
+#: Those the prelude has on a 64-bit word (its min, max, or, and, xor); the rest have no Metal form.
+_ATOMICS_64 = frozenset(("atomicMin", "atomicMax", "atomicOr", "atomicAnd", "atomicXor"))
+
+#: The binary32 form's add to a binary64 word (woof/fp32_source.py, 1.2.12).  It stands in every rewritten unit and needs a
+#: 64-bit compare-and-swap, which Apple GPUs lack.  It is left out here: a unit that does add to such a word is refused
+#: ("no matching function for call to 'atomicAdd'"), and every other unit compiles.
+_W64_ATOMIC_ADD = re.compile(r"^__device__ __forceinline__ float atomicAdd\(gpuwm_w64\* p, float v\) \{\n(?: .*\n)+\}\n", re.M)
+
+
 def preprocess(source: str, defines=(), include_dirs=()) -> str:
     """``defines``: the -D macros the unit's NVRTC options carry;
     ``include_dirs``: its -I directories, searched before woof's kernels."""
+    if "atomicAdd(gpuwm_w64*" in source:
+        source = _W64_ATOMIC_ADD.sub("", source)
     from woof.io.netcdf_serialization import run_process   # the prefetch thread starts this beside netCDF writes
     result = run_process(
         [_clang(), "-E", "-P", "-x", "c++", "-std=c++17", "-nostdinc", "-nostdinc++",
@@ -381,6 +394,11 @@ def rewrite_ptx_asm(text: str, unit: str) -> str:
             return block
         raise TranslationError(f"{unit}: inline PTX with no Metal translation: {body!r}")
     out = _ASM.sub(one, text)
+    # `asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t))`: CUDA's clock for
+    # timing samples.  Neither backend has one a kernel can read: it reads 0,
+    # so the samples add up to 0 and no model value depends on it.
+    out = re.sub(r'\basm\s*(?:volatile\s*)?\(\s*"\s*mov\.u64\s+%0\s*,\s*%%globaltimer\s*;\s*"\s*'
+                 r':\s*"=l"\s*\((' + _ASM_EXPR + r')\)\s*\)\s*;', r"\1 = 0ULL;", out)
     # `asm("trap;")`: the prelude's __trap, as CUDA's own spelling.
     out = re.sub(r'\basm\s*(?:volatile\s*)?\(\s*"\s*trap\s*;\s*"\s*\)\s*;', "__trap();", out)
     # `asm volatile("" ::: "memory")`: a compiler barrier (no instruction).
@@ -486,7 +504,8 @@ class Edits:
         return sorted(out)
 
     def _render(self, start, end, reps, ins) -> str:
-        reps = sorted(r for r in reps if start <= r[0] and r[1] <= end)
+        # a set: each instance of a function template records the same rewrite of the shared text
+        reps = sorted({r for r in reps if start <= r[0] and r[1] <= end})
         reps = self._drop_deleted(reps)
         ins = sorted((i for i in ins if start <= i[0] <= end), key=lambda t: (t[0], t[1]))
         for (s0, e0, _), (s1, e1, _) in zip(reps, reps[1:]):
@@ -628,7 +647,7 @@ def _ref_to_pointer_array(t) -> bool:
         and a.element_type.get_canonical().kind.name == "POINTER"
 
 
-from woof.backend.translate.spaces import _ARRAY_KINDS, _dependent, _word_pointer  # noqa: E402  (spaces is a leaf module)
+from woof.backend.translate.spaces import _ARRAY_KINDS, _dependent, _word_pointer, holds_pointer  # noqa: E402  (spaces is a leaf module)
 
 
 def _pointer_array_field(t) -> bool:
@@ -1294,6 +1313,23 @@ class _Rewriter:
             # a binary32 constant from binary64 operands (`constexpr float g = (float)(9.80616)`): f64's
             # arithmetic and narrowing are not constexpr, so it folds to its binary32 word, as NVRTC does
             self._fold_f32s_initialiser(init[-1])
+        elif init and cursor.type.get_canonical().kind.name in _INTEGRAL_KINDS and self._software_float_in(init[-1]):
+            # an integer constant from such operands (`constexpr int n = a * b;` over floats): its value,
+            # or a refusal here, since Apple's compiler takes nothing else
+            v = self.const_eval(init[-1])
+            if v is None or v[0] != "int":
+                raise TranslationError(f"{cursor.spelling}: Metal needs an integer constant's value, and this one is "
+                                       f"made from floating-point terms that do not fold: {self.src(init[-1])[:120]}")
+            s_, e_ = self.span(init[-1])
+            self.edits.replace(s_, e_, str(v[1]))
+            self._folded.add(self.span(init[-1]))
+
+    def _software_float_in(self, node) -> bool:
+        """Whether evaluating ``node`` uses a type Metal computes in software, so not in a constant."""
+        if node.kind.name == "CXX_UNARY_EXPR":      # sizeof, alignof: the operand is not evaluated
+            return False
+        return (_is_double(node.type) or self.retain and _is_float(node.type)
+                or any(self._software_float_in(child) for child in node.get_children()))
 
     def _fold_f32s_initialiser(self, init) -> bool:
         """f32s arithmetic (and its conversion from an integer) is not
@@ -1939,6 +1975,43 @@ class _Rewriter:
         first, last = min(marks), max(marks)
         return first, last, self.span(stmts[first])[0], self._statement_end(stmts[last])
 
+    def _retry_to_block_end(self, block, stmts, cases, jumps, chain, wrappers) -> bool:
+        """One label that every jump goes back to -> ``while (true) { the block from the label on; break; }``, a jump
+        being ``continue``: the declarations after the label stay in scope to the block's end, and each pass makes them
+        again, as the jump does.  False (nothing edited) for any other shape: a second label, a jump forward or out of
+        a loop, switch or wrapper, a break or continue of the block meant for a loop around it.
+
+        THE BREAKAGE THIS PREVENTS: RUC's drainage fix (1.2.13, on in a default forecast) solves an overdrawn column a
+        second time this way, and no default forecast with RUC land started on Metal."""
+        if len(cases) != 1:
+            return False
+        label = next(iter(cases.values()))[1]
+        start = self.span(label)[0]
+        inside = [st for st in stmts if self.span(st)[0] >= start]
+        end = self._statement_end(inside[-1])
+        if any(True for st in inside for _ in self._unenclosed_jumps(st)):
+            return False
+        for g in jumps:
+            at = self.span(g)[0]
+            if at < start or any(w["rs"] <= at < w["close"] and w["rs"] >= self.span(block)[0] for w in wrappers):
+                return False
+            for a in chain(g)[1:]:
+                if self.span(a) == self.span(block):
+                    break
+                if a.kind.name in self._LOOPS:
+                    return False
+        tokens = list(label.get_tokens())
+        if len(tokens) < 2 or tokens[1].spelling != ":":
+            return False
+        self.edits.replace(tokens[0].extent.start.offset, tokens[1].extent.end.offset, "")
+        for g in jumps:
+            self.edits.replace(*self.span(g), "continue")
+        self.edits.insert(start, "while (true) { ", rank=-50_000 - (end - start))
+        self.edits.insert(end, " break; }", rank=_GOTO_CLOSE - 1)
+        wrappers.append({"kind": "retry", "rs": start, "close": end, "flag": None, "name": label.spelling,
+                         "jumps": [], "node": label, "block": block})
+        return True
+
     def _dispatch_block(self, block, jumps, n, parent, chain, wrappers):
         """The labels of one block, whatever the shape of their jumps ->
         ``while (true) { switch (st) { case 0: ... case k: ... } break; }``.
@@ -1962,6 +2035,9 @@ class _Rewriter:
             tops.append((g, next(a for a in chain(g) if parent(a) is not None
                                  and self.span(parent(a)) == self.span(block) and parent(a).kind == K.COMPOUND_STMT)))
         region = stmts[first:last + 1]
+        if any(st.kind == K.DECL_STMT for st in region) and self._retry_to_block_end(block, stmts, cases, jumps, chain,
+                                                                                     wrappers):
+            return
         for st in region:
             if st.kind == K.DECL_STMT:
                 self.refuse(st, "a declaration among the statements of a dispatched goto block")
@@ -3615,9 +3691,20 @@ class _Rewriter:
     #: reflectivity unit the same); out of line each library builds in
     #: about 5 s and each pipeline in under 2 s, and the words are the same
     #: from process to process (docs/dev/mlx-backend.md).
+    #: Grell-Freitas (woof.core.gfl_873b414, known by gfl_lane_columns, and
+    #: the hex RRFS route's woof.hex.mpasphys.rrfs.cu_gfl_bf6a4b0, known by
+    #: gfl_columns), in both numerics modes.  Fully inlined, a cold build of
+    #: the WRF-route kernel took 17 to 60 minutes on an M3 Max; out of line
+    #: about 3 minutes, and tests/test_gfl_873b414_gpu.py holds it to the
+    #: native words in both modes.
     INLINE_POLICY_BY_KERNEL = {"tempo_columns": "size", "noah_column_tl": "size", "noah_column_ad": "size",
                                "sd_run_smoke_phase_prepare": "size", "sd_run_mpas_smoke_driver": "size",
-                               "wsm6_columns": "size", "wsm6_start_radar": "size"}
+                               "wsm6_columns": "size", "wsm6_start_radar": "size",
+                               "gfl_lane_columns": "size", "gfl_columns": "size",
+                               # the PNNL opt-in's MOSAIC box and column (about 15k lines of binary64 each):
+                               # fully inlined, Metal's compiler service dropped the connection
+                               # (XPC_ERROR_CONNECTION_INTERRUPTED) after over an hour
+                               "wrfchem_pnnl_mosaic_box": "size", "wrfchem_pnnl_mosaic_column": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23
@@ -3661,6 +3748,18 @@ class _Rewriter:
                                     ("thompson_aa_ice_sediment_accumulate_256",
                                      "THOMPSON_AA_KMAX_GENERIC", 1024): "size"}
 
+    #: The same, for a unit compiled with a macro at all.  WDM7's column kernel
+    #: with a partial-depth band's open top (woof.core.kernels.BAND_FALL_EDITS),
+    #: fully inlined, refused every call ("finite positive density") on inputs
+    #: that the plain unit and CUDA take; out of line it takes them.  The unit
+    #: that only measures the fallout passed either way: it is here so that
+    #: both of WDM7's band units are built alike.  The default fast unit, with
+    #: the falling layers looked for up to the lid (FALL_FINDS_LID), refused
+    #: every call the same way since 1.2.13.
+    INLINE_POLICY_BY_KERNEL_MACRO = {("wdm7_column", "BAND_OPEN_TOP"): "size",
+                                     ("wdm7_column", "BAND_FALL_LEVEL"): "size",
+                                     ("wdm7_column", "FALL_FINDS_LID"): "size"}
+
     def _unit_inline_policy(self) -> str:
         policy = self.INLINE_POLICY_BY_UNIT.get(self.unit.split("[", 1)[0], "")
         if policy:
@@ -3672,6 +3771,10 @@ class _Rewriter:
             if node.spelling in self.INLINE_POLICY_BY_KERNEL and self.main_file(node) \
                     and self.is_kernel(node):
                 return self.INLINE_POLICY_BY_KERNEL[node.spelling]
+            for (kernel, macro), policy in self.INLINE_POLICY_BY_KERNEL_MACRO.items():
+                if node.spelling == kernel and macro in self.macros and self.main_file(node) \
+                        and self.is_kernel(node):
+                    return policy
             if node.spelling in tiers and self.main_file(node) and self.is_kernel(node):
                 macro, least, tier_policy = tiers[node.spelling]
                 if self.macros.get(macro, 0) >= least:
@@ -3766,14 +3869,19 @@ class _Rewriter:
         cannot carry the space its uses are given: the alias names the
         pointee and every use spells the ``*`` after it, so a use's
         ``device`` qualifies the pointee as on a plain pointer."""
+        from woof.backend.translate.spaces import _record_name
         K = self.ci.CursorKind
         aliases = {}
         for node in self.tu.cursor.walk_preorder():
             if node.kind not in (K.TYPE_ALIAS_DECL, K.TYPEDEF_DECL) or not self.main_file(node):
                 continue
             under = node.underlying_typedef_type
-            if under.kind.name != "POINTER" or under.get_pointee().get_canonical().kind.name in (
-                    "POINTER", "FUNCTIONPROTO", "FUNCTIONNOPROTO", "RECORD"):
+            if under.kind.name != "POINTER":
+                continue
+            pointee = under.get_pointee().get_canonical()
+            # gpuwm_w64 is the double of a unit narrowed to binary32 (woof/fp32_source.py)
+            if pointee.kind.name in ("POINTER", "FUNCTIONPROTO", "FUNCTIONNOPROTO") or (
+                    pointee.kind.name == "RECORD" and _record_name(pointee) != "gpuwm_w64"):
                 continue
             toks = list(node.get_tokens())
             if node.kind == K.TYPE_ALIAS_DECL:
@@ -4255,12 +4363,28 @@ class _Rewriter:
         if op not in ("<", ">", "<=", ">=", "==", "!="):
             return
         left, right = self._operand_spaces(kids[0]), self._operand_spaces(kids[1])
-        if not left or not right or (len(left) == 1 and left == right):
+        # an element of a field that holds pointers, in a class template: its method is instantiated for pointers of
+        # either space (woof.ad's find_store: `store_ptrs[cur_s] == dout_ptr`, asked about a constant input)
+        held = op in ("==", "!=") and any(self._pointer_array_element(k) for k in kids)
+        if not held and (not left or not right or (len(left) == 1 and left == right)):
             return
         for k in kids:
             start, end = self.span(k)
             if start < end:
                 self.edits.wrap(start, end, "reinterpret_cast<ulong>(", ")", 10_000)
+
+    @staticmethod
+    def _pointer_array_element(e) -> bool:
+        """``e`` is ``field[k]`` of a field that is an array of pointers."""
+        while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR") and len(list(e.get_children())) == 1:
+            e = next(e.get_children())
+        if e.kind.name != "ARRAY_SUBSCRIPT_EXPR":
+            return False
+        base = next(e.get_children(), None)
+        while base is not None and base.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR"):
+            base = next(base.get_children(), None)
+        return base is not None and base.referenced is not None and base.referenced.kind.name == "FIELD_DECL" \
+            and _pointer_array_field(base.referenced.type)
 
     def _generic_return_type(self, method):
         name = self.spaces.generic_name(method.result_type)
@@ -4533,6 +4657,34 @@ class _Rewriter:
         tokens = list(node.get_tokens())
         if tokens:
             self.edits.insert(tokens[0].extent.start.offset, f"{next(iter(spaces), 'thread')} ", rank=-20_000)
+            self._split_after_pointer_array(node, stmt)
+
+    def _split_after_pointer_array(self, node, stmt):
+        """``float *low[2]={tlo,slo},was[2][10],gain[2][10];`` (upstream 1.2.13's
+        pwp.cu): the array's space must not qualify the plain values declared
+        after it, so they become a declaration of their own."""
+        K = self.ci.CursorKind
+        declared = [c for c in stmt.get_children() if c.kind == K.VAR_DECL] if stmt is not None else []
+        if len(declared) < 2:
+            return
+        def plain(t):
+            t = t.get_canonical()
+            while t.kind.name == "CONSTANTARRAY":
+                t = t.element_type.get_canonical()
+            return t if t.kind.name not in ("POINTER", "LVALUEREFERENCE") else None
+        rest = [plain(d.type) for d in declared[1:]]
+        if declared[0].get_usr() != node.get_usr() or None in rest or len({t.spelling for t in rest}) != 1:
+            self.refuse(node, f"the array of pointers {node.spelling!r} is declared together with other pointers")
+        depth = 0
+        for tok in stmt.get_tokens():
+            if tok.spelling in ("(", "[", "{"):
+                depth += 1
+            elif tok.spelling in (")", "]", "}"):
+                depth -= 1
+            elif tok.spelling == "," and depth == 0:
+                self.edits.replace(tok.extent.start.offset, tok.extent.end.offset,
+                                   f"; {self._spell_type(rest[0], drop_const=True)} ")
+                return
 
     def _is_null(self, e):
         while e.kind.name in ("UNEXPOSED_EXPR", "PAREN_EXPR", "CSTYLE_CAST_EXPR") and list(e.get_children()):
@@ -4571,6 +4723,11 @@ class _Rewriter:
         if given:
             return next(iter(given))
         inits = [c for c in field.get_children() if c.kind.name not in ("TYPE_REF", "ANNOTATE_ATTR")]
+        if field.type.get_canonical().kind.name in ("CONSTANTARRAY", "DEPENDENTSIZEDARRAY"):
+            # an array's bound is a child too, and no initialiser: woof.ad's `const T* store_ptrs[STORE_MAX]`
+            # took the space of the constant STORE_MAX in a unit that names its pointers nowhere else
+            at = next((t.extent.start.offset for t in field.get_tokens() if t.spelling == "="), None)
+            inits = [c for c in inits if at is not None and c.extent.start.offset > at]
         if inits:
             sp = self.spaces.space(inits[-1], {})
             if sp in ("constant", "device", "threadgroup", "thread"):
@@ -4679,6 +4836,11 @@ class _Rewriter:
         for index, p in enumerate(params):
             t = p.type
             pname = self._renamed(p.spelling or f"__woof_unnamed{index}")
+            if holds_pointer(t.get_pointee() if t.get_canonical().kind == T.POINTER else t, self.spaces._class_template):
+                # THE BREAKAGE THIS PREVENTS: gfs_rrtmgp.cu's `const ColWork<R>* wp` holds the addresses the kernel
+                # writes.  MLX does not see those writes, and the arrays computed from them next were computed first:
+                # from the second call on, GFS v17's clouds were missing from its sunlight (up to 660 W/m2).
+                self._indirect_kernels.add(name)
             if t.get_canonical().kind.name in ("INCOMPLETEARRAY", "CONSTANTARRAY"):
                 self.refuse(p, f"kernel {name}: array parameter {pname!r}; declare it as a pointer")
             if t.get_canonical().kind == T.POINTER and t.get_pointee().get_canonical().kind == T.POINTER:
@@ -4932,6 +5094,13 @@ class _Rewriter:
                 s, e = self.span(node)
                 self.edits.replace(s, e, "((void)0)")
                 continue
+            if kind == K.CALL_EXPR and node.spelling in _ATOMICS and (first := next(iter(node.get_arguments()), None)) is not None:
+                word = first.type.get_canonical().get_pointee()
+                at = self.span(node)[0]
+                if word.get_size() == 8 and node.spelling not in _ATOMICS_64 \
+                        and not any(s <= at < e for s, e in map(self.span, self.pruned.values())):   # those are dropped
+                    self.refuse(node, f"{node.spelling} on {word.spelling}: Apple GPUs have no 64-bit atomic add, exchange "
+                                      "or compare-and-swap")
             if kind == K.DECL_REF_EXPR and node.spelling in ("threadIdx", "blockIdx", "blockDim", "gridDim") \
                     and not self._shadows_builtin(node):
                 # Kernels have these as parameters; device functions that
@@ -6739,6 +6908,39 @@ def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
     return result
 
 
+_LONG_LONG_LITERAL = re.compile(r"(?<![\w.])(0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)([uU]?(?:ll|LL)|(?:ll|LL)[uU])\b")
+
+
+def long_literals_in_templates(msl: str) -> str:
+    """``~0ull`` as ``~0ul`` in every template definition.
+
+    Inside a template Metal's compiler gives a ``long long`` literal 128 bits, so a
+    quotient, a right shift or a comparison comes out wrong (outside one it is 64).
+    """
+    spans = []
+    for m in re.finditer(r"\btemplate\s*<", msl):
+        if spans and m.start() < spans[-1][1]:
+            continue                        # a member template: inside the span already
+        i, depth = m.end(), 1
+        while depth and i < len(msl):
+            depth += (msl[i] == "<") - (msl[i] == ">")
+            i += 1
+        body, end = msl.find("{", i), msl.find(";", i)
+        if body < 0 or 0 <= end < body:
+            continue                        # a declaration
+        i, depth = body + 1, 1
+        while depth and i < len(msl):
+            depth += (msl[i] == "{") - (msl[i] == "}")
+            i += 1
+        spans.append((m.start(), i))
+    out, at = [], 0
+    for a, b in spans:
+        out += [msl[at:a], _LONG_LONG_LITERAL.sub(
+            lambda k: k.group(1) + ("ul" if "u" in k.group(2).lower() else "l"), msl[a:b])]
+        at = b
+    return "".join(out) + msl[at:]
+
+
 def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool,
                             retain_subnormals: bool, defines, f64: str, name_expressions=()) -> TranslatedUnit:
     native = text.startswith(NATIVE_MARK)
@@ -6758,6 +6960,7 @@ def _translate_preprocessed(text: str, source: str, *, unit: str, contract: bool
     result = _Rewriter(text, tu, unit=unit, retain_subnormals=retain_subnormals,
                        macros=_integer_macros(source, defines), provided_builtins=have,
                        name_expressions=name_expressions).run()
+    result.msl = long_literals_in_templates(result.msl)
     head = prelude(contract=contract, retain_subnormals=retain_subnormals,
                    ieee_helpers="__woof_ieee_" in result.msl, f64=f64, native=native)
     if "__woof_gfk_" in result.msl:

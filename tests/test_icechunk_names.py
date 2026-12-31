@@ -79,7 +79,7 @@ def test_hex_frame_names_are_named():
     assert len(named) == len(set(named))
 
 
-def _write(tmp_path, source, *, names_on=True, store=None, mode='run'):
+def _write(tmp_path, source, *, names_on=True, store=None, mode='run', unnamed=()):
     row, = formats.selected('icechunk')
     binary = formats.find_binary(row)
     if binary is None:
@@ -88,6 +88,9 @@ def _write(tmp_path, source, *, names_on=True, store=None, mode='run'):
     request = formats.writer_request(row, mode, str(store), [source])
     if not names_on:
         del request['names']
+    for native in unnamed:
+        for route in request['names']['routes'].values():
+            route['variables'].pop(native, None)
     path = tmp_path/'request.json'
     path.write_text(json.dumps(request))
     return store, subprocess.run([str(binary), '--request', str(path)],
@@ -155,6 +158,33 @@ def test_resumed_old_store_keeps_native_names_and_mixing_is_refused(tmp_path):
     assert result.returncode == 0, result.stderr
     named, result = _write(tmp_path, later, names_on=False, store=named, mode='append')
     assert result.returncode != 0 and 'refusing to mix names' in result.stderr
+
+
+def test_a_store_begun_before_a_field_had_a_name_keeps_that_field_in_one_series(tmp_path):
+    """The table grows under one schema.  A run resumed into an older store wrote the field under its new name beside
+    the old one, and a frame offered twice was refused as different."""
+    icechunk = pytest.importorskip('icechunk')
+    zarr = pytest.importorskip('zarr')
+    nc = pytest.importorskip('netCDF4')
+    np = pytest.importorskip('numpy')
+    import shutil
+    later = tmp_path/'later.nc'
+    shutil.copy(WRF_FIXTURE, later)
+    with nc.Dataset(later, 'a') as f:
+        times = f['Times']
+        times.set_auto_chartostring(False)
+        text = b''.join(times[0]).decode()
+        times[0] = np.array(list(f'{text[:11]}{int(text[11:13]) + 1:02d}{text[13:]}'), dtype='S1')
+    store, result = _write(tmp_path, WRF_FIXTURE, mode='append', unnamed=('UST',))
+    assert result.returncode == 0, result.stderr
+    for source in (WRF_FIXTURE, later):
+        _, result = _write(tmp_path, source, store=store, mode='append')
+        assert result.returncode == 0, result.stderr
+    group = zarr.open_group(icechunk.Repository.open(
+        icechunk.local_filesystem_storage(str(store))).readonly_session('main').store, mode='r')
+    assert 'friction_velocity' not in group and group['UST'].shape[0] == 2
+    assert np.isfinite(group['UST'][...]).all()
+    assert '2m_temperature' in group and 'T2' not in group
 
 
 def test_chem_pm_dust_and_smoke_diagnostics_are_named_without_cams_units():

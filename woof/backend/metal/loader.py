@@ -339,6 +339,9 @@ FLAT_ADDRESS_TABLES = frozenset({
     "solve_region_scrub_words_v841",         # woof/hex/cuda_solve_region_v841.py
     # by-value row tables beside const grid pointers (woof/core/kernels/smag2d.cu)
     "wrf_smag_flux_s_multi", "wrf_smag_hd_s_multi",
+    # by-value structs of field addresses (woof/core/kernels/scalar_pack.cu, joined_planes.cu)
+    "scalar_pack_frame", "scalar_pack_stage", "scalar_pack_fold", "scalar_pack_scale", "scalar_pack_apply",
+    "scalar_pack_copy", "joined_copy", "joined_blend", "joined_accumulate", "joined_zero_out",
 })
 
 #: Kernels that read their buffers' addresses from a DEVICE table (the named
@@ -582,7 +585,10 @@ def _uncontracted(source: str) -> bool:
         text = getattr(importlib.import_module(module), attribute, None)
         if text is not None:            # (None: that module is still importing)
             _UNCONTRACTED_SOURCES.add(_source_digest(text))
-            _UNCONTRACTED_PENDING.remove((module, attribute))
+            try:
+                _UNCONTRACTED_PENDING.remove((module, attribute))
+            except ValueError:          # another thread read it at the same time: the digest is in either way
+                pass
     return bool(_UNCONTRACTED_SOURCES) and _source_digest(source) in _UNCONTRACTED_SOURCES
 
 

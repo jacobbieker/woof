@@ -53,7 +53,17 @@ DUST_STATIC_ALLOCATIONS = (
                    description="1 where the dust statics were sampled onto "
                                "this grid; a dust run refuses a domain that "
                                "carries zeros instead"),
+    # The University of Cologne scheme (dust_opt = 4) reads the top-soil
+    # texture fractions of categories 1-12 (WRF soil_top_cat = SOILCTOP,
+    # chem/module_uoc_dust.F:182-185); written for every dust run so one
+    # prepared state serves every dust_opt.
+    *(ChemAllocation(f"dust_soilctop_{k}", "2d", units="1",
+                     description=f"SOILCTOP category {k} (UoC dust)")
+      for k in range(1, 13)),
 )
+
+#: The UoC soil-texture planes, in category order.
+UOC_SOILCTOP_NAMES = tuple(f"dust_soilctop_{k}" for k in range(1, 13))
 
 #: The sulfur process's grid arrays (spliced into chem_sulfur.ALLOCATES).
 SOLAR_ALLOCATIONS = (
@@ -127,6 +137,13 @@ def attach_dust_statics(state, grid, geog_root, geog_selection) -> None:
         geog_selection = GeogSelection.fallback(geog_root)
     fields = build_extra_fields(grid, geog_root,
                                 static_specs(catalog(), geog_selection))
+    # The top-soil texture fractions the UoC scheme (dust_opt = 4) reads,
+    # from the static build's own soil selection: written for every dust
+    # run, so a prepared state serves every dust_opt.
+    from woof.static.build import build_soil_top
+    fields = dict(fields)
+    fields["SOILCTOP"] = build_soil_top(grid, geog_root,
+                                        selection=geog_selection)
     attach_dust_static_fields(state, fields)
 
 
@@ -151,6 +168,13 @@ def attach_dust_static_fields(state, fields) -> None:
         put(f"dust_erod_{k + 1}", erod[k])
     put("dust_clayfrac", fields["CLAYFRAC"])
     put("dust_sandfrac", fields["SANDFRAC"])
+    if fields.get("SOILCTOP") is not None:
+        top = np.asarray(fields["SOILCTOP"], dtype=np.float64)
+        if top.ndim != 3 or top.shape[0] < 12:
+            raise ValueError("SOILCTOP must carry soil categories 1-12 on "
+                             "its leading axis")
+        for k, name in enumerate(UOC_SOILCTOP_NAMES):
+            put(name, top[k])
     put("dust_statics_ready", np.ones(np.shape(fields["CLAYFRAC"])))
 
 

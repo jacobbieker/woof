@@ -3,8 +3,8 @@
 MPASShortwave.aerosol_optics runs mpas_sw_aerosol (module_ra_rrtmg_sw_aerosols.F:70-451) as a column pass, a
 (column, level) pass and a finish pass. Each output word must be the serial kernel's: every option combination
 the source defines (aod 1-2, exponent/ssa/asy 1-3, 2-D or 3-D optical depth, every diagnostic mask), both
-nl = nz + 1 and nl = nz, under the process's numerics mode (run once with WOOF_HEX_NUMERICS=fast and once
-with =strict). THE BREAKAGE THIS PREVENTS: a level-parallel aerosol pass that is faster but no longer the
+nl = nz + 1 and nl = nz, in strict numerics here and in fast numerics in a child process (the suite pins
+strict). THE BREAKAGE THIS PREVENTS: a level-parallel aerosol pass that is faster but no longer the
 audited serial arithmetic would silently move every aerosol-aware SW word (hrrrv5, mp_thompson_aerosols).
 
 Needs CUDA and the SW tables (the kernels share the table-bound compilation unit): MPAS_RRTMG_SW_PACKET names a
@@ -13,14 +13,15 @@ physics-resources packet (woof hex physics-resources) holding an "rrtmg_sw" entr
 import itertools
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 
-@pytest.fixture(scope="module")
-def engine(tmp_path_factory):
+def _engine(cache):
     packet = os.environ.get("MPAS_RRTMG_SW_PACKET")
     if not packet:
         pytest.skip("MPAS_RRTMG_SW_PACKET must name a physics-resources packet with an rrtmg_sw entry")
@@ -32,8 +33,13 @@ def engine(tmp_path_factory):
     from woof.hex.mpasphys.rrtmg_sw_v842 import load_shortwave_resources
     entry = json.loads(Path(packet).read_text())
     entry = dict(entry.get("rrtmg_sw", entry))
-    entry["cache_root"] = str(tmp_path_factory.mktemp("rrtmg-sw"))
+    entry["cache_root"] = str(cache)
     return load_shortwave_resources(entry, 0)
+
+
+@pytest.fixture(scope="module")
+def engine(tmp_path_factory):
+    return _engine(tmp_path_factory.mktemp("rrtmg-sw"))
 
 
 def _inputs(cp, nc, nz, seed):
@@ -113,3 +119,85 @@ def test_out_of_range_aod_still_refuses(engine):
     aod[5] = -1.0
     with pytest.raises(ValueError, match=r"native aod550 outside \[0,inf\]"):
         engine.aerosol_optics(*arrays, ht, kind, aod5502d=aod, aod5503d=aod3)
+
+
+def _host_lookup(tmp_path):
+    """The table lookup's own text on the processor, with guard words on both sides of the table."""
+    import ctypes
+    import shutil
+    import subprocess
+    from woof.hex.mpasphys.rrtmg_sw_v842 import CUDA_SOURCE
+    compiler = shutil.which("g++")
+    if compiler is None:
+        pytest.skip("g++ is not installed")
+    start = CUDA_SOURCE.index("__device__ float mpas_sw_spectral(")
+    text = CUDA_SOURCE[start:CUDA_SOURCE.index("// MPAS module_ra_rrtmg_sw_aerosols.F:70-451, all defined", start)]
+    source = tmp_path / "lookup.cpp"
+    source.write_text("""#include <algorithm>
+using std::min; using std::max;
+#define __device__
+#define FADD(a,b) ((a)+(b))
+#define FSUB(a,b) ((a)-(b))
+#define FMUL(a,b) ((a)*(b))
+#define FDIV(a,b) ((a)/(b))
+static const float MPAS_RHS[8]={0.f,50.f,70.f,80.f,90.f,95.f,98.f,99.f};
+""" + text + """
+extern "C" float lookup(int type,float rh) {
+ static float held[9][8][14];
+ for(int r=0;r<9;r++)for(int j=0;j<8;j++)for(int b=0;b<14;b++)held[r][j][b]=(r>=3&&r<6)?(float)(r-2):1.0e30f;
+ return mpas_sw_spectral(held+3,type,4,rh,1.f,false);
+}
+""")
+    library = tmp_path / "lookup.so"
+    subprocess.run([compiler, "-std=c++17", "-O1", "-shared", "-fPIC", str(source), "-o", str(library)], check=True)
+    lookup = ctypes.CDLL(str(library)).lookup
+    lookup.restype, lookup.argtypes = ctypes.c_float, (ctypes.c_int, ctypes.c_float)
+    return lookup
+
+
+def test_the_lookup_never_leaves_its_table(tmp_path):
+    lookup = _host_lookup(tmp_path)
+    for rh in (0.0, 65.0, 99.0):
+        for kind in (1, 2, 3):
+            assert lookup(kind, rh) == pytest.approx(kind, rel=1e-5)
+        for kind in (-2, -1, 0, 4, 5, 6):
+            assert 0.9 < lookup(kind, rh) < 3.1, (kind, rh)
+
+
+def test_a_column_without_an_aerosol_type_is_refused_by_name():
+    from woof.hex.mpasphys.rrtmg_sw_v842 import refuse_aerosol_type
+    refuse_aerosol_type(np.array([1, 2, 3, 1], np.int32))
+    for kind in (0, -7, 4, 1065353217):
+        with pytest.raises(ValueError, match="xland must be 1"):
+            refuse_aerosol_type(np.array([1, 3, kind], np.int32))
+
+
+def test_xland_between_its_two_values_is_refused_on_the_card(engine):
+    """xland one last place from 1 or 2 left the type unassigned, and the tables were read at that row."""
+    import cupy as cp
+    nc, nz = 64, 59
+    (p, t, qv, dz), ht, *_ = _inputs(cp, nc, nz, 13)
+    number = cp.full((nc, nz), 1.0e8, cp.float32)
+    xland = cp.where(cp.arange(nc) % 2 == 0, cp.float32(1), cp.float32(2))
+    engine.thompson_aerosols(p, t, qv, dz, number, number, xland, ht)
+    for value in (np.nextafter(np.float32(1), np.float32(2)), np.float32(0), np.float32(np.nan)):
+        xland[7] = value
+        with pytest.raises(ValueError, match="xland must be 1"):
+            engine.thompson_aerosols(p, t, qv, dz, number, number, xland, ht)
+
+
+def test_the_word_identity_holds_in_fast_numerics(tmp_path):
+    """The two tests above in a child that selects fast after conftest and asserts it."""
+    if not os.environ.get("MPAS_RRTMG_SW_PACKET"):
+        pytest.skip("MPAS_RRTMG_SW_PACKET must name a physics-resources packet with an rrtmg_sw entry")
+    if "1" in (os.environ.get("GPUWM_WRF_EXACT"), os.environ.get("WOOF_WRF_EXACT")):
+        pytest.skip("GPUWM_WRF_EXACT=1 is strict numerics")
+    pytest.importorskip("cupy")
+    here = Path(__file__).resolve()
+    code = ("import sys; from pathlib import Path; sys.path[:0] = sys.argv[1:3]; "
+            f"import conftest, {here.stem} as t; from _numerics_child import select; select('fast'); "
+            "e = t._engine(Path(sys.argv[3])); t.test_every_option_combination_is_word_identical(e); "
+            "t.test_aerosol_optics_defaults_match_the_serial_kernel(e)")
+    child = subprocess.run([sys.executable, "-c", code, str(here.parent), str(here.parents[3] / "tests"),
+                            str(tmp_path)], capture_output=True, text=True, timeout=1800)
+    assert child.returncode == 0, child.stdout[-4000:] + child.stderr[-4000:]

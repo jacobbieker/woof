@@ -1,0 +1,95 @@
+# Files only ever compiled with text their loader adds, that no list composes yet: NOT checked (tools/metal_translation_gate.py).
+hex:gfl_lane_columns  the ensemble spill allocates on the device; Metal compiles its own form (woof/core/gfl_873b414.py)
+hex:nssl_rrfs  NOT PORTED: the scheme keeps its module in a struct with a base; the port is a PR of its own
+woof/ad/gfs_v17/mp_post/gfs_mp_post_ad.cu  its loader adds glibc_exp
+woof/ad/gfs_v17/mp_post/gfs_mp_post_tl.cu  its loader adds glibc_exp
+woof/ad/gfsv17/noahmp/noahmp_gfs_ad.cu  its loader adds NMP_OPT_ALB
+woof/ad/gfsv17/noahmp/noahmp_gfs_tl.cu  its loader adds NMP_OPT_ALB
+woof/ad/gfsv17_drag_photochem/generated/ugwpv1_gsldrag_ad.cu  NOT PORTED: the reverse kernel reads __activemask
+woof/ad/regional/families/lbc_outflow/gather.cu  its loader adds the generated adjoint and the tape header
+woof/data/mynn471/model.cu  its loader adds mynn_glibc_expf
+woof/data/mynn480/model.cu  its loader adds mynn_glibc_expf
+woof/fddaobs/forecast.cu  its loader adds Frame
+woof/fddaobs/theta_m.cu  its loader adds Frame
+woof/grad/wrfplus/kernels/diffusion.cu  its loader adds gfk_pow
+woof/grad/wrfplus/kernels/ducu.cu  needs the level count its loader defines
+woof/hex/ad/compiled/kernels/generated/mpas_acoustic_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_acoustic_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_acoustic_v841_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_acoustic_v841_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_couple_gen_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_couple_gen_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_driver_main_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_driver_main_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_driver_phys_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_driver_phys_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_dynamics_v841_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_dynamics_v841_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_external_tendency_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_external_tendency_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_horizontal_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_horizontal_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_horizontal_v841_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_horizontal_v841_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_mixing_v841_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_mixing_v841_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_prep_gen_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_prep_gen_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_recover_edge_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_recover_edge_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_recovery_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_recovery_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_transport_v841_ad.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/compiled/kernels/generated/mpas_transport_v841_tl.cu  its loader pairs it with its own reverse-mode headers
+woof/hex/ad/livetape/kernels/satmedmf_gfsv17_tempo_column_ad.cu  NOT PORTED: the reverse kernel reads __activemask
+woof/hex/ad/livetape/kernels/satmedmf_gfsv17_tempo_f32_column_ad.cu  NOT PORTED: a tape pointer whose memory the translator cannot tell
+woof/hex/ad/livetape/kernels/satmedmf_gfsv17_tempo_held_massflux_column_ad.cu  NOT PORTED: the reverse kernel reads __activemask
+woof/hex/ad/livetape/kernels/satmedmf_gfsv17_tempo_heldk_column_ad.cu  NOT PORTED: the reverse kernel reads __activemask
+woof/hex/flood/crest.cu  its loader adds gfk_pow_fma
+woof/hex/flood/diffusive_wave.cu  its loader adds glibc_pow
+woof/hex/flood/hand.cu  its loader adds gfk_pow_fma
+woof/hex/flood/local_inertial.cu  its loader adds LI_REAL
+woof/hex/init_gpu/physics.cu  its loader adds gfk_log
+woof/hex/kernels/wave_ordered.cu  woof's own wave solver brings ordered kernels (woof/ocean/waves/ordered.cu), so this copy is not compiled
+woof/hex/mpas_ice/sia_v842.cu  its loader adds gfk_exp
+woof/hex/mpas_ice/subglacial_hydro_v842.cu  its loader adds glibc_sinf
+woof/hex/mpas_ice/thermal_solver_v842.cu  its loader adds sfire_tanhf
+woof/hex/mpas_ice/time_integration_fe_v842.cu  its loader adds glibc_cosf
+woof/hex/mpas_ocean/cvmix_v842.cu  its loader adds glibc_pow
+woof/hex/mpas_ocean/eos_v842.cu  its loader adds gfk_exp
+woof/hex/mpas_ocean/forcing_v842.cu  its loader adds gfk_exp
+woof/hex/mpas_ocean/init_v842.cu  its loader adds gfk_pow
+woof/hex/mpas_ocean/land_ice_v842.cu  its loader adds gfk_log
+woof/hex/mpas_ocean/mesh_init_v842.cu  its loader adds glibc_asinf
+woof/hex/mpas_ocean/split_step_v842.cu  its loader adds glibc_cosf
+woof/hex/mpas_ocean/tend_tracer_v842.cu  its loader adds gfk_exp
+woof/hex/mpas_ocean/vmix_v842.cu  its loader adds sfire_tanhf
+woof/hex/mpas_ocean_e3sm/cvmix.cu  its loader adds rk
+woof/hex/mpas_ocean_e3sm/eddy.cu  its loader adds rk
+woof/hex/mpas_ocean_e3sm/forcing.cu  its loader adds rk
+woof/hex/mpas_ocean_e3sm/frazil.cu  its loader adds rk
+woof/hex/mpas_ocean_e3sm/land_ice.cu  its loader adds rk
+woof/hex/mpas_ocean_e3sm/redi.cu  its loader adds rk
+woof/hex/mpas_ocean_e3sm/rk4.cu  its loader adds rk
+woof/hex/mpas_ocean_e3sm/split_step.cu  its loader adds uw_cos
+woof/hex/mpas_ocean_e3sm/tides.cu  its loader adds wcr_sin
+woof/hex/mpas_ocean_e3sm/tracer_advection.cu  its loader adds rk
+woof/hex/mpas_ocean_e3sm/vertical_remap.cu  its loader adds rk
+woof/hex/mpas_seaice/column_bgc_v842.cu  its loader adds M
+woof/hex/mpas_seaice/column_dedd_v842.cu  its loader adds S
+woof/hex/mpas_seaice/column_itd_v842.cu  its loader adds D
+woof/hex/mpas_seaice/column_radiation_v842.cu  its loader adds D
+woof/hex/mpas_seaice/column_ridge_v842.cu  its loader adds A
+woof/hex/mpas_seaice/column_v842.cu  its loader adds g64_tanh
+woof/hex/mpas_seaice/mesh_init_v842.cu  its loader adds wcr_sin
+woof/hex/mpas_seaice/presubcycle_v842.cu  its loader adds gfk_exp
+woof/hex/mpas_seaice/weak_v842.cu  its loader adds rk
+woof/hex/obs_nudging.cu  its loader adds Grid
+woof/hydro/kernels/routed_replay.cu  refused on Metal by name (woof/hydro/routed_init.py): its threads wait for one another across threadgroups
+woof/hydro/noahowp/physics.cu  its loader adds OWP_POW
+woof/hydro/pet.cu  its loader adds glibc_exp
+woof/ocean/surge/kernels/device.cu  a CUDA library built with nvcc; storm surge is refused on Metal by name
+woof/ocean/surge/kernels/surge.cu  a CUDA library built with nvcc; storm surge is refused on Metal by name
+woof/ocean/waves/budget.cu  its loader adds NF
+woof/ocean/waves/diagnostics.cu  its loader adds sqr
+woof/spectral_nudging/kernels.cu  woof/spectral_nudging/gpu.py gives Metal its own complex type; tested by tests/test_nudging_gpu.py

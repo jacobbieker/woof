@@ -13,7 +13,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-import cupy as cp
 import numpy as np
 
 from woof.core.kernels import get_kernel, get_kernel_int_defines
@@ -24,7 +23,9 @@ from woof.core.mynn_surface import (
     mynn_sfclay_variant_form,
 )
 from woof.core.cumulus_cell_dx import dx_argument, is_column
-from woof.core.state import DTYPE
+# CuPy, or None on a machine without it (woof.core.state): planning a physics selection imports this module and
+# touches no card, so CuPy is needed only where the card is used.
+from woof.core.state import DTYPE, cp
 
 
 from woof.core.physics_inventory import MYNN_SURFACE_OUTPUTS  # noqa: F401  (one home; re-exported here)
@@ -301,6 +302,9 @@ def launch_mynn_surface_layer(
     ``anisotropic`` (``pbl3d_opt = 1``) compiles the same unit with
     ``MYNN_SFCLAY_ANISO``: stability functions whose slopes follow the
     turbulence's anisotropy over stable land (woof.core.pbl3d).
+
+    ``dx`` is the grid spacing, or a contiguous float32 plane of it on a mesh
+    whose cells differ (``MYNN_SFCLAY_DX2D``).
     """
     _validate_options(dx, itimestep, isfflx, isftcflx)
     variant = mynn_sfclay_variant_form(variant)
@@ -331,7 +335,7 @@ def launch_mynn_surface_layer(
         if stochastic:defines += (("OCEAN_SPP_SURFACE", 1),)
     n = int(np.prod(shape))
     blocks = (n + _TPB - 1) // _TPB
-    dx_arg, cell_dx = dx_argument(dx, n, "PHYSICS_CELL_DX")
+    dx_arg, cell_dx = dx_argument(dx, n, "MYNN_SFCLAY_DX2D")
     defines += cell_dx
     if stochastic:
         if (not isinstance(pattern_spp_pbl, cp.ndarray)
@@ -358,8 +362,8 @@ def launch_mynn_surface_layer(
     kernel(
         (blocks,),
         (_TPB,),
-        arrays + ocean_args + (table,) + (
-            dx_arg, np.int32(itimestep), np.int32(isfflx),
+        arrays + ocean_args + (table,) + ((dx_arg,) if cell_dx else ()) + (
+            DTYPE(0.0) if cell_dx else dx_arg, np.int32(itimestep), np.int32(isfflx),
             np.int32(isftcflx), np.int32(n),
         ) + ((pattern_spp_pbl,) if stochastic else ()),
     )

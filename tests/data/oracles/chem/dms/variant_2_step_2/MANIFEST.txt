@@ -1,0 +1,19 @@
+dt f4 0
+dx f4 0
+g f4 0
+chem_before f4 4 40 3 2 3
+alt f4 3 40 3 2
+t_phy f4 3 40 3 2
+u_phy f4 3 40 3 2
+v_phy f4 3 40 3 2
+rho_phy f4 3 40 3 2
+dz8w f4 3 40 3 2
+p8w f4 3 40 3 2
+u10 f4 2 40 2
+v10 f4 2 40 2
+dms_0 f4 2 40 2
+tsk f4 2 40 2
+xland f4 2 40 2
+ivgtyp i4 2 40 2
+isltyp i4 2 40 2
+chem_after f4 4 40 3 2 3

@@ -643,7 +643,7 @@ def test_a_pooled_gfs_retry_is_not_waited_out_once_another_file_failed(
     started = time.monotonic()
     with fetch_pool.working_for(_stopped_in(0.2)), \
             pytest.raises(fetch_pool.TransferCancelled):
-        transport._download("https://nomads.ncep.noaa.gov/cgi-bin/x",
+        transport._download("https://nomads.hpc.noaa.gov/cgi-bin/x",
                             tmp_path / "gfs.t00z.pgrb2.0p25.f018")
     assert time.monotonic() - started < 10.0, "the 20 s Retry-After was served"
     assert len(asked) == 1
@@ -693,7 +693,7 @@ def test_a_pooled_request_does_not_serve_out_the_nomads_cooldown(
     with fetch_pool.working_for(_stopped_in(0.2)), \
             pytest.raises(fetch_pool.TransferCancelled):
         governor.paced_urlopen(
-            "https://nomads.ncep.noaa.gov/pub/data/nccf/com/hrrr/x",
+            "https://nomads.hpc.noaa.gov/pub/data/nccf/com/hrrr/x",
             opener=lambda *args, **kwargs: sent.append(args))
     assert time.monotonic() - started < 5.0, "the cooldown was served"
     # Nothing was sent, and the node-wide record is untouched: giving up

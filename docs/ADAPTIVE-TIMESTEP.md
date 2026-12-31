@@ -96,7 +96,7 @@ encoding: it substitutes a grid-spacing-derived value in
 | key | value WRF substitutes for −1 |
 |---|---|
 | `starting_time_step` | `NINT(4 * MIN(dx,dy) / 1000)` |
-| `max_time_step` | `NINT(8 * MIN(dx,dy) / 1000)` |
+| `max_time_step` | `NINT(8 * MIN(dx,dy) / 1000)`; `woof domain` writes 12 s per km for a grid of 4 km or finer |
 | `min_time_step` | `NINT(3 * MIN(dx,dy) / 1000)` |
 
 ### What the `_den` companions are
@@ -148,17 +148,15 @@ spacing (the shared-clamp trap below cannot arise), and the first step
 is the `time_step` the wizard derived.  The terrain clock and the
 steep-ground substep rule still write their ceiling and substep floor at
 launch.  `--clock auto`, the door's default, is adaptive only when every
-domain's first step sits inside those fill-ins (so never on the tropical
-2.5 s per km clock, which starts under the 3 s per km floor) and every
+domain's first step sits inside those fill-ins and every
 spacing lies within the terrain clock's measured 500 m to 12 km;
 `--clock adaptive` outside the fill-ins is refused naming the domain.
 
 **The tropical opt-in: `--clock tropical-adaptive`.**  Inside the tropics
-(|lat| < 25) the wizard's clock is a fixed 2.5 s per km, and `auto` keeps
-it fixed: that step starts under the adaptive clock's 3 s per km floor,
-so `--clock adaptive` is refused there.  The default is unchanged, byte
-for byte.  `--clock tropical-adaptive` is the opt-in.  It writes the
-following:
+(|lat| < 25) the default is the clock of everywhere else since WOOF
+1.2.13: a first step of 5 s per km, and `auto` is adaptive.  Before, it was
+a fixed 2.5 s per km.  `--clock tropical-adaptive` starts at that shorter
+step, keeps it as the floor and grows slowly.  It writes the following:
 
 | key | where | value | why |
 |---|---|---|---|
@@ -166,10 +164,10 @@ following:
 | `target_cfl` | `[shared]` | 1.0 | WRF's vertical Courant target, below its 1.2 default |
 | `w_damping` | `[shared]` | 1 | WRF's w brake on any column that still crosses it |
 | `max_step_increase_pct` | `[shared]` | 5 | every domain grows at most 5% per step (WRF's nest default is 51%); decreases are immediate |
-| `min_time_step` (+`_den`) | each `[[domain]]` | its fixed tropical step, 2.5 s per km | the floor; per domain because a floor in seconds written to `[shared]` would reach every nest (below) |
+| `min_time_step` (+`_den`) | each `[[domain]]` | its first step, 2.5 s per km | the floor; per domain because a floor in seconds written to `[shared]` would reach every nest (below) |
 
-Each grid starts at the fixed tropical step.  `max_time_step` stays at
-WRF's 8 s per km fill-in.  A hand-written config gets the same behaviour
+`max_time_step` is `--clock adaptive`'s: 8 s per km, and 12 for a grid at
+4 km or finer.  A hand-written config gets the same behaviour
 from the same keys.
 
 Risks, and the reason this is an opt-in:
@@ -189,7 +187,7 @@ Risks, and the reason this is an opt-in:
 Measured on public GFS 0.25° (cycle 2026-11-07 00Z), 24 h, single domain,
 150×120, 49 levels, Mercator, the wizard's default suite
 (`morrison-mp10-ysu-mm5-noah-kf-rte-rrtmgp-v1`).  RTX A6000, one forecast
-at a time, against the fixed 2.5 s per km clock:
+at a time, against a fixed 2.5 s per km clock and under a ceiling of 8 s per km:
 
 | case | clock | steps | wall | max w-CFL | cells at w-CFL ≥ 0.5 | ≥ 1.0 | `w_damp` |
 |---|---|---|---|---|---|---|---|

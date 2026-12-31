@@ -735,10 +735,20 @@ extern "C" __global__ void morrison_aero_process(
 {
     const size_t cell = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
     if (cell >= (size_t)ncell) return;
+#ifdef MA_VAPOUR_LIMIT
+    // RunConfig.morrison_aero_vapour_limit (FQ25), a second pass after WRF's
+    // own: it computes again, from the state the first pass wrote back, only
+    // the cells that would end with negative vapour.  No other cell is written.
+    if (!(qv[cell] + SCR(S_QV3DTEN) * dt < 0.0f)) return;
+#endif
     SCR(S_ERROR) = 0.0f;
 
     // wrapper :919, :931-933
+#ifdef MA_VAPOUR_LIMIT
+    real T3D = SCR(S_T);
+#else
     real T3D = th[cell] * pii[cell];
+#endif
     real WVAR = 0.0f;
     if (aercu_opt == 2) {
         WVAR = DIV(kzh_up[cell], 20.0f);
@@ -796,7 +806,12 @@ extern "C" __global__ void morrison_aero_process(
     const real QVI = DIV(MA_EP_2 * EIS, PRES - EIS);
     const real QVQVS = DIV(QV3D, QVS);
     const real QVQVSI = DIV(QV3D, QVI);
+#ifdef MORR_DRY_DENSITY
+    // The dry-air density, as in morrison.cu (fast numerics only).
+    const real RHO = DIV(PRES, (MA_R * T3D) * (1.0f + RVOVRD * QV3D));
+#else
     const real RHO = DIV(PRES, MA_R * T3D);
+#endif
 
     // :1636-1647 cumulus number seeding
     if (QRCU1D >= 1.E-10f) {
@@ -1744,6 +1759,48 @@ label300:
                 EPRDG = EPRDG * RATIO;
             }
 
+#ifdef MA_VAPOUR_LIMIT
+            // The limiter of :3632-3658 leaves nucleation alone below ice
+            // saturation, where it can take more vapour than there is.  Scale
+            // what vapour becomes to what the cell holds, then conserve ice,
+            // snow and graupel again as above, because they gain less.
+            const real sink = PRD + PRDS + PRDG + MNUCCD;
+            if (sink > 0.0f) {
+                RATIO = DIV(DIV(FUDGEF * ma_max2(QV3D, 0.0f), DT), sink);
+                RATIO = ma_min2(RATIO, 1.0f);
+                PRD = PRD * RATIO;
+                PRDS = PRDS * RATIO;
+                PRDG = PRDG * RATIO;
+                MNUCCD = MNUCCD * RATIO;
+                DUM = (-PRD - MNUCCC + PRCI + PRAI - QMULTS - QMULTG - QMULTR - QMULTRG
+                       - MNUCCD + PRACI + PRACIS - EPRD - PSACWI) * DT;
+                if (DUM > QI3D && QI3D >= QSMALL) {
+                    RATIO = DIV(DIV(QI3D, DT) + PRD + MNUCCC + QMULTS + QMULTG + QMULTR + QMULTRG
+                                + MNUCCD + PSACWI,
+                                PRCI + PRAI + PRACI + PRACIS - EPRD);
+                    PRCI = PRCI * RATIO;
+                    PRAI = PRAI * RATIO;
+                    PRACI = PRACI * RATIO;
+                    PRACIS = PRACIS * RATIO;
+                    EPRD = EPRD * RATIO;
+                }
+                DUM = (-PRDS - PSACWS - PRAI - PRCI - PRACS - EPRDS + PSACR - PIACRS - PRACIS) * DT;
+                if (DUM > QNI3D && QNI3D >= QSMALL) {
+                    RATIO = DIV(DIV(QNI3D, DT) + PRDS + PSACWS + PRAI + PRCI + PRACS + PIACRS + PRACIS,
+                                -EPRDS + PSACR);
+                    EPRDS = EPRDS * RATIO;
+                    PSACR = PSACR * RATIO;
+                }
+                DUM = (-PSACWG - PRACG - PGSACW - PGRACS - PRDG - MNUCCR - EPRDG - PIACR
+                       - PRACI - PSACR) * DT;
+                if (DUM > QG3D && QG3D >= QSMALL) {
+                    RATIO = DIV(DIV(QG3D, DT) + PSACWG + PRACG + PGSACW + PGRACS + PRDG + MNUCCR
+                                + PSACR + PIACR + PRACI, -EPRDG);
+                    EPRDG = EPRDG * RATIO;
+                }
+            }
+#endif
+
             // tendencies :3821-3872
             QV3DTEN = QV3DTEN + (-PRE - PRD - PRDS - MNUCCD - EPRD - EPRDS - PRDG - EPRDG);
             T3DTEN = T3DTEN + DIV(PRE * XXLV
@@ -2368,3 +2425,30 @@ extern "C" __global__ void morrison_aero_finalize(
         wact[cell] = WVAR + w[cell];
     }
 }
+
+#ifdef MA_VAPOUR_LIMIT
+// ---------------------------------------------------------------------
+// After finalize: a rounding residue of its sums can still leave vapour just
+// below zero.  The cell's largest condensate gives it back, with its latent
+// heat.  A cell with no negative vapour is not written.
+// ---------------------------------------------------------------------
+extern "C" __global__ void morrison_aero_vapour_residue(
+    real* __restrict__ th, real* __restrict__ qv, real* __restrict__ qc,
+    real* __restrict__ qr, real* __restrict__ qi, real* __restrict__ qs,
+    real* __restrict__ qg, const real* __restrict__ pii,
+    const real* __restrict__ scratch, int ncell)
+{
+    const size_t cell = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+    if (cell >= (size_t)ncell || !(qv[cell] < 0.0f)) return;
+    real *q = qi;
+    real L = SCR(S_XXLS);
+    if (qs[cell] > q[cell]) q = qs;
+    if (qg[cell] > q[cell]) q = qg;
+    if (qc[cell] > q[cell]) { q = qc; L = SCR(S_XXLV); }
+    if (qr[cell] > q[cell]) { q = qr; L = SCR(S_XXLV); }
+    if (q[cell] < -qv[cell]) return;
+    th[cell] = th[cell] + DIV(DIV(qv[cell] * L, SCR(S_CPM)), pii[cell]);
+    q[cell] = q[cell] + qv[cell];
+    qv[cell] = 0.0f;
+}
+#endif

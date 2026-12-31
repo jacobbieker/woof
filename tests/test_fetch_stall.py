@@ -148,7 +148,7 @@ def _run_through_python(real, command, **kwargs):
     (64, 74, None, lambda budget: 1),
     # NOMADS paces every request a node sends (woof.nomads_governor), so
     # each of its files moves on one stream since 5a44a57908.
-    (6, 74, "nomads.ncep.noaa.gov", lambda budget: 1),
+    (6, 74, "nomads.hpc.noaa.gov", lambda budget: 1),
 ])
 def test_the_stream_budget_is_split_over_the_files_in_flight(
         workers, files, host, share):

@@ -832,6 +832,9 @@ def test_tree_restart_preserves_not_started_child_then_activates_at_seam(
         lambda path, *_args: SimpleNamespace(
             header=captured[int(path.name.split("_d")[1][:2])]))
     monkeypatch.setattr(
+        restart, "read_restart_header",
+        lambda path: captured[int(path.name.split("_d")[1][:2])])
+    monkeypatch.setattr(
         restart, "_apply_validated_restart", lambda *args, **kwargs: None)
     restart.restore_tree_restart(root_path, resumed)
 
@@ -931,6 +934,9 @@ def test_tree_restore_refuses_partial_phase_and_mismatched_ticks(
         restart, "_validate_restart",
         lambda path, *_args: SimpleNamespace(
             header=headers[int(path.name.split("_d")[1][:2])]))
+    monkeypatch.setattr(
+        restart, "read_restart_header",
+        lambda path: headers[int(path.name.split("_d")[1][:2])])
     monkeypatch.setattr(restart, "_apply_validated_restart",
                         lambda *args, **kwargs: None)
 
@@ -958,6 +964,9 @@ def test_tree_restore_invalidates_children_and_forbids_eager_force(
         restart, "_validate_restart",
         lambda path, *_args: SimpleNamespace(
             header=headers[int(path.name.split("_d")[1][:2])]))
+    monkeypatch.setattr(
+        restart, "read_restart_header",
+        lambda path: headers[int(path.name.split("_d")[1][:2])])
     monkeypatch.setattr(restart, "_apply_validated_restart",
                         lambda *args, **kwargs: None)
 

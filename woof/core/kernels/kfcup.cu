@@ -60,13 +60,10 @@
  * the zero frequency the guard exists to give it.  Reachable only when
  * |c/sigmaEZ| or |m/sigmaSfc| exceeds 1.8e19; no capture column reaches it.
  *
- * FATAL CONDITIONS.  WRF stops the model in three places this kernel can
+ * FATAL CONDITIONS.  WRF stops the model in two places this kernel can
  * reach; here the column sets a status bit and the launcher refuses:
  *   KFC_FATAL_QG_SURFACE   QG(1) < 0 after compensating subsidence (:2940)
  *   KFC_FATAL_MASS_BUDGET  ISTOP = 1, mass flux does not balance (:2968, :3398)
- *   KFC_TABLE_OUT_OF_RANGE TPMIX2 indexed the KF_LUTAB outside its 250 x 220
- *                          grid (:3712) -- WRF prints and reads past the
- *                          table; this kernel clamps the index and flags it
  */
 
 /* The loader's preamble defines G, CP, P0 and T0 as object-like macros
@@ -81,7 +78,6 @@
 #define KC_LANES 32
 #define KFC_FATAL_QG_SURFACE   1
 #define KFC_FATAL_MASS_BUDGET  2
-#define KFC_TABLE_OUT_OF_RANGE 4
 
 /* module_model_constants (share/module_model_constants.F), as the words
  * gfortran folds them: probed on gfortran 13.3 against WRF's own object. */
@@ -150,38 +146,41 @@ struct KcTable {
 };
 
 __device__ __forceinline__ float kc_ttab(const KcTable& t, int it, int kp) {
-    return t.ttab[(it - 1) + (kp - 1) * 250];
+    return t.ttab[kc_imin(kc_imax((it - 1) + (kp - 1) * 250, 0), 250 * 220 - 1)];
 }
 __device__ __forceinline__ float kc_qstab(const KcTable& t, int it, int kp) {
-    return t.qstab[(it - 1) + (kp - 1) * 250];
+    return t.qstab[kc_imin(kc_imax((it - 1) + (kp - 1) * 250, 0), 250 * 220 - 1)];
 }
+__device__ __forceinline__ float kc_the0k(const KcTable& t, int kp) {
+    return t.the0k[kc_imin(kc_imax(kp - 1, 0), 219)];
+}
+
+/* Air beyond the table goes on along its last cell, as in kf.cu (KF_LAST_CELL).
+ * WRF prints '**** OUT OF BOUNDS' (:3712) and reads the next row; strict
+ * numerics reads that word. */
+#ifdef KF_TABLE_GOES_ON
+#define KC_LAST_CELL(cell, part, at, cells) \
+    cell = kc_imin(kc_imax(cell, 1), cells); part = at - (float)(cell - 1);
+#else
+#define KC_LAST_CELL(cell, part, at, cells)
+#endif
 
 /* ------------------------------------------------------------------------
  * TPMIX2 (:3663-3787)
  * ---------------------------------------------------------------------- */
 __device__ void kc_tpmix2(const KcTable& tb, float p, float thes, float* tu, float* qu,
                           float* qliq, float* qice, float* qnewlq, float* qnewic,
-                          float xlv1, float xlv0, int* status)
+                          float xlv1, float xlv0)
 {
     float tp = (p - tb.plutop) * tb.rdpr;
     float qq = tp - truncf(tp);
     int iptb = (int)tp + 1;
-    if (iptb < 1 || iptb > 219) {
-        *status |= KFC_TABLE_OUT_OF_RANGE;
-        iptb = kc_imin(kc_imax(iptb, 1), 219);
-    }
-    float bth = (tb.the0k[iptb] - tb.the0k[iptb - 1]) * qq + tb.the0k[iptb - 1];
+    KC_LAST_CELL(iptb, qq, tp, 219)
+    float bth = (kc_the0k(tb, iptb + 1) - kc_the0k(tb, iptb)) * qq + kc_the0k(tb, iptb);
     float tth = (thes - bth) * tb.rdthk;
     float pp = tth - truncf(tth);
     int ithtb = (int)tth + 1;
-    /* WRF prints '**** OUT OF BOUNDS' when IPTB or ITHTB reaches 1 or the
-     * top cell (:3712) and reads on; index 1 and the top cell are inside the
-     * table, so only an index that would leave it is clamped and flagged. */
-    if (iptb < 1 || iptb > 219 || ithtb < 1 || ithtb > 249) {
-        *status |= KFC_TABLE_OUT_OF_RANGE;
-        iptb = kc_imin(kc_imax(iptb, 1), 219);
-        ithtb = kc_imin(kc_imax(ithtb, 1), 249);
-    }
+    KC_LAST_CELL(ithtb, pp, tth, 249)
     float t00 = kc_ttab(tb, ithtb, iptb);
     float t10 = kc_ttab(tb, ithtb + 1, iptb);
     float t01 = kc_ttab(tb, ithtb, iptb + 1);
@@ -306,24 +305,17 @@ __device__ void kc_prof5(float eq, float* ee, float* ud)
 /* ------------------------------------------------------------------------
  * TPMIX2DD (:3953-4017)
  * ---------------------------------------------------------------------- */
-__device__ void kc_tpmix2dd(const KcTable& tb, float p, float thes, float* ts, float* qs,
-                            int* status)
+__device__ void kc_tpmix2dd(const KcTable& tb, float p, float thes, float* ts, float* qs)
 {
     float tp = (p - tb.plutop) * tb.rdpr;
     float qq = tp - truncf(tp);
     int iptb = (int)tp + 1;
-    if (iptb < 1 || iptb > 219) {
-        *status |= KFC_TABLE_OUT_OF_RANGE;
-        iptb = kc_imin(kc_imax(iptb, 1), 219);
-    }
-    float bth = (tb.the0k[iptb] - tb.the0k[iptb - 1]) * qq + tb.the0k[iptb - 1];
+    KC_LAST_CELL(iptb, qq, tp, 219)
+    float bth = (kc_the0k(tb, iptb + 1) - kc_the0k(tb, iptb)) * qq + kc_the0k(tb, iptb);
     float tth = (thes - bth) * tb.rdthk;
     float pp = tth - truncf(tth);
     int ithtb = (int)tth + 1;
-    if (ithtb < 1 || ithtb > 249) {
-        *status |= KFC_TABLE_OUT_OF_RANGE;
-        ithtb = kc_imin(kc_imax(ithtb, 1), 249);
-    }
+    KC_LAST_CELL(ithtb, pp, tth, 249)
     float t00 = kc_ttab(tb, ithtb, iptb);
     float t10 = kc_ttab(tb, ithtb + 1, iptb);
     float t01 = kc_ttab(tb, ithtb, iptb + 1);
@@ -403,7 +395,7 @@ struct KcWs {
 struct KcParaIn {
     float dt, dx, dxsq, pblh, th_perturb, r_perturb, freq;
     int nz, ntst;
-    bool cupflag, f_qi, f_qs, warm_rain;
+    bool cupflag, f_qi, f_qs, warm_rain, closed_heat;
 };
 
 /* Arrays the driver hands KF_cup_PARA (inputs and in/out accumulators). */
@@ -418,6 +410,11 @@ struct KcParaArrays {
 struct KcParaOut {
     float raincv, nca, cutop, cubot, wlcl, updfra, wulcl, wact;
     int ishall;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    /* RunConfig.kf_convective_snow_ratio (correct-mode FQ27): the frozen
+     * share of raincv, written beside it. */
+    float frzfrac;
+#endif
 };
 
 /* ------------------------------------------------------------------------
@@ -716,7 +713,7 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
             {
                 float tu = TU(NK1), qu = QU(NK1), ql = QLIQ(NK1), qi = QICE(NK1);
                 kc_tpmix2(tb, P0(NK1), THETEU(NK1), &tu, &qu, &ql, &qi, &qnewlq, &qnewic,
-                          XLV1, XLV0, status);
+                          XLV1, XLV0);
                 TU(NK1) = tu; QU(NK1) = qu; QLIQ(NK1) = ql; QICE(NK1) = qi;
             }
             if (TU(NK1) <= TTFRZ) {
@@ -793,7 +790,7 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
                 float TMPLIQ = F2 * QLIQ(NK1);
                 float TMPICE = F2 * QICE(NK1);
                 kc_tpmix2(tb, P0(NK1), THTTMP, &TTMP, &QTMP, &TMPLIQ, &TMPICE, &qnewlq, &qnewic,
-                          XLV1, XLV0, status);
+                          XLV1, XLV0);
                 float TU95 = TTMP * (1.f + 0.608f * QTMP - TMPLIQ - TMPICE);
                 if (TU95 > TV0(NK1)) {
                     EE2 = 1.f;
@@ -807,7 +804,7 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
                     TMPLIQ = F2 * QLIQ(NK1);
                     TMPICE = F2 * QICE(NK1);
                     kc_tpmix2(tb, P0(NK1), THTTMP, &TTMP, &QTMP, &TMPLIQ, &TMPICE, &qnewlq, &qnewic,
-                              XLV1, XLV0, status);
+                              XLV1, XLV0);
                     float TU10 = TTMP * (1.f + 0.608f * QTMP - TMPLIQ - TMPICE);
                     float TVDIFF = fabsf(TU10 - TVQU(NK1));
                     if (TVDIFF < 1.e-3f) {
@@ -926,6 +923,21 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
             }
         }
     }
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    /* RunConfig.kf_convective_snow_ratio (correct-mode FQ27): KF's frozen
+     * precipitation reaches the ground frozen in its own heat budget unless
+     * the downdraft melts it (LC < ML, module_cu_kfeta.F:1705-1724), yet
+     * RAINCV carries it as liquid (:2504-2505).  The frozen share is 0 where
+     * KF melts it, else PPTMLT/TRPPT over KLCL..LTOP, formed here where TRPPT
+     * is final and handed out with RAINCV. */
+    float frzfrac_sr;
+    {
+        float pptmlt_sr = 0.f;
+        for (int nk = KLCL; nk <= LTOP; ++nk) pptmlt_sr = pptmlt_sr + PPTICE(nk);
+        frzfrac_sr = (LC < ML || !(TRPPT > 0.f)) ? 0.f
+                     : fminf(fmaxf(pptmlt_sr / TRPPT, 0.f), 1.f);
+    }
+#endif
     for (NK = 1; NK <= K; ++NK) {
         if (NK >= LC) {
             if (NK == LC) {
@@ -1060,7 +1072,7 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
             float QSS;
             {
                 float ts, qs;
-                kc_tpmix2dd(tb, P0(LFS), THETED(LFS), &ts, &qs, status);
+                kc_tpmix2dd(tb, P0(LFS), THETED(LFS), &ts, &qs);
                 TZ(LFS) = ts; QSS = qs;
             }
             THTAD(LFS) = TZ(LFS) * gfk_pow(P00 / P0(LFS), 0.2854f * (1.f - 0.28f * QSS));
@@ -1096,7 +1108,7 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
             LDT = kc_imin(LFS - 1, KSTART - 1);
             {
                 float ts, qs;
-                kc_tpmix2dd(tb, P0(KSTART), THETED(KSTART), &ts, &qs, status);
+                kc_tpmix2dd(tb, P0(KSTART), THETED(KSTART), &ts, &qs);
                 TZ(KSTART) = ts; QSS = qs;
             }
             TZ(KSTART) = TZ(KSTART) - DTMELT;
@@ -1111,7 +1123,7 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
                 QD(ND) = QD(KSTART);
                 {
                     float ts, qs;
-                    kc_tpmix2dd(tb, P0(ND), THETED(ND), &ts, &qs, status);
+                    kc_tpmix2dd(tb, P0(ND), THETED(ND), &ts, &qs);
                     TZ(ND) = ts; QSS = qs;
                 }
                 QSD(ND) = QSS;
@@ -1385,7 +1397,7 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
             THETEU(NK1) = THETEU(NK);
             {
                 float ts, qs;
-                kc_tpmix2dd(tb, P0(NK1), THETEU(NK1), &ts, &qs, status);
+                kc_tpmix2dd(tb, P0(NK1), THETEU(NK1), &ts, &qs);
                 TGU(NK1) = ts; QGU(NK1) = qs;
             }
             TVQU(NK1) = TGU(NK1) * (1.f + 0.608f * QGU(NK1) - QLIQ(NK1) - QICE(NK1));
@@ -1526,6 +1538,9 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
     }
     /* (the IPRNT diagnostics :3268-3402 write only to unit 98) */
     o.raincv = DT * PPTFLX * (1.f - FBFRC) / DXSQ;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    o.frzfrac = frzfrac_sr;
+#endif
     /* (moisture-budget check :3415-3449: diagnostic writes only; its ISTOP
      * is set after the only fatal test that reads ISTOP) */
     if (TADVEC < TIMEC) NIC = kc_nint(TADVEC / DT);
@@ -1566,7 +1581,18 @@ __device__ void kc_para(const KcTable& tb, const KcWs& ws, const KcParaIn& in,
         a.dtdt(k2) = (TG(k2) - T0(k2)) / TIMEC;
         a.dqdt(k2) = (QG(k2) - Q0(k2)) / TIMEC;
     }
+    if (in.closed_heat) {
+        KfHeat heat = {0.f, 0.f};
+        KfHeat::follow(QLFXIN, FXM, DDR, UDR, EMSD, DTIME, NSTEP, LTOP);
+        for (int k2 = 1; k2 <= LTOP; ++k2)
+            heat.add(EMS(k2), CP, T0(k2), Q0(k2), 1.f / EXN(k2), QLFXIN(k2), a.dtdt(k2), a.dqdt(k2),
+                     in.f_qs ? a.dqidt(k2) + a.dqsdt(k2) : (!in.warm_rain && k2 > ML ? a.dqcdt(k2) + a.dqrdt(k2) : 0.f));
+        for (int k2 = 1; k2 <= LTOP; ++k2) a.dtdt(k2) -= heat.share(1.f / EXN(k2), QLFXIN(k2));
+    }
     o.raincv = DT * PPTFLX * (1.f - FBFRC) / DXSQ;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    o.frzfrac = frzfrac_sr;
+#endif
     if (ISHALL < 2) {
         o.cutop = (float)LTOP;
         o.cubot = (float)LCL;
@@ -1948,6 +1974,7 @@ __device__ __forceinline__ int kc_find_index(float value, const KcCol& list, int
 #define KCFLAG_F_QR 2
 #define KCFLAG_F_QI 4
 #define KCFLAG_F_QS 8
+#define KCFLAG_CLOSED_HEAT 16    /* RunConfig.kf_closed_heat (kf_closed_heat.cuh) */
 
 /* The per-thread workspace extent, in floats. */
 __device__ __forceinline__ size_t kc_ws_floats_per_thread(int nz, int numbins) {
@@ -1961,6 +1988,9 @@ __device__ void kc_column(
     float* __restrict__ held, int* __restrict__ iheld, float* __restrict__ lev_out,
     const KcTable& tb, float dt, float dx, int ntst, int numbins, float thbinsize, float rbinsize,
     float mindeepfreq, float minshallowfreq, int flags,
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    float* __restrict__ frzfrac_out,
+#endif
     float* __restrict__ ws_all, int* __restrict__ status_out, int nz, int ncol)
 {
     const int kts = 1, kte = nz;
@@ -2038,6 +2068,10 @@ __device__ void kc_column(
         DQDT(k) = 0.f; DQIDT(k) = 0.f; DQCDT(k) = 0.f; DQRDT(k) = 0.f; DQSDT(k) = 0.f; DTDT(k) = 0.f;
     }
     float raincv = 0.f;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    /* FQ27: the frozen share of raincv, combined as raincv is. */
+    float frzfrac = 0.f;
+#endif
     float cutop = (float)kts;
     float cubot = (float)(kte + 1);
     float nca = HELD(KCH_NCA);
@@ -2073,9 +2107,13 @@ __device__ void kc_column(
     pin.dt = dt; pin.dx = dx; pin.dxsq = dx * dx; pin.pblh = pblh;
     pin.nz = nz; pin.ntst = ntst;
     pin.f_qi = f_qi; pin.f_qs = f_qs; pin.warm_rain = warm_rain;
+    pin.closed_heat = (flags & KCFLAG_CLOSED_HEAT) != 0;
     KcParaOut po;
     po.raincv = raincv; po.nca = nca; po.cutop = cutop; po.cubot = cubot;
     po.wlcl = 0.f; po.updfra = 0.f; po.wulcl = 0.f; po.wact = 0.f; po.ishall = 0;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    po.frzfrac = 0.f;
+#endif
 
     if (sl.cupflag) {
         const int nb = numbins;
@@ -2099,6 +2137,9 @@ __device__ void kc_column(
         float nca_deep = 0.f, raincv_deep = 0.f, cubot_deep = 0.f, cutop_deep = 0.f;
         float updfra_deep = 0.f, wact_deep = 0.f, wulcl_deep = 0.f, wcloudbase_deep = 0.f;
         float nca_shall = 0.f;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+        float frzfrac_deep = 0.f, frozen_shall = 0.f;
+#endif
         int kupdrbot_deep = 0;
         pin.cupflag = true;
         for (int jpert = 1; jpert <= nb; ++jpert) {
@@ -2119,6 +2160,9 @@ __device__ void kc_column(
                         }
                         nca_deep = po.nca;
                         raincv_deep = po.raincv;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+                        frzfrac_deep = po.frzfrac;
+#endif
                         cubot_deep = po.cubot;
                         cutop_deep = po.cutop;
                         for (int k = kts; k <= kte; ++k) {
@@ -2161,6 +2205,9 @@ __device__ void kc_column(
                     }
                     nca_shall = po.nca;
                     raincv_shall = raincv_shall + po.raincv * fj;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+                    frozen_shall = frozen_shall + po.frzfrac * po.raincv * fj;
+#endif
                     cubot_shall = cubot_shall + Z1D(kc_nint(po.cubot)) * fj;
                     cutop_shall = cutop_shall + Z1D(kc_nint(po.cutop)) * fj;
                     for (int k = kts; k <= kte; ++k) {
@@ -2197,6 +2244,9 @@ __device__ void kc_column(
             }
             nca = nca_deep;
             raincv = raincv_deep;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+            frzfrac = frzfrac_deep;
+#endif
             cubot = cubot_deep;
             cutop = cutop_deep;
             for (int k = kts; k <= kte; ++k) {
@@ -2231,6 +2281,11 @@ __device__ void kc_column(
             }
             nca = nca_shall;
             raincv = raincv_shall / cumshallfreq;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+            /* the members' frozen rain, weighted as their rain is */
+            frzfrac = raincv > 0.f
+                ? fminf(fmaxf((frozen_shall / cumshallfreq) / raincv, 0.f), 1.f) : 0.f;
+#endif
             cubot_shall = cubot_shall / cumshallfreq;
             cutop_shall = cutop_shall / cumshallfreq;
             cubot = (float)(kc_find_index(cubot_shall, ZW1D, kte) - 1);
@@ -2315,6 +2370,9 @@ __device__ void kc_column(
         pin.cupflag = false;
         kc_para(tb, ws, pin, pa, po, &status);
         raincv = po.raincv; nca = po.nca; cutop = po.cutop; cubot = po.cubot;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+        frzfrac = po.frzfrac;
+#endif
     }
     HELD(KCH_SLOPESFC) = sl.slopesfc; HELD(KCH_SLOPEEZ) = sl.slopeez;
     HELD(KCH_SIGMASFC) = sl.sigmasfc; HELD(KCH_SIGMAEZ) = sl.sigmaez;
@@ -2322,6 +2380,10 @@ __device__ void kc_column(
     IHELD(KCF_CUPFLAG) = sl.cupflag ? 1 : 0;
     HELD(KCH_NCA) = nca;
     HELD(KCH_RAINCV) = raincv;
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    /* held with RAINCV: a held column returns above and keeps its value */
+    frzfrac_out[col] = raincv > 0.f ? frzfrac : 0.f;
+#endif
     HELD(KCH_CUTOP) = cutop;
     HELD(KCH_CUBOT) = cubot;
 
@@ -2364,6 +2426,9 @@ extern "C" __global__ void kfcup_column(
 #endif
     int ntst, int numbins, float thbinsize, float rbinsize,
     float mindeepfreq, float minshallowfreq, int flags,
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    float* __restrict__ frzfrac_out,
+#endif
     float* __restrict__ ws_all, int* __restrict__ status_out,
     int nz, int ncol, int col0)
 {
@@ -2374,9 +2439,15 @@ extern "C" __global__ void kfcup_column(
     const float dx = dx_column[col];
 #endif
     KcTable tb{ttab, qstab, the0k, alu, plutop, rdpr, rdthk};
+#ifdef KF_CONVECTIVE_SNOW_RATIO
+    kc_column(col, lt, lev_in, sca_in, kpbl_in, held, iheld, lev_out, tb, dt, dx, ntst,
+              numbins, thbinsize, rbinsize, mindeepfreq, minshallowfreq, flags, frzfrac_out,
+              ws_all, status_out, nz, ncol);
+#else
     kc_column(col, lt, lev_in, sca_in, kpbl_in, held, iheld, lev_out, tb, dt, dx, ntst,
               numbins, thbinsize, rbinsize, mindeepfreq, minshallowfreq, flags, ws_all,
               status_out, nz, ncol);
+#endif
 }
 
 /* KF_cup_CPS: W0AVG update (:446-447). Explicit rounding preserves the

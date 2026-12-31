@@ -778,7 +778,7 @@ def test_a_pinned_native_prefix_waits_for_an_intermediate_s3_soil_object(
         asked.append(url)
         # The operational mirror already serves every lead. Only the
         # chosen archive's pressure object for the intermediate lead lags.
-        if "nomads.ncep.noaa.gov" in url:
+        if "nomads.hpc.noaa.gov" in url:
             return True
         return soil_posted[0] or "wrfprsf17.grib2" not in url
 
@@ -1107,7 +1107,7 @@ def test_a_refused_head_is_asked_again_as_a_one_byte_get(head, get, expected):
     ("https://mirror.example/x", 429, None),
     ("https://mirror.example/x", 503, None),
     # NCEP's missing-path row already reads its 403.
-    ("https://nomads.ncep.noaa.gov/pub/x", 403, None),
+    ("https://nomads.hpc.noaa.gov/pub/x", 403, None),
     # No answer at all: left to the transfer, whose own checks decide.
     ("https://mirror.example/x", "timeout", None)])
 def test_an_answered_or_unheard_head_is_not_asked_again(url, head, expected):
@@ -1303,7 +1303,7 @@ def test_the_posting_watch_starts_after_the_start_needs_and_stops_on_close(
 
 def _donor_gated_fetch(tmp_path, monkeypatch, start_after_expected,
                        reveal_after=timedelta(minutes=3)):
-    """aigfs 2026-09-29T00 whose own leads are all out; its GDAS donor posts
+    """aigfs 2026-09-29T00 whose own leads are all out; its GFS donor posts
     ``reveal_after`` its scheduled time (None: never).  Returns (rc or the
     refusal, clock, the transfers asked for, the donor's posting time)."""
 
@@ -1319,7 +1319,7 @@ def _donor_gated_fetch(tmp_path, monkeypatch, start_after_expected,
         return reveal is not None and clock.now() >= reveal
 
     def probe(url):
-        if f"{donor.source}." in url.rsplit("/", 1)[-1]:
+        if url.rsplit("/", 1)[-1].startswith(f"{donor.source}."):
             return out_now()
         return True
 
@@ -1381,7 +1381,7 @@ def test_a_donor_past_its_late_time_is_still_refused_in_words(
     result, clock, calls, reveal = _donor_gated_fetch(
         tmp_path, monkeypatch, past, reveal_after=None)
     assert isinstance(result, RuntimeError), result
-    assert "takes part of its start from the GDAS analysis" in str(result)
+    assert "takes part of its start from the GFS analysis" in str(result)
     assert not calls
 
 

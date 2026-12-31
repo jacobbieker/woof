@@ -41,7 +41,8 @@
 //!   parent with the tool's exact partial-failure rule -- a variable with no
 //!   `units` gets NEITHER attribute, even when `long_name` exists.
 //! * Output format matches the parent's classic format (CDF-1/2/5).
-//! * Euler characteristic `V - E + F = 1`: the region is a disk.
+//! * Euler characteristic `V - E + F = 1`: the region is a disk. (A `channel`
+//!   row, [`CullRegion`], gives a ring, 0.)
 //!
 //! ## One deliberate divergence from the native tool
 //!
@@ -58,7 +59,7 @@
 use std::io::Write as _;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{MpasError, MpasResult};
 use crate::mesh::density::Shape;
@@ -997,6 +998,89 @@ pub fn renumber_map(mask: &[i32]) -> Vec<i32> {
 // Boundary points from a Shape row
 // ===========================================================================
 
+/// Points per parallel of a channel: one a degree. Between two of them the cell walk follows a
+/// great circle, which leaves the parallel by at most 0.25 km (at 45 degrees).
+const CHANNEL_SAMPLES: usize = 360;
+
+/// The piece of the parent a cull keeps.
+///
+/// Every [`Shape`] row, and one kind only a cull has: `channel`, the band between two parallels
+/// all the way round the globe. It has two boundaries, so the cut is a ring (V - E + F = 0) and
+/// not a disk, and no polygon or box row can name it. It is not a [`Shape`] because those also
+/// place refinement ramps.
+#[derive(Debug, Clone, Serialize)]
+#[serde(untagged)]
+pub enum CullRegion {
+    Shape(Shape),
+    Channel(ChannelRow),
+}
+
+/// `{"kind": "channel", "lat_deg": [south, north]}`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChannelRow {
+    kind: ChannelKind,
+    pub lat_deg: [f64; 2],
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ChannelKind {
+    Channel,
+}
+
+impl ChannelRow {
+    pub fn new(lat_deg: [f64; 2]) -> Self {
+        ChannelRow { kind: ChannelKind::Channel, lat_deg }
+    }
+
+    /// One loop per parallel, and a seed on the middle parallel. Everything in radians.
+    fn boundary(&self) -> MpasResult<(Vec<Vec<(f64, f64)>>, (f64, f64))> {
+        let (south, north) = (
+            self.lat_deg[0].min(self.lat_deg[1]),
+            self.lat_deg[0].max(self.lat_deg[1]),
+        );
+        if !(south > -90.0 && north < 90.0 && south < north) {
+            return Err(MpasError::Refusal(format!(
+                "a channel from {south} to {north} degrees latitude has no two parallels to follow; \
+                 give two different latitudes between the poles, or a cap row for a region around a pole"
+            )));
+        }
+        let parallel = |lat_deg: f64| -> Vec<(f64, f64)> {
+            (0..CHANNEL_SAMPLES)
+                .map(|i| {
+                    let lon = std::f64::consts::TAU * i as f64 / CHANNEL_SAMPLES as f64;
+                    (lat_deg.to_radians(), lon)
+                })
+                .collect()
+        };
+        Ok((
+            vec![parallel(south), parallel(north)],
+            ((0.5 * (south + north)).to_radians(), 0.0),
+        ))
+    }
+}
+
+impl CullRegion {
+    /// Read a region row. The channel is recognised by its `kind`, so every other row keeps
+    /// [`Shape`]'s own error words.
+    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
+        let row: serde_json::Value = serde_json::from_str(text)?;
+        if row.get("kind").and_then(|k| k.as_str()) == Some("channel") {
+            return serde_json::from_value(row).map(CullRegion::Channel);
+        }
+        serde_json::from_str(text).map(CullRegion::Shape)
+    }
+
+    /// The boundary loops and the interior seed the mark phase consumes, in radians.
+    pub fn boundary(&self) -> MpasResult<(Vec<Vec<(f64, f64)>>, (f64, f64))> {
+        match self {
+            CullRegion::Shape(shape) => boundary_from_shape(shape),
+            CullRegion::Channel(row) => row.boundary(),
+        }
+    }
+}
+
 /// Turn a [`Shape`] row into the boundary loops and interior seed the mark
 /// phase consumes. Everything in radians.
 ///
@@ -1110,14 +1194,14 @@ pub struct CullReceipt {
     pub engine: String,
     pub parent_file: String,
     pub parent_sha256: String,
-    pub region: Shape,
+    pub region: CullRegion,
     pub parent_cells: usize,
     pub parent_edges: usize,
     pub parent_vertices: usize,
     pub region_cells: usize,
     pub region_edges: usize,
     pub region_vertices: usize,
-    /// V - E + F. A disk is 1; anything else is a torn or doubled region.
+    /// V - E + F. A disk is 1 and a channel 0; anything else is a torn or doubled region.
     pub euler_v_minus_e_plus_f: i64,
     pub mark: MarkStats,
     /// Edge and vertex counts at each output mask value 0..7.
@@ -1325,7 +1409,20 @@ pub fn cull_file_marked_on(
     provenance_grid: Option<&Path>,
     mark_parent: Option<&Path>,
 ) -> MpasResult<CullReceipt> {
-    cull_file_inner(parent_path, shape, out_path, graph_path, provenance_grid, mark_parent)
+    let region = CullRegion::Shape(shape.clone());
+    cull_region_marked_on(parent_path, &region, out_path, graph_path, provenance_grid, mark_parent)
+}
+
+/// [`cull_file_marked_on`] for any [`CullRegion`], the channel included.
+pub fn cull_region_marked_on(
+    parent_path: &Path,
+    region: &CullRegion,
+    out_path: &Path,
+    graph_path: Option<&Path>,
+    provenance_grid: Option<&Path>,
+    mark_parent: Option<&Path>,
+) -> MpasResult<CullReceipt> {
+    cull_file_inner(parent_path, region, out_path, graph_path, provenance_grid, mark_parent)
 }
 
 /// Cull a static or vertical artifact with provenance bound to the final
@@ -1337,12 +1434,12 @@ pub fn cull_file_with_provenance(
     graph_path: Option<&Path>,
     provenance_grid: Option<&Path>,
 ) -> MpasResult<CullReceipt> {
-    cull_file_inner(parent_path, shape, out_path, graph_path, provenance_grid, None)
+    cull_file_marked_on(parent_path, shape, out_path, graph_path, provenance_grid, None)
 }
 
 fn cull_file_inner(
     parent_path: &Path,
-    shape: &Shape,
+    region: &CullRegion,
     out_path: &Path,
     graph_path: Option<&Path>,
     provenance_grid: Option<&Path>,
@@ -1444,7 +1541,7 @@ fn cull_file_inner(
         cells_on_cell: &cells_on_cell,
     };
 
-    let (loops, seed) = boundary_from_shape(shape)?;
+    let (loops, seed) = region.boundary()?;
     let (cell_mask, mark) = mark_region_cells(&topo, &loops, seed)?;
     if let Some(rim) = &parent_rim {
         refuse_cut_reaching_parent_rim(&cell_mask, rim, &lat_cell, &lon_cell)?;
@@ -1956,7 +2053,7 @@ fn cull_file_inner(
         engine: concat!("rw-mpas ", env!("CARGO_PKG_VERSION"), " (rust)").to_string(),
         parent_file: parent_path.display().to_string(),
         parent_sha256,
-        region: shape.clone(),
+        region: region.clone(),
         parent_cells: n_cells,
         parent_edges: n_edges,
         parent_vertices: n_vertices,

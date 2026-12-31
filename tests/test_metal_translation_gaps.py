@@ -399,6 +399,85 @@ extern "C" __global__ void pointer_array_field(const Tab* tp, float* out) {
 '''
 
 
+def test_an_array_of_pointers_declared_with_plain_arrays_after_it(cp):
+    """Upstream 1.2.13's ocean column (pwp.cu): the pointers' space qualified the plain arrays too, and Metal refused it."""
+    module = cp.RawModule(code="""
+extern "C" __global__ void k(float* a, float* b, float* out) {
+    int i = threadIdx.x + blockIdx.x * blockDim.x;
+    if (i >= 4) return;
+    float *low[2]={a,b},was[2][3],gain[2][3];
+    for (int f = 0; f < 2; f++) for (int m = 0; m < 3; m++) { was[f][m] = low[f][i]; gain[f][m] = was[f][m] * m; }
+    out[i] = gain[0][2] + gain[1][1];
+}""")
+    a, b, out = cp.arange(4, dtype=cp.float32), cp.full(4, 10.0, dtype=cp.float32), cp.zeros(4, dtype=cp.float32)
+    module.get_function("k")((1, 1, 1), (4, 1, 1), (a, b, out))
+    np.testing.assert_array_equal(cp.asnumpy(out), 2.0 * np.arange(4) + 10.0)
+
+
+_WRITES_THROUGH_A_STRUCT = r'''
+struct Inner { float* out; };
+struct Work { const float* in; Inner deep; };
+extern "C" __global__ void by_address(const Work* w, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    float v = w->in[i];
+    for (int k = 0; k < 20000; ++k) v = v * 0.999f + 0.001f;      // long enough for the next operation to overtake it
+    w->deep.out[i] = v + 5.0f;
+}
+extern "C" __global__ void plain(const float* a, float* b, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) b[i] = a[i];
+}
+'''
+
+
+def test_a_kernel_that_writes_through_a_struct_of_addresses_is_finished_before_what_reads_it(cp):
+    """GFS v17's radiation: the next array operation read the kernel's outputs before the kernel had written them."""
+    import ctypes
+
+    class Work(ctypes.Structure):
+        _fields_ = [("in", ctypes.c_void_p), ("out", ctypes.c_void_p)]
+    module = cp.RawModule(code=_WRITES_THROUGH_A_STRUCT)
+    launched = {name: module.get_function(name) for name in ("by_address", "plain")}
+    assert [module._module.unit.kernels[name].indirect for name in launched] == [True, False]
+    n = 1 << 18
+    a = cp.ones(n, dtype=cp.float32)
+    for _ in range(4):
+        out = cp.zeros(n, dtype=cp.float32)
+        w = cp.asarray(np.frombuffer(bytes(Work(a.data.ptr, out.data.ptr)), dtype=np.uint8).copy())
+        launched["by_address"](((n + 63) // 64,), (64,), (w, np.int32(n)))
+        np.testing.assert_array_equal(cp.asnumpy((out >= 5.0).astype(cp.int32)), np.ones(n, np.int32))
+
+
+@pytest.mark.parametrize("name", ["joined_planes", "scalar_pack"])
+def test_the_joined_units_name_their_addresses(cp, name):
+    """Every kernel of these units that is given addresses is one whose addresses are read from its arguments."""
+    from woof.backend.metal.loader import FLAT_ADDRESS_TABLES, translate_unit
+    if name == "scalar_pack":
+        from woof.core.scalar_pack import unit_source
+        from woof.core.dycore_fast import FAST_UNIT_OPTIONS
+        source, options = unit_source(), (*FAST_UNIT_OPTIONS, "-DPACK_N=2")
+    else:
+        from woof.core.kernels import module_source
+        source, options = module_source(name), ()
+    found = {k for k, sig in translate_unit(name, source, options=options).kernels.items() if sig.indirect}
+    assert len(found) >= 4 and found <= FLAT_ADDRESS_TABLES
+
+
+def test_what_reads_a_joined_kernels_arrays_next_sees_them(cp):
+    from woof.core import joined_planes
+    if not joined_planes.allowed():
+        pytest.skip("the joined kernels are off in this mode")
+    n = 1 << 18
+    for turn in range(3):
+        a, b = (cp.full((4, n // 4), k + turn, cp.float32) for k in (1.0, 5.0))
+        x, y = cp.zeros_like(a), cp.zeros_like(b)
+        assert joined_planes.copy([x, y], [a, b])
+        assert joined_planes.accumulate([x, y], [a, b], 2.0)
+        total = x + y
+        np.testing.assert_array_equal(cp.asnumpy(total), np.full((4, n // 4), 3.0 * (6.0 + 2 * turn), np.float32))
+
+
 def test_struct_field_array_of_pointers(cp):
     import ctypes
 
@@ -421,6 +500,28 @@ extern "C" __global__ void pointer_array_field_group(const Tab2* tp, float* out)
     if (i < t.n) out[i] = t.scale * (t.part[0][i] + t.part[1][i]);
 }
 '''
+
+
+def test_a_field_array_of_pointers_does_not_take_the_space_of_its_bound(cp):
+    """`woof sensitivity` on Metal: the tape's `const T* store_ptrs[STORE_MAX]` became `constant`, the space of STORE_MAX."""
+    module = cp.RawModule(code="""
+template <typename T> struct Tape {
+    static constexpr int MOST = 4;
+    const T* kept[MOST];
+    int n;
+    __device__ bool holds(const T* p) const { for (int m = 0; m < n; m++) if (kept[m] == p) return true; return false; }
+    __device__ void keep(const T* p) { kept[n++] = p; }
+};
+extern "C" __global__ void k(float* a, const float* given, float* out) {
+    int i = threadIdx.x + blockIdx.x * blockDim.x;
+    if (i >= 4) return;
+    Tape<float> tape; tape.n = 0;
+    tape.keep(a + i);
+    out[i] = (tape.holds(a + i) ? 1.0f : 2.0f) + (tape.holds(given + i) ? 10.0f : 20.0f) + (tape.holds(a + i + 1) ? 100.0f : 200.0f);
+}""")
+    a, given, out = cp.arange(5, dtype=cp.float32), cp.arange(5, dtype=cp.float32) + 1, cp.zeros(4, dtype=cp.float32)
+    module.get_function("k")((1, 1, 1), (4, 1, 1), (a, given, out))
+    np.testing.assert_array_equal(cp.asnumpy(out), np.full(4, 221.0, np.float32))
 
 
 def test_struct_field_array_of_pointers_sharing_a_declaration(cp):
@@ -454,6 +555,70 @@ extern "C" __global__ void fast_trig_rint(const float* x, const double* r, float
     lf[i] = llrintf((float)r[i]);
 }
 '''
+
+
+_HALF_TURN_LGAMMA = r'''
+extern "C" __global__ void half_turn_lgamma(const float* x, float* s, float* c, float* g, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    s[i] = sinpif(x[i]);
+    c[i] = cospif(x[i]);
+    g[i] = lgammaf(x[i]);
+}
+'''
+
+
+def test_half_turns_and_lgammaf(cp):
+    """THE BREAKAGE THIS PREVENTS (1.2.12): the hex suites' binary32 sine calls sinpif and cospif and the hail diagnostics
+    lgammaf, which the translator did not know: no such suite could start on Metal.
+
+    The sine's argument is held to 1,000 radians, 319 half turns; the hail shapes are alpha + 1 from just above 0."""
+    from math import lgamma
+    turns = np.linspace(-320.0, 320.0, 4001).astype(np.float32)
+    shapes = np.concatenate([np.geomspace(1e-6, 8.0, 3000), np.geomspace(8.0, 1e4, 985), np.linspace(-3.9, -0.1, 16)])
+    shapes = shapes.astype(np.float32)
+    for x, trig in ((turns, True), (shapes, False)):
+        s, c, g = (cp.zeros(x.size, dtype=cp.float32) for _ in range(3))
+        cp.RawKernel(_HALF_TURN_LGAMMA, "half_turn_lgamma")((x.size,), (1,), (cp.asarray(x), s, c, g, np.int32(x.size)))
+        exact = x.astype(np.float64)
+        if trig:
+            np.testing.assert_allclose(cp.asnumpy(s), np.sin(np.pi * np.fmod(exact, 2.0)), rtol=0, atol=2.4e-7)
+            np.testing.assert_allclose(cp.asnumpy(c), np.cos(np.pi * np.fmod(exact, 2.0)), rtol=0, atol=2.4e-7)
+        else:
+            np.testing.assert_allclose(cp.asnumpy(g), [lgamma(v) for v in exact], rtol=4e-7, atol=6e-6)
+
+
+def test_a_unit_in_its_binary32_form_translates():
+    """THE BREAKAGE THIS PREVENTS (1.2.12): the text every binary32 unit opens with adds to a binary64 word through a 64-bit
+    compare-and-swap, which Apple GPUs do not have: no such unit compiled on Metal."""
+    from woof import fp32_source
+    from woof.backend import translate
+    text = fp32_source.rewrite('extern "C" __global__ void twice(double* a) { a[0] = a[0] * 2.0; }\n')
+    assert "atomicAdd(gpuwm_w64*" in text
+    left = translate.preprocess(text)
+    assert "atomicCAS" not in left and "gpuwm_trig_reduce" in left and "narrow(bits)" in left
+
+
+@pytest.mark.parametrize("call", ["atomicAdd(a, 1.0)", "atomicCAS((unsigned long long*)a, 0ULL, 1ULL)",
+                                  "atomicAdd((unsigned long long*)a, 1ULL)", "atomicAdd(w, 1.0f)"])
+def test_a_64_bit_atomic_is_refused_by_name(call):
+    """THE BREAKAGE THIS PREVENTS (1.2.12): the translator let a 64-bit atomic through, so the translation gate passed a unit
+    that Apple's compiler refuses: Apple GPUs lack the operation."""
+    from woof import fp32_source
+    from woof.backend import translate
+    source = 'extern "C" __global__ void k(double* a, int* n) { %s; atomicAdd(n, 1); }\n'
+    if "w," in call:
+        source = fp32_source.PRELUDE + source.replace("double* a", "gpuwm_w64* w")
+    with pytest.raises(translate.TranslationError, match="atomic"):
+        translate.translate(source % call)
+    translate.translate(source % "n[1] = 0")
+
+
+@pytest.mark.parametrize("name", ["atomicMin", "atomicMax", "atomicOr", "atomicAnd", "atomicXor"])
+def test_the_64_bit_atomics_metal_has_are_kept(name):
+    """RUC's checks gather their failures in 64-bit words; refusing every 64-bit atomic stopped RUC on Metal."""
+    from woof.backend import translate
+    translate.translate('extern "C" __global__ void k(unsigned long long* a) { %s(a, 1ULL); }\n' % name)
 
 
 def test_fast_trig_and_llrint(cp):
@@ -983,9 +1148,9 @@ extern "C" __global__ void plain_acc(Box* b, double* out) {
 
 @pytest.mark.parametrize("unit, macro, levels, out_of_line", [
     ("wsm5", "WSM5_KMAX", 128, False), ("wsm5", "WSM5_KMAX", 256, True),
-    ("wdm7", "WDM6_KMAX", 64, False), ("wdm7", "WDM6_KMAX", 80, True)])
+    ("wdm7", "WDM6_KMAX", 64, True), ("wdm7", "WDM6_KMAX", 80, True)])
 def test_the_wsm5_and_wdm7_tiers_that_crash_metals_compiler_are_out_of_line(unit, macro, levels, out_of_line):
-    """Fully inlined, these tiers end Metal's compiler service, and the run with it."""
+    """Fully inlined, these tiers end Metal's compiler service, and the run with it; WDM7 rains wrongly at every depth."""
     from woof.backend.translate import translate
     from woof.core.kernels import module_source_int_defines
     defines = ((macro, levels),) + ((("WDM_HAIL", 1),) if unit == "wdm7" else ())
@@ -1071,3 +1236,33 @@ def test_nested_ternary_with_namespace_calls_runs(cp, options):
                                                          np.int32(sel.size)))
     assert cp.asnumpy(io).tobytes() == want_i.tobytes()
     assert cp.asnumpy(fo).tobytes() == want_f.tobytes()
+
+
+_LONG_LONG_IN_A_TEMPLATE = r'''
+template<unsigned int P> __device__ __forceinline__ void words(unsigned long long x, unsigned long long* o) {
+    constexpr unsigned long long mu = (~0ull / P);
+    o[0] = mu;
+    o[1] = (x + 0x8000000000000000ull) >> 60;
+    o[2] = (0ull - x) >> 60;
+    o[3] = ((unsigned long long)P * 0x9E3779B97F4A7C15ull) >> 40;
+}
+extern "C" __global__ void k(const unsigned long long* x, unsigned long long* o) {
+    if (threadIdx.x == 0 && blockIdx.x == 0) words<1179647999u>(x[0], o);
+}
+'''
+
+
+def test_a_long_long_literal_in_a_template_has_64_bits(cp):
+    """RRTMGP's cloud sampling: Metal gives such a literal 128 bits in a template, and the random draws were others."""
+    x, p, word = 0xFEDCBA9876543211, 1179647999, 2**64 - 1
+    out = cp.zeros(4, dtype=cp.uint64)
+    cp.RawModule(code=_LONG_LONG_IN_A_TEMPLATE).get_function("k")(
+        (1,), (1,), (cp.asarray(np.array([x], np.uint64)), out))
+    assert [int(v) for v in cp.asnumpy(out)] == [word // p, ((x + 2**63) & word) >> 60, ((-x) & word) >> 60,
+                                                 ((p * 0x9E3779B97F4A7C15) & word) >> 40]
+
+
+def test_only_a_template_changes_its_long_long_literals():
+    from woof.backend.translate import long_literals_in_templates
+    text = "ulong a = 1ull; template<int N> ulong f(){ return 0xFFull + 2LL + 3u + n9ull; } ulong b = 4ull;"
+    assert long_literals_in_templates(text) == text.replace("0xFFull + 2LL", "0xFFul + 2l")

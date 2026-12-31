@@ -120,3 +120,8 @@ The test also checks the following:
 
 Quirks of v8.4.2 kept word for word are listed in
 `woof/hex/mpas_ocean/cvmix_v842.py`'s docstring.
+
+RKIND 8 was rebuilt on 2026-12-23 (pb) with `-fdefault-real-8 -fdefault-double-8`, `FFLAGS_PROMOTION` of the MPAS
+Makefile's `PRECISION=double`; the first build left them out. The fills `-1e34` and `-9.e30` are default-real literals,
+so they were binary32 words widened. 11,914 of 388,657 words changed: 10,448 fills, 1,466 sums over a fill, 0 words of the
+normalised vorticities, which divide by a fill thickness, and no other. RKIND 4 is unchanged.

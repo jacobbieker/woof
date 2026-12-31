@@ -674,9 +674,10 @@ def test_ian_init_runs_ten_steps(ian_init, tmp_path):
     namelist = tmp_path / "namelist.ocean"
     namelist.write_text(IAN_NAMELIST, encoding="utf-8")
     run_v842.run(namelist=namelist, input=path, out=tmp_path / "out", n_steps=10)
-    got = sio.read_output(tmp_path / "out" / "output.nc")
-    assert got["layerThickness"].shape[0] == 11          # the start and 10 steps
-    for name in ("layerThickness", "normalVelocity", "temperature", "salinity", "ssh"):
+    names = ("layerThickness", "normalVelocity", "temperature", "salinity", "ssh")
+    got, _, _ = sio.read_mesh_file(tmp_path / "out" / "output.nc", names)      # of 12.5 GB of output
+    assert set(got) == set(names) and got["layerThickness"].shape[0] == 11     # the start and 10 steps
+    for name in names:
         assert np.isfinite(got[name]).all(), name
     assert np.abs(got["normalVelocity"][-1]).max() < 3.0
     assert np.abs(got["ssh"][-1]).max() < 3.0
