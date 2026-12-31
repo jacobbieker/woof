@@ -381,6 +381,7 @@ _PHYSICS_ALLOCATION_INVENTORY = {
     'woof/core/chem_drydep_aerosol.py': {
         'launch_drydep': 1,
     },
+    'woof/core/chem_dms.py': {},
     'woof/core/chem_dust.py': {
         'step': 5,
         'uoc_psd_table': 1,
