@@ -20,16 +20,20 @@ from woof.hex.vertical_spec import hex_column_level_terms
 @needs_generic_seam
 def test_the_selection_appends_tke_to_the_declared_row():
     from woof.hex.cuda_suite_physics_v841 import microphysics_for
-    from woof.hex.species_row import species_row_for_scheme
+    from woof.hex.species_row import engine_rows_of_one_run, species_row_for_scheme
 
-    resolved = physics_suites.resolve_physics(
-        "arwen_mpas_column", {"bl_pbl_physics": 901})
-    scheme = microphysics_for(resolved.backend_row)
-    assert scheme == "mp_wsm6@6"
-    row = species_row_for_scheme(scheme)
-    declared = species_row_for_scheme("mp_wsm6")
-    assert tuple(row.names()) == tuple(declared.names()) + ("tke_edmf",)
-    assert row.n_mass_loading == declared.n_mass_loading
+    # One suite's resolution, as one run makes it: an engine row another
+    # test in this process derived under the same name (mp_wsm6@6 without
+    # the TKE scalar) is not this run's and is refused as a replacement.
+    with engine_rows_of_one_run():
+        resolved = physics_suites.resolve_physics(
+            "arwen_mpas_column", {"bl_pbl_physics": 901})
+        scheme = microphysics_for(resolved.backend_row)
+        assert scheme == "mp_wsm6@6"
+        row = species_row_for_scheme(scheme)
+        declared = species_row_for_scheme("mp_wsm6")
+        assert tuple(row.names()) == tuple(declared.names()) + ("tke_edmf",)
+        assert row.n_mass_loading == declared.n_mass_loading
 
 
 def test_init_without_tke_starts_it_from_the_engine_value():
