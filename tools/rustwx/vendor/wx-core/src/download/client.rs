@@ -1410,7 +1410,10 @@ impl DownloadClient {
                 HeadOutcome::Present => false,
                 HeadOutcome::Absent => true,
                 HeadOutcome::Unreachable(why) => {
-                    !(why.contains("Location") || why.contains("429") || why.contains("503"))
+                    // The reason after the URL: a cycle date in the URL
+                    // may read 0429 or 0503 itself.
+                    let reason = why.rsplit("failed twice: ").next().unwrap_or(why);
+                    !(reason.contains("Location") || reason.contains("429") || reason.contains("503"))
                 }
             };
             if falls_back {

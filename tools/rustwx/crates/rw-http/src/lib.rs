@@ -109,8 +109,28 @@ pub fn retarget_nomads(text: &str) -> String {
     retarget_nomads_to(text, &nomads_host())
 }
 
+/// One pass, so a `host` that itself contains a NOMADS name is not
+/// rewritten again.
 fn retarget_nomads_to(text: &str, host: &str) -> String {
-    text.replace(LEGACY_NOMADS_HOST, host).replace(NEW_NOMADS_HOST, host)
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    loop {
+        let next = [LEGACY_NOMADS_HOST, NEW_NOMADS_HOST]
+            .iter()
+            .filter_map(|name| rest.find(name).map(|at| (at, name.len())))
+            .min();
+        match next {
+            Some((at, len)) => {
+                out.push_str(&rest[..at]);
+                out.push_str(host);
+                rest = &rest[at + len..];
+            }
+            None => {
+                out.push_str(rest);
+                return out;
+            }
+        }
+    }
 }
 
 /// `url` on the old NOMADS host, or `None` when it is not on [`nomads_host`]
@@ -756,6 +776,10 @@ mod tests {
         assert_eq!(
             retarget_nomads_to("https://nomads.ncep.noaa.gov/a https://nomads.hpc.noaa.gov/b", NEW_NOMADS_HOST),
             "https://nomads.hpc.noaa.gov/a https://nomads.hpc.noaa.gov/b"
+        );
+        assert_eq!(
+            retarget_nomads_to("https://nomads.ncep.noaa.gov/a", "nomads.hpc.noaa.gov:8080"),
+            "https://nomads.hpc.noaa.gov:8080/a"
         );
         assert_eq!(pace_slot(LEGACY_NOMADS_HOST), NEW_NOMADS_HOST);
         assert_eq!(pace_slot(NEW_NOMADS_HOST), NEW_NOMADS_HOST);
