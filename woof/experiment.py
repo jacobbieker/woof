@@ -344,7 +344,8 @@ _DOMAIN_RUN_OVERRIDES = (
     # terms: a [shared] value reaches the mp_physics = 28, 38 domains only.
     "thompson_lamc_updated_rc",
     # Thompson's warm rime to rain (FQ26), on the same terms as FQ5: a
-    # [shared] value reaches the mp_physics = 8, 28, 38 domains only.
+    # [shared] value reaches the mp_physics = 8, 28, 38 domains, and RCON's
+    # (29), whose twin repair it switches.
     "thompson_warm_rime_to_rain",
     # KF's convective snow ratio for Noah (FQ27), on the same terms as FQ11:
     # a [shared] value reaches the cu_physics = 1, 10, 11 domains only.
@@ -5437,7 +5438,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
                 and "thompson_rain_snow_closure" not in dom):
             kw["thompson_rain_snow_closure"] = False
         if (tree_runs_thompson
-                and kw.get("mp_physics", RunConfig.mp_physics) not in THOMPSON_RAIN_SNOW_MP
+                and kw.get("mp_physics", RunConfig.mp_physics) not in THOMPSON_RAIN_SNOW_MP | {29}
                 and "thompson_warm_rime_to_rain" not in dom):
             kw["thompson_warm_rime_to_rain"] = False
         if (tree_runs_rrtmg_lw

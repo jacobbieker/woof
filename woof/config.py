@@ -3385,7 +3385,9 @@ class RunConfig:
     # adaptive-step branch (:2836-2844, dt > 120 s) moves that water to rain
     # instead.  True takes that branch at every dt (and the hail-aware
     # scheme's rime volume goes with the mass); False is WRF's arithmetic
-    # word for word.  Read where mp_physics = 8, 28 or 38.  Correct-mode
+    # word for word.  Read where mp_physics = 8, 28 or 38, and by RCON
+    # (mp_physics = 29), where it switches RCON's own twin repair, the heat
+    # of fusion of that rime (woof.core.rcon).  Correct-mode
     # finding FQ26: on by default, off in physics.mode = 'exact'.
     thompson_warm_rime_to_rain: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
