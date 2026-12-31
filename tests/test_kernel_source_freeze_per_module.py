@@ -167,6 +167,9 @@ BASELINE_PINNED: dict[str, str] = {
     "rrtmgk_lw": "887e276ea96ee776f0a32a70e38e76ab1bba4e7bac70a4ea4e992dfdfb1b1ecf",
     "rrtmgk_prep": "2df3ca5b115cc58d9a68bfb914321db666c54d23a483838957ac79f75999b5b6",
     "rrtmgk_sw": "a56b6b3b2254967ca4a767dd99766df1c7bce186b35bc9a69fd3031ee7574ab0",
+    # IFS CY48R1.1 gravity-wave drag (GWDRAG, GWDRAG_WMS; opt-in): word for word against the OpenIFS
+    # objects on the tools/ifs_gwd_oracle columns (tests/test_ifs_gwd_port.py).
+    "ifs_gwd": "c385ba907a46006d367489b592b93ef078da72dca7975c4bec6741d392e5ae7a",
     # The GFS v17 group's translation units (experimental, opt-in suite gfs_v17; 3.0.8): each graded
     # against NOAA's Fortran, built unchanged, by the gfs_v17 end-to-end harness and its own tests.
     "gfs_mp_post": '1c4fca6c237414865680ebba1e369c4f07cc55ec7e70169954056babaca93cdc',
@@ -348,6 +351,11 @@ BASELINE_PINNED: dict[str, str] = {
     # words wrf_smag_vd_s's (tests/test_obstacle_diffusion.py); off, never
     # loaded.
     "obstacle_diffusion": "2d7e6823f499c6dcd70769dbd4cea84cb2466cab7597303913eec5e5a0b7d28c",
+    # The opt-in facet energy balance (obstacle_heat_opt = 2, woof's own;
+    # composes obstacle_heat.cu, which keeps its bytes): a new unit, against
+    # the analytic slab and the heated canyon's budget
+    # (tests/test_obstacle_facets.py); off, never loaded.
+    "obstacle_facets": "c8a8ec8618b15c783336dff2d4f1aa5cd7ef5fa4dfb3db8d12e771c95ffb897f",
     # The opt-in blowing-snow sublimation (blowing_snow = "dery-yau", woof's
     # own, written from Dery & Yau 2001/2002): a new unit, against the float64
     # paper formulas (tests/test_blowing_snow.py); off, never loaded.
@@ -814,8 +822,14 @@ BASELINE_PINNED: dict[str, str] = {
     # 0 of 543,816 words different from the native 4.8.1 objects (the
     # corpus pairs each spacing with its own time step, so its launches do
     # not mix spacings; tests/test_shinhong_cell_dx_gpu.py mixes them).
+    # RE-PINNED by the BEP/BEP+BEM arm (shinhong480_column_bep, WRF 4.8.0's
+    # flag_bep, and correct-mode FQ44 under SH8_BEP_RURAL_DRAG): 0 words
+    # different from the native 4.8.1 objects on the 144 BEP columns of
+    # tools/shinhong480_oracle/bep_columns.py, stock and one-token-fixed
+    # (tests/test_shinhong480_bep_replay_gpu.py); the non-BEP entries
+    # compile the same statements and keep the 1,161-column corpus words.
     "shinhong_480":
-        'c163dd1dccf9903f96774b073a3ca29c682737e677f5f8e025069e3ed3bcd57f',
+        '57b1d34b0fc7282066aca1aceb9f4f29fc1f8b5e01e38a2db3a1f5052588c6ff',
     # c1563f187 fix(release-scan): the gate reads by content, and sees an escaped path
     # RE-PINNED 2026-09-24 by the WRF v4.6.1 real-column repairs.  What
     # moved is WRF's own rule in each case, cited to module_mp_thompson.F

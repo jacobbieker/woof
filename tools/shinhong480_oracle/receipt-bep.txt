@@ -1,0 +1,18 @@
+GNU Fortran (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+ldd (Ubuntu GLIBC 2.39-0ubuntu8.9) 2.39
+3ccc0f2322e5d1f637ca22d97b3950a0ec9c51a86f61c47fb07ce3d996f7f936  /f/src/WRF-4.8.1-scalar/phys/physics_mmm/bl_shinhong.F90
+a32f17d8011a0d50af0145745d3a87e4b44aef967006761651758c24e6292e11  /f/src/WRF-4.8.1-scalar/phys/module_bl_shinhong.F
+6da76783233b20551ecef423e9b56d6ddcf60cca1a070b9b88aa975081c74f77  /f/src/WRF-4.8.1-scalar/phys/physics_mmm/bl_shinhong.o
+a37eafe6f4e4f8384d7fd0cf40a226322701178e02624d1794650ca8bb79e0ce  /f/src/WRF-4.8.1-scalar/phys/module_bl_shinhong.o
+b50acbffdc1e477892990e348067da60cac2cfa426db0a6c0121f1417af05aa5  /f/src/WRF-4.8.1-scalar/main/wrf.exe
+d335e04da5ca6df6906c139b55dc2b7ef6eda72048fde9d17a8b596025c6699a  /w/run_shinhong_bep_columns.F90
+5724a0e7a4fb520f3bac80818abc6c5e9617a568523653dc3e788b03754a308f  fix/physics_mmm/bl_shinhong.o
+4f1954f305057d67bd8dd48290a298962683809b74e75303ccfbb67afc760b02  /w/corpus-bep.bin
+da5e64bc998d4d1c2c1f117c1e51b3574a4c015972ee73312cfd05c0a8aa9692  corpus-bep.wrf481-out.bin
+9bc4f5da78c88428bae70a91df22b27f780bc85f59ad3fa15401b3c3165152b6  corpus-bep.wrf481-fix-out.bin
+PROMOTION       =       #-fdefault-real-8
+FCOPTIM         =       -O2 -fno-fast-math -ffp-contract=off -fno-tree-vectorize
+1560c1560
+<        ad(i,1) = ad(i,1) - bepswitch*frc_urb1d(i)*                             &
+---
+>        ad(i,1) = ad(i,1) - bepswitch*                             &

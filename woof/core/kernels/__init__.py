@@ -555,6 +555,11 @@ _EXTRA_HEADERS: dict[str, tuple[str, ...]] = {
     # BEP+BEM's flux_wall/flux_flat with glibc's powf/logf words and the
     # strict Exner's gfk_pow, in every build.  A new module.
     "obstacle_heat": ("glibc_flt32.cuh",),
+    # The opt-in facet energy balance (obstacle_heat_opt = 2, woof's own):
+    # the facets' Louis wall function and slab conduction
+    # (obstacle_facets.cu); composes obstacle_heat.cu for BEP+BEM's
+    # flux_flat, which keeps its bytes.
+    "obstacle_facets": ("glibc_flt32.cuh", "obstacle_heat.cu"),
     "topo_radiation": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh",
                        "atan_scalar_flt32.cuh"),
     "thompson_classic": ("glibc_flt32.cuh", "glibc_flt32_extra.cuh",

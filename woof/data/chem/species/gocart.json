@@ -15,7 +15,8 @@
         "gocart_lite",
         "cams_aq",
         "radm2",
-        "radm2sorg"
+        "radm2sorg",
+        "cbmz_mosaic_4bin"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -28,7 +29,9 @@
         "mixing.vertmx",
         "emission.radm2",
         "chem.radm2",
-        "convection.grell"
+        "convection.grell",
+        "emission.cbmz",
+        "chem.cbmz"
       ],
       "emissions": [
         {
@@ -151,6 +154,20 @@
           "radm2",
           "radm2sorg",
           "gocart_simple"
+        ],
+        "drydep.wesely": [
+          "gocart_simple",
+          "gocart_lite",
+          "cams_aq",
+          "radm2",
+          "radm2sorg",
+          "cbmz_mosaic_4bin"
+        ],
+        "emission.cbmz": [
+          "cbmz_mosaic_4bin"
+        ],
+        "chem.cbmz": [
+          "cbmz_mosaic_4bin"
         ]
       }
     },
@@ -165,7 +182,8 @@
         "gocart_simple",
         "gocart_lite",
         "radm2",
-        "radm2sorg"
+        "radm2sorg",
+        "cbmz_mosaic_4bin"
       ],
       "transported": true,
       "floor": 1e-16,
@@ -182,7 +200,9 @@
         "drydep.wesely",
         "chem.radm2",
         "aerosol.sorgam",
-        "convection.grell"
+        "convection.grell",
+        "emission.cbmz",
+        "chem.cbmz"
       ],
       "emissions": [],
       "boundary": [
@@ -256,7 +276,18 @@
           "dratio": 0.0025178725,
           "scpr23": 0.016748838,
           "arm": "particle",
-          "from": "hstar chem/module_dep_simple.F:1952; dhr chem/module_dep_simple.F:1954; f0 chem/module_dep_simple.F:1955; dvj chem/module_dep_simple.F:1956; dratio chem/module_dep_simple.F:3482-3484; arm chem/module_dep_simple.F:1437-1447,1613; scpr23 chem/module_dep_simple.F:3482-3488 (woof/data/chem/wesely/gas_parameters.v1.json, the RADM2 Wesely oracle)"
+          "from": "hstar chem/module_dep_simple.F:1952; dhr chem/module_dep_simple.F:1954; f0 chem/module_dep_simple.F:1955; dvj chem/module_dep_simple.F:1956; dratio chem/module_dep_simple.F:3482-3484; arm chem/module_dep_simple.F:1437-1447,1613; scpr23 chem/module_dep_simple.F:3482-3488 (woof/data/chem/wesely/gas_parameters.v1.json, the RADM2 Wesely oracle)",
+          "by_set": {
+            "cbmz_mosaic_4bin": {
+              "hstar": 26900000000000.0,
+              "dhr": 8684.0,
+              "f0": 0.0,
+              "dratio": 1.9783283,
+              "scpr23": 1.4261369,
+              "arm": "general",
+              "from": "hno3's numbers on hno3's arm: wesely_driver's CBM-Z branch copies ddvel(p_sulf) = ddvel(p_hno3) (chem/module_dep_simple.F:290-291)"
+            }
+          }
         }
       },
       "settling": null,
@@ -324,12 +355,19 @@
         ],
         "drydep.wesely": [
           "radm2",
-          "radm2sorg"
+          "radm2sorg",
+          "cbmz_mosaic_4bin"
         ],
         "convection.grell": [
           "radm2",
           "radm2sorg",
           "gocart_simple"
+        ],
+        "emission.cbmz": [
+          "cbmz_mosaic_4bin"
+        ],
+        "chem.cbmz": [
+          "cbmz_mosaic_4bin"
         ]
       }
     },
