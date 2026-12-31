@@ -4232,10 +4232,25 @@ class _Rewriter:
         # a method called on an object in device (or constant) memory -- a member of a plain struct
         # there (RRFS NSSL's fast `s.gmoi.present()` on the parameters): a copy qualified for that space
         held = self.spaces.this_spaces if self.spaces is not None else {}
-        for c in cursor.get_children():
-            if c.kind not in (K.CXX_METHOD, K.FUNCTION_TEMPLATE) or not c.is_definition():
+        methods = [c for c in cursor.get_children() if c.kind in (K.CXX_METHOD, K.FUNCTION_TEMPLATE)]
+        wanted = {c.spelling: set(held.get(("generic", cursor.spelling, c.spelling), ())) for c in methods}
+        grown = True
+        while grown:            # ... and the methods such a copy calls on its own object (size() -> extent(d))
+            grown = False
+            for c in methods:
+                if not wanted.get(c.spelling) or not c.is_definition():
+                    continue
+                for n in c.walk_preorder():
+                    callee = next(iter(n.get_children()), None) if n.kind == K.CALL_EXPR else None
+                    if callee is None or callee.kind != K.MEMBER_REF_EXPR or list(callee.get_children()) \
+                            or callee.spelling not in wanted or wanted[c.spelling] <= wanted[callee.spelling]:
+                        continue
+                    wanted[callee.spelling] |= wanted[c.spelling]
+                    grown = True
+        for c in methods:
+            if not c.is_definition():
                 continue
-            qualified = sorted(held.get(("generic", cursor.spelling, c.spelling), ()))
+            qualified = sorted(wanted.get(c.spelling, ()))
             if not qualified:
                 continue
             at = self._method_qualifier_at(c)
