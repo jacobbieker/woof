@@ -79,6 +79,34 @@ DEFAULT_MATERIAL = "concrete"
 #: (horizontal heat flow) and 0.10 for roofs (heat flow upward).
 INDOOR_COEFFICIENT = {"wall": 1.0 / 0.13, "roof": 1.0 / 0.10}
 
+#: The view-factor rays per facet: cosine-weighted rings about the facet's
+#: normal, each ring split into equal azimuths (equal weights).
+SKY_RINGS = 16
+SKY_AZIMUTHS = 32
+#: A facet's unit normal per slot (into the air), grid frame.
+NORMALS = np.array([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0],
+                    [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]])
+
+
+def sky_directions(rings: int = SKY_RINGS, azimuths: int = SKY_AZIMUTHS) -> np.ndarray:
+    """``(5, rings * azimuths, 3)``: per slot, the equal-weight directions of
+    a cosine-weighted hemisphere about its normal (sin(theta) =
+    sqrt((r + 1/2) / rings), azimuth (a + 1/2) 2 pi / azimuths).  A facade's
+    first tangent is vertical, so its set is symmetric up and down."""
+    r = (np.arange(rings) + 0.5) / rings
+    sin_t, cos_t = np.sqrt(r), np.sqrt(1.0 - r)
+    phi = (np.arange(azimuths) + 0.5) * 2.0 * np.pi / azimuths
+    out = np.zeros((5, rings * azimuths, 3))
+    for slot, n in enumerate(NORMALS):
+        t1 = np.array([0.0, 0.0, 1.0]) if slot < 4 else np.array([1.0, 0.0, 0.0])
+        t2 = np.cross(n, t1)
+        d = (cos_t[:, None, None] * n
+             + sin_t[:, None, None] * (np.cos(phi)[None, :, None] * t1
+                                       + np.sin(phi)[None, :, None] * t2))
+        out[slot] = d.reshape(-1, 3)
+    return out
+
+
 #: The arrays a checkpoint carries per face, beside ``key``.
 RECORDS = ("t_hi", "t_lo")
 #: The checkpoint's member namespace and header key.
@@ -114,6 +142,22 @@ class Facets:
     indoor_temperature: float
     receipt: dict = field(default_factory=dict)
     device: dict | None = None
+    #: The ray geometry (:func:`attach_geometry`): each facet's centre (m,
+    #: grid frame, z above ground) and its air cell's column.
+    origin: np.ndarray | None = None
+    column: np.ndarray | None = None
+    rays: dict | None = None
+    #: Each facet's view factors of the sky and the ground (the rest is
+    #: other walls), from :data:`SKY_RINGS` x :data:`SKY_AZIMUTHS` rays.
+    f_sky: np.ndarray | None = None
+    f_ground: np.ndarray | None = None
+    #: A prescribed sun for idealised runs without radiation:
+    #: ``dict(direction=(x, y, z) grid frame, direct_horizontal=W m-2,
+    #: diffuse=W m-2, ground_albedo=...)``; None reads the physics driver.
+    sun_override: dict | None = None
+    #: The radiation period whose sun ``q_sw`` holds (not checkpointed: a
+    #: resume recomputes it from the same held fields and time).
+    sun_period: object = None
 
     @property
     def count(self) -> int:
@@ -165,6 +209,11 @@ class Facets:
             q_surf=cp.zeros(n, cp.float32), q_inside=cp.zeros(n, cp.float32),
             work_c=cp.zeros((n, NODES), cp.float32),
             work_d=cp.zeros((n, NODES), cp.float32))
+        if self.origin is not None:
+            _upload_geometry(self)
+        if self.f_sky is not None:
+            self.device["f_sky"] = cp.asarray(self.f_sky)
+            self.device["f_ground"] = cp.asarray(self.f_ground)
         return self
 
 
@@ -208,7 +257,178 @@ def build(cells, cfg, shape) -> Facets:
                   receipt=receipt)
 
 
-def attach(state, cfg, cells) -> Facets | None:
+def attach_geometry(facets: Facets, cells, cfg, z_w, solid, *,
+                    periodic_x: bool, periodic_y: bool) -> None:
+    """Each facet's centre and column, the solid mask and level heights on
+    the device, and the view factors of the sky and the ground."""
+    import cupy as cp
+    nzp1, ny, nx = z_w.shape
+    nz = nzp1 - 1
+    n_cell, n_slot = np.nonzero(facets.slot_face >= 0)
+    face = facets.slot_face[n_cell, n_slot]
+    flat = cells.cell.astype(np.int64)[n_cell]
+    k, rem = np.divmod(flat, ny * nx)
+    j, i = np.divmod(rem, nx)
+    dx, dy = float(cfg.dx), float(cfg.dy)
+    eps = 1e-3 * min(dx, dy)
+    x = (i + 0.5) * dx
+    y = (j + 0.5) * dy
+    z = 0.5 * (z_w[k, j, i] + z_w[k + 1, j, i])
+    x = np.where(n_slot == 0, i * dx + eps, np.where(n_slot == 1, (i + 1) * dx - eps, x))
+    y = np.where(n_slot == 2, j * dy + eps, np.where(n_slot == 3, (j + 1) * dy - eps, y))
+    z = np.where(n_slot == 4, z_w[k, j, i] + eps, z)
+    origin = np.zeros((facets.count, 3))
+    origin[face] = np.stack([x, y, z], axis=-1)
+    column = np.zeros(facets.count, np.int64)
+    column[face] = j * nx + i
+    facets.origin = origin.astype(np.float32)
+    facets.column = column.astype(np.int32)
+    solid = np.asarray(solid) > 0
+    tops = np.where(solid, z_w[1:], 0.0)
+    ztop = float(tops.max()) + 1e-3 if solid.any() else 0.0
+    dz_min = float(np.diff(z_w, axis=0).min())
+    ds = 0.25 * min(dx, dy, dz_min)
+    span = max(nx * dx, ny * dy, ztop)
+    facets.rays = dict(
+        nx=nx, ny=ny, nz=nz, dx=dx, dy=dy, ds=ds, ztop=ztop,
+        max_steps=int(min(np.ceil(4.0 * span / ds), 200000)),
+        periodic_x=bool(periodic_x), periodic_y=bool(periodic_y),
+        solid=cp.asarray(np.ascontiguousarray(solid, np.uint8)),
+        zw=cp.asarray(np.ascontiguousarray(z_w, np.float32)))
+    if facets.device is not None:
+        _upload_geometry(facets)
+    code = cast(facets, sky_directions())
+    facets.f_sky = (code == 0).mean(axis=1).astype(np.float32)
+    facets.f_ground = (code == 1).mean(axis=1).astype(np.float32)
+    facets.receipt.update(
+        mean_sky_view=float(facets.f_sky.mean()) if facets.count else 0.0,
+        view_rays=int(code.shape[1]))
+    if facets.device is not None:
+        facets.device["f_sky"] = cp.asarray(facets.f_sky)
+        facets.device["f_ground"] = cp.asarray(facets.f_ground)
+
+
+def _upload_geometry(facets: Facets) -> None:
+    import cupy as cp
+    d = facets.device
+    d["origin"] = cp.asarray(facets.origin)
+    d["column"] = cp.asarray(facets.column)
+    d["slot"] = cp.asarray(facets.slot.astype(np.int32))
+    d["albedo"] = cp.asarray(np.ascontiguousarray(facets.albedo, np.float32))
+
+
+def _ray_args(facets: Facets):
+    r = facets.rays
+    return (np.int32(r["nx"]), np.int32(r["ny"]), np.int32(r["nz"]),
+            np.float32(r["dx"]), np.float32(r["dy"]), np.float32(r["ds"]),
+            np.float32(r["ztop"]), np.int32(r["max_steps"]),
+            np.int32(r["periodic_x"]), np.int32(r["periodic_y"]))
+
+
+def cast(facets: Facets, dirs) -> np.ndarray:
+    """``(n, ndir)`` uint8: what each facet's rays reach, 0 sky, 1 ground,
+    2 an obstacle, along ``dirs`` ``(5, ndir, 3)`` (per slot, grid frame)."""
+    import cupy as cp
+    n = facets.count
+    dirs = np.ascontiguousarray(dirs, np.float32)
+    ndir = dirs.shape[1]
+    code = cp.zeros((n, ndir), cp.uint8)
+    if n:
+        d = facets.device
+        total = n * ndir
+        _module().get_function("obstacle_facet_rays")(
+            ((total + _BLOCK - 1) // _BLOCK,), (_BLOCK,), (
+                np.int32(n), np.int32(ndir), *_ray_args(facets), d["origin"],
+                d["slot"], cp.asarray(dirs), facets.rays["solid"],
+                facets.rays["zw"], code))
+    return cp.asnumpy(code)
+
+
+def sun_vector(declination, hour_angle, latitude_deg, coszen, sina=0.0,
+               cosa=1.0) -> np.ndarray:
+    """The unit vector towards the sun in the grid frame (x, y, up) from
+    WRF's declination and hour angle (radians, the hour angle positive in
+    the afternoon), the latitude and COSZEN, turned by the map rotation
+    (x = E cosa + N sina, y = N cosa - E sina, WRF's earth-to-grid)."""
+    lat = np.deg2rad(float(latitude_deg))
+    east = -np.cos(declination) * np.sin(hour_angle)
+    north = (np.cos(lat) * np.sin(declination)
+             - np.sin(lat) * np.cos(declination) * np.cos(hour_angle))
+    v = np.array([east * cosa + north * sina, north * cosa - east * sina,
+                  float(coszen)])
+    return v / np.linalg.norm(v)
+
+
+def update_sun(state, cfg, facets: Facets) -> None:
+    """The facets' absorbed shortwave, once per radiation period (or once
+    for a prescribed sun): the beam on each lit facet (a ray towards the sun
+    over the obstacle mask), the sky's diffuse times its sky view and the
+    ground's reflection times its ground view, all times 1 - albedo."""
+    import cupy as cp
+    d = facets.device
+    if facets.sun_override is not None:
+        if facets.sun_period == "override":
+            return
+        sun = facets.sun_override
+        ny, nx = state.p.shape[1:]
+        full = lambda v: cp.full(ny * nx, float(v), cp.float32)
+        vector = np.asarray(sun["direction"], np.float64)
+        vector = vector / np.linalg.norm(vector)
+        dir_h, dif = full(sun["direct_horizontal"]), full(sun["diffuse"])
+        alb_g = full(sun.get("ground_albedo", 0.0))
+        facets.sun_period = "override"
+    else:
+        driver = getattr(state, "physics", None)
+        geography = getattr(driver, "obstacle_sun_geography", None)
+        if (driver is None or geography is None
+                or not int(getattr(driver, "ra_sw_physics", 0) or 0)):
+            return  # no shortwave: q_sw stays zero
+        radt = float(driver.radt_seconds)
+        period = int(np.floor(float(state.elapsed_seconds) / radt + 1e-6))
+        if period == facets.sun_period:
+            return
+        start, lat, lon, centre = geography
+        from woof.core.urban_driver import solar_geometry
+        solar = solar_geometry(start, period * radt, lat[centre:centre + 1],
+                               lon[centre:centre + 1], radt_seconds=radt,
+                               generation=getattr(cfg, "solar_generation", "wrf_480"))
+        sina = float(cp.asnumpy(state.sina).ravel()[centre])
+        cosa = float(cp.asnumpy(state.cosa).ravel()[centre])
+        vector = sun_vector(solar.declin, float(np.ravel(solar.hrang)[0]),
+                            lat[centre], float(np.ravel(solar.coszen)[0]),
+                            sina, cosa)
+        f = driver.fields
+        if "swddir" not in f or "swddif" not in f:
+            raise RuntimeError(
+                "obstacle_heat_opt = 2 reads the radiation driver's direct "
+                "and diffuse surface shortwave (SWDDIR, SWDDIF), which this "
+                f"run's shortwave scheme (ra_sw_physics = {driver.ra_sw_physics}) "
+                "does not provide")
+        dir_h = cp.ascontiguousarray(f["swddir"].ravel())
+        dif = cp.ascontiguousarray(f["swddif"].ravel())
+        alb_g = cp.ascontiguousarray(f["albedo"].ravel())
+        if (float(cp.sum(f["swdown"])) > 0.0
+                and float(cp.sum(dir_h) + cp.sum(dif)) == 0.0):
+            raise RuntimeError(
+                "obstacle_heat_opt = 2: the radiation driver handed over "
+                "sunlight (SWDOWN) but no direct/diffuse split (SWDDIR, "
+                f"SWDDIF) for ra_sw_physics = {driver.ra_sw_physics}")
+        facets.sun_period = period
+    n = facets.count
+    if vector[2] <= 0.0:
+        dir_h = cp.zeros_like(dir_h)
+    lit = cp.zeros(n, cp.uint8)
+    _module().get_function("obstacle_facet_sun")(
+        ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), (
+            np.int32(n), *_ray_args(facets), np.float32(vector[0]),
+            np.float32(vector[1]), np.float32(vector[2]), d["origin"],
+            d["slot"], d["column"], d["albedo"], d["f_sky"], d["f_ground"],
+            dir_h, dif, alb_g, facets.rays["solid"], facets.rays["zw"],
+            d["q_sw"], lit))
+    facets.lit = lit
+
+
+def attach(state, cfg, cells, *, z_w=None, solid=None, periodic=(True, True)) -> Facets | None:
     """Build ``state._obstacle_facets`` from the heat cells; a resumed
     domain installs the records its checkpoint carried."""
     if cells is None or not cells.count:
@@ -226,6 +446,9 @@ def attach(state, cfg, cells) -> Facets | None:
         facets.install(restored)
         state._obstacle_facets_restored = None
     state._obstacle_facets = facets.upload()
+    if z_w is not None:
+        attach_geometry(facets, cells, cfg, z_w, solid,
+                        periodic_x=periodic[0], periodic_y=periodic[1])
     return facets
 
 
@@ -258,6 +481,8 @@ def apply(state, cfg, cells, *, final: bool) -> None:
             state.u, state.v, state.w, state.dnw, state.msft,
             np.int32(bool(state.has_msf)), state.rth_t, d["hflux"]))
     if final:
+        if facets.rays is not None:
+            update_sun(state, cfg, facets)
         step(facets, cfg.dt, lw_on=False)
 
 
@@ -394,7 +619,8 @@ def gather(parts) -> dict:
     return {name: value[keep] for name, value in out.items()}
 
 
-__all__ = ["DEFAULT_MATERIAL", "Facets", "HEADER_KEY", "INDOOR_COEFFICIENT",
+__all__ = ["NORMALS", "SKY_AZIMUTHS", "SKY_RINGS", "attach_geometry", "cast",
+           "sky_directions", "sun_vector", "update_sun", "DEFAULT_MATERIAL", "Facets", "HEADER_KEY", "INDOOR_COEFFICIENT",
            "LAYERS", "MATERIALS", "Material", "NAMESPACE", "NODES", "RECORDS",
            "apply", "attach", "build", "gather", "header", "manifest",
            "slab_probe", "stash", "step", "validate"]

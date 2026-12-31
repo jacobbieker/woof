@@ -695,9 +695,29 @@ obstacle_roof_material = "asphalt"    # default concrete
   because one step's increment is often far below one float32 word of
   300 K.
 
-The shortwave and longwave terms are in the step (`q_sw`, `lw_in`) but are
-zero until the radiation coupling lands; until then a facet sees only the
-air and the indoor air.
+**Shortwave.** Once per radiation period each facet absorbs
+
+`(1 - albedo) (DNI cos_i lit + SWDDIF F_sky + albedo_ground (SWDDIR + SWDDIF) F_ground)`
+
+with the radiation driver's direct and diffuse split (SWDDIR, SWDDIF: the
+Ruiz-Arias split for Dudhia and GSFC, which the option turns on, or the
+scheme's own beam), `DNI = SWDDIR / cos(zenith)`, the ground albedo of
+the facet's column, and the sun of WRF's solar geometry (declination and
+hour angle, as the radiation driver computes COSZEN) at the domain's
+centre column, turned by the map rotation. `lit` is a ray marched towards
+the sun over the solid mask (steps of a quarter of the smallest spacing):
+the facet is lit when the ray climbs above the tallest building without
+entering a solid cell. `F_sky` and `F_ground` are each facet's view factors
+of the sky and the ground. They come from 512 equal-weight, cosine-weighted
+rays (16 rings by 32 azimuths) marched once at attach; the rest of the
+hemisphere is other walls. A periodic axis wraps rays. Beyond an open side
+the ground is taken flat and bare. A run without a shortwave scheme gives
+the facets no shortwave. A scheme that hands over sunlight but no split is
+refused by name at the first period. The shortwave is recomputed from the
+held fields and the period's time, so a resume needs no extra record.
+
+The longwave term is in the step (`lw_in`) but stays off until the
+longwave coupling lands.
 
 The facets are checkpointed as records keyed by face, `(global mass-cell
 index) * 5 + slot` (slots x-, x+, y-, y+, roof), sorted by key, in the
@@ -728,6 +748,19 @@ one per facet.
   flux 52 W m-2 and skin cooling 0.04 K. The slabs' heat change matches
   their surface fluxes to 5e-8, and the air's theta gain matches the
   facets' heat to 0.988, as option 1's air side does.
+- View factors: an isolated block's roof sees only sky (1 exactly), and its
+  walls see sky 0.5 and ground 0.5 (exactly, by the up-down symmetric
+  ray set). A 2-D canyon wall at height z (H = W = 20 m) sees the sky
+  `0.5 (1 - a / sqrt(a^2 + W^2))` (a = H - z) and the floor
+  `0.5 (1 - z / sqrt(z^2 + W^2))`, both to 0.013.
+- Shadows: a 12 m cube in front of a 20 m block, under three suns (20-30
+  degrees high, 0 and +-20-25 degrees off the axis). Every facet whose
+  answer is clear by two ray steps (1,872 facet-suns) is lit exactly when
+  the exact ray-box intersection says so. The absorbed shortwave matches the
+  formula above.
+- The driver's sun (Edinburgh, 21 June, 16:05 UTC) lights the south- and
+  west-facing walls and not the others. It reads SWDDIR and SWDDIF once
+  per radiation period.
 - With no buildings the run steps to the words of the run without
   obstacles. A checkpoint continues to the words of the unbroken run, the
   facet records included, and records split over two column windows (each

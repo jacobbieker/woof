@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facets absorb shortwave. That is the radiation driver's direct
+  beam (SWDDIR, WRF's sun at the domain centre) on facets lit by a ray marched over the obstacle mask, plus the diffuse
+  SWDDIF times each facet's sky view factor and the ground's reflection times its ground view factor (512
+  cosine-weighted rays per facet at attach). Shadows match exact ray-box geometry; view factors match the analytic
+  cube and 2-D canyon. Off, nothing changes. CUDA and Metal.
 - Resolved obstacles: new opt-in `obstacle_heat_opt = 2` (woof's own, WRF route, correct mode; exact mode and the
   hex mesh refuse it by name) gives every resolved facade and roof a live temperature: a skin and a four-layer slab
   per surface (`obstacle_wall_material`, `obstacle_roof_material`: concrete, brick, stone, asphalt, wood), the Louis
