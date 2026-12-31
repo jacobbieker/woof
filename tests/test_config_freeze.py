@@ -381,6 +381,13 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
     from woof import correct_mode as _cm32
+    # The opt-in one-map urban scale rule (woof.core.urban_scale), appended
+    # last, off.
+    from woof.config import URBAN_SCALE_RUN_DEFAULTS
+    for name in reversed([*URBAN_SCALE_RUN_DEFAULTS]):
+        assert names.pop() == name
+        field = RunConfig.__dataclass_fields__[name]
+        assert field.kw_only and field.default == URBAN_SCALE_RUN_DEFAULTS[name]
     # The LES-nest box perturbation keys, appended last, opt-in ("off").
     box = ["box_perturbation", "box_perturbation_seed", "box_perturbation_faces",
            "box_perturbation_layers", "box_perturbation_offset",
@@ -1380,6 +1387,9 @@ def _check_frozen_defaults(actual):
         assert actual.pop(field) == value, field
     # The opt-in obstacle diffusion closure, off.
     assert actual.pop("obstacle_diffusion_opt") == 0
+    # The opt-in one-map urban scale rule, off.
+    for field, value in __import__("woof.config", fromlist=["x"]).URBAN_SCALE_RUN_DEFAULTS.items():
+        assert actual.pop(field) == value, field
     # KF's convective snow ratio for Noah (FQ27).
     assert actual.pop("kf_convective_snow_ratio") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # The eclipse dimming of the shortwave WRF leaves undimmed (FQ32).
