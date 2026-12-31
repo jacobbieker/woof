@@ -3921,8 +3921,16 @@ the `wrfbiochemi_d<nn>` file NCAR ACOM's `bio_emiss.exe` writes for the run's
 grid, named by `bio_emiss_input`; WOOF neither ships nor fetches that data (it
 is distributed behind a registration form with no licence stated). A file for
 another grid is refused, and so is `bio_emiss_opt = 3` on the hex route (no
-tool writes the input on an MPAS mesh). BEIS 3.1.4 (2) is in the optional
-WRF-Chem package; MEGAN-CLM (4) needs WRF's CLM coupling and is refused by
+tool writes the input on an MPAS mesh). `bio_emiss_opt = 2` adds BEIS 3.1.4
+(`module_bioemi_beis314.F` and `add_biogenics`' BEIS314 case, 13 RADM2 rows)
+from the reference emissions of the same kind of file (`SEBIO_*`, `NOAG_*`,
+`SLAI`, made from BELD land cover outside WRF-Chem; user-supplied). Its
+`getpar` is SMOKE code under an MCNC 2001 copyright that points at a
+conditions file WRF does not carry, so the port lives in the optional
+WRF-Chem package and runs only with `WOOF_ENABLE_WRFCHEM_PNNL=1`; it is word
+for word against WRF v4.8.1 built on glibc 2.43 (8 cases). WRF stops BEIS on
+1 January (its `growseason` rejects chem_driver's day 0); WOOF refuses that
+day by name. The hex route refuses it. MEGAN-CLM (4) needs WRF's CLM coupling and is refused by
 name. Aerosol feedback on radiation
 (`aer_ra_feedback`, legacy RRTMG only) uses optical properties, and
 multimode aerosol activation uses a solver, both written clean-room from

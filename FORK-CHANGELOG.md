@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- RADM2/RADM2SORG: `bio_emiss_opt = 2` (WRF-Chem's BEIS 3.1.4 biogenic emissions, opt-in) on the WRF route, from the
+  optional WRF-Chem package (`WOOF_ENABLE_WRFCHEM_PNNL=1`; its `getpar` is MCNC-copyright SMOKE code). Word for word
+  against WRF v4.8.1 `module_bioemi_beis314.F` and `add_biogenics`. Reads the user's `wrfbiochemi_d<nn>` reference
+  emissions named by `bio_emiss_input`. Defaults are unchanged.
 - RADM2/RADM2SORG: `bio_emiss_opt = 3` (WRF-Chem's MEGAN v2.04 biogenic emissions, opt-in) on the WRF route, word
   for word against WRF v4.8.1 `module_bioemi_megan2.F` and `add_biogenics`. It reads the user's `wrfbiochemi_d<nn>`
   file (from `bio_emiss.exe`) named by the new `bio_emiss_input`; WOOF neither ships nor fetches the data. The hex

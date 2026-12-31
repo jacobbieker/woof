@@ -174,12 +174,11 @@ def test_config_admits_megan_only_with_its_input():
     with pytest.raises(ConfigurationRefused, match="bio_emiss_input"):
         validate_chem_config(base)
     validate_chem_config(replace(base, bio_emiss_input="/data/wrfbiochemi_d01"))
-    with pytest.raises(ConfigurationRefused, match="read only by bio_emiss_opt = 3"):
+    with pytest.raises(ConfigurationRefused, match="read only by bio_emiss_opt"):
         validate_chem_config(replace(base, bio_emiss_opt=1,
                                      bio_emiss_input="/data/wrfbiochemi_d01"))
-    for value in (2, 4):
-        with pytest.raises(ConfigurationRefused, match="BEIS"):
-            validate_chem_config(replace(base, bio_emiss_opt=value))
+    with pytest.raises(ConfigurationRefused, match="MEGAN-CLM"):
+        validate_chem_config(replace(base, bio_emiss_opt=4))
 
 
 def test_hex_route_refuses_megan_by_name():
@@ -187,3 +186,14 @@ def test_hex_route_refuses_megan_by_name():
     with pytest.raises(ValueError, match="MPAS mesh"):
         knobs({"chem_sets": "radm2", "chem_conv_tr": 0, "bio_emiss_opt": 3})
     assert knobs({"chem_sets": "radm2", "chem_conv_tr": 0, "bio_emiss_opt": 1})["bio_emiss_opt"] == 1
+
+
+def test_beis_is_refused_by_name_without_its_opt_in(monkeypatch):
+    from woof.config import ConfigurationRefused, RunConfig, validate_chem_config
+
+    monkeypatch.delenv("WOOF_ENABLE_WRFCHEM_PNNL", raising=False)
+    base = RunConfig(nx=12, ny=10, nz=6, dx=3000.0, dy=3000.0, ztop=12000.0, dt=18.0, run_seconds=60.0,
+                     chem_sets="radm2", chem_conv_tr=0, bl_pbl_physics=1, bio_emiss_opt=2,
+                     bio_emiss_input="/data/wrfbiochemi_d01")
+    with pytest.raises(ConfigurationRefused, match="optional WRF-Chem package"):
+        validate_chem_config(base)
