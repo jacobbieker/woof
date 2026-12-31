@@ -496,6 +496,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
+    obstacle_diffusion_opt
     kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
     convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
     bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
@@ -1484,6 +1485,13 @@ coefficient) on facades, `flux_flat` (Louis) on roofs, added to the theta
 tendency of the air cell beside each surface. The option needs
 `obstacle_opt = 1` or `2`, and a temperature without it is refused. Off, or with
 no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
+
+`obstacle_diffusion_opt` (default `0`, woof's own, per domain) closes the
+LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every
+face of a solid obstacle cell, horizontal and vertical. It needs
+`obstacle_opt = 1` or `2` under `diff_opt = 2`, `km_opt = 2` or `3` and
+`bl_pbl_physics = 0`. Off, or with no solid cell, nothing changes. See
+[BUILDINGS.md](BUILDINGS.md).
 
 The eleven numerics from `diff_6th_slopeopt` through `tke_budget` are
 per domain because WRF declares every one of them `max_domains` and the
