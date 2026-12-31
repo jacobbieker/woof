@@ -997,6 +997,17 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("ra_sw_physics", ECLIPSE_UNHOOKED_SW),),
     ),
     Correction(
+        finding="FQ44",
+        keys=("shinhong_bep_rural_drag",),
+        summary=(
+            "Shin-Hong under BEP/BEP+BEM removes the whole of its own "
+            "first-level drag, so the surface drag enters once, through the "
+            "BEP couple's a_u/a_v, which already hold the rural share; WRF "
+            "4.8's bl_shinhong.F90 removes only the urban share and applies "
+            "the rural drag twice on every column that is not wholly urban"),
+        carriers=(("bl_pbl_physics", (11,)),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -1237,6 +1248,8 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "mynn_boulac_down_sign": ("bl_pbl_physics", (5,)),
     # ML1's second key: the BouLac (8) and k-epsilon (17) length kernels.
     "pbl_boulac_down_sign": ("bl_pbl_physics", (8, 17)),
+    # FQ44: Shin-Hong's BEP arm (KEY_READ_WHEN: BEP/BEM on, a 4.8 generation).
+    "shinhong_bep_rural_drag": ("bl_pbl_physics", (11,)),
     # FQ1-FQ13, the fork's quirk ledger (woof.quirk_corrections).
     "gf_deep_rain_evaporation_booking": ("cu_physics", (3,)),
     "ysu_surface_heat_exner": ("bl_pbl_physics", (1,)),
@@ -1565,6 +1578,17 @@ def _eclipse_read(values: Mapping) -> bool:
         return True
 
 
+def _shinhong_bep_read(values: Mapping) -> bool:
+    """FQ44 is read where Shin-Hong takes the BEP terms: sf_urban_physics 2
+    or 3 (woof.config admits that only at shinhong_version "wrf_480" or
+    "wrf_481"; the 4.6.1 scheme has no BEP arm)."""
+    view = _FieldView(values)
+    try:
+        return int(view.sf_urban_physics or 0) in (2, 3)
+    except (TypeError, ValueError):
+        return True
+
+
 #: Key -> predicate over the selection: a key read only where the predicate
 #: holds, inside its :data:`KEY_SCOPE` scheme.
 KEY_READ_WHEN = {"ysu_surface_heat_exner": _ysu_heat_read,
@@ -1577,7 +1601,8 @@ KEY_READ_WHEN = {"ysu_surface_heat_exner": _ysu_heat_read,
                  "pd_adv_west_courant": _pd_west_courant_read,
                  "eps_deng_w_factor": _eps_deng_read,
                  "rhs_ph_specified_x_fourth": _rhs_ph_x_fourth_read,
-                 "eclipse_dims_every_shortwave": _eclipse_read}
+                 "eclipse_dims_every_shortwave": _eclipse_read,
+                 "shinhong_bep_rural_drag": _shinhong_bep_read}
 
 
 def _selector_int(selector: str, values: Mapping) -> int:
@@ -1620,7 +1645,7 @@ SCOPE_SELECTORS: tuple[str, ...] = tuple(dict.fromkeys(
     + [twin[0] for twin in UPSTREAM_TWINS.values()] + ["thompson_version"]
     # the aggregate radiation selection stands for ra_lw_physics = -1
     + ["ra_physics"]
-    # FQ12's, FQ13's, FQ16's, FQ17's, FQ27's, FQ28's, FQ29's, FQ31's and FQ32's read
+    # FQ12's, FQ13's, FQ16's, FQ17's, FQ27's, FQ28's, FQ29's, FQ31's, FQ32's and FQ44's read
     # predicates (KEY_READ_WHEN)
     + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist", "opt_run", "sf_surface_physics",
                             "ra_sw_eclipse"]))

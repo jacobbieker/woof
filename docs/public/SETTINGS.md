@@ -340,6 +340,7 @@ out; `woof domain` and the physics profiles write values of their own.
 | `noahmp_melt_reset_esat` | true | Noah-MP over melting snow: `true` computes the saturation vapour pressure again at the reset ground temperature. `false` is WRF's arithmetic, which `mode = "exact"` uses. |
 | `mynn_boulac_down_sign` | true | MYNN boundary layer: `true` corrects the sign of the last step of the downward mixing length. `false` is WRF's arithmetic, which `mode = "exact"` uses. |
 | `pbl_boulac_down_sign` | true | BouLac and k-epsilon boundary layers: `true` corrects the same sign. `false` is WRF's arithmetic, which `mode = "exact"` uses. |
+| `shinhong_bep_rural_drag` | true | Shin-Hong under BEP/BEP+BEM: `true` removes the scheme's whole first-level drag so the rural drag is applied once (FQ44). `false` is WRF 4.8's arithmetic, which `mode = "exact"` uses. |
 | `mynn_column_mass` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `mynn_fill_heat_once` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `cumulus_dry_mass_coupling` | true | [CONFIGURATION.md](CONFIGURATION.md) |

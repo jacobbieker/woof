@@ -299,6 +299,14 @@ SH480_SCU_MIXING = 2
 SH480_KE_DISSIPATION = 4
 #: WRF 4.8.1's statements (shinhong_version = "wrf_481").
 SH480_WRF481 = 8
+#: Correct-mode FQ44 (RunConfig.shinhong_bep_rural_drag), read by the BEP
+#: entry only: the scheme's own first-level drag goes whole under BEP.
+SH480_BEP_RURAL_DRAG = 16
+
+#: The BEP/BEP+BEM terms bl_shinhong.F90's flag_bep arm reads, in
+#: ``shinhong480_column_bep`` argument order (the YSU handoff's names).
+SHINHONG_BEP_TERMS = ("a_u_bep", "a_v_bep", "a_t_bep", "a_q_bep", "b_u_bep",
+                      "b_v_bep", "b_t_bep", "b_q_bep", "sf_bep", "vl_bep")
 
 
 def shinhong480_flags(*, nonlocal_flux: bool = True, scu_mixing: bool = False,
@@ -327,7 +335,10 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
                         generation: str = "wrf_481",
                         uoce: cp.ndarray | None = None,
                         voce: cp.ndarray | None = None,
-                        topo: tuple[cp.ndarray, cp.ndarray] | None = None):
+                        topo: tuple[cp.ndarray, cp.ndarray] | None = None,
+                        bep: Mapping[str, cp.ndarray] | None = None,
+                        frc_urb2d: cp.ndarray | None = None,
+                        bep_rural_drag: bool = False):
     """Launch WRF 4.8.1 or 4.8.0 Shin-Hong on device columns.
 
     ``generation`` (``wrf_481`` default, or ``wrf_480``) picks the release's
@@ -343,7 +354,16 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
     C-contiguous float32 ``(ny, nx)`` device array holding each column's own
     spacing (a hex mesh's cells; the unit's ``SHINHONG_CELL_DX`` define), finite
     and positive (the caller's check: it is not re-read here).  A column's
-    words are those of a launch with ``dx`` set to its value.  The TKE
+    words are those of a launch with ``dx`` set to its value.
+
+    ``bep`` (with ``frc_urb2d``) runs the scheme's flag_bep arm, as WRF's
+    driver does under sf_urban_physics 2/3: the :data:`SHINHONG_BEP_TERMS`
+    of the BEP/BEP+BEM couple, float32 (nz, ny, nx) (``sf_bep`` may carry
+    nz+1 levels), and the urban fraction (ny, nx).  ``bep_rural_drag`` is
+    correct-mode FQ44: the scheme's own first-level drag goes whole instead
+    of its urban share, so the rural drag the couple folded into
+    ``a_u_bep``/``a_v_bep`` is not applied twice.  BEP does not combine
+    with ``topo``.  The TKE
     chain always runs in 4.8.0.  Returned: ``du/dv/dtheta/dqv/dqc/dqi/
     exch_h/exch_m/tke/el`` (nz, ny, nx), ``hpbl/wstar/delta`` and the
     scheme's ``u10``/``v10`` (ny, nx) float32, ``kpbl`` (ny, nx) int32.
@@ -406,6 +426,32 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
     elif not np.isfinite(dx) or dx <= 0.0:
         raise ValueError(f"Shin-Hong requires a positive finite dx, got {dx}")
     dx_arg, defines = dx_argument(dx, ny * nx, "SHINHONG_CELL_DX")
+    bep_args = ()
+    if bep is not None:
+        if topo is not None:
+            raise ValueError("topo_wind does not combine with the BEP arm "
+                             "of shinhong480_column_bep")
+        if not set(SHINHONG_BEP_TERMS) <= set(bep):
+            raise ValueError(f"bep must carry the handoff terms "
+                             f"{SHINHONG_BEP_TERMS}")
+        for name in SHINHONG_BEP_TERMS:
+            arr = bep[name]
+            levels = (nz, nz + 1) if name == "sf_bep" else (nz,)
+            if (not isinstance(arr, cp.ndarray) or arr.ndim != 3
+                    or arr.shape[0] not in levels
+                    or arr.shape[1:] != (ny, nx) or arr.dtype != DTYPE
+                    or not arr.flags.c_contiguous):
+                raise ValueError(f"{name} must be C-contiguous float32 with "
+                                 f"shape {(nz, ny, nx)}")
+        if (not isinstance(frc_urb2d, cp.ndarray)
+                or frc_urb2d.shape != (ny, nx) or frc_urb2d.dtype != DTYPE
+                or not frc_urb2d.flags.c_contiguous):
+            raise ValueError("frc_urb2d must be a C-contiguous float32 CuPy "
+                             f"array with shape {(ny, nx)}")
+        bep_args = tuple(bep[name] for name in SHINHONG_BEP_TERMS) \
+            + (frc_urb2d,)
+    elif frc_urb2d is not None or bep_rural_drag:
+        raise ValueError("frc_urb2d and bep_rural_drag go with bep")
 
     out = {name: cp.empty_like(theta) for name in _SH480_3D_FLOAT_OUTPUTS}
     for name in _SH480_2D_FLOAT_OUTPUTS:
@@ -415,8 +461,11 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
                               scu_mixing=scu_mixing,
                               ke_dissipation=ke_dissipation,
                               generation=generation)
+    if bep_rural_drag:
+        flags |= SH480_BEP_RURAL_DRAG
     ncol = ny * nx
-    func = ("shinhong480_column_topo" if topo is not None
+    func = ("shinhong480_column_bep" if bep is not None
+            else "shinhong480_column_topo" if topo is not None
             else "shinhong480_column")
     kernel = (get_kernel_int_defines("shinhong_480", func, defines)
               if defines else get_kernel("shinhong_480", func))
@@ -438,7 +487,7 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
                 out["delta"], out["u10"], out["v10"],
                 DTYPE(dt), dx_arg, np.int32(flags),
                 np.int32(nz), np.int32(ny), np.int32(nx),
-                ws, np.int32(nz + 2), np.int32(lo)) + topo_args)
+                ws, np.int32(nz + 2), np.int32(lo)) + topo_args + bep_args)
     return out
 
 

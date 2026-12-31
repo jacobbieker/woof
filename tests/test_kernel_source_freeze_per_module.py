@@ -814,8 +814,14 @@ BASELINE_PINNED: dict[str, str] = {
     # 0 of 543,816 words different from the native 4.8.1 objects (the
     # corpus pairs each spacing with its own time step, so its launches do
     # not mix spacings; tests/test_shinhong_cell_dx_gpu.py mixes them).
+    # RE-PINNED by the BEP/BEP+BEM arm (shinhong480_column_bep, WRF 4.8.0's
+    # flag_bep, and correct-mode FQ44 under SH8_BEP_RURAL_DRAG): 0 words
+    # different from the native 4.8.1 objects on the 144 BEP columns of
+    # tools/shinhong480_oracle/bep_columns.py, stock and one-token-fixed
+    # (tests/test_shinhong480_bep_replay_gpu.py); the non-BEP entries
+    # compile the same statements and keep the 1,161-column corpus words.
     "shinhong_480":
-        'c163dd1dccf9903f96774b073a3ca29c682737e677f5f8e025069e3ed3bcd57f',
+        '57b1d34b0fc7282066aca1aceb9f4f29fc1f8b5e01e38a2db3a1f5052588c6ff',
     # c1563f187 fix(release-scan): the gate reads by content, and sees an escaped path
     # RE-PINNED 2026-09-24 by the WRF v4.6.1 real-column repairs.  What
     # moved is WRF's own rule in each case, cited to module_mp_thompson.F
