@@ -241,6 +241,9 @@ def stand_in(monkeypatch, tmp_path):
     from woof import hf_fetch
     monkeypatch.setattr(hf_fetch, "fetch", lambda *_: {"package_root": str(tmp_path / "package")})
     monkeypatch.setattr(earth2_run, "earth2_python", lambda extras=(): sys.executable)
+    # A transformers row (weathernext2) asks the managed environment for its own extra.
+    from woof import earth2_env
+    monkeypatch.setattr(earth2_env, "earth2_python", lambda *a, **k: sys.executable)
     monkeypatch.setattr(earth2_run, "require_inference_vram", lambda *a: None)
     monkeypatch.setattr(sys, "platform", "linux")
     donor_file = tmp_path / "donor.grib2"
@@ -381,6 +384,9 @@ def test_whole_hour_hourly_ic_requests_are_unchanged(stand_in, tmp_path):
 
 
 def test_fetch_takes_the_minute_with_an_analysis_ic(monkeypatch, tmp_path):
+    # The generating path: the hosted CPU legs' no-local-GPU switch would make this a CPU-only preparation.
+    monkeypatch.delenv("GPUWM_NO_LOCAL_GPU", raising=False)
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     seen = {}
     monkeypatch.setattr(earth2_run, "run_model", lambda **kwargs: seen.update(kwargs) or {})
     args = SimpleNamespace(source="earth2-fcn3", model=None, cycle="2026-11-05T07:40", hours=24, out=tmp_path,
