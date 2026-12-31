@@ -57,7 +57,7 @@ import sys
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 #: NOAA moves NOMADS to ``nomads.hpc.noaa.gov`` from January 2027 and keeps
 #: ``nomads.ncep.noaa.gov`` serving in parallel for a transition period.
