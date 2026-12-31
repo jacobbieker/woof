@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- IFS gravity-wave drag: new opt-in `ifs_gwd = 1` (default 0, WRF route) runs OpenIFS CY48R1.1's Lott-Miller
+  subgrid-orography drag and Warner-McIntyre-Scinocca non-orographic drag (woof.core.ifs_gwd, word for word against
+  OpenIFS) after the PBL scheme. Preparation adds the four IFS subgrid-orography fields from the 30" terrain. Not
+  with `gwd_opt`; no checkpoints with it on; the hex routes do not offer it yet. Off (the default) is byte-identical.
 - LES nests: `box_perturbation` (opt-in, per domain): random theta forcing in boxes inside every chosen face of a
   nest child, after DeLeon et al. (2018) and Ma & Senocak (2023), as ERF's box perturbation (BSD-3). `"source"`
   forces the theta tendency, `"direct"` theta itself; layers and offset per face, box size and depth from the parent

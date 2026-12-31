@@ -3574,6 +3574,11 @@ class RunConfig:
     # urban (kernels/shinhong_480.cu, SH8_BEP_RURAL_DRAG).  Off is WRF's.
     shinhong_bep_rural_drag: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    # The IFS gravity-wave drag (OpenIFS CY48R1.1; woof.core.ifs_gwd), WRF route, opt-in: 1 runs the Lott-Miller
+    # subgrid-orography scheme (GWDRAG, its coefficients applied implicitly after the PBL scheme) and the
+    # Warner-McIntyre-Scinocca non-orographic scheme (GWDRAG_WMS, at its own step, tendencies held between calls)
+    # from the IFS subgrid-orography statics (woof.static.ifs_sso).  0 (default) is every earlier run.
+    ifs_gwd: int = _config_field(default=0, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -11368,6 +11373,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             "clock moves, so a nonzero cudt would apply them over an "
             "interval the run did not take.")
     validate_bmj_rad_feedback_config(cfg)
+    validate_ifs_gwd_config(cfg)
     if getattr(cfg, "kim_tofd", False) and not float(cfg.tofd_factor) > 0.0:
         raise ConfigurationRefused(
             "tofd_factor must be positive with kim_tofd on: the form-drag "
@@ -13212,3 +13218,16 @@ RUC_OPTION_IDENTITY_EVIDENCE: dict[str, tuple[object, str]] = {
 def soil_ingest_precondition(cfg) -> str | None:
     """None: every land scheme starts from every source (Pleim-Xiu since 3.1)."""
     return None
+
+
+def validate_ifs_gwd_config(cfg) -> None:
+    """``ifs_gwd`` (woof.core.ifs_gwd): 0 or 1, and never beside a WRF orographic drag (gwd_opt), which would drag the
+    same subgrid orography twice."""
+    value = int(getattr(cfg, "ifs_gwd", 0) or 0)
+    if value not in (0, 1):
+        raise ConfigurationRefused(f"ifs_gwd must be 0 (off) or 1 (the IFS orographic and non-orographic drag); "
+                                   f"got {value}")
+    if value and int(getattr(cfg, "gwd_opt", 0) or 0):
+        raise ConfigurationRefused(
+            f"ifs_gwd = 1 with gwd_opt = {int(cfg.gwd_opt)}: both drag the subgrid orography, so the run would apply "
+            "it twice; set gwd_opt = 0 with the IFS drag, or ifs_gwd = 0")
