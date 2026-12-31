@@ -79,7 +79,21 @@ _RTE_ONE_MINUS_EXP = Rewrite(
     edits=(("(exp(-z.v) - r.v) / z.v;", "(static_cast<decltype(z.v)>(exp(-z.v)) - r.v) / z.v;"),),
 )
 
-REWRITES: tuple[Rewrite, ...] = (_NOAH_SSTEP, _RTE_ONE_MINUS_EXP)
+# CAM radiation's scratch frame (woof/core/kernels/cam3_emissivity.cu, WRF-route ra_lw/ra_sw_physics = 3).  Every
+# frame is built on the column's CamState, which lives in the device workspace, but the translator's space probe
+# also sees the constructor's unbound parameter and found the field in two spaces, so it refused the struct
+# ("'CamScratchFrame' holds pointers in two address spaces").  Naming the field's space (as GFL's lane pointer
+# does) keeps it a plain device pointer; the arithmetic is untouched.
+_CAM_SCRATCH_FRAME = Rewrite(
+    name="CamScratchFrame device state",
+    twin="woof_space:device",
+    scope="struct CamScratchFrame{",
+    marker="struct CamScratchFrame{CamState* state;unsigned long long saved;",
+    edits=(("struct CamScratchFrame{CamState* state;",
+            'struct CamScratchFrame{CamState* state __attribute__((annotate("woof_space:device")));'),),
+)
+
+REWRITES: tuple[Rewrite, ...] = (_NOAH_SSTEP, _RTE_ONE_MINUS_EXP, _CAM_SCRATCH_FRAME)
 
 
 def apply(source: str) -> str:
