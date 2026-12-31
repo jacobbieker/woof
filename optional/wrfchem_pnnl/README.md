@@ -49,7 +49,12 @@ Registry's species indices and the namelist, then, one thread per column on the 
 columns each (`tests/test_wrfchem_pnnl_mosaic_driver_parity.py`).  MOSAIC's dust schemes (dust_opt 2 and 13) record a
 fatal if reached.
 
-Not bound to a forecast yet: CBM-Z's gas phase and the `chem_opt` door follow (the roadmap's P11 rows).
+CBM-Z's gas phase (`woof_wrfchem_pnnl.cbmz.Cbmz`): `cbmz_driver` (the mechanism, integrated box by box by
+RODAS3), `cbmz_addemiss_anthro` and `cbmz_init_wrf_mixrats`, one thread per column, bitwise against `oracle/cbmz`
+on 28 columns each (`tests/test_wrfchem_pnnl_cbmz_parity.py`).  A box whose RODAS integration fails records a fatal
+where WRF falls back to LSODES.
+
+Not bound to a forecast yet: the `chem_opt = 7` door follows (the roadmap's P11 rows).
 
 BEIS 3.1.4 (`bio_emiss_opt = 2`, WRF v4.8.1): `chem/module_bioemi_beis314.F`'s `bio_emissions_beis314` and
 `add_biogenics`' BEIS314 case run one thread per column (`woof_wrfchem_pnnl/beis.py`, `beis.cu`), bitwise against
