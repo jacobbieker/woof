@@ -3316,6 +3316,17 @@ oracle-local SAVE hooks are bound to their defaults there, because Metal
 cannot hold one reference that may be device or thread memory; a forecast
 never sets them. The Metal gate runs after merging (see the PR).
 
+### RRFS NSSL two-moment on Metal
+
+The hex RRFS NSSL two-moment module (`mp_nssl2m`, two and three moments) runs on Metal through the
+translator, in strict and fast numerics. Strict Metal words equal CUDA's (pinned in
+`components/hex/tests/test_rrfs_nssl_device_words.py`); fast numerics differ from CUDA's fast words by a
+few binary32 rounding steps (largest difference relative to each field's range about 3e-6). The translator
+learned what the module needs: a plain struct's space-generic member takes the space of what is stored in
+it, a function-local array that a device pointer field is also given lives in a per-thread device slot,
+methods of a space-generic struct called on an object in device memory get a device-qualified copy, and a
+dependent member-template call resolves by its name and object.
+
 The CAM unit compiles with NVRTC `--Ofast-compile=min`. NVRTC's default
 optimisation of this one 14,000-line unit needed 13-15 GB of host memory
 and more than 15 minutes; `min` takes about 0.6 GB and 3 minutes, and it
