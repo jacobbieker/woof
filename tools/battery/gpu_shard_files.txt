@@ -3049,6 +3049,12 @@ tests/test_ad_tempo_clear_air.py
 # Tests of the 3.0.20 repairs (faults found by the physics and dynamics checks of 21 and 22 Dec 2026).
 
 tests/test_first_forecast_of_a_process_gpu.py
+tests/test_obstacle_diffusion.py
+tests/test_rcon_warm_rime_twin.py
+tests/test_wrfchem_pnnl_cbmz_parity.py
+tests/test_wrfchem_pnnl_mosaic_driver_parity.py
+tests/test_nest_loglaw.py
+tests/test_box_perturbation.py
 # SHARD-2-BEGIN
 tests/test_gf_deep_cuda.py
 tests/test_gf_shallow_cuda.py
@@ -3091,7 +3097,3 @@ tests/test_ntiedtke_prep_parity.py
 tests/test_ntiedtke_uscale_parity.py
 tests/test_ntiedtke_workspace.py
 tests/test_gf_closed_column.py
-tests/test_obstacle_diffusion.py
-tests/test_rcon_warm_rime_twin.py
-tests/test_wrfchem_pnnl_cbmz_parity.py
-tests/test_wrfchem_pnnl_mosaic_driver_parity.py

@@ -413,7 +413,7 @@ _DOMAIN_RUN_OVERRIDES = (
     "obstacle_relax_factor", "obstacle_drag_coefficient", "obstacle_wall_z0",
     "obstacle_heat_opt", "obstacle_wall_temperature",
     "obstacle_roof_temperature", "obstacle_diffusion_opt",
-    "obstacle_roof_temperature", "nest_loglaw_fill", "nest_loglaw_z0",
+    "nest_loglaw_fill", "nest_loglaw_z0",
     "kf_edrates",
     "maxiens", "maxens", "maxens2", "maxens3", "ensdim", "cu_diag", "convtrans_avglen_m",
     # The SAS-family keys, on the Grell keys' terms (tree_runs_sas below):
