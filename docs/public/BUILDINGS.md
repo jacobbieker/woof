@@ -618,6 +618,83 @@ stay so. It is also still changing at 10 minutes. In 3-D
 of street, a random start of 0.05 m/s) a heated windward wall no longer
 weakens the vortex; the table under the hex dycore below has the numbers.
 
+### Live surfaces: the facet energy balance (`obstacle_heat_opt = 2`)
+
+`obstacle_heat_opt = 2` (woof's own, WRF route, per domain) gives every
+heated surface of option 1 a live temperature. Each surface is a *facet*: a
+skin node and a slab of four equal layers behind it (five nodes, the last
+the inside surface).
+
+```toml
+[[domain]]
+obstacle_opt = 1
+obstacle_file = "buildings_d03.nc"
+obstacle_heat_opt = 2
+obstacle_wall_temperature = 293.0     # K, every facade's start
+obstacle_roof_temperature = 293.0     # K, every roof's start
+obstacle_indoor_temperature = 295.0   # K, the indoor air behind every facet
+obstacle_wall_material = "brick"      # default concrete
+obstacle_roof_material = "asphalt"    # default concrete
+```
+
+- **Materials** (`woof.core.obstacle_facets.MATERIALS`): concrete, brick,
+  stone, asphalt and wood, each with a slab thickness, conductivity,
+  volumetric heat capacity, albedo and emissivity (dry values from Oke 1987,
+  *Boundary Layer Climates*).
+- **Air side**: the Louis (1979) wall function. Roofs use BEP+BEM's
+  `flux_flat` with its stability functions over half the cell height, as
+  option 1 does. Facades use the same law, neutral (buoyancy acts along a
+  wall, not across it), over half the wall-normal spacing, with the wind
+  along the wall (v and w on an x facade, u and w on a y facade).
+- **Inside**: the inside surface exchanges heat with the indoor air through
+  ISO 6946's interior surface coefficients (1/0.13 W m-2 K-1 on walls,
+  1/0.10 on roofs).
+- **Conduction**: one backward-Euler step per model step, after the last RK
+  stage, from that stage's air-side flux. That is the flux the air took
+  over the whole step, so the heat the air gains is the heat the facets give
+  up. Each slab stores exactly the heat its two surfaces take (the rows of
+  its tridiagonal system telescope). The temperatures are float32 pairs,
+  because one step's increment is often far below one float32 word of
+  300 K.
+
+The shortwave and longwave terms are in the step (`q_sw`, `lw_in`) but are
+zero until the radiation coupling lands; until then a facet sees only the
+air and the indoor air.
+
+The facets are checkpointed as records keyed by face, `(global mass-cell
+index) * 5 + slot` (slots x-, x+, y-, y+, roof), sorted by key, in the
+`facets/` namespace. The key names a face of the whole domain, not a rank's
+window, so records from any rank layout gather to the same bytes
+(`obstacle_facets.gather`). A resume installs them by key and refuses
+records of other faces. Obstacles still run resident only, so a two-rank
+facet run waits for multi-card obstacles.
+
+Exact mode refuses the option by name, because WRF has no resolved-building
+energy balance to match; correct mode runs it. The hex mesh refuses it by
+name (it takes options 0 and 1). Off, nothing is imported and runs are
+unchanged. Two kernels (`kernels/obstacle_facets.cu`, CUDA and Metal,
+rounding to nearest with no contraction) run one thread per heated cell and
+one per facet.
+
+**Checks** (`tests/test_obstacle_facets.py`, CUDA and Metal):
+
+- Four layers with 100 W m-2 into a 0.3 m concrete slab, insulated inside:
+  after 100 h the profile about its mean matches the analytic quasi-steady
+  profile `(Q D / k)(1/3 - x/D + x^2 / 2D^2)` and the mean warms at
+  `Q / (C D)`. Forty layers match the Fourier series of the transient at
+  5.6 h.
+- With every surface term on, each slab's change of heat content equals
+  `dt (q_surf + q_inside)` to a relative 1e-4.
+- The heated canyon (`obstacle_canyon.run_facets`, H/W = 1, the leeward
+  wall's facets started 10 K above the air, one minute, RTX 3070): wall
+  flux 52 W m-2 and skin cooling 0.04 K. The slabs' heat change matches
+  their surface fluxes to 5e-8, and the air's theta gain matches the
+  facets' heat to 0.988, as option 1's air side does.
+- With no buildings the run steps to the words of the run without
+  obstacles. A checkpoint continues to the words of the unbroken run, the
+  facet records included, and records split over two column windows (each
+  holding the other's edge column) gather to the one-rank bytes.
+
 ### On the hex (MPAS) dycore
 
 `woof hex forecast` takes the same option on the WOOF-physics route and on

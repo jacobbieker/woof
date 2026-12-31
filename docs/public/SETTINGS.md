@@ -995,6 +995,9 @@ out; `woof domain` and the physics profiles write values of their own.
 | `eclipse_dims_every_shortwave` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `kf_convective_snow_ratio` | true | [CONFIGURATION.md](CONFIGURATION.md) |
 | `obstacle_diffusion_opt` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_indoor_temperature` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_wall_material` | "" | [CONFIGURATION.md](CONFIGURATION.md) |
+| `obstacle_roof_material` | "" | [CONFIGURATION.md](CONFIGURATION.md) |
 | `nest_loglaw_fill` | 0 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `nest_loglaw_z0` | 0.1 | [CONFIGURATION.md](CONFIGURATION.md) |
 | `box_perturbation` | "off" | [CONFIGURATION.md](CONFIGURATION.md) |
