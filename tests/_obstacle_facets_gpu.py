@@ -345,7 +345,7 @@ def _driver_sun():
                             sina=cp.zeros((ny, nx), cp.float32),
                             cosa=cp.ones((ny, nx), cp.float32))
     of.update_sun(state, cfg, facets)
-    assert facets.sun_period == 24
+    assert facets.sun_period == 24 * 600.0
     q = facets.device["q_sw"].get().astype(np.float64)
     roof = facets.slot == 4
     # 16:05 UTC in Edinburgh at the solstice: the sun is in the south-west,

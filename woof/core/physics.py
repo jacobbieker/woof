@@ -8636,6 +8636,10 @@ class PhysicsDriver:
             eclipse.update(state,cfg,self.radiation_callable)
         if eclipse is not None and not eclipse.ready():
             radiation_due = True  # Cold cache needs its first undimmed producer.
+        if radiation_due and getattr(self, "obstacle_sun_geography", None) is not None:
+            # The facets' sun follows the radiation call it reads
+            # (woof.core.obstacle_facets.update_sun).
+            self.obstacle_sun_call = float(state.elapsed_seconds)
         if radiation_due:
             if (self.cam_ozone is not None
                     and self.cam_ozone.mode == "root-climatology"):

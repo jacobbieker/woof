@@ -1650,6 +1650,9 @@ DRIVER_REBUILT_ATTRS = frozenset({
     # obstacle_heat_opt = 2's sun geography (epoch, latitudes, longitudes,
     # centre column): recreated the same way.
     "obstacle_sun_geography",
+    # The model time of the last radiation call the facets read: absent
+    # after a resume, where the facets take the regular cadence's call.
+    "obstacle_sun_call",
     # Device tables and diagnostics rebuilt; QKE carriers persist.  The
     # fitch_wrf carrier (woof.core.wind_farm.WrfFitchFarm) holds only the
     # uploaded layout and the TKE factor -- WRF's POWER lives in ``fields``,

@@ -695,7 +695,7 @@ obstacle_roof_material = "asphalt"    # default concrete
   because one step's increment is often far below one float32 word of
   300 K.
 
-**Shortwave.** Once per radiation period each facet absorbs
+**Shortwave.** At every radiation call each facet absorbs
 
 `(1 - albedo) (DNI cos_i lit + SWDDIF F_sky + albedo_ground (SWDDIR + SWDDIF) F_ground)`
 
@@ -714,7 +714,7 @@ hemisphere is other walls. A periodic axis wraps rays. Beyond an open side
 the ground is taken flat and bare. A run without a shortwave scheme gives
 the facets no shortwave. A scheme that hands over sunlight but no split is
 refused by name at the first period. The shortwave is recomputed from the
-held fields and the period's time, so a resume needs no extra record.
+held fields and the call's time, so a resume needs no extra record.
 
 The longwave term is in the step (`lw_in`) but stays off until the
 longwave coupling lands.
