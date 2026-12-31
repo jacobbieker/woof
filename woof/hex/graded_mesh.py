@@ -127,21 +127,9 @@ def _angles_and_positions(unit: np.ndarray, radius: float, dtype) -> dict[str, n
     }
 
 
-def graded_sphere_mesh(
-    *,
-    level: int = 5,
-    zoom: float = 12.0,
-    radius: float = EARTH_RADIUS,
-    dtype=np.float32,
-) -> Mesh:
-    """A defect-free variable-resolution MPAS mesh, stored at ``dtype``.
-
-    Cells are the points, mesh vertices are the Delaunay circumcentres, and
-    every metric is the exact binary64 spherical measure of the figure the
-    connectivity describes.  Nothing is approximated except by the final cast
-    to ``dtype``, which is the point: that cast is what the arc-length check
-    has to tolerate.
-    """
+def _graded_points(level: int, zoom: float):
+    """The cell points on the unit sphere, their Delaunay triangles and the
+    triangles' circumcentres (the mesh vertices)."""
 
     base = _icosahedral_points(level)
     # Exact icosahedral symmetry puts cocircular quadruples on the sphere, and
@@ -150,20 +138,142 @@ def graded_sphere_mesh(
     # anything a generator would emit.  A deterministic jitter at a few per
     # cent of the (uniform) base spacing removes it, and the conformal map
     # carries it as the same few per cent of the local spacing everywhere.
-    base = base + np.random.default_rng(20260823).normal(scale=1.0e-3, size=base.shape)
+    #
+    # The jitter is 1e-3 absolute through level 5 (about 3 % of the spacing
+    # there) and halves with each finer level, so it stays that share of the
+    # spacing.  Held at 1e-3, it was 6 % of the spacing at level 6 and 13 % at
+    # level 7: enough to push circumcentres out of their triangles.
+    jitter = 1.0e-3 if level <= 5 else 1.0e-3 * 0.5 ** (level - 5)
+    base = base + np.random.default_rng(20260823).normal(scale=jitter, size=base.shape)
     base /= np.linalg.norm(base, axis=1)[:, None]
     unit = _conformal_zoom(base, zoom) @ _generic_rotation().T
     unit /= np.linalg.norm(unit, axis=1)[:, None]
 
     triangles = ConvexHull(unit, qhull_options="Qt").simplices.astype(np.int64)
-    n_cells = unit.shape[0]
-    n_vertices = triangles.shape[0]
-
     corner = [unit[triangles[:, index]] for index in range(3)]
     normal = np.cross(corner[1] - corner[0], corner[2] - corner[0])
     normal /= np.linalg.norm(normal, axis=1)[:, None]
     outward = np.where(np.einsum("ij,ij->i", normal, corner[0]) < 0.0, -1.0, 1.0)
     vertex_unit = normal * outward[:, None]
+    return unit, triangles, corner, vertex_unit
+
+
+def _centring_margin(unit, triangles, vertex_unit) -> float:
+    """The smallest signed half-kite over all triangles, as a fraction of its
+    triangle's area.
+
+    The kites tile both the triangles and the Voronoi cells only while every
+    circumcentre lies inside its own triangle (a well-centred triangulation).
+    The conformal zoom keeps a fine mesh well-centred, but on a coarse one
+    (42 or 162 points) a strong zoom bends whole triangles until their
+    circumcentres fall outside: the unsigned kites then overlap and areaCell
+    no longer sums to the sphere.  A positive margin rules that out.
+    """
+
+    def signed(first, second, third):
+        triple = np.einsum("ij,ij->i", first, np.cross(second, third))
+        denominator = (
+            1.0
+            + np.einsum("ij,ij->i", first, second)
+            + np.einsum("ij,ij->i", second, third)
+            + np.einsum("ij,ij->i", third, first)
+        )
+        return 2.0 * np.arctan2(triple, denominator)
+
+    corner = [unit[triangles[:, index]] for index in range(3)]
+    orientation = np.sign(np.einsum("ij,ij->i", corner[0], np.cross(corner[1], corner[2])))
+    whole = np.abs(signed(corner[0], corner[1], corner[2]))
+    smallest = np.inf
+    for index in range(3):
+        here = corner[index]
+        left = corner[(index + 1) % 3]
+        right = corner[(index + 2) % 3]
+        first_middle = (here + left) / np.linalg.norm(here + left, axis=1)[:, None]
+        second_middle = (here + right) / np.linalg.norm(here + right, axis=1)[:, None]
+        for half in (
+            signed(here, first_middle, vertex_unit),
+            signed(here, vertex_unit, second_middle),
+        ):
+            smallest = min(smallest, float(np.min(half * orientation / whole)))
+    return smallest
+
+
+#: The zoom a caller gets by default: spacing from 1/12 to 12 times uniform.
+DEFAULT_ZOOM = 12.0
+
+#: The smallest half-kite a mesh may carry, as a fraction of its triangle.
+#: Zero would put a circumcentre on an edge.  The tightest mesh this module
+#: built before the margin existed that still closed (level 3 at zoom 12)
+#: carries 0.013; levels 4-8 carry 0.025-0.08 at any zoom up to 12.
+CENTRING_MARGIN = 1.0e-2
+
+
+def well_centred_zoom(level: int, zoom: float = DEFAULT_ZOOM) -> float:
+    """``zoom`` if the mesh at ``level`` is well-centred there (half-kites at
+    least :data:`CENTRING_MARGIN`), else the well-centred end of a 40-step
+    bisection on log zoom between 1 and ``zoom`` (deterministic).  Zoom 1, the
+    jittered uniform icosahedron, is well-centred at every level."""
+
+    def valid(value: float) -> bool:
+        return _centring_margin(*_without_corner(_graded_points(level, value))) >= CENTRING_MARGIN
+
+    if valid(zoom):
+        return float(zoom)
+    low, high = 0.0, math.log(zoom)
+    for _ in range(40):
+        middle = 0.5 * (low + high)
+        if valid(math.exp(middle)):
+            low = middle
+        else:
+            high = middle
+    return math.exp(low)
+
+
+def _without_corner(points):
+    unit, triangles, _corner, vertex_unit = points
+    return unit, triangles, vertex_unit
+
+
+def graded_sphere_mesh(
+    *,
+    level: int = 5,
+    zoom: float | None = None,
+    radius: float = EARTH_RADIUS,
+    dtype=np.float32,
+) -> Mesh:
+    """A defect-free variable-resolution MPAS mesh, stored at ``dtype``.
+
+    ``zoom`` unset means :data:`DEFAULT_ZOOM` where the mesh stays
+    well-centred at that zoom (every level from 3 up), and otherwise the
+    largest zoom that does (:func:`well_centred_zoom`; levels 1 and 2 cannot
+    carry a factor-12 grading on 42 or 162 points).  An explicit ``zoom``
+    whose triangulation is not well-centred is refused by name: its kites
+    would overlap and its areas would not close.  The zoom used is recorded
+    in ``provenance["synthetic_construction"]["zoom"]``.
+
+    Cells are the points, mesh vertices are the Delaunay circumcentres, and
+    every metric is the exact binary64 spherical measure of the figure the
+    connectivity describes.  Nothing is approximated except by the final cast
+    to ``dtype``, which is the point: that cast is what the arc-length check
+    has to tolerate.
+    """
+
+    if zoom is None:
+        zoom = well_centred_zoom(level)
+    points = _graded_points(level, zoom)
+    margin = _centring_margin(*_without_corner(points))
+    if margin < CENTRING_MARGIN:
+        raise ValueError(
+            f"graded_sphere_mesh(level={level}, zoom={zoom}) is not well-centred: "
+            f"a circumcentre lies outside its triangle (smallest half-kite "
+            f"{margin:.3g} of its triangle), so the kites overlap and areaCell "
+            f"would not sum to the sphere.  The largest zoom that closes at this "
+            f"level is {well_centred_zoom(level, zoom):.4g}; leave zoom unset to "
+            f"get it, or raise the level."
+        )
+    unit, triangles, corner, vertex_unit = points
+    n_cells = unit.shape[0]
+    n_vertices = triangles.shape[0]
 
     pairs = np.sort(
         np.concatenate(
@@ -300,6 +410,8 @@ def graded_sphere_mesh(
         "sphere_closure_relative_error": float(
             abs(area_cell.sum() / (4.0 * math.pi * radius * radius) - 1.0)
         ),
+        "zoom": float(zoom),
+        "centring_margin": float(margin),
         "min_dc_metres": float(exact_dc.min()),
         "max_dc_metres": float(exact_dc.max()),
         "min_dv_metres": float(exact_dv.min()),
