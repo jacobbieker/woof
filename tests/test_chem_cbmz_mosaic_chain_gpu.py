@@ -157,7 +157,8 @@ def _forecast(steps):
     from test_chem_transport import _bubble_case
     from woof.core.dycore import run_steps
 
-    cfg, state = _bubble_case(chem_sets="cbmz_mosaic_4bin", chem_conv_tr=0, n2o5_hetchem=1)
+    # No PBL scheme: the dycore's LES closure mixes the chem rows (chem_vertmx.les_mixing).
+    cfg, state = _bubble_case(chem_sets="cbmz_mosaic_4bin", chem_conv_tr=0, n2o5_hetchem=1, diff_opt=2, km_opt=2)
     ny, nx = state.p.shape[1:]
     state.physics = SimpleNamespace(fields={"xlat": cp.full((ny, nx), 45.0, cp.float32),
                                             "xlong": cp.full((ny, nx), 0.0, cp.float32)})
