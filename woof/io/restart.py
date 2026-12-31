@@ -7166,6 +7166,10 @@ def _require_config_match(stored_config: dict, cfg, path, *,
             # list (chem_sets, chem_sources, eta_levels); compare in that
             # spelling or a tuple-valued field could never match itself.
             live = list(live)
+        if isinstance(stored, tuple):
+            # A header read back without JSON (an in-memory or npz echo)
+            # keeps the tuple (box_perturbation_layers); same spelling.
+            stored = list(stored)
         if (stored is absent and key in CHEM_RUN_FIELDS
                 and live == _json_default(key)):
             # The chem block (woof/config.py after adaptive_nest_lattice):

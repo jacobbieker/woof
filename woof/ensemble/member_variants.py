@@ -157,6 +157,15 @@ def variant_configuration(raw, variant):
     return changed
 
 
+def _hashable(value):
+    """``value`` with every list a tuple and every dict a sorted item tuple, so it can key a dict."""
+    if isinstance(value, (list, tuple)):
+        return tuple(_hashable(item) for item in value)
+    if isinstance(value, dict):
+        return tuple(sorted((key, _hashable(item)) for key, item in value.items()))
+    return value
+
+
 def _canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"),
                       default=lambda item: item.isoformat()).encode("utf-8")
@@ -354,6 +363,7 @@ def require_distinct_variants(raw, variants, *, experiments, trajectories=(), fe
             key = (key, variant["anomaly"])
         if variant.get("seed") is not None:
             key = (key, "seed", variant["seed"])
+        key = _hashable(key)  # a start selector can hold a list (box_perturbation_layers)
         if key in previous:
             raise ValueError(f"member variants {previous[key]} and {variant['name']} select identical "
                              "land and surface states; repeating them would fabricate ensemble size")
