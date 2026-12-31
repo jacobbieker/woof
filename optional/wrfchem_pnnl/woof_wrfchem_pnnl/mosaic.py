@@ -26,7 +26,7 @@ CHUNK = 2048
 
 
 #: the driver layer's sea salt and dust code takes binary32 log10 too (glibc's log10f words)
-_DEPS_EXTRA = {"mosaic_driver.cu": ("log10_flt32.cuh",)}
+_DEPS_EXTRA = {"mosaic_driver.cu": ("log10_flt32.cuh",), "cbmz.cu": ("log10_flt32.cuh",)}
 
 
 def _source(kernel: Path = KERNEL) -> str:
@@ -91,9 +91,10 @@ def setup_counts(kernel: Path = KERNEL) -> tuple[int, int, int]:
 
 
 def module_bytes(kernel: Path = KERNEL) -> int:
-    """sizeof(MosaicModule): its members in order, C's natural alignment."""
+    """sizeof the unit's module struct (MosaicModule, CbmzModule): its members in order, C's natural alignment."""
     text = kernel.read_text(encoding="utf-8")
-    body = text[text.index("struct MosaicModule {") + len("struct MosaicModule {"):]
+    head = re.search(r"struct \w+Module \{", text)      # MosaicModule, CbmzModule
+    body = text[head.end():]
     body = body[:body.index("};")]
     size, align = 0, 4
     for line in body.strip().splitlines():
