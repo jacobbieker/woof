@@ -107,7 +107,7 @@ CARRIED_KEYS: dict[str, type] = {
 CARRIED_DYNAMICS_KEYS = ("chem_adv_opt", "chem_mix2_off", "chem_mix6_off")
 
 #: Every RunConfig field a WRF namelist can now spell through this door.
-CHEM_DOOR_RUN_FIELDS = frozenset(CARRIED_KEYS) | frozenset(CARRIED_DYNAMICS_KEYS)
+CHEM_DOOR_RUN_FIELDS = frozenset(CARRIED_KEYS) | frozenset(CARRIED_DYNAMICS_KEYS) | {"n2o5_hetchem"}
 
 #: Output and file-naming controls: they decide what WRF-Chem writes or what
 #: its input files are called, never what the chemistry computes.  WOOF reads
@@ -282,7 +282,8 @@ def _equal(value, default) -> bool:
 def carried_menu() -> str:
     from woof.chem_table import catalog
 
-    rows = [f"chem_opt = {row.wrf_chem_opt} ({row.name})"
+    rows = [f"chem_opt = {row.wrf_chem_opt} ({row.name}"
+            + (", the Battelle/PNNL opt-in" if row.wrf_chem_opt in PNNL_TERMS_CHEM_OPT else "") + ")"
             for row in catalog().sets.values()
             if row.wrf_chem_opt is not None and not row.test_only
             and row.wrf_chem_opt not in PLANNED_CHEM_OPT]
@@ -339,6 +340,16 @@ def import_chem_section(entries: dict, *, max_dom: int, fork: bool,
             "(emission, transport, deposition and any feedback all absent). "
             "Next: pick one of those packages, or set chem_opt = 0 to run "
             "the meteorology without chemistry." + package_status(chem_opt))
+    if chem_opt in PNNL_TERMS_CHEM_OPT:
+        from woof import optin
+        reason = optin.unavailable_reason("wrfchem_pnnl")
+        if reason is not None:
+            raise error(
+                "chem", "chem_opt", values,
+                f"WRF-Chem package chem_opt = {chem_opt} ({PNNL_TERMS_CHEM_OPT[chem_opt]}) runs only in the "
+                "Battelle/PNNL opt-in: its CBM-Z/MOSAIC source carries Battelle/PNNL terms of use (research "
+                "and educational use; commercial use by request to the authors), not a licence grant, so it "
+                f"is in no wheel and no default build.  Here: {reason}.")
     from woof.chem_table import catalog
 
     fix("chem", "chem_opt", values, chem_set,
@@ -414,6 +425,12 @@ def import_chem_section(entries: dict, *, max_dom: int, fork: bool,
             # :244-256): RunConfig.aer_drydep_opt = 111, woof/core/
             # chem_vertmx.py.
             shared[key] = 111
+            continue
+        if key == "n2o5_hetchem" and _runs(chem_set, "aerosol.mosaic"):
+            # MOSAIC's N2O5 uptake (module_mosaic_therm.F aerosolmtc, n2o5_flag): 0, 1 or 2, carried
+            if len(set(map(repr, active))) != 1 or active[0] not in (0, 1, 2):
+                raise error("chem", key, values, "takes one of 0, 1, 2 for the whole tree")
+            shared[key] = active[0]
             continue
         if key in UNCARRIED_PROCESS_SWITCHES:
             # Decided on the switch, never on the Registry default: several
@@ -553,8 +570,8 @@ PROCESS_SWITCH_CARRIERS = {"gas_drydep_opt": {"drydep.wesely": 1},
                            "phot_opt": {"photolysis.ftuv": 3},
                            "emiss_opt": {"emission.radm2": 3,
                                          "emission.inventory": 6},
-                           "gas_ic_opt": {"chem.radm2": 1},
-                           "aer_ic_opt": {"aerosol.sorgam": 1}}
+                           "gas_ic_opt": {"chem.radm2": 1, "chem.cbmz": 1},
+                           "aer_ic_opt": {"aerosol.sorgam": 1, "aerosol.mosaic": 1}}
 CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
                      "drydep.gocart": "core/chem_drydep_aerosol.py",
                      "drydep.sorgam": "core/chem_sorgam_drydep.py",
@@ -564,7 +581,10 @@ CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
                      "chem.radm2": "core/chem_radm2.py (cold_start: "
                                    "make_chem_profile)",
                      "aerosol.sorgam": "core/chem_sorgam.py (cold_start: "
-                                       "aerosols_sorgam_init)"}
+                                       "aerosols_sorgam_init)",
+                     "chem.cbmz": "core/chem_cbmz.py (cold_start: make_chem_profile)",
+                     "aerosol.mosaic": "core/chem_mosaic.py (mosaic_init_wrf_mixrats is compiled out "
+                                       "in WRF)"}
 #: Carried emission processes that emit only from the inventory sources the
 #: switch enables (_sources_for): with the switch at 0 nothing is enabled and
 #: nothing is emitted, WRF's own emiss_opt = 0.

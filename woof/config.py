@@ -2010,6 +2010,9 @@ class RunConfig:
     #: University of Cologne dust scheme's emission model under
     #: dust_opt = 4: 1 Shao (2001), 2 Shao (2004), 3 Shao (2011).
     dust_schme: int = _config_field(default=2, kw_only=True)
+    #: WRF ``&chem n2o5_hetchem`` (registry.chem, default 0): MOSAIC's N2O5 heterogeneous uptake (0 off, 1 with
+    #: Cl-, 2 without), read only by the CBMZ_MOSAIC_4BIN set's aerosol.mosaic (the PNNL opt-in).
+    n2o5_hetchem: int = _config_field(default=0, kw_only=True)
     # The WRF v4.7.1 fire (SFIRE) namelist, appended keyword-only so the
     # positional API and the order of every field above are unchanged.
     # Names, types and defaults are woof.sfire_config.FireRunFields'
@@ -7553,7 +7556,8 @@ CHEM_RUN_FIELDS = (
     "aerosol_mp_coupling", "simple_dir_fdb", "enh_vermix", "flam_part",
     "aer_drydep_opt", "photdt", "so2so4_qc_threshold",
     "inventory_temporal_profiles", "fire_diurnal_profile", "bio_emiss_opt",
-    "bioemdt", "bio_emiss_input", "conv_tr_wetscav", "conv_tr_aqchem", "dust_schme")
+    "bioemdt", "bio_emiss_input", "conv_tr_wetscav", "conv_tr_aqchem", "dust_schme",
+    "n2o5_hetchem")
 
 #: Every RunConfig field of the fire (SFIRE) block, in declaration order,
 #: appended keyword-only after CHEM_RUN_FIELDS: inert while ``ifire`` is 0
@@ -9548,6 +9552,14 @@ def validate_chem_config(cfg) -> None:
         table = load_chem_table(cfg)
     except ChemTableError as error:
         raise ConfigurationRefused(str(error)) from error
+    n2o5 = getattr(cfg, "n2o5_hetchem", 0)
+    if isinstance(n2o5, bool) or n2o5 not in (0, 1, 2):
+        raise ConfigurationRefused(f"n2o5_hetchem must be 0, 1 or 2 (WRF's integer), got {n2o5!r}.")
+    if n2o5 and not table.rows_for("aerosol.mosaic"):
+        raise ConfigurationRefused(
+            f"n2o5_hetchem = {n2o5} switches MOSAIC's N2O5 heterogeneous uptake, and this selection "
+            f"({list(sets)}) runs no MOSAIC aerosol (aerosol.mosaic, the CBMZ_MOSAIC_4BIN set): the switch would "
+            "do nothing.  Next: set it to 0.")
     photdt = getattr(cfg, "photdt", 0.0)
     if isinstance(photdt, bool) or not isinstance(photdt, (int, float)) \
             or not math.isfinite(photdt):
