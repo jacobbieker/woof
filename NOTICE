@@ -1674,6 +1674,30 @@ cover carries terms of its own:
     pins only the published object metadata (sizes, checksums, grids).
     The fallback-region outlines in woof/data/gem15_fallback_regions.v1.json
     are Natural Earth 1:110m admin-0 countries (public domain).
+  * Building heights read by `woof buildings` (woof/static/building_heights.py;
+    licences checked on the publishers' pages on 2026-12-31; none of this
+    data is redistributed with WOOF; reads go to the user's cache and the
+    product carries each contributing source's attribution):
+    - Scottish Public Sector LiDAR DSM and DTM (phases 1-6), read
+      anonymously from the AWS Open Data bucket srsp-open-data:
+      Open Government Licence v3.0 (the phase 2 LAZ point clouds are under
+      the Non-Commercial Government Licence and are not read). "Contains
+      public sector information licensed under the Open Government Licence
+      v3.0", Crown copyright Scottish Government and partners.
+    - Environment Agency LIDAR Composite 1 m last-return DSM and DTM
+      (England), read from the EA's public WCS: Open Government Licence
+      v3.0, "(c) Environment Agency copyright and/or database right 2022".
+    - GHSL GHS-BUILT-H R2023A (net building height, 2018) and GHS-BUILT-S
+      R2023A (built surface, 2020), European Commission Joint Research
+      Centre, read anonymously from the AWS Open Data bucket jrc-ghsl:
+      CC BY 4.0. Changes made: each 100 m cell is laid out as a block of
+      10 m sub-pixels.
+    - 3DBAG (tudelft3d and 3DGI), read from its WFS on request
+      (--heights 3dbag): CC BY 4.0, "(c) 3DBAG by tudelft3d and 3DGI".
+    - Overture Maps, Microsoft GlobalMLBuildingFootprints and OpenStreetMap
+      footprints are ODbL 1.0 and are read only on the user's explicit
+      opt-in (--allow-odbl); a derived database shared publicly must
+      itself be ODbL.
   * woof/data/geog_repairs/gmted2010_e180_glo30.npz (the terrain of land
     east of 180 degrees that the WPS GMTED2010 tiles store as 0 m) carries
     heights averaged from the Copernicus DEM GLO-30: produced using
@@ -1978,6 +2002,18 @@ tools/tuvx_oracle) derive from MUSICA, CheMPAS-A and NCAR TUV-x. Their
 Apache-2.0 grants, the MPAS licence for the CheMPAS-A fixture and the
 statement that no GPL text from TUV-x is copied are retained in
 licenses/NOTICE-NCAR-MICM.txt and licenses/NOTICE-NCAR-TUVX.txt.
+ECMWF OpenIFS single-column model (IFS column-physics oracle)
+--------------------------------------------------------------
+The oracle fixtures under tests/data/openifs_scm_oracle and
+tests/data/ifs_gwd_oracle (with tools/openifs_scm_oracle and
+tools/ifs_gwd_oracle) are output words of the OpenIFS CY48R1.1
+single-column model and of its gravity-wave drag routines (github.com/ecmwf-ifs/openifs, tag
+openifs-48r1.1_20261116), built and run outside this tree; no OpenIFS
+source is copied, and the Meteo-France-owned DDH and FULLPOS parts are
+not used. OpenIFS's Apache-2.0 licence and NOTICE are retained in
+licenses/LICENSE-OpenIFS-Apache-2.0.txt and
+licenses/NOTICE-ECMWF-OpenIFS.txt for the IFS physics ports that grade
+against these fixtures.
 Independently written snow optics and layered snow/ice transfer
 ---------------------------------------------------------------
 Written from papers, not bitwise to WRF. New code uses Apache-2.0.
