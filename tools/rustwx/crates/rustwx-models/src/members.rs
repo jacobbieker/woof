@@ -280,7 +280,7 @@ pub fn member_url(source: SourceId, request: &ModelRunRequest) -> Option<String>
         .replace("{hh}", &format!("{:02}", request.cycle.hour_utc))
         .replace("{fff}", &format!("{:03}", request.forecast_hour))
         .replace("{token}", &member.token);
-    Some(format!("{base}{relative}"))
+    Some(rw_http::retarget_nomads(&format!("{base}{relative}")))
 }
 
 #[cfg(test)]

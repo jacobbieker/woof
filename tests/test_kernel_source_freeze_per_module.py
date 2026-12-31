@@ -345,6 +345,12 @@ BASELINE_PINNED: dict[str, str] = {
     # (tests/test_hex_obstacle_heat.py: every face's word equals the probe's,
     # the air gains what the surfaces give); the WRF-route kernels unchanged.
     "obstacle_heat": "277cd39b1fedafd6ae9765b4db27c41151c644c8abd2bd3dbc95ca19b7c5eb0c",
+    # The opt-in obstacle diffusion closure (obstacle_diffusion_opt = 1,
+    # woof's own; composes smag2d.cu, which keeps its bytes): a new unit,
+    # open cells' words independent of the solid cells and an open column's
+    # words wrf_smag_vd_s's (tests/test_obstacle_diffusion.py); off, never
+    # loaded.
+    "obstacle_diffusion": "2d7e6823f499c6dcd70769dbd4cea84cb2466cab7597303913eec5e5a0b7d28c",
     # The opt-in blowing-snow sublimation (blowing_snow = "dery-yau", woof's
     # own, written from Dery & Yau 2001/2002): a new unit, against the float64
     # paper formulas (tests/test_blowing_snow.py); off, never loaded.
@@ -1760,7 +1766,7 @@ BASELINE_PINNED: dict[str, str] = {
     'etanew': '0c4f7bd1f3f0e055b127ef730562798546a5cfaba1bef52cd091db8926f18dc3',
     'idealscmsfclay': '52bc878fab77015d31c79d1c1be7b0af3ee32b9885323f5d7214358c3ee927d6',
     # The experimental physics options (cloud_shadow_3d, pbl3d_opt, p3_wet_ice_refl), opt-in.
-    'cloud_shadow3d': '0ae7e611c9e5e5868db19fceeaa06acffde5a0e5a9d8f24178ea1605bc8d769b',
+    'cloud_shadow3d': '1a28a5015bb0865e075cd9b9ca695de7b9f44743329003c61ea8e09fc66d5cec',
     'pbl3d': '9f07fe893fc21a5f75b531edb42d0f9ac89d976b73ef6afbe512fa23e9eb5eb7',
     'p3_wet_ice': '968245aa500f168cf6b1061859f4e56ec5d134ff71db90597cce68ec3ed8846e',
     # r290 exact-chain intake: source identity, numerical gates separate.
@@ -2146,7 +2152,7 @@ PINNED_HEADERS = {
     # r290 exact-chain intake: source identity, numerical gates separate.
     # 24 Dec 2026: WB14 and WB15 as in thompson_column_generated.cuh, and the ground gets the cloud water of a lowest layer
     # that empties; behind defines a strict run does not set.
-    'rcon_generated.cuh': '15759e6327d2dfad0fd3df60fca591a5400dd4cff2e30792bd2f6d92b81761dd',
+    'rcon_generated.cuh': 'cbff80a5430a4920f489fe5154b4ad1ca1fa3b91fc7fe6adbe925082070f2ade',
     'rcon_math.cuh': 'addef84feb517485b080087a191922e8c6633a12a4610cc2e6a7217c7cb19831',
     # 3.0.18: the reflectivity gives rain at or below nrmin the scheme's own number; strict numerics keeps WRF's words.
     'udm_generated.cuh': 'f011e12f7a40c89730eecce9b20c8d3316e5e6cea8b61e67e660c64b2a1b4918',

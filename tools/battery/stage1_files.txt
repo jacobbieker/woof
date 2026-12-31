@@ -5487,3 +5487,4 @@ tests/test_no_unreachable_definitions.py
 tests/test_metal_woof_data.py
 tests/test_nomads_host.py
 tests/test_building_heights.py
+tests/test_building_split.py

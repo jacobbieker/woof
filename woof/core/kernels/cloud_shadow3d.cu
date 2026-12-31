@@ -215,8 +215,11 @@ extern "C" __global__ void cloud_shadow3d_slant(
                             const real t = zw[hi + hit];
                             const real met = b + f * (t - b) - ground;
                             // A layer below this ground (fog in the next
-                            // valley) is not on the path.
-                            weight = fminf(fmaxf(1.0f + 2.0f * met / (t - b), 0.0f), 1.0f);
+                            // valley) is not on the path.  One of no
+                            // thickness is on it unless it lies below the
+                            // ground (met / (t - b) is 0 / 0 at the ground).
+                            weight = t != b ? fminf(fmaxf(1.0f + 2.0f * met / (t - b), 0.0f), 1.0f)
+                                            : (met < 0.0f ? 0.0f : 1.0f);
                             s = cs3d_reach(fmaxf(met, 0.0f), mu, sine);
                         }
                     }
@@ -318,7 +321,7 @@ extern "C" __global__ void cloud_shadow3d_ring(
 //   open = the beam an unclouded column receives
 //   direct  = scheme direct * T3 / T1                          where T3 <= T1
 //           = scheme direct + (open - scheme direct) (T3 - T1) / (1 - T1)
-//                                                              where T3 > T1
+//                                                              where T3 > T1, T1 < 1
 //   diffuse = scheme diffuse - scattered + arriving
 // The direct flux is the scheme's where the two paths agree, the open beam
 // where the slanted one is clear, nothing where it is blocked, and never more
@@ -347,8 +350,10 @@ extern "C" __global__ void cloud_shadow3d_flux(
         const real t3 = through[c];
         const real open = fmaxf(cs3d_open(clear[c], mu), b);
         // 1e-4: two opaque paths leave the scheme's own remainder.
+        // A clear column (T1 = 1) whose nine rays add up a word above 1
+        // has paths that agree: its beam stays the scheme's.
         if (t3 <= t1) b = b * ((t3 + 1.0e-4f) / (t1 + 1.0e-4f));
-        else b = b + (open - b) * (t3 - t1) / (1.0f - t1);
+        else if (t1 < 1.0f) b = b + (open - b) * (t3 - t1) / (1.0f - t1);
         d = fmaxf(d - scattered[c] + arriving[c], 0.0f);
     }
     direct_out[c] = b;

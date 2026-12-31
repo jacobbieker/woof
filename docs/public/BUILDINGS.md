@@ -372,6 +372,98 @@ against 0.86, bias -7.8 against -8.2 m; 25 m: r 0.96 against 0.93, bias
 -0.7 against -0.8 m); for those with parts, the tops now follow the parts
 (25 m: r 0.84 against the tallest part, from 0.73).
 
+### The grey zone: one map, split building by building (`--split-resolved`)
+
+Between about 50 and 500 m a grid sees the large buildings whole and the
+small ones only as texture. Giving the whole product to both
+`obstacle_file` and `urban_param_file` would count every building twice:
+its drag and heat in the obstacles and again in the canopy scheme.
+`--split-resolved N` (opt-in) splits one product in two, building by
+building:
+
+```bash
+woof buildings --namelist namelist.wps --domain 3 --split-resolved 2 \
+    --output d03_resolved.nc --subgrid-output d03_subgrid.nc
+```
+
+- A building is a block of building pixels joined edge to edge. A
+  terrace or a courtyard block is therefore one building, and every wall
+  belongs to exactly one building. Pixels that touch only at a corner
+  share no wall and are two buildings.
+- A building is resolved when the square root of its plan area is at least
+  `N` grid spacings (`sqrt(dx dy)`). Resolved buildings go to `--output`
+  (name it in `obstacle_file`). The rest go to `--subgrid-output`, whose
+  `URB_PARAM` the urban scheme reads (name it in `urban_param_file`).
+- Each building pixel goes to one product only. Open ground stays open in
+  both, and unknown pixels stay unknown in both. So both products sample
+  the same ground, and every sum the product takes adds up: resolved plus
+  sub-grid is the whole. This covers plan area, wall area, frontal area
+  in the four directions, and building volume by height bin.
+- Both receipts carry the split (`urban_split`: the threshold, building
+  counts, a shared `pair` id, and each file's `role`). They also carry the
+  drag and heat budget, for each term: the whole, the resolved and
+  sub-grid parts, the resolved share, and the closure for the domain and
+  for the worst cell. Frontal area is the drag term that both schemes
+  read. Plan area, wall area and volume are the surfaces that exchange
+  heat and the mass that stores it. If the budget does not close to
+  1e-5, the split is refused.
+- The limits are the single products, word for word. With nothing
+  resolved (a large `N`), the sub-grid product's planes and `URB_PARAM`
+  are the unsplit product's, and the obstacle product holds no building.
+  With everything resolved (`N = 0`), the reverse holds.
+- WRF-route domains only. `--hex-mesh` refuses the split.
+
+Drag across a grid ladder (`tests/test_building_split.py`): an idealised
+3 km city of 100 detached buildings, 8 to 250 m across, split at `N = 2`.
+The domain's frontal area is the same 262,057 m2 at every spacing from
+50 to 500 m, and it closes exactly (0 in every term and every cell).
+Only the share moves, and it falls steadily as the grid coarsens. The
+resolved share of frontal area is 0.70 at 50 m (32 buildings) and 0.39
+at 100 m (13). From 150 m on it is 0: no building there is 300 m across.
+
+A column whose buildings are all resolved has no sub-grid building left
+(`HGT_URB2D = 0`). On an urban land-use column, `urban_var_init` would then
+fall back to the URBPARM table morphology, and the table's buildings would
+sit on top of the resolved ones. `urban_scale_opt = 2` (below) runs the
+pair without that fallback.
+
+### One scheme per column (`urban_scale_opt`)
+
+`urban_scale_opt` (per domain, opt-in, needs `sf_urban_physics = 1`, `2`
+or `3`) makes each column's buildings the business of one scheme
+(`woof/core/urban_scale.py`):
+
+- `urban_scale_opt = 1` is the per-domain rule.
+  - A domain whose larger spacing is above `urban_scale_dx_m` (default and
+    maximum 500 m) runs the canopy scheme alone on `urban_param_file`, and
+    obstacles are refused there.
+  - A domain at or below the threshold runs the obstacles alone on
+    `obstacle_file`, and `urban_param_file` is refused there. The canopy
+    scheme still runs tree-wide, but it gets `FRC_URB2D = 0` on every
+    column where the obstacle product has a building, so the column is
+    the natural surface under resolved buildings.
+- `urban_scale_opt = 2` runs one split's two halves on one domain: the
+  resolved product in `obstacle_file` and the sub-grid product in
+  `urban_param_file`. The receipts' pair ids and roles must match. A
+  column whose buildings are all resolved gets `FRC_URB2D = 0`. A column
+  with any sub-grid building keeps its urban fraction and its sub-grid
+  morphology.
+
+The fractions are set once on the host when the urban model initialises,
+on CUDA and Metal alike. The canopy kernels are unchanged, since they
+already run nothing on a column with no urban fraction. Both limits are
+the single-scheme runs word for word (`tests/test_urban_scale.py`, 3
+physics steps). With nothing resolved, option 2 equals the canopy scheme
+alone on the unsplit product, and so does option 1 above its threshold.
+With everything resolved, option 2 equals option 1 below its threshold.
+Urban land-use columns where the product has no building keep WRF's table
+morphology in every case, as `urban_param_file` alone does.
+
+Limits. `sf_urban_physics` is a tree-wide key, so BEP and BEP+BEM (which
+need a PBL scheme) still cannot run on a tree whose LES nests have none.
+Under option 1, such a tree uses the single-layer UCM. The obstacles
+exchange heat only through `obstacle_heat_opt`.
+
 ## Resolved obstacles in the model (`obstacle_opt = 1`)
 
 On an LES or other high-resolution domain (grid spacing up to 500 m;
@@ -445,6 +537,48 @@ horseshoe shrinks to 0.25 H and the wake reattaches at 2.4 H. A real case
 runs a surface layer on the ground. Eight cells per H under-resolve the
 horseshoe; Martinuzzi and Tropea's 1.0 H is a channel flow at
 Re_H = 4e4.
+
+### Walls closed to sub-grid diffusion (`obstacle_diffusion_opt = 1`)
+
+The obstacles block momentum, so advection through a facade or roof stops
+with its wind. The LES closure's down-gradient fluxes do not know the
+walls, so by default theta, moisture, TKE and chem still diffuse between a
+solid cell and the air beside, above or below it. `obstacle_diffusion_opt
+= 1` (woof's own, default 0, per domain, with `obstacle_opt = 1` or `2`)
+closes those faces: every sub-grid scalar flux through a face of a solid
+cell is zero, horizontal and vertical.
+
+```toml
+[[domain]]
+obstacle_opt = 1
+obstacle_file = "buildings_d03.nc"
+obstacle_diffusion_opt = 1
+```
+
+It acts on the PBL-off LES closure (`diff_opt = 2`, `km_opt = 2` or `3`,
+`bl_pbl_physics = 0`), which other mixing refuses by name. The horizontal
+operator writes every face flux before it takes their divergence; the
+closed faces (a solid cell on either side) are zeroed in between. The
+vertical operator (`kernels/obstacle_diffusion.cu`, which composes
+`smag2d.cu`) takes a zero flux at every w face with a solid cell above or
+below. Solid cells are those of `obstacle_solid_fraction`, the same cells
+that block momentum. Every other face keeps the operator's own expression,
+so cells away from the walls, and a domain with no solid cell, step to the
+words of the option off. Not closed: the ground's surface fluxes, the
+sixth-order filter (`diff_6th_opt`) and advection through the porous
+faces' relaxed velocity.
+
+**Checks** (`tests/test_obstacle_diffusion.py`, CUDA and Metal): with the
+diffusivities held fixed, perturbing only the solid cells leaves every open
+cell's tendency word unchanged (it changes every one beside a wall without
+the closure); cells with no solid cell within two cells keep the unclosed
+words; a domain with no solid cell steps the words of the option off. In
+still air beside a building that starts 1 K warmer than the air (the
+street canyon, 50 steps of 0.1 s), the open air gains 245 K kg of theta
+without the closure and 223 K kg with it: the closure removes the
+diffusion share (about 9 %); the rest is the dynamics' (the unbalanced
+start's pressure adjustment and advection through the porous faces'
+relaxed wind), which it does not touch.
 
 ### Heat from the obstacles (`obstacle_heat_opt = 1`)
 
@@ -1206,9 +1340,9 @@ database you share publicly must itself be under ODbL. The product's
 - Resolved obstacles (`obstacle_opt = 1`) act on momentum only unless
   `obstacle_heat_opt = 1` adds heat from fixed-temperature surfaces. Scalars are
   not masked: advection through a blocked face stops with its wind, but
-  sub-grid diffusion across a wall does not. `obstacle_opt = 2` keeps chem
-  rows out of the solid cells (see [CONFIGURATION.md](CONFIGURATION.md));
-  theta, moisture and TKE are still not masked. Buildings exchange no
+  sub-grid diffusion across a wall does not unless `obstacle_diffusion_opt
+  = 1` closes it (LES closure only). `obstacle_opt = 2` keeps chem rows out
+  of the solid cells (see [CONFIGURATION.md](CONFIGURATION.md)). Buildings exchange no
   moisture. Their surface temperatures are prescribed, with no wall layers,
   indoor air, radiation or shading.
 - Buildings in the specified or nested boundary ring of a domain, or
