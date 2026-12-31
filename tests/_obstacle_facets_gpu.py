@@ -436,7 +436,7 @@ def _canyon_radiation():
     sun = dict(direction=(-np.cos(np.deg2rad(40.0)), 0.0, np.sin(np.deg2rad(40.0))),
                direct_horizontal=500.0, diffuse=100.0, ground_albedo=0.2)
     lw = dict(sky=330.0, ground_temperature=305.0, ground_emissivity=0.95)
-    m = oc.run_facets(minutes=1.0, heat="leeward", delta_t=0.0, sun=sun,
+    m = oc.run_facets(minutes=1.0, heat="leeward", delta_t=10.0, sun=sun,
                       longwave=lw)
     print(m)
     assert not m["nan"]
