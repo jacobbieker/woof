@@ -79,7 +79,7 @@ import numpy as np
 MODE = "wrf_chem"
 #: The process keys hex runs (woof.chem_table.CHEM_PROCESS_MODULES).
 PORTED_PROCESSES = frozenset((
-    "emission.dust", "emission.seasalt", "emission.inventory", "drydep.wesely", "drydep.gocart",
+    "emission.dust", "emission.seasalt", "emission.dms", "emission.inventory", "drydep.wesely", "drydep.gocart",
     "mixing.vertmx", "settling.gocart", "aging.gocart", "wetdep.ls", "optics.gocart",
     "coupling.thompson", "emission.fire", "plumerise.freitas",
     # RADM2 / RADM2SORG (chem_opt 1/2): WRF-Chem's gas phase, Fast-TUV photolysis, anthropogenic emissions

@@ -64,7 +64,7 @@
   },
   "front_doors": [
     {"name": "aws-open-data", "base_url": "https://noaa-gefs-pds.s3.amazonaws.com/"},
-    {"name": "nomads", "base_url": "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gens/prod/"}
+    {"name": "nomads", "base_url": "https://nomads.hpc.noaa.gov/pub/data/nccf/com/gens/prod/"}
   ],
   "notes": {
     "counting": "31 forecasts exist (gec00 + gep01..gep30) but every message encodes numberOfForecastsInEnsemble = 30: the octet counts perturbed members only, control excluded. The declared member set above is the sizing authority; the encoded value is verified as identity evidence and never used to size anything.",

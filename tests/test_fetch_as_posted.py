@@ -778,7 +778,7 @@ def test_a_pinned_native_prefix_waits_for_an_intermediate_s3_soil_object(
         asked.append(url)
         # The operational mirror already serves every lead. Only the
         # chosen archive's pressure object for the intermediate lead lags.
-        if "nomads.ncep.noaa.gov" in url:
+        if "nomads.hpc.noaa.gov" in url:
             return True
         return soil_posted[0] or "wrfprsf17.grib2" not in url
 
@@ -1107,7 +1107,7 @@ def test_a_refused_head_is_asked_again_as_a_one_byte_get(head, get, expected):
     ("https://mirror.example/x", 429, None),
     ("https://mirror.example/x", 503, None),
     # NCEP's missing-path row already reads its 403.
-    ("https://nomads.ncep.noaa.gov/pub/x", 403, None),
+    ("https://nomads.hpc.noaa.gov/pub/x", 403, None),
     # No answer at all: left to the transfer, whose own checks decide.
     ("https://mirror.example/x", "timeout", None)])
 def test_an_answered_or_unheard_head_is_not_asked_again(url, head, expected):

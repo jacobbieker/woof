@@ -35,7 +35,7 @@ def test_an_ordinary_install_still_walks_nomads_first(monkeypatch):
     cycle = datetime(2026, 9, 30, 12)
     assert fetch_endpoints.serving_ladder("hrrr", cycle=cycle, now=cycle)[0].name == "nomads"
     assert go_cli.pinned_transport({"source": "hrrr"}) == (None, None)
-    assert fetch_pool.host_worker_cap("nomads.ncep.noaa.gov", 6) == 2
+    assert fetch_pool.host_worker_cap("nomads.hpc.noaa.gov", 6) == 2
     # Since the GFS archive lane (32dea003f45, development branch) the S3
     # host declares dated layouts, and pinning a layout host makes the fetch
     # take whole objects itself (fetch._fetch_main), so the pin is admitted;
@@ -51,7 +51,7 @@ def test_aws_policy_pins_each_source_but_preserves_a_nomads_only_primary(aws_pol
             source, cycle=cycle, now=cycle, pinned="nomads")] == [host]
     assert [r.name for r in fetch_endpoints.serving_ladder("aigfs", cycle=cycle, now=cycle)] == ["nomads"]
     assert fetch.requested_as_posted(SimpleNamespace(source="aigfs", as_posted=True)) is True
-    assert fetch_pool.host_worker_cap("nomads.ncep.noaa.gov", 6) == 1
+    assert fetch_pool.host_worker_cap("nomads.hpc.noaa.gov", 6) == 1
     assert fetch_pool.host_worker_cap("noaa-hrrr-bdp-pds.s3.amazonaws.com", 6) == 6
 
 
@@ -80,7 +80,7 @@ def test_latest_does_not_accept_a_nomads_only_cycle_when_aws_is_missing(aws_poli
 
     def probe(url):
         seen.append(url)
-        return "nomads.ncep.noaa.gov" in url
+        return "nomads.hpc.noaa.gov" in url
 
     with pytest.raises(RuntimeError, match="on s3"):
         fetch.resolve_latest_cycle("hrrr", 12, now=datetime(2026, 9, 30, 23, 59), probe=probe)
