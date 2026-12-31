@@ -6487,7 +6487,7 @@
    },
    {
     "file": "woof/backend/metal/workarounds.py",
-    "sha256": "beb371970c59988844271c1ebcc6439363dd225c65d467080a2892c2ea0d957d"
+    "sha256": "7f5e0f1fd991be5ef07ec4ad642268ae94cb7915bcbe4a1ddaa0792dd014ba1b"
    },
    {
     "file": "woof/backend/translate/__init__.py",

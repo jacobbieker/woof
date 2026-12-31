@@ -667,6 +667,10 @@ STATE_INFRA_ATTRS = frozenset({
     # obstacle_diffusion_opt = 1's closed-face lists and solid mask (same
     # attach, same product binding; no prognostic state).
     "_obstacle_diffusion",
+    # A split run's slab/tile window of the domain and the lists kept per
+    # window (woof.core.obstacles.configure_window; same attach, same
+    # product binding).
+    "_obstacle_window", "_obstacle_windows",
     # obstacle_heat_opt = 2's facets (woof.core.obstacle_facets): rebuilt by
     # the same attach; their temperatures ride in the facets/ namespace as
     # records keyed by face, held in _obstacle_facets_restored until the

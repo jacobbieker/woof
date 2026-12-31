@@ -12,6 +12,13 @@ releases and is kept as upstream wrote it.
   SWDDIF times each facet's sky view factor and the ground's reflection times its ground view factor (512
   cosine-weighted rays per facet at attach). Shadows match exact ray-box geometry; view factors match the analytic
   cube and 2-D canyon. Off, nothing changes. CUDA and Metal.
+- Resolved obstacles run on split grids: `obstacle_opt = 1` or `2`, with `obstacle_heat_opt` and
+  `obstacle_diffusion_opt`, are no longer refused on `[devices]` (multi-card) or `[tiles]` (streamed) runs. Each
+  slab or tile builds its obstacle faces and masks from the domain's buildings product and boundary ring cropped to
+  its window, so a building across a seam is kept and one in the domain's boundary ring is dropped, as in the
+  one-card run. Split runs write the one-card words (1x2, 2x2 and 2x1 slabs and streamed tiles, on one card).
+  Without obstacles nothing changes. `obstacle_heat_opt = 2` (facets with live temperatures) stays refused by name
+  on split runs: no slab store or split checkpoint carries its facet state yet.
 - Resolved obstacles: new opt-in `obstacle_heat_opt = 2` (woof's own, WRF route, correct mode; exact mode and the
   hex mesh refuse it by name) gives every resolved facade and roof a live temperature: a skin and a four-layer slab
   per surface (`obstacle_wall_material`, `obstacle_roof_material`: concrete, brick, stone, asphalt, wood), the Louis

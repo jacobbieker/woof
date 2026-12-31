@@ -76,12 +76,13 @@ __all__ = ["InventoryFrames", "InventoryFrameError", "INVENTORY_PROCESSES",
 #: rows, and the GOCART rows of WRF-Chem's emiss_opt = 6 block
 #: (``emission.inventory``), which read the inventory's own fields (bc, oc,
 #: so2) or the GOCART split of its PM (:func:`inventory_field`).
-INVENTORY_PROCESSES = frozenset({"emission.radm2", "emission.inventory"})
+INVENTORY_PROCESSES = frozenset({"emission.radm2", "emission.inventory", "emission.cbmz"})
 
 SPECIATION_ROOT = Path(__file__).resolve().parent / "data" / "chem" / "speciation"
 
 #: The speciation each process applies.
-_PROCESS_SPECIATION = {"emission.radm2": "radm2", "emission.inventory": "gocart"}
+_PROCESS_SPECIATION = {"emission.radm2": "radm2", "emission.inventory": "gocart",
+                       "emission.cbmz": "cbmz_mosaic"}
 
 #: Selector members an inventory archive must pin for this provider.
 _ARCHIVE_KEYS = ("url", "archive", "archive_sha256", "archive_bytes", "member",
@@ -800,13 +801,20 @@ def radm2_emission_frames(provider: InventoryFrames, source: str,
     """
     from woof.core.chem_radm2_emiss import EMISSIONS
 
-    document, _digest = load_speciation("radm2")
+    return speciation_frames(provider, source, valid_time, "radm2", EMISSIONS)
+
+
+def speciation_frames(provider: InventoryFrames, source: str, valid_time, speciation: str,
+                      names) -> dict[str, np.ndarray]:
+    """:func:`radm2_emission_frames` for the speciation ``speciation`` and its rows ``names``."""
+    EMISSIONS = tuple(names)
+    document, _digest = load_speciation(speciation)
     outputs = document["outputs"]
     missing = [name for name in EMISSIONS if name not in outputs]
     if missing:
         raise InventoryFrameError(
-            f"speciation radm2 has no rows for {missing}, which "
-            "launch_radm2_emiss reads")
+            f"speciation {speciation} has no rows for {missing}, which its "
+            "emission process reads")
     inputs = {}
 
     def read(field):
@@ -849,7 +857,7 @@ def _source_sha256(catalog, row) -> str:
 
 def radm2_emission_receipt(provider: InventoryFrames, source: str,
                            frames: dict[str, np.ndarray],
-                           valid_time: datetime | None = None) -> dict:
+                           valid_time: datetime | None = None, speciation: str = "radm2") -> dict:
     """What the forecast receipt records about ``frames`` from ``source``.
 
     Keys: ``source``, ``source_file``, ``source_sha256`` (the row file's
@@ -861,7 +869,7 @@ def radm2_emission_receipt(provider: InventoryFrames, source: str,
     ``cell_area_m2``).
     """
     row = provider.source(source)
-    document, digest = load_speciation("radm2")
+    document, digest = load_speciation(speciation)
     fields = sorted({term["field"] for spec in document["outputs"].values()
                      for term in spec["terms"]})
     archives = {}
@@ -894,7 +902,7 @@ def radm2_emission_receipt(provider: InventoryFrames, source: str,
         "source_sha256": _source_sha256(catalog, row),
         "synthetic": row.format == "synthetic",
         "archives": archives,
-        "speciation": "woof/data/chem/speciation/radm2.v1.json",
+        "speciation": f"woof/data/chem/speciation/{speciation}.v1.json",
         "speciation_sha256": digest,
         "time_profile": provider.time_profile(source, valid_time),
         "valid_time": None if valid_time is None else valid_time.isoformat(),

@@ -2525,8 +2525,7 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   refused, as after any change to the physics seam;
 - an option matrix that runs generic-seam column options through a real
   hex forecast on CUDA and Metal. Every row runs, is refused by name
-  with its reason, or records its failure: CAM radiation is refused on
-  Metal, GFDL-Eta on the 149-level case (nominal eta), MAD-WRF
+  with its reason, or records its failure: GFDL-Eta on the 149-level case (nominal eta), MAD-WRF
   (species row) and any shortwave-only or radiation-off run with Noah-MP
   (no GLW source). On the 149-level case the CUDA rows for WSM3, WSM5,
   WSM7, WDM5, WDM7, BouLac, QNSE (PBL and surface layer), Multiscale
@@ -2553,8 +2552,19 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   80 or 128 levels or by the pre-sync Grell-Freitas. On CUDA, KF-CuP,
   mp38 (its hail set staged with `woof fetch-tables --schemes
   thompson38`), Eta and MAD-WRF run, and the RUC, `topo_wind=1` and
-  SLUCM entries are the summer file's. CAM radiation is still refused
-  on Metal by name. SLUCM stops at the first step on both backends with
+  SLUCM entries are the summer file's. CAM radiation (`ra_lw_physics`/`ra_sw_physics = 3`), refused on
+  Metal by name in that refresh, now runs there: the fast image's
+  absorption workers keep the column header in their workspace slot on
+  Metal (`woof/backend/metal/workarounds.py`, the same operations), and
+  a one-hour `arwen_mpas_column` forecast on x1.2562 with CAM runs on
+  Metal and on CUDA. In the default numerics its words through the
+  production radiation object are within 0.015 W/m2 and 0.015 K/day of
+  CUDA's words without multiply-add contraction (0.08 W/m2 with it).
+  Strict numerics stays refused on Metal by name: where liquid and ice
+  clouds share a column, its shortwave takes 40 to 65 W/m2 more at the
+  surface there than on CUDA, from the same cloud fraction and optical
+  depths (either cloud alone gives CUDA's words exactly).
+  SLUCM stops at the first step on both backends with
   WRF's own canopy error (see below). Slab and Pleim-Xiu, run on inits
   with their own soil levels (`option-matrix-summer-soil.json`), run
   their hour on both backends, ungraded because the baseline has no
@@ -3994,7 +4004,7 @@ coagulation) and its driver layer (set-up, chem-array mapping, dry
 deposition, aerosol emissions with sea salt), and CBM-Z's gas phase
 (RODAS3, anthropogenic gas emissions), bitwise against WRF v4.8.1 on CUDA
 and Metal, run in a forecast by `chem_opt = 7` (the `cbmz_mosaic_4bin`
-set, without dry deposition or emissions so far); `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
+set, with Wesely and MOSAIC dry deposition and emiss_opt 4 emissions; sea salt and dust not yet); `WOOF_ENABLE_WRFCHEM_PNNL=1`, never in the wheels), or is generated from
 your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
