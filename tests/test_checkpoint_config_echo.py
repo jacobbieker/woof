@@ -343,6 +343,17 @@ MOVED = {
                                     dx=5.0, dy=5.0, obstacle_diffusion_opt=1),
                                {"obstacle_opt", "obstacle_file",
                                 "obstacle_diffusion_opt"}),
+    # The facet energy balance rides obstacle_opt = 1 (and its file) with
+    # its surface temperatures.
+    "obstacle_indoor_temperature": (
+        dict(obstacle_opt=1, obstacle_file="city.nc", dx=5.0, dy=5.0,
+             obstacle_heat_opt=2, obstacle_wall_temperature=300.0,
+             obstacle_roof_temperature=300.0,
+             obstacle_indoor_temperature=295.0,
+             obstacle_wall_material="brick"),
+        {"obstacle_opt", "obstacle_file", "obstacle_heat_opt",
+         "obstacle_wall_temperature", "obstacle_roof_temperature",
+         "obstacle_indoor_temperature", "obstacle_wall_material"}),
     # The nest-edge log-law share, on a nested domain.
     "nest_loglaw_fill": (dict(nested=True, nest_loglaw_fill=1,
                               nest_loglaw_z0=0.5),
@@ -518,6 +529,8 @@ DEFAULT_OFF = frozenset({
     *__import__("woof.config", fromlist=["x"]).NEST_LOGLAW_RUN_DEFAULTS,
     # The opt-in one-map urban scale rule, each absent at its default.
     *__import__("woof.config", fromlist=["x"]).URBAN_SCALE_RUN_DEFAULTS,
+    # The opt-in facet energy balance's keys, each absent at its default.
+    *__import__("woof.config", fromlist=["x"]).OBSTACLE_FACET_RUN_DEFAULTS,
     # The opt-in TSI forcing (woof.spacewx), absent while off.
     "solar_tsi_opt", "solar_tsi_source", "solar_tsi_mode",
     # The opt-in ionosphere history (woof.spacewx), absent while off.
@@ -1229,6 +1242,7 @@ def test_the_digest_drops_what_the_echo_drops():
     "obstacle_opt", "obstacle_relax_factor", "obstacle_heat_opt",
     "obstacle_diffusion_opt",
     "nest_loglaw_fill",
+    "obstacle_indoor_temperature",
 ))
 def test_inherited_default_off_fields_bind_both_restart_directions(field):
     """An old header may omit the default, never an active selector."""

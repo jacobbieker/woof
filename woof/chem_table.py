@@ -95,6 +95,8 @@ CHEM_PROCESS_MODULES: Mapping[str, str] = MappingProxyType({
     # CBMZ_MOSAIC_4BIN (chem_opt 7): the Battelle/PNNL opt-in's code (optional/wrfchem_pnnl)
     "chem.cbmz": "woof.core.chem_cbmz",
     "aerosol.mosaic": "woof.core.chem_mosaic",
+    "drydep.mosaic": "woof.core.chem_mosaic_drydep",
+    "emission.cbmz": "woof.core.chem_cbmz_emiss",
 })
 
 #: The module of a process the run brings to every transported row
@@ -649,13 +651,20 @@ def _for_sets(row: SpeciesRow, sets) -> SpeciesRow:
     """``row`` with the boundary entries this selection reads: an entry
     gated by ``sets`` (schema) fills the row only when one of them is
     selected."""
-    kept = tuple(ref for ref in row.boundary
-                 if not ref.get("sets") or any(name in ref["sets"] for name in sets))
-    if len(kept) == len(row.boundary):
-        return row
     from dataclasses import replace
 
-    return replace(row, boundary=kept)
+    kept = tuple(ref for ref in row.boundary
+                 if not ref.get("sets") or any(name in ref["sets"] for name in sets))
+    if len(kept) != len(row.boundary):
+        row = replace(row, boundary=kept)
+    wesely = (row.drydep or {}).get("wesely")
+    if wesely is not None and wesely.get("by_set") is not None:
+        # schema drydep.wesely.by_set: the selected set's own block, else the
+        # block without the key, so other selections see the row unchanged.
+        chosen = next((wesely["by_set"][name] for name in sets if name in wesely["by_set"]),
+                      {k: v for k, v in wesely.items() if k != "by_set"})
+        row = replace(row, drydep=_freeze({**_thaw(row.drydep), "wesely": _thaw(chosen)}))
+    return row
 
 
 def load_sets(sets: Sequence[str], sources: Iterable[str] = (), *,

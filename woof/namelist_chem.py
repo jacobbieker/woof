@@ -566,10 +566,12 @@ def _refuse_defaulted_switch(chem_set, switches, entries, error) -> None:
 #: emission.inventory.
 PROCESS_SWITCH_CARRIERS = {"gas_drydep_opt": {"drydep.wesely": 1},
                            "aer_drydep_opt": {"drydep.gocart": 1,
-                                              "drydep.sorgam": 1},
+                                              "drydep.sorgam": 1,
+                                              "drydep.mosaic": 1},
                            "phot_opt": {"photolysis.ftuv": 3},
                            "emiss_opt": {"emission.radm2": 3,
-                                         "emission.inventory": 6},
+                                         "emission.inventory": 6,
+                                         "emission.cbmz": 4},
                            "gas_ic_opt": {"chem.radm2": 1, "chem.cbmz": 1},
                            "aer_ic_opt": {"aerosol.sorgam": 1, "aerosol.mosaic": 1}}
 CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
@@ -583,12 +585,14 @@ CHEM_PROCESS_PATH = {"drydep.wesely": "core/chem_drydep_gas.py",
                      "aerosol.sorgam": "core/chem_sorgam.py (cold_start: "
                                        "aerosols_sorgam_init)",
                      "chem.cbmz": "core/chem_cbmz.py (cold_start: make_chem_profile)",
+                     "drydep.mosaic": "core/chem_mosaic_drydep.py",
+                     "emission.cbmz": "core/chem_cbmz_emiss.py",
                      "aerosol.mosaic": "core/chem_mosaic.py (mosaic_init_wrf_mixrats is compiled out "
                                        "in WRF)"}
 #: Carried emission processes that emit only from the inventory sources the
 #: switch enables (_sources_for): with the switch at 0 nothing is enabled and
 #: nothing is emitted, WRF's own emiss_opt = 0.
-SOURCE_GATED_PROCESSES = frozenset({"emission.radm2", "emission.inventory"})
+SOURCE_GATED_PROCESSES = frozenset({"emission.radm2", "emission.inventory", "emission.cbmz"})
 
 
 def _runs(chem_set: str, process: str) -> bool:
@@ -629,7 +633,8 @@ def _set_rows_with_sources(chem_set: str) -> list[str]:
 #: row that would then have no source.
 EMISSION_SWITCHES = {"emission.fire": "biomass_burn_opt",
                      "emission.inventory": "emiss_opt",
-                     "emission.radm2": "emiss_opt"}
+                     "emission.radm2": "emiss_opt",
+                     "emission.cbmz": "emiss_opt"}
 #: Emission processes whose rows list alternative inventories (the first
 #: entry is the namelist's choice; the others are named in chem_sources by
 #: hand): the door enables only each row's first source, so two inventories
@@ -640,7 +645,7 @@ EMISSION_SWITCHES = {"emission.fire": "biomass_burn_opt",
 #: inventory rows (emission.inventory: so2, bc1, oc1, p25, p10) likewise:
 #: edgar-v81 first, the others named in chem_sources by hand.
 FIRST_SOURCE_ONLY = frozenset({"emission.radm2", "emission.fire",
-                               "emission.inventory"})
+                               "emission.inventory", "emission.cbmz"})
 
 
 def _process_entries(process, row):
@@ -650,6 +655,11 @@ def _process_entries(process, row):
     emission process the rest; FIRST_SOURCE_ONLY keeps the first."""
     from woof.core.chem_radm2_emiss import EMISSIONS
 
+    from woof.core.chem_cbmz_emiss import EMISSIONS as CBMZ_EMISSIONS
+
+    if process == "emission.cbmz":
+        entries = [entry for entry in row.emissions if entry["field"] in CBMZ_EMISSIONS]
+        return entries[:1]
     radm2 = process == "emission.radm2"
     entries = [entry for entry in row.emissions
                if (entry["field"] in EMISSIONS) == radm2]

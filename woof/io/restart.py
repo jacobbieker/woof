@@ -667,6 +667,15 @@ STATE_INFRA_ATTRS = frozenset({
     # obstacle_diffusion_opt = 1's closed-face lists and solid mask (same
     # attach, same product binding; no prognostic state).
     "_obstacle_diffusion",
+    # A split run's slab/tile window of the domain and the lists kept per
+    # window (woof.core.obstacles.configure_window; same attach, same
+    # product binding).
+    "_obstacle_window", "_obstacle_windows",
+    # obstacle_heat_opt = 2's facets (woof.core.obstacle_facets): rebuilt by
+    # the same attach; their temperatures ride in the facets/ namespace as
+    # records keyed by face, held in _obstacle_facets_restored until the
+    # attach installs them.
+    "_obstacle_facets", "_obstacle_facets_restored",
     # chem vertmx's zero exch_h under the LES closure (woof.core.chem_vertmx,
     # WRF's never-written exch_h): a constant, rebuilt on first use.
     "_vertmx_les_exch_h",
@@ -1638,6 +1647,12 @@ DRIVER_REBUILT_ATTRS = frozenset({
     # Recreated from the bound simulation epoch and static coordinates.
     # Evolving solar/RASM values live in serialized scratch, not here.
     "native_diagnostic_epoch", "native_diagnostic_lat", "native_diagnostic_lon",
+    # obstacle_heat_opt = 2's sun geography (epoch, latitudes, longitudes,
+    # centre column): recreated the same way.
+    "obstacle_sun_geography",
+    # The model time of the last radiation call the facets read: absent
+    # after a resume, where the facets take the regular cadence's call.
+    "obstacle_sun_call",
     # Device tables and diagnostics rebuilt; QKE carriers persist.  The
     # fitch_wrf carrier (woof.core.wind_farm.WrfFitchFarm) holds only the
     # uploaded layout and the TKE factor -- WRF's POWER lives in ``fields``,
@@ -3923,6 +3938,7 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
     from woof.config import (NEST_LOGLAW_RUN_DEFAULTS,
+                             OBSTACLE_FACET_RUN_DEFAULTS,
                              OBSTACLE_DIFFUSION_RUN_DEFAULTS,
                              OBSTACLE_HEAT_RUN_DEFAULTS, OBSTACLE_RUN_DEFAULTS,
                              URBAN_SCALE_RUN_DEFAULTS)
@@ -3930,7 +3946,8 @@ def _drop_default_off_run_keys(values: dict) -> None:
                          *OBSTACLE_HEAT_RUN_DEFAULTS.items(),
                          *OBSTACLE_DIFFUSION_RUN_DEFAULTS.items(),
                          *NEST_LOGLAW_RUN_DEFAULTS.items(),
-                         *URBAN_SCALE_RUN_DEFAULTS.items()):
+                         *URBAN_SCALE_RUN_DEFAULTS.items(),
+                         *OBSTACLE_FACET_RUN_DEFAULTS.items()):
         if values.get(key, default) == default:
             values.pop(key, None)
     # The opt-in TSI forcing (woof.spacewx): off is what every earlier
@@ -5980,6 +5997,8 @@ def _prepare_restart(path, state, cfg, *, run_trackers=None,
     if trajectory_payload is not None:
         manifest['trajectory/output_prefix'] = trajectory_payload[1]
     manifest.update(state_manifest(state))
+    from woof.core import obstacle_facets as _facets
+    manifest.update(_facets.manifest(state))
     manifest.update(_scratch_manifest(state))
     manifest.update(held_output_scratch_manifest(state))
     stochastic_header = None
@@ -6087,6 +6106,10 @@ def _prepare_restart(path, state, cfg, *, run_trackers=None,
     if getattr(state, "_setup_feedback_base", None) is not None:
         header["strict_feedback_base"] = {
             "schema": 1, "children": dict(state._feedback_base_children)}
+    from woof.core import obstacle_facets as _facets
+    facet_header = _facets.header(state)
+    if facet_header is not None:
+        header[_facets.HEADER_KEY] = facet_header
     from woof.core.nest_rain_relocation import HEADER_KEY as _RAIN_MOVES, header_rows as _rain_move_rows
     rain_moves = _rain_move_rows(state)
     if rain_moves:
@@ -6500,6 +6523,9 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'nest_loglaw_z0': 0.1,
     'urban_scale_opt': 0,
     'urban_scale_dx_m': 500.0,
+    'obstacle_indoor_temperature': 0.0,
+    'obstacle_wall_material': '',
+    'obstacle_roof_material': '',
     'solar_tsi_opt': 0,
     'solar_tsi_source': '',
     'solar_tsi_mode': 'absolute',
@@ -7404,6 +7430,9 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "obstacle_diffusion_opt": 0,
                           "nest_loglaw_fill": 0, "nest_loglaw_z0": 0.1,
                           "urban_scale_opt": 0, "urban_scale_dx_m": 500.0,
+                          "obstacle_indoor_temperature": 0.0,
+                          "obstacle_wall_material": "",
+                          "obstacle_roof_material": "",
                           "solar_tsi_opt": 0, "solar_tsi_source": "",
                           "solar_tsi_mode": "absolute",
                           "spacewx_ionosphere_opt": 0, "spacewx_f107_source": "",
@@ -7871,6 +7900,9 @@ RESTART_MEMBER_NAMESPACES = (
     # The dedicated stochastic validator checks the exact spectrum inventory,
     # member, recipe and process metadata before this namespace closure.
     "stochastic/", "fire/", "hydro/", "wrf_hydro/", "ocean/", "trajectory/", "feedback_base/", "feedback_geography/", "longstep/",
+    # obstacle_heat_opt = 2's facet records, keyed by face
+    # (woof.core.obstacle_facets.validate checks them).
+    "facets/",
 )
 
 
@@ -11199,6 +11231,11 @@ def _validate_restart(path, state, cfg, *,
     _validate_milbrandt2_stored_restart_state(stored, state, cfg, path)
     _validate_feedback_base(header, stored, state, path)
     _validate_feedback_geography(header, stored, state, path)
+    from woof.core import obstacle_facets as _facets
+    try:
+        _facets.validate(header.get(_facets.HEADER_KEY), stored, cfg)
+    except ValueError as exc:
+        raise RestartMismatchError(f"restart file {path}: {exc}") from exc
     stored_state = {key[len("state/"):]: value
                     for key, value in stored.items()
                     if key.startswith("state/")}
@@ -11421,6 +11458,9 @@ def _apply_validated_restart(validated: _ValidatedRestart,
                     if key.startswith("state/")}
     for name, host in stored_state.items():
         getattr(state, name)[...] = asarray(host)
+    # obstacle_heat_opt = 2's facet records, installed by key at the attach.
+    from woof.core import obstacle_facets as _facets
+    _facets.stash(stored, state)
     # The checkpoint-only carriers.  A checkpoint written before this
     # namespace existed simply has none, and the freshly allocated zeros
     # are what that build resumed with anyway -- so absence is a note's

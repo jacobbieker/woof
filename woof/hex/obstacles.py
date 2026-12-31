@@ -167,7 +167,12 @@ class ObstacleSettings:
         # temperatures in range when on; none set when off).
         from types import SimpleNamespace
 
-        from woof.config import _validate_obstacle_heat
+        from woof.config import ConfigurationRefused, _validate_obstacle_heat
+        if self.obstacle_heat_opt == 2:
+            raise ConfigurationRefused(
+                "obstacle_heat_opt = 2 (the facet energy balance) runs on the "
+                "WRF route's Cartesian obstacles only; the hex mesh takes "
+                "obstacle_heat_opt = 0 or 1")
         _validate_obstacle_heat(SimpleNamespace(
             obstacle_opt=1, **{key: getattr(self, key) for key in HEAT_KEYS}))
 

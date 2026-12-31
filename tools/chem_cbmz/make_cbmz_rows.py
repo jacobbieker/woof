@@ -6,10 +6,15 @@ REGISTRY_CHEM is WRF v4.8.1's Registry/registry.chem (package cbmz_mosaic_4bin, 
 and units).  Run after tools/chem_radm2/make_radm2_rows.py, which rewrites the rows the two packages share:
 
 * the 34 CBM-Z gases RADM2, GOCART or CAMS already carry join the set where they are: ``chem.cbmz`` is added and
-  gated to the set, every process of theirs other than vertical mixing and Fast-TUV photolysis is gated to the
-  sets it already served (so nothing of RADM2's, GOCART's or CAMS's acts in a chem_opt 7 run), and those two act
-  in it as well;
-* the other 19 CBM-Z gases and MOSAIC's 44 aerosol rows go to woof/data/chem/species/cbmz_mosaic.json.
+  gated to the set, every process of theirs other than vertical mixing, Fast-TUV photolysis and Wesely dry
+  deposition is gated to the sets it already served (so nothing of RADM2's, GOCART's or CAMS's acts in a chem_opt
+  7 run), and those three act in it as well; where wesely_driver's CBM-Z branch gives a row other numbers than
+  RADM2's (sulf takes hno3's velocity, :291; ho and ho2 are not the package's last two gases, so their surface
+  resistance is rc's, :242-247) the row's Wesely block carries them under ``by_set``;
+* the other 19 CBM-Z gases and MOSAIC's 44 aerosol rows go to woof/data/chem/species/cbmz_mosaic.json; the gases
+  wesely_driver's CBM-Z branch gives a velocity carry a Wesely block (par its own, dep_init :2215, :2492, :2704,
+  :2921; ch3oh, c2h5oh, open and op3 the species whose velocity it copies, :296-303), the ones it zeroes
+  (:294-311) do not name drydep.wesely, so their velocity is the driver's zero.
 
 ``--check`` rewrites nothing and fails when a file would change.
 """
@@ -22,7 +27,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SET = "cbmz_mosaic_4bin"
-SHARED_OK = ("mixing.vertmx", "photolysis.ftuv")
+SHARED_OK = ("mixing.vertmx", "photolysis.ftuv", "drydep.wesely")
+#: The set's own processes on a shared gas row, gated to the set
+OWN = ("emission.cbmz", "chem.cbmz")
 CHECK = "--check" in sys.argv[1:]
 REGISTRY = Path([a for a in sys.argv[1:] if a != "--check"][0])
 SPECIES = ROOT / "woof/data/chem/species"
@@ -37,6 +44,15 @@ MOLAR_MASS = {"ch3o2": 47.03, "ethp": 61.06, "ch3oh": 32.04, "c2h5oh": 46.07, "p
               "cro": 107.13, "open": 98.10, "op3": 118.13, "c2o3": 75.04, "ro2": 61.06, "ano2": 89.07,
               "nap": 47.03, "xo2": 47.03, "xpar": 14.03, "isoprd": 70.09, "isopp": 117.12, "isopn": 162.12,
               "isopo2": 117.12}
+DEP = "chem/module_dep_simple.F"
+#: wesely_driver's CBM-Z copies (module_dep_simple.F:290-303): row -> the species whose velocity it takes
+WESELY_COPY = {"sulf": "hno3", "ch3oh": "hcho", "c2h5oh": "hcho", "open": "xyl", "op3": "op2"}
+#: dep_init's par numbers (module_dep_simple.F:2215, 2492, 2704, 2921: dvj 0.118, ket's), dratio and scpr23 as the
+#: Fortran computed them (tests/data/oracles/chem/wesely_cbmz)
+PAR_WESELY = {"hstar": 0.00113, "dhr": 0.0, "f0": 0.0, "dratio": 2.112452507019043, "scpr23": 1.4898877143859863,
+              "arm": "general",
+              "from": f"hstar {DEP}:2215; dhr {DEP}:2492; f0 {DEP}:2704; dvj {DEP}:2921; dratio and scpr23 "
+                      f"{DEP}:3482-3488 (the CBM-Z Wesely oracle, tests/data/oracles/chem/wesely_cbmz)"}
 PROVENANCE = ("registry.chem:3948 package cbmz_mosaic_4bin (chem_opt 7), WRF v4.8.1; floor = WRF epsilc "
               "1.E-16; default_inflow = epsilc (WOOF's constant stand-in at an inflow face with no enabled "
               "boundary source); tools/chem_cbmz/make_cbmz_rows.py")
@@ -64,6 +80,12 @@ for line in registry.splitlines():
         quoted = re.findall(r'"([^"]*)"', line)
         state[p[2]] = quoted[-2] if len(quoted) >= 2 else p[2]
 
+wesely_blocks = {}
+for path in sorted(SPECIES.glob("*.json")):
+    for row in json.loads(path.read_text(encoding="utf-8"))["rows"]:
+        block = (row.get("drydep") or {}).get("wesely")
+        if block is not None and row["name"] in gases:
+            wesely_blocks[row["name"]] = block
 shared = {}
 for path in sorted(SPECIES.glob("*.json")):
     if path.name == "cbmz_mosaic.json":
@@ -76,17 +98,33 @@ for path in sorted(SPECIES.glob("*.json")):
         # idempotent: take the row back to its other sets' form first
         old = [s for s in row["sets"] if s != SET]
         gates = {k: [s for s in v if s != SET] for k, v in (row.get("process_sets") or {}).items()
-                 if k != "chem.cbmz"}
-        processes = [p for p in row["processes"] if p != "chem.cbmz"]
+                 if k not in OWN}
+        processes = [p for p in row["processes"] if p not in OWN]
         for p in processes:
             if p in SHARED_OK:
                 if p in gates:
                     gates[p] = gates[p] + [SET]
             elif p not in gates:
                 gates[p] = old
-        gates["chem.cbmz"] = [SET]
+        for p in OWN:
+            gates[p] = [SET]
+        wesely = (row.get("drydep") or {}).get("wesely")
+        if wesely is not None:
+            wesely.pop("by_set", None)
+        source = WESELY_COPY.get(row["name"])
+        if wesely is not None and source is not None:
+            copied = {k: v for k, v in wesely_blocks[source].items() if k != "by_set"}
+            copied["from"] = (f"{source}'s numbers on {source}'s arm: wesely_driver's CBM-Z branch copies "
+                              f"ddvel(p_{row['name']}) = ddvel(p_{source}) ({DEP}:290-291)")
+            wesely["by_set"] = {SET: copied}
+        elif wesely is not None and wesely["arm"] == "zero_surface":
+            own = {k: v for k, v in wesely.items() if k != "by_set"}
+            own["arm"] = "general"
+            own["from"] = (f"the row's own numbers on rc's arm: in CBM-Z it is not one of the package's last two "
+                           f"gases, whose surface resistance wesely_driver zeroes ({DEP}:242-247)")
+            wesely["by_set"] = {SET: own}
         row["sets"] = old + [SET]
-        row["processes"] = processes + ["chem.cbmz"]
+        row["processes"] = processes + list(OWN)
         row["process_sets"] = gates
         shared[row["name"]] = path.name
         touched = True
@@ -108,9 +146,21 @@ for name in gases + aerosols:
                family=FAMILY[base] if aerosol else ("radical" if name in RADICALS else "voc"),
                sets=[SET], transported=True, floor=1e-16, default_inflow=1e-16,
                molar_mass_g_mol=None if aerosol else MOLAR_MASS[name],
-               processes=["mixing.vertmx", "aerosol.mosaic" if aerosol else "chem.cbmz"],
+               processes=(["emission.cbmz", "drydep.mosaic", "mixing.vertmx", "aerosol.mosaic"] if aerosol
+                          else ["emission.cbmz", "mixing.vertmx", "chem.cbmz"]),
                emissions=[], boundary=[], drydep=None, settling=None, wetdep_ls_alpha=0.0, aging=None,
                optics=None, mp_coupling=None, exclusive_group=None, process_sets=None, provenance=PROVENANCE)
+    wesely = None
+    if name == "par":
+        wesely = dict(PAR_WESELY)
+    elif name in WESELY_COPY:
+        source = WESELY_COPY[name]
+        wesely = {k: v for k, v in wesely_blocks[source].items() if k != "by_set"}
+        wesely["from"] = (f"{source}'s numbers on {source}'s arm: wesely_driver's CBM-Z branch copies "
+                          f"ddvel(p_{name}) = ddvel(p_{source}) ({DEP}:296-303)")
+    if wesely is not None:
+        row["processes"] = row["processes"] + ["drydep.wesely"]
+        row["drydep"] = {"scheme": "wesely", "wesely": wesely}
     rows.append(row)
 dump(SPECIES / "cbmz_mosaic.json", {
     "schema": "gpuwm.chem.species.v1", "owner": "pnnl-cbmz-mosaic",

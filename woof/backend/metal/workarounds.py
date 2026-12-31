@@ -79,7 +79,25 @@ _RTE_ONE_MINUS_EXP = Rewrite(
     edits=(("(exp(-z.v) - r.v) / z.v;", "(static_cast<decltype(z.v)>(exp(-z.v)) - r.v) / z.v;"),),
 )
 
-REWRITES: tuple[Rewrite, ...] = (_NOAH_SSTEP, _RTE_ONE_MINUS_EXP)
+# CAM radiation's absorption workers (woof/core/kernels/cam3_emissivity.cu, cam_absorption; WRF-route ra_lw_physics
+# = 3).  The fast image (woof/core/cam3_fast.py) copies the parent column's CamState header into a private local, so
+# that CUDA's compiler can drop the members a level worker never reads.  On Metal that local is a thread-space
+# CamState, and every CAM routine already takes the column's state in device memory (the main driver keeps it in
+# the workspace): the scratch frame then holds its state in two address spaces, which the translator refuses
+# ("'CamScratchFrame' holds pointers in two address spaces").  Metal keeps the header in the worker's own
+# workspace slot (CAM_ABS_WORK_BYTES reserves its 2048 bytes), as the strict image does; only where the header
+# lives changes, not one operation.
+_CAM_ABSORPTION_HEADER = Rewrite(
+    name="CAM absorption header in the workspace",
+    twin="__woof_never_a_twin__",
+    scope="void cam_absorption(",
+    marker="CamState private_state=*(const CamState*)(parents+column*CAM_WORK_BYTES);",
+    edits=(("CamState private_state=*(const CamState*)(parents+column*CAM_WORK_BYTES);\nCamState* state=&private_state;",
+            "CamState* state=(CamState*)(workspace+thread*CAM_ABS_WORK_BYTES);\n"
+            "*state=*(const CamState*)(parents+column*CAM_WORK_BYTES);"),),
+)
+
+REWRITES: tuple[Rewrite, ...] = (_NOAH_SSTEP, _RTE_ONE_MINUS_EXP, _CAM_ABSORPTION_HEADER)
 
 
 def apply(source: str) -> str:
