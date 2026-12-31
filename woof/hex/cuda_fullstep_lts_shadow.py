@@ -60,7 +60,10 @@ from .cuda_courant_fullstep_lts import CudaColumnTransportMonitor
 # match the previously audited driver, including positions 4, 6, 7 and 8.
 # Re-audited 2026-12-21 (hex 0.7.15: a switch of the fused u damping that could never act is gone): both
 # advance_scalar_transport_cuda_v841 calls have the same syntax trees as before.
-NATIVE_DRIVER_SHA256 = '42eddc9ee9376044aeb5ee05a9a2236ae1427c6f533541976b2339cd1bd0bfdf'
+# Re-audited 2026-12-31 (the WOOF 1.2.13 merge, 22af92d13): cuda_driver.py takes the fork's scratch
+# allocations, the opt-in w damping and obstacle terms and the cumulus moisture-advection rates; both
+# advance_scalar_transport_cuda_v841 calls have the same syntax trees as before.
+NATIVE_DRIVER_SHA256 = 'e646c0aa558e8c5322f1d53ba9f44cc0bd2bff9b1023e9619f10ff3078ed1214'
 
 
 def driver_source_refusal(source):

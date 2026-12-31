@@ -28,8 +28,14 @@ def test_chem_sets_by_name(tmp_path):
     assert {"seas_1", "bc1", "oc2", "dust_5"} <= set(row.appended_scalar_names)
 
 
+def test_gocart_simple_loads_now_its_sulfur_is_ported(tmp_path):
+    # chem_opt 300 was refused by name until chem.sulfur ran on its background oxidant rows (UNPORTED_PROCESSES is
+    # empty since); it loads now.
+    assert "chem.sulfur" not in chem_wrf.UNPORTED_PROCESSES
+    load_config(config(tmp_path, {"chem_opt": 300}))
+
+
 @pytest.mark.parametrize("block,match", [
-    ({"chem_opt": 300}, "chem.sulfur"),
     ({"chem_sets": "smoke", "fire_emission_mode": 3}, "must be a string"),
     ({"chem_opt": 7}, "PNNL"),
     ({"chem_opt": 401, "biomass_burn_opt": True}, "integer"),

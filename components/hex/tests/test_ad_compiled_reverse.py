@@ -128,7 +128,8 @@ def test_the_forecast_imports_nothing_of_the_compiled_reverse():
     """Only the adjoint doors, the session and the gfs_v17 derivative modules (the coupled step, its window, its
     door and the window's start, which builds the forecast's dycore on a kernel cache the derivative engine can
     observe; all adjoint modules) import woof.hex.ad.compiled, and the PyTorch bridge (the optional torch extra), whose
-    three modules that run the reverse import it inside the function that does. Outside the adjoint package, only the
+    three modules that run the reverse import it inside the function that does, as the 4D-Var window model
+    (var/window.py, whose tangent linear and adjoint are the compiled reverse) does. Outside the adjoint package, only the
     hillclimb tools and the PyTorch bridge import one of those four gfs_v17 modules, and only inside the function that
     needs it (the door's metrics, host price, tendency multipliers and reverse), never at module level.
 
@@ -142,8 +143,8 @@ def test_the_forecast_imports_nothing_of_the_compiled_reverse():
                                                          or "from .compiled" in p.read_text(encoding="utf-8")))
     assert users == ["ad/gfs_v17_coupled.py", "ad/gfs_v17_door.py", "ad/gfs_v17_forecast_start.py",
                      "ad/gfs_v17_window.py", "ad_doors.py", "ad_session.py", "torch_bridge/global_window.py",
-                     "torch_bridge/pretrained.py", "torch_bridge/regional.py"], users
-    bridge = [f"{rel}:{n}" for rel in users if rel.startswith("torch_bridge/")
+                     "torch_bridge/pretrained.py", "torch_bridge/regional.py", "var/window.py"], users
+    bridge = [f"{rel}:{n}" for rel in users if rel.startswith(("torch_bridge/", "var/"))
               for n, line in enumerate((src / rel).read_text(encoding="utf-8").splitlines(), 1)
               if line.startswith(("import ", "from ")) and "ad.compiled" in line]
     assert bridge == [], bridge
