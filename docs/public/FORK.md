@@ -5979,7 +5979,11 @@ exchange sensible heat at fixed temperatures through WRF BEP+BEM's
 canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
 published vortex response. With `obstacle_diffusion_opt = 1` (WRF route,
 LES closure) the sub-grid scalar fluxes through the solid cells' faces are
-zero, so theta, moisture, TKE and chem no longer diffuse through walls. The hex (MPAS) dycore takes the same option
+zero, so theta, moisture, TKE and chem no longer diffuse through walls. With
+`obstacle_heat_opt = 2` (WRF route, correct mode) the facades and roofs are
+facets with live temperatures: a four-layer slab per surface from a
+materials table, the Louis wall function, conduction to indoor air, and
+checkpoint records keyed by face. The hex (MPAS) dycore takes the same option
 on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
 forecast --obstacle-opt 1`, product
 from `woof buildings --hex-mesh`, global or limited-area), with the heat

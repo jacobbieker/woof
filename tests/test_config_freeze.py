@@ -381,6 +381,13 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
     from woof import correct_mode as _cm32
+    # The opt-in facet energy balance's keys (woof.core.obstacle_facets),
+    # appended last, unset.
+    from woof.config import OBSTACLE_FACET_RUN_DEFAULTS
+    for name in reversed([*OBSTACLE_FACET_RUN_DEFAULTS]):
+        assert names.pop() == name
+        field = RunConfig.__dataclass_fields__[name]
+        assert field.kw_only and field.default == OBSTACLE_FACET_RUN_DEFAULTS[name]
     # Shin-Hong's rural drag under BEP (finding FQ44), appended last.
     assert names.pop() == "shinhong_bep_rural_drag"
     assert RunConfig.__dataclass_fields__["shinhong_bep_rural_drag"].default is _cm32.CORRECT_KEYS_DEFAULT
@@ -1390,6 +1397,9 @@ def _check_frozen_defaults(actual):
         assert actual.pop(name) == _RC.__dataclass_fields__[name].default, name
     # The opt-in nest-edge log-law share, off.
     for field, value in __import__("woof.config", fromlist=["x"]).NEST_LOGLAW_RUN_DEFAULTS.items():
+        assert actual.pop(field) == value, field
+    # The opt-in facet energy balance's keys, unset.
+    for field, value in __import__("woof.config", fromlist=["x"]).OBSTACLE_FACET_RUN_DEFAULTS.items():
         assert actual.pop(field) == value, field
     # The opt-in obstacle diffusion closure, off.
     assert actual.pop("obstacle_diffusion_opt") == 0

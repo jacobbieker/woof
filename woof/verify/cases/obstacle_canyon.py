@@ -378,6 +378,129 @@ def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
     return metrics
 
 
+def facet_start(state, heat: str, delta_t: float) -> np.ndarray:
+    """Start every facet (obstacle_heat_opt = 2) at the temperature of the
+    air beside it, the ``heat`` surfaces ``delta_t`` K above it; returns
+    each heated cell's Exner function (host, float64)."""
+    import cupy as cp
+
+    from woof.core import constants as c
+    cells, facets = state._obstacle_heat, state._obstacle_facets
+    flat = cells.cell.astype(np.int64)
+    theta = cp.asnumpy(state.prognostic_theta()).astype(np.float64).ravel()
+    pb = cp.asnumpy(state.pb).astype(np.float64)
+    if pb.ndim == 1:
+        pb = np.broadcast_to(pb[:, None, None], state.thp.shape)
+    exner = (pb.ravel()[flat] / c.P0) ** c.RCP
+    n_cell, n_slot = np.nonzero(facets.slot_face >= 0)
+    face = facets.slot_face[n_cell, n_slot]
+    start = theta[flat[n_cell]] * exner[n_cell]
+    start += np.where(np.isin(n_slot, HEAT_SURFACES[heat]), delta_t, 0.0)
+    facets.t_hi[face] = start.astype(np.float32)[:, None]
+    facets.t_lo[face] = 0.0
+    facets.upload()
+    return exner
+
+
+def facet_areas(state, cfg) -> np.ndarray:
+    """Each facet's area (m2): dz dy on an x facade, dz dx on a y facade,
+    dx dy on a roof."""
+    cells, facets = state._obstacle_heat, state._obstacle_facets
+    n_cell, n_slot = np.nonzero(facets.slot_face >= 0)
+    face = facets.slot_face[n_cell, n_slot]
+    dz = cells.dz.astype(np.float64)[n_cell]
+    area = np.where(n_slot < 2, dz * cfg.dy,
+                    np.where(n_slot < 4, dz * cfg.dx, cfg.dx * cfg.dy))
+    out = np.zeros(facets.count)
+    out[face] = area
+    return out
+
+
+def facet_storage(state) -> np.ndarray:
+    """Each facet's slab heat content (J m-2 over a 0 K origin), float64."""
+    import cupy as cp
+    facets = state._obstacle_facets
+    temperature = (cp.asnumpy(facets.device["t_hi"]).astype(np.float64)
+                   + cp.asnumpy(facets.device["t_lo"]))
+    nodes = temperature.shape[1]
+    weight = np.ones(nodes)
+    weight[0] = weight[-1] = 0.5
+    h = facets.thickness.astype(np.float64) / (nodes - 1)
+    return (facets.heat_capacity.astype(np.float64) * h) * (temperature @ weight)
+
+
+def run_facets(*, minutes: float = 1.0, heat: str = "leeward",
+               delta_t: float = 10.0, rows: int = 4,
+               material: str = "concrete", indoor: float = 300.0) -> dict:
+    """The heated canyon under the facet energy balance (obstacle_heat_opt
+    = 2): every facet starts at the air beside it, the ``heat`` ones
+    ``delta_t`` K warmer, and the slabs then evolve.  Returns the budgets:
+    ``budget_closure`` the air's theta gain over the surfaces' heat in the
+    same theta units (as :func:`run`); ``facet_closure`` the slabs' change
+    of heat content over the heat their two surfaces took
+    (sum dt (q_surf + q_inside) A); ``exchange_closure`` the air's real
+    heat gain over the heat the facets' outside surfaces gave up; with
+    ``wall_flux_w_m2`` the heated facets' mean flux into the air over the
+    run and ``skin_drop_k`` their mean skin cooling."""
+    import dataclasses
+
+    import cupy as cp
+
+    from woof.core import constants as c
+    from woof.core.dycore import run_steps, stability_report
+    from woof.core.obstacles import layer_heights
+
+    cfg = dataclasses.replace(
+        default_config(minutes=minutes, heat=heat, rows=rows),
+        obstacle_heat_opt=2, obstacle_indoor_temperature=indoor,
+        obstacle_wall_material=material, obstacle_roof_material=material)
+    state = build(cfg)
+    exner = facet_start(state, heat, delta_t)
+    facets = state._obstacle_facets
+    n_cell, n_slot = np.nonzero(facets.slot_face >= 0)
+    face = facets.slot_face[n_cell, n_slot]
+    cell_exner = np.zeros(facets.count)
+    cell_exner[face] = exner[n_cell]
+    heated = np.zeros(facets.count, bool)
+    heated[face] = np.isin(n_slot, HEAT_SURFACES[heat])
+    area = facet_areas(state, cfg)
+    per_row = cfg.ny * cfg.dy
+    content0 = _theta_content(state, cfg)
+    storage0 = facet_storage(state)
+    skin0 = cp.asnumpy(facets.device["t_hi"][:, 0]).astype(np.float64)
+    z_w = layer_heights(state)[:, 0, 0]
+    z_mass = 0.5 * (z_w[1:] + z_w[:-1])
+    upper = cp.asarray(np.flatnonzero(z_mass > 2 * _height(cfg)))
+    surface_theta = surface_real = taken = flux_sum = 0.0
+    n_total = int(round(cfg.run_seconds / cfg.dt))
+    for _ in range(n_total):
+        run_steps(state, cfg, n=1)
+        _drive(state, upper, cfg)
+        d = facets.device
+        hflux = cp.asnumpy(d["hflux"]).astype(np.float64)
+        q = (cp.asnumpy(d["q_surf"]).astype(np.float64)
+             + cp.asnumpy(d["q_inside"]))
+        surface_theta += cfg.dt * float((-hflux / cell_exner * area).sum()) / per_row
+        surface_real += cfg.dt * float((-hflux * area).sum()) / per_row
+        taken += cfg.dt * float((q * area).sum()) / per_row
+        flux_sum += float(-hflux[heated].mean())
+    air = c.CP * (_theta_content(state, cfg) - content0)
+    stored = float(((facet_storage(state) - storage0) * area).sum()) / per_row
+    skin = cp.asnumpy(facets.device["t_hi"][:, 0]).astype(np.float64)
+    return dict(
+        nan=stability_report(state)["nan"], heat=heat, delta_t=delta_t,
+        material=material, facets=facets.count,
+        budget_air_j=air, budget_surface_j=surface_theta,
+        budget_closure=air / surface_theta if surface_theta else float("nan"),
+        facet_stored_j=stored, facet_taken_j=taken,
+        facet_closure=stored / taken if taken else float("nan"),
+        exchange_closure=(air * float(cell_exner[heated].mean()) / surface_real
+                          if surface_real else float("nan")),
+        wall_flux_w_m2=flux_sum / max(n_total, 1),
+        skin_drop_k=float((skin0 - skin)[heated].mean()),
+        receipt=state._obstacles_receipt.get("facets"))
+
+
 #: Line-source strength of run_tracer's passive_2 (ug kg-1 s-1 in the
 #: source cells).
 LINE_SOURCE_RATE = 1.0
