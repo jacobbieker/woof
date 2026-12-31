@@ -12,6 +12,16 @@ import pytest
 
 
 cp = pytest.importorskip("cupy")
+pytestmark = []
+
+def _cam_metal_refusal():
+    from woof.core.cam3 import metal_refusal
+    return metal_refusal()
+
+
+pytestmark = [*(pytestmark if isinstance(pytestmark, list) else [pytestmark]),
+              pytest.mark.skipif("_cam_metal_refusal() is not None",
+                                 reason="strict-numerics CAM radiation is refused on Metal by name (woof/core/cam3.py)")]
 
 
 def _call(built_at, latitude, nz=40):

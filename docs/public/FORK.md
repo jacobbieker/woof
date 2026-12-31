@@ -2531,9 +2531,10 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   Metal and on CUDA. In the default numerics its words through the
   production radiation object are within 0.015 W/m2 and 0.015 K/day of
   CUDA's words without multiply-add contraction (0.08 W/m2 with it).
-  Strict numerics stays refused on Metal by name: an overcast sweep of
-  32,768 sun angles takes 40 to 65 W/m2 more surface shortwave there
-  than on CUDA, from the same cloud fraction and optical depths.
+  Strict numerics stays refused on Metal by name: where liquid and ice
+  clouds share a column, its shortwave takes 40 to 65 W/m2 more at the
+  surface there than on CUDA, from the same cloud fraction and optical
+  depths (either cloud alone gives CUDA's words exactly).
   SLUCM stops at the first step on both backends with
   WRF's own canopy error (see below). Slab and Pleim-Xiu, run on inits
   with their own soil levels (`option-matrix-summer-soil.json`), run
