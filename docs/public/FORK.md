@@ -1455,8 +1455,11 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   that branch at every `dt`, and the hail-aware scheme's rime volume goes
   with the mass. The melt boost from the collected water's warmth
   (`:2787`) stays. Off (exact mode) it is WRF's, word for word (finding
-  FQ26). RCON (`mp_physics = 29`) carries the same branch and is not
-  corrected. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
+  FQ26). RCON (`mp_physics = 29`) carries the same branch and is repaired
+  by its twin: RCON's closed water charges that rime its heat of fusion, so
+  the melting is balanced and default RCON results are unchanged. There the
+  key switches the twin: `--physics-correct-skip FQ26` (or the key set
+  false) leaves it out, as exact mode does. RCON is refused on Metal. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
   `mp_thompson_aerosols`) takes the same correction under the same id.
 - `noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
   `noahmp_dvic_i0_moisture_floor` (Noah-MP's dynamic VIC surface runoff,

@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- RCON (`mp_physics = 29`) is listed under correct-mode finding FQ26 (`thompson_warm_rime_to_rain`): it carries
+  Thompson's warm-rime branch and is repaired by its own twin, which charges cloud water rimed at or above 0 C its
+  heat of fusion. `--physics-correct-skip FQ26` (or the key set false) now leaves that twin out, as exact mode does.
+  Default and exact-mode RCON results are unchanged. RCON stays refused on Metal.
 - Resolved obstacles: new opt-in `obstacle_diffusion_opt = 1` (woof's own, default 0, per domain, WRF route) closes
   the LES closure's sub-grid scalar fluxes (theta, moisture, TKE, chem) at every face of a solid obstacle cell,
   horizontally and vertically, under `diff_opt = 2`, `km_opt = 2` or `3`, `bl_pbl_physics = 0`. Before, a
