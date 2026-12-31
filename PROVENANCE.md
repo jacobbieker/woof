@@ -1572,6 +1572,25 @@ oversight, and each says what would close it.
   `rh_preserve`) are published to `initial-perturbation.json` before
   integration starts.
 
+### D13. LES-nest box perturbation (opt-in WOOF-over-WRF extension)
+
+- `woof/core/box_perturbation.py` forces random theta in boxes inside the
+  faces of a nest child (`box_perturbation = "source"` or `"direct"`),
+  after DeLeon et al. (2018) and Ma & Senocak (2023, Eq. 8 for the
+  amplitude).  The method and its layout choices follow ERF's box
+  perturbation (github.com/erf-model/ERF, BSD-3-Clause; notice in NOTICE
+  and licenses/LICENSE-ERF-BSD-3-Clause.txt): corner cells forced once,
+  refresh time = box diagonal / box-mean wind with a +/-10 % spread,
+  net-zero forcing, and the pseudo-gravity option.  The code is written
+  for woof, not copied.  Two deliberate differences: the refresh is per
+  face (one clock per face, from the face-mean wind of its boxes) rather
+  than per box, and no level-refinement factor divides the amplitude (the
+  box height is the child's own, in metres).  ERF does not perturb the
+  top face; neither does this.
+- Stock WRF has no box perturbation.  All ten `box_perturbation*` keys
+  are per domain, TOML-only, default off; off builds no object and the
+  trajectory is byte-identical.  Preparation-inert like D10's keys.
+
 ## Divergence ledger v1 (the observation-battery promotion register)
 
 Registered 2026-08-03 with the observation-verification battery

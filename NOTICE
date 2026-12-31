@@ -403,6 +403,14 @@ terms it chooses. The BSD-3-Clause text is reproduced in full at
 licenses/LICENSE-AER-RRTMG-BSD-3-Clause.txt, which is how its clause 1
 (source) and clause 2 (binary) notice conditions are performed.
 
+The LES-nest box perturbation (woof/core/box_perturbation.py) follows
+the method and layout of the box perturbation in ERF, the Energy
+Research and Forecasting model, "Copyright (c) 2022, The Regents of the
+University of California, through Lawrence Berkeley National Laboratory,
+Lawrence Livermore National Laboratory, Argonne National Laboratory and
+Alliance for Energy Innovation, LLC". ERF is BSD 3-Clause; its licence
+is reproduced in full at licenses/LICENSE-ERF-BSD-3-Clause.txt.
+
 The four legacy non-RRTMG files (woof/core/rrtm_lw.py, rrtm_taumol.py,
 rrtm_tables.py, rrtm.py) transcribe WRF's phys/module_ra_rrtm.F, and
 the packaged RRTM_DATA belongs with them. That WRF file carries AER

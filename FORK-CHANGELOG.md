@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- LES nests: `box_perturbation` (opt-in, per domain): random theta forcing in boxes inside every chosen face of a
+  nest child, after DeLeon et al. (2018) and Ma & Senocak (2023), as ERF's box perturbation (BSD-3). `"source"`
+  forces the theta tendency, `"direct"` theta itself; layers and offset per face, box size and depth from the parent
+  PBLH or set, buoyant amplitude (Eq. 8) or the pseudo-gravity option. WRF route, CUDA, Metal and CPU. Off (the
+  default) is byte-identical.
 - New correction `kf_convective_snow_ratio` (correct-mode FQ27, default on; off in exact mode). Kain-Fritsch
   (`cu_physics = 1`, `10`, `11`) makes frozen precipitation and, unless its downdraft melts it (cloud base below the
   melting level), it reaches the ground frozen in KF's own heat budget; WRF still hands it to Noah as rain, because

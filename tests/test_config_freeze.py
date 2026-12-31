@@ -381,7 +381,17 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
     from woof import correct_mode as _cm32
-    # KF's convective snow ratio for Noah (finding FQ27), appended last.
+    # The LES-nest box perturbation keys, appended last, opt-in ("off").
+    box = ["box_perturbation", "box_perturbation_seed", "box_perturbation_faces",
+           "box_perturbation_layers", "box_perturbation_offset",
+           "box_perturbation_box_cells", "box_perturbation_depth",
+           "box_perturbation_richardson", "box_perturbation_theta_ref",
+           "box_perturbation_intensity"]
+    assert names[-len(box):] == box
+    assert all(RunConfig.__dataclass_fields__[name].kw_only for name in box)
+    assert RunConfig.__dataclass_fields__["box_perturbation"].default == "off"
+    del names[-len(box):]
+    # KF's convective snow ratio for Noah (finding FQ27), appended.
     assert names.pop() == "kf_convective_snow_ratio"
     assert RunConfig.__dataclass_fields__["kf_convective_snow_ratio"].default is _cm32.CORRECT_KEYS_DEFAULT
     assert RunConfig.__dataclass_fields__["kf_convective_snow_ratio"].kw_only
@@ -1349,6 +1359,10 @@ def _check_frozen_defaults(actual):
     assert actual.pop("lbc_outflow") == "model"
     # The AFWA turbulence diagnostics, output only, appended off.
     assert actual.pop("afwa_turb_opt") == 0
+    # The LES-nest box perturbation, appended off.
+    from woof.config import RunConfig as _RC
+    for name in [n for n in list(actual) if n.startswith("box_perturbation")]:
+        assert actual.pop(name) == _RC.__dataclass_fields__[name].default, name
     # KF's convective snow ratio for Noah (FQ27).
     assert actual.pop("kf_convective_snow_ratio") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     # The eclipse dimming of the shortwave WRF leaves undimmed (FQ32).
