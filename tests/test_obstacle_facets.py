@@ -225,3 +225,51 @@ def test_no_buildings_steps_the_words_of_no_obstacles(numerics):
 @pytest.mark.parametrize("numerics", ["fast", "strict"])
 def test_checkpoint_continues_and_records_are_rank_independent(numerics, tmp_path):
     _child("_restart", numerics, "RESTARTED", str(tmp_path))
+
+
+def test_sky_directions_are_unit_hemispheres():
+    from woof.core import obstacle_facets as of
+    dirs = of.sky_directions()
+    assert dirs.shape == (5, of.SKY_RINGS * of.SKY_AZIMUTHS, 3)
+    assert np.allclose(np.linalg.norm(dirs, axis=-1), 1.0)
+    for slot, n in enumerate(of.NORMALS):
+        assert np.all(dirs[slot] @ n > 0)
+        if slot < 4:     # a facade's set is symmetric up and down
+            assert abs(dirs[slot][:, 2].sum()) < 1e-9
+            assert (dirs[slot][:, 2] > 0).sum() == (dirs[slot][:, 2] < 0).sum()
+
+
+def test_sun_vector_matches_coszen_and_turns_with_the_map():
+    from woof.core import obstacle_facets as of
+    v = of.sun_vector(0.4, 0.5, 52.0, 0.7)
+    assert abs(np.linalg.norm(v) - 1.0) < 1e-12 and v[0] < 0  # afternoon: west
+    turned = of.sun_vector(0.4, 0.5, 52.0, 0.7, sina=1.0, cosa=0.0)
+    assert np.allclose(turned[:2], [v[1], -v[0]])
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("numerics", ["fast", "strict"])
+def test_view_factors_match_the_analytic_cube_and_canyon(numerics):
+    _child("_views", numerics, "VIEWS")
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("numerics", ["fast", "strict"])
+def test_shadows_match_exact_ray_box_geometry(numerics):
+    _child("_shadows", numerics, "SHADOWS")
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("numerics", ["fast", "strict"])
+def test_the_driver_sun_reads_the_split_once_per_period(numerics):
+    _child("_driver_sun", numerics, "DRIVER")
+
+
+@requires_gpu
+@pytest.mark.gpu
+@pytest.mark.parametrize("numerics", ["fast", "strict"])
+def test_sunlit_canyon_budget_closes(numerics):
+    _child("_canyon_sun", numerics, "SUNCANYON")

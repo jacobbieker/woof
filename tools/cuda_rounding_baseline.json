@@ -5013,7 +5013,7 @@
    },
    {
     "file": "woof/core/kernels/obstacle_facets.cu",
-    "sha256": "55e6c69704b8368fa3cb930216eaf862d2beb84c8739fba23ec85222e145d037"
+    "sha256": "c8a8ec8618b15c783336dff2d4f1aa5cd7ef5fa4dfb3db8d12e771c95ffb897f"
    },
    {
     "file": "woof/core/kernels/obstacle_heat.cu",
@@ -6419,7 +6419,7 @@
    },
    {
     "file": "woof/ad/regional/warm.py",
-    "sha256": "88435823961598f8fdc30d39604100025a61947d1b2b92a85ffc52ed35aa5055"
+    "sha256": "caf44d31de0220f0406abb32a5a34aa9dbb87e0268f34818bc4b7847886b2454"
    },
    {
     "file": "woof/ad/samf_host_probe.py",
@@ -6487,7 +6487,7 @@
    },
    {
     "file": "woof/backend/metal/workarounds.py",
-    "sha256": "beb371970c59988844271c1ebcc6439363dd225c65d467080a2892c2ea0d957d"
+    "sha256": "7f5e0f1fd991be5ef07ec4ad642268ae94cb7915bcbe4a1ddaa0792dd014ba1b"
    },
    {
     "file": "woof/backend/translate/__init__.py",
@@ -6703,7 +6703,7 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "e736eb5561f465811d3c8a4d80c734e535d41fca16cf048de4a4e689615ebe3e"
+    "sha256": "13f55570eb4f46e64932eb35b446a2be422d5236899ad1a6a3e34867b68b18b6"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -6867,7 +6867,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "1b288457b345cdcd129998c1510f18c5f418b90b9e897da3b38f649acc5a3379"
+    "sha256": "2c6eb17b304207d98e7e07f52dea391029aa7a2d73f8e521632d9c6364d4293f"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -23847,7 +23847,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "439b745d63951cee823b4dd277fead22715a59025a596cb17607bf77ce785ac2"
+   "source_sha256": "832be603720dcbe31c1458a3fb681d2587fc05c7c0d4ecc6389d5a4cfe6adf44"
   },
   "kernels:obstacle_heat": {
    "assessment": "static_diagnostic_only",

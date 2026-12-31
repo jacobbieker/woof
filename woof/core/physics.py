@@ -3946,6 +3946,10 @@ class PhysicsDriver:
         on this domain."""
         if int(getattr(cfg, "swint_opt", 0) or 0) == 1:
             return True
+        if int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2:
+            # The facet energy balance's beam and sky light
+            # (woof.core.obstacle_facets.update_sun).
+            return True
         from woof.core import tslist
         if (tslist.enabled(cfg)
                 and int(getattr(cfg, "solar_diagnostics", 0) or 0) == 1):
@@ -8632,6 +8636,10 @@ class PhysicsDriver:
             eclipse.update(state,cfg,self.radiation_callable)
         if eclipse is not None and not eclipse.ready():
             radiation_due = True  # Cold cache needs its first undimmed producer.
+        if radiation_due and getattr(self, "obstacle_sun_geography", None) is not None:
+            # The facets' sun follows the radiation call it reads
+            # (woof.core.obstacle_facets.update_sun).
+            self.obstacle_sun_call = float(state.elapsed_seconds)
         if radiation_due:
             if (self.cam_ozone is not None
                     and self.cam_ozone.mode == "root-climatology"):
@@ -11431,6 +11439,18 @@ def initialize_physics(
         driver.wind_farm.sample(_prepare_atmosphere(state), f)
     if driver.tc_surface is not None and driver.tc_surface.waves is not None:
         driver.tc_surface.waves.bind(getattr(driver, "ocean", None))
+    if int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2 and driver.ra_sw_physics:
+        # The facet energy balance's sun (woof.core.obstacle_facets.
+        # update_sun): WRF's solar geometry at the domain's centre column.
+        if radiation_start_time is None:
+            raise ValueError("obstacle_heat_opt = 2 with a shortwave scheme "
+                             "needs the simulation calendar epoch")
+        ny_, nx_ = state.p.shape[1:]
+        driver.obstacle_sun_geography = (
+            radiation_start_time,
+            np.asarray(radiation_latitude.get() if hasattr(radiation_latitude, "get") else radiation_latitude, np.float32).reshape(-1),
+            np.asarray(radiation_longitude.get() if hasattr(radiation_longitude, "get") else radiation_longitude, np.float32).reshape(-1),
+            (ny_ // 2) * nx_ + nx_ // 2)
     if cfg.mean_diag or cfg.diurnal_diag or cfg.solar_diagnostics:
         if radiation_start_time is None:
             raise ValueError("native RASM requires the simulation calendar epoch")

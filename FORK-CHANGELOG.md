@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Resolved obstacles, `obstacle_heat_opt = 2`: the facets absorb shortwave. That is the radiation driver's direct
+  beam (SWDDIR, WRF's sun at the domain centre) on facets lit by a ray marched over the obstacle mask, plus the diffuse
+  SWDDIF times each facet's sky view factor and the ground's reflection times its ground view factor (512
+  cosine-weighted rays per facet at attach). Shadows match exact ray-box geometry; view factors match the analytic
+  cube and 2-D canyon. Off, nothing changes. CUDA and Metal.
 - Resolved obstacles run on split grids: `obstacle_opt = 1` or `2`, with `obstacle_heat_opt` and
   `obstacle_diffusion_opt`, are no longer refused on `[devices]` (multi-card) or `[tiles]` (streamed) runs. Each
   slab or tile builds its obstacle faces and masks from the domain's buildings product and boundary ring cropped to

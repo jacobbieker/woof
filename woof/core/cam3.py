@@ -27,6 +27,23 @@ def _absorption_clock(state,cfg):
         return float(state.elapsed_seconds)
     return domain_elapsed(state)
 
+def metal_refusal():
+    """The reason CAM radiation is refused on this backend, or None.
+
+    Fast numerics (the default) gives CUDA's words to 0.02 W/m2 on Metal.  Strict numerics does not: with liquid
+    cloud and ice cloud in separate layers of one column (tests/test_cam_resonant_layer_gpu.py's overcast column),
+    Metal's strict image takes 40 to 65 W/m2 more surface shortwave than CUDA's (native WRF's words), from the same
+    cloud fraction, optical depths and clear-sky words; either cloud alone gives CUDA's words exactly.  The cause is
+    not found yet.
+    """
+    from woof import backend
+    from woof.numerics import is_strict
+    if backend.active()=='mlx' and is_strict():
+        return ('CAM radiation (ra_lw/ra_sw_physics=3) under strict numerics is refused on the Metal backend: its '
+                'all-sky shortwave differs from native WRF there (up to 65 W/m2 at the surface) when liquid and ice '
+                'clouds share a column; run it with the default numerics on Metal, or strict on CUDA')
+    return None
+
 class Cam3Radiation:
     # Workers come from cam3_memory.worker_count at DEFAULT_WORKERS, the
     # count preflight prices; callers do not impose the RRTMGP chunk.
@@ -35,13 +52,10 @@ class Cam3Radiation:
     publishes_cldfra=True
     def __init__(self,start_time,latitude_deg,longitude_deg,*,table_root=None,column_chunk=DEFAULT_WORKERS,icloud=1,longwave=True,shortwave=True):
         import cupy as cp
-        from woof import backend
-        if backend.active()=='mlx':
-            # The absorption schedule hands CAM's column kernels raw device
-            # pointers (cam3_launch descriptors, arena.data+offset), which
-            # the Metal facade's arrays do not expose.
+        reason=metal_refusal()
+        if reason is not None:
             from woof.config import ConfigurationRefused
-            raise ConfigurationRefused('CAM radiation (ra_lw/ra_sw_physics=3) is not ported to the Metal backend: its absorption schedule passes raw device pointers to the column kernels, which MLX arrays do not expose; run it on CUDA')
+            raise ConfigurationRefused(reason)
         self.start_time=start_time;self.latitude_deg=cp.ascontiguousarray(cp.asarray(latitude_deg),dtype=cp.float32);self.longitude_deg=cp.ascontiguousarray(cp.asarray(longitude_deg),dtype=cp.float32)
         if self.latitude_deg.shape!=self.longitude_deg.shape:raise ValueError('CAM radiation geography must share one grid')
         self.longwave=bool(longwave);self.shortwave=bool(shortwave);self.publishes_olr=self.longwave
@@ -156,7 +170,12 @@ class Cam3Radiation:
                 if name in inputs:
                     supplied=inputs[name];value[:,:supplied.shape[1]]=supplied
             buffers.append(value);outputs[name]=value
-        workers=worker_count(ncol,self.column_chunk)
+        limit=self.column_chunk
+        from woof import backend
+        if backend.active()=='mlx':
+            from woof.core.cam3_memory import metal_worker_limit
+            limit=metal_worker_limit(nz,limit)
+        workers=worker_count(ncol,limit)
         from woof.core.cam3_launch import launch_columns
         launch_columns(nz,self._state,buffers,workers,refresh=recompute and self.longwave,shortwave=self.shortwave,longwave=self.longwave)
         for name in ('abstot_3d','absnxt_3d','emstot_3d'):

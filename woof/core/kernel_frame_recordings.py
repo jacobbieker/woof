@@ -3942,7 +3942,8 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
 # composes obstacle_heat.cu), production loader (no contraction), default
 # and strict (GPUWM_WRF_EXACT=1) numerics, read 2026-12-31 on aero's RTX
 # 3070 Laptop with get_kernel + kernel_local_size_bytes:
-# obstacle_facet_heat 0 B, obstacle_facet_step 0 B.
+# obstacle_facet_heat 0 B, obstacle_facet_step 0 B, obstacle_facet_rays 0 B,
+# obstacle_facet_sun 0 B.
 KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
     replace(row, complete=False)
     if "obstacle_facets" not in row.frames else row

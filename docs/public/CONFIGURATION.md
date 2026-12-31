@@ -1501,7 +1501,9 @@ conduction to indoor air at `obstacle_indoor_temperature` K (150 to 400,
 required). The two surface temperatures above are the slabs' start.
 `obstacle_wall_material` and `obstacle_roof_material` name the facades' and
 roofs' material (`concrete`, the default, `brick`, `stone`, `asphalt` or
-`wood`). These three keys are refused without option 2. See
+`wood`). These three keys are refused without option 2. The facets absorb
+the radiation driver's direct and diffuse shortwave (SWDDIR, SWDDIF), with
+obstacle shadows and sky view factors. See
 [BUILDINGS.md](BUILDINGS.md).
 
 `obstacle_diffusion_opt` (default `0`, woof's own, per domain) closes the
