@@ -3549,6 +3549,19 @@ class RunConfig:
     # tripping).
     box_perturbation_intensity: float = _config_field(
         default=0.0, kw_only=True)
+    # Appended last.  One building map at every scale (woof.core.urban_scale;
+    # docs/public/BUILDINGS.md), woof's own option, default OFF: 0 runs no new
+    # code.  1 = the per-domain rule: a domain coarser than urban_scale_dx_m
+    # (the larger of dx, dy) gives its buildings to the urban canopy scheme
+    # (urban_param_file, no obstacles); a finer one to the resolved
+    # obstacles (obstacle_file, no urban_param_file), and the canopy scheme
+    # there runs no urban fraction (FRC_URB2D = 0) on the columns where the
+    # obstacle product has buildings.  2 = the grey-zone split of one
+    # product (woof buildings --split-resolved): obstacle_file is its
+    # resolved half, urban_param_file its sub-grid half (one pair), and
+    # FRC_URB2D = 0 where every building is resolved.
+    urban_scale_opt: int = _config_field(default=0, kw_only=True)
+    urban_scale_dx_m: float = _config_field(default=500.0, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -10258,6 +10271,62 @@ OBSTACLE_HEAT_RUN_DEFAULTS = {
 
 #: The obstacle diffusion closure key at its default (appended last, off).
 OBSTACLE_DIFFUSION_RUN_DEFAULTS = {"obstacle_diffusion_opt": 0}
+#: The one-map urban scale keys at their defaults (appended last, off).
+URBAN_SCALE_RUN_DEFAULTS = {"urban_scale_opt": 0, "urban_scale_dx_m": 500.0}
+
+
+def _validate_urban_scale(cfg: RunConfig) -> None:
+    """The opt-in one-map urban scale rule's refusals (woof.core.urban_scale)."""
+    option = cfg.urban_scale_opt
+    if type(option) is not int or option not in (0, 1, 2):
+        raise ConfigurationRefused(
+            f"urban_scale_opt must be 0 (off), 1 (one scheme per domain by "
+            f"urban_scale_dx_m) or 2 (grey-zone split pair), got {option!r}")
+    threshold = cfg.urban_scale_dx_m
+    if (isinstance(threshold, bool) or not isinstance(threshold, (int, float))
+            or not math.isfinite(threshold)
+            or not 0.0 < threshold <= OBSTACLE_MAX_DX_M):
+        raise ConfigurationRefused(
+            f"urban_scale_dx_m must be a number in (0, {OBSTACLE_MAX_DX_M:g}] "
+            f"m (obstacles resolve buildings only up to "
+            f"{OBSTACLE_MAX_DX_M:g} m), got {threshold!r}")
+    if option != 1 and threshold != URBAN_SCALE_RUN_DEFAULTS["urban_scale_dx_m"]:
+        raise ConfigurationRefused(
+            "urban_scale_dx_m is set but urban_scale_opt != 1: the threshold "
+            "would be silently ignored; set urban_scale_opt = 1 or drop it")
+    if not option:
+        return
+    if not int(getattr(cfg, "sf_urban_physics", 0) or 0):
+        raise ConfigurationRefused(
+            f"urban_scale_opt = {option} shares the buildings between the "
+            "urban canopy scheme and the resolved obstacles, but "
+            "sf_urban_physics = 0 runs no canopy scheme; set "
+            "sf_urban_physics = 1, 2 or 3 or drop urban_scale_opt")
+    spacing = max(float(cfg.dx), float(cfg.dy))
+    has_obstacles = cfg.obstacle_opt in (1, 2)
+    has_map = bool(cfg.urban_param_file)
+    if option == 1 and spacing > threshold:
+        if has_obstacles or not has_map:
+            raise ConfigurationRefused(
+                f"urban_scale_opt = 1: this domain's spacing {spacing:g} m is "
+                f"above urban_scale_dx_m = {threshold:g} m, so its buildings "
+                "are sub-grid and belong to the canopy scheme alone: name the "
+                "product in urban_param_file and set obstacle_opt = 0")
+    elif option == 1:
+        if not has_obstacles or has_map:
+            raise ConfigurationRefused(
+                f"urban_scale_opt = 1: this domain's spacing {spacing:g} m is "
+                f"at or below urban_scale_dx_m = {threshold:g} m, so its "
+                "buildings are resolved and belong to the obstacles alone: "
+                "set obstacle_opt = 1 or 2 with obstacle_file and drop "
+                "urban_param_file")
+    elif not (has_obstacles and has_map):
+        raise ConfigurationRefused(
+            "urban_scale_opt = 2 runs the two halves of one grey-zone split "
+            "(woof buildings --split-resolved): the resolved product in "
+            "obstacle_file with obstacle_opt = 1 or 2, the sub-grid product "
+            "in urban_param_file")
+
 
 #: The nest-edge log-law share keys at their defaults (appended last, off).
 NEST_LOGLAW_RUN_DEFAULTS = {"nest_loglaw_fill": 0, "nest_loglaw_z0": 0.1}
@@ -11784,6 +11853,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
             "2 m values, so an unknown name cannot select either.")
     _validate_obstacles(cfg)
     _validate_nest_loglaw(cfg)
+    _validate_urban_scale(cfg)
     if type(cfg.gf_deep_rain_evaporation_booking) is not bool:
         raise ConfigurationRefused(
             "gf_deep_rain_evaporation_booking must be true or false")
