@@ -27,6 +27,7 @@
         "photolysis.ftuv",
         "chem.radm2",
         "convection.grell",
+        "emission.cbmz",
         "chem.cbmz"
       ],
       "emissions": [],
@@ -94,7 +95,11 @@
         "drydep.wesely": [
           "cams_aq",
           "radm2",
-          "radm2sorg"
+          "radm2sorg",
+          "cbmz_mosaic_4bin"
+        ],
+        "emission.cbmz": [
+          "cbmz_mosaic_4bin"
         ],
         "chem.cbmz": [
           "cbmz_mosaic_4bin"
@@ -124,6 +129,7 @@
         "emission.radm2",
         "chem.radm2",
         "convection.grell",
+        "emission.cbmz",
         "chem.cbmz"
       ],
       "emissions": [
@@ -208,7 +214,11 @@
         "drydep.wesely": [
           "cams_aq",
           "radm2",
-          "radm2sorg"
+          "radm2sorg",
+          "cbmz_mosaic_4bin"
+        ],
+        "emission.cbmz": [
+          "cbmz_mosaic_4bin"
         ],
         "chem.cbmz": [
           "cbmz_mosaic_4bin"
@@ -240,6 +250,7 @@
         "emission.megan",
         "chem.radm2",
         "convection.grell",
+        "emission.cbmz",
         "chem.cbmz"
       ],
       "emissions": [
@@ -332,7 +343,11 @@
         "drydep.wesely": [
           "cams_aq",
           "radm2",
-          "radm2sorg"
+          "radm2sorg",
+          "cbmz_mosaic_4bin"
+        ],
+        "emission.cbmz": [
+          "cbmz_mosaic_4bin"
         ],
         "chem.cbmz": [
           "cbmz_mosaic_4bin"
