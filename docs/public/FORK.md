@@ -5941,7 +5941,9 @@ resident). With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
 exchange sensible heat at fixed temperatures through WRF BEP+BEM's
 `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
 canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
-published vortex response. The hex (MPAS) dycore takes the same option
+published vortex response. With `obstacle_diffusion_opt = 1` (WRF route,
+LES closure) the sub-grid scalar fluxes through the solid cells' faces are
+zero, so theta, moisture, TKE and chem no longer diffuse through walls. The hex (MPAS) dycore takes the same option
 on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
 forecast --obstacle-opt 1`, product
 from `woof buildings --hex-mesh`, global or limited-area), with the heat
