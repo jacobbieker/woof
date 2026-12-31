@@ -26,3 +26,11 @@ lane's).
   grade is `woof/core/chem_gas_profile.py` (tables in
   `woof/core/chem_gas_profile_data.py`, written by
   `tools/chem_gas_profile/transcribe.py`).
+
+`run_gasprofile_cbmz.F90` does the same for chem_opt 7 (CBMZ_MOSAIC_4BIN): the `setup_gasprofile_map_cbmz`
+tables, `input_chem_profile` on the 20- and 44-level grids and `make_chem_profile` on the hand-picked heights,
+PAR included.  `stub_gasprofile.F90`'s `set_package` gives the package's 53 gas indices.  The compiled files are
+byte-identical in v4.8.1, so these are also v4.8.1's words.  Fixtures: `tests/data/oracles/chem/gasprofile_cbmz/`;
+the port is `woof.core.chem_gas_profile.cbmz_profile_on_mass_levels`.  WRF's MOSAIC aerosol start
+(`mosaic_init_wrf_mixrats`, chem/module_mosaic_initmixrats.F) needs no port: the file defines `CASENAME 4`, which
+compiles out its whole body, so with chem_in_opt = 0 WRF leaves the MOSAIC rows as initialised.

@@ -11,7 +11,8 @@ pub use catalog::{
     expand_var_group, expand_vars, get_group, group_names, variable_groups, VariableGroup,
 };
 pub use client::{
-    default_nomads_rate_state, nomads_governor, pace_nomads_request, probe_nomads_rate_lock,
+    default_nomads_rate_state, legacy_nomads_url, nomads_governor, nomads_host, pace_nomads_request,
+    probe_nomads_rate_lock, LEGACY_NOMADS_HOST, NEW_NOMADS_HOST,
     DownloadClient, DownloadConfig, HeadOutcome, NomadsGovernor, StallLimit, TransferProgress,
 };
 pub use fallback::{fetch_with_fallback, probe_sources, FetchResult};

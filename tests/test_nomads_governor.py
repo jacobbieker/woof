@@ -274,6 +274,22 @@ def _abandoned_lock(folder: Path) -> Path:
     return state
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX process ids")
+def test_a_live_holders_fresh_sentinel_is_not_stale(tmp_path):
+    """A sentinel naming a running process is held, on every POSIX host.
+
+    The check asked /proc, which macOS does not have, so there every
+    sentinel read as abandoned and was taken from its live holder.
+    """
+
+    state = tmp_path / "rustwx_nomads_rate_limit.state"
+    lock = governor._lock_path(state)
+    lock.write_text(f"{os.getpid()} 0\n", encoding="ascii")
+    assert not governor._lock_is_stale(lock)
+    lock.write_text("999999999 0\n", encoding="ascii")
+    assert governor._lock_is_stale(lock)
+
+
 def _cannot_write(folder: Path) -> bool:
     try:
         (folder / "probe").touch()

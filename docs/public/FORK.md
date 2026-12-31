@@ -1455,8 +1455,11 @@ alone. Set `GPUWM_WRF_EXACT=1` as well until this is fixed.
   that branch at every `dt`, and the hail-aware scheme's rime volume goes
   with the mass. The melt boost from the collected water's warmth
   (`:2787`) stays. Off (exact mode) it is WRF's, word for word (finding
-  FQ26). RCON (`mp_physics = 29`) carries the same branch and is not
-  corrected. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
+  FQ26). RCON (`mp_physics = 29`) carries the same branch and is repaired
+  by its twin: RCON's closed water charges that rime its heat of fusion, so
+  the melting is balanced and default RCON results are unchanged. There the
+  key switches the twin: `--physics-correct-skip FQ26` (or the key set
+  false) leaves it out, as exact mode does. RCON is refused on Metal. The hex MPAS v8.4.2 suite route's Thompson (`mp_thompson`,
   `mp_thompson_aerosols`) takes the same correction under the same id.
 - `noahmp_dvic_defined_start`, `noahmp_dvic_capacity_base_floor` and
   `noahmp_dvic_i0_moisture_floor` (Noah-MP's dynamic VIC surface runoff,
@@ -5938,7 +5941,9 @@ resident). With `obstacle_heat_opt = 1` (WRF route) the facades and roofs
 exchange sensible heat at fixed temperatures through WRF BEP+BEM's
 `flux_wall` and `flux_flat`, word for word against a gfortran oracle. A
 canyon wall heated 10 K gives about 58 W/m2, a closed heat budget, and the
-published vortex response. The hex (MPAS) dycore takes the same option
+published vortex response. With `obstacle_diffusion_opt = 1` (WRF route,
+LES closure) the sub-grid scalar fluxes through the solid cells' faces are
+zero, so theta, moisture, TKE and chem no longer diffuse through walls. The hex (MPAS) dycore takes the same option
 on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
 forecast --obstacle-opt 1`, product
 from `woof buildings --hex-mesh`, global or limited-area), with the heat
@@ -6025,7 +6030,9 @@ no value goes negative.
 a partial-depth two-way nest, fine near
 the ground and coarser aloft, on WRF and (dynamics only, dry or moist,
 no column physics) on MPAS; and
-WRF's live vertical nesting (`vert_refine_method = 2`).  On WRF the band
+WRF's live vertical nesting (`vert_refine_method = 2`), with an opt-in
+log-law share of the parent's first layer at the child's lateral faces
+(`nest_loglaw_fill = 1`, [LES.md](LES.md)).  On WRF the band
 (`partial_nest = { k_top = ... }` on a child `[[domain]]`) runs on the
 idealized tree and on `woof go`'s real-data domain tree: map factors, the
 child's land surface rebuilt on its truncated column, radiation on an
@@ -6190,6 +6197,56 @@ the full-depth Kessler nest: +4.4% of the rain against +4.6% in the
 supercell, +10% against +10% in the second storm. Use Thompson in a band that
 must close the water budget of a deep storm. The parent's radar reflectivity
 under the band stays its own scheme's.
+
+### Box perturbation of LES nest faces (`box_perturbation`, opt-in)
+
+A one-way LES child is fed smooth parent air and must grow its own eddies
+while that air crosses it. `inflow_perturbation` seeds that with cell
+perturbations of theta on the relax rows of the inflow faces.
+`box_perturbation` is the other method: random theta forcing in boxes just
+inside every chosen face (DeLeon et al. 2018; Ma & Senocak 2023), as ERF's
+box perturbation (BSD-3; notice in NOTICE). It is a per-domain
+`[[domain]]` key on the WRF route, CUDA, Metal and CPU.
+
+- `box_perturbation = "source"` adds the box rates to the theta tendency on
+  every RK stage; `"direct"` adds rate x dt to theta at the start of every
+  child step. Both give each box its full amplitude once per refresh.
+  `"off"` (the default) builds nothing: results are byte-identical.
+- `box_perturbation_faces`: `"all"` (default), `"inflow"` (faces whose mean
+  normal wind enters, re-read at every refresh) or a list such as
+  `"west,south"`.
+- `box_perturbation_layers` and `box_perturbation_offset`: box rows inward
+  from each face, and cells between the face and the first row; one value,
+  or four for west, east, south, north. The offset defaults to the child's
+  `relax_zone`. West and east strips span the face; south and north stop at
+  them, so no corner cell is forced twice.
+- `box_perturbation_box_cells = [h, v]`: box size in cells (along, into and
+  up, h x h x v). Empty (default) sizes it from the depth: height about
+  depth / 8, length and width twice the height.
+- `box_perturbation_depth`: forced depth (m). 0 (default) reads the parent's
+  PBLH over the child footprint at each force, and needs a parent PBL
+  scheme; a positive depth works under any parent.
+- Amplitude, Ma & Senocak (2023) Eq. 8: `dtheta = Ri Um^2 / (g H / theta_ref)`
+  per box, with `Um` the box-mean wind, `H` the box height,
+  `Ri = box_perturbation_richardson` (0.042) and `theta_ref` (300 K).
+  `box_perturbation_intensity > 0` is the pseudo-gravity option: every box
+  gets `intensity x theta_ref` whatever its wind or size.
+- Each face refreshes after its boxes' mean wind crosses one box diagonal,
+  +/- 10 %. Each cell draws uniform [-1, 1) from Philox keyed on the seed,
+  domain, face and refresh count; the face's forcing sums to zero.
+- Not covered: the top face (ERF does not force it either), streamed or
+  split children (refused by name), hex. A run resumed from a checkpoint
+  redraws every face at the resume, so it is not bitwise the unbroken run.
+
+Fetch receipt (`tools/box_perturbation_fetch_receipt.py`: a dry CBL under an
+8 m/s westerly, 300 m YSU parent, 100 m LES child, two hours, `var(w)` at
+mid-CBL averaged over the last 30 minutes, parent PBLH 1.36 km; Metal run).
+D90 from the west face, by the inflow fetch meter's rule: no seeding 2.4 km,
+`inflow_perturbation` 1.9 km, `box_perturbation = "source"` 2.0 km,
+`"direct"` 2.1 km. At 1.5 km from the face `var(w)` is 0.75, 0.77, 0.87 and
+0.87 m^2/s^2. This parent already resolves some convection, so the unseeded
+fetch is short; the box modes put more energy near the face than the cell
+method and reach the plateau about as soon.
 
 ### Terrain drag on nests
 
@@ -8159,7 +8216,12 @@ others ([docs/public/HARDWARE.md](HARDWARE.md#packing-runs-onto-cards-woof-pack-
   January 2027. woof asks that host first and, during the parallel period,
   asks `nomads.ncep.noaa.gov` once more when the new one will not connect
   or answers 404. `WOOF_NOMADS_HOST` names another host. The pacing,
-  politeness caps and fetch ladders treat both names as one service.
+  politeness caps and fetch ladders treat both names as one service. The
+  Rust programs (`rw_fetch`, `rw_prepbufr` and the model URL tables) do the
+  same: they build NOMADS URLs on that host, pace both names as one service,
+  and ask the old host once when the new one will not connect or answers
+  404. On macOS the pacing lock now holds: it used to read every lock as
+  abandoned, because it looked for the holder in /proc, which macOS lacks.
 
 ## Licensing and opt-ins
 

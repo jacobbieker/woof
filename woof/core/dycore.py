@@ -2293,6 +2293,13 @@ def launch_wrf_smag2d_hd(state: DomainState, cfg: RunConfig, f, xk, tend,
             tuple(common + [f, xk, state.thb, np.int32(full_theta),
                             np.int32(state.thb.ndim == 3),
                             flux_x, flux_y] + tail))
+        if getattr(cfg, "obstacle_diffusion_opt", 0):
+            # Opt-in: the faces of resolved obstacles' solid cells closed
+            # (woof.core.obstacle_diffusion); off, nothing is imported.
+            from woof.core import obstacle_diffusion
+            closed = obstacle_diffusion.walls(state, cfg)
+            if closed is not None:
+                obstacle_diffusion.close_horizontal(closed, flux_x, flux_y)
         payload = [flux_x, flux_y, tend]
     elif stagger in ("x", "y"):
         if deformation is None:
@@ -2419,7 +2426,23 @@ def launch_wrf_smag2d_vertical(
             grid, (_TPB, 1, 1), tuple(common + [xk, tendency] + tail))
 
     mass_grid = ((nx + _TPB - 1) // _TPB, ny, nz)
-    if (interior and khv is not None and scalar_rows
+    closed = None
+    if interior and khv is not None and scalar_rows and getattr(
+            cfg, "obstacle_diffusion_opt", 0):
+        from woof.core import obstacle_diffusion
+        closed = obstacle_diffusion.walls(state, cfg)
+    if closed is not None:
+        # Opt-in: the w faces of resolved obstacles' solid cells closed
+        # (woof.core.obstacle_diffusion), one row per launch.
+        for field, tendency, full_theta in scalar_rows:
+            obstacle_diffusion.vertical_kernel()(
+                mass_grid, (_TPB, 1, 1),
+                tuple(common + [
+                    field, state.thb, np.int32(bool(full_theta)),
+                    np.int32(state.thb.ndim == 3), khv, closed.device[2],
+                    tendency,
+                ] + tail))
+    elif (interior and khv is not None and scalar_rows
             and _smag_vd_s_multi_rows(scalar_rows, khv, nz, ny, nx)):
         for start in range(0, len(scalar_rows), SMAG_MULTI_ROWS_VD):
             chunk = scalar_rows[start:start + SMAG_MULTI_ROWS_VD]
@@ -3062,7 +3085,11 @@ def _launch_wrf_smag_scalar_rows(state: DomainState, cfg: RunConfig, specs,
                    if slot not in mix2_exempt]
     multi = [(f, xk, buf, full) for f, xk, buf, full, stag in scalar_rows
              if stag == ""]
-    batched = _smag_multi_rows(multi, *state.thp.shape)
+    # obstacle_diffusion_opt closes faces between the per-row flux and
+    # divergence launches (launch_wrf_smag2d_hd), which the multi-row pair
+    # fuses away; it takes the per-row launches, the same words.
+    batched = (_smag_multi_rows(multi, *state.thp.shape)
+               and not getattr(cfg, "obstacle_diffusion_opt", 0))
     if batched:
         launch_wrf_smag2d_hd_multi(state, cfg, multi, time_t=time_t)
     for f, xk, buf, full, stag in scalar_rows:
@@ -3231,12 +3258,27 @@ def _compute_wrf_smag_tendencies(state: DomainState, cfg: RunConfig,
                     np.int32(state.phb.ndim == 3),
                     *smag_boundary_flags(cfg)]
             mass_grid = ((nx_ + _TPB - 1) // _TPB, ny_, nz_)
-            get_kernel("smag2d", "wrf_smag_vd_s")(
-                mass_grid, (_TPB, 1, 1),
-                tuple(common + [
-                    tke_t, state.thb, np.int32(0),
-                    np.int32(state.thb.ndim == 3), kmv, tmp,
-                ] + tail))
+            closed = None
+            if getattr(cfg, "obstacle_diffusion_opt", 0):
+                from woof.core import obstacle_diffusion
+                closed = obstacle_diffusion.walls(state, cfg)
+            if closed is not None:
+                # Opt-in: TKE's w faces closed at resolved obstacles' solid
+                # cells (woof.core.obstacle_diffusion).
+                obstacle_diffusion.vertical_kernel()(
+                    mass_grid, (_TPB, 1, 1),
+                    tuple(common + [
+                        tke_t, state.thb, np.int32(0),
+                        np.int32(state.thb.ndim == 3), kmv, closed.device[2],
+                        tmp,
+                    ] + tail))
+            else:
+                get_kernel("smag2d", "wrf_smag_vd_s")(
+                    mass_grid, (_TPB, 1, 1),
+                    tuple(common + [
+                        tke_t, state.thb, np.int32(0),
+                        np.int32(state.thb.ndim == 3), kmv, tmp,
+                    ] + tail))
             _zero_open_strips(tmp, cfg, 1)
             rtke += 2.0 * tmp
             budget_v = tke_budget.term(state, cfg, "diffusion_v")
@@ -6112,6 +6154,11 @@ def _step_body(state: DomainState, cfg: RunConfig, *, acoustic: bool,
     if cfg.use_theta_m:
         from woof.core.theta_m_physics import previous_physics_theta
         physics_thermal_previous = previous_physics_theta(state)
+    # A nest child's box perturbation (woof.core.box_perturbation): due
+    # faces refresh, and "direct" adds its increment before the time-t save.
+    box_perturbation = getattr(state, "_box_perturbation", None)
+    if box_perturbation is not None:
+        box_perturbation.before_step(state, cfg)
     _save_time_t(state)
     zero_tendencies = _prepare_tendency_zero(state)
 
@@ -6211,6 +6258,9 @@ def _step_body(state: DomainState, cfg: RunConfig, *, acoustic: bool,
     surface_fdda = getattr(state, "_surface_fdda_owner", None)
     if surface_fdda is not None:
         physics_tendencies = surface_fdda.fold(physics_tendencies, cfg)
+    if box_perturbation is not None:
+        physics_tendencies = box_perturbation.fold(state, cfg,
+                                                   physics_tendencies)
 
     if not acoustic:
         if cfg.do_avgflx_em:
