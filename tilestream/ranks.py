@@ -344,6 +344,14 @@ class RankedRun(multigpu.MultiGPUDomain):
         # stay whole in ``all_specs`` and ``global_seams``.  Without hosts
         # the two numberings are the same and nothing below changes.
         self.hosts = getattr(options, "hosts", None) or None
+        if self.hosts and int(getattr(cfg, "obstacle_heat_opt", 0) or 0) == 2:
+            # A checkpoint gathers the facet records from this process's
+            # windows only (woof.core.obstacle_facets.split_members).
+            raise RankedRunError(
+                "obstacle_heat_opt = 2 runs on one host's cards ([devices] "
+                "without hosts): its facet records are gathered per process, "
+                "and a checkpoint of a multi-host run would carry only this "
+                "host's faces. Leave [devices] hosts out for this domain.")
         self.global_count = len(self.devices)
         self.global_ranks = list(range(self.global_count))
         self._crosshost = None
