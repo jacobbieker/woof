@@ -95,8 +95,18 @@ contains
       p_orgpaj = 70; p_orgpai = 71; p_ecj = 72; p_eci = 73; p_p25j = 74
       p_p25i = 75; p_antha = 76; p_seas = 77; p_soila = 78
       p_nu0 = 79; p_ac0 = 80; p_corn = 81; num_chem = 81
+    else if (chem_opt == cbmz_mosaic_4bin) then
+      ! registry.chem:3948, cbmz_mosaic_4bin's 53 gases in package order (the oracle reads only these
+      ! names; ch3o2 ... isopn hold 36 .. 53); its MOSAIC aerosol rows follow, to num_chem = 98.
+      p_so2 = 2; p_sulf = 3; p_no2 = 4; p_no = 5; p_o3 = 6; p_hno3 = 7; p_h2o2 = 8; p_ald = 9
+      p_hcho = 10; p_op1 = 11; p_op2 = 12; p_ora1 = 13; p_ora2 = 14; p_nh3 = 15; p_n2o5 = 16
+      p_no3 = 17; p_pan = 18; p_eth = 19; p_co = 20; p_ol2 = 21; p_olt = 22; p_oli = 23
+      p_tol = 24; p_xyl = 25; p_hono = 26; p_hno4 = 27; p_ket = 28; p_mgly = 29; p_onit = 30
+      p_csl = 31; p_iso = 32; p_ho = 33; p_ho2 = 34; p_hcl = 35; p_par = 40; p_isopo2 = 54
+      p_paa = 1; p_hc3 = 1; p_hc5 = 1; p_hc8 = 1; p_aco3 = 1; p_tpan = 1; p_gly = 1; p_dcb = 1
+      p_nu0 = 1; num_chem = 98
     else
-      error stop 'set_package: only radm2 and radm2sorg'
+      error stop 'set_package: only radm2, radm2sorg and cbmz_mosaic_4bin'
     end if
   end subroutine set_package
 end module module_state_description
