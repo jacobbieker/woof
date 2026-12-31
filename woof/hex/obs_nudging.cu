@@ -21,7 +21,7 @@
  *    of the cells with a nonzero weight; the list holds exactly those.
  *  - Coupled tendencies (mu/msf, c1h mu + c2h) become the uncoupled rates
  *    coefficient * weight * tfaci: the sphere has no map factor, and
- *    woof.hex.nudging couples them at the IAU seat.
+ *    woof.hex.fdda_nudging couples them at the IAU seat.
  */
 extern "C" __global__ void hex_fddaobs_errob(
  const float*ub,const float*vb,const float*tb,const float*qv,const float*pb,const float*pp,

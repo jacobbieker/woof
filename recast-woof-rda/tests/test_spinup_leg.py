@@ -40,8 +40,11 @@ def _receipt(tmp_path: Path, init_xtime: str, **extra) -> Path:
     lbc = tmp_path / "lbc"
     lbc.mkdir(exist_ok=True)
     _write_xtime(tmp_path / "init.nc", init_xtime)
+    with nc.Dataset(str(tmp_path / "init.nc"), "a") as ds:      # the window's step is planned on the mesh's edges
+        ds.createDimension("nEdges", 4)
+        ds.createVariable("dcEdge", "f8", ("nEdges",))[:] = 3000.0
     rec = tmp_path / "mesh_receipt.json"
-    rec.write_text(json.dumps({"mesh_row": "q3.test", "grid_nc": str(tmp_path / "g.nc"),
+    rec.write_text(json.dumps({"mesh_row": "q3.test", "nCells": 1000, "grid_nc": str(tmp_path / "g.nc"),
                                "static_nc": str(tmp_path / "s.nc"), "init_nc": str(tmp_path / "init.nc"),
                                "lbc_dir": str(lbc), "background_source": "ifs", "lbc_source": "ifs", **extra}),
                    encoding="utf-8")

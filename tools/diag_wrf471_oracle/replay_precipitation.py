@@ -20,7 +20,7 @@ def main():
   path=root/row['path'];assert hashlib.sha256(path.read_bytes()).hexdigest()==row['sha256']
   h,d=decode(path);g={k:cp.asarray(v.copy()) for k,v in d.items()};n=h['nx']*h['ny'];z=cp.zeros((h['ny'],h['nx']),dtype='f4');epoch=cp.zeros((2,),dtype='f4')
   get_kernel('output_diagnostics','native_precipitation_buckets')(((n+255)//256,),(256,),
-    (g['raincv'],g['rainncv'],g['snowncv'],z,g['t2'],g['prec_acc_c'],g['prec_acc_nc'],g['snow_acc_nc'],z,epoch,np.int32(n),np.float64(h['seconds']),np.float32(h['minutes'])))
+    (g['raincv'],g['rainncv'],g['snowncv'],z,g['t2'],g['prec_acc_c'],g['prec_acc_nc'],g['snow_acc_nc'],z,epoch,np.int32(n),np.float64(h['seconds']),np.float32(h['minutes']),np.float32(0)))
   for k,out in zip(NAMES[-3:],('pc_out','pn_out','sn_out')):
    actual=cp.asnumpy(g[k]);reference=d[out];diff=actual.view('u4')!=reference.view('u4')
    rows.append(dict(capture=row['path'],field=k,**h,words=n,differing_words=int(diff.sum()),nonzero_words=int(np.count_nonzero(reference)),maximum=float(np.max(reference))))

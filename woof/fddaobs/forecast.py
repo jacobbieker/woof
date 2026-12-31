@@ -34,6 +34,24 @@ def _record(values, types):
     return np.array(tuple(values), dtype=[('v'+str(i), t) for i,t in enumerate(types)])[()]
 
 
+def kernel_source() -> str:
+    """kernels.cu and forecast.cu as the active backend compiles them.
+
+    fddaobs_nudob_rows writes through a choice between a thread's own word and
+    the volume's, which Metal does not accept.  A facade backend always uses
+    the volume (each cell has one writer), so attach gives it whole arrays.
+    """
+    from woof import backend
+    source = '\n'.join(Path(__file__).with_name(name).read_text() for name in ('kernels.cu', 'forecast.cu'))
+    if backend.active() in backend.FACADE_BACKENDS:
+        for name in ('wt', 'w2'):
+            choice = f'(cells?local_{name}:{name}[(a)])'
+            if source.count(choice) != 1:
+                raise RuntimeError('woof/fddaobs/kernels.cu changed layout; update kernel_source')
+            source = source.replace(choice, f'{name}[(a)]')
+    return source
+
+
 def attach(state, cfg, driver, *, start_time, latitude, longitude):
     if not cfg.obs_nudge_opt:
         return None
@@ -106,14 +124,16 @@ def attach(state, cfg, driver, *, start_time, latitude, longitude):
     # remain the replay ABI; conversion to model C order is fused with folding.
     volume_names=('ub','vb','tb','qv','pb','pp','z','au','av','at','aq','wt','w2')
     plane_names=('up','vp','mu','muu','muv','mx','my','mux','muy','vx','vy','ht','regime','pbl')
-    work={name:cp.zeros(volume if name not in ('wt','w2') or cfg.obs_scl_neg_qv_innov else 1,dtype='f4') for name in volume_names}
+    from woof import backend
+    own_words=backend.active() not in backend.FACADE_BACKENDS and not cfg.obs_scl_neg_qv_innov  # see kernel_source
+    work={name:cp.zeros(1 if own_words and name in ('wt','w2') else volume,dtype='f4') for name in volume_names}
     work.update({name:cp.zeros(nxy,dtype='f4') for name in plane_names})
     work['kp']=cp.zeros(nxy,dtype='i4')
     vif={suffix:cp.asarray([getattr(cfg,name) for name in names],dtype='f4') for suffix,names in _VIF_CONTROLS.items()}
     heights={suffix:(cp.zeros(nxy,dtype='f4'),cp.zeros(nxy,dtype='f4')) for suffix in vif}
     surface_top={suffix:cp.zeros(nxy,dtype='i4') for suffix in vif}
     g=_record([1,nx+1,1,ny+1,1,nz+1,1,nx+1,1,ny+1,1,nz,1,nx,1,ny,1,nz],['i4']*18)
-    source=Path(__file__).with_name('kernels.cu').read_text()+'\n'+Path(__file__).with_name('forecast.cu').read_text()
+    source=kernel_source()
     if moist_theta:source+='\n'+theta_m_source
     module=cp.RawModule(code=source,options=('--std=c++17',))
     names=('fddaobs_clock','fddaobs_pack','fddaobs_ratios','fddaobs_errob','fddaobs_nudob_rows','fddaobs_vif','fddaobs_fold')
@@ -200,8 +220,15 @@ def attach(state, cfg, driver, *, start_time, latitude, longitude):
     # mutate report QC before the first actual model step.
     stream=cp.cuda.Stream(non_blocking=True)
     cp.cuda.get_current_stream().synchronize()
-    with stream:
-        stream.begin_capture();record();graph=stream.end_capture()
+    from woof.hip_backend import DirectSteps, supports_graphs
+    if supports_graphs():
+        with stream:
+            stream.begin_capture();record();graph=stream.end_capture()
+    else:
+        def steps():
+            labels.clear();launches.clear()  # every step fills the same timer slots
+            record()
+        graph=DirectSteps(steps)
     state._fddaobs_graph=graph
     state._fddaobs_owner=dict(module=module,work=work,rows=rows,vif=vif,heights=heights,surface_top=surface_top,controls=controls,metadata=metadata,graph=graph,
         timer_start=timer_start,timer_sum=timer_sum,timer_count=timer_count,labels=labels,launches=launches,error=error,published=published,publish=publish)
@@ -215,19 +242,21 @@ def receipt(state):
         return None
     if int(owner['error'].get()[0]):
         raise RuntimeError('WRF fddaobs_driver STOP 6: surface-layer regime must be 1, 2, 3 or 4')
+    from woof import backend
+    timed=backend.active() not in backend.FACADE_BACKENDS  # only CUDA kernels can read a clock
     sums=owner['timer_sum'].get()
     counts=owner['timer_count'].get()
     return dict(identity=state._fddaobs_identity,observations=owner['metadata'],
         completed_steps=int(state.fddaobs_clock.get()[0]),
         stages=[dict(name=name,calls=int(counts[i]),total_ns=int(sums[i]),
-                     mean_ms=float(sums[i])/float(counts[i])/1.e6 if counts[i] else None)
+                     mean_ms=float(sums[i])/float(counts[i])/1.e6 if timed and counts[i] else None)
                 for i,name in enumerate(owner['labels'])])
 
 
 def frame_module():
     """The exact production compilation unit for local-memory measurement."""
     import cupy as cp
-    source=Path(__file__).with_name('kernels.cu').read_text()+'\n'+Path(__file__).with_name('forecast.cu').read_text()
+    source=kernel_source()
     module=cp.RawModule(code=source,options=('--std=c++17',))
     from woof.certify.kernel_manifest import record_module
     record_module('woof.fddaobs.forecast:frame',source=source,

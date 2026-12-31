@@ -60,10 +60,16 @@
 #define __noinline__ __attribute__((noinline))
 #define __restrict__ __restrict
 #define __launch_bounds__(...)
+#define __maxnreg__(...)
 #define __align__(n) alignas(n)
 #define __grid_constant__
 #define __location__(x) __woof_location_##x
+// A unit that #undefs __global__ and redefines it this way (the fused RUC unit) marks its kernels too.
+#ifdef WOOF_HOST_SCAN
+#define __woof_location_global __woof_kernel__
+#else
 #define __woof_location_global
+#endif
 #define __woof_location_device
 #define __woof_location_host
 #define __woof_location_shared static thread_local
@@ -158,6 +164,8 @@ struct Fiber {
     uint3 tid;
     unsigned lane, warp;
     int pred;
+    unsigned want;      // the lanes its warp collective names
+    unsigned members;   // the lanes released with it by the last one
 };
 
 // One block's fibers on the worker running it.
@@ -168,7 +176,6 @@ struct Sched {
     void (*body)(void *) = nullptr;
     void *ctx = nullptr;
     int bar_count = 0, bar_or = 0, bar_and = 0;
-    unsigned warp_mask[32];                 // lanes released by the last warp barrier
     unsigned long long slots[32][32];       // shuffle/vote exchange, [warp][lane]
     int free_stacks[1024];
     int n_free = 0, n_stacks = 0;
@@ -199,6 +206,14 @@ static inline void yield_as(int state)
     Fiber &f = s->f[s->cur];
     f.state = state;
     woof_rt_yield(f.fiber);
+}
+
+// Wait at a warp collective for the lanes of ``mask`` (and this one).
+static inline void warp_wait(unsigned mask)
+{
+    Fiber &f = sched->f[sched->cur];
+    f.want = mask | (1u << f.lane);
+    yield_as(F_WARP);
 }
 
 static void fiber_entry(void *arg)
@@ -256,8 +271,8 @@ static void run_block_fibers(Sched &s, unsigned nx, unsigned ny, unsigned nz)
         }
         if (live == 0) return;
         // Everyone left is waiting.  A block barrier releases when every
-        // live thread is at it; else each warp whose live lanes are all at
-        // a warp barrier is released.
+        // live thread is at it; else each set of lanes that wait for one
+        // another at a warp collective is released.
         bool block = true;
         for (int t = 0; t < n && block; ++t)
             block = s.f[t].state == F_DONE || s.f[t].state == F_BLOCK;
@@ -278,25 +293,39 @@ static void run_block_fibers(Sched &s, unsigned nx, unsigned ny, unsigned nz)
         } else {
             const int warps = (n + 31) / 32;
             for (int w = 0; w < warps; ++w) {
-                bool ready = true, waiting = false;
-                for (int t = w * 32; t < n && t < w * 32 + 32; ++t) {
-                    if (s.f[t].state == F_WARP) waiting = true;
-                    else if (s.f[t].state != F_DONE) ready = false;
+                Fiber *lanes = &s.f[w * 32];
+                const int width = n - w * 32 < 32 ? n - w * 32 : 32;
+                unsigned live = 0, left = 0;
+                for (int l = 0; l < width; ++l) {
+                    if (lanes[l].state != F_DONE) live |= 1u << l;
+                    if (lanes[l].state == F_WARP) left |= 1u << l;
                 }
-                if (!(ready && waiting)) continue;
-                unsigned mask = 0;
-                for (int t = w * 32; t < n && t < w * 32 + 32; ++t)
-                    if (s.f[t].state == F_WARP) {
-                        s.f[t].state = F_RUN;
-                        mask |= 1u << (t & 31);
+                // The live lanes a collective names go together once all of
+                // them wait at one that names the same lanes; the others of
+                // the warp may be at another collective or barrier.
+                while (left) {
+                    const unsigned group = lanes[__builtin_ctz(left)].want & live;
+                    bool ready = (group & ~left) == 0;
+                    for (int l = 0; l < width && ready; ++l)
+                        if ((group >> l) & 1u) ready = (lanes[l].want & live) == group;
+                    if (!ready) {
+                        left &= left - 1;
+                        continue;
                     }
-                s.warp_mask[w] = mask;
-                released = true;
+                    for (int l = 0; l < width; ++l)
+                        if ((group >> l) & 1u) {
+                            lanes[l].state = F_RUN;
+                            lanes[l].members = group;
+                        }
+                    left &= ~group;
+                    released = true;
+                }
             }
         }
         if (!released) {
             // Some threads wait at __syncthreads while others of the same
-            // warp wait at a warp collective: no schedule completes it.
+            // warp wait for them at a warp collective, or lanes wait at
+            // collectives that name different lanes: no schedule completes it.
             woof_rt_fail("barrier deadlock: threads of one block wait at different barriers "
                          "(divergent __syncthreads or warp collective)");
             for (int t = 0; t < n; ++t)
@@ -339,28 +368,28 @@ static inline int __syncthreads_count(int pred) { return __woof_sync_reduce(pred
 static inline int __syncthreads_or(int pred) { return __woof_sync_reduce(pred, 1); }
 static inline int __syncthreads_and(int pred) { return __woof_sync_reduce(pred, 2); }
 
-static inline void __syncwarp(unsigned int = 0xffffffffu)
+static inline void __syncwarp(unsigned int mask = 0xffffffffu)
 {
-    if (woof_host::sched) woof_host::yield_as(woof_host::F_WARP);
+    if (woof_host::sched) woof_host::warp_wait(mask);
 }
 
 static inline void __threadfence() { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 static inline void __threadfence_block() { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 static inline void __threadfence_system() { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
-// Exchange ``bits`` across the warp: every live lane deposits, then reads
-// lane ``src``'s word.  Two warp barriers: all deposit before any reads,
+// Exchange ``bits`` across the lanes of ``mask``: every live one deposits, then
+// reads lane ``src``'s word.  Two warp barriers: all deposit before any reads,
 // and all read before any lane's next deposit.
-static inline unsigned long long __woof_exchange(unsigned long long bits, int src, bool own)
+static inline unsigned long long __woof_exchange(unsigned mask, unsigned long long bits, int src, bool own)
 {
     woof_host::Sched *s = woof_host::sched;
     if (!s) return bits;
     woof_host::Fiber &f = s->f[s->cur];
     const unsigned warp = f.warp;
     s->slots[warp][f.lane] = bits;
-    woof_host::yield_as(woof_host::F_WARP);
+    woof_host::warp_wait(mask);
     unsigned long long r = own ? bits : s->slots[warp][src & 31];
-    woof_host::yield_as(woof_host::F_WARP);
+    woof_host::warp_wait(mask);
     return r;
 }
 
@@ -388,66 +417,66 @@ static inline unsigned __woof_lane()
 }
 
 template <class T>
-static inline T __shfl_sync(unsigned, T v, int src, int width = 32)
+static inline T __shfl_sync(unsigned mask, T v, int src, int width = 32)
 {
     const unsigned lane = __woof_lane();
     const unsigned base = lane & ~(unsigned)(width - 1);
     const unsigned from = base + ((unsigned)src & (unsigned)(width - 1));
-    return __woof_from_bits<T>(__woof_exchange(__woof_bits(v), (int)from, false));
+    return __woof_from_bits<T>(__woof_exchange(mask, __woof_bits(v), (int)from, false));
 }
 
 template <class T>
-static inline T __shfl_up_sync(unsigned, T v, unsigned delta, int width = 32)
+static inline T __shfl_up_sync(unsigned mask, T v, unsigned delta, int width = 32)
 {
     const unsigned lane = __woof_lane();
     const unsigned base = lane & ~(unsigned)(width - 1);
     const bool own = lane < base + delta;
-    return __woof_from_bits<T>(__woof_exchange(__woof_bits(v), (int)(lane - delta), own));
+    return __woof_from_bits<T>(__woof_exchange(mask, __woof_bits(v), (int)(lane - delta), own));
 }
 
 template <class T>
-static inline T __shfl_down_sync(unsigned, T v, unsigned delta, int width = 32)
+static inline T __shfl_down_sync(unsigned mask, T v, unsigned delta, int width = 32)
 {
     const unsigned lane = __woof_lane();
     const unsigned base = lane & ~(unsigned)(width - 1);
     const bool own = lane + delta >= base + (unsigned)width;
-    return __woof_from_bits<T>(__woof_exchange(__woof_bits(v), (int)(lane + delta), own));
+    return __woof_from_bits<T>(__woof_exchange(mask, __woof_bits(v), (int)(lane + delta), own));
 }
 
 template <class T>
-static inline T __shfl_xor_sync(unsigned, T v, int mask, int width = 32)
+static inline T __shfl_xor_sync(unsigned mask, T v, int flip, int width = 32)
 {
     const unsigned lane = __woof_lane();
     const unsigned base = lane & ~(unsigned)(width - 1);
-    const unsigned to = lane ^ (unsigned)mask;
+    const unsigned to = lane ^ (unsigned)flip;
     const bool own = to < base || to >= base + (unsigned)width;
-    return __woof_from_bits<T>(__woof_exchange(__woof_bits(v), (int)to, own));
+    return __woof_from_bits<T>(__woof_exchange(mask, __woof_bits(v), (int)to, own));
 }
 
-static inline unsigned __woof_vote(int pred)
+static inline unsigned __woof_vote(unsigned mask, int pred)
 {
     woof_host::Sched *s = woof_host::sched;
     if (!s) return pred ? 1u : 0u;
     woof_host::Fiber &f = s->f[s->cur];
     const unsigned warp = f.warp;
     s->slots[warp][f.lane] = pred != 0;
-    woof_host::yield_as(woof_host::F_WARP);
+    woof_host::warp_wait(mask);
     unsigned ballot = 0;
-    const unsigned members = s->warp_mask[warp];
+    const unsigned members = f.members;
     for (unsigned l = 0; l < 32; ++l)
         if ((members >> l) & 1u && s->slots[warp][l]) ballot |= 1u << l;
-    woof_host::yield_as(woof_host::F_WARP);
+    woof_host::warp_wait(mask);
     return ballot;
 }
 
-static inline unsigned __ballot_sync(unsigned, int pred) { return __woof_vote(pred); }
-static inline int __any_sync(unsigned, int pred) { return __woof_vote(pred) != 0u; }
-static inline int __all_sync(unsigned, int pred)
+static inline unsigned __ballot_sync(unsigned mask, int pred) { return __woof_vote(mask, pred); }
+static inline int __any_sync(unsigned mask, int pred) { return __woof_vote(mask, pred) != 0u; }
+static inline int __all_sync(unsigned mask, int pred)
 {
     woof_host::Sched *s = woof_host::sched;
     if (!s) return pred != 0;
-    const unsigned ballot = __woof_vote(pred);
-    return ballot == s->warp_mask[s->f[s->cur].warp];
+    const unsigned ballot = __woof_vote(mask, pred);
+    return ballot == s->f[s->cur].members;
 }
 
 static inline unsigned __activemask()

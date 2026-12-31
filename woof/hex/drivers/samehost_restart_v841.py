@@ -9,10 +9,13 @@ from pathlib import Path
 
 import numpy as np
 
+from woof.hex import restart_resplit
 from woof.hex.checkpoint_io import checkpoint_time
+from woof.hex import wind_max
 from woof.hex.uh_layers import checkpoint_words
 
 SCHEMA = "gpuwm-hex.samehost-checkpoint/v1"
+RANK_COUNT = "rank_count"
 
 
 #: Constructor receipt fields that name where a run's files are, not what they hold. THE BREAKAGE THIS PREVENTS
@@ -29,12 +32,57 @@ def _configuration(config):
     return values
 
 
+def _without_mavail(receipt):
+    """The constructor receipt as the same run has it without LANDUSE.TBL's MAVAIL, so a checkpoint reaches the ranks'
+    backends under either rule: they go on with its rule or refuse it by name (``_with_mavail``)."""
+    audit = dict(receipt.get("sealed_host_contract_audit") or {})
+    before = audit.pop("identity_sha256_without_mavail", None)
+    if before is None:
+        return receipt
+    audit["identity_sha256"] = before
+    audit["surface_inputs"] = [name for name in audit["surface_inputs"] if name != "mavail"]
+    audit["host_array_bytes"] -= 4 * int(audit["n_columns"])      # its float32 array
+    given = receipt["surface_inputs"]
+    return {**receipt, "sealed_host_contract_audit": audit, "surface_inputs": {
+        **given, "inputs": {name: item for name, item in given["inputs"].items() if name != "mavail"},
+        "required": [item for item in given["required"] if item.get("keyword") != "mavail"]}}
+
+
+def _of_this_build(receipt):
+    """The constructor receipt without what older builds' digests would be, which is no setting of the run."""
+    audit = receipt.get("sealed_host_contract_audit") or {}
+    if "identities_before" not in audit:
+        return receipt
+    return {**receipt, "sealed_host_contract_audit": {
+        name: value for name, value in audit.items() if name != "identities_before"}}
+
+
+def older_receipts(receipt):
+    """The constructor receipts the same run has on each build older than some of its corrections. A checkpoint of one
+    reaches the ranks' backends, which go on without those corrections (``_with_newer_corrections``)."""
+    audit = receipt.get("sealed_host_contract_audit") or {}
+    for keys, digest, without_mavail in audit.get("identities_before", ()):
+        own = _of_this_build(receipt)
+        yield {**own, "sealed_host_contract_audit": {
+            **own["sealed_host_contract_audit"], "identity_sha256": digest,
+            **({} if without_mavail is None else {"identity_sha256_without_mavail": without_mavail}),
+            "physics": {name: value for name, value in audit["physics"].items() if name not in keys}}}
+
+
+def earlier_identities(*, host, **shas):
+    """This run's identities as an earlier build's checkpoint may carry them: with the path fields, and without the
+    corrections that build did not have."""
+    hosts = [host, *({**host, "constructor_receipt": receipt}
+                     for receipt in older_receipts(host.get("constructor_receipt", {})))]
+    return [identity(host=each, with_paths=paths, **shas) for each in hosts for paths in (False, True)][1:]
+
+
 def identity(*, host, grid_sha256, layouts_sha256, part_sha256, with_paths=False):
     """What a rank checkpoint must share with the run that resumes it. ``with_paths`` is the digest before the
     path fields were left out, which :func:`validate` still accepts from a checkpoint written then."""
     from woof.hex.stochastic import StochasticConfig
     stochastic = StochasticConfig.parse(host.get("stochastic"))
-    receipt = dict(host.get("constructor_receipt", {}))
+    receipt = _without_mavail(_of_this_build(dict(host.get("constructor_receipt", {}))))
     if not with_paths:
         for name in _PATH_FIELDS:
             receipt.pop(name, None)
@@ -59,7 +107,8 @@ def identity_detail(*, host):
     JSON text, kept in the checkpoint so a refused resume names the field that differs (:func:`identity_diff`)."""
     return {
         "configuration": json.loads(json.dumps(_configuration(host["config"]), sort_keys=True, default=str)),
-        "constructor": json.loads(json.dumps(host.get("constructor_receipt", {}), sort_keys=True, default=str)),
+        "constructor": json.loads(json.dumps(_of_this_build(host.get("constructor_receipt", {})), sort_keys=True,
+                                             default=str)),
     }
 
 
@@ -97,16 +146,18 @@ def identity_diff(written, expected, written_detail=None, expected_detail=None, 
 
 
 def validate(checkpoint, *, expected, schedule, rank_count, detail=None, earlier=None):
-    """``earlier``: this run's identity as a checkpoint written before the path fields left it would carry
-    (``identity(..., with_paths=True)``); such a checkpoint resumes in its own work dir as it did."""
+    """``earlier``: this run's identities as an earlier build's checkpoint may carry them
+    (:func:`earlier_identities`), or one of them; one with path fields resumes in its own work dir as it did."""
     if not isinstance(checkpoint, dict) or checkpoint.get("schema") != SCHEMA:
         raise ValueError("same-host restart needs a rank-local checkpoint; a single-card checkpoint lacks rank halo and physics state")
-    if checkpoint.get("identity") != expected and (earlier is None or checkpoint.get("identity") != earlier):
+    if len(checkpoint.get("ranks", [])) != rank_count:   # first: another count is another partition, which says less
+        from woof.hex.restart_ranks import count_words
+        raise ValueError(count_words(len(checkpoint.get("ranks", [])), rank_count))
+    known = [expected, *(() if earlier is None else [earlier] if isinstance(earlier, dict) else earlier)]
+    if checkpoint.get("identity") not in known:
         differs = identity_diff(checkpoint.get("identity"), expected, checkpoint.get("identity_detail"), detail)
         raise ValueError("same-host checkpoint mesh, partition, configuration or species differ; its local arrays would "
                          "resume on different columns or physics. Differs: " + "; ".join(differs))
-    if len(checkpoint.get("ranks", [])) != rank_count:
-        raise ValueError("same-host checkpoint rank count differs from the requested partition")
     step = int(checkpoint["step"])
     if not 0 <= step < int(schedule["steps"]):
         raise ValueError("checkpoint must be at a committed step before the end; --start-time/--hours name the ORIGINAL run")
@@ -139,7 +190,9 @@ def download_rank(stack, layout, forcing):
             "stochastic": (stack["driver"].stochastic.process.snapshot()
                            if hasattr(stack["driver"], "stochastic") else None),
             "uh_layers": checkpoint_words(stack.get("uh_layers")),
-            gfs_history.CHECKPOINT_KEY: gfs_history.rank_checkpoint(stack)}
+            "wind_max": wind_max.checkpoint_words(stack.get("wind_max")),
+            gfs_history.CHECKPOINT_KEY: gfs_history.rank_checkpoint(stack),
+            restart_resplit.COLUMNS: restart_resplit.columns(layout)}
 
 
 def constructor_kwargs(entry):
@@ -196,12 +249,19 @@ def restore_forcing(entry, stack):
     return carrier
 
 
-def write(path, *, entries, expected, step, schedule, dt, extra=None, detail=None):
-    payload = {"schema": SCHEMA, "identity": expected, "identity_detail": detail, "ranks": entries,
-               "step": step, "valid_time": checkpoint_time(schedule, step), "dt_seconds": dt}
+def sealed(*, entries, expected, step, schedule, dt, extra=None, detail=None):
+    """The checkpoint of every rank's state at ``step``."""
+    # Every rank naming its columns, the checkpoint resumes on any count (woof.hex.restart_resplit).
+    named = {restart_resplit.KEY: 1} if all(restart_resplit.COLUMNS in entry for entry in entries) else {}
+    payload = {"schema": SCHEMA, RANK_COUNT: len(entries), **named, "identity": expected, "identity_detail": detail,
+               "ranks": entries, "step": step, "valid_time": checkpoint_time(schedule, step), "dt_seconds": dt}
     # ``extra``: records a restart reads besides the rank state (the IAU window, woof.hex.iau_native).
     payload.update(extra or {})
+    return payload
+
+
+def write(path, **values):
     from woof.hex.checkpoint_io import write_checkpoint
     path = Path(path)
-    write_checkpoint(path, payload)
-    return {"path": str(path), "bytes": path.stat().st_size, "step": step}
+    write_checkpoint(path, sealed(**values))
+    return {"path": str(path), "bytes": path.stat().st_size, "step": values["step"]}

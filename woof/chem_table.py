@@ -37,7 +37,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
@@ -48,7 +48,7 @@ __all__ = [
     "CHEM_TIME_PREFIX", "ChemTableError", "SpeciesRow", "SetRow", "SourceRow",
     "DiagnosticRow", "ChemCatalog", "ChemTable", "catalog", "chem_names",
     "default_sources", "load",
-    "load_sets", "process_in_build", "state_attr", "time_attr",
+    "load_sets", "process_in_build", "process_module", "run_processes", "state_attr", "time_attr",
 ]
 
 #: Where the table lives inside the package.
@@ -89,6 +89,12 @@ CHEM_PROCESS_MODULES: Mapping[str, str] = MappingProxyType({
     "drydep.sorgam": "woof.core.chem_sorgam_drydep",
     "chem.radm2": "woof.core.chem_radm2",
     "aerosol.sorgam": "woof.core.chem_sorgam",
+})
+
+#: The module of a process the run brings to every transported row
+#: (:func:`run_processes`), where the species rows' own module does not act.
+RUN_PROCESS_MODULES: Mapping[str, str] = MappingProxyType({
+    "convection.grell": "woof.core.chem_convective",
 })
 
 
@@ -581,6 +587,9 @@ class ChemTable:
     identity: str
     catalog_digest: str
     enabled_sources: tuple[str, ...] = ()
+    #: Processes the run's own physics brings to every transported row
+    #: (:func:`run_processes`); no species row names them.
+    run_processes: tuple[str, ...] = ()
     _by_name: Mapping[str, SpeciesRow] = field(default=None, repr=False,
                                                compare=False)
 
@@ -615,6 +624,8 @@ class ChemTable:
         whose ``process_sets`` gate (if any) admits this run's sets."""
         if process not in CHEM_PROCESS_MODULES:
             raise KeyError(f"{process!r} is not a chem process key")
+        if process in self.run_processes:
+            return self.transported
         return tuple(row for row in self.rows
                      if row.acts_in(process, self.sets))
 
@@ -624,6 +635,7 @@ class ChemTable:
         (a row's ``process_sets`` gate is applied against this run's sets)."""
         named = {key for row in self.rows for key in row.processes
                  if row.acts_in(key, self.sets)}
+        named.update(self.run_processes)
         return tuple(key for key in CHEM_PROCESS_MODULES if key in named)
 
 
@@ -745,6 +757,25 @@ def chem_names(value, key: str = "chem_sets") -> tuple[str, ...]:
     return names
 
 
+def run_processes(cfg) -> tuple[str, ...]:
+    """The processes ``cfg``'s meteorology brings to every species.
+
+    A cumulus scheme brings the convective transport (WRF's ``chem_conv_tr``,
+    default 1; chem_driver.F:1146): its storms lift smoke, dust and gases.
+    """
+    if int(getattr(cfg, "cu_physics", 0) or 0) and int(getattr(cfg, "chem_conv_tr", 0) or 0) > 0:
+        return ("convection.grell",)
+    return ()
+
+
+def process_module(table: "ChemTable", key: str) -> str:
+    """The module that runs ``key`` for ``table``: the species rows' own, or
+    the one for every transported row when the run brings the process."""
+    if key in table.run_processes and key in RUN_PROCESS_MODULES:
+        return RUN_PROCESS_MODULES[key]
+    return CHEM_PROCESS_MODULES[key]
+
+
 def load(cfg) -> ChemTable | None:
     """The chem table ``cfg`` selects, or ``None`` when chem is off.
 
@@ -754,5 +785,19 @@ def load(cfg) -> ChemTable | None:
     sets = chem_names(getattr(cfg, "chem_sets", ""), "chem_sets")
     if not sets:
         return None
-    return load_sets(sets, chem_names(getattr(cfg, "chem_sources", ""),
-                                      "chem_sources"))
+    table = load_sets(sets, chem_names(getattr(cfg, "chem_sources", ""),
+                                       "chem_sources"))
+    brought = run_processes(cfg)
+    if not brought:
+        # The WRF packages' rows name the convective transport themselves;
+        # without a cumulus scheme (or with chem_conv_tr = 0) nothing runs it.
+        return replace(table, rows=tuple(
+            replace(row, processes=type(row.processes)(
+                key for key in row.processes if key not in RUN_PROCESS_MODULES))
+            if any(key in RUN_PROCESS_MODULES for key in row.processes) else row
+            for row in table.rows))
+    from woof.core.chem_ctrans import serves
+
+    # Where WRF-Chem itself runs the transport its word-exact port acts,
+    # through the rows that name it.
+    return table if serves(cfg, table) else replace(table, run_processes=brought)

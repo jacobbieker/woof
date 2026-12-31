@@ -62,10 +62,10 @@ def test_wales_after_the_orography_era_takes_the_met_office():
 
 
 def test_wales_older_than_every_forecast_archive_takes_era5():
-    # 1.1.0's GFS archive reaches back to 2005-02-15 (woof.source_availability)
+    # the GFS archive the program reads starts 2015-01-15 since 1.2.12 (woof.source_availability)
     choice = ss.select_source(WALES, "2004-06-01T12", 24, now=NOW)
     assert choice.source == "era5"
-    assert "2005-02-15" in _checks(choice, "gfs")["date"]
+    assert "2015-01-15" in _checks(choice, "gfs")["date"]
     assert "2022-01-25" in _checks(choice, "ecmwf-open-data")["date"]
 
 
@@ -84,11 +84,10 @@ def test_conus_takes_hrrr_native_from_its_declared_archive():
     assert not any("accept_unknown_archive" in note for note in choice.notes)
 
 
-def test_before_the_native_archive_conus_falls_to_gfs():
-    choice = ss.select_source(TEXAS, "2014-06-01T00", 24, now=NOW,
-                              priority=["hrrr-native", "gfs"])
-    assert choice.source == "gfs"
-    assert "2014-07-30" in _checks(choice, "hrrr-native")["date"]
+def test_before_both_archives_conus_is_refused_with_their_dates():
+    with pytest.raises(ss.SourceSelectRefused) as caught:
+        ss.select_source(TEXAS, "2014-06-01T00", 24, now=NOW, priority=["hrrr-native", "gfs"])
+    assert "2014-07-30" in str(caught.value) and "2015-01-15" in str(caught.value)
 
 
 def test_a_cycle_inside_the_nomads_window_takes_hrrr_native():

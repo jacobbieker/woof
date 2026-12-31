@@ -239,6 +239,37 @@ def test_the_adapter_reads_the_radiation_buffers_the_seam_exports():
         assert name not in adapter._REQUIRED_ARWEN_EXPORT_FIELDS
 
 
+def test_a_selective_export_is_asked_for_the_radiation_buffers_by_their_own_names(monkeypatch):
+    """A run without checkpoints takes the selective export: it dropped SWDDNI, SWDDIF and COSZR from every frame."""
+    from types import SimpleNamespace
+
+    from woof.hex import cuda_arwen_physics_v841 as adapter
+    from woof.hex.diagnostic_export import diagnostic_export
+
+    held = {key: np.ones((1, 4), np.float32) for key in (*adapter._ARWEN_EXPORT_KEYS.values(), "fields/tsk")}
+
+    class Seam:
+        _cp = SimpleNamespace(asnumpy=np.asarray)
+        _restart_manifest = staticmethod(lambda: held)
+
+        def export_state(self):
+            return {"identity": {}, "arrays": dict(self._restart_manifest()), "scalars": {}}
+
+    class Taken(Exception):
+        pass
+
+    def export(seam, names, **how):
+        raise Taken(diagnostic_export(seam, names, **how)[0]["arrays"])
+
+    monkeypatch.setattr(adapter, "diagnostic_export", export)
+    monkeypatch.setattr(adapter, "unheld_land_fields", lambda seam, levels: ())
+    owner = SimpleNamespace(_phase="boundary", _seam=Seam(), _poll_or_drain_health_ledger=lambda drain: None,
+                            _private_binding_guard=lambda: None)
+    with pytest.raises(Taken) as taken:
+        adapter.PersistentTwoPhaseCudaPhysicsBackendV841.diagnostic_snapshot(owner, selective=True, resident=True)
+    assert set(held) <= set(taken.value.args[0])
+
+
 def test_the_energy_sampler_reads_a_written_frame_without_the_init(
     runner, tmp_path
 ):

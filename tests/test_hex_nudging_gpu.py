@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from woof import backend
-from woof.hex import nudging
+from woof.hex import fdda_nudging as nudging
 from woof.spectral_nudging.config import NudgingConfig
 
 cp = None

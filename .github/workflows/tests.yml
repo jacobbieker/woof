@@ -77,25 +77,21 @@ jobs:
   # off); a push to main does not, because main takes many merges a day,
   # every merge's release takes macOS slots, and a push run's mlx legs queued
   # for days (2026-11-08: one run held main's group 26 h with nine legs still
-  # queued).  A pull request takes them when it changes the Metal backend,
-  # the translator, the pixi environments or the CI helpers (.github/ci), or
-  # carries the macos-ci label.
+  # queued).  A pull request takes them only when it carries the macos-ci
+  # label: 985 of the 1,070 macOS jobs asked for from 2026-12-21 to 27 were
+  # cancelled while they waited for a machine, and 16 passed.
   changes:
     name: changes (does this run take the macOS jobs?)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
+    permissions: {}
     outputs:
       macos: ${{ steps.decide.outputs.macos }}
     steps:
       - id: decide
         env:
-          GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           SCHEDULE: ${{ github.event.schedule }}
-          PR: ${{ github.event.pull_request.number }}
           LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'macos-ci') }}
           DISPATCH_MACOS: ${{ inputs.macos }}
         run: |
@@ -110,13 +106,7 @@ jobs:
           elif [ "$LABELLED" = true ]; then
             macos=true; why="the pull request carries the macos-ci label"
           else
-            hits=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" -q '.[].filename' \
-              | grep -E '^(woof/backend/|tools/metal_|tools/f64_soft|tests/test_metal_|pixi\.(toml|lock)$|\.github/ci/)' || true)
-            if [ -n "$hits" ]; then
-              macos=true; why="it changes $(echo "$hits" | wc -l) Metal, translator, environment or CI-helper file(s): $(echo "$hits" | head -5 | tr '\n' ' ')"
-            else
-              macos=false; why="it changes no Metal, translator, environment or CI-helper file and has no macos-ci label"
-            fi
+            macos=false; why="the pull request has no macos-ci label"
           fi
           echo "macos=$macos" >> "$GITHUB_OUTPUT"
           echo "macOS jobs: $macos ($why)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -633,3 +623,24 @@ jobs:
           name: junit-cuda-exact${{ matrix.exact }}
           path: junit/*.xml
           if-no-files-found: warn
+
+  # A nightly run whose macOS tests did not finish has no result, which is not a
+  # pass.  This Linux job says so every night, and fails when it was so three
+  # nights in a row.
+  macos-nightly:
+    name: macOS jobs of the last three nights
+    needs: [native-macos, macos, metal-probe, metal-gates]
+    if: always() && github.event_name == 'schedule' && github.event.schedule == '17 6 * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/ci
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/ci/macos_nights.py

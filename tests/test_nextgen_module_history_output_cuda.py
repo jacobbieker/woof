@@ -15,7 +15,7 @@ def test_module_history_repeated_cli_preserves_completed_output(tmp_path, monkey
     from woof.cli import main
     from woof.hydro import module_history, output
 
-    factory = ModuleType("gpuwm._nextgen_history_output_probe")
+    factory = ModuleType("woof._nextgen_history_output_probe")
     prepared, writers, receipts, timings = [], [], [], []
 
     class Source:

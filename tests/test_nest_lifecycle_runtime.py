@@ -459,7 +459,8 @@ def test_one_followers_window_reset_leaves_the_others_intact(tmp_path):
 def _tree_node(grid_id, parent=None):
     node = SimpleNamespace(
         cfg=SimpleNamespace(grid_id=grid_id, run=_NO_AUX_RUN), parent=parent, children=[],
-        state=SimpleNamespace(), grid=f"grid-d{grid_id:02d}", _started=True)
+        state=SimpleNamespace(), grid=f"grid-d{grid_id:02d}", _started=True,
+        coupler=SimpleNamespace())
     if parent is not None:
         parent.children.append(node)
     return node
@@ -477,6 +478,21 @@ def _detach_model(nodes):
     return SimpleNamespace(
         nodes_by_grid_id=dict(nodes),
         _prepared_by_grid_id={gid: object() for gid in nodes})
+
+
+def test_detaching_a_retired_streamed_nest_frees_its_tiles_and_store(monkeypatch):
+    """Breakage: a retired streamed newborn held its tile buffers and pinned store to the end of the run."""
+    from woof.core import streaming
+    released = []
+    monkeypatch.setattr(streaming, "release_outgoing_store", released.append)
+    run = SimpleNamespace(closed=False)
+    run.close = lambda: setattr(run, "closed", True)
+    stepper = SimpleNamespace(tiled_run=run)
+    root = _tree_node(1)
+    model = _detach_model({1: root, 2: _tree_node(2, root)})
+
+    assert _detach_retired_children(model, [2], None, {2: stepper}) == [2]
+    assert run.closed and released == [stepper]
 
 
 def test_detaching_a_retired_parent_takes_its_whole_subtree():

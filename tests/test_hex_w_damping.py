@@ -82,7 +82,7 @@ def test_the_driver_refuses_nudging_before_the_class_executor(monkeypatch):
     from woof.hex.drivers import fullstep_lts_forecast_v841 as fullstep
     from woof.hex.drivers import run_cuda_v841_forecast as drv
     from woof.hex import wrf_hydro_hex
-    from woof.hex.nudging import HexNudgingRefusal
+    from woof.hex.fdda_nudging import HexNudgingRefusal
 
     delegated = []
     monkeypatch.setattr(drv, "join_prepared_fingerprint", lambda host: None)

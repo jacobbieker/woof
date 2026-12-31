@@ -136,7 +136,7 @@
 +                           int n,int g,int k,bool selector) {
 +  if (p==1) return true;
 +  for (unsigned j=1;p>0;++j) {
-+    p*=T(4294967296ULL);
++    p*=T(4294967296.0);
 +    const unsigned cut=(unsigned)p;
 +    if (word!=cut) return word<cut;
 +    p-=T(cut);

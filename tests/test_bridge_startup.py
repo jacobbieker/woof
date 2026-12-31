@@ -5,6 +5,7 @@ import hashlib
 import json
 import signal
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -94,13 +95,32 @@ def test_packaged_cpu_wins_and_its_manifest_is_checked(folders, capsys):
     (shared / cpu.name).touch()
     (package / "BUNDLE.json").write_text(json.dumps({
         "schema": "gpuwm-wheel-bridge-bundle-v1",
-        "platform": bridge_assets.host_platform(),
+        "platform": bridge_assets.wheel_host_platform(),
         "artifacts": [{"artifact": CPU, "filename": cpu.name, "kind": "library",
                        "bytes": 4, "sha256": hashlib.sha256(b"good").hexdigest()}]}))
     assert _start() == 17
     assert not capsys.readouterr().err
     cpu.write_bytes(b"edit")
     _refused(capsys, cpu, "BUNDLE.json")
+
+
+def test_an_apple_wheels_own_library_is_taken(tmp_path, monkeypatch):
+    """THE BREAKAGE THIS PREVENTS (1.2.10): no bundle is published for Apple silicon, so the check found no platform there and
+    ``woof go`` from an installed metal-woof wheel refused the wheel's own libraries."""
+    library = tmp_path / "liba.dylib"
+    library.write_bytes(b"good")
+    manifest = tmp_path / "BUNDLE.json"
+    manifest.write_text(json.dumps({
+        "schema": "gpuwm-wheel-bridge-bundle-v1", "platform": "macos-arm64",
+        "artifacts": [{"artifact": "a", "filename": library.name, "kind": "library", "bytes": 4,
+                       "sha256": hashlib.sha256(b"good").hexdigest()}]}))
+    artifact = SimpleNamespace(name="a", kind="library")
+    monkeypatch.setattr(bridge_assets.sys, "platform", "darwin")
+    monkeypatch.setattr(bridge_assets.platform_module, "machine", lambda: "arm64")
+    bridges._check_manifest(artifact, library, manifest)
+    library.write_bytes(b"edit")
+    with pytest.raises(bridges.StaleBridgeError, match="BUNDLE.json"):
+        bridges._check_manifest(artifact, library, manifest)
 
 
 def test_wrong_writer_version_is_refused(folders, capsys):

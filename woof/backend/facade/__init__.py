@@ -76,15 +76,15 @@ def isscalar(x):
 
 
 def shape(a):
-    return a.shape
+    return a.shape if isinstance(a, ndarray) else np.shape(a)          # as CuPy: also of None, a number or a list
 
 
 def ndim(a):
-    return a.ndim
+    return a.ndim if isinstance(a, ndarray) else np.ndim(a)
 
 
 def size(a):
-    return a.size
+    return a.size if isinstance(a, ndarray) else np.size(a)
 
 
 def reshape(a, shape):
@@ -186,6 +186,13 @@ def sort(a, axis=-1, kind=None):
     if r is not None:
         return r
     return asarray(np.sort(asnumpy(a), axis=axis, kind=kind))
+
+
+def partition(a, kth, axis=-1):
+    """``a`` with its ``kth`` entries where a sort puts them (WOOF-RDA's 4dvar gradient clip)."""
+    from woof.backend.facade._indexglue import stable_sort
+    r = stable_sort(a, axis) if isinstance(a, ndarray) else None
+    return asarray(np.partition(asnumpy(a), kth, axis=axis)) if r is None else r
 
 
 def median(a, axis=None, out=None, overwrite_input=False, keepdims=False):
@@ -412,6 +419,13 @@ def putmask(a, mask, values):
     copyto(a, asarray(host))
 
 
+def put_along_axis(arr, indices, values, axis):
+    """NumPy's on a host copy, written back into ``arr`` (woof.ad.regional's reflectivity measure)."""
+    host = np.array(asnumpy(arr))
+    np.put_along_axis(host, asnumpy(indices), asnumpy(values) if isinstance(values, ndarray) else values, axis)
+    copyto(arr, asarray(host))
+
+
 def shares_memory(a, b, max_work=None):
     """Same storage and overlapping byte intervals (a view shares its base's
     storage).  Interval overlap, as CuPy's may_share_memory answers it."""
@@ -469,7 +483,8 @@ fft.__dict__.update({n: _fft_on_host(getattr(np.fft, n)) for n in (
 fft.__path__ = []
 fft.fftfreq, fft.rfftfreq = _on_host(np.fft.fftfreq), _on_host(np.fft.rfftfreq)
 fft.fftshift, fft.ifftshift = _on_host(np.fft.fftshift), _on_host(np.fft.ifftshift)
-fft.config = types.SimpleNamespace(enable_nd_planning=False, get_plan_cache=lambda: None)
+fft.config = types.SimpleNamespace(
+    enable_nd_planning=False, get_plan_cache=lambda: types.SimpleNamespace(clear=lambda: None))
 # cuFFT plans (stochastic patterns' workspace probe, DA perturbations)
 fft._fft = types.ModuleType("cupy.fft._fft")
 fft._fft._get_cufft_plan_nd = lambda *a, **k: _cufft().get_cufft_plan_nd(*a, **k)

@@ -29,17 +29,17 @@ def test_les_options_compose_with_held_switches_and_regularisation():
         # An unmeasured card runs and says so once by name; a card with an entry says nothing.  Both are asked on
         # whatever card this is, by naming the record's answer.
         import contextlib, io
-        recorded = P.proven_on, P.proven_with
+        recorded = P.proven_on, P.proven_with, P.single_proven_on
         P.proven_with = lambda fam, a: None
         said = {}
         for name, listed in (("unmeasured", ()), ("listed", (arch,))):
-            P.proven_on = lambda fam: listed
+            P.proven_on = P.single_proven_on = lambda fam: listed     # single is the default where doubles are slow
             kernels._UNMEASURED_NOTED.clear()
             out = io.StringIO()
             with contextlib.redirect_stderr(out):
                 session.Adjoint(C.snapshot(snap), cfg)
             said[name] = out.getvalue()
-        P.proven_on, P.proven_with = recorded
+        P.proven_on, P.proven_with, P.single_proven_on = recorded
         assert "large-eddy" in said["unmeasured"] and f"{arch} is not among the measured ones" in said["unmeasured"], said
         assert "is not among the measured ones" not in said["listed"], said
         rng = np.random.default_rng(5)
