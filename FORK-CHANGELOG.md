@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Nesting: new opt-in `nest_loglaw_fill = 1` (woof's own, default 0, set on a child with its own `eta_levels`). The
+  u and v the parent hands the child's lateral boundaries keep the flux the vertical interpolation put through the
+  child's layers inside the parent's first layer, and share it by each layer's mean of `ln(1 + z/z0)`
+  (`nest_loglaw_z0`, default 0.1 m), the method of ERF's `erf.cf_loglaw_fill` (BSD-3-Clause, NOTICE). Against an
+  exact log profile the child's first-cell error at the boundary falls from 4-39 % to 0.5-1.3 % (refinement 2 to 5,
+  z0 0.03 to 1 m). CUDA, Metal and host give the same words. Defaults are unchanged.
 - New correction `kf_convective_snow_ratio` (correct-mode FQ27, default on; off in exact mode). Kain-Fritsch
   (`cu_physics = 1`, `10`, `11`) makes frozen precipitation and, unless its downdraft melts it (cloud base below the
   melting level), it reaches the ground frozen in KF's own heat budget; WRF still hands it to Noah as rain, because

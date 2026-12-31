@@ -496,6 +496,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     urban_param_file  obstacle_opt  obstacle_file  obstacle_solid_fraction
     obstacle_relax_factor  obstacle_drag_coefficient  obstacle_wall_z0
     obstacle_heat_opt  obstacle_wall_temperature  obstacle_roof_temperature
+    nest_loglaw_fill  nest_loglaw_z0
     kf_edrates  maxiens  maxens  maxens2  maxens3  ensdim  cu_diag
     convtrans_avglen_m  sas_pgcon  nsas_dx_factor  shalconv  radt  radt_minutes
     bldt  grav_settling  ra_physics  ra_lw_physics  ra_sw_physics  ra_rrtmg_variant
@@ -1484,6 +1485,15 @@ coefficient) on facades, `flux_flat` (Louis) on roofs, added to the theta
 tendency of the air cell beside each surface. The option needs
 `obstacle_opt = 1` or `2`, and a temperature without it is refused. Off, or with
 no buildings, no heat code runs. See [BUILDINGS.md](BUILDINGS.md).
+
+`nest_loglaw_fill` (default `0`, woof's own, set on a nest) shares the
+parent's first layer among the child's finer layers inside it by the log
+law at the child's lateral faces: the u and v the parent hands the
+boundaries keep the interpolated flux through those layers, split by each
+layer's mean of `ln(1 + z/nest_loglaw_z0)` (`nest_loglaw_z0` in m, default
+`0.1`, set only with the option). It needs a nested domain on its own
+`eta_levels` with at least two layers below the parent's first full level.
+See [LES.md](LES.md).
 
 The eleven numerics from `diff_6th_slopeopt` through `tke_budget` are
 per domain because WRF declares every one of them `max_domains` and the

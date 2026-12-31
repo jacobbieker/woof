@@ -6001,7 +6001,9 @@ no value goes negative.
 a partial-depth two-way nest, fine near
 the ground and coarser aloft, on WRF and (dynamics only, dry or moist,
 no column physics) on MPAS; and
-WRF's live vertical nesting (`vert_refine_method = 2`).  On WRF the band
+WRF's live vertical nesting (`vert_refine_method = 2`), with an opt-in
+log-law share of the parent's first layer at the child's lateral faces
+(`nest_loglaw_fill = 1`, [LES.md](LES.md)).  On WRF the band
 (`partial_nest = { k_top = ... }` on a child `[[domain]]`) runs on the
 idealized tree and on `woof go`'s real-data domain tree: map factors, the
 child's land surface rebuilt on its truncated column, radiation on an
