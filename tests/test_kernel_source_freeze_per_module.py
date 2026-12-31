@@ -169,7 +169,7 @@ BASELINE_PINNED: dict[str, str] = {
     "rrtmgk_sw": "a56b6b3b2254967ca4a767dd99766df1c7bce186b35bc9a69fd3031ee7574ab0",
     # IFS CY48R1.1 gravity-wave drag (GWDRAG, GWDRAG_WMS; opt-in): word for word against the OpenIFS
     # objects on the tools/ifs_gwd_oracle columns (tests/test_ifs_gwd_port.py).
-    "ifs_gwd": "4d50ba27552ba0e0daa449c21c4c23fc178e9c53d197d202cb9ae3ba0f0d51a5",
+    "ifs_gwd": "c385ba907a46006d367489b592b93ef078da72dca7975c4bec6741d392e5ae7a",
     # The GFS v17 group's translation units (experimental, opt-in suite gfs_v17; 3.0.8): each graded
     # against NOAA's Fortran, built unchanged, by the gfs_v17 end-to-end harness and its own tests.
     "gfs_mp_post": '1c4fca6c237414865680ebba1e369c4f07cc55ec7e70169954056babaca93cdc',

@@ -13,12 +13,14 @@
 // for the oracle's words, else the correctly rounded stand-ins), EXP from glibc_exp.
 // Level arrays are (nlev, ncol), index (k - 1) * ncol + col for Fortran level k (1 = model top);
 // half-level arrays (nlev + 1, ncol), index k * ncol + col for Fortran half level k = 0..nlev.
+// The launcher refuses what the Fortran would read out of bounds: nlev < 6 (GEOM1 at level 0),
+// nktopg >= nlev (IKNUL = KLEV + 1) and nlaunch < 2 (the top half level's unset buoyancy).
 
 #define IFS_RG 9.80665
-#define IFS_LEV(a, k) (a)[((k) - 1) * ncol + col]
-#define IFS_HALF(a, k) (a)[(k) * ncol + col]
+#define IFS_LEV(a, k) (a)[((long long)(k) - 1) * ncol + col]
+#define IFS_HALF(a, k) (a)[(long long)(k) * ncol + col]
 // per-column workspace: slot s, Fortran index k (0..nlev + 1)
-#define IFS_W(s, k) ws[((s) * (nlev + 2) + (k)) * ncol + col]
+#define IFS_W(s, k) ws[((long long)(s) * (nlev + 2) + (k)) * ncol + col]
 
 __device__ __forceinline__ double ifs_max(double a, double b) { return a > b ? a : b; }
 __device__ __forceinline__ double ifs_min(double a, double b) { return a < b ? a : b; }

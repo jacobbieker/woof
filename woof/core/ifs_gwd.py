@@ -100,10 +100,16 @@ def kernel_source(trig: str | None = None) -> str:
             + KERNEL.read_text())
 
 
+#: No contraction in every numerics mode: fast mode strips ``--fmad=false`` unless a unit carries a marker
+#: (:func:`woof.numerics.effective_options`), and fused, the stress sums (``PULOW``, ``PSTAB``) and the flux sums
+#: of GWDRAG_WMS left the oracle by a last bit on 15,677 of 50,880 output words (RTX 3070).
+MODULE_OPTIONS = ("--fmad=false", "-DGPUWM_ROUNDS_EACH_PRODUCT=1")
+
+
 @lru_cache(maxsize=None)
 def _module(source: str):
     import cupy as cp
-    return cp.RawModule(code=source, options=("--fmad=false",))
+    return cp.RawModule(code=source, options=MODULE_OPTIONS)
 
 
 def _kernels():
@@ -113,6 +119,30 @@ def _kernels():
 
 def _f64(xp, a):
     return xp.ascontiguousarray(xp.asarray(a, dtype=xp.float64))
+
+
+#: Fewest levels the schemes index within bounds (GWSETUP reads GEOM1 at KLEV/3 - 1).
+MIN_LEVELS = 6
+
+
+def _check(nlev, ncol, levels, half, full, cols, *, wms=False):
+    """Refuse, by name, what the Fortran would read out of bounds or a mis-shaped input."""
+    if nlev < MIN_LEVELS:
+        raise ValueError(f"IFS gravity-wave drag needs at least {MIN_LEVELS} levels, got {nlev}")
+    if not wms and not 1 <= levels["nktopg"] < nlev:
+        raise ValueError(f"nktopg = {levels['nktopg']} must lie in 1..{nlev - 1}: with the lowest level the "
+                         "only one at sigma >= 0.94, GWSETUP's layer reaches level KLEV + 1")
+    if wms and not 2 <= levels["nlaunch"] <= nlev - 1:
+        raise ValueError(f"nlaunch = {levels['nlaunch']} must lie in 2..{nlev - 1}")
+    for name, a in half.items():
+        if tuple(a.shape) != (nlev + 1, ncol):
+            raise ValueError(f"{name} must be (nlev + 1, ncol) = {(nlev + 1, ncol)}, got {tuple(a.shape)}")
+    for name, a in full.items():
+        if tuple(a.shape) != (nlev, ncol):
+            raise ValueError(f"{name} must be (nlev, ncol) = {(nlev, ncol)}, got {tuple(a.shape)}")
+    for name, a in cols.items():
+        if tuple(a.shape) != (ncol,):
+            raise ValueError(f"{name} must be (ncol,) = {(ncol,)}, got {tuple(a.shape)}")
 
 
 def gwdrag(aph, ap, geo, t, u, v, hstd, gamma, theta, sig, *, levels, xp=None):
@@ -126,7 +156,11 @@ def gwdrag(aph, ap, geo, t, u, v, hstd, gamma, theta, sig, *, levels, xp=None):
     args = [_f64(xp, a) for a in (aph, ap, geo)] + [t] + [_f64(xp, a) for a in (u, v, hstd)]
     gam = _f64(xp, gamma).copy()
     rest = [_f64(xp, a) for a in (theta, sig)]
+    _check(nlev, ncol, levels, {"aph": args[0]}, {"ap": args[1], "geo": args[2], "u": args[4], "v": args[5]},
+           {"hstd": args[6], "gamma": gam, "theta": rest[0], "sig": rest[1]})
     out = [xp.zeros((nlev, ncol), xp.float64) for _ in range(3)]
+    if ncol == 0:
+        return {"soteu": out[0], "sotev": out[1], "sobeta": out[2], "gamma": gam}
     ws = xp.zeros(_IFS_GWDRAG_SLOTS * (nlev + 2) * ncol, xp.float64)
     kernel, _ = _kernels()
     kernel(((ncol + 63) // 64,), (64,),
@@ -144,8 +178,12 @@ def gwdrag_wms(t, u, v, ap, aph, geo, gelat, gaw, *, levels, tstep, xp=None):
     t = _f64(xp, t)
     nlev, ncol = t.shape
     args = [t] + [_f64(xp, a) for a in (u, v, ap, aph, geo, gelat, gaw)]
+    _check(nlev, ncol, levels, {"aph": args[4]}, {"u": args[1], "v": args[2], "ap": args[3], "geo": args[5]},
+           {"gelat": args[6], "gaw": args[7]}, wms=True)
     tend = [xp.zeros((nlev, ncol), xp.float64) for _ in range(2)]
     flux = [xp.zeros((nlev + 1, ncol), xp.float64) for _ in range(2)]
+    if ncol == 0:
+        return {"tenu": tend[0], "tenv": tend[1], "fluxu": flux[0], "fluxv": flux[1]}
     ws = xp.zeros(_IFS_WMS_SLOTS * (nlev + 2) * ncol, xp.float64)
     _, kernel = _kernels()
     kernel(((ncol + 63) // 64,), (64,),

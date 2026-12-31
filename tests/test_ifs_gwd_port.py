@@ -57,6 +57,20 @@ def test_the_kernel_carries_the_openifs_notice():
 
 
 @requires_gpu
+def test_out_of_bounds_configurations_are_refused():
+    d = _load("L69")
+    levels = ifs_gwd.setup_levels(d["in_vah"], d["in_vbh"], d["in_stpre"])
+    args = [d["in_" + k] for k in ("aph", "ap", "geo", "t", "u", "v", "hstd", "gamma", "theta", "sig")]
+    with pytest.raises(ValueError, match="nktopg"):
+        ifs_gwd.gwdrag(*args, levels={**levels, "nktopg": 69})
+    with pytest.raises(ValueError, match="aph must be"):
+        ifs_gwd.gwdrag(args[1], *args[1:], levels=levels)
+    with pytest.raises(ValueError, match="nlaunch"):
+        ifs_gwd.gwdrag_wms(d["in_t"], d["in_u"], d["in_v"], d["in_ap"], d["in_aph"], d["in_geo"],
+                           d["in_gelat"], d["in_gaw"], levels={**levels, "nlaunch": 1}, tstep=450.0)
+
+
+@requires_gpu
 @pytest.mark.parametrize("grid", GRIDS)
 def test_word_for_word_against_openifs(grid):
     import cupy as cp
