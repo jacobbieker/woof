@@ -406,6 +406,11 @@ class SpaceAnalysis:
         self.ref_field_spaces: dict = {}
         #: field_key of a plain struct's space-generic member -> spaces of the data stored in it
         self.gfield_spaces: dict = {}
+        #: field_key -> USRs of the function-local arrays that give the field thread pointers
+        #: (None: a thread pointer from anything else); the translator's slot_arrays
+        self.field_thread_arrays: dict = {}
+        #: function-local arrays placed in their thread's device slot (the translator's slot_arrays)
+        self.slot_arrays = frozenset(getattr(rewriter, "_slot_arrays", ()) or ())
         #: instance -> field_key -> the spaces the instance's walk stores in the field (see run)
         self.field_stores: dict = {}
         #: the instances run() assumes for functions no kernel reaches
@@ -1035,6 +1040,7 @@ class SpaceAnalysis:
                         spaces.setdefault(field_key(k.referenced), set()).add(sp)
                         if not ref:
                             self._field_evidence(field_key(k.referenced), sp)
+                            self._note_thread_store(field_key(k.referenced), sp, kids[i + 1])
         stack = [fn]
         while stack:
             node = stack.pop()
@@ -1175,6 +1181,7 @@ class SpaceAnalysis:
                         if sp in (CONSTANT, THREAD, THREADGROUP, DEVICE):
                             self.field_spaces.setdefault(field_key(kids[0].referenced), set()).add(sp)
                             self._field_evidence(field_key(kids[0].referenced), sp)
+                            self._note_thread_store(field_key(kids[0].referenced), sp, kids[1])
                             # `a.data = p` on a space-generic local declared without an initialiser
                             # (MPAS MYNN's `MynnArray<float,2> a_dz; a_dz.data=dz;`): the local's data
                             # space, as an initialiser would give it
@@ -1202,6 +1209,33 @@ class SpaceAnalysis:
             self.rw.refuse(fn, f"{fn.spelling!r} returns pointers into different address spaces "
                                f"({', '.join(sorted(returned))})")
         return next(iter(returned), None)
+
+    def _note_thread_store(self, key, sp, value):
+        """A field given a thread pointer: which function-local array it points into (None: not one)."""
+        if sp != THREAD:
+            return
+        e = value
+        while True:
+            kids = [c for c in e.get_children() if c.kind.name not in ("TYPE_REF", "TEMPLATE_REF", "NAMESPACE_REF")]
+            kind = e.kind.name
+            if kind in _PASS_THROUGH or kind == "ARRAY_SUBSCRIPT_EXPR" or (
+                    kind == "UNARY_OPERATOR" and len(kids) == 1):
+                if not kids:
+                    break
+                e = kids[0] if kind == "ARRAY_SUBSCRIPT_EXPR" or kind == "UNARY_OPERATOR" else kids[-1]
+                continue
+            if kind == "BINARY_OPERATOR" and len(kids) == 2:
+                pointers = [k for k in kids if _indirection(k.type) in ("ptr", "array")]
+                if len(pointers) == 1:
+                    e = pointers[0]
+                    continue
+            break
+        d = e.referenced if e.kind.name == "DECL_REF_EXPR" else None
+        local_array = d is not None and d.kind.name == "VAR_DECL" \
+            and d.type.get_canonical().kind.name == "CONSTANTARRAY" and d.semantic_parent is not None \
+            and d.semantic_parent.kind.name in ("FUNCTION_DECL", "FUNCTION_TEMPLATE", "CXX_METHOD") \
+            and not any(c.kind.name == "ANNOTATE_ATTR" and c.spelling == "woof_shared" for c in d.get_children())
+        self.field_thread_arrays.setdefault(key, set()).add(d.get_usr() if local_array else None)
 
     def _dependent_assignment(self, node, env):
         """``a = b`` in a template whose ``a`` has a dependent type (woof.ad's
@@ -1247,12 +1281,15 @@ class SpaceAnalysis:
                 continue
             if _template_typed_name(elem):
                 continue        # a value whose type the template's caller decides: no evidence
+            if elem.type.get_canonical().kind.name in _SCALAR_KINDS:
+                continue        # a number for a dependent field (RRFS NSSL's `NsslIndices<R>{lo}`): no data
             if pointers_only and not _pointer_valued(elem):
                 continue
             sp = self.space(elem, env)
             if sp in (DEVICE, CONSTANT, THREADGROUP, THREAD):
                 self.field_spaces.setdefault(field_key(field), set()).add(sp)
                 self._field_evidence(field_key(field), sp)
+                self._note_thread_store(field_key(field), sp, elem)
 
     def integral(self, e) -> bool:
         """``e`` is an integer: by its type, or, for a template's dependent
@@ -2020,6 +2057,8 @@ class SpaceAnalysis:
             usr = d.get_usr()
             if d.kind.name == "VAR_DECL" and _indirection(d.type) is None and self.rw.slot_local(d):
                 return DEVICE       # a slotted local lives in its thread's device slot
+            if usr in self.slot_arrays:
+                return DEVICE       # ... and so does a slotted local array (slot_arrays)
             if d.kind.name == "VAR_DECL" and _indirection(d.type) is None and self.generic_name(d.type) \
                     and d.semantic_parent is not None and d.semantic_parent.kind.name in (
                         "FUNCTION_DECL", "FUNCTION_TEMPLATE", "CXX_METHOD", "CONSTRUCTOR") \

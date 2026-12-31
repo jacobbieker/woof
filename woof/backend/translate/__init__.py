@@ -761,6 +761,7 @@ class _Rewriter:
         self._register_globals(top)
         self.compute_implicit(top)
         self.slot_locals()
+        self.slot_arrays()
         for cursor in top:
             self.visit_top(cursor)
         self.emit_spaces()
@@ -1026,9 +1027,13 @@ class _Rewriter:
         # a generic struct's field has that struct's space, one per instance (woof.ad's RevWide takes
         # the tape of a RevVar).  The probe runs again with the structs found so far generic, until
         # no new struct is found.
-        generic, probe = set(), None
+        # A plain struct's pointer field given device pointers and a function's local array (RRFS NSSL's
+        # fast-numerics `NsslArena la{scratch, ...}` beside the workspace arena): the array moves to its
+        # thread's device slot (slot_arrays), and the probe runs again.
+        generic, probe, slots, slots_ran = set(), None, set(), frozenset()
         while True:
             self.generic_structs = set(generic)
+            self._slot_arrays = frozenset(slots)
             self._probing_fields = True
             try:
                 attempt = self.spaces = SpaceAnalysis(self)
@@ -1042,12 +1047,17 @@ class _Rewriter:
             finally:
                 self._probing_fields = False
                 self.spaces = None
-            probe = attempt
-            found = {key[0] for key, spaces in probe.field_spaces.items() if len(spaces) > 1 and key not in named}
+            probe, slots_ran = attempt, frozenset(slots)
+            mixed = self._slottable_fields(probe, named)
+            found = {key[0] for key, spaces in probe.field_spaces.items()
+                     if len(spaces) > 1 and key not in named and key not in mixed}
             grown = self._generic_companions(top, generic | found)
-            if grown <= generic:
+            fresh = set().union(*mixed.values()) - slots
+            if grown <= generic and not fresh:
                 break
             generic = grown
+            slots |= fresh
+        self._slot_arrays = slots_ran
         self.generic_structs = set()
         self._seeded_fields = {key: set(spaces) for key, spaces in probe.field_spaces.items()
                                  if spaces in ({"constant"}, {"threadgroup"}, {"thread"})}
@@ -1056,6 +1066,20 @@ class _Rewriter:
         self._reference_field_seed = {key: set(spaces) for key, spaces in probe.ref_field_spaces.items()}
         self._seeded_gfields = {key: set(spaces) for key, spaces in probe.gfield_spaces.items()}
         return generic
+
+    @staticmethod
+    def _slottable_fields(probe, named) -> dict:
+        """field_key -> local arrays, for each pointer field of a struct that is not a class template (so
+        cannot carry a space parameter) given device pointers and thread pointers into function-local
+        arrays only: those arrays can live in device memory instead (slot_arrays)."""
+        from woof.backend.translate.spaces import DEVICE, THREAD
+        found = {}
+        for key, spaces in probe.field_spaces.items():
+            origins = probe.field_thread_arrays.get(key, set())
+            if spaces == {DEVICE, THREAD} and key not in named and probe._class_template(key[0]) is None \
+                    and origins and None not in origins:
+                found[key] = set(origins)
+        return found
 
     def _space_named_fields(self, top) -> set:
         """field_key of every pointer field annotated with an explicit address space."""
@@ -1163,6 +1187,9 @@ class _Rewriter:
             init = None
             if self._has_initialiser(cursor):
                 init = self._initial_words(cursor)
+                if init is None and self._null_pointer_initialiser(cursor):
+                    # `__device__ float* p = nullptr;` (RRFS NSSL's fast bindings): a zero word
+                    init = bytes(int(cursor.type.get_size()))
                 if init is None:
                     self.refuse(cursor, f"mutable program-scope variable {cursor.spelling!r} with an "
                                         "initialiser that is not a list of literals")
@@ -1210,6 +1237,15 @@ class _Rewriter:
                    and not (c.kind.name == "INTEGER_LITERAL" and cursor.type.get_canonical().kind.name ==
                             "CONSTANTARRAY")
                    for c in cursor.get_children()) and any(t.spelling == "=" for t in cursor.get_tokens())
+
+    def _null_pointer_initialiser(self, cursor) -> bool:
+        """A pointer global initialised with ``nullptr``, ``NULL`` or ``0``."""
+        from woof.backend.translate.spaces import _indirection, _null_literal
+        if _indirection(cursor.type) != "ptr":
+            return False
+        init = [c for c in cursor.get_children()
+                if c.kind.name not in ("TYPE_REF", "ANNOTATE_ATTR", "NAMESPACE_REF", "TEMPLATE_REF")]
+        return bool(init) and _null_literal(init[-1])
 
     def _initial_words(self, cursor):
         """A mutable global's initialiser as its buffer's bytes: every
@@ -2412,6 +2448,76 @@ class _Rewriter:
                                   f"{param} + {thread} * {per_thread}UL + {at}UL);"
                                   f" {d.spelling} = {init};")
 
+    def slot_arrays(self):
+        """Each function-local array a device pointer field is also given (_slottable_fields: RRFS NSSL's
+        fast `alignas(16) unsigned char scratch[N]; NsslArena la{scratch, ...}`, swapped in for the
+        column's workspace arena) lives in its thread's slot of a per-thread device buffer, one per
+        function, as slot_locals places a kernel's slotted objects: the declaration stays (unused) under
+        another name, and the name becomes a ``device`` reference to the slot's array.  The function and
+        every function reaching it take the buffer and the thread builtins.  CUDA's text is unchanged."""
+        usrs = getattr(self, "_slot_arrays", frozenset())
+        if not usrs:
+            return
+        K = self.ci.CursorKind
+        decls = {}
+        for n in self.tu.cursor.walk_preorder():
+            if n.kind == K.VAR_DECL and n.get_usr() in usrs and self.main_file(n) and n.get_usr() not in decls:
+                decls[n.get_usr()] = n
+        by_function = {}
+        for d in sorted(decls.values(), key=lambda d: d.location.offset):
+            by_function.setdefault(d.semantic_parent.get_usr(), []).append(d)
+        callers = {}
+        for caller, callees in getattr(self, "_implicit_calls", {}).items():
+            for c in callees:
+                callers.setdefault(c, set()).add(caller)
+        thread = ("((((ulong)__woof_bid.z * __woof_gdim.y + __woof_bid.y) * __woof_gdim.x + __woof_bid.x)"
+                  " * ((ulong)__woof_bdim.x * __woof_bdim.y * __woof_bdim.z)"
+                  " + ((ulong)__woof_tid.z * __woof_bdim.y + __woof_tid.y) * __woof_bdim.x + __woof_tid.x)")
+        for fusr, arrays in by_function.items():
+            offset, placed = 0, []
+            for d in arrays:
+                t = d.type.get_canonical()
+                if t.kind.name != "CONSTANTARRAY" or t.element_type.get_canonical().kind.name == "CONSTANTARRAY":
+                    self.refuse(d, f"slotted local array {d.spelling!r} is not one-dimensional")
+                if any(c.kind == K.INIT_LIST_EXPR for c in d.get_children()) or any(
+                        tok.spelling == "=" for tok in d.get_tokens()):
+                    self.refuse(d, f"slotted local array {d.spelling!r} has an initialiser")
+                size = int(t.get_size())
+                offset = (offset + self.SLOT_ALIGN - 1) // self.SLOT_ALIGN * self.SLOT_ALIGN
+                placed.append((d, offset, t))
+                offset += size
+            per_thread = (offset + self.SLOT_ALIGN - 1) // self.SLOT_ALIGN * self.SLOT_ALIGN
+            synth = f"woof-array-slots:{fusr}"
+            index = len(self.module_globals)
+            param = f"__woof_g_{index}"
+            self.module_globals[synth] = {
+                "name": f"__woof_aslots_{arrays[0].semantic_parent.spelling}_{index}", "elem": "uchar", "dims": [],
+                "space": "device", "nbytes": per_thread, "param": param, "ctype": "unsigned char", "init": None,
+                "cell": None, "per_thread": per_thread}
+            key = f"g:{index}"
+            self._global_keys[synth] = key
+            reach, work = set(), [fusr]
+            while work:
+                u = work.pop()
+                if u not in reach:
+                    reach.add(u)
+                    work.extend(callers.get(u, ()))
+            for u in reach:
+                self._implicit_needs.setdefault(u, set()).update((key, "builtins"))
+            for d, at, t in placed:
+                stmt_end = self._statement_end(d)
+                name_at = d.location.offset
+                if self.data[stmt_end - 1:stmt_end] != b";" or d.location.file is None \
+                        or d.location.file.name != "unit.cpp" \
+                        or self.data[name_at:name_at + len(d.spelling)] != d.spelling.encode():
+                    self.refuse(d, f"slotted local array {d.spelling!r}: not a plain declaration statement")
+                elem = self._spell_type(t.element_type, drop_const=False)
+                count = t.element_count
+                self.edits.replace(name_at, name_at + len(d.spelling), f"__woof_slot_unused_{d.spelling}")
+                self.edits.insert(stmt_end,
+                                  f" device {elem} (&{d.spelling})[{count}] = *reinterpret_cast<device {elem} (*)"
+                                  f"[{count}]>({param} + {thread} * {per_thread}UL + {at}UL);")
+
     def _slot_constructible(self, name):
         """A slotted object is built in thread memory and copied into its slot,
         so its struct must not keep its own address from the constructor (the
@@ -2538,6 +2644,7 @@ class _Rewriter:
                     hoisted[key] = (node, usr)
                     uses.add(key)
             own[usr], calls[usr] = uses, callees
+        self._implicit_calls = calls
         needs = {u: set(v) for u, v in own.items()}
         changed = True
         while changed:
