@@ -3704,7 +3704,12 @@ class _Rewriter:
                                # the PNNL opt-in's MOSAIC box and column (about 15k lines of binary64 each):
                                # fully inlined, Metal's compiler service dropped the connection
                                # (XPC_ERROR_CONNECTION_INTERRUPTED) after over an hour
-                               "wrfchem_pnnl_mosaic_box": "size", "wrfchem_pnnl_mosaic_column": "size"}
+                               "wrfchem_pnnl_mosaic_box": "size", "wrfchem_pnnl_mosaic_column": "size",
+                               # Noah-MP's selected water unit and the runoff split: fully inlined, Metal's
+                               # compiler service dropped the connection (XPC_ERROR_CONNECTION_INTERRUPTED,
+                               # after retries, over 90 minutes); out of line both build in seconds and give
+                               # CUDA's words (tests/test_noahmp_runoff_split.py)
+                               "k_water_selected": "size", "k_water_split": "size"}
 
     #: Units (known by a kernel they define) whose source ``__noinline__``
     #: functions are inlined too.  FAST_SBM's tile kernel, with its 23
