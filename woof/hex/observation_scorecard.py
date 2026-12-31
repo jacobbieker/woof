@@ -502,11 +502,12 @@ def discover(run, config=None):
     config.setdefault("start", frames[0]["valid_time"])
     if not config.get("init"):
         raise ValueError("run has no init provenance; give --config containing init and start")
+    from woof import nomads_governor
     config.setdefault("references", REFERENCES)
     config.setdefault("thresholds_mm", [1.0, 5.0, 10.0])
     config.setdefault("widths_km", [30.0, 90.0, 180.0])
     config.setdefault("qpe_product", QPE)
-    config.setdefault("prepbufr_url_template", "https://nomads.ncep.noaa.gov/pub/data/nccf/com/obsproc/prod/gdas.{YYYYMMDD}/gdas.t{HH}z.prepbufr.nr")
+    config.setdefault("prepbufr_url_template", f"https://{nomads_governor.nomads_host()}/pub/data/nccf/com/obsproc/prod/gdas.{{YYYYMMDD}}/gdas.t{{HH}}z.prepbufr.nr")
     # Radiosonde archives, tried in order. NOMADS keeps GDAS prepBUFR about two days, so a past case
     # falls through to IGRA2: the year-to-date snapshot that covers it, else the per-station files.
     config.setdefault("sonde_sources", list(REGIONAL_SONDE_SOURCES if config.get("region") else SONDE_SOURCES))

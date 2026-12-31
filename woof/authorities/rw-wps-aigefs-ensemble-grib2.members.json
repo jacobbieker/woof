@@ -101,7 +101,7 @@
     }
   },
   "front_doors": [
-    {"name": "nomads", "base_url": "https://nomads.ncep.noaa.gov/pub/data/nccf/com/aigefs/prod/"},
+    {"name": "nomads", "base_url": "https://nomads.hpc.noaa.gov/pub/data/nccf/com/aigefs/prod/"},
     {"name": "aws-open-data", "base_url": "https://noaa-nws-graphcastgfs-pds.s3.amazonaws.com/EAGLE_ensemble/"}
   ],
   "notes": {

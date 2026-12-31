@@ -398,7 +398,7 @@ def test_the_wait_runs_beside_a_fetch_on_another_thread(tmp_path):
 def test_nomads_names_403_as_its_missing_path_answer():
     from woof import fetch_endpoints
 
-    assert fetch_endpoints.missing_path_statuses("nomads.ncep.noaa.gov") \
+    assert fetch_endpoints.missing_path_statuses("nomads.hpc.noaa.gov") \
         == frozenset({403})
     assert fetch_endpoints.missing_path_statuses(
         "noaa-gfs-bdp-pds.s3.amazonaws.com") == frozenset()
@@ -414,7 +414,7 @@ def test_a_403_is_absent_or_refused_only_where_the_row_says_and_asked(
         raise HTTPError(request.full_url, 403, "Forbidden", {}, None)
 
     monkeypatch.setattr(nomads_governor, "paced_urlopen", network)
-    nomads = ("https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod/"
+    nomads = ("https://nomads.hpc.noaa.gov/pub/data/nccf/com/gfs/prod/"
               "gfs.20260930/18/atmos/gfs.t18z.pgrb2.0p25.f000")
     s3 = "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.20260930/18/x"
     answer = fetch_endpoints.object_answer
